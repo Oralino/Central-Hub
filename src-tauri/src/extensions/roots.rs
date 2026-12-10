@@ -65,6 +65,41 @@ impl Roots {
     pub fn claude_projects(&self) -> PathBuf {
         self.claude_dir().join("projects")
     }
+    /// Claude Desktop local session metadata dirs (used to filter archived chats).
+    pub fn claude_session_dirs(&self) -> Vec<PathBuf> {
+        let mut dirs = Vec::new();
+        let local = self.home.join("AppData").join("Local");
+        let roaming = self.home.join("AppData").join("Roaming");
+        dirs.push(local.join("Claude-3p").join("claude-code-sessions"));
+        dirs.push(roaming.join("Claude").join("claude-code-sessions"));
+        if let Ok(entries) = std::fs::read_dir(local.join("Claude-Data")) {
+            for entry in entries.flatten() {
+                if entry.file_type().is_ok_and(|t| t.is_dir()) {
+                    dirs.push(entry.path().join("claude-code-sessions"));
+                }
+            }
+        }
+        if let Ok(entries) = std::fs::read_dir(local.join("Packages")) {
+            for entry in entries.flatten() {
+                if entry.file_type().is_ok_and(|t| t.is_dir())
+                    && entry
+                        .file_name()
+                        .to_str()
+                        .is_some_and(|n| n.starts_with("Claude_"))
+                {
+                    dirs.push(
+                        entry
+                            .path()
+                            .join("LocalCache")
+                            .join("Roaming")
+                            .join("Claude")
+                            .join("claude-code-sessions"),
+                    );
+                }
+            }
+        }
+        dirs
+    }
     /// Antigravity app's chat index (T-009).
     pub fn agy_app_db(&self) -> PathBuf {
         self.home
