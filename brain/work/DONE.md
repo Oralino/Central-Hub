@@ -2,6 +2,7 @@
 
 Closed tickets and releases, newest first. Open work: [TASKS.md](TASKS.md).
 
+- 2026-12-09: [T-005 Extensions tab](tickets/done/T-005-extensions-tab.md)
 - 2026-12-09: [T-007 GitHub Actions CI](tickets/done/T-007-ci.md)
 - 2026-12-09: [T-006 Trim WebView2 memory](tickets/done/T-006-trim-webview2-ram.md)
 - 2026-12-09: [T-001 Scaffold Tauri 2 + React + Tailwind app](tickets/done/T-001-scaffold.md)

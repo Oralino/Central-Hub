@@ -2,7 +2,7 @@
 
 Owns: stack, layout, modules, data flow, platform facts, known limits. What it must do: [REQUIREMENTS.md](../product/REQUIREMENTS.md). Why each part is built this way: [WALKTHROUGH.md](WALKTHROUGH.md).
 
-Status: scaffolded (T-001). Built: layout shell (`src/`), design tokens, the provider event contract and mock provider (`src-tauri/src/providers/`). Other modules are placeholders. Update this file as code lands.
+Status: scaffolded (T-001). Built: layout shell (`src/`), design tokens, the provider event contract and mock provider (`src-tauri/src/providers/`), and the Extensions tab (T-005: `src-tauri/src/extensions/`, `src/extensions/`). Other modules are placeholders. Update this file as code lands.
 
 ## Stack
 - **Tauri 2**: Rust core (`src-tauri/`) plus a web UI (`src/`) rendered by Windows' built-in WebView2. Chosen over Electron for RAM (target: idle hub under ~80 MB).
@@ -19,6 +19,7 @@ src-tauri/src/
   workspace/      git worktrees, branches, merges in the target repo
   usage/          token and cost accounting
   store/          settings, presets, job history
+  extensions/     Extensions tab: scanners, masked previews, config writer, sharing (T-005)
 src/              UI: roster editor, job runner, live progress, usage
 ```
 
@@ -29,6 +30,13 @@ src/              UI: roster editor, job runner, live progress, usage
 - `src-tauri/src/providers/mod.rs`: `ProviderEvent` (Started, TextDelta, ToolUse, Usage, Done, Failed, Cancelled; serialised with a `kind` tag for the UI), `Usage`, `TaskRequest`, `RunningTask` (event `Receiver` plus cancel), and the `Provider` trait.
 - `src-tauri/src/providers/mock.rs`: scripted provider on a thread, with tests for streaming, cancel and serialisation.
 - `src-tauri/src/memory.rs`: WebView2 low memory target while the window is minimized (T-006).
+- **Extensions** (T-005), `src-tauri/src/extensions/`:
+  - `roots.rs`: where each tool keeps things, from one home folder (tests use a fixture home). `scan.rs`: one scanner per tool producing `Extension` rows (id `<tool>:<kind>:<name>`). Claude Code: `~/.claude.json` `mcpServers` (plus parked ones, project-scope ones read-only, and `claudeAiMcpEverConnected` as read-only claude.ai connectors), `~/.claude/plugins/installed_plugins.json` with on/off from `~/.claude/settings.json` `enabledPlugins`, `~/.claude/skills/*/SKILL.md` (and `skills/synced/*` as claude.ai skills), `~/.claude/agents/*.md`. Antigravity: `~/.gemini/config/mcp_config.json` (`"disabled": true` = off), `plugins/*/plugin.json` with on/off from `config.json` `plugins.<name>.enabled`, plugin skills, agents and MCP servers as read-only child rows, `skills/*`. Codex: `~/.codex/config.toml` `[mcp_servers]`, read-only; shown as not installed when `~/.codex` is missing.
+  - `mask.rs`: env and header values always masked; secret-looking args, URL user info, query strings and token-like path segments masked. Nothing unmasked reaches the UI, a preview or an error.
+  - `writer.rs`: every change is `plan` (re-read the file, build new bytes and a masked diff; writes nothing) then `apply` (only from "Back up and save": byte-compare with what the plan read, back up to `<app data>/backups/<tool>/<file>.<UTC time>.bak` keeping 20 per file, write a temp file and rename it over, read back). Undo restores the backup only if the file still matches what the hub wrote. Claude Code has no off switch for user MCP servers, so "off" moves the entry to `centralHubParkedMcpServers` in the same file. Plugin install and uninstall run `claude plugin ...` or `agy plugin ...` (no window, 3-minute timeout, `taskkill /T` on timeout) after backing up their config files; no undo.
+  - `jsonfile.rs`: splice writer: top-level members a change doesn't touch are copied byte for byte, changed ones are rendered in the file's indent, line endings, final newline and BOM, and the result is re-parsed and compared before use. Needed because `~/.claude.json` mixes `\uXXXX` escapes and raw UTF-8, which no serializer reproduces.
+  - `share.rs`: "Available to hub agents on" lives in the hub's own `<app data>/extensions.json` (ids and tool names only). `worker_mcp_config(tool)` builds the `mcpServers` JSON for one worker (for Claude Code, its `--mcp-config` file) from servers shared with that tool and turned on; it never edits another tool's config. The job runner will call it once jobs exist.
+  - Commands (`mod.rs`): `list_extensions`, `get_mcp_form`, `plan_change`, `apply_change` (blocking thread, one apply at a time), `discard_plan`, `set_shared`, `reveal_extension`. UI contract: `src/extensions/api.ts`; `src/extensions/devMock.ts` stands in for the core when the UI runs in a plain browser (`npm run dev`).
 - Window: 1280x800, minimum 1000x640, native title bar, Tauri's default WebView2 flags. CSP limited to self and Tauri IPC. Bundle target: NSIS installer only.
 
 ## Core design
@@ -57,5 +65,6 @@ src/              UI: roster editor, job runner, live progress, usage
 - **Idle RAM** (T-006, release build, empty shell): 79 MB private working set for the whole app visible (7 processes), 66 MB minimized; runs vary by about 2 MB, so it sits right at the 80 MB target. The Rust process is about 4 MB private; the rest is WebView2. Working-set totals (about 350 MB) double-count memory WebView2 shares between processes, so the target uses private working set. Kept: `src-tauri/src/memory.rs` (WebView2 low memory target while minimized). Removed at the owner's request: browser flags that saved 12 MB by turning off WebView2's update checks, sync, crash reporting and pings and running its network service in-process. Rejected: `--disable-gpu`.
 - Each Claude Code worker is its own Node process (roughly 150-300 MB while running); worker count drives total RAM more than the hub does.
 - Local models through Claude Code need its prompt to fit their context window; `CLAUDE_CODE_SIMPLE=1` (3 tools) is the fallback for 32K windows, which limits what those workers can do.
-- Codex CLI: confirm flags and auth once installed.
+- Codex CLI: confirm flags and auth once installed. The Extensions tab reads Codex's MCP servers but doesn't write them yet.
+- Extensions: preview plans and the undo list live in memory, so Undo is gone after a restart (the backups stay and can be restored by hand). A running Claude Code session may hold its own copy of `~/.claude.json`; the hub's write is atomic and checked, but such a session picks up the change only when restarted. Skills and agents have no off switch in Claude Code or Antigravity, so they are read-only in the hub (Show in folder).
 - Antigravity ACP vs print mode for long multi-turn tasks: decide when building the adapter.

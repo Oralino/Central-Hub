@@ -6,7 +6,7 @@ Index of open and in-progress tickets. Closed ones: [DONE.md](DONE.md). Template
 - none
 
 ## Open
-- [T-005 Plugins, MCP servers and skills tab](tickets/open/T-005-extensions-tab.md)
+- none
 
 ## Owner
 - (owner) Set default cost/token limits per job.

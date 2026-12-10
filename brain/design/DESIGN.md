@@ -73,7 +73,7 @@ Window minimum 1000 x 640.
 ```
 | sidebar 240px | main (flex) ...................... | context panel 260px |
 ```
-- **Sidebar** (`surface-side`, right hairline): app name; New chat (outlined); nav items Jobs (with running count badge), Roster, Usage; **Projects** heading with a new-project icon button, then collapsible project folders, each holding its chats; **Chats** heading for loose chats; Settings pinned to the bottom. A chat whose job is running shows an `accent` dot. Projects remember open/closed state.
+- **Sidebar** (`surface-side`, right hairline): app name; New chat (outlined); nav items Jobs (with running count badge), Roster, Extensions, Usage; **Projects** heading with a new-project icon button, then collapsible project folders, each holding its chats; **Chats** heading for loose chats; Settings pinned to the bottom. A chat whose job is running shows an `accent` dot. Projects remember open/closed state.
 - **Main**: header bar 44px with breadcrumb `project / chat title` (project part in `text-muted`) and a `…` menu for project settings.
 - **Context panel** (`surface-side`, left hairline): only on chat screens. Shows the project's folder path and instruction files found; the job team (agents with status dot, current task) and the latest log lines while a job runs. Collapsible; collapses automatically below 1200px window width.
 
@@ -95,6 +95,15 @@ Preset picker and Add agent at the top. A table, one row per agent: role, provid
 
 ### Usage
 Period picker; tiles for tokens, API cost, and plan quota (per provider, as %); horizontal bars of tokens by provider in provider colours, with the amount and how it's paid (plan, quota, $ cost, local) on the right. Plan usage and billed cost are never added into one number.
+
+### Extensions (T-005)
+Approved from mockup v2 (layout) and the preview-dialog and add/edit-form mockups (owner, 2026-12-09). No context panel on this screen.
+- Header 44px: "Extensions", Rescan (ghost icon button) and Add (secondary). Below it, fixed: search input (`IconSearch`, placeholder "Search by name, tool or what it does"), type chips with live counts (All, MCP servers, Plugins and mods, Skills, Agents, Connectors), "From" chips (All tools, Claude Code, Antigravity, claude.ai, plus muted "Codex not installed"), a count line, and any read warnings in a `warning` note.
+- **Only the list scrolls**; it fills the remaining height and resizes with the window. Search matches name, description, type, tool, parent plugin and "provides" lines and highlights matches with a `warning-bg` mark. Empty state: `No extensions match "<query>"`, a hint and Clear filters.
+- Row: type icon (plug, puzzle, bolt, robot, cloud), name and one-line description, "in <plugin>" for plugin contents, source chip in the provider colour (claude.ai uses the `accent` tint), status dot with On/Off, `…` menu (Edit, Turn on/off, Show in folder, Remove in `danger`). Selected row `fill-selected`; arrow keys move the selection.
+- Details panel (240px, `surface-side`, scrolls on its own): name, description, From chip, "Defined in" path in mono, "Provides", "Available to hub agents on" checkboxes for MCP servers (own tool checked and fixed, "native"), Turn on/off, Edit, Show in folder. Read-only rows show their reason in a `surface-sunk` note instead of controls.
+- **Preview dialog** (every write): title ("Turn off gateway"), one line on when the tool picks it up, "File to change" in mono, the masked diff in a mono box (`+` lines `success` on its tint, `-` lines `danger` on its tint), "Env and header values are hidden: ••••• means unchanged.", the command for plugin installs, notes, a "Backup first" box with the backup path, then Cancel and **Back up and save** (primary). After saving, a toast at the bottom: success dot, the message, "Backup kept.", and **Undo** when offered.
+- **Add/edit dialog**: "MCP server | Plugin" switch (add only); "Add to" tool chooser (Codex muted while not installed); Name and Type (Command or URL); Command plus "Arguments, one per line" (mono), or URL; Environment (and Headers for URL servers) as key/value rows where stored values show "••••• kept" and are never shown again; Cancel and **Preview change**. Plugin tab: tool and one plugin field, then Preview install.
 
 ### Project instructions (no file found)
 In the context panel or as a dialog from project settings:
