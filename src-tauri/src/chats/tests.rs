@@ -520,6 +520,43 @@ fn scratch_and_temp_folders_are_hidden_from_sidebar() {
         },
         ChatSummary {
             tool: Tool::ClaudeCode,
+            id: "s5".into(),
+            title: "Claude 3p scratch".into(),
+            folder: Some(
+                "C:\\Users\\alice\\AppData\\Local\\Claude-3p\\scratch-workspaces\\org\\proj\\scratch-2026-11-28-3c17a9"
+                    .into(),
+            ),
+            updated_ms: 58,
+        },
+        ChatSummary {
+            tool: Tool::ClaudeCode,
+            id: "s6".into(),
+            title: "Claude Data scratch".into(),
+            folder: Some(
+                "C:\\Users\\alice\\AppData\\Local\\Claude-Data\\claude-abc\\scratch-workspaces\\org\\proj\\scratch-2026-10-26-28dad7"
+                    .into(),
+            ),
+            updated_ms: 56,
+        },
+        ChatSummary {
+            tool: Tool::ClaudeCode,
+            id: "s7".into(),
+            title: "Claude Roaming scratch".into(),
+            folder: Some(
+                "C:\\Users\\alice\\AppData\\Roaming\\Claude\\scratch-workspaces\\org\\proj\\scratch-2026-09-22-b5a4ae"
+                    .into(),
+            ),
+            updated_ms: 54,
+        },
+        ChatSummary {
+            tool: Tool::ClaudeCode,
+            id: "s8".into(),
+            title: "Claude dot scratch".into(),
+            folder: Some("C:\\Users\\alice\\.claude\\scratch\\tmp".into()),
+            updated_ms: 52,
+        },
+        ChatSummary {
+            tool: Tool::ClaudeCode,
             id: "keep".into(),
             title: "Real project".into(),
             folder: Some("C:\\Code\\real-project".into()),
@@ -529,7 +566,9 @@ fn scratch_and_temp_folders_are_hidden_from_sidebar() {
     let idx = build_index(chats, Vec::new(), Vec::new());
     assert_eq!(idx.folders.len(), 1);
     assert_eq!(idx.folders[0].path, "C:\\Code\\real-project");
-    assert!(idx.loose.is_empty());
+    let loose_ids: Vec<&str> = idx.loose.iter().map(|c| c.id.as_str()).collect();
+    assert_eq!(loose_ids, vec!["s5", "s6", "s7"]);
+    assert!(idx.loose.iter().all(|c| c.folder.is_some()));
 }
 
 #[test]
