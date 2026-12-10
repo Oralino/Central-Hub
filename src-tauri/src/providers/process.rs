@@ -107,8 +107,8 @@ pub fn start(cmd: CliCommand, parse: LineParser, limits: Limits) -> io::Result<R
         let watch = run_watch;
         let mut ended = false;
         if let Some(out) = stdout {
-            for line in BufReader::new(out).split(b'\n') {
-                let Ok(bytes) = line else { break };
+            let mut reader = BufReader::new(out);
+            while let Ok(Some(bytes)) = read_capped_line(&mut reader, MAX_LINE) {
                 *watch.last_output.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
                 if ended {
                     continue; // keep draining so the CLI never blocks on a full pipe
@@ -186,6 +186,41 @@ struct Watch {
 
 /// Enforces `Limits` until the process exits: no output for `idle`, or still running
 /// `grace` after the reply ended, terminates the job.
+/// Longest stdout line kept; a longer one is drained to its newline and dropped.
+const MAX_LINE: usize = 256 * 1024;
+
+/// Reads one line without its `\n`. Lines over `max` bytes are discarded (returned empty)
+/// after draining to the newline, so memory stays bounded. `None` at end of stream.
+fn read_capped_line<R: BufRead>(r: &mut R, max: usize) -> io::Result<Option<Vec<u8>>> {
+    let mut line = Vec::new();
+    let mut over = false;
+    let mut any = false;
+    loop {
+        let buf = r.fill_buf()?;
+        if buf.is_empty() {
+            break;
+        }
+        any = true;
+        let (chunk, found) = match buf.iter().position(|&b| b == b'\n') {
+            Some(i) => (&buf[..i], true),
+            None => (buf, false),
+        };
+        if !over {
+            if line.len() + chunk.len() > max {
+                over = true;
+                line = Vec::new();
+            } else {
+                line.extend_from_slice(chunk);
+            }
+        }
+        let used = chunk.len() + usize::from(found);
+        r.consume(used);
+        if found {
+            break;
+        }
+    }
+    Ok(any.then_some(line))
+}
 fn spawn_watchdog(watch: Arc<Watch>, job: Arc<Job>, limits: Limits) {
     let tick = (limits.idle.min(limits.grace) / 4)
         .clamp(Duration::from_millis(20), Duration::from_secs(1));
@@ -406,6 +441,20 @@ mod other {
 #[cfg(all(test, windows))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn oversized_lines_are_dropped_and_reading_continues() {
+        let mut data = vec![b'x'; 1000];
+        data.extend_from_slice(b"\nok\nlast");
+        let mut r = io::Cursor::new(data);
+        assert_eq!(read_capped_line(&mut r, 100).unwrap(), Some(vec![]));
+        assert_eq!(read_capped_line(&mut r, 100).unwrap(), Some(b"ok".to_vec()));
+        assert_eq!(
+            read_capped_line(&mut r, 100).unwrap(),
+            Some(b"last".to_vec())
+        );
+        assert_eq!(read_capped_line(&mut r, 100).unwrap(), None);
+    }
 
     fn system32(exe: &str) -> PathBuf {
         let root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());

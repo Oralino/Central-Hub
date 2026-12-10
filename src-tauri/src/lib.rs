@@ -25,7 +25,16 @@ pub fn run() {
             let data_dir = app.path().app_data_dir()?;
             app.manage(chats::ChatsState::new(roots.clone()));
             app.manage(chats::runs::ChatRuns::default());
-            app.manage(extensions::ExtensionsState::new(roots, data_dir));
+            app.manage(extensions::ExtensionsState::new(
+                roots.clone(),
+                data_dir.clone(),
+            ));
+            app.manage(store::StoreState::new(data_dir.clone()));
+            app.manage(
+                usage::UsageState::new(roots.clone(), data_dir.clone())
+                    .map_err(std::io::Error::other)?,
+            );
+            app.manage(orchestrator::OrchestratorState::new(roots, data_dir));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -43,6 +52,21 @@ pub fn run() {
             chats::runs::cancel_chat_run,
             chats::runs::start_chat,
             chats::runs::list_models,
+            store::list_rosters,
+            store::save_roster,
+            store::delete_roster,
+            store::get_settings,
+            store::save_settings,
+            orchestrator::start_job,
+            orchestrator::get_job,
+            orchestrator::list_jobs,
+            orchestrator::cancel_job,
+            orchestrator::cancel_agent,
+            usage::get_usage_summary,
+            usage::get_provider_quotas,
+            providers::provider_statuses,
+            providers::credentials::set_provider_key,
+            providers::credentials::delete_provider_key,
         ])
         .on_window_event(memory::on_window_event)
         .run(tauri::generate_context!())

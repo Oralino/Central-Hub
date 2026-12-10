@@ -1,0 +1,179 @@
+//! Hub tool definitions and handlers exposed to the orchestrator agent:
+//! `assign_task`, `task_status`, `review_result`, `merge_task`, `finish_job`.
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use super::engine::OrchestratorState;
+use super::model::JobStatus;
+
+/// JSON schema descriptor for one hub orchestration tool.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HubToolDefinition {
+    pub name: String,
+    pub description: String,
+    pub input_schema: Value,
+}
+
+/// Returns the five hub tool definitions offered to both MCP-backed and API-backed orchestrators.
+pub fn hub_tool_definitions() -> Vec<HubToolDefinition> {
+    vec![
+        HubToolDefinition {
+            name: "assign_task".into(),
+            description: "Create an isolated git worktree and assign a task to a worker agent."
+                .into(),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "title": { "type": "string", "description": "Short task title for the board." },
+                    "description": { "type": "string", "description": "Detailed task instructions for the worker." },
+                    "agentId": { "type": "string", "description": "Optional specific worker agent id." },
+                    "role": { "type": "string", "description": "Optional worker role to match when agentId is omitted." }
+                },
+                "required": ["title", "description"]
+            }),
+        },
+        HubToolDefinition {
+            name: "task_status".into(),
+            description: "Inspect one task or the full task board and agent statuses for the job."
+                .into(),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "taskId": { "type": "string", "description": "Optional task id; omit to list all tasks." }
+                }
+            }),
+        },
+        HubToolDefinition {
+            name: "review_result".into(),
+            description: "Inspect a task's output summary and git diff against the job branch, and optionally record a review decision."
+                .into(),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "taskId": { "type": "string" },
+                    "approve": { "type": "boolean", "description": "Set false to reject the task back to Failed." },
+                    "note": { "type": "string", "description": "Optional review feedback note." }
+                },
+                "required": ["taskId"]
+            }),
+        },
+        HubToolDefinition {
+            name: "merge_task".into(),
+            description: "Merge a reviewed task branch into the job branch cleanly; safely aborts on conflict."
+                .into(),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "taskId": { "type": "string" },
+                    "commitMessage": { "type": "string", "description": "Optional merge commit message." }
+                },
+                "required": ["taskId"]
+            }),
+        },
+        HubToolDefinition {
+            name: "finish_job".into(),
+            description: "Clean up all worker worktrees while keeping the reviewable job branch and finalize the job."
+                .into(),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "summary": { "type": "string", "description": "Final summary for the owner." },
+                    "status": {
+                        "type": "string",
+                        "enum": ["completed", "failed"],
+                        "description": "Final job status (defaults to completed)."
+                    }
+                },
+                "required": ["summary"]
+            }),
+        },
+    ]
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AssignTaskInput {
+    pub title: String,
+    pub description: String,
+    #[serde(default, alias = "agent_id")]
+    pub agent_id: Option<String>,
+    #[serde(default)]
+    pub role: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskStatusInput {
+    #[serde(default, alias = "task_id")]
+    pub task_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewResultInput {
+    #[serde(alias = "task_id")]
+    pub task_id: String,
+    #[serde(default)]
+    pub approve: Option<bool>,
+    #[serde(default)]
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MergeTaskInput {
+    #[serde(alias = "task_id")]
+    pub task_id: String,
+    #[serde(default, alias = "commit_message")]
+    pub commit_message: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FinishJobInput {
+    pub summary: String,
+    #[serde(default)]
+    pub status: Option<JobStatus>,
+}
+
+/// Dispatches one JSON hub tool invocation against `state`.
+pub fn execute_hub_tool(
+    state: &OrchestratorState,
+    job_id: &str,
+    tool_name: &str,
+    args: Value,
+) -> Result<Value, String> {
+    match tool_name {
+        "assign_task" => {
+            let input: AssignTaskInput = serde_json::from_value(args)
+                .map_err(|e| format!("invalid assign_task args: {e}"))?;
+            let task = state.assign_task(job_id, input)?;
+            serde_json::to_value(task).map_err(|e| e.to_string())
+        }
+        "task_status" => {
+            let input: TaskStatusInput = serde_json::from_value(args)
+                .map_err(|e| format!("invalid task_status args: {e}"))?;
+            state.task_status(job_id, input.task_id.as_deref())
+        }
+        "review_result" => {
+            let input: ReviewResultInput = serde_json::from_value(args)
+                .map_err(|e| format!("invalid review_result args: {e}"))?;
+            state.review_result(job_id, input)
+        }
+        "merge_task" => {
+            let input: MergeTaskInput = serde_json::from_value(args)
+                .map_err(|e| format!("invalid merge_task args: {e}"))?;
+            let outcome = state.merge_task(job_id, input)?;
+            serde_json::to_value(outcome).map_err(|e| e.to_string())
+        }
+        "finish_job" => {
+            let input: FinishJobInput = serde_json::from_value(args)
+                .map_err(|e| format!("invalid finish_job args: {e}"))?;
+            let job = state.finish_job(job_id, input)?;
+            serde_json::to_value(job).map_err(|e| e.to_string())
+        }
+        other => Err(format!("unknown hub tool '{other}'")),
+    }
+}

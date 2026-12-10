@@ -196,6 +196,18 @@ export function useLiveChat(chat: ChatRef | string | null): LiveChat {
   return useSyncExternalStore(subscribe, () => (key ? (chats.get(key) ?? EMPTY) : EMPTY));
 }
 
+/** Keys of the chats with a reply running right now. */
+const runningSnapshot = { keys: new Set<string>() };
+function runningKeys(): ReadonlySet<string> {
+  const same = [...chats].every(([k, c]) => !c.run || runningSnapshot.keys.has(k)) && [...runningSnapshot.keys].every((k) => chats.get(k)?.run);
+  if (!same) runningSnapshot.keys = new Set([...chats].filter(([, c]) => c.run).map(([k]) => k));
+  return runningSnapshot.keys;
+}
+
+export function useRunningChatKeys(): ReadonlySet<string> {
+  return useSyncExternalStore(subscribe, runningKeys);
+}
+
 const MODE_KEY = "hub.chatPermission";
 
 /** The owner's last permission choice for a chat; "acceptEdits" by default. */

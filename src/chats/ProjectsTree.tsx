@@ -5,6 +5,7 @@
 import { useEffect, useRef, useState } from "react";
 import { IconChevronRight, IconFolder, IconFolderOpen, IconRefresh } from "@tabler/icons-react";
 import { api } from "./client";
+import { useRunningChatKeys } from "./liveRuns";
 import { chatKey, type ChatIndex, type ChatRef, type ChatSummary, type ChatTool, type Folder } from "./api";
 
 const FOLDERS_FIRST = 8;
@@ -225,6 +226,7 @@ function ChatList({
   /** For the Show more button's accessible name */
   label: string;
 }) {
+  const running = useRunningChatKeys();
   const [count, setCount] = useState(CHATS_FIRST);
   const more = chats.length - count;
   return (
@@ -241,6 +243,7 @@ function ChatList({
             >
               {showDot && <span className={`size-[7px] shrink-0 rounded-full ${TOOL_DOT[c.tool]}`} aria-hidden="true" />}
               <span className="truncate">{c.title}</span>
+              {running.has(chatKey(c)) && <span role="img" aria-label="Running" title="Running" className="ml-auto size-[7px] shrink-0 rounded-full bg-accent" />}
             </button>
           </li>
         );

@@ -1,0 +1,371 @@
+// Stand-in for the orchestrator Tauri commands so `npm run dev` in a plain browser shows
+// a live job, task board, agent list, and streaming log. Chosen by client.ts only when
+// __TAURI_INTERNALS__ is absent.
+import type { Job, JobEvent, StartJobRequest } from "./api";
+
+const pause = <T>(v: T, ms = 100) => new Promise<T>((r) => setTimeout(() => r(v), ms));
+
+const handlers = new Set<(e: JobEvent) => void>();
+const emit = (e: JobEvent) => handlers.forEach((h) => h(e));
+
+let jobSeq = 42;
+
+const initialJob: Job = {
+  id: "job-042",
+  title: "Add OAuth token refresh and retry queue",
+  goal: "Add automatic OAuth token refresh with a bounded retry queue and integration tests.",
+  repoPath: "C:\\Projects\\invoice-api",
+  jobBranch: "hub/job-042",
+  status: "running",
+  rosterName: "Default team",
+  orchestratorModel: "claude-opus-5-5",
+  totalUsage: {
+    inputTokens: 142_000,
+    outputTokens: 42_200,
+    cacheReadTokens: 64_000,
+    apiCostUsd: 0.48,
+  },
+  summary: null,
+  error: null,
+  createdAt: Date.now() - 240_000,
+  updatedAt: Date.now() - 5_000,
+  agents: [
+    {
+      id: "orchestrator",
+      role: "Assistant",
+      provider: "claudeCode",
+      model: "claude-opus-5-5",
+      status: "running",
+      currentTaskId: "t-04",
+      usage: { inputTokens: 32_000, outputTokens: 8_400, apiCostUsd: 0 },
+    },
+    {
+      id: "a1",
+      role: "Backend #1",
+      provider: "claudeCode",
+      model: "claude-sonnet-5-5",
+      status: "running",
+      currentTaskId: "t-05",
+      usage: { inputTokens: 48_000, outputTokens: 14_100, apiCostUsd: 0 },
+    },
+    {
+      id: "a3",
+      role: "Code reviewer",
+      provider: "anthropicApi",
+      model: "claude-opus-5-5",
+      status: "running",
+      currentTaskId: "t-06",
+      usage: { inputTokens: 28_000, outputTokens: 8_200, apiCostUsd: 0.48 },
+    },
+    {
+      id: "a2",
+      role: "UI builder",
+      provider: "antigravity",
+      model: "gemini-4-neon",
+      status: "done",
+      currentTaskId: "t-04",
+      usage: { inputTokens: 16_000, outputTokens: 5_300, apiCostUsd: 0 },
+    },
+    {
+      id: "a5",
+      role: "Local tester",
+      provider: "strata",
+      model: "qwen3-coder",
+      status: "done",
+      currentTaskId: "t-02",
+      usage: { inputTokens: 11_000, outputTokens: 3_800, apiCostUsd: 0 },
+    },
+    {
+      id: "a4",
+      role: "Quick fixer",
+      provider: "ollama",
+      model: "qwen2.5-coder:14b",
+      status: "idle",
+      currentTaskId: null,
+      usage: { inputTokens: 4_000, outputTokens: 1_400, apiCostUsd: 0 },
+    },
+    {
+      id: "a6",
+      role: "Docs helper",
+      provider: "freeLlmApi",
+      model: "free-coder",
+      status: "idle",
+      currentTaskId: null,
+      usage: { inputTokens: 3_000, outputTokens: 1_000, apiCostUsd: 0 },
+    },
+  ],
+  tasks: [
+    {
+      id: "t-07",
+      title: "Add CLI integration test for expired token",
+      description: "Verify expired tokens trigger refresh before failing the request.",
+      assigneeId: "a1",
+      assigneeRole: "Backend #1",
+      status: "queued",
+      branch: null,
+      worktreePath: null,
+      summary: null,
+      reviewNote: null,
+      mergedCommit: null,
+      usage: {},
+      createdAt: Date.now() - 220_000,
+      updatedAt: Date.now() - 220_000,
+    },
+    {
+      id: "t-08",
+      title: "Update OpenAPI schema docs",
+      description: "Document refresh endpoint responses and retry headers.",
+      assigneeId: "a6",
+      assigneeRole: "Docs helper",
+      status: "queued",
+      branch: null,
+      worktreePath: null,
+      summary: null,
+      reviewNote: null,
+      mergedCommit: null,
+      usage: {},
+      createdAt: Date.now() - 210_000,
+      updatedAt: Date.now() - 210_000,
+    },
+    {
+      id: "t-05",
+      title: "Implement exponential backoff retry queue",
+      description: "Bounded queue with jittered backoff and cancellation support.",
+      assigneeId: "a1",
+      assigneeRole: "Backend #1",
+      status: "running",
+      branch: "hub/job-042-t-05",
+      worktreePath: "C:\\Temp\\hub\\job-042\\t-05",
+      summary: null,
+      reviewNote: null,
+      mergedCommit: null,
+      usage: { inputTokens: 24_000, outputTokens: 7_200 },
+      createdAt: Date.now() - 150_000,
+      updatedAt: Date.now() - 10_000,
+    },
+    {
+      id: "t-06",
+      title: "Audit token refresh locking for race conditions",
+      description: "Check concurrent callers against refresh mutex and error paths.",
+      assigneeId: "a3",
+      assigneeRole: "Code reviewer",
+      status: "running",
+      branch: "hub/job-042-t-06",
+      worktreePath: "C:\\Temp\\hub\\job-042\\t-06",
+      summary: null,
+      reviewNote: null,
+      mergedCommit: null,
+      usage: { inputTokens: 18_000, outputTokens: 5_100, apiCostUsd: 0.31 },
+      createdAt: Date.now() - 90_000,
+      updatedAt: Date.now() - 8_000,
+    },
+    {
+      id: "t-04",
+      title: "Render token expiry banner in client status bar",
+      description: "Show warning state when token refresh fails after max retries.",
+      assigneeId: "a2",
+      assigneeRole: "UI builder",
+      status: "review",
+      branch: "hub/job-042-t-04",
+      worktreePath: "C:\\Temp\\hub\\job-042\\t-04",
+      summary: "Added TokenExpiryBanner component and unit tests.",
+      reviewNote: null,
+      mergedCommit: null,
+      usage: { inputTokens: 16_000, outputTokens: 5_300 },
+      createdAt: Date.now() - 180_000,
+      updatedAt: Date.now() - 25_000,
+    },
+    {
+      id: "t-01",
+      title: "Add refresh token storage adapter",
+      description: "Persist refresh token metadata behind storage trait.",
+      assigneeId: "a1",
+      assigneeRole: "Backend #1",
+      status: "done",
+      branch: "hub/job-042-t-01",
+      worktreePath: null,
+      summary: "Implemented adapter and tests.",
+      reviewNote: "Approved",
+      mergedCommit: "c3e91a2",
+      usage: { inputTokens: 14_000, outputTokens: 4_100 },
+      createdAt: Date.now() - 235_000,
+      updatedAt: Date.now() - 140_000,
+    },
+    {
+      id: "t-02",
+      title: "Create mock OAuth test fixture server",
+      description: "Local HTTP fixture simulating token expiry and 429 responses.",
+      assigneeId: "a5",
+      assigneeRole: "Local tester",
+      status: "done",
+      branch: "hub/job-042-t-02",
+      worktreePath: null,
+      summary: "14 fixture tests passing.",
+      reviewNote: "Approved",
+      mergedCommit: "7b210f9",
+      usage: { inputTokens: 11_000, outputTokens: 3_800 },
+      createdAt: Date.now() - 230_000,
+      updatedAt: Date.now() - 120_000,
+    },
+    {
+      id: "t-03",
+      title: "Wire token expiry timestamp into auth state",
+      description: "Track expiry epoch in AuthState and refresh threshold.",
+      assigneeId: "a1",
+      assigneeRole: "Backend #1",
+      status: "done",
+      branch: "hub/job-042-t-03",
+      worktreePath: null,
+      summary: "Wired expiry field cleanly.",
+      reviewNote: "Approved",
+      mergedCommit: "a84f2c1",
+      usage: { inputTokens: 10_000, outputTokens: 2_800 },
+      createdAt: Date.now() - 225_000,
+      updatedAt: Date.now() - 95_000,
+    },
+  ],
+};
+
+let jobs: Job[] = [structuredClone(initialJob)];
+
+function cloneJob(job: Job): Job {
+  return structuredClone(job);
+}
+
+export const listJobs = () => pause(jobs.map(cloneJob));
+
+export const getJob = (jobId: string): Promise<Job> => {
+  const found = jobs.find((j) => j.id === jobId);
+  if (!found) return Promise.reject(`Job "${jobId}" not found.`);
+  return pause(cloneJob(found));
+};
+
+export const startJob = (request: StartJobRequest): Promise<Job> => {
+  const num = String(++jobSeq).padStart(3, "0");
+  const id = `job-${num}`;
+  const now = Date.now();
+  const title = request.title?.trim() || request.goal.trim().slice(0, 72) || `Build job ${num}`;
+  const agents = [
+    {
+      id: "orchestrator",
+      role: "Assistant",
+      provider: request.orchestratorProvider || "claudeCode",
+      model: request.orchestratorModel || "claude-opus-5-5",
+      status: "running" as const,
+      currentTaskId: "t-01",
+      usage: {},
+    },
+    ...request.workers.map((w, idx) => ({
+      id: w.id || `w-${idx + 1}`,
+      role: w.role,
+      provider: w.provider,
+      model: w.model,
+      status: idx === 0 ? ("running" as const) : ("idle" as const),
+      currentTaskId: idx === 0 ? "t-01" : null,
+      usage: {},
+    })),
+  ];
+
+  const firstWorker = agents[1] ?? agents[0];
+  const created: Job = {
+    id,
+    title,
+    goal: request.goal,
+    repoPath: request.repoPath,
+    jobBranch: `hub/${id}`,
+    status: "running",
+    rosterName: request.rosterName || "Default team",
+    orchestratorModel: request.orchestratorModel || "claude-opus-5-5",
+    totalUsage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, apiCostUsd: 0 },
+    summary: null,
+    error: null,
+    createdAt: now,
+    updatedAt: now,
+    agents,
+    tasks: [
+      {
+        id: "t-01",
+        title: "Plan tasks and prepare isolated worktrees",
+        description: request.goal,
+        assigneeId: firstWorker.id,
+        assigneeRole: firstWorker.role,
+        status: "running",
+        branch: `hub/${id}-t-01`,
+        worktreePath: null,
+        summary: null,
+        reviewNote: null,
+        mergedCommit: null,
+        usage: {},
+        createdAt: now,
+        updatedAt: now,
+      },
+    ],
+  };
+
+  jobs = [created, ...jobs];
+  setTimeout(() => {
+    emit({ kind: "job_updated", jobId: id, status: "running", job: cloneJob(created) });
+    emit({
+      kind: "agent_log",
+      jobId: id,
+      agentId: "orchestrator",
+      line: `Created job branch hub/${id} from HEAD. Dispatching initial tasks.`,
+      timestamp: Date.now(),
+    });
+  }, 120);
+
+  return pause(cloneJob(created), 120);
+};
+
+export const cancelJob = (jobId: string): Promise<Job> => {
+  const job = jobs.find((j) => j.id === jobId);
+  if (!job) return Promise.reject(`Job "${jobId}" not found.`);
+  job.status = "cancelled";
+  job.updatedAt = Date.now();
+  job.agents = job.agents.map((a) =>
+    a.status === "running" ? { ...a, status: "cancelled" } : a,
+  );
+  const snap = cloneJob(job);
+  setTimeout(() => {
+    emit({ kind: "job_updated", jobId, status: "cancelled", job: snap });
+    emit({
+      kind: "agent_log",
+      jobId,
+      agentId: "orchestrator",
+      line: "Job cancelled. Terminated active worker processes and cleaned worktrees.",
+      timestamp: Date.now(),
+    });
+  }, 60);
+  return pause(snap, 80);
+};
+
+export const cancelAgent = (jobId: string, agentId: string): Promise<Job> => {
+  const job = jobs.find((j) => j.id === jobId);
+  if (!job) return Promise.reject(`Job "${jobId}" not found.`);
+  let updatedAgent = job.agents.find((a) => a.id === agentId);
+  if (!updatedAgent) return Promise.reject(`Agent "${agentId}" not found.`);
+  updatedAgent = { ...updatedAgent, status: "cancelled" };
+  job.agents = job.agents.map((a) => (a.id === agentId ? updatedAgent! : a));
+  job.updatedAt = Date.now();
+  const snap = cloneJob(job);
+  setTimeout(() => {
+    emit({ kind: "agent_updated", jobId, agent: { ...updatedAgent! } });
+    emit({
+      kind: "agent_log",
+      jobId,
+      agentId,
+      line: "Stopped by owner. Worker process tree terminated.",
+      timestamp: Date.now(),
+    });
+  }, 50);
+  return pause(snap, 80);
+};
+
+export const onJobEvent = (handler: (event: JobEvent) => void): Promise<() => void> => {
+  handlers.add(handler);
+  return Promise.resolve(() => {
+    handlers.delete(handler);
+  });
+};
+
+export const pickFolder = () => pause<string | null>("C:\\Projects\\invoice-api");

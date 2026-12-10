@@ -2,10 +2,18 @@
 //! Ollama, Strata, Antigravity, mock). Every adapter reports into the same `ProviderEvent`
 //! stream, so the orchestrator, UI and usage tracking never care which model ran.
 
+pub mod anthropic_api;
 pub mod antigravity;
 pub mod claude_cli;
+pub mod credentials;
+pub mod freellm;
 pub mod mock;
+pub mod ollama;
+pub mod openai;
 pub mod process;
+pub mod strata;
+
+pub use credentials::{delete_provider_key, set_provider_key};
 
 use serde::{Deserialize, Serialize};
 use std::sync::mpsc::Receiver;
@@ -181,4 +189,1353 @@ impl RunningTask {
 pub trait Provider: Send + Sync {
     fn name(&self) -> &str;
     fn start(&self, request: TaskRequest) -> RunningTask;
+}
+
+/// How the hub talks to a provider, for UI grouping in settings/roster.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ProviderKind {
+    Cli,
+    Api,
+    Local,
+}
+
+/// Safe UI status for one provider (never exposes API keys or auth tokens).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderStatus {
+    pub id: String,
+    pub label: String,
+    pub kind: ProviderKind,
+    pub available: bool,
+    pub configured: bool,
+    pub masked_key: Option<String>,
+    pub detail: Option<String>,
+    pub models: Vec<String>,
+}
+
+/// Builds status entries for all built-in providers using the given credential store
+/// and paths/URLs (testable without touching the owner's real Credential Manager).
+pub fn provider_statuses_with(
+    store: &dyn credentials::CredentialStore,
+    roots: Option<&crate::extensions::roots::Roots>,
+    ollama_url: &str,
+    strata_bin: Option<&std::path::Path>,
+    strata_url: &str,
+    freellm_url: &str,
+) -> Vec<ProviderStatus> {
+    let probe_timeout = std::time::Duration::from_millis(500);
+
+    let claude_ok = roots.is_some_and(|r| crate::chats::runs::find_claude(&r.home).is_some());
+    let agy_ok = roots.is_some_and(|r| r.agy_exe().is_file());
+
+    let anthropic_key = credentials::provider_key_status(store, "anthropic").ok();
+    let openai_key = credentials::provider_key_status(store, "openai").ok();
+    let freellm_key = credentials::provider_key_status(store, "freellm").ok();
+    let codex_installed = openai::find_codex().is_some()
+        || roots.is_some_and(|r| openai::is_codex_configured_dir(&r.codex_dir()));
+
+    let ollama_status = ollama::check_status(ollama_url, probe_timeout);
+    let ollama_models = if ollama_status.running {
+        ollama::list_models(ollama_url, probe_timeout)
+            .map(|list| list.into_iter().map(|m| m.name).collect())
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+
+    let strata_status = strata::check_status(strata_bin, strata_url, probe_timeout);
+    let freellm_status = freellm::check_status(freellm_url, Some(store), probe_timeout);
+
+    vec![
+        ProviderStatus {
+            id: "claude_code".into(),
+            label: "Claude Code".into(),
+            kind: ProviderKind::Cli,
+            available: claude_ok,
+            configured: claude_ok,
+            masked_key: None,
+            detail: (!claude_ok).then(|| "claude.exe not found on PATH".into()),
+            models: Vec::new(),
+        },
+        ProviderStatus {
+            id: "anthropic".into(),
+            label: "Anthropic API".into(),
+            kind: ProviderKind::Api,
+            available: anthropic_key.as_ref().is_some_and(|k| k.configured),
+            configured: anthropic_key.as_ref().is_some_and(|k| k.configured),
+            masked_key: anthropic_key.and_then(|k| k.masked),
+            detail: None,
+            models: Vec::new(),
+        },
+        ProviderStatus {
+            id: "openai".into(),
+            label: "OpenAI / Codex".into(),
+            kind: ProviderKind::Api,
+            available: openai_key.as_ref().is_some_and(|k| k.configured) || codex_installed,
+            configured: openai_key.as_ref().is_some_and(|k| k.configured),
+            masked_key: openai_key.and_then(|k| k.masked),
+            detail: codex_installed.then(|| "Codex CLI detected".into()),
+            models: Vec::new(),
+        },
+        ProviderStatus {
+            id: "ollama".into(),
+            label: "Ollama".into(),
+            kind: ProviderKind::Local,
+            available: ollama_status.running,
+            configured: ollama_status.running,
+            masked_key: None,
+            detail: ollama_status
+                .version
+                .map(|v| format!("v{v}"))
+                .or(ollama_status.error),
+            models: ollama_models,
+        },
+        ProviderStatus {
+            id: "strata".into(),
+            label: "Strata".into(),
+            kind: ProviderKind::Local,
+            available: strata_status.running,
+            configured: strata_status.installed || strata_status.running,
+            masked_key: None,
+            detail: strata_status
+                .model
+                .or(strata_status.base_url)
+                .or(strata_status.error),
+            models: Vec::new(),
+        },
+        ProviderStatus {
+            id: "freellm".into(),
+            label: "FreeLLMAPI".into(),
+            kind: ProviderKind::Local,
+            available: freellm_status.running,
+            configured: freellm_status.running
+                || freellm_key.as_ref().is_some_and(|k| k.configured),
+            masked_key: freellm_key.and_then(|k| k.masked),
+            detail: Some(freellm::normalize_base_url(Some(freellm_url))),
+            models: freellm_status.models,
+        },
+        ProviderStatus {
+            id: "antigravity".into(),
+            label: "Antigravity".into(),
+            kind: ProviderKind::Cli,
+            available: agy_ok,
+            configured: agy_ok,
+            masked_key: None,
+            detail: (!agy_ok).then(|| "agy.exe not found (~\\.gemini\\bin\\agy.exe)".into()),
+            models: Vec::new(),
+        },
+    ]
+}
+
+/// Tauri command: reports availability and masked key status for every provider.
+#[tauri::command]
+pub async fn provider_statuses() -> Result<Vec<ProviderStatus>, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let roots = crate::extensions::roots::Roots::from_env();
+        let strata_bin = strata::find_strata();
+        Ok(provider_statuses_with(
+            &credentials::WindowsCredentialStore,
+            roots.as_ref(),
+            ollama::DEFAULT_BASE_URL,
+            strata_bin.as_deref(),
+            strata::DEFAULT_BASE_URL,
+            freellm::DEFAULT_BASE_URL,
+        ))
+    })
+    .await
+    .map_err(|e| format!("Failed to check provider statuses: {e}"))?
+}
+
+/// Shared HTTP/1.1 (`TcpStream` for local `http://`) and HTTPS (`WinHTTP` on Windows)
+/// streaming helper plus SSE line accumulator.
+pub(crate) mod http {
+    use std::ffi::c_void;
+    use std::io::{ErrorKind, Read, Write};
+    use std::net::{Shutdown, TcpStream, ToSocketAddrs};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+    use std::time::{Duration, Instant};
+
+    use serde_json::Value;
+
+    use super::shorten;
+
+    const MAX_HEADER_BYTES: usize = 64 * 1024;
+    const MAX_LINE_BYTES: usize = 2 * 1024 * 1024;
+    const MAX_ERROR_BODY: usize = 8 * 1024;
+    const MAX_JSON_BODY: usize = 16 * 1024 * 1024;
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum StreamOutcome {
+        Completed,
+        Cancelled,
+    }
+
+    #[derive(Default)]
+    pub struct CancelSlot(Mutex<Option<CancelTarget>>);
+
+    enum CancelTarget {
+        Tcp(TcpStream),
+        #[cfg(windows)]
+        WinHttp(SendHandle),
+    }
+
+    #[cfg(windows)]
+    struct SendHandle(*mut c_void);
+
+    #[cfg(windows)]
+    // SAFETY: WinHTTP handle cancellation via `WinHttpCloseHandle` is thread-safe.
+    unsafe impl Send for SendHandle {}
+
+    impl CancelSlot {
+        fn set_tcp(&self, stream: TcpStream) {
+            *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(CancelTarget::Tcp(stream));
+        }
+
+        #[cfg(windows)]
+        fn set_winhttp(&self, handle: *mut c_void) {
+            *self.0.lock().unwrap_or_else(|e| e.into_inner()) =
+                Some(CancelTarget::WinHttp(SendHandle(handle)));
+        }
+
+        fn clear(&self) {
+            let _ = self.0.lock().unwrap_or_else(|e| e.into_inner()).take();
+        }
+
+        pub fn abort(&self) {
+            let Some(target) = self.0.lock().unwrap_or_else(|e| e.into_inner()).take() else {
+                return;
+            };
+            match target {
+                CancelTarget::Tcp(stream) => {
+                    let _ = stream.shutdown(Shutdown::Both);
+                }
+                #[cfg(windows)]
+                CancelTarget::WinHttp(SendHandle(h)) => {
+                    if !h.is_null() {
+                        // SAFETY: `take()` ensures `WinHttpCloseHandle` is called at most once.
+                        unsafe { win::WinHttpCloseHandle(h) };
+                    }
+                }
+            }
+        }
+    }
+
+    /// Stateful Server-Sent Events (SSE) line accumulator.
+    #[derive(Debug, Default)]
+    pub struct SseFeed {
+        event: String,
+        data: Vec<String>,
+    }
+
+    impl SseFeed {
+        pub fn line(&mut self, line: &str) -> Option<(String, String)> {
+            let line = line.trim_end_matches('\r');
+            if line.is_empty() {
+                return self.flush();
+            }
+            if line.starts_with(':') {
+                return None;
+            }
+            if let Some(rest) = line.strip_prefix("event:") {
+                self.event = rest.trim().to_string();
+            } else if let Some(rest) = line.strip_prefix("data:") {
+                let payload = rest.strip_prefix(' ').unwrap_or(rest);
+                self.data.push(payload.to_string());
+            }
+            None
+        }
+
+        pub fn flush(&mut self) -> Option<(String, String)> {
+            if self.data.is_empty() {
+                self.event.clear();
+                return None;
+            }
+            let event = if self.event.is_empty() {
+                "message".to_string()
+            } else {
+                std::mem::take(&mut self.event)
+            };
+            let payload = self.data.join("\n");
+            self.data.clear();
+            Some((event, payload))
+        }
+    }
+
+    struct ParsedUrl<'a> {
+        https: bool,
+        host: &'a str,
+        port: u16,
+        path: &'a str,
+    }
+
+    fn parse_url(url: &str) -> Result<ParsedUrl<'_>, String> {
+        let (https, rest) = if let Some(r) = url.strip_prefix("https://") {
+            (true, r)
+        } else if let Some(r) = url.strip_prefix("http://") {
+            (false, r)
+        } else {
+            return Err("URL must start with http:// or https://".into());
+        };
+        let (authority, path) = match rest.find('/') {
+            Some(idx) => (&rest[..idx], &rest[idx..]),
+            None => (rest, "/"),
+        };
+        let default_port = if https { 443 } else { 80 };
+        let (host, port) = if authority.starts_with('[') {
+            if let Some(end) = authority.find(']') {
+                let h = &authority[1..end];
+                let after = &authority[end + 1..];
+                let p = if let Some(ps) = after.strip_prefix(':') {
+                    ps.parse::<u16>()
+                        .map_err(|_| "Invalid URL port.".to_string())?
+                } else {
+                    default_port
+                };
+                (h, p)
+            } else {
+                return Err("Invalid IPv6 host in URL.".into());
+            }
+        } else if let Some((h, ps)) = authority.rsplit_once(':') {
+            let p = ps
+                .parse::<u16>()
+                .map_err(|_| "Invalid URL port.".to_string())?;
+            (h, p)
+        } else {
+            (authority, default_port)
+        };
+        if host.is_empty() {
+            return Err("URL host is empty.".into());
+        }
+        Ok(ParsedUrl {
+            https,
+            host,
+            port,
+            path,
+        })
+    }
+
+    pub fn get_json(
+        url: &str,
+        headers: &[(&str, &str)],
+        timeout: Duration,
+    ) -> Result<(u16, Vec<u8>), String> {
+        let parsed = parse_url(url)?;
+        if parsed.https {
+            return win::get(&parsed, headers, timeout);
+        }
+        tcp_get(&parsed, headers, timeout)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn stream_lines(
+        method: &str,
+        url: &str,
+        headers: &[(&str, &str)],
+        body: Option<&[u8]>,
+        cancelled: &Arc<AtomicBool>,
+        slot: &Arc<CancelSlot>,
+        idle_timeout: Duration,
+        on_line: &mut dyn FnMut(&str) -> bool,
+    ) -> Result<StreamOutcome, String> {
+        let parsed = parse_url(url)?;
+        if parsed.https {
+            return win::stream(
+                method,
+                &parsed,
+                headers,
+                body,
+                cancelled,
+                slot,
+                idle_timeout,
+                on_line,
+            );
+        }
+        tcp_stream(
+            method,
+            &parsed,
+            headers,
+            body,
+            cancelled,
+            slot,
+            idle_timeout,
+            on_line,
+        )
+    }
+
+    fn connect_tcp(host: &str, port: u16, timeout: Duration) -> Result<TcpStream, String> {
+        let addr = (host, port)
+            .to_socket_addrs()
+            .map_err(|e| format!("Could not resolve {host}:{port}: {e}"))?
+            .next()
+            .ok_or_else(|| format!("No address found for {host}:{port}"))?;
+        TcpStream::connect_timeout(&addr, timeout)
+            .map_err(|e| format!("Could not connect to {host}:{port}: {e}"))
+    }
+
+    fn write_http_request(
+        stream: &mut TcpStream,
+        method: &str,
+        parsed: &ParsedUrl<'_>,
+        headers: &[(&str, &str)],
+        body: Option<&[u8]>,
+    ) -> Result<(), String> {
+        let mut req = format!(
+            "{method} {} HTTP/1.1\r\nHost: {}:{}\r\nConnection: close\r\n",
+            parsed.path, parsed.host, parsed.port
+        );
+        for (k, v) in headers {
+            req.push_str(k);
+            req.push_str(": ");
+            req.push_str(v);
+            req.push_str("\r\n");
+        }
+        if let Some(b) = body {
+            req.push_str(&format!("Content-Length: {}\r\n", b.len()));
+        }
+        req.push_str("\r\n");
+        stream
+            .write_all(req.as_bytes())
+            .map_err(|e| format!("Failed sending HTTP request: {e}"))?;
+        if let Some(b) = body {
+            stream
+                .write_all(b)
+                .map_err(|e| format!("Failed sending HTTP request body: {e}"))?;
+        }
+        Ok(())
+    }
+
+    struct HeaderInfo {
+        status: u16,
+        chunked: bool,
+        content_length: Option<usize>,
+        leftover: Vec<u8>,
+    }
+
+    fn read_headers(
+        stream: &mut TcpStream,
+        cancelled: &AtomicBool,
+        idle_timeout: Duration,
+    ) -> Result<Result<HeaderInfo, StreamOutcome>, String> {
+        let mut buf = Vec::new();
+        let mut tmp = [0u8; 2048];
+        let mut last = Instant::now();
+        let split_at = loop {
+            if cancelled.load(Ordering::SeqCst) {
+                return Ok(Err(StreamOutcome::Cancelled));
+            }
+            match stream.read(&mut tmp) {
+                Ok(0) => {
+                    return Err("Connection closed before HTTP headers arrived.".into());
+                }
+                Ok(n) => {
+                    last = Instant::now();
+                    buf.extend_from_slice(&tmp[..n]);
+                    if let Some(pos) = find_header_end(&buf) {
+                        break pos;
+                    }
+                    if buf.len() > MAX_HEADER_BYTES {
+                        return Err("HTTP response headers exceeded 64 KB.".into());
+                    }
+                }
+                Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
+                    if cancelled.load(Ordering::SeqCst) {
+                        return Ok(Err(StreamOutcome::Cancelled));
+                    }
+                    if last.elapsed() >= idle_timeout {
+                        return Err("Timed out waiting for HTTP response headers.".into());
+                    }
+                }
+                Err(e) => {
+                    if cancelled.load(Ordering::SeqCst) {
+                        return Ok(Err(StreamOutcome::Cancelled));
+                    }
+                    return Err(format!("Failed reading HTTP headers: {e}"));
+                }
+            }
+        };
+
+        let (head_bytes, sep_len) = split_at;
+        let head = String::from_utf8_lossy(&buf[..head_bytes]);
+        let mut lines = head.lines();
+        let status_line = lines.next().unwrap_or_default();
+        let status = status_line
+            .split_whitespace()
+            .nth(1)
+            .and_then(|s| s.parse::<u16>().ok())
+            .ok_or_else(|| "Invalid HTTP status line.".to_string())?;
+
+        let mut chunked = false;
+        let mut content_length = None;
+        for line in lines {
+            if let Some((name, val)) = line.split_once(':') {
+                let name = name.trim();
+                let val = val.trim();
+                if name.eq_ignore_ascii_case("transfer-encoding")
+                    && val.to_ascii_lowercase().contains("chunked")
+                {
+                    chunked = true;
+                } else if name.eq_ignore_ascii_case("content-length") {
+                    content_length = val.parse::<usize>().ok();
+                }
+            }
+        }
+
+        let leftover = buf[head_bytes + sep_len..].to_vec();
+        Ok(Ok(HeaderInfo {
+            status,
+            chunked,
+            content_length,
+            leftover,
+        }))
+    }
+
+    fn find_header_end(buf: &[u8]) -> Option<(usize, usize)> {
+        if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+            return Some((pos, 4));
+        }
+        buf.windows(2)
+            .position(|w| w == b"\n\n")
+            .map(|pos| (pos, 2))
+    }
+
+    struct BufferedTcp<'a> {
+        stream: &'a mut TcpStream,
+        buf: Vec<u8>,
+        pos: usize,
+        cancelled: &'a AtomicBool,
+        idle_timeout: Duration,
+        last_activity: Instant,
+    }
+
+    impl<'a> BufferedTcp<'a> {
+        fn new(
+            stream: &'a mut TcpStream,
+            leftover: Vec<u8>,
+            cancelled: &'a AtomicBool,
+            idle_timeout: Duration,
+        ) -> Self {
+            Self {
+                stream,
+                buf: leftover,
+                pos: 0,
+                cancelled,
+                idle_timeout,
+                last_activity: Instant::now(),
+            }
+        }
+
+        fn fill(&mut self) -> Result<Option<usize>, String> {
+            if self.pos < self.buf.len() {
+                return Ok(Some(self.buf.len() - self.pos));
+            }
+            self.buf.clear();
+            self.pos = 0;
+            let mut tmp = [0u8; 4096];
+            loop {
+                if self.cancelled.load(Ordering::SeqCst) {
+                    return Ok(None);
+                }
+                match self.stream.read(&mut tmp) {
+                    Ok(0) => return Ok(Some(0)),
+                    Ok(n) => {
+                        self.last_activity = Instant::now();
+                        self.buf.extend_from_slice(&tmp[..n]);
+                        return Ok(Some(n));
+                    }
+                    Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
+                        if self.cancelled.load(Ordering::SeqCst) {
+                            return Ok(None);
+                        }
+                        if self.last_activity.elapsed() >= self.idle_timeout {
+                            return Err("HTTP stream timed out without data.".into());
+                        }
+                    }
+                    Err(e) => {
+                        if self.cancelled.load(Ordering::SeqCst) {
+                            return Ok(None);
+                        }
+                        return Err(format!("HTTP read failed: {e}"));
+                    }
+                }
+            }
+        }
+
+        fn read_some(&mut self, max: usize) -> Result<Option<Vec<u8>>, String> {
+            match self.fill()? {
+                None => Ok(None),
+                Some(0) => Ok(Some(Vec::new())),
+                Some(_) => {
+                    let take = (self.buf.len() - self.pos).min(max);
+                    let out = self.buf[self.pos..self.pos + take].to_vec();
+                    self.pos += take;
+                    Ok(Some(out))
+                }
+            }
+        }
+
+        fn read_exact_or_cancel(&mut self, len: usize) -> Result<Option<Vec<u8>>, String> {
+            let mut out = Vec::with_capacity(len.min(64 * 1024));
+            while out.len() < len {
+                match self.read_some(len - out.len())? {
+                    None => return Ok(None),
+                    Some(chunk) if chunk.is_empty() => {
+                        return Err("Unexpected EOF in HTTP body.".into());
+                    }
+                    Some(chunk) => out.extend_from_slice(&chunk),
+                }
+            }
+            Ok(Some(out))
+        }
+
+        fn read_crlf_line(&mut self) -> Result<Option<String>, String> {
+            let mut line = Vec::new();
+            loop {
+                match self.fill()? {
+                    None => return Ok(None),
+                    Some(0) => {
+                        if line.is_empty() {
+                            return Err("Unexpected EOF reading HTTP chunk header.".into());
+                        }
+                        break;
+                    }
+                    Some(_) => {
+                        if let Some(rel) = self.buf[self.pos..].iter().position(|&b| b == b'\n') {
+                            line.extend_from_slice(&self.buf[self.pos..self.pos + rel]);
+                            self.pos += rel + 1;
+                            break;
+                        }
+                        line.extend_from_slice(&self.buf[self.pos..]);
+                        self.pos = self.buf.len();
+                        if line.len() > 4096 {
+                            return Err("Chunked size line too long.".into());
+                        }
+                    }
+                }
+            }
+            Ok(Some(
+                String::from_utf8_lossy(&line)
+                    .trim_end_matches('\r')
+                    .to_string(),
+            ))
+        }
+    }
+
+    fn read_decoded_body(
+        reader: &mut BufferedTcp<'_>,
+        info: &HeaderInfo,
+        max_bytes: usize,
+        mut on_chunk: impl FnMut(&[u8]) -> bool,
+    ) -> Result<StreamOutcome, String> {
+        let mut total = 0usize;
+        if info.chunked {
+            loop {
+                let Some(size_line) = reader.read_crlf_line()? else {
+                    return Ok(StreamOutcome::Cancelled);
+                };
+                let hex = size_line.split(';').next().unwrap_or("").trim();
+                let size = usize::from_str_radix(hex, 16)
+                    .map_err(|_| "Invalid HTTP chunk size.".to_string())?;
+                if size == 0 {
+                    break;
+                }
+                let to_read = size.min(max_bytes.saturating_sub(total));
+                if to_read > 0 {
+                    let Some(bytes) = reader.read_exact_or_cancel(to_read)? else {
+                        return Ok(StreamOutcome::Cancelled);
+                    };
+                    total += bytes.len();
+                    if !on_chunk(&bytes) {
+                        return Ok(StreamOutcome::Completed);
+                    }
+                }
+                if total >= max_bytes {
+                    break;
+                }
+                // Consume trailing \r\n after chunk data.
+                if reader.read_crlf_line()?.is_none() {
+                    return Ok(StreamOutcome::Cancelled);
+                }
+            }
+            Ok(StreamOutcome::Completed)
+        } else if let Some(mut remaining) = info.content_length {
+            remaining = remaining.min(max_bytes);
+            while remaining > 0 {
+                let Some(chunk) = reader.read_some(remaining)? else {
+                    return Ok(StreamOutcome::Cancelled);
+                };
+                if chunk.is_empty() {
+                    break;
+                }
+                remaining -= chunk.len();
+                if !on_chunk(&chunk) {
+                    return Ok(StreamOutcome::Completed);
+                }
+            }
+            Ok(StreamOutcome::Completed)
+        } else {
+            while total < max_bytes {
+                let Some(chunk) = reader.read_some(max_bytes - total)? else {
+                    return Ok(StreamOutcome::Cancelled);
+                };
+                if chunk.is_empty() {
+                    break;
+                }
+                total += chunk.len();
+                if !on_chunk(&chunk) {
+                    return Ok(StreamOutcome::Completed);
+                }
+            }
+            Ok(StreamOutcome::Completed)
+        }
+    }
+
+    fn tcp_get(
+        parsed: &ParsedUrl<'_>,
+        headers: &[(&str, &str)],
+        timeout: Duration,
+    ) -> Result<(u16, Vec<u8>), String> {
+        let mut stream = connect_tcp(parsed.host, parsed.port, timeout)?;
+        let _ = stream.set_read_timeout(Some(Duration::from_millis(150)));
+        let _ = stream.set_write_timeout(Some(timeout));
+        write_http_request(&mut stream, "GET", parsed, headers, None)?;
+        let cancelled = AtomicBool::new(false);
+        let info = match read_headers(&mut stream, &cancelled, timeout)? {
+            Ok(i) => i,
+            Err(_) => return Err("Request cancelled.".into()),
+        };
+        let mut reader = BufferedTcp::new(&mut stream, info.leftover.clone(), &cancelled, timeout);
+        let mut body = Vec::new();
+        read_decoded_body(&mut reader, &info, MAX_JSON_BODY, |chunk| {
+            body.extend_from_slice(chunk);
+            true
+        })?;
+        Ok((info.status, body))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn tcp_stream(
+        method: &str,
+        parsed: &ParsedUrl<'_>,
+        headers: &[(&str, &str)],
+        body: Option<&[u8]>,
+        cancelled: &Arc<AtomicBool>,
+        slot: &Arc<CancelSlot>,
+        idle_timeout: Duration,
+        on_line: &mut dyn FnMut(&str) -> bool,
+    ) -> Result<StreamOutcome, String> {
+        let mut stream = connect_tcp(parsed.host, parsed.port, Duration::from_secs(10))?;
+        let _ = stream.set_read_timeout(Some(Duration::from_millis(150)));
+        let _ = stream.set_write_timeout(Some(Duration::from_secs(15)));
+        if let Ok(cloned) = stream.try_clone() {
+            slot.set_tcp(cloned);
+        }
+
+        let res = (|| -> Result<StreamOutcome, String> {
+            write_http_request(&mut stream, method, parsed, headers, body)?;
+            let info = match read_headers(&mut stream, cancelled, idle_timeout)? {
+                Ok(i) => i,
+                Err(outcome) => return Ok(outcome),
+            };
+            let mut reader =
+                BufferedTcp::new(&mut stream, info.leftover.clone(), cancelled, idle_timeout);
+
+            if !(200..=299).contains(&info.status) {
+                let mut err_body = Vec::new();
+                let _ = read_decoded_body(&mut reader, &info, MAX_ERROR_BODY, |chunk| {
+                    err_body.extend_from_slice(chunk);
+                    true
+                });
+                return Err(format_http_error(info.status, &err_body));
+            }
+
+            let mut line_buf = Vec::new();
+            let mut stopped_early = false;
+            let outcome = read_decoded_body(&mut reader, &info, usize::MAX, |chunk| {
+                for &b in chunk {
+                    if b == b'\n' {
+                        let s = String::from_utf8_lossy(&line_buf);
+                        let trimmed = s.trim_end_matches('\r');
+                        let keep_going = on_line(trimmed);
+                        line_buf.clear();
+                        if !keep_going {
+                            stopped_early = true;
+                            return false;
+                        }
+                    } else if line_buf.len() < MAX_LINE_BYTES {
+                        line_buf.push(b);
+                    }
+                }
+                true
+            })?;
+
+            if outcome == StreamOutcome::Cancelled {
+                return Ok(StreamOutcome::Cancelled);
+            }
+            if !stopped_early && !line_buf.is_empty() {
+                let s = String::from_utf8_lossy(&line_buf);
+                let _ = on_line(s.trim_end_matches('\r'));
+            }
+            Ok(StreamOutcome::Completed)
+        })();
+
+        slot.clear();
+        res
+    }
+
+    pub(super) fn format_http_error(status: u16, body: &[u8]) -> String {
+        let text = String::from_utf8_lossy(body);
+        if let Ok(v) = serde_json::from_str::<Value>(text.trim())
+            && let Some(msg) = v["error"]["message"]
+                .as_str()
+                .or_else(|| v["error"].as_str())
+                .or_else(|| v["message"].as_str())
+                .filter(|s| !s.trim().is_empty())
+        {
+            return format!("HTTP {status}: {}", shorten(msg.trim(), 240));
+        }
+        let cleaned = text.trim();
+        if cleaned.is_empty() {
+            format!("HTTP {status}")
+        } else {
+            format!("HTTP {status}: {}", shorten(cleaned, 240))
+        }
+    }
+
+    #[cfg(windows)]
+    mod win {
+        use super::{
+            CancelSlot, MAX_ERROR_BODY, MAX_JSON_BODY, MAX_LINE_BYTES, ParsedUrl, StreamOutcome,
+            format_http_error,
+        };
+        use std::ffi::{c_int, c_void};
+        use std::io;
+        use std::ptr;
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::time::Duration;
+
+        const WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY: u32 = 4;
+        const WINHTTP_FLAG_SECURE: u32 = 0x0080_0000;
+        const WINHTTP_QUERY_STATUS_CODE: u32 = 19;
+        const WINHTTP_QUERY_FLAG_NUMBER: u32 = 0x2000_0000;
+
+        #[link(name = "winhttp")]
+        unsafe extern "system" {
+            fn WinHttpOpen(
+                agent: *const u16,
+                access_type: u32,
+                proxy: *const u16,
+                proxy_bypass: *const u16,
+                flags: u32,
+            ) -> *mut c_void;
+            pub(super) fn WinHttpCloseHandle(handle: *mut c_void) -> i32;
+            fn WinHttpConnect(
+                session: *mut c_void,
+                server_name: *const u16,
+                server_port: u16,
+                reserved: u32,
+            ) -> *mut c_void;
+            fn WinHttpOpenRequest(
+                connect: *mut c_void,
+                verb: *const u16,
+                object_name: *const u16,
+                version: *const u16,
+                referrer: *const u16,
+                accept_types: *const *const u16,
+                flags: u32,
+            ) -> *mut c_void;
+            fn WinHttpSetTimeouts(
+                handle: *mut c_void,
+                resolve_timeout: c_int,
+                connect_timeout: c_int,
+                send_timeout: c_int,
+                receive_timeout: c_int,
+            ) -> i32;
+            fn WinHttpSendRequest(
+                request: *mut c_void,
+                headers: *const u16,
+                headers_length: u32,
+                optional: *const c_void,
+                optional_length: u32,
+                total_length: u32,
+                context: usize,
+            ) -> i32;
+            fn WinHttpReceiveResponse(request: *mut c_void, reserved: *mut c_void) -> i32;
+            fn WinHttpQueryHeaders(
+                request: *mut c_void,
+                info_level: u32,
+                name: *const u16,
+                buffer: *mut c_void,
+                buffer_length: *mut u32,
+                index: *mut u32,
+            ) -> i32;
+            fn WinHttpReadData(
+                request: *mut c_void,
+                buffer: *mut c_void,
+                bytes_to_read: u32,
+                bytes_read: *mut u32,
+            ) -> i32;
+        }
+
+        struct Handle(*mut c_void);
+        impl Drop for Handle {
+            fn drop(&mut self) {
+                if !self.0.is_null() {
+                    // SAFETY: owned handle closed once on drop.
+                    unsafe { WinHttpCloseHandle(self.0) };
+                }
+            }
+        }
+
+        fn to_wide(s: &str) -> Vec<u16> {
+            s.encode_utf16().chain(std::iter::once(0)).collect()
+        }
+
+        fn format_headers(headers: &[(&str, &str)]) -> Vec<u16> {
+            let mut s = String::new();
+            for (k, v) in headers {
+                s.push_str(k);
+                s.push_str(": ");
+                s.push_str(v);
+                s.push_str("\r\n");
+            }
+            s.encode_utf16().collect()
+        }
+
+        pub fn get(
+            parsed: &ParsedUrl<'_>,
+            headers: &[(&str, &str)],
+            timeout: Duration,
+        ) -> Result<(u16, Vec<u8>), String> {
+            let mut body = Vec::new();
+            let status = send_and_read(
+                "GET",
+                parsed,
+                headers,
+                None,
+                &AtomicBool::new(false),
+                None,
+                timeout,
+                |status, chunk| {
+                    if status >= 300 && body.len() >= MAX_ERROR_BODY {
+                        return false;
+                    }
+                    let cap = if status >= 300 {
+                        MAX_ERROR_BODY
+                    } else {
+                        MAX_JSON_BODY
+                    };
+                    let take = chunk.len().min(cap.saturating_sub(body.len()));
+                    body.extend_from_slice(&chunk[..take]);
+                    body.len() < cap
+                },
+            )?;
+            Ok((status.0, body))
+        }
+
+        #[allow(clippy::too_many_arguments)]
+        pub fn stream(
+            method: &str,
+            parsed: &ParsedUrl<'_>,
+            headers: &[(&str, &str)],
+            body: Option<&[u8]>,
+            cancelled: &Arc<AtomicBool>,
+            slot: &Arc<CancelSlot>,
+            idle_timeout: Duration,
+            on_line: &mut dyn FnMut(&str) -> bool,
+        ) -> Result<StreamOutcome, String> {
+            let mut err_body = Vec::new();
+            let mut line_buf = Vec::new();
+            let mut stopped_early = false;
+            let mut response_status = 0u16;
+
+            let (status, outcome) = send_and_read(
+                method,
+                parsed,
+                headers,
+                body,
+                cancelled.as_ref(),
+                Some(slot),
+                idle_timeout,
+                |status, chunk| {
+                    response_status = status;
+                    if !(200..=299).contains(&status) {
+                        let take = chunk
+                            .len()
+                            .min(MAX_ERROR_BODY.saturating_sub(err_body.len()));
+                        err_body.extend_from_slice(&chunk[..take]);
+                        return err_body.len() < MAX_ERROR_BODY;
+                    }
+                    for &b in chunk {
+                        if b == b'\n' {
+                            let s = String::from_utf8_lossy(&line_buf);
+                            let keep_going = on_line(s.trim_end_matches('\r'));
+                            line_buf.clear();
+                            if !keep_going {
+                                stopped_early = true;
+                                return false;
+                            }
+                        } else if line_buf.len() < MAX_LINE_BYTES {
+                            line_buf.push(b);
+                        }
+                    }
+                    true
+                },
+            )?;
+
+            if outcome == StreamOutcome::Cancelled {
+                return Ok(StreamOutcome::Cancelled);
+            }
+            if !(200..=299).contains(&status) {
+                return Err(format_http_error(status, &err_body));
+            }
+            if !stopped_early && !line_buf.is_empty() {
+                let s = String::from_utf8_lossy(&line_buf);
+                let _ = on_line(s.trim_end_matches('\r'));
+            }
+            Ok(StreamOutcome::Completed)
+        }
+
+        #[allow(clippy::too_many_arguments)]
+        fn send_and_read(
+            method: &str,
+            parsed: &ParsedUrl<'_>,
+            headers: &[(&str, &str)],
+            body: Option<&[u8]>,
+            cancelled: &AtomicBool,
+            slot: Option<&Arc<CancelSlot>>,
+            idle_timeout: Duration,
+            mut on_bytes: impl FnMut(u16, &[u8]) -> bool,
+        ) -> Result<(u16, StreamOutcome), String> {
+            let agent = to_wide("CentralHub/1.0");
+            // SAFETY: WinHTTP session with automatic system proxy detection.
+            let session_raw = unsafe {
+                WinHttpOpen(
+                    agent.as_ptr(),
+                    WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+                    ptr::null(),
+                    ptr::null(),
+                    0,
+                )
+            };
+            if session_raw.is_null() {
+                return Err(format!(
+                    "WinHttpOpen failed: {}",
+                    io::Error::last_os_error()
+                ));
+            }
+            let session = Handle(session_raw);
+
+            let recv_ms = idle_timeout.as_millis().min(i32::MAX as u128) as c_int;
+            // SAFETY: `session.0` is a valid session handle.
+            unsafe { WinHttpSetTimeouts(session.0, 10_000, 10_000, 30_000, recv_ms) };
+
+            let host_w = to_wide(parsed.host);
+            // SAFETY: `host_w` is NUL-terminated.
+            let conn_raw = unsafe { WinHttpConnect(session.0, host_w.as_ptr(), parsed.port, 0) };
+            if conn_raw.is_null() {
+                return Err(format!(
+                    "WinHttpConnect failed: {}",
+                    io::Error::last_os_error()
+                ));
+            }
+            let conn = Handle(conn_raw);
+
+            let verb_w = to_wide(method);
+            let path_w = to_wide(parsed.path);
+            let flags = if parsed.https { WINHTTP_FLAG_SECURE } else { 0 };
+            // SAFETY: valid connection handle and NUL-terminated verb/path strings.
+            let req_raw = unsafe {
+                WinHttpOpenRequest(
+                    conn.0,
+                    verb_w.as_ptr(),
+                    path_w.as_ptr(),
+                    ptr::null(),
+                    ptr::null(),
+                    ptr::null(),
+                    flags,
+                )
+            };
+            if req_raw.is_null() {
+                return Err(format!(
+                    "WinHttpOpenRequest failed: {}",
+                    io::Error::last_os_error()
+                ));
+            }
+            let mut req = Handle(req_raw);
+            if let Some(s) = slot {
+                s.set_winhttp(req_raw);
+            }
+
+            let res = (|| -> Result<(u16, StreamOutcome), String> {
+                let hdr_w = format_headers(headers);
+                let (hdr_ptr, hdr_len) = if hdr_w.is_empty() {
+                    (ptr::null(), 0)
+                } else {
+                    (hdr_w.as_ptr(), hdr_w.len() as u32)
+                };
+                let (opt_ptr, opt_len) = match body {
+                    Some(b) if !b.is_empty() => (b.as_ptr().cast::<c_void>(), b.len() as u32),
+                    _ => (ptr::null(), 0),
+                };
+                // SAFETY: header and body buffers outlive the synchronous send call.
+                let sent = unsafe {
+                    WinHttpSendRequest(req.0, hdr_ptr, hdr_len, opt_ptr, opt_len, opt_len, 0)
+                };
+                if sent == 0 {
+                    if cancelled.load(Ordering::SeqCst) {
+                        return Ok((0, StreamOutcome::Cancelled));
+                    }
+                    return Err(format!(
+                        "HTTPS request failed: {}",
+                        io::Error::last_os_error()
+                    ));
+                }
+
+                // SAFETY: `req.0` was sent successfully.
+                let received = unsafe { WinHttpReceiveResponse(req.0, ptr::null_mut()) };
+                if received == 0 {
+                    if cancelled.load(Ordering::SeqCst) {
+                        return Ok((0, StreamOutcome::Cancelled));
+                    }
+                    return Err(format!(
+                        "HTTPS response failed: {}",
+                        io::Error::last_os_error()
+                    ));
+                }
+
+                let mut status_code: u32 = 0;
+                let mut len: u32 = size_of::<u32>() as u32;
+                // SAFETY: `status_code` is a 4-byte integer buffer matching `len`.
+                let ok = unsafe {
+                    WinHttpQueryHeaders(
+                        req.0,
+                        WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                        ptr::null(),
+                        (&raw mut status_code).cast(),
+                        &raw mut len,
+                        ptr::null_mut(),
+                    )
+                };
+                if ok == 0 {
+                    return Err(format!(
+                        "Could not read HTTP status: {}",
+                        io::Error::last_os_error()
+                    ));
+                }
+                let status = status_code as u16;
+
+                let mut buf = [0u8; 8192];
+                loop {
+                    if cancelled.load(Ordering::SeqCst) {
+                        return Ok((status, StreamOutcome::Cancelled));
+                    }
+                    let mut read_len: u32 = 0;
+                    // SAFETY: `buf` is writable for `buf.len()` bytes.
+                    let ok = unsafe {
+                        WinHttpReadData(
+                            req.0,
+                            buf.as_mut_ptr().cast(),
+                            buf.len() as u32,
+                            &raw mut read_len,
+                        )
+                    };
+                    if ok == 0 {
+                        if cancelled.load(Ordering::SeqCst) {
+                            return Ok((status, StreamOutcome::Cancelled));
+                        }
+                        return Err(format!(
+                            "HTTPS stream read failed: {}",
+                            io::Error::last_os_error()
+                        ));
+                    }
+                    if read_len == 0 {
+                        break;
+                    }
+                    if !on_bytes(status, &buf[..read_len as usize]) {
+                        break;
+                    }
+                }
+                Ok((status, StreamOutcome::Completed))
+            })();
+
+            if let Some(s) = slot {
+                // If `abort()` already took and closed `req.0`, disarm `Handle::drop` so we
+                // never double-close.
+                let still_owned =
+                    s.0.lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .take()
+                        .is_some();
+                if !still_owned {
+                    req.0 = ptr::null_mut();
+                }
+            }
+            res
+        }
+    }
+
+    #[cfg(not(windows))]
+    mod win {
+        use super::{CancelSlot, ParsedUrl, StreamOutcome};
+        use std::sync::Arc;
+        use std::sync::atomic::AtomicBool;
+        use std::time::Duration;
+
+        pub fn get(
+            _parsed: &ParsedUrl<'_>,
+            _headers: &[(&str, &str)],
+            _timeout: Duration,
+        ) -> Result<(u16, Vec<u8>), String> {
+            Err("HTTPS requests via WinHTTP are only supported on Windows.".into())
+        }
+
+        #[allow(clippy::too_many_arguments)]
+        pub fn stream(
+            _method: &str,
+            _parsed: &ParsedUrl<'_>,
+            _headers: &[(&str, &str)],
+            _body: Option<&[u8]>,
+            _cancelled: &Arc<AtomicBool>,
+            _slot: &Arc<CancelSlot>,
+            _idle_timeout: Duration,
+            _on_line: &mut dyn FnMut(&str) -> bool,
+        ) -> Result<StreamOutcome, String> {
+            Err("HTTPS requests via WinHTTP are only supported on Windows.".into())
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn read_test_http_request(stream: &mut TcpStream) -> String {
+        let mut raw = Vec::new();
+        let mut buf = [0u8; 2048];
+        let mut header_end = None;
+        let mut expected_total = None;
+        loop {
+            let n = stream.read(&mut buf).unwrap_or(0);
+            if n == 0 {
+                break;
+            }
+            raw.extend_from_slice(&buf[..n]);
+            if header_end.is_none()
+                && let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n")
+            {
+                let end = pos + 4;
+                header_end = Some(end);
+                let hdr = String::from_utf8_lossy(&raw[..end]);
+                let cl = hdr
+                    .lines()
+                    .find_map(|l| {
+                        let (k, v) = l.split_once(':')?;
+                        k.trim()
+                            .eq_ignore_ascii_case("content-length")
+                            .then(|| v.trim().parse::<usize>().ok())
+                            .flatten()
+                    })
+                    .unwrap_or(0);
+                expected_total = Some(end + cl);
+            }
+            if let Some(total) = expected_total
+                && raw.len() >= total
+            {
+                break;
+            }
+        }
+        String::from_utf8_lossy(&raw).into_owned()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn write_test_http_response(stream: &mut TcpStream, resp: &[u8]) {
+        stream.write_all(resp).unwrap();
+        let _ = stream.flush();
+        let _ = stream.shutdown(std::net::Shutdown::Write);
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+        let mut drain = [0u8; 64];
+        while matches!(stream.read(&mut drain), Ok(n) if n > 0) {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use credentials::{MemoryCredentialStore, save_provider_key};
+    use std::net::TcpListener;
+
+    #[test]
+    fn provider_statuses_reports_masked_keys_and_local_endpoints() {
+        let ollama_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let ollama_addr = ollama_listener.local_addr().unwrap();
+        let freellm_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let freellm_addr = freellm_listener.local_addr().unwrap();
+
+        let ollama_server = std::thread::spawn(move || {
+            for idx in 0..2 {
+                let (mut stream, _) = ollama_listener.accept().unwrap();
+                let _ = http::read_test_http_request(&mut stream);
+                let body = if idx == 0 {
+                    r#"{"version":"0.40.19"}"#
+                } else {
+                    r#"{"models":[{"name":"qwen3:8b"}]}"#
+                };
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                http::write_test_http_response(&mut stream, resp.as_bytes());
+            }
+        });
+
+        let freellm_server = std::thread::spawn(move || {
+            let (mut stream, _) = freellm_listener.accept().unwrap();
+            let _ = http::read_test_http_request(&mut stream);
+            let body = r#"{"data":[{"id":"gemini-2.5-flash"}]}"#;
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            http::write_test_http_response(&mut stream, resp.as_bytes());
+        });
+
+        let store = MemoryCredentialStore::new();
+        save_provider_key(&store, "anthropic", "sk-ant-secret-1234").unwrap();
+        save_provider_key(&store, "freellm", "gw-secret-5678").unwrap();
+
+        let tmp = tempfile::tempdir().unwrap();
+        let roots = crate::extensions::roots::Roots::new(tmp.path().to_path_buf());
+        let ollama_url = format!("http://{ollama_addr}");
+        let freellm_url = format!("http://{freellm_addr}");
+        let statuses = provider_statuses_with(
+            &store,
+            Some(&roots),
+            &ollama_url,
+            None,
+            "http://127.0.0.1:1",
+            &freellm_url,
+        );
+        ollama_server.join().unwrap();
+        freellm_server.join().unwrap();
+
+        let anthropic = statuses.iter().find(|s| s.id == "anthropic").unwrap();
+        assert!(anthropic.configured);
+        assert!(anthropic.available);
+        assert_eq!(anthropic.masked_key.as_deref(), Some("••••1234"));
+
+        let ollama = statuses.iter().find(|s| s.id == "ollama").unwrap();
+        assert!(ollama.available);
+        assert_eq!(ollama.detail.as_deref(), Some("v0.40.19"));
+        assert_eq!(ollama.models, vec!["qwen3:8b"]);
+
+        let freellm = statuses.iter().find(|s| s.id == "freellm").unwrap();
+        assert_eq!(freellm.label, "FreeLLMAPI");
+        assert_eq!(freellm.kind, ProviderKind::Local);
+        assert!(freellm.available);
+        assert!(freellm.configured);
+        assert_eq!(freellm.masked_key.as_deref(), Some("••••5678"));
+        assert_eq!(freellm.detail.as_deref(), Some(freellm_url.as_str()));
+        assert_eq!(freellm.models, vec!["gemini-2.5-flash"]);
+    }
 }

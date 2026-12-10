@@ -1,1 +1,73 @@
-//! Job lifecycle, task board, and the hub tools the orchestrator calls (assign_task, task_status, review_result, merge_task, finish_job). Planned.
+//! Build job orchestrator (T-013): job lifecycle engine, task board, hub tools
+//! (`assign_task`, `task_status`, `review_result`, `merge_task`, `finish_job`), worker
+//! dispatch, Job Object cancellation, and Tauri IPC commands.
+
+pub mod engine;
+pub mod mcp;
+pub mod model;
+pub mod tools;
+
+#[cfg(test)]
+mod tests;
+
+use std::sync::Arc;
+
+use tauri::{AppHandle, Emitter, State};
+
+pub use engine::{
+    EventSink, OrchestratorState, ProviderLauncher, ProviderRegistry, WorkerContext, WorkerLauncher,
+};
+pub use mcp::WorkerMcpGuard;
+pub use model::{
+    AgentState, AgentStatus, Job, JobEvent, JobStatus, StartJobRequest, Task, TaskStatus,
+    WorkerSpec,
+};
+pub use tools::{
+    AssignTaskInput, FinishJobInput, HubToolDefinition, MergeTaskInput, ReviewResultInput,
+    TaskStatusInput, execute_hub_tool, hub_tool_definitions,
+};
+
+/// Tauri event name emitted for every live `JobEvent`.
+pub const JOB_EVENT_NAME: &str = "job-event";
+
+/// Starts a build job in an isolated `hub/job-<id>` branch and streams `job-event` updates.
+#[tauri::command(async)]
+pub fn start_job(
+    app: AppHandle,
+    state: State<'_, OrchestratorState>,
+    request: StartJobRequest,
+) -> Result<Job, String> {
+    let sink: EventSink = Arc::new(move |event| {
+        let _ = app.emit(JOB_EVENT_NAME, &event);
+    });
+    state.create_job(request, sink)
+}
+
+/// Returns the current snapshot of one job.
+#[tauri::command]
+pub fn get_job(state: State<'_, OrchestratorState>, job_id: String) -> Result<Job, String> {
+    state.get_job(&job_id)
+}
+
+/// Returns all jobs tracked in this session, newest first.
+#[tauri::command]
+pub fn list_jobs(state: State<'_, OrchestratorState>) -> Vec<Job> {
+    state.list_jobs()
+}
+
+/// Cancels a job, terminates every running worker's Job Object, and cleans up worktrees
+/// while keeping the reviewable `hub/job-<id>` branch.
+#[tauri::command(async)]
+pub fn cancel_job(state: State<'_, OrchestratorState>, job_id: String) -> Result<Job, String> {
+    state.cancel_job(&job_id)
+}
+
+/// Cancels a single running worker agent inside a job without cancelling the entire job.
+#[tauri::command(async)]
+pub fn cancel_agent(
+    state: State<'_, OrchestratorState>,
+    job_id: String,
+    agent_id: String,
+) -> Result<Job, String> {
+    state.cancel_agent(&job_id, &agent_id)
+}
