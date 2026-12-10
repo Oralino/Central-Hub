@@ -365,6 +365,26 @@ pub fn line_diff(a: &str, b: &str, context: usize) -> Vec<DiffLine> {
     let a: Vec<&str> = a.lines().collect();
     let b: Vec<&str> = b.lines().collect();
     let (n, m) = (a.len(), b.len());
+    // The LCS table is n*m; for very large sections show a plain before/after instead.
+    if n.saturating_mul(m) > 4_000_000 {
+        let mut out: Vec<DiffLine> = a
+            .iter()
+            .take(200)
+            .map(|l| DiffLine {
+                kind: DiffKind::Del,
+                text: l.to_string(),
+            })
+            .collect();
+        out.extend(b.iter().take(200).map(|l| DiffLine {
+            kind: DiffKind::Add,
+            text: l.to_string(),
+        }));
+        out.push(DiffLine {
+            kind: DiffKind::Ctx,
+            text: "… (too long to compare line by line)".into(),
+        });
+        return out;
+    }
     let mut lcs = vec![vec![0u32; m + 1]; n + 1];
     for i in (0..n).rev() {
         for j in (0..m).rev() {

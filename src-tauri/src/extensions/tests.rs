@@ -132,7 +132,10 @@ fn scan_finds_every_kind_from_every_tool() {
         skill.description.as_deref(),
         Some("Use for ALL Streamlit tasks: apps and \"themes\".")
     );
-    assert!(skill.read_only && !skill.can_toggle);
+    assert!(
+        !skill.read_only && skill.can_toggle && skill.enabled,
+        "skills have an off switch (T-008)"
+    );
     assert!(!inv.extensions.iter().any(|x| x.name == "no-skill-md"));
     assert_eq!(find("claudeAi:skill:built-in-browser").tool, Tool::ClaudeAi);
     assert_eq!(
@@ -163,7 +166,11 @@ fn scan_finds_every_kind_from_every_tool() {
         "plugin child follows the plugin"
     );
     assert!(find("antigravity:agent:migrated-settings/engineer").read_only);
-    assert!(find("antigravity:skill:gateway-swarm").read_only);
+    assert!(find("antigravity:skill:gateway-swarm").can_toggle);
+    assert!(
+        find("claudeAi:skill:built-in-browser").read_only,
+        "synced skills stay read-only"
+    );
 
     let codex = inv.tools.iter().find(|t| t.tool == Tool::Codex).unwrap();
     assert!(!codex.installed);
@@ -632,7 +639,7 @@ fn read_only_rows_cannot_be_changed() {
     let e = env();
     for id in [
         "claudeAi:connector:Gmail",
-        "claudeCode:skill:developing-with-streamlit",
+        "claudeAi:skill:built-in-browser",
         "antigravity:mcp:mumo/mumo",
     ] {
         assert!(
@@ -817,4 +824,283 @@ fn real_home_scan_is_read_only_and_round_trips() {
             );
         }
     }
+}
+
+// ---------- T-008: skill and agent off switch, lasting undo, backups ----------
+
+#[test]
+fn skill_off_moves_folder_and_on_moves_it_back() {
+    let e = env();
+    let on = e.home.join(".claude/skills/developing-with-streamlit");
+    let off = e
+        .home
+        .join(".claude/.hub-disabled/skills/developing-with-streamlit");
+    let id = "claudeCode:skill:developing-with-streamlit";
+    let plan = e
+        .state
+        .plan(&Change::SetEnabled {
+            id: id.into(),
+            enabled: false,
+        })
+        .unwrap();
+    assert_eq!(plan.file_label, "Folder to move");
+    assert!(plan.backups.is_empty());
+    assert!(on.exists(), "plan moves nothing");
+    let applied = e.state.apply(&plan.plan_id).unwrap();
+    assert!(!on.exists() && off.join("SKILL.md").is_file());
+    let row = e
+        .state
+        .list()
+        .extensions
+        .into_iter()
+        .find(|x| x.id == id)
+        .unwrap();
+    assert!(!row.enabled && row.can_toggle);
+
+    // Undo moves it back.
+    let undo = e
+        .state
+        .plan(&Change::Undo {
+            change_id: applied.change_id,
+        })
+        .unwrap();
+    e.state.apply(&undo.plan_id).unwrap();
+    assert!(on.join("SKILL.md").is_file() && !off.exists());
+
+    // Off again, then Turn on.
+    let p = e
+        .state
+        .plan(&Change::SetEnabled {
+            id: id.into(),
+            enabled: false,
+        })
+        .unwrap();
+    e.state.apply(&p.plan_id).unwrap();
+    let p = e
+        .state
+        .plan(&Change::SetEnabled {
+            id: id.into(),
+            enabled: true,
+        })
+        .unwrap();
+    e.state.apply(&p.plan_id).unwrap();
+    assert!(on.join("SKILL.md").is_file());
+}
+
+#[test]
+fn agent_and_antigravity_skill_off_switch() {
+    let e = env();
+    let p = e
+        .state
+        .plan(&Change::SetEnabled {
+            id: "claudeCode:agent:engineer".into(),
+            enabled: false,
+        })
+        .unwrap();
+    assert_eq!(p.file_label, "File to move");
+    e.state.apply(&p.plan_id).unwrap();
+    assert!(
+        e.home
+            .join(".claude/.hub-disabled/agents/engineer.md")
+            .is_file()
+    );
+    assert!(!e.home.join(".claude/agents/engineer.md").exists());
+
+    let p = e
+        .state
+        .plan(&Change::SetEnabled {
+            id: "antigravity:skill:gateway-swarm".into(),
+            enabled: false,
+        })
+        .unwrap();
+    e.state.apply(&p.plan_id).unwrap();
+    assert!(
+        e.home
+            .join(".gemini/config/.hub-disabled/skills/gateway-swarm/SKILL.md")
+            .is_file()
+    );
+}
+
+#[test]
+fn move_never_overwrites() {
+    let e = env();
+    let clash = e
+        .home
+        .join(".claude/.hub-disabled/skills/developing-with-streamlit");
+    std::fs::create_dir_all(&clash).unwrap();
+    let err = e
+        .state
+        .plan(&Change::SetEnabled {
+            id: "claudeCode:skill:developing-with-streamlit".into(),
+            enabled: false,
+        })
+        .unwrap_err();
+    assert!(err.contains("won't overwrite"));
+    // Plugin skills and synced skills still can't be moved.
+    for id in [
+        "claudeCode:skill:team-progress/progress",
+        "claudeAi:skill:built-in-browser",
+    ] {
+        assert!(
+            e.state
+                .plan(&Change::SetEnabled {
+                    id: id.into(),
+                    enabled: false
+                })
+                .is_err(),
+            "{id}"
+        );
+    }
+}
+
+#[test]
+fn undo_survives_a_restart() {
+    let e = env();
+    let path = e.home.join(".gemini/config/mcp_config.json");
+    let original = read(&path);
+    let p = e
+        .state
+        .plan(&Change::RemoveMcp {
+            id: "antigravity:mcp:render".into(),
+        })
+        .unwrap();
+    let applied = e.state.apply(&p.plan_id).unwrap();
+    let saved = std::fs::read_to_string(e.state.data_dir.join("undo.json")).unwrap();
+    assert_no_secrets(&saved);
+
+    let restarted = ExtensionsState::new(Roots::new(e.home.clone()), e.state.data_dir.clone());
+    let undo = restarted
+        .plan(&Change::Undo {
+            change_id: applied.change_id,
+        })
+        .unwrap();
+    restarted.apply(&undo.plan_id).unwrap();
+    assert_eq!(read(&path), original);
+}
+
+#[test]
+fn backups_are_listed_and_restore_only_managed_sections() {
+    let e = env();
+    let path = e.home.join(".claude.json");
+    let p = e
+        .state
+        .plan(&Change::RemoveMcp {
+            id: "claudeCode:mcp:3daistudio".into(),
+        })
+        .unwrap();
+    e.state.apply(&p.plan_id).unwrap();
+
+    let files = e.state.backups();
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].file, "~\\.claude.json");
+    let entry = &files[0].entries[0];
+    assert_eq!(entry.label.as_deref(), Some("Removed 3daistudio."));
+    assert!(entry.undoable);
+
+    // Claude Code changes its own state meanwhile; restore must keep that.
+    let mut v = json_of(&path);
+    v["numStartups"] = json!(6);
+    std::fs::write(&path, serde_json::to_vec_pretty(&v).unwrap()).unwrap();
+    assert!(
+        !e.state.backups()[0].entries[0].undoable,
+        "file changed, so no undo"
+    );
+
+    let plan = e
+        .state
+        .plan(&Change::RestoreBackup {
+            backup_id: entry.id.clone(),
+        })
+        .unwrap();
+    assert!(plan.notes.iter().any(|n| n.contains("other settings")));
+    assert_no_secrets(&serde_json::to_string(&plan).unwrap());
+    e.state.apply(&plan.plan_id).unwrap();
+    let v = json_of(&path);
+    assert!(v["mcpServers"]["3daistudio"].is_object(), "server back");
+    assert_eq!(v["numStartups"], json!(6), "Claude Code's own state kept");
+    assert_eq!(
+        e.state.backups()[0].entries.len(),
+        2,
+        "restore took a backup first"
+    );
+}
+
+#[test]
+fn restore_rejects_bad_ids() {
+    let e = env();
+    for id in [
+        "claudeCode/../../x.bak",
+        "claudeCode/..\\x",
+        "codex/a.json.1.bak",
+        "claudeCode/settings.json.bak",
+        "nope",
+    ] {
+        assert!(
+            e.state
+                .plan(&Change::RestoreBackup {
+                    backup_id: id.into()
+                })
+                .is_err(),
+            "{id}"
+        );
+    }
+}
+
+#[test]
+fn review_fixes_undo_records_are_used_once_and_checked() {
+    let e = env();
+    let p = e
+        .state
+        .plan(&Change::SetEnabled {
+            id: "claudeCode:agent:engineer".into(),
+            enabled: false,
+        })
+        .unwrap();
+    let applied = e.state.apply(&p.plan_id).unwrap();
+    let u = e
+        .state
+        .plan(&Change::Undo {
+            change_id: applied.change_id.clone(),
+        })
+        .unwrap();
+    e.state.apply(&u.plan_id).unwrap();
+    assert!(
+        e.state
+            .plan(&Change::Undo {
+                change_id: applied.change_id
+            })
+            .is_err(),
+        "record used once"
+    );
+
+    // A tampered undo.json pointing elsewhere is refused; a corrupt one is kept aside.
+    let undo_path = e.state.data_dir.join("undo.json");
+    let mut v: Value = serde_json::from_slice(&read(&undo_path)).unwrap();
+    let (id, rec) = v.as_object_mut().unwrap().iter_mut().next().unwrap();
+    let id = id.clone();
+    rec["moved"] = json!([e.home.join("elsewhere/a.md"), e.home.join("elsewhere/b.md")]);
+    std::fs::write(&undo_path, serde_json::to_vec(&v).unwrap()).unwrap();
+    let reloaded = ExtensionsState::new(Roots::new(e.home.clone()), e.state.data_dir.clone());
+    assert!(
+        reloaded
+            .plan(&Change::Undo { change_id: id })
+            .unwrap_err()
+            .contains("outside")
+    );
+
+    std::fs::write(&undo_path, b"{ broken").unwrap();
+    let _ = ExtensionsState::new(Roots::new(e.home.clone()), e.state.data_dir.clone());
+    assert!(e.state.data_dir.join("undo.json.bad").is_file());
+}
+
+#[test]
+fn file_move_never_replaces_a_file() {
+    let e = env();
+    let from = e.home.join(".claude/agents/engineer.md");
+    let to = e.home.join(".claude/.hub-disabled/agents/engineer.md");
+    std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+    std::fs::write(&to, b"other").unwrap();
+    assert!(super::moves::do_move(&from, &to, "a", "b").is_err());
+    assert_eq!(read(&to), b"other");
+    assert!(from.is_file());
 }

@@ -3,9 +3,11 @@
 //! through a plan (preview) followed by an explicit apply (backup, then atomic write).
 //! The Tauri commands below are called by `src/extensions/api.ts`.
 
+pub mod backups;
 pub mod jsonfile;
 pub mod mask;
 pub mod model;
+pub mod moves;
 pub mod roots;
 pub mod scan;
 pub mod share;
@@ -17,12 +19,16 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
-use model::{Applied, Change, Inventory, McpForm, Plan, Tool};
+use model::{Applied, BackupFile, Change, Inventory, McpForm, Plan, Tool};
 use roots::Roots;
 use scan::Shares;
 use writer::{Pending, UndoRecord};
 
-/// State held by the app: where things are, pending previews and this session's undo list.
+/// Undo records kept on disk (newest first); older ones drop off.
+const KEEP_UNDO: usize = 100;
+
+/// State held by the app: where things are, pending previews and the undo list
+/// (saved to `undo.json` so Undo survives a restart, T-008).
 pub struct ExtensionsState {
     pub roots: Roots,
     pub data_dir: PathBuf,
@@ -37,11 +43,12 @@ pub struct ExtensionsState {
 impl ExtensionsState {
     pub fn new(roots: Roots, data_dir: PathBuf) -> Self {
         let shares = share::load(&data_dir.join("extensions.json"));
+        let undo = load_undo(&data_dir.join("undo.json"));
         Self {
             roots,
             data_dir,
             plans: Mutex::new(HashMap::new()),
-            undo: Mutex::new(HashMap::new()),
+            undo: Mutex::new(undo),
             shares: Mutex::new(shares),
             apply_lock: Mutex::new(()),
             counter: AtomicU64::new(1),
@@ -73,6 +80,10 @@ impl ExtensionsState {
             Pending {
                 action,
                 created: Instant::now(),
+                consumes: match change {
+                    Change::Undo { change_id } => Some(change_id.clone()),
+                    _ => None,
+                },
             },
         );
         Ok(plan)
@@ -95,14 +106,37 @@ impl ExtensionsState {
             return Err("This preview expired. Preview the change again.".into());
         }
         let (mut applied, rec) = writer::apply(&pending.action, &self.backups_dir(), &self.roots)?;
-        applied.change_id = self.next_id("change");
+        // Change ids must stay unique across restarts, since undo records are saved.
+        applied.change_id = format!("change-{}-{}", writer::now_secs(), self.next_id("n"));
+        let mut undo = self.undo.lock().unwrap();
+        // A used undo record is dropped, so a stale one can't act later; the undo itself
+        // gets a record of its own (which works as redo).
+        let consumed = pending
+            .consumes
+            .as_ref()
+            .is_some_and(|c| undo.remove(c).is_some());
         if let Some(rec) = rec {
-            self.undo
-                .lock()
-                .unwrap()
-                .insert(applied.change_id.clone(), rec);
+            undo.insert(applied.change_id.clone(), rec);
+            if undo.len() > KEEP_UNDO {
+                let mut by_age: Vec<(u64, String)> =
+                    undo.iter().map(|(k, r)| (r.created, k.clone())).collect();
+                by_age.sort();
+                for (_, k) in by_age.iter().take(undo.len() - KEEP_UNDO) {
+                    undo.remove(k);
+                }
+            }
+        }
+        if consumed || applied.undoable {
+            // The change itself is done; a failed save only costs Undo after a restart.
+            let _ = save_undo(&self.data_dir.join("undo.json"), &undo);
         }
         Ok(applied)
+    }
+
+    /// Backups for the Backups dialog (T-008).
+    pub fn backups(&self) -> Vec<BackupFile> {
+        let undo = self.undo.lock().unwrap();
+        backups::list(&self.roots, &self.backups_dir(), &undo)
     }
 
     pub fn discard(&self, plan_id: &str) {
@@ -145,7 +179,35 @@ impl ExtensionsState {
     }
 }
 
+/// A file that doesn't parse is kept as `undo.json.bad` rather than overwritten later.
+fn load_undo(path: &std::path::Path) -> HashMap<String, UndoRecord> {
+    let Ok(bytes) = std::fs::read(path) else {
+        return HashMap::new();
+    };
+    serde_json::from_slice(&bytes).unwrap_or_else(|_| {
+        let _ = std::fs::rename(path, path.with_extension("json.bad"));
+        HashMap::new()
+    })
+}
+
+/// Paths, fingerprints and labels only; written through a temp file.
+fn save_undo(path: &std::path::Path, undo: &HashMap<String, UndoRecord>) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, serde_json::to_vec_pretty(undo)?)?;
+    std::fs::rename(&tmp, path)
+}
+
 // Commands are async so file and process work stays off the UI thread.
+
+#[tauri::command]
+pub async fn list_backups(
+    state: tauri::State<'_, ExtensionsState>,
+) -> Result<Vec<BackupFile>, String> {
+    Ok(state.backups())
+}
 
 #[tauri::command]
 pub async fn list_extensions(

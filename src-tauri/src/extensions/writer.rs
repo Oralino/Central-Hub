@@ -5,7 +5,6 @@
 //! Plugin install and uninstall run the tool's own CLI after backing up its config files.
 
 use std::collections::HashMap;
-use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -41,6 +40,14 @@ pub enum Action {
         sections: Vec<Vec<String>>,
         message: String,
     },
+    /// Moves a skill folder or agent file into or out of `.hub-disabled` (T-008).
+    Move {
+        from: PathBuf,
+        to: PathBuf,
+        from_display: String,
+        to_display: String,
+        message: String,
+    },
     RunCli {
         tool: Tool,
         program: PathBuf,
@@ -55,6 +62,13 @@ impl std::fmt::Debug for Action {
         match self {
             Action::WriteFile { display, .. } => write!(f, "WriteFile({display})"),
             Action::RunCli { program, .. } => write!(f, "RunCli({})", program.display()),
+            Action::Move {
+                from_display,
+                to_display,
+                ..
+            } => {
+                write!(f, "Move({from_display} -> {to_display})")
+            }
         }
     }
 }
@@ -63,10 +77,15 @@ impl std::fmt::Debug for Action {
 pub struct Pending {
     pub action: Action,
     pub created: Instant,
+    /// For an Undo: the change it undoes, whose record is dropped once applied.
+    pub consumes: Option<String>,
 }
 
 /// What Undo needs: the file, its backup, and a fingerprint of what the hub wrote.
 #[derive(Debug, Clone)]
+/// Saved in the hub's app data (`undo.json`) so Undo survives a restart (T-008). Holds paths,
+/// a fingerprint and a label only, never file contents.
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct UndoRecord {
     pub tool: Tool,
     pub path: PathBuf,
@@ -75,6 +94,11 @@ pub struct UndoRecord {
     pub written: Option<(usize, u64)>,
     pub sections: Vec<Vec<String>>,
     pub label: String,
+    /// For a skill or agent move: (where it was, where it went).
+    #[serde(default)]
+    pub moved: Option<(PathBuf, PathBuf)>,
+    #[serde(default)]
+    pub created: u64,
 }
 
 /// Builds the preview and the action for a change. Reads files fresh; writes nothing.
@@ -91,11 +115,17 @@ pub fn plan(
         Change::RemoveMcp { id } => plan_remove(roots, backups_dir, id),
         Change::InstallPlugin { tool, target } => plan_install(roots, backups_dir, *tool, target),
         Change::UninstallPlugin { id } => plan_uninstall(roots, backups_dir, id),
+        Change::RestoreBackup { backup_id } => {
+            super::backups::plan_restore(roots, backups_dir, backup_id)
+        }
         Change::Undo { change_id } => {
             let rec = undo
                 .get(change_id)
-                .ok_or("That change can't be undone any more (the hub was restarted or it was already undone).")?;
-            plan_undo(rec, backups_dir)
+                .ok_or("That change can't be undone any more. Its record has expired; use Backups instead.")?;
+            match &rec.moved {
+                Some((from, to)) => super::moves::plan_move_back(roots, rec, from, to),
+                None => plan_undo(rec, backups_dir, roots),
+            }
         }
     }
 }
@@ -423,7 +453,7 @@ fn rename_in_place(
 // ---------- plans ----------
 
 #[allow(clippy::too_many_arguments)]
-fn file_plan(
+pub(super) fn file_plan(
     title: String,
     tool: Tool,
     doc: &JsonDoc,
@@ -451,6 +481,7 @@ fn file_plan(
     };
     let plan = Plan {
         plan_id: String::new(),
+        file_label: "File to change".into(),
         title,
         subtitle: subtitle(tool),
         files: vec![display.clone()],
@@ -620,6 +651,11 @@ fn plan_set_enabled(
                 vec![path(&["plugins", name])],
                 format!("{done} {name}."),
             ))
+        }
+        (Tool::ClaudeCode, "skill" | "agent") | (Tool::Antigravity, "skill")
+            if !name.contains('/') =>
+        {
+            super::moves::plan_toggle(roots, id, enabled)
         }
         _ => Err(if tool == Tool::Codex || tool == Tool::ClaudeAi {
             read_only_msg(tool)
@@ -820,6 +856,7 @@ fn cli_plan(
     );
     let plan = Plan {
         plan_id: String::new(),
+        file_label: "File to change".into(),
         title,
         subtitle: format!("{} does this itself; the hub runs its command.", tool.label()),
         files: files.iter().map(|p| roots.display(p)).collect(),
@@ -881,7 +918,26 @@ fn plan_uninstall(roots: &Roots, backups_dir: &Path, id: &str) -> Result<(Plan, 
     )
 }
 
-fn plan_undo(rec: &UndoRecord, backups_dir: &Path) -> Result<(Plan, Action), String> {
+fn plan_undo(
+    rec: &UndoRecord,
+    backups_dir: &Path,
+    roots: &Roots,
+) -> Result<(Plan, Action), String> {
+    // Undo records are read from disk: only act on files the hub writes.
+    let known = super::backups::managed_files(roots)
+        .into_iter()
+        .map(|(_, p, _)| p)
+        .chain([roots.claude_installed_plugins()])
+        .any(|p| p == rec.path);
+    let backup_ok = rec
+        .backup
+        .as_ref()
+        .is_none_or(|b| b.starts_with(backups_dir));
+    if !known || !backup_ok {
+        return Err(
+            "This undo record points outside the files the hub manages, so it was ignored.".into(),
+        );
+    }
     let current = read_opt(&rec.path)?;
     if fingerprint(current.as_deref()) != rec.written {
         let hint = rec
@@ -914,6 +970,7 @@ fn plan_undo(rec: &UndoRecord, backups_dir: &Path) -> Result<(Plan, Action), Str
     }
     let plan = Plan {
         plan_id: String::new(),
+        file_label: "File to change".into(),
         title: format!("Undo: {}", rec.label),
         subtitle: "Restores the file as it was before the hub changed it.".into(),
         files: vec![rec.display.clone()],
@@ -953,12 +1010,22 @@ fn read_opt(p: &Path) -> Result<Option<Vec<u8>>, String> {
 }
 
 /// Length and hash of file contents, to tell whether a file is still what the hub wrote.
+/// FNV-1a, so the value stays the same across builds: undo records are saved to disk (T-008).
 pub fn fingerprint(b: Option<&[u8]>) -> Option<(usize, u64)> {
     b.map(|b| {
-        let mut h = std::collections::hash_map::DefaultHasher::new();
-        b.hash(&mut h);
-        (b.len(), h.finish())
+        let h = b.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, &x| {
+            (h ^ u64::from(x)).wrapping_mul(0x0000_0100_0000_01b3)
+        });
+        (b.len(), h)
     })
+}
+
+/// Seconds since 1970, for undo records.
+pub fn now_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }
 
 /// `<backups>/<tool>/<file name>.<stamp>.bak`
@@ -1137,12 +1204,43 @@ pub fn apply(
                 written: fingerprint(new_bytes.as_deref()),
                 sections: sections.clone(),
                 label: message.clone(),
+                moved: None,
+                created: now_secs(),
             };
             Ok((
                 Applied {
                     change_id: String::new(),
                     message: message.clone(),
                     backups,
+                    undoable: true,
+                },
+                Some(rec),
+            ))
+        }
+        Action::Move {
+            from,
+            to,
+            from_display,
+            to_display,
+            message,
+        } => {
+            super::moves::do_move(from, to, from_display, to_display)?;
+            let rec = UndoRecord {
+                tool: super::moves::tool_of(roots, to),
+                path: to.clone(),
+                display: to_display.clone(),
+                backup: None,
+                written: None,
+                sections: Vec::new(),
+                label: message.clone(),
+                moved: Some((from.clone(), to.clone())),
+                created: now_secs(),
+            };
+            Ok((
+                Applied {
+                    change_id: String::new(),
+                    message: message.clone(),
+                    backups: Vec::new(),
                     undoable: true,
                 },
                 Some(rec),

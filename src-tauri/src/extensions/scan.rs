@@ -15,13 +15,6 @@ use super::roots::{PARKED_KEY, Roots};
 /// Hub sharing settings: extension id -> worker tools it is passed to.
 pub type Shares = BTreeMap<String, Vec<Tool>>;
 
-const SKILL_REASON_CC: &str =
-    "Claude Code has no off switch for skills. Use Show in folder to change or remove it.";
-const AGENT_REASON_CC: &str =
-    "Claude Code has no off switch for agents. Use Show in folder to change or remove it.";
-const SKILL_REASON_AGY: &str =
-    "Antigravity has no off switch for single skills. Use Show in folder to change or remove it.";
-
 /// Scans every tool and applies the hub's sharing settings.
 pub fn scan(roots: &Roots, shares: &Shares) -> Inventory {
     let mut warnings = Vec::new();
@@ -313,23 +306,23 @@ fn scan_claude(roots: &Roots, exts: &mut Vec<Extension>, warnings: &mut Vec<Stri
         }
     }
 
-    // Skills and agents in ~/.claude.
-    for (dir, name, desc, path) in skill_dirs(&roots.claude_dir().join("skills")) {
-        if name == "synced" {
-            continue;
+    // Skills and agents in ~/.claude, plus turned-off ones in ~/.claude/.hub-disabled (T-008).
+    for (base, enabled) in [(roots.claude_dir(), true), (roots.claude_disabled(), false)] {
+        for (dir, name, desc, path) in skill_dirs(&base.join("skills")) {
+            if name == "synced" && enabled {
+                continue;
+            }
+            let mut e = Extension::new(
+                format!("claudeCode:skill:{name}"),
+                name,
+                Kind::Skill,
+                Tool::ClaudeCode,
+                roots.display(&path),
+            );
+            e.description = desc;
+            toggleable(&mut e, enabled, dir);
+            exts.push(e);
         }
-        let mut e = Extension::new(
-            format!("claudeCode:skill:{name}"),
-            name,
-            Kind::Skill,
-            Tool::ClaudeCode,
-            roots.display(&path),
-        );
-        e.description = desc;
-        e.read_only_reason = Some(SKILL_REASON_CC.into());
-        e.reveal = Some(dir);
-        e.can_reveal = true;
-        exts.push(e);
     }
     let synced = roots.claude_dir().join("skills").join("synced");
     for bucket in subdirs(&synced) {
@@ -349,23 +342,33 @@ fn scan_claude(roots: &Roots, exts: &mut Vec<Extension>, warnings: &mut Vec<Stri
             exts.push(e);
         }
     }
-    for (path, name, desc, model) in agent_files(&roots.claude_dir().join("agents")) {
-        let mut e = Extension::new(
-            format!("claudeCode:agent:{name}"),
-            name,
-            Kind::Agent,
-            Tool::ClaudeCode,
-            roots.display(&path),
-        );
-        e.description = desc;
-        if let Some(m) = model {
-            e.provides.push(format!("Model: {m}"));
+    for (base, enabled) in [(roots.claude_dir(), true), (roots.claude_disabled(), false)] {
+        for (path, name, desc, model) in agent_files(&base.join("agents")) {
+            let mut e = Extension::new(
+                format!("claudeCode:agent:{name}"),
+                name,
+                Kind::Agent,
+                Tool::ClaudeCode,
+                roots.display(&path),
+            );
+            e.description = desc;
+            if let Some(m) = model {
+                e.provides.push(format!("Model: {m}"));
+            }
+            toggleable(&mut e, enabled, path);
+            exts.push(e);
         }
-        e.read_only_reason = Some(AGENT_REASON_CC.into());
-        e.reveal = Some(path);
-        e.can_reveal = true;
-        exts.push(e);
     }
+}
+
+/// Skills and agents can be turned off by moving them to `.hub-disabled` (T-008, moves.rs).
+fn toggleable(e: &mut Extension, enabled: bool, reveal: PathBuf) {
+    e.enabled = enabled;
+    e.read_only = false;
+    e.read_only_reason = None;
+    e.can_toggle = true;
+    e.reveal = Some(reveal);
+    e.can_reveal = true;
 }
 
 fn scan_antigravity(roots: &Roots, exts: &mut Vec<Extension>, warnings: &mut Vec<String>) {
@@ -445,19 +448,19 @@ fn scan_antigravity(roots: &Roots, exts: &mut Vec<Extension>, warnings: &mut Vec
         e.can_reveal = true;
         exts.push(e);
     }
-    for (dir, name, desc, path) in skill_dirs(&roots.gemini_config().join("skills")) {
-        let mut e = Extension::new(
-            format!("antigravity:skill:{name}"),
-            name,
-            Kind::Skill,
-            Tool::Antigravity,
-            roots.display(&path),
-        );
-        e.description = desc;
-        e.read_only_reason = Some(SKILL_REASON_AGY.into());
-        e.reveal = Some(dir);
-        e.can_reveal = true;
-        exts.push(e);
+    for (base, enabled) in [(roots.gemini_config(), true), (roots.agy_disabled(), false)] {
+        for (dir, name, desc, path) in skill_dirs(&base.join("skills")) {
+            let mut e = Extension::new(
+                format!("antigravity:skill:{name}"),
+                name,
+                Kind::Skill,
+                Tool::Antigravity,
+                roots.display(&path),
+            );
+            e.description = desc;
+            toggleable(&mut e, enabled, dir);
+            exts.push(e);
+        }
     }
 }
 

@@ -29,6 +29,7 @@ pub fn run() {
             extensions::discard_plan,
             extensions::set_shared,
             extensions::reveal_extension,
+            extensions::list_backups,
         ])
         .on_window_event(memory::on_window_event)
         .run(tauri::generate_context!())

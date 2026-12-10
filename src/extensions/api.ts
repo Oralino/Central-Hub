@@ -99,7 +99,9 @@ export type Change =
   | { op: "removeMcp"; id: string }
   | { op: "installPlugin"; tool: Tool; target: string }
   | { op: "uninstallPlugin"; id: string }
-  | { op: "undo"; changeId: string };
+  | { op: "undo"; changeId: string }
+  /** Restores the hub-managed sections of a config file from one of its backups (T-008). */
+  | { op: "restoreBackup"; backupId: string };
 
 export interface DiffLine {
   kind: "add" | "del" | "ctx";
@@ -108,6 +110,8 @@ export interface DiffLine {
 
 export interface Plan {
   planId: string;
+  /** Label above `files`: "File to change", "Folder to move" or "File to move" */
+  fileLabel: string;
   /** Dialog title, e.g. "Turn off gateway" */
   title: string;
   /** One line under the title, e.g. "Antigravity reads this file on its next start." */
@@ -131,6 +135,26 @@ export interface Applied {
   undoable: boolean;
 }
 
+/** One backup of a config file (T-008). */
+export interface BackupEntry {
+  /** Pass to `{ op: "restoreBackup", backupId }` */
+  id: string;
+  /** What the hub changed right after taking this backup, when known ("Turned off gateway.") */
+  label: string | null;
+  /** When the backup was taken, Unix seconds */
+  time: number;
+  /** True while Undo for that change is still possible (the file is as the hub left it) */
+  undoable: boolean;
+}
+
+/** Backups of one config file, newest first. */
+export interface BackupFile {
+  tool: Tool;
+  /** Display path of the config file, home as ~ */
+  file: string;
+  entries: BackupEntry[];
+}
+
 export const listExtensions = () => invoke<Inventory>("list_extensions");
 export const getMcpForm = (id: string) => invoke<McpForm>("get_mcp_form", { id });
 export const planChange = (change: Change) => invoke<Plan>("plan_change", { change });
@@ -138,6 +162,7 @@ export const applyChange = (planId: string) => invoke<Applied>("apply_change", {
 export const discardPlan = (planId: string) => invoke<void>("discard_plan", { planId });
 /** Hub's own setting; not a write to another tool, so no preview. */
 export const setShared = (id: string, tools: Tool[]) => invoke<void>("set_shared", { id, tools });
+export const listBackups = () => invoke<BackupFile[]>("list_backups");
 export const revealExtension = (id: string) => invoke<void>("reveal_extension", { id });
 
 /** Errors from the core arrive as plain strings written for the owner. */

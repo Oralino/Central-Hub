@@ -45,7 +45,7 @@ export default function PreviewDialog({
 
         {plan.files.length > 0 && (
           <div className="mt-3">
-            <div className="text-[11px] text-fg-muted">File to change</div>
+            <div className="text-[11px] text-fg-muted">{plan.fileLabel}</div>
             {plan.files.map((f) => (
               <div key={f} className="font-mono text-[11px] break-all">
                 {f}

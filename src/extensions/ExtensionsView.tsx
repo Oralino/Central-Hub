@@ -2,10 +2,11 @@
 // across the installed tools, with search, filters, details and previewed writes.
 // Shown by App.tsx; all data goes through client.ts (real commands or the dev mock).
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { IconPlus, IconRefresh, IconSearch } from "@tabler/icons-react";
+import { IconHistory, IconPlus, IconRefresh, IconSearch } from "@tabler/icons-react";
 import type { Applied, Change, Extension, Inventory, Kind, Plan, Tool } from "./api";
 import { errorText } from "./api";
 import { api } from "./client";
+import BackupsDialog from "./BackupsDialog";
 import DetailsPanel from "./DetailsPanel";
 import ExtensionRow, { type RowAction } from "./ExtensionRow";
 import McpFormDialog, { type FormMode } from "./McpFormDialog";
@@ -40,6 +41,7 @@ export default function ExtensionsView() {
   const [tool, setTool] = useState<Tool | "all">("all");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [plan, setPlan] = useState<Plan | null>(null);
+  const [backupsOpen, setBackupsOpen] = useState(false);
   const [form, setForm] = useState<FormMode | null>(null);
   const [toast, setToast] = useState<{ text: string; changeId: string | null } | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -143,6 +145,13 @@ export default function ExtensionsView() {
     <main className="relative flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-page">
       <header className="flex h-11 shrink-0 items-center gap-1 border-b border-line px-3.5">
         <h1 className="flex-1 text-[15px] font-medium">Extensions</h1>
+        <button
+          className="rounded-lg p-1.5 text-fg-2 hover:bg-hover"
+          aria-label="Backups"
+          onClick={() => setBackupsOpen(true)}
+        >
+          <IconHistory size={16} aria-hidden="true" />
+        </button>
         <button className="rounded-lg p-1.5 text-fg-2 hover:bg-hover" aria-label="Rescan" onClick={load}>
           <IconRefresh size={16} aria-hidden="true" />
         </button>
@@ -275,6 +284,15 @@ export default function ExtensionsView() {
       )}
 
       {plan && <PreviewDialog plan={plan} onCancel={() => setPlan(null)} onApplied={onApplied} />}
+      {backupsOpen && (
+        <BackupsDialog
+          onClose={() => setBackupsOpen(false)}
+          onPlan={(p) => {
+            setBackupsOpen(false);
+            setPlan(p);
+          }}
+        />
+      )}
       {form && (
         <McpFormDialog
           mode={form}
