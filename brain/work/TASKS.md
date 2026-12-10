@@ -10,5 +10,4 @@ Index of open and in-progress tickets. Closed ones: [DONE.md](DONE.md). Template
 - [T-002 Draft DESIGN.md with UI mockups](tickets/open/T-002-design.md)
 
 ## Owner
-- (owner) Choose the app name and create the GitHub repo.
 - (owner) Set default cost/token limits per job.

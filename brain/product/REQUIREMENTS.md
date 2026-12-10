@@ -35,6 +35,7 @@ Raw-model workers (Ollama, Strata, and any API model) do coding work through a h
 - Antigravity: drive the app itself rather than swapping in the Gemini API.
 - OpenAI/Codex included as an optional provider.
 - Every UI design step gets a visual mockup shown to the owner first.
+- App name: Central Hub. Repo: https://github.com/Oralino/Central-Hub (public).
 
 ## Out of scope (for now)
 - Mac/Linux.
@@ -49,6 +50,5 @@ Raw-model workers (Ollama, Strata, and any API model) do coding work through a h
 - Usage totals per job match the providers' reported token counts.
 
 ## TBD
-- App name and GitHub repo.
 - Default cost/token limits per job.
 - Whether `AGENTS.md` (Codex convention) is passed to non-Claude workers, and how.
