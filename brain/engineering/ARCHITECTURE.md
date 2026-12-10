@@ -5,7 +5,7 @@ Owns: stack, layout, modules, data flow, platform facts, known limits. What it m
 Status: scaffolded (T-001). Built: layout shell (`src/`), design tokens, the provider event contract and mock provider (`src-tauri/src/providers/`), the Extensions tab (T-005: `src-tauri/src/extensions/`, `src/extensions/`), and the sidebar's imported projects and chats (T-009: `src-tauri/src/chats/`, `src/chats/`). Other modules are placeholders. Update this file as code lands.
 
 ## Stack
-- **Tauri 2**: Rust core (`src-tauri/`) plus a web UI (`src/`) rendered by Windows' built-in WebView2. Chosen over Electron for RAM (target: idle hub under ~80 MB).
+- **Tauri 2**: Rust core (`src-tauri/`) plus a web UI (`src/`) rendered by Windows' built-in WebView2. Chosen over Electron for RAM (target: idle hub under 90 MB; was 80 MB until T-009).
 - **UI**: React 19 + TypeScript + Tailwind CSS v4 (`@tailwindcss/vite`; tokens in `src/styles.css` via `@theme`, no `tailwind.config`) + Tabler icons (`@tabler/icons-react`), built with Vite (owner decision 2026-12-09; chosen over Svelte for its library ecosystem and agent familiarity; RAM cost is small since WebView2 dominates).
 - **SQLite reader**: `rusqlite` (bundled) for reading Antigravity's chat index (T-009).
 - **Storage**: TBD (recommended: SQLite via `rusqlite` for jobs, events and usage; JSON files for presets).
@@ -72,6 +72,7 @@ src/              UI: roster editor, job runner, live progress, usage
 
 ## Known limits and open questions
 - **Idle RAM** (T-006, release build, empty shell): 79 MB private working set for the whole app visible (7 processes), 66 MB minimized; runs vary by about 2 MB, so it sits right at the 80 MB target. The Rust process is about 4 MB private; the rest is WebView2. Working-set totals (about 350 MB) double-count memory WebView2 shares between processes, so the target uses private working set. Kept: `src-tauri/src/memory.rs` (WebView2 low memory target while minimized). Removed at the owner's request: browser flags that saved 12 MB by turning off WebView2's update checks, sync, crash reporting and pings and running its network service in-process. Rejected: `--disable-gpu`.
+- **Idle RAM after T-009** (2026-12-10, release build, window visible, 3 runs each): `main` at 276a653 measured 79.7–80.2 MB. With the real sidebar it measured 85.5–87.3 MB. About 2.5 MB of that is the Rust process after scanning 477 session files (allocator high-water), and about 3.5 MB is one WebView2 helper process rendering the filled tree. The page's JS heap grew only 0.5 MB. The owner raised the target to 90 MB (2026-12-10).
 - Each Claude Code worker is its own Node process (roughly 150-300 MB while running); worker count drives total RAM more than the hub does.
 - Local models through Claude Code need its prompt to fit their context window; `CLAUDE_CODE_SIMPLE=1` (3 tools) is the fallback for 32K windows, which limits what those workers can do.
 - Codex CLI: confirm flags and auth once installed. The Extensions tab reads Codex's MCP servers but doesn't write them yet.

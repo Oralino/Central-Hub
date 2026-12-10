@@ -52,5 +52,5 @@ Add a section when a ticket closes with a decision worth explaining.
 
 **Likely questions.**
 - *Does the hub change other tools' history?* No. Both scanners only read, and the SQLite files are opened with `SQLITE_OPEN_READ_ONLY`.
-- *Why not watch the folders for changes?* A file watcher costs RAM and handles all the time, against an 80 MB budget. A cached rescan takes milliseconds, so Refresh (and later, rescanning on focus) is cheaper.
+- *Why not watch the folders for changes?* A file watcher costs RAM and handles all the time, against a 90 MB budget. A cached rescan takes milliseconds, so Refresh (and later, rescanning on focus) is cheaper.
 - *Where does Codex fit?* `ChatsState::list` has the slot. Codex keeps sessions in `~/.codex/sessions/`; it isn't installed here, so it shows as not installed and has no scanner yet.
