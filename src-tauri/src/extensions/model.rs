@@ -187,13 +187,35 @@ pub struct McpSpec {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(tag = "op", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Change {
-    SetEnabled { id: String, enabled: bool },
-    AddMcp { tool: Tool, spec: McpSpec },
-    EditMcp { id: String, spec: McpSpec },
-    RemoveMcp { id: String },
-    InstallPlugin { tool: Tool, target: String },
-    UninstallPlugin { id: String },
-    Undo { change_id: String },
+    SetEnabled {
+        id: String,
+        enabled: bool,
+    },
+    AddMcp {
+        tool: Tool,
+        spec: McpSpec,
+    },
+    EditMcp {
+        id: String,
+        spec: McpSpec,
+    },
+    RemoveMcp {
+        id: String,
+    },
+    InstallPlugin {
+        tool: Tool,
+        target: String,
+    },
+    UninstallPlugin {
+        id: String,
+    },
+    Undo {
+        change_id: String,
+    },
+    /// Restores the hub-managed sections of a config file from a backup (T-008).
+    RestoreBackup {
+        backup_id: String,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -215,6 +237,8 @@ pub struct DiffLine {
 #[serde(rename_all = "camelCase")]
 pub struct Plan {
     pub plan_id: String,
+    /// "File to change", "Folder to move" or "File to move".
+    pub file_label: String,
     pub title: String,
     pub subtitle: String,
     pub files: Vec<String>,
@@ -222,6 +246,25 @@ pub struct Plan {
     pub command: Option<String>,
     pub backups: Vec<String>,
     pub notes: Vec<String>,
+}
+
+/// One backup in the Backups dialog (T-008).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupEntry {
+    pub id: String,
+    pub label: Option<String>,
+    pub time: u64,
+    pub undoable: bool,
+}
+
+/// Backups of one config file, newest first.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupFile {
+    pub tool: Tool,
+    pub file: String,
+    pub entries: Vec<BackupEntry>,
 }
 
 #[derive(Debug, Clone, Serialize)]

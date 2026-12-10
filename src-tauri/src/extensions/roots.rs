@@ -7,6 +7,10 @@ use std::path::{Path, PathBuf};
 /// Claude Code has no off switch for user MCP servers; the owner chose this (2026-12-09).
 pub const PARKED_KEY: &str = "centralHubParkedMcpServers";
 
+/// Folder name, beside each tool's skills and agents, for turned-off ones. Neither tool loads
+/// anything from it: both read only direct children of `skills/` and files in `agents/`.
+pub const DISABLED_DIR: &str = ".hub-disabled";
+
 #[derive(Debug, Clone)]
 pub struct Roots {
     pub home: PathBuf,
@@ -37,6 +41,13 @@ impl Roots {
         self.claude_dir()
             .join("plugins")
             .join("installed_plugins.json")
+    }
+    /// Where turned-off skills and agents go (owner decision 2026-12-09, T-008).
+    pub fn claude_disabled(&self) -> PathBuf {
+        self.claude_dir().join(DISABLED_DIR)
+    }
+    pub fn agy_disabled(&self) -> PathBuf {
+        self.gemini_config().join(DISABLED_DIR)
     }
     pub fn gemini_config(&self) -> PathBuf {
         self.home.join(".gemini").join("config")
