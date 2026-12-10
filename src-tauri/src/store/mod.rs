@@ -2,7 +2,8 @@
 //! (`settings.json`) under `<app data>` (T-012).
 //!
 //! Writes go through a temp file, fsync, atomic rename, and read-back verification.
-//! Corrupt files are quarantined to `*.bad` and replaced in memory with safe defaults.
+//! Corrupt files are quarantined to `<name>.<unix ms>.bad` (earlier copies are kept) and
+//! replaced in memory with safe defaults. Unknown fields are ignored, not quarantined.
 
 pub mod io;
 pub mod model;
@@ -23,7 +24,7 @@ const SETTINGS_FILE_NAME: &str = "settings.json";
 const ROSTERS_FILE_VERSION: u32 = 1;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 struct RostersFile {
     version: u32,
     presets: Vec<RosterPreset>,
@@ -117,6 +118,7 @@ impl StoreState {
             );
         }
         let clean = validate_roster(&preset)?;
+        model::check_roster_secrets(&clean)?;
         refuse_if_blocked(&self.rosters_blocked)?;
 
         let mut guard = self

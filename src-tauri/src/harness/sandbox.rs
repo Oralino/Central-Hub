@@ -622,7 +622,8 @@ impl WorktreeSandbox {
         let running =
             process::start(cmd, parser, limits).map_err(|e| SandboxError::Io(e.to_string()))?;
         let (events, task_cancel) = running.into_parts();
-        cancel.register(task_cancel);
+        // Removed when this command returns, so hooks do not pile up command after command.
+        let _cancel_hook = cancel.register_scoped(task_cancel);
 
         let mut stdout = String::new();
         let mut first_line = true;

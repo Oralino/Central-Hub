@@ -1,5 +1,6 @@
 // Usage tab (T-015): token totals, API-billed spend, account quota meters, and
 // per-provider horizontal bars. Plan, quota, local, and API-billed usage are never combined.
+import { useLatestRequest } from "../components/useLatestRequest";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { IconRefresh } from "@tabler/icons-react";
 import type {
@@ -276,33 +277,46 @@ export default function UsageView() {
     return () => clearTimeout(timer);
   }, [toast]);
 
-  const loadSummary = useCallback(async (target: UsagePeriod) => {
-    setLoadingSummary(true);
-    setSummaryError(null);
-    try {
-      const next = await api.getUsageSummary(target);
-      setSummary(next);
-    } catch (e) {
-      setSummaryError(errorText(e));
-    } finally {
-      setLoadingSummary(false);
-    }
-  }, []);
+  // Only the newest load of each kind may update the view (quick period switches).
+  const beginSummary = useLatestRequest();
+  const beginQuotas = useLatestRequest();
 
-  const loadQuotas = useCallback(async (notify: boolean) => {
-    setRefreshingQuotas(true);
-    setQuotaError(null);
-    try {
-      const next = await api.getProviderQuotas();
-      setQuotas(next);
-      setCheckedAt(new Date());
-      if (notify) setToast("Provider quotas refreshed.");
-    } catch (e) {
-      setQuotaError(errorText(e));
-    } finally {
-      setRefreshingQuotas(false);
-    }
-  }, []);
+  const loadSummary = useCallback(
+    async (target: UsagePeriod) => {
+      const current = beginSummary();
+      setLoadingSummary(true);
+      setSummaryError(null);
+      try {
+        const next = await api.getUsageSummary(target);
+        if (current()) setSummary(next);
+      } catch (e) {
+        if (current()) setSummaryError(errorText(e));
+      } finally {
+        if (current()) setLoadingSummary(false);
+      }
+    },
+    [beginSummary],
+  );
+
+  const loadQuotas = useCallback(
+    async (notify: boolean) => {
+      const current = beginQuotas();
+      setRefreshingQuotas(true);
+      setQuotaError(null);
+      try {
+        const next = await api.getProviderQuotas();
+        if (!current()) return;
+        setQuotas(next);
+        setCheckedAt(new Date());
+        if (notify) setToast("Provider quotas refreshed.");
+      } catch (e) {
+        if (current()) setQuotaError(errorText(e));
+      } finally {
+        if (current()) setRefreshingQuotas(false);
+      }
+    },
+    [beginQuotas],
+  );
 
   useEffect(() => {
     loadSummary(period);
@@ -414,7 +428,7 @@ export default function UsageView() {
             onClick={() => loadQuotas(true)}
             className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-line-strong px-2.5 text-[12px] text-fg transition-colors duration-120 hover:bg-hover"
           >
-            <IconRefresh size={14} className={refreshingQuotas ? "animate-spin" : ""} aria-hidden="true" />
+            <IconRefresh size={14} className={refreshingQuotas ? "animate-spin motion-reduce:animate-none" : ""} aria-hidden="true" />
             Refresh quotas
           </button>
         </div>

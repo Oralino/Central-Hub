@@ -46,16 +46,67 @@ pub fn write_atomic_verified(path: &Path, bytes: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
-/// Moves a corrupt store file aside as `<name>.bad` so it is preserved for inspection
-/// without blocking startup or subsequent saves.
+/// Moves a corrupt store file aside as `<name>.<unix ms>.bad` so it is preserved for
+/// inspection without blocking startup or later saves. Called by `load_json_or_recover`.
+/// The timestamp (plus a counter on a clash) keeps every earlier `.bad` copy instead of
+/// overwriting it.
 pub fn quarantine_corrupt(path: &Path) {
     let Some(name) = path.file_name() else {
         return;
     };
-    let mut bad_name = name.to_os_string();
-    bad_name.push(".bad");
-    let bad_path = path.with_file_name(bad_name);
-    let _ = std::fs::rename(path, bad_path);
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    for n in 0..100u32 {
+        let mut bad_name = name.to_os_string();
+        if n == 0 {
+            bad_name.push(format!(".{stamp}.bad"));
+        } else {
+            bad_name.push(format!(".{stamp}-{n}.bad"));
+        }
+        let bad_path = path.with_file_name(bad_name);
+        if bad_path.exists() {
+            continue;
+        }
+        let _ = std::fs::rename(path, bad_path);
+        prune_bad_copies(path, name);
+        return;
+    }
+}
+
+/// How many quarantined copies of one store file are kept.
+const MAX_BAD_COPIES: usize = 5;
+
+/// Deletes all but the newest `MAX_BAD_COPIES` `<name>.<stamp>.bad` files next to `path`,
+/// so repeated corruption can't fill the data folder. Called by `quarantine_corrupt`.
+fn prune_bad_copies(path: &Path, name: &std::ffi::OsStr) {
+    let Some(dir) = path.parent() else { return };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let prefix = format!("{}.", name.to_string_lossy());
+    let mut copies: Vec<(std::time::SystemTime, std::path::PathBuf)> = entries
+        .filter_map(Result::ok)
+        .filter(|e| {
+            let n = e.file_name().to_string_lossy().to_string();
+            n.starts_with(&prefix) && n.ends_with(".bad")
+        })
+        .map(|e| {
+            let modified = e
+                .metadata()
+                .and_then(|m| m.modified())
+                .unwrap_or(std::time::UNIX_EPOCH);
+            (modified, e.path())
+        })
+        .collect();
+    if copies.len() <= MAX_BAD_COPIES {
+        return;
+    }
+    copies.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
+    for (_, old) in copies.into_iter().skip(MAX_BAD_COPIES) {
+        let _ = std::fs::remove_file(old);
+    }
 }
 
 /// Loads and validates a JSON file. `Ok(None)` when the file does not exist or is

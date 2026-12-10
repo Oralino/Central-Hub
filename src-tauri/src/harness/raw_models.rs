@@ -40,14 +40,15 @@ fn post_json(
     }
     let flag = Arc::new(AtomicBool::new(false));
     let slot = Arc::new(CancelSlot::default());
-    {
+    // Dropped when the request returns, so hooks do not pile up turn after turn.
+    let _cancel_hook = {
         let flag = Arc::clone(&flag);
         let slot = Arc::clone(&slot);
-        cancel.register(Box::new(move || {
+        cancel.register_scoped(Box::new(move || {
             flag.store(true, Ordering::SeqCst);
             slot.abort();
-        }));
-    }
+        }))
+    };
 
     let payload = body.to_string().into_bytes();
     let mut text = String::new();
@@ -211,14 +212,15 @@ fn post_stream(
     }
     let flag = Arc::new(AtomicBool::new(false));
     let slot = Arc::new(CancelSlot::default());
-    {
+    // Dropped when the request returns, so hooks do not pile up turn after turn.
+    let _cancel_hook = {
         let flag = Arc::clone(&flag);
         let slot = Arc::clone(&slot);
-        cancel.register(Box::new(move || {
+        cancel.register_scoped(Box::new(move || {
             flag.store(true, Ordering::SeqCst);
             slot.abort();
-        }));
-    }
+        }))
+    };
     let payload = body.to_string().into_bytes();
     let mut feed = crate::providers::http::SseFeed::default();
     let mut acc = MessageAccumulator::default();
@@ -561,6 +563,8 @@ pub struct OpenAiCompatRawModel {
     bearer: Option<SecretString>,
     model: String,
     cancel: CancelToken,
+    /// Ollama only: context window to request through the native `/api/chat`.
+    ollama_num_ctx: Option<u32>,
 }
 
 impl OpenAiCompatRawModel {
@@ -577,7 +581,16 @@ impl OpenAiCompatRawModel {
             bearer,
             model,
             cancel,
+            ollama_num_ctx: None,
         }
+    }
+
+    /// Ollama only: with `Some(n)` requests go to the native `/api/chat` with
+    /// `options.num_ctx = n` (the `/v1` endpoint ignores `num_ctx`, checked against
+    /// Ollama 0.40). Set by `launchers` from Settings; `None` keeps `/v1/chat/completions`.
+    pub fn with_ollama_context(mut self, num_ctx: Option<u32>) -> Self {
+        self.ollama_num_ctx = num_ctx;
+        self
     }
 }
 
@@ -591,6 +604,14 @@ impl RawModel for OpenAiCompatRawModel {
         messages: &[HarnessMessage],
         tools: &[ToolDefinition],
     ) -> Result<ModelStep, String> {
+        if let Some(num_ctx) = self.ollama_num_ctx {
+            let root = self.base_url.trim_end_matches('/');
+            let root = root.strip_suffix("/v1").unwrap_or(root);
+            let body = ollama_native_body(&self.model, messages, tools, num_ctx);
+            let headers = [("content-type", "application/json")];
+            let resp = post_json(&format!("{root}/api/chat"), &headers, &body, &self.cancel)?;
+            return parse_openai_response(&ollama_native_to_openai(&resp)?);
+        }
         let body = openai_request_body(&self.model, messages, tools);
         let url = format!("{}/chat/completions", self.base_url.trim_end_matches('/'));
         let auth = self
@@ -667,6 +688,61 @@ pub fn openai_request_body(
         );
     }
     body
+}
+
+/// Builds an Ollama native `/api/chat` body from the OpenAI one: tool-call arguments as
+/// JSON objects instead of strings, `tool_name` on tool results, and `options.num_ctx`.
+/// Used by `OpenAiCompatRawModel::next_step` when an Ollama context window is set.
+pub fn ollama_native_body(
+    model: &str,
+    messages: &[HarnessMessage],
+    tools: &[ToolDefinition],
+    num_ctx: u32,
+) -> Value {
+    let mut body = openai_request_body(model, messages, tools);
+    if let Some(msgs) = body.get_mut("messages").and_then(Value::as_array_mut) {
+        for (msg, src) in msgs.iter_mut().zip(messages) {
+            if let Some(calls) = msg.get_mut("tool_calls").and_then(Value::as_array_mut) {
+                for call in calls {
+                    if let Some(args) = call.pointer_mut("/function/arguments")
+                        && let Some(text) = args.as_str()
+                    {
+                        *args =
+                            serde_json::from_str(text).unwrap_or_else(|_| json!({ "_raw": text }));
+                    }
+                }
+            }
+            if msg.get("content").is_some_and(Value::is_null) {
+                msg["content"] = Value::String(String::new());
+            }
+            if let HarnessMessage::Tool { name, .. } = src {
+                msg["tool_name"] = Value::String(name.clone());
+            }
+        }
+    }
+    body["options"] = json!({ "num_ctx": num_ctx });
+    body
+}
+
+/// Reshapes an Ollama native `/api/chat` reply into the chat-completions shape so
+/// `parse_openai_response` handles both (token counts from `prompt_eval_count` and
+/// `eval_count`, `done_reason` as `finish_reason`).
+pub fn ollama_native_to_openai(resp: &Value) -> Result<Value, String> {
+    if let Some(err) = resp.get("error").and_then(Value::as_str) {
+        return Err(shorten(err, 400));
+    }
+    let message = resp.get("message").ok_or("Ollama reply has no message")?;
+    let count = |k: &str| resp.get(k).and_then(Value::as_u64).unwrap_or(0);
+    Ok(json!({
+        "choices": [{
+            "message": message,
+            "finish_reason": resp.get("done_reason").cloned().unwrap_or(Value::Null),
+        }],
+        "usage": {
+            "prompt_tokens": count("prompt_eval_count"),
+            "completion_tokens": count("eval_count"),
+        },
+    }))
 }
 
 /// Turns a chat-completions response into a `ModelStep`. Unparseable tool `arguments` become
@@ -1163,5 +1239,51 @@ mod tests {
             OpenAiCompatRawModel::new("http://127.0.0.1:9/v1".into(), None, "m".into(), cancel);
         let err = model.next_step(&[], &[]).unwrap_err();
         assert_eq!(err, "cancelled");
+    }
+
+    #[test]
+    fn ollama_native_body_sets_num_ctx_and_object_arguments() {
+        let msgs = vec![
+            HarnessMessage::User {
+                content: "go".into(),
+            },
+            HarnessMessage::Assistant {
+                text: None,
+                tool_calls: vec![tool_call("c1")],
+                provider_content: None,
+            },
+            tool_msg("c1", false),
+        ];
+        let body = ollama_native_body("qwen", &msgs, &harness_tool_definitions(), 32_768);
+        assert_eq!(body["options"]["num_ctx"], 32_768);
+        assert_eq!(body["stream"], false);
+        assert_eq!(
+            body["messages"][1]["tool_calls"][0]["function"]["arguments"],
+            json!({ "path": "a.txt" })
+        );
+        assert_eq!(body["messages"][1]["content"], "");
+        assert_eq!(body["messages"][2]["tool_name"], "read_file");
+        assert!(body["tools"].as_array().is_some_and(|t| !t.is_empty()));
+    }
+
+    #[test]
+    fn ollama_native_reply_maps_to_a_model_step() {
+        let reply = json!({
+            "message": { "role": "assistant", "content": "",
+                "tool_calls": [{ "function": { "name": "read_file", "arguments": { "path": "x" } } }] },
+            "done_reason": "stop", "prompt_eval_count": 120, "eval_count": 7
+        });
+        let step = parse_openai_response(&ollama_native_to_openai(&reply).unwrap()).unwrap();
+        match step {
+            ModelStep::ToolCalls { calls, usage, .. } => {
+                assert_eq!(calls[0].id, "call_0");
+                assert_eq!(calls[0].arguments, json!({ "path": "x" }));
+                let u = usage.unwrap();
+                assert_eq!((u.input_tokens, u.output_tokens), (120, 7));
+            }
+            other => panic!("unexpected step {other:?}"),
+        }
+        let err = ollama_native_to_openai(&json!({ "error": "model not found" })).unwrap_err();
+        assert_eq!(err, "model not found");
     }
 }

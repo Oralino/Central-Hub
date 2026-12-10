@@ -85,6 +85,8 @@ pub struct WorkerSettings {
     pub cost_limit_usd: Option<f64>,
     /// Settings > Job limits > max runtime per worker; `None` means no limit.
     pub max_minutes: Option<u64>,
+    /// Settings > Ollama context window for hub tool-loop workers; `None` keeps Ollama's.
+    pub ollama_context: Option<u32>,
 }
 
 /// Reads the current `WorkerSettings` (installed by lib.rs from the settings store).
@@ -198,7 +200,18 @@ impl RealLauncher {
                     cancel.clone(),
                 )))
             }
-            Backend::Ollama => compat(&ollama::normalize_base_url(None), None),
+            Backend::Ollama => Ok(Arc::new(
+                OpenAiCompatRawModel::new(
+                    format!(
+                        "{}/v1",
+                        ollama::normalize_base_url(None).trim_end_matches('/')
+                    ),
+                    None,
+                    model.clone(),
+                    cancel.clone(),
+                )
+                .with_ollama_context((self.mode)().ollama_context),
+            )),
             Backend::FreeLlm => compat(&freellm::normalize_base_url(None), Some("freellm")),
             // The URL Strata reports for this PC; its default when that can't be read.
             Backend::Strata => {

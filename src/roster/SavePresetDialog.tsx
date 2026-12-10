@@ -1,4 +1,5 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useDialogFocus } from "../components/useDialogFocus";
 import { IconX } from "@tabler/icons-react";
 import { slugifyId, type AgentSpec, type RosterPreset } from "./api";
 
@@ -49,14 +50,9 @@ export function SavePresetDialog({
     setError(null);
   }, [open, activePreset, canUpdate]);
 
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
+  // Focus trap, Escape to close, focus back to the opener on close.
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useDialogFocus(open, dialogRef, onClose);
 
   if (!open) return null;
 
@@ -84,7 +80,8 @@ export function SavePresetDialog({
       }}
     >
       <div
-        className="w-full max-w-[420px] overflow-hidden rounded-xl border border-line-strong bg-raised shadow-[0_8px_24px_rgb(0_0_0/0.24)]"
+        ref={dialogRef}
+        className="w-full max-w-[420px] overflow-hidden rounded-xl border border-line-strong bg-raised shadow-[0_8px_24px_rgb(0_0_0/0.12)]"
         role="dialog"
         aria-modal="true"
         aria-labelledby="save-preset-title"
@@ -161,7 +158,11 @@ export function SavePresetDialog({
             <span className="font-mono">rosters.json</span>.
           </div>
 
-          {error && <p className="text-[12px] text-danger">{error}</p>}
+          {error && (
+            <p role="alert" className="text-[12px] text-danger">
+              {error}
+            </p>
+          )}
 
           <div className="flex items-center justify-end gap-2 border-t border-line pt-3">
             <button

@@ -30,6 +30,9 @@ export interface JobsViewProps {
   limitConfig?: JobLimitConfig;
   onOpenSettings?: () => void;
   onRunningCountChange?: (count: number) => void;
+  /** False while another view is shown; JobsView stays mounted so logs and live updates
+   * survive leaving the tab (App keeps it mounted and hidden). */
+  visible?: boolean;
 }
 
 interface LogEntry {
@@ -178,6 +181,7 @@ export default function JobsView({
   limitConfig,
   onOpenSettings,
   onRunningCountChange,
+  visible = true,
 }: JobsViewProps) {
   const [jobs, setJobs] = useState<Job[]>([]);
   const [loading, setLoading] = useState(true);
@@ -392,10 +396,17 @@ export default function JobsView({
       }
     }
 
-    api.onJobEvent(handleEvent).then((fn) => {
-      if (disposed) fn();
-      else unlisten = fn;
-    });
+    api
+      .onJobEvent(handleEvent)
+      .then((fn) => {
+        if (disposed) fn();
+        else unlisten = fn;
+      })
+      .catch((err) => {
+        if (disposed) return;
+        const why = err instanceof Error ? err.message : String(err);
+        setActionError(`Live job updates are unavailable (${why}). Reopen the app to retry.`);
+      });
 
     return () => {
       disposed = true;
@@ -431,7 +442,7 @@ export default function JobsView({
   useEffect(() => {
     const el = logBoxRef.current;
     if (el) el.scrollTop = el.scrollHeight;
-  }, [filteredLogs.length, activeJob?.id, selectedAgentId]);
+  }, [filteredLogs.length, activeJob?.id, selectedAgentId, visible]);
 
   function openNewJobDialog(goal = "", folder: string | null = null) {
     setPrefillGoal(goal);
@@ -889,23 +900,25 @@ export default function JobsView({
                 const isStopping = stoppingAgents.has(agent.id);
 
                 return (
+                  // The row is not itself a button: the filter toggle and Stop are sibling
+                  // buttons (a button inside role="button" is invalid for screen readers).
                   <div
                     key={agent.id}
                     onClick={() => toggleAgentFilter(agent.id)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") {
-                        e.preventDefault();
-                        toggleAgentFilter(agent.id);
-                      }
-                    }}
-                    role="button"
-                    tabIndex={0}
-                    aria-pressed={isSelected}
                     className={`flex cursor-pointer items-start justify-between gap-2 px-3 py-2 transition-colors ${
                       isSelected ? "bg-selected" : "hover:bg-hover"
                     }`}
                   >
-                    <div className="min-w-0 flex-1">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        toggleAgentFilter(agent.id);
+                      }}
+                      aria-pressed={isSelected}
+                      aria-label={`Show only ${agent.role}'s log`}
+                      className="min-w-0 flex-1 rounded-sm text-left"
+                    >
                       <div className="flex items-center gap-1.5">
                         <span
                           className={`size-[7px] shrink-0 rounded-full ${dot.dotClass}`}
@@ -923,7 +936,7 @@ export default function JobsView({
                       <div className="mt-0.5 truncate pl-3.5 text-[11px] text-fg-muted">
                         {currentTask ? currentTask.title : dot.label}
                       </div>
-                    </div>
+                    </button>
 
                     {canStop && (
                       <button

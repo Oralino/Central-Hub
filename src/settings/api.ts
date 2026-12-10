@@ -15,6 +15,8 @@ export interface AppSettings {
   workerPermissions: WorkerPermissions;
   /** Longest one worker may run, in minutes; null = no limit. */
   workerMaxMinutes: number | null;
+  /** Context window (tokens) for hub workers on Ollama; null = Ollama's own default. */
+  ollamaContextTokens: number | null;
 }
 
 export interface ProviderStatus {

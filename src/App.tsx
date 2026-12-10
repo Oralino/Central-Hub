@@ -61,6 +61,8 @@ export default function App() {
     if (chat?.folder) setLastFolder(chat.folder);
   }, [chat]);
 
+  // Theme on start; job limits again on each visit to Jobs (they change in Settings).
+  const refreshSettings = view === "jobs";
   useEffect(() => {
     let alive = true;
     settingsApi
@@ -76,7 +78,7 @@ export default function App() {
     return () => {
       alive = false;
     };
-  }, [view]);
+  }, [refreshSettings]);
 
   useEffect(() => {
     if (view !== "jobs") return;
@@ -107,20 +109,24 @@ export default function App() {
         onSelect={setChat}
         runningJobsCount={runningJobsCount}
       />
-      {view === "chat" ? (
-        <>
-          <ChatView chat={chat} defaultFolder={lastFolder} onOpenChat={setChat} />
-          <ContextPanel />
-        </>
-      ) : view === "jobs" ? (
+      {/* Jobs stays mounted (hidden) so its logs, live listener and the sidebar's running
+          count survive switching tabs; `contents` keeps it a direct grid cell when shown. */}
+      <div className={view === "jobs" ? "contents" : "hidden"}>
         <JobsView
           rosters={rosters}
           projectFolders={projectFolders}
           limitConfig={limitConfig}
           onOpenSettings={() => setView("settings")}
           onRunningCountChange={setRunningJobsCount}
+          visible={view === "jobs"}
         />
-      ) : view === "roster" ? (
+      </div>
+      {view === "chat" ? (
+        <>
+          <ChatView chat={chat} defaultFolder={lastFolder} onOpenChat={setChat} />
+          <ContextPanel />
+        </>
+      ) : view === "jobs" ? null : view === "roster" ? (
         <RosterView />
       ) : view === "extensions" ? (
         <ExtensionsView />

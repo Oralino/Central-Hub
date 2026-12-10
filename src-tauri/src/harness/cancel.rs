@@ -2,14 +2,32 @@
 //! Registering a `RunningTask` cancel closure ensures cancelling a token immediately
 //! terminates every underlying Windows Job Object.
 
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, Weak};
 
 type CancelHook = Box<dyn Fn() + Send>;
 
 struct Inner {
     cancelled: AtomicBool,
-    hooks: Mutex<Vec<CancelHook>>,
+    next_id: AtomicU64,
+    hooks: Mutex<Vec<(u64, CancelHook)>>,
+}
+
+/// Removes a hook added with `CancelToken::register_scoped` when dropped, so per-request
+/// and per-command hooks do not pile up on a long-lived worker token (uncapped tool loops).
+#[must_use = "dropping the guard removes the cancel hook at once"]
+pub struct CancelGuard {
+    inner: Weak<Inner>,
+    id: Option<u64>,
+}
+
+impl Drop for CancelGuard {
+    fn drop(&mut self) {
+        if let (Some(id), Some(inner)) = (self.id, self.inner.upgrade()) {
+            let mut guard = inner.hooks.lock().unwrap_or_else(|e| e.into_inner());
+            guard.retain(|(hook_id, _)| *hook_id != id);
+        }
+    }
 }
 
 /// Thread-safe cancellation handle that fans out immediately to registered child hooks.
@@ -29,6 +47,7 @@ impl CancelToken {
         Self {
             inner: Arc::new(Inner {
                 cancelled: AtomicBool::new(false),
+                next_id: AtomicU64::new(0),
                 hooks: Mutex::new(Vec::new()),
             }),
         }
@@ -38,16 +57,40 @@ impl CancelToken {
         self.inner.cancelled.load(Ordering::SeqCst)
     }
 
-    /// Registers a cancel callback. If this token is already cancelled, the callback runs
-    /// immediately instead of being stored.
+    /// Registers a cancel callback for the token's whole life. If this token is already
+    /// cancelled, the callback runs immediately instead of being stored.
     pub fn register(&self, hook: CancelHook) {
+        std::mem::forget(self.register_scoped(hook));
+    }
+
+    /// Registers a cancel callback that stays only while the returned guard lives. Used by
+    /// `raw_models` (one hook per HTTP request) and `sandbox` (one per command). If the
+    /// token is already cancelled, the callback runs immediately.
+    pub fn register_scoped(&self, hook: CancelHook) -> CancelGuard {
         let mut guard = self.inner.hooks.lock().unwrap_or_else(|e| e.into_inner());
         if self.inner.cancelled.load(Ordering::SeqCst) {
             drop(guard);
             hook();
-            return;
+            return CancelGuard {
+                inner: Weak::new(),
+                id: None,
+            };
         }
-        guard.push(hook);
+        let id = self.inner.next_id.fetch_add(1, Ordering::Relaxed);
+        guard.push((id, hook));
+        CancelGuard {
+            inner: Arc::downgrade(&self.inner),
+            id: Some(id),
+        }
+    }
+
+    #[cfg(test)]
+    fn hook_count(&self) -> usize {
+        self.inner
+            .hooks
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .len()
     }
 
     /// Creates a child token cancelled automatically when `self` is cancelled, while
@@ -66,7 +109,7 @@ impl CancelToken {
             self.inner.cancelled.store(true, Ordering::SeqCst);
             std::mem::take(&mut *guard)
         };
-        for hook in hooks {
+        for (_, hook) in hooks {
             hook();
         }
     }
@@ -102,5 +145,27 @@ mod tests {
             c2.fetch_add(1, Ordering::SeqCst);
         }));
         assert_eq!(count.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn scoped_hooks_are_removed_when_the_guard_drops() {
+        let token = CancelToken::new();
+        let count = Arc::new(AtomicUsize::new(0));
+        for _ in 0..100 {
+            let c = Arc::clone(&count);
+            let _guard = token.register_scoped(Box::new(move || {
+                c.fetch_add(1, Ordering::SeqCst);
+            }));
+        }
+        assert_eq!(token.hook_count(), 0);
+
+        let c = Arc::clone(&count);
+        let live = token.register_scoped(Box::new(move || {
+            c.fetch_add(1, Ordering::SeqCst);
+        }));
+        assert_eq!(token.hook_count(), 1);
+        token.cancel();
+        assert_eq!(count.load(Ordering::SeqCst), 1);
+        drop(live); // dropping after cancel is a no-op
     }
 }

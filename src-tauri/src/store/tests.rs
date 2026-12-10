@@ -101,6 +101,7 @@ fn wire_serialization_uses_camel_case() {
         token_limit: Some(250_000),
         worker_permissions: Default::default(),
         worker_max_minutes: None,
+        ollama_context_tokens: None,
     };
     let val = serde_json::to_value(&settings).unwrap();
     assert_eq!(val["theme"], "dark");
@@ -172,6 +173,7 @@ fn settings_round_trip_persistence() {
         token_limit: Some(1_000_000),
         worker_permissions: Default::default(),
         worker_max_minutes: None,
+        ollama_context_tokens: None,
     };
     let saved = store.save_settings(custom.clone()).unwrap();
     assert_eq!(saved, custom);
@@ -187,6 +189,7 @@ fn settings_round_trip_persistence() {
         token_limit: None,
         worker_permissions: Default::default(),
         worker_max_minutes: None,
+        ollama_context_tokens: None,
     };
     reloaded.save_settings(cleared.clone()).unwrap();
     let reloaded2 = StoreState::new(dir.path().to_path_buf());
@@ -261,7 +264,7 @@ fn roster_validation_errors() {
 
     // Secret-like values in text fields.
     bad = sample_preset("p4", "Valid");
-    bad.agents[0].model = "sk-ant-api03-secretvalue".to_string();
+    bad.agents[0].model = "sk-ant-api03-secretvalue123".to_string();
     assert!(store.save_roster(bad).is_err());
 
     bad = sample_preset("p5", "Bearer secret-token");
@@ -280,6 +283,7 @@ fn settings_validation_errors() {
             token_limit: None,
             worker_permissions: Default::default(),
             worker_max_minutes: None,
+            ollama_context_tokens: None,
         };
         assert!(
             store.save_settings(s).is_err(),
@@ -293,6 +297,7 @@ fn settings_validation_errors() {
         token_limit: Some(0),
         worker_permissions: Default::default(),
         worker_max_minutes: None,
+        ollama_context_tokens: None,
     };
     assert!(store.save_settings(zero_tokens).is_err());
 
@@ -302,36 +307,42 @@ fn settings_validation_errors() {
 }
 
 #[test]
-fn unknown_secret_fields_are_rejected_by_deserialization() {
-    let bad_settings = r#"{ "theme": "dark", "apiKey": "sk-secret" }"#;
-    assert!(serde_json::from_str::<AppSettings>(bad_settings).is_err());
+fn unknown_fields_are_ignored_and_never_saved() {
+    let settings: AppSettings =
+        serde_json::from_str(r#"{ "theme": "dark", "apiKey": "sk-secret", "futureFlag": 3 }"#)
+            .unwrap();
+    assert_eq!(settings.theme, ThemeMode::Dark);
+    let saved = serde_json::to_string(&settings).unwrap();
+    assert!(!saved.contains("apiKey") && !saved.contains("sk-secret"));
 
-    let bad_agent = r#"{
-        "id": "a1",
-        "role": "Worker",
-        "provider": "openAi",
-        "model": "gpt-5",
-        "harness": "native",
-        "count": 1,
-        "secret": "do-not-store"
-    }"#;
-    assert!(serde_json::from_str::<AgentSpec>(bad_agent).is_err());
+    let agent: AgentSpec = serde_json::from_str(
+        r#"{ "id": "a1", "role": "Worker", "provider": "openAi", "model": "gpt-5",
+             "harness": "native", "count": 1, "secret": "do-not-store" }"#,
+    )
+    .unwrap();
+    assert!(
+        !serde_json::to_string(&agent)
+            .unwrap()
+            .contains("do-not-store")
+    );
+}
 
-    let bad_roster = r#"{
-        "id": "r1",
-        "name": "Team",
-        "agents": [],
-        "builtIn": false,
-        "token": "abc"
-    }"#;
-    assert!(serde_json::from_str::<RosterPreset>(bad_roster).is_err());
+/// Lists the quarantined `<file>.<stamp>.bad` copies of `file` in `dir`.
+fn bad_copies(dir: &std::path::Path, file: &str) -> Vec<std::path::PathBuf> {
+    std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| {
+            let n = p.file_name().unwrap().to_string_lossy().to_string();
+            n.starts_with(&format!("{file}.")) && n.ends_with(".bad")
+        })
+        .collect()
 }
 
 #[test]
 fn corrupt_rosters_file_is_quarantined_and_recovered() {
     let dir = TempDir::new().unwrap();
     let rosters_path = dir.path().join("rosters.json");
-    let bad_path = dir.path().join("rosters.json.bad");
 
     // Case 1: malformed JSON.
     std::fs::write(&rosters_path, b"{ not valid json").unwrap();
@@ -339,10 +350,9 @@ fn corrupt_rosters_file_is_quarantined_and_recovered() {
     assert_eq!(store.list_rosters().len(), 1);
     assert_eq!(store.list_rosters()[0].id, DEFAULT_ROSTER_ID);
     assert!(!rosters_path.exists());
-    assert!(bad_path.is_file());
+    assert_eq!(bad_copies(dir.path(), "rosters.json").len(), 1);
 
-    // Case 2: unknown secret field in on-disk file.
-    std::fs::remove_file(&bad_path).unwrap();
+    // Case 2: an unknown field (e.g. from a newer app version) is ignored, not quarantined.
     std::fs::write(
         &rosters_path,
         br#"{"version":1,"presets":[],"apiKey":"sk-123"}"#,
@@ -350,10 +360,10 @@ fn corrupt_rosters_file_is_quarantined_and_recovered() {
     .unwrap();
     let store = StoreState::new(dir.path().to_path_buf());
     assert_eq!(store.list_rosters().len(), 1);
-    assert!(bad_path.is_file());
+    assert!(rosters_path.is_file());
+    assert_eq!(bad_copies(dir.path(), "rosters.json").len(), 1);
 
-    // Case 3: domain validation failure (count: 99) in on-disk file.
-    std::fs::remove_file(&bad_path).unwrap();
+    // Case 3: domain validation failure (count: 99); the earlier .bad copy is kept.
     std::fs::write(
         &rosters_path,
         br#"{"version":1,"presets":[{"id":"r1","name":"Bad","builtIn":false,"agents":[{"id":"a1","role":"Coder","provider":"ollama","model":"m","harness":"native","count":99}]}]}"#,
@@ -361,7 +371,7 @@ fn corrupt_rosters_file_is_quarantined_and_recovered() {
     .unwrap();
     let store = StoreState::new(dir.path().to_path_buf());
     assert_eq!(store.list_rosters().len(), 1);
-    assert!(bad_path.is_file());
+    assert_eq!(bad_copies(dir.path(), "rosters.json").len(), 2);
 
     // Subsequent save works cleanly after recovery.
     store
@@ -375,24 +385,21 @@ fn corrupt_rosters_file_is_quarantined_and_recovered() {
 fn corrupt_settings_file_is_quarantined_and_recovered() {
     let dir = TempDir::new().unwrap();
     let settings_path = dir.path().join("settings.json");
-    let bad_path = dir.path().join("settings.json.bad");
 
     // Case 1: malformed JSON.
     std::fs::write(&settings_path, b"not-json").unwrap();
     let store = StoreState::new(dir.path().to_path_buf());
     assert_eq!(store.get_settings(), AppSettings::default());
     assert!(!settings_path.exists());
-    assert!(bad_path.is_file());
+    assert_eq!(bad_copies(dir.path(), "settings.json").len(), 1);
 
-    // Case 2: unknown secret field.
-    std::fs::remove_file(&bad_path).unwrap();
+    // Case 2: unknown field from a newer version: the known settings still load.
     std::fs::write(&settings_path, br#"{"theme":"dark","apiKey":"sk-secret"}"#).unwrap();
     let store = StoreState::new(dir.path().to_path_buf());
-    assert_eq!(store.get_settings(), AppSettings::default());
-    assert!(bad_path.is_file());
+    assert_eq!(store.get_settings().theme, ThemeMode::Dark);
+    assert_eq!(bad_copies(dir.path(), "settings.json").len(), 1);
 
-    // Case 3: negative cost limit on disk.
-    std::fs::remove_file(&bad_path).unwrap();
+    // Case 3: negative cost limit on disk; the earlier .bad copy is kept.
     std::fs::write(
         &settings_path,
         br#"{"theme":"dark","costLimitUsd":-5.0,"tokenLimit":null}"#,
@@ -400,19 +407,71 @@ fn corrupt_settings_file_is_quarantined_and_recovered() {
     .unwrap();
     let store = StoreState::new(dir.path().to_path_buf());
     assert_eq!(store.get_settings(), AppSettings::default());
-    assert!(bad_path.is_file());
+    assert_eq!(bad_copies(dir.path(), "settings.json").len(), 2);
 
     // Subsequent save works cleanly after recovery.
     let updated = AppSettings {
         theme: ThemeMode::Light,
         cost_limit_usd: Some(10.0),
-        token_limit: None,
-        worker_permissions: Default::default(),
-        worker_max_minutes: None,
+        ..Default::default()
     };
     store.save_settings(updated.clone()).unwrap();
     let reloaded = StoreState::new(dir.path().to_path_buf());
     assert_eq!(reloaded.get_settings(), updated);
+}
+
+#[test]
+fn secret_shaped_values_are_refused_in_any_roster_field() {
+    let dir = TempDir::new().unwrap();
+    let store = StoreState::new(dir.path().to_path_buf());
+    let secrets = [
+        "sk-ant-api03-abcdef",
+        "AKIAIOSFODNN7EXAMPLE",
+        "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.sig",
+        "gsk_abcdef1234567890",
+        "hf_abcdefGHIJ1234567",
+        "glpat-abcdef12345678",
+        "xoxp-1234-5678-90123",
+        "ya29.a0AfH6SMBx12345",
+        "my key sk-abc123def456ghi789",
+        "apikey=sk-abc123def456ghi789",
+        "token:\"ghp_abcdefghij1234567890\"",
+        "(AKIAIOSFODNN7EXAMPLE),",
+        "0123456789abcdef0123456789abcdef01234567",
+        "Ab3dEf6hIj9kLm2nOp5qRs8tUv1wXy4zAb7dEf0hIj",
+    ];
+    for secret in secrets {
+        let mut p = sample_preset("p1", "Team");
+        p.agents[0].model = secret.to_string();
+        assert!(store.save_roster(p).is_err(), "model {secret} accepted");
+    }
+    for id in [
+        "sk-ant-api03-abcdefgh",
+        "glpat-abcdefghijklmn",
+        "hf_abcdefghijklmnop",
+    ] {
+        let mut p = sample_preset("p1", "Team");
+        p.agents[0].id = id.to_string();
+        assert!(store.save_roster(p).is_err(), "agent id {id} accepted");
+        assert!(
+            store.save_roster(sample_preset(id, "Team")).is_err(),
+            "roster id {id} accepted"
+        );
+    }
+    // Real model names keep working.
+    for model in [
+        "claude-sonnet-4-5-20250929",
+        "hf.co/bartowski/Qwen2.5-Coder-32B-Instruct-GGUF:Q4_K_M",
+        "qwen38-27b-64k",
+        "gemini-3-pro",
+        "DeepSeek-R1-Distill-Qwen-32B",
+        "sk-learn-helper",
+        "Aizawa reviewer",
+    ] {
+        let mut p = sample_preset("ok", "Team");
+        p.agents[0].model = model.to_string();
+        assert!(store.save_roster(p).is_ok(), "model {model} refused");
+    }
 }
 
 #[test]
@@ -448,4 +507,28 @@ fn unreadable_settings_and_rosters_are_never_overwritten() {
             .contains("won't be overwritten")
     );
     assert!(dir.path().join("settings.json").is_dir(), "left as it was");
+}
+
+#[test]
+fn secret_rules_never_quarantine_an_existing_rosters_file() {
+    let dir = TempDir::new().unwrap();
+    std::fs::write(
+        dir.path().join("rosters.json"),
+        br#"{"version":1,"presets":[{"id":"hf_coder_team_one","name":"Team","builtIn":false,"agents":[{"id":"a1","role":"Coder","provider":"ollama","model":"m","harness":"native","count":1}]}]}"#,
+    )
+    .unwrap();
+    let store = StoreState::new(dir.path().to_path_buf());
+    assert_eq!(store.list_rosters().len(), 2);
+    assert!(bad_copies(dir.path(), "rosters.json").is_empty());
+}
+
+#[test]
+fn only_the_newest_bad_copies_are_kept() {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("settings.json");
+    for _ in 0..8 {
+        std::fs::write(&path, b"not-json").unwrap();
+        io::quarantine_corrupt(&path);
+    }
+    assert_eq!(bad_copies(dir.path(), "settings.json").len(), 5);
 }

@@ -90,8 +90,9 @@ export default function ProjectsTree({
   useEffect(refresh, []);
   // The core rescans after the hub creates a chat (T-011); show it.
   useEffect(() => {
-    const off = api.onChatsChanged(refresh);
-    return () => void off.then((f) => f());
+    // A failed subscription only loses live refresh; the Refresh button still works.
+    const off = api.onChatsChanged(refresh).catch(() => null);
+    return () => void off.then((f) => f?.());
   }, []);
 
   const selKey = selected ? chatKey(selected) : null;

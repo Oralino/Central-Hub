@@ -45,6 +45,7 @@ pub fn run() {
                             permissions: s.worker_permissions,
                             cost_limit_usd: s.cost_limit_usd,
                             max_minutes: s.worker_max_minutes,
+                            ollama_context: s.ollama_context_tokens,
                         }
                     })
                 },

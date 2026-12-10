@@ -1,8 +1,10 @@
 //! Data models and validation for agent rosters and app settings (T-012).
 //!
 //! Field names are camelCase on the wire to match the TypeScript UI contract.
-//! Every persisted struct rejects unknown fields so secrets (API keys, tokens,
-//! credentials) can never sneak into `rosters.json` or `settings.json`.
+//! Unknown fields are ignored on load and never written back, so a file from a newer app
+//! version still loads (its extra keys are dropped on the next save) and stray secrets
+//! (API keys, tokens) can never reach `rosters.json` or `settings.json` through an extra
+//! field. Text fields that look like credentials are refused by `reject_secret_like`.
 
 use std::collections::HashSet;
 
@@ -56,7 +58,7 @@ pub enum ThemeMode {
 
 /// One agent entry inside a roster preset.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct AgentSpec {
     pub id: String,
     pub role: String,
@@ -70,7 +72,7 @@ pub struct AgentSpec {
 
 /// Named collection of agents that can be selected for a build job.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct RosterPreset {
     pub id: String,
     pub name: String,
@@ -83,7 +85,7 @@ pub struct RosterPreset {
 ///
 /// Cost and token limits default to `None` (no limit, matching owner decision).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct AppSettings {
     #[serde(default)]
     pub theme: ThemeMode,
@@ -100,7 +102,17 @@ pub struct AppSettings {
     /// limit, like Claude Code and Antigravity. Reaching it cancels that worker.
     #[serde(default)]
     pub worker_max_minutes: Option<u64>,
+    /// Optional context window (tokens) for hub tool-loop workers on Ollama. `None`
+    /// (default) keeps Ollama's own default; a value makes those workers use Ollama's
+    /// native `/api/chat` with `options.num_ctx`, which the OpenAI-compatible endpoint
+    /// ignores, so long tool loops don't silently lose their early messages.
+    #[serde(default)]
+    pub ollama_context_tokens: Option<u32>,
 }
+
+/// Bounds for `AppSettings::ollama_context_tokens`.
+pub const MIN_OLLAMA_CONTEXT: u32 = 2_048;
+pub const MAX_OLLAMA_CONTEXT: u32 = 1_048_576;
 
 /// Built-in presets that are always available and cannot be modified or deleted.
 pub fn default_rosters() -> Vec<RosterPreset> {
@@ -159,23 +171,110 @@ pub fn validate_id(id: &str, kind: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Rejects values that look like accidentally pasted API keys or bearer tokens.
+/// Rejects values that look like accidentally pasted API keys or bearer tokens. Called by
+/// `check_roster_secrets` on save only: a stricter rule must never make an older saved
+/// `rosters.json` fail to load and be quarantined. Splits the value into words on spaces
+/// and punctuation (`key=sk-...`, `"ghp_..."`, `(AKIA...)`), then checks key prefixes,
+/// AWS ids, JWTs, long hex runs and long mixed-case runs.
 fn reject_secret_like(value: &str, field: &str) -> Result<(), String> {
-    let lower = value.to_ascii_lowercase();
-    const PREFIXES: [&str; 8] = [
+    // Lower-case prefixes of common providers' keys and tokens.
+    const PREFIXES: [&str; 26] = [
         "sk-",
-        "sk-ant-",
-        "sk-proj-",
+        "sk_live_",
+        "sk_test_",
+        "rk_live_",
         "aiza",
         "ghp_",
+        "gho_",
+        "ghu_",
+        "ghs_",
+        "ghr_",
         "github_pat_",
+        "glpat-",
         "xoxb-",
-        "bearer ",
+        "xoxp-",
+        "xoxa-",
+        "xoxs-",
+        "xapp-",
+        "gsk_",
+        "hf_",
+        "ya29.",
+        "1//",
+        "pplx-",
+        "r8_",
+        "npm_",
+        "pypi-",
+        "lin_api_",
     ];
-    if PREFIXES.iter().any(|p| lower.starts_with(p)) {
-        return Err(format!(
+    // Short words with a key prefix are ordinary names ("sk-learn", "Aizawa"); real keys
+    // are much longer.
+    const MIN_PREFIXED_KEY_LEN: usize = 16;
+    let reject = || {
+        Err(format!(
             "{field} looks like a secret or token. Credentials must never be stored in roster settings."
-        ));
+        ))
+    };
+    if value.to_ascii_lowercase().starts_with("bearer ") {
+        return reject();
+    }
+    let separators = |c: char| c.is_whitespace() || "=:\"'`(),;<>[]{}|".contains(c);
+    for word in value.split(separators).filter(|w| !w.is_empty()) {
+        let lower = word.to_ascii_lowercase();
+        if word.len() >= MIN_PREFIXED_KEY_LEN && PREFIXES.iter().any(|p| lower.starts_with(p)) {
+            return reject();
+        }
+        // AWS access key ids: AKIA/ASIA + 16 upper-case letters or digits.
+        if word.len() == 20
+            && (word.starts_with("AKIA") || word.starts_with("ASIA"))
+            && word
+                .chars()
+                .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+        {
+            return reject();
+        }
+        // JWTs (Google, Azure and many others): base64 JSON header and dot-separated parts.
+        if word.starts_with("eyJ") && word.matches('.').count() >= 2 {
+            return reject();
+        }
+        // Hex tokens (GitHub classic PATs, Heroku and Azure keys): 32+ hex digits.
+        if word.len() >= 32 && word.chars().all(|c| c.is_ascii_hexdigit()) {
+            return reject();
+        }
+        // Generic keys: a long run of mixed-case letters and digits, optionally with
+        // base64 punctuation. Model names are short segments between separators.
+        if word.len() >= 32
+            && word
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "-_+/".contains(c))
+            && word.chars().any(|c| c.is_ascii_uppercase())
+            && word.chars().any(|c| c.is_ascii_lowercase())
+            && word.chars().any(|c| c.is_ascii_digit())
+            && longest_alnum_run(word) >= 24
+        {
+            return reject();
+        }
+    }
+    Ok(())
+}
+
+/// Length of the longest run of ASCII letters and digits in `word`, so model names made
+/// of short segments (`Qwen2.5-Coder-32B-Instruct`) are told apart from random keys.
+fn longest_alnum_run(word: &str) -> usize {
+    word.split(|c: char| !c.is_ascii_alphanumeric())
+        .map(str::len)
+        .max()
+        .unwrap_or(0)
+}
+
+/// Refuses a roster whose ids, name, roles or models look like credentials. Called by
+/// `StoreState::save_roster` only (not on load, see `reject_secret_like`).
+pub fn check_roster_secrets(preset: &RosterPreset) -> Result<(), String> {
+    reject_secret_like(&preset.id, "Roster id")?;
+    reject_secret_like(&preset.name, "Roster name")?;
+    for agent in &preset.agents {
+        reject_secret_like(&agent.id, "Agent id")?;
+        reject_secret_like(&agent.role, "Agent role")?;
+        reject_secret_like(&agent.model, "Agent model")?;
     }
     Ok(())
 }
@@ -191,7 +290,6 @@ fn validate_text(raw: &str, field: &str, max_len: usize) -> Result<String, Strin
     if trimmed.chars().any(|c| c.is_control()) {
         return Err(format!("{field} cannot contain control characters."));
     }
-    reject_secret_like(trimmed, field)?;
     Ok(trimmed.to_string())
 }
 
@@ -264,6 +362,13 @@ pub fn validate_settings(settings: &AppSettings) -> Result<(), String> {
         && !(1..=10_080).contains(&m)
     {
         return Err("Worker runtime limit must be between 1 minute and 7 days.".into());
+    }
+    if let Some(n) = settings.ollama_context_tokens
+        && !(MIN_OLLAMA_CONTEXT..=MAX_OLLAMA_CONTEXT).contains(&n)
+    {
+        return Err(format!(
+            "Ollama context window must be between {MIN_OLLAMA_CONTEXT} and {MAX_OLLAMA_CONTEXT} tokens."
+        ));
     }
     Ok(())
 }

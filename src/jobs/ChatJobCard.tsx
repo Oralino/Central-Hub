@@ -1,5 +1,7 @@
 // Inline job card rendered inside ChatView when a build job is associated with a conversation.
 // Matches the approved jobs-mockup.html card and DESIGN.md rules.
+// Not wired yet (deferred, T-018): chats cannot start jobs until the LLM orchestrator task
+// links a job to its conversation; then ChatView renders this card for that job.
 import { IconActivity } from "@tabler/icons-react";
 import type { Job } from "./api";
 

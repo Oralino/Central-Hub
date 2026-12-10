@@ -8,6 +8,7 @@ let mockSettings: AppSettings = {
   tokenLimit: null,
   workerPermissions: "acceptEdits",
   workerMaxMinutes: null,
+  ollamaContextTokens: null,
 };
 
 let mockProviders: ProviderStatus[] = [
@@ -110,6 +111,7 @@ export async function saveSettings(settings: AppSettings): Promise<AppSettings> 
     tokenLimit: settings.tokenLimit,
     workerPermissions: settings.workerPermissions,
     workerMaxMinutes: settings.workerMaxMinutes,
+    ollamaContextTokens: settings.ollamaContextTokens,
   };
   return { ...mockSettings };
 }

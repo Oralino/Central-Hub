@@ -1,3 +1,4 @@
+import { useLatestRequest } from "../components/useLatestRequest";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { IconDots, IconPlus, IconRefresh } from "@tabler/icons-react";
 import {
@@ -57,7 +58,11 @@ export function RosterView() {
     };
   }, []);
 
+  // Only the newest load may update the view, and none after unmount.
+  const beginLoad = useLatestRequest();
+
   const loadData = useCallback(async (selectPresetId?: string) => {
+    const current = beginLoad();
     setLoading(true);
     setError(null);
     try {
@@ -65,6 +70,7 @@ export function RosterView() {
         api.listRosters(),
         api.providerStatuses().catch(() => [] as ProviderStatus[]),
       ]);
+      if (!current()) return;
       setPresets(loadedPresets);
       setStatuses(loadedStatuses);
 
@@ -81,11 +87,11 @@ export function RosterView() {
       }
       setIsDirty(false);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      if (current()) setError(e instanceof Error ? e.message : String(e));
     } finally {
-      setLoading(false);
+      if (current()) setLoading(false);
     }
-  }, []);
+  }, [beginLoad]);
 
   useEffect(() => {
     void loadData();
@@ -477,6 +483,8 @@ export function RosterView() {
                         }}
                         className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-fg-2 transition-colors hover:bg-hover hover:text-fg"
                         aria-label={`Row actions for ${agent.role}`}
+                        aria-haspopup="menu"
+                        aria-expanded={rowMenu?.agentId === agent.id}
                       >
                         <IconDots size={15} stroke={1.75} />
                       </button>
@@ -501,7 +509,7 @@ export function RosterView() {
         <div
           role="menu"
           style={{ top: rowMenu.top, left: rowMenu.left }}
-          className="fixed z-50 w-40 rounded-lg border border-line-strong bg-raised p-1 text-[12px] shadow-[0_8px_24px_rgb(0_0_0/0.18)]"
+          className="fixed z-50 w-40 rounded-lg border border-line-strong bg-raised p-1 text-[12px] shadow-[0_8px_24px_rgb(0_0_0/0.12)]"
           onClick={(e) => e.stopPropagation()}
         >
           <button
@@ -536,7 +544,7 @@ export function RosterView() {
         <div
           role="status"
           aria-live="polite"
-          className="fixed bottom-4 right-4 z-40 flex items-center gap-2 rounded-lg border border-line-strong bg-raised px-3 py-2 text-[12px] text-fg shadow-[0_8px_24px_rgb(0_0_0/0.18)]"
+          className="fixed bottom-4 right-4 z-40 flex items-center gap-2 rounded-lg border border-line-strong bg-raised px-3 py-2 text-[12px] text-fg shadow-[0_8px_24px_rgb(0_0_0/0.12)]"
         >
           <span className="h-[7px] w-[7px] rounded-full bg-success" />
           <span>{toast}</span>

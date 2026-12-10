@@ -2,6 +2,7 @@
 // and provider status / Windows Credential Manager key management.
 // Raw API keys are read directly from an uncontrolled input ref, sent to Rust, and cleared
 // immediately — never stored in React state, localStorage, or logs.
+import { useLatestRequest } from "../components/useLatestRequest";
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { IconRefresh } from "@tabler/icons-react";
 import type { AppSettings, ProviderStatus, ThemePreference, WorkerPermissions } from "./api";
@@ -15,6 +16,10 @@ export interface SettingsViewProps {
 const DEFAULT_COST_LIMIT_USD = 5.0;
 const DEFAULT_TOKEN_LIMIT = 500_000;
 const DEFAULT_WORKER_MINUTES = 60;
+// Ollama context window bounds; match MIN/MAX_OLLAMA_CONTEXT in store/model.rs.
+const DEFAULT_OLLAMA_CONTEXT = 32_768;
+const MIN_OLLAMA_CONTEXT = 2_048;
+const MAX_OLLAMA_CONTEXT = 1_048_576;
 const TOAST_MS = 3000;
 
 const WORKER_OPTIONS: { id: WorkerPermissions; label: string }[] = [
@@ -250,6 +255,9 @@ function CredentialForm({ placeholder, saveLabel, saving, onSave, onCancel }: Cr
           autoComplete="off"
           spellCheck={false}
           placeholder={placeholder}
+          aria-label={placeholder}
+          aria-invalid={formError ? true : undefined}
+          aria-describedby={formError ? "credential-form-error" : undefined}
           className="h-8 flex-1 rounded-lg border border-line-strong bg-raised px-2.5 font-mono text-[12px] text-fg placeholder:text-fg-muted"
         />
         <button
@@ -267,7 +275,11 @@ function CredentialForm({ placeholder, saveLabel, saving, onSave, onCancel }: Cr
           Cancel
         </button>
       </div>
-      {formError && <div className="text-[11px] text-danger">{formError}</div>}
+      {formError && (
+        <div id="credential-form-error" role="alert" className="text-[11px] text-danger">
+          {formError}
+        </div>
+      )}
       <div className="text-[11px] text-fg-muted">
         Stored encrypted in Windows Credential Manager. Never written to disk, logs, or UI state.
       </div>
@@ -282,8 +294,10 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
     tokenLimit: null,
     workerPermissions: "acceptEdits",
     workerMaxMinutes: null,
+    ollamaContextTokens: null,
   });
   const [minutesDraft, setMinutesDraft] = useState(String(DEFAULT_WORKER_MINUTES));
+  const [contextDraft, setContextDraft] = useState(String(DEFAULT_OLLAMA_CONTEXT));
   const [costDraft, setCostDraft] = useState(DEFAULT_COST_LIMIT_USD.toFixed(2));
   const [tokenDraft, setTokenDraft] = useState(String(DEFAULT_TOKEN_LIMIT));
   const [savingSettings, setSavingSettings] = useState(false);
@@ -302,9 +316,15 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
     return () => clearTimeout(timer);
   }, [toast]);
 
+  // Only the newest load of each kind may update the view, and none after unmount.
+  const beginSettingsLoad = useLatestRequest();
+  const beginProvidersLoad = useLatestRequest();
+
   const loadSettings = useCallback(async () => {
+    const current = beginSettingsLoad();
     try {
       const loaded = await api.getSettings();
+      if (!current()) return;
       setSettings(loaded);
       if (loaded.costLimitUsd !== null) {
         setCostDraft(loaded.costLimitUsd.toFixed(2));
@@ -315,26 +335,34 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
       if (loaded.workerMaxMinutes !== null) {
         setMinutesDraft(String(loaded.workerMaxMinutes));
       }
+      if (loaded.ollamaContextTokens !== null) {
+        setContextDraft(String(loaded.ollamaContextTokens));
+      }
     } catch (e) {
-      setError(errorText(e));
+      if (current()) setError(errorText(e));
     }
-  }, []);
+  }, [beginSettingsLoad]);
 
-  const loadProviders = useCallback(async (toastMessage?: string) => {
-    setCheckingProviders(true);
-    setError(null);
-    try {
-      const next = await api.providerStatuses();
-      setProviders(next);
-      if (toastMessage) setToast(toastMessage);
-      return next;
-    } catch (e) {
-      setError(errorText(e));
-      return null;
-    } finally {
-      setCheckingProviders(false);
-    }
-  }, []);
+  const loadProviders = useCallback(
+    async (toastMessage?: string) => {
+      const current = beginProvidersLoad();
+      setCheckingProviders(true);
+      setError(null);
+      try {
+        const next = await api.providerStatuses();
+        if (!current()) return null;
+        setProviders(next);
+        if (toastMessage) setToast(toastMessage);
+        return next;
+      } catch (e) {
+        if (current()) setError(errorText(e));
+        return null;
+      } finally {
+        if (current()) setCheckingProviders(false);
+      }
+    },
+    [beginProvidersLoad],
+  );
 
   useEffect(() => {
     loadSettings();
@@ -434,6 +462,33 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
     setMinutesDraft(String(next));
     if (next !== settings.workerMaxMinutes) {
       persistSettings({ ...settings, workerMaxMinutes: next });
+    }
+  }
+
+  function parseContext(raw: string): number {
+    const n = Number.parseInt(raw, 10);
+    return Number.isFinite(n) && n >= MIN_OLLAMA_CONTEXT && n <= MAX_OLLAMA_CONTEXT
+      ? n
+      : DEFAULT_OLLAMA_CONTEXT;
+  }
+
+  // Settings > Build-job workers > Ollama context window (T-018). Off keeps Ollama's default.
+  function handleToggleOllamaContext() {
+    if (settings.ollamaContextTokens !== null) {
+      persistSettings({ ...settings, ollamaContextTokens: null }, "Ollama uses its own context window.");
+      return;
+    }
+    const next = parseContext(contextDraft);
+    setContextDraft(String(next));
+    persistSettings({ ...settings, ollamaContextTokens: next }, "Ollama context window set.");
+  }
+
+  function commitContextDraft() {
+    if (settings.ollamaContextTokens === null) return;
+    const next = parseContext(contextDraft);
+    setContextDraft(String(next));
+    if (next !== settings.ollamaContextTokens) {
+      persistSettings({ ...settings, ollamaContextTokens: next });
     }
   }
 
@@ -631,6 +686,43 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
                   without asking, including outside their worktree. Turn on only for jobs you trust.
                 </p>
               )}
+              <div className="mt-3 border-t border-line pt-3">
+                <div className="flex items-center justify-between gap-4">
+                  <div>
+                    <div className="text-[13px] text-fg">Ollama context window</div>
+                    <div className="text-[11px] text-fg-muted">
+                      Optional. Hub workers on Ollama ask for this many tokens, so long runs keep their
+                      early messages. Off uses Ollama's default.
+                    </div>
+                  </div>
+                  <ToggleSwitch
+                    checked={settings.ollamaContextTokens !== null}
+                    label="Set the Ollama context window"
+                    onToggle={handleToggleOllamaContext}
+                  />
+                </div>
+                {settings.ollamaContextTokens !== null && (
+                  <div className="flex items-center gap-2 pt-2.5">
+                    <label htmlFor="ollamaContextInput" className="text-[11px] text-fg-muted">
+                      Tokens
+                    </label>
+                    <input
+                      id="ollamaContextInput"
+                      type="number"
+                      step="1024"
+                      min={MIN_OLLAMA_CONTEXT}
+                      max={MAX_OLLAMA_CONTEXT}
+                      value={contextDraft}
+                      onChange={(e) => setContextDraft(e.target.value)}
+                      onBlur={commitContextDraft}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") commitContextDraft();
+                      }}
+                      className="h-8 w-32 rounded-lg border border-line-strong bg-raised px-2.5 text-[13px] tabular-nums text-fg"
+                    />
+                  </div>
+                )}
+              </div>
             </div>
           </section>
 
@@ -788,7 +880,7 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
                 }
                 className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg border border-line-strong px-2.5 text-[12px] text-fg transition-colors duration-120 hover:bg-hover"
               >
-                <IconRefresh size={14} className={checkingProviders ? "animate-spin" : ""} aria-hidden="true" />
+                <IconRefresh size={14} className={checkingProviders ? "animate-spin motion-reduce:animate-none" : ""} aria-hidden="true" />
                 Check status
               </button>
             </div>
