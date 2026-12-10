@@ -2,7 +2,7 @@
 //! app's and the CLI's SQLite files, read-only. Called by `ChatsState::list`.
 //! Transcripts are protobuf blobs in per-conversation files and are not decoded, so only
 //! titles, times and workspaces are used. Subagent conversations (`nesting_depth > 0`)
-//! are not chats the owner started and are left out.
+//! and archived conversations are left out.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -23,13 +23,18 @@ pub fn read_db(path: &Path) -> Result<(Vec<ChatSummary>, usize), String> {
     // Antigravity may be writing; wait a little rather than fail with SQLITE_BUSY.
     conn.busy_timeout(std::time::Duration::from_secs(2))
         .map_err(|e| e.to_string())?;
-    // Older files may lack nesting_depth; then every row counts.
+    // Older DBs or minimal test fixtures may lack conversations_fts or nesting_depth.
+    let sql_active_nested = "SELECT conversation_id, title, preview, last_modified_time, workspace_uris \
+         FROM conversation_summaries \
+         WHERE nesting_depth = 0 \
+           AND conversation_id NOT IN (SELECT conversation_id FROM conversations_fts WHERE archived IN (1, '1'))";
     let sql_nested = "SELECT conversation_id, title, preview, last_modified_time, workspace_uris \
                       FROM conversation_summaries WHERE nesting_depth = 0";
     let sql_all = "SELECT conversation_id, title, preview, last_modified_time, workspace_uris \
                    FROM conversation_summaries";
     let mut stmt = conn
-        .prepare(sql_nested)
+        .prepare(sql_active_nested)
+        .or_else(|_| conn.prepare(sql_nested))
         .or_else(|_| conn.prepare(sql_all))
         .map_err(|e| e.to_string())?;
     let rows = stmt

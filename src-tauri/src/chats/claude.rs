@@ -6,7 +6,7 @@
 //! the newest `custom-title`/`ai-title`, which Claude Code re-appends as the chat goes on.
 //! Results are cached by (length, mtime), so a rescan only reads changed files.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -164,6 +164,67 @@ impl ClaudeScanner {
     /// The file for a session id seen in the last scan.
     pub fn path_of(&self, id: &str) -> Option<&PathBuf> {
         self.by_id.get(id)
+    }
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct LocalSessionMeta {
+    is_archived: Option<bool>,
+    cli_session_id: Option<String>,
+    prior_cli_session_ids: Option<Vec<String>>,
+}
+
+/// Returns Claude Code session IDs marked `isArchived: true` in Claude Desktop's
+/// `local_*.json` session metadata files. Called by `ChatsState::list`.
+pub fn archived_session_ids(session_dirs: &[PathBuf]) -> HashSet<String> {
+    let mut archived = HashSet::new();
+    for dir in session_dirs {
+        walk_session_dir(dir, 0, &mut archived);
+    }
+    archived
+}
+
+fn walk_session_dir(dir: &Path, depth: usize, archived: &mut HashSet<String>) {
+    if depth > 4 {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
+        let path = entry.path();
+        if ft.is_dir() {
+            walk_session_dir(&path, depth + 1, archived);
+            continue;
+        }
+        if !ft.is_file() {
+            continue;
+        }
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if !name.starts_with("local_") || !name.ends_with(".json") {
+            continue;
+        }
+        let Ok(file) = File::open(&path) else {
+            continue;
+        };
+        let Ok(meta) = serde_json::from_reader::<_, LocalSessionMeta>(file) else {
+            continue;
+        };
+        if meta.is_archived != Some(true) {
+            continue;
+        }
+        if let Some(id) = meta.cli_session_id.filter(|s| !s.is_empty()) {
+            archived.insert(id);
+        }
+        if let Some(prior) = meta.prior_cli_session_ids {
+            archived.extend(prior.into_iter().filter(|s| !s.is_empty()));
+        }
     }
 }
 

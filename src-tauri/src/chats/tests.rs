@@ -608,6 +608,129 @@ fn state_lists_and_opens_transcripts_and_reports_codex_missing() {
     assert!(state.transcript(Tool::ClaudeCode, "nope").is_err());
 }
 
+fn write_claude_meta(dir: &Path, name: &str, value: serde_json::Value) {
+    fs::create_dir_all(dir).unwrap();
+    fs::write(dir.join(name), value.to_string()).unwrap();
+}
+
+#[test]
+fn claude_archived_chats_are_hidden_from_sidebar() {
+    let h = home();
+    session(h.path(), "p1", "c_3p", &[user(CWD, "archived in 3p")]);
+    session(
+        h.path(),
+        "p2",
+        "c_prior",
+        &[user("C:\\Code\\ArchivedOnly", "archived prior id")],
+    );
+    session(h.path(), "p3", "c_roam", &[user(CWD, "archived roaming")]);
+    session(
+        h.path(),
+        "p4",
+        "c_active",
+        &[user(CWD, "explicitly active")],
+    );
+    session(
+        h.path(),
+        "p5",
+        "c_cli_only",
+        &[user(CWD, "no desktop meta")],
+    );
+
+    let base_3p = h
+        .path()
+        .join("AppData\\Local\\Claude-3p\\claude-code-sessions\\org\\usr");
+    write_claude_meta(
+        &base_3p,
+        "local_1.json",
+        serde_json::json!({ "isArchived": true, "cliSessionId": "c_3p" }),
+    );
+    let base_data = h
+        .path()
+        .join("AppData\\Local\\Claude-Data\\claude_prof\\claude-code-sessions\\org\\usr");
+    write_claude_meta(
+        &base_data,
+        "local_2.json",
+        serde_json::json!({
+            "isArchived": true,
+            "cliSessionId": "c_newer",
+            "priorCliSessionIds": ["c_prior"]
+        }),
+    );
+    write_claude_meta(
+        &base_data,
+        "local_3.json",
+        serde_json::json!({ "isArchived": false, "cliSessionId": "c_active" }),
+    );
+    let base_roam = h
+        .path()
+        .join("AppData\\Roaming\\Claude\\claude-code-sessions\\org\\usr");
+    write_claude_meta(
+        &base_roam,
+        "local_4.json",
+        serde_json::json!({ "isArchived": true, "cliSessionId": "c_roam" }),
+    );
+
+    let idx = ChatsState::new(Roots::new(h.path().to_path_buf())).list();
+    assert_eq!(idx.folders.len(), 1);
+    assert_eq!(idx.folders[0].path, CWD);
+    let mut ids: Vec<&str> = idx.folders[0].tools[0]
+        .chats
+        .iter()
+        .map(|c| c.id.as_str())
+        .collect();
+    ids.sort();
+    assert_eq!(ids, vec!["c_active", "c_cli_only"]);
+}
+
+#[test]
+fn antigravity_archived_chats_are_hidden_from_sidebar() {
+    let h = home();
+    let roots = Roots::new(h.path().to_path_buf());
+    agy_db(
+        &roots.agy_app_db(),
+        &[
+            (
+                "a_live",
+                "Active chat",
+                "",
+                "2026-12-01 00:00:00+00:00",
+                r#"["file:///c%3A/Code/App"]"#,
+                0,
+            ),
+            (
+                "a_arch",
+                "Archived chat",
+                "",
+                "2026-12-02 00:00:00+00:00",
+                r#"["file:///c%3A/Code/ArchivedOnly"]"#,
+                0,
+            ),
+            (
+                "a_unindexed",
+                "Unindexed chat",
+                "",
+                "2026-12-03 00:00:00+00:00",
+                r#"["file:///c%3A/Code/App"]"#,
+                0,
+            ),
+        ],
+    );
+    let conn = rusqlite::Connection::open(roots.agy_app_db()).unwrap();
+    conn.execute_batch(
+        "CREATE TABLE conversations_fts (conversation_id text, archived integer);
+         INSERT INTO conversations_fts (conversation_id, archived) VALUES ('a_live', 0);
+         INSERT INTO conversations_fts (conversation_id, archived) VALUES ('a_arch', 1);",
+    )
+    .unwrap();
+
+    let (chats, bad) = super::antigravity::read_db(&roots.agy_app_db()).unwrap();
+    assert_eq!(bad, 0);
+    let mut ids: Vec<&str> = chats.iter().map(|c| c.id.as_str()).collect();
+    ids.sort();
+    assert_eq!(ids, vec!["a_live", "a_unindexed"]);
+}
+
 /// Timing on the real home folder; prints counts and milliseconds only, never titles.
 /// Run with `cargo test --release real_home_timing -- --ignored --nocapture`.
 #[test]
