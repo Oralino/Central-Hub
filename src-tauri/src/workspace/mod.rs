@@ -16,7 +16,10 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use git::{normalize_git_path, run_git, run_git_ok, run_git_with_identity};
+use git::{
+    GIT_TIMEOUT, normalize_git_path, run_git, run_git_ok, run_git_with_identity,
+    run_git_with_identity_timeout,
+};
 
 /// Reserved folder name for the job's integration worktree under `hub/job-<id>/`.
 const MERGE_WORKTREE_DIR: &str = "_merge";
@@ -442,13 +445,24 @@ impl JobWorkspace {
     /// Merges `task_id`'s branch into `hub/job-<id>` inside the isolated integration worktree.
     ///
     /// If `auto_commit` is true, uncommitted edits inside the task's worktree are committed to
-    /// the task branch before merging. On merge conflict, the merge is immediately aborted so
-    /// the integration worktree stays completely clean.
+    /// the task branch before merging. On merge conflict or interrupted merge, the merge is
+    /// aborted so the integration worktree stays completely clean.
     pub fn merge_task(
         &mut self,
         task_id: &str,
         commit_message: Option<&str>,
         auto_commit: bool,
+    ) -> Result<MergeOutcome, WorkspaceError> {
+        self.merge_task_with_timeout(task_id, commit_message, auto_commit, GIT_TIMEOUT)
+    }
+
+    /// `merge_task` with an explicit timeout for the `git merge` step.
+    fn merge_task_with_timeout(
+        &mut self,
+        task_id: &str,
+        commit_message: Option<&str>,
+        auto_commit: bool,
+        timeout: std::time::Duration,
     ) -> Result<MergeOutcome, WorkspaceError> {
         if self.cleaned_up {
             return Err(WorkspaceError::AlreadyCleanedUp);
@@ -479,16 +493,30 @@ impl JobWorkspace {
             return Err(WorkspaceError::DirtyIntegrationWorktree(merge_status));
         }
 
+        let pre_merge_head = run_git_ok(&self.merge_worktree, ["rev-parse", "HEAD"])
+            .map_err(WorkspaceError::GitFailed)?;
         let merge_msg = commit_message
             .map(str::to_string)
             .unwrap_or_else(|| format!("merge task {task_id} into {}", self.job_branch));
         let task_ref = format!("refs/heads/{}", task.branch);
 
-        let merge = run_git_with_identity(
+        let merge = match run_git_with_identity_timeout(
             &self.merge_worktree,
             ["merge", "--no-ff", "-m", &merge_msg, &task_ref],
-        )
-        .map_err(WorkspaceError::GitFailed)?;
+            timeout,
+        ) {
+            Ok(out) => out,
+            Err(merge_err) => {
+                if let Err(abort_err) =
+                    recover_interrupted_merge(&self.merge_worktree, &pre_merge_head)
+                {
+                    return Err(WorkspaceError::GitFailed(format!(
+                        "{merge_err}; merge recovery failed: {abort_err}"
+                    )));
+                }
+                return Err(WorkspaceError::GitFailed(merge_err));
+            }
+        };
 
         if merge.success() {
             let commit = run_git_ok(&self.merge_worktree, ["rev-parse", "HEAD"])
@@ -676,6 +704,50 @@ fn remove_worktree_path(repo_root: &Path, worktree_path: &Path) -> Result<(), Wo
             .map_err(|e| WorkspaceError::Io(format!("remove {}: {e}", worktree_path.display())))?;
     }
     let _ = run_git(repo_root, ["worktree", "prune"]);
+    Ok(())
+}
+
+/// Restores `worktree` to `pre_merge_head` after an interrupted/timed-out merge: removes
+/// any stale `index.lock`, aborts `MERGE_HEAD` if present, and resets/cleans leftover state.
+/// Called by `merge_task_with_timeout`.
+fn recover_interrupted_merge(worktree: &Path, pre_merge_head: &str) -> Result<(), String> {
+    let lock_rel = run_git_ok(worktree, ["rev-parse", "--git-path", "index.lock"])?;
+    let lock_path = {
+        let p = Path::new(&lock_rel);
+        if p.is_absolute() {
+            p.to_path_buf()
+        } else {
+            worktree.join(p)
+        }
+    };
+    if lock_path.file_name() == Some(std::ffi::OsStr::new("index.lock"))
+        && lock_path.is_file()
+        && let Err(e) = std::fs::remove_file(&lock_path)
+        && e.kind() != std::io::ErrorKind::NotFound
+    {
+        return Err(format!("remove stale index.lock: {e}"));
+    }
+
+    let in_merge = run_git(worktree, ["rev-parse", "--verify", "MERGE_HEAD"])?;
+    if in_merge.success() {
+        let abort = run_git(worktree, ["merge", "--abort"])?;
+        if !abort.success() {
+            return Err(abort.combined_error());
+        }
+    }
+
+    let current_head = run_git_ok(worktree, ["rev-parse", "HEAD"])?;
+    let status = run_git_ok(worktree, ["status", "--porcelain"])?;
+    if current_head != pre_merge_head || !status.is_empty() {
+        let reset = run_git(worktree, ["reset", "--hard", pre_merge_head])?;
+        if !reset.success() {
+            return Err(reset.combined_error());
+        }
+        let clean = run_git(worktree, ["clean", "-fd"])?;
+        if !clean.success() {
+            return Err(clean.combined_error());
+        }
+    }
     Ok(())
 }
 
@@ -899,5 +971,68 @@ mod tests {
             ws.create_task_worktree("t2"),
             Err(WorkspaceError::AlreadyCleanedUp)
         ));
+    }
+
+    #[test]
+    fn interrupted_merge_is_aborted_so_next_merge_succeeds() {
+        let (tmp, repo) = init_repo();
+        let mut ws = JobWorkspace::create(&repo, &tmp.path().join("wt"), "abort1").unwrap();
+        let t1 = ws.create_task_worktree("task-1").unwrap();
+        std::fs::write(t1.path.join("feature.txt"), "hello\n").unwrap();
+        run_git_ok(&t1.path, ["add", "feature.txt"]).unwrap();
+        run_git_ok(&t1.path, ["commit", "-m", "add feature"]).unwrap();
+
+        let hooks_dir = tmp.path().join("hooks");
+        std::fs::create_dir_all(&hooks_dir).unwrap();
+        let marker = tmp.path().join("hook-ran");
+        let marker_sh = marker.to_string_lossy().replace('\\', "/");
+        std::fs::write(
+            hooks_dir.join("prepare-commit-msg"),
+            format!("#!/bin/sh\nprintf ok > \"{marker_sh}\"\nsleep 30\n"),
+        )
+        .unwrap();
+        run_git_ok(
+            &repo,
+            [
+                "config",
+                "core.hooksPath",
+                hooks_dir.to_string_lossy().as_ref(),
+            ],
+        )
+        .unwrap();
+
+        let err = ws
+            .merge_task_with_timeout(
+                "task-1",
+                None,
+                false,
+                std::time::Duration::from_millis(1500),
+            )
+            .unwrap_err();
+        assert!(
+            matches!(&err, WorkspaceError::GitFailed(msg) if msg.contains("timed out")),
+            "expected timed out GitFailed, got {err:?}"
+        );
+        assert!(
+            marker.is_file(),
+            "prepare-commit-msg hook did not run before timeout"
+        );
+        assert!(
+            !run_git(ws.merge_worktree(), ["rev-parse", "--verify", "MERGE_HEAD"])
+                .unwrap()
+                .success(),
+            "MERGE_HEAD should have been cleared by merge --abort"
+        );
+        assert!(
+            run_git_ok(ws.merge_worktree(), ["status", "--porcelain"])
+                .unwrap()
+                .is_empty(),
+            "integration worktree should be clean after interrupted merge"
+        );
+
+        run_git_ok(&repo, ["config", "--unset", "core.hooksPath"]).unwrap();
+        let outcome = ws.merge_task("task-1", None, false).unwrap();
+        assert!(matches!(outcome, MergeOutcome::Merged { .. }));
+        let _ = ws.cleanup();
     }
 }

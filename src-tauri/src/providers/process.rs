@@ -325,7 +325,9 @@ fn spawn_in_job(cmd: &CliCommand) -> io::Result<(Job, Child)> {
 }
 
 #[cfg(windows)]
-use win::{Job, resume};
+pub(crate) use win::Job;
+#[cfg(windows)]
+use win::resume;
 
 #[cfg(windows)]
 mod win {
@@ -442,7 +444,9 @@ mod win {
 
 // The hub is Windows-only; this stand-in only keeps the crate building elsewhere.
 #[cfg(not(windows))]
-use other::{Job, resume};
+pub(crate) use other::Job;
+#[cfg(not(windows))]
+use other::resume;
 
 #[cfg(not(windows))]
 mod other {

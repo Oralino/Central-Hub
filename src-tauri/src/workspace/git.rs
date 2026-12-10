@@ -78,6 +78,8 @@ where
     let mut cmd = Command::new("git");
     cmd.arg("-C")
         .arg(&dir)
+        .arg("-c")
+        .arg("gc.auto=0")
         .args(args)
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_OPTIONAL_LOCKS", "0")
@@ -92,17 +94,32 @@ where
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
 
+    let job = crate::providers::process::Job::new()
+        .map_err(|e| format!("failed to create git job object: {e}"))?;
     let mut child = cmd
         .spawn()
         .map_err(|e| format!("failed to start git: {e}"))?;
+    let mut early_status = None;
+    if let Err(e) = job.assign(&child) {
+        match child.try_wait() {
+            Ok(Some(status)) => early_status = Some(status),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("failed to assign git to job object: {e}"));
+            }
+        }
+    }
     let drain = |pipe: Option<Box<dyn Read + Send>>| {
+        let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let mut buf = Vec::new();
             if let Some(mut p) = pipe {
                 let _ = p.read_to_end(&mut buf);
             }
-            buf
-        })
+            let _ = tx.send(buf);
+        });
+        rx
     };
     let out = drain(
         child
@@ -117,27 +134,53 @@ where
             .map(|p| Box::new(p) as Box<dyn Read + Send>),
     );
 
-    let deadline = Instant::now() + timeout;
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) if Instant::now() >= deadline => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(format!("git timed out after {}s", timeout.as_secs()));
+    let status = if let Some(status) = early_status {
+        job.terminate();
+        status
+    } else {
+        let deadline = Instant::now() + timeout;
+        loop {
+            match child.try_wait() {
+                Ok(Some(status)) => {
+                    // Kill any lingering hook or grandchild still holding stdout/stderr pipes.
+                    job.terminate();
+                    break status;
+                }
+                Ok(None) if Instant::now() >= deadline => {
+                    job.terminate();
+                    let _ = child.wait();
+                    let _ = out.recv_timeout(Duration::from_millis(500));
+                    let _ = err.recv_timeout(Duration::from_millis(500));
+                    return Err(format!("git timed out after {}", format_timeout(timeout)));
+                }
+                Ok(None) => std::thread::sleep(Duration::from_millis(20)),
+                Err(e) => {
+                    job.terminate();
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    let _ = out.recv_timeout(Duration::from_millis(500));
+                    let _ = err.recv_timeout(Duration::from_millis(500));
+                    return Err(format!("failed to wait for git: {e}"));
+                }
             }
-            Ok(None) => std::thread::sleep(Duration::from_millis(20)),
-            Err(e) => return Err(format!("failed to wait for git: {e}")),
         }
     };
-    let stdout = out.join().unwrap_or_default();
-    let stderr = err.join().unwrap_or_default();
+    let stdout = out.recv_timeout(Duration::from_secs(2)).unwrap_or_default();
+    let stderr = err.recv_timeout(Duration::from_secs(2)).unwrap_or_default();
 
     Ok(GitOutput {
         stdout: String::from_utf8_lossy(&stdout).into_owned(),
         stderr: String::from_utf8_lossy(&stderr).into_owned(),
         code: status.code(),
     })
+}
+
+fn format_timeout(timeout: Duration) -> String {
+    if timeout >= Duration::from_secs(1) {
+        format!("{}s", timeout.as_secs())
+    } else {
+        format!("{}ms", timeout.as_millis())
+    }
 }
 
 /// Runs a git command and returns stdout without trailing whitespace on exit code 0.
@@ -174,6 +217,20 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
 {
+    run_git_with_identity_timeout(cwd, args, GIT_TIMEOUT)
+}
+
+/// `run_git_with_identity` with an explicit timeout. Called by `run_git_with_identity` and
+/// `workspace::JobWorkspace::merge_task_with_timeout`.
+pub fn run_git_with_identity_timeout<I, S>(
+    cwd: &Path,
+    args: I,
+    timeout: Duration,
+) -> Result<GitOutput, String>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<OsStr>,
+{
     let mut full_args: Vec<std::ffi::OsString> = Vec::new();
     if !has_git_identity(cwd) {
         full_args.push("-c".into());
@@ -184,5 +241,29 @@ where
     for arg in args {
         full_args.push(arg.as_ref().to_os_string());
     }
-    run_git(cwd, full_args)
+    run_git_with_timeout(cwd, full_args, timeout)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::TempDir;
+
+    #[test]
+    fn run_git_with_timeout_kills_child_tree_on_timeout() {
+        let tmp = TempDir::new().unwrap();
+        let started = Instant::now();
+        let err = run_git_with_timeout(
+            tmp.path(),
+            ["-c", "alias.hang=!sh -c 'sleep 30'", "hang"],
+            Duration::from_millis(300),
+        )
+        .unwrap_err();
+        assert!(err.contains("timed out"), "unexpected error: {err}");
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "grandchild kept pipe open after timeout ({:?})",
+            started.elapsed()
+        );
+    }
 }
