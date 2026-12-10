@@ -25,3 +25,6 @@ npm run tauri build    # installer in src-tauri/target/release/bundle/nsis/
 ```
 
 Icons: [Tabler Icons](https://tabler.io/icons) (MIT).
+
+## License
+Licensed under the [GNU General Public License v3.0](LICENSE).
