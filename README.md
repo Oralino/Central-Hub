@@ -4,7 +4,7 @@ A lightweight Windows desktop app for running a team of AI coding agents. You se
 
 Supported providers (planned): Claude Code CLI, Anthropic API, OpenAI / Codex, Ollama, Strata, Antigravity.
 
-**Status:** in planning; no code yet.
+**Status:** early development. The app shell builds and runs; agents are not wired up yet.
 
 ## Planned features
 - Agent roster editor: choose how many agents, their provider, model, effort and role; save presets.
@@ -16,4 +16,12 @@ Supported providers (planned): Claude Code CLI, Anthropic API, OpenAI / Codex, O
 Tauri 2 (Rust) with a React + TypeScript + Tailwind CSS UI. Windows only.
 
 ## Setup and build
-TBD once the project is scaffolded.
+Needs Windows 10/11, Node 20+, Rust (stable, MSVC) and the Visual Studio C++ Build Tools. WebView2 ships with Windows 11.
+
+```
+npm install
+npm run tauri dev      # run with hot reload
+npm run tauri build    # installer in src-tauri/target/release/bundle/nsis/
+```
+
+Icons: [Tabler Icons](https://tabler.io/icons) (MIT).

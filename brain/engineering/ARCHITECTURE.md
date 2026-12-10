@@ -2,11 +2,11 @@
 
 Owns: stack, layout, modules, data flow, platform facts, known limits. What it must do: [REQUIREMENTS.md](../product/REQUIREMENTS.md). Why each part is built this way: [WALKTHROUGH.md](WALKTHROUGH.md).
 
-Status: planned, nothing built yet. Update this file as code lands.
+Status: scaffolded (T-001). Built: layout shell (`src/`), design tokens, the provider event contract and mock provider (`src-tauri/src/providers/`). Other modules are placeholders. Update this file as code lands.
 
 ## Stack
 - **Tauri 2**: Rust core (`src-tauri/`) plus a web UI (`src/`) rendered by Windows' built-in WebView2. Chosen over Electron for RAM (target: idle hub under ~80 MB).
-- **UI**: React + TypeScript + Tailwind CSS, built with Vite (owner decision 2026-12-09; chosen over Svelte for its library ecosystem and agent familiarity; RAM cost is small since WebView2 dominates).
+- **UI**: React 19 + TypeScript + Tailwind CSS v4 (`@tailwindcss/vite`; tokens in `src/styles.css` via `@theme`, no `tailwind.config`) + Tabler icons (`@tabler/icons-react`), built with Vite (owner decision 2026-12-09; chosen over Svelte for its library ecosystem and agent familiarity; RAM cost is small since WebView2 dominates).
 - **Storage**: TBD (recommended: SQLite via `rusqlite` for jobs, events and usage; JSON files for presets).
 - **Secrets**: Windows Credential Manager (e.g. the `keyring` crate). Never in config files.
 
@@ -21,6 +21,14 @@ src-tauri/src/
   store/          settings, presets, job history
 src/              UI: roster editor, job runner, live progress, usage
 ```
+
+## Built so far
+- `src/styles.css`: DESIGN.md colour tokens as CSS variables for light and `.dark`, mapped to Tailwind colours (`bg-side`, `text-fg-2`, `text-claude` and so on).
+- `src/theme.ts`: follows the Windows theme through `prefers-color-scheme` (WebView2 reports it), toggling `dark` on `<html>`.
+- `src/components/`: `Sidebar`, `ChatView`, `ContextPanel`: static shell, nothing wired to the core yet.
+- `src-tauri/src/providers/mod.rs`: `ProviderEvent` (Started, TextDelta, ToolUse, Usage, Done, Failed, Cancelled; serialised with a `kind` tag for the UI), `Usage`, `TaskRequest`, `RunningTask` (event `Receiver` plus cancel), and the `Provider` trait.
+- `src-tauri/src/providers/mock.rs`: scripted provider on a thread, with tests for streaming, cancel and serialisation.
+- Window: 1280x800, minimum 1000x640, native title bar. CSP limited to self and Tauri IPC. Bundle target: NSIS installer only.
 
 ## Core design
 - **Provider adapter**: one trait per agent kind: start a task, stream events (text, tool use, usage, done/error), cancel. Every provider reports into the same event stream, so the UI and usage tracking do not care which model ran.
@@ -45,6 +53,7 @@ src/              UI: roster editor, job runner, live progress, usage
 **Rule:** the hub passes provider settings as environment variables on each worker process only. It never runs `strata connect --write` or edits `~/.claude/settings.json` or `~/.codex/config.toml`, because those change the owner's own Claude Code and Codex setup.
 
 ## Known limits and open questions
+- **Idle RAM (measured 2026-12-09, release build, empty shell):** `central-hub.exe` 32 MB working set; the WebView2 processes it starts add about 320 MB working set (about 345 MB private), 350 MB in total. Working-set numbers double-count memory WebView2 shares between its processes, but the total is well over the ~80 MB target, which only the Rust process meets. The target needs an owner decision (see T-001).
 - Each Claude Code worker is its own Node process (roughly 150-300 MB while running); worker count drives total RAM more than the hub does.
 - Local models through Claude Code need its prompt to fit their context window; `CLAUDE_CODE_SIMPLE=1` (3 tools) is the fallback for 32K windows, which limits what those workers can do.
 - Codex CLI: confirm flags and auth once installed.

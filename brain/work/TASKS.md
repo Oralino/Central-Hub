@@ -6,7 +6,8 @@ Index of open and in-progress tickets. Closed ones: [DONE.md](DONE.md). Template
 - none
 
 ## Open
-- [T-001 Scaffold Tauri 2 + React + Tailwind app](tickets/open/T-001-scaffold.md)
+- [T-005 Plugins, MCP servers and skills tab](tickets/open/T-005-extensions-tab.md)
 
 ## Owner
 - (owner) Set default cost/token limits per job.
+- (owner) Decide what the idle RAM target measures: the Rust process (32 MB today) or everything including WebView2 (350 MB today). See T-001.

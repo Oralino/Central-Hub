@@ -2,13 +2,18 @@
 
 Windows desktop app that runs an orchestrator agent (e.g. Opus 5.5) which delegates tasks to other agents (Claude Code, Anthropic API, OpenAI/Codex, Ollama, Strata, Antigravity) to build software together. Goals and scope: [brain/product/REQUIREMENTS.md](brain/product/REQUIREMENTS.md).
 
-Status: setup done (2026-12-09), no code yet. Do not start feature work until the owner says to proceed.
+Status: app scaffolded (T-001, 2026-12-09): layout shell and the provider event contract with a mock provider. No real provider or job logic yet.
 
 ## Stack
 Tauri 2 (Rust core in `src-tauri/`) + React + TypeScript + Tailwind CSS (UI in `src/`, Vite, rendered by WebView2). Windows only. Details: [ARCHITECTURE.md](brain/engineering/ARCHITECTURE.md).
 
 ## Commands
-TBD until the project is scaffolded. Expected: `npm run tauri dev` (run), `npm run tauri build` (package), `cargo test` and `cargo clippy` in `src-tauri/` (test, lint). Update this section when scaffolding lands.
+Run from the repo root unless noted.
+- `npm install`: first-time setup.
+- `npm run tauri dev`: run the app with hot reload.
+- `npm run tauri build`: release exe and NSIS installer in `src-tauri/target/release/bundle/nsis/`.
+- `npm run typecheck`: TypeScript check. `npm run build`: typecheck plus frontend build.
+- In `src-tauri/`: `cargo test`, `cargo clippy --all-targets -- -D warnings`, `cargo fmt --check`.
 
 ## Documents
 | File | Owns | Maintained by |

@@ -1,0 +1,123 @@
+@import "tailwindcss";
+
+/* Design tokens from brain/design/DESIGN.md. Components use these names, never raw hex. */
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --surface-side: #f5f5f3;
+  --surface-page: #ffffff;
+  --surface-sunk: #f7f7f5;
+  --surface-raised: #ffffff;
+  --text-primary: #1f1f1e;
+  --text-secondary: #5c5b57;
+  --text-muted: #6b6a65;
+  --border: #e6e5e0;
+  --border-strong: #d3d1c7;
+  --fill-hover: rgb(0 0 0 / 0.05);
+  --fill-selected: rgb(0 0 0 / 0.1);
+  --fill-bubble: rgb(0 0 0 / 0.05);
+  --fill-primary: #1f1f1e;
+  --on-primary: #ffffff;
+  --accent: #1d4ed8;
+  --success: #15803d;
+  --danger: #b42318;
+  --warning: #8a5300;
+  --warning-bg: #fff4db;
+  --claude: #b4410f;
+  --claude-bg: #fdeee4;
+  --agy: #6234c8;
+  --agy-bg: #f1ecfd;
+  --ollama: #0e6b63;
+  --ollama-bg: #e3f5f2;
+  --strata: #b0215f;
+  --strata-bg: #fceaf2;
+  --codex: #4a4845;
+  --codex-bg: #efeeeb;
+}
+
+.dark {
+  --surface-side: #141413;
+  --surface-page: #1c1c1b;
+  --surface-sunk: #181817;
+  --surface-raised: #242423;
+  --text-primary: #ececea;
+  --text-secondary: #a9a8a3;
+  --text-muted: #8e8d88;
+  --border: #2c2c2a;
+  --border-strong: #3a3a38;
+  --fill-hover: rgb(255 255 255 / 0.07);
+  --fill-selected: rgb(255 255 255 / 0.12);
+  --fill-bubble: rgb(255 255 255 / 0.09);
+  --fill-primary: #ececea;
+  --on-primary: #1c1c1b;
+  --accent: #7ab0ff;
+  --success: #5fd58a;
+  --danger: #ff8a80;
+  --warning: #f5c451;
+  --warning-bg: #352a12;
+  --claude: #f6ad7b;
+  --claude-bg: #35231a;
+  --agy: #c3b2fb;
+  --agy-bg: #29213f;
+  --ollama: #6fd8c8;
+  --ollama-bg: #15302c;
+  --strata: #f4a6c8;
+  --strata-bg: #3a1d2a;
+  --codex: #d4d2cd;
+  --codex-bg: #2a2a28;
+}
+
+@theme inline {
+  --color-side: var(--surface-side);
+  --color-page: var(--surface-page);
+  --color-sunk: var(--surface-sunk);
+  --color-raised: var(--surface-raised);
+  --color-fg: var(--text-primary);
+  --color-fg-2: var(--text-secondary);
+  --color-fg-muted: var(--text-muted);
+  --color-line: var(--border);
+  --color-line-strong: var(--border-strong);
+  --color-hover: var(--fill-hover);
+  --color-selected: var(--fill-selected);
+  --color-bubble: var(--fill-bubble);
+  --color-primary: var(--fill-primary);
+  --color-on-primary: var(--on-primary);
+  --color-accent: var(--accent);
+  --color-success: var(--success);
+  --color-danger: var(--danger);
+  --color-warning: var(--warning);
+  --color-warning-bg: var(--warning-bg);
+  --color-claude: var(--claude);
+  --color-claude-bg: var(--claude-bg);
+  --color-agy: var(--agy);
+  --color-agy-bg: var(--agy-bg);
+  --color-ollama: var(--ollama);
+  --color-ollama-bg: var(--ollama-bg);
+  --color-strata: var(--strata);
+  --color-strata-bg: var(--strata-bg);
+  --color-codex: var(--codex);
+  --color-codex-bg: var(--codex-bg);
+  --font-sans: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font-voice: Georgia, "Times New Roman", serif;
+  --font-mono: "Cascadia Mono", Consolas, monospace;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--surface-page);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  -webkit-font-smoothing: antialiased;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}

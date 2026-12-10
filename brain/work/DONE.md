@@ -2,6 +2,7 @@
 
 Closed tickets and releases, newest first. Open work: [TASKS.md](TASKS.md).
 
+- 2026-12-09: [T-001 Scaffold Tauri 2 + React + Tailwind app](tickets/done/T-001-scaffold.md)
 - 2026-12-09: [T-002 Draft DESIGN.md with UI mockups](tickets/done/T-002-design.md)
 - 2026-12-09: [T-004 Check Ollama, Strata and Codex endpoints](tickets/done/T-004-provider-endpoints.md)
 - 2026-12-09: [T-003 Spike: how to drive Antigravity](tickets/done/T-003-antigravity-spike.md)

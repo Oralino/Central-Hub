@@ -7,3 +7,8 @@ src-tauri/gen/
 .env.*
 *.log
 .claude/settings.local.json
+dist-ssr/
+*.local
+.vscode/*
+!.vscode/extensions.json
+.idea/

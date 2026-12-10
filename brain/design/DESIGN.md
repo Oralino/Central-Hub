@@ -12,10 +12,10 @@ Two rules carry the look:
 2. **Typography says who's talking.** The assistant's replies are serif; everything else (UI, your messages, logs) is sans or mono.
 
 ## Theme
-Follows the Windows light/dark setting by default, with a manual override in Settings. Tailwind `darkMode: 'class'`; the Rust core sets the class from the OS theme and listens for changes.
+Follows the Windows light/dark setting by default, with a manual override in Settings. A `dark` class on `<html>` (Tailwind custom variant); `src/theme.ts` sets it from `prefers-color-scheme`, which WebView2 takes from Windows, and listens for changes.
 
 ## Colour tokens
-Define these as CSS variables in `src/styles/tokens.css` and map them in `tailwind.config` (`colors.surface.page`, `colors.text.secondary` and so on). Components use the tokens, never raw hex. Ratios are WCAG contrast on the surface named; all pass AA (4.5:1 for text).
+Defined as CSS variables in `src/styles.css` and mapped to Tailwind v4 colours with `@theme` (`bg-side`, `bg-page`, `bg-sunk`, `bg-raised`, `text-fg`, `text-fg-2`, `text-fg-muted`, `border-line`, `border-line-strong`, `bg-hover`, `bg-selected`, `bg-primary`, `text-accent`, provider pairs such as `text-claude` on `bg-claude-bg`). Components use the tokens, never raw hex. Ratios are WCAG contrast on the surface named; all pass AA (4.5:1 for text).
 
 ### Neutrals
 | Token | Light | Dark | Use |
@@ -56,7 +56,7 @@ Chip = provider text colour on its tint. One colour per provider; the Anthropic 
 
 ## Typography
 - **UI:** `Segoe UI Variable`, `Segoe UI`, system-ui. Ships with Windows 11, so nothing to bundle.
-- **Assistant replies:** serif, 14px, line-height 1.6. Candidate: Source Serif 4 bundled with the app; fallback `Georgia`. Bundling the font is a main-session decision (TBD).
+- **Assistant replies:** serif, 14px, line-height 1.6. `Georgia` (ships with Windows; decided in T-001 to avoid bundling a font). Source Serif 4 can be bundled later if Georgia feels off.
 - **Code, paths, logs:** `Cascadia Mono`, `Consolas`, monospace, 11-12px.
 - Weights: 400 and 500 only.
 - Scale (Tailwind): screen title `text-[15px] font-medium`; body `text-[13px]`; chat messages `text-[14px]`; labels and captions `text-[11px] text-muted`; metric numbers `text-[18px] font-medium`. Nothing below 11px.
@@ -107,7 +107,7 @@ In the context panel or as a dialog from project settings:
 - **Chips**: `text-[11px] px-1.5 py-0.5 rounded-md`, provider or status colours only.
 - **Menus**: `surface-raised`, `border-strong`, `rounded-lg`, shadow above, 4px padding; group headings in `text-muted` 11px.
 - **Inputs and selects**: 32px tall, `rounded-lg`, `border-strong`, focus ring 2px `accent`.
-- **Icons**: Tabler Icons outline at 16px (18px in the sidebar header); the icon package is a main-session decision.
+- **Icons**: Tabler Icons outline (`@tabler/icons-react`, MIT) at 16px (18px in the sidebar header).
 
 ## Accessibility
 - AA contrast for every text pair (ratios above).
@@ -119,6 +119,5 @@ In the context panel or as a dialog from project settings:
 Sentence case, verb-first buttons ("Start job", "Save file", "Open job"), no "please", no exclamation marks. Errors say what happened and what to do. The UI never says "I"; only the assistant speaks in first person, in chat.
 
 ## Open
-- Bundled serif font (Source Serif 4) vs system Georgia.
-- Icon package (Tabler) and its licence note in the README.
-- Exact window chrome: native Windows title bar vs Tauri custom title bar.
+- App icon: still the default Tauri icon; needs a real one.
+- Window chrome: native Windows title bar for now (decided in T-001); a custom title bar can come later.
