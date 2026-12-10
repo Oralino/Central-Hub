@@ -3,7 +3,7 @@ import { IconArrowUp, IconCheck, IconChevronDown, IconPlayerStopFilled, IconShie
 import { api } from "../chats/client";
 import type { ChatSummary, PermissionMode, Transcript } from "../chats/api";
 import { TOOL_NAME } from "../chats/ProjectsTree";
-import { clearItems, saveMode, savedMode, sendMessage, startNewChat, stopReply, useLiveChat, type LiveItem } from "../chats/liveRuns";
+import { clearItems, onNewChat, saveMode, savedMode, sendMessage, startNewChat, stopReply, useLiveChat, type LiveItem } from "../chats/liveRuns";
 import { FolderPicker, NewChatControls, useNewChatPicks } from "./NewChatControls";
 
 const TOOL_CHIP = {
@@ -24,18 +24,27 @@ const MODES: { mode: PermissionMode; label: string; hint: string }[] = [
 // With no chat it starts a new one (T-011): model, thinking, permission and folder pickers;
 // the reply streams under a temporary key until the tool reports the chat id, then App
 // switches to that chat (`isNew` until its first reply ends and the index has it).
-export default function ChatView({ chat, defaultFolder }: { chat: ChatSummary | null; defaultFolder: string | null }) {
+export default function ChatView({
+  chat,
+  defaultFolder,
+  onOpenChat,
+}: {
+  chat: ChatSummary | null;
+  defaultFolder: string | null;
+  onOpenChat: (chat: ChatSummary) => void;
+}) {
   const [transcript, setTranscript] = useState<Transcript | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const [mode, setMode] = useState<PermissionMode>("acceptEdits");
   const [pendingKey, setPendingKey] = useState<string | null>(null);
+  const pendingKeyRef = useRef<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const newChat = useNewChatPicks(defaultFolder);
   const live = useLiveChat(chat ?? pendingKey);
   const running = live.run !== null;
-  // A chat the hub just started isn't in the index until its first reply ends.
-  const waitingForNew = !!chat?.isNew && running;
+  // A chat the hub just started isn't in the index until its first reply finishes.
+  const waitingForNew = !!chat?.isNew && live.doneCount === 0;
   const end = useRef<HTMLDivElement>(null);
 
   // Loads the history on open, and again after a Claude Code reply finishes (the session
@@ -68,9 +77,18 @@ export default function ChatView({ chat, defaultFolder }: { chat: ChatSummary | 
     setError(null);
     setDraft("");
     setNote(null);
+    pendingKeyRef.current = null;
     setPendingKey(null);
     if (chat) setMode(savedMode(chat));
   }, [chat]);
+
+  useEffect(
+    () =>
+      onNewChat((oldKey, created) => {
+        if (pendingKeyRef.current === oldKey) onOpenChat(created);
+      }),
+    [onOpenChat],
+  );
 
   // Braces matter: newer Chromium returns a Promise from scrollIntoView, and React treats an
   // effect's return value as its cleanup.
@@ -89,11 +107,13 @@ export default function ChatView({ chat, defaultFolder }: { chat: ChatSummary | 
 
   const start = () => {
     if (running || !draft.trim()) return;
-    const { picks, family } = newChat;
+    const { picks, family, effort } = newChat;
     if (!family) return setNote("Pick a model first.");
     if (!picks.folder) return setNote("Pick a folder for this chat first.");
     setNote(null);
-    setPendingKey(startNewChat(picks.tool, picks.model, picks.effort, picks.folder, draft, mode));
+    const key = startNewChat(picks.tool, picks.model, effort, picks.folder, draft, mode);
+    pendingKeyRef.current = key;
+    setPendingKey(key);
     setDraft("");
   };
   const stopKey = chat ?? pendingKey;
@@ -151,6 +171,7 @@ export default function ChatView({ chat, defaultFolder }: { chat: ChatSummary | 
             {live.items.map((item, i) => (
               <LiveLine key={`new-${i}`} item={item} toolName={TOOL_NAME[newChat.picks.tool]} />
             ))}
+            <div ref={end} />
           </div>
         </div>
       ) : (
@@ -209,7 +230,7 @@ export default function ChatView({ chat, defaultFolder }: { chat: ChatSummary | 
               <>
                 <NewChatControls {...newChat} />
                 <PermissionPicker mode={mode} onChange={setMode} />
-                <FolderPicker folder={newChat.picks.folder} onChange={(f) => newChat.setPicks({ ...newChat.picks, folder: f })} />
+                <FolderPicker folder={newChat.picks.folder} onChange={(f) => newChat.setPicks((p) => ({ ...p, folder: f }))} />
               </>
             )}
             <div className="flex-1" />

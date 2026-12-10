@@ -55,7 +55,8 @@ pub struct ModelCatalog {
 struct Run {
     tool: Tool,
     chat_id: String,
-    cancel: Box<dyn Fn() + Send>,
+    cancel: Option<Box<dyn Fn() + Send>>,
+    cancel_requested: bool,
 }
 
 /// Payload of the `chat-event` Tauri event.
@@ -166,45 +167,64 @@ pub fn send_chat_message(
         .summary(tool, &id)
         .ok_or("This chat is no longer in the list. Refresh and try again.")?;
 
-    let map = runs.runs.lock().unwrap_or_else(|e| e.into_inner());
-    if map.values().any(|r| r.tool == tool && r.chat_id == id) {
-        return Err("This chat is still replying. Stop it or wait for it to finish.".into());
-    }
     let claude = (tool == Tool::ClaudeCode)
         .then(|| find_claude(&chats.roots.home))
         .flatten();
     let (cmd, parser) = plan_run(&chats.roots, claude, &chat, &prompt, mode)?;
-    launch(&app, &runs, map, tool, id, cmd, parser, false)
+    launch(&app, &runs, tool, id, cmd, parser, false)
 }
 
 /// Starts a planned run, records it as busy for its chat, and forwards its events as
 /// `chat-event`s. For a new chat (`chat_id` empty) the index is rescanned before the final
 /// event goes out, so the chat view's history reload and the sidebar both find the chat.
-#[allow(clippy::too_many_arguments)]
 fn launch(
     app: &AppHandle,
     runs: &ChatRuns,
-    mut map: std::sync::MutexGuard<'_, HashMap<String, Run>>,
     tool: Tool,
     chat_id: String,
     cmd: CliCommand,
     parser: LineParser,
     new_chat: bool,
 ) -> Result<String, String> {
-    let task = process::start(cmd, parser, Limits::default())
-        .map_err(|e| format!("Couldn't start {}: {e}.", tool.label()))?;
-    let (events, cancel) = task.into_parts();
+    let run_id = {
+        let mut map = runs.runs.lock().unwrap_or_else(|e| e.into_inner());
+        if !new_chat && map.values().any(|r| r.tool == tool && r.chat_id == chat_id) {
+            return Err("This chat is still replying. Stop it or wait for it to finish.".into());
+        }
+        let run_id = format!("run-{}", runs.next.fetch_add(1, Ordering::SeqCst) + 1);
+        map.insert(
+            run_id.clone(),
+            Run {
+                tool,
+                chat_id,
+                cancel: None,
+                cancel_requested: false,
+            },
+        );
+        run_id
+    };
 
-    let run_id = format!("run-{}", runs.next.fetch_add(1, Ordering::SeqCst) + 1);
-    map.insert(
-        run_id.clone(),
-        Run {
-            tool,
-            chat_id,
-            cancel,
-        },
-    );
-    drop(map);
+    let task = match process::start(cmd, parser, Limits::default()) {
+        Ok(task) => task,
+        Err(e) => {
+            runs.runs
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&run_id);
+            return Err(format!("Couldn't start {}: {e}.", tool.label()));
+        }
+    };
+    let (events, cancel) = task.into_parts();
+    {
+        let mut map = runs.runs.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(r) = map.get_mut(&run_id) {
+            if r.cancel_requested {
+                cancel();
+            } else {
+                r.cancel = Some(cancel);
+            }
+        }
+    }
 
     let app = app.clone();
     let forward_id = run_id.clone();
@@ -216,18 +236,38 @@ fn launch(
                 .unwrap_or_else(|e| e.into_inner())
                 .remove(&forward_id);
         };
-        let mut created = false;
+        let mut created_id: Option<String> = None;
+        let mut held_terminal: Option<ProviderEvent> = None;
         for event in events {
-            if let ProviderEvent::Started { session_id, .. } = &event {
-                created = new_chat && !session_id.is_empty();
+            if let ProviderEvent::Started { session_id, .. } = &event
+                && new_chat
+                && !session_id.is_empty()
+            {
+                created_id = Some(session_id.clone());
+                if let Some(r) = app
+                    .state::<ChatRuns>()
+                    .runs
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .get_mut(&forward_id)
+                {
+                    r.chat_id = session_id.clone();
+                }
             }
             // Free the chat as soon as its reply ends, so a quick follow-up isn't refused
             // while the CLI spends its grace period exiting (that tree is still closed).
             let terminal = event.is_terminal();
             if terminal {
                 free();
-                if created {
-                    app.state::<ChatsState>().list();
+                if let Some(id) = &created_id {
+                    let chats = app.state::<ChatsState>();
+                    chats.list();
+                    if matches!(event, ProviderEvent::Done { .. })
+                        && chats.summary(tool, id).is_none()
+                    {
+                        held_terminal = Some(event);
+                        continue;
+                    }
                 }
             }
             let _ = app.emit(
@@ -237,12 +277,23 @@ fn launch(
                     event,
                 },
             );
-            if terminal && created {
+            if terminal && created_id.is_some() {
                 let _ = app.emit("chats-changed", ());
             }
         }
         // The stream closed: the process tree is gone (process::start ends the job).
         free();
+        if let Some(event) = held_terminal {
+            app.state::<ChatsState>().list();
+            let _ = app.emit(
+                "chat-event",
+                ChatEvent {
+                    run_id: forward_id.clone(),
+                    event,
+                },
+            );
+            let _ = app.emit("chats-changed", ());
+        }
     });
     Ok(run_id)
 }
@@ -281,14 +332,22 @@ fn agy_models(roots: &Roots, runs: &ChatRuns) -> Result<Vec<ModelFamily>, String
     let task = process::start(cmd, parser, limits)
         .map_err(|e| format!("Couldn't run agy models: {e}."))?;
     let mut text = String::new();
+    let mut failed: Option<String> = None;
     for e in task.events.iter() {
-        if let ProviderEvent::TextDelta { text: t } = e {
-            text.push_str(&t);
-            text.push('\n');
+        match e {
+            ProviderEvent::TextDelta { text: t } => {
+                text.push_str(&t);
+                text.push('\n');
+            }
+            ProviderEvent::Failed { error } => failed = Some(error),
+            _ => {}
         }
     }
     let models = antigravity::parse_models(&text);
     if models.is_empty() {
+        if let Some(err) = failed.filter(|e| !e.contains("exit code 0")) {
+            return Err(format!("Antigravity couldn't list models: {err}"));
+        }
         return Err(
             "Antigravity didn't list any models. Check that you're signed in to it.".into(),
         );
@@ -413,20 +472,19 @@ pub fn start_chat(
         &prompt,
         mode,
     )?;
-    let map = runs.runs.lock().unwrap_or_else(|e| e.into_inner());
-    launch(&app, &runs, map, tool, String::new(), cmd, parser, true)
+    launch(&app, &runs, tool, String::new(), cmd, parser, true)
 }
 
 /// Stops a run and everything it started. A run that already ended is not an error.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn cancel_chat_run(runs: State<'_, ChatRuns>, run_id: String) {
-    if let Some(run) = runs
-        .runs
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .get(&run_id)
-    {
-        (run.cancel)();
+    let mut map = runs.runs.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(run) = map.get_mut(&run_id) {
+        if let Some(cancel) = &run.cancel {
+            cancel();
+        } else {
+            run.cancel_requested = true;
+        }
     }
 }
 

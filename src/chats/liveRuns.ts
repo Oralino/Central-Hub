@@ -35,7 +35,7 @@ const early = new Map<string, ProviderEvent[]>();
 const listeners = new Set<() => void>();
 /** New chats (key "new:N") until their tool reports the chat id */
 const pending = new Map<string, { tool: ChatTool; folder: string; title: string; mode: PermissionMode }>();
-const newChatListeners = new Set<(c: ChatSummary) => void>();
+const newChatListeners = new Set<(oldKey: string, c: ChatSummary) => void>();
 let nextNew = 0;
 /** Chats whose Stop was pressed before their run id came back */
 const stopWhenStarted = new Set<string>();
@@ -89,7 +89,7 @@ function adopt(runId: string, oldKey: string, sessionId: string): string {
   if (stopWhenStarted.delete(oldKey)) stopWhenStarted.add(key);
   saveMode(chat, meta.mode);
   listeners.forEach((l) => l());
-  newChatListeners.forEach((l) => l(chat));
+  newChatListeners.forEach((l) => l(oldKey, chat));
   return key;
 }
 
@@ -99,7 +99,10 @@ function onEvent({ runId, event }: ChatEvent) {
   if (key) apply(key, event);
   else early.set(runId, [...(early.get(runId) ?? []), event]);
   if (event.kind === "done" || event.kind === "failed" || event.kind === "cancelled") {
-    if (key) runToChat.delete(runId);
+    if (key) {
+      runToChat.delete(runId);
+      if (key.startsWith("new:")) pending.delete(key);
+    }
   }
 }
 
@@ -132,6 +135,7 @@ export function startNewChat(
       early.delete(id);
       for (const ev of waiting) onEvent({ runId: id, event: ev });
     } catch (e) {
+      pending.delete(key);
       stopWhenStarted.delete(key);
       apply(key, { kind: "failed", error: typeof e === "string" ? e : "The chat couldn't be started." });
     }
@@ -140,7 +144,7 @@ export function startNewChat(
 }
 
 /** Called with each chat the hub starts, once its tool reports the chat id. */
-export function onNewChat(l: (c: ChatSummary) => void) {
+export function onNewChat(l: (oldKey: string, c: ChatSummary) => void) {
   newChatListeners.add(l);
   return () => void newChatListeners.delete(l);
 }

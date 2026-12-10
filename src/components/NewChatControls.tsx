@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { IconBrain, IconCheck, IconChevronDown, IconFolder, IconSparkles } from "@tabler/icons-react";
 import { api } from "../chats/client";
 import type { ChatTool, Effort, ModelCatalog, ModelFamily } from "../chats/api";
@@ -20,16 +20,23 @@ let catalogCache: Promise<ModelCatalog> | null = null;
 
 /** The model list, read once per session (Antigravity's takes a few seconds). */
 function loadCatalog() {
-  catalogCache ??= api.listModels().catch((e) => {
-    catalogCache = null;
-    throw e;
-  });
+  catalogCache ??= api
+    .listModels()
+    .then((c) => {
+      if (c.antigravityError) catalogCache = null;
+      return c;
+    })
+    .catch((e) => {
+      catalogCache = null;
+      throw e;
+    });
   return catalogCache;
 }
 
 function savedPicks(): Partial<NewChatPicks> {
   try {
-    return JSON.parse(localStorage.getItem(PICKS_KEY) ?? "{}") as Partial<NewChatPicks>;
+    const parsed: unknown = JSON.parse(localStorage.getItem(PICKS_KEY) ?? "{}");
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Partial<NewChatPicks>) : {};
   } catch {
     return {};
   }
@@ -41,18 +48,25 @@ export function useNewChatPicks(defaultFolder: string | null) {
   const [catalogError, setCatalogError] = useState<string | null>(null);
   const [picks, setPicksState] = useState<NewChatPicks>(() => {
     const s = savedPicks();
+    const effort: Effort | null =
+      s.effort === null ? null : typeof s.effort === "string" && s.effort in EFFORT_LABEL ? (s.effort as Effort) : "medium";
     return {
       tool: s.tool === "antigravity" ? "antigravity" : "claudeCode",
       model: typeof s.model === "string" ? s.model : "opus",
-      effort: s.effort ?? "medium",
-      folder: defaultFolder ?? s.folder ?? null,
+      effort,
+      folder: typeof s.folder === "string" ? s.folder : defaultFolder ?? null,
     };
   });
+  const prevDefault = useRef(defaultFolder);
   useEffect(() => {
-    if (defaultFolder) setPicksState((p) => ({ ...p, folder: defaultFolder }));
+    if (defaultFolder && defaultFolder !== prevDefault.current) {
+      setPicksState((p) => ({ ...p, folder: defaultFolder }));
+    }
+    prevDefault.current = defaultFolder;
   }, [defaultFolder]);
-  useEffect(() => {
+  const reloadCatalog = useCallback(() => {
     let alive = true;
+    setCatalogError(null);
     loadCatalog()
       .then((c) => alive && setCatalog(c))
       .catch((e) => alive && setCatalogError(typeof e === "string" ? e : "Couldn't read the model list."));
@@ -60,16 +74,23 @@ export function useNewChatPicks(defaultFolder: string | null) {
       alive = false;
     };
   }, []);
-  const setPicks = (p: NewChatPicks) => {
-    setPicksState(p);
-    try {
-      localStorage.setItem(PICKS_KEY, JSON.stringify(p));
-    } catch {
-      /* storage blocked: the choice lasts for this session only */
-    }
-  };
-  const family = catalog && (picks.tool === "claudeCode" ? catalog.claude : catalog.antigravity).find((f) => f.id === picks.model);
-  return { catalog, catalogError, picks, setPicks, family };
+  useEffect(() => reloadCatalog(), [reloadCatalog]);
+  const setPicks = useCallback((next: NewChatPicks | ((prev: NewChatPicks) => NewChatPicks)) => {
+    setPicksState((prev) => {
+      const value = typeof next === "function" ? next(prev) : next;
+      try {
+        localStorage.setItem(PICKS_KEY, JSON.stringify(value));
+      } catch {
+        /* storage blocked: the choice lasts for this session only */
+      }
+      return value;
+    });
+  }, []);
+  const family =
+    catalog &&
+    (picks.tool === "claudeCode" ? (catalog.claudeInstalled ? catalog.claude : []) : catalog.antigravity).find((f) => f.id === picks.model);
+  const effort = family ? fitEffort(family, picks.effort) : picks.effort;
+  return { catalog, catalogError, reloadCatalog, picks, setPicks, family, effort };
 }
 
 /** Closest effort the family offers: the same one, else medium, else its first. */
@@ -82,18 +103,24 @@ function fitEffort(f: ModelFamily, e: Effort | null): Effort | null {
 export function NewChatControls({
   catalog,
   catalogError,
+  reloadCatalog,
   picks,
   setPicks,
   family,
+  effort,
 }: ReturnType<typeof useNewChatPicks>) {
   const modelLabel = family ? (picks.tool === "antigravity" && family.id.startsWith("claude") ? `${family.label} · Antigravity` : family.label) : catalog ? "Pick a model" : "Models…";
   return (
     <>
       <Menu
         label={modelLabel}
+        ariaLabel={`Model: ${modelLabel}`}
         icon={<IconSparkles size={16} aria-hidden="true" />}
         heading={null}
         width="w-72"
+        onOpen={() => {
+          if (!catalog || catalog.antigravityError) reloadCatalog();
+        }}
         render={(close) => (
           <>
             {!catalog && <p className="px-2 py-1.5 text-[12px] text-fg-muted">{catalogError ?? "Reading the model list…"}</p>}
@@ -135,7 +162,8 @@ export function NewChatControls({
       />
       {family && family.efforts.length > 0 && (
         <Menu
-          label={EFFORT_LABEL[picks.effort ?? "medium"]}
+          label={EFFORT_LABEL[effort ?? "medium"]}
+          ariaLabel={`Thinking: ${EFFORT_LABEL[effort ?? "medium"]}`}
           icon={<IconBrain size={16} aria-hidden="true" />}
           heading="Thinking"
           width="w-44"
@@ -143,10 +171,10 @@ export function NewChatControls({
             family.efforts.map((e) => (
               <Item
                 key={e}
-                on={picks.effort === e}
+                on={effort === e}
                 label={EFFORT_LABEL[e]}
                 onPick={() => {
-                  setPicks({ ...picks, effort: e });
+                  setPicks((p) => ({ ...p, effort: e }));
                   close();
                 }}
               />
@@ -165,10 +193,12 @@ export function FolderPicker({ folder, onChange }: { folder: string | null; onCh
   return (
     <Menu
       label={name}
+      ariaLabel={`Folder: ${name}`}
       title={folder ?? undefined}
       icon={<IconFolder size={16} aria-hidden="true" />}
       heading="Folder"
       width="w-72"
+      align="right"
       onOpen={() => {
         if (!folders)
           api
@@ -193,6 +223,7 @@ export function FolderPicker({ folder, onChange }: { folder: string | null; onCh
           ))}
           <Item
             on={false}
+            radio={false}
             label="Choose folder…"
             onPick={() => {
               close();
@@ -215,11 +246,23 @@ function Group({ title, note, children }: { title: string; note?: string | null;
   );
 }
 
-function Item({ on, label, hint, onPick }: { on: boolean; label: string; hint?: string; onPick: () => void }) {
+function Item({
+  on,
+  radio = true,
+  label,
+  hint,
+  onPick,
+}: {
+  on: boolean;
+  radio?: boolean;
+  label: string;
+  hint?: string;
+  onPick: () => void;
+}) {
   return (
     <button
-      role="menuitemradio"
-      aria-checked={on}
+      role={radio ? "menuitemradio" : "menuitem"}
+      aria-checked={radio ? on : undefined}
       className="flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-[13px] hover:bg-hover"
       onClick={onPick}
     >
@@ -233,23 +276,28 @@ function Item({ on, label, hint, onPick }: { on: boolean; label: string; hint?: 
 /** A composer picker: a ghost button opening an upward menu; Esc and outside clicks close it. */
 export function Menu({
   label,
+  ariaLabel,
   title,
   icon,
   heading,
   width,
+  align = "left",
   onOpen,
   render,
 }: {
   label: string;
+  ariaLabel?: string;
   title?: string;
   icon: ReactNode;
   heading: string | null;
   width: string;
+  align?: "left" | "right";
   onOpen?: () => void;
   render: (close: () => void) => ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (!open) return;
     const close = (e: MouseEvent) => box.current && !box.current.contains(e.target as Node) && setOpen(false);
@@ -257,9 +305,20 @@ export function Menu({
     return () => document.removeEventListener("mousedown", close);
   }, [open]);
   return (
-    <div className="relative min-w-0 shrink" ref={box} onKeyDown={(e) => e.key === "Escape" && setOpen(false)}>
+    <div
+      className="relative min-w-0 shrink"
+      ref={box}
+      onKeyDown={(e) => {
+        if (e.key === "Escape" && open) {
+          setOpen(false);
+          triggerRef.current?.focus();
+        }
+      }}
+    >
       <button
+        ref={triggerRef}
         className="flex max-w-full items-center gap-1 rounded-lg px-2 py-1 text-[12px] text-fg-2 hover:bg-hover"
+        aria-label={ariaLabel}
         aria-haspopup="menu"
         aria-expanded={open}
         title={title}
@@ -275,7 +334,7 @@ export function Menu({
       {open && (
         <div
           role="menu"
-          className={`absolute bottom-full left-0 z-10 mb-1 max-h-[60vh] overflow-y-auto rounded-lg border border-line-strong bg-raised p-1 shadow-[0_8px_24px_rgb(0_0_0/.12)] ${width}`}
+          className={`absolute bottom-full ${align === "right" ? "right-0" : "left-0"} z-10 mb-1 max-h-[60vh] overflow-y-auto rounded-lg border border-line-strong bg-raised p-1 shadow-[0_8px_24px_rgb(0_0_0/.12)] ${width}`}
         >
           {heading && <p className="px-2 pt-1 pb-1.5 text-[11px] text-fg-muted">{heading}</p>}
           {render(() => setOpen(false))}
