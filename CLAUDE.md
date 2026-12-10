@@ -39,6 +39,7 @@ Opus diagnoses and designs, plus `code-reviewer` and `qa-checker`, whatever the 
 - The hub's own tool loop for raw models: shell and file access limited to the worker's worktree plus a command allowlist.
 - Driving Antigravity through its `agy` CLI, and any provider settings: they go only into the worker process's environment, never into the owner's global tool configs.
 - Cost and token limits that stop runaway jobs.
+- Writing to other tools' extension configs (T-005): only on an explicit owner action, with a preview and a backup first, never silently.
 
 ### Design
 `design-advisor` applies (UI project). Every UI design step (new screen, layout change, DESIGN.md direction) shows the owner a visual UI mockup before anything is built.

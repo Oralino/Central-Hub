@@ -29,7 +29,7 @@ Raw-model workers (Ollama, Strata, and any API model) do coding work through a h
 3. **Live progress view**: per-agent status, logs and the task board while a job runs; cancel a job or one agent.
 4. **Token/cost tracking**: usage per agent and per job; plan-based vs API-billed cost shown apart.
 
-5. **Extensions tab** (requested 2026-12-09, T-005): use and show Claude mods/plugins, MCP servers and similar extensions in their own tab. Scope TBD.
+5. **Extensions tab** (T-005): MCP servers, plugins/mods, skills and agents from Claude Code, Antigravity and Codex in one tab, with full management (add, edit, remove, turn on/off, install), each write previewed and backed up; per-extension sharing with hub agents on other tools; claude.ai connectors shown read-only. (Owner decisions 2026-12-09.)
 
 ## Owner decisions (2026-12-09)
 - Desktop app, lightweight (Electron rejected for RAM). Stack: Tauri 2 + Rust core, React + TypeScript + Tailwind CSS UI.
