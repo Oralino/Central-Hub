@@ -1,0 +1,49 @@
+# Central Hub
+
+Windows desktop app that runs an orchestrator agent (e.g. Opus 5.5) which delegates tasks to other agents (Claude Code, Anthropic API, OpenAI/Codex, Ollama, Strata, Antigravity) to build software together. Goals and scope: [brain/product/REQUIREMENTS.md](brain/product/REQUIREMENTS.md).
+
+Status: setup done (2026-12-09), no code yet. Do not start feature work until the owner says to proceed.
+
+## Stack
+Tauri 2 (Rust core in `src-tauri/`) + React + TypeScript + Tailwind CSS (UI in `src/`, Vite, rendered by WebView2). Windows only. Details: [ARCHITECTURE.md](brain/engineering/ARCHITECTURE.md).
+
+## Commands
+TBD until the project is scaffolded. Expected: `npm run tauri dev` (run), `npm run tauri build` (package), `cargo test` and `cargo clippy` in `src-tauri/` (test, lint). Update this section when scaffolding lands.
+
+## Documents
+| File | Owns | Maintained by |
+|---|---|---|
+| `CLAUDE.md` | rules, commands, workflow, high-risk areas | lead |
+| `README.md` | public description, setup, build | lead |
+| `brain/product/REQUIREMENTS.md` | goal, features, owner decisions, scope, acceptance | lead, from owner answers |
+| `brain/design/DESIGN.md` | look and UI rules | design-advisor drafts, owner approves |
+| `brain/engineering/ARCHITECTURE.md` | stack, modules, adapters, data flow, limits | lead |
+| `brain/engineering/WALKTHROUGH.md` | how to explain the code, decisions per component | lead, when tickets close |
+| `brain/work/TASKS.md` / `DONE.md` | index of open / closed tickets | lead |
+| `brain/work/tickets/` | one file per change or bug, by status | lead |
+| `brain/archive/` | retired docs (PROJECT_SETUP.md); not context | - |
+
+## Agents
+The team is defined in `~/.claude/` (CLAUDE.md "Engineering team" and `~/.claude/agents/`). Without those agents, the main session does the work itself. This project adds no agents of its own.
+
+### Always-hard areas
+Opus diagnoses and designs, plus `code-reviewer` and `qa-checker`, whatever the change size:
+- Agent process lifecycle: spawning, streaming, cancelling, killing whole process trees, no orphans.
+- Git worktree, branch and merge operations on the owner's repos (data-loss risk).
+- Credentials: API keys live in Windows Credential Manager, never in config files, logs or the UI state.
+- The hub's own tool loop for raw models: shell and file access limited to the worker's worktree plus a command allowlist.
+- Driving the Antigravity app (desktop automation or its agent interface).
+- Cost and token limits that stop runaway jobs.
+
+### Design
+`design-advisor` applies (UI project). Every UI design step (new screen, layout change, DESIGN.md direction) shows the owner a visual UI mockup before anything is built.
+
+### Release checks
+Besides lint, tests and build: a secret scan of the repo and bundle; a packaged-app smoke test (`tauri build`, launch, run a job on the mock provider); idle RAM of the hub under ~80 MB.
+
+## Git workflow
+- `main` plus feature branches (`feat/T-012-name`, `fix/T-013-name`); PRs once a GitHub repo exists (TBD).
+- Conventional Commits, one logical change per commit, message ends with the ticket ID: `feat: add Ollama adapter (T-004)`.
+- Commit after a task's review and QA pass. Only the main session commits.
+- Never commit secrets. Never push or force-push without asking the owner. Ask before committing if the tree has unrelated changes.
+- No AI attribution anywhere.

@@ -1,0 +1,54 @@
+# Requirements
+
+Owns: goal, features, owner decisions, scope, acceptance criteria. How it is built: [ARCHITECTURE.md](../engineering/ARCHITECTURE.md). How it looks: [DESIGN.md](../design/DESIGN.md). Work: [TASKS.md](../work/TASKS.md).
+
+## Goal
+A central hub where the owner sets up an orchestrator agent (e.g. Opus 5.5, medium effort) that delegates tasks to other LLM agents, so they work together to build apps. The owner chooses how many agents there are, which provider and model each uses, and what each is for. Agents can use the owner's existing `CLAUDE.md` / `AGENTS.md` files.
+
+Target user: the owner, on their own Windows PC.
+
+## Providers (agent kinds)
+Each agent in the roster uses one provider. All are options; the owner enables the ones they use.
+
+| Provider | How the hub talks to it | Notes |
+|---|---|---|
+| Claude Code CLI | spawns `claude` headless with the owner's plan login | loads `CLAUDE.md` and agents automatically |
+| Anthropic API | HTTP with an API key | per-agent choice vs the CLI (owner decision) |
+| OpenAI / Codex | OpenAI API with a key, or the Codex CLI if installed | added 2026-12-09 "in case I ever use it"; Codex CLI not installed today |
+| Ollama | local HTTP API (installed at `H:\AI Apps\ollama`) | coding via either harness, see below |
+| Strata | local inference server (`H:\Strata`, github.com/niko1221/strata) | supports `strata connect claude-code` |
+| Antigravity | drive the installed Antigravity app | method TBD (spike) |
+
+Raw-model workers (Ollama, Strata, and any API model) do coding work through a harness chosen in settings, per agent: **(A)** Claude Code CLI pointed at the model's endpoint, or **(B)** the hub's own tool loop (read, write, run command inside the worktree). Owner decision: both, selectable.
+
+## MVP features
+1. **Agent roster editor**: add/remove agents; per agent pick provider, model, effort, role, harness and count; save rosters as presets.
+2. **Run a build job**: give a goal and a target project folder; the orchestrator plans, assigns tasks to workers, reviews results and merges them.
+3. **Live progress view**: per-agent status, logs and the task board while a job runs; cancel a job or one agent.
+4. **Token/cost tracking**: usage per agent and per job; plan-based vs API-billed cost shown apart.
+
+## Owner decisions (2026-12-09)
+- Desktop app, lightweight (Electron rejected for RAM). Stack: Tauri 2 + Rust core, React + TypeScript + Tailwind CSS UI.
+- Windows only.
+- Orchestrator power: both Claude Code (plan login) and Anthropic API, selectable.
+- Teamwork model: orchestrator assigns tasks; each worker works in its own git worktree/branch of the target project's repo; orchestrator merges into a job branch the owner reviews.
+- Antigravity: drive the app itself rather than swapping in the Gemini API.
+- OpenAI/Codex included as an optional provider.
+- Every UI design step gets a visual mockup shown to the owner first.
+
+## Out of scope (for now)
+- Mac/Linux.
+- Shared chat room where all agents see one conversation.
+- Hosting or cloud deployment of the hub.
+
+## Acceptance criteria (MVP)
+- Idle hub RAM under ~80 MB (agent processes excluded).
+- A job with an orchestrator plus at least two workers of different providers completes on a test repo, leaving a reviewable job branch and no orphaned processes.
+- Cancelling a job stops every agent process it started.
+- API keys never appear in files, logs or the UI.
+- Usage totals per job match the providers' reported token counts.
+
+## TBD
+- App name and GitHub repo.
+- Default cost/token limits per job.
+- Whether `AGENTS.md` (Codex convention) is passed to non-Claude workers, and how.
