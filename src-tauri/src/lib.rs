@@ -1,6 +1,8 @@
 //! Central Hub core. Modules follow brain/engineering/ARCHITECTURE.md: `providers` (event
-//! contract and mock provider) and `extensions` (the Extensions tab, T-005) have code so far.
+//! contract and mock provider) and `extensions` (the Extensions tab, T-005)
+//! and `chats` (sidebar import of other tools' chats, T-009) have code so far.
 
+pub mod chats;
 pub mod extensions;
 pub mod harness;
 mod memory;
@@ -18,6 +20,7 @@ pub fn run() {
             use tauri::Manager;
             let roots = extensions::roots::Roots::from_env().ok_or("USERPROFILE is not set")?;
             let data_dir = app.path().app_data_dir()?;
+            app.manage(chats::ChatsState::new(roots.clone()));
             app.manage(extensions::ExtensionsState::new(roots, data_dir));
             Ok(())
         })
@@ -30,6 +33,8 @@ pub fn run() {
             extensions::set_shared,
             extensions::reveal_extension,
             extensions::list_backups,
+            chats::list_chats,
+            chats::load_transcript,
         ])
         .on_window_event(memory::on_window_event)
         .run(tauri::generate_context!())

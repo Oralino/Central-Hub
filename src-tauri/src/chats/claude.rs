@@ -1,0 +1,436 @@
+//! Claude Code history scanner (T-009). Sessions are `~/.claude/projects/<enc>/<id>.jsonl`.
+//! Called by `ChatsState::list` and `ChatsState::transcript`.
+//!
+//! The index never reads whole files (the owner's 477 files total ~880 MB): it reads the
+//! head until it has the first `cwd` and first real prompt (capped), and the last 64 KB for
+//! the newest `custom-title`/`ai-title`, which Claude Code re-appends as the chat goes on.
+//! Results are cached by (length, mtime), so a rescan only reads changed files.
+
+use std::collections::{HashMap, VecDeque};
+use std::fs::File;
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde::Deserialize;
+use serde_json::Value;
+
+use super::model::{ChatSummary, Message, Role, Tool};
+
+/// How far into a file the head read may go.
+pub const HEAD_CAP: u64 = 1024 * 1024;
+/// How much of the end of a file the title read looks at.
+pub const TAIL_BYTES: u64 = 64 * 1024;
+/// Newest transcript messages kept when a chat is opened.
+pub const TRANSCRIPT_KEEP: usize = 300;
+/// Fallback titles are cut to this many characters.
+const TITLE_CHARS: usize = 60;
+/// Lines longer than this are skipped in the head read without being buffered, so a scan
+/// never holds a big line (pasted files, snapshots) in memory.
+pub const LINE_CAP: usize = 256 * 1024;
+/// Text a Claude Code wrapper line starts with; such user lines are not typed prompts.
+const WRAPPERS: [&str; 8] = [
+    "<command-",
+    "<local-command",
+    "<system-reminder",
+    "<user-prompt-submit-hook",
+    "<bash-",
+    "<task-notification",
+    "<side-sessions-event",
+    "<ci-monitor-event",
+];
+
+/// The few fields the scanner looks at; serde skips everything else.
+#[derive(Deserialize, Default)]
+struct Line {
+    #[serde(rename = "type")]
+    kind: Option<String>,
+    cwd: Option<String>,
+    #[serde(rename = "isMeta", default)]
+    is_meta: bool,
+    #[serde(rename = "isSidechain", default)]
+    is_sidechain: bool,
+    message: Option<Value>,
+    #[serde(rename = "customTitle")]
+    custom_title: Option<String>,
+    #[serde(rename = "aiTitle")]
+    ai_title: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+struct Entry {
+    cwd: Option<String>,
+    title: Option<String>,
+    prompt: Option<String>,
+    updated_ms: u64,
+}
+
+struct Cached {
+    len: u64,
+    mtime: SystemTime,
+    entry: Entry,
+}
+
+/// Scanner with a per-file cache; one lives in `ChatsState`.
+#[derive(Default)]
+pub struct ClaudeScanner {
+    cache: HashMap<PathBuf, Cached>,
+    /// Session id to file, from the last scan; used to open a transcript.
+    by_id: HashMap<String, PathBuf>,
+    /// Files actually read in the last scan (tests check the cache with it).
+    pub last_reads: usize,
+}
+
+impl ClaudeScanner {
+    /// Lists every top-level session file under `projects`. Subagent files (one level
+    /// deeper) are not chats and are skipped. Unreadable files are skipped silently.
+    pub fn scan(&mut self, projects: &Path) -> Vec<ChatSummary> {
+        let mut out = Vec::new();
+        let mut seen: HashMap<String, (PathBuf, u64)> = HashMap::new();
+        self.last_reads = 0;
+        let Ok(dirs) = std::fs::read_dir(projects) else {
+            self.cache.clear();
+            self.by_id.clear();
+            return out;
+        };
+        for dir in dirs.flatten() {
+            let Ok(files) = std::fs::read_dir(dir.path()) else {
+                continue;
+            };
+            for file in files.flatten() {
+                let path = file.path();
+                if path.extension().is_none_or(|e| e != "jsonl") {
+                    continue;
+                }
+                let Some(id) = path.file_stem().and_then(|s| s.to_str()) else {
+                    continue;
+                };
+                let Ok(meta) = file.metadata() else { continue };
+                if !meta.is_file() {
+                    continue;
+                }
+                let mtime = meta.modified().unwrap_or(UNIX_EPOCH);
+                let len = meta.len();
+                let entry = match self.cache.get(&path) {
+                    Some(c) if c.len == len && c.mtime == mtime => c.entry.clone(),
+                    _ => {
+                        let Ok(entry) = read_entry(&path, len, mtime) else {
+                            continue;
+                        };
+                        self.last_reads += 1;
+                        self.cache.insert(
+                            path.clone(),
+                            Cached {
+                                len,
+                                mtime,
+                                entry: entry.clone(),
+                            },
+                        );
+                        entry
+                    }
+                };
+                // The same session id in two project folders (a moved or copied file):
+                // keep the newest one only, so ids stay unique.
+                if let Some((_, old_ms)) = seen.get(id)
+                    && *old_ms >= entry.updated_ms
+                {
+                    continue;
+                }
+                if seen
+                    .insert(id.to_string(), (path.clone(), entry.updated_ms))
+                    .is_some()
+                {
+                    out.retain(|c: &ChatSummary| c.id != id);
+                }
+                out.push(ChatSummary {
+                    tool: Tool::ClaudeCode,
+                    id: id.to_string(),
+                    title: entry
+                        .title
+                        .clone()
+                        .or_else(|| entry.prompt.clone())
+                        .unwrap_or_else(|| "Untitled chat".into()),
+                    folder: entry.cwd.clone(),
+                    updated_ms: entry.updated_ms,
+                });
+            }
+        }
+        let live: std::collections::HashSet<&PathBuf> = seen.values().map(|(p, _)| p).collect();
+        self.cache.retain(|p, _| live.contains(p));
+        self.by_id = seen.into_iter().map(|(id, (p, _))| (id, p)).collect();
+        out
+    }
+
+    /// The file for a session id seen in the last scan.
+    pub fn path_of(&self, id: &str) -> Option<&PathBuf> {
+        self.by_id.get(id)
+    }
+}
+
+fn millis(t: SystemTime) -> u64 {
+    t.duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn read_entry(path: &Path, len: u64, mtime: SystemTime) -> std::io::Result<Entry> {
+    let mut file = File::open(path)?;
+    let mut entry = Entry {
+        updated_ms: millis(mtime),
+        ..Entry::default()
+    };
+    read_head(&mut file, &mut entry)?;
+    entry.title = read_tail_title(&mut file, len)?;
+    Ok(entry)
+}
+
+/// Reads lines from the start until both the first `cwd` and the first real user prompt
+/// are known, or `HEAD_CAP` bytes have been read. A line cut by the cap fails to parse and
+/// is ignored.
+fn read_head(file: &mut File, entry: &mut Entry) -> std::io::Result<()> {
+    file.seek(SeekFrom::Start(0))?;
+    let mut reader = BufReader::new(Read::by_ref(file).take(HEAD_CAP));
+    let mut buf = Vec::new();
+    loop {
+        match read_line_capped(&mut reader, &mut buf, LINE_CAP)? {
+            LineRead::End => break,
+            LineRead::TooLong => continue,
+            LineRead::Line => {}
+        }
+        let Ok(line) = serde_json::from_slice::<Line>(&buf) else {
+            continue;
+        };
+        if entry.cwd.is_none() {
+            entry.cwd = line.cwd.clone().filter(|c| !c.is_empty());
+        }
+        if entry.prompt.is_none() {
+            entry.prompt = prompt_text(&line).map(|t| shorten(&t, TITLE_CHARS));
+        }
+        if entry.cwd.is_some() && entry.prompt.is_some() {
+            break;
+        }
+    }
+    Ok(())
+}
+
+enum LineRead {
+    Line,
+    TooLong,
+    End,
+}
+
+/// Reads one line into `buf` (cleared first). A line longer than `cap` is consumed without
+/// being kept and reported as `TooLong`, so memory stays bounded whatever the file holds.
+fn read_line_capped<R: BufRead>(
+    r: &mut R,
+    buf: &mut Vec<u8>,
+    cap: usize,
+) -> std::io::Result<LineRead> {
+    buf.clear();
+    let mut too_long = false;
+    let mut any = false;
+    loop {
+        let chunk = r.fill_buf()?;
+        if chunk.is_empty() {
+            break;
+        }
+        any = true;
+        let (take, done) = match chunk.iter().position(|b| *b == b'\n') {
+            Some(i) => (i + 1, true),
+            None => (chunk.len(), false),
+        };
+        if !too_long {
+            if buf.len() + take > cap {
+                too_long = true;
+                buf.clear();
+                buf.shrink_to(cap);
+            } else {
+                buf.extend_from_slice(&chunk[..take]);
+            }
+        }
+        r.consume(take);
+        if done {
+            break;
+        }
+    }
+    Ok(match (any, too_long) {
+        (false, _) => LineRead::End,
+        (true, true) => LineRead::TooLong,
+        (true, false) => LineRead::Line,
+    })
+}
+
+/// The newest custom title in the last `TAIL_BYTES`, else the newest AI title.
+fn read_tail_title(file: &mut File, len: u64) -> std::io::Result<Option<String>> {
+    // Start one byte early: if that byte is the end of a line, the first "partial" line
+    // dropped below is empty and no whole line is lost.
+    let start = len.saturating_sub(TAIL_BYTES + 1);
+    file.seek(SeekFrom::Start(start))?;
+    let mut buf = Vec::with_capacity((len - start) as usize);
+    file.take(TAIL_BYTES + 1).read_to_end(&mut buf)?;
+    let mut lines = buf.split(|b| *b == b'\n');
+    if start > 0 {
+        lines.next(); // partial line
+    }
+    let (mut custom, mut ai) = (None, None);
+    for raw in lines {
+        let is_custom = contains(raw, b"\"custom-title\"");
+        if !is_custom && !contains(raw, b"\"ai-title\"") {
+            continue;
+        }
+        let Ok(line) = serde_json::from_slice::<Line>(raw) else {
+            continue;
+        };
+        let clean = |t: Option<String>| t.map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
+        match line.kind.as_deref() {
+            Some("custom-title") => custom = clean(line.custom_title).or(custom),
+            Some("ai-title") => ai = clean(line.ai_title).or(ai),
+            _ => {}
+        }
+    }
+    Ok(custom.or(ai).map(|t| shorten(&t, 120)))
+}
+
+fn contains(hay: &[u8], needle: &[u8]) -> bool {
+    hay.windows(needle.len()).any(|w| w == needle)
+}
+
+/// Text of a real user prompt: not meta, not a subagent line, not a tool result, and not
+/// a command or system wrapper (`WRAPPERS`).
+fn prompt_text(line: &Line) -> Option<String> {
+    if line.kind.as_deref() != Some("user") || line.is_meta || line.is_sidechain {
+        return None;
+    }
+    let text = user_text(line.message.as_ref()?)?;
+    let trimmed = text.trim();
+    let wrapper = WRAPPERS.iter().any(|w| trimmed.starts_with(w));
+    (!trimmed.is_empty() && !wrapper).then(|| trimmed.to_string())
+}
+
+/// A user message's typed text; `None` when it carries a tool result.
+fn user_text(message: &Value) -> Option<String> {
+    match message.get("content")? {
+        Value::String(s) => Some(s.clone()),
+        Value::Array(parts) => {
+            if parts
+                .iter()
+                .any(|p| p.get("type") == Some(&"tool_result".into()))
+            {
+                return None;
+            }
+            let text: Vec<&str> = parts
+                .iter()
+                .filter(|p| p.get("type") == Some(&"text".into()))
+                .filter_map(|p| p.get("text")?.as_str())
+                .collect();
+            (!text.is_empty()).then(|| text.join("\n"))
+        }
+        _ => None,
+    }
+}
+
+/// One line, whitespace collapsed, cut to `max` characters with an ellipsis.
+pub fn shorten(text: &str, max: usize) -> String {
+    let flat: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let max = max.max(1);
+    if flat.chars().count() <= max {
+        return flat;
+    }
+    let cut: String = flat.chars().take(max - 1).collect();
+    format!("{}…", cut.trim_end())
+}
+
+/// Reads a whole session file for the chat view: user prompts, assistant text, and tool
+/// step names, newest `TRANSCRIPT_KEEP` kept. Lines that aren't user or assistant turns are
+/// skipped before parsing. Returns (messages, truncated).
+pub fn read_transcript(path: &Path) -> std::io::Result<(Vec<Message>, bool)> {
+    let mut reader = BufReader::new(File::open(path)?);
+    let mut out: VecDeque<Message> = VecDeque::new();
+    let mut truncated = false;
+    let mut buf = Vec::new();
+    let mut push = |out: &mut VecDeque<Message>, msg: Message| {
+        // Claude Code logs each assistant content block as its own line: join the text.
+        if let (Some(last), Role::Assistant) = (out.back_mut(), msg.role)
+            && last.role == Role::Assistant
+        {
+            last.text.push_str("\n\n");
+            last.text.push_str(&msg.text);
+            return;
+        }
+        out.push_back(msg);
+        if out.len() > TRANSCRIPT_KEEP {
+            out.pop_front();
+            truncated = true;
+        }
+    };
+    loop {
+        buf.clear();
+        if reader.read_until(b'\n', &mut buf)? == 0 {
+            break;
+        }
+        let is_user = contains(&buf, b"\"type\":\"user\"");
+        if !is_user && !contains(&buf, b"\"type\":\"assistant\"") {
+            continue;
+        }
+        // Tool results are often huge and never shown: skip them before parsing.
+        if is_user && contains(&buf, b"\"tool_result\"") {
+            continue;
+        }
+        let Ok(line) = serde_json::from_slice::<Line>(&buf) else {
+            continue;
+        };
+        if line.is_sidechain || line.is_meta {
+            continue;
+        }
+        match line.kind.as_deref() {
+            Some("user") => {
+                if let Some(text) = prompt_text(&line) {
+                    push(
+                        &mut out,
+                        Message {
+                            role: Role::User,
+                            text,
+                        },
+                    );
+                }
+            }
+            Some("assistant") => {
+                let Some(Value::Array(parts)) =
+                    line.message.as_ref().and_then(|m| m.get("content"))
+                else {
+                    continue;
+                };
+                for part in parts {
+                    match part.get("type").and_then(Value::as_str) {
+                        Some("text") => {
+                            if let Some(t) = part.get("text").and_then(Value::as_str)
+                                && !t.trim().is_empty()
+                            {
+                                push(
+                                    &mut out,
+                                    Message {
+                                        role: Role::Assistant,
+                                        text: t.trim().to_string(),
+                                    },
+                                );
+                            }
+                        }
+                        Some("tool_use") => {
+                            let name = part.get("name").and_then(Value::as_str).unwrap_or("tool");
+                            push(
+                                &mut out,
+                                Message {
+                                    role: Role::Tool,
+                                    text: name.to_string(),
+                                },
+                            );
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok((out.into(), truncated))
+}
