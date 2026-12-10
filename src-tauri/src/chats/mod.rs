@@ -135,6 +135,27 @@ pub fn folder_key(path: &str) -> (String, String) {
     (display.to_lowercase(), display)
 }
 
+/// True when `path` is an internal scratchpad, playground, brain, or temp folder that
+/// should stay hidden from the sidebar's Projects tree. Called by `build_index`.
+fn is_scratch_folder(path: &str) -> bool {
+    let norm = path.replace('/', "\\").to_ascii_lowercase();
+    const PATTERNS: [&str; 7] = [
+        "\\.gemini\\antigravity\\scratch",
+        "\\.gemini\\antigravity-cli\\scratch",
+        "\\.gemini\\antigravity\\playground",
+        "\\.gemini\\antigravity-cli\\playground",
+        "\\.gemini\\antigravity\\brain",
+        "\\.gemini\\antigravity-cli\\brain",
+        "\\appdata\\local\\temp",
+    ];
+    PATTERNS.iter().any(|p| {
+        norm.find(p).is_some_and(|idx| {
+            let rest = &norm[idx + p.len()..];
+            rest.is_empty() || rest.starts_with('\\')
+        })
+    })
+}
+
 /// Merges chats into folders: folders by newest activity, tool rows in `TOOL_ORDER`,
 /// chats newest first. Chats with no folder go to `loose`.
 pub fn build_index(
@@ -146,6 +167,7 @@ pub fn build_index(
     let mut loose = Vec::new();
     for chat in chats {
         match chat.folder.as_deref().filter(|f| !f.trim().is_empty()) {
+            Some(f) if is_scratch_folder(f) => continue,
             Some(f) => {
                 let (key, display) = folder_key(f);
                 folders

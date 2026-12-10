@@ -1,10 +1,14 @@
 import { useEffect, useRef, useState } from "react";
-import { IconArrowUp, IconCheck, IconChevronDown, IconPlayerStopFilled, IconShieldCheck, IconTool } from "@tabler/icons-react";
+import { IconActivity, IconArrowUp, IconCheck, IconChevronDown, IconPlayerStopFilled, IconShieldCheck, IconTool } from "@tabler/icons-react";
 import { api } from "../chats/client";
 import type { ChatSummary, PermissionMode, Transcript } from "../chats/api";
 import { TOOL_NAME } from "../chats/ProjectsTree";
 import { clearItems, onNewChat, saveMode, savedMode, sendMessage, startNewChat, stopReply, useLiveChat, type LiveItem } from "../chats/liveRuns";
 import { FolderPicker, NewChatControls, useNewChatPicks } from "./NewChatControls";
+import ChatJobCard from "../jobs/ChatJobCard";
+import StartJobDialog, { type RosterPresetOption } from "../jobs/StartJobDialog";
+import { api as jobsApi } from "../jobs/client";
+import type { Job } from "../jobs/api";
 
 const TOOL_CHIP = {
   claudeCode: "text-claude bg-claude-bg",
@@ -28,10 +32,20 @@ export default function ChatView({
   chat,
   defaultFolder,
   onOpenChat,
+  jobs = [],
+  rosters,
+  projectFolders = [],
+  onOpenJob,
+  onJobStarted,
 }: {
   chat: ChatSummary | null;
   defaultFolder: string | null;
   onOpenChat: (chat: ChatSummary) => void;
+  jobs?: Job[];
+  rosters?: RosterPresetOption[];
+  projectFolders?: string[];
+  onOpenJob?: (jobId: string, startedJob?: Job) => void;
+  onJobStarted?: (startedJob: Job) => void;
 }) {
   const [transcript, setTranscript] = useState<Transcript | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -40,12 +54,23 @@ export default function ChatView({
   const [pendingKey, setPendingKey] = useState<string | null>(null);
   const pendingKeyRef = useRef<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  const [jobDialogOpen, setJobDialogOpen] = useState(false);
+  const [cancellingJobIds, setCancellingJobIds] = useState<Set<string>>(() => new Set());
+  const [jobActionError, setJobActionError] = useState<string | null>(null);
+  const activeChatKeyRef = useRef<string | null>(null);
+  activeChatKeyRef.current = chat ? `${chat.tool}:${chat.id}` : null;
   const newChat = useNewChatPicks(defaultFolder);
   const live = useLiveChat(chat ?? pendingKey);
   const running = live.run !== null;
   // A chat the hub just started isn't in the index until its first reply finishes.
   const waitingForNew = !!chat?.isNew && live.doneCount === 0;
   const end = useRef<HTMLDivElement>(null);
+  const jobFolder = chat ? chat.folder : newChat.picks.folder;
+  const chatJobs = chat
+    ? jobs
+        .filter((j) => j.chatId === chat.id)
+        .sort((a, b) => toTimestampMs(a.createdAt) - toTimestampMs(b.createdAt))
+    : [];
 
   // Loads the history on open, and again after a Claude Code reply finishes (the session
   // file then holds it). A loaded Claude Code history replaces the live copy unless a reply
@@ -77,6 +102,8 @@ export default function ChatView({
     setError(null);
     setDraft("");
     setNote(null);
+    setJobDialogOpen(false);
+    setJobActionError(null);
     pendingKeyRef.current = null;
     setPendingKey(null);
     if (chat) setMode(savedMode(chat));
@@ -94,7 +121,27 @@ export default function ChatView({
   // effect's return value as its cleanup.
   useEffect(() => {
     end.current?.scrollIntoView({ block: "end" });
-  }, [transcript, live.items]);
+  }, [transcript, live.items, chatJobs.length]);
+
+  const handleCancelJob = async (jobId: string) => {
+    if (cancellingJobIds.has(jobId)) return;
+    const chatKeyAtStart = activeChatKeyRef.current;
+    setCancellingJobIds((prev) => new Set(prev).add(jobId));
+    setJobActionError(null);
+    try {
+      await jobsApi.cancelJob(jobId);
+    } catch (err) {
+      if (activeChatKeyRef.current === chatKeyAtStart) {
+        setJobActionError(err instanceof Error ? err.message : String(err));
+      }
+    } finally {
+      setCancellingJobIds((prev) => {
+        const next = new Set(prev);
+        next.delete(jobId);
+        return next;
+      });
+    }
+  };
 
   const folderName = chat?.folder?.split("\\").filter(Boolean).pop();
   const toolName = chat ? TOOL_NAME[chat.tool] : "";
@@ -109,7 +156,6 @@ export default function ChatView({
     if (running || !draft.trim()) return;
     const { picks, family, effort } = newChat;
     if (!family) return setNote("Pick a model first.");
-    if (!picks.folder) return setNote("Pick a folder for this chat first.");
     setNote(null);
     const key = startNewChat(picks.tool, picks.model, effort, picks.folder, draft, mode);
     pendingKeyRef.current = key;
@@ -135,6 +181,16 @@ export default function ChatView({
             <span className="font-medium">New chat</span>
             {live.run && <RunningTimer startedAt={live.run.startedAt} />}
           </>
+        )}
+        {jobFolder && (
+          <button
+            type="button"
+            onClick={() => setJobDialogOpen(true)}
+            className="ml-auto flex h-7 shrink-0 items-center gap-1.5 rounded-lg border border-line-strong px-2.5 text-[12px] font-medium text-fg transition-colors hover:bg-hover"
+          >
+            <IconActivity size={14} className="text-accent" aria-hidden="true" />
+            Start build job
+          </button>
         )}
       </header>
 
@@ -162,6 +218,16 @@ export default function ChatView({
             {live.items.map((item, i) => (
               <LiveLine key={`live-${i}`} item={item} toolName={toolName} />
             ))}
+            {jobActionError && <p className="text-danger">{jobActionError}</p>}
+            {chatJobs.map((job) => (
+              <ChatJobCard
+                key={job.id}
+                job={job}
+                onOpenJob={(id) => onOpenJob?.(id)}
+                onCancel={handleCancelJob}
+                cancelling={cancellingJobIds.has(job.id)}
+              />
+            ))}
             <div ref={end} />
           </div>
         </div>
@@ -177,7 +243,7 @@ export default function ChatView({
       ) : (
         <div className="flex flex-1 flex-col items-center justify-center gap-1 px-6 text-center">
           <p className="font-[family-name:var(--font-voice)] text-[18px]">What are we building?</p>
-          <p className="text-fg-muted">Pick a model and a folder, then ask.</p>
+          <p className="text-fg-muted">Pick a model (and optionally a folder), then ask.</p>
         </div>
       )}
 
@@ -255,6 +321,19 @@ export default function ChatView({
         </div>
         )}
       </div>
+      <StartJobDialog
+        open={jobDialogOpen}
+        onClose={() => setJobDialogOpen(false)}
+        onStarted={(job) => {
+          setJobDialogOpen(false);
+          if (chat) onJobStarted?.(job);
+          else onOpenJob?.(job.id, job);
+        }}
+        projectFolders={projectFolders}
+        defaultFolder={jobFolder}
+        chatId={chat?.id ?? null}
+        rosters={rosters}
+      />
     </main>
   );
 }
@@ -312,6 +391,13 @@ function RunningTimer({ startedAt }: { startedAt: number }) {
       Running {Math.floor(s / 60)}:{String(s % 60).padStart(2, "0")}
     </span>
   );
+}
+
+function toTimestampMs(v: string | number): number {
+  const trimmed = typeof v === "string" ? v.trim() : "";
+  const n = typeof v === "number" ? v : /^\d+$/.test(trimmed) ? Number(trimmed) : Date.parse(trimmed);
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  return n < 1e12 ? n * 1000 : n;
 }
 
 function formatTokens(n: number) {

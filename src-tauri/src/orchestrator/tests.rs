@@ -5,14 +5,16 @@ use std::time::{Duration, Instant};
 use serde_json::json;
 use tempfile::TempDir;
 
+use super::driver::{OrchestratorBackend, OrchestratorContext, OrchestratorLauncher};
 use super::engine::{EventSink, OrchestratorState, WorkerContext, WorkerLauncher};
 use super::model::{AgentStatus, JobEvent, JobStatus, StartJobRequest, TaskStatus, WorkerSpec};
 use super::tools::{execute_hub_tool, hub_tool_definitions};
 use crate::extensions::model::Tool;
 use crate::extensions::roots::Roots;
+use crate::harness::{HarnessMessage, ModelStep, RawModel, ToolCall, ToolDefinition};
 use crate::providers::mock::MockProvider;
 use crate::providers::process::{self, CliCommand, Limits};
-use crate::providers::{Provider, ProviderEvent, RunningTask, TaskRequest};
+use crate::providers::{Provider, ProviderEvent, RunningTask, TaskRequest, Usage};
 use crate::workspace::git::run_git_ok;
 
 fn init_temp_repo() -> (TempDir, PathBuf) {
@@ -166,6 +168,7 @@ fn e2e_mock_provider_two_workers_produces_reviewable_job_branch() {
                     },
                 ],
                 auto_run: Some(false),
+                chat_id: None,
             },
             sink,
         )
@@ -367,6 +370,7 @@ fn e2e_auto_run_with_built_in_mock_provider_completes() {
                     },
                 ],
                 auto_run: Some(true),
+                chat_id: None,
             },
             sink,
         )
@@ -423,6 +427,7 @@ fn cancel_job_kills_all_running_worker_job_objects_with_no_orphans() {
                     },
                 ],
                 auto_run: Some(false),
+                chat_id: None,
             },
             sink,
         )
@@ -552,6 +557,7 @@ fn cancel_single_agent_stops_only_that_worker() {
                     },
                 ],
                 auto_run: Some(false),
+                chat_id: None,
             },
             sink,
         )
@@ -674,6 +680,7 @@ fn worker_mcp_config_is_created_for_shared_server_and_deleted_on_finish() {
                     tool: Some(Tool::ClaudeCode),
                 }],
                 auto_run: Some(false),
+                chat_id: None,
             },
             sink,
         )
@@ -720,6 +727,7 @@ fn hub_tool_definitions_and_event_serialization_contract() {
         names,
         vec![
             "assign_task",
+            "wait_for_task",
             "task_status",
             "review_result",
             "merge_task",
@@ -758,6 +766,7 @@ fn one_worker_job(state: &OrchestratorState, repo: &std::path::Path, provider: &
                     tool: None,
                 }],
                 auto_run: Some(false),
+                chat_id: None,
             },
             sink,
         )
@@ -966,6 +975,7 @@ fn the_80_percent_warning_is_sent_once() {
                     tool: None,
                 }],
                 auto_run: Some(false),
+                chat_id: None,
             },
             sink,
         )
@@ -988,4 +998,487 @@ fn the_80_percent_warning_is_sent_once() {
         .count();
     assert_eq!(warnings, 1);
     let _ = state.cancel_job(&job.id);
+}
+
+struct ScriptedOrchestratorModel {
+    turns: std::sync::atomic::AtomicUsize,
+}
+
+impl ScriptedOrchestratorModel {
+    fn new() -> Self {
+        Self {
+            turns: std::sync::atomic::AtomicUsize::new(0),
+        }
+    }
+
+    fn last_tool_json(messages: &[HarnessMessage]) -> Option<serde_json::Value> {
+        messages.iter().rev().find_map(|m| match m {
+            HarnessMessage::Tool { content, .. } => serde_json::from_str(content).ok(),
+            _ => None,
+        })
+    }
+}
+
+impl RawModel for ScriptedOrchestratorModel {
+    fn model_name(&self) -> &str {
+        "scripted-orch"
+    }
+
+    fn next_step(
+        &self,
+        messages: &[HarnessMessage],
+        tools: &[ToolDefinition],
+    ) -> Result<ModelStep, String> {
+        assert_eq!(tools.len(), 6);
+        let step = self.turns.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let step_usage = Some(Usage {
+            input_tokens: 100,
+            output_tokens: 40,
+            cache_read_tokens: 10,
+        });
+        match step {
+            0 => Ok(ModelStep::ToolCalls {
+                text: Some("Assigning task to worker.".into()),
+                calls: vec![ToolCall {
+                    id: "c1".into(),
+                    name: "assign_task".into(),
+                    arguments: json!({
+                        "title": "Create worker-a output",
+                        "description": "Write worker-a.txt",
+                        "agentId": "worker-a"
+                    }),
+                }],
+                usage: step_usage,
+                provider_content: None,
+            }),
+            1 => {
+                let task_id = Self::last_tool_json(messages)
+                    .and_then(|v| v["id"].as_str().map(str::to_string))
+                    .expect("assign_task result should contain task id");
+                Ok(ModelStep::ToolCalls {
+                    text: None,
+                    calls: vec![ToolCall {
+                        id: "c2".into(),
+                        name: "wait_for_task".into(),
+                        arguments: json!({ "taskId": task_id, "timeoutSeconds": 30 }),
+                    }],
+                    usage: step_usage,
+                    provider_content: None,
+                })
+            }
+            2 => {
+                let task_id = Self::last_tool_json(messages)
+                    .and_then(|v| v["id"].as_str().map(str::to_string))
+                    .expect("wait_for_task result should contain task id");
+                Ok(ModelStep::ToolCalls {
+                    text: None,
+                    calls: vec![ToolCall {
+                        id: "c3".into(),
+                        name: "review_result".into(),
+                        arguments: json!({ "taskId": task_id, "approve": true }),
+                    }],
+                    usage: step_usage,
+                    provider_content: None,
+                })
+            }
+            3 => {
+                let task_id = Self::last_tool_json(messages)
+                    .and_then(|v| v["task"]["id"].as_str().map(str::to_string))
+                    .expect("review_result should contain task.id");
+                Ok(ModelStep::ToolCalls {
+                    text: None,
+                    calls: vec![ToolCall {
+                        id: "c4".into(),
+                        name: "merge_task".into(),
+                        arguments: json!({ "taskId": task_id }),
+                    }],
+                    usage: step_usage,
+                    provider_content: None,
+                })
+            }
+            4 => Ok(ModelStep::ToolCalls {
+                text: Some("All merged, finishing job.".into()),
+                calls: vec![ToolCall {
+                    id: "c5".into(),
+                    name: "finish_job".into(),
+                    arguments: json!({ "summary": "Scripted orchestrator merged worker-a.txt." }),
+                }],
+                usage: step_usage,
+                provider_content: None,
+            }),
+            other => Err(format!("unexpected extra turn {other}")),
+        }
+    }
+}
+
+type BackendFactory =
+    Box<dyn Fn(&OrchestratorContext) -> Result<OrchestratorBackend, String> + Send + Sync>;
+
+struct ScriptedLauncher {
+    factory: BackendFactory,
+}
+
+impl OrchestratorLauncher for ScriptedLauncher {
+    fn build(&self, ctx: &OrchestratorContext) -> Result<OrchestratorBackend, String> {
+        (self.factory)(ctx)
+    }
+}
+
+#[test]
+fn raw_model_orchestrator_runs_full_hub_tool_flow_and_records_usage() {
+    let (tmp, repo) = init_temp_repo();
+    let state = make_state(&tmp);
+    state.register_launcher(
+        "mock-wt",
+        Arc::new(WorktreeMockLauncher {
+            mock: MockProvider {
+                step_delay: Duration::from_millis(5),
+            },
+        }),
+    );
+    state.set_orchestrator_launcher(Arc::new(ScriptedLauncher {
+        factory: Box::new(|_| {
+            Ok(OrchestratorBackend::RawModel(Arc::new(
+                ScriptedOrchestratorModel::new(),
+            )))
+        }),
+    }));
+
+    let (sink, events) = collect_sink();
+    let job = state
+        .create_job(
+            StartJobRequest {
+                title: Some("LLM Orchestrator".into()),
+                goal: "Delegate and merge worker-a".into(),
+                repo_path: repo.to_string_lossy().into_owned(),
+                roster_name: None,
+                orchestrator_provider: Some("anthropicApi".into()),
+                orchestrator_model: Some("scripted-orch".into()),
+                workers: vec![WorkerSpec {
+                    id: "worker-a".into(),
+                    role: "Backend".into(),
+                    provider: "mock-wt".into(),
+                    model: "mock-1".into(),
+                    effort: None,
+                    harness: None,
+                    tool: None,
+                }],
+                auto_run: Some(true),
+                chat_id: Some("chat-42".into()),
+            },
+            sink,
+        )
+        .unwrap();
+
+    assert_eq!(job.chat_id.as_deref(), Some("chat-42"));
+    assert!(
+        state
+            .wait_for_job_idle(&job.id, Duration::from_secs(10))
+            .unwrap()
+    );
+
+    let done = state.get_job(&job.id).unwrap();
+    assert_eq!(done.status, JobStatus::Completed);
+    assert_eq!(done.chat_id.as_deref(), Some("chat-42"));
+    assert_eq!(done.tasks.len(), 1);
+    assert_eq!(done.tasks[0].status, TaskStatus::Done);
+    assert_eq!(
+        done.summary.as_deref(),
+        Some("Scripted orchestrator merged worker-a.txt.")
+    );
+
+    // Merged file is on `hub/job-<id>`.
+    let merged = run_git_ok(
+        &repo,
+        ["show", &format!("{}:worker-a.txt", done.job_branch)],
+    )
+    .unwrap();
+    assert!(merged.contains("Backend"));
+
+    // Orchestrator's 5 turns (5 * 140 = 700 tokens) are included on top of worker usage.
+    let worker_total: u64 = done.tasks.iter().map(|t| t.usage.total()).sum();
+    assert_eq!(done.total_usage.total(), worker_total + 5 * 140);
+
+    let emitted = events.lock().unwrap();
+    assert!(emitted.iter().any(|e| matches!(
+        e,
+        JobEvent::UsageUpdated { agent_id, task_id: None, .. } if agent_id == "orchestrator"
+    )));
+    assert!(emitted.iter().any(|e| matches!(
+        e,
+        JobEvent::AgentLog { agent_id, event: ProviderEvent::Done { .. }, .. } if agent_id == "orchestrator"
+    )));
+}
+
+#[test]
+fn raw_model_orchestrator_stops_cleanly_on_mid_run_cancel() {
+    let (tmp, repo) = init_temp_repo();
+    let state = make_state(&tmp);
+
+    // Worker stays running until cancelled.
+    struct BlockingWorker;
+    impl WorkerLauncher for BlockingWorker {
+        fn launch(&self, ctx: WorkerContext) -> Result<RunningTask, String> {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let flag = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let f2 = Arc::clone(&flag);
+            let cancel = ctx.cancel.clone();
+            std::thread::spawn(move || {
+                let _ = tx.send(ProviderEvent::Started {
+                    model: "block".into(),
+                    session_id: String::new(),
+                });
+                while !f2.load(std::sync::atomic::Ordering::SeqCst) && !cancel.is_cancelled() {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                let _ = tx.send(ProviderEvent::Cancelled);
+            });
+            Ok(RunningTask::new(
+                rx,
+                Box::new(move || flag.store(true, std::sync::atomic::Ordering::SeqCst)),
+            ))
+        }
+    }
+    state.register_launcher("blocking", Arc::new(BlockingWorker));
+
+    struct WaitThenCancelModel {
+        step: std::sync::atomic::AtomicUsize,
+    }
+    impl RawModel for WaitThenCancelModel {
+        fn model_name(&self) -> &str {
+            "wait-model"
+        }
+        fn next_step(
+            &self,
+            _messages: &[HarnessMessage],
+            _tools: &[ToolDefinition],
+        ) -> Result<ModelStep, String> {
+            match self.step.fetch_add(1, std::sync::atomic::Ordering::SeqCst) {
+                0 => Ok(ModelStep::ToolCalls {
+                    text: None,
+                    calls: vec![ToolCall {
+                        id: "c1".into(),
+                        name: "assign_task".into(),
+                        arguments: json!({
+                            "title": "Blocked task",
+                            "description": "Wait forever until cancelled",
+                            "agentId": "worker-a"
+                        }),
+                    }],
+                    usage: None,
+                    provider_content: None,
+                }),
+                1 => Ok(ModelStep::ToolCalls {
+                    text: None,
+                    calls: vec![ToolCall {
+                        id: "c2".into(),
+                        name: "wait_for_task".into(),
+                        arguments: json!({ "taskId": "task-1", "timeoutSeconds": 600 }),
+                    }],
+                    usage: None,
+                    provider_content: None,
+                }),
+                _ => Err("should not reach turn 2 after cancel".into()),
+            }
+        }
+    }
+
+    state.set_orchestrator_launcher(Arc::new(ScriptedLauncher {
+        factory: Box::new(|_| {
+            Ok(OrchestratorBackend::RawModel(Arc::new(
+                WaitThenCancelModel {
+                    step: std::sync::atomic::AtomicUsize::new(0),
+                },
+            )))
+        }),
+    }));
+
+    let (sink, events) = collect_sink();
+    let job = state
+        .create_job(
+            StartJobRequest {
+                title: Some("Mid-run cancel".into()),
+                goal: "Cancel while orchestrator waits on task".into(),
+                repo_path: repo.to_string_lossy().into_owned(),
+                roster_name: None,
+                orchestrator_provider: Some("anthropicApi".into()),
+                orchestrator_model: Some("wait-model".into()),
+                workers: vec![WorkerSpec {
+                    id: "worker-a".into(),
+                    role: "Worker".into(),
+                    provider: "blocking".into(),
+                    model: "block".into(),
+                    effort: None,
+                    harness: None,
+                    tool: None,
+                }],
+                auto_run: Some(true),
+                chat_id: None,
+            },
+            sink,
+        )
+        .unwrap();
+
+    // Wait until the orchestrator enters wait_for_task (ToolUse for wait_for_task emitted).
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let waiting = events.lock().unwrap().iter().any(|e| {
+            matches!(
+                e,
+                JobEvent::AgentLog {
+                    agent_id,
+                    event: ProviderEvent::ToolUse { tool, .. },
+                    ..
+                } if agent_id == "orchestrator" && tool == "wait_for_task"
+            )
+        });
+        if waiting {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "orchestrator never called wait_for_task"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    let t0 = Instant::now();
+    let cancelled = state.cancel_job(&job.id).unwrap();
+    assert!(
+        t0.elapsed() < Duration::from_secs(5),
+        "cancel_job blocked on wait_for_task"
+    );
+    assert_eq!(cancelled.status, JobStatus::Cancelled);
+    assert!(
+        state
+            .wait_for_job_idle(&job.id, Duration::from_secs(2))
+            .unwrap()
+    );
+}
+
+#[test]
+fn orchestrator_build_failure_emits_failed_log_and_marks_job_failed() {
+    let (tmp, repo) = init_temp_repo();
+    let state = make_state(&tmp);
+    super::launchers::register_real_providers(
+        &state,
+        Roots::new(tmp.path().join("home")),
+        Arc::new(crate::providers::credentials::MemoryCredentialStore::new()),
+        Arc::new(super::launchers::WorkerSettings::default),
+    );
+
+    let (sink, events) = collect_sink();
+    let job = state
+        .create_job(
+            StartJobRequest {
+                title: Some("Unsupported orchestrator".into()),
+                goal: "Fail cleanly".into(),
+                repo_path: repo.to_string_lossy().into_owned(),
+                roster_name: None,
+                orchestrator_provider: Some("antigravity".into()),
+                orchestrator_model: Some("gemini-4-neon".into()),
+                workers: vec![WorkerSpec {
+                    id: "w1".into(),
+                    role: "Builder".into(),
+                    provider: "mock".into(),
+                    model: "mock-1".into(),
+                    effort: None,
+                    harness: None,
+                    tool: None,
+                }],
+                auto_run: Some(true),
+                chat_id: None,
+            },
+            sink,
+        )
+        .unwrap();
+
+    assert!(
+        state
+            .wait_for_job_idle(&job.id, Duration::from_secs(5))
+            .unwrap()
+    );
+    let failed = state.get_job(&job.id).unwrap();
+    assert_eq!(failed.status, JobStatus::Failed);
+    assert!(
+        failed
+            .error
+            .as_deref()
+            .unwrap_or("")
+            .contains("Antigravity is not supported")
+    );
+    let emitted = events.lock().unwrap();
+    assert!(emitted.iter().any(|e| matches!(
+        e,
+        JobEvent::AgentLog {
+            agent_id,
+            event: ProviderEvent::Failed { error },
+            ..
+        } if agent_id == "orchestrator" && error.contains("Antigravity is not supported")
+    )));
+}
+
+#[test]
+fn raw_model_orchestrator_returning_final_without_finish_job_still_finalizes() {
+    let (tmp, repo) = init_temp_repo();
+    let state = make_state(&tmp);
+
+    struct FinalOnlyModel;
+    impl RawModel for FinalOnlyModel {
+        fn model_name(&self) -> &str {
+            "final-only"
+        }
+        fn next_step(
+            &self,
+            _messages: &[HarnessMessage],
+            _tools: &[ToolDefinition],
+        ) -> Result<ModelStep, String> {
+            Ok(ModelStep::Final {
+                response: "Done without calling finish_job.".into(),
+                usage: None,
+            })
+        }
+    }
+
+    state.set_orchestrator_launcher(Arc::new(ScriptedLauncher {
+        factory: Box::new(|_| Ok(OrchestratorBackend::RawModel(Arc::new(FinalOnlyModel)))),
+    }));
+
+    let (sink, _events) = collect_sink();
+    let job = state
+        .create_job(
+            StartJobRequest {
+                title: Some("Final only".into()),
+                goal: "Check auto-finalize".into(),
+                repo_path: repo.to_string_lossy().into_owned(),
+                roster_name: None,
+                orchestrator_provider: Some("ollama".into()),
+                orchestrator_model: Some("final-only".into()),
+                workers: vec![WorkerSpec {
+                    id: "w1".into(),
+                    role: "Builder".into(),
+                    provider: "mock".into(),
+                    model: "mock-1".into(),
+                    effort: None,
+                    harness: None,
+                    tool: None,
+                }],
+                auto_run: Some(true),
+                chat_id: None,
+            },
+            sink,
+        )
+        .unwrap();
+
+    assert!(
+        state
+            .wait_for_job_idle(&job.id, Duration::from_secs(5))
+            .unwrap()
+    );
+    let done = state.get_job(&job.id).unwrap();
+    assert_eq!(done.status, JobStatus::Completed);
+    assert_eq!(
+        done.summary.as_deref(),
+        Some("Done without calling finish_job.")
+    );
 }

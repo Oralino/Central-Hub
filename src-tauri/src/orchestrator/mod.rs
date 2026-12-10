@@ -2,7 +2,9 @@
 //! (`assign_task`, `task_status`, `review_result`, `merge_task`, `finish_job`), worker
 //! dispatch, Job Object cancellation, and Tauri IPC commands.
 
+pub mod driver;
 pub mod engine;
+pub mod hub_mcp;
 pub mod launchers;
 pub mod mcp;
 pub mod model;
@@ -15,9 +17,11 @@ use std::sync::Arc;
 
 use tauri::{AppHandle, Emitter, State};
 
+pub use driver::{OrchestratorBackend, OrchestratorContext, OrchestratorLauncher};
 pub use engine::{
     EventSink, OrchestratorState, ProviderLauncher, ProviderRegistry, WorkerContext, WorkerLauncher,
 };
+pub use hub_mcp::HubMcpServer;
 pub use mcp::WorkerMcpGuard;
 pub use model::{
     AgentState, AgentStatus, Job, JobEvent, JobStatus, StartJobRequest, Task, TaskStatus,
@@ -25,7 +29,7 @@ pub use model::{
 };
 pub use tools::{
     AssignTaskInput, FinishJobInput, HubToolDefinition, MergeTaskInput, ReviewResultInput,
-    TaskStatusInput, execute_hub_tool, hub_tool_definitions,
+    TaskStatusInput, WaitForTaskInput, execute_hub_tool, hub_tool_definitions,
 };
 
 /// Tauri event name emitted for every live `JobEvent`.

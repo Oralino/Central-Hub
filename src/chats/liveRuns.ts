@@ -34,7 +34,7 @@ const runToChat = new Map<string, string>();
 const early = new Map<string, ProviderEvent[]>();
 const listeners = new Set<() => void>();
 /** New chats (key "new:N") until their tool reports the chat id */
-const pending = new Map<string, { tool: ChatTool; folder: string; title: string; mode: PermissionMode }>();
+const pending = new Map<string, { tool: ChatTool; folder: string | null; title: string; mode: PermissionMode }>();
 const newChatListeners = new Set<(oldKey: string, c: ChatSummary) => void>();
 let nextNew = 0;
 /** Chats whose Stop was pressed before their run id came back */
@@ -112,7 +112,7 @@ export function startNewChat(
   tool: ChatTool,
   model: string,
   effort: Effort | null,
-  folder: string,
+  folder: string | null,
   prompt: string,
   mode: PermissionMode,
 ): string {

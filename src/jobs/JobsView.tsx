@@ -23,13 +23,21 @@ export interface JobLimitConfig {
   tokenLimit?: number | null;
 }
 
+export interface JobFocusRequest {
+  id: string;
+  seq: number;
+  job?: Job;
+  focus?: boolean;
+}
+
 export interface JobsViewProps {
-  initialJobId?: string | null;
+  jobRequest?: JobFocusRequest | null;
   projectFolders?: string[];
   rosters?: RosterPresetOption[];
   limitConfig?: JobLimitConfig;
   onOpenSettings?: () => void;
   onRunningCountChange?: (count: number) => void;
+  onJobsChange?: (jobs: Job[]) => void;
   /** False while another view is shown; JobsView stays mounted so logs and live updates
    * survive leaving the tab (App keeps it mounted and hidden). */
   visible?: boolean;
@@ -175,19 +183,20 @@ function upsertJob(list: Job[], incoming: Job): Job[] {
 }
 
 export default function JobsView({
-  initialJobId = null,
+  jobRequest = null,
   projectFolders = [],
   rosters,
   limitConfig,
   onOpenSettings,
   onRunningCountChange,
+  onJobsChange,
   visible = true,
 }: JobsViewProps) {
   const [jobs, setJobs] = useState<Job[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [selectedJobId, setSelectedJobId] = useState<string | null>(initialJobId);
+  const [selectedJobId, setSelectedJobId] = useState<string | null>(jobRequest?.id ?? null);
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
   const [logsByJob, setLogsByJob] = useState<Record<string, LogEntry[]>>(() =>
     "__TAURI_INTERNALS__" in window ? {} : DEV_MOCK_INITIAL_LOGS,
@@ -204,8 +213,15 @@ export default function JobsView({
   jobsRef.current = jobs;
 
   useEffect(() => {
-    if (initialJobId) setSelectedJobId(initialJobId);
-  }, [initialJobId]);
+    if (!jobRequest) return;
+    if (jobRequest.job) {
+      const started = jobRequest.job;
+      setJobs((prev) => upsertJob(prev, started));
+    }
+    if (jobRequest.focus !== false) {
+      setSelectedJobId(jobRequest.id);
+    }
+  }, [jobRequest]);
 
   useEffect(() => {
     let active = true;
@@ -415,10 +431,11 @@ export default function JobsView({
   }, []);
 
   useEffect(() => {
+    onJobsChange?.(jobs);
     if (!onRunningCountChange) return;
     const running = jobs.filter((j) => j.status === "running" || j.status === "pending").length;
     onRunningCountChange(running);
-  }, [jobs, onRunningCountChange]);
+  }, [jobs, onRunningCountChange, onJobsChange]);
 
   const activeJob = useMemo(
     () => jobs.find((j) => j.id === selectedJobId) ?? jobs[0] ?? null,

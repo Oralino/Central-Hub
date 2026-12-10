@@ -1,9 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Sidebar, { type View } from "./components/Sidebar";
 import ChatView from "./components/ChatView";
 import ContextPanel from "./components/ContextPanel";
 import ExtensionsView from "./extensions/ExtensionsView";
-import JobsView, { type JobLimitConfig } from "./jobs/JobsView";
+import JobsView, { type JobFocusRequest, type JobLimitConfig } from "./jobs/JobsView";
+import type { Job } from "./jobs/api";
 import type { RosterPresetOption } from "./jobs/StartJobDialog";
 import { api as rosterApi } from "./roster/client";
 import { isOrchestratorAgent, type RosterPreset } from "./roster/api";
@@ -49,7 +50,10 @@ export default function App() {
   // A new chat (T-011) starts in the folder of the chat the owner was last in.
   const [lastFolder, setLastFolder] = useState<string | null>(null);
   const [runningJobsCount, setRunningJobsCount] = useState(0);
-  // Saved rosters and known project folders for the Start job dialog, loaded on opening Jobs.
+  const [jobs, setJobs] = useState<Job[]>([]);
+  const [jobFocus, setJobFocus] = useState<JobFocusRequest | null>(null);
+  const jobFocusSeq = useRef(0);
+  // Saved rosters and known project folders for StartJobDialog, loaded for Chat & Jobs.
   const [rosters, setRosters] = useState<RosterPresetOption[] | undefined>(undefined);
   const [projectFolders, setProjectFolders] = useState<string[]>([]);
   const [limitConfig, setLimitConfig] = useState<JobLimitConfig>({
@@ -81,7 +85,7 @@ export default function App() {
   }, [refreshSettings]);
 
   useEffect(() => {
-    if (view !== "jobs") return;
+    if (view !== "jobs" && view !== "chat") return;
     let alive = true;
     rosterApi
       .listRosters()
@@ -113,17 +117,33 @@ export default function App() {
           count survive switching tabs; `contents` keeps it a direct grid cell when shown. */}
       <div className={view === "jobs" ? "contents" : "hidden"}>
         <JobsView
+          jobRequest={jobFocus}
           rosters={rosters}
           projectFolders={projectFolders}
           limitConfig={limitConfig}
           onOpenSettings={() => setView("settings")}
           onRunningCountChange={setRunningJobsCount}
+          onJobsChange={setJobs}
           visible={view === "jobs"}
         />
       </div>
       {view === "chat" ? (
         <>
-          <ChatView chat={chat} defaultFolder={lastFolder} onOpenChat={setChat} />
+          <ChatView
+            chat={chat}
+            defaultFolder={lastFolder}
+            onOpenChat={setChat}
+            jobs={jobs}
+            rosters={rosters}
+            projectFolders={projectFolders}
+            onOpenJob={(jobId, startedJob) => {
+              setJobFocus({ id: jobId, seq: ++jobFocusSeq.current, job: startedJob, focus: true });
+              setView("jobs");
+            }}
+            onJobStarted={(startedJob) => {
+              setJobFocus({ id: startedJob.id, seq: ++jobFocusSeq.current, job: startedJob, focus: false });
+            }}
+          />
           <ContextPanel />
         </>
       ) : view === "jobs" ? null : view === "roster" ? (

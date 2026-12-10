@@ -70,6 +70,7 @@ export interface StartJobDialogProps {
   projectFolders?: string[];
   defaultFolder?: string | null;
   defaultGoal?: string;
+  chatId?: string | null;
   rosters?: RosterPresetOption[];
 }
 
@@ -80,6 +81,7 @@ export default function StartJobDialog({
   projectFolders = [],
   defaultFolder = null,
   defaultGoal = "",
+  chatId = null,
   rosters,
 }: StartJobDialogProps) {
   const presets = rosters && rosters.length > 0 ? rosters : DEFAULT_ROSTER_PRESETS;
@@ -109,15 +111,18 @@ export default function StartJobDialog({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const wasOpenRef = useRef(false);
   useEffect(() => {
-    if (!open) return;
+    const opening = open && !wasOpenRef.current;
+    wasOpenRef.current = open;
+    if (!opening) return;
     setGoal(defaultGoal);
     setFolders(initialFolders);
-    setRepoPath((prev) => prev || initialFolders[0] || "");
+    setRepoPath(defaultFolder?.trim() || initialFolders[0] || "");
     setRosterId((prev) => (presets.some((p) => p.id === prev) ? prev : presets[0]?.id ?? ""));
     setError(null);
     setSubmitting(false);
-  }, [open, defaultGoal, initialFolders, presets]);
+  }, [open, defaultGoal, defaultFolder, initialFolders, presets]);
 
   useEffect(() => {
     if (!open) return;
@@ -185,6 +190,7 @@ export default function StartJobDialog({
         orchestratorProvider: selectedPreset.orchestratorProvider,
         orchestratorModel: selectedPreset.orchestratorModel,
         workers: selectedPreset.workers,
+        chatId: chatId ?? undefined,
         autoRun: true,
       });
       onStarted(job);

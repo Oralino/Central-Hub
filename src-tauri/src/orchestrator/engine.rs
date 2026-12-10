@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+use super::driver::{OrchestratorContext, OrchestratorLauncher, run_orchestrator_driver};
 use super::mcp::WorkerMcpGuard;
 use super::model::{
     AgentState, AgentStatus, Job, JobEvent, JobStatus, StartJobRequest, Task, TaskStatus,
@@ -180,6 +181,7 @@ struct OrchestratorInner {
     jobs: Mutex<HashMap<String, Arc<JobHandle>>>,
     order: Mutex<Vec<String>>,
     providers: Mutex<ProviderRegistry>,
+    orchestrator_launcher: Mutex<Option<Arc<dyn OrchestratorLauncher>>>,
     next_job: AtomicU64,
     usage_hook: Mutex<Option<UsageHook>>,
 }
@@ -222,10 +224,19 @@ impl OrchestratorState {
                 jobs: Mutex::new(HashMap::new()),
                 order: Mutex::new(Vec::new()),
                 providers: Mutex::new(ProviderRegistry::default()),
+                orchestrator_launcher: Mutex::new(None),
                 next_job: AtomicU64::new(1),
                 usage_hook: Mutex::new(None),
             }),
         }
+    }
+
+    pub fn set_orchestrator_launcher(&self, launcher: Arc<dyn OrchestratorLauncher>) {
+        *self
+            .inner
+            .orchestrator_launcher
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(launcher);
     }
 
     pub fn register_provider(&self, name: impl Into<String>, provider: Arc<dyn Provider>) {
@@ -324,6 +335,23 @@ impl OrchestratorState {
             specs.insert(w.id.clone(), w.clone());
         }
 
+        let custom_provider = request
+            .orchestrator_provider
+            .as_deref()
+            .map(str::trim)
+            .filter(|p| !p.is_empty() && !p.eq_ignore_ascii_case("mock"))
+            .map(str::to_string);
+        let req_orch_model = request
+            .orchestrator_model
+            .as_deref()
+            .map(str::trim)
+            .filter(|m| !m.is_empty())
+            .map(str::to_string);
+        if request.auto_run.unwrap_or(true) && custom_provider.is_some() && req_orch_model.is_none()
+        {
+            return Err("orchestratorModel is required when orchestratorProvider is set.".into());
+        }
+
         let seq = self.inner.next_job.fetch_add(1, Ordering::Relaxed);
         let job_id = format!("{}-{seq}", now_secs());
         let workspace = JobWorkspace::create(&repo_path, &self.inner.worktrees_root, &job_id)
@@ -339,9 +367,7 @@ impl OrchestratorState {
             .filter(|s| !s.is_empty())
             .map(str::to_string)
             .unwrap_or_else(|| shorten(&goal, 64));
-        let orchestrator_model = request
-            .orchestrator_model
-            .unwrap_or_else(|| "mock-orchestrator".into());
+        let orchestrator_model = req_orch_model.unwrap_or_else(|| "mock-orchestrator".into());
 
         let agents: Vec<AgentState> = workers
             .iter()
@@ -370,6 +396,7 @@ impl OrchestratorState {
             total_usage: Usage::default(),
             summary: None,
             error: None,
+            chat_id: request.chat_id,
             created_at: now,
             updated_at: now,
         };
@@ -388,6 +415,15 @@ impl OrchestratorState {
             limit_warned: std::sync::atomic::AtomicBool::new(false),
             sink,
         });
+        {
+            let weak_handle = Arc::downgrade(&handle);
+            handle.job_cancel.register(Box::new(move || {
+                if let Some(h) = weak_handle.upgrade() {
+                    let _guard = h.active_count.lock().unwrap_or_else(|e| e.into_inner());
+                    h.active_cv.notify_all();
+                }
+            }));
+        }
 
         self.inner
             .jobs
@@ -409,22 +445,59 @@ impl OrchestratorState {
         });
 
         if request.auto_run.unwrap_or(true) {
+            let custom_provider = request
+                .orchestrator_provider
+                .as_deref()
+                .map(str::trim)
+                .filter(|p| !p.is_empty() && !p.eq_ignore_ascii_case("mock"))
+                .map(str::to_string);
+            let orch_launcher = self
+                .inner
+                .orchestrator_launcher
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone();
+
             let engine = self.clone();
             let driver_job_id = job_id.clone();
             let driver_workers: Vec<WorkerSpec> = workers;
             let driver_cancel = handle.job_cancel.child();
             handle.inc_active();
             let driver_handle = Arc::clone(&handle);
-            thread::spawn(move || {
-                run_default_driver(
-                    &engine,
-                    &driver_job_id,
-                    &goal,
-                    &driver_workers,
-                    &driver_cancel,
-                );
-                driver_handle.dec_active();
-            });
+
+            if let (Some(orch_provider), Some(launcher)) = (custom_provider, orch_launcher) {
+                let orch_model = job.orchestrator_model.clone();
+                let repo_root = PathBuf::from(&job.repo_path);
+                let branch = job.job_branch.clone();
+                let rt_dir = handle.runtime_dir.clone();
+                thread::spawn(move || {
+                    let ctx = OrchestratorContext {
+                        job_id: driver_job_id,
+                        provider: orch_provider,
+                        model: orch_model,
+                        effort: None,
+                        goal,
+                        repo_path: repo_root,
+                        job_branch: branch,
+                        workers: driver_workers,
+                        runtime_dir: rt_dir,
+                        cancel: driver_cancel,
+                    };
+                    run_orchestrator_driver(&engine, launcher.as_ref(), ctx);
+                    driver_handle.dec_active();
+                });
+            } else {
+                thread::spawn(move || {
+                    run_default_driver(
+                        &engine,
+                        &driver_job_id,
+                        &goal,
+                        &driver_workers,
+                        &driver_cancel,
+                    );
+                    driver_handle.dec_active();
+                });
+            }
         }
 
         Ok(job)
@@ -451,6 +524,122 @@ impl OrchestratorState {
             .filter_map(|id| map.get(id))
             .map(|h| h.job.lock().unwrap_or_else(|e| e.into_inner()).clone())
             .collect()
+    }
+
+    pub fn is_job_terminal(&self, job_id: &str) -> bool {
+        self.get_handle(job_id)
+            .map(|h| {
+                h.job
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .status
+                    .is_terminal()
+            })
+            .unwrap_or(true)
+    }
+
+    pub fn emit_agent_log(
+        &self,
+        job_id: &str,
+        agent_id: &str,
+        task_id: Option<&str>,
+        event: ProviderEvent,
+    ) {
+        if let Ok(handle) = self.get_handle(job_id) {
+            handle.emit(JobEvent::AgentLog {
+                job_id: job_id.to_string(),
+                agent_id: agent_id.to_string(),
+                task_id: task_id.map(str::to_string),
+                event,
+            });
+        }
+    }
+
+    pub fn record_orchestrator_usage(
+        &self,
+        job_id: &str,
+        provider: &str,
+        model: &str,
+        total: Usage,
+        last: &mut Usage,
+    ) {
+        let Ok(handle) = self.get_handle(job_id) else {
+            return;
+        };
+        let delta = usage_delta(*last, total);
+        *last = total;
+        let job_total = {
+            let mut job = handle.job.lock().unwrap_or_else(|e| e.into_inner());
+            add_usage(&mut job.total_usage, delta);
+            job.total_usage
+        };
+        handle.emit(JobEvent::UsageUpdated {
+            job_id: job_id.to_string(),
+            agent_id: "orchestrator".into(),
+            task_id: None,
+            usage: total,
+            job_total,
+        });
+        let usage_hook = self
+            .inner
+            .usage_hook
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        self.apply_usage_hook(
+            &handle,
+            usage_hook.as_ref(),
+            job_id,
+            "orchestrator",
+            provider,
+            model,
+            delta,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn apply_usage_hook(
+        &self,
+        handle: &Arc<JobHandle>,
+        usage_hook: Option<&UsageHook>,
+        job_id: &str,
+        agent_id: &str,
+        provider: &str,
+        model: &str,
+        delta: Usage,
+    ) {
+        let status = usage_hook.map(|hook| {
+            hook(&WorkerUsage {
+                job_id,
+                agent_id,
+                provider,
+                model,
+                delta,
+            })
+        });
+        if let Some(LimitStatus::NearLimit { reason, .. }) = &status
+            && !handle.limit_warned.swap(true, Ordering::SeqCst)
+        {
+            handle.emit(JobEvent::LimitWarning {
+                job_id: job_id.to_string(),
+                reason: reason.clone(),
+            });
+        }
+        let stop = match status {
+            Some(LimitStatus::Exceeded { reason, .. }) => Some(reason),
+            _ => None,
+        };
+        // A limit stops the whole job. It runs on its own thread: stopping waits for
+        // every worker and driver, the caller included.
+        if let Some(reason) = stop
+            && !handle.limit_tripped.swap(true, Ordering::SeqCst)
+        {
+            let engine = self.clone();
+            let job_id = job_id.to_string();
+            thread::spawn(move || {
+                let _ = engine.stop_job(&job_id, &format!("Stopped: {reason}"));
+            });
+        }
     }
 
     /// Hub tool `assign_task`: allocates a task, creates an isolated git worktree, builds
@@ -695,38 +884,15 @@ impl OrchestratorState {
                             usage: u,
                             job_total,
                         });
-                        let status = usage_hook.as_ref().map(|hook| {
-                            hook(&WorkerUsage {
-                                job_id: &thread_job_id,
-                                agent_id: &thread_agent_id,
-                                provider: &thread_provider,
-                                model: &thread_model,
-                                delta,
-                            })
-                        });
-                        if let Some(LimitStatus::NearLimit { reason, .. }) = &status
-                            && !thread_handle.limit_warned.swap(true, Ordering::SeqCst)
-                        {
-                            thread_handle.emit(JobEvent::LimitWarning {
-                                job_id: thread_job_id.clone(),
-                                reason: reason.clone(),
-                            });
-                        }
-                        let stop = match status {
-                            Some(LimitStatus::Exceeded { reason, .. }) => Some(reason),
-                            _ => None,
-                        };
-                        // A limit stops the whole job. It runs on its own thread: stopping
-                        // waits for every worker, this collector included.
-                        if let Some(reason) = stop
-                            && !thread_handle.limit_tripped.swap(true, Ordering::SeqCst)
-                        {
-                            let engine = engine.clone();
-                            let job_id = thread_job_id.clone();
-                            thread::spawn(move || {
-                                let _ = engine.stop_job(&job_id, &format!("Stopped: {reason}"));
-                            });
-                        }
+                        engine.apply_usage_hook(
+                            &thread_handle,
+                            usage_hook.as_ref(),
+                            &thread_job_id,
+                            &thread_agent_id,
+                            &thread_provider,
+                            &thread_model,
+                            delta,
+                        );
                     }
                     ProviderEvent::Done { response } => {
                         final_outcome = Some(WorkerOutcome::Done(response));
@@ -802,7 +968,8 @@ impl OrchestratorState {
         Ok(running_task_snapshot)
     }
 
-    /// Waits until `task_id` leaves `Queued`/`Running` (reaches `Review`, `Done`, or `Failed`).
+    /// Waits until `task_id` leaves `Queued`/`Running` (reaches `Review`, `Done`, or `Failed`),
+    /// or wakes early if the job is cancelled.
     pub fn wait_for_task(
         &self,
         job_id: &str,
@@ -812,7 +979,7 @@ impl OrchestratorState {
         let handle = self.get_handle(job_id)?;
         let deadline = Instant::now() + timeout;
         loop {
-            {
+            let done_task = {
                 let job = handle.job.lock().unwrap_or_else(|e| e.into_inner());
                 let task = job
                     .tasks
@@ -820,8 +987,21 @@ impl OrchestratorState {
                     .find(|t| t.id == task_id)
                     .ok_or_else(|| format!("task '{task_id}' not found"))?;
                 if !matches!(task.status, TaskStatus::Queued | TaskStatus::Running) {
-                    return Ok(task.clone());
+                    Some(task.clone())
+                } else {
+                    None
                 }
+            };
+            if let Some(task) = done_task {
+                handle.emit(JobEvent::HubToolCalled {
+                    job_id: job_id.to_string(),
+                    tool: "wait_for_task".into(),
+                    summary: format!("Task {} reached {:?}", task.id, task.status),
+                });
+                return Ok(task);
+            }
+            if handle.job_cancel.is_cancelled() {
+                return Err("job has been cancelled".into());
             }
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
@@ -1031,6 +1211,9 @@ impl OrchestratorState {
             }
             job.status = final_status;
             job.summary = Some(input.summary.clone());
+            if final_status == JobStatus::Failed && job.error.is_none() {
+                job.error = Some(input.summary.clone());
+            }
             job.updated_at = now_secs();
         }
 

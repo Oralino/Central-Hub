@@ -488,6 +488,51 @@ fn index_merges_folders_across_tools_and_sorts() {
 }
 
 #[test]
+fn scratch_and_temp_folders_are_hidden_from_sidebar() {
+    let chats = vec![
+        ChatSummary {
+            tool: Tool::Antigravity,
+            id: "s1".into(),
+            title: "Scratch".into(),
+            folder: Some("C:\\Users\\alice\\.gemini\\antigravity\\scratch\\demo".into()),
+            updated_ms: 90,
+        },
+        ChatSummary {
+            tool: Tool::Antigravity,
+            id: "s2".into(),
+            title: "Playground".into(),
+            folder: Some("C:/Users/alice/.gemini/antigravity-cli/playground/foo".into()),
+            updated_ms: 80,
+        },
+        ChatSummary {
+            tool: Tool::ClaudeCode,
+            id: "s3".into(),
+            title: "Brain".into(),
+            folder: Some("C:\\Users\\alice\\.gemini\\antigravity\\brain\\conv-1".into()),
+            updated_ms: 70,
+        },
+        ChatSummary {
+            tool: Tool::ClaudeCode,
+            id: "s4".into(),
+            title: "Temp".into(),
+            folder: Some("C:\\Users\\alice\\AppData\\Local\\Temp\\wt".into()),
+            updated_ms: 60,
+        },
+        ChatSummary {
+            tool: Tool::ClaudeCode,
+            id: "keep".into(),
+            title: "Real project".into(),
+            folder: Some("C:\\Code\\real-project".into()),
+            updated_ms: 50,
+        },
+    ];
+    let idx = build_index(chats, Vec::new(), Vec::new());
+    assert_eq!(idx.folders.len(), 1);
+    assert_eq!(idx.folders[0].path, "C:\\Code\\real-project");
+    assert!(idx.loose.is_empty());
+}
+
+#[test]
 fn state_lists_and_opens_transcripts_and_reports_codex_missing() {
     let h = home();
     session(

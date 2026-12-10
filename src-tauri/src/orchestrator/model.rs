@@ -94,9 +94,11 @@ pub struct StartJobRequest {
     #[serde(default)]
     pub workers: Vec<WorkerSpec>,
     /// When `false`, creates the job workspace and leaves it ready for external tool calls
-    /// (`assign_task`, `review_result`, `merge_task`, `finish_job`). Defaults to `true`.
+    /// (`assign_task`, `wait_for_task`, `review_result`, `merge_task`, `finish_job`). Defaults to `true`.
     #[serde(default)]
     pub auto_run: Option<bool>,
+    #[serde(default)]
+    pub chat_id: Option<String>,
 }
 
 /// One unit of work delegated by the orchestrator to a worker in an isolated worktree.
@@ -149,6 +151,7 @@ pub struct Job {
     pub total_usage: Usage,
     pub summary: Option<String>,
     pub error: Option<String>,
+    pub chat_id: Option<String>,
     pub created_at: u64,
     pub updated_at: u64,
 }

@@ -1,5 +1,7 @@
 //! Hub tool definitions and handlers exposed to the orchestrator agent:
-//! `assign_task`, `task_status`, `review_result`, `merge_task`, `finish_job`.
+//! `assign_task`, `wait_for_task`, `task_status`, `review_result`, `merge_task`, `finish_job`.
+
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -16,7 +18,7 @@ pub struct HubToolDefinition {
     pub input_schema: Value,
 }
 
-/// Returns the five hub tool definitions offered to both MCP-backed and API-backed orchestrators.
+/// Returns the six hub tool definitions offered to both MCP-backed and API-backed orchestrators.
 pub fn hub_tool_definitions() -> Vec<HubToolDefinition> {
     vec![
         HubToolDefinition {
@@ -32,6 +34,24 @@ pub fn hub_tool_definitions() -> Vec<HubToolDefinition> {
                     "role": { "type": "string", "description": "Optional worker role to match when agentId is omitted." }
                 },
                 "required": ["title", "description"]
+            }),
+        },
+        HubToolDefinition {
+            name: "wait_for_task".into(),
+            description: "Wait until an assigned task leaves Queued/Running and reaches Review, Done, or Failed."
+                .into(),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "taskId": { "type": "string", "description": "The task id to wait for." },
+                    "timeoutSeconds": {
+                        "type": "integer",
+                        "description": "Maximum seconds to wait (default 300, clamped 1..=1800).",
+                        "minimum": 1,
+                        "maximum": 1800
+                    }
+                },
+                "required": ["taskId"]
             }),
         },
         HubToolDefinition {
@@ -103,6 +123,15 @@ pub struct AssignTaskInput {
     pub role: Option<String>,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WaitForTaskInput {
+    #[serde(alias = "task_id")]
+    pub task_id: String,
+    #[serde(default, alias = "timeout_seconds")]
+    pub timeout_seconds: Option<u64>,
+}
+
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskStatusInput {
@@ -150,6 +179,13 @@ pub fn execute_hub_tool(
             let input: AssignTaskInput = serde_json::from_value(args)
                 .map_err(|e| format!("invalid assign_task args: {e}"))?;
             let task = state.assign_task(job_id, input)?;
+            serde_json::to_value(task).map_err(|e| e.to_string())
+        }
+        "wait_for_task" => {
+            let input: WaitForTaskInput = serde_json::from_value(args)
+                .map_err(|e| format!("invalid wait_for_task args: {e}"))?;
+            let secs = input.timeout_seconds.unwrap_or(300).clamp(1, 1800);
+            let task = state.wait_for_task(job_id, &input.task_id, Duration::from_secs(secs))?;
             serde_json::to_value(task).map_err(|e| e.to_string())
         }
         "task_status" => {
