@@ -1,8 +1,8 @@
 # T-018: MVP robustness, accessibility and Ollama context window (review findings 11-18)
 
 - **Type:** bug
-- **Status:** in progress (code done; owner to approve the new Settings control)
-- **Opened:** 2026-12-10 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-10 · **Closed:** 2026-12-10
 - **GitHub Issue:** -
 
 ## Summary
@@ -29,9 +29,10 @@ Findings 11-18 from the MVP reviews (T-012 to T-017): UI state lost when leaving
 - Not done here: git timeout in a Job Object plus `merge --abort` (own ticket, T-019); UsageView's hard-coded quota labels and RosterView marking providers available when status fails (small, left for T-017 polish).
 
 ## Changes
-Branch `feat/T-012-mvp-features`. Rust: `harness/cancel.rs`, `harness/raw_models.rs`, `harness/sandbox.rs`, `orchestrator/launchers.rs`, `lib.rs`, `store/{io,mod,model,tests}.rs`. UI: `App.tsx`, `components/useLatestRequest.ts`, `components/useDialogFocus.ts`, `jobs/JobsView.tsx`, `jobs/ChatJobCard.tsx`, `chats/ProjectsTree.tsx`, `roster/{RosterView,AgentModal,SavePresetDialog}.tsx`, `settings/{SettingsView.tsx,api.ts,devMock.ts}`, `usage/UsageView.tsx`. Commit: filled in when the ticket closes.
+Branch `feat/T-012-mvp-features`. Rust: `harness/cancel.rs`, `harness/raw_models.rs`, `harness/sandbox.rs`, `orchestrator/launchers.rs`, `lib.rs`, `store/{io,mod,model,tests}.rs`. UI: `App.tsx`, `components/useLatestRequest.ts`, `components/useDialogFocus.ts`, `jobs/JobsView.tsx`, `jobs/ChatJobCard.tsx`, `chats/ProjectsTree.tsx`, `roster/{RosterView,AgentModal,SavePresetDialog}.tsx`, `settings/{SettingsView.tsx,api.ts,devMock.ts}`, `usage/UsageView.tsx`. Commits: `58d794c` fix: job view state, async guards, accessibility, cancel hooks, store robustness and Ollama context window (T-018); `088eb36` docs: add tickets for review findings 11-18 and the git timeout follow-up (T-018).
 
 ## Verification
 - `cargo test` 191 passed (3 ignored), new tests for scoped hooks, unknown fields, `.bad` naming and pruning, secret shapes and real model names, Ollama body/reply mapping; clippy `-D warnings` and `cargo fmt --check` clean; `npm run typecheck` and `npm run build` clean.
 - code-reviewer on the Rust diff: no cancel bugs; secret-check load quarantine, punctuation splitting, hex keys, false positives, `.bad` pile-up and `_raw` arguments fixed after review.
+- Owner approved the Settings > Build-job workers > Ollama context window control from a screenshot (2026-12-10).
 - Browser preview (dev mocks): sidebar running count shown before Jobs is opened; Jobs log kept after switching tabs; no nested buttons; agent filter toggles `aria-pressed`; Add agent dialog traps Tab, closes on Escape and returns focus; row menu has `aria-haspopup`; new Settings control saves.
