@@ -1,0 +1,887 @@
+//! Ephemeral per-job localhost Streamable HTTP MCP server (T-020).
+//! Exposes the six hub orchestration tools to a Claude Code CLI orchestrator via
+//! `--mcp-config` + `--strict-mcp-config`, protected by a per-job 32-byte random
+//! bearer token (never logged) and automatically torn down on drop or cancellation.
+
+use std::io::{ErrorKind, Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
+
+use serde_json::{Value, json};
+
+use super::engine::OrchestratorState;
+use super::tools::{execute_hub_tool, hub_tool_definitions};
+use crate::harness::cancel::{CancelGuard, CancelToken};
+
+const MAX_HEADER_BYTES: usize = 64 * 1024;
+const MAX_BODY_BYTES: usize = 1024 * 1024;
+const MAX_ACTIVE_CONNECTIONS: usize = 32;
+const SOCKET_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Running localhost MCP server bound to `127.0.0.1:<port>` with an ephemeral
+/// `orch-mcp-<job_id>.json` config file deleted automatically on drop.
+pub struct HubMcpServer {
+    config_path: PathBuf,
+    port: u16,
+    #[cfg_attr(not(test), allow(dead_code))]
+    token: String,
+    shutdown: Arc<AtomicBool>,
+    _cancel_guard: CancelGuard,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl HubMcpServer {
+    /// Starts the localhost MCP server, writes `runtime_dir/orch-mcp-<job_id>.json`,
+    /// and begins accepting authenticated `POST /mcp` JSON-RPC 2.0 requests.
+    pub fn start(
+        engine: OrchestratorState,
+        job_id: String,
+        runtime_dir: &Path,
+        cancel: CancelToken,
+    ) -> Result<Self, String> {
+        let token = generate_hex_token()?;
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .map_err(|e| format!("failed to bind hub MCP listener: {e}"))?;
+        let port = listener
+            .local_addr()
+            .map_err(|e| format!("failed to read hub MCP port: {e}"))?
+            .port();
+        listener
+            .set_nonblocking(true)
+            .map_err(|e| format!("failed to configure nonblocking MCP listener: {e}"))?;
+
+        std::fs::create_dir_all(runtime_dir)
+            .map_err(|e| format!("failed to create runtime directory: {e}"))?;
+        let config_path = runtime_dir.join(format!("orch-mcp-{job_id}.json"));
+        let config_json = json!({
+            "mcpServers": {
+                "central-hub": {
+                    "type": "http",
+                    "url": format!("http://127.0.0.1:{port}/mcp"),
+                    "headers": {
+                        "Authorization": format!("Bearer {token}")
+                    }
+                }
+            }
+        });
+        let config_bytes = serde_json::to_vec(&config_json)
+            .map_err(|e| format!("failed to serialize hub MCP config: {e}"))?;
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let mut file = opts
+            .open(&config_path)
+            .map_err(|e| format!("failed to write hub MCP config: {e}"))?;
+        file.write_all(&config_bytes)
+            .map_err(|e| format!("failed to write hub MCP config: {e}"))?;
+
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let cancel_guard = {
+            let shutdown = Arc::clone(&shutdown);
+            cancel.register_scoped(Box::new(move || {
+                shutdown.store(true, Ordering::SeqCst);
+            }))
+        };
+
+        let loop_shutdown = Arc::clone(&shutdown);
+        let loop_cancel = cancel.clone();
+        let loop_token = token.clone();
+        let handle = thread::Builder::new()
+            .name(format!("hub-mcp-{job_id}"))
+            .spawn(move || {
+                accept_loop(
+                    listener,
+                    engine,
+                    job_id,
+                    loop_token,
+                    loop_shutdown,
+                    loop_cancel,
+                );
+            })
+            .map_err(|e| {
+                let _ = std::fs::remove_file(&config_path);
+                format!("failed to spawn hub MCP thread: {e}")
+            })?;
+
+        Ok(Self {
+            config_path,
+            port,
+            token,
+            shutdown,
+            _cancel_guard: cancel_guard,
+            thread: Some(handle),
+        })
+    }
+
+    pub fn config_path(&self) -> &Path {
+        &self.config_path
+    }
+
+    pub fn port(&self) -> u16 {
+        self.port
+    }
+
+    #[cfg(test)]
+    pub(crate) fn token(&self) -> &str {
+        &self.token
+    }
+}
+
+impl Drop for HubMcpServer {
+    fn drop(&mut self) {
+        self.shutdown.store(true, Ordering::SeqCst);
+        if let Some(handle) = self.thread.take() {
+            let _ = handle.join();
+        }
+        let _ = std::fs::remove_file(&self.config_path);
+    }
+}
+
+fn accept_loop(
+    listener: TcpListener,
+    engine: OrchestratorState,
+    job_id: String,
+    token: String,
+    shutdown: Arc<AtomicBool>,
+    cancel: CancelToken,
+) {
+    let active = Arc::new(AtomicUsize::new(0));
+    while !shutdown.load(Ordering::SeqCst) && !cancel.is_cancelled() {
+        match listener.accept() {
+            Ok((mut stream, _)) => {
+                if active.fetch_add(1, Ordering::SeqCst) >= MAX_ACTIVE_CONNECTIONS {
+                    active.fetch_sub(1, Ordering::SeqCst);
+                    let _ = write_http_response(
+                        &mut stream,
+                        503,
+                        "Service Unavailable",
+                        "text/plain",
+                        b"",
+                    );
+                    continue;
+                }
+                let engine = engine.clone();
+                let job_id = job_id.clone();
+                let token = token.clone();
+                let active = Arc::clone(&active);
+                thread::spawn(move || {
+                    struct Guard(Arc<AtomicUsize>);
+                    impl Drop for Guard {
+                        fn drop(&mut self) {
+                            self.0.fetch_sub(1, Ordering::SeqCst);
+                        }
+                    }
+                    let _guard = Guard(active);
+                    handle_connection(stream, &engine, &job_id, &token);
+                });
+            }
+            Err(e) if e.kind() == ErrorKind::WouldBlock => {
+                thread::sleep(Duration::from_millis(15));
+            }
+            Err(_) => break,
+        }
+    }
+}
+
+struct ParsedRequest {
+    method: String,
+    path: String,
+    body: Vec<u8>,
+}
+
+enum ReadError {
+    Empty,
+    BadRequest(&'static str),
+    Unauthorized,
+    PayloadTooLarge,
+    NotFound,
+    MethodNotAllowed,
+}
+
+fn handle_connection(
+    mut stream: TcpStream,
+    engine: &OrchestratorState,
+    job_id: &str,
+    expected_token: &str,
+) {
+    let _ = stream.set_nonblocking(false);
+    let _ = stream.set_read_timeout(Some(SOCKET_TIMEOUT));
+    let _ = stream.set_write_timeout(Some(SOCKET_TIMEOUT));
+
+    let req = match read_http_request(&mut stream, expected_token) {
+        Ok(req) => req,
+        Err(ReadError::Empty) => return,
+        Err(ReadError::BadRequest(msg)) => {
+            let _ = write_http_response(
+                &mut stream,
+                400,
+                "Bad Request",
+                "text/plain",
+                msg.as_bytes(),
+            );
+            return;
+        }
+        Err(ReadError::Unauthorized) => {
+            let _ = write_http_response(
+                &mut stream,
+                401,
+                "Unauthorized",
+                "text/plain",
+                b"unauthorized",
+            );
+            return;
+        }
+        Err(ReadError::PayloadTooLarge) => {
+            let _ = write_http_response(
+                &mut stream,
+                413,
+                "Payload Too Large",
+                "text/plain",
+                b"request body exceeds 1 MiB limit",
+            );
+            return;
+        }
+        Err(ReadError::NotFound) => {
+            let _ = write_http_response(&mut stream, 404, "Not Found", "text/plain", b"not found");
+            return;
+        }
+        Err(ReadError::MethodNotAllowed) => {
+            let _ = write_http_response(
+                &mut stream,
+                405,
+                "Method Not Allowed",
+                "text/plain",
+                b"method not allowed",
+            );
+            return;
+        }
+    };
+
+    if req.path != "/mcp" {
+        let _ = write_http_response(&mut stream, 404, "Not Found", "text/plain", b"not found");
+        return;
+    }
+    if !req.method.eq_ignore_ascii_case("POST") {
+        let _ = write_http_response(
+            &mut stream,
+            405,
+            "Method Not Allowed",
+            "text/plain",
+            b"method not allowed",
+        );
+        return;
+    }
+
+    let payload: Value = match serde_json::from_slice(&req.body) {
+        Ok(v) => v,
+        Err(_) => {
+            let err = json_rpc_error(Value::Null, -32700, "Parse error");
+            let bytes = serde_json::to_vec(&err).unwrap_or_default();
+            let _ =
+                write_http_response(&mut stream, 400, "Bad Request", "application/json", &bytes);
+            return;
+        }
+    };
+
+    let Some(obj) = payload.as_object() else {
+        let err = json_rpc_error(Value::Null, -32600, "Invalid Request");
+        let bytes = serde_json::to_vec(&err).unwrap_or_default();
+        let _ = write_http_response(&mut stream, 400, "Bad Request", "application/json", &bytes);
+        return;
+    };
+
+    let Some(method) = obj.get("method").and_then(Value::as_str) else {
+        let id = obj.get("id").cloned().unwrap_or(Value::Null);
+        let err = json_rpc_error(id, -32600, "Invalid Request: missing method");
+        let bytes = serde_json::to_vec(&err).unwrap_or_default();
+        let _ = write_http_response(&mut stream, 400, "Bad Request", "application/json", &bytes);
+        return;
+    };
+
+    // Notifications (no `id` member) return 202 Accepted with an empty body.
+    let Some(id) = obj.get("id").cloned() else {
+        let _ = write_http_response(&mut stream, 202, "Accepted", "application/json", b"");
+        return;
+    };
+
+    let params = obj.get("params").cloned().unwrap_or(Value::Null);
+    let response = dispatch_json_rpc(engine, job_id, id, method, params);
+    let bytes = serde_json::to_vec(&response).unwrap_or_default();
+    let _ = write_http_response(&mut stream, 200, "OK", "application/json", &bytes);
+}
+
+fn dispatch_json_rpc(
+    engine: &OrchestratorState,
+    job_id: &str,
+    id: Value,
+    method: &str,
+    params: Value,
+) -> Value {
+    match method {
+        "initialize" => json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "result": {
+                "protocolVersion": "2025-03-26",
+                "capabilities": { "tools": {} },
+                "serverInfo": {
+                    "name": "central-hub",
+                    "version": "0.1.0"
+                }
+            }
+        }),
+        "ping" => json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "result": {}
+        }),
+        "tools/list" => {
+            let tools: Vec<Value> = hub_tool_definitions()
+                .into_iter()
+                .map(|t| {
+                    json!({
+                        "name": t.name,
+                        "description": t.description,
+                        "inputSchema": t.input_schema,
+                    })
+                })
+                .collect();
+            json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "result": { "tools": tools }
+            })
+        }
+        "tools/call" => {
+            let Some(name) = params.get("name").and_then(Value::as_str) else {
+                return json_rpc_error(id, -32602, "Invalid params: missing tool name");
+            };
+            let arguments = match params.get("arguments") {
+                Some(Value::Null) | None => json!({}),
+                Some(v) => v.clone(),
+            };
+            let result = match execute_hub_tool(engine, job_id, name, arguments) {
+                Ok(val) => {
+                    let text = serde_json::to_string(&val).unwrap_or_default();
+                    json!({
+                        "content": [{ "type": "text", "text": text }],
+                        "isError": false
+                    })
+                }
+                Err(err) => json!({
+                    "content": [{ "type": "text", "text": err }],
+                    "isError": true
+                }),
+            };
+            json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "result": result
+            })
+        }
+        other => json_rpc_error(id, -32601, &format!("Method not found: {other}")),
+    }
+}
+
+fn json_rpc_error(id: Value, code: i64, message: &str) -> Value {
+    json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "error": {
+            "code": code,
+            "message": message
+        }
+    })
+}
+
+fn read_http_request(
+    stream: &mut TcpStream,
+    expected_token: &str,
+) -> Result<ParsedRequest, ReadError> {
+    let mut buf = Vec::with_capacity(2048);
+    let mut chunk = [0u8; 2048];
+    let header_end = loop {
+        if let Some(pos) = find_header_end(&buf) {
+            break pos;
+        }
+        if buf.len() >= MAX_HEADER_BYTES {
+            return Err(ReadError::BadRequest("headers too large"));
+        }
+        match stream.read(&mut chunk) {
+            Ok(0) => {
+                return if buf.is_empty() {
+                    Err(ReadError::Empty)
+                } else {
+                    Err(ReadError::BadRequest("unexpected EOF in headers"))
+                };
+            }
+            Ok(n) => buf.extend_from_slice(&chunk[..n]),
+            Err(_) => return Err(ReadError::Empty),
+        }
+    };
+
+    let header_str = std::str::from_utf8(&buf[..header_end])
+        .map_err(|_| ReadError::BadRequest("invalid UTF-8 in headers"))?;
+    let mut lines = header_str.split("\r\n");
+    let request_line = lines
+        .next()
+        .ok_or(ReadError::BadRequest("missing request line"))?;
+    let mut parts = request_line.split(' ');
+    let method = parts
+        .next()
+        .filter(|s| !s.is_empty())
+        .ok_or(ReadError::BadRequest("malformed request line"))?;
+    let target = parts
+        .next()
+        .filter(|s| !s.is_empty())
+        .ok_or(ReadError::BadRequest("malformed request line"))?;
+    let version = parts
+        .next()
+        .filter(|s| s.starts_with("HTTP/1."))
+        .ok_or(ReadError::BadRequest("unsupported HTTP version"))?;
+    let _ = version;
+    if parts.next().is_some() {
+        return Err(ReadError::BadRequest("malformed request line"));
+    }
+
+    let path = target.split('?').next().unwrap_or(target);
+
+    let mut auth_header: Option<&str> = None;
+    let mut content_length: Option<usize> = None;
+
+    for line in lines {
+        if line.is_empty() {
+            continue;
+        }
+        let Some((name, value)) = line.split_once(':') else {
+            return Err(ReadError::BadRequest("malformed header"));
+        };
+        if name.is_empty() || name.chars().any(char::is_whitespace) {
+            return Err(ReadError::BadRequest("malformed header name"));
+        }
+        let val = value.trim();
+        if name.eq_ignore_ascii_case("transfer-encoding") {
+            if val.to_ascii_lowercase().contains("chunked") {
+                return Err(ReadError::BadRequest("chunked encoding is not supported"));
+            }
+            return Err(ReadError::BadRequest("unsupported transfer-encoding"));
+        }
+        if name.eq_ignore_ascii_case("content-length") {
+            let len = val
+                .parse::<usize>()
+                .map_err(|_| ReadError::BadRequest("invalid content-length"))?;
+            if let Some(prev) = content_length
+                && prev != len
+            {
+                return Err(ReadError::BadRequest("conflicting content-length headers"));
+            }
+            content_length = Some(len);
+        }
+        if name.eq_ignore_ascii_case("authorization") {
+            auth_header = Some(val);
+        }
+    }
+
+    if !is_authorized(auth_header, expected_token) {
+        return Err(ReadError::Unauthorized);
+    }
+
+    let body_len = content_length.unwrap_or(0);
+    if body_len > MAX_BODY_BYTES {
+        return Err(ReadError::PayloadTooLarge);
+    }
+
+    if path != "/mcp" {
+        return Err(ReadError::NotFound);
+    }
+    if !method.eq_ignore_ascii_case("POST") {
+        return Err(ReadError::MethodNotAllowed);
+    }
+
+    let body_start = header_end + 4;
+    let already_read = &buf[body_start..];
+    if already_read.len() > MAX_BODY_BYTES {
+        return Err(ReadError::PayloadTooLarge);
+    }
+
+    let mut body = Vec::with_capacity(body_len);
+    let take = already_read.len().min(body_len);
+    body.extend_from_slice(&already_read[..take]);
+    if body.len() < body_len {
+        let remaining = body_len - body.len();
+        let old_len = body.len();
+        body.resize(old_len + remaining, 0);
+        stream
+            .read_exact(&mut body[old_len..])
+            .map_err(|_| ReadError::BadRequest("incomplete request body"))?;
+    }
+
+    Ok(ParsedRequest {
+        method: method.to_string(),
+        path: path.to_string(),
+        body,
+    })
+}
+
+fn find_header_end(buf: &[u8]) -> Option<usize> {
+    buf.windows(4).position(|w| w == b"\r\n\r\n")
+}
+
+fn is_authorized(header: Option<&str>, expected_token: &str) -> bool {
+    let Some(raw) = header else {
+        return false;
+    };
+    let Some((scheme, provided)) = raw.split_once(' ') else {
+        return false;
+    };
+    if !scheme.eq_ignore_ascii_case("Bearer") {
+        return false;
+    }
+    constant_time_eq(provided.trim().as_bytes(), expected_token.as_bytes())
+}
+
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+fn write_http_response(
+    stream: &mut TcpStream,
+    status: u16,
+    reason: &str,
+    content_type: &str,
+    body: &[u8],
+) -> std::io::Result<()> {
+    let header = format!(
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    stream.write_all(header.as_bytes())?;
+    if !body.is_empty() {
+        stream.write_all(body)?;
+    }
+    stream.flush()
+}
+
+fn generate_hex_token() -> Result<String, String> {
+    let mut bytes = [0u8; 32];
+    random_bytes(&mut bytes)?;
+    let mut out = String::with_capacity(64);
+    for b in bytes {
+        use std::fmt::Write as _;
+        let _ = write!(&mut out, "{b:02x}");
+    }
+    Ok(out)
+}
+
+#[cfg(windows)]
+fn random_bytes(buf: &mut [u8]) -> Result<(), String> {
+    #[link(name = "bcrypt")]
+    unsafe extern "system" {
+        fn BCryptGenRandom(
+            hAlgorithm: *mut std::ffi::c_void,
+            pbBuffer: *mut u8,
+            cbBuffer: u32,
+            dwFlags: u32,
+        ) -> i32;
+    }
+    const BCRYPT_USE_SYSTEM_PREFERRED_RNG: u32 = 0x0000_0002;
+    // SAFETY: passing null algorithm with BCRYPT_USE_SYSTEM_PREFERRED_RNG fills `buf`
+    // using the Windows CSPRNG.
+    let status = unsafe {
+        BCryptGenRandom(
+            std::ptr::null_mut(),
+            buf.as_mut_ptr(),
+            buf.len() as u32,
+            BCRYPT_USE_SYSTEM_PREFERRED_RNG,
+        )
+    };
+    if status != 0 {
+        return Err(format!("BCryptGenRandom failed with status 0x{status:08x}"));
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn random_bytes(buf: &mut [u8]) -> Result<(), String> {
+    let mut f = std::fs::File::open("/dev/urandom")
+        .map_err(|e| format!("failed to open /dev/urandom: {e}"))?;
+    f.read_exact(buf)
+        .map_err(|e| format!("failed to read random bytes: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::extensions::roots::Roots;
+    use crate::orchestrator::engine::EventSink;
+    use crate::orchestrator::model::{JobStatus, StartJobRequest, WorkerSpec};
+    use crate::workspace::git::run_git_ok;
+    use tempfile::TempDir;
+
+    fn init_repo() -> (TempDir, PathBuf) {
+        let tmp = TempDir::new().unwrap();
+        let repo = tmp.path().join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        run_git_ok(&repo, ["init", "-b", "main"]).unwrap();
+        run_git_ok(&repo, ["config", "user.name", "Test Owner"]).unwrap();
+        run_git_ok(&repo, ["config", "user.email", "owner@example.com"]).unwrap();
+        std::fs::write(repo.join("README.md"), "# Test\n").unwrap();
+        run_git_ok(&repo, ["add", "README.md"]).unwrap();
+        run_git_ok(&repo, ["commit", "-m", "init"]).unwrap();
+        (tmp, repo)
+    }
+
+    fn make_engine_and_job(tmp: &TempDir, repo: &Path) -> (OrchestratorState, String) {
+        let home = tmp.path().join("home");
+        let data = tmp.path().join("data");
+        let wt = tmp.path().join("wt");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(&data).unwrap();
+        let state = OrchestratorState::with_worktrees_root(Roots::new(home), data, wt);
+        let sink: EventSink = Arc::new(|_| {});
+        let job = state
+            .create_job(
+                StartJobRequest {
+                    title: Some("MCP test".into()),
+                    goal: "Test MCP server".into(),
+                    repo_path: repo.to_string_lossy().into_owned(),
+                    roster_name: None,
+                    orchestrator_provider: None,
+                    orchestrator_model: None,
+                    workers: vec![WorkerSpec {
+                        id: "w1".into(),
+                        role: "Builder".into(),
+                        provider: "mock".into(),
+                        model: "mock-1".into(),
+                        effort: None,
+                        harness: None,
+                        tool: None,
+                    }],
+                    auto_run: Some(false),
+                    chat_id: None,
+                },
+                sink,
+            )
+            .unwrap();
+        (state, job.id)
+    }
+
+    fn send_raw_http(port: u16, raw: &[u8]) -> (u16, String) {
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        stream.write_all(raw).unwrap();
+        stream.flush().unwrap();
+        let mut resp = Vec::new();
+        stream.read_to_end(&mut resp).unwrap();
+        let text = String::from_utf8_lossy(&resp).into_owned();
+        let (head, body) = text.split_once("\r\n\r\n").unwrap();
+        let status_line = head.lines().next().unwrap();
+        let code: u16 = status_line
+            .split_whitespace()
+            .nth(1)
+            .unwrap()
+            .parse()
+            .unwrap();
+        (code, body.to_string())
+    }
+
+    fn post_mcp(port: u16, token: Option<&str>, body: &str) -> (u16, String) {
+        let auth = token
+            .map(|t| format!("Authorization: Bearer {t}\r\n"))
+            .unwrap_or_default();
+        let raw = format!(
+            "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{auth}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        send_raw_http(port, raw.as_bytes())
+    }
+
+    #[test]
+    fn mcp_server_auth_json_rpc_limits_and_cleanup() {
+        let (tmp, repo) = init_repo();
+        let (engine, job_id) = make_engine_and_job(&tmp, &repo);
+        let runtime_dir = tmp.path().join("runtime");
+        let cancel = CancelToken::new();
+
+        let server =
+            HubMcpServer::start(engine.clone(), job_id.clone(), &runtime_dir, cancel.clone())
+                .unwrap();
+        let port = server.port();
+        let token = server.token().to_string();
+        assert_eq!(token.len(), 64);
+        assert!(token.chars().all(|c| c.is_ascii_hexdigit()));
+
+        let cfg_path = server.config_path().to_path_buf();
+        assert!(cfg_path.is_file());
+        let cfg: Value = serde_json::from_slice(&std::fs::read(&cfg_path).unwrap()).unwrap();
+        assert_eq!(
+            cfg["mcpServers"]["central-hub"]["url"],
+            format!("http://127.0.0.1:{port}/mcp")
+        );
+        assert_eq!(
+            cfg["mcpServers"]["central-hub"]["headers"]["Authorization"],
+            format!("Bearer {token}")
+        );
+
+        // 401 on missing or wrong bearer token.
+        let (code, _) = post_mcp(
+            port,
+            None,
+            r#"{"jsonrpc":"2.0","id":1,"method":"initialize"}"#,
+        );
+        assert_eq!(code, 401);
+        let (code, _) = post_mcp(
+            port,
+            Some("0000000000000000000000000000000000000000000000000000000000000000"),
+            r#"{"jsonrpc":"2.0","id":1,"method":"initialize"}"#,
+        );
+        assert_eq!(code, 401);
+
+        // initialize
+        let (code, body) = post_mcp(
+            port,
+            Some(&token),
+            r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#,
+        );
+        assert_eq!(code, 200);
+        let v: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(v["result"]["protocolVersion"], "2025-03-26");
+        assert_eq!(v["result"]["serverInfo"]["name"], "central-hub");
+
+        // notifications/initialized -> 202 Accepted empty body
+        let (code, body) = post_mcp(
+            port,
+            Some(&token),
+            r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+        );
+        assert_eq!(code, 202);
+        assert!(body.is_empty());
+
+        // tools/list -> 6 tools including wait_for_task
+        let (code, body) = post_mcp(
+            port,
+            Some(&token),
+            r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#,
+        );
+        assert_eq!(code, 200);
+        let v: Value = serde_json::from_str(&body).unwrap();
+        let tools = v["result"]["tools"].as_array().unwrap();
+        assert_eq!(tools.len(), 6);
+        let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
+        assert_eq!(
+            names,
+            vec![
+                "assign_task",
+                "wait_for_task",
+                "task_status",
+                "review_result",
+                "merge_task",
+                "finish_job"
+            ]
+        );
+
+        // tools/call -> task_status
+        let (code, body) = post_mcp(
+            port,
+            Some(&token),
+            r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"task_status","arguments":{}}}"#,
+        );
+        assert_eq!(code, 200);
+        let v: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(v["result"]["isError"], false);
+        let status_text = v["result"]["content"][0]["text"].as_str().unwrap();
+        let board: Value = serde_json::from_str(status_text).unwrap();
+        assert_eq!(board["jobId"], job_id);
+
+        // Unknown method -> -32601
+        let (code, body) = post_mcp(
+            port,
+            Some(&token),
+            r#"{"jsonrpc":"2.0","id":4,"method":"resources/list"}"#,
+        );
+        assert_eq!(code, 200);
+        let v: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(v["error"]["code"], -32601);
+
+        // Oversized body rejection -> 413
+        let raw_413 = format!(
+            "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {token}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            MAX_BODY_BYTES + 1
+        );
+        let (code, _) = send_raw_http(port, raw_413.as_bytes());
+        assert_eq!(code, 413);
+
+        // Chunked and malformed headers -> 400
+        let raw_chunked = format!(
+            "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {token}\r\nTransfer-Encoding: chunked\r\n\r\n"
+        );
+        let (code, _) = send_raw_http(port, raw_chunked.as_bytes());
+        assert_eq!(code, 400);
+
+        let raw_bad_hdr =
+            format!("POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nBadHeaderNoColon\r\n\r\n");
+        let (code, _) = send_raw_http(port, raw_bad_hdr.as_bytes());
+        assert_eq!(code, 400);
+
+        // tools/call -> finish_job
+        let (code, body) = post_mcp(
+            port,
+            Some(&token),
+            r#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"finish_job","arguments":{"summary":"Done via MCP"}}}"#,
+        );
+        assert_eq!(code, 200);
+        let v: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(v["result"]["isError"], false);
+        assert_eq!(
+            engine.get_job(&job_id).unwrap().status,
+            JobStatus::Completed
+        );
+
+        // Drop deletes config file and stops listener cleanly.
+        drop(server);
+        assert!(!cfg_path.exists());
+        assert!(TcpStream::connect(("127.0.0.1", port)).is_err());
+    }
+
+    #[test]
+    fn mcp_server_stops_accepting_when_cancelled() {
+        let (tmp, repo) = init_repo();
+        let (engine, job_id) = make_engine_and_job(&tmp, &repo);
+        let runtime_dir = tmp.path().join("runtime");
+        let cancel = CancelToken::new();
+
+        let server =
+            HubMcpServer::start(engine.clone(), job_id.clone(), &runtime_dir, cancel.clone())
+                .unwrap();
+        let port = server.port();
+        cancel.cancel();
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while std::time::Instant::now() < deadline {
+            if TcpStream::connect(("127.0.0.1", port)).is_err() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert!(TcpStream::connect(("127.0.0.1", port)).is_err());
+        drop(server);
+        let _ = engine.cancel_job(&job_id);
+    }
+}

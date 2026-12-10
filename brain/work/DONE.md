@@ -2,6 +2,7 @@
 
 Closed tickets and releases, newest first. Open work: [TASKS.md](TASKS.md).
 
+- 2026-12-10: [T-020 LLM orchestrator and ChatJobCard in ChatView](tickets/done/T-020-llm-orchestrator.md)
 - 2026-12-10: [T-019 Git timeout kills only git; interrupted merge not aborted](tickets/done/T-019-git-timeout-job-object.md)
 - 2026-12-10: [T-018 MVP robustness, accessibility and Ollama context window](tickets/done/T-018-mvp-robustness.md)
 - 2026-12-10: [T-017 Small follow-ups and app icon](tickets/done/T-017-polish.md)

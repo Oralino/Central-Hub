@@ -381,8 +381,9 @@ pub fn list_models(chats: State<'_, ChatsState>, runs: State<'_, ChatRuns>) -> M
     }
 }
 
-/// Builds the run for a new chat. The folder is the owner's pick, so it must be an existing
-/// absolute folder; the model must be one the picker offered, so it can't be read as a flag.
+/// Builds the run for a new chat. When a folder is given, it must be an existing absolute
+/// directory; when `None`, it runs in the user's home folder for general questions. The model
+/// must be one the picker offered, so it can't be read as a flag.
 #[allow(clippy::too_many_arguments)]
 pub fn plan_new(
     roots: &Roots,
@@ -391,14 +392,20 @@ pub fn plan_new(
     tool: Tool,
     model: &str,
     effort: Option<Effort>,
-    folder: &str,
+    folder: Option<&str>,
     prompt: &str,
     mode: PermissionMode,
 ) -> Result<(CliCommand, LineParser), String> {
-    let cwd = PathBuf::from(folder);
-    if !cwd.is_absolute() || !cwd.is_dir() {
-        return Err("Pick a folder that exists for this chat.".into());
-    }
+    let cwd = match folder.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(f) => {
+            let p = PathBuf::from(f);
+            if !p.is_absolute() || !p.is_dir() {
+                return Err("Pick a folder that exists for this chat.".into());
+            }
+            p
+        }
+        None => roots.home.clone(),
+    };
     match tool {
         Tool::ClaudeCode => {
             if !CLAUDE_MODELS.iter().any(|(id, _)| *id == model) {
@@ -445,7 +452,7 @@ pub fn start_chat(
     tool: Tool,
     model: String,
     effort: Option<Effort>,
-    folder: String,
+    folder: Option<String>,
     prompt: String,
     mode: PermissionMode,
 ) -> Result<String, String> {
@@ -470,7 +477,7 @@ pub fn start_chat(
         tool,
         &model,
         effort,
-        &folder,
+        folder.as_deref(),
         &prompt,
         mode,
     )?;
@@ -506,7 +513,7 @@ mod tests {
             label: "Gemini 4 Neon".into(),
             efforts: vec![Effort::Low, Effort::High],
         }];
-        let plan = |tool, model: &str, effort, folder: &str| {
+        let plan = |tool, model: &str, effort, folder: Option<&str>| {
             plan_new(
                 &roots,
                 exe.clone(),
@@ -521,43 +528,53 @@ mod tests {
             .map(|(c, _)| c)
         };
         let err = |r: Result<CliCommand, String>| r.err().unwrap_or_default();
-        assert!(err(plan(Tool::ClaudeCode, "opus", None, "relative")).contains("folder"));
-        assert!(
-            err(plan(
-                Tool::ClaudeCode,
-                "opus",
-                None,
-                &format!("{dir}\\gone")
-            ))
-            .contains("folder")
-        );
+        assert!(err(plan(Tool::ClaudeCode, "opus", None, Some("relative"))).contains("folder"));
+        let gone = format!("{dir}\\gone");
+        assert!(err(plan(Tool::ClaudeCode, "opus", None, Some(&gone))).contains("folder"));
         assert!(
             err(plan(
                 Tool::ClaudeCode,
                 "--dangerously-skip-permissions",
                 None,
-                &dir
+                Some(&dir)
             ))
             .contains("model")
         );
-        let c = plan(Tool::ClaudeCode, "sonnet", Some(Effort::Max), &dir).unwrap();
+        let c = plan(Tool::ClaudeCode, "sonnet", Some(Effort::Max), Some(&dir)).unwrap();
         assert_eq!(c.cwd, home.path());
         assert!(c.args.iter().any(|a| a == "sonnet") && c.args.iter().any(|a| a == "max"));
+        let c_no_folder = plan(Tool::ClaudeCode, "sonnet", None, None).unwrap();
+        assert_eq!(c_no_folder.cwd, home.path());
         assert!(
             err(plan(
                 Tool::Antigravity,
                 "gemini-4-neon",
                 Some(Effort::Max),
-                &dir
+                Some(&dir)
             ))
             .contains("thinking level")
         );
         assert!(
-            err(plan(Tool::Antigravity, "gemini-9", Some(Effort::Low), &dir)).contains("model")
+            err(plan(
+                Tool::Antigravity,
+                "gemini-9",
+                Some(Effort::Low),
+                Some(&dir)
+            ))
+            .contains("model")
         );
-        let a = plan(Tool::Antigravity, "gemini-4-neon", Some(Effort::High), &dir).unwrap();
+        let a = plan(
+            Tool::Antigravity,
+            "gemini-4-neon",
+            Some(Effort::High),
+            Some(&dir),
+        )
+        .unwrap();
         assert_eq!(a.args[0], "--model=gemini-4-neon-high");
-        assert!(plan(Tool::Codex, "x", None, &dir).is_err());
+        let a_no_folder =
+            plan(Tool::Antigravity, "gemini-4-neon", Some(Effort::Low), None).unwrap();
+        assert_eq!(a_no_folder.cwd, home.path());
+        assert!(plan(Tool::Codex, "x", None, Some(&dir)).is_err());
     }
 
     fn chat(tool: Tool, folder: Option<&Path>) -> ChatSummary {

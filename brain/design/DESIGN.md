@@ -88,7 +88,7 @@ Window minimum 1000 x 640.
 ### Chat (home)
 - Your messages: right-aligned, max 80% width, `fill-selected`-weight grey bubble (`bg-black/5` / `bg-white/[.09]`), `rounded-xl`, `px-3 py-2`, sans 14px.
 - Assistant messages: full width, no bubble, serif 14px. Inline code in mono.
-- **Job card** inside the conversation when the assistant starts a job: `border-strong` outline, `rounded-lg`, title with activity icon in `accent`, "x of y tasks" on the right, a 5px progress bar (`accent` on neutral track), buttons Open job and Pause.
+- **Job card** inside the conversation when a build job is linked to the chat (T-020, mockup approved 2026-12-10): `border-strong` outline, `rounded-lg`, `max-w-[540px]`, title with activity icon in `accent` (or `success`/`danger`), "x of y tasks" on the right, a 5px progress bar, status line, and buttons **Open job** and **Cancel job** (while running). Triggered from a right-aligned **Start build job** secondary button in the 44px chat header whenever a project folder is known.
 - **Composer**: `surface-raised`, `border-strong`, `rounded-xl`, at the bottom with 14px side margins. Placeholder "Reply to your assistant". Control row: **model picker**, **thinking picker**, attach, then Send (`fill-primary`, arrow-up icon) on the right.
 - **Model picker** menu groups models by how they're paid for: "Claude Code · plan", "Antigravity · quota", "Local" (Ollama, Strata), "API · billed". A provider that isn't set up shows "add key" or "not installed" in `text-muted` and opens its setup. The choice is per chat; a project can set the default.
 - **Thinking picker**: Off, Low, Medium, High, Max (only the levels the chosen model supports are shown).

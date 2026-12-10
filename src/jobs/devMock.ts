@@ -276,6 +276,7 @@ export const startJob = (request: StartJobRequest): Promise<Job> => {
     status: "running",
     rosterName: request.rosterName || "Default team",
     orchestratorModel: request.orchestratorModel || "claude-opus-5-5",
+    chatId: request.chatId ?? null,
     totalUsage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, apiCostUsd: 0 },
     summary: null,
     error: null,

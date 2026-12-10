@@ -39,6 +39,7 @@ export interface StartJobRequest {
   orchestratorModel?: string;
   workers: WorkerSpec[];
   autoRun?: boolean;
+  chatId?: string | null;
 }
 
 export interface Task {
@@ -82,6 +83,7 @@ export interface Job {
   totalUsage: JobUsage;
   summary: string | null;
   error: string | null;
+  chatId?: string | null;
   createdAt: string | number;
   updatedAt: string | number;
 }

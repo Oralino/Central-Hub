@@ -106,7 +106,7 @@ export const sendChatMessage = (tool: ChatTool, _id: string, prompt: string, mod
   return pause(runId, 80);
 };
 
-export const startChat = (tool: ChatTool, model: string, _effort: Effort | null, folder: string, prompt: string, mode: PermissionMode) => {
+export const startChat = (tool: ChatTool, model: string, _effort: Effort | null, folder: string | null, prompt: string, mode: PermissionMode) => {
   const id = `${tool}-new-${++nextRun}`;
   index.loose.unshift({ tool, id, title: prompt.slice(0, 60), folder, updatedMs: Date.now() });
   return sendChatMessage(tool, id, prompt, mode).then((runId) => {

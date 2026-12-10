@@ -54,7 +54,7 @@ export function useNewChatPicks(defaultFolder: string | null) {
       tool: s.tool === "antigravity" ? "antigravity" : "claudeCode",
       model: typeof s.model === "string" ? s.model : "opus",
       effort,
-      folder: typeof s.folder === "string" ? s.folder : defaultFolder ?? null,
+      folder: "folder" in s ? (typeof s.folder === "string" ? s.folder : null) : defaultFolder ?? null,
     };
   });
   const prevDefault = useRef(defaultFolder);
@@ -187,9 +187,9 @@ export function NewChatControls({
 }
 
 /** Folder for the new chat: the sidebar's project folders, or any folder on disk. */
-export function FolderPicker({ folder, onChange }: { folder: string | null; onChange: (f: string) => void }) {
+export function FolderPicker({ folder, onChange }: { folder: string | null; onChange: (f: string | null) => void }) {
   const [folders, setFolders] = useState<{ path: string; name: string }[] | null>(null);
-  const name = folder?.split("\\").filter(Boolean).pop() ?? "Pick a folder";
+  const name = folder?.split("\\").filter(Boolean).pop() ?? "No folder";
   return (
     <Menu
       label={name}
@@ -208,6 +208,15 @@ export function FolderPicker({ folder, onChange }: { folder: string | null; onCh
       }}
       render={(close) => (
         <>
+          <Item
+            on={folder === null}
+            label="No folder"
+            hint="General chat, no project folder"
+            onPick={() => {
+              onChange(null);
+              close();
+            }}
+          />
           {!folders && <p className="px-2 py-1.5 text-[12px] text-fg-muted">Reading your projects…</p>}
           {folders?.map((f) => (
             <Item

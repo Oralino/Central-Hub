@@ -8,9 +8,14 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use super::driver::{
+    ORCHESTRATOR_ALLOWED_TOOLS, ORCHESTRATOR_DISALLOWED_TOOLS, OrchestratorBackend,
+    OrchestratorContext, OrchestratorLauncher,
+};
 use super::engine::{OrchestratorState, WorkerContext, WorkerLauncher};
 use crate::chats::runs::find_claude;
 use crate::extensions::roots::Roots;
+use crate::harness::cancel::CancelToken;
 use crate::harness::raw_models::{AnthropicRawModel, OpenAiCompatRawModel};
 use crate::harness::sandbox::CommandAllowlist;
 use crate::harness::{HarnessConfig, RawModel, run_tool_loop};
@@ -175,8 +180,22 @@ impl RealLauncher {
         ctx: &WorkerContext,
         backend: Backend,
     ) -> Result<Arc<dyn RawModel>, String> {
-        let cancel = ctx.cancel.clone();
-        let model = ctx.model.clone();
+        self.build_raw_model(
+            &ctx.model,
+            ctx.effort.as_deref(),
+            ctx.cancel.clone(),
+            backend,
+        )
+    }
+
+    fn build_raw_model(
+        &self,
+        model_name: &str,
+        effort: Option<&str>,
+        cancel: CancelToken,
+        backend: Backend,
+    ) -> Result<Arc<dyn RawModel>, String> {
+        let model = model_name.to_string();
         let compat = |base: &str, token: Option<&str>| -> Result<Arc<dyn RawModel>, String> {
             let bearer = match token {
                 Some(name) => load_provider_key(self.store.as_ref(), name)?,
@@ -195,9 +214,9 @@ impl RealLauncher {
                 Ok(Arc::new(AnthropicRawModel::new(
                     ANTHROPIC_API_BASE.into(),
                     key,
-                    model.clone(),
-                    ctx.effort.clone(),
-                    cancel.clone(),
+                    model,
+                    effort.map(str::to_string),
+                    cancel,
                 )))
             }
             Backend::Ollama => Ok(Arc::new(
@@ -207,8 +226,8 @@ impl RealLauncher {
                         ollama::normalize_base_url(None).trim_end_matches('/')
                     ),
                     None,
-                    model.clone(),
-                    cancel.clone(),
+                    model,
+                    cancel,
                 )
                 .with_ollama_context((self.mode)().ollama_context),
             )),
@@ -221,6 +240,62 @@ impl RealLauncher {
                     .unwrap_or_else(|_| strata::DEFAULT_BASE_URL.to_string());
                 compat(&base, None)
             }
+        }
+    }
+}
+
+impl OrchestratorLauncher for RealLauncher {
+    fn build(&self, ctx: &OrchestratorContext) -> Result<OrchestratorBackend, String> {
+        match ctx.provider.trim().to_ascii_lowercase().as_str() {
+            "claudecode" | "claude_code" | "claude-code" => {
+                let program = find_claude(&self.roots.home)
+                    .ok_or_else(|| "Claude Code (claude.exe) was not found on PATH.".to_string())?;
+                let mut cmd = claude_cli::new_command(
+                    program,
+                    ctx.repo_path.clone(),
+                    "",
+                    PermissionMode::AcceptEdits,
+                    &ctx.model,
+                    parse_effort(ctx.effort.as_deref()),
+                );
+                cmd.args.extend([
+                    "--allowedTools".into(),
+                    ORCHESTRATOR_ALLOWED_TOOLS.into(),
+                    "--disallowedTools".into(),
+                    ORCHESTRATOR_DISALLOWED_TOOLS.into(),
+                ]);
+                Ok(OrchestratorBackend::ClaudeCli(cmd))
+            }
+            "anthropicapi" | "anthropic" => Ok(OrchestratorBackend::RawModel(self.build_raw_model(
+                &ctx.model,
+                ctx.effort.as_deref(),
+                ctx.cancel.clone(),
+                Backend::AnthropicApi,
+            )?)),
+            "ollama" => Ok(OrchestratorBackend::RawModel(self.build_raw_model(
+                &ctx.model,
+                ctx.effort.as_deref(),
+                ctx.cancel.clone(),
+                Backend::Ollama,
+            )?)),
+            "freellmapi" | "freellm" => Ok(OrchestratorBackend::RawModel(self.build_raw_model(
+                &ctx.model,
+                ctx.effort.as_deref(),
+                ctx.cancel.clone(),
+                Backend::FreeLlm,
+            )?)),
+            "strata" => Ok(OrchestratorBackend::RawModel(self.build_raw_model(
+                &ctx.model,
+                ctx.effort.as_deref(),
+                ctx.cancel.clone(),
+                Backend::Strata,
+            )?)),
+            "antigravity" | "agy" => Err(
+                "Antigravity is not supported as an orchestrator yet; use Claude Code or an API/local model.".into(),
+            ),
+            other => Err(format!(
+                "Provider '{other}' is not supported as an orchestrator; use Claude Code or an API/local model."
+            )),
         }
     }
 }
@@ -307,7 +382,8 @@ pub fn register_real_providers(
     store: Arc<dyn CredentialStore>,
     mode: WorkerMode,
 ) {
-    let launcher: Arc<dyn WorkerLauncher> = Arc::new(RealLauncher::new(roots, store, mode));
+    let real = Arc::new(RealLauncher::new(roots, store, mode));
+    let launcher: Arc<dyn WorkerLauncher> = real.clone();
     for name in [
         "claudeCode",
         "antigravity",
@@ -318,6 +394,7 @@ pub fn register_real_providers(
     ] {
         state.register_launcher(name, Arc::clone(&launcher));
     }
+    state.set_orchestrator_launcher(real);
 }
 
 fn parse_effort(raw: Option<&str>) -> Option<Effort> {

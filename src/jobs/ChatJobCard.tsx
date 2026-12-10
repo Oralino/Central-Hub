@@ -1,7 +1,5 @@
 // Inline job card rendered inside ChatView when a build job is associated with a conversation.
-// Matches the approved jobs-mockup.html card and DESIGN.md rules.
-// Not wired yet (deferred, T-018): chats cannot start jobs until the LLM orchestrator task
-// links a job to its conversation; then ChatView renders this card for that job.
+// Matches the approved chat_job_card_mockup.html / jobs-mockup.html card and DESIGN.md rules (T-020).
 import { IconActivity } from "@tabler/icons-react";
 import type { Job } from "./api";
 
@@ -75,7 +73,14 @@ export default function ChatJobCard({
         </span>
       </div>
 
-      <div className="mt-2.5 h-[5px] w-full overflow-hidden rounded-full bg-line">
+      <div
+        role="progressbar"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={pct}
+        aria-label={`${job.title} progress`}
+        className="mt-2.5 h-[5px] w-full overflow-hidden rounded-full bg-line"
+      >
         <div
           className={`h-full rounded-full transition-[width] duration-300 ease-out ${barClass}`}
           style={{ width: `${pct}%` }}
@@ -91,6 +96,7 @@ export default function ChatJobCard({
           <button
             type="button"
             onClick={() => onOpenJob(job.id)}
+            aria-label={`Open job: ${job.title}`}
             className="h-7 rounded-lg border border-line-strong px-2.5 text-[12px] font-medium text-fg transition-colors hover:bg-hover"
           >
             Open job
@@ -98,8 +104,11 @@ export default function ChatJobCard({
           {isActive && onCancel && (
             <button
               type="button"
+              disabled={cancelling}
+              aria-busy={cancelling}
+              aria-label={`Cancel job: ${job.title}`}
               onClick={() => onCancel(job.id)}
-              className="h-7 rounded-lg border border-line-strong px-2.5 text-[12px] text-danger transition-colors hover:bg-hover"
+              className="h-7 rounded-lg border border-line-strong px-2.5 text-[12px] text-danger transition-colors hover:bg-hover disabled:opacity-50"
             >
               {cancelling ? "Cancelling…" : "Cancel job"}
             </button>
