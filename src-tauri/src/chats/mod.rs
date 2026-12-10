@@ -5,6 +5,7 @@
 pub mod antigravity;
 pub mod claude;
 pub mod model;
+pub mod runs;
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -57,15 +58,20 @@ impl ChatsState {
         build_index(chats, tools, warnings)
     }
 
-    /// One chat's history, read only now that the owner opened it.
-    pub fn transcript(&self, tool: Tool, id: &str) -> Result<Transcript, String> {
-        let summary = self
-            .last
+    /// A chat from the last scan; how T-010 finds a chat's folder without trusting the UI.
+    pub fn summary(&self, tool: Tool, id: &str) -> Option<ChatSummary> {
+        self.last
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .iter()
             .find(|c| c.tool == tool && c.id == id)
             .cloned()
+    }
+
+    /// One chat's history, read only now that the owner opened it.
+    pub fn transcript(&self, tool: Tool, id: &str) -> Result<Transcript, String> {
+        let summary = self
+            .summary(tool, id)
             .ok_or("This chat is no longer in the list. Refresh and try again.")?;
         let mut transcript = Transcript {
             tool,

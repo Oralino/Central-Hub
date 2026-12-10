@@ -1,6 +1,7 @@
 //! Central Hub core. Modules follow brain/engineering/ARCHITECTURE.md: `providers` (event
 //! contract and mock provider) and `extensions` (the Extensions tab, T-005)
-//! and `chats` (sidebar import of other tools' chats, T-009) have code so far.
+//! and `chats` (sidebar import of other tools' chats, T-009, continued from the hub in
+//! T-010 through the Claude Code and Antigravity CLI adapters) have code so far.
 
 pub mod chats;
 pub mod extensions;
@@ -21,6 +22,7 @@ pub fn run() {
             let roots = extensions::roots::Roots::from_env().ok_or("USERPROFILE is not set")?;
             let data_dir = app.path().app_data_dir()?;
             app.manage(chats::ChatsState::new(roots.clone()));
+            app.manage(chats::runs::ChatRuns::default());
             app.manage(extensions::ExtensionsState::new(roots, data_dir));
             Ok(())
         })
@@ -35,6 +37,8 @@ pub fn run() {
             extensions::list_backups,
             chats::list_chats,
             chats::load_transcript,
+            chats::runs::send_chat_message,
+            chats::runs::cancel_chat_run,
         ])
         .on_window_event(memory::on_window_event)
         .run(tauri::generate_context!())
