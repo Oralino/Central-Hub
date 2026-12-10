@@ -1,8 +1,8 @@
 # T-010: Continue a Claude Code or Antigravity chat from the hub
 
 - **Type:** feature
-- **Status:** in progress
-- **Opened:** 2026-12-10 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-10 · **Closed:** 2026-12-10
 - **GitHub Issue:** -
 
 ## Summary
@@ -21,6 +21,12 @@ Branch `feat/T-010-continue-chats`.
 - Core: `src-tauri/src/providers/process.rs` (Job Object runner), `providers/claude_cli.rs`, `providers/antigravity.rs` (commands and line parsers), `providers/mod.rs` (`Refused` event, `PermissionMode`, `tool_detail`), `src-tauri/src/chats/runs.rs` (`send_chat_message`, `cancel_chat_run`, `chat-event`), `chats/mod.rs` (`ChatsState::summary`), `lib.rs`, `Cargo.toml` (`windows-sys` 0.61 features, already in the lockfile).
 - UI: `src/chats/liveRuns.ts` (live items per chat), `src/components/ChatView.tsx` (approved view), `src/chats/api.ts`, `src/chats/devMock.ts`, `src/styles.css` (running dot).
 - Docs: ARCHITECTURE, WALKTHROUGH "Continuing a chat from the hub", DESIGN "Continued chat".
+- Commits:
+  - `57724eb` feat: run Claude Code and Antigravity CLIs in a kill-on-close job (T-010)
+  - `3b5680c` feat: continue Claude Code and Antigravity chats from the hub (T-010)
+  - `d88bc22` docs: document continued chats and open T-010 (T-010)
+  - `fd4d167` fix: keep Antigravity app chats read-only with a note (T-010)
+  - this closing docs commit
 
 ## Verification
 - `cargo test`: 80 pass (process tests start a grandchild that holds the output pipe and check that Stop and dropping the job both end it; idle and grace guards; parser fixtures from real runs; id and folder rules). Clippy with `-D warnings`, `cargo fmt --check`, `npm run build` clean.
@@ -28,4 +34,4 @@ Branch `feat/T-010-continue-chats`.
 - Packaged release app driven through the real UI over CDP: opened the throwaway Claude Code chat, a reply streamed with the running dot and Stop shown, the history reloaded with it; a second reply stopped mid-stream showed the Stopped line; no CLI processes left while the app stayed open.
 - Review: free review (5 findings, all dropped after checking); `code-reviewer` found a live-items/reload bug keyed to the wrong chat, a follow-up refused during the 10 s exit grace, and three hardening points (panicking parser, sync command on the UI thread, a failed event subscription sticking). All fixed. `qa-checker`: build, lint, tests and secret scan clean.
 - Idle RAM (release, window visible, 5 runs): 92.5 (first run right after the build), 85.5, 86.3, 85.8, 84.6 MB private working set; same as after T-009 (85.5-87.3) and under the 90 MB target.
-- **Not verified:** continuing a chat started in the Antigravity *app* (its transcript lives in the app's folder). Testing it adds a turn to one of the owner's real chats, so it waits for the owner's OK.
+- Antigravity app chats (tested with the owner's OK, 2026-12-10, on the oldest app chat, Plan only, one-word prompt): `agy --conversation` fails with "trajectory not found" and the app's transcript file was unchanged, so nothing was added. The CLI only continues chats whose transcript is in `~/.gemini/antigravity-cli/conversations/`. App chats are now read-only in the hub: `Transcript.canContinue` is false, the composer is replaced by the note "This chat was started in the Antigravity app, and the Antigravity CLI can only continue its own chats. Continue it in Antigravity.", and `send_chat_message` refuses them too. Checked in the dev UI.

@@ -70,6 +70,7 @@ Add a section when a ticket closes with a decision worth explaining.
 - *The UI never names a path or flag.* Only the tool, chat id, prompt and mode cross from the UI; the folder comes from the hub's index and ids are checked to be plain UUID characters.
 
 **Gotchas.**
+- Only chats made with the `agy` CLI can be continued. A chat started in the Antigravity app fails with "trajectory not found" (tested 2026-12-10, nothing was written), because the CLI reads only its own `antigravity-cli/conversations/` folder. The hub shows those chats read-only with a note, instead of letting a send fail.
 - `ProviderEvent::Started` from agy has an empty model: agy's stream doesn't name it.
 - A Claude Code chat whose folder was deleted can't be continued (the CLI resolves sessions by folder); the hub says so.
 - After a Claude Code reply the history is reloaded from the session file and the live copy is dropped; Antigravity history is protobuf, so its live replies stay only until the hub restarts.
