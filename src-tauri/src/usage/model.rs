@@ -182,6 +182,9 @@ pub struct UsageSummary {
     pub api_cost_usd: f64,
     pub by_billing: BillingBreakdown,
     pub by_provider: Vec<ProviderUsageSummary>,
+    /// Set when the ledger could not be opened from disk and usage is only kept in memory
+    /// this session (totals miss earlier history and are lost on restart).
+    pub warning: Option<String>,
 }
 
 /// Per-agent totals within a job.

@@ -30,10 +30,7 @@ pub fn run() {
                 data_dir.clone(),
             ));
             app.manage(store::StoreState::new(data_dir.clone()));
-            app.manage(
-                usage::UsageState::new(roots.clone(), data_dir.clone())
-                    .map_err(std::io::Error::other)?,
-            );
+            app.manage(usage::UsageState::new(roots.clone(), data_dir.clone()));
             app.manage(orchestrator::OrchestratorState::new(roots, data_dir));
             Ok(())
         })

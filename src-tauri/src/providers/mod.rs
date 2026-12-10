@@ -270,12 +270,23 @@ pub fn provider_statuses_with(
         },
         ProviderStatus {
             id: "openai".into(),
-            label: "OpenAI / Codex".into(),
+            label: "OpenAI API".into(),
             kind: ProviderKind::Api,
-            available: openai_key.as_ref().is_some_and(|k| k.configured) || codex_installed,
+            available: openai_key.as_ref().is_some_and(|k| k.configured),
             configured: openai_key.as_ref().is_some_and(|k| k.configured),
             masked_key: openai_key.and_then(|k| k.masked),
-            detail: codex_installed.then(|| "Codex CLI detected".into()),
+            detail: None,
+            models: Vec::new(),
+        },
+        // Codex CLI is its own row: it signs in by itself and needs no OpenAI API key.
+        ProviderStatus {
+            id: "codex".into(),
+            label: "Codex CLI".into(),
+            kind: ProviderKind::Cli,
+            available: codex_installed,
+            configured: codex_installed,
+            masked_key: None,
+            detail: (!codex_installed).then(|| "codex not found on PATH".into()),
             models: Vec::new(),
         },
         ProviderStatus {
@@ -372,53 +383,131 @@ pub(crate) mod http {
         Cancelled,
     }
 
+    /// Lets a provider's cancel thread interrupt the blocking HTTP call of its worker thread.
+    /// One slot per request. `abort` may run before, during or after the request:
+    /// - before: the slot remembers it, and the worker gives up as soon as it registers.
+    /// - TCP: the socket is shut down (the worker's reads also poll `cancelled`).
+    /// - WinHTTP: the request handle is closed only while the worker is blocked inside a
+    ///   WinHTTP call on it (the documented way to cancel synchronous WinHTTP). Between calls
+    ///   the worker checks the slot under the lock and never touches a handle `abort` closed,
+    ///   so a closed handle value is not reused by mistake. Used by `tcp_stream` and
+    ///   `win::send_and_read`; `abort` is called by the provider adapters' cancel paths.
     #[derive(Default)]
-    pub struct CancelSlot(Mutex<Option<CancelTarget>>);
+    pub struct CancelSlot(Mutex<SlotState>);
 
-    enum CancelTarget {
+    #[derive(Default)]
+    enum SlotState {
+        #[default]
+        Empty,
         Tcp(TcpStream),
         #[cfg(windows)]
-        WinHttp(SendHandle),
+        WinIdle(SendHandle),
+        #[cfg(windows)]
+        WinInCall(SendHandle),
+        /// `abort` ran; `closed` is true when it closed the WinHTTP handle itself.
+        Aborted {
+            #[cfg_attr(not(windows), allow(dead_code))]
+            closed: bool,
+        },
     }
 
     #[cfg(windows)]
     struct SendHandle(*mut c_void);
 
     #[cfg(windows)]
-    // SAFETY: WinHTTP handle cancellation via `WinHttpCloseHandle` is thread-safe.
+    // SAFETY: the handle is only closed from another thread while the owning thread is
+    // blocked in a WinHTTP call on it, which WinHTTP supports as cancellation.
     unsafe impl Send for SendHandle {}
 
     impl CancelSlot {
+        fn state(&self) -> std::sync::MutexGuard<'_, SlotState> {
+            self.0.lock().unwrap_or_else(|e| e.into_inner())
+        }
+
+        /// Registers the socket; shuts it down at once if `abort` already ran.
         fn set_tcp(&self, stream: TcpStream) {
-            *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(CancelTarget::Tcp(stream));
+            let mut st = self.state();
+            if matches!(*st, SlotState::Aborted { .. }) {
+                let _ = stream.shutdown(Shutdown::Both);
+            } else {
+                *st = SlotState::Tcp(stream);
+            }
         }
 
+        /// Registers the request handle. Returns false if `abort` already ran.
         #[cfg(windows)]
-        fn set_winhttp(&self, handle: *mut c_void) {
-            *self.0.lock().unwrap_or_else(|e| e.into_inner()) =
-                Some(CancelTarget::WinHttp(SendHandle(handle)));
+        fn set_winhttp(&self, handle: *mut c_void) -> bool {
+            let mut st = self.state();
+            if matches!(*st, SlotState::Aborted { .. }) {
+                return false;
+            }
+            *st = SlotState::WinIdle(SendHandle(handle));
+            true
         }
 
-        fn clear(&self) {
-            let _ = self.0.lock().unwrap_or_else(|e| e.into_inner()).take();
+        /// Marks the worker as entering a blocking WinHTTP call. False means cancelled:
+        /// do not make the call.
+        #[cfg(windows)]
+        fn begin_call(&self) -> bool {
+            let mut st = self.state();
+            match std::mem::take(&mut *st) {
+                SlotState::WinIdle(h) => {
+                    *st = SlotState::WinInCall(h);
+                    true
+                }
+                other => {
+                    *st = other;
+                    false
+                }
+            }
+        }
+
+        /// Marks the blocking call as finished. False means `abort` ran meanwhile.
+        #[cfg(windows)]
+        fn end_call(&self) -> bool {
+            let mut st = self.state();
+            match std::mem::take(&mut *st) {
+                SlotState::WinInCall(h) => {
+                    *st = SlotState::WinIdle(h);
+                    true
+                }
+                other => {
+                    *st = other;
+                    false
+                }
+            }
+        }
+
+        /// Ends the request. Returns true when `abort` already closed the WinHTTP handle,
+        /// so the caller must not close it again.
+        fn clear(&self) -> bool {
+            matches!(
+                std::mem::take(&mut *self.state()),
+                SlotState::Aborted { closed: true }
+            )
         }
 
         pub fn abort(&self) {
-            let Some(target) = self.0.lock().unwrap_or_else(|e| e.into_inner()).take() else {
-                return;
-            };
-            match target {
-                CancelTarget::Tcp(stream) => {
+            let mut st = self.state();
+            let mut closed = false;
+            match std::mem::take(&mut *st) {
+                SlotState::Tcp(stream) => {
                     let _ = stream.shutdown(Shutdown::Both);
                 }
                 #[cfg(windows)]
-                CancelTarget::WinHttp(SendHandle(h)) => {
-                    if !h.is_null() {
-                        // SAFETY: `take()` ensures `WinHttpCloseHandle` is called at most once.
-                        unsafe { win::WinHttpCloseHandle(h) };
-                    }
+                SlotState::WinInCall(SendHandle(h)) => {
+                    // SAFETY: the worker is blocked in a call on `h` and will not use it again
+                    // (its `end_call` sees `Aborted`), so it is closed exactly once, here.
+                    unsafe { win::WinHttpCloseHandle(h) };
+                    closed = true;
                 }
+                // Idle: the worker sees `Aborted` before its next call and closes it itself.
+                #[cfg(windows)]
+                SlotState::WinIdle(_) => {}
+                SlotState::Aborted { closed: c } => closed = c,
+                SlotState::Empty => {}
             }
+            *st = SlotState::Aborted { closed };
         }
     }
 
@@ -470,7 +559,99 @@ pub(crate) mod http {
         path: &'a str,
     }
 
+    /// Splits `url` for `get_json` / `stream_lines` and refuses unsafe targets: control
+    /// characters or spaces (request-line and header injection), `user:pass@` credentials,
+    /// and plain `http://` to anything but this PC, so an API key is never sent in cleartext
+    /// over the network. Local providers (Ollama, FreeLLMAPI, Strata) use `http://localhost`.
     fn parse_url(url: &str) -> Result<ParsedUrl<'_>, String> {
+        if url.chars().any(|c| c.is_control() || c == ' ') {
+            return Err("URL contains spaces or control characters.".into());
+        }
+        let parsed = split_url(url)?;
+        if parsed.host.contains('@') {
+            return Err("URLs with user names or passwords are not allowed.".into());
+        }
+        if !parsed.https && !is_loopback_host(parsed.host) {
+            return Err(format!(
+                "Plain http:// is only allowed to this PC (localhost); use https:// for {}.",
+                parsed.host
+            ));
+        }
+        Ok(parsed)
+    }
+
+    /// True for `localhost`, `127.x.x.x` and `::1`. Called by `parse_url`.
+    pub(super) fn is_loopback_host(host: &str) -> bool {
+        if host.eq_ignore_ascii_case("localhost") {
+            return true;
+        }
+        host.parse::<std::net::IpAddr>()
+            .map(|ip| ip.is_loopback())
+            .unwrap_or(false)
+    }
+
+    /// Refuses header names or values that could inject extra header lines.
+    fn check_headers(headers: &[(&str, &str)]) -> Result<(), String> {
+        for (k, v) in headers {
+            let bad = |s: &str| s.chars().any(|c| c == '\r' || c == '\n' || c == '\0');
+            if k.is_empty() || bad(k) || k.contains(':') || bad(v) {
+                return Err(format!("Invalid HTTP header '{}'.", shorten(k, 40)));
+            }
+        }
+        Ok(())
+    }
+
+    #[cfg(test)]
+    mod url_tests {
+        use super::*;
+
+        #[test]
+        fn unsafe_urls_and_headers_are_refused() {
+            for bad in [
+                "http://api.example.com/v1",
+                "http://192.168.1.5:11434/api",
+                "https://user:pw@api.example.com/v1",
+                "https://api.example.com/v1\r\nX-Evil: 1",
+                "https://api.example.com/v 1",
+            ] {
+                assert!(parse_url(bad).is_err(), "{bad}");
+            }
+            for ok in [
+                "http://127.0.0.1:31415/v1/models",
+                "http://localhost:11434/api/chat",
+                "http://[::1]:8080/",
+                "https://api.anthropic.com/v1/messages",
+            ] {
+                assert!(parse_url(ok).is_ok(), "{ok}");
+            }
+            assert!(check_headers(&[("x-api-key", "a\r\nX-Evil: 1")]).is_err());
+            assert!(check_headers(&[("Bad:Name", "v")]).is_err());
+            assert!(check_headers(&[("Authorization", "Bearer abc")]).is_ok());
+        }
+
+        #[test]
+        fn abort_before_registration_cancels_the_request() {
+            let slot = CancelSlot::default();
+            slot.abort();
+            #[cfg(windows)]
+            assert!(!slot.set_winhttp(std::ptr::null_mut()));
+            assert!(!slot.clear(), "nothing was closed by abort");
+        }
+
+        #[cfg(windows)]
+        #[test]
+        fn abort_between_calls_does_not_close_the_handle() {
+            let slot = CancelSlot::default();
+            assert!(slot.set_winhttp(std::ptr::null_mut()));
+            assert!(slot.begin_call());
+            assert!(slot.end_call());
+            slot.abort(); // idle: must leave closing to the owner
+            assert!(!slot.begin_call());
+            assert!(!slot.clear());
+        }
+    }
+
+    fn split_url(url: &str) -> Result<ParsedUrl<'_>, String> {
         let (https, rest) = if let Some(r) = url.strip_prefix("https://") {
             (true, r)
         } else if let Some(r) = url.strip_prefix("http://") {
@@ -522,6 +703,7 @@ pub(crate) mod http {
         timeout: Duration,
     ) -> Result<(u16, Vec<u8>), String> {
         let parsed = parse_url(url)?;
+        check_headers(headers)?;
         if parsed.https {
             return win::get(&parsed, headers, timeout);
         }
@@ -540,6 +722,7 @@ pub(crate) mod http {
         on_line: &mut dyn FnMut(&str) -> bool,
     ) -> Result<StreamOutcome, String> {
         let parsed = parse_url(url)?;
+        check_headers(headers)?;
         if parsed.https {
             return win::stream(
                 method,
@@ -980,7 +1163,7 @@ pub(crate) mod http {
             Ok(StreamOutcome::Completed)
         })();
 
-        slot.clear();
+        let _ = slot.clear();
         res
     }
 
@@ -1020,6 +1203,8 @@ pub(crate) mod http {
         const WINHTTP_FLAG_SECURE: u32 = 0x0080_0000;
         const WINHTTP_QUERY_STATUS_CODE: u32 = 19;
         const WINHTTP_QUERY_FLAG_NUMBER: u32 = 0x2000_0000;
+        const WINHTTP_OPTION_REDIRECT_POLICY: u32 = 88;
+        const WINHTTP_OPTION_REDIRECT_POLICY_NEVER: u32 = 0;
 
         #[link(name = "winhttp")]
         unsafe extern "system" {
@@ -1063,6 +1248,12 @@ pub(crate) mod http {
                 context: usize,
             ) -> i32;
             fn WinHttpReceiveResponse(request: *mut c_void, reserved: *mut c_void) -> i32;
+            fn WinHttpSetOption(
+                handle: *mut c_void,
+                option: u32,
+                buffer: *const c_void,
+                buffer_length: u32,
+            ) -> i32;
             fn WinHttpQueryHeaders(
                 request: *mut c_void,
                 info_level: u32,
@@ -1265,9 +1456,48 @@ pub(crate) mod http {
                 ));
             }
             let mut req = Handle(req_raw);
-            if let Some(s) = slot {
-                s.set_winhttp(req_raw);
+
+            // Never follow redirects: WinHTTP would resend `x-api-key` / `Authorization` to
+            // the new host. A 3xx is reported as an error like the TCP path does.
+            let never = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
+            // SAFETY: valid request handle; the option takes a 4-byte DWORD.
+            let set = unsafe {
+                WinHttpSetOption(
+                    req.0,
+                    WINHTTP_OPTION_REDIRECT_POLICY,
+                    (&raw const never).cast(),
+                    size_of::<u32>() as u32,
+                )
+            };
+            if set == 0 {
+                return Err(format!(
+                    "Could not turn off HTTP redirects: {}",
+                    io::Error::last_os_error()
+                ));
             }
+
+            if let Some(s) = slot
+                && !s.set_winhttp(req_raw)
+            {
+                return Ok((0, StreamOutcome::Cancelled));
+            }
+            // Wraps each blocking WinHTTP call so `CancelSlot::abort` can interrupt it.
+            // `None` means cancelled: either before the call or while it ran (then the handle
+            // is already closed and must not be used again).
+            let guarded = |call: &mut dyn FnMut() -> i32| -> Option<i32> {
+                if let Some(s) = slot {
+                    if !s.begin_call() {
+                        return None;
+                    }
+                    let r = call();
+                    if !s.end_call() {
+                        return None;
+                    }
+                    Some(r)
+                } else {
+                    Some(call())
+                }
+            };
 
             let res = (|| -> Result<(u16, StreamOutcome), String> {
                 let hdr_w = format_headers(headers);
@@ -1281,8 +1511,11 @@ pub(crate) mod http {
                     _ => (ptr::null(), 0),
                 };
                 // SAFETY: header and body buffers outlive the synchronous send call.
-                let sent = unsafe {
-                    WinHttpSendRequest(req.0, hdr_ptr, hdr_len, opt_ptr, opt_len, opt_len, 0)
+                let req_h = req.0;
+                let Some(sent) = guarded(&mut || unsafe {
+                    WinHttpSendRequest(req_h, hdr_ptr, hdr_len, opt_ptr, opt_len, opt_len, 0)
+                }) else {
+                    return Ok((0, StreamOutcome::Cancelled));
                 };
                 if sent == 0 {
                     if cancelled.load(Ordering::SeqCst) {
@@ -1294,8 +1527,12 @@ pub(crate) mod http {
                     ));
                 }
 
-                // SAFETY: `req.0` was sent successfully.
-                let received = unsafe { WinHttpReceiveResponse(req.0, ptr::null_mut()) };
+                // SAFETY: `req_h` was sent successfully and is still open (guarded).
+                let Some(received) =
+                    guarded(&mut || unsafe { WinHttpReceiveResponse(req_h, ptr::null_mut()) })
+                else {
+                    return Ok((0, StreamOutcome::Cancelled));
+                };
                 if received == 0 {
                     if cancelled.load(Ordering::SeqCst) {
                         return Ok((0, StreamOutcome::Cancelled));
@@ -1309,15 +1546,17 @@ pub(crate) mod http {
                 let mut status_code: u32 = 0;
                 let mut len: u32 = size_of::<u32>() as u32;
                 // SAFETY: `status_code` is a 4-byte integer buffer matching `len`.
-                let ok = unsafe {
+                let Some(ok) = guarded(&mut || unsafe {
                     WinHttpQueryHeaders(
-                        req.0,
+                        req_h,
                         WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
                         ptr::null(),
                         (&raw mut status_code).cast(),
                         &raw mut len,
                         ptr::null_mut(),
                     )
+                }) else {
+                    return Ok((0, StreamOutcome::Cancelled));
                 };
                 if ok == 0 {
                     return Err(format!(
@@ -1334,13 +1573,11 @@ pub(crate) mod http {
                     }
                     let mut read_len: u32 = 0;
                     // SAFETY: `buf` is writable for `buf.len()` bytes.
-                    let ok = unsafe {
-                        WinHttpReadData(
-                            req.0,
-                            buf.as_mut_ptr().cast(),
-                            buf.len() as u32,
-                            &raw mut read_len,
-                        )
+                    let buf_ptr = buf.as_mut_ptr();
+                    let Some(ok) = guarded(&mut || unsafe {
+                        WinHttpReadData(req_h, buf_ptr.cast(), 8192, &raw mut read_len)
+                    }) else {
+                        return Ok((status, StreamOutcome::Cancelled));
                     };
                     if ok == 0 {
                         if cancelled.load(Ordering::SeqCst) {
@@ -1361,17 +1598,12 @@ pub(crate) mod http {
                 Ok((status, StreamOutcome::Completed))
             })();
 
-            if let Some(s) = slot {
-                // If `abort()` already took and closed `req.0`, disarm `Handle::drop` so we
-                // never double-close.
-                let still_owned =
-                    s.0.lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .take()
-                        .is_some();
-                if !still_owned {
-                    req.0 = ptr::null_mut();
-                }
+            // If `abort()` closed the handle during a call, disarm `Handle::drop` so it is
+            // never closed twice.
+            if let Some(s) = slot
+                && s.clear()
+            {
+                req.0 = ptr::null_mut();
             }
             res
         }

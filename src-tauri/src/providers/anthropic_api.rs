@@ -138,7 +138,10 @@ impl Provider for AnthropicApiProvider {
 
             drop(api_key);
 
-            if !ended && let Some((event_name, data)) = sse.flush() {
+            if !ended
+                && !matches!(outcome, Ok(StreamOutcome::Cancelled))
+                && let Some((event_name, data)) = sse.flush()
+            {
                 for ev in parser.feed(&event_name, &data) {
                     if ev.is_terminal() {
                         ended = true;

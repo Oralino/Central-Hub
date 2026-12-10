@@ -295,7 +295,10 @@ impl Provider for FreeLlmProvider {
             drop(auth_header);
             drop(token);
 
-            if !ended && let Some((_, data)) = sse.flush() {
+            if !ended
+                && !matches!(outcome, Ok(StreamOutcome::Cancelled))
+                && let Some((_, data)) = sse.flush()
+            {
                 for ev in parser.feed(&data) {
                     if ev.is_terminal() {
                         ended = true;

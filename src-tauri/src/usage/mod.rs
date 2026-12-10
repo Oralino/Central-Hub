@@ -30,18 +30,52 @@ pub struct UsageState {
     pub roots: Roots,
     pub db_path: PathBuf,
     ledger: Mutex<UsageLedger>,
+    /// Why usage is only kept in memory this session, if the file ledger failed.
+    degraded: Option<String>,
 }
 
 impl UsageState {
-    /// Opens `<data_dir>/usage.db` and prepares the ledger.
-    pub fn new(roots: Roots, data_dir: PathBuf) -> Result<Self, String> {
+    /// Opens `<data_dir>/usage.db` and never fails, so a bad ledger cannot stop the app from
+    /// starting (lib.rs setup). A corrupt file is renamed to `usage.db.bad-<ms>` and a fresh
+    /// one created; if the file still cannot be opened (locked by another process, no
+    /// access), usage is kept in memory for this session only.
+    pub fn new(roots: Roots, data_dir: PathBuf) -> Self {
         let db_path = data_dir.join("usage.db");
-        let ledger = UsageLedger::open(&db_path)?;
-        Ok(Self {
+        let ledger = match UsageLedger::open(&db_path) {
+            Ok(l) => Ok(l),
+            Err(e) if is_corrupt(&e) => {
+                let bad = data_dir.join(format!("usage.db.bad-{}", now_ms()));
+                let moved = std::fs::rename(&db_path, &bad).is_ok();
+                if moved {
+                    for ext in ["-wal", "-shm"] {
+                        let side = data_dir.join(format!("usage.db{ext}"));
+                        let _ = std::fs::remove_file(side);
+                    }
+                    eprintln!("usage.db was unreadable and was moved to {}", bad.display());
+                }
+                UsageLedger::open(&db_path)
+            }
+            Err(e) => Err(e),
+        };
+        let (ledger, degraded) = match ledger {
+            Ok(l) => (l, None),
+            Err(e) => {
+                eprintln!("usage ledger unavailable, keeping usage in memory this session: {e}");
+                let mem = UsageLedger::open_in_memory().expect("in-memory SQLite always opens");
+                let why = format!(
+                    "Usage history could not be opened ({}). This session's usage is kept in \
+                     memory only: earlier totals are missing and nothing is saved on exit.",
+                    crate::providers::shorten(&e, 120)
+                );
+                (mem, Some(why))
+            }
+        };
+        Self {
             roots,
             db_path,
             ledger: Mutex::new(ledger),
-        })
+            degraded,
+        }
     }
 
     pub fn record(&self, entry: &UsageEntry) -> Result<i64, String> {
@@ -56,6 +90,10 @@ impl UsageState {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .summarize(period, now_ms())
+            .map(|mut s| {
+                s.warning = self.degraded.clone();
+                s
+            })
     }
 
     pub fn job_totals(&self, job_id: &str) -> Result<JobUsageTotals, String> {
@@ -79,4 +117,10 @@ pub fn get_usage_summary(
 #[tauri::command(async)]
 pub fn get_provider_quotas(state: State<'_, UsageState>) -> Vec<ProviderQuota> {
     read_provider_quotas(&state.roots)
+}
+
+/// True when SQLite reports the file itself is damaged (not a lock or access problem).
+fn is_corrupt(err: &str) -> bool {
+    let e = err.to_ascii_lowercase();
+    e.contains("not a database") || e.contains("malformed") || e.contains("corrupt")
 }

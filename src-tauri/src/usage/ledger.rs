@@ -178,6 +178,7 @@ impl UsageLedger {
             api_cost_usd: by_billing.api_billed.cost_usd,
             by_billing,
             by_provider,
+            warning: None,
         })
     }
 

@@ -735,3 +735,153 @@ fn hub_tool_definitions_and_event_serialization_contract() {
     assert!(json.contains(r#""kind":"hub_tool_called""#));
     assert!(json.contains(r#""jobId":"j1""#));
 }
+
+fn one_worker_job(state: &OrchestratorState, repo: &std::path::Path, provider: &str) -> String {
+    let (sink, _events) = collect_sink();
+    state
+        .create_job(
+            StartJobRequest {
+                title: Some("Race".into()),
+                goal: "Race".into(),
+                repo_path: repo.to_string_lossy().into_owned(),
+                roster_name: None,
+                orchestrator_provider: None,
+                orchestrator_model: None,
+                workers: vec![WorkerSpec {
+                    id: "w1".into(),
+                    role: "Builder".into(),
+                    provider: provider.into(),
+                    model: "m1".into(),
+                    effort: None,
+                    harness: None,
+                    tool: None,
+                }],
+                auto_run: Some(false),
+            },
+            sink,
+        )
+        .unwrap()
+        .id
+}
+
+#[test]
+fn concurrent_assignments_never_share_a_worker() {
+    let (tmp, repo) = init_temp_repo();
+    let state = make_state(&tmp);
+    state.register_provider(
+        "slow-mock",
+        Arc::new(MockProvider {
+            step_delay: Duration::from_millis(80),
+        }),
+    );
+    let job_id = one_worker_job(&state, &repo, "slow-mock");
+
+    let threads: Vec<_> = (0..8)
+        .map(|i| {
+            let state = state.clone();
+            let job_id = job_id.clone();
+            std::thread::spawn(move || {
+                execute_hub_tool(
+                    &state,
+                    &job_id,
+                    "assign_task",
+                    json!({ "title": format!("T{i}"), "description": "one two three", "agentId": "w1" }),
+                )
+                .is_ok()
+            })
+        })
+        .collect();
+    let wins = threads
+        .into_iter()
+        .map(|t| t.join().unwrap())
+        .filter(|ok| *ok)
+        .count();
+    assert_eq!(wins, 1, "exactly one assignment may reserve the worker");
+
+    let job = state.cancel_job(&job_id).unwrap();
+    assert_eq!(job.status, JobStatus::Cancelled);
+    assert!(
+        state
+            .wait_for_job_idle(&job_id, Duration::from_secs(5))
+            .unwrap()
+    );
+}
+
+#[test]
+fn failed_launch_releases_the_worker_and_stopped_workers_get_no_new_tasks() {
+    let (tmp, repo) = init_temp_repo();
+    let state = make_state(&tmp);
+    struct FailingLauncher;
+    impl WorkerLauncher for FailingLauncher {
+        fn launch(&self, _ctx: WorkerContext) -> Result<RunningTask, String> {
+            Err("could not start the worker".into())
+        }
+    }
+    state.register_launcher("failing", Arc::new(FailingLauncher));
+    let job_id = one_worker_job(&state, &repo, "failing");
+
+    let err = execute_hub_tool(
+        &state,
+        &job_id,
+        "assign_task",
+        json!({ "title": "T", "description": "d", "agentId": "w1" }),
+    );
+    assert!(err.is_err());
+    let job = state.get_job(&job_id).unwrap();
+    assert_eq!(
+        job.tasks[0].status,
+        TaskStatus::Failed,
+        "task is not left Queued"
+    );
+    assert_eq!(job.agents[0].status, AgentStatus::Idle);
+    let task_dir = tmp
+        .path()
+        .join("worktrees")
+        .join("hub")
+        .join(format!("job-{job_id}"))
+        .join(&job.tasks[0].id);
+    assert!(
+        !task_dir.exists(),
+        "task worktree is removed: {}",
+        task_dir.display()
+    );
+    assert!(
+        state
+            .wait_for_job_idle(&job_id, Duration::from_millis(500))
+            .unwrap()
+    );
+
+    // A worker the owner stopped is not picked again, by role or by id.
+    let _ = state.cancel_agent(&job_id, "w1").unwrap();
+    for args in [
+        json!({ "title": "T2", "description": "d", "role": "Builder" }),
+        json!({ "title": "T3", "description": "d", "agentId": "w1" }),
+    ] {
+        assert!(execute_hub_tool(&state, &job_id, "assign_task", args).is_err());
+    }
+}
+
+#[test]
+fn cancel_after_finish_keeps_the_finished_status() {
+    let (tmp, repo) = init_temp_repo();
+    let state = make_state(&tmp);
+    let job_id = one_worker_job(&state, &repo, "mock");
+    let done = execute_hub_tool(
+        &state,
+        &job_id,
+        "finish_job",
+        json!({ "summary": "all good" }),
+    );
+    assert!(done.is_ok(), "{done:?}");
+    let job = state.cancel_job(&job_id).unwrap();
+    assert_eq!(job.status, JobStatus::Completed);
+    assert!(
+        execute_hub_tool(
+            &state,
+            &job_id,
+            "assign_task",
+            json!({ "title": "late", "description": "d" }),
+        )
+        .is_err()
+    );
+}

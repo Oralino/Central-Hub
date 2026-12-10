@@ -352,3 +352,23 @@ fn limit_guard_defaults_to_no_limits_and_checks_thresholds() {
         LimitStatus::Exceeded { .. }
     ));
 }
+
+#[test]
+fn corrupt_usage_db_is_moved_aside_and_the_app_still_starts() {
+    let dir = tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("usage.db"),
+        b"this is not a sqlite file at all, just junk bytes padding padding",
+    )
+    .unwrap();
+    let state = super::UsageState::new(
+        Roots::new(dir.path().to_path_buf()),
+        dir.path().to_path_buf(),
+    );
+    assert!(state.summarize(UsagePeriod::All).is_ok());
+    let moved = std::fs::read_dir(dir.path())
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .any(|e| e.file_name().to_string_lossy().starts_with("usage.db.bad-"));
+    assert!(moved, "the damaged file is kept for inspection");
+}

@@ -184,7 +184,93 @@ fn validate_git_args(args: &[String]) -> Result<(), SandboxError> {
             "git subcommand '{first}' is not allowed in the sandbox"
         )));
     }
+    // Options that read or write files outside the worktree or run programs, and paths
+    // outside it: `git diff <path> <path>` silently turns into `--no-index` when a path is
+    // outside the repo, so positional arguments (also after `--`) are checked too.
+    let mut after_dashdash = false;
+    for arg in &args[1..] {
+        if !after_dashdash && arg == "--" {
+            after_dashdash = true;
+            continue;
+        }
+        if !after_dashdash
+            && arg.starts_with('-')
+            && let Some(bad) = forbidden_git_option(&sub, arg)
+        {
+            return Err(SandboxError::CommandNotAllowed(format!(
+                "git option '{bad}' is not allowed in the sandbox"
+            )));
+        }
+        if (after_dashdash || !arg.starts_with('-')) && is_outside_path_arg(arg) {
+            return Err(SandboxError::PathEscape(format!(
+                "git path '{arg}' must be relative to the worktree"
+            )));
+        }
+    }
     Ok(())
+}
+
+/// True for an argument that names a path outside the worktree: absolute (`/x`, `\\x`),
+/// drive-letter (`C:x`) or with a `..` component. Revision ranges like `main..HEAD` and
+/// `HEAD:src/x` are not paths with a `..` component, so they pass.
+fn is_outside_path_arg(arg: &str) -> bool {
+    let b = arg.as_bytes();
+    if arg.starts_with('/') || arg.starts_with('\\') {
+        return true;
+    }
+    if b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':' {
+        return true;
+    }
+    arg.split(['/', '\\']).any(|c| c == "..")
+}
+
+/// Returns the offending option when `arg` is a `sub` option that escapes the worktree:
+/// `--no-index` and `--output` (read/write any file), `--ext-diff`/`--textconv` and
+/// `-O`/`--open-files-in-pager` (run programs), `-f`/`--file`, `-X`/`--exclude-from` and
+/// `--orderfile`/`-O` (read any file). Called by `validate_git_args`.
+fn forbidden_git_option(sub: &str, arg: &str) -> Option<&'static str> {
+    let lower = arg.to_ascii_lowercase();
+    const LONG: [&str; 8] = [
+        "--no-index",
+        "--output",
+        "--ext-diff",
+        "--textconv",
+        "--open-files-in-pager",
+        "--file",
+        "--exclude-from",
+        "--orderfile",
+    ];
+    // Real options that are also prefixes of a blocked one.
+    const SAFE_EXACT: [&str; 2] = ["--text", "--exclude"];
+    // The option name without any `=value`; git also accepts unique abbreviations (`--outp`).
+    let name = lower.split('=').next().unwrap_or("");
+    if name.starts_with("--")
+        && name.len() > 4
+        && !SAFE_EXACT.contains(&name)
+        && let Some(opt) = LONG.into_iter().find(|opt| opt.starts_with(name))
+    {
+        return Some(opt);
+    }
+    // Short options, possibly bundled (`-nf`, `-iO`). Case matters. The scan stops at the
+    // first option that takes a value for this subcommand, since the rest is that value.
+    let (blocked, takes_value): (&[(char, &'static str)], &str) = match sub {
+        "grep" => (&[('f', "-f"), ('O', "-O")], "eABCm"),
+        "diff" | "log" | "show" => (&[('O', "-O")], "SGUMCBlIL"),
+        "ls-files" => (&[('X', "-X")], "x"),
+        "status" => (&[], "u"),
+        _ => (&[], ""),
+    };
+    if let Some(flags) = arg.strip_prefix('-').filter(|f| !f.starts_with('-')) {
+        for c in flags.chars() {
+            if let Some((_, name)) = blocked.iter().find(|(b, _)| *b == c) {
+                return Some(name);
+            }
+            if takes_value.contains(c) || c.is_ascii_digit() {
+                break;
+            }
+        }
+    }
+    None
 }
 
 /// Configuration for `WorktreeSandbox`.
@@ -638,12 +724,10 @@ impl WorktreeSandbox {
         }
 
         let path = Path::new(trimmed);
-        for comp in path.components() {
-            if matches!(comp, Component::ParentDir) {
-                return Err(SandboxError::PathEscape(format!(
-                    "parent traversal '..' is not allowed: '{raw}'"
-                )));
-            }
+        if path.components().any(|c| c == Component::ParentDir) {
+            return Err(SandboxError::PathEscape(format!(
+                "parent traversal '..' is not allowed: '{raw}'"
+            )));
         }
 
         if path.is_absolute()
@@ -658,9 +742,20 @@ impl WorktreeSandbox {
                     "absolute path outside worktree: '{raw}'"
                 )));
             }
+            // Only the part below the root is checked for aliasing names: the root itself
+            // may legitimately contain a short name such as `RUNNER~1`.
+            let root_len = normalize_git_path(&self.display_root)
+                .to_string_lossy()
+                .trim_end_matches(['\\', '/'])
+                .len();
+            let norm = normalize_git_path(path)
+                .to_string_lossy()
+                .replace('/', "\\");
+            check_aliasing(norm.get(root_len..).unwrap_or(""), raw)?;
             return Ok(path.to_path_buf());
         }
 
+        check_aliasing(trimmed, raw)?;
         Ok(self.canonical_root.join(path))
     }
 
@@ -669,9 +764,15 @@ impl WorktreeSandbox {
     fn verify_ancestors_confined(&self, candidate: &Path) -> Result<(), SandboxError> {
         let mut cursor = candidate;
         loop {
-            if cursor.exists() {
-                let canon =
-                    std::fs::canonicalize(cursor).map_err(|e| SandboxError::Io(e.to_string()))?;
+            // `symlink_metadata` (not `exists`) so a broken symlink or junction counts as an
+            // existing ancestor: it must not be skipped and later traversed by `create_dir_all`.
+            if std::fs::symlink_metadata(cursor).is_ok() {
+                let canon = std::fs::canonicalize(cursor).map_err(|_| {
+                    SandboxError::PathEscape(format!(
+                        "ancestor '{}' is a link that cannot be resolved",
+                        cursor.display()
+                    ))
+                })?;
                 if !self.is_within_root(&canon) {
                     return Err(SandboxError::PathEscape(format!(
                         "ancestor '{}' resolves outside the worktree",
@@ -691,16 +792,33 @@ impl WorktreeSandbox {
         }
     }
 
+    /// True when `candidate` names `.git` (or anything under it) inside the worktree. The root
+    /// prefix is compared case- and slash-insensitively, as Windows does; a path that matches
+    /// neither root form is treated as protected (fail closed). Called by `resolve_write_path`.
     fn touches_git_metadata(&self, candidate: &Path) -> bool {
-        let rel = candidate
-            .strip_prefix(&self.canonical_root)
-            .or_else(|_| candidate.strip_prefix(&self.display_root));
-        let Ok(rel) = rel else {
-            return false;
+        let norm = |p: &Path| {
+            normalize_git_path(p)
+                .to_string_lossy()
+                .replace('/', "\\")
+                .trim_end_matches('\\')
+                .to_ascii_lowercase()
         };
-        rel.components().any(|c| match c {
-            Component::Normal(name) => name.eq_ignore_ascii_case(".git"),
-            _ => false,
+        let cand = norm(candidate);
+        let rel = [norm(&self.canonical_root), norm(&self.display_root)]
+            .into_iter()
+            .find_map(|root| {
+                if cand == root {
+                    Some(String::new())
+                } else {
+                    cand.strip_prefix(&format!("{root}\\")).map(str::to_string)
+                }
+            });
+        let Some(rel) = rel else {
+            return true;
+        };
+        rel.split('\\').any(|name| {
+            let name = name.split(':').next().unwrap_or("");
+            name.trim_end_matches(['.', ' ']) == ".git"
         })
     }
 
@@ -737,6 +855,33 @@ impl WorktreeSandbox {
             Ok(rel) => rel.to_string_lossy().replace('\\', "/"),
             Err(_) => clean_path.to_string_lossy().into_owned(),
         }
+    }
+}
+
+/// True for a path component Windows would alias to another name: an NTFS stream (`a:b`),
+/// trailing dots or spaces (`.git.` opens `.git`), or an 8.3 short name (`GIT~1`).
+/// Called by `prepare_candidate` so `.git` checks and allowlists see the real name.
+fn is_aliasing_name(name: &str) -> bool {
+    if name.contains(':') || name.ends_with('.') || name.ends_with(' ') {
+        return true;
+    }
+    let bytes = name.as_bytes();
+    bytes
+        .windows(2)
+        .any(|w| w[0] == b'~' && w[1].is_ascii_digit())
+}
+
+/// Refuses `rel` (a path relative to the worktree) when any component is an aliasing name.
+/// Called by `prepare_candidate`.
+fn check_aliasing(rel: &str, raw: &str) -> Result<(), SandboxError> {
+    match rel
+        .split(['/', '\\'])
+        .find(|c| !c.is_empty() && *c != "." && is_aliasing_name(c))
+    {
+        Some(name) => Err(SandboxError::PathEscape(format!(
+            "path component '{name}' in '{raw}' is not allowed (stream, trailing dot/space or short name)"
+        ))),
+        None => Ok(()),
     }
 }
 
@@ -1020,6 +1165,105 @@ mod tests {
                 "expected CommandNotAllowed for git {bad_git:?}, got {err:?}"
             );
         }
+    }
+
+    #[test]
+    fn git_options_that_escape_the_worktree_are_rejected() {
+        let list = CommandAllowlist::default();
+        let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        for bad in [
+            &["diff", "--no-index", "a", "C:/secret"][..],
+            &["grep", "--no-index", "x"],
+            &["diff", "--output=C:/x.txt"],
+            &["log", "--output", "C:/x.txt"],
+            &["log", "--outp=C:/x.txt"],
+            &["diff", "--ext-diff"],
+            &["show", "--textconv", "HEAD"],
+            &["grep", "-O", "x"],
+            &["grep", "-iO", "x"],
+            &["grep", "-f", "C:/secret"],
+            &["ls-files", "-X", "C:/secret"],
+            &["diff", "--orderfile=C:/secret"],
+            &["grep", "-nf", "C:/secret", "pat"],
+            &["grep", "-lf", "notes.txt", "pat"],
+            &["log", "-mOorder.txt"],
+            &["diff", "--", "C:/Users/x/secret", "NUL"],
+            &["diff", "C:/Users/x/secret", "README.md"],
+            &["diff", "../outside.txt", "README.md"],
+            &["show", "\\\\server\\share\\x"],
+            &["log", "--", "/etc/passwd"],
+        ] {
+            assert!(
+                list.validate("git", &args(bad))
+                    .is_err_and(|e| e.is_refusal()),
+                "expected git {bad:?} to be rejected"
+            );
+        }
+        for ok in [
+            &["log", "-Sfoo", "-n5", "--oneline"][..],
+            &["grep", "-e", "fix", "-i"],
+            &["diff", "--stat", "--", "--output"],
+            &["status", "--porcelain"],
+            &["log", "main..HEAD", "--", "src/lib.rs"],
+            &["show", "HEAD:src/lib.rs"],
+            &["grep", "--text", "-n", "x"],
+            &["diff", "-L:src/a.rs:10,20"],
+            &["ls-files", "--exclude-standard", "-o"],
+        ] {
+            assert!(list.validate("git", &args(ok)).is_ok(), "git {ok:?}");
+        }
+    }
+
+    #[test]
+    fn git_metadata_aliases_are_protected() {
+        let (_tmp, wt, sb) = make_sandbox();
+        let upper = wt.to_string_lossy().to_uppercase();
+        let forward = wt.to_string_lossy().replace('\\', "/");
+        for bad in [
+            ".git".to_string(),
+            ".GIT/config".to_string(),
+            ".git.".to_string(),
+            ".git::$DATA".to_string(),
+            "sub/.git ".to_string(),
+            "GIT~1".to_string(),
+            format!("{upper}\\.git"),
+            format!("{forward}/.git"),
+        ] {
+            let err = sb.write_file(&bad, "gitdir: elsewhere").unwrap_err();
+            assert!(
+                err.is_refusal(),
+                "expected refusal writing '{bad}', got {err:?}"
+            );
+        }
+        assert!(sb.write_file("src/.gitignore", "x").is_ok());
+    }
+
+    #[test]
+    fn short_name_in_the_root_does_not_block_absolute_paths() {
+        let tmp = TempDir::new().unwrap();
+        let wt = tmp.path().join("RUNNER~1").join("wt");
+        std::fs::create_dir_all(&wt).unwrap();
+        let sb = WorktreeSandbox::new(&wt, SandboxConfig::default()).unwrap();
+        let abs = format!("{}\\notes.txt", wt.display());
+        let r = sb.write_file(&abs, "x");
+        assert!(r.is_ok(), "{abs}: {r:?}");
+        assert!(sb.write_file("GIT~1", "x").unwrap_err().is_refusal());
+    }
+
+    #[test]
+    fn broken_link_ancestor_is_refused() {
+        let (tmp, wt, sb) = make_sandbox();
+        let target = tmp.path().join("outside-missing");
+        let link = wt.join("dangling");
+        if !create_dir_link(&link, &target) {
+            return; // links not permitted on this machine
+        }
+        let err = sb.write_file("dangling/new/file.txt", "x").unwrap_err();
+        assert!(err.is_refusal(), "got {err:?}");
+        assert!(
+            !target.exists(),
+            "nothing may be created outside the worktree"
+        );
     }
 
     #[test]

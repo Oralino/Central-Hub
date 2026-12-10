@@ -427,13 +427,16 @@ impl OrchestratorState {
         }
 
         let handle = self.get_handle(job_id)?;
-        if handle.job_cancel.is_cancelled() {
-            return Err("job has been cancelled".into());
-        }
 
-        // Select worker and create the Queued task under a brief lock.
-        let (task_id, worker_spec, queued_task) = {
+        // Reserve the worker and create the Queued task in one critical section, so two
+        // concurrent calls can never pick the same worker. The reservation (agent Running,
+        // `active_agents` entry, active count) is what `cancel_job`, `finish_job` and
+        // `cancel_agent` wait on, so they also cover a task that is still being set up.
+        let (task_id, worker_spec, queued_task, agent_cancel) = {
             let mut job = handle.job.lock().unwrap_or_else(|e| e.into_inner());
+            if handle.job_cancel.is_cancelled() {
+                return Err("job has been cancelled".into());
+            }
             if job.status.is_terminal() {
                 return Err(format!("job '{job_id}' is already {:?}", job.status));
             }
@@ -451,6 +454,17 @@ impl OrchestratorState {
             let task_seq = handle.next_task.fetch_add(1, Ordering::Relaxed);
             let task_id = format!("task-{task_seq}");
             let now = now_secs();
+            // Created only once the assignment is accepted: each child adds a hook to
+            // `job_cancel` that lives as long as the job.
+            let agent_cancel = handle.job_cancel.child();
+            let agent = job
+                .agents
+                .iter_mut()
+                .find(|a| a.id == spec.id)
+                .ok_or_else(|| format!("agent '{}' not found", spec.id))?;
+            agent.status = AgentStatus::Running;
+            agent.current_task_id = Some(task_id.clone());
+
             let task = Task {
                 id: task_id.clone(),
                 title: title.clone(),
@@ -469,7 +483,20 @@ impl OrchestratorState {
             };
             job.tasks.push(task.clone());
             job.updated_at = now;
-            (task_id, spec, task)
+
+            handle
+                .active_agents
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(
+                    spec.id.clone(),
+                    ActiveWorker {
+                        task_id: task_id.clone(),
+                        cancel: agent_cancel.clone(),
+                    },
+                );
+            handle.inc_active();
+            (task_id, spec, task, agent_cancel)
         };
 
         handle.emit(JobEvent::HubToolCalled {
@@ -482,15 +509,42 @@ impl OrchestratorState {
             task: queued_task,
         });
 
+        // From here on every failure must release the reservation (see `release_assignment`).
+        let fail = |reason: String, remove_worktree: bool| -> String {
+            let cancelled = agent_cancel.is_cancelled();
+            release_assignment(
+                &handle,
+                job_id,
+                &task_id,
+                &worker_spec.id,
+                remove_worktree,
+                if cancelled {
+                    "Cancelled".into()
+                } else {
+                    reason.clone()
+                },
+                cancelled,
+            );
+            if cancelled {
+                "task was cancelled before it started".into()
+            } else {
+                reason
+            }
+        };
+
+        if agent_cancel.is_cancelled() {
+            return Err(fail(String::new(), false));
+        }
+
         // Create isolated worktree without holding the job mutex.
         let worktree = {
             let mut ws_guard = handle.workspace.lock().unwrap_or_else(|e| e.into_inner());
-            let ws = ws_guard
-                .as_mut()
-                .ok_or_else(|| "job workspace is not active".to_string())?;
-            ws.create_task_worktree(&task_id)
-                .map_err(|e| e.to_string())?
+            match ws_guard.as_mut() {
+                Some(ws) => ws.create_task_worktree(&task_id).map_err(|e| e.to_string()),
+                None => Err("job workspace is not active".to_string()),
+            }
         };
+        let worktree = worktree.map_err(|e| fail(e, false))?;
 
         // Build per-worker ephemeral MCP config from shared extensions.
         let mcp_guard = WorkerMcpGuard::prepare(
@@ -499,35 +553,34 @@ impl OrchestratorState {
             &handle.runtime_dir,
             &task_id,
             worker_spec.resolved_tool(),
-        )?;
+        )
+        .map_err(|e| fail(e, true))?;
 
-        let launcher = self.lookup_launcher(&worker_spec.provider)?;
+        let launcher = self
+            .lookup_launcher(&worker_spec.provider)
+            .map_err(|e| fail(e, true))?;
 
-        // Transition task Queued -> Running and agent Idle -> Running.
-        let (running_task_snapshot, running_agent_snapshot) = {
+        if agent_cancel.is_cancelled() {
+            return Err(fail(String::new(), true));
+        }
+
+        // Transition task Queued -> Running (the agent is already reserved as Running).
+        let snapshots = {
             let mut job = handle.job.lock().unwrap_or_else(|e| e.into_inner());
             let now = now_secs();
-            let task = job
-                .tasks
-                .iter_mut()
-                .find(|t| t.id == task_id)
-                .ok_or_else(|| format!("task '{task_id}' disappeared"))?;
-            task.status = TaskStatus::Running;
-            task.branch = Some(worktree.branch.clone());
-            task.worktree_path = Some(worktree.path.to_string_lossy().into_owned());
-            task.updated_at = now;
-            let task_snap = task.clone();
-
-            let agent = job
-                .agents
-                .iter_mut()
-                .find(|a| a.id == worker_spec.id)
-                .ok_or_else(|| format!("agent '{}' disappeared", worker_spec.id))?;
-            agent.status = AgentStatus::Running;
-            agent.current_task_id = Some(task_id.clone());
-            let agent_snap = agent.clone();
+            let task_snap = job.tasks.iter_mut().find(|t| t.id == task_id).map(|task| {
+                task.status = TaskStatus::Running;
+                task.branch = Some(worktree.branch.clone());
+                task.worktree_path = Some(worktree.path.to_string_lossy().into_owned());
+                task.updated_at = now;
+                task.clone()
+            });
+            let agent_snap = job.agents.iter().find(|a| a.id == worker_spec.id).cloned();
             job.updated_at = now;
-            (task_snap, agent_snap)
+            task_snap.zip(agent_snap)
+        };
+        let Some((running_task_snapshot, running_agent_snapshot)) = snapshots else {
+            return Err(fail(format!("task '{task_id}' disappeared"), true));
         };
 
         handle.emit(JobEvent::TaskUpdated {
@@ -538,21 +591,6 @@ impl OrchestratorState {
             job_id: job_id.to_string(),
             agent: running_agent_snapshot,
         });
-
-        let agent_cancel = handle.job_cancel.child();
-        {
-            handle
-                .active_agents
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .insert(
-                    worker_spec.id.clone(),
-                    ActiveWorker {
-                        task_id: task_id.clone(),
-                        cancel: agent_cancel.clone(),
-                    },
-                );
-        }
 
         let ctx = WorkerContext {
             job_id: job_id.to_string(),
@@ -567,31 +605,13 @@ impl OrchestratorState {
             cancel: agent_cancel.clone(),
         };
 
-        let running = match launcher.launch(ctx) {
-            Ok(r) => r,
-            Err(err) => {
-                handle
-                    .active_agents
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .remove(&worker_spec.id);
-                mark_task_failed(
-                    &handle,
-                    job_id,
-                    &task_id,
-                    &worker_spec.id,
-                    err.clone(),
-                    false,
-                );
-                return Err(err);
-            }
-        };
+        let running = launcher.launch(ctx).map_err(|e| fail(e, true))?;
 
         let (events_rx, provider_cancel) = running.into_parts();
         agent_cancel.register(provider_cancel);
 
         // Spawn worker stream collector thread. `mcp_guard` is moved in and deleted on drop.
-        handle.inc_active();
+        // The active count was taken at reservation; the thread releases it when done.
         let thread_handle = Arc::clone(&handle);
         let thread_job_id = job_id.to_string();
         let thread_task_id = task_id.clone();
@@ -650,12 +670,6 @@ impl OrchestratorState {
                 }
             };
 
-            thread_handle
-                .active_agents
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .remove(&thread_agent_id);
-
             match outcome {
                 WorkerOutcome::Done(response) => {
                     mark_task_review(
@@ -673,7 +687,7 @@ impl OrchestratorState {
                         &thread_task_id,
                         &thread_agent_id,
                         err,
-                        false,
+                        AgentStatus::Failed,
                     );
                 }
                 WorkerOutcome::Cancelled => {
@@ -683,10 +697,18 @@ impl OrchestratorState {
                         &thread_task_id,
                         &thread_agent_id,
                         "Cancelled".into(),
-                        true,
+                        AgentStatus::Cancelled,
                     );
                 }
             }
+
+            // The task is marked before the active entry goes, so `finish_job` (which waits for
+            // `active_agents` to empty) never finishes ahead of this worker's last events.
+            thread_handle
+                .active_agents
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&thread_agent_id);
 
             // Remove the ephemeral MCP file before signaling worker completion so callers
             // waiting for idle never observe a leftover config file.
@@ -909,8 +931,27 @@ impl OrchestratorState {
     /// preserving the reviewable `hub/job-<id>` branch, and marks the job finished.
     pub fn finish_job(&self, job_id: &str, input: FinishJobInput) -> Result<Job, String> {
         let handle = self.get_handle(job_id)?;
+        let final_status = match input.status {
+            Some(JobStatus::Failed) => JobStatus::Failed,
+            _ => JobStatus::Completed,
+        };
 
-        // Cancel any still-active workers so nothing lingers after finish.
+        // Mark the job finished first, under the lock `assign_task` reserves under, so no new
+        // task can start while the remaining workers are stopped and worktrees removed.
+        {
+            let mut job = handle.job.lock().unwrap_or_else(|e| e.into_inner());
+            if job.status.is_terminal() {
+                return Ok(job.clone());
+            }
+            if handle.job_cancel.is_cancelled() {
+                return Err("job is being cancelled".into());
+            }
+            job.status = final_status;
+            job.summary = Some(input.summary.clone());
+            job.updated_at = now_secs();
+        }
+
+        // Cancel any still-active workers (including tasks still being set up).
         let active_tokens: Vec<CancelToken> = handle
             .active_agents
             .lock()
@@ -932,18 +973,11 @@ impl OrchestratorState {
         }
         let _ = std::fs::remove_dir_all(&handle.runtime_dir);
 
-        let final_status = match input.status {
-            Some(JobStatus::Failed) => JobStatus::Failed,
-            _ => JobStatus::Completed,
-        };
+        // Nothing of this job may run any more; also stops stray child tokens.
+        handle.job_cancel.cancel();
 
         let job_snap = {
             let mut job = handle.job.lock().unwrap_or_else(|e| e.into_inner());
-            if job.status == JobStatus::Cancelled {
-                return Ok(job.clone());
-            }
-            job.status = final_status;
-            job.summary = Some(input.summary.clone());
             job.updated_at = now_secs();
             for agent in &mut job.agents {
                 if agent.status == AgentStatus::Idle || agent.status == AgentStatus::Running {
@@ -1028,9 +1062,19 @@ impl OrchestratorState {
     /// preserving `hub/job-<id>`.
     pub fn cancel_job(&self, job_id: &str) -> Result<Job, String> {
         let handle = self.get_handle(job_id)?;
+        {
+            let job = handle.job.lock().unwrap_or_else(|e| e.into_inner());
+            if job.status.is_terminal() {
+                // Already Completed, Failed or Cancelled: keep that outcome.
+                return Ok(job.clone());
+            }
+        }
 
         // Fan out cancellation to the driver and every active worker's Job Object immediately.
         handle.job_cancel.cancel();
+        // Barrier: an `assign_task` that checked the token before it was set holds the job
+        // lock until its reservation is counted, so `wait_idle` below sees it.
+        drop(handle.job.lock().unwrap_or_else(|e| e.into_inner()));
 
         // Wait for all active workers & driver to wind down with zero orphans.
         let _ = handle.wait_idle(Duration::from_secs(10));
@@ -1046,6 +1090,10 @@ impl OrchestratorState {
 
         let (job_snap, cancelled_tasks, cancelled_agents) = {
             let mut job = handle.job.lock().unwrap_or_else(|e| e.into_inner());
+            if job.status.is_terminal() {
+                // A `finish_job` that marked it before the cancel landed wins.
+                return Ok(job.clone());
+            }
             let now = now_secs();
             let mut tasks_out = Vec::new();
             for task in &mut job.tasks {
@@ -1110,25 +1158,64 @@ fn select_worker(
             .iter()
             .find(|a| a.id == id)
             .ok_or_else(|| format!("worker '{id}' not found"))?;
-        if agent.status == AgentStatus::Running {
-            return Err(format!("worker '{id}' is currently busy"));
-        }
-        return Ok(agent.id.clone());
+        return match agent.status {
+            AgentStatus::Idle | AgentStatus::Failed => Ok(agent.id.clone()),
+            AgentStatus::Running => Err(format!("worker '{id}' is currently busy")),
+            other => Err(format!(
+                "worker '{id}' is {other:?} and takes no more tasks"
+            )),
+        };
     }
     if let Some(r) = role {
         if let Some(agent) = agents
             .iter()
-            .find(|a| a.role.eq_ignore_ascii_case(r) && a.status != AgentStatus::Running)
+            .find(|a| a.role.eq_ignore_ascii_case(r) && a.status == AgentStatus::Idle)
         {
             return Ok(agent.id.clone());
         }
-        return Err(format!("no idle worker matches role '{r}'"));
+        return Err(format!(
+            "no idle worker matches role '{r}' (a failed worker can be retried by agentId)"
+        ));
     }
     agents
         .iter()
-        .find(|a| a.status != AgentStatus::Running)
+        .find(|a| a.status == AgentStatus::Idle)
         .map(|a| a.id.clone())
-        .ok_or_else(|| "no idle worker available".into())
+        .ok_or_else(|| {
+            "no idle worker available (a failed worker can be retried by agentId)".into()
+        })
+}
+
+/// Undoes an `assign_task` reservation when setup or launch fails or is cancelled: removes
+/// the task worktree if one was made, drops the `active_agents` entry, marks the task Failed
+/// (the agent goes back to Idle, or Cancelled if it was stopped) and releases the active count.
+fn release_assignment(
+    handle: &JobHandle,
+    job_id: &str,
+    task_id: &str,
+    agent_id: &str,
+    remove_worktree: bool,
+    reason: String,
+    cancelled: bool,
+) {
+    if remove_worktree {
+        let mut ws_guard = handle.workspace.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(ws) = ws_guard.as_mut() {
+            let _ = ws.remove_task_worktree(task_id, true);
+        }
+    }
+    let agent_status = if cancelled {
+        AgentStatus::Cancelled
+    } else {
+        AgentStatus::Idle
+    };
+    mark_task_failed(handle, job_id, task_id, agent_id, reason, agent_status);
+    handle
+        .active_agents
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(agent_id);
+    handle.dec_active();
 }
 
 fn mark_task_review(
@@ -1175,7 +1262,7 @@ fn mark_task_failed(
     task_id: &str,
     agent_id: &str,
     reason: String,
-    cancelled: bool,
+    agent_status: AgentStatus,
 ) {
     let (task_snap, agent_snap) = {
         let mut job = handle.job.lock().unwrap_or_else(|e| e.into_inner());
@@ -1187,11 +1274,7 @@ fn mark_task_failed(
             t.clone()
         });
         let agent_snap = job.agents.iter_mut().find(|a| a.id == agent_id).map(|a| {
-            a.status = if cancelled {
-                AgentStatus::Cancelled
-            } else {
-                AgentStatus::Failed
-            };
+            a.status = agent_status;
             a.current_task_id = None;
             a.clone()
         });
