@@ -39,6 +39,7 @@ Opus diagnoses and designs, plus `code-reviewer` and `qa-checker`, whatever the 
 - The hub's own tool loop for raw models: shell and file access limited to the worker's worktree plus a command allowlist.
 - Driving Antigravity through its `agy` CLI, and any provider settings: they go only into the worker process's environment, never into the owner's global tool configs.
 - Cost and token limits that stop runaway jobs.
+- Writing to other tools' extension configs (T-005): only on an explicit owner action, with a preview and a backup first, never silently.
 
 ### Design
 `design-advisor` applies (UI project). Every UI design step (new screen, layout change, DESIGN.md direction) shows the owner a visual UI mockup before anything is built.
@@ -47,7 +48,8 @@ Opus diagnoses and designs, plus `code-reviewer` and `qa-checker`, whatever the 
 Besides lint, tests and build: a secret scan of the repo and bundle; a packaged-app smoke test (`tauri build`, launch, run a job on the mock provider); idle RAM of the whole app under 80 MB private working set with the window visible (`scripts/measure-ram.ps1` after `npm run tauri build`).
 
 ## Git workflow
-- `main` plus feature branches (`feat/T-012-name`, `fix/T-013-name`); PRs on https://github.com/Oralino/Central-Hub (public). No CI yet.
+- `main` plus feature branches (`feat/T-012-name`, `fix/T-013-name`); every change reaches `main` through a pull request on https://github.com/Oralino/Central-Hub (public).
+- CI (`.github/workflows/ci.yml`, T-007) runs on every PR and push to `main`: frontend typecheck and build, `cargo fmt --check`, clippy with warnings as errors, `cargo test`. Merge only when CI is green (owner rule, 2026-12-09); a red build gets fixed on the PR branch first.
 - Conventional Commits, one logical change per commit, message ends with the ticket ID: `feat: add Ollama adapter (T-004)`.
 - Commit after a task's review and QA pass. Only the main session commits.
 - Never commit secrets. Never push or force-push without asking the owner. Ask before committing if the tree has unrelated changes.
