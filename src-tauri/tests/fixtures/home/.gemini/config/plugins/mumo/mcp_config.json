@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "mumo": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "mumo"
+      ]
+    }
+  }
+}

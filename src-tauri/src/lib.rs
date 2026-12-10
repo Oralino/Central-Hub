@@ -1,6 +1,7 @@
-//! Central Hub core. Modules follow brain/engineering/ARCHITECTURE.md; only `providers`
-//! has code so far (the event contract and the mock provider).
+//! Central Hub core. Modules follow brain/engineering/ARCHITECTURE.md: `providers` (event
+//! contract and mock provider) and `extensions` (the Extensions tab, T-005) have code so far.
 
+pub mod extensions;
 pub mod harness;
 mod memory;
 pub mod orchestrator;
@@ -13,6 +14,22 @@ pub mod workspace;
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .setup(|app| {
+            use tauri::Manager;
+            let roots = extensions::roots::Roots::from_env().ok_or("USERPROFILE is not set")?;
+            let data_dir = app.path().app_data_dir()?;
+            app.manage(extensions::ExtensionsState::new(roots, data_dir));
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            extensions::list_extensions,
+            extensions::get_mcp_form,
+            extensions::plan_change,
+            extensions::apply_change,
+            extensions::discard_plan,
+            extensions::set_shared,
+            extensions::reveal_extension,
+        ])
         .on_window_event(memory::on_window_event)
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
