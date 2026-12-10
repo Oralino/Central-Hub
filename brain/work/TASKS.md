@@ -11,7 +11,7 @@ Index of open and in-progress tickets. Closed ones: [DONE.md](DONE.md). Template
 - [T-017 Small follow-ups and app icon](tickets/in-progress/T-017-polish.md)
 
 ## Open
-- [T-019 Git timeout kills only git; interrupted merge not aborted](tickets/open/T-019-git-timeout-job-object.md)
+- none
 
 ## Owner
 - none
