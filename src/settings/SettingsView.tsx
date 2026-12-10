@@ -4,7 +4,7 @@
 // immediately — never stored in React state, localStorage, or logs.
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { IconRefresh } from "@tabler/icons-react";
-import type { AppSettings, ProviderStatus, ThemePreference } from "./api";
+import type { AppSettings, ProviderStatus, ThemePreference, WorkerPermissions } from "./api";
 import { errorText } from "./api";
 import { api } from "./client";
 
@@ -15,6 +15,11 @@ export interface SettingsViewProps {
 const DEFAULT_COST_LIMIT_USD = 5.0;
 const DEFAULT_TOKEN_LIMIT = 500_000;
 const TOAST_MS = 3000;
+
+const WORKER_OPTIONS: { id: WorkerPermissions; label: string }[] = [
+  { id: "acceptEdits", label: "File edits" },
+  { id: "fullAccess", label: "Full access" },
+];
 
 const THEME_OPTIONS: { id: ThemePreference; label: string }[] = [
   { id: "system", label: "System" },
@@ -274,6 +279,7 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
     theme: "system",
     costLimitUsd: null,
     tokenLimit: null,
+    workerPermissions: "acceptEdits",
   });
   const [costDraft, setCostDraft] = useState(DEFAULT_COST_LIMIT_USD.toFixed(2));
   const [tokenDraft, setTokenDraft] = useState(String(DEFAULT_TOKEN_LIMIT));
@@ -347,6 +353,16 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
   function handleThemeSelect(theme: ThemePreference) {
     onThemeChange?.(theme);
     persistSettings({ ...settings, theme });
+  }
+
+  function handleWorkerPermissions(workerPermissions: WorkerPermissions) {
+    if (workerPermissions === settings.workerPermissions) return;
+    persistSettings(
+      { ...settings, workerPermissions },
+      workerPermissions === "fullAccess"
+        ? "Workers can now run any command without asking."
+        : "Workers are limited to file edits.",
+    );
   }
 
   function handleToggleCostLimit() {
@@ -545,6 +561,50 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
           </section>
 
           <section className="space-y-2.5">
+            <h2 className="text-[13px] font-medium text-fg">Build-job workers</h2>
+            <div className="rounded-lg border border-line bg-page p-3.5">
+              <div className="flex items-center justify-between gap-4">
+                <div>
+                  <div className="text-[13px] text-fg">Permissions</div>
+                  <div className="text-[11px] text-fg-muted">
+                    File edits: Claude Code and Antigravity edit files only; hub workers also run build and test commands (cargo, npm, git, ...). With no job limit set, a worker runs until it finishes or you stop it.
+                  </div>
+                </div>
+                <div
+                  className="inline-flex shrink-0 rounded-lg border border-line-strong bg-sunk p-0.5 text-[12px]"
+                  role="group"
+                  aria-label="Worker permissions"
+                >
+                  {WORKER_OPTIONS.map((opt) => {
+                    const active = settings.workerPermissions === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => handleWorkerPermissions(opt.id)}
+                        className={
+                          active
+                            ? "rounded-md border border-line bg-page px-2.5 py-1 font-medium text-fg"
+                            : "rounded-md px-2.5 py-1 text-fg-2 transition-colors duration-120 hover:bg-hover"
+                        }
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+              {settings.workerPermissions === "fullAccess" && (
+                <p className="mt-2.5 rounded-md bg-warning-bg px-2.5 py-1.5 text-[11px] text-warning" role="note">
+                  Full access: Claude Code, Antigravity and hub workers run any command on this PC
+                  without asking, including outside their worktree. Turn on only for jobs you trust.
+                </p>
+              )}
+            </div>
+          </section>
+
+          <section className="space-y-2.5">
             <div>
               <h2 className="text-[13px] font-medium text-fg">Job limits</h2>
               <p className="mt-0.5 text-[11px] text-fg-muted">
@@ -558,8 +618,8 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
                   <div>
                     <div className="text-[13px] text-fg">Per-job API cost limit</div>
                     <div className="text-[11px] text-fg-muted">
-                      Optional cap in USD. Warns at 80% and stops the job at 100%. Maps to{" "}
-                      <span className="font-mono">--max-budget-usd</span> for Claude Code.
+                      Optional cap in USD. Stops the job when reached. Maps to{" "}
+                      <span className="font-mono">--max-budget-usd</span> for Claude Code workers on your API key.
                     </div>
                   </div>
                   <ToggleSwitch

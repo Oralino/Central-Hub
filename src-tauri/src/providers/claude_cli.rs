@@ -51,6 +51,7 @@ fn build(
         PermissionMode::Ask => "default",
         PermissionMode::AcceptEdits => "acceptEdits",
         PermissionMode::Plan => "plan",
+        PermissionMode::FullAccess => "bypassPermissions",
     };
     let mut args = vec!["-p"];
     args.extend_from_slice(extra);

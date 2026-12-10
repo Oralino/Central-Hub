@@ -15,7 +15,8 @@ Never touches the owner's checked-out branch. Worker reservation, cancel and fin
 
 ## Known gaps
 - No LLM orchestrator yet: a job's tasks are assigned by the built-in driver (one task per worker), not by the roster's Assistant model calling the hub tools.
-- Claude Code and Antigravity workers run in accept-edits mode: file edits are allowed, shell commands (builds, tests) are refused.
+- Worker permissions are a setting (Settings > Build-job workers, owner 2026-12-10): default file edits only; opt-in Full access runs Claude Code with `bypassPermissions`, Antigravity with `--dangerously-skip-permissions`, and lets hub workers run any program. Full access is not confined to the worktree.
+- The hub adds no caps of its own (owner 2026-12-10): no tool-loop turn limit, and Anthropic replies stream at the model's own output limit from the Models API. Runs are bounded by the owner's job limits and cancel.
 - Strata in the hub tool loop uses the URL `strata connect` reports as its OpenAI-compatible root; not yet tried against a running Strata.
 - None of the real providers has run a job end to end yet.
 

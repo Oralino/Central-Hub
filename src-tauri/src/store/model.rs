@@ -91,6 +91,11 @@ pub struct AppSettings {
     pub cost_limit_usd: Option<f64>,
     #[serde(default)]
     pub token_limit: Option<u64>,
+    /// What build-job workers may do without asking. Default `acceptEdits` (file edits
+    /// only); the owner can opt in to `fullAccess` (edits and any command) in Settings
+    /// (owner decision 2026-12-10).
+    #[serde(default)]
+    pub worker_permissions: crate::providers::PermissionMode,
 }
 
 /// Built-in presets that are always available and cannot be modified or deleted.

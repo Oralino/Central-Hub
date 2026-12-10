@@ -19,8 +19,9 @@ use sandbox::{SandboxConfig, SandboxError, WorktreeSandbox};
 
 use crate::providers::{ProviderEvent, RunningTask, Usage, tool_detail};
 
-/// Default maximum tool-loop turns before a raw model run is stopped.
-pub const DEFAULT_MAX_TURNS: usize = 32;
+/// Default tool-loop turn cap: 0 means none, like Claude Code and Antigravity. A run is
+/// bounded by the owner's job limits, cancel, and the provider's own errors instead.
+pub const DEFAULT_MAX_TURNS: usize = 0;
 
 /// JSON schema descriptor for one Harness B tool.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -326,7 +327,12 @@ pub fn run_tool_loop(
 
         let mut total_usage = Usage::default();
 
-        for _turn in 0..config.max_turns.max(1) {
+        let turns: Box<dyn Iterator<Item = usize>> = if config.max_turns == 0 {
+            Box::new(0..)
+        } else {
+            Box::new(0..config.max_turns)
+        };
+        for _turn in turns {
             if loop_cancel.is_cancelled() {
                 let _ = tx.send(ProviderEvent::Cancelled);
                 return;
@@ -424,7 +430,7 @@ pub fn run_tool_loop(
         let _ = tx.send(ProviderEvent::Failed {
             error: format!(
                 "tool loop reached maximum of {} turns without finishing",
-                config.max_turns.max(1)
+                config.max_turns
             ),
         });
     });

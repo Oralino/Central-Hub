@@ -37,6 +37,16 @@ pub fn run() {
                 &jobs,
                 roots,
                 std::sync::Arc::new(providers::credentials::WindowsCredentialStore),
+                {
+                    let handle = app.handle().clone();
+                    std::sync::Arc::new(move || {
+                        let s = handle.state::<store::StoreState>().get_settings();
+                        orchestrator::launchers::WorkerSettings {
+                            permissions: s.worker_permissions,
+                            cost_limit_usd: s.cost_limit_usd,
+                        }
+                    })
+                },
             );
             // Every worker usage delta is recorded and checked against the owner's limits;
             // a limit that is reached stops the job.

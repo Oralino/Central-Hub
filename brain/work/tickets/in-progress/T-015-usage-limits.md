@@ -17,6 +17,8 @@ Only API-billed workers carry a USD cost, from a per-model price table (Anthropi
 - Claude Code workers report input tokens only in their final `result` line, so a token limit cannot stop a Claude Code run partway; Antigravity reports no usage at all. Both are only bounded by the 30-minute idle watchdog. Next step: read `total_cost_usd` from the result line and add a maximum runtime per worker.
 - Claude Code is recorded as plan usage. A Claude Code worker on the roster's `anthropicApi` provider is recorded as API-billed and priced from tokens.
 - Cache-write tokens are not counted in the cost.
+- Claude Code workers on the API key also get `--max-budget-usd` set to the job's cost limit.
+- No 80% warning yet: `NearLimit` is computed but not shown.
 
 ## Changes
 Branch `feat/T-012-mvp-features` (one branch for T-012 to T-017; commit messages carry T-012). Commits so far:

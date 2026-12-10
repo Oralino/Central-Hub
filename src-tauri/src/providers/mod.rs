@@ -89,6 +89,10 @@ pub enum PermissionMode {
     AcceptEdits,
     /// Reads and plans, changes nothing.
     Plan,
+    /// Edits and runs any command without asking (Claude Code `bypassPermissions`,
+    /// Antigravity `--dangerously-skip-permissions`). Opt-in for build-job workers in
+    /// Settings; never the default.
+    FullAccess,
 }
 
 /// Thinking level for a new chat (T-011). Claude Code takes it as `--effort`; for

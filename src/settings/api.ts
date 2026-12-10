@@ -5,11 +5,14 @@ import { invoke } from "@tauri-apps/api/core";
 
 export type ThemePreference = "system" | "light" | "dark";
 export type ProviderKind = "cli" | "api" | "local";
+/** What build-job workers may do without asking; `fullAccess` is opt-in. */
+export type WorkerPermissions = "acceptEdits" | "fullAccess";
 
 export interface AppSettings {
   theme: ThemePreference;
   costLimitUsd: number | null;
   tokenLimit: number | null;
+  workerPermissions: WorkerPermissions;
 }
 
 export interface ProviderStatus {

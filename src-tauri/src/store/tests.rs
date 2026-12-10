@@ -99,6 +99,7 @@ fn wire_serialization_uses_camel_case() {
         theme: ThemeMode::Dark,
         cost_limit_usd: Some(12.5),
         token_limit: Some(250_000),
+        worker_permissions: Default::default(),
     };
     let val = serde_json::to_value(&settings).unwrap();
     assert_eq!(val["theme"], "dark");
@@ -168,6 +169,7 @@ fn settings_round_trip_persistence() {
         theme: ThemeMode::Dark,
         cost_limit_usd: Some(15.75),
         token_limit: Some(1_000_000),
+        worker_permissions: Default::default(),
     };
     let saved = store.save_settings(custom.clone()).unwrap();
     assert_eq!(saved, custom);
@@ -181,6 +183,7 @@ fn settings_round_trip_persistence() {
         theme: ThemeMode::Light,
         cost_limit_usd: None,
         token_limit: None,
+        worker_permissions: Default::default(),
     };
     reloaded.save_settings(cleared.clone()).unwrap();
     let reloaded2 = StoreState::new(dir.path().to_path_buf());
@@ -272,6 +275,7 @@ fn settings_validation_errors() {
             theme: ThemeMode::System,
             cost_limit_usd: Some(invalid_cost),
             token_limit: None,
+            worker_permissions: Default::default(),
         };
         assert!(
             store.save_settings(s).is_err(),
@@ -283,6 +287,7 @@ fn settings_validation_errors() {
         theme: ThemeMode::System,
         cost_limit_usd: None,
         token_limit: Some(0),
+        worker_permissions: Default::default(),
     };
     assert!(store.save_settings(zero_tokens).is_err());
 
@@ -397,8 +402,23 @@ fn corrupt_settings_file_is_quarantined_and_recovered() {
         theme: ThemeMode::Light,
         cost_limit_usd: Some(10.0),
         token_limit: None,
+        worker_permissions: Default::default(),
     };
     store.save_settings(updated.clone()).unwrap();
     let reloaded = StoreState::new(dir.path().to_path_buf());
     assert_eq!(reloaded.get_settings(), updated);
+}
+
+#[test]
+fn workers_default_to_file_edits_and_full_access_is_opt_in() {
+    let old: AppSettings = serde_json::from_str(r#"{"theme":"dark"}"#).unwrap();
+    assert_eq!(
+        old.worker_permissions,
+        crate::providers::PermissionMode::AcceptEdits
+    );
+    let opted: AppSettings = serde_json::from_str(r#"{"workerPermissions":"fullAccess"}"#).unwrap();
+    assert_eq!(
+        opted.worker_permissions,
+        crate::providers::PermissionMode::FullAccess
+    );
 }

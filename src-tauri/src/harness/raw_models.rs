@@ -16,8 +16,10 @@ use crate::providers::credentials::SecretString;
 use crate::providers::http::{CancelSlot, StreamOutcome, stream_lines};
 use crate::providers::{Usage, shorten};
 
-/// Output cap sent to the Anthropic API per turn.
-const ANTHROPIC_MAX_TOKENS: u64 = 16000;
+/// Output limit used when the Models API can't tell us the model's own maximum. The hub
+/// adds no cap of its own: each turn may use the model's full output limit, like Claude
+/// Code does.
+const FALLBACK_MAX_OUTPUT: u64 = 64_000;
 /// Largest response body accepted from a provider.
 const MAX_BODY_BYTES: usize = 16 * 1024 * 1024;
 /// Idle timeout while waiting for a (non-streaming) response.
@@ -104,6 +106,8 @@ pub struct AnthropicRawModel {
     model: String,
     effort: Option<String>,
     cancel: CancelToken,
+    /// The model's own output limit, read once from the Models API.
+    max_output: std::sync::OnceLock<u64>,
 }
 
 impl AnthropicRawModel {
@@ -122,6 +126,43 @@ impl AnthropicRawModel {
             model,
             effort,
             cancel,
+            max_output: std::sync::OnceLock::new(),
+        }
+    }
+
+    /// Fixes the output limit instead of asking the Models API (tests).
+    pub fn with_max_output(self, max_output: u64) -> Self {
+        let _ = self.max_output.set(max_output);
+        self
+    }
+
+    /// The model's maximum output tokens from `GET /v1/models/{model}` (`max_tokens`),
+    /// so a turn is never cut short by a hub-chosen cap. Falls back to 64K.
+    fn max_output(&self) -> u64 {
+        if let Some(n) = self.max_output.get() {
+            return *n;
+        }
+        // Only a real answer is cached; after a failed lookup the next turn asks again.
+        let looked_up = {
+            let url = format!(
+                "{}/v1/models/{}",
+                self.base_url.trim_end_matches('/'),
+                self.model
+            );
+            let headers = [
+                ("x-api-key", self.api_key.expose()),
+                ("anthropic-version", ANTHROPIC_VERSION),
+            ];
+            crate::providers::http::get_json(&url, &headers, Duration::from_secs(15))
+                .ok()
+                .filter(|(status, _)| *status == 200)
+                .and_then(|(_, body)| serde_json::from_slice::<Value>(&body).ok())
+                .and_then(|v| v.get("max_tokens").and_then(Value::as_u64))
+                .filter(|n| *n > 0)
+        };
+        match looked_up {
+            Some(n) => *self.max_output.get_or_init(|| n),
+            None => FALLBACK_MAX_OUTPUT,
         }
     }
 }
@@ -136,16 +177,210 @@ impl RawModel for AnthropicRawModel {
         messages: &[HarnessMessage],
         tools: &[ToolDefinition],
     ) -> Result<ModelStep, String> {
-        let body = anthropic_request_body(&self.model, self.effort.as_deref(), messages, tools);
+        let mut body = anthropic_request_body(
+            &self.model,
+            self.effort.as_deref(),
+            self.max_output(),
+            messages,
+            tools,
+        );
+        // Streamed: a long reply at the model's full output limit would time out unstreamed.
+        body["stream"] = Value::Bool(true);
         let url = format!("{}/v1/messages", self.base_url.trim_end_matches('/'));
         let headers = [
             ("x-api-key", self.api_key.expose()),
             ("anthropic-version", ANTHROPIC_VERSION),
             ("content-type", "application/json"),
         ];
-        let resp = post_json(&url, &headers, &body, &self.cancel)?;
+        let resp = post_stream(&url, &headers, &body, &self.cancel)?;
         parse_anthropic_response(&resp)
     }
+}
+
+/// POSTs a streaming Messages request and rebuilds the final message from its SSE events,
+/// so `parse_anthropic_response` sees the same JSON as a non-streamed reply. Cancellation
+/// works as in `post_json`.
+fn post_stream(
+    url: &str,
+    headers: &[(&str, &str)],
+    body: &Value,
+    cancel: &CancelToken,
+) -> Result<Value, String> {
+    if cancel.is_cancelled() {
+        return Err("cancelled".into());
+    }
+    let flag = Arc::new(AtomicBool::new(false));
+    let slot = Arc::new(CancelSlot::default());
+    {
+        let flag = Arc::clone(&flag);
+        let slot = Arc::clone(&slot);
+        cancel.register(Box::new(move || {
+            flag.store(true, Ordering::SeqCst);
+            slot.abort();
+        }));
+    }
+    let payload = body.to_string().into_bytes();
+    let mut feed = crate::providers::http::SseFeed::default();
+    let mut acc = MessageAccumulator::default();
+    let mut failure: Option<String> = None;
+    let outcome = stream_lines(
+        "POST",
+        url,
+        headers,
+        Some(&payload),
+        &flag,
+        &slot,
+        IDLE_TIMEOUT,
+        &mut |line| {
+            if let Some((event, data)) = feed.line(line)
+                && let Err(e) = acc.event(&event, &data)
+            {
+                failure = Some(e);
+                return false;
+            }
+            true
+        },
+    );
+    match outcome {
+        Ok(StreamOutcome::Cancelled) => return Err("cancelled".into()),
+        Ok(StreamOutcome::Completed) => {}
+        Err(e) => return Err(shorten(&e, 400)),
+    }
+    if let Some(e) = failure {
+        return Err(e);
+    }
+    if let Some((event, data)) = feed.flush() {
+        acc.event(&event, &data)?;
+    }
+    acc.finish()
+}
+
+/// Rebuilds a Messages API response from its stream events: text, thinking (with its
+/// signature) and tool_use input are joined block by block, untouched otherwise, so the
+/// content can be replayed verbatim on the next turn.
+#[derive(Default)]
+pub struct MessageAccumulator {
+    message: Option<Value>,
+    /// Set by `message_stop`; a stream that ends without it was cut off.
+    stopped: bool,
+    partial_json: std::collections::HashMap<usize, String>,
+}
+
+impl MessageAccumulator {
+    /// Applies one SSE event. An `error` event fails the request.
+    pub fn event(&mut self, event: &str, data: &str) -> Result<(), String> {
+        let v: Value = match serde_json::from_str(data) {
+            Ok(v) => v,
+            Err(_) => return Ok(()),
+        };
+        match event {
+            "message_start" => {
+                let mut m = v.get("message").cloned().unwrap_or_else(|| json!({}));
+                m["content"] = json!([]);
+                self.message = Some(m);
+            }
+            "content_block_start" => {
+                let i = index_of(&v);
+                if let (Some(m), Some(block)) = (self.message.as_mut(), v.get("content_block")) {
+                    let content = m["content"].as_array_mut().ok_or("bad stream")?;
+                    while content.len() <= i {
+                        content.push(Value::Null);
+                    }
+                    content[i] = block.clone();
+                }
+            }
+            "content_block_delta" => {
+                let i = index_of(&v);
+                let delta = v.get("delta").cloned().unwrap_or_default();
+                let Some(block) = self.message.as_mut().and_then(|m| m["content"].get_mut(i))
+                else {
+                    return Ok(());
+                };
+                let append = |block: &mut Value, key: &str, piece: Option<&str>| {
+                    let old = block.get(key).and_then(Value::as_str).unwrap_or("");
+                    block[key] = Value::String(format!("{old}{}", piece.unwrap_or("")));
+                };
+                match delta.get("type").and_then(Value::as_str) {
+                    Some("text_delta") => {
+                        append(block, "text", delta.get("text").and_then(Value::as_str));
+                    }
+                    Some("thinking_delta") => append(
+                        block,
+                        "thinking",
+                        delta.get("thinking").and_then(Value::as_str),
+                    ),
+                    Some("signature_delta") => {
+                        block["signature"] = delta.get("signature").cloned().unwrap_or_default();
+                    }
+                    Some("input_json_delta") => {
+                        self.partial_json.entry(i).or_default().push_str(
+                            delta
+                                .get("partial_json")
+                                .and_then(Value::as_str)
+                                .unwrap_or(""),
+                        );
+                    }
+                    _ => {}
+                }
+            }
+            "content_block_stop" => {
+                let i = index_of(&v);
+                if let Some(raw) = self.partial_json.remove(&i)
+                    && let Some(block) = self.message.as_mut().and_then(|m| m["content"].get_mut(i))
+                {
+                    block["input"] = if raw.trim().is_empty() {
+                        json!({})
+                    } else {
+                        serde_json::from_str(&raw).unwrap_or_else(|_| json!({ "_raw": raw }))
+                    };
+                }
+            }
+            "message_delta" => {
+                if let Some(m) = self.message.as_mut() {
+                    if let Some(d) = v.get("delta").and_then(Value::as_object) {
+                        for (k, val) in d {
+                            m[k.as_str()] = val.clone();
+                        }
+                    }
+                    if let Some(u) = v.get("usage").and_then(Value::as_object) {
+                        for (k, val) in u {
+                            m["usage"][k.as_str()] = val.clone();
+                        }
+                    }
+                }
+            }
+            "message_stop" => self.stopped = true,
+            "error" => {
+                let msg = v
+                    .pointer("/error/message")
+                    .and_then(Value::as_str)
+                    .unwrap_or("stream error");
+                return Err(format!("Anthropic API error: {}", shorten(msg, 300)));
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// The complete message, once the stream has ended.
+    pub fn finish(self) -> Result<Value, String> {
+        let mut m = self
+            .message
+            .ok_or("stream ended before the reply started")?;
+        // A dropped connection must not pass for a finished reply (or drop a half-built
+        // tool call).
+        if !self.stopped || m.get("stop_reason").is_none_or(Value::is_null) {
+            return Err("the reply stream ended early (connection lost?)".into());
+        }
+        if let Some(c) = m["content"].as_array_mut() {
+            c.retain(|b| !b.is_null());
+        }
+        Ok(m)
+    }
+}
+
+fn index_of(v: &Value) -> usize {
+    v.get("index").and_then(Value::as_u64).unwrap_or(0) as usize
 }
 
 /// Builds the Messages API request body. Tool definitions keep their order and bytes across
@@ -153,6 +388,7 @@ impl RawModel for AnthropicRawModel {
 pub fn anthropic_request_body(
     model: &str,
     effort: Option<&str>,
+    max_tokens: u64,
     messages: &[HarnessMessage],
     tools: &[ToolDefinition],
 ) -> Value {
@@ -220,7 +456,7 @@ pub fn anthropic_request_body(
 
     let mut body = json!({
         "model": model,
-        "max_tokens": ANTHROPIC_MAX_TOKENS,
+        "max_tokens": max_tokens,
         "messages": out,
     });
     if !system.is_empty() {
@@ -577,9 +813,9 @@ mod tests {
             tool_msg("toolu_2", true),
         ];
         let tools = harness_tool_definitions();
-        let body = anthropic_request_body("claude-x", Some("high"), &messages, &tools);
+        let body = anthropic_request_body("claude-x", Some("high"), 128_000, &messages, &tools);
         assert_eq!(body["model"], "claude-x");
-        assert_eq!(body["max_tokens"], 16000);
+        assert_eq!(body["max_tokens"], 128_000);
         assert_eq!(body["system"], "sys");
         assert_eq!(body["output_config"], json!({ "effort": "high" }));
         assert!(body.get("tool_choice").is_none());
@@ -606,7 +842,7 @@ mod tests {
             tool_calls: vec![tool_call("t1")],
             provider_content: None,
         }];
-        let body = anthropic_request_body("m", Some("turbo"), &messages, &[]);
+        let body = anthropic_request_body("m", Some("turbo"), 128_000, &messages, &[]);
         assert!(body.get("output_config").is_none());
         assert!(body.get("system").is_none());
         assert!(body.get("tools").is_none());
@@ -769,20 +1005,89 @@ mod tests {
         assert!(parse_openai_response(&json!({})).is_err());
     }
 
+    /// The SSE events of one streamed reply: thinking, text and a tool call whose input
+    /// arrives in pieces, then the stop reason and final usage.
+    fn sse_reply() -> String {
+        let ev = |name: &str, data: Value| format!("event: {name}\ndata: {data}\n\n");
+        [
+            ev("message_start", json!({ "type": "message_start", "message": { "id": "msg_1", "role": "assistant", "content": [], "usage": { "input_tokens": 11, "output_tokens": 1 } } })),
+            ev("content_block_start", json!({ "index": 0, "content_block": { "type": "thinking", "thinking": "", "signature": "" } })),
+            ev("content_block_delta", json!({ "index": 0, "delta": { "type": "thinking_delta", "thinking": "hm" } })),
+            ev("content_block_delta", json!({ "index": 0, "delta": { "type": "thinking_delta", "thinking": "m" } })),
+            ev("content_block_delta", json!({ "index": 0, "delta": { "type": "signature_delta", "signature": "sig123" } })),
+            ev("content_block_stop", json!({ "index": 0 })),
+            ev("content_block_start", json!({ "index": 1, "content_block": { "type": "text", "text": "" } })),
+            ev("content_block_delta", json!({ "index": 1, "delta": { "type": "text_delta", "text": "Read" } })),
+            ev("content_block_delta", json!({ "index": 1, "delta": { "type": "text_delta", "text": "ing." } })),
+            ev("content_block_stop", json!({ "index": 1 })),
+            ev("content_block_start", json!({ "index": 2, "content_block": { "type": "tool_use", "id": "toolu_1", "name": "read_file", "input": {} } })),
+            ev("content_block_delta", json!({ "index": 2, "delta": { "type": "input_json_delta", "partial_json": "{\"path\": \"a." } })),
+            ev("content_block_delta", json!({ "index": 2, "delta": { "type": "input_json_delta", "partial_json": "txt\"}" } })),
+            ev("content_block_stop", json!({ "index": 2 })),
+            ev("message_delta", json!({ "delta": { "stop_reason": "tool_use" }, "usage": { "output_tokens": 42 } })),
+            ev("message_stop", json!({ "type": "message_stop" })),
+        ]
+        .concat()
+    }
+
     #[test]
-    fn anthropic_adapter_posts_to_local_server() {
-        let (base, server) = serve_once(json!({
-            "stop_reason": "tool_use",
-            "content": thinking_content(),
-            "usage": { "input_tokens": 1, "output_tokens": 2 }
-        }));
+    fn streamed_reply_is_rebuilt_exactly() {
+        let mut acc = MessageAccumulator::default();
+        let mut feed = crate::providers::http::SseFeed::default();
+        for line in sse_reply().lines() {
+            if let Some((e, d)) = feed.line(line) {
+                acc.event(&e, &d).unwrap();
+            }
+        }
+        let msg = acc.finish().unwrap();
+        assert_eq!(
+            msg["content"],
+            thinking_content(),
+            "replayable block for block"
+        );
+        assert_eq!(msg["stop_reason"], "tool_use");
+        assert_eq!(msg["usage"]["input_tokens"], 11);
+        assert_eq!(msg["usage"]["output_tokens"], 42);
+    }
+
+    #[test]
+    fn a_cut_off_stream_is_an_error() {
+        let full = sse_reply();
+        let cut = &full[..full.find("event: message_delta").unwrap()];
+        let mut acc = MessageAccumulator::default();
+        let mut feed = crate::providers::http::SseFeed::default();
+        for line in cut.lines() {
+            if let Some((e, d)) = feed.line(line) {
+                acc.event(&e, &d).unwrap();
+            }
+        }
+        assert!(acc.finish().unwrap_err().contains("ended early"));
+    }
+
+    #[test]
+    fn anthropic_adapter_streams_from_local_server() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let req = read_test_http_request(&mut stream);
+            let body = sse_reply();
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            write_test_http_response(&mut stream, resp.as_bytes());
+            req
+        });
         let model = AnthropicRawModel::new(
-            base,
+            format!("http://{addr}"),
             SecretString::new("test-key"),
             "claude-x".into(),
             None,
             CancelToken::new(),
-        );
+        )
+        .with_max_output(128_000);
         let step = model
             .next_step(
                 &[HarnessMessage::User {
@@ -795,8 +1100,21 @@ mod tests {
         assert!(req.starts_with("post /v1/messages "));
         assert!(req.contains("x-api-key: test-key"));
         assert!(req.contains(&format!("anthropic-version: {ANTHROPIC_VERSION}")));
-        assert!(req.contains("\"model\":\"claude-x\""));
-        assert!(matches!(step, ModelStep::ToolCalls { .. }));
+        assert!(req.contains("\"stream\":true"));
+        assert!(req.contains("\"max_tokens\":128000"));
+        match step {
+            ModelStep::ToolCalls {
+                calls,
+                usage,
+                provider_content,
+                ..
+            } => {
+                assert_eq!(calls[0].arguments, json!({ "path": "a.txt" }));
+                assert_eq!(usage.unwrap().output_tokens, 42);
+                assert_eq!(provider_content.unwrap(), thinking_content());
+            }
+            other => panic!("expected ToolCalls, got {other:?}"),
+        }
     }
 
     #[test]

@@ -87,6 +87,8 @@ impl std::error::Error for SandboxError {}
 #[derive(Debug, Clone)]
 pub struct CommandAllowlist {
     allowed: BTreeSet<String>,
+    /// Owner opted in to full access: any bare program name is allowed (still no paths).
+    any: bool,
 }
 
 impl Default for CommandAllowlist {
@@ -109,7 +111,20 @@ impl CommandAllowlist {
             .map(|s| normalize_program_key(s.as_ref()))
             .filter(|s| !s.is_empty())
             .collect();
-        Self { allowed }
+        Self {
+            allowed,
+            any: false,
+        }
+    }
+
+    /// Allows any program by bare name (including shells), for workers the owner gave full
+    /// access in Settings; argument and `git` option checks are skipped too. Called by
+    /// `orchestrator::launchers`.
+    pub fn unrestricted() -> Self {
+        Self {
+            allowed: BTreeSet::new(),
+            any: true,
+        }
     }
 
     /// Validates `program` and `args` against the allowlist and returns the canonical command key.
@@ -133,6 +148,9 @@ impl CommandAllowlist {
         }
 
         let key = normalize_program_key(trimmed);
+        if self.any {
+            return Ok(key);
+        }
         if !self.allowed.contains(&key) {
             return Err(SandboxError::CommandNotAllowed(format!(
                 "'{trimmed}' is not in the command allowlist"

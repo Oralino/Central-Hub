@@ -585,6 +585,7 @@ pub fn codex_command(
     let sandbox = match mode {
         PermissionMode::Ask | PermissionMode::Plan => "read-only",
         PermissionMode::AcceptEdits => "workspace-write",
+        PermissionMode::FullAccess => "danger-full-access",
     };
     args.push("--sandbox".into());
     args.push(sandbox.into());

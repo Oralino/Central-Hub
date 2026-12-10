@@ -12,6 +12,7 @@ use super::engine::{OrchestratorState, WorkerContext, WorkerLauncher};
 use crate::chats::runs::find_claude;
 use crate::extensions::roots::Roots;
 use crate::harness::raw_models::{AnthropicRawModel, OpenAiCompatRawModel};
+use crate::harness::sandbox::CommandAllowlist;
 use crate::harness::{HarnessConfig, RawModel, run_tool_loop};
 use crate::providers::credentials::{CredentialStore, load_provider_key};
 use crate::providers::process::{self, CliCommand, Limits};
@@ -75,15 +76,36 @@ pub fn plan_launch(provider: &str, harness: Option<&str>) -> Result<LaunchPlan, 
     })
 }
 
+/// The owner's worker settings, read fresh at each launch.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct WorkerSettings {
+    /// Settings > Build-job workers; full access is opt-in.
+    pub permissions: PermissionMode,
+    /// Settings > Job limits > per-job API cost limit.
+    pub cost_limit_usd: Option<f64>,
+}
+
+/// Reads the current `WorkerSettings` (installed by lib.rs from the settings store).
+pub type WorkerMode = Arc<dyn Fn() -> WorkerSettings + Send + Sync>;
+
 /// One launcher shared by every real provider; dispatches on `plan_launch`.
 pub struct RealLauncher {
     roots: Roots,
     store: Arc<dyn CredentialStore>,
+    mode: WorkerMode,
 }
 
 impl RealLauncher {
-    pub fn new(roots: Roots, store: Arc<dyn CredentialStore>) -> Self {
-        Self { roots, store }
+    pub fn new(roots: Roots, store: Arc<dyn CredentialStore>, mode: WorkerMode) -> Self {
+        Self { roots, store, mode }
+    }
+
+    /// File edits only unless the owner opted in to full access in Settings.
+    fn permission(&self) -> PermissionMode {
+        match (self.mode)().permissions {
+            PermissionMode::FullAccess => PermissionMode::FullAccess,
+            _ => PermissionMode::AcceptEdits,
+        }
     }
 
     fn claude_command(&self, ctx: &WorkerContext, backend: Backend) -> Result<CliCommand, String> {
@@ -93,7 +115,7 @@ impl RealLauncher {
             program,
             ctx.worktree_path.clone(),
             &ctx.prompt,
-            PermissionMode::AcceptEdits,
+            self.permission(),
             &ctx.model,
             parse_effort(ctx.effort.as_deref()),
         );
@@ -116,6 +138,11 @@ impl RealLauncher {
         cmd.env = match backend {
             Backend::Anthropic => Vec::new(),
             Backend::AnthropicApi => {
+                // Real API spend: Claude Code also stops itself at the job's cost limit.
+                if let Some(limit) = (self.mode)().cost_limit_usd.filter(|l| *l > 0.0) {
+                    cmd.args.push("--max-budget-usd".into());
+                    cmd.args.push(format!("{limit}").into());
+                }
                 let key = self.anthropic_key()?;
                 vec![("ANTHROPIC_API_KEY".into(), key.expose().to_string())]
             }
@@ -204,7 +231,7 @@ impl WorkerLauncher for RealLauncher {
                     &agy_model(&ctx.model, ctx.effort.as_deref()),
                     ctx.worktree_path.clone(),
                     &ctx.prompt,
-                    PermissionMode::AcceptEdits,
+                    self.permission(),
                 );
                 let mut parser = antigravity::Parser::default();
                 process::start(cmd, Box::new(move |l| parser.line(l)), Limits::default())
@@ -212,11 +239,17 @@ impl WorkerLauncher for RealLauncher {
             }
             LaunchPlan::ToolLoop(backend) => {
                 let model = self.raw_model(&ctx, backend)?;
+                let mut config = HarnessConfig::default();
+                if self.permission() == PermissionMode::FullAccess {
+                    // Opt-in: any program, not only the build/test allowlist. File tools
+                    // stay confined to the worktree.
+                    config.sandbox.allowlist = CommandAllowlist::unrestricted();
+                }
                 Ok(run_tool_loop(
                     PathBuf::from(&ctx.worktree_path),
                     model,
                     ctx.prompt,
-                    HarnessConfig::default(),
+                    config,
                     ctx.cancel,
                 ))
             }
@@ -230,8 +263,9 @@ pub fn register_real_providers(
     state: &OrchestratorState,
     roots: Roots,
     store: Arc<dyn CredentialStore>,
+    mode: WorkerMode,
 ) {
-    let launcher: Arc<dyn WorkerLauncher> = Arc::new(RealLauncher::new(roots, store));
+    let launcher: Arc<dyn WorkerLauncher> = Arc::new(RealLauncher::new(roots, store, mode));
     for name in [
         "claudeCode",
         "antigravity",

@@ -59,6 +59,7 @@ fn build(
         PermissionMode::Ask => {}
         PermissionMode::AcceptEdits => args.push("--mode=accept-edits".into()),
         PermissionMode::Plan => args.push("--mode=plan".into()),
+        PermissionMode::FullAccess => args.push("--dangerously-skip-permissions".into()),
     }
     args.push("-p=".into());
     let mut stdin = json!({
