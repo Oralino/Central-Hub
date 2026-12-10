@@ -110,7 +110,8 @@ export default function ChatView({ chat }: { chat: ChatSummary | null }) {
             {transcript?.truncated && <p className="text-center text-[11px] text-fg-muted">Older messages aren't shown.</p>}
             {transcript && !transcript.historyAvailable && (
               <p className="rounded-lg bg-sunk px-3 py-2 text-fg-2">
-                Earlier messages of this chat stay in {toolName}; the hub can't read them. New replies show here.
+                Earlier messages of this chat stay in {toolName}; the hub can't read them.
+                {transcript.canContinue && " New replies show here."}
               </p>
             )}
             {transcript?.messages.map((m, i) =>
@@ -136,6 +137,13 @@ export default function ChatView({ chat }: { chat: ChatSummary | null }) {
       )}
 
       <div className="px-3.5 pb-3">
+        {transcript && !transcript.canContinue ? (
+          <p className="rounded-xl border border-line-strong bg-raised px-3 py-2.5 text-fg-2" role="note">
+            {transcript.tool === "antigravity"
+              ? "This chat was started in the Antigravity app, and the Antigravity CLI can only continue its own chats. Continue it in Antigravity."
+              : `Replying in ${toolName} chats from the hub isn't available yet. Continue it in ${toolName}.`}
+          </p>
+        ) : (
         <div className="rounded-xl border border-line-strong bg-raised px-2.5 py-2">
           <textarea
             rows={2}
@@ -196,6 +204,7 @@ export default function ChatView({ chat }: { chat: ChatSummary | null }) {
             )}
           </div>
         </div>
+        )}
       </div>
     </main>
   );

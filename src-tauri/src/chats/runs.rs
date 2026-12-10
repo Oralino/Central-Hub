@@ -20,6 +20,9 @@ use crate::providers::{PermissionMode, ProviderEvent, antigravity, claude_cli};
 /// Longest prompt the hub sends (characters); far above anything typed by hand.
 const MAX_PROMPT: usize = 200_000;
 
+/// Why an Antigravity app chat can't be continued from the hub.
+pub const APP_CHAT: &str = "This chat was started in the Antigravity app, and the Antigravity CLI can only continue its own chats. Continue it in Antigravity.";
+
 /// Runs in flight, by run id.
 #[derive(Default)]
 pub struct ChatRuns {
@@ -85,6 +88,9 @@ pub fn plan_run(
                 return Err(
                     "The Antigravity CLI isn't installed (~\\.gemini\\bin\\agy.exe).".into(),
                 );
+            }
+            if !super::can_continue(roots, Tool::Antigravity, &chat.id) {
+                return Err(APP_CHAT.into());
             }
             let cwd = folder.unwrap_or_else(|| roots.home.clone());
             let mut parser = antigravity::Parser::default();
@@ -285,6 +291,15 @@ mod tests {
         );
         std::fs::create_dir_all(roots.agy_exe().parent().unwrap()).unwrap();
         std::fs::write(roots.agy_exe(), b"").unwrap();
+        let err = plan_run(&roots, None, &none, "hi", PermissionMode::Plan).err();
+        assert_eq!(
+            err.as_deref(),
+            Some(APP_CHAT),
+            "an app chat has no CLI transcript"
+        );
+        let cli = roots.agy_cli_conversation(&none.id);
+        std::fs::create_dir_all(cli.parent().unwrap()).unwrap();
+        std::fs::write(&cli, b"").unwrap();
         let (cmd, _) = plan_run(&roots, None, &none, "hi", PermissionMode::Plan).unwrap();
         assert_eq!(cmd.cwd, home.path());
         assert_eq!(cmd.program, roots.agy_exe());

@@ -92,4 +92,7 @@ pub struct Transcript {
     pub messages: Vec<Message>,
     /// True when older messages were left out (only the newest are kept).
     pub truncated: bool,
+    /// False when the hub can't reply in this chat (T-010): Codex, and Antigravity chats
+    /// started in the app, which `agy` can't continue ("trajectory not found").
+    pub can_continue: bool,
 }

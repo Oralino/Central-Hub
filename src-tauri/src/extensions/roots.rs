@@ -79,6 +79,14 @@ impl Roots {
             .join("antigravity-cli")
             .join("conversation_summaries.db")
     }
+    /// A conversation the `agy` CLI can continue: only its own, never the app's (T-010).
+    pub fn agy_cli_conversation(&self, id: &str) -> PathBuf {
+        self.home
+            .join(".gemini")
+            .join("antigravity-cli")
+            .join("conversations")
+            .join(format!("{id}.db"))
+    }
     pub fn codex_dir(&self) -> PathBuf {
         self.home.join(".codex")
     }

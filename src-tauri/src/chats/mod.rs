@@ -81,6 +81,7 @@ impl ChatsState {
             history_available: false,
             messages: Vec::new(),
             truncated: false,
+            can_continue: can_continue(&self.roots, tool, id),
         };
         if tool == Tool::ClaudeCode {
             let path = self
@@ -97,6 +98,16 @@ impl ChatsState {
             transcript.truncated = truncated;
         }
         Ok(transcript)
+    }
+}
+
+/// Whether the hub can reply in a chat. `agy` only continues chats in its own folder
+/// (checked 2026-12-10: an app chat fails with "trajectory not found").
+pub fn can_continue(roots: &Roots, tool: Tool, id: &str) -> bool {
+    match tool {
+        Tool::ClaudeCode => true,
+        Tool::Antigravity => runs::valid_id(id) && roots.agy_cli_conversation(id).is_file(),
+        _ => false,
     }
 }
 

@@ -67,6 +67,7 @@ export const loadTranscript = (tool: ChatTool, id: string): Promise<Transcript> 
     title: c.title,
     folder: c.folder,
     historyAvailable: tool === "claudeCode",
+    canContinue: tool !== "antigravity" || id.endsWith("3"),
     truncated: false,
     messages:
       tool === "claudeCode"

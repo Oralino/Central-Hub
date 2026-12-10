@@ -65,6 +65,8 @@ export interface Transcript {
   messages: Message[];
   /** True when older messages were left out */
   truncated: boolean;
+  /** False when the hub can't reply here (Codex; Antigravity chats started in the app) */
+  canContinue: boolean;
 }
 
 /** Identifies a chat across tools. */
