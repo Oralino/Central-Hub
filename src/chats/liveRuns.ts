@@ -1,9 +1,9 @@
-// Live replies in continued chats (T-010). Keeps, per chat, what was sent from the hub and
+// Live replies in continued and new chats (T-010, T-011). Keeps, per chat, what was sent from the hub and
 // what streamed back, so switching chats mid-reply loses nothing. ChatView reads it with
 // useLiveChat; events arrive on the "chat-event" stream from src-tauri/src/chats/runs.rs.
 import { useSyncExternalStore } from "react";
 import { api } from "./client";
-import { chatKey, type ChatEvent, type ChatRef, type PermissionMode, type ProviderEvent } from "./api";
+import { chatKey, type ChatEvent, type ChatRef, type ChatSummary, type ChatTool, type Effort, type PermissionMode, type ProviderEvent } from "./api";
 
 export type LiveItem =
   | { kind: "user"; text: string }
@@ -33,6 +33,10 @@ const runToChat = new Map<string, string>();
 /** Events that arrived before their run id was known */
 const early = new Map<string, ProviderEvent[]>();
 const listeners = new Set<() => void>();
+/** New chats (key "new:N") until their tool reports the chat id */
+const pending = new Map<string, { tool: ChatTool; folder: string; title: string; mode: PermissionMode }>();
+const newChatListeners = new Set<(oldKey: string, c: ChatSummary) => void>();
+let nextNew = 0;
 /** Chats whose Stop was pressed before their run id came back */
 const stopWhenStarted = new Set<string>();
 let listening: Promise<unknown> | null = null;
@@ -72,13 +76,77 @@ function apply(key: string, ev: ProviderEvent) {
   });
 }
 
+/** A new chat learned its id: move its live state to the real chat key and tell the app. */
+function adopt(runId: string, oldKey: string, sessionId: string): string {
+  const meta = pending.get(oldKey);
+  if (!meta || !sessionId) return oldKey;
+  pending.delete(oldKey);
+  const chat: ChatSummary = { tool: meta.tool, id: sessionId, title: meta.title, folder: meta.folder, updatedMs: Date.now(), isNew: true };
+  const key = chatKey(chat);
+  chats.set(key, chats.get(oldKey) ?? EMPTY);
+  chats.delete(oldKey);
+  runToChat.set(runId, key);
+  if (stopWhenStarted.delete(oldKey)) stopWhenStarted.add(key);
+  saveMode(chat, meta.mode);
+  listeners.forEach((l) => l());
+  newChatListeners.forEach((l) => l(oldKey, chat));
+  return key;
+}
+
 function onEvent({ runId, event }: ChatEvent) {
-  const key = runToChat.get(runId);
+  let key = runToChat.get(runId);
+  if (key && event.kind === "started" && key.startsWith("new:")) key = adopt(runId, key, event.session_id);
   if (key) apply(key, event);
   else early.set(runId, [...(early.get(runId) ?? []), event]);
   if (event.kind === "done" || event.kind === "failed" || event.kind === "cancelled") {
-    if (key) runToChat.delete(runId);
+    if (key) {
+      runToChat.delete(runId);
+      if (key.startsWith("new:")) pending.delete(key);
+    }
   }
+}
+
+/** Starts a new chat (T-011) under a temporary key, returned so the view can follow it
+ * until the tool reports the chat id; then `onNewChat` listeners get the real chat. */
+export function startNewChat(
+  tool: ChatTool,
+  model: string,
+  effort: Effort | null,
+  folder: string,
+  prompt: string,
+  mode: PermissionMode,
+): string {
+  const key = `new:${++nextNew}`;
+  const title = prompt.trim().split(/\s+/).join(" ").slice(0, 60);
+  pending.set(key, { tool, folder, title, mode });
+  update(key, () => ({ items: [{ kind: "user", text: prompt }], run: { id: "", startedAt: Date.now(), outputTokens: 0 }, doneCount: 0 }));
+  void (async () => {
+    try {
+      listening ??= api.onChatEvent(onEvent).catch((e) => {
+        listening = null;
+        throw e;
+      });
+      await listening;
+      const id = await api.startChat(tool, model, effort, folder, prompt, mode);
+      runToChat.set(id, key);
+      update(key, (c) => ({ ...c, run: c.run && { ...c.run, id } }));
+      if (stopWhenStarted.delete(key)) void api.cancelChatRun(id);
+      const waiting = early.get(id) ?? [];
+      early.delete(id);
+      for (const ev of waiting) onEvent({ runId: id, event: ev });
+    } catch (e) {
+      pending.delete(key);
+      stopWhenStarted.delete(key);
+      apply(key, { kind: "failed", error: typeof e === "string" ? e : "The chat couldn't be started." });
+    }
+  })();
+  return key;
+}
+
+/** Called with each chat the hub starts, once its tool reports the chat id. */
+export function onNewChat(l: (oldKey: string, c: ChatSummary) => void) {
+  newChatListeners.add(l);
+  return () => void newChatListeners.delete(l);
 }
 
 /** Sends a message; the reply streams into this chat's live items. */
@@ -104,9 +172,9 @@ export async function sendMessage(chat: ChatRef, prompt: string, mode: Permissio
   }
 }
 
-/** Stops the chat's running reply, if any. */
-export function stopReply(chat: ChatRef) {
-  const key = chatKey(chat);
+/** Stops the chat's running reply, if any. Takes a chat or a temporary new-chat key. */
+export function stopReply(chat: ChatRef | string) {
+  const key = typeof chat === "string" ? chat : chatKey(chat);
   const run = chats.get(key)?.run;
   if (run?.id) void api.cancelChatRun(run.id);
   else if (run) stopWhenStarted.add(key);
@@ -123,8 +191,8 @@ const subscribe = (l: () => void) => {
   return () => void listeners.delete(l);
 };
 
-export function useLiveChat(chat: ChatRef | null): LiveChat {
-  const key = chat ? chatKey(chat) : "";
+export function useLiveChat(chat: ChatRef | string | null): LiveChat {
+  const key = !chat ? "" : typeof chat === "string" ? chat : chatKey(chat);
   return useSyncExternalStore(subscribe, () => (key ? (chats.get(key) ?? EMPTY) : EMPTY));
 }
 

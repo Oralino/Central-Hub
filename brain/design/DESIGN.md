@@ -102,6 +102,17 @@ An imported Claude Code or Antigravity chat, replied to from the hub. Mockup: th
 - **Composer**: placeholder "Reply in this <tool> chat". The control row has the **permission picker** in place of the model and thinking pickers (the chat keeps its own model), then "Runs in <cwd>" (11px muted, path in mono, truncated with a tooltip). Enter sends, Shift+Enter adds a line. While running, Send becomes a secondary **Stop** button (stop icon, `aria-label="Stop"`) with the output token count beside it ("1.2k tokens", tabular numbers).
 - **Permission picker**: shield icon plus the current choice; its menu opens upward, headed "What the agent may do without asking", with three radio items and a hint line each: Ask first (edits and commands are refused and listed), Accept edits (file edits yes, risky commands refused; the default), Plan only (reads and plans, changes nothing). The choice is remembered per chat.
 
+### New chat (T-011, mockup approved by the owner 2026-12-10)
+Starting a fresh Claude Code or Antigravity chat from the hub (`New chat`, `chat === null`). Mockup: `t011_new_hub_chat_mockup`.
+- **Header**: "New chat", joined by the 7px `accent` running dot and "Running m:ss" timer once the first message is sent.
+- **Empty state**: centered prompt "What are we building?" in serif 18px, with "Pick a model and a folder, then ask." in `text-muted`.
+- **Composer**: placeholder "Reply to your assistant". Control row has four upward-opening pickers:
+  - **Model picker**: grouped by how it's paid for — `Claude Code · plan` (Fable 5.2, Opus 5.5, Sonnet 5.5, Haiku 5.5; or "Claude Code isn't installed."), `Antigravity · quota` (families from `agy models`, with "via Antigravity" hint on Claude models), and muted `Local · API` ("Ollama, Strata and API keys come later.").
+  - **Thinking picker**: shown when the chosen model family offers levels (Low, Medium, High, Extra high, Max).
+  - **Permission picker**: same three modes as continued chats (default Accept edits).
+  - **Folder picker**: right-aligned upward menu listing the top 8 sidebar project folders (name + mono path hint) plus "Choose folder…" opening the system folder dialog; defaults to the last viewed project's folder when changing projects.
+- While waiting for the tool's `init` line, live replies stream in the conversation area under a temporary key; once the chat id arrives, the view transitions seamlessly into a continued chat.
+
 ### Jobs
 Header: job title, branch and roster in `text-muted`, status chip (Running with dot, Done, Failed, Cancelled) and Cancel job. Then four metric tiles (tasks, tokens, API cost, % of limit) on `surface-sunk`, a four-column task board (Queued, Running, Review, Done; cards show task and assigned agent in the agent's provider colour), and the agent list beside a mono log. Done cards use `text-secondary`.
 

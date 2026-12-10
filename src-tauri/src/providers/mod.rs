@@ -29,8 +29,11 @@ impl Usage {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ProviderEvent {
+    /// `session_id` is the tool's own chat id when it reports one (T-011: how a new chat
+    /// learns its id); empty otherwise.
     Started {
         model: String,
+        session_id: String,
     },
     TextDelta {
         text: String,
@@ -78,6 +81,39 @@ pub enum PermissionMode {
     AcceptEdits,
     /// Reads and plans, changes nothing.
     Plan,
+}
+
+/// Thinking level for a new chat (T-011). Claude Code takes it as `--effort`; for
+/// Antigravity it picks the model variant (`<family>-<level>`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Effort {
+    Low,
+    Medium,
+    High,
+    Xhigh,
+    Max,
+}
+
+impl Effort {
+    pub const ALL: [Effort; 5] = [
+        Effort::Low,
+        Effort::Medium,
+        Effort::High,
+        Effort::Xhigh,
+        Effort::Max,
+    ];
+
+    /// The word both CLIs use (`--effort high`, `gemini-4-neon-high`).
+    pub fn word(self) -> &'static str {
+        match self {
+            Effort::Low => "low",
+            Effort::Medium => "medium",
+            Effort::High => "high",
+            Effort::Xhigh => "xhigh",
+            Effort::Max => "max",
+        }
+    }
 }
 
 /// The short detail shown beside a tool step: the first of the usual "what" fields

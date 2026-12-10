@@ -17,6 +17,8 @@ pub mod workspace;
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        // Folder picker for new chats (T-011); only `open` is allowed in capabilities.
+        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             use tauri::Manager;
             let roots = extensions::roots::Roots::from_env().ok_or("USERPROFILE is not set")?;
@@ -39,6 +41,8 @@ pub fn run() {
             chats::load_transcript,
             chats::runs::send_chat_message,
             chats::runs::cancel_chat_run,
+            chats::runs::start_chat,
+            chats::runs::list_models,
         ])
         .on_window_event(memory::on_window_event)
         .run(tauri::generate_context!())

@@ -1,6 +1,6 @@
 // Stand-in for the chat commands so `npm run dev` in a plain browser shows the sidebar tree
 // and a transcript. Chosen by client.ts only when __TAURI_INTERNALS__ is absent.
-import type { ChatEvent, ChatIndex, ChatSummary, ChatTool, PermissionMode, ProviderEvent, Transcript } from "./api";
+import type { ChatEvent, ChatIndex, ChatSummary, ChatTool, Effort, ModelCatalog, PermissionMode, ProviderEvent, Transcript } from "./api";
 
 const pause = <T>(v: T, ms = 120) => new Promise<T>((r) => setTimeout(() => r(v), ms));
 const now = Date.now();
@@ -67,7 +67,7 @@ export const loadTranscript = (tool: ChatTool, id: string): Promise<Transcript> 
     title: c.title,
     folder: c.folder,
     historyAvailable: tool === "claudeCode",
-    canContinue: tool !== "antigravity" || id.endsWith("3"),
+    canContinue: tool !== "antigravity" || id.endsWith("3") || id.includes("-new-"),
     truncated: false,
     messages:
       tool === "claudeCode"
@@ -91,7 +91,7 @@ export const sendChatMessage = (tool: ChatTool, _id: string, prompt: string, mod
   const runId = `mock-${++nextRun}`;
   const words = `Here's a mock reply to "${prompt.slice(0, 40)}", streamed a few words at a time so the view can be checked.`.split(" ");
   const script: ProviderEvent[] = [
-    { kind: "started", model: tool === "claudeCode" ? "claude-opus-5-5" : "" },
+    { kind: "started", model: tool === "claudeCode" ? "claude-opus-5-5" : "", session_id: "" },
     { kind: "tool_use", tool: "Read", detail: "src\\components\\ChatView.tsx" },
     ...words.map((w): ProviderEvent => ({ kind: "text_delta", text: w + " " })),
     { kind: "tool_use", tool: "Bash", detail: "npm run typecheck" },
@@ -105,6 +105,36 @@ export const sendChatMessage = (tool: ChatTool, _id: string, prompt: string, mod
   );
   return pause(runId, 80);
 };
+
+export const startChat = (tool: ChatTool, model: string, _effort: Effort | null, folder: string, prompt: string, mode: PermissionMode) => {
+  const id = `${tool}-new-${++nextRun}`;
+  index.loose.unshift({ tool, id, title: prompt.slice(0, 60), folder, updatedMs: Date.now() });
+  return sendChatMessage(tool, id, prompt, mode).then((runId) => {
+    setTimeout(() => emit(runId, { kind: "started", model, session_id: id }), 150);
+    return runId;
+  });
+};
+
+export const listModels = (): Promise<ModelCatalog> =>
+  pause({
+    claude: [
+      { id: "fable", label: "Fable 5.2", efforts: ["low", "medium", "high", "xhigh", "max"] },
+      { id: "opus", label: "Opus 5.5", efforts: ["low", "medium", "high", "xhigh", "max"] },
+      { id: "sonnet", label: "Sonnet 5.5", efforts: ["low", "medium", "high", "xhigh", "max"] },
+      { id: "haiku", label: "Haiku 5.5", efforts: ["low", "medium", "high", "xhigh", "max"] },
+    ],
+    claudeInstalled: true,
+    antigravity: [
+      { id: "gemini-4-neon", label: "Gemini 4 Neon", efforts: ["low", "medium", "high", "xhigh"] },
+      { id: "gemini-4-carbon", label: "Gemini 4 Carbon", efforts: ["low", "medium", "high"] },
+      { id: "gemini-pro-orchestrator", label: "Orchestrator (Carbon)", efforts: [] },
+      { id: "claude-opus-5-5", label: "Claude Opus 5.5", efforts: ["low", "medium", "high"] },
+    ],
+    antigravityError: null,
+  }, 400);
+
+export const onChatsChanged = (_handler: () => void) => Promise.resolve(() => {});
+export const pickFolder = () => pause<string | null>("C:\\Code\\new-project");
 
 export const cancelChatRun = (runId: string) => {
   (timers.get(runId) ?? []).forEach(clearTimeout);

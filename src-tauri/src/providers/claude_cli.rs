@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use serde_json::Value;
 
 use super::process::CliCommand;
-use super::{PermissionMode, ProviderEvent, Usage, shorten, tool_detail};
+use super::{Effort, PermissionMode, ProviderEvent, Usage, shorten, tool_detail};
 
 /// `claude -p --resume <id> ...` with the prompt on stdin, run in the chat's own folder.
 /// The session keeps its own model; `CLAUDECODE` is dropped so a hub started from a
@@ -20,22 +20,48 @@ pub fn command(
     prompt: &str,
     mode: PermissionMode,
 ) -> CliCommand {
+    build(program, cwd, prompt, mode, &["--resume", session_id])
+}
+
+/// A new session (T-011): `claude -p --model <alias> [--effort <level>] ...`. The new
+/// session id arrives in the first `system/init` line.
+pub fn new_command(
+    program: PathBuf,
+    cwd: PathBuf,
+    prompt: &str,
+    mode: PermissionMode,
+    model: &str,
+    effort: Option<Effort>,
+) -> CliCommand {
+    let mut extra = vec!["--model", model];
+    if let Some(e) = effort {
+        extra.extend(["--effort", e.word()]);
+    }
+    build(program, cwd, prompt, mode, &extra)
+}
+
+fn build(
+    program: PathBuf,
+    cwd: PathBuf,
+    prompt: &str,
+    mode: PermissionMode,
+    extra: &[&str],
+) -> CliCommand {
     let mode = match mode {
         PermissionMode::Ask => "default",
         PermissionMode::AcceptEdits => "acceptEdits",
         PermissionMode::Plan => "plan",
     };
-    let args = [
-        "-p",
-        "--resume",
-        session_id,
+    let mut args = vec!["-p"];
+    args.extend_from_slice(extra);
+    args.extend([
         "--output-format",
         "stream-json",
         "--verbose",
         "--include-partial-messages",
         "--permission-mode",
         mode,
-    ];
+    ]);
     CliCommand {
         program,
         args: args.iter().map(Into::into).collect(),
@@ -66,6 +92,7 @@ impl Parser {
         match v["type"].as_str() {
             Some("system") if v["subtype"] == "init" => vec![ProviderEvent::Started {
                 model: v["model"].as_str().unwrap_or_default().to_string(),
+                session_id: v["session_id"].as_str().unwrap_or_default().to_string(),
             }],
             Some("stream_event") => self.stream_event(&v["event"]),
             Some("assistant") => v["message"]["content"]
@@ -193,7 +220,8 @@ not json at all
             events,
             vec![
                 ProviderEvent::Started {
-                    model: "claude-haiku-5-5".into()
+                    model: "claude-haiku-5-5".into(),
+                    session_id: "s1".into()
                 },
                 ProviderEvent::ToolUse {
                     tool: "Glob".into(),
@@ -271,5 +299,19 @@ not json at all
         );
         let ask = command("c".into(), "s1", "C:\\x".into(), "", PermissionMode::Ask);
         assert_eq!(ask.args.last().unwrap(), "default");
+        let new = new_command(
+            "c".into(),
+            "C:\\x".into(),
+            "hi",
+            PermissionMode::Plan,
+            "opus",
+            Some(Effort::High),
+        );
+        let joined: Vec<_> = new.args.iter().map(|a| a.to_string_lossy()).collect();
+        assert_eq!(
+            joined.join(" "),
+            "-p --model opus --effort high --output-format stream-json --verbose --include-partial-messages --permission-mode plan"
+        );
+        assert_eq!(new.stdin, b"hi");
     }
 }

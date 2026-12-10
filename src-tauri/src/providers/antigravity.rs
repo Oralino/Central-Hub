@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use serde_json::{Value, json};
 
 use super::process::CliCommand;
-use super::{PermissionMode, ProviderEvent, Usage, shorten, tool_detail};
+use super::{Effort, PermissionMode, ProviderEvent, Usage, shorten, tool_detail};
 
 /// `agy --conversation <id> --input-format stream-json --output-format stream-json
 /// [--mode <m>] -p=` with one `{"event":"user",...}` line on stdin. "Ask first" passes no
@@ -22,8 +22,36 @@ pub fn command(
     prompt: &str,
     mode: PermissionMode,
 ) -> CliCommand {
-    let mut args: Vec<String> = vec![
+    build(
+        program,
         format!("--conversation={conversation_id}"),
+        cwd,
+        prompt,
+        mode,
+    )
+}
+
+/// A new conversation (T-011): `agy --model=<id> ...`, run in the chosen folder. The new
+/// conversation id arrives in the `init` line.
+pub fn new_command(
+    program: PathBuf,
+    model: &str,
+    cwd: PathBuf,
+    prompt: &str,
+    mode: PermissionMode,
+) -> CliCommand {
+    build(program, format!("--model={model}"), cwd, prompt, mode)
+}
+
+fn build(
+    program: PathBuf,
+    first: String,
+    cwd: PathBuf,
+    prompt: &str,
+    mode: PermissionMode,
+) -> CliCommand {
+    let mut args: Vec<String> = vec![
+        first,
         "--input-format=stream-json".into(),
         "--output-format=stream-json".into(),
     ];
@@ -49,6 +77,74 @@ pub fn command(
     }
 }
 
+/// One model family from `agy models` (T-011): `gemini-4-neon` with its levels, or a
+/// model with no level variants (`gemini-pro-orchestrator`).
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelFamily {
+    pub id: String,
+    pub label: String,
+    /// Thinking levels on offer, low to high; empty when the model has none.
+    pub efforts: Vec<Effort>,
+}
+
+impl ModelFamily {
+    /// The model id to pass to `--model` for a chosen level.
+    pub fn model_id(&self, effort: Option<Effort>) -> Option<String> {
+        match effort {
+            None if self.efforts.is_empty() => Some(self.id.clone()),
+            Some(e) if self.efforts.contains(&e) => Some(format!("{}-{}", self.id, e.word())),
+            _ => None,
+        }
+    }
+}
+
+/// Parses `agy models` output (`<id>\t<Label>` per line; level variants end in `-low`
+/// and ` (Low)` and so on) into families, in the CLI's order.
+pub fn parse_models(text: &str) -> Vec<ModelFamily> {
+    let mut out: Vec<ModelFamily> = Vec::new();
+    for line in text.lines() {
+        let Some((id, label)) = line.trim().split_once('\t') else {
+            continue;
+        };
+        let (id, label) = (id.trim(), label.trim());
+        if id.is_empty()
+            || !id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.')
+        {
+            continue;
+        }
+        let level = Effort::ALL.into_iter().find(|e| {
+            id.ends_with(&format!("-{}", e.word()))
+                && label
+                    .to_ascii_lowercase()
+                    .ends_with(&format!("({})", e.word()))
+        });
+        let (fid, flabel) = match level {
+            Some(e) => (
+                &id[..id.len() - e.word().len() - 1],
+                label[..label.rfind('(').unwrap_or(label.len())].trim_end(),
+            ),
+            None => (id, label),
+        };
+        match out.iter_mut().find(|f| f.id == fid) {
+            Some(f) => f.efforts.extend(level),
+            None => out.push(ModelFamily {
+                id: fid.to_string(),
+                label: flabel.to_string(),
+                efforts: level.into_iter().collect(),
+            }),
+        }
+    }
+    for f in &mut out {
+        f.efforts
+            .sort_by_key(|e| Effort::ALL.iter().position(|x| x == e));
+        f.efforts.dedup();
+    }
+    out
+}
+
 /// Line parser state: which tool steps were already shown, and output tokens so far.
 #[derive(Debug, Default)]
 pub struct Parser {
@@ -63,9 +159,13 @@ impl Parser {
             return Vec::new();
         };
         match v["event"].as_str() {
-            // agy doesn't name the model in its stream; the chat keeps its own.
+            // agy names the model only for a new conversation; a resumed one keeps its own.
             Some("init") => vec![ProviderEvent::Started {
-                model: String::new(),
+                model: v["init"]["model"].as_str().unwrap_or_default().to_string(),
+                session_id: v["conversation_id"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string(),
             }],
             Some("step_update") => self.step(&v["step_update"]),
             Some("result") => result(&v["result"]),
@@ -168,7 +268,8 @@ mod tests {
             events,
             vec![
                 ProviderEvent::Started {
-                    model: String::new()
+                    model: String::new(),
+                    session_id: "c1".into()
                 },
                 ProviderEvent::Usage(Usage {
                     output_tokens: 40,
@@ -197,6 +298,48 @@ mod tests {
                     response: "PONG".into()
                 },
             ]
+        );
+    }
+
+    #[test]
+    fn new_conversation_reports_its_id_and_model() {
+        let line = r#"{"event":"init","conversation_id":"c9","init":{"cwd":"C:\\x","model":"gemini-4-neon-low","tools":[]}}"#;
+        assert_eq!(
+            Parser::default().line(line),
+            vec![ProviderEvent::Started {
+                model: "gemini-4-neon-low".into(),
+                session_id: "c9".into()
+            }]
+        );
+        let c = new_command(
+            "a".into(),
+            "gemini-4-neon-low",
+            "C:\\x".into(),
+            "hi",
+            PermissionMode::Plan,
+        );
+        assert_eq!(c.args[0], "--model=gemini-4-neon-low");
+    }
+
+    #[test]
+    fn models_group_by_level() {
+        let text = "Fetching available models...\ngemini-4-neon-high\tGemini 4 Neon (High)\ngemini-4-neon-low\tGemini 4 Neon (Low)\ngemini-pro-orchestrator\tOrchestrator (Carbon)\nclaude-opus-5-5-medium\tClaude Opus 5.5 (Medium)\nbad id\tx\n";
+        let m = parse_models(text);
+        assert_eq!(m.len(), 3);
+        assert_eq!(m[0].id, "gemini-4-neon");
+        assert_eq!(m[0].label, "Gemini 4 Neon");
+        assert_eq!(m[0].efforts, vec![Effort::Low, Effort::High]);
+        assert_eq!(m[1].label, "Orchestrator (Carbon)");
+        assert!(m[1].efforts.is_empty());
+        assert_eq!(m[2].id, "claude-opus-5-5");
+        assert_eq!(
+            m[0].model_id(Some(Effort::Low)).as_deref(),
+            Some("gemini-4-neon-low")
+        );
+        assert_eq!(m[0].model_id(Some(Effort::Max)), None);
+        assert_eq!(
+            m[1].model_id(None).as_deref(),
+            Some("gemini-pro-orchestrator")
         );
     }
 

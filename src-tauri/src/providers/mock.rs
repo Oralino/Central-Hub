@@ -38,6 +38,7 @@ impl Provider for MockProvider {
             let mut script = vec![
                 ProviderEvent::Started {
                     model: request.model.clone(),
+                    session_id: String::new(),
                 },
                 ProviderEvent::ToolUse {
                     tool: "read_file".into(),
@@ -98,7 +99,8 @@ mod tests {
         assert_eq!(
             events.first(),
             Some(&ProviderEvent::Started {
-                model: "mock-1".into()
+                model: "mock-1".into(),
+                session_id: String::new()
             })
         );
         let text: String = events
