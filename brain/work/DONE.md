@@ -4,6 +4,12 @@ Closed tickets and releases, newest first. Open work: [TASKS.md](TASKS.md).
 
 - 2026-12-10: [T-019 Git timeout kills only git; interrupted merge not aborted](tickets/done/T-019-git-timeout-job-object.md)
 - 2026-12-10: [T-018 MVP robustness, accessibility and Ollama context window](tickets/done/T-018-mvp-robustness.md)
+- 2026-12-10: [T-017 Small follow-ups and app icon](tickets/done/T-017-polish.md)
+- 2026-12-10: [T-016 Provider adapters and credentials](tickets/done/T-016-providers.md)
+- 2026-12-10: [T-015 Token and cost tracking, quotas, limit guard](tickets/done/T-015-usage-limits.md)
+- 2026-12-10: [T-014 Jobs screen](tickets/done/T-014-jobs-ui.md)
+- 2026-12-10: [T-013 Build jobs: worktrees, orchestrator engine, hub tool loop](tickets/done/T-013-build-jobs.md)
+- 2026-12-10: [T-012 Agent roster editor and app settings store](tickets/done/T-012-roster-settings.md)
 - 2026-12-10: [T-011 Start new Claude Code and Antigravity chats from the hub](tickets/done/T-011-new-chats.md)
 - 2026-12-10: [T-010 Continue Claude Code and Antigravity chats from the hub](tickets/done/T-010-continue-chats.md)
 - 2026-12-10: [T-009 Sidebar import of project folders and chats](tickets/done/T-009-sidebar-chats.md)
