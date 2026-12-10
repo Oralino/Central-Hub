@@ -2,11 +2,12 @@
 
 Owns: stack, layout, modules, data flow, platform facts, known limits. What it must do: [REQUIREMENTS.md](../product/REQUIREMENTS.md). Why each part is built this way: [WALKTHROUGH.md](WALKTHROUGH.md).
 
-Status: scaffolded (T-001). Built: layout shell (`src/`), design tokens, the provider event contract and mock provider (`src-tauri/src/providers/`), and the Extensions tab (T-005: `src-tauri/src/extensions/`, `src/extensions/`). Other modules are placeholders. Update this file as code lands.
+Status: scaffolded (T-001). Built: layout shell (`src/`), design tokens, the provider event contract and mock provider (`src-tauri/src/providers/`), the Extensions tab (T-005: `src-tauri/src/extensions/`, `src/extensions/`), and the sidebar's imported projects and chats (T-009: `src-tauri/src/chats/`, `src/chats/`). Other modules are placeholders. Update this file as code lands.
 
 ## Stack
-- **Tauri 2**: Rust core (`src-tauri/`) plus a web UI (`src/`) rendered by Windows' built-in WebView2. Chosen over Electron for RAM (target: idle hub under ~80 MB).
+- **Tauri 2**: Rust core (`src-tauri/`) plus a web UI (`src/`) rendered by Windows' built-in WebView2. Chosen over Electron for RAM (target: idle hub under 90 MB; was 80 MB until T-009).
 - **UI**: React 19 + TypeScript + Tailwind CSS v4 (`@tailwindcss/vite`; tokens in `src/styles.css` via `@theme`, no `tailwind.config`) + Tabler icons (`@tabler/icons-react`), built with Vite (owner decision 2026-12-09; chosen over Svelte for its library ecosystem and agent familiarity; RAM cost is small since WebView2 dominates).
+- **SQLite reader**: `rusqlite` (bundled) for reading Antigravity's chat index (T-009).
 - **Storage**: TBD (recommended: SQLite via `rusqlite` for jobs, events and usage; JSON files for presets).
 - **Secrets**: Windows Credential Manager (e.g. the `keyring` crate). Never in config files.
 
@@ -20,13 +21,14 @@ src-tauri/src/
   usage/          token and cost accounting
   store/          settings, presets, job history
   extensions/     Extensions tab: scanners, masked previews, config writer, sharing (T-005)
+  chats/          read-only import of other tools' chats for the sidebar (T-009)
 src/              UI: roster editor, job runner, live progress, usage
 ```
 
 ## Built so far
 - `src/styles.css`: DESIGN.md colour tokens as CSS variables for light and `.dark`, mapped to Tailwind colours (`bg-side`, `text-fg-2`, `text-claude` and so on).
 - `src/theme.ts`: follows the Windows theme through `prefers-color-scheme` (WebView2 reports it), toggling `dark` on `<html>`.
-- `src/components/`: `Sidebar`, `ChatView`, `ContextPanel`: static shell, nothing wired to the core yet.
+- `src/components/`: `Sidebar` (Projects and Chats come from `src/chats/ProjectsTree.tsx`, T-009), `ChatView` (an imported chat's history, read-only until T-010), `ContextPanel` (static).
 - `src-tauri/src/providers/mod.rs`: `ProviderEvent` (Started, TextDelta, ToolUse, Usage, Done, Failed, Cancelled; serialised with a `kind` tag for the UI), `Usage`, `TaskRequest`, `RunningTask` (event `Receiver` plus cancel), and the `Provider` trait.
 - `src-tauri/src/providers/mock.rs`: scripted provider on a thread, with tests for streaming, cancel and serialisation.
 - `src-tauri/src/memory.rs`: WebView2 low memory target while the window is minimized (T-006).
@@ -39,6 +41,11 @@ src/              UI: roster editor, job runner, live progress, usage
   - `backups.rs` (T-008): the Backups dialog lists backups per config file. Restore splices back only the top-level keys the hub manages in that file (for `~/.claude.json`, the two MCP maps), so Claude Code's own state isn't rolled back. It runs through the same plan and apply path.
   - `share.rs`: "Available to hub agents on" lives in the hub's own `<app data>/extensions.json` (ids and tool names only). `worker_mcp_config(tool)` builds the `mcpServers` JSON for one worker (for Claude Code, its `--mcp-config` file) from servers shared with that tool and turned on; it never edits another tool's config. The job runner will call it once jobs exist.
   - Commands (`mod.rs`): `list_extensions`, `get_mcp_form`, `plan_change`, `apply_change` (blocking thread, one apply at a time), `discard_plan`, `set_shared`, `reveal_extension`, `list_backups`. Undo records (paths, an FNV-1a fingerprint and a label, no contents) are saved to `<app data>/undo.json`, newest 100. UI contract: `src/extensions/api.ts`; `src/extensions/devMock.ts` stands in for the core when the UI runs in a plain browser (`npm run dev`).
+- **Chats** (T-009), `src-tauri/src/chats/`, read-only:
+  - `claude.rs`: `~/.claude/projects/<enc>/<id>.jsonl` (top level only; `<id>/subagents/` is skipped). Per file it does a head read until the first `cwd` and the first real prompt (cap 1 MB), and a tail read of the last 64 KB for the newest `custom-title`/`ai-title`. Updated time is the file mtime. It caches by (length, mtime). `read_transcript` reads one whole file only when that chat is opened: prompts, assistant text and tool names, newest 300.
+  - `antigravity.rs`: `conversation_summaries` in `~/.gemini/antigravity/` and `~/.gemini/antigravity-cli/`, opened `SQLITE_OPEN_READ_ONLY` (`rusqlite`, bundled). It keeps rows with `nesting_depth = 0`, dedupes by id (newest wins), and takes the folder from the first `workspace_uris` entry, percent-decoded. Transcripts (protobuf in `conversations/<id>.db`) are not read.
+  - `mod.rs`: `build_index` merges folders by lowercase path (Claude Code worktrees count as their repo) and orders folders and chats newest first, with tools in a fixed order. It also has `ChatsState` and the commands `list_chats` and `load_transcript` (both on blocking threads). Codex shows as installed or not, with no scanner yet.
+  - Measured on the owner's PC (2026-12-10, release build): 477 Claude Code sessions (~880 MB) and 12 Antigravity chats in 52 folders. A cold scan took 0.73 s; a cached rescan took 6 ms.
 - Window: 1280x800, minimum 1000x640, native title bar, Tauri's default WebView2 flags. CSP limited to self and Tauri IPC. Bundle target: NSIS installer only.
 
 ## Core design
@@ -65,6 +72,7 @@ src/              UI: roster editor, job runner, live progress, usage
 
 ## Known limits and open questions
 - **Idle RAM** (T-006, release build, empty shell): 79 MB private working set for the whole app visible (7 processes), 66 MB minimized; runs vary by about 2 MB, so it sits right at the 80 MB target. The Rust process is about 4 MB private; the rest is WebView2. Working-set totals (about 350 MB) double-count memory WebView2 shares between processes, so the target uses private working set. Kept: `src-tauri/src/memory.rs` (WebView2 low memory target while minimized). Removed at the owner's request: browser flags that saved 12 MB by turning off WebView2's update checks, sync, crash reporting and pings and running its network service in-process. Rejected: `--disable-gpu`.
+- **Idle RAM after T-009** (2026-12-10, release build, window visible, 3 runs each): `main` at 276a653 measured 79.7–80.2 MB. With the real sidebar it measured 85.5–87.3 MB. About 2.5 MB of that is the Rust process after scanning 477 session files (allocator high-water), and about 3.5 MB is one WebView2 helper process rendering the filled tree. The page's JS heap grew only 0.5 MB. The owner raised the target to 90 MB (2026-12-10).
 - Each Claude Code worker is its own Node process (roughly 150-300 MB while running); worker count drives total RAM more than the hub does.
 - Local models through Claude Code need its prompt to fit their context window; `CLAUDE_CODE_SIMPLE=1` (3 tools) is the fallback for 32K windows, which limits what those workers can do.
 - Codex CLI: confirm flags and auth once installed. The Extensions tab reads Codex's MCP servers but doesn't write them yet.

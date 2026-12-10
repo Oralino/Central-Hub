@@ -47,7 +47,7 @@ Raw-model workers (Ollama, Strata, and any API model) do coding work through a h
 - Hosting or cloud deployment of the hub.
 
 ## Acceptance criteria (MVP)
-- Idle RAM of the whole app (Rust process plus its WebView2 processes; agent processes excluded) under 80 MB private working set with the window visible, measured with `scripts/measure-ram.ps1`. Owner decision 2026-12-09 (T-006). Measured: 79 MB visible, 66 MB minimized, with WebView2's own background features kept on (owner decision); runs vary by about 2 MB.
+- Idle RAM of the whole app (Rust process plus its WebView2 processes; agent processes excluded) under 90 MB private working set with the window visible, measured with `scripts/measure-ram.ps1`. Owner decision 2026-12-09 (T-006): 80 MB; raised to 90 MB on 2026-12-10 when the real sidebar (T-009) brought it to 85–87 MB. Measured: 79 MB visible, 66 MB minimized, with WebView2's own background features kept on (owner decision); runs vary by about 2 MB.
 - A job with an orchestrator plus at least two workers of different providers completes on a test repo, leaving a reviewable job branch and no orphaned processes.
 - Cancelling a job stops every agent process it started.
 - API keys never appear in files, logs or the UI.

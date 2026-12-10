@@ -1,0 +1,559 @@
+//! Fixture tests for the chat scanners and grouping (T-009). Each test builds a fake home.
+
+use std::fs;
+use std::path::Path;
+
+use super::claude::{ClaudeScanner, HEAD_CAP, LINE_CAP, TAIL_BYTES, read_transcript, shorten};
+use super::model::{Role, Tool};
+use super::*;
+
+fn home() -> tempfile::TempDir {
+    tempfile::tempdir().unwrap()
+}
+
+fn session(home: &Path, project: &str, id: &str, lines: &[String]) -> std::path::PathBuf {
+    let dir = home.join(".claude").join("projects").join(project);
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(format!("{id}.jsonl"));
+    fs::write(&path, lines.join("\n") + "\n").unwrap();
+    path
+}
+
+fn user(cwd: &str, text: &str) -> String {
+    serde_json::json!({"type":"user","cwd":cwd,"sessionId":"s","message":{"role":"user","content":text}})
+        .to_string()
+}
+
+fn assistant(cwd: &str, parts: serde_json::Value) -> String {
+    serde_json::json!({"type":"assistant","cwd":cwd,"message":{"role":"assistant","content":parts}})
+        .to_string()
+}
+
+fn custom_title(t: &str) -> String {
+    serde_json::json!({"type":"custom-title","customTitle":t,"sessionId":"s"}).to_string()
+}
+
+fn ai_title(t: &str) -> String {
+    serde_json::json!({"type":"ai-title","aiTitle":t,"sessionId":"s"}).to_string()
+}
+
+const CWD: &str = "C:\\Code\\App";
+
+#[test]
+fn newest_custom_title_wins_over_ai_title_and_prompt() {
+    let h = home();
+    session(
+        h.path(),
+        "C--Code-App",
+        "a1",
+        &[
+            r#"{"type":"queue-operation"}"#.into(),
+            user(CWD, "build the thing"),
+            ai_title("AI name"),
+            custom_title("Old name"),
+            custom_title("New name"),
+        ],
+    );
+    let chats = ClaudeScanner::default().scan(&h.path().join(".claude/projects"));
+    assert_eq!(chats.len(), 1);
+    assert_eq!(chats[0].title, "New name");
+    assert_eq!(chats[0].folder.as_deref(), Some(CWD));
+    assert_eq!(chats[0].tool, Tool::ClaudeCode);
+    assert!(chats[0].updated_ms > 0);
+}
+
+#[test]
+fn ai_title_used_when_no_custom_title() {
+    let h = home();
+    session(
+        h.path(),
+        "p",
+        "a1",
+        &[user(CWD, "hello"), ai_title("Named by AI")],
+    );
+    let chats = ClaudeScanner::default().scan(&h.path().join(".claude/projects"));
+    assert_eq!(chats[0].title, "Named by AI");
+}
+
+#[test]
+fn falls_back_to_first_real_prompt_skipping_meta_commands_and_tool_results() {
+    let h = home();
+    let meta = serde_json::json!({"type":"user","isMeta":true,"cwd":CWD,"message":{"content":"meta text"}}).to_string();
+    let command = user(CWD, "<command-name>/clear</command-name>");
+    let tool_result = serde_json::json!({"type":"user","cwd":CWD,"message":{"content":[{"type":"tool_result","content":"x"}]}}).to_string();
+    let side =
+        serde_json::json!({"type":"user","isSidechain":true,"cwd":CWD,"message":{"content":"sub"}})
+            .to_string();
+    let long = format!("Fix   the\nlogin {}", "word ".repeat(40));
+    session(
+        h.path(),
+        "p",
+        "a1",
+        &[meta, command, tool_result, side, user(CWD, &long)],
+    );
+    let chats = ClaudeScanner::default().scan(&h.path().join(".claude/projects"));
+    assert!(chats[0].title.starts_with("Fix the login word"));
+    assert!(chats[0].title.ends_with('…'));
+    assert!(chats[0].title.chars().count() <= 60);
+}
+
+#[test]
+fn prompt_from_text_parts_array() {
+    let h = home();
+    let line = serde_json::json!({"type":"user","cwd":CWD,"message":{"content":[{"type":"text","text":"from parts"}]}}).to_string();
+    session(h.path(), "p", "a1", &[line]);
+    let chats = ClaudeScanner::default().scan(&h.path().join(".claude/projects"));
+    assert_eq!(chats[0].title, "from parts");
+}
+
+#[test]
+fn no_title_no_prompt_no_cwd_is_untitled_and_loose() {
+    let h = home();
+    session(h.path(), "p", "a1", &[r#"{"type":"summary"}"#.into()]);
+    let chats = ClaudeScanner::default().scan(&h.path().join(".claude/projects"));
+    assert_eq!(chats[0].title, "Untitled chat");
+    assert_eq!(chats[0].folder, None);
+}
+
+#[test]
+fn cwd_found_after_a_huge_early_line() {
+    let h = home();
+    let big =
+        serde_json::json!({"type":"file-history-snapshot","blob":"x".repeat(300_000)}).to_string();
+    session(h.path(), "p", "a1", &[big, user(CWD, "after big")]);
+    let chats = ClaudeScanner::default().scan(&h.path().join(".claude/projects"));
+    assert_eq!(chats[0].folder.as_deref(), Some(CWD));
+    assert_eq!(chats[0].title, "after big");
+}
+
+#[test]
+fn head_read_stops_at_the_cap() {
+    let h = home();
+    let filler = serde_json::json!({"type":"x","blob":"y".repeat(HEAD_CAP as usize)}).to_string();
+    session(h.path(), "p", "a1", &[filler, user(CWD, "too late")]);
+    let chats = ClaudeScanner::default().scan(&h.path().join(".claude/projects"));
+    assert_eq!(chats[0].folder, None);
+}
+
+#[test]
+fn title_only_looked_for_in_the_tail() {
+    let h = home();
+    let filler: Vec<String> = (0..(TAIL_BYTES as usize / 100 + 50))
+        .map(|i| serde_json::json!({"type":"progress","n":i,"pad":"z".repeat(90)}).to_string())
+        .collect();
+    let mut lines = vec![user(CWD, "first prompt"), custom_title("Early title")];
+    lines.extend(filler);
+    session(h.path(), "p", "a1", &lines);
+    let chats = ClaudeScanner::default().scan(&h.path().join(".claude/projects"));
+    // An early title past the 64 KB tail is not read; the prompt is the fallback.
+    assert_eq!(chats[0].title, "first prompt");
+}
+
+#[test]
+fn subagent_files_and_other_files_are_skipped() {
+    let h = home();
+    let p = session(h.path(), "p", "a1", &[user(CWD, "main")]);
+    let sub = p.parent().unwrap().join("a1").join("subagents");
+    fs::create_dir_all(&sub).unwrap();
+    fs::write(sub.join("agent-1.jsonl"), user(CWD, "sub") + "\n").unwrap();
+    fs::write(p.parent().unwrap().join("notes.txt"), "x").unwrap();
+    let chats = ClaudeScanner::default().scan(&h.path().join(".claude/projects"));
+    assert_eq!(chats.len(), 1);
+}
+
+#[test]
+fn rescan_reads_only_changed_files() {
+    let h = home();
+    let projects = h.path().join(".claude/projects");
+    session(h.path(), "p", "a1", &[user(CWD, "one")]);
+    let p2 = session(h.path(), "p", "a2", &[user(CWD, "two")]);
+    let mut scanner = ClaudeScanner::default();
+    assert_eq!(scanner.scan(&projects).len(), 2);
+    assert_eq!(scanner.last_reads, 2);
+    assert_eq!(scanner.scan(&projects).len(), 2);
+    assert_eq!(scanner.last_reads, 0);
+    fs::write(
+        &p2,
+        [user(CWD, "two"), custom_title("Renamed")].join("\n") + "\n",
+    )
+    .unwrap();
+    let chats = scanner.scan(&projects);
+    assert_eq!(scanner.last_reads, 1);
+    assert!(chats.iter().any(|c| c.title == "Renamed"));
+    fs::remove_file(&p2).unwrap();
+    assert_eq!(scanner.scan(&projects).len(), 1);
+    assert!(scanner.path_of("a2").is_none());
+}
+
+#[test]
+fn missing_projects_folder_gives_no_chats() {
+    let h = home();
+    assert!(
+        ClaudeScanner::default()
+            .scan(&h.path().join(".claude/projects"))
+            .is_empty()
+    );
+}
+
+#[test]
+fn transcript_keeps_prompts_text_and_tool_names_and_joins_assistant_blocks() {
+    let h = home();
+    let p = session(
+        h.path(),
+        "p",
+        "a1",
+        &[
+            user(CWD, "<system-reminder>skip</system-reminder>"),
+            user(CWD, "question"),
+            assistant(CWD, serde_json::json!([{"type":"thinking","thinking":"hidden"}])),
+            assistant(CWD, serde_json::json!([{"type":"text","text":"part one"}])),
+            assistant(CWD, serde_json::json!([{"type":"text","text":"part two"}])),
+            assistant(CWD, serde_json::json!([{"type":"tool_use","name":"Bash","input":{"command":"secret"}}])),
+            serde_json::json!({"type":"user","cwd":CWD,"message":{"content":[{"type":"tool_result","content":"output"}]}}).to_string(),
+            assistant(CWD, serde_json::json!([{"type":"text","text":"done"}])),
+            custom_title("T"),
+        ],
+    );
+    let (msgs, truncated) = read_transcript(&p).unwrap();
+    assert!(!truncated);
+    let got: Vec<(Role, &str)> = msgs.iter().map(|m| (m.role, m.text.as_str())).collect();
+    assert_eq!(
+        got,
+        vec![
+            (Role::User, "question"),
+            (Role::Assistant, "part one\n\npart two"),
+            (Role::Tool, "Bash"),
+            (Role::Assistant, "done"),
+        ]
+    );
+}
+
+#[test]
+fn transcript_keeps_only_the_newest_messages() {
+    let h = home();
+    let lines: Vec<String> = (0..(claude::TRANSCRIPT_KEEP + 5))
+        .map(|i| user(CWD, &format!("q{i}")))
+        .collect();
+    let p = session(h.path(), "p", "a1", &lines);
+    let (msgs, truncated) = read_transcript(&p).unwrap();
+    assert!(truncated);
+    assert_eq!(msgs.len(), claude::TRANSCRIPT_KEEP);
+    assert_eq!(
+        msgs.last().unwrap().text,
+        format!("q{}", claude::TRANSCRIPT_KEEP + 4)
+    );
+}
+
+#[test]
+fn shorten_collapses_whitespace_and_cuts() {
+    assert_eq!(shorten("  a \n b  ", 10), "a b");
+    assert_eq!(shorten("abcdefghij", 5), "abcd…");
+}
+
+#[test]
+fn prompt_starting_with_angle_bracket_is_kept_but_wrappers_are_not() {
+    let h = home();
+    session(
+        h.path(),
+        "p",
+        "a1",
+        &[
+            user(CWD, "<system-reminder>x</system-reminder>"),
+            user(CWD, "<div> is misaligned"),
+        ],
+    );
+    let chats = ClaudeScanner::default().scan(&h.path().join(".claude/projects"));
+    assert_eq!(chats[0].title, "<div> is misaligned");
+}
+
+#[test]
+fn same_session_in_two_folders_is_listed_once() {
+    let h = home();
+    let old = session(h.path(), "p1", "dup", &[user(CWD, "old copy")]);
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    session(h.path(), "p2", "dup", &[user("C:\\New", "new copy")]);
+    let _ = old;
+    let mut scanner = ClaudeScanner::default();
+    let chats = scanner.scan(&h.path().join(".claude/projects"));
+    assert_eq!(chats.len(), 1);
+    assert_eq!(chats[0].title, "new copy");
+    assert!(
+        scanner
+            .path_of("dup")
+            .unwrap()
+            .to_string_lossy()
+            .contains("p2")
+    );
+}
+
+#[test]
+fn title_line_starting_exactly_at_the_tail_window_is_read() {
+    let h = home();
+    let title = custom_title("Edge title");
+    let filler_len = TAIL_BYTES as usize - title.len() - 1; // title + its newline fill the window
+    let filler = format!("{{\"type\":\"x\",\"p\":\"{}\"}}", "q".repeat(filler_len));
+    let p = session(h.path(), "p", "a1", &[user(CWD, "prompt"), filler]);
+    // Append the title so it begins exactly TAIL_BYTES before the end.
+    let mut bytes = fs::read(&p).unwrap();
+    bytes.extend_from_slice(title.as_bytes());
+    bytes.push(b'\n');
+    fs::write(&p, &bytes).unwrap();
+    let chats = ClaudeScanner::default().scan(&h.path().join(".claude/projects"));
+    assert_eq!(chats[0].title, "Edge title");
+}
+
+#[test]
+fn long_lines_are_skipped_in_the_head_read() {
+    let h = home();
+    let big = user("C:\\Big", &"b".repeat(LINE_CAP + 10));
+    session(h.path(), "p", "a1", &[big, user(CWD, "small")]);
+    let chats = ClaudeScanner::default().scan(&h.path().join(".claude/projects"));
+    assert_eq!(chats[0].folder.as_deref(), Some(CWD));
+    assert_eq!(chats[0].title, "small");
+}
+
+// ---- Antigravity ----
+
+fn agy_db(path: &Path, rows: &[(&str, &str, &str, &str, &str, i64)]) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let conn = rusqlite::Connection::open(path).unwrap();
+    conn.execute_batch(
+        "CREATE TABLE conversation_summaries (conversation_id text PRIMARY KEY, title text NOT NULL DEFAULT '', \
+         preview text NOT NULL DEFAULT '', step_count integer NOT NULL DEFAULT 0, last_modified_time datetime NOT NULL, \
+         workspace_uris text NOT NULL, status text NOT NULL DEFAULT '', nesting_depth integer NOT NULL DEFAULT 0);",
+    )
+    .unwrap();
+    for (id, title, preview, time, ws, depth) in rows {
+        conn.execute(
+            "INSERT INTO conversation_summaries (conversation_id, title, preview, last_modified_time, workspace_uris, nesting_depth) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            rusqlite::params![id, title, preview, time, ws, depth],
+        )
+        .unwrap();
+    }
+}
+
+#[test]
+fn antigravity_reads_both_dbs_dedupes_and_skips_subagents() {
+    let h = home();
+    let roots = Roots::new(h.path().to_path_buf());
+    agy_db(
+        &roots.agy_app_db(),
+        &[
+            (
+                "c1",
+                "Shared chat",
+                "",
+                "2026-11-30 04:17:05.1071503+00:00",
+                r#"["file:///c%3A/Code/App"]"#,
+                0,
+            ),
+            (
+                "c2",
+                "Sub agent",
+                "",
+                "2026-12-01 00:00:00+00:00",
+                r#"["file:///c%3A/Code/App"]"#,
+                1,
+            ),
+            (
+                "c3",
+                "",
+                "preview text here",
+                "2026-12-02 00:00:00+00:00",
+                "",
+                0,
+            ),
+        ],
+    );
+    agy_db(
+        &roots.agy_cli_db(),
+        &[(
+            "c1",
+            "Shared chat newer",
+            "",
+            "2026-12-03 10:00:00+00:00",
+            r#"["file:///c%3A/Code/App/"]"#,
+            0,
+        )],
+    );
+    // A row whose time and title were stored as integers still counts.
+    rusqlite::Connection::open(roots.agy_app_db())
+        .unwrap()
+        .execute(
+            "INSERT INTO conversation_summaries (conversation_id, title, last_modified_time, workspace_uris) VALUES ('c4', 42, 0, '[]')",
+            [],
+        )
+        .unwrap();
+    let mut warnings = Vec::new();
+    let mut chats = antigravity::scan(&[&roots.agy_app_db(), &roots.agy_cli_db()], &mut warnings);
+    chats.sort_by(|a, b| a.id.cmp(&b.id));
+    assert!(warnings.is_empty());
+    assert_eq!(chats.len(), 3);
+    assert_eq!(chats[0].title, "Shared chat newer");
+    assert_eq!(chats[2].title, "42");
+    assert_eq!(chats[0].folder.as_deref(), Some("C:\\Code\\App"));
+    assert_eq!(chats[1].title, "preview text here");
+    assert_eq!(chats[1].folder, None);
+}
+
+#[test]
+fn antigravity_bad_db_is_a_warning() {
+    let h = home();
+    let roots = Roots::new(h.path().to_path_buf());
+    fs::create_dir_all(roots.agy_app_db().parent().unwrap()).unwrap();
+    fs::write(roots.agy_app_db(), "not a database").unwrap();
+    let mut warnings = Vec::new();
+    let chats = antigravity::scan(&[&roots.agy_app_db(), &roots.agy_cli_db()], &mut warnings);
+    assert!(chats.is_empty());
+    assert_eq!(warnings.len(), 1);
+}
+
+#[test]
+fn time_and_uri_parsing() {
+    assert_eq!(
+        antigravity::parse_time("1970-01-01 00:00:01+00:00"),
+        Some(1000)
+    );
+    assert_eq!(
+        antigravity::parse_time("1970-01-01T01:00:00.5+01:00"),
+        Some(500)
+    );
+    assert_eq!(
+        antigravity::parse_time("2000-03-01T00:00:00Z"),
+        Some(951_868_800_000)
+    );
+    assert_eq!(antigravity::parse_time("garbage"), None);
+    assert_eq!(
+        antigravity::first_workspace(r#"["file:///c%3A/Users/me/My%20App"]"#).as_deref(),
+        Some("C:\\Users\\me\\My App")
+    );
+    assert_eq!(antigravity::first_workspace(""), None);
+    assert_eq!(
+        antigravity::first_workspace(r#"["file:///c%3A/odd%zzname"]"#).as_deref(),
+        Some("C:\\odd%zzname")
+    );
+    assert_eq!(
+        antigravity::first_workspace(r#"["file://server/share/proj"]"#).as_deref(),
+        Some("\\\\server\\share\\proj")
+    );
+    assert_eq!(antigravity::first_workspace("[]"), None);
+}
+
+// ---- Index ----
+
+fn chat(tool: Tool, id: &str, folder: Option<&str>, t: u64) -> ChatSummary {
+    ChatSummary {
+        tool,
+        id: id.into(),
+        title: id.into(),
+        folder: folder.map(Into::into),
+        updated_ms: t,
+    }
+}
+
+#[test]
+fn index_merges_folders_across_tools_and_sorts() {
+    let chats = vec![
+        chat(Tool::Antigravity, "g1", Some("C:\\Code\\App\\"), 50),
+        chat(Tool::Antigravity, "g0", Some("c:\\code\\app"), 1),
+        chat(Tool::ClaudeCode, "k1", Some("C:\\Code\\App"), 10),
+        chat(
+            Tool::ClaudeCode,
+            "k2",
+            Some("C:\\Code\\App\\.claude\\worktrees\\x"),
+            30,
+        ),
+        chat(Tool::ClaudeCode, "k3", Some("C:\\Other"), 100),
+        chat(Tool::Antigravity, "g2", None, 5),
+    ];
+    let idx = build_index(chats, vec![], vec![]);
+    assert_eq!(idx.folders.len(), 2);
+    assert_eq!(idx.folders[0].path, "C:\\Other");
+    let app = &idx.folders[1];
+    assert_eq!(app.name, "App");
+    assert_eq!(app.updated_ms, 50);
+    let tools: Vec<Tool> = app.tools.iter().map(|g| g.tool).collect();
+    assert_eq!(tools, vec![Tool::ClaudeCode, Tool::Antigravity]);
+    let claude_ids: Vec<&str> = app.tools[0].chats.iter().map(|c| c.id.as_str()).collect();
+    assert_eq!(claude_ids, vec!["k2", "k1"]);
+    // The worktree chat keeps its own folder for resuming.
+    assert!(
+        app.tools[0].chats[0]
+            .folder
+            .as_deref()
+            .unwrap()
+            .ends_with("worktrees\\x")
+    );
+    assert_eq!(idx.loose.len(), 1);
+}
+
+#[test]
+fn state_lists_and_opens_transcripts_and_reports_codex_missing() {
+    let h = home();
+    session(
+        h.path(),
+        "p",
+        "a1",
+        &[
+            user(CWD, "hi"),
+            assistant(CWD, serde_json::json!([{"type":"text","text":"hello"}])),
+        ],
+    );
+    let roots = Roots::new(h.path().to_path_buf());
+    agy_db(
+        &roots.agy_app_db(),
+        &[("g1", "Agy chat", "", "2026-12-01 00:00:00+00:00", "", 0)],
+    );
+    let state = ChatsState::new(roots);
+    let idx = state.list();
+    let codex = idx.tools.iter().find(|t| t.tool == Tool::Codex).unwrap();
+    assert!(!codex.installed);
+    assert!(
+        idx.tools
+            .iter()
+            .find(|t| t.tool == Tool::Antigravity)
+            .unwrap()
+            .installed
+    );
+    let t = state.transcript(Tool::ClaudeCode, "a1").unwrap();
+    assert!(t.history_available);
+    assert_eq!(t.messages.len(), 2);
+    let g = state.transcript(Tool::Antigravity, "g1").unwrap();
+    assert!(!g.history_available);
+    assert_eq!(g.title, "Agy chat");
+    assert!(state.transcript(Tool::ClaudeCode, "nope").is_err());
+}
+
+/// Timing on the real home folder; prints counts and milliseconds only, never titles.
+/// Run with `cargo test --release real_home_timing -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn real_home_timing() {
+    let state = ChatsState::new(Roots::from_env().unwrap());
+    let t = std::time::Instant::now();
+    let idx = state.list();
+    let cold = t.elapsed();
+    let t = std::time::Instant::now();
+    let idx2 = state.list();
+    let warm = t.elapsed();
+    let chats: usize = idx
+        .folders
+        .iter()
+        .flat_map(|f| &f.tools)
+        .map(|g| g.chats.len())
+        .sum();
+    println!(
+        "folders {} chats-in-folders {} loose {} tools {:?} warnings {} | cold {:?} warm {:?} (same {})",
+        idx.folders.len(),
+        chats,
+        idx.loose.len(),
+        idx.tools
+            .iter()
+            .map(|t| (t.tool.key(), t.installed, t.chats))
+            .collect::<Vec<_>>(),
+        idx.warnings.len(),
+        cold,
+        warm,
+        idx2.folders.len() == idx.folders.len()
+    );
+}

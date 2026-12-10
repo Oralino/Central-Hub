@@ -73,7 +73,13 @@ Window minimum 1000 x 640.
 ```
 | sidebar 240px | main (flex) ...................... | context panel 260px |
 ```
-- **Sidebar** (`surface-side`, right hairline): app name; New chat (outlined); nav items Jobs (with running count badge), Roster, Extensions, Usage; **Projects** heading with a new-project icon button, then collapsible project folders, each holding its chats; **Chats** heading for loose chats; Settings pinned to the bottom. A chat whose job is running shows an `accent` dot. Projects remember open/closed state.
+- **Sidebar** (`surface-side`, right hairline): app name; New chat (outlined); nav items Jobs (with running count badge), Roster, Extensions, Usage; **Projects** heading with a Refresh icon button, then the project tree (T-009, layout approved by the owner 2026-12-09):
+  - Level 1, folders: every folder found in Claude Code and Antigravity history, merged across tools and newest activity first. Each row has a chevron, a folder icon (open/closed) and the last path segment, with the full path as a tooltip. The first 8 are shown, then "Show N more folders" (10 at a time, muted).
+  - Level 2, tools: one row per tool with chats in that folder, in the order Claude Code, Antigravity, Codex. Each row has a 7px provider-colour dot, the tool name, and a muted count on the right. Tools with no chats there are left out. A muted "Hub chats" row appears once the hub has its own chats.
+  - Level 3, chats: the 3 newest titles, then "Show more" (10 at a time, muted).
+  - Open and closed folders and tool rows are remembered (`localStorage`). With nothing saved, the newest folder starts open. The selected chat gets `fill-selected`. Toggle rows carry `aria-expanded`.
+
+  The **Chats** heading lists chats that have no folder, each with its provider dot. Read warnings show as small `warning` notes under the tree. The tree scrolls on its own; Settings pinned to the bottom. A chat whose job is running shows an `accent` dot. Projects remember open/closed state.
 - **Main**: header bar 44px with breadcrumb `project / chat title` (project part in `text-muted`) and a `…` menu for project settings.
 - **Context panel** (`surface-side`, left hairline): only on chat screens. Shows the project's folder path and instruction files found; the job team (agents with status dot, current task) and the latest log lines while a job runs. Collapsible; collapses automatically below 1200px window width.
 

@@ -45,7 +45,7 @@ Opus diagnoses and designs, plus `code-reviewer` and `qa-checker`, whatever the 
 `design-advisor` applies (UI project). Every UI design step (new screen, layout change, DESIGN.md direction) shows the owner a visual UI mockup before anything is built.
 
 ### Release checks
-Besides lint, tests and build: a secret scan of the repo and bundle; a packaged-app smoke test (`tauri build`, launch, run a job on the mock provider); idle RAM of the whole app under 80 MB private working set with the window visible (`scripts/measure-ram.ps1` after `npm run tauri build`).
+Besides lint, tests and build: a secret scan of the repo and bundle; a packaged-app smoke test (`tauri build`, launch, run a job on the mock provider); idle RAM of the whole app under 90 MB private working set (raised from 80 MB by the owner on 2026-12-10, T-009) with the window visible (`scripts/measure-ram.ps1` after `npm run tauri build`).
 
 ## Git workflow
 - `main` plus feature branches (`feat/T-012-name`, `fix/T-013-name`); every change reaches `main` through a pull request on https://github.com/Oralino/Central-Hub (public).

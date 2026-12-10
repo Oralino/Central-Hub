@@ -61,6 +61,24 @@ impl Roots {
     pub fn agy_exe(&self) -> PathBuf {
         self.home.join(".gemini").join("bin").join("agy.exe")
     }
+    /// Claude Code session history, one folder per project (T-009).
+    pub fn claude_projects(&self) -> PathBuf {
+        self.claude_dir().join("projects")
+    }
+    /// Antigravity app's chat index (T-009).
+    pub fn agy_app_db(&self) -> PathBuf {
+        self.home
+            .join(".gemini")
+            .join("antigravity")
+            .join("conversation_summaries.db")
+    }
+    /// The `agy` CLI keeps its own chat index (T-009).
+    pub fn agy_cli_db(&self) -> PathBuf {
+        self.home
+            .join(".gemini")
+            .join("antigravity-cli")
+            .join("conversation_summaries.db")
+    }
     pub fn codex_dir(&self) -> PathBuf {
         self.home.join(".codex")
     }

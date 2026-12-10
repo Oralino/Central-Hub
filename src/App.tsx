@@ -3,21 +3,24 @@ import Sidebar, { type View } from "./components/Sidebar";
 import ChatView from "./components/ChatView";
 import ContextPanel from "./components/ContextPanel";
 import ExtensionsView from "./extensions/ExtensionsView";
+import type { ChatSummary } from "./chats/api";
 
 // App shell from DESIGN.md "Layout": sidebar 240px | main | context panel 260px.
 // The context panel hides below 1200px window width and on the Extensions view.
 export default function App() {
   const [view, setView] = useState<View>("chat");
+  // The imported chat open in the chat view (T-009); null is a new hub chat.
+  const [chat, setChat] = useState<ChatSummary | null>(null);
   const cols =
     view === "chat"
       ? "grid-cols-[240px_minmax(0,1fr)] min-[1200px]:grid-cols-[240px_minmax(0,1fr)_260px]"
       : "grid-cols-[240px_minmax(0,1fr)]";
   return (
     <div className={`grid h-full grid-rows-1 ${cols}`}>
-      <Sidebar view={view} onView={setView} />
+      <Sidebar view={view} onView={setView} selected={chat} onSelect={setChat} />
       {view === "chat" ? (
         <>
-          <ChatView />
+          <ChatView chat={chat} />
           <ContextPanel />
         </>
       ) : (
