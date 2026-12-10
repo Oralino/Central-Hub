@@ -27,7 +27,7 @@ Raw-model workers (Ollama, Strata, and any API model) do coding work through a h
 1. **Agent roster editor**: add/remove agents; per agent pick provider, model, effort, role, harness and count; save rosters as presets.
 2. **Run a build job**: give a goal and a target project folder; the orchestrator plans, assigns tasks to workers, reviews results and merges them.
 3. **Live progress view**: per-agent status, logs and the task board while a job runs; cancel a job or one agent.
-4. **Token/cost tracking**: usage per agent and per job; plan-based vs API-billed cost shown apart.
+4. **Token/cost tracking**: usage per agent and per job; plan-based vs API-billed cost shown apart. Shows how much of each provider's 5-hour and weekly quota is left (Claude Code plan, Antigravity's Gemini and Claude/GPT pools, and any other provider that reports one).
 
 5. **Extensions tab** (T-005): MCP servers, plugins/mods, skills and agents from Claude Code, Antigravity and Codex in one tab, with full management (add, edit, remove, turn on/off, install), each write previewed and backed up; per-extension sharing with hub agents on other tools; claude.ai connectors shown read-only. (Owner decisions 2026-12-09.)
 
@@ -40,6 +40,9 @@ Raw-model workers (Ollama, Strata, and any API model) do coding work through a h
 - OpenAI/Codex included as an optional provider.
 - Every UI design step gets a visual mockup shown to the owner first.
 - App name: Central Hub. Repo: https://github.com/Oralino/Central-Hub (public).
+
+## Owner decisions (2026-12-10)
+- **Cost and token limits:** no limit by default, the same as Claude Code and Antigravity, which only stop at the account's 5-hour and weekly quotas. The hub shows how much of each quota is left. The owner can set a limit in Settings if they want one (for Claude Code it maps to `--max-budget-usd`). The hub keeps its own guard that stops a run with no output for 30 minutes.
 
 ## Out of scope (for now)
 - Mac/Linux.
@@ -54,5 +57,4 @@ Raw-model workers (Ollama, Strata, and any API model) do coding work through a h
 - Usage totals per job match the providers' reported token counts.
 
 ## TBD
-- Default cost/token limits per job.
 - Whether `AGENTS.md` (Codex convention) is passed to non-Claude workers, and how.
