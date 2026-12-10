@@ -52,7 +52,7 @@ Add a section when a ticket closes with a decision worth explaining.
 
 **Likely questions.**
 - *Does the hub change other tools' history?* No. Both scanners only read, and the SQLite files are opened with `SQLITE_OPEN_READ_ONLY`.
-- *Why not watch the folders for changes?* A file watcher costs RAM and handles all the time, against a 90 MB budget. A cached rescan takes milliseconds, so Refresh (and later, rescanning on focus) is cheaper.
+- *Why not watch the folders for changes?* A file watcher costs RAM and handles all the time, against the idle RAM budget. A cached rescan takes milliseconds, so Refresh (and later, rescanning on focus) is cheaper.
 - *Where does Codex fit?* `ChatsState::list` has the slot. Codex keeps sessions in `~/.codex/sessions/`; it isn't installed here, so it shows as not installed and has no scanner yet.
 
 ## Continuing a chat from the hub (T-010)
@@ -80,3 +80,25 @@ Add a section when a ticket closes with a decision worth explaining.
 - *Can a reply leave processes behind?* No: every run is in its own kill-on-close job, terminated on Stop, after exit, and when the hub dies. `process.rs` tests start a grandchild that holds the output pipe and check that Stop and dropping the job both end it; the real-CLI smoke test (`cargo test real_cli_smoke -- --ignored`) checks Stop on both CLIs.
 - *Why one process per reply instead of a long-lived session?* Simpler lifecycle and no idle processes eating RAM between replies; the cost is the CLI's start-up per reply.
 - *Can the hub's turns break the chat in the tool?* No more than replying in the tool itself: the CLI writes the turns, not the hub.
+
+## Starting a chat from the hub (T-011)
+**What it is for.** Make "New chat" start a real Claude Code or Antigravity conversation in a project folder the owner picks, stream its first reply, and turn into an ordinary continued chat (T-010) in the sidebar and chat view. Core: `src-tauri/src/chats/runs.rs`, `providers/claude_cli.rs`, `providers/antigravity.rs`, `lib.rs`. UI: `src/components/NewChatControls.tsx`, `src/components/ChatView.tsx`, `src/chats/liveRuns.ts`, `src/chats/ProjectsTree.tsx`, `src/App.tsx`.
+
+**How it connects.** `useNewChatPicks` loads `list_models` once per session (retrying on menu open if `antigravityError` occurred) and saves the owner's picks (`hub.newChat` in `localStorage`). Sending calls `startNewChat`, which allocates a temporary `new:N` key in `liveRuns.ts` and invokes `start_chat(tool, model, effort, folder, prompt, mode)`. When the CLI emits `ProviderEvent::Started` with its new `session_id`, `launch` fills in `Run.chat_id`, and `adopt` moves the live state from `new:N` to `<tool>:<session_id>` and notifies `ChatView` via `onNewChat(oldKey, chat)`. `ChatView` opens the adopted chat only if the owner is still watching `oldKey`. When the reply ends, `launch` rescans `ChatsState` (waiting for child exit if the file/DB hasn't flushed yet) before emitting the final event and `chats-changed`, so `ChatView` can load the transcript and `ProjectsTree` shows the new chat.
+
+**Decisions.**
+- *Claude Code CLI aliases instead of versioned IDs.* `fable`, `opus`, `sonnet`, and `haiku` always resolve to the latest model in Claude Code (`--model <alias> --effort <level>`), avoiding stale hardcoded version strings.
+- *Antigravity models from `agy models`, grouped into families.* `parse_models` collapses `-low`/`-medium`/`-high`/`-xhigh` variants into one `ModelFamily` with selectable `efforts` (`model_id` maps `(family, effort)` back to the exact `--model` flag). The result is cached in `ChatRuns::agy_models`; transient CLI failures aren't cached on either side so reopening the Model menu retries.
+- *Temporary `new:N` key and conditional adoption.* A new chat has no id until the CLI prints its `init` line, so `liveRuns.ts` streams under `new:N` and re-keys in place on `Started`. `ChatView` matches `pendingKeyRef.current === oldKey` before calling `onOpenChat`, so switching to another chat or Extensions mid-boot never hijacks the screen.
+- *Hold `loadTranscript` until `doneCount > 0`.* `ChatView` sets `waitingForNew = !!chat?.isNew && live.doneCount === 0` (rather than `running`), so stopping or failing a brand-new chat keeps its `Stopped`/`Failed` line visible instead of triggering a transcript load that wipes live items or fails with "not in the list".
+- *Rescan before the terminal event, with an exit fallback.* `launch` rescans `ChatsState` when `Done` arrives; if the new `session_id` isn't in the index yet (e.g. a CLI that flushes on exit), it holds `Done` until the process exits and rescans again before emitting `Done` and `chats-changed`.
+- *Validate folder and model server-side.* `plan_new` checks that `folder` is an existing absolute directory (`tauri-plugin-dialog` only returns user-picked paths, with `dialog:allow-open` in capabilities) and checks `model`/`effort` against the catalog so UI input can never inject CLI flags.
+- *No-limit RAM ceiling raised to 200 MB (owner, 2026-12-10).* Loading `list_models` eagerly at startup measured 87.1–90.9 MB; the owner kept eager loading and raised the idle RAM target from 90 MB to 200 MB.
+
+**Gotchas.**
+- `Run.cancel` starts as `None` while `process::start` runs outside the `runs` mutex; if `cancel_chat_run` arrives during spawn, `cancel_requested` is recorded and `cancel()` runs as soon as `process::start` returns.
+- `useNewChatPicks` stores `effort: null` for zero-effort Antigravity models (e.g. `gemini-pro-orchestrator`); `savedPicks()` preserves `null` instead of coercing it to `"medium"`, and `family` gates Claude Code models on `claudeInstalled`.
+
+**Likely questions.**
+- *Can a quick follow-up or duplicate run collide before the new chat finishes?* `launch` updates `Run.chat_id` to `session_id` as soon as `Started` arrives, so the busy check covers it once indexed, and frees the slot on `terminal` so a follow-up right after `Done` works.
+- *What happens if the user switches tabs while a new chat is starting?* It keeps streaming under `new:N` / its adopted key in `liveRuns.ts`, and appears in the sidebar once `chats-changed` fires, without pulling focus away from the active view.
