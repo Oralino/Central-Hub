@@ -75,6 +75,8 @@ struct Cached {
 #[derive(Default)]
 pub struct ClaudeScanner {
     cache: HashMap<PathBuf, Cached>,
+    /// Cached archived session IDs keyed by Claude Desktop metadata file `(len, mtime)`.
+    archived_cache: HashMap<PathBuf, (u64, SystemTime, Vec<String>)>,
     /// Session id to file, from the last scan; used to open a transcript.
     by_id: HashMap<String, PathBuf>,
     /// Files actually read in the last scan (tests check the cache with it).
@@ -85,6 +87,15 @@ impl ClaudeScanner {
     /// Lists every top-level session file under `projects`. Subagent files (one level
     /// deeper) are not chats and are skipped. Unreadable files are skipped silently.
     pub fn scan(&mut self, projects: &Path) -> Vec<ChatSummary> {
+        self.scan_excluding(projects, &HashSet::new())
+    }
+
+    /// Like `scan`, skipping any session ID in `excluded_ids` before reading `.jsonl` files.
+    pub fn scan_excluding(
+        &mut self,
+        projects: &Path,
+        excluded_ids: &HashSet<String>,
+    ) -> Vec<ChatSummary> {
         let mut out = Vec::new();
         let mut seen: HashMap<String, (PathBuf, u64)> = HashMap::new();
         self.last_reads = 0;
@@ -105,6 +116,9 @@ impl ClaudeScanner {
                 let Some(id) = path.file_stem().and_then(|s| s.to_str()) else {
                     continue;
                 };
+                if excluded_ids.contains(id) {
+                    continue;
+                }
                 let Ok(meta) = file.metadata() else { continue };
                 if !meta.is_file() {
                     continue;
@@ -165,6 +179,68 @@ impl ClaudeScanner {
     pub fn path_of(&self, id: &str) -> Option<&PathBuf> {
         self.by_id.get(id)
     }
+
+    /// Returns Claude Code session IDs marked `isArchived: true` in Claude Desktop's
+    /// `local_*.json` session metadata files, cached by `(len, mtime)`. Called by `ChatsState::list`.
+    pub fn archived_session_ids(&mut self, session_dirs: &[PathBuf]) -> HashSet<String> {
+        let mut archived = HashSet::new();
+        let mut live = HashSet::new();
+        for dir in session_dirs {
+            self.walk_session_dir(dir, 0, &mut live, &mut archived);
+        }
+        self.archived_cache.retain(|p, _| live.contains(p));
+        archived
+    }
+
+    fn walk_session_dir(
+        &mut self,
+        dir: &Path,
+        depth: usize,
+        live: &mut HashSet<PathBuf>,
+        archived: &mut HashSet<String>,
+    ) {
+        if depth > 4 {
+            return;
+        }
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let Ok(ft) = entry.file_type() else {
+                continue;
+            };
+            let path = entry.path();
+            if ft.is_dir() {
+                self.walk_session_dir(&path, depth + 1, live, archived);
+                continue;
+            }
+            if !ft.is_file() {
+                continue;
+            }
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            if !name.starts_with("local_") || !name.ends_with(".json") {
+                continue;
+            }
+            let Ok(meta) = entry.metadata() else {
+                continue;
+            };
+            let mtime = meta.modified().unwrap_or(UNIX_EPOCH);
+            let len = meta.len();
+            live.insert(path.clone());
+            if let Some((c_len, c_mtime, ids)) = self.archived_cache.get(&path)
+                && *c_len == len
+                && *c_mtime == mtime
+            {
+                archived.extend(ids.iter().cloned());
+                continue;
+            }
+            let ids = read_archived_meta_ids(&path);
+            archived.extend(ids.iter().cloned());
+            self.archived_cache.insert(path, (len, mtime, ids));
+        }
+    }
 }
 
 #[derive(Deserialize, Default)]
@@ -175,57 +251,24 @@ struct LocalSessionMeta {
     prior_cli_session_ids: Option<Vec<String>>,
 }
 
-/// Returns Claude Code session IDs marked `isArchived: true` in Claude Desktop's
-/// `local_*.json` session metadata files. Called by `ChatsState::list`.
-pub fn archived_session_ids(session_dirs: &[PathBuf]) -> HashSet<String> {
-    let mut archived = HashSet::new();
-    for dir in session_dirs {
-        walk_session_dir(dir, 0, &mut archived);
-    }
-    archived
-}
-
-fn walk_session_dir(dir: &Path, depth: usize, archived: &mut HashSet<String>) {
-    if depth > 4 {
-        return;
-    }
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
+fn read_archived_meta_ids(path: &Path) -> Vec<String> {
+    let Ok(bytes) = std::fs::read(path) else {
+        return Vec::new();
     };
-    for entry in entries.flatten() {
-        let Ok(ft) = entry.file_type() else {
-            continue;
-        };
-        let path = entry.path();
-        if ft.is_dir() {
-            walk_session_dir(&path, depth + 1, archived);
-            continue;
-        }
-        if !ft.is_file() {
-            continue;
-        }
-        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
-            continue;
-        };
-        if !name.starts_with("local_") || !name.ends_with(".json") {
-            continue;
-        }
-        let Ok(file) = File::open(&path) else {
-            continue;
-        };
-        let Ok(meta) = serde_json::from_reader::<_, LocalSessionMeta>(file) else {
-            continue;
-        };
-        if meta.is_archived != Some(true) {
-            continue;
-        }
-        if let Some(id) = meta.cli_session_id.filter(|s| !s.is_empty()) {
-            archived.insert(id);
-        }
-        if let Some(prior) = meta.prior_cli_session_ids {
-            archived.extend(prior.into_iter().filter(|s| !s.is_empty()));
-        }
+    let Ok(meta) = serde_json::from_slice::<LocalSessionMeta>(&bytes) else {
+        return Vec::new();
+    };
+    if meta.is_archived != Some(true) {
+        return Vec::new();
     }
+    let mut ids = Vec::new();
+    if let Some(id) = meta.cli_session_id.filter(|s| !s.is_empty()) {
+        ids.push(id);
+    }
+    if let Some(prior) = meta.prior_cli_session_ids {
+        ids.extend(prior.into_iter().filter(|s| !s.is_empty()));
+    }
+    ids
 }
 
 fn millis(t: SystemTime) -> u64 {

@@ -35,15 +35,11 @@ impl ChatsState {
     /// Scans every tool and builds the sidebar index.
     pub fn list(&self) -> ChatIndex {
         let mut warnings = Vec::new();
-        let archived = claude::archived_session_ids(&self.roots.claude_session_dirs());
-        let mut chats = self
-            .claude
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .scan(&self.roots.claude_projects());
-        if !archived.is_empty() {
-            chats.retain(|c| !archived.contains(&c.id));
-        }
+        let mut chats = {
+            let mut scanner = self.claude.lock().unwrap_or_else(|e| e.into_inner());
+            let archived = scanner.archived_session_ids(&self.roots.claude_session_dirs());
+            scanner.scan_excluding(&self.roots.claude_projects(), &archived)
+        };
         let app_db = self.roots.agy_app_db();
         let cli_db = self.roots.agy_cli_db();
         chats.extend(antigravity::scan(&[&app_db, &cli_db], &mut warnings));
