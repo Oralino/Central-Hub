@@ -14,11 +14,11 @@ SQLite usage ledger per job, agent and chat; plan, quota, local and API-billed u
 Only API-billed workers carry a USD cost, from a per-model price table (Anthropic first-party rates, 2026-11; unknown API models priced at the highest rate so a cost cap errs early). Every worker usage delta is recorded and checked; a reached limit stops the job with the reason. A corrupt `usage.db` is moved aside; an unopenable one falls back to memory with a warning in the Usage tab.
 
 ## Known gaps
-- Claude Code workers report input tokens only in their final `result` line, so a token limit cannot stop a Claude Code run partway; Antigravity reports no usage at all. Both are only bounded by the 30-minute idle watchdog. Next step: read `total_cost_usd` from the result line and add a maximum runtime per worker.
+- Claude Code and Antigravity report usage while they run (Claude Code input tokens per API call since fix 8), so token limits apply mid-run. An optional max runtime per worker is in Settings.
 - Claude Code is recorded as plan usage. A Claude Code worker on the roster's `anthropicApi` provider is recorded as API-billed and priced from tokens.
 - Cache-write tokens are not counted in the cost.
 - Claude Code workers on the API key also get `--max-budget-usd` set to the job's cost limit.
-- No 80% warning yet: `NearLimit` is computed but not shown.
+- The 80% warning is shown once per job in the Jobs log. If `settings.json` can't be read at startup, the limit guard stops jobs (limits unknown) and saves are refused.
 
 ## Changes
 Branch `feat/T-012-mvp-features` (one branch for T-012 to T-017; commit messages carry T-012). Commits so far:

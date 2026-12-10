@@ -58,28 +58,40 @@ pub fn quarantine_corrupt(path: &Path) {
     let _ = std::fs::rename(path, bad_path);
 }
 
-/// Loads and validates a JSON file. Returns `None` when the file does not exist or
-/// cannot be parsed/validated (quarantining corrupt files to `*.bad`).
-pub fn load_json_or_recover<T, F>(path: &Path, validate: F) -> Option<T>
+/// Loads and validates a JSON file. `Ok(None)` when the file does not exist or is
+/// corrupt (quarantined to `*.bad`). `Err` when it exists but can't be read even after a
+/// few retries (antivirus or another process holding it): the caller must then not save
+/// over it, or the owner's rosters and limits would be replaced by defaults.
+pub fn load_json_or_recover<T, F>(path: &Path, validate: F) -> Result<Option<T>, String>
 where
     T: DeserializeOwned,
     F: FnOnce(&T) -> Result<(), String>,
 {
-    let bytes = match std::fs::read(path) {
-        Ok(b) => b,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
-        Err(_) => return None,
+    let mut attempt = 0;
+    let bytes = loop {
+        match std::fs::read(path) {
+            Ok(b) => break b,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) if attempt >= 4 => {
+                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                return Err(format!("{name} couldn't be read ({e})"));
+            }
+            Err(_) => {
+                attempt += 1;
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+        }
     };
     let parsed: T = match serde_json::from_slice(&bytes) {
         Ok(v) => v,
         Err(_) => {
             quarantine_corrupt(path);
-            return None;
+            return Ok(None);
         }
     };
     if validate(&parsed).is_err() {
         quarantine_corrupt(path);
-        return None;
+        return Ok(None);
     }
-    Some(parsed)
+    Ok(Some(parsed))
 }

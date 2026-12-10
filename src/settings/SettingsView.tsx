@@ -14,6 +14,7 @@ export interface SettingsViewProps {
 
 const DEFAULT_COST_LIMIT_USD = 5.0;
 const DEFAULT_TOKEN_LIMIT = 500_000;
+const DEFAULT_WORKER_MINUTES = 60;
 const TOAST_MS = 3000;
 
 const WORKER_OPTIONS: { id: WorkerPermissions; label: string }[] = [
@@ -280,7 +281,9 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
     costLimitUsd: null,
     tokenLimit: null,
     workerPermissions: "acceptEdits",
+    workerMaxMinutes: null,
   });
+  const [minutesDraft, setMinutesDraft] = useState(String(DEFAULT_WORKER_MINUTES));
   const [costDraft, setCostDraft] = useState(DEFAULT_COST_LIMIT_USD.toFixed(2));
   const [tokenDraft, setTokenDraft] = useState(String(DEFAULT_TOKEN_LIMIT));
   const [savingSettings, setSavingSettings] = useState(false);
@@ -308,6 +311,9 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
       }
       if (loaded.tokenLimit !== null) {
         setTokenDraft(String(loaded.tokenLimit));
+      }
+      if (loaded.workerMaxMinutes !== null) {
+        setMinutesDraft(String(loaded.workerMaxMinutes));
       }
     } catch (e) {
       setError(errorText(e));
@@ -404,6 +410,30 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
     setTokenDraft(String(nextVal));
     if (nextVal !== settings.tokenLimit) {
       persistSettings({ ...settings, tokenLimit: nextVal });
+    }
+  }
+
+  function parseMinutes(raw: string): number {
+    const n = Number.parseInt(raw, 10);
+    return Number.isFinite(n) && n >= 1 && n <= 10_080 ? n : DEFAULT_WORKER_MINUTES;
+  }
+
+  function handleToggleWorkerMinutes() {
+    if (settings.workerMaxMinutes !== null) {
+      persistSettings({ ...settings, workerMaxMinutes: null }, "Worker runtime limit turned off.");
+      return;
+    }
+    const next = parseMinutes(minutesDraft);
+    setMinutesDraft(String(next));
+    persistSettings({ ...settings, workerMaxMinutes: next }, "Worker runtime limit enabled.");
+  }
+
+  function commitMinutesDraft() {
+    if (settings.workerMaxMinutes === null) return;
+    const next = parseMinutes(minutesDraft);
+    setMinutesDraft(String(next));
+    if (next !== settings.workerMaxMinutes) {
+      persistSettings({ ...settings, workerMaxMinutes: next });
     }
   }
 
@@ -618,7 +648,7 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
                   <div>
                     <div className="text-[13px] text-fg">Per-job API cost limit</div>
                     <div className="text-[11px] text-fg-muted">
-                      Optional cap in USD. Stops the job when reached. Maps to{" "}
+                      Optional cap in USD. Warns in the job log at 80% and stops the job when reached. Maps to{" "}
                       <span className="font-mono">--max-budget-usd</span> for Claude Code workers on your API key.
                     </div>
                   </div>
@@ -691,6 +721,43 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
                       className="h-8 w-40 rounded-lg border border-line-strong bg-raised px-2.5 text-[13px] tabular-nums text-fg"
                     />
                     <span className="text-[11px] text-fg-muted">input + output</span>
+                  </div>
+                )}
+              </div>
+
+              <div className="space-y-2.5 p-3.5">
+                <div className="flex items-center justify-between gap-4">
+                  <div>
+                    <div className="text-[13px] text-fg">Max runtime per worker</div>
+                    <div className="text-[11px] text-fg-muted">
+                      Optional. A worker still running after this long is stopped.
+                    </div>
+                  </div>
+                  <ToggleSwitch
+                    checked={settings.workerMaxMinutes !== null}
+                    label="Enable max runtime per worker"
+                    onToggle={handleToggleWorkerMinutes}
+                  />
+                </div>
+                {settings.workerMaxMinutes !== null && (
+                  <div className="flex items-center gap-2 pt-1">
+                    <label htmlFor="workerMinutesInput" className="text-[11px] text-fg-muted">
+                      Minutes
+                    </label>
+                    <input
+                      id="workerMinutesInput"
+                      type="number"
+                      step="1"
+                      min="1"
+                      max="10080"
+                      value={minutesDraft}
+                      onChange={(e) => setMinutesDraft(e.target.value)}
+                      onBlur={commitMinutesDraft}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") commitMinutesDraft();
+                      }}
+                      className="h-8 w-28 rounded-lg border border-line-strong bg-raised px-2.5 text-[13px] tabular-nums text-fg"
+                    />
                   </div>
                 )}
               </div>

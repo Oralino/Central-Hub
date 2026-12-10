@@ -38,6 +38,10 @@ pub struct Limits {
     pub idle: Duration,
     /// After the reply is done, the CLI gets this long to exit on its own (hooks, flushes).
     pub grace: Duration,
+    /// Pass each stdout line as printed (only the line ending removed), blank lines
+    /// included. For command output shown to a model (`harness::sandbox`); CLI JSON
+    /// streams leave it off and get trimmed, non-blank lines.
+    pub raw_lines: bool,
 }
 
 impl Default for Limits {
@@ -45,6 +49,7 @@ impl Default for Limits {
         Self {
             idle: Duration::from_secs(30 * 60),
             grace: Duration::from_secs(10),
+            raw_lines: false,
         }
     }
 }
@@ -117,10 +122,15 @@ pub fn start(cmd: CliCommand, parse: LineParser, limits: Limits) -> io::Result<R
                     continue; // keep draining so the CLI never blocks on a full pipe
                 }
                 let text = String::from_utf8_lossy(&bytes);
-                let text = text.trim();
-                if text.is_empty() {
-                    continue;
-                }
+                let text = if limits.raw_lines {
+                    text.trim_end_matches(['\r', '\n'])
+                } else {
+                    let t = text.trim();
+                    if t.is_empty() {
+                        continue;
+                    }
+                    t
+                };
                 // A parser bug must not end the reader without a terminal event.
                 let events = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| parse(text)))
                     .unwrap_or_else(|_| {
@@ -247,6 +257,16 @@ fn spawn_watchdog(watch: Arc<Watch>, job: Arc<Job>, limits: Limits) {
             }
         }
     });
+}
+
+/// True when `error` is the idle-watchdog stop of the process started from `program`
+/// (not a failure whose stderr happens to contain similar words). Used by the sandbox.
+pub fn is_idle_stop(error: &str, program: &std::path::Path) -> bool {
+    let stem = program
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "The tool".into());
+    error.starts_with(&format!("{stem} sent nothing for "))
 }
 
 /// The failure line for a run that ended without a result: exit code plus the last
@@ -616,6 +636,7 @@ mod tests {
             Limits {
                 idle: Duration::from_millis(800),
                 grace: Duration::from_secs(10),
+                raw_lines: false,
             },
         )
         .unwrap();
@@ -639,6 +660,7 @@ mod tests {
             Limits {
                 idle: Duration::from_secs(60),
                 grace: Duration::from_millis(500),
+                raw_lines: false,
             },
         )
         .unwrap();

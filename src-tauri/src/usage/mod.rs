@@ -116,14 +116,19 @@ pub struct JobUsageReport<'a> {
 
 /// Records `report` in the ledger (with a USD cost for API-billed workers only) and checks
 /// the job's totals against the owner's limits from Settings. Returns the reason when a
-/// limit is exceeded; the orchestrator then stops the job. Called from the usage hook that
-/// lib.rs installs on the orchestrator. Fails closed: if recording or reading the totals
-/// fails while a limit is set, the job is stopped, since spend can no longer be tracked.
+/// limit is exceeded (`Exceeded`, the orchestrator stops the job) or 80% is reached
+/// (`NearLimit`, shown as a warning). Called from the usage hook that lib.rs installs on
+/// the orchestrator. Fails closed: if recording or reading the totals fails while a limit
+/// is set, the job is stopped, since spend can no longer be tracked.
 pub fn record_job_usage(
     usage: &UsageState,
     limits: &LimitConfig,
     report: &JobUsageReport<'_>,
-) -> Option<String> {
+) -> LimitStatus {
+    let stop = |reason: String| LimitStatus::Exceeded {
+        reason,
+        percent_used: 100.0,
+    };
     let billing = pricing::billing_for(report.provider);
     let cost = (billing == BillingKind::ApiBilled)
         .then(|| pricing::api_cost_usd(report.model, report.delta));
@@ -141,19 +146,16 @@ pub fn record_job_usage(
     if let Err(e) = usage.record(&entry)
         && limited
     {
-        return Some(format!(
+        return stop(format!(
             "Usage could not be recorded ({e}); job stopped to stay within limits."
         ));
     }
     if !limited {
-        return None;
+        return LimitStatus::Ok;
     }
     match usage.job_totals(report.job_id) {
-        Ok(totals) => match check_limits(&totals, limits) {
-            LimitStatus::Exceeded { reason, .. } => Some(reason),
-            _ => None,
-        },
-        Err(e) => Some(format!(
+        Ok(totals) => check_limits(&totals, limits),
+        Err(e) => stop(format!(
             "Usage totals unavailable ({e}); job stopped to stay within limits."
         )),
     }

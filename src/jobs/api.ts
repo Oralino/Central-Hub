@@ -131,6 +131,11 @@ export type JobEvent =
       summary: string;
     }
   | {
+      kind: "limit_warning";
+      jobId: string;
+      reason: string;
+    }
+  | {
       kind: "usage_updated";
       jobId: string;
       agentId: string;

@@ -125,10 +125,10 @@ pub struct TokenTotals {
 
 impl TokenTotals {
     pub fn add(&mut self, input: u64, output: u64, cache_read: u64) {
-        self.input_tokens += input;
-        self.output_tokens += output;
-        self.cache_read_tokens += cache_read;
-        self.total_tokens = self.input_tokens + self.output_tokens;
+        self.input_tokens = self.input_tokens.saturating_add(input);
+        self.output_tokens = self.output_tokens.saturating_add(output);
+        self.cache_read_tokens = self.cache_read_tokens.saturating_add(cache_read);
+        self.total_tokens = self.input_tokens.saturating_add(self.output_tokens);
     }
 
     pub fn merge(&mut self, other: TokenTotals) {

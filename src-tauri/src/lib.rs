@@ -44,6 +44,7 @@ pub fn run() {
                         orchestrator::launchers::WorkerSettings {
                             permissions: s.worker_permissions,
                             cost_limit_usd: s.cost_limit_usd,
+                            max_minutes: s.worker_max_minutes,
                         }
                     })
                 },
@@ -52,7 +53,15 @@ pub fn run() {
             // a limit that is reached stops the job.
             let handle = app.handle().clone();
             jobs.set_usage_hook(std::sync::Arc::new(move |u| {
-                let settings = handle.state::<store::StoreState>().get_settings();
+                let store = handle.state::<store::StoreState>();
+                if let Some(why) = store.settings_blocked() {
+                    // The owner's limits are unknown: stop rather than run unlimited.
+                    return usage::LimitStatus::Exceeded {
+                        reason: format!("{why}, so job limits are unknown; restart the hub"),
+                        percent_used: 100.0,
+                    };
+                }
+                let settings = store.get_settings();
                 let limits = usage::LimitConfig {
                     max_tokens: settings.token_limit,
                     max_cost_usd: settings.cost_limit_usd,

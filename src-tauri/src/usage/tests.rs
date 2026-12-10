@@ -396,7 +396,10 @@ fn job_usage_is_recorded_with_cost_only_for_api_workers_and_limits_stop_it() {
         max_tokens: None,
         max_cost_usd: None,
     };
-    assert!(super::record_job_usage(&state, &none, &report("claudeCode", "a")).is_none());
+    assert!(matches!(
+        super::record_job_usage(&state, &none, &report("claudeCode", "a")),
+        LimitStatus::Ok
+    ));
     let totals = state.job_totals("job-1").unwrap();
     assert_eq!(
         totals.api_cost_usd, 0.0,
@@ -408,6 +411,35 @@ fn job_usage_is_recorded_with_cost_only_for_api_workers_and_limits_stop_it() {
         max_cost_usd: Some(3.0),
     };
     let stop = super::record_job_usage(&state, &cap, &report("anthropicApi", "b"));
-    assert!(stop.is_some(), "$4 of Opus 5.5 input passes a $3 cap");
+    assert!(
+        matches!(stop, LimitStatus::Exceeded { .. }),
+        "$4 of Opus 5.5 input passes a $3 cap"
+    );
     assert!((state.job_totals("job-1").unwrap().api_cost_usd - 4.0).abs() < 1e-9);
+}
+
+#[test]
+fn invalid_costs_are_refused_and_limits_fail_closed() {
+    let ledger = UsageLedger::open_in_memory().unwrap();
+    for bad in [f64::NAN, f64::INFINITY, -1.0] {
+        let e = UsageEntry::from_provider_usage(
+            1,
+            "anthropicApi",
+            "claude-opus-5-5",
+            BillingKind::ApiBilled,
+            Usage::default(),
+            Some(bad),
+        );
+        assert!(ledger.record(&e).is_err(), "{bad}");
+    }
+    let mut totals = ledger.job_totals("none").unwrap();
+    totals.api_cost_usd = f64::NAN;
+    let cfg = LimitConfig {
+        max_tokens: None,
+        max_cost_usd: Some(5.0),
+    };
+    assert!(matches!(
+        check_limits(&totals, &cfg),
+        LimitStatus::Exceeded { .. }
+    ));
 }

@@ -191,6 +191,12 @@ pub enum JobEvent {
         tool: String,
         summary: String,
     },
+    /// A cost or token limit is 80% used (sent once per job).
+    LimitWarning {
+        #[serde(rename = "jobId")]
+        job_id: String,
+        reason: String,
+    },
     UsageUpdated {
         #[serde(rename = "jobId")]
         job_id: String,

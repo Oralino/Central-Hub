@@ -410,35 +410,96 @@ impl WorktreeSandbox {
 
         let mut file = std::fs::File::open(&target).map_err(|e| SandboxError::Io(e.to_string()))?;
         let cap = self.config.max_read_bytes;
+
+        // A line range is read by walking the file line by line, so lines past the first
+        // `max_read_bytes` are reachable; only the returned slice is capped. Each line is
+        // read through a bounded buffer and the walk stops after `MAX_SCAN_BYTES`, so a huge
+        // file (or one with no newlines) can't exhaust memory or stall the worker.
+        if start_line.is_some() || max_lines.is_some() {
+            const MAX_SCAN_BYTES: u64 = 256 * 1024 * 1024;
+            let start = start_line.unwrap_or(1).saturating_sub(1);
+            let mut content = String::new();
+            let mut taken = 0usize;
+            let mut truncated = false;
+            let mut scanned: u64 = 0;
+            let mut reader = std::io::BufReader::new(file);
+            let mut line = Vec::new();
+            let mut index = 0usize;
+            loop {
+                line.clear();
+                // Keep at most `cap + 1` bytes of the line; skip the rest of an overlong line.
+                let mut kept = 0usize;
+                let mut ended = false;
+                loop {
+                    let buf = std::io::BufRead::fill_buf(&mut reader)
+                        .map_err(|e| SandboxError::Io(e.to_string()))?;
+                    if buf.is_empty() {
+                        break;
+                    }
+                    let (chunk, found) = match buf.iter().position(|b| *b == b'\n') {
+                        Some(p) => (&buf[..=p], true),
+                        None => (buf, false),
+                    };
+                    let n = chunk.len();
+                    if kept <= cap {
+                        let room = (cap + 1 - kept).min(n);
+                        line.extend_from_slice(&chunk[..room]);
+                        kept += room;
+                    }
+                    std::io::BufRead::consume(&mut reader, n);
+                    scanned += n as u64;
+                    ended = true;
+                    if found || scanned > MAX_SCAN_BYTES {
+                        break;
+                    }
+                }
+                if !ended {
+                    break; // end of file
+                }
+                if scanned > MAX_SCAN_BYTES {
+                    truncated = true;
+                    break;
+                }
+                let i = index;
+                index += 1;
+                if i < start {
+                    continue;
+                }
+                if max_lines.is_some_and(|m| taken >= m) {
+                    truncated = true;
+                    break;
+                }
+                let text = String::from_utf8_lossy(&line);
+                let text = text.trim_end_matches(['\n', '\r']);
+                if content.len() + text.len() + 1 > cap {
+                    truncated = true;
+                    break;
+                }
+                if taken > 0 {
+                    content.push('\n');
+                }
+                content.push_str(text);
+                taken += 1;
+            }
+            return Ok(ReadFileResult {
+                path: self.relative_display(&target),
+                content,
+                truncated,
+                total_bytes: meta.len(),
+            });
+        }
         let mut buf = Vec::new();
         file.by_ref()
             .take((cap + 1) as u64)
             .read_to_end(&mut buf)
             .map_err(|e| SandboxError::Io(e.to_string()))?;
 
-        let mut truncated = buf.len() > cap;
+        let truncated = buf.len() > cap;
         if truncated {
             buf.truncate(cap);
         }
 
-        let mut content = String::from_utf8_lossy(&buf).into_owned();
-        if start_line.is_some() || max_lines.is_some() {
-            let start = start_line.unwrap_or(1).saturating_sub(1);
-            let lines: Vec<&str> = content.lines().collect();
-            let slice = if start >= lines.len() {
-                &[][..]
-            } else {
-                let end = match max_lines {
-                    Some(limit) => (start + limit).min(lines.len()),
-                    None => lines.len(),
-                };
-                if end < lines.len() {
-                    truncated = true;
-                }
-                &lines[start..end]
-            };
-            content = slice.join("\n");
-        }
+        let content = String::from_utf8_lossy(&buf).into_owned();
 
         Ok(ReadFileResult {
             path: self.relative_display(&target),
@@ -528,6 +589,7 @@ impl WorktreeSandbox {
             SandboxError::NotFound(format!("allowlisted command '{program}' not found on PATH"))
         })?;
 
+        let program_path = resolved_program.clone();
         let cmd = CliCommand {
             program: resolved_program,
             args: args.iter().map(OsString::from).collect(),
@@ -554,6 +616,7 @@ impl WorktreeSandbox {
         let limits = Limits {
             idle: self.config.command_idle_timeout,
             grace: self.config.command_grace_timeout,
+            raw_lines: true,
         };
 
         let running =
@@ -562,6 +625,7 @@ impl WorktreeSandbox {
         cancel.register(task_cancel);
 
         let mut stdout = String::new();
+        let mut first_line = true;
         let mut truncated = false;
         let mut exit_code: Option<i32> = None;
         let mut stderr_summary: Option<String> = None;
@@ -570,7 +634,7 @@ impl WorktreeSandbox {
             match event {
                 ProviderEvent::TextDelta { text } => {
                     if !truncated {
-                        if !stdout.is_empty() {
+                        if !std::mem::take(&mut first_line) {
                             if stdout.len() < cap {
                                 stdout.push('\n');
                             } else {
@@ -597,7 +661,7 @@ impl WorktreeSandbox {
                     exit_code = Some(0);
                 }
                 ProviderEvent::Failed { error } => {
-                    if error.contains("sent nothing for") {
+                    if process::is_idle_stop(&error, &program_path) {
                         return Err(SandboxError::TimedOut);
                     }
                     let (parsed_code, tail) = parse_process_exit(&error);
@@ -1000,6 +1064,7 @@ fn parse_process_exit(error: &str) -> (Option<i32>, Option<String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::workspace::git::run_git_ok;
     use std::thread;
     use tempfile::TempDir;
 
@@ -1267,6 +1332,62 @@ mod tests {
         let r = sb.write_file(&abs, "x");
         assert!(r.is_ok(), "{abs}: {r:?}");
         assert!(sb.write_file("GIT~1", "x").unwrap_err().is_refusal());
+    }
+
+    #[test]
+    fn line_ranges_reach_past_the_read_cap() {
+        let (_tmp, wt, sb) = make_sandbox();
+        let mut big = String::new();
+        for i in 1..=20_000 {
+            big.push_str(&format!("line {i}\r\n"));
+        }
+        std::fs::write(wt.join("big.txt"), &big).unwrap();
+        assert!(big.len() > DEFAULT_MAX_READ_BYTES);
+        let r = sb.read_file("big.txt", Some(19_999), Some(5)).unwrap();
+        assert_eq!(r.content, "line 19999\nline 20000");
+        assert!(!r.truncated);
+        let r = sb.read_file("big.txt", Some(10), Some(2)).unwrap();
+        assert_eq!(r.content, "line 10\nline 11");
+        assert!(r.truncated);
+    }
+
+    #[test]
+    fn command_output_keeps_indentation_and_blank_lines() {
+        let (_tmp, wt, _) = make_sandbox();
+        let sb = WorktreeSandbox::new(
+            &wt,
+            SandboxConfig {
+                allowlist: CommandAllowlist::from_names(["git"]),
+                ..SandboxConfig::default()
+            },
+        )
+        .unwrap();
+        run_git_ok(&wt, ["init", "-b", "main"]).unwrap();
+        std::fs::write(wt.join("a.txt"), "x").unwrap();
+        run_git_ok(&wt, ["add", "a.txt"]).unwrap();
+        // A modified, unstaged file is listed as " M a.txt": the leading space must survive.
+        run_git_ok(
+            &wt,
+            [
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "commit",
+                "-qm",
+                "c",
+            ],
+        )
+        .unwrap();
+        std::fs::write(wt.join("a.txt"), "z").unwrap();
+        let out = sb
+            .run_command(
+                "git",
+                &["status".into(), "--porcelain".into()],
+                &CancelToken::new(),
+            )
+            .unwrap();
+        assert_eq!(out.stdout, " M a.txt");
     }
 
     #[test]

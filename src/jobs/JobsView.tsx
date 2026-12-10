@@ -364,6 +364,16 @@ export default function JobsView({
           });
           break;
         }
+        case "limit_warning": {
+          appendLog(event.jobId, {
+            ts: formatTimeStamp(),
+            agentId: "hub",
+            who: "Limit",
+            textClass: "text-warning",
+            text: `${event.reason}. The job stops when the limit is reached.`,
+          });
+          break;
+        }
         case "usage_updated": {
           setJobs((prev) =>
             prev.map((j) => {

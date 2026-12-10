@@ -3,7 +3,8 @@
 //! for Gemini and Claude/GPT pools.
 
 use std::path::Path;
-use std::time::Duration;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use crate::chats::runs::find_claude;
 use crate::extensions::roots::Roots;
@@ -12,13 +13,39 @@ use crate::providers::process::{self, CliCommand, Limits, LineParser};
 
 use super::model::{ProviderQuota, QuotaPool, QuotaStatus};
 
+/// How long a quota reading is reused before `agy usage` runs again.
+const QUOTA_CACHE: Duration = Duration::from_secs(30);
+
 /// Reads quotas for all supported plan/quota providers.
 /// Missing or unauthenticated CLIs produce a graceful unavailable entry rather than an error.
+/// A reading is reused for `QUOTA_CACHE`, and calls that overlap wait for the one already
+/// running instead of each starting `agy usage` (the Usage tab asks on every visit).
 pub fn read_provider_quotas(roots: &Roots) -> Vec<ProviderQuota> {
-    vec![
+    type Reading = (std::path::PathBuf, Instant, Vec<ProviderQuota>);
+    static CACHE: Mutex<Option<Reading>> = Mutex::new(None);
+    let key = roots.agy_exe();
+    let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((for_exe, at, quotas)) = cache.as_ref()
+        && *for_exe == key
+        && at.elapsed() < QUOTA_CACHE
+    {
+        return quotas.clone();
+    }
+    let quotas = vec![
         read_agy_quota(&roots.agy_exe(), &roots.home),
         read_claude_quota(&roots.home),
-    ]
+    ];
+    // Only good readings are reused: right after the owner signs in or installs agy, the
+    // next visit should try again rather than show a stale "unavailable".
+    // (Claude Code's entry is always "unavailable": it exposes no percentages.)
+    if quotas
+        .iter()
+        .filter(|q| q.provider == "antigravity")
+        .all(|q| q.status != QuotaStatus::Unavailable)
+    {
+        *cache = Some((key, Instant::now(), quotas.clone()));
+    }
+    quotas
 }
 
 fn read_claude_quota(home: &Path) -> ProviderQuota {
@@ -65,6 +92,7 @@ pub fn read_agy_quota(agy_exe: &Path, cwd: &Path) -> ProviderQuota {
     let limits = Limits {
         idle: Duration::from_secs(15),
         grace: Duration::from_secs(5),
+        raw_lines: false,
     };
 
     let task = match process::start(cmd, parser, limits) {

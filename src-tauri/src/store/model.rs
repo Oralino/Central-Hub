@@ -96,6 +96,10 @@ pub struct AppSettings {
     /// (owner decision 2026-12-10).
     #[serde(default)]
     pub worker_permissions: crate::providers::PermissionMode,
+    /// Optional longest a single worker may run, in minutes; `None` (default) means no
+    /// limit, like Claude Code and Antigravity. Reaching it cancels that worker.
+    #[serde(default)]
+    pub worker_max_minutes: Option<u64>,
 }
 
 /// Built-in presets that are always available and cannot be modified or deleted.
@@ -255,6 +259,11 @@ pub fn validate_settings(settings: &AppSettings) -> Result<(), String> {
         && limit == 0
     {
         return Err("Token limit must be greater than zero.".into());
+    }
+    if let Some(m) = settings.worker_max_minutes
+        && !(1..=10_080).contains(&m)
+    {
+        return Err("Worker runtime limit must be between 1 minute and 7 days.".into());
     }
     Ok(())
 }

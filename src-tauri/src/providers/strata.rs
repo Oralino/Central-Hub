@@ -6,9 +6,8 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde::Serialize;
 use serde_json::Value;
@@ -110,59 +109,74 @@ pub fn connect_args(harness: StrataHarness) -> [&'static str; 4] {
     ["connect", harness.arg(), "--output", "json"]
 }
 
-/// Runs `strata connect <harness> --output json` (read-only, never `--write`) with a timeout.
+/// Runs `strata connect <harness> --output json` (read-only, never `--write`). It runs in a
+/// Job Object through `process::start`, so its output is drained while it runs (no pipe
+/// deadlock on large output) and the whole process tree is killed when `timeout` passes
+/// without output.
 pub fn read_connect(
     program: &Path,
     harness: StrataHarness,
     timeout: Duration,
 ) -> Result<StrataConnect, String> {
-    let mut cmd = Command::new(program);
-    cmd.args(connect_args(harness))
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
-
-    let mut child = cmd
-        .spawn()
+    use super::ProviderEvent;
+    use super::process::{self, Limits, LineParser};
+    let cmd = CliCommand {
+        program: program.to_path_buf(),
+        args: connect_args(harness).iter().map(Into::into).collect(),
+        cwd: std::env::temp_dir(),
+        stdin: Vec::new(),
+        env_remove: Vec::new(),
+        env: Vec::new(),
+    };
+    let parser: LineParser = Box::new(|line: &str| {
+        vec![ProviderEvent::TextDelta {
+            text: line.to_string(),
+        }]
+    });
+    let limits = Limits {
+        idle: timeout,
+        grace: Duration::from_secs(2),
+        raw_lines: true,
+    };
+    let task = process::start(cmd, parser, limits)
         .map_err(|e| format!("Could not run strata connect: {e}"))?;
-    let deadline = Instant::now() + timeout;
+    // `timeout` bounds the whole run, not only silence: one that keeps trickling output
+    // is stopped too.
+    let (events, stop) = task.into_parts();
+    let deadline = std::time::Instant::now() + timeout;
+    let mut stop = Some(stop);
+    let mut stdout = String::new();
+    let mut outcome: Option<String> = None;
     loop {
-        match child.try_wait() {
-            Ok(Some(_)) => break,
-            Ok(None) => {
-                if Instant::now() >= deadline {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err("Timed out waiting for strata connect.".into());
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        let event = match events.recv_timeout(left) {
+            Ok(e) => e,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                if let Some(stop) = stop.take() {
+                    stop();
                 }
-                std::thread::sleep(Duration::from_millis(25));
+                return Err("Timed out waiting for strata connect.".into());
             }
-            Err(e) => {
-                let _ = child.kill();
-                return Err(format!("Failed waiting for strata connect: {e}"));
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+        };
+        match event {
+            ProviderEvent::TextDelta { text } => {
+                stdout.push_str(&text);
+                stdout.push('\n');
             }
+            ProviderEvent::Failed { error } => outcome = Some(error),
+            ProviderEvent::Cancelled => outcome = Some("strata connect was stopped".into()),
+            _ => {}
         }
     }
-
-    let output = child
-        .wait_with_output()
-        .map_err(|e| format!("Failed reading strata connect output: {e}"))?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let msg = stderr
-            .lines()
-            .rfind(|l| !l.trim().is_empty())
-            .unwrap_or("strata connect failed");
-        return Err(msg.trim().to_string());
+    // The command never prints a hub "result", so a clean exit arrives as exit code 0.
+    match outcome {
+        Some(e) if process::is_idle_stop(&e, program) => {
+            Err("Timed out waiting for strata connect.".into())
+        }
+        Some(e) if !e.contains("(exit code 0)") => Err(e),
+        _ => parse_connect_json(&stdout),
     }
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    parse_connect_json(&stdout)
 }
 
 /// Parses JSON emitted by `strata connect <harness> --output json`.
@@ -401,6 +415,21 @@ mod tests {
     use crate::providers::ProviderEvent;
     use crate::providers::http::SseFeed;
     use std::net::TcpListener;
+
+    #[test]
+    fn large_connect_output_does_not_hang() {
+        let dir = tempfile::tempdir().unwrap();
+        let pad = "x".repeat(20_000);
+        let json = format!(r#"{{"base_url":"http://127.0.0.1:8080","notes":"{pad}"}}"#);
+        std::fs::write(dir.path().join("out.json"), json).unwrap();
+        // A stand-in `strata.cmd` that prints 20 KB of JSON, well past a pipe buffer.
+        let fake = dir.path().join("strata.cmd");
+        std::fs::write(&fake, "@type \"%~dp0out.json\"\r\n").unwrap();
+        let t0 = std::time::Instant::now();
+        let cfg = read_connect(&fake, StrataHarness::ClaudeCode, Duration::from_secs(10)).unwrap();
+        assert_eq!(cfg.base_url, "http://127.0.0.1:8080");
+        assert!(t0.elapsed() < Duration::from_secs(8));
+    }
 
     #[test]
     fn connect_args_never_include_write() {

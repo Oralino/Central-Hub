@@ -35,6 +35,10 @@ pub struct StoreState {
     built_in_rosters: Vec<RosterPreset>,
     custom_rosters: Mutex<Vec<RosterPreset>>,
     settings: Mutex<AppSettings>,
+    /// Why `rosters.json` / `settings.json` could not be read at startup; saves to that
+    /// file are refused until the app restarts and can read it.
+    rosters_blocked: Option<String>,
+    settings_blocked: Option<String>,
 }
 
 impl StoreState {
@@ -45,17 +49,26 @@ impl StoreState {
         let built_in_ids: HashSet<&str> = built_in_rosters.iter().map(|r| r.id.as_str()).collect();
 
         let rosters_path = data_dir.join(ROSTERS_FILE_NAME);
-        let custom_rosters = load_custom_rosters(&rosters_path, &built_in_ids);
+        let (custom_rosters, rosters_blocked) =
+            match load_custom_rosters(&rosters_path, &built_in_ids) {
+                Ok(r) => (r, None),
+                Err(e) => (Vec::new(), Some(e)),
+            };
 
         let settings_path = data_dir.join(SETTINGS_FILE_NAME);
-        let settings =
-            io::load_json_or_recover(&settings_path, validate_settings).unwrap_or_default();
+        let (settings, settings_blocked) =
+            match io::load_json_or_recover(&settings_path, validate_settings) {
+                Ok(s) => (s.unwrap_or_default(), None),
+                Err(e) => (AppSettings::default(), Some(e)),
+            };
 
         Self {
             data_dir,
             built_in_rosters,
             custom_rosters: Mutex::new(custom_rosters),
             settings: Mutex::new(settings),
+            rosters_blocked,
+            settings_blocked,
         }
     }
 
@@ -104,6 +117,7 @@ impl StoreState {
             );
         }
         let clean = validate_roster(&preset)?;
+        refuse_if_blocked(&self.rosters_blocked)?;
 
         let mut guard = self
             .custom_rosters
@@ -126,6 +140,7 @@ impl StoreState {
         if self.is_built_in_id(id) {
             return Err("Built-in presets can't be deleted.".into());
         }
+        refuse_if_blocked(&self.rosters_blocked)?;
 
         let mut guard = self
             .custom_rosters
@@ -141,6 +156,12 @@ impl StoreState {
         Ok(())
     }
 
+    /// Why `settings.json` couldn't be read at startup, if it couldn't. The owner's limits
+    /// are then unknown, so the job limit guard stops jobs (fail closed).
+    pub fn settings_blocked(&self) -> Option<&str> {
+        self.settings_blocked.as_deref()
+    }
+
     /// Returns the current application settings.
     pub fn get_settings(&self) -> AppSettings {
         self.settings
@@ -152,6 +173,7 @@ impl StoreState {
     /// Validates and persists application settings to `settings.json` atomically.
     pub fn save_settings(&self, settings: AppSettings) -> Result<AppSettings, String> {
         validate_settings(&settings)?;
+        refuse_if_blocked(&self.settings_blocked)?;
         let bytes = serde_json::to_vec_pretty(&settings)
             .map_err(|e| format!("Couldn't serialize settings: {e}."))?;
         let mut guard = self.settings.lock().unwrap_or_else(|e| e.into_inner());
@@ -161,7 +183,22 @@ impl StoreState {
     }
 }
 
-fn load_custom_rosters(path: &Path, built_in_ids: &HashSet<&str>) -> Vec<RosterPreset> {
+/// Refuses a save when the file could not be read at startup, so the owner's saved data
+/// is never overwritten with the defaults shown in its place.
+fn refuse_if_blocked(blocked: &Option<String>) -> Result<(), String> {
+    match blocked {
+        Some(why) => Err(format!(
+            "{why} when the app started, so it won't be overwritten. Close whatever is \
+             holding it and restart the hub."
+        )),
+        None => Ok(()),
+    }
+}
+
+fn load_custom_rosters(
+    path: &Path,
+    built_in_ids: &HashSet<&str>,
+) -> Result<Vec<RosterPreset>, String> {
     let loaded = io::load_json_or_recover::<RostersFile, _>(path, |file| {
         if file.version != ROSTERS_FILE_VERSION {
             return Err(format!(
@@ -185,14 +222,14 @@ fn load_custom_rosters(path: &Path, built_in_ids: &HashSet<&str>) -> Vec<RosterP
         Ok(())
     });
 
-    match loaded {
+    Ok(match loaded? {
         Some(file) => file
             .presets
             .into_iter()
             .filter_map(|p| validate_roster(&p).ok())
             .collect(),
         None => Vec::new(),
-    }
+    })
 }
 
 fn persist_rosters(path: &Path, presets: &[RosterPreset]) -> Result<(), String> {

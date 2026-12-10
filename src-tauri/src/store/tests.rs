@@ -100,6 +100,7 @@ fn wire_serialization_uses_camel_case() {
         cost_limit_usd: Some(12.5),
         token_limit: Some(250_000),
         worker_permissions: Default::default(),
+        worker_max_minutes: None,
     };
     let val = serde_json::to_value(&settings).unwrap();
     assert_eq!(val["theme"], "dark");
@@ -170,6 +171,7 @@ fn settings_round_trip_persistence() {
         cost_limit_usd: Some(15.75),
         token_limit: Some(1_000_000),
         worker_permissions: Default::default(),
+        worker_max_minutes: None,
     };
     let saved = store.save_settings(custom.clone()).unwrap();
     assert_eq!(saved, custom);
@@ -184,6 +186,7 @@ fn settings_round_trip_persistence() {
         cost_limit_usd: None,
         token_limit: None,
         worker_permissions: Default::default(),
+        worker_max_minutes: None,
     };
     reloaded.save_settings(cleared.clone()).unwrap();
     let reloaded2 = StoreState::new(dir.path().to_path_buf());
@@ -276,6 +279,7 @@ fn settings_validation_errors() {
             cost_limit_usd: Some(invalid_cost),
             token_limit: None,
             worker_permissions: Default::default(),
+            worker_max_minutes: None,
         };
         assert!(
             store.save_settings(s).is_err(),
@@ -288,6 +292,7 @@ fn settings_validation_errors() {
         cost_limit_usd: None,
         token_limit: Some(0),
         worker_permissions: Default::default(),
+        worker_max_minutes: None,
     };
     assert!(store.save_settings(zero_tokens).is_err());
 
@@ -403,6 +408,7 @@ fn corrupt_settings_file_is_quarantined_and_recovered() {
         cost_limit_usd: Some(10.0),
         token_limit: None,
         worker_permissions: Default::default(),
+        worker_max_minutes: None,
     };
     store.save_settings(updated.clone()).unwrap();
     let reloaded = StoreState::new(dir.path().to_path_buf());
@@ -421,4 +427,25 @@ fn workers_default_to_file_edits_and_full_access_is_opt_in() {
         opted.worker_permissions,
         crate::providers::PermissionMode::FullAccess
     );
+}
+
+#[test]
+fn unreadable_settings_and_rosters_are_never_overwritten() {
+    let dir = tempfile::tempdir().unwrap();
+    // A folder where the file should be: it exists but can't be read as a file.
+    std::fs::create_dir(dir.path().join("settings.json")).unwrap();
+    std::fs::create_dir(dir.path().join("rosters.json")).unwrap();
+    let state = StoreState::new(dir.path().to_path_buf());
+    let err = state.save_settings(AppSettings::default()).unwrap_err();
+    assert!(err.contains("won't be overwritten"), "{err}");
+    let mut preset = state.list_rosters()[0].clone();
+    preset.id = "mine".into();
+    preset.built_in = false;
+    assert!(
+        state
+            .save_roster(preset)
+            .unwrap_err()
+            .contains("won't be overwritten")
+    );
+    assert!(dir.path().join("settings.json").is_dir(), "left as it was");
 }

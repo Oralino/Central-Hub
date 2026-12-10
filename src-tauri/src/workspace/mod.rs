@@ -710,6 +710,18 @@ mod tests {
     }
 
     #[test]
+    fn modified_file_names_keep_their_first_letter() {
+        let (tmp, repo) = init_repo();
+        let mut ws = JobWorkspace::create(&repo, &tmp.path().join("wt"), "names1").unwrap();
+        let t = ws.create_task_worktree("task-1").unwrap();
+        // A modified tracked file is listed by porcelain as " M README.md".
+        std::fs::write(t.path.join("README.md"), "# changed\n").unwrap();
+        let diff = ws.diff_task("task-1", DEFAULT_MAX_DIFF_BYTES).unwrap();
+        assert_eq!(diff.changed_files, vec!["README.md".to_string()]);
+        let _ = ws.cleanup();
+    }
+
+    #[test]
     fn creates_job_branch_and_task_worktrees_without_touching_owner_branch() {
         let (tmp, repo) = init_repo();
         let worktrees_root = tmp.path().join("worktrees");

@@ -2,8 +2,15 @@
 //! Every command sets `GIT_TERMINAL_PROMPT=0` and `CREATE_NO_WINDOW` on Windows.
 
 use std::ffi::OsStr;
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+/// Longest a single git command may run (a large `worktree add` or merge included). A hung
+/// git (credential helper, lock wait) is killed instead of holding the job's workspace
+/// lock forever.
+pub const GIT_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 
 /// Result of running one git command.
 #[derive(Debug, Clone)]
@@ -46,8 +53,23 @@ pub fn normalize_git_path(path: &Path) -> PathBuf {
     path.to_path_buf()
 }
 
-/// Runs `git -C <cwd> <args...>` with no console window and non-interactive env.
+/// Runs `git -C <cwd> <args...>` with no console window and non-interactive env, killed
+/// after `GIT_TIMEOUT`.
 pub fn run_git<I, S>(cwd: &Path, args: I) -> Result<GitOutput, String>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<OsStr>,
+{
+    run_git_with_timeout(cwd, args, GIT_TIMEOUT)
+}
+
+/// `run_git` with an explicit time limit. Output pipes are drained on their own threads so
+/// a chatty command can't block on a full pipe while we wait.
+pub fn run_git_with_timeout<I, S>(
+    cwd: &Path,
+    args: I,
+    timeout: Duration,
+) -> Result<GitOutput, String>
 where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
@@ -70,18 +92,56 @@ where
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
 
-    let output: Output = cmd
-        .output()
+    let mut child = cmd
+        .spawn()
         .map_err(|e| format!("failed to start git: {e}"))?;
+    let drain = |pipe: Option<Box<dyn Read + Send>>| {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            if let Some(mut p) = pipe {
+                let _ = p.read_to_end(&mut buf);
+            }
+            buf
+        })
+    };
+    let out = drain(
+        child
+            .stdout
+            .take()
+            .map(|p| Box::new(p) as Box<dyn Read + Send>),
+    );
+    let err = drain(
+        child
+            .stderr
+            .take()
+            .map(|p| Box::new(p) as Box<dyn Read + Send>),
+    );
+
+    let deadline = Instant::now() + timeout;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() >= deadline => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("git timed out after {}s", timeout.as_secs()));
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(20)),
+            Err(e) => return Err(format!("failed to wait for git: {e}")),
+        }
+    };
+    let stdout = out.join().unwrap_or_default();
+    let stderr = err.join().unwrap_or_default();
 
     Ok(GitOutput {
-        stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
-        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
-        code: output.status.code(),
+        stdout: String::from_utf8_lossy(&stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&stderr).into_owned(),
+        code: status.code(),
     })
 }
 
-/// Runs a git command and returns trimmed stdout on exit code 0.
+/// Runs a git command and returns stdout without trailing whitespace on exit code 0.
+/// Leading spaces are kept: `status --porcelain` lines start with a significant space.
 pub fn run_git_ok<I, S>(cwd: &Path, args: I) -> Result<String, String>
 where
     I: IntoIterator<Item = S>,
@@ -89,7 +149,7 @@ where
 {
     let out = run_git(cwd, args)?;
     if out.success() {
-        Ok(out.stdout.trim().to_string())
+        Ok(out.stdout.trim_end().to_string())
     } else {
         Err(out.combined_error())
     }

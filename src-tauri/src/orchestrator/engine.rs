@@ -20,6 +20,7 @@ use crate::extensions::roots::Roots;
 use crate::harness::cancel::CancelToken;
 use crate::providers::mock::MockProvider;
 use crate::providers::{Provider, ProviderEvent, RunningTask, TaskRequest, Usage};
+use crate::usage::LimitStatus;
 use crate::workspace::{DEFAULT_MAX_DIFF_BYTES, JobWorkspace, MergeOutcome};
 
 /// Event callback used to stream `JobEvent`s to the Tauri frontend or test collectors.
@@ -130,6 +131,8 @@ struct JobHandle {
     next_task: AtomicU64,
     /// Set once a usage limit has stopped this job, so the stop runs only once.
     limit_tripped: std::sync::atomic::AtomicBool,
+    /// Set once the 80% warning was sent for this job.
+    limit_warned: std::sync::atomic::AtomicBool,
     sink: EventSink,
 }
 
@@ -190,9 +193,10 @@ pub struct WorkerUsage<'a> {
     pub delta: Usage,
 }
 
-/// Records worker usage and returns a reason when the job must stop (a cost or token limit
-/// was reached). Installed by lib.rs with `set_usage_hook`; none in tests by default.
-pub type UsageHook = Arc<dyn Fn(&WorkerUsage<'_>) -> Option<String> + Send + Sync>;
+/// Records worker usage and reports where the job stands against its limits: `Exceeded`
+/// stops the job, `NearLimit` (80%) is shown once as a warning. Installed by lib.rs with
+/// `set_usage_hook`; none in tests by default.
+pub type UsageHook = Arc<dyn Fn(&WorkerUsage<'_>) -> LimitStatus + Send + Sync>;
 
 /// Managed application state holding all jobs, worktree root, extension roots, and providers.
 /// Cloning is cheap (`Arc`-backed) so Tauri can manage `OrchestratorState` directly.
@@ -381,6 +385,7 @@ impl OrchestratorState {
             job_cancel: CancelToken::new(),
             next_task: AtomicU64::new(1),
             limit_tripped: std::sync::atomic::AtomicBool::new(false),
+            limit_warned: std::sync::atomic::AtomicBool::new(false),
             sink,
         });
 
@@ -690,7 +695,7 @@ impl OrchestratorState {
                             usage: u,
                             job_total,
                         });
-                        let stop = usage_hook.as_ref().and_then(|hook| {
+                        let status = usage_hook.as_ref().map(|hook| {
                             hook(&WorkerUsage {
                                 job_id: &thread_job_id,
                                 agent_id: &thread_agent_id,
@@ -699,6 +704,18 @@ impl OrchestratorState {
                                 delta,
                             })
                         });
+                        if let Some(LimitStatus::NearLimit { reason, .. }) = &status
+                            && !thread_handle.limit_warned.swap(true, Ordering::SeqCst)
+                        {
+                            thread_handle.emit(JobEvent::LimitWarning {
+                                job_id: thread_job_id.clone(),
+                                reason: reason.clone(),
+                            });
+                        }
+                        let stop = match status {
+                            Some(LimitStatus::Exceeded { reason, .. }) => Some(reason),
+                            _ => None,
+                        };
                         // A limit stops the whole job. It runs on its own thread: stopping
                         // waits for every worker, this collector included.
                         if let Some(reason) = stop
@@ -771,6 +788,10 @@ impl OrchestratorState {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .remove(&thread_agent_id);
+
+            // Release the agent token: the worker is over, so anything still waiting on it
+            // (the optional max-runtime watchdog) stops now instead of at its deadline.
+            thread_cancel.cancel();
 
             // Remove the ephemeral MCP file before signaling worker completion so callers
             // waiting for idle never observe a leftover config file.

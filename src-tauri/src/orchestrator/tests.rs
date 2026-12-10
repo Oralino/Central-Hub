@@ -904,7 +904,10 @@ fn a_reached_usage_limit_stops_the_whole_job() {
             .lock()
             .unwrap()
             .push((u.provider.to_string(), u.model.to_string()));
-        Some("Token limit reached (10 / 5 tokens)".into())
+        crate::usage::LimitStatus::Exceeded {
+            reason: "Token limit reached (10 / 5 tokens)".into(),
+            percent_used: 200.0,
+        }
     }));
     let job_id = one_worker_job(&state, &repo, "slow-mock");
     execute_hub_tool(
@@ -933,4 +936,56 @@ fn a_reached_usage_limit_stops_the_whole_job() {
         job.error
     );
     assert_eq!(seen.lock().unwrap()[0], ("slow-mock".into(), "m1".into()));
+}
+
+#[test]
+fn the_80_percent_warning_is_sent_once() {
+    let (tmp, repo) = init_temp_repo();
+    let state = make_state(&tmp);
+    state.set_usage_hook(Arc::new(|_| crate::usage::LimitStatus::NearLimit {
+        reason: "Approaching token limit (85%)".into(),
+        percent_used: 85.0,
+    }));
+    let (sink, events) = collect_sink();
+    let job = state
+        .create_job(
+            StartJobRequest {
+                title: Some("Warn".into()),
+                goal: "Warn".into(),
+                repo_path: repo.to_string_lossy().into_owned(),
+                roster_name: None,
+                orchestrator_provider: None,
+                orchestrator_model: None,
+                workers: vec![WorkerSpec {
+                    id: "w1".into(),
+                    role: "Builder".into(),
+                    provider: "mock".into(),
+                    model: "m1".into(),
+                    effort: None,
+                    harness: None,
+                    tool: None,
+                }],
+                auto_run: Some(false),
+            },
+            sink,
+        )
+        .unwrap();
+    let t = execute_hub_tool(
+        &state,
+        &job.id,
+        "assign_task",
+        json!({ "title": "T", "description": "one two three four five", "agentId": "w1" }),
+    )
+    .unwrap();
+    state
+        .wait_for_task(&job.id, t["id"].as_str().unwrap(), Duration::from_secs(10))
+        .unwrap();
+    let warnings = events
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|e| matches!(e, JobEvent::LimitWarning { .. }))
+        .count();
+    assert_eq!(warnings, 1);
+    let _ = state.cancel_job(&job.id);
 }

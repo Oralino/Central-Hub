@@ -77,13 +77,21 @@ impl UsageLedger {
     }
 
     /// Inserts one usage event and returns its row id.
-    /// Non-`ApiBilled` events never store a USD cost.
+    /// Non-`ApiBilled` events never store a USD cost. A negative, NaN or infinite cost is
+    /// refused (it would corrupt every total and let a cost limit pass); token counts above
+    /// what SQLite can hold are clamped instead of wrapping negative.
     pub fn record(&self, entry: &UsageEntry) -> Result<i64, String> {
         let cost = if entry.billing == BillingKind::ApiBilled {
             entry.cost_usd
         } else {
             None
         };
+        if let Some(c) = cost
+            && (!c.is_finite() || c < 0.0)
+        {
+            return Err(format!("refusing invalid usage cost {c}"));
+        }
+        let int = |n: u64| i64::try_from(n).unwrap_or(i64::MAX);
         self.conn
             .execute(
                 "INSERT INTO usage_events (
@@ -92,16 +100,16 @@ impl UsageLedger {
                     input_tokens, output_tokens, cache_read_tokens, cost_usd
                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
                 params![
-                    entry.timestamp_ms as i64,
+                    int(entry.timestamp_ms),
                     entry.provider,
                     entry.model,
                     entry.billing.as_str(),
                     entry.job_id,
                     entry.agent_id,
                     entry.chat_id,
-                    entry.input_tokens as i64,
-                    entry.output_tokens as i64,
-                    entry.cache_read_tokens as i64,
+                    int(entry.input_tokens),
+                    int(entry.output_tokens),
+                    int(entry.cache_read_tokens),
                     cost,
                 ],
             )

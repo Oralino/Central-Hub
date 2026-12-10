@@ -83,6 +83,8 @@ pub struct WorkerSettings {
     pub permissions: PermissionMode,
     /// Settings > Job limits > per-job API cost limit.
     pub cost_limit_usd: Option<f64>,
+    /// Settings > Job limits > max runtime per worker; `None` means no limit.
+    pub max_minutes: Option<u64>,
 }
 
 /// Reads the current `WorkerSettings` (installed by lib.rs from the settings store).
@@ -212,6 +214,33 @@ impl RealLauncher {
 
 impl WorkerLauncher for RealLauncher {
     fn launch(&self, ctx: WorkerContext) -> Result<RunningTask, String> {
+        let cancel = ctx.cancel.clone();
+        let task = self.start(ctx)?;
+        if let Some(minutes) = (self.mode)().max_minutes.filter(|m| *m > 0) {
+            stop_after(cancel, Duration::from_secs(minutes * 60));
+        }
+        Ok(task)
+    }
+}
+
+/// Cancels a worker that is still running after `limit` (the owner's optional max runtime).
+/// The thread ends as soon as the worker's token is cancelled, which also happens when the
+/// worker finishes (the engine releases it), checking once a second.
+fn stop_after(cancel: crate::harness::cancel::CancelToken, limit: Duration) {
+    std::thread::spawn(move || {
+        let deadline = std::time::Instant::now() + limit;
+        while std::time::Instant::now() < deadline {
+            if cancel.is_cancelled() {
+                return;
+            }
+            std::thread::sleep(Duration::from_secs(1));
+        }
+        cancel.cancel();
+    });
+}
+
+impl RealLauncher {
+    fn start(&self, ctx: WorkerContext) -> Result<RunningTask, String> {
         match plan_launch(&ctx.provider, ctx.harness.as_deref())? {
             LaunchPlan::ClaudeCli(backend) => {
                 let cmd = self.claude_command(&ctx, backend)?;

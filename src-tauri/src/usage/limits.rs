@@ -29,6 +29,13 @@ pub fn check_limits(job_usage: &JobUsageTotals, config: &LimitConfig) -> LimitSt
 
     if let Some(max_cost) = config.max_cost_usd {
         let used = job_usage.api_cost_usd;
+        // Fail closed: a cost that can't be compared stops the job rather than passing.
+        if !used.is_finite() || !max_cost.is_finite() {
+            return LimitStatus::Exceeded {
+                reason: "API cost could not be checked (invalid value); job stopped".into(),
+                percent_used: 100.0,
+            };
+        }
         let pct = if max_cost <= 0.0 {
             if used > 0.0 { 100.0 } else { 0.0 }
         } else {

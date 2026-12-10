@@ -7,6 +7,7 @@ let mockSettings: AppSettings = {
   costLimitUsd: null,
   tokenLimit: null,
   workerPermissions: "acceptEdits",
+  workerMaxMinutes: null,
 };
 
 let mockProviders: ProviderStatus[] = [
@@ -108,6 +109,7 @@ export async function saveSettings(settings: AppSettings): Promise<AppSettings> 
     costLimitUsd: settings.costLimitUsd,
     tokenLimit: settings.tokenLimit,
     workerPermissions: settings.workerPermissions,
+    workerMaxMinutes: settings.workerMaxMinutes,
   };
   return { ...mockSettings };
 }

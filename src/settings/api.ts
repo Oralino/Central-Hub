@@ -13,6 +13,8 @@ export interface AppSettings {
   costLimitUsd: number | null;
   tokenLimit: number | null;
   workerPermissions: WorkerPermissions;
+  /** Longest one worker may run, in minutes; null = no limit. */
+  workerMaxMinutes: number | null;
 }
 
 export interface ProviderStatus {
