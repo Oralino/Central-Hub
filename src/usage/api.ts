@@ -14,14 +14,14 @@ export interface TokenTotals {
 }
 
 export interface ApiBilledSummary {
-  tokens: number;
+  tokens: TokenTotals;
   costUsd: number;
 }
 
 export interface BillingBreakdown {
-  plan: number;
-  quota: number;
-  local: number;
+  plan: TokenTotals;
+  quota: TokenTotals;
+  local: TokenTotals;
   apiBilled: ApiBilledSummary;
 }
 
@@ -41,6 +41,8 @@ export interface UsageSummary {
   apiCostUsd: number;
   byBilling: BillingBreakdown;
   byProvider: ProviderUsageSummary[];
+  /** Set when usage history could not be opened and is kept in memory this session. */
+  warning: string | null;
 }
 
 export interface QuotaPool {

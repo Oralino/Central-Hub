@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { IconActivity, IconGitBranch, IconPlus } from "@tabler/icons-react";
 import { api } from "./client";
 import {
+  describeProviderEvent,
   formatTimeStamp,
   formatTokens,
   formatUsd,
@@ -233,8 +234,28 @@ export default function JobsView({
     let unlisten: (() => void) | null = null;
     let disposed = false;
 
-    function appendLog(jobId: string, entry: Omit<LogEntry, "id">) {
+    // Streamed text pieces are joined onto the open line of the same agent until a newline
+    // or any other event for that agent closes it.
+    const openStream = new Map<string, string>();
+
+    function appendLog(jobId: string, entry: Omit<LogEntry, "id">, stream = false) {
+      const key = `${jobId}\u0000${entry.agentId}`;
+      const openId = openStream.get(key);
+      if (stream && openId) {
+        const text = entry.text;
+        if (text.includes("\n")) openStream.delete(key);
+        setLogsByJob((prev) => ({
+          ...prev,
+          [jobId]: (prev[jobId] ?? []).map((l) =>
+            l.id === openId ? { ...l, text: (l.text + text).replace(/\s+$/, "") } : l,
+          ),
+        }));
+        return;
+      }
       const id = `log-${++logSeqRef.current}`;
+      if (stream && !entry.text.includes("\n")) openStream.set(key, id);
+      else openStream.delete(key);
+      entry = { ...entry, text: entry.text.replace(/\s+$/, "") };
       setLogsByJob((prev) => {
         const list = prev[jobId] ?? [];
         const next = list.length >= MAX_LOG_LINES ? [...list.slice(1 - MAX_LOG_LINES), { id, ...entry }] : [...list, { id, ...entry }];
@@ -258,10 +279,7 @@ export default function JobsView({
       if (disposed) return;
       switch (event.kind) {
         case "job_updated": {
-          if (event.job) {
-            setJobs((prev) => upsertJob(prev, event.job!));
-            setSelectedJobId((prev) => prev ?? event.job!.id);
-          } else {
+          {
             const exists = jobsRef.current.some((j) => j.id === event.jobId);
             if (exists) {
               setJobs((prev) =>
@@ -269,9 +287,10 @@ export default function JobsView({
                   j.id === event.jobId
                     ? {
                         ...j,
-                        status: event.status ?? j.status,
-                        summary: event.summary !== undefined ? event.summary : j.summary,
-                        error: event.error !== undefined ? event.error : j.error,
+                        status: event.status,
+                        jobBranch: event.jobBranch,
+                        summary: event.summary,
+                        error: event.error,
                       }
                     : j,
                 ),
@@ -316,22 +335,28 @@ export default function JobsView({
           break;
         }
         case "agent_log": {
+          const line = describeProviderEvent(event.event);
+          if (!line) break;
           const meta = resolveAgentMeta(event.jobId, event.agentId);
-          appendLog(event.jobId, {
-            ts: formatTimeStamp(event.timestamp),
-            agentId: event.agentId,
-            who: meta.who,
-            textClass: event.level === "error" ? "text-danger" : meta.textClass,
-            text: event.line,
-          });
+          appendLog(
+            event.jobId,
+            {
+              ts: formatTimeStamp(),
+              agentId: event.agentId,
+              who: meta.who,
+              textClass: line.error ? "text-danger" : meta.textClass,
+              text: line.text,
+            },
+            line.stream,
+          );
           break;
         }
         case "hub_tool_called": {
-          const agentId = event.agentId || "orchestrator";
+          const agentId = "orchestrator";
           const meta = resolveAgentMeta(event.jobId, agentId);
-          const text = event.detail ? `${event.tool} ${event.detail}` : event.tool;
+          const text = event.summary ? `${event.tool}: ${event.summary}` : event.tool;
           appendLog(event.jobId, {
-            ts: formatTimeStamp(event.timestamp),
+            ts: formatTimeStamp(),
             agentId,
             who: meta.who,
             textClass: meta.textClass,
@@ -343,20 +368,13 @@ export default function JobsView({
           setJobs((prev) =>
             prev.map((j) => {
               if (j.id !== event.jobId) return j;
-              const nextAgents =
-                event.agentId && event.usage
-                  ? j.agents.map((a) => (a.id === event.agentId ? { ...a, usage: event.usage! } : a))
-                  : j.agents;
-              const nextTasks =
-                event.taskId && event.usage
-                  ? j.tasks.map((t) => (t.id === event.taskId ? { ...t, usage: event.usage! } : t))
-                  : j.tasks;
-              return {
-                ...j,
-                agents: nextAgents,
-                tasks: nextTasks,
-                totalUsage: event.totalUsage ?? (event.agentId || event.taskId ? j.totalUsage : event.usage ?? j.totalUsage),
-              };
+              const nextAgents = j.agents.map((a) =>
+                a.id === event.agentId ? { ...a, usage: event.usage } : a,
+              );
+              const nextTasks = event.taskId
+                ? j.tasks.map((t) => (t.id === event.taskId ? { ...t, usage: event.usage } : t))
+                : j.tasks;
+              return { ...j, agents: nextAgents, tasks: nextTasks, totalUsage: event.jobTotal };
             }),
           );
           break;
@@ -652,7 +670,7 @@ export default function JobsView({
               {activeJob.jobBranch}
             </span>
             <span aria-hidden="true">·</span>
-            <span>Roster: {activeJob.rosterName}</span>
+            {activeJob.rosterName && <span>Roster: {activeJob.rosterName}</span>}
             <span aria-hidden="true">·</span>
             <span className="truncate font-mono" title={activeJob.repoPath}>
               {activeJob.repoPath}

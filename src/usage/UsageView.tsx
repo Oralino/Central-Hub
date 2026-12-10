@@ -426,6 +426,11 @@ export default function UsageView() {
             Could not load usage summary: {summaryError}
           </div>
         )}
+        {summary?.warning && (
+          <div className="rounded-lg bg-warning-bg px-3 py-2 text-[12px] text-warning" role="alert">
+            {summary.warning}
+          </div>
+        )}
 
         <section className="grid grid-cols-2 gap-3 lg:grid-cols-4" aria-label="Usage summary">
           <div className="rounded-lg border border-line bg-sunk p-3">
@@ -553,18 +558,18 @@ export default function UsageView() {
             {summary && sortedProviders.length > 0 && (
               <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 bg-sunk px-3.5 py-2 text-[11px] text-fg-muted">
                 <span>
-                  Plan: <strong className="font-medium tabular-nums text-fg-2">{formatTokens(summary.byBilling.plan)}</strong>
+                  Plan: <strong className="font-medium tabular-nums text-fg-2">{formatTokens(summary.byBilling.plan.totalTokens)}</strong>
                 </span>
                 <span>
-                  Quota: <strong className="font-medium tabular-nums text-fg-2">{formatTokens(summary.byBilling.quota)}</strong>
+                  Quota: <strong className="font-medium tabular-nums text-fg-2">{formatTokens(summary.byBilling.quota.totalTokens)}</strong>
                 </span>
                 <span>
-                  Local: <strong className="font-medium tabular-nums text-fg-2">{formatTokens(summary.byBilling.local)}</strong>
+                  Local: <strong className="font-medium tabular-nums text-fg-2">{formatTokens(summary.byBilling.local.totalTokens)}</strong>
                 </span>
                 <span>
                   API-billed:{" "}
                   <strong className="font-medium tabular-nums text-fg">
-                    {formatTokens(summary.byBilling.apiBilled.tokens)} ({formatUsd(summary.byBilling.apiBilled.costUsd)})
+                    {formatTokens(summary.byBilling.apiBilled.tokens.totalTokens)} ({formatUsd(summary.byBilling.apiBilled.costUsd)})
                   </strong>
                 </span>
               </div>

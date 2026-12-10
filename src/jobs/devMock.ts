@@ -304,13 +304,13 @@ export const startJob = (request: StartJobRequest): Promise<Job> => {
 
   jobs = [created, ...jobs];
   setTimeout(() => {
-    emit({ kind: "job_updated", jobId: id, status: "running", job: cloneJob(created) });
+    emit({ kind: "job_updated", jobId: id, status: "running", jobBranch: created.jobBranch, summary: null, error: null });
     emit({
       kind: "agent_log",
       jobId: id,
       agentId: "orchestrator",
-      line: `Created job branch hub/${id} from HEAD. Dispatching initial tasks.`,
-      timestamp: Date.now(),
+      taskId: null,
+      event: { kind: "tool_use", tool: "hub", detail: `Created job branch hub/${id} from HEAD. Dispatching initial tasks.` },
     });
   }, 120);
 
@@ -327,13 +327,13 @@ export const cancelJob = (jobId: string): Promise<Job> => {
   );
   const snap = cloneJob(job);
   setTimeout(() => {
-    emit({ kind: "job_updated", jobId, status: "cancelled", job: snap });
+    emit({ kind: "job_updated", jobId, status: "cancelled", jobBranch: snap.jobBranch, summary: snap.summary, error: snap.error });
     emit({
       kind: "agent_log",
       jobId,
       agentId: "orchestrator",
-      line: "Job cancelled. Terminated active worker processes and cleaned worktrees.",
-      timestamp: Date.now(),
+      taskId: null,
+      event: { kind: "tool_use", tool: "hub", detail: "Job cancelled. Terminated active worker processes and cleaned worktrees." },
     });
   }, 60);
   return pause(snap, 80);
@@ -354,8 +354,8 @@ export const cancelAgent = (jobId: string, agentId: string): Promise<Job> => {
       kind: "agent_log",
       jobId,
       agentId,
-      line: "Stopped by owner. Worker process tree terminated.",
-      timestamp: Date.now(),
+      taskId: null,
+      event: { kind: "tool_use", tool: "hub", detail: "Stopped by owner. Worker process tree terminated." },
     });
   }, 50);
   return pause(snap, 80);

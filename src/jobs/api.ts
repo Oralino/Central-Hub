@@ -75,7 +75,7 @@ export interface Job {
   repoPath: string;
   jobBranch: string;
   status: JobStatus;
-  rosterName: string;
+  rosterName: string | null;
   orchestratorModel: string;
   tasks: Task[];
   agents: AgentState[];
@@ -86,14 +86,26 @@ export interface Job {
   updatedAt: string | number;
 }
 
+/** One provider event, as serialized by `ProviderEvent` in src-tauri/src/providers/mod.rs. */
+export type ProviderEvent =
+  | { kind: "started"; model: string; session_id: string }
+  | { kind: "text_delta"; text: string }
+  | { kind: "tool_use"; tool: string; detail: string }
+  | { kind: "refused"; tool: string; detail: string }
+  | { kind: "usage"; input_tokens: number; output_tokens: number; cache_read_tokens: number }
+  | { kind: "done"; response: string }
+  | { kind: "failed"; error: string }
+  | { kind: "cancelled" };
+
+/** Live `job-event` payloads; mirrors `JobEvent` in src-tauri/src/orchestrator/model.rs. */
 export type JobEvent =
   | {
       kind: "job_updated";
       jobId: string;
-      status?: JobStatus;
-      summary?: string | null;
-      error?: string | null;
-      job?: Job;
+      status: JobStatus;
+      jobBranch: string;
+      summary: string | null;
+      error: string | null;
     }
   | {
       kind: "task_updated";
@@ -109,26 +121,51 @@ export type JobEvent =
       kind: "agent_log";
       jobId: string;
       agentId: string;
-      line: string;
-      timestamp?: string | number;
-      level?: string;
+      taskId: string | null;
+      event: ProviderEvent;
     }
   | {
       kind: "hub_tool_called";
       jobId: string;
       tool: string;
-      detail?: string;
-      agentId?: string;
-      timestamp?: string | number;
+      summary: string;
     }
   | {
       kind: "usage_updated";
       jobId: string;
-      agentId?: string | null;
-      taskId?: string | null;
-      usage?: JobUsage;
-      totalUsage?: JobUsage;
+      agentId: string;
+      taskId: string | null;
+      usage: JobUsage;
+      jobTotal: JobUsage;
     };
+
+/**
+ * Turns a worker's provider event into one live-log line for JobsView. `stream` marks text
+ * that arrives in pieces (text_delta) and is joined onto the previous piece. Usage events
+ * return null: they update the metric tiles instead.
+ */
+export function describeProviderEvent(
+  ev: ProviderEvent,
+): { text: string; error?: boolean; stream?: boolean } | null {
+  switch (ev.kind) {
+    case "started":
+      return { text: `started (${ev.model})` };
+    case "text_delta":
+      return { text: ev.text, stream: true };
+    case "tool_use":
+      return { text: ev.detail ? `${ev.tool} ${ev.detail}` : ev.tool };
+    case "refused":
+      return { text: `refused ${ev.tool} ${ev.detail}`.trim(), error: true };
+    case "done":
+      return { text: "finished" };
+    case "failed":
+      return { text: `failed: ${ev.error}`, error: true };
+    case "cancelled":
+      return { text: "cancelled", error: true };
+    case "usage":
+      return null;
+  }
+}
 
 export interface NormalizedUsage {
   inputTokens: number;

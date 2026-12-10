@@ -1,5 +1,5 @@
 // In-memory mock for browser preview (npm run dev). Real usage data comes from Rust.
-import type { ProviderQuota, ProviderUsageSummary, UsagePeriod, UsageSummary } from "./api";
+import type { ProviderQuota, ProviderUsageSummary, TokenTotals, UsagePeriod, UsageSummary } from "./api";
 
 const MOCK_PROVIDERS: Record<UsagePeriod, ProviderUsageSummary[]> = {
   today: [
@@ -298,22 +298,29 @@ function summarize(period: UsagePeriod, byProvider: ProviderUsageSummary[]): Usa
   let outputTokens = 0;
   let cacheReadTokens = 0;
   let totalTokens = 0;
-  let plan = 0;
-  let quota = 0;
-  let local = 0;
-  let apiTokens = 0;
+  const totals = (): TokenTotals => ({ inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, totalTokens: 0 });
+  const plan = totals();
+  const quota = totals();
+  const local = totals();
+  const apiTokens = totals();
   let apiCostUsd = 0;
+  const addTo = (t: TokenTotals, row: ProviderUsageSummary) => {
+    t.inputTokens += row.inputTokens;
+    t.outputTokens += row.outputTokens;
+    t.cacheReadTokens += row.cacheReadTokens;
+    t.totalTokens += row.totalTokens;
+  };
 
   for (const row of byProvider) {
     inputTokens += row.inputTokens;
     outputTokens += row.outputTokens;
     cacheReadTokens += row.cacheReadTokens;
     totalTokens += row.totalTokens;
-    if (row.billing === "plan") plan += row.totalTokens;
-    else if (row.billing === "quota") quota += row.totalTokens;
-    else if (row.billing === "local") local += row.totalTokens;
+    if (row.billing === "plan") addTo(plan, row);
+    else if (row.billing === "quota") addTo(quota, row);
+    else if (row.billing === "local") addTo(local, row);
     else if (row.billing === "apiBilled") {
-      apiTokens += row.totalTokens;
+      addTo(apiTokens, row);
       apiCostUsd += row.costUsd ?? 0;
     }
   }
@@ -332,6 +339,7 @@ function summarize(period: UsagePeriod, byProvider: ProviderUsageSummary[]): Usa
       },
     },
     byProvider: byProvider.map((p) => ({ ...p })),
+    warning: null,
   };
 }
 
