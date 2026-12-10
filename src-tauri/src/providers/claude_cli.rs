@@ -51,6 +51,7 @@ fn build(
         PermissionMode::Ask => "default",
         PermissionMode::AcceptEdits => "acceptEdits",
         PermissionMode::Plan => "plan",
+        PermissionMode::FullAccess => "bypassPermissions",
     };
     let mut args = vec!["-p"];
     args.extend_from_slice(extra);
@@ -68,15 +69,21 @@ fn build(
         cwd,
         stdin: prompt.as_bytes().to_vec(),
         env_remove: vec!["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"],
+        env: Vec::new(),
     }
 }
 
 /// Line parser state: output tokens of the finished messages of this reply, so the
-/// running count keeps growing across tool turns.
+/// running count keeps growing across tool turns, plus the input and cache-read tokens of
+/// every API call so far (each call's `message_start` carries them). Reporting input as
+/// the run goes lets a job's token limit stop a Claude Code worker partway, not only when
+/// its final `result` arrives.
 #[derive(Debug, Default)]
 pub struct Parser {
     output_done: u64,
     output_current: u64,
+    input_done: u64,
+    cache_done: u64,
 }
 
 impl Parser {
@@ -110,6 +117,14 @@ impl Parser {
         }
     }
 
+    fn running_usage(&self) -> ProviderEvent {
+        ProviderEvent::Usage(Usage {
+            input_tokens: self.input_done,
+            output_tokens: self.output_done + self.output_current,
+            cache_read_tokens: self.cache_done,
+        })
+    }
+
     fn stream_event(&mut self, e: &Value) -> Vec<ProviderEvent> {
         match e["type"].as_str() {
             Some("content_block_delta") if e["delta"]["type"] == "text_delta" => {
@@ -122,15 +137,21 @@ impl Parser {
             }
             Some("message_start") => {
                 self.output_current = 0;
-                Vec::new()
+                let u = &e["message"]["usage"];
+                let n = |k: &str| u[k].as_u64().unwrap_or(0);
+                let input = n("input_tokens") + n("cache_creation_input_tokens");
+                let cache = n("cache_read_input_tokens");
+                if input + cache == 0 {
+                    return Vec::new();
+                }
+                self.input_done += input;
+                self.cache_done += cache;
+                vec![self.running_usage()]
             }
             Some("message_delta") => match e["usage"]["output_tokens"].as_u64() {
                 Some(n) => {
                     self.output_current = n;
-                    vec![ProviderEvent::Usage(Usage {
-                        output_tokens: self.output_done + n,
-                        ..Usage::default()
-                    })]
+                    vec![self.running_usage()]
                 }
                 None => Vec::new(),
             },
@@ -183,6 +204,38 @@ fn result(v: &Value) -> Vec<ProviderEvent> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn input_tokens_are_reported_as_each_call_starts() {
+        let mut p = Parser::default();
+        let start = |input: u64, cache: u64| {
+            format!(
+                r#"{{"type":"stream_event","event":{{"type":"message_start","message":{{"usage":{{"input_tokens":{input},"cache_creation_input_tokens":5,"cache_read_input_tokens":{cache}}}}}}},"parent_tool_use_id":null}}"#
+            )
+        };
+        let first = p.line(&start(100, 1000));
+        assert_eq!(
+            first,
+            vec![ProviderEvent::Usage(Usage {
+                input_tokens: 105,
+                output_tokens: 0,
+                cache_read_tokens: 1000
+            })]
+        );
+        p.line(r#"{"type":"stream_event","event":{"type":"message_delta","usage":{"output_tokens":40}},"parent_tool_use_id":null}"#);
+        p.line(
+            r#"{"type":"stream_event","event":{"type":"message_stop"},"parent_tool_use_id":null}"#,
+        );
+        let second = p.line(&start(20, 1100));
+        assert_eq!(
+            second,
+            vec![ProviderEvent::Usage(Usage {
+                input_tokens: 130,
+                output_tokens: 40,
+                cache_read_tokens: 2100
+            })]
+        );
+    }
 
     /// Shapes copied from a real resumed run (2026-12-10), content replaced.
     const RUN: &str = r#"{"type":"system","subtype":"hook_started","hook_name":"SessionStart"}

@@ -25,7 +25,61 @@ pub fn run() {
             let data_dir = app.path().app_data_dir()?;
             app.manage(chats::ChatsState::new(roots.clone()));
             app.manage(chats::runs::ChatRuns::default());
-            app.manage(extensions::ExtensionsState::new(roots, data_dir));
+            app.manage(extensions::ExtensionsState::new(
+                roots.clone(),
+                data_dir.clone(),
+            ));
+            app.manage(store::StoreState::new(data_dir.clone()));
+            app.manage(usage::UsageState::new(roots.clone(), data_dir.clone()));
+            let jobs = orchestrator::OrchestratorState::new(roots.clone(), data_dir);
+            // Real workers (T-012): Claude Code, Antigravity and the raw-model providers.
+            orchestrator::launchers::register_real_providers(
+                &jobs,
+                roots,
+                std::sync::Arc::new(providers::credentials::WindowsCredentialStore),
+                {
+                    let handle = app.handle().clone();
+                    std::sync::Arc::new(move || {
+                        let s = handle.state::<store::StoreState>().get_settings();
+                        orchestrator::launchers::WorkerSettings {
+                            permissions: s.worker_permissions,
+                            cost_limit_usd: s.cost_limit_usd,
+                            max_minutes: s.worker_max_minutes,
+                            ollama_context: s.ollama_context_tokens,
+                        }
+                    })
+                },
+            );
+            // Every worker usage delta is recorded and checked against the owner's limits;
+            // a limit that is reached stops the job.
+            let handle = app.handle().clone();
+            jobs.set_usage_hook(std::sync::Arc::new(move |u| {
+                let store = handle.state::<store::StoreState>();
+                if let Some(why) = store.settings_blocked() {
+                    // The owner's limits are unknown: stop rather than run unlimited.
+                    return usage::LimitStatus::Exceeded {
+                        reason: format!("{why}, so job limits are unknown; restart the hub"),
+                        percent_used: 100.0,
+                    };
+                }
+                let settings = store.get_settings();
+                let limits = usage::LimitConfig {
+                    max_tokens: settings.token_limit,
+                    max_cost_usd: settings.cost_limit_usd,
+                };
+                usage::record_job_usage(
+                    &handle.state::<usage::UsageState>(),
+                    &limits,
+                    &usage::JobUsageReport {
+                        job_id: u.job_id,
+                        agent_id: u.agent_id,
+                        provider: u.provider,
+                        model: u.model,
+                        delta: u.delta,
+                    },
+                )
+            }));
+            app.manage(jobs);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -43,6 +97,21 @@ pub fn run() {
             chats::runs::cancel_chat_run,
             chats::runs::start_chat,
             chats::runs::list_models,
+            store::list_rosters,
+            store::save_roster,
+            store::delete_roster,
+            store::get_settings,
+            store::save_settings,
+            orchestrator::start_job,
+            orchestrator::get_job,
+            orchestrator::list_jobs,
+            orchestrator::cancel_job,
+            orchestrator::cancel_agent,
+            usage::get_usage_summary,
+            usage::get_provider_quotas,
+            providers::provider_statuses,
+            providers::credentials::set_provider_key,
+            providers::credentials::delete_provider_key,
         ])
         .on_window_event(memory::on_window_event)
         .run(tauri::generate_context!())

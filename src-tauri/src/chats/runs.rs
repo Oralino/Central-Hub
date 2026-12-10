@@ -318,6 +318,7 @@ fn agy_models(roots: &Roots, runs: &ChatRuns) -> Result<Vec<ModelFamily>, String
         cwd: roots.home.clone(),
         stdin: Vec::new(),
         env_remove: Vec::new(),
+        env: Vec::new(),
     };
     // Each line comes back as a text event; the run ends without a result, which is fine.
     let parser: LineParser = Box::new(|l: &str| {
@@ -328,6 +329,7 @@ fn agy_models(roots: &Roots, runs: &ChatRuns) -> Result<Vec<ModelFamily>, String
     let limits = Limits {
         idle: std::time::Duration::from_secs(60),
         grace: std::time::Duration::from_secs(5),
+        raw_lines: false,
     };
     let task = process::start(cmd, parser, limits)
         .map_err(|e| format!("Couldn't run agy models: {e}."))?;

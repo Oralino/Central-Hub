@@ -1,0 +1,445 @@
+use tempfile::tempdir;
+
+use crate::extensions::roots::Roots;
+use crate::providers::Usage;
+
+use super::ledger::UsageLedger;
+use super::limits::check_limits;
+use super::model::{
+    BillingKind, JobUsageTotals, LimitConfig, LimitStatus, QuotaStatus, TokenTotals, UsageEntry,
+    UsagePeriod,
+};
+use super::quota::{parse_agy_usage, read_agy_quota, read_provider_quotas};
+
+const DAY_MS: u64 = 86_400_000;
+
+#[test]
+fn ledger_keeps_plan_and_api_cost_strictly_apart() {
+    let ledger = UsageLedger::open_in_memory().expect("in-memory ledger");
+    let now = 1_700_000_000_000; // aligned-ish test timestamp
+
+    // Plan event: even if a caller passes a bogus cost_usd, ledger must never store or sum it.
+    let plan_entry = UsageEntry::from_provider_usage(
+        now,
+        "claude_code",
+        "opus",
+        BillingKind::Plan,
+        Usage {
+            input_tokens: 1_200,
+            output_tokens: 300,
+            cache_read_tokens: 500,
+        },
+        Some(99.99),
+    )
+    .with_job("job-1")
+    .with_agent("orchestrator");
+    ledger.record(&plan_entry).unwrap();
+
+    // Quota event (Antigravity)
+    let quota_entry = UsageEntry::from_provider_usage(
+        now,
+        "antigravity",
+        "gemini-4-neon-high",
+        BillingKind::Quota,
+        Usage {
+            input_tokens: 23_000,
+            output_tokens: 1_000,
+            cache_read_tokens: 0,
+        },
+        None,
+    )
+    .with_job("job-1")
+    .with_agent("worker-1");
+    ledger.record(&quota_entry).unwrap();
+
+    // Local event (Ollama)
+    let local_entry = UsageEntry::from_provider_usage(
+        now,
+        "ollama",
+        "qwen38-27b-64k",
+        BillingKind::Local,
+        Usage {
+            input_tokens: 4_000,
+            output_tokens: 500,
+            cache_read_tokens: 0,
+        },
+        None,
+    )
+    .with_job("job-1")
+    .with_agent("worker-2");
+    ledger.record(&local_entry).unwrap();
+
+    // API-billed event (Anthropic API)
+    let api_entry = UsageEntry::from_provider_usage(
+        now,
+        "anthropic_api",
+        "claude-opus-4-6",
+        BillingKind::ApiBilled,
+        Usage {
+            input_tokens: 2_000,
+            output_tokens: 800,
+            cache_read_tokens: 100,
+        },
+        Some(0.042),
+    )
+    .with_job("job-1")
+    .with_agent("worker-3");
+    ledger.record(&api_entry).unwrap();
+
+    let summary = ledger.summarize(UsagePeriod::All, now).unwrap();
+    assert_eq!(summary.tokens.input_tokens, 30_200);
+    assert_eq!(summary.tokens.output_tokens, 2_600);
+    assert_eq!(summary.tokens.cache_read_tokens, 600);
+    assert_eq!(summary.tokens.total_tokens, 32_800);
+
+    // Only the ApiBilled cost is counted.
+    assert!((summary.api_cost_usd - 0.042).abs() < 1e-9);
+    assert!((summary.by_billing.api_billed.cost_usd - 0.042).abs() < 1e-9);
+    assert_eq!(summary.by_billing.plan.total_tokens, 1_500);
+    assert_eq!(summary.by_billing.quota.total_tokens, 24_000);
+    assert_eq!(summary.by_billing.local.total_tokens, 4_500);
+    assert_eq!(summary.by_billing.api_billed.tokens.total_tokens, 2_800);
+
+    // Provider rows: non-ApiBilled rows have cost_usd = None.
+    let claude_row = summary
+        .by_provider
+        .iter()
+        .find(|p| p.provider == "claude_code")
+        .unwrap();
+    assert_eq!(claude_row.cost_usd, None);
+    let api_row = summary
+        .by_provider
+        .iter()
+        .find(|p| p.provider == "anthropic_api")
+        .unwrap();
+    assert!((api_row.cost_usd.unwrap() - 0.042).abs() < 1e-9);
+
+    // Job totals match ProviderEvent::Usage counts.
+    let job = ledger.job_totals("job-1").unwrap();
+    assert_eq!(job.tokens.total_tokens, 32_800);
+    assert!((job.api_cost_usd - 0.042).abs() < 1e-9);
+    assert_eq!(job.by_agent.len(), 4);
+}
+
+#[test]
+fn period_filtering_today_week_month_all() {
+    let dir = tempdir().unwrap();
+    let db_path = dir.path().join("usage.db");
+    let ledger = UsageLedger::open(&db_path).unwrap();
+
+    // Pick an exact UTC midnight + 12 hours as `now`.
+    let midnight = 20_000 * DAY_MS;
+    let now = midnight + 12 * 3_600_000;
+
+    let record_at = |ts: u64, tokens: u64, cost: f64| {
+        ledger
+            .record(&UsageEntry::from_provider_usage(
+                ts,
+                "openai",
+                "gpt-5",
+                BillingKind::ApiBilled,
+                Usage {
+                    input_tokens: tokens,
+                    output_tokens: 0,
+                    cache_read_tokens: 0,
+                },
+                Some(cost),
+            ))
+            .unwrap();
+    };
+
+    record_at(now - 60_000, 100, 0.10); // Today
+    record_at(now - 3 * DAY_MS, 200, 0.20); // This week (not today)
+    record_at(now - 15 * DAY_MS, 300, 0.30); // This month (not this week)
+    record_at(now - 45 * DAY_MS, 400, 0.40); // Older (All only)
+
+    let today = ledger.summarize(UsagePeriod::Today, now).unwrap();
+    assert_eq!(today.tokens.total_tokens, 100);
+    assert!((today.api_cost_usd - 0.10).abs() < 1e-9);
+
+    let week = ledger.summarize(UsagePeriod::Week, now).unwrap();
+    assert_eq!(week.tokens.total_tokens, 300);
+    assert!((week.api_cost_usd - 0.30).abs() < 1e-9);
+
+    let month = ledger.summarize(UsagePeriod::Month, now).unwrap();
+    assert_eq!(month.tokens.total_tokens, 600);
+    assert!((month.api_cost_usd - 0.60).abs() < 1e-9);
+
+    let all = ledger.summarize(UsagePeriod::All, now).unwrap();
+    assert_eq!(all.tokens.total_tokens, 1_000);
+    assert!((all.api_cost_usd - 1.00).abs() < 1e-9);
+}
+
+#[test]
+fn chat_totals_aggregate_per_chat() {
+    let ledger = UsageLedger::open_in_memory().unwrap();
+    let e1 = UsageEntry::from_provider_usage(
+        1000,
+        "claude_code",
+        "sonnet",
+        BillingKind::Plan,
+        Usage {
+            input_tokens: 500,
+            output_tokens: 150,
+            cache_read_tokens: 200,
+        },
+        None,
+    )
+    .with_chat("chat-abc");
+    let e2 = UsageEntry::from_provider_usage(
+        2000,
+        "claude_code",
+        "sonnet",
+        BillingKind::Plan,
+        Usage {
+            input_tokens: 300,
+            output_tokens: 50,
+            cache_read_tokens: 100,
+        },
+        None,
+    )
+    .with_chat("chat-abc");
+    let other = UsageEntry::from_provider_usage(
+        2000,
+        "claude_code",
+        "sonnet",
+        BillingKind::Plan,
+        Usage {
+            input_tokens: 999,
+            output_tokens: 999,
+            cache_read_tokens: 0,
+        },
+        None,
+    )
+    .with_chat("chat-other");
+
+    ledger.record(&e1).unwrap();
+    ledger.record(&e2).unwrap();
+    ledger.record(&other).unwrap();
+
+    let totals = ledger.chat_totals("chat-abc").unwrap();
+    assert_eq!(totals.input_tokens, 800);
+    assert_eq!(totals.output_tokens, 200);
+    assert_eq!(totals.cache_read_tokens, 300);
+    assert_eq!(totals.total_tokens, 1_000);
+}
+
+#[test]
+fn parse_agy_usage_sectioned_text() {
+    let fixture = "\
+Gemini
+  5-hour: 92% remaining (resets in 3h 12m)
+  Weekly: 78% remaining (resets Dec 15)
+Claude / GPT
+  5-hour: 100% remaining
+  Weekly: 64.5% remaining
+";
+    let quota = parse_agy_usage(fixture, None);
+    assert_eq!(quota.status, QuotaStatus::Available);
+    assert_eq!(quota.pools.len(), 2);
+
+    assert_eq!(quota.pools[0].name, "Gemini");
+    assert_eq!(quota.pools[0].five_hour_remaining_pct, Some(92.0));
+    assert_eq!(quota.pools[0].weekly_remaining_pct, Some(78.0));
+    assert_eq!(
+        quota.pools[0].five_hour_resets.as_deref(),
+        Some("resets in 3h 12m")
+    );
+
+    assert_eq!(quota.pools[1].name, "Claude / GPT");
+    assert_eq!(quota.pools[1].five_hour_remaining_pct, Some(100.0));
+    assert_eq!(quota.pools[1].weekly_remaining_pct, Some(64.5));
+}
+
+#[test]
+fn parse_agy_usage_table_and_used_percentages() {
+    let fixture = "\
+Pool          5-hour    Weekly
+Gemini        90%       75%
+Claude/GPT    15% used  40% used
+";
+    let quota = parse_agy_usage(fixture, None);
+    assert_eq!(quota.status, QuotaStatus::Available);
+    assert_eq!(quota.pools.len(), 2);
+    assert_eq!(quota.pools[0].five_hour_remaining_pct, Some(90.0));
+    assert_eq!(quota.pools[0].weekly_remaining_pct, Some(75.0));
+    assert_eq!(quota.pools[1].five_hour_remaining_pct, Some(85.0));
+    assert_eq!(quota.pools[1].weekly_remaining_pct, Some(60.0));
+}
+
+#[test]
+fn parse_agy_usage_json_output() {
+    let fixture = r#"{
+        "gemini": { "fiveHourRemaining": 88.0, "weeklyRemaining": 71.0 },
+        "claudeGpt": { "fiveHourUsed": 20.0, "weeklyUsed": 35.0 }
+    }"#;
+    let quota = parse_agy_usage(fixture, None);
+    assert_eq!(quota.status, QuotaStatus::Available);
+    assert_eq!(quota.pools[0].five_hour_remaining_pct, Some(88.0));
+    assert_eq!(quota.pools[0].weekly_remaining_pct, Some(71.0));
+    assert_eq!(quota.pools[1].five_hour_remaining_pct, Some(80.0));
+    assert_eq!(quota.pools[1].weekly_remaining_pct, Some(65.0));
+}
+
+#[test]
+fn parse_agy_usage_handles_not_signed_in_and_missing_cli() {
+    let signed_out = parse_agy_usage("Not signed in. Run `agy login` first.", Some("exit code 1"));
+    assert_eq!(signed_out.status, QuotaStatus::NotSignedIn);
+    assert!(signed_out.pools.is_empty());
+
+    let dir = tempdir().unwrap();
+    let roots = Roots::new(dir.path().to_path_buf());
+    let agy = read_agy_quota(&roots.agy_exe(), &roots.home);
+    assert_eq!(agy.status, QuotaStatus::NotInstalled);
+
+    let all = read_provider_quotas(&roots);
+    assert_eq!(all.len(), 2);
+    assert_eq!(all[0].provider, "antigravity");
+    assert_eq!(all[0].status, QuotaStatus::NotInstalled);
+    assert_eq!(all[1].provider, "claude_code");
+}
+
+#[test]
+fn limit_guard_defaults_to_no_limits_and_checks_thresholds() {
+    let default_cfg = LimitConfig::default();
+    assert_eq!(default_cfg.max_tokens, None);
+    assert_eq!(default_cfg.max_cost_usd, None);
+
+    let mut usage = JobUsageTotals {
+        job_id: "job-1".into(),
+        tokens: TokenTotals {
+            input_tokens: 800,
+            output_tokens: 0,
+            cache_read_tokens: 0,
+            total_tokens: 800,
+        },
+        api_cost_usd: 0.85,
+        ..Default::default()
+    };
+
+    // Default config: never triggers even with high usage.
+    assert_eq!(check_limits(&usage, &default_cfg), LimitStatus::Ok);
+
+    // 80% token threshold -> NearLimit
+    let token_cfg = LimitConfig {
+        max_tokens: Some(1_000),
+        max_cost_usd: None,
+    };
+    assert!(matches!(
+        check_limits(&usage, &token_cfg),
+        LimitStatus::NearLimit { percent_used, .. } if (percent_used - 80.0).abs() < 1e-6
+    ));
+
+    // 79% -> Ok
+    usage.tokens.total_tokens = 790;
+    assert_eq!(check_limits(&usage, &token_cfg), LimitStatus::Ok);
+
+    // 100% -> Exceeded
+    usage.tokens.total_tokens = 1_000;
+    assert!(matches!(
+        check_limits(&usage, &token_cfg),
+        LimitStatus::Exceeded { .. }
+    ));
+
+    // Cost limit takes precedence if exceeded while tokens are only near limit
+    usage.tokens.total_tokens = 850;
+    let both_cfg = LimitConfig {
+        max_tokens: Some(1_000),
+        max_cost_usd: Some(0.80),
+    };
+    assert!(matches!(
+        check_limits(&usage, &both_cfg),
+        LimitStatus::Exceeded { .. }
+    ));
+}
+
+#[test]
+fn corrupt_usage_db_is_moved_aside_and_the_app_still_starts() {
+    let dir = tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("usage.db"),
+        b"this is not a sqlite file at all, just junk bytes padding padding",
+    )
+    .unwrap();
+    let state = super::UsageState::new(
+        Roots::new(dir.path().to_path_buf()),
+        dir.path().to_path_buf(),
+    );
+    assert!(state.summarize(UsagePeriod::All).is_ok());
+    let moved = std::fs::read_dir(dir.path())
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .any(|e| e.file_name().to_string_lossy().starts_with("usage.db.bad-"));
+    assert!(moved, "the damaged file is kept for inspection");
+}
+
+#[test]
+fn job_usage_is_recorded_with_cost_only_for_api_workers_and_limits_stop_it() {
+    let dir = tempdir().unwrap();
+    let state = super::UsageState::new(
+        Roots::new(dir.path().to_path_buf()),
+        dir.path().to_path_buf(),
+    );
+    let delta = Usage {
+        input_tokens: 1_000_000,
+        output_tokens: 0,
+        cache_read_tokens: 0,
+    };
+    let report = |provider, agent| super::JobUsageReport {
+        job_id: "job-1",
+        agent_id: agent,
+        provider,
+        model: "claude-opus-5-5",
+        delta,
+    };
+    let none = super::LimitConfig {
+        max_tokens: None,
+        max_cost_usd: None,
+    };
+    assert!(matches!(
+        super::record_job_usage(&state, &none, &report("claudeCode", "a")),
+        LimitStatus::Ok
+    ));
+    let totals = state.job_totals("job-1").unwrap();
+    assert_eq!(
+        totals.api_cost_usd, 0.0,
+        "plan usage carries no dollar cost"
+    );
+
+    let cap = super::LimitConfig {
+        max_tokens: None,
+        max_cost_usd: Some(3.0),
+    };
+    let stop = super::record_job_usage(&state, &cap, &report("anthropicApi", "b"));
+    assert!(
+        matches!(stop, LimitStatus::Exceeded { .. }),
+        "$4 of Opus 5.5 input passes a $3 cap"
+    );
+    assert!((state.job_totals("job-1").unwrap().api_cost_usd - 4.0).abs() < 1e-9);
+}
+
+#[test]
+fn invalid_costs_are_refused_and_limits_fail_closed() {
+    let ledger = UsageLedger::open_in_memory().unwrap();
+    for bad in [f64::NAN, f64::INFINITY, -1.0] {
+        let e = UsageEntry::from_provider_usage(
+            1,
+            "anthropicApi",
+            "claude-opus-5-5",
+            BillingKind::ApiBilled,
+            Usage::default(),
+            Some(bad),
+        );
+        assert!(ledger.record(&e).is_err(), "{bad}");
+    }
+    let mut totals = ledger.job_totals("none").unwrap();
+    totals.api_cost_usd = f64::NAN;
+    let cfg = LimitConfig {
+        max_tokens: None,
+        max_cost_usd: Some(5.0),
+    };
+    assert!(matches!(
+        check_limits(&totals, &cfg),
+        LimitStatus::Exceeded { .. }
+    ));
+}

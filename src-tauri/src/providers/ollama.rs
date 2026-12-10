@@ -1,0 +1,533 @@
+//! Ollama adapter (local HTTP at `http://127.0.0.1:11434`):
+//! - `/api/version` status check
+//! - `/api/tags` local model listing
+//! - Harness A worker env builder (`ANTHROPIC_BASE_URL=http://127.0.0.1:11434`, worker-only env)
+//! - Harness B streaming `/api/chat` NDJSON parser and `Provider` implementation
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
+use std::thread;
+use std::time::Duration;
+
+use serde::Serialize;
+use serde_json::{Value, json};
+
+use super::http::{CancelSlot, StreamOutcome, get_json, stream_lines};
+use super::process::CliCommand;
+use super::{
+    Effort, PermissionMode, Provider, ProviderEvent, RunningTask, TaskRequest, Usage, claude_cli,
+    shorten, tool_detail,
+};
+
+pub const DEFAULT_BASE_URL: &str = "http://127.0.0.1:11434";
+
+/// Health check result from `GET /api/version`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OllamaStatus {
+    pub running: bool,
+    pub version: Option<String>,
+    pub error: Option<String>,
+}
+
+/// One installed Ollama model from `GET /api/tags`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OllamaModel {
+    pub name: String,
+    pub size: Option<u64>,
+    pub parameter_size: Option<String>,
+    pub quantization: Option<String>,
+}
+
+/// Normalizes an Ollama base URL for Anthropic-compatible Harness A (`http://127.0.0.1:11434`).
+pub fn normalize_base_url(base_url: Option<&str>) -> String {
+    let raw = base_url
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(DEFAULT_BASE_URL);
+    let no_slash = raw.trim_end_matches('/');
+    no_slash.strip_suffix("/v1").unwrap_or(no_slash).to_string()
+}
+
+/// Environment variables for a Harness A Claude Code worker pointing at Ollama.
+/// These must go ONLY into the worker child process environment, never into `~/.claude/settings.json`.
+pub fn harness_a_env(base_url: Option<&str>) -> Vec<(String, String)> {
+    vec![
+        ("ANTHROPIC_BASE_URL".into(), normalize_base_url(base_url)),
+        ("ANTHROPIC_AUTH_TOKEN".into(), "ollama".into()),
+    ]
+}
+
+/// Builds a Harness A Claude Code command plus the worker-only env vars for Ollama.
+pub fn harness_a_command(
+    claude_program: PathBuf,
+    cwd: PathBuf,
+    prompt: &str,
+    mode: PermissionMode,
+    model: &str,
+    effort: Option<Effort>,
+    base_url: Option<&str>,
+) -> (CliCommand, Vec<(String, String)>) {
+    let cmd = claude_cli::new_command(claude_program, cwd, prompt, mode, model, effort);
+    (cmd, harness_a_env(base_url))
+}
+
+/// Parses `GET /api/version` JSON into a version string.
+pub fn parse_version(body: &str) -> Result<String, String> {
+    let v: Value =
+        serde_json::from_str(body).map_err(|e| format!("Invalid Ollama /api/version JSON: {e}"))?;
+    v["version"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .ok_or_else(|| "Ollama /api/version response is missing 'version'.".into())
+}
+
+/// Parses `GET /api/tags` JSON into installed `OllamaModel` entries.
+pub fn parse_tags(body: &str) -> Result<Vec<OllamaModel>, String> {
+    let v: Value =
+        serde_json::from_str(body).map_err(|e| format!("Invalid Ollama /api/tags JSON: {e}"))?;
+    let models = v["models"]
+        .as_array()
+        .ok_or_else(|| "Ollama /api/tags response is missing 'models' array.".to_string())?;
+    let mut out = Vec::with_capacity(models.len());
+    for item in models {
+        let Some(name) = item["name"]
+            .as_str()
+            .or_else(|| item["model"].as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+        let details = &item["details"];
+        out.push(OllamaModel {
+            name: name.to_string(),
+            size: item["size"].as_u64(),
+            parameter_size: details["parameter_size"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string),
+            quantization: details["quantization_level"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string),
+        });
+    }
+    Ok(out)
+}
+
+/// Queries `GET /api/version` against `base_url`.
+pub fn check_status(base_url: &str, timeout: Duration) -> OllamaStatus {
+    let url = format!("{}/api/version", normalize_base_url(Some(base_url)));
+    match get_json(&url, &[], timeout) {
+        Ok((200..=299, bytes)) => {
+            let text = String::from_utf8_lossy(&bytes);
+            match parse_version(&text) {
+                Ok(version) => OllamaStatus {
+                    running: true,
+                    version: Some(version),
+                    error: None,
+                },
+                Err(e) => OllamaStatus {
+                    running: false,
+                    version: None,
+                    error: Some(e),
+                },
+            }
+        }
+        Ok((status, _)) => OllamaStatus {
+            running: false,
+            version: None,
+            error: Some(format!("Ollama returned HTTP {status}")),
+        },
+        Err(e) => OllamaStatus {
+            running: false,
+            version: None,
+            error: Some(e),
+        },
+    }
+}
+
+/// Queries `GET /api/tags` against `base_url`.
+pub fn list_models(base_url: &str, timeout: Duration) -> Result<Vec<OllamaModel>, String> {
+    let url = format!("{}/api/tags", normalize_base_url(Some(base_url)));
+    let (status, bytes) = get_json(&url, &[], timeout)?;
+    if !(200..=299).contains(&status) {
+        return Err(format!("Ollama /api/tags returned HTTP {status}"));
+    }
+    let text = String::from_utf8_lossy(&bytes);
+    parse_tags(&text)
+}
+
+/// Ollama Harness B client (`POST /api/chat`, streaming NDJSON).
+#[derive(Debug, Clone)]
+pub struct OllamaProvider {
+    pub base_url: String,
+    pub system: Option<String>,
+    pub idle_timeout: Duration,
+}
+
+impl Default for OllamaProvider {
+    fn default() -> Self {
+        Self {
+            base_url: DEFAULT_BASE_URL.to_string(),
+            system: None,
+            idle_timeout: Duration::from_secs(30 * 60),
+        }
+    }
+}
+
+impl OllamaProvider {
+    pub fn with_base_url(base_url: impl Into<String>) -> Self {
+        Self {
+            base_url: normalize_base_url(Some(&base_url.into())),
+            ..Self::default()
+        }
+    }
+}
+
+impl Provider for OllamaProvider {
+    fn name(&self) -> &str {
+        "ollama"
+    }
+
+    fn start(&self, request: TaskRequest) -> RunningTask {
+        let (tx, rx) = mpsc::channel();
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let cancel_slot = Arc::new(CancelSlot::default());
+
+        let base_url = normalize_base_url(Some(&self.base_url));
+        let system = self.system.clone();
+        let idle_timeout = self.idle_timeout;
+        let flag = Arc::clone(&cancelled);
+        let slot = Arc::clone(&cancel_slot);
+
+        thread::spawn(move || {
+            let endpoint = format!("{base_url}/api/chat");
+            let mut messages = Vec::new();
+            if let Some(sys) = system.as_deref().filter(|s| !s.trim().is_empty()) {
+                messages.push(json!({ "role": "system", "content": sys }));
+            }
+            messages.push(json!({ "role": "user", "content": request.prompt }));
+
+            let payload = json!({
+                "model": request.model,
+                "messages": messages,
+                "stream": true,
+            })
+            .to_string()
+            .into_bytes();
+
+            let mut parser = OllamaChatParser::default();
+            let mut ended = false;
+            let headers = [
+                ("content-type", "application/json"),
+                ("accept", "application/x-ndjson"),
+            ];
+
+            let outcome = stream_lines(
+                "POST",
+                &endpoint,
+                &headers,
+                Some(&payload),
+                &flag,
+                &slot,
+                idle_timeout,
+                &mut |line| {
+                    for ev in parser.line(line) {
+                        let terminal = ev.is_terminal();
+                        if tx.send(ev).is_err() {
+                            return false;
+                        }
+                        if terminal {
+                            ended = true;
+                            return false;
+                        }
+                    }
+                    true
+                },
+            );
+
+            if !ended {
+                match outcome {
+                    Ok(StreamOutcome::Cancelled) => {
+                        let _ = tx.send(ProviderEvent::Cancelled);
+                    }
+                    Ok(StreamOutcome::Completed) => {
+                        for ev in parser.finish() {
+                            let _ = tx.send(ev);
+                        }
+                    }
+                    Err(err) => {
+                        let _ = tx.send(ProviderEvent::Failed {
+                            error: shorten(&err, 300),
+                        });
+                    }
+                }
+            }
+        });
+
+        RunningTask::new(
+            rx,
+            Box::new(move || {
+                cancelled.store(true, Ordering::SeqCst);
+                cancel_slot.abort();
+            }),
+        )
+    }
+}
+
+/// Pure NDJSON line parser for Ollama's `/api/chat` stream.
+#[derive(Debug, Default)]
+pub struct OllamaChatParser {
+    started: bool,
+    response: String,
+    ended: bool,
+}
+
+impl OllamaChatParser {
+    /// Parses one NDJSON line from `/api/chat` into `ProviderEvent`s.
+    pub fn line(&mut self, line: &str) -> Vec<ProviderEvent> {
+        if self.ended {
+            return Vec::new();
+        }
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            return Vec::new();
+        }
+        let Ok(v) = serde_json::from_str::<Value>(trimmed) else {
+            return Vec::new();
+        };
+
+        if let Some(err) = v["error"].as_str().filter(|s| !s.trim().is_empty()) {
+            self.ended = true;
+            return vec![ProviderEvent::Failed {
+                error: shorten(err, 300),
+            }];
+        }
+
+        let mut out = Vec::new();
+        if !self.started
+            && let Some(model) = v["model"].as_str().filter(|s| !s.is_empty())
+        {
+            self.started = true;
+            out.push(ProviderEvent::Started {
+                model: model.to_string(),
+                session_id: String::new(),
+            });
+        }
+
+        let msg = &v["message"];
+        if let Some(calls) = msg["tool_calls"].as_array() {
+            for call in calls {
+                let func = &call["function"];
+                let tool = func["name"].as_str().unwrap_or("tool").to_string();
+                let detail = tool_detail(&func["arguments"]);
+                out.push(ProviderEvent::ToolUse { tool, detail });
+            }
+        }
+        if let Some(text) = msg["content"].as_str().filter(|t| !t.is_empty()) {
+            self.response.push_str(text);
+            out.push(ProviderEvent::TextDelta {
+                text: text.to_string(),
+            });
+        }
+
+        if v["done"] == true {
+            let input_tokens = v["prompt_eval_count"].as_u64().unwrap_or(0);
+            let output_tokens = v["eval_count"].as_u64().unwrap_or(0);
+            out.push(ProviderEvent::Usage(Usage {
+                input_tokens,
+                output_tokens,
+                cache_read_tokens: 0,
+            }));
+            self.ended = true;
+            out.push(ProviderEvent::Done {
+                response: self.response.clone(),
+            });
+        }
+
+        out
+    }
+
+    /// Completes the stream at EOF if `done: true` was never sent.
+    pub fn finish(&mut self) -> Vec<ProviderEvent> {
+        if self.ended {
+            return Vec::new();
+        }
+        self.ended = true;
+        vec![ProviderEvent::Failed {
+            error: "Ollama stream ended before completion.".into(),
+        }]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::TcpListener;
+
+    #[test]
+    fn parses_version_and_tags_fixtures() {
+        assert_eq!(
+            parse_version(r#"{"version":"0.40.19"}"#).unwrap(),
+            "0.40.19"
+        );
+        assert!(parse_version(r#"{}"#).is_err());
+
+        let tags = r#"{
+            "models": [
+                {
+                    "name": "qwen38-27b-64k:latest",
+                    "size": 17000000000,
+                    "details": { "parameter_size": "27B", "quantization_level": "Q4_K_M" }
+                }
+            ]
+        }"#;
+        let models = parse_tags(tags).unwrap();
+        assert_eq!(
+            models,
+            vec![OllamaModel {
+                name: "qwen38-27b-64k:latest".into(),
+                size: Some(17000000000),
+                parameter_size: Some("27B".into()),
+                quantization: Some("Q4_K_M".into()),
+            }]
+        );
+    }
+
+    #[test]
+    fn harness_a_env_sets_anthropic_base_url_only() {
+        assert_eq!(
+            harness_a_env(None),
+            vec![
+                ("ANTHROPIC_BASE_URL".into(), "http://127.0.0.1:11434".into()),
+                ("ANTHROPIC_AUTH_TOKEN".into(), "ollama".into()),
+            ]
+        );
+        assert_eq!(
+            harness_a_env(Some("http://127.0.0.1:11434/v1/")),
+            vec![
+                ("ANTHROPIC_BASE_URL".into(), "http://127.0.0.1:11434".into()),
+                ("ANTHROPIC_AUTH_TOKEN".into(), "ollama".into()),
+            ]
+        );
+        let (cmd, env) = harness_a_command(
+            "claude.exe".into(),
+            "C:\\repo".into(),
+            "hello",
+            PermissionMode::AcceptEdits,
+            "qwen38-27b-64k",
+            None,
+            None,
+        );
+        assert_eq!(cmd.stdin, b"hello");
+        assert_eq!(env[0].0, "ANTHROPIC_BASE_URL");
+    }
+
+    #[test]
+    fn parses_ndjson_chat_stream() {
+        let fixture = "\
+{\"model\":\"qwen3:8b\",\"message\":{\"role\":\"assistant\",\"content\":\"\",\"tool_calls\":[{\"function\":{\"name\":\"read_file\",\"arguments\":{\"path\":\"README.md\"}}}]},\"done\":false}
+{\"model\":\"qwen3:8b\",\"message\":{\"role\":\"assistant\",\"content\":\"Hi \"},\"done\":false}
+{\"model\":\"qwen3:8b\",\"message\":{\"role\":\"assistant\",\"content\":\"there\"},\"done\":false}
+{\"model\":\"qwen3:8b\",\"message\":{\"role\":\"assistant\",\"content\":\"\"},\"done\":true,\"prompt_eval_count\":42,\"eval_count\":11}
+";
+        let mut parser = OllamaChatParser::default();
+        let events: Vec<_> = fixture.lines().flat_map(|l| parser.line(l)).collect();
+        assert_eq!(
+            events,
+            vec![
+                ProviderEvent::Started {
+                    model: "qwen3:8b".into(),
+                    session_id: String::new(),
+                },
+                ProviderEvent::ToolUse {
+                    tool: "read_file".into(),
+                    detail: "README.md".into(),
+                },
+                ProviderEvent::TextDelta { text: "Hi ".into() },
+                ProviderEvent::TextDelta {
+                    text: "there".into()
+                },
+                ProviderEvent::Usage(Usage {
+                    input_tokens: 42,
+                    output_tokens: 11,
+                    cache_read_tokens: 0,
+                }),
+                ProviderEvent::Done {
+                    response: "Hi there".into(),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn status_tags_and_streaming_over_local_tcp_listener() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let server = thread::spawn(move || {
+            for idx in 0..3 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let req = crate::providers::http::read_test_http_request(&mut stream);
+                let body = match idx {
+                    0 => {
+                        assert!(req.starts_with("GET /api/version "));
+                        r#"{"version":"0.40.19"}"#.to_string()
+                    }
+                    1 => {
+                        assert!(req.starts_with("GET /api/tags "));
+                        r#"{"models":[{"name":"qwen3:8b","size":100}]}"#.to_string()
+                    }
+                    _ => {
+                        assert!(req.starts_with("POST /api/chat "));
+                        concat!(
+                            "{\"model\":\"qwen3:8b\",\"message\":{\"role\":\"assistant\",\"content\":\"OK\"},\"done\":false}\n",
+                            "{\"model\":\"qwen3:8b\",\"message\":{\"role\":\"assistant\",\"content\":\"\"},\"done\":true,\"prompt_eval_count\":5,\"eval_count\":2}\n"
+                        )
+                        .to_string()
+                    }
+                };
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                crate::providers::http::write_test_http_response(&mut stream, resp.as_bytes());
+            }
+        });
+
+        let base = format!("http://{addr}");
+        let status = check_status(&base, Duration::from_secs(2));
+        assert!(status.running);
+        assert_eq!(status.version.as_deref(), Some("0.40.19"));
+
+        let models = list_models(&base, Duration::from_secs(2)).unwrap();
+        assert_eq!(models.len(), 1);
+        assert_eq!(models[0].name, "qwen3:8b");
+
+        let provider = OllamaProvider::with_base_url(&base);
+        let events: Vec<_> = provider
+            .start(TaskRequest {
+                prompt: "ping".into(),
+                model: "qwen3:8b".into(),
+            })
+            .events
+            .iter()
+            .collect();
+        server.join().unwrap();
+        assert_eq!(
+            events.last(),
+            Some(&ProviderEvent::Done {
+                response: "OK".into()
+            })
+        );
+    }
+}

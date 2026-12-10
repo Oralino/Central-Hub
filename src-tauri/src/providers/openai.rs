@@ -1,0 +1,1027 @@
+//! OpenAI API (Responses & Chat Completions SSE) and Codex CLI (`codex exec --json`)
+//! adapters. Maps streaming SSE and Codex JSONL events onto `ProviderEvent`.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
+use std::thread;
+use std::time::Duration;
+
+use serde_json::{Value, json};
+
+use super::credentials::{CredentialStore, load_provider_key};
+use super::http::{CancelSlot, SseFeed, StreamOutcome, stream_lines};
+use super::process::CliCommand;
+use super::{
+    PermissionMode, Provider, ProviderEvent, RunningTask, TaskRequest, Usage, shorten, tool_detail,
+};
+
+pub const DEFAULT_BASE_URL: &str = "https://api.openai.com/v1";
+
+/// Which OpenAI HTTP streaming endpoint to call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum OpenAiApiMode {
+    #[default]
+    Responses,
+    ChatCompletions,
+}
+
+/// Configuration for `OpenAiProvider` (also usable for OpenAI-compatible local servers).
+#[derive(Debug, Clone)]
+pub struct OpenAiConfig {
+    pub base_url: String,
+    pub api_mode: OpenAiApiMode,
+    pub system: Option<String>,
+    /// When true, fails immediately if `CentralHub:openai` is missing from `CredentialStore`.
+    pub require_auth: bool,
+    pub idle_timeout: Duration,
+}
+
+impl Default for OpenAiConfig {
+    fn default() -> Self {
+        Self {
+            base_url: DEFAULT_BASE_URL.to_string(),
+            api_mode: OpenAiApiMode::Responses,
+            system: None,
+            require_auth: true,
+            idle_timeout: Duration::from_secs(30 * 60),
+        }
+    }
+}
+
+/// OpenAI HTTP streaming adapter implementing `Provider`.
+pub struct OpenAiProvider {
+    store: Arc<dyn CredentialStore>,
+    config: OpenAiConfig,
+}
+
+impl OpenAiProvider {
+    pub fn new(store: Arc<dyn CredentialStore>) -> Self {
+        Self {
+            store,
+            config: OpenAiConfig::default(),
+        }
+    }
+
+    pub fn with_config(store: Arc<dyn CredentialStore>, config: OpenAiConfig) -> Self {
+        Self { store, config }
+    }
+}
+
+impl Provider for OpenAiProvider {
+    fn name(&self) -> &str {
+        "openai"
+    }
+
+    fn start(&self, request: TaskRequest) -> RunningTask {
+        let (tx, rx) = mpsc::channel();
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let cancel_slot = Arc::new(CancelSlot::default());
+
+        let api_key = match load_provider_key(self.store.as_ref(), "openai") {
+            Ok(Some(k)) => Some(k),
+            Ok(None) if !self.config.require_auth => None,
+            Ok(None) => {
+                let _ = tx.send(ProviderEvent::Failed {
+                    error: "OpenAI API key is not configured in Windows Credential Manager.".into(),
+                });
+                return RunningTask::new(rx, Box::new(|| {}));
+            }
+            Err(e) => {
+                let _ = tx.send(ProviderEvent::Failed { error: e });
+                return RunningTask::new(rx, Box::new(|| {}));
+            }
+        };
+
+        let config = self.config.clone();
+        let flag = Arc::clone(&cancelled);
+        let slot = Arc::clone(&cancel_slot);
+
+        thread::spawn(move || {
+            let (endpoint, payload) = match config.api_mode {
+                OpenAiApiMode::Responses => {
+                    let mut body = json!({
+                        "model": request.model,
+                        "input": request.prompt,
+                        "stream": true,
+                    });
+                    if let Some(sys) = config.system.as_deref().filter(|s| !s.trim().is_empty()) {
+                        body["instructions"] = Value::String(sys.to_string());
+                    }
+                    (
+                        endpoint_url(&config.base_url, "/responses"),
+                        body.to_string().into_bytes(),
+                    )
+                }
+                OpenAiApiMode::ChatCompletions => {
+                    let mut messages = Vec::new();
+                    if let Some(sys) = config.system.as_deref().filter(|s| !s.trim().is_empty()) {
+                        messages.push(json!({ "role": "system", "content": sys }));
+                    }
+                    messages.push(json!({ "role": "user", "content": request.prompt }));
+                    let body = json!({
+                        "model": request.model,
+                        "messages": messages,
+                        "stream": true,
+                        "stream_options": { "include_usage": true },
+                    });
+                    (
+                        endpoint_url(&config.base_url, "/chat/completions"),
+                        body.to_string().into_bytes(),
+                    )
+                }
+            };
+
+            let auth_header = api_key.as_ref().map(|k| format!("Bearer {}", k.expose()));
+            let mut headers: Vec<(&str, &str)> = vec![
+                ("content-type", "application/json"),
+                ("accept", "text/event-stream"),
+            ];
+            if let Some(ref auth) = auth_header {
+                headers.push(("authorization", auth.as_str()));
+            }
+
+            let mut sse = SseFeed::default();
+            let mut parser = OpenAiStreamParser::new(config.api_mode);
+            let mut ended = false;
+
+            let outcome = stream_lines(
+                "POST",
+                &endpoint,
+                &headers,
+                Some(&payload),
+                &flag,
+                &slot,
+                config.idle_timeout,
+                &mut |line| {
+                    if let Some((event_name, data)) = sse.line(line) {
+                        for ev in parser.feed(&event_name, &data) {
+                            let terminal = ev.is_terminal();
+                            if tx.send(ev).is_err() {
+                                return false;
+                            }
+                            if terminal {
+                                ended = true;
+                                return false;
+                            }
+                        }
+                    }
+                    true
+                },
+            );
+
+            drop(auth_header);
+            drop(api_key);
+
+            if !ended
+                && !matches!(outcome, Ok(StreamOutcome::Cancelled))
+                && let Some((event_name, data)) = sse.flush()
+            {
+                for ev in parser.feed(&event_name, &data) {
+                    if ev.is_terminal() {
+                        ended = true;
+                    }
+                    let _ = tx.send(ev);
+                }
+            }
+
+            if !ended {
+                match outcome {
+                    Ok(StreamOutcome::Cancelled) => {
+                        let _ = tx.send(ProviderEvent::Cancelled);
+                    }
+                    Ok(StreamOutcome::Completed) => {
+                        for ev in parser.finish() {
+                            let _ = tx.send(ev);
+                        }
+                    }
+                    Err(err) => {
+                        let _ = tx.send(ProviderEvent::Failed {
+                            error: shorten(&err, 300),
+                        });
+                    }
+                }
+            }
+        });
+
+        RunningTask::new(
+            rx,
+            Box::new(move || {
+                cancelled.store(true, Ordering::SeqCst);
+                cancel_slot.abort();
+            }),
+        )
+    }
+}
+
+pub(crate) fn endpoint_url(base_url: &str, suffix: &str) -> String {
+    let trimmed = base_url.trim_end_matches('/');
+    if trimmed.ends_with("/v1") {
+        format!("{trimmed}{suffix}")
+    } else {
+        format!("{trimmed}/v1{suffix}")
+    }
+}
+
+/// Unified OpenAI SSE stream parser covering both Responses and Chat Completions APIs.
+#[derive(Debug)]
+pub enum OpenAiStreamParser {
+    Responses(ResponsesParser),
+    ChatCompletions(ChatCompletionsParser),
+}
+
+impl OpenAiStreamParser {
+    pub fn new(mode: OpenAiApiMode) -> Self {
+        match mode {
+            OpenAiApiMode::Responses => Self::Responses(ResponsesParser::default()),
+            OpenAiApiMode::ChatCompletions => {
+                Self::ChatCompletions(ChatCompletionsParser::default())
+            }
+        }
+    }
+
+    pub fn feed(&mut self, event_name: &str, data: &str) -> Vec<ProviderEvent> {
+        match self {
+            Self::Responses(p) => p.feed(event_name, data),
+            Self::ChatCompletions(p) => p.feed(data),
+        }
+    }
+
+    pub fn finish(&mut self) -> Vec<ProviderEvent> {
+        match self {
+            Self::Responses(p) => p.finish(),
+            Self::ChatCompletions(p) => p.finish(),
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+struct PendingChatTool {
+    name: String,
+    arguments: String,
+}
+
+/// Pure OpenAI Chat Completions (`/v1/chat/completions`) SSE `data:` parser.
+#[derive(Debug, Default)]
+pub struct ChatCompletionsParser {
+    started: bool,
+    response: String,
+    usage: Option<Usage>,
+    tools: BTreeMap<u64, PendingChatTool>,
+    saw_finish_reason: bool,
+    ended: bool,
+}
+
+impl ChatCompletionsParser {
+    pub fn feed(&mut self, data: &str) -> Vec<ProviderEvent> {
+        if self.ended {
+            return Vec::new();
+        }
+        let trimmed = data.trim();
+        if trimmed.is_empty() {
+            return Vec::new();
+        }
+        if trimmed == "[DONE]" {
+            return self.complete();
+        }
+        let Ok(v) = serde_json::from_str::<Value>(trimmed) else {
+            return Vec::new();
+        };
+        if !v["error"].is_null() {
+            self.ended = true;
+            let msg = v["error"]["message"]
+                .as_str()
+                .or_else(|| v["error"].as_str())
+                .unwrap_or("OpenAI API error");
+            return vec![ProviderEvent::Failed {
+                error: shorten(msg, 300),
+            }];
+        }
+
+        let mut out = Vec::new();
+        if !self.started {
+            let model = v["model"].as_str().unwrap_or_default().to_string();
+            let session_id = v["id"].as_str().unwrap_or_default().to_string();
+            if !model.is_empty() || !session_id.is_empty() {
+                self.started = true;
+                out.push(ProviderEvent::Started { model, session_id });
+            }
+        }
+
+        if let Some(choice) = v["choices"].as_array().and_then(|c| c.first()) {
+            let delta = &choice["delta"];
+            if let Some(text) = delta["content"].as_str().filter(|t| !t.is_empty()) {
+                self.response.push_str(text);
+                out.push(ProviderEvent::TextDelta {
+                    text: text.to_string(),
+                });
+            }
+            if let Some(calls) = delta["tool_calls"].as_array() {
+                for tc in calls {
+                    let idx = tc["index"].as_u64().unwrap_or(0);
+                    let entry = self.tools.entry(idx).or_default();
+                    if let Some(name) = tc["function"]["name"].as_str().filter(|s| !s.is_empty()) {
+                        entry.name = name.to_string();
+                    }
+                    if let Some(args) = tc["function"]["arguments"].as_str() {
+                        entry.arguments.push_str(args);
+                    }
+                }
+            }
+            if !choice["finish_reason"].is_null() {
+                self.saw_finish_reason = true;
+                out.extend(self.flush_tools());
+            }
+        }
+
+        if !v["usage"].is_null() {
+            let u = &v["usage"];
+            let usage = Usage {
+                input_tokens: u["prompt_tokens"]
+                    .as_u64()
+                    .or_else(|| u["input_tokens"].as_u64())
+                    .unwrap_or(0),
+                output_tokens: u["completion_tokens"]
+                    .as_u64()
+                    .or_else(|| u["output_tokens"].as_u64())
+                    .unwrap_or(0),
+                cache_read_tokens: u["prompt_tokens_details"]["cached_tokens"]
+                    .as_u64()
+                    .or_else(|| u["input_tokens_details"]["cached_tokens"].as_u64())
+                    .unwrap_or(0),
+            };
+            self.usage = Some(usage);
+            out.push(ProviderEvent::Usage(usage));
+        }
+
+        out
+    }
+
+    pub fn finish(&mut self) -> Vec<ProviderEvent> {
+        if self.ended {
+            return Vec::new();
+        }
+        if self.saw_finish_reason {
+            return self.complete();
+        }
+        self.ended = true;
+        vec![ProviderEvent::Failed {
+            error: "OpenAI stream closed before completing.".into(),
+        }]
+    }
+
+    fn flush_tools(&mut self) -> Vec<ProviderEvent> {
+        let mut out = Vec::new();
+        let tools = std::mem::take(&mut self.tools);
+        for (_, tc) in tools {
+            if tc.name.is_empty() {
+                continue;
+            }
+            let args: Value = serde_json::from_str(&tc.arguments).unwrap_or(Value::Null);
+            out.push(ProviderEvent::ToolUse {
+                tool: tc.name,
+                detail: tool_detail(&args),
+            });
+        }
+        out
+    }
+
+    fn complete(&mut self) -> Vec<ProviderEvent> {
+        if self.ended {
+            return Vec::new();
+        }
+        let mut out = self.flush_tools();
+        self.ended = true;
+        out.push(ProviderEvent::Done {
+            response: self.response.clone(),
+        });
+        out
+    }
+}
+
+/// Pure OpenAI Responses (`/v1/responses`) SSE parser.
+#[derive(Debug, Default)]
+pub struct ResponsesParser {
+    started: bool,
+    response: String,
+    tool_names: HashMap<String, String>,
+    tool_args: HashMap<String, String>,
+    seen_tools: HashSet<String>,
+    ended: bool,
+}
+
+impl ResponsesParser {
+    pub fn feed(&mut self, event_name: &str, data: &str) -> Vec<ProviderEvent> {
+        if self.ended {
+            return Vec::new();
+        }
+        let trimmed = data.trim();
+        if trimmed.is_empty() || trimmed == "[DONE]" {
+            return Vec::new();
+        }
+        let Ok(v) = serde_json::from_str::<Value>(trimmed) else {
+            return Vec::new();
+        };
+        let kind = v["type"].as_str().unwrap_or(event_name);
+        match kind {
+            "response.created" => {
+                if self.started {
+                    return Vec::new();
+                }
+                self.started = true;
+                let resp = &v["response"];
+                vec![ProviderEvent::Started {
+                    model: resp["model"].as_str().unwrap_or_default().to_string(),
+                    session_id: resp["id"].as_str().unwrap_or_default().to_string(),
+                }]
+            }
+            "response.output_text.delta" => match v["delta"].as_str() {
+                Some(t) if !t.is_empty() => {
+                    self.response.push_str(t);
+                    vec![ProviderEvent::TextDelta {
+                        text: t.to_string(),
+                    }]
+                }
+                _ => Vec::new(),
+            },
+            "response.output_item.added" => {
+                let item = &v["item"];
+                if item["type"] == "function_call"
+                    && let Some(id) = item["id"].as_str()
+                {
+                    let name = item["name"].as_str().unwrap_or("tool").to_string();
+                    self.tool_names.insert(id.to_string(), name);
+                    self.tool_args.entry(id.to_string()).or_default();
+                }
+                Vec::new()
+            }
+            "response.function_call_arguments.delta" => {
+                if let Some(id) = v["item_id"].as_str()
+                    && let Some(delta) = v["delta"].as_str()
+                {
+                    self.tool_args
+                        .entry(id.to_string())
+                        .or_default()
+                        .push_str(delta);
+                }
+                Vec::new()
+            }
+            "response.output_item.done" => {
+                let item = &v["item"];
+                if item["type"] != "function_call" {
+                    return Vec::new();
+                }
+                let id = item["id"].as_str().unwrap_or_default().to_string();
+                if !id.is_empty() && !self.seen_tools.insert(id.clone()) {
+                    return Vec::new();
+                }
+                let name = item["name"]
+                    .as_str()
+                    .map(str::to_string)
+                    .or_else(|| self.tool_names.remove(&id))
+                    .unwrap_or_else(|| "tool".into());
+                let buf = self.tool_args.remove(&id).unwrap_or_default();
+                let args_str = item["arguments"].as_str().unwrap_or(&buf);
+                let args_val: Value = serde_json::from_str(args_str).unwrap_or(Value::Null);
+                vec![ProviderEvent::ToolUse {
+                    tool: name,
+                    detail: tool_detail(&args_val),
+                }]
+            }
+            "response.completed" => {
+                let resp = &v["response"];
+                let u = &resp["usage"];
+                let usage = Usage {
+                    input_tokens: u["input_tokens"].as_u64().unwrap_or(0),
+                    output_tokens: u["output_tokens"].as_u64().unwrap_or(0),
+                    cache_read_tokens: u["input_tokens_details"]["cached_tokens"]
+                        .as_u64()
+                        .unwrap_or(0),
+                };
+                if self.response.is_empty() {
+                    self.response = extract_responses_text(resp);
+                }
+                self.ended = true;
+                vec![
+                    ProviderEvent::Usage(usage),
+                    ProviderEvent::Done {
+                        response: self.response.clone(),
+                    },
+                ]
+            }
+            "response.failed" => {
+                self.ended = true;
+                let msg = v["response"]["error"]["message"]
+                    .as_str()
+                    .unwrap_or("OpenAI response failed");
+                vec![ProviderEvent::Failed {
+                    error: shorten(msg, 300),
+                }]
+            }
+            "error" => {
+                self.ended = true;
+                let msg = v["error"]["message"]
+                    .as_str()
+                    .or_else(|| v["message"].as_str())
+                    .unwrap_or("OpenAI API error");
+                vec![ProviderEvent::Failed {
+                    error: shorten(msg, 300),
+                }]
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    pub fn finish(&mut self) -> Vec<ProviderEvent> {
+        if self.ended {
+            return Vec::new();
+        }
+        self.ended = true;
+        vec![ProviderEvent::Failed {
+            error: "OpenAI Responses stream closed before response.completed.".into(),
+        }]
+    }
+}
+
+fn extract_responses_text(resp: &Value) -> String {
+    let mut out = String::new();
+    for item in resp["output"].as_array().into_iter().flatten() {
+        for part in item["content"].as_array().into_iter().flatten() {
+            if let Some(text) = part["text"].as_str() {
+                out.push_str(text);
+            }
+        }
+    }
+    out
+}
+
+/// Locates `codex.exe` / `codex.cmd` on PATH (or `%APPDATA%\npm`).
+pub fn find_codex() -> Option<PathBuf> {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let mut dirs: Vec<PathBuf> = std::env::split_paths(&path).collect();
+    if let Some(appdata) = std::env::var_os("APPDATA") {
+        dirs.push(PathBuf::from(appdata).join("npm"));
+    }
+    ["codex.exe", "codex.cmd", "codex"]
+        .iter()
+        .find_map(|name| dirs.iter().map(|d| d.join(name)).find(|p| p.is_file()))
+}
+
+/// Builds a `codex exec --json` command. Reads the prompt from stdin (`-`) so Windows
+/// argument quoting and length limits are avoided. Never edits `~/.codex/config.toml`.
+pub fn codex_command(
+    program: PathBuf,
+    cwd: PathBuf,
+    prompt: &str,
+    model: Option<&str>,
+    mode: PermissionMode,
+) -> CliCommand {
+    let mut args: Vec<std::ffi::OsString> = vec!["exec".into(), "--json".into()];
+    if let Some(m) = model.filter(|s| !s.trim().is_empty()) {
+        args.push("--model".into());
+        args.push(m.into());
+    }
+    let sandbox = match mode {
+        PermissionMode::Ask | PermissionMode::Plan => "read-only",
+        PermissionMode::AcceptEdits => "workspace-write",
+        PermissionMode::FullAccess => "danger-full-access",
+    };
+    args.push("--sandbox".into());
+    args.push(sandbox.into());
+    args.push("-C".into());
+    args.push(cwd.as_os_str().to_os_string());
+    args.push("-".into());
+
+    CliCommand {
+        program,
+        args,
+        cwd,
+        stdin: prompt.as_bytes().to_vec(),
+        env_remove: Vec::new(),
+        env: Vec::new(),
+    }
+}
+
+/// Pure JSONL line parser for `codex exec --json` (`thread.started`, `turn.completed`,
+/// `turn.failed`, `item.*`, `error`).
+#[derive(Debug, Default)]
+pub struct CodexParser {
+    model: String,
+    last_message: String,
+    seen_tools: HashSet<String>,
+    emitted_text_len: HashMap<String, usize>,
+    ended: bool,
+}
+
+impl CodexParser {
+    pub fn with_model(model: impl Into<String>) -> Self {
+        Self {
+            model: model.into(),
+            ..Self::default()
+        }
+    }
+
+    pub fn line(&mut self, line: &str) -> Vec<ProviderEvent> {
+        if self.ended {
+            return Vec::new();
+        }
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            return Vec::new();
+        }
+        let Ok(v) = serde_json::from_str::<Value>(trimmed) else {
+            return Vec::new();
+        };
+
+        match v["type"].as_str() {
+            Some("thread.started") => vec![ProviderEvent::Started {
+                model: self.model.clone(),
+                session_id: v["thread_id"].as_str().unwrap_or_default().to_string(),
+            }],
+            Some("turn.started") => Vec::new(),
+            Some("item.started" | "item.updated" | "item.completed") => self.on_item(&v["item"]),
+            Some("turn.completed") => {
+                let u = &v["usage"];
+                let usage = Usage {
+                    input_tokens: u["input_tokens"].as_u64().unwrap_or(0),
+                    output_tokens: u["output_tokens"].as_u64().unwrap_or(0),
+                    cache_read_tokens: u["cached_input_tokens"].as_u64().unwrap_or(0),
+                };
+                self.ended = true;
+                vec![
+                    ProviderEvent::Usage(usage),
+                    ProviderEvent::Done {
+                        response: self.last_message.clone(),
+                    },
+                ]
+            }
+            Some("turn.failed") => {
+                self.ended = true;
+                let msg = v["error"]["message"]
+                    .as_str()
+                    .or_else(|| v["error"].as_str())
+                    .unwrap_or("Codex turn failed");
+                vec![ProviderEvent::Failed {
+                    error: shorten(msg, 300),
+                }]
+            }
+            Some("error") => {
+                self.ended = true;
+                let msg = v["message"]
+                    .as_str()
+                    .or_else(|| v["error"]["message"].as_str())
+                    .unwrap_or("Codex CLI error");
+                vec![ProviderEvent::Failed {
+                    error: shorten(msg, 300),
+                }]
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    fn on_item(&mut self, item: &Value) -> Vec<ProviderEvent> {
+        let id = item["id"].as_str().unwrap_or_default().to_string();
+        match item["type"].as_str() {
+            Some("agent_message") => {
+                let Some(text) = item["text"].as_str() else {
+                    return Vec::new();
+                };
+                self.last_message = text.to_string();
+                let prev = self.emitted_text_len.get(&id).copied().unwrap_or(0);
+                if text.len() > prev && text.is_char_boundary(prev) {
+                    let delta = &text[prev..];
+                    self.emitted_text_len.insert(id, text.len());
+                    if !delta.is_empty() {
+                        return vec![ProviderEvent::TextDelta {
+                            text: delta.to_string(),
+                        }];
+                    }
+                }
+                Vec::new()
+            }
+            Some("command_execution") => {
+                if !id.is_empty() && !self.seen_tools.insert(id) {
+                    return Vec::new();
+                }
+                let detail = shorten(item["command"].as_str().unwrap_or_default(), 80);
+                vec![ProviderEvent::ToolUse {
+                    tool: "command".into(),
+                    detail,
+                }]
+            }
+            Some("file_change") => {
+                if !id.is_empty() && !self.seen_tools.insert(id) {
+                    return Vec::new();
+                }
+                let path = item["changes"]
+                    .as_array()
+                    .and_then(|c| c.first())
+                    .and_then(|c| c["path"].as_str())
+                    .or_else(|| item["path"].as_str())
+                    .unwrap_or_default();
+                vec![ProviderEvent::ToolUse {
+                    tool: "file_change".into(),
+                    detail: shorten(path, 80),
+                }]
+            }
+            Some("mcp_tool_call") => {
+                if !id.is_empty() && !self.seen_tools.insert(id) {
+                    return Vec::new();
+                }
+                let tool = item["tool"]
+                    .as_str()
+                    .or_else(|| item["server"].as_str())
+                    .unwrap_or("mcp")
+                    .to_string();
+                vec![ProviderEvent::ToolUse {
+                    tool,
+                    detail: tool_detail(&item["arguments"]),
+                }]
+            }
+            Some("web_search") => {
+                if !id.is_empty() && !self.seen_tools.insert(id) {
+                    return Vec::new();
+                }
+                let query = shorten(item["query"].as_str().unwrap_or_default(), 80);
+                vec![ProviderEvent::ToolUse {
+                    tool: "web_search".into(),
+                    detail: query,
+                }]
+            }
+            _ => Vec::new(),
+        }
+    }
+}
+
+/// Checks whether a directory looks like a Codex home (`~/.codex`).
+pub fn is_codex_configured_dir(codex_dir: &Path) -> bool {
+    codex_dir.is_dir()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::providers::credentials::{MemoryCredentialStore, save_provider_key};
+    use std::net::TcpListener;
+
+    const RESPONSES_FIXTURE: &str = "\
+event: response.created
+data: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_1\",\"model\":\"gpt-5\"}}
+
+event: response.output_item.added
+data: {\"type\":\"response.output_item.added\",\"item\":{\"id\":\"fc_1\",\"type\":\"function_call\",\"name\":\"read_file\"}}
+
+event: response.function_call_arguments.delta
+data: {\"type\":\"response.function_call_arguments.delta\",\"item_id\":\"fc_1\",\"delta\":\"{\\\"file_path\\\":\\\"Cargo.toml\\\"}\"}
+
+event: response.output_item.done
+data: {\"type\":\"response.output_item.done\",\"item\":{\"id\":\"fc_1\",\"type\":\"function_call\",\"name\":\"read_file\",\"arguments\":\"{\\\"file_path\\\":\\\"Cargo.toml\\\"}\"}}
+
+event: response.output_text.delta
+data: {\"type\":\"response.output_text.delta\",\"delta\":\"Hello \"}
+
+event: response.output_text.delta
+data: {\"type\":\"response.output_text.delta\",\"delta\":\"world\"}
+
+event: response.completed
+data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"usage\":{\"input_tokens\":50,\"output_tokens\":12,\"input_tokens_details\":{\"cached_tokens\":30}}}}
+";
+
+    const CHAT_FIXTURE: &str = "\
+data: {\"id\":\"chatcmpl-1\",\"model\":\"gpt-5-mini\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\",\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"bash\",\"arguments\":\"{\\\"command\\\":\\\"\"}}]}}]}
+
+data: {\"id\":\"chatcmpl-1\",\"model\":\"gpt-5-mini\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"cargo test\\\"}\"}}]}}]}
+
+data: {\"id\":\"chatcmpl-1\",\"model\":\"gpt-5-mini\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"tool_calls\"}]}
+
+data: {\"id\":\"chatcmpl-1\",\"model\":\"gpt-5-mini\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Ran \"}}]}
+
+data: {\"id\":\"chatcmpl-1\",\"model\":\"gpt-5-mini\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"tests.\"}}]}
+
+data: {\"id\":\"chatcmpl-1\",\"model\":\"gpt-5-mini\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}
+
+data: {\"id\":\"chatcmpl-1\",\"model\":\"gpt-5-mini\",\"choices\":[],\"usage\":{\"prompt_tokens\":20,\"completion_tokens\":8,\"prompt_tokens_details\":{\"cached_tokens\":4}}}
+
+data: [DONE]
+";
+
+    const CODEX_FIXTURE: &str = r#"{"type":"thread.started","thread_id":"th_1"}
+{"type":"turn.started"}
+{"type":"item.started","item":{"id":"cmd_1","type":"command_execution","command":"cargo test"}}
+{"type":"item.completed","item":{"id":"cmd_1","type":"command_execution","command":"cargo test","exit_code":0}}
+{"type":"item.updated","item":{"id":"msg_1","type":"agent_message","text":"All "}}
+{"type":"item.completed","item":{"id":"msg_1","type":"agent_message","text":"All green."}}
+{"type":"turn.completed","usage":{"input_tokens":100,"cached_input_tokens":40,"output_tokens":20,"reasoning_output_tokens":5}}"#;
+
+    fn parse_sse(raw: &str, mode: OpenAiApiMode) -> Vec<ProviderEvent> {
+        let mut sse = SseFeed::default();
+        let mut parser = OpenAiStreamParser::new(mode);
+        let mut out = Vec::new();
+        for line in raw.lines() {
+            if let Some((ev, data)) = sse.line(line) {
+                out.extend(parser.feed(&ev, &data));
+            }
+        }
+        if let Some((ev, data)) = sse.flush() {
+            out.extend(parser.feed(&ev, &data));
+        }
+        out
+    }
+
+    #[test]
+    fn parses_responses_sse_fixture() {
+        let events = parse_sse(RESPONSES_FIXTURE, OpenAiApiMode::Responses);
+        assert_eq!(
+            events,
+            vec![
+                ProviderEvent::Started {
+                    model: "gpt-5".into(),
+                    session_id: "resp_1".into(),
+                },
+                ProviderEvent::ToolUse {
+                    tool: "read_file".into(),
+                    detail: "Cargo.toml".into(),
+                },
+                ProviderEvent::TextDelta {
+                    text: "Hello ".into()
+                },
+                ProviderEvent::TextDelta {
+                    text: "world".into()
+                },
+                ProviderEvent::Usage(Usage {
+                    input_tokens: 50,
+                    output_tokens: 12,
+                    cache_read_tokens: 30,
+                }),
+                ProviderEvent::Done {
+                    response: "Hello world".into(),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn parses_chat_completions_sse_fixture() {
+        let events = parse_sse(CHAT_FIXTURE, OpenAiApiMode::ChatCompletions);
+        assert_eq!(
+            events,
+            vec![
+                ProviderEvent::Started {
+                    model: "gpt-5-mini".into(),
+                    session_id: "chatcmpl-1".into(),
+                },
+                ProviderEvent::ToolUse {
+                    tool: "bash".into(),
+                    detail: "cargo test".into(),
+                },
+                ProviderEvent::TextDelta {
+                    text: "Ran ".into()
+                },
+                ProviderEvent::TextDelta {
+                    text: "tests.".into()
+                },
+                ProviderEvent::Usage(Usage {
+                    input_tokens: 20,
+                    output_tokens: 8,
+                    cache_read_tokens: 4,
+                }),
+                ProviderEvent::Done {
+                    response: "Ran tests.".into(),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn parses_codex_exec_jsonl_and_builds_command() {
+        let cmd = codex_command(
+            "codex.exe".into(),
+            "C:\\repo".into(),
+            "fix bugs",
+            Some("gpt-5-codex"),
+            PermissionMode::AcceptEdits,
+        );
+        let args: Vec<_> = cmd.args.iter().map(|a| a.to_string_lossy()).collect();
+        assert_eq!(
+            args.join(" "),
+            "exec --json --model gpt-5-codex --sandbox workspace-write -C C:\\repo -"
+        );
+        assert_eq!(cmd.stdin, b"fix bugs");
+
+        let mut p = CodexParser::with_model("gpt-5-codex");
+        let events: Vec<_> = CODEX_FIXTURE.lines().flat_map(|l| p.line(l)).collect();
+        assert_eq!(
+            events,
+            vec![
+                ProviderEvent::Started {
+                    model: "gpt-5-codex".into(),
+                    session_id: "th_1".into(),
+                },
+                ProviderEvent::ToolUse {
+                    tool: "command".into(),
+                    detail: "cargo test".into(),
+                },
+                ProviderEvent::TextDelta {
+                    text: "All ".into()
+                },
+                ProviderEvent::TextDelta {
+                    text: "green.".into()
+                },
+                ProviderEvent::Usage(Usage {
+                    input_tokens: 100,
+                    output_tokens: 20,
+                    cache_read_tokens: 40,
+                }),
+                ProviderEvent::Done {
+                    response: "All green.".into(),
+                },
+            ]
+        );
+
+        let mut err_p = CodexParser::default();
+        let failed = err_p.line(r#"{"type":"turn.failed","error":{"message":"rate limit"}}"#);
+        assert_eq!(
+            failed,
+            vec![ProviderEvent::Failed {
+                error: "rate limit".into()
+            }]
+        );
+
+        let mut item_p = CodexParser::default();
+        let mut items = Vec::new();
+        items.extend(item_p.line(r#"{"type":"item.started","item":{"id":"fc1","type":"file_change","changes":[{"path":"src/main.rs"}]}}"#));
+        items.extend(item_p.line(r#"{"type":"item.started","item":{"id":"mcp1","type":"mcp_tool_call","server":"docs","tool":"search","arguments":{"query":"tauri"}}}"#));
+        items.extend(item_p.line(r#"{"type":"item.started","item":{"id":"ws1","type":"web_search","query":"rust winhttp"}}"#));
+        items.extend(item_p.line(r#"{"type":"error","message":"codex fatal"}"#));
+        assert_eq!(
+            items,
+            vec![
+                ProviderEvent::ToolUse {
+                    tool: "file_change".into(),
+                    detail: "src/main.rs".into(),
+                },
+                ProviderEvent::ToolUse {
+                    tool: "search".into(),
+                    detail: "tauri".into(),
+                },
+                ProviderEvent::ToolUse {
+                    tool: "web_search".into(),
+                    detail: "rust winhttp".into(),
+                },
+                ProviderEvent::Failed {
+                    error: "codex fatal".into(),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn client_streams_responses_over_local_tcp_listener() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let req =
+                crate::providers::http::read_test_http_request(&mut stream).to_ascii_lowercase();
+            assert!(
+                req.contains("authorization: bearer sk-openai-test-1234"),
+                "{req}"
+            );
+            assert!(req.contains("post /v1/responses "), "{req}");
+
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                RESPONSES_FIXTURE.len(),
+                RESPONSES_FIXTURE
+            );
+            crate::providers::http::write_test_http_response(&mut stream, resp.as_bytes());
+        });
+
+        let store = Arc::new(MemoryCredentialStore::new());
+        save_provider_key(store.as_ref(), "openai", "sk-openai-test-1234").unwrap();
+        let provider = OpenAiProvider::with_config(
+            store,
+            OpenAiConfig {
+                base_url: format!("http://{addr}/v1"),
+                ..OpenAiConfig::default()
+            },
+        );
+        let events: Vec<_> = provider
+            .start(TaskRequest {
+                prompt: "hi".into(),
+                model: "gpt-5".into(),
+            })
+            .events
+            .iter()
+            .collect();
+        server.join().unwrap();
+        assert_eq!(
+            events.last(),
+            Some(&ProviderEvent::Done {
+                response: "Hello world".into()
+            })
+        );
+    }
+}

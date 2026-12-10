@@ -58,6 +58,7 @@ pub fn list(
     undo: &HashMap<String, UndoRecord>,
 ) -> Vec<BackupFile> {
     let mut by_file: Vec<BackupFile> = Vec::new();
+    let mut current: HashMap<PathBuf, Option<(usize, u64)>> = HashMap::new();
     for tool in [Tool::ClaudeCode, Tool::Antigravity] {
         let dir = backups_dir.join(tool.key());
         let Ok(rd) = std::fs::read_dir(&dir) else {
@@ -77,8 +78,8 @@ pub fn list(
             let rec = undo
                 .values()
                 .find(|r| r.backup.as_deref() == Some(path.as_path()));
-            let undoable = rec
-                .is_some_and(|r| fingerprint(std::fs::read(&r.path).ok().as_deref()) == r.written);
+            let undoable =
+                rec.is_some_and(|r| cached_fingerprint(&mut current, &r.path) == r.written);
             let time = std::fs::metadata(&path)
                 .and_then(|m| m.modified())
                 .ok()
@@ -191,4 +192,34 @@ pub fn plan_restore(
         ));
     }
     Ok((plan, action))
+}
+
+/// The config file's current fingerprint, read once per path.
+fn cached_fingerprint(
+    cache: &mut HashMap<PathBuf, Option<(usize, u64)>>,
+    path: &Path,
+) -> Option<(usize, u64)> {
+    *cache
+        .entry(path.to_path_buf())
+        .or_insert_with(|| fingerprint(std::fs::read(path).ok().as_deref()))
+}
+
+#[cfg(test)]
+mod fingerprint_cache_tests {
+    use super::*;
+
+    #[test]
+    fn a_path_is_read_only_once() {
+        let dir = std::env::temp_dir().join(format!("hub-fpcache-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("c.json");
+        std::fs::write(&f, b"one").unwrap();
+        let mut cache = HashMap::new();
+        let first = cached_fingerprint(&mut cache, &f);
+        assert!(first.is_some());
+        std::fs::write(&f, b"two!").unwrap();
+        assert_eq!(cached_fingerprint(&mut cache, &f), first);
+        assert_eq!(cache.len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

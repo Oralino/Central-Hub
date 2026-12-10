@@ -3,33 +3,137 @@ import Sidebar, { type View } from "./components/Sidebar";
 import ChatView from "./components/ChatView";
 import ContextPanel from "./components/ContextPanel";
 import ExtensionsView from "./extensions/ExtensionsView";
+import JobsView, { type JobLimitConfig } from "./jobs/JobsView";
+import type { RosterPresetOption } from "./jobs/StartJobDialog";
+import { api as rosterApi } from "./roster/client";
+import { isOrchestratorAgent, type RosterPreset } from "./roster/api";
+import { api as chatsApi } from "./chats/client";
+import RosterView from "./roster/RosterView";
+import UsageView from "./usage/UsageView";
+import SettingsView from "./settings/SettingsView";
+import { api as settingsApi } from "./settings/client";
+import { applyTheme } from "./theme";
 import type { ChatSummary } from "./chats/api";
 
+// Turns a saved roster into what the Start job dialog takes: the Assistant row becomes the
+// orchestrator, and a worker row with count N becomes N workers with their own ids.
+function rosterToOption(r: RosterPreset): RosterPresetOption {
+  const lead = r.agents.find(isOrchestratorAgent);
+  const workers = r.agents
+    .filter((a) => !isOrchestratorAgent(a))
+    .flatMap((a) =>
+      Array.from({ length: Math.max(1, a.count || 1) }, (_, i) => ({
+        id: a.count > 1 ? `${a.id}-${i + 1}` : a.id,
+        role: a.count > 1 ? `${a.role} #${i + 1}` : a.role,
+        provider: a.provider,
+        model: a.model,
+        effort: a.effort ?? undefined,
+        harness: a.harness,
+      })),
+    );
+  return {
+    id: r.id,
+    name: r.name,
+    orchestratorProvider: lead?.provider,
+    orchestratorModel: lead?.model,
+    workers,
+  };
+}
+
 // App shell from DESIGN.md "Layout": sidebar 240px | main | context panel 260px.
-// The context panel hides below 1200px window width and on the Extensions view.
+// The context panel hides below 1200px window width and on non-chat views.
 export default function App() {
   const [view, setView] = useState<View>("chat");
   // The imported chat open in the chat view (T-009); null is a new hub chat.
   const [chat, setChat] = useState<ChatSummary | null>(null);
   // A new chat (T-011) starts in the folder of the chat the owner was last in.
   const [lastFolder, setLastFolder] = useState<string | null>(null);
+  const [runningJobsCount, setRunningJobsCount] = useState(0);
+  // Saved rosters and known project folders for the Start job dialog, loaded on opening Jobs.
+  const [rosters, setRosters] = useState<RosterPresetOption[] | undefined>(undefined);
+  const [projectFolders, setProjectFolders] = useState<string[]>([]);
+  const [limitConfig, setLimitConfig] = useState<JobLimitConfig>({
+    costLimitUsd: null,
+    tokenLimit: null,
+  });
+
   useEffect(() => {
     if (chat?.folder) setLastFolder(chat.folder);
   }, [chat]);
+
+  // Theme on start; job limits again on each visit to Jobs (they change in Settings).
+  const refreshSettings = view === "jobs";
+  useEffect(() => {
+    let alive = true;
+    settingsApi
+      .getSettings()
+      .then((s) => {
+        if (!alive) return;
+        applyTheme(s.theme);
+        setLimitConfig({ costLimitUsd: s.costLimitUsd, tokenLimit: s.tokenLimit });
+      })
+      .catch(() => {
+        /* defaults apply if settings cannot be read */
+      });
+    return () => {
+      alive = false;
+    };
+  }, [refreshSettings]);
+
+  useEffect(() => {
+    if (view !== "jobs") return;
+    let alive = true;
+    rosterApi
+      .listRosters()
+      .then((list) => alive && setRosters(list.map(rosterToOption)))
+      .catch(() => alive && setRosters(undefined));
+    chatsApi
+      .listChats()
+      .then((index) => alive && setProjectFolders(index.folders.map((f) => f.path)))
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [view]);
+
   const cols =
     view === "chat"
       ? "grid-cols-[240px_minmax(0,1fr)] min-[1200px]:grid-cols-[240px_minmax(0,1fr)_260px]"
       : "grid-cols-[240px_minmax(0,1fr)]";
   return (
     <div className={`grid h-full grid-rows-1 ${cols}`}>
-      <Sidebar view={view} onView={setView} selected={chat} onSelect={setChat} />
+      <Sidebar
+        view={view}
+        onView={setView}
+        selected={chat}
+        onSelect={setChat}
+        runningJobsCount={runningJobsCount}
+      />
+      {/* Jobs stays mounted (hidden) so its logs, live listener and the sidebar's running
+          count survive switching tabs; `contents` keeps it a direct grid cell when shown. */}
+      <div className={view === "jobs" ? "contents" : "hidden"}>
+        <JobsView
+          rosters={rosters}
+          projectFolders={projectFolders}
+          limitConfig={limitConfig}
+          onOpenSettings={() => setView("settings")}
+          onRunningCountChange={setRunningJobsCount}
+          visible={view === "jobs"}
+        />
+      </div>
       {view === "chat" ? (
         <>
           <ChatView chat={chat} defaultFolder={lastFolder} onOpenChat={setChat} />
           <ContextPanel />
         </>
-      ) : (
+      ) : view === "jobs" ? null : view === "roster" ? (
+        <RosterView />
+      ) : view === "extensions" ? (
         <ExtensionsView />
+      ) : view === "usage" ? (
+        <UsageView />
+      ) : (
+        <SettingsView onThemeChange={applyTheme} />
       )}
     </div>
   );

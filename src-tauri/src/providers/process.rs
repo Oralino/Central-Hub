@@ -23,6 +23,9 @@ pub struct CliCommand {
     pub stdin: Vec<u8>,
     /// Variables the child must not inherit (e.g. the hub's own dev session markers).
     pub env_remove: Vec<&'static str>,
+    /// Variables set only for this child (e.g. `ANTHROPIC_BASE_URL` for a worker routed to
+    /// Ollama). Never written to the owner's tool configs or the hub's own environment.
+    pub env: Vec<(String, String)>,
 }
 
 /// Turns one stdout line into events. Pure per line; may keep state between lines.
@@ -35,6 +38,10 @@ pub struct Limits {
     pub idle: Duration,
     /// After the reply is done, the CLI gets this long to exit on its own (hooks, flushes).
     pub grace: Duration,
+    /// Pass each stdout line as printed (only the line ending removed), blank lines
+    /// included. For command output shown to a model (`harness::sandbox`); CLI JSON
+    /// streams leave it off and get trimmed, non-blank lines.
+    pub raw_lines: bool,
 }
 
 impl Default for Limits {
@@ -42,6 +49,7 @@ impl Default for Limits {
         Self {
             idle: Duration::from_secs(30 * 60),
             grace: Duration::from_secs(10),
+            raw_lines: false,
         }
     }
 }
@@ -107,17 +115,22 @@ pub fn start(cmd: CliCommand, parse: LineParser, limits: Limits) -> io::Result<R
         let watch = run_watch;
         let mut ended = false;
         if let Some(out) = stdout {
-            for line in BufReader::new(out).split(b'\n') {
-                let Ok(bytes) = line else { break };
+            let mut reader = BufReader::new(out);
+            while let Ok(Some(bytes)) = read_capped_line(&mut reader, MAX_LINE) {
                 *watch.last_output.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
                 if ended {
                     continue; // keep draining so the CLI never blocks on a full pipe
                 }
                 let text = String::from_utf8_lossy(&bytes);
-                let text = text.trim();
-                if text.is_empty() {
-                    continue;
-                }
+                let text = if limits.raw_lines {
+                    text.trim_end_matches(['\r', '\n'])
+                } else {
+                    let t = text.trim();
+                    if t.is_empty() {
+                        continue;
+                    }
+                    t
+                };
                 // A parser bug must not end the reader without a terminal event.
                 let events = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| parse(text)))
                     .unwrap_or_else(|_| {
@@ -186,6 +199,41 @@ struct Watch {
 
 /// Enforces `Limits` until the process exits: no output for `idle`, or still running
 /// `grace` after the reply ended, terminates the job.
+/// Longest stdout line kept; a longer one is drained to its newline and dropped.
+const MAX_LINE: usize = 256 * 1024;
+
+/// Reads one line without its `\n`. Lines over `max` bytes are discarded (returned empty)
+/// after draining to the newline, so memory stays bounded. `None` at end of stream.
+fn read_capped_line<R: BufRead>(r: &mut R, max: usize) -> io::Result<Option<Vec<u8>>> {
+    let mut line = Vec::new();
+    let mut over = false;
+    let mut any = false;
+    loop {
+        let buf = r.fill_buf()?;
+        if buf.is_empty() {
+            break;
+        }
+        any = true;
+        let (chunk, found) = match buf.iter().position(|&b| b == b'\n') {
+            Some(i) => (&buf[..i], true),
+            None => (buf, false),
+        };
+        if !over {
+            if line.len() + chunk.len() > max {
+                over = true;
+                line = Vec::new();
+            } else {
+                line.extend_from_slice(chunk);
+            }
+        }
+        let used = chunk.len() + usize::from(found);
+        r.consume(used);
+        if found {
+            break;
+        }
+    }
+    Ok(any.then_some(line))
+}
 fn spawn_watchdog(watch: Arc<Watch>, job: Arc<Job>, limits: Limits) {
     let tick = (limits.idle.min(limits.grace) / 4)
         .clamp(Duration::from_millis(20), Duration::from_secs(1));
@@ -209,6 +257,16 @@ fn spawn_watchdog(watch: Arc<Watch>, job: Arc<Job>, limits: Limits) {
             }
         }
     });
+}
+
+/// True when `error` is the idle-watchdog stop of the process started from `program`
+/// (not a failure whose stderr happens to contain similar words). Used by the sandbox.
+pub fn is_idle_stop(error: &str, program: &std::path::Path) -> bool {
+    let stem = program
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "The tool".into());
+    error.starts_with(&format!("{stem} sent nothing for "))
 }
 
 /// The failure line for a run that ended without a result: exit code plus the last
@@ -242,6 +300,9 @@ fn spawn_in_job(cmd: &CliCommand) -> io::Result<(Job, Child)> {
         .stderr(Stdio::piped());
     for key in &cmd.env_remove {
         command.env_remove(key);
+    }
+    for (key, value) in &cmd.env {
+        command.env(key, value);
     }
     #[cfg(windows)]
     {
@@ -407,6 +468,20 @@ mod other {
 mod tests {
     use super::*;
 
+    #[test]
+    fn oversized_lines_are_dropped_and_reading_continues() {
+        let mut data = vec![b'x'; 1000];
+        data.extend_from_slice(b"\nok\nlast");
+        let mut r = io::Cursor::new(data);
+        assert_eq!(read_capped_line(&mut r, 100).unwrap(), Some(vec![]));
+        assert_eq!(read_capped_line(&mut r, 100).unwrap(), Some(b"ok".to_vec()));
+        assert_eq!(
+            read_capped_line(&mut r, 100).unwrap(),
+            Some(b"last".to_vec())
+        );
+        assert_eq!(read_capped_line(&mut r, 100).unwrap(), None);
+    }
+
     fn system32(exe: &str) -> PathBuf {
         let root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
         PathBuf::from(root).join("System32").join(exe)
@@ -422,6 +497,7 @@ mod tests {
             cwd: std::env::temp_dir(),
             stdin: Vec::new(),
             env_remove: Vec::new(),
+            env: Vec::new(),
         }
     }
 
@@ -504,6 +580,7 @@ mod tests {
                 cwd: std::env::temp_dir(),
                 stdin: b"ready\r\ndone\r\n".to_vec(),
                 env_remove: Vec::new(),
+                env: Vec::new(),
             },
             parser(),
             Limits::default(),
@@ -517,6 +594,19 @@ mod tests {
             },],
             "sort puts done before ready, and nothing follows the terminal event"
         );
+    }
+
+    #[test]
+    fn worker_env_reaches_only_the_child() {
+        let mut c = cmd(&["if", "\"%HUB_WORKER_TEST%\"==\"yes\"", "echo", "done"]);
+        c.env = vec![("HUB_WORKER_TEST".into(), "yes".into())];
+        let task = start(c, parser(), Limits::default()).unwrap();
+        let events = collect(&task, Duration::from_secs(10));
+        assert!(
+            matches!(events.as_slice(), [ProviderEvent::Done { .. }]),
+            "{events:?}"
+        );
+        assert!(std::env::var_os("HUB_WORKER_TEST").is_none());
     }
 
     #[test]
@@ -546,6 +636,7 @@ mod tests {
             Limits {
                 idle: Duration::from_millis(800),
                 grace: Duration::from_secs(10),
+                raw_lines: false,
             },
         )
         .unwrap();
@@ -569,6 +660,7 @@ mod tests {
             Limits {
                 idle: Duration::from_secs(60),
                 grace: Duration::from_millis(500),
+                raw_lines: false,
             },
         )
         .unwrap();

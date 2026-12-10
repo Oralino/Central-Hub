@@ -1,0 +1,328 @@
+//! SQLite usage ledger (`<app data>/usage.db`) recording per-job, per-agent, and
+//! per-chat usage events (T-015).
+
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use rusqlite::{Connection, params};
+
+use super::model::{
+    AgentUsageTotals, BillingBreakdown, BillingKind, JobUsageTotals, ProviderUsageSummary,
+    TokenTotals, UsageEntry, UsagePeriod, UsageSummary,
+};
+
+const MS_PER_DAY: u64 = 86_400_000;
+
+/// Current Unix epoch time in milliseconds.
+pub fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+/// Persistent SQLite store for usage events.
+pub struct UsageLedger {
+    conn: Connection,
+}
+
+impl UsageLedger {
+    /// Opens (or creates) the usage database at `path`.
+    pub fn open(path: &Path) -> Result<Self, String> {
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent).map_err(|e| format!("create usage dir: {e}"))?;
+        }
+        let conn = Connection::open(path).map_err(|e| format!("open usage db: {e}"))?;
+        conn.busy_timeout(Duration::from_secs(2))
+            .map_err(|e| format!("set busy_timeout: {e}"))?;
+        let _ = conn.pragma_update(None, "journal_mode", "WAL");
+        let ledger = Self { conn };
+        ledger.init_schema()?;
+        Ok(ledger)
+    }
+
+    /// In-memory database for unit tests.
+    pub fn open_in_memory() -> Result<Self, String> {
+        let conn = Connection::open_in_memory().map_err(|e| format!("open memory db: {e}"))?;
+        let ledger = Self { conn };
+        ledger.init_schema()?;
+        Ok(ledger)
+    }
+
+    fn init_schema(&self) -> Result<(), String> {
+        self.conn
+            .execute_batch(
+                "CREATE TABLE IF NOT EXISTS usage_events (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    timestamp_ms INTEGER NOT NULL,
+                    provider TEXT NOT NULL,
+                    model TEXT NOT NULL,
+                    billing_kind TEXT NOT NULL,
+                    job_id TEXT,
+                    agent_id TEXT,
+                    chat_id TEXT,
+                    input_tokens INTEGER NOT NULL,
+                    output_tokens INTEGER NOT NULL,
+                    cache_read_tokens INTEGER NOT NULL,
+                    cost_usd REAL
+                );
+                CREATE INDEX IF NOT EXISTS idx_usage_ts ON usage_events(timestamp_ms);
+                CREATE INDEX IF NOT EXISTS idx_usage_job ON usage_events(job_id);
+                CREATE INDEX IF NOT EXISTS idx_usage_chat ON usage_events(chat_id);",
+            )
+            .map_err(|e| format!("init usage schema: {e}"))
+    }
+
+    /// Inserts one usage event and returns its row id.
+    /// Non-`ApiBilled` events never store a USD cost. A negative, NaN or infinite cost is
+    /// refused (it would corrupt every total and let a cost limit pass); token counts above
+    /// what SQLite can hold are clamped instead of wrapping negative.
+    pub fn record(&self, entry: &UsageEntry) -> Result<i64, String> {
+        let cost = if entry.billing == BillingKind::ApiBilled {
+            entry.cost_usd
+        } else {
+            None
+        };
+        if let Some(c) = cost
+            && (!c.is_finite() || c < 0.0)
+        {
+            return Err(format!("refusing invalid usage cost {c}"));
+        }
+        let int = |n: u64| i64::try_from(n).unwrap_or(i64::MAX);
+        self.conn
+            .execute(
+                "INSERT INTO usage_events (
+                    timestamp_ms, provider, model, billing_kind,
+                    job_id, agent_id, chat_id,
+                    input_tokens, output_tokens, cache_read_tokens, cost_usd
+                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                params![
+                    int(entry.timestamp_ms),
+                    entry.provider,
+                    entry.model,
+                    entry.billing.as_str(),
+                    entry.job_id,
+                    entry.agent_id,
+                    entry.chat_id,
+                    int(entry.input_tokens),
+                    int(entry.output_tokens),
+                    int(entry.cache_read_tokens),
+                    cost,
+                ],
+            )
+            .map_err(|e| format!("record usage: {e}"))?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    /// Summarizes usage for the given period ending at `now_ms`.
+    pub fn summarize(&self, period: UsagePeriod, now_ms: u64) -> Result<UsageSummary, String> {
+        let since_ms = period_start_ms(period, now_ms);
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT provider, billing_kind,
+                        SUM(input_tokens), SUM(output_tokens), SUM(cache_read_tokens),
+                        SUM(CASE WHEN billing_kind = 'apiBilled' THEN COALESCE(cost_usd, 0.0) ELSE 0.0 END)
+                 FROM usage_events
+                 WHERE timestamp_ms >= ?1
+                 GROUP BY provider, billing_kind",
+            )
+            .map_err(|e| format!("prepare summary: {e}"))?;
+
+        let rows = stmt
+            .query_map(params![since_ms as i64], |r| {
+                let provider: String = r.get(0)?;
+                let billing_str: String = r.get(1)?;
+                let input: i64 = r.get(2)?;
+                let output: i64 = r.get(3)?;
+                let cache_read: i64 = r.get(4)?;
+                let cost: f64 = r.get(5)?;
+                Ok((
+                    provider,
+                    billing_str,
+                    input.max(0) as u64,
+                    output.max(0) as u64,
+                    cache_read.max(0) as u64,
+                    cost,
+                ))
+            })
+            .map_err(|e| format!("query summary: {e}"))?;
+
+        let mut tokens = TokenTotals::default();
+        let mut by_billing = BillingBreakdown::default();
+        let mut by_provider = Vec::new();
+
+        for row in rows {
+            let (provider, billing_str, input, output, cache_read, cost) =
+                row.map_err(|e| format!("read summary row: {e}"))?;
+            let Some(billing) = BillingKind::from_db(&billing_str) else {
+                continue;
+            };
+            tokens.add(input, output, cache_read);
+            add_to_breakdown(&mut by_billing, billing, input, output, cache_read, cost);
+            by_provider.push(ProviderUsageSummary {
+                provider,
+                billing,
+                input_tokens: input,
+                output_tokens: output,
+                cache_read_tokens: cache_read,
+                total_tokens: input + output,
+                cost_usd: (billing == BillingKind::ApiBilled).then_some(cost),
+            });
+        }
+
+        by_provider.sort_by(|a, b| {
+            b.total_tokens
+                .cmp(&a.total_tokens)
+                .then_with(|| a.provider.cmp(&b.provider))
+        });
+
+        Ok(UsageSummary {
+            period,
+            tokens,
+            api_cost_usd: by_billing.api_billed.cost_usd,
+            by_billing,
+            by_provider,
+            warning: None,
+        })
+    }
+
+    /// Returns aggregated token and API-cost totals for a single job.
+    pub fn job_totals(&self, job_id: &str) -> Result<JobUsageTotals, String> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT COALESCE(agent_id, ''), provider, billing_kind,
+                        input_tokens, output_tokens, cache_read_tokens,
+                        CASE WHEN billing_kind = 'apiBilled' THEN COALESCE(cost_usd, 0.0) ELSE 0.0 END
+                 FROM usage_events
+                 WHERE job_id = ?1",
+            )
+            .map_err(|e| format!("prepare job totals: {e}"))?;
+
+        let rows = stmt
+            .query_map(params![job_id], |r| {
+                let agent_id: String = r.get(0)?;
+                let provider: String = r.get(1)?;
+                let billing_str: String = r.get(2)?;
+                let input: i64 = r.get(3)?;
+                let output: i64 = r.get(4)?;
+                let cache_read: i64 = r.get(5)?;
+                let cost: f64 = r.get(6)?;
+                Ok((
+                    agent_id,
+                    provider,
+                    billing_str,
+                    input.max(0) as u64,
+                    output.max(0) as u64,
+                    cache_read.max(0) as u64,
+                    cost,
+                ))
+            })
+            .map_err(|e| format!("query job totals: {e}"))?;
+
+        let mut tokens = TokenTotals::default();
+        let mut by_billing = BillingBreakdown::default();
+        let mut agents: BTreeMap<(String, String, &'static str), (BillingKind, TokenTotals, f64)> =
+            BTreeMap::new();
+
+        for row in rows {
+            let (agent_id, provider, billing_str, input, output, cache_read, cost) =
+                row.map_err(|e| format!("read job row: {e}"))?;
+            let Some(billing) = BillingKind::from_db(&billing_str) else {
+                continue;
+            };
+            tokens.add(input, output, cache_read);
+            add_to_breakdown(&mut by_billing, billing, input, output, cache_read, cost);
+
+            let key = (agent_id, provider, billing.as_str());
+            let entry = agents
+                .entry(key)
+                .or_insert_with(|| (billing, TokenTotals::default(), 0.0));
+            entry.1.add(input, output, cache_read);
+            if billing == BillingKind::ApiBilled {
+                entry.2 += cost;
+            }
+        }
+
+        let by_agent = agents
+            .into_iter()
+            .map(
+                |((agent_id, provider, _), (billing, agent_tokens, cost))| AgentUsageTotals {
+                    agent_id,
+                    provider,
+                    billing,
+                    tokens: agent_tokens,
+                    cost_usd: (billing == BillingKind::ApiBilled).then_some(cost),
+                },
+            )
+            .collect();
+
+        Ok(JobUsageTotals {
+            job_id: job_id.to_string(),
+            tokens,
+            api_cost_usd: by_billing.api_billed.cost_usd,
+            by_billing,
+            by_agent,
+        })
+    }
+
+    /// Returns token totals for one chat.
+    pub fn chat_totals(&self, chat_id: &str) -> Result<TokenTotals, String> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT COALESCE(SUM(input_tokens), 0),
+                        COALESCE(SUM(output_tokens), 0),
+                        COALESCE(SUM(cache_read_tokens), 0)
+                 FROM usage_events
+                 WHERE chat_id = ?1",
+            )
+            .map_err(|e| format!("prepare chat totals: {e}"))?;
+
+        stmt.query_row(params![chat_id], |r| {
+            let input: i64 = r.get(0)?;
+            let output: i64 = r.get(1)?;
+            let cache_read: i64 = r.get(2)?;
+            let mut totals = TokenTotals::default();
+            totals.add(
+                input.max(0) as u64,
+                output.max(0) as u64,
+                cache_read.max(0) as u64,
+            );
+            Ok(totals)
+        })
+        .map_err(|e| format!("query chat totals: {e}"))
+    }
+}
+
+fn period_start_ms(period: UsagePeriod, now_ms: u64) -> u64 {
+    match period {
+        UsagePeriod::Today => now_ms - (now_ms % MS_PER_DAY),
+        UsagePeriod::Week => now_ms.saturating_sub(7 * MS_PER_DAY),
+        UsagePeriod::Month => now_ms.saturating_sub(30 * MS_PER_DAY),
+        UsagePeriod::All => 0,
+    }
+}
+
+fn add_to_breakdown(
+    by_billing: &mut BillingBreakdown,
+    billing: BillingKind,
+    input: u64,
+    output: u64,
+    cache_read: u64,
+    cost: f64,
+) {
+    match billing {
+        BillingKind::Plan => by_billing.plan.add(input, output, cache_read),
+        BillingKind::Quota => by_billing.quota.add(input, output, cache_read),
+        BillingKind::Local => by_billing.local.add(input, output, cache_read),
+        BillingKind::ApiBilled => {
+            by_billing.api_billed.tokens.add(input, output, cache_read);
+            by_billing.api_billed.cost_usd += cost;
+        }
+    }
+}

@@ -1,0 +1,374 @@
+//! Data models and validation for agent rosters and app settings (T-012).
+//!
+//! Field names are camelCase on the wire to match the TypeScript UI contract.
+//! Unknown fields are ignored on load and never written back, so a file from a newer app
+//! version still loads (its extra keys are dropped on the next save) and stray secrets
+//! (API keys, tokens) can never reach `rosters.json` or `settings.json` through an extra
+//! field. Text fields that look like credentials are refused by `reject_secret_like`.
+
+use std::collections::HashSet;
+
+use serde::{Deserialize, Serialize};
+
+pub use crate::providers::Effort;
+
+pub const MIN_AGENT_COUNT: u8 = 1;
+pub const MAX_AGENT_COUNT: u8 = 16;
+pub const MAX_AGENTS_PER_ROSTER: usize = 32;
+pub const MAX_ID_LEN: usize = 64;
+pub const MAX_LABEL_LEN: usize = 80;
+pub const MAX_MODEL_LEN: usize = 128;
+
+/// Built-in default preset id.
+pub const DEFAULT_ROSTER_ID: &str = "default";
+
+/// Provider backing an agent in the roster.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ProviderKind {
+    ClaudeCode,
+    AnthropicApi,
+    OpenAi,
+    Codex,
+    Ollama,
+    Strata,
+    Antigravity,
+    FreeLlmApi,
+}
+
+/// Execution harness used by an agent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum HarnessKind {
+    Native,
+    ClaudeCode,
+    HubToolLoop,
+    AgyCli,
+}
+
+/// UI theme override persisted in `settings.json`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ThemeMode {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+/// One agent entry inside a roster preset.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentSpec {
+    pub id: String,
+    pub role: String,
+    pub provider: ProviderKind,
+    pub model: String,
+    #[serde(default)]
+    pub effort: Option<Effort>,
+    pub harness: HarnessKind,
+    pub count: u8,
+}
+
+/// Named collection of agents that can be selected for a build job.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RosterPreset {
+    pub id: String,
+    pub name: String,
+    pub agents: Vec<AgentSpec>,
+    #[serde(default)]
+    pub built_in: bool,
+}
+
+/// Application-wide settings persisted in `settings.json`.
+///
+/// Cost and token limits default to `None` (no limit, matching owner decision).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppSettings {
+    #[serde(default)]
+    pub theme: ThemeMode,
+    #[serde(default)]
+    pub cost_limit_usd: Option<f64>,
+    #[serde(default)]
+    pub token_limit: Option<u64>,
+    /// What build-job workers may do without asking. Default `acceptEdits` (file edits
+    /// only); the owner can opt in to `fullAccess` (edits and any command) in Settings
+    /// (owner decision 2026-12-10).
+    #[serde(default)]
+    pub worker_permissions: crate::providers::PermissionMode,
+    /// Optional longest a single worker may run, in minutes; `None` (default) means no
+    /// limit, like Claude Code and Antigravity. Reaching it cancels that worker.
+    #[serde(default)]
+    pub worker_max_minutes: Option<u64>,
+    /// Optional context window (tokens) for hub tool-loop workers on Ollama. `None`
+    /// (default) keeps Ollama's own default; a value makes those workers use Ollama's
+    /// native `/api/chat` with `options.num_ctx`, which the OpenAI-compatible endpoint
+    /// ignores, so long tool loops don't silently lose their early messages.
+    #[serde(default)]
+    pub ollama_context_tokens: Option<u32>,
+}
+
+/// Bounds for `AppSettings::ollama_context_tokens`.
+pub const MIN_OLLAMA_CONTEXT: u32 = 2_048;
+pub const MAX_OLLAMA_CONTEXT: u32 = 1_048_576;
+
+/// Built-in presets that are always available and cannot be modified or deleted.
+pub fn default_rosters() -> Vec<RosterPreset> {
+    vec![RosterPreset {
+        id: DEFAULT_ROSTER_ID.to_string(),
+        name: "Default Team".to_string(),
+        agents: vec![
+            AgentSpec {
+                id: "orchestrator".to_string(),
+                role: "Orchestrator".to_string(),
+                provider: ProviderKind::ClaudeCode,
+                model: "opus".to_string(),
+                effort: Some(Effort::Medium),
+                harness: HarnessKind::ClaudeCode,
+                count: 1,
+            },
+            AgentSpec {
+                id: "worker".to_string(),
+                role: "Worker".to_string(),
+                provider: ProviderKind::ClaudeCode,
+                model: "sonnet".to_string(),
+                effort: Some(Effort::Medium),
+                harness: HarnessKind::ClaudeCode,
+                count: 2,
+            },
+        ],
+        built_in: true,
+    }]
+}
+
+/// Checks that an id is safe for JSON keys, UI routing and filenames:
+/// non-empty, <= 64 chars, starts with ASCII alphanumeric, rest `[A-Za-z0-9_-]`.
+pub fn validate_id(id: &str, kind: &str) -> Result<(), String> {
+    if id.is_empty() {
+        return Err(format!("{kind} id cannot be empty."));
+    }
+    if id.len() > MAX_ID_LEN {
+        return Err(format!(
+            "{kind} id is too long (max {MAX_ID_LEN} characters)."
+        ));
+    }
+    let mut chars = id.chars();
+    let Some(first) = chars.next() else {
+        return Err(format!("{kind} id cannot be empty."));
+    };
+    if !first.is_ascii_alphanumeric() {
+        return Err(format!(
+            "{kind} id must start with an ASCII letter or digit."
+        ));
+    }
+    if !chars.all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+        return Err(format!(
+            "{kind} id may only contain ASCII letters, digits, '-' and '_'."
+        ));
+    }
+    Ok(())
+}
+
+/// Rejects values that look like accidentally pasted API keys or bearer tokens. Called by
+/// `check_roster_secrets` on save only: a stricter rule must never make an older saved
+/// `rosters.json` fail to load and be quarantined. Splits the value into words on spaces
+/// and punctuation (`key=sk-...`, `"ghp_..."`, `(AKIA...)`), then checks key prefixes,
+/// AWS ids, JWTs, long hex runs and long mixed-case runs.
+fn reject_secret_like(value: &str, field: &str) -> Result<(), String> {
+    // Lower-case prefixes of common providers' keys and tokens.
+    const PREFIXES: [&str; 26] = [
+        "sk-",
+        "sk_live_",
+        "sk_test_",
+        "rk_live_",
+        "aiza",
+        "ghp_",
+        "gho_",
+        "ghu_",
+        "ghs_",
+        "ghr_",
+        "github_pat_",
+        "glpat-",
+        "xoxb-",
+        "xoxp-",
+        "xoxa-",
+        "xoxs-",
+        "xapp-",
+        "gsk_",
+        "hf_",
+        "ya29.",
+        "1//",
+        "pplx-",
+        "r8_",
+        "npm_",
+        "pypi-",
+        "lin_api_",
+    ];
+    // Short words with a key prefix are ordinary names ("sk-learn", "Aizawa"); real keys
+    // are much longer.
+    const MIN_PREFIXED_KEY_LEN: usize = 16;
+    let reject = || {
+        Err(format!(
+            "{field} looks like a secret or token. Credentials must never be stored in roster settings."
+        ))
+    };
+    if value.to_ascii_lowercase().starts_with("bearer ") {
+        return reject();
+    }
+    let separators = |c: char| c.is_whitespace() || "=:\"'`(),;<>[]{}|".contains(c);
+    for word in value.split(separators).filter(|w| !w.is_empty()) {
+        let lower = word.to_ascii_lowercase();
+        if word.len() >= MIN_PREFIXED_KEY_LEN && PREFIXES.iter().any(|p| lower.starts_with(p)) {
+            return reject();
+        }
+        // AWS access key ids: AKIA/ASIA + 16 upper-case letters or digits.
+        if word.len() == 20
+            && (word.starts_with("AKIA") || word.starts_with("ASIA"))
+            && word
+                .chars()
+                .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+        {
+            return reject();
+        }
+        // JWTs (Google, Azure and many others): base64 JSON header and dot-separated parts.
+        if word.starts_with("eyJ") && word.matches('.').count() >= 2 {
+            return reject();
+        }
+        // Hex tokens (GitHub classic PATs, Heroku and Azure keys): 32+ hex digits.
+        if word.len() >= 32 && word.chars().all(|c| c.is_ascii_hexdigit()) {
+            return reject();
+        }
+        // Generic keys: a long run of mixed-case letters and digits, optionally with
+        // base64 punctuation. Model names are short segments between separators.
+        if word.len() >= 32
+            && word
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "-_+/".contains(c))
+            && word.chars().any(|c| c.is_ascii_uppercase())
+            && word.chars().any(|c| c.is_ascii_lowercase())
+            && word.chars().any(|c| c.is_ascii_digit())
+            && longest_alnum_run(word) >= 24
+        {
+            return reject();
+        }
+    }
+    Ok(())
+}
+
+/// Length of the longest run of ASCII letters and digits in `word`, so model names made
+/// of short segments (`Qwen2.5-Coder-32B-Instruct`) are told apart from random keys.
+fn longest_alnum_run(word: &str) -> usize {
+    word.split(|c: char| !c.is_ascii_alphanumeric())
+        .map(str::len)
+        .max()
+        .unwrap_or(0)
+}
+
+/// Refuses a roster whose ids, name, roles or models look like credentials. Called by
+/// `StoreState::save_roster` only (not on load, see `reject_secret_like`).
+pub fn check_roster_secrets(preset: &RosterPreset) -> Result<(), String> {
+    reject_secret_like(&preset.id, "Roster id")?;
+    reject_secret_like(&preset.name, "Roster name")?;
+    for agent in &preset.agents {
+        reject_secret_like(&agent.id, "Agent id")?;
+        reject_secret_like(&agent.role, "Agent role")?;
+        reject_secret_like(&agent.model, "Agent model")?;
+    }
+    Ok(())
+}
+
+fn validate_text(raw: &str, field: &str, max_len: usize) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(format!("{field} cannot be empty."));
+    }
+    if trimmed.chars().count() > max_len {
+        return Err(format!("{field} is too long (max {max_len} characters)."));
+    }
+    if trimmed.chars().any(|c| c.is_control()) {
+        return Err(format!("{field} cannot contain control characters."));
+    }
+    Ok(trimmed.to_string())
+}
+
+/// Validates and normalizes one agent spec.
+pub fn validate_agent(agent: &AgentSpec) -> Result<AgentSpec, String> {
+    validate_id(&agent.id, "Agent")?;
+    let role = validate_text(&agent.role, "Agent role", MAX_LABEL_LEN)?;
+    let model = validate_text(&agent.model, "Agent model", MAX_MODEL_LEN)?;
+    if !(MIN_AGENT_COUNT..=MAX_AGENT_COUNT).contains(&agent.count) {
+        return Err(format!(
+            "Agent count must be between {MIN_AGENT_COUNT} and {MAX_AGENT_COUNT}."
+        ));
+    }
+    Ok(AgentSpec {
+        id: agent.id.clone(),
+        role,
+        provider: agent.provider,
+        model,
+        effort: agent.effort,
+        harness: agent.harness,
+        count: agent.count,
+    })
+}
+
+/// Validates and normalizes a roster preset.
+pub fn validate_roster(preset: &RosterPreset) -> Result<RosterPreset, String> {
+    validate_id(&preset.id, "Roster")?;
+    let name = validate_text(&preset.name, "Roster name", MAX_LABEL_LEN)?;
+    if preset.agents.is_empty() {
+        return Err("A roster preset must include at least one agent.".into());
+    }
+    if preset.agents.len() > MAX_AGENTS_PER_ROSTER {
+        return Err(format!(
+            "A roster preset can have at most {MAX_AGENTS_PER_ROSTER} agent entries."
+        ));
+    }
+    let mut seen = HashSet::with_capacity(preset.agents.len());
+    let mut agents = Vec::with_capacity(preset.agents.len());
+    for agent in &preset.agents {
+        let clean = validate_agent(agent)?;
+        if !seen.insert(clean.id.clone()) {
+            return Err(format!(
+                "Duplicate agent id '{}' in roster '{}'.",
+                clean.id, name
+            ));
+        }
+        agents.push(clean);
+    }
+    Ok(RosterPreset {
+        id: preset.id.clone(),
+        name,
+        agents,
+        built_in: preset.built_in,
+    })
+}
+
+/// Validates application settings.
+pub fn validate_settings(settings: &AppSettings) -> Result<(), String> {
+    if let Some(limit) = settings.cost_limit_usd
+        && (!limit.is_finite() || limit <= 0.0)
+    {
+        return Err("Cost limit must be a positive finite number.".into());
+    }
+    if let Some(limit) = settings.token_limit
+        && limit == 0
+    {
+        return Err("Token limit must be greater than zero.".into());
+    }
+    if let Some(m) = settings.worker_max_minutes
+        && !(1..=10_080).contains(&m)
+    {
+        return Err("Worker runtime limit must be between 1 minute and 7 days.".into());
+    }
+    if let Some(n) = settings.ollama_context_tokens
+        && !(MIN_OLLAMA_CONTEXT..=MAX_OLLAMA_CONTEXT).contains(&n)
+    {
+        return Err(format!(
+            "Ollama context window must be between {MIN_OLLAMA_CONTEXT} and {MAX_OLLAMA_CONTEXT} tokens."
+        ));
+    }
+    Ok(())
+}
