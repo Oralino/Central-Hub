@@ -2,6 +2,7 @@
 // Extensions screen. Chosen by client.ts only when __TAURI_INTERNALS__ is absent.
 import type {
   Applied,
+  BackupFile,
   Change,
   Extension,
   Inventory,
@@ -76,8 +77,8 @@ function child(id: string, name: string, kind: "skill" | "agent", parent: string
   });
 }
 
-function skill(id: string, name: string, tool: Tool, description: string) {
-  return row({ id, name, kind: "skill", tool, description, definedIn: `~/.claude/skills/${name}`, canToggle: false });
+function skill(id: string, name: string, tool: Tool, description: string, canToggle = false, enabled = true) {
+  return row({ id, name, kind: "skill", tool, description, definedIn: `~/.claude/skills/${name}`, canToggle, enabled });
 }
 
 function agent(id: string, name: string, tool: Tool, description: string) {
@@ -130,8 +131,8 @@ let rows: Extension[] = [
   child("s3", "test-driven-development", "skill", "superpowers", "Write the failing test first"),
   child("s4", "design-critique", "skill", "frontend-design", "Review a UI against its design system"),
   skill("s5", "pdf", "claudeCode", "Read, merge and fill PDF files"),
-  skill("s6", "xlsx", "claudeCode", "Create and edit spreadsheets"),
-  skill("s7", "docx", "claudeCode", "Create and edit Word documents"),
+  skill("s6", "xlsx", "claudeCode", "Create and edit spreadsheets", true, false),
+  skill("s7", "docx", "claudeCode", "Create and edit Word documents", true),
   skill("s8", "workflow-notes", "antigravity", "Keep running notes during a long task"),
   agent("a1", "engineer", "claudeCode", "Standard coding tasks from a written brief"),
   agent("a2", "code-reviewer", "claudeCode", "Read-only review of a diff"),
@@ -227,20 +228,50 @@ export const planChange = (change: Change): Promise<Plan> => {
       title = `Uninstall ${name(change.id)}`;
       command = `claude plugin uninstall ${name(change.id)}`;
       break;
+    case "restoreBackup":
+      break;
     case "undo":
       title = "Undo the last change";
       diff = [{ kind: "ctx", text: "Restores the file from its backup." }];
       break;
   }
+  let fileLabel = "File to change";
+  let files = command ? [] : [file];
+  let backups = ["~/.central-hub/backups/claude.json.2026-12-09T10-00.bak"];
+  let notes = ["Running sessions keep the old setting until they restart."];
+  const target = change.op === "setEnabled" ? rows.find((r) => r.id === change.id) : undefined;
+  if (change.op === "setEnabled" && target?.kind === "skill") {
+    fileLabel = "Folder to move";
+    const from = `~/.claude/skills/${target.name}`;
+    const to = `~/.claude/skills-off/${target.name}`;
+    const [oldP, newP] = change.enabled ? [to, from] : [from, to];
+    files = [from];
+    diff = [
+      { kind: "del", text: oldP },
+      { kind: "add", text: newP },
+    ];
+    backups = [];
+    notes = [`Nothing is deleted. ${change.enabled ? "Turn off" : "Turn on"} moves it back.`];
+  }
+  if (change.op === "restoreBackup") {
+    title = "Restore backup";
+    diff = [
+      { kind: "ctx", text: '"mcpServers": {' },
+      { kind: "del", text: '  "gateway": { "command": "node" }' },
+      { kind: "add", text: '  "gateway": { "command": "npx" }' },
+      { kind: "ctx", text: "}" },
+    ];
+  }
   return pause({
     planId,
+    fileLabel,
     title,
     subtitle: "Claude Code reads this file on its next start.",
-    files: command ? [] : [file],
+    files,
     diff,
     command,
-    backups: ["~/.central-hub/backups/claude.json.2026-12-09T10-00.bak"],
-    notes: ["Running sessions keep the old setting until they restart."],
+    backups,
+    notes,
   });
 };
 
@@ -265,6 +296,25 @@ export const discardPlan = (planId: string): Promise<void> => {
 export const setShared = (id: string, tools: Tool[]): Promise<void> => {
   rows = rows.map((r) => (r.id === id ? { ...r, sharedWith: tools } : r));
   return pause(undefined, 100);
+};
+
+export const listBackups = (): Promise<BackupFile[]> => {
+  const now = Math.floor(Date.now() / 1000);
+  return pause([
+    {
+      tool: "claudeCode",
+      file: "~/.claude.json",
+      entries: [
+        { id: "b1", label: "Turned off mumo.", time: now - 3600, undoable: true },
+        { id: "b2", label: "Added playwright.", time: now - 86400 - 7200, undoable: false },
+      ],
+    },
+    {
+      tool: "antigravity",
+      file: "~/.gemini/antigravity/mcp_config.json",
+      entries: [{ id: "b3", label: null, time: now - 86400 * 12, undoable: false }],
+    },
+  ]);
 };
 
 export const revealExtension = (): Promise<void> => pause(undefined, 0);
