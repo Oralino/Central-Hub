@@ -23,4 +23,4 @@ Root: `package.json`, `package-lock.json`, `index.html`, `vite.config.ts`, `tsco
 - `cargo test`: 3 passed (streaming, cancel, serialisation). `cargo clippy --all-targets -- -D warnings`: clean. `cargo fmt --check`: clean.
 - `npm run tauri build`: release exe and a 1.44 MB NSIS installer.
 - Launched the release exe: window opens in dark mode matching the approved layout (screenshot checked).
-- Idle RAM, empty shell: `central-hub.exe` 32 MB; with its WebView2 processes 350 MB working set in total. **The ~80 MB target is met only by the Rust process**; owner decision needed on what the target should measure.
+- Idle RAM, empty shell: `central-hub.exe` 32 MB; with its WebView2 processes 350 MB working set in total. Working sets double-count shared memory; the private total was 81 MB. The owner chose to count the whole app and trim WebView2: see [T-006](T-006-trim-webview2-ram.md).

@@ -10,4 +10,3 @@ Index of open and in-progress tickets. Closed ones: [DONE.md](DONE.md). Template
 
 ## Owner
 - (owner) Set default cost/token limits per job.
-- (owner) Decide what the idle RAM target measures: the Rust process (32 MB today) or everything including WebView2 (350 MB today). See T-001.

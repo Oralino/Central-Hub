@@ -28,7 +28,8 @@ src/              UI: roster editor, job runner, live progress, usage
 - `src/components/`: `Sidebar`, `ChatView`, `ContextPanel`: static shell, nothing wired to the core yet.
 - `src-tauri/src/providers/mod.rs`: `ProviderEvent` (Started, TextDelta, ToolUse, Usage, Done, Failed, Cancelled; serialised with a `kind` tag for the UI), `Usage`, `TaskRequest`, `RunningTask` (event `Receiver` plus cancel), and the `Provider` trait.
 - `src-tauri/src/providers/mock.rs`: scripted provider on a thread, with tests for streaming, cancel and serialisation.
-- Window: 1280x800, minimum 1000x640, native title bar. CSP limited to self and Tauri IPC. Bundle target: NSIS installer only.
+- `src-tauri/src/memory.rs`: WebView2 low memory target while the window is minimized (T-006).
+- Window: 1280x800, minimum 1000x640, native title bar, Tauri's default WebView2 flags. CSP limited to self and Tauri IPC. Bundle target: NSIS installer only.
 
 ## Core design
 - **Provider adapter**: one trait per agent kind: start a task, stream events (text, tool use, usage, done/error), cancel. Every provider reports into the same event stream, so the UI and usage tracking do not care which model ran.
@@ -53,7 +54,7 @@ src/              UI: roster editor, job runner, live progress, usage
 **Rule:** the hub passes provider settings as environment variables on each worker process only. It never runs `strata connect --write` or edits `~/.claude/settings.json` or `~/.codex/config.toml`, because those change the owner's own Claude Code and Codex setup.
 
 ## Known limits and open questions
-- **Idle RAM (measured 2026-12-09, release build, empty shell):** `central-hub.exe` 32 MB working set; the WebView2 processes it starts add about 320 MB working set (about 345 MB private), 350 MB in total. Working-set numbers double-count memory WebView2 shares between its processes, but the total is well over the ~80 MB target, which only the Rust process meets. The target needs an owner decision (see T-001).
+- **Idle RAM** (T-006, release build, empty shell): 79 MB private working set for the whole app visible (7 processes), 66 MB minimized; runs vary by about 2 MB, so it sits right at the 80 MB target. The Rust process is about 4 MB private; the rest is WebView2. Working-set totals (about 350 MB) double-count memory WebView2 shares between processes, so the target uses private working set. Kept: `src-tauri/src/memory.rs` (WebView2 low memory target while minimized). Removed at the owner's request: browser flags that saved 12 MB by turning off WebView2's update checks, sync, crash reporting and pings and running its network service in-process. Rejected: `--disable-gpu`.
 - Each Claude Code worker is its own Node process (roughly 150-300 MB while running); worker count drives total RAM more than the hub does.
 - Local models through Claude Code need its prompt to fit their context window; `CLAUDE_CODE_SIMPLE=1` (3 tools) is the fallback for 32K windows, which limits what those workers can do.
 - Codex CLI: confirm flags and auth once installed.
