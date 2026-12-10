@@ -1,30 +1,50 @@
 # Central Hub
 
-A lightweight Windows desktop app for running a team of AI coding agents. You set up an orchestrator (for example Claude Opus) that plans a build, hands tasks to worker agents on other providers, reviews their work and merges it into a branch for you to review.
+A lightweight Windows desktop app for running a team of AI coding agents. Set up an agent roster, launch isolated build jobs where each worker runs in its own git worktree, review changes, and merge into a dedicated job branch.
 
-Supported providers (planned): Claude Code CLI, Anthropic API, OpenAI / Codex, Ollama, Strata, Antigravity.
+**Status:** Beta (`v0.1.0-beta.1`) for Windows 10/11 (x64). Core MVP features are implemented; build jobs currently use the built-in task driver while the LLM orchestrator is planned next.
 
-**Status:** early development. The app shell builds and runs; agents are not wired up yet.
+## Download (Beta)
 
-## Planned features
-- Agent roster editor: choose how many agents, their provider, model, effort and role; save presets.
-- Build jobs: give a goal and a project folder; each worker gets its own git worktree.
-- Live progress: per-agent status, logs and the task board.
-- Token and cost tracking per agent and per job.
+Pre-built Windows x64 binaries are published on the [v0.1.0-beta.1 release page](https://github.com/Oralino/Central-Hub/releases/tag/v0.1.0-beta.1) (see all versions on [Releases](https://github.com/Oralino/Central-Hub/releases)):
+
+- **`Central.Hub_0.1.0_x64-setup.exe`** — Windows x64 NSIS installer (recommended)
+- **`central-hub.exe`** — Standalone Windows x64 executable
+
+Requires Windows 10/11 (x64) with Microsoft Edge WebView2 Runtime (preinstalled on Windows 11). The beta build is unsigned, so Windows Defender SmartScreen may show a warning on first launch (*More info* -> *Run anyway*).
+
+## Features
+
+- **Chats & Projects:** Import project folders and resume or start new Claude Code and Antigravity chats.
+- **Extensions Manager:** Inspect, toggle, edit, and back up MCP, skill, and agent configurations with masked secrets and diff previews.
+- **Agent Rosters:** Create and save team presets with an orchestrator row and worker rows by provider, model, effort, harness, and count.
+- **Build Jobs:** Each job gets its own `hub/job-<id>` branch and per-task git worktrees with a live task board, agent controls, and log stream.
+- **Usage & Limits:** SQLite usage ledger per job, agent, and chat; Claude Code and Antigravity quotas; and optional cost, token, and max-runtime limits.
+- **Providers & Settings:** Supports Claude Code CLI, Antigravity CLI, Anthropic API (keys stored in Windows Credential Manager), Ollama (with configurable context window), Strata, and FreeLLMAPI; worker permission mode (`file edits only` default, `Full access` opt-in) and theme selection. Detects Codex CLI (OpenAI/Codex workers deferred).
 
 ## Stack
-Tauri 2 (Rust) with a React + TypeScript + Tailwind CSS UI. Windows only.
 
-## Setup and build
-Needs Windows 10/11, Node 20+, Rust (stable, MSVC) and the Visual Studio C++ Build Tools. WebView2 ships with Windows 11.
+Tauri 2 (Rust) with a React + TypeScript + Tailwind CSS UI rendered by WebView2. Windows only.
+
+## Setup and build from source
+
+Needs Windows 10/11, Node 20+, Rust (stable, MSVC), and the Visual Studio C++ Build Tools.
 
 ```
 npm install
 npm run tauri dev      # run with hot reload
-npm run tauri build    # installer in src-tauri/target/release/bundle/nsis/
+npm run tauri build    # exe and NSIS installer in src-tauri/target/release/bundle/nsis/
+npm run typecheck      # TypeScript check
+```
+
+From `src-tauri/`:
+
+```
+cargo test             # Rust unit tests
 ```
 
 Icons: [Tabler Icons](https://tabler.io/icons) (MIT).
 
 ## License
+
 Licensed under the [GNU General Public License v3.0](LICENSE).
