@@ -135,25 +135,36 @@ pub fn folder_key(path: &str) -> (String, String) {
     (display.to_lowercase(), display)
 }
 
+fn has_path_segment(path: &str, patterns: &[&str]) -> bool {
+    let norm = path.replace('/', "\\").to_ascii_lowercase();
+    patterns.iter().any(|p| {
+        norm.find(p).is_some_and(|idx| {
+            let rest = &norm[idx + p.len()..];
+            rest.is_empty() || rest.starts_with('\\')
+        })
+    })
+}
+
+/// True when `path` is a Claude folderless-chat workspace (`scratch-workspaces\...`).
+/// Called by `build_index` so those chats move to `loose` instead of cluttering Projects.
+fn is_claude_scratch_workspace(path: &str) -> bool {
+    has_path_segment(path, &["\\scratch-workspaces"])
+}
+
 /// True when `path` is an internal scratchpad, playground, brain, or temp folder that
 /// should stay hidden from the sidebar's Projects tree. Called by `build_index`.
 fn is_scratch_folder(path: &str) -> bool {
-    let norm = path.replace('/', "\\").to_ascii_lowercase();
-    const PATTERNS: [&str; 7] = [
+    const PATTERNS: [&str; 8] = [
         "\\.gemini\\antigravity\\scratch",
         "\\.gemini\\antigravity-cli\\scratch",
         "\\.gemini\\antigravity\\playground",
         "\\.gemini\\antigravity-cli\\playground",
         "\\.gemini\\antigravity\\brain",
         "\\.gemini\\antigravity-cli\\brain",
+        "\\.claude\\scratch",
         "\\appdata\\local\\temp",
     ];
-    PATTERNS.iter().any(|p| {
-        norm.find(p).is_some_and(|idx| {
-            let rest = &norm[idx + p.len()..];
-            rest.is_empty() || rest.starts_with('\\')
-        })
-    })
+    has_path_segment(path, &PATTERNS)
 }
 
 /// Merges chats into folders: folders by newest activity, tool rows in `TOOL_ORDER`,
@@ -167,6 +178,7 @@ pub fn build_index(
     let mut loose = Vec::new();
     for chat in chats {
         match chat.folder.as_deref().filter(|f| !f.trim().is_empty()) {
+            Some(f) if is_claude_scratch_workspace(f) => loose.push(chat),
             Some(f) if is_scratch_folder(f) => continue,
             Some(f) => {
                 let (key, display) = folder_key(f);
