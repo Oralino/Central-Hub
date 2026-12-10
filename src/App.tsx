@@ -1,15 +1,28 @@
-import Sidebar from "./components/Sidebar";
+import { useState } from "react";
+import Sidebar, { type View } from "./components/Sidebar";
 import ChatView from "./components/ChatView";
 import ContextPanel from "./components/ContextPanel";
+import ExtensionsView from "./extensions/ExtensionsView";
 
 // App shell from DESIGN.md "Layout": sidebar 240px | main | context panel 260px.
-// The context panel hides below 1200px window width.
+// The context panel hides below 1200px window width and on the Extensions view.
 export default function App() {
+  const [view, setView] = useState<View>("chat");
+  const cols =
+    view === "chat"
+      ? "grid-cols-[240px_minmax(0,1fr)] min-[1200px]:grid-cols-[240px_minmax(0,1fr)_260px]"
+      : "grid-cols-[240px_minmax(0,1fr)]";
   return (
-    <div className="grid h-full grid-cols-[240px_minmax(0,1fr)] min-[1200px]:grid-cols-[240px_minmax(0,1fr)_260px]">
-      <Sidebar />
-      <ChatView />
-      <ContextPanel />
+    <div className={`grid h-full grid-rows-1 ${cols}`}>
+      <Sidebar view={view} onView={setView} />
+      {view === "chat" ? (
+        <>
+          <ChatView />
+          <ContextPanel />
+        </>
+      ) : (
+        <ExtensionsView />
+      )}
     </div>
   );
 }
