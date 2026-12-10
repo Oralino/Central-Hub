@@ -5,6 +5,7 @@
 pub mod antigravity;
 pub mod claude;
 pub mod model;
+pub mod runs;
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -57,15 +58,20 @@ impl ChatsState {
         build_index(chats, tools, warnings)
     }
 
-    /// One chat's history, read only now that the owner opened it.
-    pub fn transcript(&self, tool: Tool, id: &str) -> Result<Transcript, String> {
-        let summary = self
-            .last
+    /// A chat from the last scan; how T-010 finds a chat's folder without trusting the UI.
+    pub fn summary(&self, tool: Tool, id: &str) -> Option<ChatSummary> {
+        self.last
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .iter()
             .find(|c| c.tool == tool && c.id == id)
             .cloned()
+    }
+
+    /// One chat's history, read only now that the owner opened it.
+    pub fn transcript(&self, tool: Tool, id: &str) -> Result<Transcript, String> {
+        let summary = self
+            .summary(tool, id)
             .ok_or("This chat is no longer in the list. Refresh and try again.")?;
         let mut transcript = Transcript {
             tool,
@@ -75,6 +81,7 @@ impl ChatsState {
             history_available: false,
             messages: Vec::new(),
             truncated: false,
+            can_continue: can_continue(&self.roots, tool, id),
         };
         if tool == Tool::ClaudeCode {
             let path = self
@@ -91,6 +98,16 @@ impl ChatsState {
             transcript.truncated = truncated;
         }
         Ok(transcript)
+    }
+}
+
+/// Whether the hub can reply in a chat. `agy` only continues chats in its own folder
+/// (checked 2026-12-10: an app chat fails with "trajectory not found").
+pub fn can_continue(roots: &Roots, tool: Tool, id: &str) -> bool {
+    match tool {
+        Tool::ClaudeCode => true,
+        Tool::Antigravity => runs::valid_id(id) && roots.agy_cli_conversation(id).is_file(),
+        _ => false,
     }
 }
 

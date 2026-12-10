@@ -93,6 +93,15 @@ Window minimum 1000 x 640.
 - **Model picker** menu groups models by how they're paid for: "Claude Code · plan", "Antigravity · quota", "Local" (Ollama, Strata), "API · billed". A provider that isn't set up shows "add key" or "not installed" in `text-muted` and opens its setup. The choice is per chat; a project can set the default.
 - **Thinking picker**: Off, Low, Medium, High, Max (only the levels the chosen model supports are shown).
 
+### Continued chat (T-010, mockup approved by the owner 2026-12-10)
+An imported Claude Code or Antigravity chat, replied to from the hub. Mockup: the `t010_continued_chat_view_mockup` widget in the T-009 session.
+- **Header**: breadcrumb, then the tool chip; while a reply runs, a 7px `accent` running dot (the 1.6s fade, off with reduced motion) and "Running m:ss" in `text-muted`, `role="status"`.
+- **Conversation**: history first, then this session's live items. Tool steps are muted mono 11px lines (tool icon, tool name, then the short detail truncated, full text as tooltip). Refused steps read "Refused: <tool> <detail>" in the same style. The reply streams in the serif voice. The list is `aria-live="polite"`.
+- **End lines** (13px): "Stopped. Everything <tool> started for this reply was closed." in `text-secondary`; "Failed: <reason>." in `danger` followed by "Send the message again to retry." in `text-secondary`.
+- **Antigravity note** (`surface-sunk`, `rounded-lg`): "Earlier messages of this chat stay in Antigravity; the hub can't read them. New replies show here." For a chat started in the Antigravity app, which the CLI can't continue, the note drops the last sentence and the composer is replaced by a `surface-raised`, `border-strong`, `rounded-xl` note: "This chat was started in the Antigravity app, and the Antigravity CLI can only continue its own chats. Continue it in Antigravity."
+- **Composer**: placeholder "Reply in this <tool> chat". The control row has the **permission picker** in place of the model and thinking pickers (the chat keeps its own model), then "Runs in <cwd>" (11px muted, path in mono, truncated with a tooltip). Enter sends, Shift+Enter adds a line. While running, Send becomes a secondary **Stop** button (stop icon, `aria-label="Stop"`) with the output token count beside it ("1.2k tokens", tabular numbers).
+- **Permission picker**: shield icon plus the current choice; its menu opens upward, headed "What the agent may do without asking", with three radio items and a hint line each: Ask first (edits and commands are refused and listed), Accept edits (file edits yes, risky commands refused; the default), Plan only (reads and plans, changes nothing). The choice is remembered per chat.
+
 ### Jobs
 Header: job title, branch and roster in `text-muted`, status chip (Running with dot, Done, Failed, Cancelled) and Cancel job. Then four metric tiles (tasks, tokens, API cost, % of limit) on `surface-sunk`, a four-column task board (Queued, Running, Review, Done; cards show task and assigned agent in the agent's provider colour), and the agent list beside a mono log. Done cards use `text-secondary`.
 

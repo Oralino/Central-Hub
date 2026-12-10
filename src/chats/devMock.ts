@@ -1,6 +1,6 @@
 // Stand-in for the chat commands so `npm run dev` in a plain browser shows the sidebar tree
 // and a transcript. Chosen by client.ts only when __TAURI_INTERNALS__ is absent.
-import type { ChatIndex, ChatSummary, ChatTool, Transcript } from "./api";
+import type { ChatEvent, ChatIndex, ChatSummary, ChatTool, PermissionMode, ProviderEvent, Transcript } from "./api";
 
 const pause = <T>(v: T, ms = 120) => new Promise<T>((r) => setTimeout(() => r(v), ms));
 const now = Date.now();
@@ -67,6 +67,7 @@ export const loadTranscript = (tool: ChatTool, id: string): Promise<Transcript> 
     title: c.title,
     folder: c.folder,
     historyAvailable: tool === "claudeCode",
+    canContinue: tool !== "antigravity" || id.endsWith("3"),
     truncated: false,
     messages:
       tool === "claudeCode"
@@ -78,4 +79,41 @@ export const loadTranscript = (tool: ChatTool, id: string): Promise<Transcript> 
           ]
         : [],
   });
+};
+
+// T-010: a scripted reply so the continued-chat view can be tried in a browser.
+let nextRun = 0;
+const handlers = new Set<(e: ChatEvent) => void>();
+const timers = new Map<string, ReturnType<typeof setTimeout>[]>();
+const emit = (runId: string, event: ProviderEvent) => handlers.forEach((h) => h({ runId, event }));
+
+export const sendChatMessage = (tool: ChatTool, _id: string, prompt: string, mode: PermissionMode): Promise<string> => {
+  const runId = `mock-${++nextRun}`;
+  const words = `Here's a mock reply to "${prompt.slice(0, 40)}", streamed a few words at a time so the view can be checked.`.split(" ");
+  const script: ProviderEvent[] = [
+    { kind: "started", model: tool === "claudeCode" ? "claude-opus-5-5" : "" },
+    { kind: "tool_use", tool: "Read", detail: "src\\components\\ChatView.tsx" },
+    ...words.map((w): ProviderEvent => ({ kind: "text_delta", text: w + " " })),
+    { kind: "tool_use", tool: "Bash", detail: "npm run typecheck" },
+    ...(mode === "ask" ? [{ kind: "refused", tool: "Bash", detail: "npm run typecheck" } as ProviderEvent] : []),
+    { kind: "usage", input_tokens: 1200, output_tokens: 340, cache_read_tokens: 9000 },
+    prompt.includes("fail") ? { kind: "failed", error: "Claude Code stopped (exit code 1): No conversation found" } : { kind: "done", response: "" },
+  ];
+  timers.set(
+    runId,
+    script.map((ev, i) => setTimeout(() => emit(runId, ev), 300 + i * 180)),
+  );
+  return pause(runId, 80);
+};
+
+export const cancelChatRun = (runId: string) => {
+  (timers.get(runId) ?? []).forEach(clearTimeout);
+  timers.delete(runId);
+  setTimeout(() => emit(runId, { kind: "cancelled" }), 150);
+  return Promise.resolve();
+};
+
+export const onChatEvent = (handler: (e: ChatEvent) => void) => {
+  handlers.add(handler);
+  return Promise.resolve(() => void handlers.delete(handler));
 };

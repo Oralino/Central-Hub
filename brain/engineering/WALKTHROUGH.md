@@ -54,3 +54,29 @@ Add a section when a ticket closes with a decision worth explaining.
 - *Does the hub change other tools' history?* No. Both scanners only read, and the SQLite files are opened with `SQLITE_OPEN_READ_ONLY`.
 - *Why not watch the folders for changes?* A file watcher costs RAM and handles all the time, against a 90 MB budget. A cached rescan takes milliseconds, so Refresh (and later, rescanning on focus) is cheaper.
 - *Where does Codex fit?* `ChatsState::list` has the slot. Codex keeps sessions in `~/.codex/sessions/`; it isn't installed here, so it shows as not installed and has no scanner yet.
+
+## Continuing a chat from the hub (T-010)
+**What it is for.** The owner opens an imported Claude Code or Antigravity chat and replies to it in the hub. The reply streams in, Stop ends it, and the chat stays the tool's own: the next time the owner opens it in Claude Code or Antigravity, the hub's turns are there. Core: `src-tauri/src/providers/process.rs`, `claude_cli.rs`, `antigravity.rs`, `src-tauri/src/chats/runs.rs`. UI: `src/chats/liveRuns.ts`, `src/components/ChatView.tsx`.
+
+**How it connects.** Send calls `send_chat_message(tool, id, prompt, mode)`. `runs.rs` looks the chat up in the last sidebar index (for its folder), builds the CLI command and a line parser, and starts it with `process::start`. A forwarding thread emits every `ProviderEvent` as a `chat-event` with the run id, and removes the run when the stream closes. `liveRuns.ts` appends events to that chat's live items; `ChatView` renders them under the history. Stop calls `cancel_chat_run`.
+
+**Decisions.**
+- *The tool's own CLI in print mode, resuming by id.* The CLI keeps the chat's model, history, hooks and session file, so the hub stays a thin front end and the chat stays continuable in the tool. Rejected: an interactive PTY (needs terminal parsing, heavier), and calling the model API directly (it wouldn't continue the CLI's own session).
+- *Prompt on stdin, never on the command line.* No Windows quoting or 32K length limits, and the prompt never shows in a process list. Claude Code reads plain stdin. `agy` needs `-p=` (it refuses `-p` with no value) plus `--input-format stream-json` and one `{"event":"user","message":{...}}` line; that shape was found by testing a throwaway chat, since it isn't documented.
+- *A Job Object per run, set up before the process runs.* The process starts suspended, joins a kill-on-close job, then resumes, so even a grandchild started in the first millisecond is inside the job. Stop terminates the job; a hub crash closes the handle and Windows kills the tree. Rejected: `taskkill /T` (walks parent ids, which misses processes whose parent already exited, and races new children).
+- *Exactly one terminal event.* The UI's "running" state ends on Done, Failed or Cancelled, so the runner guarantees one of them: the parser's, or Cancelled after Stop, or Failed with the exit code and the last stderr line. Lines after the terminal event are drained but ignored.
+- *Guards.* No output for 30 minutes fails the run. A CLI still running 10 s after its result (hooks, flushes) is closed.
+- *Permission picker, default Accept edits (owner, 2026-12-10).* Ask first = claude `default` / agy with no `--mode`; Accept edits = `acceptEdits` / `accept-edits`; Plan only = `plan`. Print mode can't ask, so anything the mode doesn't allow is refused; the hub lists those as "Refused" lines from `permission_denials` / `denied_actions`.
+- *The UI never names a path or flag.* Only the tool, chat id, prompt and mode cross from the UI; the folder comes from the hub's index and ids are checked to be plain UUID characters.
+
+**Gotchas.**
+- Only chats made with the `agy` CLI can be continued. A chat started in the Antigravity app fails with "trajectory not found" (tested 2026-12-10, nothing was written), because the CLI reads only its own `antigravity-cli/conversations/` folder. The hub shows those chats read-only with a note, instead of letting a send fail.
+- `ProviderEvent::Started` from agy has an empty model: agy's stream doesn't name it.
+- A Claude Code chat whose folder was deleted can't be continued (the CLI resolves sessions by folder); the hub says so.
+- After a Claude Code reply the history is reloaded from the session file and the live copy is dropped; Antigravity history is protobuf, so its live replies stay only until the hub restarts.
+- Newer Chromium returns a Promise from `scrollIntoView`, so an arrow-expression effect `useEffect(() => el.scrollIntoView())` hands React a non-function cleanup and crashes on the next render. Effects use braces.
+
+**Likely questions.**
+- *Can a reply leave processes behind?* No: every run is in its own kill-on-close job, terminated on Stop, after exit, and when the hub dies. `process.rs` tests start a grandchild that holds the output pipe and check that Stop and dropping the job both end it; the real-CLI smoke test (`cargo test real_cli_smoke -- --ignored`) checks Stop on both CLIs.
+- *Why one process per reply instead of a long-lived session?* Simpler lifecycle and no idle processes eating RAM between replies; the cost is the CLI's start-up per reply.
+- *Can the hub's turns break the chat in the tool?* No more than replying in the tool itself: the CLI writes the turns, not the hub.

@@ -1,0 +1,583 @@
+//! Runs an agent CLI as a child process inside its own Windows Job Object (T-010).
+//! Called by `claude_cli` and `antigravity`; their pure line parsers turn stdout into
+//! `ProviderEvent`s. The job has kill-on-close, so Stop, the end of a run, or a hub crash
+//! kills the whole process tree (node, MCP servers, shells), never just the top process.
+
+use std::ffi::OsString;
+use std::io::{self, BufRead, BufReader, Read, Write};
+use std::path::PathBuf;
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, mpsc};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use super::{ProviderEvent, RunningTask};
+
+/// One CLI run: what to start, where, and what to write on its stdin (then closed).
+#[derive(Debug, Clone)]
+pub struct CliCommand {
+    pub program: PathBuf,
+    pub args: Vec<OsString>,
+    pub cwd: PathBuf,
+    pub stdin: Vec<u8>,
+    /// Variables the child must not inherit (e.g. the hub's own dev session markers).
+    pub env_remove: Vec<&'static str>,
+}
+
+/// Turns one stdout line into events. Pure per line; may keep state between lines.
+pub type LineParser = Box<dyn FnMut(&str) -> Vec<ProviderEvent> + Send>;
+
+/// Guards that stop a run the owner isn't stopping by hand.
+#[derive(Debug, Clone, Copy)]
+pub struct Limits {
+    /// A run with no stdout for this long is stopped and fails.
+    pub idle: Duration,
+    /// After the reply is done, the CLI gets this long to exit on its own (hooks, flushes).
+    pub grace: Duration,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            idle: Duration::from_secs(30 * 60),
+            grace: Duration::from_secs(10),
+        }
+    }
+}
+
+/// Keep this much of stderr for the failure message.
+const STDERR_CAP: usize = 4096;
+
+/// Starts `cmd` in a fresh job and streams parsed events. The stream always ends with
+/// exactly one of `Done`, `Failed` or `Cancelled`. `cancel` terminates the whole job.
+pub fn start(cmd: CliCommand, parse: LineParser, limits: Limits) -> io::Result<RunningTask> {
+    let (job, mut child) = spawn_in_job(&cmd)?;
+    let job = Arc::new(job);
+
+    let mut stdin = child.stdin.take();
+    let input = cmd.stdin;
+    thread::spawn(move || {
+        if let Some(pipe) = stdin.as_mut() {
+            let _ = pipe.write_all(&input);
+        }
+        drop(stdin); // EOF: the CLI reads the whole prompt, then starts
+    });
+
+    let stderr_tail = Arc::new(Mutex::new(Vec::new()));
+    let stderr_thread = child.stderr.take().map(|mut pipe| {
+        let tail = Arc::clone(&stderr_tail);
+        thread::spawn(move || {
+            let mut buf = [0u8; 1024];
+            while let Ok(n) = pipe.read(&mut buf) {
+                if n == 0 {
+                    break;
+                }
+                let mut t = tail.lock().unwrap_or_else(|e| e.into_inner());
+                t.extend_from_slice(&buf[..n]);
+                if t.len() > STDERR_CAP {
+                    let cut = t.len() - STDERR_CAP;
+                    t.drain(..cut);
+                }
+            }
+        })
+    });
+
+    let watch = Arc::new(Watch {
+        cancelled: AtomicBool::new(false),
+        timed_out: AtomicBool::new(false),
+        exited: AtomicBool::new(false),
+        last_output: Mutex::new(Instant::now()),
+        finished_at: Mutex::new(None),
+    });
+    spawn_watchdog(Arc::clone(&watch), Arc::clone(&job), limits);
+
+    let (tx, rx) = mpsc::channel();
+    let stdout = child.stdout.take();
+    let program = cmd
+        .program
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "The tool".into());
+    let run_job = Arc::clone(&job);
+    let run_watch = Arc::clone(&watch);
+    let mut parse = parse;
+    thread::spawn(move || {
+        let job = run_job;
+        let watch = run_watch;
+        let mut ended = false;
+        if let Some(out) = stdout {
+            for line in BufReader::new(out).split(b'\n') {
+                let Ok(bytes) = line else { break };
+                *watch.last_output.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
+                if ended {
+                    continue; // keep draining so the CLI never blocks on a full pipe
+                }
+                let text = String::from_utf8_lossy(&bytes);
+                let text = text.trim();
+                if text.is_empty() {
+                    continue;
+                }
+                // A parser bug must not end the reader without a terminal event.
+                let events = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| parse(text)))
+                    .unwrap_or_else(|_| {
+                        job.terminate();
+                        vec![ProviderEvent::Failed {
+                            error: format!("The hub couldn't read {program}'s output"),
+                        }]
+                    });
+                for event in events {
+                    let terminal = event.is_terminal();
+                    if tx.send(event).is_err() {
+                        job.terminate(); // nobody is listening any more
+                    }
+                    if terminal {
+                        ended = true;
+                        *watch.finished_at.lock().unwrap_or_else(|e| e.into_inner()) =
+                            Some(Instant::now());
+                        break;
+                    }
+                }
+            }
+        }
+        let status = child.wait();
+        watch.exited.store(true, Ordering::SeqCst);
+        job.terminate(); // anything the run started and left behind
+        if let Some(t) = stderr_thread {
+            let _ = t.join();
+        }
+        if !ended {
+            let event = if watch.cancelled.load(Ordering::SeqCst) {
+                ProviderEvent::Cancelled
+            } else if watch.timed_out.load(Ordering::SeqCst) {
+                ProviderEvent::Failed {
+                    error: format!(
+                        "{program} sent nothing for {} minutes, so the hub stopped it. Send the message again to retry.",
+                        limits.idle.as_secs().div_ceil(60)
+                    ),
+                }
+            } else {
+                let tail = stderr_tail.lock().unwrap_or_else(|e| e.into_inner());
+                ProviderEvent::Failed {
+                    error: exit_message(&program, status.ok(), &tail),
+                }
+            };
+            let _ = tx.send(event);
+        }
+    });
+
+    Ok(RunningTask::new(
+        rx,
+        Box::new(move || {
+            watch.cancelled.store(true, Ordering::SeqCst);
+            job.terminate();
+        }),
+    ))
+}
+
+struct Watch {
+    cancelled: AtomicBool,
+    timed_out: AtomicBool,
+    exited: AtomicBool,
+    last_output: Mutex<Instant>,
+    /// When the parser reported the reply done or failed.
+    finished_at: Mutex<Option<Instant>>,
+}
+
+/// Enforces `Limits` until the process exits: no output for `idle`, or still running
+/// `grace` after the reply ended, terminates the job.
+fn spawn_watchdog(watch: Arc<Watch>, job: Arc<Job>, limits: Limits) {
+    let tick = (limits.idle.min(limits.grace) / 4)
+        .clamp(Duration::from_millis(20), Duration::from_secs(1));
+    thread::spawn(move || {
+        while !watch.exited.load(Ordering::SeqCst) {
+            thread::sleep(tick);
+            let finished = *watch.finished_at.lock().unwrap_or_else(|e| e.into_inner());
+            if finished.is_some_and(|t| t.elapsed() >= limits.grace) {
+                job.terminate();
+                return;
+            }
+            let idle = watch
+                .last_output
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .elapsed();
+            if finished.is_none() && idle >= limits.idle {
+                watch.timed_out.store(true, Ordering::SeqCst);
+                job.terminate();
+                return;
+            }
+        }
+    });
+}
+
+/// The failure line for a run that ended without a result: exit code plus the last
+/// line the tool wrote to stderr.
+fn exit_message(program: &str, status: Option<ExitStatus>, stderr: &[u8]) -> String {
+    let code = status
+        .and_then(|s| s.code())
+        .map_or("unknown".to_string(), |c| c.to_string());
+    let err = String::from_utf8_lossy(stderr);
+    let last = err
+        .lines()
+        .map(str::trim)
+        .rfind(|l| !l.is_empty())
+        .map(|l| super::shorten(l, 300));
+    match last {
+        Some(l) => format!("{program} stopped (exit code {code}): {l}"),
+        None => format!("{program} stopped (exit code {code}) without a reply"),
+    }
+}
+
+/// Spawns suspended with no console window, puts the process in a new kill-on-close job,
+/// then resumes it, so no grandchild can start outside the job.
+fn spawn_in_job(cmd: &CliCommand) -> io::Result<(Job, Child)> {
+    let job = Job::new()?;
+    let mut command = Command::new(&cmd.program);
+    command
+        .args(&cmd.args)
+        .current_dir(&cmd.cwd)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    for key in &cmd.env_remove {
+        command.env_remove(key);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        use windows_sys::Win32::System::Threading::{CREATE_NO_WINDOW, CREATE_SUSPENDED};
+        command.creation_flags(CREATE_SUSPENDED | CREATE_NO_WINDOW);
+    }
+    let mut child = command.spawn()?;
+    if let Err(e) = job.assign(&child) {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(e);
+    }
+    if let Err(e) = resume(child.id()) {
+        job.terminate();
+        let _ = child.wait();
+        return Err(e);
+    }
+    Ok((job, child))
+}
+
+#[cfg(windows)]
+use win::{Job, resume};
+
+#[cfg(windows)]
+mod win {
+    use std::io;
+    use std::os::windows::io::AsRawHandle;
+    use std::process::Child;
+
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
+    };
+    use windows_sys::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
+        SetInformationJobObject, TerminateJobObject,
+    };
+    use windows_sys::Win32::System::Threading::{OpenThread, ResumeThread, THREAD_SUSPEND_RESUME};
+
+    /// A Windows Job Object with kill-on-close: closing the last handle kills every
+    /// process in it, including when the hub itself dies.
+    pub struct Job(HANDLE);
+
+    // The handle is a kernel object id; the Win32 calls used on it are thread-safe.
+    unsafe impl Send for Job {}
+    unsafe impl Sync for Job {}
+
+    impl Job {
+        pub fn new() -> io::Result<Self> {
+            // SAFETY: null attributes and name create an anonymous job.
+            let handle = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+            if handle.is_null() {
+                return Err(io::Error::last_os_error());
+            }
+            let job = Job(handle);
+            // SAFETY: a zeroed limit struct is valid; only the kill-on-close flag is set.
+            let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
+            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            // SAFETY: the pointer and size describe `info`, which outlives the call.
+            let ok = unsafe {
+                SetInformationJobObject(
+                    job.0,
+                    JobObjectExtendedLimitInformation,
+                    (&raw const info).cast(),
+                    size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+                )
+            };
+            if ok == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(job)
+        }
+
+        pub fn assign(&self, child: &Child) -> io::Result<()> {
+            // SAFETY: both handles are open for the duration of the call.
+            let ok = unsafe { AssignProcessToJobObject(self.0, child.as_raw_handle() as HANDLE) };
+            if ok == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        }
+
+        /// Kills every process in the job. Harmless when the job is already empty.
+        pub fn terminate(&self) {
+            // SAFETY: the handle stays open until Drop.
+            unsafe { TerminateJobObject(self.0, 1) };
+        }
+    }
+
+    impl Drop for Job {
+        fn drop(&mut self) {
+            // SAFETY: closed exactly once; kill-on-close ends anything still running.
+            unsafe { CloseHandle(self.0) };
+        }
+    }
+
+    /// Resumes the threads of a process started with CREATE_SUSPENDED. `std` doesn't
+    /// expose the main thread handle, so the threads are found with a Toolhelp snapshot.
+    pub fn resume(pid: u32) -> io::Result<()> {
+        // SAFETY: plain snapshot call; the handle is closed below.
+        let snap = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) };
+        if snap == INVALID_HANDLE_VALUE {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: a zeroed THREADENTRY32 with dwSize set is what Thread32First expects.
+        let mut entry: THREADENTRY32 = unsafe { std::mem::zeroed() };
+        entry.dwSize = size_of::<THREADENTRY32>() as u32;
+        let mut resumed = 0;
+        // SAFETY: `snap` is a valid snapshot and `entry` is initialised as required.
+        let mut more = unsafe { Thread32First(snap, &mut entry) } != 0;
+        while more {
+            if entry.th32OwnerProcessID == pid {
+                // SAFETY: OpenThread returns null on failure, checked before use.
+                let thread = unsafe { OpenThread(THREAD_SUSPEND_RESUME, 0, entry.th32ThreadID) };
+                if !thread.is_null() {
+                    // SAFETY: valid thread handle, closed right after.
+                    unsafe {
+                        ResumeThread(thread);
+                        CloseHandle(thread);
+                    }
+                    resumed += 1;
+                }
+            }
+            // SAFETY: same snapshot and entry as above.
+            more = unsafe { Thread32Next(snap, &mut entry) } != 0;
+        }
+        // SAFETY: closed exactly once.
+        unsafe { CloseHandle(snap) };
+        if resumed == 0 {
+            return Err(io::Error::other("couldn't resume the new process"));
+        }
+        Ok(())
+    }
+}
+
+// The hub is Windows-only; this stand-in only keeps the crate building elsewhere.
+#[cfg(not(windows))]
+use other::{Job, resume};
+
+#[cfg(not(windows))]
+mod other {
+    use std::io;
+    use std::process::Child;
+
+    pub struct Job;
+    impl Job {
+        pub fn new() -> io::Result<Self> {
+            Ok(Job)
+        }
+        pub fn assign(&self, _child: &Child) -> io::Result<()> {
+            Ok(())
+        }
+        pub fn terminate(&self) {}
+    }
+    pub fn resume(_pid: u32) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    fn system32(exe: &str) -> PathBuf {
+        let root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
+        PathBuf::from(root).join("System32").join(exe)
+    }
+
+    /// `cmd /c <words>`; words must not contain spaces (std quotes those for C runtimes).
+    fn cmd(words: &[&str]) -> CliCommand {
+        let mut args: Vec<OsString> = vec!["/c".into()];
+        args.extend(words.iter().map(OsString::from));
+        CliCommand {
+            program: system32("cmd.exe"),
+            args,
+            cwd: std::env::temp_dir(),
+            stdin: Vec::new(),
+            env_remove: Vec::new(),
+        }
+    }
+
+    fn ping() -> String {
+        system32("PING.EXE").display().to_string()
+    }
+
+    /// Emits the line "ready" as text and "done" as Done; ignores everything else.
+    fn parser() -> LineParser {
+        Box::new(|line| match line {
+            "ready" => vec![ProviderEvent::TextDelta {
+                text: "ready".into(),
+            }],
+            "done" => vec![ProviderEvent::Done {
+                response: "done".into(),
+            }],
+            _ => vec![],
+        })
+    }
+
+    fn collect(task: &RunningTask, within: Duration) -> Vec<ProviderEvent> {
+        let deadline = Instant::now() + within;
+        let mut out = Vec::new();
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            match task.events.recv_timeout(left) {
+                Ok(e) => out.push(e),
+                Err(mpsc::RecvTimeoutError::Disconnected) => return out,
+                Err(mpsc::RecvTimeoutError::Timeout) => panic!("stream still open: {out:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn cancel_kills_the_whole_tree() {
+        // ping is a grandchild holding the stdout pipe: the stream can only end quickly
+        // if it died too, not just cmd.
+        let p = ping();
+        let task = start(
+            cmd(&["echo", "ready&", &p, "-n", "60", "127.0.0.1"]),
+            parser(),
+            Limits::default(),
+        )
+        .unwrap();
+        let first = task.events.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert_eq!(
+            first,
+            ProviderEvent::TextDelta {
+                text: "ready".into()
+            }
+        );
+        task.cancel();
+        let rest = collect(&task, Duration::from_secs(5));
+        assert_eq!(rest, vec![ProviderEvent::Cancelled]);
+    }
+
+    #[test]
+    fn dropping_the_job_kills_the_tree() {
+        let p = ping();
+        let (job, mut child) = spawn_in_job(&cmd(&[&p, "-n", "60", "127.0.0.1"])).unwrap();
+        let mut out = child.stdout.take().unwrap();
+        let (tx, rx) = mpsc::channel();
+        thread::spawn(move || {
+            let mut sink = Vec::new();
+            let _ = out.read_to_end(&mut sink);
+            let _ = tx.send(());
+        });
+        drop(job);
+        rx.recv_timeout(Duration::from_secs(5))
+            .expect("pipe still open: a process survived the job");
+        let _ = child.wait();
+    }
+
+    #[test]
+    fn stdin_reaches_the_process() {
+        let task = start(
+            CliCommand {
+                program: system32("sort.exe"),
+                args: Vec::new(),
+                cwd: std::env::temp_dir(),
+                stdin: b"ready\r\ndone\r\n".to_vec(),
+                env_remove: Vec::new(),
+            },
+            parser(),
+            Limits::default(),
+        )
+        .unwrap();
+        let events = collect(&task, Duration::from_secs(10));
+        assert_eq!(
+            events,
+            vec![ProviderEvent::Done {
+                response: "done".into()
+            },],
+            "sort puts done before ready, and nothing follows the terminal event"
+        );
+    }
+
+    #[test]
+    fn exit_without_a_result_fails_with_code_and_stderr() {
+        let task = start(
+            cmd(&["echo", "oops", "1>&2&", "exit", "/b", "3"]),
+            parser(),
+            Limits::default(),
+        )
+        .unwrap();
+        let events = collect(&task, Duration::from_secs(10));
+        match events.as_slice() {
+            [ProviderEvent::Failed { error }] => {
+                assert!(error.contains("exit code 3"), "{error}");
+                assert!(error.contains("oops"), "{error}");
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn idle_runs_are_stopped() {
+        let p = ping();
+        let task = start(
+            cmd(&["echo", "ready&", &p, "-n", "60", "127.0.0.1", ">nul"]),
+            parser(),
+            Limits {
+                idle: Duration::from_millis(800),
+                grace: Duration::from_secs(10),
+            },
+        )
+        .unwrap();
+        let events = collect(&task, Duration::from_secs(8));
+        assert!(matches!(
+            events.first(),
+            Some(ProviderEvent::TextDelta { .. })
+        ));
+        assert!(
+            matches!(events.last(), Some(ProviderEvent::Failed { error }) if error.contains("sent nothing")),
+            "{events:?}"
+        );
+    }
+
+    #[test]
+    fn a_tool_that_lingers_after_its_reply_is_closed() {
+        let p = ping();
+        let task = start(
+            cmd(&["echo", "done&", &p, "-n", "60", "127.0.0.1", ">nul"]),
+            parser(),
+            Limits {
+                idle: Duration::from_secs(60),
+                grace: Duration::from_millis(500),
+            },
+        )
+        .unwrap();
+        let events = collect(&task, Duration::from_secs(6));
+        assert_eq!(
+            events,
+            vec![ProviderEvent::Done {
+                response: "done".into()
+            }]
+        );
+    }
+}
