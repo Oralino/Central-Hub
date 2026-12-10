@@ -17,7 +17,7 @@ Each agent in the roster uses one provider. All are options; the owner enables t
 | OpenAI / Codex | OpenAI API with a key, or the Codex CLI if installed | added 2026-12-09 "in case I ever use it"; Codex CLI not installed today |
 | Ollama | local HTTP API (installed at `H:\AI Apps\ollama`) | coding via either harness, see below |
 | Strata | local inference server (`H:\Strata`, github.com/niko1221/strata) | supports `strata connect claude-code` |
-| Antigravity | drive the installed Antigravity app | method TBD (spike) |
+| Antigravity | Antigravity's own headless CLI `agy` (found by T-003), so no desktop automation | uses the owner's Antigravity login and quota |
 
 Raw-model workers (Ollama, Strata, and any API model) do coding work through a harness chosen in settings, per agent: **(A)** Claude Code CLI pointed at the model's endpoint, or **(B)** the hub's own tool loop (read, write, run command inside the worktree). Owner decision: both, selectable.
 

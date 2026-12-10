@@ -32,7 +32,7 @@ Opus diagnoses and designs, plus `code-reviewer` and `qa-checker`, whatever the 
 - Git worktree, branch and merge operations on the owner's repos (data-loss risk).
 - Credentials: API keys live in Windows Credential Manager, never in config files, logs or the UI state.
 - The hub's own tool loop for raw models: shell and file access limited to the worker's worktree plus a command allowlist.
-- Driving the Antigravity app (desktop automation or its agent interface).
+- Driving Antigravity through its `agy` CLI, and any provider settings: they go only into the worker process's environment, never into the owner's global tool configs.
 - Cost and token limits that stop runaway jobs.
 
 ### Design

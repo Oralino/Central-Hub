@@ -30,13 +30,22 @@ src/              UI: roster editor, job runner, live progress, usage
 - **Processes**: agent processes run in a Windows Job Object so cancelling or a hub crash kills the whole tree.
 
 ## Platform facts (checked 2026-12-09)
-- Installed: Claude Code CLI, Node, Python 3.13, git, Rust (cargo), .NET, Ollama (`H:\AI Apps\ollama`), Antigravity (`%LOCALAPPDATA%\Programs\antigravity`, no CLI found in its folder), Strata (`H:\Strata`).
+- Installed: Claude Code CLI, Node, Python 3.13, git, Rust (cargo), .NET, Ollama 0.40.19 (`H:\AI Apps\ollama`), Antigravity app (`%LOCALAPPDATA%\Programs\antigravity`) and its CLI `agy` 1.5.27 (`~\.gemini\bin\agy.exe`), Strata (`H:\Strata`).
 - Not installed: Codex CLI, Gemini CLI.
-- Ollama's API did not answer on 127.0.0.1:11434 at check time (server likely not running).
-- Strata: Python "control" CLI (`strata serve`, `strata connect claude-code|codex|opencode`), a Node host, and the DeepSeek `dsh` harness. Its Desktop management bridge is one-shot JSON over stdin/stdout (`python -m strata_control.management`, see `H:\Strata\control\docs\MANAGEMENT_PROTOCOL.md`).
+
+## Provider endpoints (T-003, T-004)
+| Provider | How the hub runs it | Output and usage | Notes |
+|---|---|---|---|
+| Antigravity | `agy -p "<task>" --output-format stream-json --model <id> --effort <lvl> --mode <accept-edits\|auto\|plan>` in the worktree (`--add-dir` for more folders). Also `agy acp` (Agent Client Protocol over stdio) for long sessions | NDJSON: `init` (conversation_id, model, tools), `step_update` (text_delta, tool steps, per-step `usage`), final `result` (status, response, usage) | Models: `agy models` (Gemini 4 Neon/Carbon/Hydrogen, Gemini orchestrators, Claude Opus/Sonnet 5.5). Quota: `agy usage` (5-hour and weekly, Gemini vs Claude/GPT pools). Base prompt ~23k input tokens per run. Plan mode writes its plan under `~\.gemini\antigravity-cli\brain\` |
+| Ollama | harness A: Claude Code with `ANTHROPIC_BASE_URL=http://127.0.0.1:11434` (Ollama supports this officially: `ollama launch claude`). Harness B: OpenAI-compatible `http://127.0.0.1:11434/v1` or native `/api/*` | Anthropic Messages format at `/v1/messages`; OpenAI format at `/v1` | Server is not always running: the hub checks `/api/version` and can start `ollama serve`. Local models: `/api/tags` (e.g. qwen38-27b-64k, tools + thinking) |
+| Strata | harness A: Claude Code with `ANTHROPIC_BASE_URL=http://127.0.0.1:8080` (no `/v1`), model `strata`, plus `CLAUDE_CODE_MAX_CONTEXT_TOKENS`/`MAX_OUTPUT_TOKENS` set to the served context and `CLAUDE_CODE_SIMPLE=1` for small windows. Codex: Responses API at `http://127.0.0.1:8080/v1` | Anthropic Messages and OpenAI Responses | `strata connect <harness> --output json` returns the exact env and limits for the running launch; the hub reads it rather than hard-coding. Start/stop goes through `strata runtime` or the management bridge (`MANAGEMENT_PROTOCOL.md`) |
+| OpenAI / Codex | `codex exec --json "<task>"` (JSONL); or the OpenAI API directly | events `thread.started`, `turn.started`, `turn.completed` (usage: input, cached input, output, reasoning tokens), `turn.failed`, `item.*`, `error`; `-o` writes the final message | Not installed; flags and ChatGPT-plan sign-in in exec mode to verify after install |
+| Claude Code | `claude -p --output-format stream-json` | stream-json with usage | the reference adapter |
+
+**Rule:** the hub passes provider settings as environment variables on each worker process only. It never runs `strata connect --write` or edits `~/.claude/settings.json` or `~/.codex/config.toml`, because those change the owner's own Claude Code and Codex setup.
 
 ## Known limits and open questions
 - Each Claude Code worker is its own Node process (roughly 150-300 MB while running); worker count drives total RAM more than the hub does.
-- Antigravity control method: TBD (spike: scriptable agent interface vs desktop automation).
-- Whether Ollama exposes an endpoint Claude Code can use (harness A): TBD.
-- Strata's endpoint address and auth for the hub: TBD.
+- Local models through Claude Code need its prompt to fit their context window; `CLAUDE_CODE_SIMPLE=1` (3 tools) is the fallback for 32K windows, which limits what those workers can do.
+- Codex CLI: confirm flags and auth once installed.
+- Antigravity ACP vs print mode for long multi-turn tasks: decide when building the adapter.
