@@ -598,6 +598,7 @@ pub fn codex_command(
         cwd,
         stdin: prompt.as_bytes().to_vec(),
         env_remove: Vec::new(),
+        env: Vec::new(),
     }
 }
 

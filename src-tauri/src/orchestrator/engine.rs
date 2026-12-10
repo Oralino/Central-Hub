@@ -34,6 +34,10 @@ pub struct WorkerContext {
     pub role: String,
     pub provider: String,
     pub model: String,
+    /// Thinking level from the roster (`low`..`max`), if any.
+    pub effort: Option<String>,
+    /// Roster harness (`claudeCode`, `hubToolLoop`, `agyCli`), if any.
+    pub harness: Option<String>,
     pub prompt: String,
     pub worktree_path: PathBuf,
     /// Temporary per-worker MCP config file created via `worker_mcp_config`, if any.
@@ -124,6 +128,8 @@ struct JobHandle {
     active_cv: Condvar,
     job_cancel: CancelToken,
     next_task: AtomicU64,
+    /// Set once a usage limit has stopped this job, so the stop runs only once.
+    limit_tripped: std::sync::atomic::AtomicBool,
     sink: EventSink,
 }
 
@@ -172,7 +178,21 @@ struct OrchestratorInner {
     order: Mutex<Vec<String>>,
     providers: Mutex<ProviderRegistry>,
     next_job: AtomicU64,
+    usage_hook: Mutex<Option<UsageHook>>,
 }
+
+/// One usage delta from a worker, handed to the `UsageHook`.
+pub struct WorkerUsage<'a> {
+    pub job_id: &'a str,
+    pub agent_id: &'a str,
+    pub provider: &'a str,
+    pub model: &'a str,
+    pub delta: Usage,
+}
+
+/// Records worker usage and returns a reason when the job must stop (a cost or token limit
+/// was reached). Installed by lib.rs with `set_usage_hook`; none in tests by default.
+pub type UsageHook = Arc<dyn Fn(&WorkerUsage<'_>) -> Option<String> + Send + Sync>;
 
 /// Managed application state holding all jobs, worktree root, extension roots, and providers.
 /// Cloning is cheap (`Arc`-backed) so Tauri can manage `OrchestratorState` directly.
@@ -199,6 +219,7 @@ impl OrchestratorState {
                 order: Mutex::new(Vec::new()),
                 providers: Mutex::new(ProviderRegistry::default()),
                 next_job: AtomicU64::new(1),
+                usage_hook: Mutex::new(None),
             }),
         }
     }
@@ -217,6 +238,15 @@ impl OrchestratorState {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .register_launcher(name, launcher);
+    }
+
+    /// Installs the hook that records usage and enforces limits (lib.rs setup).
+    pub fn set_usage_hook(&self, hook: UsageHook) {
+        *self
+            .inner
+            .usage_hook
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(hook);
     }
 
     fn shares_path(&self) -> PathBuf {
@@ -350,6 +380,7 @@ impl OrchestratorState {
             active_cv: Condvar::new(),
             job_cancel: CancelToken::new(),
             next_task: AtomicU64::new(1),
+            limit_tripped: std::sync::atomic::AtomicBool::new(false),
             sink,
         });
 
@@ -599,6 +630,8 @@ impl OrchestratorState {
             role: worker_spec.role.clone(),
             provider: worker_spec.provider.clone(),
             model: worker_spec.model.clone(),
+            effort: worker_spec.effort.clone(),
+            harness: worker_spec.harness.clone(),
             prompt: description,
             worktree_path: worktree.path.clone(),
             mcp_config_path: mcp_guard.path().map(PathBuf::from),
@@ -617,6 +650,15 @@ impl OrchestratorState {
         let thread_task_id = task_id.clone();
         let thread_agent_id = worker_spec.id.clone();
         let thread_cancel = agent_cancel;
+        let thread_provider = worker_spec.provider.clone();
+        let thread_model = worker_spec.model.clone();
+        let usage_hook = self
+            .inner
+            .usage_hook
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let engine = self.clone();
 
         thread::spawn(move || {
             let mcp_guard = mcp_guard;
@@ -648,6 +690,26 @@ impl OrchestratorState {
                             usage: u,
                             job_total,
                         });
+                        let stop = usage_hook.as_ref().and_then(|hook| {
+                            hook(&WorkerUsage {
+                                job_id: &thread_job_id,
+                                agent_id: &thread_agent_id,
+                                provider: &thread_provider,
+                                model: &thread_model,
+                                delta,
+                            })
+                        });
+                        // A limit stops the whole job. It runs on its own thread: stopping
+                        // waits for every worker, this collector included.
+                        if let Some(reason) = stop
+                            && !thread_handle.limit_tripped.swap(true, Ordering::SeqCst)
+                        {
+                            let engine = engine.clone();
+                            let job_id = thread_job_id.clone();
+                            thread::spawn(move || {
+                                let _ = engine.stop_job(&job_id, &format!("Stopped: {reason}"));
+                            });
+                        }
                     }
                     ProviderEvent::Done { response } => {
                         final_outcome = Some(WorkerOutcome::Done(response));
@@ -1061,6 +1123,12 @@ impl OrchestratorState {
     /// waiting for workers to exit cleanly, and cleaning up all worker worktrees while
     /// preserving `hub/job-<id>`.
     pub fn cancel_job(&self, job_id: &str) -> Result<Job, String> {
+        self.stop_job(job_id, "Cancelled by user")
+    }
+
+    /// Cancels the job like `cancel_job`, recording `reason` as its error (used when a cost
+    /// or token limit stops it).
+    pub fn stop_job(&self, job_id: &str, reason: &str) -> Result<Job, String> {
         let handle = self.get_handle(job_id)?;
         {
             let job = handle.job.lock().unwrap_or_else(|e| e.into_inner());
@@ -1113,7 +1181,7 @@ impl OrchestratorState {
                 }
             }
             job.status = JobStatus::Cancelled;
-            job.error = Some("Cancelled by user".into());
+            job.error = Some(reason.to_string());
             job.updated_at = now;
             (job.clone(), tasks_out, agents_out)
         };

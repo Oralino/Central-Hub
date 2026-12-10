@@ -516,6 +516,7 @@ impl WorktreeSandbox {
             cwd: self.display_root.clone(),
             stdin: Vec::new(),
             env_remove: vec!["CLAUDECODE"],
+            env: Vec::new(),
         };
 
         let cap = self.config.max_command_output_bytes;

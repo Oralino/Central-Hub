@@ -3,6 +3,7 @@
 //! dispatch, Job Object cancellation, and Tauri IPC commands.
 
 pub mod engine;
+pub mod launchers;
 pub mod mcp;
 pub mod model;
 pub mod tools;

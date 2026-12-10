@@ -84,6 +84,7 @@ impl WorkerLauncher for LongRunningProcessLauncher {
             cwd: ctx.worktree_path,
             stdin: Vec::new(),
             env_remove: vec!["CLAUDECODE"],
+            env: Vec::new(),
         };
         let parser: process::LineParser = Box::new(|line| {
             if line == "ready" {
@@ -884,4 +885,52 @@ fn cancel_after_finish_keeps_the_finished_status() {
         )
         .is_err()
     );
+}
+
+#[test]
+fn a_reached_usage_limit_stops_the_whole_job() {
+    let (tmp, repo) = init_temp_repo();
+    let state = make_state(&tmp);
+    state.register_provider(
+        "slow-mock",
+        Arc::new(MockProvider {
+            step_delay: Duration::from_millis(60),
+        }),
+    );
+    let seen = Arc::new(Mutex::new(Vec::<(String, String)>::new()));
+    let seen_ref = Arc::clone(&seen);
+    state.set_usage_hook(Arc::new(move |u| {
+        seen_ref
+            .lock()
+            .unwrap()
+            .push((u.provider.to_string(), u.model.to_string()));
+        Some("Token limit reached (10 / 5 tokens)".into())
+    }));
+    let job_id = one_worker_job(&state, &repo, "slow-mock");
+    execute_hub_tool(
+        &state,
+        &job_id,
+        "assign_task",
+        json!({ "title": "T", "description": "one two three four five six", "agentId": "w1" }),
+    )
+    .unwrap();
+
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let job = loop {
+        let job = state.get_job(&job_id).unwrap();
+        if job.status == JobStatus::Cancelled || Instant::now() > deadline {
+            break job;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert_eq!(job.status, JobStatus::Cancelled);
+    assert!(
+        job.error
+            .as_deref()
+            .unwrap_or("")
+            .contains("Token limit reached"),
+        "{:?}",
+        job.error
+    );
+    assert_eq!(seen.lock().unwrap()[0], ("slow-mock".into(), "m1".into()));
 }

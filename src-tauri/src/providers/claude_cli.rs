@@ -68,6 +68,7 @@ fn build(
         cwd,
         stdin: prompt.as_bytes().to_vec(),
         env_remove: vec!["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"],
+        env: Vec::new(),
     }
 }
 

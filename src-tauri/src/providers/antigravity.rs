@@ -74,6 +74,7 @@ fn build(
         cwd,
         stdin,
         env_remove: Vec::new(),
+        env: Vec::new(),
     }
 }
 

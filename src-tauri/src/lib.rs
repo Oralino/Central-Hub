@@ -31,7 +31,35 @@ pub fn run() {
             ));
             app.manage(store::StoreState::new(data_dir.clone()));
             app.manage(usage::UsageState::new(roots.clone(), data_dir.clone()));
-            app.manage(orchestrator::OrchestratorState::new(roots, data_dir));
+            let jobs = orchestrator::OrchestratorState::new(roots.clone(), data_dir);
+            // Real workers (T-012): Claude Code, Antigravity and the raw-model providers.
+            orchestrator::launchers::register_real_providers(
+                &jobs,
+                roots,
+                std::sync::Arc::new(providers::credentials::WindowsCredentialStore),
+            );
+            // Every worker usage delta is recorded and checked against the owner's limits;
+            // a limit that is reached stops the job.
+            let handle = app.handle().clone();
+            jobs.set_usage_hook(std::sync::Arc::new(move |u| {
+                let settings = handle.state::<store::StoreState>().get_settings();
+                let limits = usage::LimitConfig {
+                    max_tokens: settings.token_limit,
+                    max_cost_usd: settings.cost_limit_usd,
+                };
+                usage::record_job_usage(
+                    &handle.state::<usage::UsageState>(),
+                    &limits,
+                    &usage::JobUsageReport {
+                        job_id: u.job_id,
+                        agent_id: u.agent_id,
+                        provider: u.provider,
+                        model: u.model,
+                        delta: u.delta,
+                    },
+                )
+            }));
+            app.manage(jobs);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

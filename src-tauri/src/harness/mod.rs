@@ -4,6 +4,7 @@
 //! Object cancellation.
 
 pub mod cancel;
+pub mod raw_models;
 pub mod sandbox;
 
 use std::path::PathBuf;
@@ -107,6 +108,10 @@ pub enum HarnessMessage {
     Assistant {
         text: Option<String>,
         tool_calls: Vec<ToolCall>,
+        /// Provider-native response content (e.g. Anthropic content blocks incl. thinking)
+        /// replayed verbatim on the next request.
+        #[serde(default)]
+        provider_content: Option<Value>,
     },
     Tool {
         call_id: String,
@@ -123,11 +128,15 @@ pub enum ModelStep {
         text: Option<String>,
         calls: Vec<ToolCall>,
         usage: Option<Usage>,
+        provider_content: Option<Value>,
     },
     Final {
         response: String,
         usage: Option<Usage>,
     },
+    /// The model stopped without a usable reply (refusal, cut off at the output limit).
+    /// Its tokens were still billed, so `usage` is counted before the run fails.
+    Failed { error: String, usage: Option<Usage> },
 }
 
 /// Contract implemented by raw-model adapters (Ollama, Strata, API models) to drive Harness B.
@@ -337,6 +346,14 @@ pub fn run_tool_loop(
             }
 
             match step {
+                ModelStep::Failed { error, usage } => {
+                    if let Some(u) = usage {
+                        add_usage(&mut total_usage, u);
+                        let _ = tx.send(ProviderEvent::Usage(total_usage));
+                    }
+                    let _ = tx.send(ProviderEvent::Failed { error });
+                    return;
+                }
                 ModelStep::Final { response, usage } => {
                     if let Some(u) = usage {
                         add_usage(&mut total_usage, u);
@@ -350,7 +367,12 @@ pub fn run_tool_loop(
                     let _ = tx.send(ProviderEvent::Done { response });
                     return;
                 }
-                ModelStep::ToolCalls { text, calls, usage } => {
+                ModelStep::ToolCalls {
+                    text,
+                    calls,
+                    usage,
+                    provider_content,
+                } => {
                     if let Some(u) = usage {
                         add_usage(&mut total_usage, u);
                         let _ = tx.send(ProviderEvent::Usage(total_usage));
@@ -363,6 +385,7 @@ pub fn run_tool_loop(
                     messages.push(HarnessMessage::Assistant {
                         text,
                         tool_calls: calls.clone(),
+                        provider_content,
                     });
 
                     for call in calls {
@@ -487,6 +510,7 @@ mod tests {
                     output_tokens: 40,
                     cache_read_tokens: 0,
                 }),
+                provider_content: None,
             },
             ModelStep::Final {
                 response: "Created notes.txt".into(),

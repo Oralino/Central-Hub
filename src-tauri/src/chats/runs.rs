@@ -318,6 +318,7 @@ fn agy_models(roots: &Roots, runs: &ChatRuns) -> Result<Vec<ModelFamily>, String
         cwd: roots.home.clone(),
         stdin: Vec::new(),
         env_remove: Vec::new(),
+        env: Vec::new(),
     };
     // Each line comes back as a text event; the run ends without a result, which is fine.
     let parser: LineParser = Box::new(|l: &str| {

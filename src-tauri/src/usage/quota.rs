@@ -55,6 +55,7 @@ pub fn read_agy_quota(agy_exe: &Path, cwd: &Path) -> ProviderQuota {
         cwd: cwd.to_path_buf(),
         stdin: Vec::new(),
         env_remove: Vec::new(),
+        env: Vec::new(),
     };
     let parser: LineParser = Box::new(|line: &str| {
         vec![ProviderEvent::TextDelta {

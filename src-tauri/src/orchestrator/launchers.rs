@@ -1,0 +1,317 @@
+//! Real worker launchers for build jobs (T-012): turns a `WorkerContext` into a running
+//! worker inside its task worktree. CLI tools (Claude Code, Antigravity) run as child
+//! processes in a Windows Job Object (`providers::process`); raw models (Anthropic API,
+//! Ollama, FreeLLMAPI, Strata) run in the hub's own tool loop (`harness::run_tool_loop`),
+//! confined to the worktree. Registered by `register_real_providers`, called from lib.rs.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use super::engine::{OrchestratorState, WorkerContext, WorkerLauncher};
+use crate::chats::runs::find_claude;
+use crate::extensions::roots::Roots;
+use crate::harness::raw_models::{AnthropicRawModel, OpenAiCompatRawModel};
+use crate::harness::{HarnessConfig, RawModel, run_tool_loop};
+use crate::providers::credentials::{CredentialStore, load_provider_key};
+use crate::providers::process::{self, CliCommand, Limits};
+use crate::providers::strata::{self, StrataHarness};
+use crate::providers::{
+    Effort, PermissionMode, RunningTask, antigravity, claude_cli, freellm, ollama,
+};
+
+/// Anthropic API root for raw-model workers.
+const ANTHROPIC_API_BASE: &str = "https://api.anthropic.com";
+
+/// How a worker is run, chosen from its provider and roster harness by `plan_launch`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LaunchPlan {
+    /// `claude -p` in the worktree, optionally pointed at a local backend via env.
+    ClaudeCli(Backend),
+    /// `agy` in the worktree.
+    AntigravityCli,
+    /// The hub's tool loop driving a raw model.
+    ToolLoop(Backend),
+}
+
+/// Which model service a worker talks to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Backend {
+    /// Claude Code's own sign-in (the owner's subscription).
+    Anthropic,
+    /// The Anthropic API with the key saved in Credential Manager (billed per token).
+    AnthropicApi,
+    Ollama,
+    FreeLlm,
+    Strata,
+}
+
+/// Maps a roster provider (`claudeCode`, `anthropicApi`, `ollama`, ...) and harness
+/// (`claudeCode`, `hubToolLoop`, `agyCli`, `native`) to a launch plan. Local backends run
+/// in the hub's tool loop unless the roster says `claudeCode`. Called by
+/// `RealLauncher::launch`; kept pure so it can be tested.
+pub fn plan_launch(provider: &str, harness: Option<&str>) -> Result<LaunchPlan, String> {
+    let p = provider.trim().to_ascii_lowercase();
+    let h = harness.map(|h| h.trim().to_ascii_lowercase());
+    let via_claude = h.as_deref() == Some("claudecode");
+    let backend = match p.as_str() {
+        "claudecode" | "claude_code" | "claude-code" => {
+            return Ok(LaunchPlan::ClaudeCli(Backend::Anthropic));
+        }
+        "antigravity" | "agy" => return Ok(LaunchPlan::AntigravityCli),
+        "anthropicapi" | "anthropic" => Backend::AnthropicApi,
+        "ollama" => Backend::Ollama,
+        "freellmapi" | "freellm" => Backend::FreeLlm,
+        "strata" => Backend::Strata,
+        "openai" | "codex" => {
+            return Err("OpenAI and Codex workers are not supported yet.".into());
+        }
+        other => return Err(format!("unknown provider '{other}'")),
+    };
+    Ok(if via_claude {
+        LaunchPlan::ClaudeCli(backend)
+    } else {
+        LaunchPlan::ToolLoop(backend)
+    })
+}
+
+/// One launcher shared by every real provider; dispatches on `plan_launch`.
+pub struct RealLauncher {
+    roots: Roots,
+    store: Arc<dyn CredentialStore>,
+}
+
+impl RealLauncher {
+    pub fn new(roots: Roots, store: Arc<dyn CredentialStore>) -> Self {
+        Self { roots, store }
+    }
+
+    fn claude_command(&self, ctx: &WorkerContext, backend: Backend) -> Result<CliCommand, String> {
+        let program = find_claude(&self.roots.home)
+            .ok_or_else(|| "Claude Code (claude.exe) was not found on PATH.".to_string())?;
+        let mut cmd = claude_cli::new_command(
+            program,
+            ctx.worktree_path.clone(),
+            &ctx.prompt,
+            PermissionMode::AcceptEdits,
+            &ctx.model,
+            parse_effort(ctx.effort.as_deref()),
+        );
+        // Only the MCP servers the job shares, never the owner's global ones.
+        if let Some(path) = &ctx.mcp_config_path {
+            cmd.args.push("--mcp-config".into());
+            cmd.args.push(path.clone().into_os_string());
+        }
+        cmd.args.push("--strict-mcp-config".into());
+        // Worker-only environment: points this one child at its backend. The owner's
+        // Claude Code settings are never touched. A key in the hub's own environment is not
+        // passed on to a local gateway.
+        if backend != Backend::Anthropic {
+            cmd.env_remove.extend([
+                "ANTHROPIC_API_KEY",
+                "ANTHROPIC_AUTH_TOKEN",
+                "ANTHROPIC_BASE_URL",
+            ]);
+        }
+        cmd.env = match backend {
+            Backend::Anthropic => Vec::new(),
+            Backend::AnthropicApi => {
+                let key = self.anthropic_key()?;
+                vec![("ANTHROPIC_API_KEY".into(), key.expose().to_string())]
+            }
+            Backend::Ollama => ollama::harness_a_env(None),
+            Backend::FreeLlm => freellm::harness_a_env_from_store(None, self.store.as_ref())?,
+            Backend::Strata => self.strata_connect()?.env,
+        };
+        Ok(cmd)
+    }
+
+    fn anthropic_key(&self) -> Result<crate::providers::credentials::SecretString, String> {
+        load_provider_key(self.store.as_ref(), "anthropic")?.ok_or_else(|| {
+            "No Anthropic API key is saved. Add one in Settings > Providers.".to_string()
+        })
+    }
+
+    /// What `strata connect` reports for this PC (base URL, model, worker env).
+    fn strata_connect(&self) -> Result<strata::StrataConnect, String> {
+        let bin = strata::find_strata()
+            .ok_or_else(|| "Strata (strata.exe) was not found.".to_string())?;
+        strata::read_connect(&bin, StrataHarness::ClaudeCode, Duration::from_secs(15))
+    }
+
+    fn raw_model(
+        &self,
+        ctx: &WorkerContext,
+        backend: Backend,
+    ) -> Result<Arc<dyn RawModel>, String> {
+        let cancel = ctx.cancel.clone();
+        let model = ctx.model.clone();
+        let compat = |base: &str, token: Option<&str>| -> Result<Arc<dyn RawModel>, String> {
+            let bearer = match token {
+                Some(name) => load_provider_key(self.store.as_ref(), name)?,
+                None => None,
+            };
+            Ok(Arc::new(OpenAiCompatRawModel::new(
+                format!("{}/v1", base.trim_end_matches('/')),
+                bearer,
+                model.clone(),
+                cancel.clone(),
+            )))
+        };
+        match backend {
+            Backend::Anthropic | Backend::AnthropicApi => {
+                let key = self.anthropic_key()?;
+                Ok(Arc::new(AnthropicRawModel::new(
+                    ANTHROPIC_API_BASE.into(),
+                    key,
+                    model.clone(),
+                    ctx.effort.clone(),
+                    cancel.clone(),
+                )))
+            }
+            Backend::Ollama => compat(&ollama::normalize_base_url(None), None),
+            Backend::FreeLlm => compat(&freellm::normalize_base_url(None), Some("freellm")),
+            // The URL Strata reports for this PC; its default when that can't be read.
+            Backend::Strata => {
+                let base = self
+                    .strata_connect()
+                    .map(|c| c.base_url)
+                    .unwrap_or_else(|_| strata::DEFAULT_BASE_URL.to_string());
+                compat(&base, None)
+            }
+        }
+    }
+}
+
+impl WorkerLauncher for RealLauncher {
+    fn launch(&self, ctx: WorkerContext) -> Result<RunningTask, String> {
+        match plan_launch(&ctx.provider, ctx.harness.as_deref())? {
+            LaunchPlan::ClaudeCli(backend) => {
+                let cmd = self.claude_command(&ctx, backend)?;
+                let mut parser = claude_cli::Parser::default();
+                process::start(cmd, Box::new(move |l| parser.line(l)), Limits::default())
+                    .map_err(|e| format!("Couldn't start Claude Code: {e}."))
+            }
+            LaunchPlan::AntigravityCli => {
+                let exe = self.roots.agy_exe();
+                if !exe.is_file() {
+                    return Err(
+                        "The Antigravity CLI isn't installed (~\\.gemini\\bin\\agy.exe).".into(),
+                    );
+                }
+                let cmd = antigravity::new_command(
+                    exe,
+                    &agy_model(&ctx.model, ctx.effort.as_deref()),
+                    ctx.worktree_path.clone(),
+                    &ctx.prompt,
+                    PermissionMode::AcceptEdits,
+                );
+                let mut parser = antigravity::Parser::default();
+                process::start(cmd, Box::new(move |l| parser.line(l)), Limits::default())
+                    .map_err(|e| format!("Couldn't start Antigravity: {e}."))
+            }
+            LaunchPlan::ToolLoop(backend) => {
+                let model = self.raw_model(&ctx, backend)?;
+                Ok(run_tool_loop(
+                    PathBuf::from(&ctx.worktree_path),
+                    model,
+                    ctx.prompt,
+                    HarnessConfig::default(),
+                    ctx.cancel,
+                ))
+            }
+        }
+    }
+}
+
+/// Registers the real launcher under every supported roster provider name. The mock
+/// provider stays registered for smoke jobs. Called once from lib.rs setup.
+pub fn register_real_providers(
+    state: &OrchestratorState,
+    roots: Roots,
+    store: Arc<dyn CredentialStore>,
+) {
+    let launcher: Arc<dyn WorkerLauncher> = Arc::new(RealLauncher::new(roots, store));
+    for name in [
+        "claudeCode",
+        "antigravity",
+        "anthropicApi",
+        "ollama",
+        "freeLlmApi",
+        "strata",
+    ] {
+        state.register_launcher(name, Arc::clone(&launcher));
+    }
+}
+
+fn parse_effort(raw: Option<&str>) -> Option<Effort> {
+    let raw = raw?.trim().to_ascii_lowercase();
+    Effort::ALL.into_iter().find(|e| e.word() == raw)
+}
+
+/// Antigravity picks the thinking level through the model id (`gemini-4-neon-high`); a
+/// roster model that already names a level is used as is.
+fn agy_model(model: &str, effort: Option<&str>) -> String {
+    match parse_effort(effort) {
+        Some(e)
+            if !Effort::ALL
+                .iter()
+                .any(|x| model.ends_with(&format!("-{}", x.word()))) =>
+        {
+            format!("{model}-{}", e.word())
+        }
+        _ => model.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn launch_plans_follow_provider_and_harness() {
+        assert_eq!(
+            plan_launch("claudeCode", Some("claudeCode")).unwrap(),
+            LaunchPlan::ClaudeCli(Backend::Anthropic)
+        );
+        assert_eq!(
+            plan_launch("antigravity", None).unwrap(),
+            LaunchPlan::AntigravityCli
+        );
+        assert_eq!(
+            plan_launch("anthropicApi", Some("hubToolLoop")).unwrap(),
+            LaunchPlan::ToolLoop(Backend::AnthropicApi)
+        );
+        assert_eq!(
+            plan_launch("anthropicApi", Some("claudeCode")).unwrap(),
+            LaunchPlan::ClaudeCli(Backend::AnthropicApi)
+        );
+        assert_eq!(
+            plan_launch("ollama", None).unwrap(),
+            LaunchPlan::ToolLoop(Backend::Ollama)
+        );
+        assert_eq!(
+            plan_launch("freeLlmApi", Some("claudeCode")).unwrap(),
+            LaunchPlan::ClaudeCli(Backend::FreeLlm)
+        );
+        assert_eq!(
+            plan_launch("strata", Some("hubToolLoop")).unwrap(),
+            LaunchPlan::ToolLoop(Backend::Strata)
+        );
+        assert!(plan_launch("openAi", None).is_err());
+        assert!(plan_launch("nope", None).is_err());
+    }
+
+    #[test]
+    fn antigravity_model_gets_the_effort_suffix_once() {
+        assert_eq!(
+            agy_model("gemini-4-neon", Some("high")),
+            "gemini-4-neon-high"
+        );
+        assert_eq!(
+            agy_model("gemini-4-neon-low", Some("high")),
+            "gemini-4-neon-low"
+        );
+        assert_eq!(agy_model("gemini-4-neon", None), "gemini-4-neon");
+    }
+}

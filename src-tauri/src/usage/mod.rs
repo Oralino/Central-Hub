@@ -4,6 +4,7 @@
 pub mod ledger;
 pub mod limits;
 pub mod model;
+pub mod pricing;
 pub mod quota;
 
 #[cfg(test)]
@@ -101,6 +102,60 @@ impl UsageState {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .job_totals(job_id)
+    }
+}
+
+/// One usage delta from a build-job worker, as reported by the orchestrator.
+pub struct JobUsageReport<'a> {
+    pub job_id: &'a str,
+    pub agent_id: &'a str,
+    pub provider: &'a str,
+    pub model: &'a str,
+    pub delta: crate::providers::Usage,
+}
+
+/// Records `report` in the ledger (with a USD cost for API-billed workers only) and checks
+/// the job's totals against the owner's limits from Settings. Returns the reason when a
+/// limit is exceeded; the orchestrator then stops the job. Called from the usage hook that
+/// lib.rs installs on the orchestrator. Fails closed: if recording or reading the totals
+/// fails while a limit is set, the job is stopped, since spend can no longer be tracked.
+pub fn record_job_usage(
+    usage: &UsageState,
+    limits: &LimitConfig,
+    report: &JobUsageReport<'_>,
+) -> Option<String> {
+    let billing = pricing::billing_for(report.provider);
+    let cost = (billing == BillingKind::ApiBilled)
+        .then(|| pricing::api_cost_usd(report.model, report.delta));
+    let entry = UsageEntry::from_provider_usage(
+        now_ms(),
+        report.provider,
+        report.model,
+        billing,
+        report.delta,
+        cost,
+    )
+    .with_job(report.job_id)
+    .with_agent(report.agent_id);
+    let limited = limits.max_tokens.is_some() || limits.max_cost_usd.is_some();
+    if let Err(e) = usage.record(&entry)
+        && limited
+    {
+        return Some(format!(
+            "Usage could not be recorded ({e}); job stopped to stay within limits."
+        ));
+    }
+    if !limited {
+        return None;
+    }
+    match usage.job_totals(report.job_id) {
+        Ok(totals) => match check_limits(&totals, limits) {
+            LimitStatus::Exceeded { reason, .. } => Some(reason),
+            _ => None,
+        },
+        Err(e) => Some(format!(
+            "Usage totals unavailable ({e}); job stopped to stay within limits."
+        )),
     }
 }
 

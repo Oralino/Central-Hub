@@ -372,3 +372,42 @@ fn corrupt_usage_db_is_moved_aside_and_the_app_still_starts() {
         .any(|e| e.file_name().to_string_lossy().starts_with("usage.db.bad-"));
     assert!(moved, "the damaged file is kept for inspection");
 }
+
+#[test]
+fn job_usage_is_recorded_with_cost_only_for_api_workers_and_limits_stop_it() {
+    let dir = tempdir().unwrap();
+    let state = super::UsageState::new(
+        Roots::new(dir.path().to_path_buf()),
+        dir.path().to_path_buf(),
+    );
+    let delta = Usage {
+        input_tokens: 1_000_000,
+        output_tokens: 0,
+        cache_read_tokens: 0,
+    };
+    let report = |provider, agent| super::JobUsageReport {
+        job_id: "job-1",
+        agent_id: agent,
+        provider,
+        model: "claude-opus-5-5",
+        delta,
+    };
+    let none = super::LimitConfig {
+        max_tokens: None,
+        max_cost_usd: None,
+    };
+    assert!(super::record_job_usage(&state, &none, &report("claudeCode", "a")).is_none());
+    let totals = state.job_totals("job-1").unwrap();
+    assert_eq!(
+        totals.api_cost_usd, 0.0,
+        "plan usage carries no dollar cost"
+    );
+
+    let cap = super::LimitConfig {
+        max_tokens: None,
+        max_cost_usd: Some(3.0),
+    };
+    let stop = super::record_job_usage(&state, &cap, &report("anthropicApi", "b"));
+    assert!(stop.is_some(), "$4 of Opus 5.5 input passes a $3 cap");
+    assert!((state.job_totals("job-1").unwrap().api_cost_usd - 4.0).abs() < 1e-9);
+}

@@ -23,6 +23,9 @@ pub struct CliCommand {
     pub stdin: Vec<u8>,
     /// Variables the child must not inherit (e.g. the hub's own dev session markers).
     pub env_remove: Vec<&'static str>,
+    /// Variables set only for this child (e.g. `ANTHROPIC_BASE_URL` for a worker routed to
+    /// Ollama). Never written to the owner's tool configs or the hub's own environment.
+    pub env: Vec<(String, String)>,
 }
 
 /// Turns one stdout line into events. Pure per line; may keep state between lines.
@@ -278,6 +281,9 @@ fn spawn_in_job(cmd: &CliCommand) -> io::Result<(Job, Child)> {
     for key in &cmd.env_remove {
         command.env_remove(key);
     }
+    for (key, value) in &cmd.env {
+        command.env(key, value);
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -471,6 +477,7 @@ mod tests {
             cwd: std::env::temp_dir(),
             stdin: Vec::new(),
             env_remove: Vec::new(),
+            env: Vec::new(),
         }
     }
 
@@ -553,6 +560,7 @@ mod tests {
                 cwd: std::env::temp_dir(),
                 stdin: b"ready\r\ndone\r\n".to_vec(),
                 env_remove: Vec::new(),
+                env: Vec::new(),
             },
             parser(),
             Limits::default(),
@@ -566,6 +574,19 @@ mod tests {
             },],
             "sort puts done before ready, and nothing follows the terminal event"
         );
+    }
+
+    #[test]
+    fn worker_env_reaches_only_the_child() {
+        let mut c = cmd(&["if", "\"%HUB_WORKER_TEST%\"==\"yes\"", "echo", "done"]);
+        c.env = vec![("HUB_WORKER_TEST".into(), "yes".into())];
+        let task = start(c, parser(), Limits::default()).unwrap();
+        let events = collect(&task, Duration::from_secs(10));
+        assert!(
+            matches!(events.as_slice(), [ProviderEvent::Done { .. }]),
+            "{events:?}"
+        );
+        assert!(std::env::var_os("HUB_WORKER_TEST").is_none());
     }
 
     #[test]
