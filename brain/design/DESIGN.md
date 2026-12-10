@@ -1,14 +1,124 @@
 # Design
 
-Owns: how Central Hub looks (layout, colour, type, components, states). What it must do: [REQUIREMENTS.md](../product/REQUIREMENTS.md). Built with React + Tailwind CSS ([ARCHITECTURE.md](../engineering/ARCHITECTURE.md)).
+Owns: how Central Hub looks: layout, colour, type, components and states. What each screen must do: [REQUIREMENTS.md](../product/REQUIREMENTS.md). Stack (React + Tailwind CSS): [ARCHITECTURE.md](../engineering/ARCHITECTURE.md).
 
-Status: TBD. `design-advisor` drafts this file and the owner approves it. Every UI design step shows the owner a visual mockup first.
+Status: approved by the owner on 2026-12-09 from mockups v3 (chat-first with project folders) and the missing-instructions panel (T-002). Any UI change that departs from this file gets a mockup shown to the owner first.
 
-## Screens (from the MVP)
-- Agent roster editor and presets
-- New job (goal + target project folder + roster)
-- Live job view (agents, logs, task board, cancel)
-- Usage and cost
+## Direction
+A quiet, compact developer tool you talk to. The chat with your assistant is home; jobs, roster and usage are places you visit. Flat surfaces, hairline borders, colour only where it means something. No gradients, glass, glow, emoji or card grids for decoration.
 
-## Visual direction
-TBD
+Two rules carry the look:
+1. **Colour means provider or status, nothing else.** Each provider has one colour, used on its chips everywhere. Blue, green, red and amber are reserved for state (running, done, failed, warning).
+2. **Typography says who's talking.** The assistant's replies are serif; everything else (UI, your messages, logs) is sans or mono.
+
+## Theme
+Follows the Windows light/dark setting by default, with a manual override in Settings. Tailwind `darkMode: 'class'`; the Rust core sets the class from the OS theme and listens for changes.
+
+## Colour tokens
+Define these as CSS variables in `src/styles/tokens.css` and map them in `tailwind.config` (`colors.surface.page`, `colors.text.secondary` and so on). Components use the tokens, never raw hex. Ratios are WCAG contrast on the surface named; all pass AA (4.5:1 for text).
+
+### Neutrals
+| Token | Light | Dark | Use |
+|---|---|---|---|
+| `surface-side` | `#F5F5F3` | `#141413` | sidebar, side panels |
+| `surface-page` | `#FFFFFF` | `#1C1C1B` | main content |
+| `surface-sunk` | `#F7F7F5` | `#181817` | task-board columns, log box, project panel |
+| `surface-raised` | `#FFFFFF` | `#242423` | composer, menus, dialogs |
+| `text-primary` | `#1F1F1E` (16.5) | `#ECECEA` (14.4) | body, headings |
+| `text-secondary` | `#5C5B57` (6.8) | `#A9A8A3` (7.2) | supporting text, log lines |
+| `text-muted` | `#6B6A65` (5.4; 5.0 on side) | `#8E8D88` (5.1; 5.5 on side) | labels, captions, timestamps, placeholders |
+| `border` | `#E6E5E0` | `#2C2C2A` | default 1px hairline |
+| `border-strong` | `#D3D1C7` | `#3A3A38` | composer, inputs, job card, window edge |
+| `fill-hover` | `black/5` | `white/[.07]` | row and ghost-button hover |
+| `fill-selected` | `black/10` | `white/[.12]` | selected nav item and chat |
+| `fill-primary` / `on-primary` | `#1F1F1E` / `#FFFFFF` (16.5) | `#ECECEA` / `#1C1C1B` (14.4) | the one primary button per view, Send |
+
+### Status
+| Token | Light (on page) | Dark (on page) | Means |
+|---|---|---|---|
+| `accent` | `#1D4ED8` (6.7) | `#7AB0FF` (7.7) | running, links, focus ring, selection |
+| `success` | `#15803D` (5.0) | `#5FD58A` (9.2) | done, connected, file found |
+| `danger` | `#B42318` (6.6) | `#FF8A80` (7.5) | failed, cancel, over limit |
+| `warning` text / bg | `#8A5300` on `#FFF4DB` (5.8) | `#F5C451` on `#352A12` (8.6) | needs attention (missing instructions, near limit) |
+| idle dot | `text-muted` | `text-muted` | waiting, not started |
+
+Status dots are 7px circles. Tints for status backgrounds are the status colour at 12% (light) / 16% (dark).
+
+### Providers
+Chip = provider text colour on its tint. One colour per provider; the Anthropic API shares Claude's colour and adds a `$` marker to show it's billed.
+| Provider | Light text on tint | Dark text on tint |
+|---|---|---|
+| Claude Code, Anthropic API | `#B4410F` on `#FDEEE4` (5.0) | `#F6AD7B` on `#35231A` (7.9) |
+| Antigravity | `#6234C8` on `#F1ECFD` (6.4) | `#C3B2FB` on `#29213F` (8.0) |
+| Ollama | `#0E6B63` on `#E3F5F2` (5.6) | `#6FD8C8` on `#15302C` (8.3) |
+| Strata | `#B0215F` on `#FCEAF2` (5.6) | `#F4A6C8` on `#3A1D2A` (8.0) |
+| OpenAI / Codex, and any provider not set up | `#4A4845` on `#EFEEEB` (7.9) | `#D4D2CD` on `#2A2A28` (9.5) |
+
+## Typography
+- **UI:** `Segoe UI Variable`, `Segoe UI`, system-ui. Ships with Windows 11, so nothing to bundle.
+- **Assistant replies:** serif, 14px, line-height 1.6. Candidate: Source Serif 4 bundled with the app; fallback `Georgia`. Bundling the font is a main-session decision (TBD).
+- **Code, paths, logs:** `Cascadia Mono`, `Consolas`, monospace, 11-12px.
+- Weights: 400 and 500 only.
+- Scale (Tailwind): screen title `text-[15px] font-medium`; body `text-[13px]`; chat messages `text-[14px]`; labels and captions `text-[11px] text-muted`; metric numbers `text-[18px] font-medium`. Nothing below 11px.
+- Sentence case everywhere. No ALL CAPS labels.
+
+## Spacing, shape, motion
+- 4px base grid. Common: `gap-2` (8px) inside rows, `p-3`/`p-3.5` (12-14px) panel padding, `gap-3` (12px) between chat messages.
+- Radius: `rounded-md` (6px) for chips, task cards and menu items; `rounded-lg` (8px) for buttons, inputs, columns; `rounded-xl` (12px) for the composer, message bubbles and dialogs.
+- Borders are 1px hairlines in `border` or `border-strong`. No shadows except menus and dialogs (`0 8px 24px rgb(0 0 0 / .12)`).
+- Motion: 120ms ease-out for hover, menus and panel collapse; progress bars animate width at 300ms. Nothing pulses or loops except the running dot (a 1.6s opacity fade, off when Windows "animation effects" is off).
+
+## Layout
+Window minimum 1000 x 640.
+```
+| sidebar 240px | main (flex) ...................... | context panel 260px |
+```
+- **Sidebar** (`surface-side`, right hairline): app name; New chat (outlined); nav items Jobs (with running count badge), Roster, Usage; **Projects** heading with a new-project icon button, then collapsible project folders, each holding its chats; **Chats** heading for loose chats; Settings pinned to the bottom. A chat whose job is running shows an `accent` dot. Projects remember open/closed state.
+- **Main**: header bar 44px with breadcrumb `project / chat title` (project part in `text-muted`) and a `…` menu for project settings.
+- **Context panel** (`surface-side`, left hairline): only on chat screens. Shows the project's folder path and instruction files found; the job team (agents with status dot, current task) and the latest log lines while a job runs. Collapsible; collapses automatically below 1200px window width.
+
+## Screens
+
+### Chat (home)
+- Your messages: right-aligned, max 80% width, `fill-selected`-weight grey bubble (`bg-black/5` / `bg-white/[.09]`), `rounded-xl`, `px-3 py-2`, sans 14px.
+- Assistant messages: full width, no bubble, serif 14px. Inline code in mono.
+- **Job card** inside the conversation when the assistant starts a job: `border-strong` outline, `rounded-lg`, title with activity icon in `accent`, "x of y tasks" on the right, a 5px progress bar (`accent` on neutral track), buttons Open job and Pause.
+- **Composer**: `surface-raised`, `border-strong`, `rounded-xl`, at the bottom with 14px side margins. Placeholder "Reply to your assistant". Control row: **model picker**, **thinking picker**, attach, then Send (`fill-primary`, arrow-up icon) on the right.
+- **Model picker** menu groups models by how they're paid for: "Claude Code · plan", "Antigravity · quota", "Local" (Ollama, Strata), "API · billed". A provider that isn't set up shows "add key" or "not installed" in `text-muted` and opens its setup. The choice is per chat; a project can set the default.
+- **Thinking picker**: Off, Low, Medium, High, Max (only the levels the chosen model supports are shown).
+
+### Jobs
+Header: job title, branch and roster in `text-muted`, status chip (Running with dot, Done, Failed, Cancelled) and Cancel job. Then four metric tiles (tasks, tokens, API cost, % of limit) on `surface-sunk`, a four-column task board (Queued, Running, Review, Done; cards show task and assigned agent in the agent's provider colour), and the agent list beside a mono log. Done cards use `text-secondary`.
+
+### Roster
+Preset picker and Add agent at the top. A table, one row per agent: role, provider chip, model, effort, harness (Native, Claude Code, Hub tool loop, agy CLI), count, row menu. The Assistant row's model reads "Set in chat". Rows for providers not installed are muted.
+
+### Usage
+Period picker; tiles for tokens, API cost, and plan quota (per provider, as %); horizontal bars of tokens by provider in provider colours, with the amount and how it's paid (plan, quota, $ cost, local) on the right. Plan usage and billed cost are never added into one number.
+
+### Project instructions (no file found)
+In the context panel or as a dialog from project settings:
+- Warning box: "No CLAUDE.md or AGENTS.md" with one line on why it matters.
+- Option rows (`rounded-lg`, hairline, hover fill; selected row gets an `accent` border and tint): "Write one with your assistant"; then "Or import from": Claude, Codex, Antigravity, Another project. A source that isn't on the PC is muted with "Not found on this PC".
+- Preview pane: Save as (`CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, or both CLAUDE.md and AGENTS.md, the default), the file in mono, a note when the source is a global file already loaded by that tool, then Edit with assistant and Save file (primary). Not now dismisses it.
+
+## Components
+- **Buttons**: secondary is the default (hairline `border-strong`, transparent, `fill-hover` on hover); one primary per view; ghost for icon buttons in toolbars. Icon-only buttons have an `aria-label`. Avoid disabled buttons: keep them enabled and explain on click.
+- **Chips**: `text-[11px] px-1.5 py-0.5 rounded-md`, provider or status colours only.
+- **Menus**: `surface-raised`, `border-strong`, `rounded-lg`, shadow above, 4px padding; group headings in `text-muted` 11px.
+- **Inputs and selects**: 32px tall, `rounded-lg`, `border-strong`, focus ring 2px `accent`.
+- **Icons**: Tabler Icons outline at 16px (18px in the sidebar header); the icon package is a main-session decision.
+
+## Accessibility
+- AA contrast for every text pair (ratios above).
+- Visible focus ring on every interactive element; full keyboard use: Ctrl+N new chat, Ctrl+K switch chat, Enter send, Shift+Enter new line, Esc closes menus.
+- Status is never colour-only: dots come with a text label or tooltip.
+- Live log and job status use `aria-live="polite"`.
+
+## Copy
+Sentence case, verb-first buttons ("Start job", "Save file", "Open job"), no "please", no exclamation marks. Errors say what happened and what to do. The UI never says "I"; only the assistant speaks in first person, in chat.
+
+## Open
+- Bundled serif font (Source Serif 4) vs system Georgia.
+- Icon package (Tabler) and its licence note in the README.
+- Exact window chrome: native Windows title bar vs Tauri custom title bar.

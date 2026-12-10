@@ -7,7 +7,6 @@ Index of open and in-progress tickets. Closed ones: [DONE.md](DONE.md). Template
 
 ## Open
 - [T-001 Scaffold Tauri 2 + React + Tailwind app](tickets/open/T-001-scaffold.md)
-- [T-002 Draft DESIGN.md with UI mockups](tickets/open/T-002-design.md)
 
 ## Owner
 - (owner) Set default cost/token limits per job.
