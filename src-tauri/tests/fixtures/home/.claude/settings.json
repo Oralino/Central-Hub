@@ -1,0 +1,6 @@
+{
+  "model": "opus",
+  "enabledPlugins": {
+    "team-progress@agent-progress-mod": true
+  }
+}

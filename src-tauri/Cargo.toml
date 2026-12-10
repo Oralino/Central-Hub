@@ -21,7 +21,12 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "2", features = [] }
 tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# preserve_order keeps key order when the hub rewrites another tool's JSON config (T-005).
+serde_json = { version = "1", features = ["preserve_order"] }
+toml = "1"
+
+[dev-dependencies]
+tempfile = "3"
 
 # Same versions Tauri already uses (see Cargo.lock); for the WebView2 memory target (T-006).
 [target.'cfg(windows)'.dependencies]

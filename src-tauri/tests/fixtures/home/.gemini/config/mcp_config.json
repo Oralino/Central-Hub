@@ -1,0 +1,29 @@
+{
+    "mcpServers": {
+        "render": {
+            "url": "https://mcp.render.example/mcp",
+            "headers": {
+                "Authorization": "Bearer fake-secret-header"
+            }
+        },
+        "ollama": {
+            "command": "node",
+            "args": [
+                "C:\\mcp\\ollama-mcp.mjs"
+            ],
+            "env": {
+                "OLLAMA_HOST": "http://127.0.0.1:11434",
+                "API_KEY": "fake-secret-env"
+            },
+            "disabled": true
+        },
+        "gateway": {
+            "command": "node",
+            "args": [
+                "C:\\mcp\\gateway-mcp.mjs",
+                "--api-key",
+                "fake-secret-arg"
+            ]
+        }
+    }
+}

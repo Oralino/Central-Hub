@@ -1,0 +1,68 @@
+//! Where each tool keeps its extensions, relative to one home folder.
+//! Used by the scanners and the writer; tests point `home` at a fixture folder.
+
+use std::path::{Path, PathBuf};
+
+/// Key in `~/.claude.json` where the hub parks Claude Code MCP servers that are turned off.
+/// Claude Code has no off switch for user MCP servers; the owner chose this (2026-12-09).
+pub const PARKED_KEY: &str = "centralHubParkedMcpServers";
+
+#[derive(Debug, Clone)]
+pub struct Roots {
+    pub home: PathBuf,
+}
+
+impl Roots {
+    pub fn new(home: PathBuf) -> Self {
+        Self { home }
+    }
+
+    /// The real home folder (`%USERPROFILE%`).
+    pub fn from_env() -> Option<Self> {
+        std::env::var_os("USERPROFILE")
+            .or_else(|| std::env::var_os("HOME"))
+            .map(|h| Self::new(PathBuf::from(h)))
+    }
+
+    pub fn claude_json(&self) -> PathBuf {
+        self.home.join(".claude.json")
+    }
+    pub fn claude_dir(&self) -> PathBuf {
+        self.home.join(".claude")
+    }
+    pub fn claude_settings(&self) -> PathBuf {
+        self.claude_dir().join("settings.json")
+    }
+    pub fn claude_installed_plugins(&self) -> PathBuf {
+        self.claude_dir()
+            .join("plugins")
+            .join("installed_plugins.json")
+    }
+    pub fn gemini_config(&self) -> PathBuf {
+        self.home.join(".gemini").join("config")
+    }
+    pub fn agy_mcp(&self) -> PathBuf {
+        self.gemini_config().join("mcp_config.json")
+    }
+    pub fn agy_config(&self) -> PathBuf {
+        self.gemini_config().join("config.json")
+    }
+    pub fn agy_exe(&self) -> PathBuf {
+        self.home.join(".gemini").join("bin").join("agy.exe")
+    }
+    pub fn codex_dir(&self) -> PathBuf {
+        self.home.join(".codex")
+    }
+    pub fn codex_config(&self) -> PathBuf {
+        self.codex_dir().join("config.toml")
+    }
+
+    /// Path for the UI with the home folder shown as `~` and backslashes kept.
+    pub fn display(&self, p: &Path) -> String {
+        match p.strip_prefix(&self.home) {
+            Ok(rest) if rest.as_os_str().is_empty() => "~".into(),
+            Ok(rest) => format!("~\\{}", rest.display()).replace('/', "\\"),
+            Err(_) => p.display().to_string(),
+        }
+    }
+}

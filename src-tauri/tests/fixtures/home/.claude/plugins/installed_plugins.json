@@ -1,0 +1,12 @@
+{
+  "version": 2,
+  "plugins": {
+    "team-progress@agent-progress-mod": [
+      {
+        "scope": "user",
+        "installPath": "{HOME}/.claude/plugins/cache/agent-progress-mod/team-progress/0.1.0",
+        "version": "0.1.0"
+      }
+    ]
+  }
+}

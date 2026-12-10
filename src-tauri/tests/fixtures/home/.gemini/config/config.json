@@ -1,0 +1,13 @@
+{
+  "plugins": {
+    "mumo": {
+      "enabled": false
+    },
+    "migrated-settings": {
+      "enabled": true
+    }
+  },
+  "userSettings": {
+    "theme": "dark"
+  }
+}

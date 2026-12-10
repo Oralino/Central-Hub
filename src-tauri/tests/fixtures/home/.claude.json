@@ -1,0 +1,41 @@
+{
+  "numStartups": 5,
+  "tip": "caf\u00e9 and café — mixed escaping",
+  "mcpServers": {
+    "3daistudio": {
+      "type": "http",
+      "url": "https://mcp.example.com/mcp?key=fake-secret-url"
+    }
+  },
+  "centralHubParkedMcpServers": {
+    "old-tool": {
+      "type": "stdio",
+      "command": "node",
+      "args": [
+        "old.mjs"
+      ],
+      "env": {
+        "OLD_TOKEN": "fake-secret-old"
+      }
+    }
+  },
+  "projects": {
+    "C:/Work/app": {
+      "allowedTools": [],
+      "mcpServers": {
+        "vercel": {
+          "type": "http",
+          "url": "https://mcp.vercel.example/"
+        }
+      }
+    }
+  },
+  "oauthAccount": {
+    "emailAddress": "owner@example.com"
+  },
+  "claudeAiMcpEverConnected": [
+    "claude.ai Gmail",
+    "claude.ai Vercel"
+  ],
+  "lastRatio": 0.25
+}
