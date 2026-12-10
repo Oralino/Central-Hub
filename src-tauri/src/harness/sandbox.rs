@@ -365,6 +365,7 @@ pub struct CommandResult {
 pub struct WorktreeSandbox {
     canonical_root: PathBuf,
     display_root: PathBuf,
+    input_root: Option<PathBuf>,
     config: SandboxConfig,
 }
 
@@ -378,9 +379,30 @@ impl WorktreeSandbox {
             ));
         }
         let display_root = normalize_git_path(&canonical_root);
+        let input_root = if worktree_root.is_absolute()
+            && !worktree_root
+                .components()
+                .any(|c| matches!(c, Component::ParentDir))
+        {
+            let norm = normalize_git_path(worktree_root);
+            let key = |p: &Path| {
+                p.to_string_lossy()
+                    .replace('/', "\\")
+                    .trim_end_matches('\\')
+                    .to_ascii_lowercase()
+            };
+            if key(&norm) != key(&display_root) {
+                Some(norm)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
         Ok(Self {
             canonical_root,
             display_root,
+            input_root,
             config,
         })
     }
@@ -821,22 +843,18 @@ impl WorktreeSandbox {
                 .is_some_and(|c| matches!(c, Component::Prefix(_) | Component::RootDir))
         {
             // Absolute paths are only permitted if they are already lexically within the worktree.
-            if !path_starts_with_root(path, &self.canonical_root, &self.display_root) {
+            let Some(rel) = self.strip_root_prefix(path) else {
                 return Err(SandboxError::PathEscape(format!(
                     "absolute path outside worktree: '{raw}'"
                 )));
-            }
+            };
             // Only the part below the root is checked for aliasing names: the root itself
             // may legitimately contain a short name such as `RUNNER~1`.
-            let root_len = normalize_git_path(&self.display_root)
-                .to_string_lossy()
-                .trim_end_matches(['\\', '/'])
-                .len();
-            let norm = normalize_git_path(path)
-                .to_string_lossy()
-                .replace('/', "\\");
-            check_aliasing(norm.get(root_len..).unwrap_or(""), raw)?;
-            return Ok(path.to_path_buf());
+            check_aliasing(&rel, raw)?;
+            if rel.is_empty() {
+                return Ok(self.canonical_root.clone());
+            }
+            return Ok(self.canonical_root.join(&rel));
         }
 
         check_aliasing(trimmed, raw)?;
@@ -878,32 +896,29 @@ impl WorktreeSandbox {
 
     /// True when `candidate` names `.git` (or anything under it) inside the worktree. The root
     /// prefix is compared case- and slash-insensitively, as Windows does; a path that matches
-    /// neither root form is treated as protected (fail closed). Called by `resolve_write_path`.
+    /// no known root form is treated as protected (fail closed). Called by `resolve_write_path`.
     fn touches_git_metadata(&self, candidate: &Path) -> bool {
-        let norm = |p: &Path| {
-            normalize_git_path(p)
-                .to_string_lossy()
-                .replace('/', "\\")
-                .trim_end_matches('\\')
-                .to_ascii_lowercase()
-        };
-        let cand = norm(candidate);
-        let rel = [norm(&self.canonical_root), norm(&self.display_root)]
-            .into_iter()
-            .find_map(|root| {
-                if cand == root {
-                    Some(String::new())
-                } else {
-                    cand.strip_prefix(&format!("{root}\\")).map(str::to_string)
-                }
-            });
-        let Some(rel) = rel else {
+        let Some(rel) = self.strip_root_prefix(candidate) else {
             return true;
         };
-        rel.split('\\').any(|name| {
+        rel.to_ascii_lowercase().split(['\\', '/']).any(|name| {
             let name = name.split(':').next().unwrap_or("");
             name.trim_end_matches(['.', ' ']) == ".git"
         })
+    }
+
+    /// Strips the worktree root prefix from `candidate` (trying `display_root`, `canonical_root`,
+    /// and the uncanonicalized `input_root`) and returns the relative tail.
+    /// Called by `prepare_candidate` and `touches_git_metadata`.
+    fn strip_root_prefix(&self, candidate: &Path) -> Option<String> {
+        [
+            Some(self.display_root.as_path()),
+            Some(self.canonical_root.as_path()),
+            self.input_root.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        .find_map(|root| strip_one_root(candidate, root))
     }
 
     fn is_within_root(&self, canonical_path: &Path) -> bool {
@@ -969,31 +984,40 @@ fn check_aliasing(rel: &str, raw: &str) -> Result<(), SandboxError> {
     }
 }
 
-fn path_starts_with_root(candidate: &Path, canonical_root: &Path, display_root: &Path) -> bool {
+/// Returns `candidate`'s relative tail under `root` when `candidate` is lexically inside `root`
+/// (case- and slash-insensitively on Windows), or `None` otherwise. Called by `strip_root_prefix`.
+fn strip_one_root(candidate: &Path, root: &Path) -> Option<String> {
     #[cfg(windows)]
     {
-        let cand = normalize_git_path(candidate)
+        let cand_norm = normalize_git_path(candidate)
+            .to_string_lossy()
+            .replace('/', "\\");
+        let cand_trimmed = cand_norm.trim_end_matches('\\');
+        let cand_lower = cand_trimmed.to_ascii_lowercase();
+        let root_lower = normalize_git_path(root)
             .to_string_lossy()
             .replace('/', "\\")
+            .trim_end_matches('\\')
             .to_ascii_lowercase();
-        let root = display_root
-            .to_string_lossy()
-            .replace('/', "\\")
-            .to_ascii_lowercase();
-        let _ = canonical_root;
-        if cand == root {
-            return true;
+        if cand_lower == root_lower {
+            return Some(String::new());
         }
-        let prefix = if root.ends_with('\\') {
-            root
-        } else {
-            format!("{root}\\")
-        };
-        cand.starts_with(&prefix)
+        let prefix = format!("{root_lower}\\");
+        if cand_lower.starts_with(&prefix) {
+            return Some(
+                cand_trimmed[prefix.len()..]
+                    .trim_start_matches('\\')
+                    .to_string(),
+            );
+        }
+        None
     }
     #[cfg(not(windows))]
     {
-        candidate.starts_with(canonical_root) || candidate.starts_with(display_root)
+        candidate
+            .strip_prefix(root)
+            .ok()
+            .map(|p| p.to_string_lossy().into_owned())
     }
 }
 
@@ -1307,17 +1331,21 @@ mod tests {
         for bad in [
             ".git".to_string(),
             ".GIT/config".to_string(),
-            ".git.".to_string(),
-            ".git::$DATA".to_string(),
             "sub/.git ".to_string(),
-            "GIT~1".to_string(),
             format!("{upper}\\.git"),
             format!("{forward}/.git"),
         ] {
             let err = sb.write_file(&bad, "gitdir: elsewhere").unwrap_err();
             assert!(
-                err.is_refusal(),
-                "expected refusal writing '{bad}', got {err:?}"
+                matches!(err, SandboxError::ProtectedPath(_)),
+                "expected ProtectedPath writing '{bad}', got {err:?}"
+            );
+        }
+        for bad in [".git.", ".git::$DATA", "GIT~1"] {
+            let err = sb.write_file(bad, "gitdir: elsewhere").unwrap_err();
+            assert!(
+                matches!(err, SandboxError::PathEscape(_)),
+                "expected PathEscape writing '{bad}', got {err:?}"
             );
         }
         assert!(sb.write_file("src/.gitignore", "x").is_ok());
@@ -1332,7 +1360,17 @@ mod tests {
         let abs = format!("{}\\notes.txt", wt.display());
         let r = sb.write_file(&abs, "x");
         assert!(r.is_ok(), "{abs}: {r:?}");
-        assert!(sb.write_file("GIT~1", "x").unwrap_err().is_refusal());
+        let canon_abs = format!("{}\\notes2.txt", sb.display_root.display());
+        let r2 = sb.write_file(&canon_abs, "y");
+        assert!(r2.is_ok(), "{canon_abs}: {r2:?}");
+        assert!(matches!(
+            sb.write_file("GIT~1", "x"),
+            Err(SandboxError::PathEscape(_))
+        ));
+        assert!(matches!(
+            sb.write_file(&format!("{}\\GIT~1", wt.display()), "x"),
+            Err(SandboxError::PathEscape(_))
+        ));
     }
 
     #[test]
