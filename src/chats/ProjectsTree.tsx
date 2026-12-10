@@ -87,6 +87,11 @@ export default function ProjectsTree({
       .finally(() => mine === request.current && setLoading(false));
   };
   useEffect(refresh, []);
+  // The core rescans after the hub creates a chat (T-011); show it.
+  useEffect(() => {
+    const off = api.onChatsChanged(refresh);
+    return () => void off.then((f) => f());
+  }, []);
 
   const selKey = selected ? chatKey(selected) : null;
   const folders = index?.folders ?? [];

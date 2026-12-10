@@ -2,6 +2,7 @@
 //! Code or Antigravity chat through its CLI and streams `chat-event`s to the chat view
 //! (`src/chats/api.ts`); `cancel_chat_run` stops it. One run per chat at a time. The
 //! chat's id and folder come from the hub's own index (`ChatsState`), never from the UI.
+//! `start_chat` and `list_models` (T-011) start a new chat in a folder the owner picked.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -14,8 +15,9 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use super::ChatsState;
 use super::model::{ChatSummary, Tool};
 use crate::extensions::roots::Roots;
+use crate::providers::antigravity::ModelFamily;
 use crate::providers::process::{self, CliCommand, Limits, LineParser};
-use crate::providers::{PermissionMode, ProviderEvent, antigravity, claude_cli};
+use crate::providers::{Effort, PermissionMode, ProviderEvent, antigravity, claude_cli};
 
 /// Longest prompt the hub sends (characters); far above anything typed by hand.
 const MAX_PROMPT: usize = 200_000;
@@ -23,11 +25,31 @@ const MAX_PROMPT: usize = 200_000;
 /// Why an Antigravity app chat can't be continued from the hub.
 pub const APP_CHAT: &str = "This chat was started in the Antigravity app, and the Antigravity CLI can only continue its own chats. Continue it in Antigravity.";
 
-/// Runs in flight, by run id.
+/// Claude Code's model aliases (always the newest of each) and how the picker names them.
+pub const CLAUDE_MODELS: [(&str, &str); 4] = [
+    ("fable", "Fable 5.2"),
+    ("opus", "Opus 5.5"),
+    ("sonnet", "Sonnet 5.5"),
+    ("haiku", "Haiku 5.5"),
+];
+
+/// Runs in flight, by run id, plus the Antigravity model list once read (T-011).
 #[derive(Default)]
 pub struct ChatRuns {
     runs: Mutex<HashMap<String, Run>>,
     next: AtomicU64,
+    agy_models: Mutex<Option<Vec<ModelFamily>>>,
+}
+
+/// What the new-chat model picker offers (T-011). Mirrors `ModelCatalog` in `api.ts`.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelCatalog {
+    pub claude: Vec<ModelFamily>,
+    pub claude_installed: bool,
+    pub antigravity: Vec<ModelFamily>,
+    /// Why Antigravity's list is empty (not installed, or `agy models` failed).
+    pub antigravity_error: Option<String>,
 }
 
 struct Run {
@@ -144,7 +166,7 @@ pub fn send_chat_message(
         .summary(tool, &id)
         .ok_or("This chat is no longer in the list. Refresh and try again.")?;
 
-    let mut map = runs.runs.lock().unwrap_or_else(|e| e.into_inner());
+    let map = runs.runs.lock().unwrap_or_else(|e| e.into_inner());
     if map.values().any(|r| r.tool == tool && r.chat_id == id) {
         return Err("This chat is still replying. Stop it or wait for it to finish.".into());
     }
@@ -152,6 +174,23 @@ pub fn send_chat_message(
         .then(|| find_claude(&chats.roots.home))
         .flatten();
     let (cmd, parser) = plan_run(&chats.roots, claude, &chat, &prompt, mode)?;
+    launch(&app, &runs, map, tool, id, cmd, parser, false)
+}
+
+/// Starts a planned run, records it as busy for its chat, and forwards its events as
+/// `chat-event`s. For a new chat (`chat_id` empty) the index is rescanned before the final
+/// event goes out, so the chat view's history reload and the sidebar both find the chat.
+#[allow(clippy::too_many_arguments)]
+fn launch(
+    app: &AppHandle,
+    runs: &ChatRuns,
+    mut map: std::sync::MutexGuard<'_, HashMap<String, Run>>,
+    tool: Tool,
+    chat_id: String,
+    cmd: CliCommand,
+    parser: LineParser,
+    new_chat: bool,
+) -> Result<String, String> {
     let task = process::start(cmd, parser, Limits::default())
         .map_err(|e| format!("Couldn't start {}: {e}.", tool.label()))?;
     let (events, cancel) = task.into_parts();
@@ -161,12 +200,13 @@ pub fn send_chat_message(
         run_id.clone(),
         Run {
             tool,
-            chat_id: id,
+            chat_id,
             cancel,
         },
     );
     drop(map);
 
+    let app = app.clone();
     let forward_id = run_id.clone();
     std::thread::spawn(move || {
         let free = || {
@@ -176,11 +216,19 @@ pub fn send_chat_message(
                 .unwrap_or_else(|e| e.into_inner())
                 .remove(&forward_id);
         };
+        let mut created = false;
         for event in events {
+            if let ProviderEvent::Started { session_id, .. } = &event {
+                created = new_chat && !session_id.is_empty();
+            }
             // Free the chat as soon as its reply ends, so a quick follow-up isn't refused
             // while the CLI spends its grace period exiting (that tree is still closed).
-            if event.is_terminal() {
+            let terminal = event.is_terminal();
+            if terminal {
                 free();
+                if created {
+                    app.state::<ChatsState>().list();
+                }
             }
             let _ = app.emit(
                 "chat-event",
@@ -189,11 +237,184 @@ pub fn send_chat_message(
                     event,
                 },
             );
+            if terminal && created {
+                let _ = app.emit("chats-changed", ());
+            }
         }
         // The stream closed: the process tree is gone (process::start ends the job).
         free();
     });
     Ok(run_id)
+}
+
+/// Reads `agy models` once (about 3 s, it asks Antigravity's servers) and keeps the result.
+fn agy_models(roots: &Roots, runs: &ChatRuns) -> Result<Vec<ModelFamily>, String> {
+    if let Some(m) = runs
+        .agy_models
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+    {
+        return Ok(m.clone());
+    }
+    let exe = roots.agy_exe();
+    if !exe.is_file() {
+        return Err("The Antigravity CLI isn't installed.".into());
+    }
+    let cmd = CliCommand {
+        program: exe,
+        args: vec!["models".into()],
+        cwd: roots.home.clone(),
+        stdin: Vec::new(),
+        env_remove: Vec::new(),
+    };
+    // Each line comes back as a text event; the run ends without a result, which is fine.
+    let parser: LineParser = Box::new(|l: &str| {
+        vec![ProviderEvent::TextDelta {
+            text: l.to_string(),
+        }]
+    });
+    let limits = Limits {
+        idle: std::time::Duration::from_secs(60),
+        grace: std::time::Duration::from_secs(5),
+    };
+    let task = process::start(cmd, parser, limits)
+        .map_err(|e| format!("Couldn't run agy models: {e}."))?;
+    let mut text = String::new();
+    for e in task.events.iter() {
+        if let ProviderEvent::TextDelta { text: t } = e {
+            text.push_str(&t);
+            text.push('\n');
+        }
+    }
+    let models = antigravity::parse_models(&text);
+    if models.is_empty() {
+        return Err(
+            "Antigravity didn't list any models. Check that you're signed in to it.".into(),
+        );
+    }
+    *runs.agy_models.lock().unwrap_or_else(|e| e.into_inner()) = Some(models.clone());
+    Ok(models)
+}
+
+/// The models the new-chat picker offers. Antigravity's come from its CLI.
+#[tauri::command(async)]
+pub fn list_models(chats: State<'_, ChatsState>, runs: State<'_, ChatRuns>) -> ModelCatalog {
+    let claude = CLAUDE_MODELS
+        .iter()
+        .map(|(id, label)| ModelFamily {
+            id: id.to_string(),
+            label: label.to_string(),
+            efforts: Effort::ALL.to_vec(),
+        })
+        .collect();
+    let (antigravity, antigravity_error) = match agy_models(&chats.roots, &runs) {
+        Ok(m) => (m, None),
+        Err(e) => (Vec::new(), Some(e)),
+    };
+    ModelCatalog {
+        claude,
+        claude_installed: find_claude(&chats.roots.home).is_some(),
+        antigravity,
+        antigravity_error,
+    }
+}
+
+/// Builds the run for a new chat. The folder is the owner's pick, so it must be an existing
+/// absolute folder; the model must be one the picker offered, so it can't be read as a flag.
+#[allow(clippy::too_many_arguments)]
+pub fn plan_new(
+    roots: &Roots,
+    claude_exe: Option<PathBuf>,
+    agy: &[ModelFamily],
+    tool: Tool,
+    model: &str,
+    effort: Option<Effort>,
+    folder: &str,
+    prompt: &str,
+    mode: PermissionMode,
+) -> Result<(CliCommand, LineParser), String> {
+    let cwd = PathBuf::from(folder);
+    if !cwd.is_absolute() || !cwd.is_dir() {
+        return Err("Pick a folder that exists for this chat.".into());
+    }
+    match tool {
+        Tool::ClaudeCode => {
+            if !CLAUDE_MODELS.iter().any(|(id, _)| *id == model) {
+                return Err("Pick a Claude Code model from the list.".into());
+            }
+            let exe = claude_exe.ok_or(
+                "Claude Code isn't installed where the hub can find it (claude.exe on PATH).",
+            )?;
+            let mut parser = claude_cli::Parser::default();
+            Ok((
+                claude_cli::new_command(exe, cwd, prompt, mode, model, effort),
+                Box::new(move |l: &str| parser.line(l)),
+            ))
+        }
+        Tool::Antigravity => {
+            let family = agy
+                .iter()
+                .find(|f| f.id == model)
+                .ok_or("Pick an Antigravity model from the list.")?;
+            let id = family
+                .model_id(effort)
+                .ok_or("Pick a thinking level this model offers.")?;
+            let mut parser = antigravity::Parser::default();
+            Ok((
+                antigravity::new_command(roots.agy_exe(), &id, cwd, prompt, mode),
+                Box::new(move |l: &str| parser.line(l)),
+            ))
+        }
+        other => Err(format!(
+            "Starting {} chats from the hub isn't supported yet.",
+            other.label()
+        )),
+    }
+}
+
+/// Starts a new chat in the tool's own CLI (T-011); returns the run id. The chat's id
+/// arrives in the run's `started` event.
+#[tauri::command(async)]
+#[allow(clippy::too_many_arguments)]
+pub fn start_chat(
+    app: AppHandle,
+    chats: State<'_, ChatsState>,
+    runs: State<'_, ChatRuns>,
+    tool: Tool,
+    model: String,
+    effort: Option<Effort>,
+    folder: String,
+    prompt: String,
+    mode: PermissionMode,
+) -> Result<String, String> {
+    if prompt.trim().is_empty() {
+        return Err("Type a message first.".into());
+    }
+    if prompt.chars().count() > MAX_PROMPT {
+        return Err("This message is too long to send.".into());
+    }
+    let agy = if tool == Tool::Antigravity {
+        agy_models(&chats.roots, &runs)?
+    } else {
+        Vec::new()
+    };
+    let claude = (tool == Tool::ClaudeCode)
+        .then(|| find_claude(&chats.roots.home))
+        .flatten();
+    let (cmd, parser) = plan_new(
+        &chats.roots,
+        claude,
+        &agy,
+        tool,
+        &model,
+        effort,
+        &folder,
+        &prompt,
+        mode,
+    )?;
+    let map = runs.runs.lock().unwrap_or_else(|e| e.into_inner());
+    launch(&app, &runs, map, tool, String::new(), cmd, parser, true)
 }
 
 /// Stops a run and everything it started. A run that already ended is not an error.
@@ -212,6 +433,72 @@ pub fn cancel_chat_run(runs: State<'_, ChatRuns>, run_id: String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn new_chats_check_folder_and_model() {
+        let home = tempfile::tempdir().unwrap();
+        let roots = Roots::new(home.path().to_path_buf());
+        let dir = home.path().display().to_string();
+        let exe = Some(PathBuf::from("claude.exe"));
+        let mode = PermissionMode::default();
+        let agy = vec![ModelFamily {
+            id: "gemini-4-neon".into(),
+            label: "Gemini 4 Neon".into(),
+            efforts: vec![Effort::Low, Effort::High],
+        }];
+        let plan = |tool, model: &str, effort, folder: &str| {
+            plan_new(
+                &roots,
+                exe.clone(),
+                &agy,
+                tool,
+                model,
+                effort,
+                folder,
+                "hi",
+                mode,
+            )
+            .map(|(c, _)| c)
+        };
+        let err = |r: Result<CliCommand, String>| r.err().unwrap_or_default();
+        assert!(err(plan(Tool::ClaudeCode, "opus", None, "relative")).contains("folder"));
+        assert!(
+            err(plan(
+                Tool::ClaudeCode,
+                "opus",
+                None,
+                &format!("{dir}\\gone")
+            ))
+            .contains("folder")
+        );
+        assert!(
+            err(plan(
+                Tool::ClaudeCode,
+                "--dangerously-skip-permissions",
+                None,
+                &dir
+            ))
+            .contains("model")
+        );
+        let c = plan(Tool::ClaudeCode, "sonnet", Some(Effort::Max), &dir).unwrap();
+        assert_eq!(c.cwd, home.path());
+        assert!(c.args.iter().any(|a| a == "sonnet") && c.args.iter().any(|a| a == "max"));
+        assert!(
+            err(plan(
+                Tool::Antigravity,
+                "gemini-4-neon",
+                Some(Effort::Max),
+                &dir
+            ))
+            .contains("thinking level")
+        );
+        assert!(
+            err(plan(Tool::Antigravity, "gemini-9", Some(Effort::Low), &dir)).contains("model")
+        );
+        let a = plan(Tool::Antigravity, "gemini-4-neon", Some(Effort::High), &dir).unwrap();
+        assert_eq!(a.args[0], "--model=gemini-4-neon-high");
+        assert!(plan(Tool::Codex, "x", None, &dir).is_err());
+    }
 
     fn chat(tool: Tool, folder: Option<&Path>) -> ChatSummary {
         ChatSummary {

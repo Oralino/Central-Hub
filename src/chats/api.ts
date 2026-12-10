@@ -15,6 +15,8 @@ export interface ChatSummary {
   folder: string | null;
   /** Last activity, Unix milliseconds */
   updatedMs: number;
+  /** UI only (T-011): a chat the hub just started, not yet in the index */
+  isNew?: boolean;
 }
 
 export interface ToolGroup {
@@ -93,7 +95,7 @@ export interface Usage {
 }
 
 export type ProviderEvent =
-  | { kind: "started"; model: string }
+  | { kind: "started"; model: string; session_id: string }
   | { kind: "text_delta"; text: string }
   | { kind: "tool_use"; tool: string; detail: string }
   | { kind: "refused"; tool: string; detail: string }
@@ -111,6 +113,37 @@ export interface ChatEvent {
 /** Starts a reply in a chat; resolves with the run id once the CLI is running. */
 export const sendChatMessage = (tool: ChatTool, id: string, prompt: string, mode: PermissionMode) =>
   invoke<string>("send_chat_message", { tool, id, prompt, mode });
+/** Thinking level for a new chat (T-011). */
+export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
+
+/** A model family the new-chat picker offers; `efforts` empty when it has no levels. */
+export interface ModelFamily {
+  id: string;
+  label: string;
+  efforts: Effort[];
+}
+
+export interface ModelCatalog {
+  claude: ModelFamily[];
+  claudeInstalled: boolean;
+  antigravity: ModelFamily[];
+  /** Why the Antigravity list is empty */
+  antigravityError: string | null;
+}
+
+/** Starts a new chat in a tool's CLI (T-011); the chat id arrives in the "started" event. */
+export const startChat = (tool: ChatTool, model: string, effort: Effort | null, folder: string, prompt: string, mode: PermissionMode) =>
+  invoke<string>("start_chat", { tool, model, effort, folder, prompt, mode });
+export const listModels = () => invoke<ModelCatalog>("list_models");
+/** Fires after the core rescanned chats because the hub created one. */
+export const onChatsChanged = (handler: () => void) => listen("chats-changed", () => handler());
+/** The system folder picker; null when the owner cancels. */
+export const pickFolder = async () => {
+  const { open } = await import("@tauri-apps/plugin-dialog");
+  const r = await open({ directory: true, title: "Folder for this chat" });
+  return typeof r === "string" ? r : null;
+};
+
 /** Stops a run and everything it started. */
 export const cancelChatRun = (runId: string) => invoke<void>("cancel_chat_run", { runId });
 /** Subscribes to every run's events; resolves with the unsubscribe function. */
