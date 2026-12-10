@@ -2,11 +2,11 @@
 
 A lightweight Windows desktop app for running a team of AI coding agents. Set up an agent roster, launch isolated build jobs where each worker runs in its own git worktree, review changes, and merge into a dedicated job branch.
 
-**Status:** Beta (`v0.1.0-beta.1`) for Windows 10/11 (x64). Core MVP features are implemented; build jobs currently use the built-in task driver while the LLM orchestrator is planned next.
+**Status:** Beta (`v0.1.0-beta.2`) for Windows 10/11 (x64). Core MVP features and the LLM orchestrator (raw model API and Claude Code CLI via ephemeral localhost MCP) are implemented.
 
 ## Download (Beta)
 
-Pre-built Windows x64 binaries are published on the [v0.1.0-beta.1 release page](https://github.com/Oralino/Central-Hub/releases/tag/v0.1.0-beta.1) (see all versions on [Releases](https://github.com/Oralino/Central-Hub/releases)):
+Pre-built Windows x64 binaries are published on the [v0.1.0-beta.2 release page](https://github.com/Oralino/Central-Hub/releases/tag/v0.1.0-beta.2) (see all versions on [Releases](https://github.com/Oralino/Central-Hub/releases)):
 
 - **`Central.Hub_0.1.0_x64-setup.exe`** — Windows x64 NSIS installer (recommended)
 - **`central-hub.exe`** — Standalone Windows x64 executable
@@ -15,7 +15,7 @@ Requires Windows 10/11 (x64) with Microsoft Edge WebView2 Runtime (preinstalled 
 
 ## Features
 
-- **Chats & Projects:** Import project folders and resume or start new Claude Code and Antigravity chats.
+- **Chats & Projects:** Import project folders (with scratchpad/temp folders hidden) and resume or start new Claude Code and Antigravity chats, including optional folderless chats and inline build job cards.
 - **Extensions Manager:** Inspect, toggle, edit, and back up MCP, skill, and agent configurations with masked secrets and diff previews.
 - **Agent Rosters:** Create and save team presets with an orchestrator row and worker rows by provider, model, effort, harness, and count.
 - **Build Jobs:** Each job gets its own `hub/job-<id>` branch and per-task git worktrees with a live task board, agent controls, and log stream.
