@@ -9,6 +9,7 @@ const handlers = new Set<(e: JobEvent) => void>();
 const emit = (e: JobEvent) => handlers.forEach((h) => h(e));
 
 let jobSeq = 42;
+const minutes = (n: number) => n * 60_000;
 
 const initialJob: Job = {
   id: "job-042",
@@ -27,7 +28,7 @@ const initialJob: Job = {
   },
   summary: null,
   error: null,
-  createdAt: Date.now() - 240_000,
+  createdAt: Date.now() - minutes(34),
   updatedAt: Date.now() - 5_000,
   agents: [
     {
@@ -108,8 +109,8 @@ const initialJob: Job = {
       reviewNote: null,
       mergedCommit: null,
       usage: {},
-      createdAt: Date.now() - 220_000,
-      updatedAt: Date.now() - 220_000,
+      createdAt: Date.now() - minutes(30),
+      updatedAt: Date.now() - minutes(30),
     },
     {
       id: "t-08",
@@ -124,8 +125,8 @@ const initialJob: Job = {
       reviewNote: null,
       mergedCommit: null,
       usage: {},
-      createdAt: Date.now() - 210_000,
-      updatedAt: Date.now() - 210_000,
+      createdAt: Date.now() - minutes(29),
+      updatedAt: Date.now() - minutes(29),
     },
     {
       id: "t-05",
@@ -140,7 +141,7 @@ const initialJob: Job = {
       reviewNote: null,
       mergedCommit: null,
       usage: { inputTokens: 24_000, outputTokens: 7_200 },
-      createdAt: Date.now() - 150_000,
+      createdAt: Date.now() - minutes(11),
       updatedAt: Date.now() - 10_000,
     },
     {
@@ -156,7 +157,7 @@ const initialJob: Job = {
       reviewNote: null,
       mergedCommit: null,
       usage: { inputTokens: 18_000, outputTokens: 5_100, apiCostUsd: 0.31 },
-      createdAt: Date.now() - 90_000,
+      createdAt: Date.now() - minutes(9),
       updatedAt: Date.now() - 8_000,
     },
     {
@@ -172,8 +173,8 @@ const initialJob: Job = {
       reviewNote: null,
       mergedCommit: null,
       usage: { inputTokens: 16_000, outputTokens: 5_300 },
-      createdAt: Date.now() - 180_000,
-      updatedAt: Date.now() - 25_000,
+      createdAt: Date.now() - minutes(26),
+      updatedAt: Date.now() - minutes(6),
     },
     {
       id: "t-01",
@@ -188,8 +189,8 @@ const initialJob: Job = {
       reviewNote: "Approved",
       mergedCommit: "c3e91a2",
       usage: { inputTokens: 14_000, outputTokens: 4_100 },
-      createdAt: Date.now() - 235_000,
-      updatedAt: Date.now() - 140_000,
+      createdAt: Date.now() - minutes(33),
+      updatedAt: Date.now() - minutes(22),
     },
     {
       id: "t-02",
@@ -204,8 +205,8 @@ const initialJob: Job = {
       reviewNote: "Approved",
       mergedCommit: "7b210f9",
       usage: { inputTokens: 11_000, outputTokens: 3_800 },
-      createdAt: Date.now() - 230_000,
-      updatedAt: Date.now() - 120_000,
+      createdAt: Date.now() - minutes(32),
+      updatedAt: Date.now() - minutes(18),
     },
     {
       id: "t-03",
@@ -220,13 +221,56 @@ const initialJob: Job = {
       reviewNote: "Approved",
       mergedCommit: "a84f2c1",
       usage: { inputTokens: 10_000, outputTokens: 2_800 },
-      createdAt: Date.now() - 225_000,
-      updatedAt: Date.now() - 95_000,
+      createdAt: Date.now() - minutes(21),
+      updatedAt: Date.now() - minutes(12),
     },
   ],
 };
 
-let jobs: Job[] = [structuredClone(initialJob)];
+// Finished jobs from earlier in the session, so the job list and its filters have content.
+function pastJob(
+  id: string,
+  title: string,
+  status: Job["status"],
+  endedMinutesAgo: number,
+  durationMinutes: number,
+  taskStatuses: Job["tasks"][number]["status"][],
+  apiCostUsd: number,
+): Job {
+  const endedAt = Date.now() - minutes(endedMinutesAgo);
+  const startedAt = endedAt - minutes(durationMinutes);
+  return {
+    ...structuredClone(initialJob),
+    id,
+    title,
+    goal: title,
+    jobBranch: `hub/${id}`,
+    status,
+    totalUsage: { inputTokens: 90_000, outputTokens: 21_000, apiCostUsd },
+    error: status === "failed" ? "Task t-03 failed its tests twice." : null,
+    summary: status === "completed" ? `${title}: merged into hub/${id}.` : null,
+    createdAt: startedAt,
+    updatedAt: endedAt,
+    agents: initialJob.agents.map((a) => ({ ...a, status: a.id === "orchestrator" ? "done" : "idle", currentTaskId: null })),
+    tasks: taskStatuses.map((taskStatus, i) => ({
+      ...structuredClone(initialJob.tasks[0]),
+      id: `t-0${i + 1}`,
+      title: `Step ${i + 1} of ${title.toLowerCase()}`,
+      status: taskStatus,
+      assigneeId: "a1",
+      createdAt: startedAt + minutes(i * 4),
+      updatedAt: startedAt + minutes(i * 4 + 3),
+    })),
+  };
+}
+
+let jobs: Job[] = [
+  structuredClone(initialJob),
+  pastJob("job-041", "Webhook retry tests", "completed", 120, 18, ["done", "done", "done"], 0.32),
+  pastJob("job-039", "Refactor auth middleware", "completed", 60 * 26, 41, ["done", "done", "done", "done", "done"], 11.4),
+  pastJob("job-037", "Migrate billing tables", "failed", 60 * 72, 22, ["done", "done", "failed", "queued"], 8.9),
+  pastJob("job-035", "Gym app onboarding flow", "completed", 60 * 120, 35, ["done", "done", "done", "done", "done", "done"], 9.75),
+];
 
 function cloneJob(job: Job): Job {
   return structuredClone(job);

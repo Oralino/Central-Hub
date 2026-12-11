@@ -225,3 +225,12 @@ body {
     animation: none;
   }
 }
+
+/* Diagonal stripes over a chart mark: work still running (Jobs timeline). */
+@utility bg-hatched {
+  background-image: repeating-linear-gradient(
+    135deg,
+    transparent 0 5px,
+    color-mix(in srgb, var(--bg) 35%, transparent) 5px 9px
+  );
+}
