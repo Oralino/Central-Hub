@@ -103,7 +103,7 @@ Window minimum 1000 x 640.
   - Level 3, chats: the 3 newest titles, then "Show more" (10 at a time, muted) and, once expanded, "Show less" back to 3 (T-022).
   - Open and closed folders and tool rows are remembered (`localStorage`). With nothing saved, the newest folder starts open. The selected chat gets `fill-selected`. Toggle rows carry `aria-expanded`.
 
-  The **Chats** heading (with a chevron that collapses the section, remembered) lists chats that have no folder, each with its provider dot. Read warnings show as small `warning` notes under the tree. The tree scrolls on its own; Settings pinned to the bottom. A chat whose job is running shows an `accent` dot. Projects remember open/closed state.
+  The **Chats** heading (with a chevron that collapses the section, remembered) lists chats that have no folder, each with its provider dot. Read warnings show as small `warning` notes under the tree. The tree scrolls on its own; Settings pinned to the bottom (it opens the Settings pop-up, not a view). A chat whose job is running shows an `accent` dot. Projects remember open/closed state.
 - **Sidebar width** (T-022, mockup approved 2026-12-11): a 6px `role="separator"` handle on the right edge; a 1px `accent` line on hover and while dragging (2px when keyboard-focused). 200 to 420px, double-click or Home resets to 240, arrow keys move 16px; remembered in `localStorage`.
 - **Main**: header bar 44px with breadcrumb `project / chat title` (project part in `text-muted`) and a `…` menu for project settings.
 - **Context panel** (`surface-side`, left hairline): only on chat screens. Shows the project's folder path and instruction files found; the job team (agents with status dot, current task) and the latest log lines while a job runs. Collapsible; collapses automatically below 1200px window width.
@@ -147,6 +147,12 @@ Preset picker and Add agent at the top. A table, one row per agent: role, provid
 
 ### Usage
 Period picker; tiles for tokens, API cost, and plan quota (per provider, as %); horizontal bars of tokens by provider in provider colours, with the amount and how it's paid (plan, quota, $ cost, local) on the right. Plan usage and billed cost are never added into one number.
+
+### Settings (pop-up, T-027, mockup approved by the owner 2026-12-11)
+Like Claude's settings: a card over the dimmed app (`bg/70` backdrop), not a page. 920 x 680px at most (shrinks with the window), `surface-overlay`, `border-strong`, `rounded-2xl`, `shadow-overlay`, `role="dialog"` with a focus trap.
+- Left (200px, `surface-sunk`, right hairline): "Settings" title, then NavItems for Appearance, Build-job workers, Job limits, Providers; "settings.json · Windows Credential Manager" in muted mono at the bottom.
+- Right: one section at a time, scrolling on its own, with its SectionHeader; a ghost X (Close settings) top right.
+- Opens from the sidebar's Settings row and Ctrl+, (on Appearance), and from Jobs' limit links (on Job limits). Closes with Esc, the X or a click on the backdrop. Changes save as they are made, so there is no Save button.
 
 ### Extensions (T-005)
 Approved from mockup v2 (layout) and the preview-dialog and add/edit-form mockups (owner, 2026-12-09). No context panel on this screen.

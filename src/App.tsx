@@ -13,7 +13,7 @@ import { isOrchestratorAgent, type RosterPreset } from "./roster/api";
 import { api as chatsApi } from "./chats/client";
 import RosterView from "./roster/RosterView";
 import UsageView from "./usage/UsageView";
-import SettingsView from "./settings/SettingsView";
+import SettingsView, { type SettingsSection } from "./settings/SettingsView";
 import { api as settingsApi } from "./settings/client";
 import { applyTheme } from "./theme";
 import type { ChatSummary } from "./chats/api";
@@ -48,6 +48,8 @@ function rosterToOption(r: RosterPreset): RosterPresetOption {
 export default function App() {
   const [view, setView] = useState<View>("chat");
   const [sidebarWidth, setSidebarWidth] = useSidebarWidth();
+  // Settings is a pop-up over the current view (T-027); null when closed.
+  const [settingsSection, setSettingsSection] = useState<SettingsSection | null>(null);
   // The imported chat open in the chat view (T-009); null is a new hub chat.
   const [chat, setChat] = useState<ChatSummary | null>(null);
   // A new chat (T-011) starts in the folder of the chat the owner was last in.
@@ -84,15 +86,15 @@ export default function App() {
         setView("chat");
       } else if (e.key === ",") {
         e.preventDefault();
-        setView("settings");
+        setSettingsSection((open) => open ?? "appearance");
       }
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  // Theme on start; job limits again on each visit to Jobs (they change in Settings).
-  const refreshSettings = view === "jobs";
+  // Theme on start; job limits again on each visit to Jobs and when Settings closes over it.
+  const refreshSettings = view === "jobs" && settingsSection === null;
   useEffect(() => {
     let alive = true;
     settingsApi
@@ -143,6 +145,8 @@ export default function App() {
         runningJobsCount={runningJobsCount}
         width={sidebarWidth}
         onWidth={setSidebarWidth}
+        settingsOpen={settingsSection !== null}
+        onOpenSettings={() => setSettingsSection("appearance")}
       />
       {/* Jobs stays mounted (hidden) so its logs, live listener and the sidebar's running
           count survive switching tabs; `contents` keeps it a direct grid cell when shown. */}
@@ -152,7 +156,7 @@ export default function App() {
           rosters={rosters}
           projectFolders={projectFolders}
           limitConfig={limitConfig}
-          onOpenSettings={() => setView("settings")}
+          onOpenSettings={() => setSettingsSection("limits")}
           onRunningCountChange={setRunningJobsCount}
           onJobsChange={setJobs}
           visible={view === "jobs"}
@@ -184,10 +188,15 @@ export default function App() {
         <RosterView />
       ) : view === "extensions" ? (
         <ExtensionsView />
-      ) : view === "usage" ? (
-        <UsageView />
       ) : (
-        <SettingsView onThemeChange={applyTheme} />
+        <UsageView />
+      )}
+      {settingsSection && (
+        <SettingsView
+          onThemeChange={applyTheme}
+          initialSection={settingsSection}
+          onClose={() => setSettingsSection(null)}
+        />
       )}
     </div>
   );

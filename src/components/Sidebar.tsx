@@ -6,7 +6,7 @@ import { Badge, Button, Kbd, NavItem, StatusDot, Wordmark } from "../ui";
 // Left sidebar (DESIGN.md v2 "Layout", mockups/02-chat.png): logo, new chat, nav, projects with
 // their chats, loose chats, settings. Projects and chats come from other tools' history
 // (ProjectsTree, T-009). Its width is set by dragging the right edge (SidebarResizer, T-022).
-export type View = "chat" | "jobs" | "roster" | "extensions" | "usage" | "settings";
+export type View = "chat" | "jobs" | "roster" | "extensions" | "usage";
 
 export default function Sidebar({
   view,
@@ -16,6 +16,8 @@ export default function Sidebar({
   runningJobsCount = 0,
   width,
   onWidth,
+  settingsOpen = false,
+  onOpenSettings,
 }: {
   view: View;
   onView: (v: View) => void;
@@ -24,6 +26,9 @@ export default function Sidebar({
   runningJobsCount?: number;
   width: number;
   onWidth: (w: number) => void;
+  /** Settings is a pop-up (T-027), not a view. */
+  settingsOpen?: boolean;
+  onOpenSettings: () => void;
 }) {
   return (
     <nav
@@ -80,8 +85,8 @@ export default function Sidebar({
         <NavItem
           icon="settings"
           label="Settings"
-          current={view === "settings"}
-          onClick={() => onView("settings")}
+          current={settingsOpen}
+          onClick={onOpenSettings}
           badge={<Kbd>ctrl ,</Kbd>}
         />
       </div>
