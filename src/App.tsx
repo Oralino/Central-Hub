@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import Sidebar, { type View } from "./components/Sidebar";
+import { useSidebarWidth } from "./components/SidebarResizer";
 import ChatView from "./components/ChatView";
 import ContextPanel, { ChatContext } from "./components/ContextPanel";
 import { HomeSidePanel } from "./home/HomeSidePanel";
@@ -42,10 +43,11 @@ function rosterToOption(r: RosterPreset): RosterPresetOption {
   };
 }
 
-// App shell from DESIGN.md "Layout": sidebar 240px | main | context panel 260px.
+// App shell from DESIGN.md "Layout": sidebar (240px, resizable 200 to 420, T-022) | main | context panel.
 // The context panel hides below 1200px window width and on non-chat views.
 export default function App() {
   const [view, setView] = useState<View>("chat");
+  const [sidebarWidth, setSidebarWidth] = useSidebarWidth();
   // The imported chat open in the chat view (T-009); null is a new hub chat.
   const [chat, setChat] = useState<ChatSummary | null>(null);
   // A new chat (T-011) starts in the folder of the chat the owner was last in.
@@ -126,11 +128,22 @@ export default function App() {
 
   const cols =
     view === "chat"
-      ? "grid-cols-[240px_minmax(0,1fr)] min-[1200px]:grid-cols-[240px_minmax(0,1fr)_300px]"
-      : "grid-cols-[240px_minmax(0,1fr)]";
+      ? "grid-cols-[var(--sidebar-w)_minmax(0,1fr)] min-[1200px]:grid-cols-[var(--sidebar-w)_minmax(0,1fr)_300px]"
+      : "grid-cols-[var(--sidebar-w)_minmax(0,1fr)]";
   return (
-    <div className={`grid h-full grid-rows-1 bg-bg text-text ${cols}`}>
-      <Sidebar view={view} onView={setView} selected={chat} onSelect={setChat} runningJobsCount={runningJobsCount} />
+    <div
+      className={`grid h-full grid-rows-1 bg-bg text-text ${cols}`}
+      style={{ "--sidebar-w": `${sidebarWidth}px` } as CSSProperties}
+    >
+      <Sidebar
+        view={view}
+        onView={setView}
+        selected={chat}
+        onSelect={setChat}
+        runningJobsCount={runningJobsCount}
+        width={sidebarWidth}
+        onWidth={setSidebarWidth}
+      />
       {/* Jobs stays mounted (hidden) so its logs, live listener and the sidebar's running
           count survive switching tabs; `contents` keeps it a direct grid cell when shown. */}
       <div className={view === "jobs" ? "contents" : "hidden"}>
