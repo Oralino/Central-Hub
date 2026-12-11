@@ -15,12 +15,13 @@ Requires Windows 10/11 (x64) with Microsoft Edge WebView2 Runtime (preinstalled 
 
 ## Features
 
-- **Chats & Projects:** Import project folders (with scratchpad/temp folders hidden) and resume or start new Claude Code and Antigravity chats, including optional folderless chats and inline build job cards.
+- **Chats & Projects:** Import project folders (with scratchpad/temp folders hidden) and resume or start new Claude Code and Antigravity chats, including optional folderless chats and inline build job cards. Chat with local and API models too, either through Claude Code's tools or as plain chats the hub saves itself, with a "This computer" card that shows free memory and loads or unloads local models.
 - **Extensions Manager:** Inspect, toggle, edit, and back up MCP, skill, and agent configurations with masked secrets and diff previews.
 - **Agent Rosters:** Create and save team presets with an orchestrator row and worker rows by provider, model, effort, harness, and count.
 - **Build Jobs:** Each job gets its own `hub/job-<id>` branch and per-task git worktrees with a live task board, agent controls, and log stream.
 - **Usage & Limits:** SQLite usage ledger per job, agent, and chat; Claude Code and Antigravity quotas; and optional cost, token, and max-runtime limits.
-- **Providers & Settings:** Supports Claude Code CLI, Antigravity CLI, Anthropic API (keys stored in Windows Credential Manager), Ollama (with configurable context window), Strata, and FreeLLMAPI; worker permission mode (`file edits only` default, `Full access` opt-in) and theme selection. Detects Codex CLI (OpenAI/Codex workers deferred).
+- **Providers & Settings:** Supports Claude Code CLI, Antigravity CLI, Anthropic and OpenAI APIs (keys stored in Windows Credential Manager), Ollama (with configurable context window), Strata (the hub can start and stop its models), and FreeLLMAPI; worker permission mode (`file edits only` default, `Full access` opt-in). Detects Codex CLI (OpenAI/Codex workers deferred).
+- **Design:** the Telemetry design system (dark by default, light, warm dark and Charcoal themes) and custom themes with an image, GIF or video background.
 
 ## Stack
 
