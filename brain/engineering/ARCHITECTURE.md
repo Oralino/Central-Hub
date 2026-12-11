@@ -1,6 +1,6 @@
 # Architecture
 
-Owns: stack, layout, modules, data flow, platform facts, known limits. What it must do: [REQUIREMENTS.md](../product/REQUIREMENTS.md). Why each part is built this way: [WALKTHROUGH.md](WALKTHROUGH.md).
+Owns: stack, layout, modules, data flow, platform facts, known limits. What it must do: [REQUIREMENTS.md](../product/REQUIREMENTS.md). Why each part is built this way: the Decision section of each ticket in [tickets/](../work/tickets/).
 
 Status: scaffolded (T-001). Built: layout shell (`src/`), design tokens, the provider event contract and mock provider (`src-tauri/src/providers/`), the Extensions tab (T-005: `src-tauri/src/extensions/`, `src/extensions/`), and the sidebar's imported projects and chats (T-009: `src-tauri/src/chats/`, `src/chats/`), which can be continued from the hub (T-010) or started fresh as new Claude Code and Antigravity chats (T-011). Other modules are placeholders. Update this file as code lands.
 
