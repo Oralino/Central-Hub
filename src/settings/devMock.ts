@@ -15,6 +15,7 @@ let mockSettings: AppSettings = {
   workerPermissions: "acceptEdits",
   workerMaxMinutes: null,
   ollamaContextTokens: null,
+  strataIdleMinutes: 15,
   customThemes: [],
   activeCustomTheme: null,
 };
@@ -120,6 +121,7 @@ export async function saveSettings(settings: AppSettings): Promise<AppSettings> 
     workerPermissions: settings.workerPermissions,
     workerMaxMinutes: settings.workerMaxMinutes,
     ollamaContextTokens: settings.ollamaContextTokens,
+    strataIdleMinutes: settings.strataIdleMinutes,
     customThemes: settings.customThemes.map((t) => ({ ...t, areas: { ...t.areas } })),
     activeCustomTheme: settings.activeCustomTheme,
   };

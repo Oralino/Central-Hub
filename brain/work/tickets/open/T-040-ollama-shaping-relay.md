@@ -23,7 +23,7 @@ Claude Code pointed straight at Ollama (T-034) fails on Qwen models. The chat te
 - **Rejected:** changing the owner's mod (it only shapes its own routed agents, and the hub's sessions are marked as launcher sessions so it leaves them alone); patching Ollama.
 
 ## Changes
-- Planned: `src-tauri/src/providers/ollama_relay.rs` (server, shaping, tests with recorded Claude Code bodies), `claude_backend.rs` (Ollama base URL is the relay), `chats/runs.rs` (engines), `ARCHITECTURE.md`, `WALKTHROUGH.md`.
+- Planned: `src-tauri/src/providers/ollama_relay.rs` (server, shaping, tests with recorded Claude Code bodies), `claude_backend.rs` (Ollama base URL is the relay), `chats/runs.rs` (engines), `ARCHITECTURE.md`.
 
 ## Verification
 - Planned: unit tests on shaping (fixtures from a real Claude Code request, with no secrets); the T-034 real test on `qwen38-27b-64k` returns the secret word, then a Continue; streaming arrives token by token; stopping a chat closes the relay's upstream request; `code-reviewer` and `qa-checker`.

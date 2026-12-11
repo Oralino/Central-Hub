@@ -3,27 +3,40 @@ import type { ReactNode } from "react";
 import { Icon } from "./icons";
 
 // The bare switch control. Use it alone with `aria-label` when the row already shows the label.
+// `status` (T-041) is for a switch that shows something's state rather than a setting: on is
+// success green, and `busy` (loading or unloading) is accent blue and can't be clicked; the
+// caller shows the progress in words beside it.
 export function Toggle({
   checked,
   onChange,
   disabled,
+  status,
+  busy,
   ...rest
 }: {
   checked: boolean;
   onChange: (v: boolean) => void;
   disabled?: boolean;
+  status?: boolean;
+  busy?: boolean;
   "aria-label"?: string;
+  title?: string;
 }) {
+  const on = status ? "border-success bg-success" : "border-primary bg-primary";
   return (
     <button
       type="button"
       role="switch"
       aria-checked={checked}
+      aria-busy={busy || undefined}
       aria-label={rest["aria-label"]}
-      disabled={disabled}
+      title={rest.title}
+      disabled={disabled || busy}
       onClick={() => onChange(!checked)}
-      className={`relative h-[18px] w-8 shrink-0 rounded-full border transition-colors duration-[120ms] disabled:opacity-50 ${
-        checked ? "border-primary bg-primary" : "border-line-strong bg-surface-raised"
+      className={`relative h-[18px] w-8 shrink-0 rounded-full border transition-colors duration-[120ms] ${
+        busy
+          ? "cursor-progress border-accent bg-accent"
+          : `disabled:opacity-50 ${checked ? on : "border-line-strong bg-surface-raised"}`
       }`}
     >
       <span

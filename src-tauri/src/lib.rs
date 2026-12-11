@@ -10,6 +10,7 @@ mod memory;
 pub mod orchestrator;
 pub mod providers;
 pub mod store;
+pub mod system;
 pub mod usage;
 pub mod workspace;
 
@@ -30,6 +31,20 @@ pub fn run() {
                 data_dir.clone(),
             ));
             app.manage(store::StoreState::new(data_dir.clone()));
+            // Strata models the hub starts (T-038): stop what a crash left running, then
+            // watch the idle time.
+            app.manage(providers::strata_runtime::StrataRuntime::new(
+                data_dir.clone(),
+            ));
+            {
+                let handle = app.handle().clone();
+                std::thread::spawn(move || {
+                    handle
+                        .state::<providers::strata_runtime::StrataRuntime>()
+                        .clean_up_leftovers();
+                });
+                providers::strata_runtime::StrataRuntime::watch_idle(app.handle().clone());
+            }
             app.manage(usage::UsageState::new(roots.clone(), data_dir.clone()));
             let jobs = orchestrator::OrchestratorState::new(roots.clone(), data_dir);
             // Real workers (T-012): Claude Code, Antigravity and the raw-model providers.
@@ -116,6 +131,14 @@ pub fn run() {
             usage::get_provider_quotas,
             usage::check_claude_quota,
             providers::provider_statuses,
+            system::system_memory,
+            system::model_memory_need,
+            system::ollama_loaded,
+            system::ollama_set_loaded,
+            providers::strata_runtime::strata_models,
+            providers::strata_runtime::strata_runs,
+            providers::strata_runtime::strata_load,
+            providers::strata_runtime::strata_stop,
             providers::credentials::set_provider_key,
             providers::credentials::delete_provider_key,
         ])

@@ -19,6 +19,7 @@ import {
   SectionHeader,
   Segmented,
   Toggle,
+  inputClass,
   useToast,
   type IconName,
 } from "../ui";
@@ -288,6 +289,7 @@ export default function SettingsView({
     workerPermissions: "acceptEdits",
     workerMaxMinutes: null,
     ollamaContextTokens: null,
+    strataIdleMinutes: 15,
     customThemes: [],
     activeCustomTheme: null,
   });
@@ -1110,37 +1112,64 @@ export default function SettingsView({
 
                       if (canon === "strata") {
                         return (
-                          <div key={canon} className="flex items-start justify-between gap-4 p-3.5">
-                            <div className="space-y-1">
-                              <div className="flex items-center gap-2">
-                                <ProviderChip provider="strata">Strata</ProviderChip>
-                                <span
-                                  className={`inline-flex items-center gap-1.5 text-[12px] ${status.available ? "text-text-secondary" : "text-text-muted"}`}
-                                >
+                          <div key={canon} className="space-y-3 p-3.5">
+                            <div className="flex items-start justify-between gap-4">
+                              <div className="space-y-1">
+                                <div className="flex items-center gap-2">
+                                  <ProviderChip provider="strata">Strata</ProviderChip>
                                   <span
-                                    className={`size-[7px] rounded-full ${status.available ? "bg-success" : "bg-text-muted"}`}
-                                  />
-                                  {status.available ? "Running" : "Server stopped"}
-                                </span>
+                                    className={`inline-flex items-center gap-1.5 text-[12px] ${status.available ? "text-text-secondary" : "text-text-muted"}`}
+                                  >
+                                    <span
+                                      className={`size-[7px] rounded-full ${status.available ? "bg-success" : "bg-text-muted"}`}
+                                    />
+                                    {status.available ? "Running" : "Server stopped"}
+                                  </span>
+                                </div>
+                                <div className="text-[11px] text-text-muted">
+                                  Endpoint:{" "}
+                                  <span className="font-mono text-text-secondary">
+                                    {status.detail ?? "http://127.0.0.1:8080"}
+                                  </span>{" "}
+                                  · Reads <span className="font-mono">strata connect claude-code --output json</span>{" "}
+                                  (read-only)
+                                  {status.models.length > 0 && (
+                                    <>
+                                      {" "}
+                                      · Models: <span className="font-mono">{status.models.join(", ")}</span>
+                                    </>
+                                  )}
+                                </div>
                               </div>
-                              <div className="text-[11px] text-text-muted">
-                                Endpoint:{" "}
-                                <span className="font-mono text-text-secondary">
-                                  {status.detail ?? "http://127.0.0.1:8080"}
-                                </span>{" "}
-                                · Reads <span className="font-mono">strata connect claude-code --output json</span>{" "}
-                                (read-only)
-                                {status.models.length > 0 && (
-                                  <>
-                                    {" "}
-                                    · Models: <span className="font-mono">{status.models.join(", ")}</span>
-                                  </>
-                                )}
-                              </div>
+                              <Button size="sm" onClick={handleProbeStrata}>
+                                Probe Strata
+                              </Button>
                             </div>
-                            <Button size="sm" onClick={handleProbeStrata}>
-                              Probe Strata
-                            </Button>
+                            <div className="flex items-center justify-between gap-4">
+                              <label htmlFor="strata-idle" className="text-[12px] text-text-secondary">
+                                Stop a model the hub started after
+                              </label>
+                              <select
+                                id="strata-idle"
+                                className={`${inputClass({ size: "sm" })} w-32`}
+                                value={
+                                  settings.strataIdleMinutes === null ? "never" : String(settings.strataIdleMinutes)
+                                }
+                                disabled={savingSettings}
+                                onChange={(e) =>
+                                  persistSettings({
+                                    ...settings,
+                                    strataIdleMinutes: e.target.value === "never" ? null : Number(e.target.value),
+                                  })
+                                }
+                              >
+                                <option value="5">5 min</option>
+                                <option value="15">15 min</option>
+                                <option value="30">30 min</option>
+                                <option value="60">60 min</option>
+                                <option value="never">Never</option>
+                              </select>
+                            </div>
                           </div>
                         );
                       }

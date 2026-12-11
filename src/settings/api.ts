@@ -52,6 +52,8 @@ export interface AppSettings {
   workerMaxMinutes: number | null;
   /** Context window (tokens) for hub workers on Ollama; null = Ollama's own default. */
   ollamaContextTokens: number | null;
+  /** Minutes with no chat reply before a Strata model the hub started is stopped (T-038); null is Never */
+  strataIdleMinutes: number | null;
   /** Saved custom themes (T-030). */
   customThemes: CustomTheme[];
   /** Id of the theme in use when `theme` is "custom". */

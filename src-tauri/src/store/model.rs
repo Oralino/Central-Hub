@@ -114,6 +114,10 @@ pub struct AppSettings {
     /// ignores, so long tool loops don't silently lose their early messages.
     #[serde(default)]
     pub ollama_context_tokens: Option<u32>,
+    /// Minutes with no chat reply before a Strata model the hub started is stopped (T-038);
+    /// `null` is Never. Default 15.
+    #[serde(default)]
+    pub strata_idle_minutes: StrataIdleMinutes,
     /// Saved custom themes (T-030).
     #[serde(default)]
     pub custom_themes: Vec<CustomTheme>,
@@ -247,6 +251,21 @@ fn validate_custom_themes(settings: &AppSettings) -> Result<(), String> {
     }
     Ok(())
 }
+
+/// `AppSettings::strata_idle_minutes` (T-038): one of `STRATA_IDLE_CHOICES`, or `None` for
+/// Never. Its own type so a settings file without the field gets 15, not Never.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct StrataIdleMinutes(pub Option<u32>);
+
+impl Default for StrataIdleMinutes {
+    fn default() -> Self {
+        Self(Some(15))
+    }
+}
+
+/// The idle times Settings offers for Strata models the hub started.
+pub const STRATA_IDLE_CHOICES: [u32; 4] = [5, 15, 30, 60];
 
 /// Bounds for `AppSettings::ollama_context_tokens`.
 pub const MIN_OLLAMA_CONTEXT: u32 = 2_048;
@@ -507,6 +526,11 @@ pub fn validate_settings(settings: &AppSettings) -> Result<(), String> {
         return Err(format!(
             "Ollama context window must be between {MIN_OLLAMA_CONTEXT} and {MAX_OLLAMA_CONTEXT} tokens."
         ));
+    }
+    if let Some(m) = settings.strata_idle_minutes.0
+        && !STRATA_IDLE_CHOICES.contains(&m)
+    {
+        return Err("Strata idle stop must be 5, 15, 30 or 60 minutes, or Never.".into());
     }
     validate_custom_themes(settings)
 }

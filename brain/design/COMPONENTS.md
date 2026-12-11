@@ -223,7 +223,7 @@ A thin bar for a quantity against a limit: budget, context window, quota, steps.
 
 #### Props
 ```ts
-type MeterProps = { value: number; max: number; label: string; format?: (v: number, max: number) => string }  // turns warning at 80%, danger at 100%
+type MeterProps = { value: number; max: number; label?: string; format?: (v: number, max: number) => string; ariaLabel?: string }  // turns warning at 80%, danger at 100%; ariaLabel names a bar whose text sits elsewhere (T-039)
 type StepMeterProps = { steps: ("done" | "current" | "todo")[] }
 ```
 

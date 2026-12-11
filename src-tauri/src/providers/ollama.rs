@@ -280,6 +280,85 @@ impl Provider for OllamaProvider {
     }
 }
 
+/// True when `name` from Ollama's lists is `model` as the hub shows it: the sidebar and the
+/// picker drop ":latest" (`ChatBackend::label`), so both forms match.
+pub fn same_model(name: &str, model: &str) -> bool {
+    name == model || name.strip_suffix(":latest") == Some(model)
+}
+
+/// The names of the models Ollama has in memory, from `GET /api/ps` (T-041).
+pub fn parse_ps(body: &str) -> Result<Vec<String>, String> {
+    let v: Value = serde_json::from_str(body)
+        .map_err(|_| "Ollama's loaded-model list couldn't be read.".to_string())?;
+    Ok(v.get("models")
+        .and_then(Value::as_array)
+        .map(|list| {
+            list.iter()
+                .filter_map(|m| m.get("name").and_then(Value::as_str).map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default())
+}
+
+/// Whether Ollama has `model` in memory now. Called by `system::ollama_loaded` every 2 s
+/// while the This computer card shows.
+pub fn is_loaded(base_url: &str, model: &str, timeout: Duration) -> Result<bool, String> {
+    let (status, body) = get_json(&format!("{base_url}/api/ps"), &[], timeout)?;
+    if !(200..=299).contains(&status) {
+        return Err(format!("Ollama answered {status}."));
+    }
+    Ok(parse_ps(&String::from_utf8_lossy(&body))?
+        .iter()
+        .any(|n| same_model(n, model)))
+}
+
+/// The `/api/generate` body that loads (`load`) or unloads a model without generating
+/// anything. Loading leaves `keep_alive` unset, so Ollama unloads it after its own idle time
+/// (5 min by default; owner decision, T-041); unloading sends 0, which frees it at once.
+pub fn load_body(model: &str, load: bool) -> Value {
+    if load {
+        json!({ "model": model, "stream": false })
+    } else {
+        json!({ "model": model, "keep_alive": 0, "stream": false })
+    }
+}
+
+/// Loads or unloads `model` through `POST /api/generate` with no prompt and returns when
+/// Ollama has done it. Called by `system::ollama_set_loaded` (the card's switch, T-041).
+pub fn set_loaded(
+    base_url: &str,
+    model: &str,
+    load: bool,
+    timeout: Duration,
+) -> Result<(), String> {
+    let body = load_body(model, load).to_string().into_bytes();
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let slot = Arc::new(CancelSlot::default());
+    let mut error: Option<String> = None;
+    let outcome = stream_lines(
+        "POST",
+        &format!("{base_url}/api/generate"),
+        &[("content-type", "application/json")],
+        Some(&body),
+        &cancelled,
+        &slot,
+        timeout,
+        &mut |line| {
+            if let Ok(v) = serde_json::from_str::<Value>(line)
+                && let Some(e) = v.get("error").and_then(Value::as_str)
+            {
+                error = Some(e.to_string());
+            }
+            true
+        },
+    );
+    match (outcome, error) {
+        (_, Some(e)) => Err(format!("Ollama: {e}")),
+        (Ok(_), None) => Ok(()),
+        (Err(e), None) => Err(shorten(&e, 300)),
+    }
+}
+
 /// Pure NDJSON line parser for Ollama's `/api/chat` stream.
 #[derive(Debug, Default)]
 pub struct OllamaChatParser {
@@ -369,6 +448,27 @@ impl OllamaChatParser {
 mod tests {
     use super::*;
     use std::net::TcpListener;
+
+    #[test]
+    fn reads_loaded_models_and_matches_latest() {
+        let body = r#"{"models":[{"name":"qwen38-27b-64k:latest","size_vram":14238508645}]}"#;
+        let names = parse_ps(body).unwrap();
+        assert_eq!(names, ["qwen38-27b-64k:latest"]);
+        assert!(same_model(&names[0], "qwen38-27b-64k"));
+        assert!(same_model(&names[0], "qwen38-27b-64k:latest"));
+        assert!(!same_model(&names[0], "qwen38-27b"));
+        assert_eq!(parse_ps(r#"{"models":[]}"#).unwrap(), Vec::<String>::new());
+        assert!(parse_ps("not json").is_err());
+    }
+
+    #[test]
+    fn load_leaves_ollamas_idle_time_and_unload_frees_at_once() {
+        let load = load_body("m", true);
+        assert!(load.get("keep_alive").is_none());
+        assert_eq!(load["model"], "m");
+        assert_eq!(load_body("m", false)["keep_alive"], 0);
+        assert!(load.get("prompt").is_none());
+    }
 
     #[test]
     fn parses_version_and_tags_fixtures() {
