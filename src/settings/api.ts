@@ -3,7 +3,7 @@
 // are never returned by Rust; only masked suffixes cross back to the UI.
 import { invoke } from "@tauri-apps/api/core";
 
-export type ThemePreference = "system" | "light" | "dark";
+export type ThemePreference = "system" | "light" | "dark" | "warm";
 export type ProviderKind = "cli" | "api" | "local";
 /** What build-job workers may do without asking; `fullAccess` is opt-in. */
 export type WorkerPermissions = "acceptEdits" | "fullAccess";

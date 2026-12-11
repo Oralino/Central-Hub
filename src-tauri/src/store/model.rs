@@ -54,6 +54,8 @@ pub enum ThemeMode {
     Light,
     #[default]
     Dark,
+    /// Softer dark with warm grays (T-028); the UI applies it on top of dark.
+    Warm,
 }
 
 /// One agent entry inside a roster preset.

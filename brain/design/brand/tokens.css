@@ -85,6 +85,47 @@
   --shadow-live: 0 0 0 3px rgba(59,158,255,0.18);
 }
 
+/* Warm dark (T-028): a softer dark, applied together with .dark. From tokens.json "warm". */
+.dark.warm {
+  --bg: #262624;
+  --surface-sunk: #1f1e1d;
+  --surface-card: #30302e;
+  --surface-raised: #3a3936;
+  --surface-overlay: #30302e;
+  --line: #3a3936;
+  --line-strong: #4a4945;
+  --text: #faf9f5;
+  --text-secondary: #c2c0b6;
+  --text-tertiary: #a6a39a;
+  --text-muted: #9c9a92;
+  --primary: #faf9f5;
+  --on-primary: #1f1e1d;
+  --accent: #d97757;
+  --accent-tint: rgba(217, 119, 87, 0.14);
+  --success: #5cb87a;
+  --success-tint: rgba(92, 184, 122, 0.14);
+  --warning: #e3a84a;
+  --warning-tint: rgba(227, 168, 74, 0.14);
+  --danger: #ef7a6b;
+  --danger-tint: rgba(239, 122, 107, 0.12);
+  --provider-claude: #c96442;
+  --provider-ollama: #3bafa0;
+  --provider-antigravity: #9a84f0;
+  --provider-freellm: #8bb33a;
+  --provider-strata: #db5d97;
+  --provider-codex: #a6a39a;
+  --chart-input: #5b5a56;
+  --chart-grid: #353432;
+  --heat-0: #2c2b29;
+  --heat-1: #403f3c;
+  --heat-2: #5f5d58;
+  --heat-3: #9c9a92;
+  --heat-4: #eeece5;
+  --shadow-overlay: 0 12px 32px rgba(0, 0, 0, 0.45);
+  --shadow-focus: 0 0 0 3px rgba(217, 119, 87, 0.3);
+  --shadow-live: 0 0 0 3px rgba(217, 119, 87, 0.2);
+}
+
 /* Theme-independent scales */
 :root {
   --space-1: 4px;

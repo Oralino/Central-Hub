@@ -56,6 +56,7 @@ const THEME_OPTIONS: { value: ThemePreference; label: string }[] = [
   { value: "system", label: "System" },
   { value: "light", label: "Light" },
   { value: "dark", label: "Dark" },
+  { value: "warm", label: "Warm dark" },
 ];
 
 type CanonicalProviderId =
@@ -632,7 +633,8 @@ export default function SettingsView({ onThemeChange, onClose, initialSection = 
                     <div>
                       <div className="text-[13px] text-text">Theme</div>
                       <div className="text-[11px] text-text-muted">
-                        Dark by default. System follows the Windows light or dark setting.
+                        Dark by default. Warm dark is a softer dark with warm grays. System follows the Windows light or
+                        dark setting.
                       </div>
                     </div>
                     <Segmented

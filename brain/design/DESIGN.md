@@ -19,6 +19,8 @@ Three rules carry the look:
 ## Theme
 Dark is the product and the default; light follows the same rules for owners who pick it, docs and exports. The theme switch keeps v1's mechanism (`dark` class on `<html>` from `src/theme.ts`) but the default becomes dark, with "Follow Windows" and "Light" in Settings. Set `color-scheme: dark` (or `light`) on the root so WebView2 draws matching scrollbars and form controls.
 
+**Warm dark** (T-028, mockup approved by the owner 2026-12-11) is a fourth choice for owners who find pure black too dark: warm charcoal surfaces (`bg` #262624, sidebar #1f1e1d, cards #30302e), cream text (#faf9f5) and a clay `accent` (#d97757). It is the `dark` class plus `warm`; the `.dark.warm` block overrides every colour and shadow token, so components need no changes. Values live under `"warm"` in `brand/tokens.json`. Dark stays the default.
+
 ## Colour tokens
 Full list with usage notes: [brand/tokens.json](brand/tokens.json). Components use tokens, never raw hex. Every text ink passes 4.5:1 on `surface-card` in both themes.
 
