@@ -13,6 +13,8 @@ Run from the repo root unless noted.
 - `npm run tauri dev`: run the app with hot reload.
 - `npm run tauri build`: release exe and NSIS installer in `src-tauri/target/release/bundle/nsis/`.
 - `npm run typecheck`: TypeScript check. `npm run build`: typecheck plus frontend build.
+- `npm run lint`: ESLint. `npm run format` / `npm run format:check`: Prettier (CI runs the check).
+- `npm run icons`: regenerate `src/ui/icons.tsx` after adding an SVG to `brain/design/brand/icons/`.
 - In `src-tauri/`: `cargo test`, `cargo clippy --all-targets -- -D warnings`, `cargo fmt --check`.
 
 ## Documents
@@ -53,7 +55,7 @@ Besides lint, tests and build: a secret scan of the repo and bundle; a packaged-
 
 ## Git workflow
 - `main` plus feature branches (`feat/T-012-name`, `fix/T-013-name`); every change reaches `main` through a pull request on https://github.com/Oralino/Central-Hub (public).
-- CI (`.github/workflows/ci.yml`, T-007) runs on every PR and push to `main`: frontend typecheck and build, `cargo fmt --check`, clippy with warnings as errors, `cargo test`. Merge only when CI is green (owner rule, 2026-12-09); a red build gets fixed on the PR branch first.
+- CI (`.github/workflows/ci.yml`, T-007) runs on every PR and push to `main`: frontend format check, lint, typecheck and build, `cargo fmt --check`, clippy with warnings as errors, `cargo test`. Merge only when CI is green (owner rule, 2026-12-09); a red build gets fixed on the PR branch first.
 - Conventional Commits, one logical change per commit, message ends with the ticket ID: `feat: add Ollama adapter (T-004)`.
 - Commit after a task's review and QA pass. Only the main session commits.
 - Never commit secrets. Never push or force-push without asking the owner. Ask before committing if the tree has unrelated changes.

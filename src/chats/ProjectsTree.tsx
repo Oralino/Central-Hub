@@ -78,7 +78,9 @@ export default function ProjectsTree({
         setIndex(i);
         setError(null);
       })
-      .catch((e) => mine === request.current && setError(typeof e === "string" ? e : "Couldn't read chats from your tools."))
+      .catch(
+        (e) => mine === request.current && setError(typeof e === "string" ? e : "Couldn't read chats from your tools."),
+      )
       .finally(() => mine === request.current && setLoading(false));
   };
   useEffect(refresh, []);
@@ -108,13 +110,15 @@ export default function ProjectsTree({
             onClick={refresh}
             aria-label="Refresh projects and chats"
             title="Refresh"
-           />
+          />
         }
       />
       <div className="min-h-0 flex-1 overflow-y-auto">
         {error && <p className="px-2 text-[12px] text-danger">{error}</p>}
         {index && folders.length === 0 && (
-          <p className="px-2 text-[12px] text-text-muted">No project folders found in Claude Code or Antigravity yet.</p>
+          <p className="px-2 text-[12px] text-text-muted">
+            No project folders found in Claude Code or Antigravity yet.
+          </p>
         )}
         {!index && !error && <p className="px-2 text-[12px] text-text-muted">Reading your chats…</p>}
         <ul>
@@ -123,7 +127,12 @@ export default function ProjectsTree({
           ))}
         </ul>
         {more > 0 && (
-          <Button variant="ghost" size="sm" className="w-full text-text-muted" onClick={() => setFolderCount((n) => n + FOLDERS_STEP)}>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="w-full text-text-muted"
+            onClick={() => setFolderCount((n) => n + FOLDERS_STEP)}
+          >
             Show {Math.min(more, FOLDERS_STEP)} more folders
           </Button>
         )}
@@ -166,7 +175,11 @@ function FolderRow({
         title={folder.path}
         className="flex h-[30px] w-full items-center gap-1.5 rounded-md px-1.5 text-left text-text-secondary hover:bg-surface-raised hover:text-text"
       >
-        <Icon name="chev-r" size={13} className={`shrink-0 text-text-muted transition-transform duration-[120ms] ${open ? "rotate-90" : ""}`} />
+        <Icon
+          name="chev-r"
+          size={13}
+          className={`shrink-0 text-text-muted transition-transform duration-[120ms] ${open ? "rotate-90" : ""}`}
+        />
         <span className={`flex-1 truncate ${open ? "font-medium text-text" : ""}`}>{folder.name}</span>
         <span className="font-mono text-[11px] text-text-muted tabular-nums">
           {folder.tools.reduce((n, g) => n + g.chats.length, 0)}
@@ -186,7 +199,10 @@ function FolderRow({
                 >
                   <ProviderMark provider={g.tool} size="sm" />
                   <span className="flex-1 truncate">{TOOL_NAME[g.tool]}</span>
-                  <span className="font-mono text-[11px] text-text-muted tabular-nums" aria-label={`${g.chats.length} chats`}>
+                  <span
+                    className="font-mono text-[11px] text-text-muted tabular-nums"
+                    aria-label={`${g.chats.length} chats`}
+                  >
                     {g.chats.length}
                   </span>
                 </button>

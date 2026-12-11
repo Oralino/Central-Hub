@@ -13,7 +13,8 @@ import type {
 } from "./api";
 import { errorText } from "./api";
 import { api } from "./client";
-import { Button, ProviderChip, SectionHeader, Segmented, StatCard } from "../ui";
+import { formatTokens, formatUsd } from "../lib/format";
+import { Button, Callout, ProviderChip, SectionHeader, Segmented, StatCard, useToast } from "../ui";
 
 const PERIODS: { value: UsagePeriod; label: string }[] = [
   { value: "today", label: "Today" },
@@ -21,8 +22,6 @@ const PERIODS: { value: UsagePeriod; label: string }[] = [
   { value: "month", label: "30 days" },
   { value: "all", label: "All time" },
 ];
-
-const TOAST_MS = 3000;
 
 interface ProviderVisual {
   label: string;
@@ -86,24 +85,6 @@ function providerVisual(provider: string, billing?: BillingKind): ProviderVisual
         barClass: "bg-provider-codex",
       };
   }
-}
-
-function formatTokens(count: number): string {
-  if (!Number.isFinite(count) || count <= 0) return "0";
-  if (count >= 1_000_000) {
-    const m = count / 1_000_000;
-    return m >= 10 ? `${m.toFixed(1)}M` : `${m.toFixed(2)}M`;
-  }
-  if (count >= 1_000) {
-    const k = count / 1_000;
-    return k >= 100 ? `${Math.round(k)}k` : `${k.toFixed(1)}k`;
-  }
-  return String(Math.round(count));
-}
-
-function formatUsd(amount: number): string {
-  if (!Number.isFinite(amount) || amount <= 0) return "$0.00";
-  return `$${amount.toFixed(2)}`;
 }
 
 function clampPct(value: number | null): number | null {
@@ -186,13 +167,7 @@ function QuotaMeter({
   );
 }
 
-function QuotaPoolCard({
-  quota,
-  pool,
-}: {
-  quota: ProviderQuota;
-  pool: QuotaPool;
-}) {
+function QuotaPoolCard({ quota, pool }: { quota: ProviderQuota; pool: QuotaPool }) {
   const visual = providerVisual(quota.provider);
   const fivePct = clampPct(pool.fiveHourRemainingPct);
   const isLow = fivePct !== null && fivePct <= 20;
@@ -207,9 +182,7 @@ function QuotaPoolCard({
       <div className="flex items-center justify-between gap-2">
         <ProviderChip provider={quota.provider}>{chipTitle}</ProviderChip>
         {isLow ? (
-          <span className="rounded-md bg-warning-tint px-1.5 py-0.5 text-[11px] font-medium text-warning">
-            Low 5h
-          </span>
+          <span className="rounded-md bg-warning-tint px-1.5 py-0.5 text-[11px] font-medium text-warning">Low 5h</span>
         ) : (
           <span className="text-[11px] text-text-muted">{isPlan ? "Plan" : "Quota"}</span>
         )}
@@ -255,13 +228,11 @@ export default function UsageView() {
   const [summaryError, setSummaryError] = useState<string | null>(null);
   const [quotaError, setQuotaError] = useState<string | null>(null);
   const [checkedAt, setCheckedAt] = useState<Date | null>(null);
-  const [toast, setToast] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!toast) return;
-    const timer = setTimeout(() => setToast(null), TOAST_MS);
-    return () => clearTimeout(timer);
-  }, [toast]);
+  const toast = useToast();
+  const notify = useCallback(
+    (message: string, tone: "success" | "info" = "success") => toast.show({ tone, message }),
+    [toast],
+  );
 
   // Only the newest load of each kind may update the view (quick period switches).
   const beginSummary = useLatestRequest();
@@ -285,7 +256,7 @@ export default function UsageView() {
   );
 
   const loadQuotas = useCallback(
-    async (notify: boolean) => {
+    async (announce: boolean) => {
       const current = beginQuotas();
       setRefreshingQuotas(true);
       setQuotaError(null);
@@ -294,14 +265,14 @@ export default function UsageView() {
         if (!current()) return;
         setQuotas(next);
         setCheckedAt(new Date());
-        if (notify) setToast("Provider quotas refreshed.");
+        if (announce) notify("Provider quotas refreshed.");
       } catch (e) {
         if (current()) setQuotaError(errorText(e));
       } finally {
         if (current()) setRefreshingQuotas(false);
       }
     },
-    [beginQuotas],
+    [beginQuotas, notify],
   );
 
   useEffect(() => {
@@ -321,12 +292,11 @@ export default function UsageView() {
     return sortedProviders.reduce((max, row) => Math.max(max, row.totalTokens), 0);
   }, [sortedProviders]);
 
-  const claudeQuota = useMemo(
-    () => quotas.find((q) => q.provider.toLowerCase().includes("claude")) ?? null,
-    [quotas],
-  );
+  const claudeQuota = useMemo(() => quotas.find((q) => q.provider.toLowerCase().includes("claude")) ?? null, [quotas]);
   const agyQuota = useMemo(
-    () => quotas.find((q) => q.provider.toLowerCase().includes("antigravity") || q.provider.toLowerCase() === "agy") ?? null,
+    () =>
+      quotas.find((q) => q.provider.toLowerCase().includes("antigravity") || q.provider.toLowerCase() === "agy") ??
+      null,
     [quotas],
   );
 
@@ -344,10 +314,7 @@ export default function UsageView() {
     const week = clampPct(pool.weeklyRemainingPct);
     return {
       value: five !== null ? `${five}% left` : week !== null ? `${week}% weekly` : "Available",
-      sub:
-        week !== null
-          ? `5-hour window · ${week}% weekly`
-          : pool.fiveHourResets ?? "5-hour window",
+      sub: week !== null ? `5-hour window · ${week}% weekly` : (pool.fiveHourResets ?? "5-hour window"),
       warn: five !== null && five <= 20,
     };
   }, [claudeQuota]);
@@ -365,7 +332,10 @@ export default function UsageView() {
     const valid = pcts.filter((p): p is number => p !== null);
     const hasLow = valid.some((p) => p <= 20);
     if (pcts.length >= 2) {
-      const value = pcts.slice(0, 2).map((p) => (p !== null ? `${p}%` : "—")).join(" / ");
+      const value = pcts
+        .slice(0, 2)
+        .map((p) => (p !== null ? `${p}%` : "—"))
+        .join(" / ");
       return {
         value,
         sub: "Gemini / Claude 5h remaining",
@@ -385,13 +355,7 @@ export default function UsageView() {
       <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-line px-6">
         <h1 className="text-title text-text">Usage</h1>
         <div className="flex items-center gap-2">
-          <Segmented
-            size="sm"
-            aria-label="Usage period"
-            options={PERIODS}
-            value={period}
-            onChange={setPeriod}
-          />
+          <Segmented size="sm" aria-label="Usage period" options={PERIODS} value={period} onChange={setPeriod} />
           <Button size="sm" icon="refresh" busy={refreshingQuotas} onClick={() => loadQuotas(true)}>
             Refresh quotas
           </Button>
@@ -399,16 +363,8 @@ export default function UsageView() {
       </header>
 
       <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-5 py-4">
-        {summaryError && (
-          <div className="rounded-lg bg-warning-tint px-3 py-2 text-[12px] text-warning" role="alert">
-            Could not load usage summary: {summaryError}
-          </div>
-        )}
-        {summary?.warning && (
-          <div className="rounded-lg bg-warning-tint px-3 py-2 text-[12px] text-warning" role="alert">
-            {summary.warning}
-          </div>
-        )}
+        {summaryError && <Callout tone="warning">Could not load usage summary: {summaryError}</Callout>}
+        {summary?.warning && <Callout tone="warning">{summary.warning}</Callout>}
 
         <section className="grid grid-cols-2 gap-3 lg:grid-cols-4" aria-label="Usage summary">
           <StatCard
@@ -442,11 +398,7 @@ export default function UsageView() {
         <section className="space-y-2.5">
           <SectionHeader title="Account quotas" meta={formatCheckedAt(checkedAt)} />
 
-          {quotaError && (
-            <div className="rounded-lg bg-warning-tint px-3 py-2 text-[12px] text-warning" role="alert">
-              Could not check account quotas: {quotaError}
-            </div>
-          )}
+          {quotaError && <Callout tone="warning">Could not check account quotas: {quotaError}</Callout>}
 
           {quotas.length === 0 && !refreshingQuotas ? (
             <div className="rounded-lg border border-line bg-surface-card px-3.5 py-4 text-[12px] text-text-muted">
@@ -468,7 +420,10 @@ export default function UsageView() {
         </section>
 
         <section className="space-y-2.5">
-          <SectionHeader title="Tokens by provider" meta="Plan, quota, local, and API-billed spend are never combined" />
+          <SectionHeader
+            title="Tokens by provider"
+            meta="Plan, quota, local, and API-billed spend are never combined"
+          />
 
           <div className="divide-y divide-line rounded-lg border border-line bg-surface-card">
             {sortedProviders.length === 0 ? (
@@ -497,12 +452,12 @@ export default function UsageView() {
                         style={{ width: `${pct}%` }}
                       />
                     </div>
-                    <div className="text-right text-[12px] tabular-nums text-text-secondary">
+                    <div className="text-right text-[12px] text-text-secondary tabular-nums">
                       {formatTokens(row.totalTokens)}
                     </div>
                     <div
                       className={`text-right text-[11px] ${
-                        isApi ? "font-medium tabular-nums text-text" : "text-text-muted"
+                        isApi ? "font-medium text-text tabular-nums" : "text-text-muted"
                       }`}
                     >
                       {billingLabel(row, visual)}
@@ -515,18 +470,28 @@ export default function UsageView() {
             {summary && sortedProviders.length > 0 && (
               <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 bg-surface-card px-3.5 py-2 text-[11px] text-text-muted">
                 <span>
-                  Plan: <strong className="font-medium tabular-nums text-text-secondary">{formatTokens(summary.byBilling.plan.totalTokens)}</strong>
+                  Plan:{" "}
+                  <strong className="font-medium text-text-secondary tabular-nums">
+                    {formatTokens(summary.byBilling.plan.totalTokens)}
+                  </strong>
                 </span>
                 <span>
-                  Quota: <strong className="font-medium tabular-nums text-text-secondary">{formatTokens(summary.byBilling.quota.totalTokens)}</strong>
+                  Quota:{" "}
+                  <strong className="font-medium text-text-secondary tabular-nums">
+                    {formatTokens(summary.byBilling.quota.totalTokens)}
+                  </strong>
                 </span>
                 <span>
-                  Local: <strong className="font-medium tabular-nums text-text-secondary">{formatTokens(summary.byBilling.local.totalTokens)}</strong>
+                  Local:{" "}
+                  <strong className="font-medium text-text-secondary tabular-nums">
+                    {formatTokens(summary.byBilling.local.totalTokens)}
+                  </strong>
                 </span>
                 <span>
                   API-billed:{" "}
-                  <strong className="font-medium tabular-nums text-text">
-                    {formatTokens(summary.byBilling.apiBilled.tokens.totalTokens)} ({formatUsd(summary.byBilling.apiBilled.costUsd)})
+                  <strong className="font-medium text-text tabular-nums">
+                    {formatTokens(summary.byBilling.apiBilled.tokens.totalTokens)} (
+                    {formatUsd(summary.byBilling.apiBilled.costUsd)})
                   </strong>
                 </span>
               </div>
@@ -534,17 +499,6 @@ export default function UsageView() {
           </div>
         </section>
       </div>
-
-      {toast && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="fixed right-4 bottom-4 z-40 flex items-center gap-2 rounded-lg border border-line-strong bg-surface-overlay px-3 py-2 text-[12px] text-text shadow-overlay"
-        >
-          <span className="size-[7px] rounded-full bg-success" />
-          <span>{toast}</span>
-        </div>
-      )}
     </main>
   );
 }

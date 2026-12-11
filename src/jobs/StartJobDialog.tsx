@@ -1,8 +1,8 @@
 // Dialog for starting a new build job (T-013 / T-014). Matches jobs-mockup.html and DESIGN.md.
-import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./client";
 import { providerMeta, type Job, type WorkerSpec } from "./api";
-import { Button, ProviderChip } from "../ui";
+import { Button, Callout, Dialog, FormField, inputClass, ProviderChip, textareaClass } from "../ui";
 
 export interface RosterPresetOption {
   id: string;
@@ -19,11 +19,35 @@ export const DEFAULT_ROSTER_PRESETS: RosterPresetOption[] = [
     orchestratorProvider: "claudeCode",
     orchestratorModel: "claude-opus-5-5",
     workers: [
-      { id: "backend-1", role: "Backend #1", provider: "claudeCode", model: "claude-sonnet-5-5", harness: "claudeCode" },
-      { id: "backend-2", role: "Backend #2", provider: "claudeCode", model: "claude-sonnet-5-5", harness: "claudeCode" },
+      {
+        id: "backend-1",
+        role: "Backend #1",
+        provider: "claudeCode",
+        model: "claude-sonnet-5-5",
+        harness: "claudeCode",
+      },
+      {
+        id: "backend-2",
+        role: "Backend #2",
+        provider: "claudeCode",
+        model: "claude-sonnet-5-5",
+        harness: "claudeCode",
+      },
       { id: "ui-builder", role: "UI builder", provider: "antigravity", model: "gemini-4-neon", harness: "agyCli" },
-      { id: "reviewer", role: "Code reviewer", provider: "anthropicApi", model: "claude-opus-5-5", harness: "hubToolLoop" },
-      { id: "quick-fixer", role: "Quick fixer", provider: "ollama", model: "qwen2.5-coder:14b", harness: "hubToolLoop" },
+      {
+        id: "reviewer",
+        role: "Code reviewer",
+        provider: "anthropicApi",
+        model: "claude-opus-5-5",
+        harness: "hubToolLoop",
+      },
+      {
+        id: "quick-fixer",
+        role: "Quick fixer",
+        provider: "ollama",
+        model: "qwen2.5-coder:14b",
+        harness: "hubToolLoop",
+      },
       { id: "local-tester", role: "Local tester", provider: "strata", model: "qwen3-coder", harness: "claudeCode" },
     ],
   },
@@ -44,10 +68,22 @@ export const DEFAULT_ROSTER_PRESETS: RosterPresetOption[] = [
     orchestratorProvider: "claudeCode",
     orchestratorModel: "claude-opus-5-5",
     workers: [
-      { id: "lead-builder", role: "Lead builder", provider: "claudeCode", model: "claude-sonnet-5-5", harness: "claudeCode" },
+      {
+        id: "lead-builder",
+        role: "Lead builder",
+        provider: "claudeCode",
+        model: "claude-sonnet-5-5",
+        harness: "claudeCode",
+      },
       { id: "gw-1", role: "Draft helper #1", provider: "freeLlmApi", model: "free-coder", harness: "hubToolLoop" },
       { id: "gw-2", role: "Draft helper #2", provider: "freeLlmApi", model: "free-coder", harness: "hubToolLoop" },
-      { id: "local-check", role: "Local tester", provider: "ollama", model: "qwen2.5-coder:14b", harness: "hubToolLoop" },
+      {
+        id: "local-check",
+        role: "Local tester",
+        provider: "ollama",
+        model: "qwen2.5-coder:14b",
+        harness: "hubToolLoop",
+      },
     ],
   },
   {
@@ -57,7 +93,13 @@ export const DEFAULT_ROSTER_PRESETS: RosterPresetOption[] = [
     orchestratorModel: "claude-opus-5-5",
     workers: [
       { id: "impl-1", role: "Implementer", provider: "claudeCode", model: "claude-opus-5-5", harness: "claudeCode" },
-      { id: "audit-1", role: "Security reviewer", provider: "anthropicApi", model: "claude-opus-5-5", harness: "hubToolLoop" },
+      {
+        id: "audit-1",
+        role: "Security reviewer",
+        provider: "anthropicApi",
+        model: "claude-opus-5-5",
+        harness: "hubToolLoop",
+      },
       { id: "codex-1", role: "Test writer", provider: "codex", model: "gpt-5-codex", harness: "native" },
     ],
   },
@@ -85,9 +127,6 @@ export default function StartJobDialog({
   rosters,
 }: StartJobDialogProps) {
   const presets = rosters && rosters.length > 0 ? rosters : DEFAULT_ROSTER_PRESETS;
-  const dialogRef = useRef<HTMLDivElement>(null);
-  const closeRef = useRef(onClose);
-  closeRef.current = onClose;
 
   const initialFolders = useMemo(() => {
     const unique: string[] = [];
@@ -119,17 +158,10 @@ export default function StartJobDialog({
     setGoal(defaultGoal);
     setFolders(initialFolders);
     setRepoPath(defaultFolder?.trim() || initialFolders[0] || "");
-    setRosterId((prev) => (presets.some((p) => p.id === prev) ? prev : presets[0]?.id ?? ""));
+    setRosterId((prev) => (presets.some((p) => p.id === prev) ? prev : (presets[0]?.id ?? "")));
     setError(null);
     setSubmitting(false);
   }, [open, defaultGoal, defaultFolder, initialFolders, presets]);
-
-  useEffect(() => {
-    if (!open) return;
-    const opener = document.activeElement as HTMLElement | null;
-    dialogRef.current?.focus();
-    return () => opener?.focus?.();
-  }, [open]);
 
   if (!open) return null;
 
@@ -138,10 +170,7 @@ export default function StartJobDialog({
   // Summarize provider counts for the team strip (including orchestrator).
   const teamCounts = new Map<string, number>();
   if (selectedPreset?.orchestratorProvider) {
-    teamCounts.set(
-      selectedPreset.orchestratorProvider,
-      (teamCounts.get(selectedPreset.orchestratorProvider) ?? 0) + 1,
-    );
+    teamCounts.set(selectedPreset.orchestratorProvider, (teamCounts.get(selectedPreset.orchestratorProvider) ?? 0) + 1);
   }
   for (const w of selectedPreset?.workers ?? []) {
     teamCounts.set(w.provider, (teamCounts.get(w.provider) ?? 0) + 1);
@@ -152,17 +181,14 @@ export default function StartJobDialog({
       const picked = await api.pickFolder();
       if (!picked) return;
       setRepoPath(picked);
-      setFolders((prev) =>
-        prev.some((p) => p.toLowerCase() === picked.toLowerCase()) ? prev : [picked, ...prev],
-      );
+      setFolders((prev) => (prev.some((p) => p.toLowerCase() === picked.toLowerCase()) ? prev : [picked, ...prev]));
       setError(null);
     } catch (err) {
       setError(String(err));
     }
   }
 
-  async function handleSubmit(e: FormEvent) {
-    e.preventDefault();
+  async function handleSubmit() {
     if (submitting) return;
     const trimmedGoal = goal.trim();
     const trimmedPath = repoPath.trim();
@@ -202,68 +228,65 @@ export default function StartJobDialog({
     }
   }
 
-  function handleKeyDown(e: KeyboardEvent) {
-    if (e.key === "Escape") {
-      e.stopPropagation();
-      closeRef.current();
-    }
+  function clearErrorAnd<T>(set: (v: T) => void) {
+    return (v: T) => {
+      set(v);
+      if (error) setError(null);
+    };
   }
+  const changeGoal = clearErrorAnd(setGoal);
+  const changeRepoPath = clearErrorAnd(setRepoPath);
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-bg/70 p-4"
-      onKeyDown={handleKeyDown}
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+    <Dialog
+      open
+      onClose={onClose}
+      closeDisabled={submitting}
+      title="Start build job"
+      onSubmit={() => void handleSubmit()}
+      footer={
+        <>
+          <Button size="sm" onClick={onClose} disabled={submitting}>
+            Cancel
+          </Button>
+          <Button variant="primary" size="sm" type="submit" busy={submitting}>
+            {submitting ? "Starting…" : "Start job"}
+          </Button>
+        </>
+      }
     >
-      <div
-        ref={dialogRef}
-        tabIndex={-1}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="start-job-dialog-title"
-        className="w-full max-w-[480px] overflow-hidden rounded-xl border border-line-strong bg-surface-overlay shadow-overlay outline-none"
-      >
-        <div className="flex items-center justify-between border-b border-line px-4 py-3">
-          <h2 id="start-job-dialog-title" className="text-[14px] font-medium text-text">
-            Start build job
-          </h2>
-          <Button variant="ghost" size="sm" iconOnly icon="x" onClick={onClose} aria-label="Close" />
-        </div>
-
-        <form onSubmit={handleSubmit} className="space-y-3.5 p-4">
-          <div>
-            <label htmlFor="start-job-goal" className="mb-1 block text-[11px] text-text-muted">
-              Goal
-            </label>
+      <div className="flex flex-col gap-4">
+        <FormField label="Goal">
+          {(control) => (
             <textarea
-              id="start-job-goal"
+              {...control}
               rows={3}
+              autoFocus
               value={goal}
-              onChange={(e) => {
-                setGoal(e.target.value);
-                if (error) setError(null);
-              }}
+              onChange={(e) => changeGoal(e.target.value)}
               placeholder="Describe what the team should build, fix, or verify"
-              className="w-full rounded-lg border border-line-strong bg-surface-overlay px-2.5 py-2 text-[13px] text-text placeholder:text-text-muted"
+              className={textareaClass}
             />
-          </div>
+          )}
+        </FormField>
 
-          <div>
-            <label htmlFor="start-job-folder" className="mb-1 block text-[11px] text-text-muted">
-              Target project folder
-            </label>
+        <FormField
+          label="Target project folder"
+          hint={
+            <>
+              Creates an isolated <span className="font-mono text-text-secondary">hub/job</span> branch from HEAD. Your
+              checked-out branch is never touched.
+            </>
+          }
+        >
+          {(control) => (
             <div className="flex gap-2">
               {folders.length > 0 ? (
                 <select
-                  id="start-job-folder"
+                  {...control}
                   value={repoPath}
-                  onChange={(e) => {
-                    setRepoPath(e.target.value);
-                    if (error) setError(null);
-                  }}
-                  className="h-8 min-w-0 flex-1 rounded-lg border border-line-strong bg-surface-overlay px-2.5 font-mono text-[12px] text-text"
+                  onChange={(e) => changeRepoPath(e.target.value)}
+                  className={`${inputClass({ mono: true })} min-w-0 flex-1`}
                 >
                   {folders.map((folder) => (
                     <option key={folder} value={folder}>
@@ -273,35 +296,28 @@ export default function StartJobDialog({
                 </select>
               ) : (
                 <input
-                  id="start-job-folder"
+                  {...control}
                   type="text"
                   value={repoPath}
-                  onChange={(e) => {
-                    setRepoPath(e.target.value);
-                    if (error) setError(null);
-                  }}
+                  onChange={(e) => changeRepoPath(e.target.value)}
                   placeholder="C:\Projects\my-repo"
-                  className="h-8 min-w-0 flex-1 rounded-lg border border-line-strong bg-surface-overlay px-2.5 font-mono text-[12px] text-text placeholder:text-text-muted"
+                  className={`${inputClass({ mono: true })} min-w-0 flex-1`}
                 />
               )}
-              <Button size="sm" icon="folder" onClick={handlePickFolder}>
+              <Button icon="folder" onClick={handlePickFolder}>
                 Choose folder…
               </Button>
             </div>
-            <p className="mt-1.5 text-[11px] text-text-muted">
-              Creates an isolated <span className="font-mono text-text-secondary">hub/job</span> branch from HEAD. Your checked-out branch is never touched.
-            </p>
-          </div>
+          )}
+        </FormField>
 
-          <div>
-            <label htmlFor="start-job-roster" className="mb-1 block text-[11px] text-text-muted">
-              Roster preset
-            </label>
+        <FormField label="Roster preset">
+          {(control) => (
             <select
-              id="start-job-roster"
+              {...control}
               value={rosterId}
               onChange={(e) => setRosterId(e.target.value)}
-              className="h-8 w-full rounded-lg border border-line-strong bg-surface-overlay px-2.5 text-[13px] text-text"
+              className={inputClass()}
             >
               {presets.map((preset) => (
                 <option key={preset.id} value={preset.id}>
@@ -309,41 +325,22 @@ export default function StartJobDialog({
                 </option>
               ))}
             </select>
-          </div>
-
-          {teamCounts.size > 0 && (
-            <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-line bg-surface-card px-3 py-2 text-[11px]">
-              <span className="mr-1 text-text-muted">Team:</span>
-              {Array.from(teamCounts.entries()).map(([provider, count]) => {
-                const meta = providerMeta(provider);
-                return (
-                  <ProviderChip key={provider} provider={provider}>
-                    {meta.label} ×{count}
-                  </ProviderChip>
-                );
-              })}
-            </div>
           )}
+        </FormField>
 
-          {error && (
-            <div
-              role="alert"
-              className="rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-[12px] text-danger"
-            >
-              {error}
-            </div>
-          )}
-
-          <div className="flex items-center justify-end gap-2 border-t border-line pt-2.5">
-            <Button size="sm" onClick={onClose}>
-              Cancel
-            </Button>
-            <Button variant="primary" size="sm" type="submit">
-              {submitting ? "Starting…" : "Start job"}
-            </Button>
+        {teamCounts.size > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5 rounded-md border border-line bg-surface-card px-3 py-2">
+            <span className="mr-1 text-[11px] text-text-muted">Team</span>
+            {Array.from(teamCounts, ([provider, count]) => (
+              <ProviderChip key={provider} provider={provider}>
+                {providerMeta(provider).label} ×{count}
+              </ProviderChip>
+            ))}
           </div>
-        </form>
+        )}
+
+        {error && <Callout tone="danger">{error}</Callout>}
       </div>
-    </div>
+    </Dialog>
   );
 }

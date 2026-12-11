@@ -21,13 +21,13 @@
   --primary: #0a0a0a;
   --on-primary: #ffffff;
   --accent: #0b6bcb;
-  --accent-tint: rgba(11,107,203,0.10);
+  --accent-tint: rgba(11, 107, 203, 0.1);
   --success: #15803d;
-  --success-tint: rgba(21,128,61,0.10);
+  --success-tint: rgba(21, 128, 61, 0.1);
   --warning: #a16207;
-  --warning-tint: rgba(161,98,7,0.10);
+  --warning-tint: rgba(161, 98, 7, 0.1);
   --danger: #dc2626;
-  --danger-tint: rgba(220,38,38,0.08);
+  --danger-tint: rgba(220, 38, 38, 0.08);
   --provider-claude: #b4532a;
   --provider-ollama: #00897a;
   --provider-antigravity: #6d4fd8;
@@ -41,9 +41,9 @@
   --heat-2: #a1a1aa;
   --heat-3: #63636b;
   --heat-4: #18181b;
-  --shadow-overlay: 0 12px 32px rgba(10,10,10,0.12);
-  --shadow-focus: 0 0 0 3px rgba(11,107,203,0.25);
-  --shadow-live: 0 0 0 3px rgba(11,107,203,0.15);
+  --shadow-overlay: 0 12px 32px rgba(10, 10, 10, 0.12);
+  --shadow-focus: 0 0 0 3px rgba(11, 107, 203, 0.25);
+  --shadow-live: 0 0 0 3px rgba(11, 107, 203, 0.15);
 }
 
 .dark {
@@ -62,13 +62,13 @@
   --primary: #ededed;
   --on-primary: #000000;
   --accent: #3b9eff;
-  --accent-tint: rgba(59,158,255,0.12);
+  --accent-tint: rgba(59, 158, 255, 0.12);
   --success: #3fcf6e;
-  --success-tint: rgba(63,207,110,0.12);
+  --success-tint: rgba(63, 207, 110, 0.12);
   --warning: #f5a524;
-  --warning-tint: rgba(245,165,36,0.12);
+  --warning-tint: rgba(245, 165, 36, 0.12);
   --danger: #ff6b6b;
-  --danger-tint: rgba(255,107,107,0.10);
+  --danger-tint: rgba(255, 107, 107, 0.1);
   --provider-claude: #d9774e;
   --provider-ollama: #3bafa0;
   --provider-antigravity: #9077ee;
@@ -82,9 +82,9 @@
   --heat-2: #4f4f4f;
   --heat-3: #8f8f8f;
   --heat-4: #e5e5e5;
-  --shadow-overlay: 0 12px 32px rgba(0,0,0,0.6);
-  --shadow-focus: 0 0 0 3px rgba(59,158,255,0.25);
-  --shadow-live: 0 0 0 3px rgba(59,158,255,0.18);
+  --shadow-overlay: 0 12px 32px rgba(0, 0, 0, 0.6);
+  --shadow-focus: 0 0 0 3px rgba(59, 158, 255, 0.25);
+  --shadow-live: 0 0 0 3px rgba(59, 158, 255, 0.18);
 }
 
 /* Theme-independent scales */
@@ -192,7 +192,7 @@ body {
   font-family: var(--font-sans);
   font-size: 13px;
   line-height: 1.45;
-  
+
   -webkit-font-smoothing: antialiased;
 }
 
@@ -224,4 +224,13 @@ body {
   .run-dot {
     animation: none;
   }
+}
+
+/* Diagonal stripes over a chart mark: work still running (Jobs timeline). */
+@utility bg-hatched {
+  background-image: repeating-linear-gradient(
+    135deg,
+    transparent 0 5px,
+    color-mix(in srgb, var(--bg) 35%, transparent) 5px 9px
+  );
 }

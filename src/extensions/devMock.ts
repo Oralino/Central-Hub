@@ -1,15 +1,6 @@
 // In-memory stand-in for the Tauri commands so `npm run dev` in a plain browser shows the
 // Extensions screen. Chosen by client.ts only when __TAURI_INTERNALS__ is absent.
-import type {
-  Applied,
-  BackupFile,
-  Change,
-  Extension,
-  Inventory,
-  McpForm,
-  Plan,
-  Tool,
-} from "./api";
+import type { Applied, BackupFile, Change, Extension, Inventory, McpForm, Plan, Tool } from "./api";
 
 const pause = <T>(v: T, ms = 150) => new Promise<T>((r) => setTimeout(() => r(v), ms));
 
@@ -82,7 +73,15 @@ function skill(id: string, name: string, tool: Tool, description: string, canTog
 }
 
 function agent(id: string, name: string, tool: Tool, description: string) {
-  return row({ id, name, kind: "agent", tool, description, definedIn: `~/.claude/agents/${name}.md`, canToggle: false });
+  return row({
+    id,
+    name,
+    kind: "agent",
+    tool,
+    description,
+    definedIn: `~/.claude/agents/${name}.md`,
+    canToggle: false,
+  });
 }
 
 function connector(id: string, name: string, description: string) {
@@ -167,7 +166,13 @@ export const getMcpForm = (id: string): Promise<McpForm> => {
     name: r?.name ?? "server",
     transport: http ? "http" : "stdio",
     command: http ? null : "npx",
-    args: http ? [] : [{ value: "-y", masked: false }, { value: "@scope/server", masked: false }, { value: "•••••", masked: true }],
+    args: http
+      ? []
+      : [
+          { value: "-y", masked: false },
+          { value: "@scope/server", masked: false },
+          { value: "•••••", masked: true },
+        ],
     url: http ? "https://api.example.com/mcp?•••••" : null,
     urlMasked: http,
     env: [{ key: "API_TOKEN", hasValue: true }],

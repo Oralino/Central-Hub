@@ -7,7 +7,7 @@ import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } fro
 import type { AppSettings, ProviderStatus, ThemePreference, WorkerPermissions } from "./api";
 import { errorText } from "./api";
 import { api } from "./client";
-import { Button, ProviderChip, SectionHeader, Segmented, Toggle } from "../ui";
+import { Button, Callout, ProviderChip, SectionHeader, Segmented, Toggle, useToast } from "../ui";
 
 export interface SettingsViewProps {
   onThemeChange?: (theme: ThemePreference) => void;
@@ -20,8 +20,6 @@ const DEFAULT_WORKER_MINUTES = 60;
 const DEFAULT_OLLAMA_CONTEXT = 32_768;
 const MIN_OLLAMA_CONTEXT = 2_048;
 const MAX_OLLAMA_CONTEXT = 1_048_576;
-const TOAST_MS = 3000;
-
 const WORKER_OPTIONS: { value: WorkerPermissions; label: string }[] = [
   { value: "acceptEdits", label: "File edits" },
   { value: "fullAccess", label: "Full access" },
@@ -34,14 +32,7 @@ const THEME_OPTIONS: { value: ThemePreference; label: string }[] = [
 ];
 
 type CanonicalProviderId =
-  | "claude"
-  | "antigravity"
-  | "anthropic"
-  | "openai"
-  | "ollama"
-  | "strata"
-  | "freellm"
-  | "codex";
+  "claude" | "antigravity" | "anthropic" | "openai" | "ollama" | "strata" | "freellm" | "codex";
 
 const PROVIDER_ORDER: CanonicalProviderId[] = [
   "claude",
@@ -270,13 +261,11 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
   const [savingKeyFor, setSavingKeyFor] = useState<string | null>(null);
 
   const [error, setError] = useState<string | null>(null);
-  const [toast, setToast] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!toast) return;
-    const timer = setTimeout(() => setToast(null), TOAST_MS);
-    return () => clearTimeout(timer);
-  }, [toast]);
+  const toast = useToast();
+  const notify = useCallback(
+    (message: string, tone: "success" | "info" = "success") => toast.show({ tone, message }),
+    [toast],
+  );
 
   // Only the newest load of each kind may update the view, and none after unmount.
   const beginSettingsLoad = useLatestRequest();
@@ -306,7 +295,7 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
   }, [beginSettingsLoad]);
 
   const loadProviders = useCallback(
-    async (toastMessage?: string) => {
+    async (successMessage?: string) => {
       const current = beginProvidersLoad();
       setCheckingProviders(true);
       setError(null);
@@ -314,7 +303,7 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
         const next = await api.providerStatuses();
         if (!current()) return null;
         setProviders(next);
-        if (toastMessage) setToast(toastMessage);
+        if (successMessage) notify(successMessage);
         return next;
       } catch (e) {
         if (current()) setError(errorText(e));
@@ -323,7 +312,7 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
         if (current()) setCheckingProviders(false);
       }
     },
-    [beginProvidersLoad],
+    [beginProvidersLoad, notify],
   );
 
   useEffect(() => {
@@ -331,20 +320,23 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
     loadProviders();
   }, [loadSettings, loadProviders]);
 
-  const persistSettings = useCallback(async (next: AppSettings, toastMsg?: string) => {
-    setSettings(next);
-    setSavingSettings(true);
-    setError(null);
-    try {
-      const saved = await api.saveSettings(next);
-      setSettings(saved);
-      if (toastMsg) setToast(toastMsg);
-    } catch (e) {
-      setError(errorText(e));
-    } finally {
-      setSavingSettings(false);
-    }
-  }, []);
+  const persistSettings = useCallback(
+    async (next: AppSettings, successMessage?: string) => {
+      setSettings(next);
+      setSavingSettings(true);
+      setError(null);
+      try {
+        const saved = await api.saveSettings(next);
+        setSettings(saved);
+        if (successMessage) notify(successMessage);
+      } catch (e) {
+        setError(errorText(e));
+      } finally {
+        setSavingSettings(false);
+      }
+    },
+    [notify],
+  );
 
   function handleThemeSelect(theme: ThemePreference) {
     onThemeChange?.(theme);
@@ -429,9 +421,7 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
 
   function parseContext(raw: string): number {
     const n = Number.parseInt(raw, 10);
-    return Number.isFinite(n) && n >= MIN_OLLAMA_CONTEXT && n <= MAX_OLLAMA_CONTEXT
-      ? n
-      : DEFAULT_OLLAMA_CONTEXT;
+    return Number.isFinite(n) && n >= MIN_OLLAMA_CONTEXT && n <= MAX_OLLAMA_CONTEXT ? n : DEFAULT_OLLAMA_CONTEXT;
   }
 
   // Settings > Build-job workers > Ollama context window (T-018). Off keeps Ollama's default.
@@ -485,7 +475,7 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
         return updated;
       });
       setOpenKeyForm(null);
-      setToast(`${label} saved to Windows Credential Manager.`);
+      notify(`${label} saved to Windows Credential Manager.`);
     } catch (e) {
       setError(errorText(e));
     } finally {
@@ -511,7 +501,7 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
         ),
       );
       if (openKeyForm === providerId) setOpenKeyForm(null);
-      setToast(`${label} removed from Windows Credential Manager.`);
+      notify(`${label} removed from Windows Credential Manager.`);
     } catch (e) {
       setError(errorText(e));
     } finally {
@@ -524,9 +514,9 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
     if (!next) return;
     const strata = next.find((p) => canonicalId(p.id) === "strata");
     if (strata?.available) {
-      setToast(`Strata responded on ${strata.detail ?? "http://127.0.0.1:8080"}.`);
+      notify(`Strata responded on ${strata.detail ?? "http://127.0.0.1:8080"}.`);
     } else {
-      setToast("Strata server is currently stopped.");
+      notify("Strata server is currently stopped.", "info");
     }
   }
 
@@ -558,18 +548,12 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
     <main className="relative flex min-h-0 flex-col bg-bg">
       <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-line px-6">
         <h1 className="text-title text-text">Settings</h1>
-        <span className="font-mono text-[11px] text-text-muted">
-          settings.json · Windows Credential Manager
-        </span>
+        <span className="font-mono text-[11px] text-text-muted">settings.json · Windows Credential Manager</span>
       </header>
 
       <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
         <div className="max-w-[720px] space-y-6">
-          {error && (
-            <div className="rounded-lg bg-warning-tint px-3 py-2 text-[12px] text-warning" role="alert">
-              {error}
-            </div>
-          )}
+          {error && <Callout tone="warning">{error}</Callout>}
 
           <section className="space-y-2.5">
             <SectionHeader title="Appearance" />
@@ -597,7 +581,9 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
                 <div>
                   <div className="text-[13px] text-text">Permissions</div>
                   <div className="text-[11px] text-text-muted">
-                    File edits: Claude Code and Antigravity edit files only; hub workers also run build and test commands (cargo, npm, git, ...). With no job limit set, a worker runs until it finishes or you stop it.
+                    File edits: Claude Code and Antigravity edit files only; hub workers also run build and test
+                    commands (cargo, npm, git, ...). With no job limit set, a worker runs until it finishes or you stop
+                    it.
                   </div>
                 </div>
                 <Segmented
@@ -610,8 +596,8 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
               </div>
               {settings.workerPermissions === "fullAccess" && (
                 <p className="mt-2.5 rounded-md bg-warning-tint px-2.5 py-1.5 text-[11px] text-warning" role="note">
-                  Full access: Claude Code, Antigravity and hub workers run any command on this PC
-                  without asking, including outside their worktree. Turn on only for jobs you trust.
+                  Full access: Claude Code, Antigravity and hub workers run any command on this PC without asking,
+                  including outside their worktree. Turn on only for jobs you trust.
                 </p>
               )}
               <div className="mt-3 border-t border-line pt-3">
@@ -619,11 +605,15 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
                   <div>
                     <div className="text-[13px] text-text">Ollama context window</div>
                     <div className="text-[11px] text-text-muted">
-                      Optional. Hub workers on Ollama ask for this many tokens, so long runs keep their
-                      early messages. Off uses Ollama's default.
+                      Optional. Hub workers on Ollama ask for this many tokens, so long runs keep their early messages.
+                      Off uses Ollama's default.
                     </div>
                   </div>
-                  <Toggle checked={settings.ollamaContextTokens !== null} aria-label="Set the Ollama context window" onChange={handleToggleOllamaContext} />
+                  <Toggle
+                    checked={settings.ollamaContextTokens !== null}
+                    aria-label="Set the Ollama context window"
+                    onChange={handleToggleOllamaContext}
+                  />
                 </div>
                 {settings.ollamaContextTokens !== null && (
                   <div className="flex items-center gap-2 pt-2.5">
@@ -642,7 +632,7 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
                       onKeyDown={(e) => {
                         if (e.key === "Enter") commitContextDraft();
                       }}
-                      className="h-8 w-32 rounded-lg border border-line-strong bg-surface-overlay px-2.5 text-[13px] tabular-nums text-text"
+                      className="h-8 w-32 rounded-lg border border-line-strong bg-surface-overlay px-2.5 text-[13px] text-text tabular-nums"
                     />
                   </div>
                 )}
@@ -668,7 +658,11 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
                       <span className="font-mono">--max-budget-usd</span> for Claude Code workers on your API key.
                     </div>
                   </div>
-                  <Toggle checked={costEnabled} aria-label="Enable per-job API cost limit" onChange={handleToggleCostLimit} />
+                  <Toggle
+                    checked={costEnabled}
+                    aria-label="Enable per-job API cost limit"
+                    onChange={handleToggleCostLimit}
+                  />
                 </div>
                 {costEnabled && (
                   <div className="flex items-center gap-2 pt-1">
@@ -690,7 +684,7 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
                         onKeyDown={(e) => {
                           if (e.key === "Enter") commitCostDraft();
                         }}
-                        className="h-8 w-full rounded-lg border border-line-strong bg-surface-overlay pr-2.5 pl-6 text-[13px] tabular-nums text-text"
+                        className="h-8 w-full rounded-lg border border-line-strong bg-surface-overlay pr-2.5 pl-6 text-[13px] text-text tabular-nums"
                       />
                     </div>
                     <span className="text-[11px] text-text-muted">
@@ -708,7 +702,11 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
                       Optional ceiling on total input plus output tokens for a single job.
                     </div>
                   </div>
-                  <Toggle checked={tokenEnabled} aria-label="Enable per-job token limit" onChange={handleToggleTokenLimit} />
+                  <Toggle
+                    checked={tokenEnabled}
+                    aria-label="Enable per-job token limit"
+                    onChange={handleToggleTokenLimit}
+                  />
                 </div>
                 {tokenEnabled && (
                   <div className="flex items-center gap-2 pt-1">
@@ -726,7 +724,7 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
                       onKeyDown={(e) => {
                         if (e.key === "Enter") commitTokenDraft();
                       }}
-                      className="h-8 w-40 rounded-lg border border-line-strong bg-surface-overlay px-2.5 text-[13px] tabular-nums text-text"
+                      className="h-8 w-40 rounded-lg border border-line-strong bg-surface-overlay px-2.5 text-[13px] text-text tabular-nums"
                     />
                     <span className="text-[11px] text-text-muted">input + output</span>
                   </div>
@@ -741,7 +739,11 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
                       Optional. A worker still running after this long is stopped.
                     </div>
                   </div>
-                  <Toggle checked={settings.workerMaxMinutes !== null} aria-label="Enable max runtime per worker" onChange={handleToggleWorkerMinutes} />
+                  <Toggle
+                    checked={settings.workerMaxMinutes !== null}
+                    aria-label="Enable max runtime per worker"
+                    onChange={handleToggleWorkerMinutes}
+                  />
                 </div>
                 {settings.workerMaxMinutes !== null && (
                   <div className="flex items-center gap-2 pt-1">
@@ -760,7 +762,7 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
                       onKeyDown={(e) => {
                         if (e.key === "Enter") commitMinutesDraft();
                       }}
-                      className="h-8 w-28 rounded-lg border border-line-strong bg-surface-overlay px-2.5 text-[13px] tabular-nums text-text"
+                      className="h-8 w-28 rounded-lg border border-line-strong bg-surface-overlay px-2.5 text-[13px] text-text tabular-nums"
                     />
                   </div>
                 )}
@@ -769,8 +771,8 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
               <div className="flex items-center gap-2 bg-surface-card px-3.5 py-2.5 text-[11px] text-text-secondary">
                 <span className="size-[7px] shrink-0 rounded-full bg-success" />
                 <span>
-                  Idle watchdog is always on: any run with no output for 30 minutes is stopped and its
-                  process tree is closed.
+                  Idle watchdog is always on: any run with no output for 30 minutes is stopped and its process tree is
+                  closed.
                 </span>
               </div>
             </div>
@@ -781,8 +783,8 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
               <div className="min-w-0 flex-1">
                 <SectionHeader title="Providers" />
                 <p className="mt-1.5 text-[11px] text-text-muted">
-                  API keys are stored only in Windows Credential Manager. Local endpoints are passed to
-                  workers via process env vars, never written to global configs.
+                  API keys are stored only in Windows Credential Manager. Local endpoints are passed to workers via
+                  process env vars, never written to global configs.
                 </p>
               </div>
               <Button
@@ -803,10 +805,11 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
                       <div className="space-y-1">
                         <div className="flex items-center gap-2">
                           <ProviderChip provider="claudeCode">Claude Code</ProviderChip>
-                          <span className={`inline-flex items-center gap-1.5 text-[12px] ${status.available ? "text-text-secondary" : "text-text-muted"}`}>
+                          <span
+                            className={`inline-flex items-center gap-1.5 text-[12px] ${status.available ? "text-text-secondary" : "text-text-muted"}`}
+                          >
                             <span
                               className={`size-[7px] rounded-full ${status.available ? "bg-success" : "bg-text-muted"}`}
-                             
                             />
                             {status.available ? "Installed · Plan login" : "Not installed"}
                           </span>
@@ -826,10 +829,11 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
                       <div className="space-y-1">
                         <div className="flex items-center gap-2">
                           <ProviderChip provider="antigravity">Antigravity</ProviderChip>
-                          <span className={`inline-flex items-center gap-1.5 text-[12px] ${status.available ? "text-text-secondary" : "text-text-muted"}`}>
+                          <span
+                            className={`inline-flex items-center gap-1.5 text-[12px] ${status.available ? "text-text-secondary" : "text-text-muted"}`}
+                          >
                             <span
                               className={`size-[7px] rounded-full ${status.available ? "bg-success" : "bg-text-muted"}`}
-                             
                             />
                             {status.available ? "Installed · agy CLI" : "Not installed"}
                           </span>
@@ -867,7 +871,6 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
                                 className={`size-[7px] rounded-full ${
                                   status.configured ? "bg-success" : "bg-text-muted"
                                 }`}
-                               
                               />
                               {status.configured ? (
                                 <>
@@ -884,8 +887,7 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
                             </span>
                           </div>
                           <div className="text-[11px] text-text-muted">
-                            Windows Credential Manager target:{" "}
-                            <span className="font-mono">{targetName}</span>
+                            Windows Credential Manager target: <span className="font-mono">{targetName}</span>
                           </div>
                         </div>
                         <div className="flex shrink-0 items-center gap-1.5">
@@ -923,10 +925,11 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
                       <div className="space-y-1">
                         <div className="flex items-center gap-2">
                           <ProviderChip provider="ollama">Ollama</ProviderChip>
-                          <span className={`inline-flex items-center gap-1.5 text-[12px] ${status.available ? "text-text-secondary" : "text-text-muted"}`}>
+                          <span
+                            className={`inline-flex items-center gap-1.5 text-[12px] ${status.available ? "text-text-secondary" : "text-text-muted"}`}
+                          >
                             <span
                               className={`size-[7px] rounded-full ${status.available ? "bg-success" : "bg-text-muted"}`}
-                             
                             />
                             {status.available ? "Running" : "Server stopped"}
                           </span>
@@ -939,8 +942,7 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
                           {status.models.length > 0 && (
                             <>
                               {" "}
-                              · Models:{" "}
-                              <span className="font-mono">{status.models.join(", ")}</span>
+                              · Models: <span className="font-mono">{status.models.join(", ")}</span>
                             </>
                           )}
                         </div>
@@ -956,10 +958,11 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
                       <div className="space-y-1">
                         <div className="flex items-center gap-2">
                           <ProviderChip provider="strata">Strata</ProviderChip>
-                          <span className={`inline-flex items-center gap-1.5 text-[12px] ${status.available ? "text-text-secondary" : "text-text-muted"}`}>
+                          <span
+                            className={`inline-flex items-center gap-1.5 text-[12px] ${status.available ? "text-text-secondary" : "text-text-muted"}`}
+                          >
                             <span
                               className={`size-[7px] rounded-full ${status.available ? "bg-success" : "bg-text-muted"}`}
-                             
                             />
                             {status.available ? "Running" : "Server stopped"}
                           </span>
@@ -1003,7 +1006,6 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
                                 className={`size-[7px] rounded-full ${
                                   status.available ? "bg-success" : "bg-text-muted"
                                 }`}
-                               
                               />
                               {status.available ? "Running · Free cloud gateway" : "Gateway stopped"}
                               {status.configured && status.maskedKey && (
@@ -1026,9 +1028,8 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
                             )}
                           </div>
                           <div className="inline-block rounded-md bg-warning-tint px-2 py-0.5 text-[11px] text-warning">
-                            Non-private text leaves this PC via the free cloud gateway. Do not use for private
-                            code or secrets. Optional token stored in{" "}
-                            <span className="font-mono">CentralHub:freellm</span>.
+                            Non-private text leaves this PC via the free cloud gateway. Do not use for private code or
+                            secrets. Optional token stored in <span className="font-mono">CentralHub:freellm</span>.
                           </div>
                         </div>
                         <div className="flex shrink-0 items-center gap-1.5">
@@ -1064,9 +1065,7 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
                 return (
                   <div
                     key={canon}
-                    className={`flex items-start justify-between gap-4 p-3.5 ${
-                      status.available ? "" : "opacity-70"
-                    }`}
+                    className={`flex items-start justify-between gap-4 p-3.5 ${status.available ? "" : "opacity-70"}`}
                   >
                     <div className="space-y-1">
                       <div className="flex items-center gap-2">
@@ -1077,10 +1076,7 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
                           }`}
                         >
                           <span
-                            className={`size-[7px] rounded-full ${
-                              status.available ? "bg-success" : "bg-text-muted"
-                            }`}
-                           
+                            className={`size-[7px] rounded-full ${status.available ? "bg-success" : "bg-text-muted"}`}
                           />
                           {status.available ? "Installed" : "Not installed"}
                         </span>
@@ -1112,17 +1108,12 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
                         }`}
                       >
                         <span
-                          className={`size-[7px] rounded-full ${
-                            extra.available ? "bg-success" : "bg-text-muted"
-                          }`}
-                         
+                          className={`size-[7px] rounded-full ${extra.available ? "bg-success" : "bg-text-muted"}`}
                         />
                         {extra.available ? "Available" : "Unavailable"}
                       </span>
                     </div>
-                    {extra.detail && (
-                      <div className="font-mono text-[11px] text-text-muted">{extra.detail}</div>
-                    )}
+                    {extra.detail && <div className="font-mono text-[11px] text-text-muted">{extra.detail}</div>}
                   </div>
                   <span className="shrink-0 text-[11px] text-text-muted">{extra.kind}</span>
                 </div>
@@ -1131,17 +1122,6 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
           </section>
         </div>
       </div>
-
-      {toast && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="fixed right-4 bottom-4 z-40 flex items-center gap-2 rounded-lg border border-line-strong bg-surface-overlay px-3 py-2 text-[12px] text-text shadow-overlay"
-        >
-          <span className="size-[7px] rounded-full bg-success" />
-          <span>{toast}</span>
-        </div>
-      )}
     </main>
   );
 }

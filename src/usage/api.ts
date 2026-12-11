@@ -60,8 +60,7 @@ export interface ProviderQuota {
   message: string | null;
 }
 
-export const getUsageSummary = (period: UsagePeriod) =>
-  invoke<UsageSummary>("get_usage_summary", { period });
+export const getUsageSummary = (period: UsagePeriod) => invoke<UsageSummary>("get_usage_summary", { period });
 
 export const getProviderQuotas = () => invoke<ProviderQuota[]>("get_provider_quotas");
 

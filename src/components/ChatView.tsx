@@ -2,13 +2,26 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "../chats/client";
 import type { ChatSummary, PermissionMode, Transcript } from "../chats/api";
 import { TOOL_NAME } from "../chats/ProjectsTree";
-import { clearItems, onNewChat, saveMode, savedMode, sendMessage, startNewChat, stopReply, useLiveChat, type LiveItem } from "../chats/liveRuns";
+import {
+  clearItems,
+  onNewChat,
+  saveMode,
+  savedMode,
+  sendMessage,
+  startNewChat,
+  stopReply,
+  useLiveChat,
+  type LiveItem,
+} from "../chats/liveRuns";
 import { FolderPicker, NewChatControls, useNewChatPicks } from "./NewChatControls";
+import { HomeOverview } from "../home/HomeOverview";
 import ChatJobCard from "../jobs/ChatJobCard";
 import StartJobDialog, { type RosterPresetOption } from "../jobs/StartJobDialog";
 import { api as jobsApi } from "../jobs/client";
 import type { Job } from "../jobs/api";
-import { Badge, Button, Icon, LogoMark, ProviderMark, type IconName } from "../ui";
+import { formatTokens } from "../lib/format";
+import { toTimestampMs } from "../lib/time";
+import { Badge, Button, Icon, Menu, MenuButton, MenuItem, MenuNote, ProviderMark, type IconName } from "../ui";
 
 const MODES: { mode: PermissionMode; label: string; hint: string }[] = [
   { mode: "ask", label: "Ask first", hint: "Edits and commands are refused and listed" },
@@ -61,9 +74,7 @@ export default function ChatView({
   const end = useRef<HTMLDivElement>(null);
   const jobFolder = chat ? chat.folder : newChat.picks.folder;
   const chatJobs = chat
-    ? jobs
-        .filter((j) => j.chatId === chat.id)
-        .sort((a, b) => toTimestampMs(a.createdAt) - toTimestampMs(b.createdAt))
+    ? jobs.filter((j) => j.chatId === chat.id).sort((a, b) => toTimestampMs(a.createdAt) - toTimestampMs(b.createdAt))
     : [];
 
   // Loads the history on open, and again after a Claude Code reply finishes (the session
@@ -191,7 +202,9 @@ export default function ChatView({
           <div className="mx-auto flex max-w-[760px] flex-col gap-4" aria-live="polite">
             {error && <p className="text-danger">{error}</p>}
             {!transcript && !error && !waitingForNew && <p className="text-text-muted">Loading this chat…</p>}
-            {transcript?.truncated && <p className="text-center font-mono text-[11px] text-text-muted">Older messages aren't shown.</p>}
+            {transcript?.truncated && (
+              <p className="text-center font-mono text-[11px] text-text-muted">Older messages aren't shown.</p>
+            )}
             {transcript && !transcript.historyAvailable && (
               <p className="rounded-lg border border-line bg-surface-card px-3.5 py-2.5 text-text-tertiary">
                 Earlier messages of this chat stay in {toolName}; the hub can't read them.
@@ -233,12 +246,8 @@ export default function ChatView({
           </div>
         </div>
       ) : (
-        <div className="flex flex-1 flex-col items-center justify-center gap-4 px-6 text-center">
-          <LogoMark size={44} />
-          <div className="flex flex-col gap-1.5">
-            <p className="font-voice text-[26px] leading-tight text-text">What are we building?</p>
-            <p className="text-text-tertiary">Pick a model (and optionally a folder), then ask.</p>
-          </div>
+        <div className="min-h-0 flex-1 overflow-y-auto px-6 py-6">
+          <HomeOverview jobs={jobs} onOpenChat={onOpenChat} />
         </div>
       )}
 
@@ -255,66 +264,71 @@ export default function ChatView({
               : `Replying in ${toolName} chats from the hub isn't available yet. Continue it in ${toolName}.`}
           </p>
         ) : (
-        <div className="rounded-xl border border-line-strong bg-surface-card px-3 pt-3 pb-2.5 transition-[border-color,box-shadow] duration-[120ms] focus-within:border-accent focus-within:shadow-focus">
-          <textarea
-            rows={2}
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-                e.preventDefault();
-                if (chat) send();
-                else start();
-              }
-            }}
-            placeholder={chat ? `Reply in this ${toolName} chat` : "Reply to your assistant"}
-            aria-label={chat ? `Reply in this ${toolName} chat` : "Reply to your assistant"}
-            className="w-full resize-none bg-transparent px-1 text-[14px] text-text outline-none placeholder:text-text-muted focus-visible:shadow-none"
-          />
-          <div className="mt-1.5 flex items-center gap-1">
-            {chat ? (
-              <>
-                <PermissionPicker
-                  mode={mode}
-                  onChange={(m) => {
-                    setMode(m);
-                    saveMode(chat, m);
-                  }}
-                />
-                {chat.folder && (
-                  <span className="min-w-0 truncate px-1 text-[11px] text-text-muted" title={chat.folder}>
-                    Runs in <span className="font-mono">{chat.folder}</span>
+          <div className="rounded-xl border border-line-strong bg-surface-card px-3 pt-3 pb-2.5 transition-[border-color,box-shadow] duration-[120ms] focus-within:border-accent focus-within:shadow-focus">
+            <textarea
+              rows={2}
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  if (chat) send();
+                  else start();
+                }
+              }}
+              placeholder={chat ? `Reply in this ${toolName} chat` : "Reply to your assistant"}
+              aria-label={chat ? `Reply in this ${toolName} chat` : "Reply to your assistant"}
+              className="w-full resize-none bg-transparent px-1 text-[14px] text-text outline-none placeholder:text-text-muted focus-visible:shadow-none"
+            />
+            <div className="mt-1.5 flex items-center gap-1">
+              {chat ? (
+                <>
+                  <PermissionPicker
+                    mode={mode}
+                    onChange={(m) => {
+                      setMode(m);
+                      saveMode(chat, m);
+                    }}
+                  />
+                  {chat.folder && (
+                    <span className="min-w-0 truncate px-1 text-[11px] text-text-muted" title={chat.folder}>
+                      Runs in <span className="font-mono">{chat.folder}</span>
+                    </span>
+                  )}
+                </>
+              ) : (
+                <>
+                  <NewChatControls {...newChat} />
+                  <PermissionPicker mode={mode} onChange={setMode} />
+                  <FolderPicker
+                    folder={newChat.picks.folder}
+                    onChange={(f) => newChat.setPicks((p) => ({ ...p, folder: f }))}
+                  />
+                </>
+              )}
+              <div className="flex-1" />
+              {stopKey && live.run ? (
+                <>
+                  <span className="px-1.5 font-mono text-[11px] text-text-muted tabular-nums">
+                    {formatTokens(live.run.outputTokens)} tokens
                   </span>
-                )}
-              </>
-            ) : (
-              <>
-                <NewChatControls {...newChat} />
-                <PermissionPicker mode={mode} onChange={setMode} />
-                <FolderPicker folder={newChat.picks.folder} onChange={(f) => newChat.setPicks((p) => ({ ...p, folder: f }))} />
-              </>
-            )}
-            <div className="flex-1" />
-            {stopKey && live.run ? (
-              <>
-                <span className="px-1.5 font-mono text-[11px] text-text-muted tabular-nums">{formatTokens(live.run.outputTokens)}</span>
-                <Button size="sm" icon="stop" onClick={() => stopReply(stopKey)}>
-                  Stop
-                </Button>
-              </>
-            ) : (
-              <Button
-                variant="primary"
-                iconOnly
-                icon="send"
-                aria-label="Send"
-                title="Send (Enter)"
-                disabled={!draft.trim()}
-                onClick={chat ? send : start}
-              />
-            )}
+                  <Button size="sm" icon="stop" onClick={() => stopReply(stopKey)}>
+                    Stop
+                  </Button>
+                </>
+              ) : (
+                <Button
+                  variant="primary"
+                  iconOnly
+                  icon="send"
+                  aria-label="Send"
+                  title="Send (Enter)"
+                  disabled={!draft.trim()}
+                  onClick={chat ? send : start}
+                />
+              )}
+            </div>
           </div>
-        </div>
         )}
       </div>
       <StartJobDialog
@@ -348,10 +362,16 @@ function Reply({ text }: { text: string }) {
 
 function ToolLine({ tool, detail, refused }: { tool: string; detail?: string; refused?: boolean }) {
   return (
-    <div className={`flex min-w-0 items-center gap-2 font-mono text-[12px] ${refused ? "text-warning" : "text-text-muted"}`}>
+    <div
+      className={`flex min-w-0 items-center gap-2 font-mono text-[12px] ${refused ? "text-warning" : "text-text-muted"}`}
+    >
       <Icon name={refused ? "alert" : toolIcon(tool)} size={13} className="shrink-0" />
       <span className={`shrink-0 ${refused ? "" : "text-text-secondary"}`}>{refused ? `Refused: ${tool}` : tool}</span>
-      {detail && <span className="min-w-0 truncate" title={detail}>{detail}</span>}
+      {detail && (
+        <span className="min-w-0 truncate" title={detail}>
+          {detail}
+        </span>
+      )}
     </div>
   );
 }
@@ -367,11 +387,16 @@ function LiveLine({ item, toolName }: { item: LiveItem; toolName: string }) {
     case "refused":
       return <ToolLine tool={item.tool} detail={item.detail} refused />;
     case "stopped":
-      return <p className="text-[13px] text-text-tertiary">Stopped. Everything {toolName} started for this reply was closed.</p>;
+      return (
+        <p className="text-[13px] text-text-tertiary">
+          Stopped. Everything {toolName} started for this reply was closed.
+        </p>
+      );
     case "failed":
       return (
         <p className="text-[13px] text-danger">
-          Failed: {item.error.replace(/\.$/, "")}. <span className="text-text-tertiary">Send the message again to retry.</span>
+          Failed: {item.error.replace(/\.$/, "")}.{" "}
+          <span className="text-text-tertiary">Send the message again to retry.</span>
         </p>
       );
   }
@@ -409,67 +434,25 @@ function toolIcon(tool: string): IconName {
   return TOOL_ICONS.find(([words]) => words.some((w) => name.includes(w)))?.[1] ?? "tool";
 }
 
-function toTimestampMs(v: string | number): number {
-  const trimmed = typeof v === "string" ? v.trim() : "";
-  const n = typeof v === "number" ? v : /^\d+$/.test(trimmed) ? Number(trimmed) : Date.parse(trimmed);
-  if (!Number.isFinite(n) || n <= 0) return 0;
-  return n < 1e12 ? n * 1000 : n;
-}
-
-function formatTokens(n: number) {
-  if (n < 1000) return `${n} tokens`;
-  return `${(n / 1000).toFixed(n < 10_000 ? 1 : 0)}k tokens`;
-}
-
 function PermissionPicker({ mode, onChange }: { mode: PermissionMode; onChange: (m: PermissionMode) => void }) {
-  const [open, setOpen] = useState(false);
-  const box = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const close = (e: MouseEvent) => box.current && !box.current.contains(e.target as Node) && setOpen(false);
-    document.addEventListener("mousedown", close);
-    return () => document.removeEventListener("mousedown", close);
-  }, [open]);
   const current = MODES.find((m) => m.mode === mode) ?? MODES[1];
   return (
-    <div className="relative shrink-0" ref={box} onKeyDown={(e) => e.key === "Escape" && setOpen(false)}>
-      <Button
-        variant="ghost"
-        size="sm"
-        icon="shield"
-        aria-haspopup="menu"
-        aria-expanded={open}
-        onClick={() => setOpen(!open)}
-      >
-        {current.label}
-        <Icon name="chev-d" size={12} className="text-text-muted" />
-      </Button>
-      {open && (
-        <div
-          role="menu"
-          className="absolute bottom-full left-0 z-10 mb-1.5 w-72 rounded-lg border border-line-strong bg-surface-overlay p-1 shadow-overlay"
-        >
-          <p className="px-2 pt-1.5 pb-1.5 text-[11px] text-text-muted">What the agent may do without asking</p>
-          {MODES.map((m) => (
-            <button
-              key={m.mode}
-              role="menuitemradio"
-              aria-checked={m.mode === mode}
-              className="flex w-full items-start gap-2 rounded-sm px-2 py-1.5 text-left text-text-secondary hover:bg-surface-raised hover:text-text"
-              onClick={() => {
-                onChange(m.mode);
-                setOpen(false);
-              }}
-            >
-              <Icon name="check" size={14} className={`mt-0.5 shrink-0 ${m.mode === mode ? "" : "invisible"}`} />
-              <span>
-                <span className="block text-[13px]">{m.label}</span>
-                <span className="block text-[11px] text-text-muted">{m.hint}</span>
-              </span>
-            </button>
-          ))}
-        </div>
+    <Menu
+      label="Permissions"
+      placement="top-start"
+      width={288}
+      trigger={(trigger) => (
+        <MenuButton trigger={trigger} icon="shield" aria-label={`Permissions: ${current.label}`}>
+          {current.label}
+        </MenuButton>
       )}
-    </div>
+    >
+      <MenuNote>What the agent may do without asking</MenuNote>
+      {MODES.map((m) => (
+        <MenuItem key={m.mode} checked={m.mode === mode} description={m.hint} onSelect={() => onChange(m.mode)}>
+          {m.label}
+        </MenuItem>
+      ))}
+    </Menu>
   );
 }

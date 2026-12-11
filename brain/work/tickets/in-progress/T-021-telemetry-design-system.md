@@ -26,5 +26,12 @@ The UI works but looks generic, and the base components are plain: 88 `<button>`
 ## Changes
 Branch `claude/project-thread-tnytok`. Files: `brain/design/**`, `CLAUDE.md` (UI section and documents table), `AGENTS.md` (new), this ticket, `brain/work/TASKS.md`.
 
+The owner approved the proposal on PR #16 (2026-12-11), and Oscar asked to finish the design in the same PR:
+- Shared Dialog, ConfirmDialog, Menu, Toast, Callout, FormField and QuotaRing in `src/ui/`; every dialog, menu, toast and notice in the app now uses them (the per-screen modal shells, popovers and toasts are gone).
+- Jobs: a job list with All, Live, Done and Failed filters, and the Timeline. JobsView is split into JobList, JobMetrics, JobTimeline, TaskBoard, AgentPanel, LiveLog and a `useJobFeed` hook for the live state. A finished or failed job raises a toast on any screen.
+- Home: shown by a new chat above its composer, so the chat stays the home screen. Greeting, today's tokens, 7-day API spend, tasks merged this session, recent chats; in the context panel, quota rings, the live job and the default team.
+- Shared helpers in `src/lib/` (number and time formats, `useLoaded`, `useNow`), replacing three copies of the token formatter.
+- Prettier (Tailwind class order plugin) and ESLint, both checked in CI; `scripts/generate-icons.mjs` regenerates the icon component.
+
 ## Verification
 Contrast checked for every text ink on its surface in both themes (WCAG AA). Provider palette run through a colour-vision check (lightness band, chroma floor, protan/deutan/tritan separation) on the dark card surface and on white. Components rendered and looked at in dark.

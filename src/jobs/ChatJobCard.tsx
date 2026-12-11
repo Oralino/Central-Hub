@@ -10,23 +10,14 @@ export interface ChatJobCardProps {
   cancelling?: boolean;
 }
 
-export default function ChatJobCard({
-  job,
-  onOpenJob,
-  onCancel,
-  cancelling = false,
-}: ChatJobCardProps) {
+export default function ChatJobCard({ job, onOpenJob, onCancel, cancelling = false }: ChatJobCardProps) {
   const totalTasks = job.tasks.length;
   const doneTasks = job.tasks.filter((t) => t.status === "done").length;
   const activeWorkers = job.agents.filter((a) => a.status === "running").length;
   const isActive = job.status === "running" || job.status === "pending";
 
   const pct =
-    totalTasks > 0
-      ? Math.min(100, Math.round((doneTasks / totalTasks) * 100))
-      : job.status === "completed"
-        ? 100
-        : 0;
+    totalTasks > 0 ? Math.min(100, Math.round((doneTasks / totalTasks) * 100)) : job.status === "completed" ? 100 : 0;
 
   let iconClass = "text-accent";
   let barClass = "bg-accent";

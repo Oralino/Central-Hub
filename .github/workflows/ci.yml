@@ -1,6 +1,6 @@
 # CI for every pull request and every push to main (T-007).
-# Windows only, like the app. Runs the same checks as CLAUDE.md "Commands": frontend typecheck
-# and build, then Rust format, lint and tests. The frontend builds first because Tauri's
+# Windows only, like the app. Runs the same checks as CLAUDE.md "Commands": frontend format,
+# lint, typecheck and build, then Rust format, lint and tests. The frontend builds first because Tauri's
 # generate_context! needs ../dist to exist when the Rust crate compiles.
 name: CI
 
@@ -30,6 +30,12 @@ jobs:
 
       - name: Install npm packages
         run: npm ci
+
+      - name: Frontend format
+        run: npm run format:check
+
+      - name: Frontend lint
+        run: npm run lint
 
       - name: Typecheck and build frontend
         run: npm run build

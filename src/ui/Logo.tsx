@@ -5,7 +5,14 @@ import { useId } from "react";
 export function LogoMark({ size = 20, className = "" }: { size?: number; className?: string }) {
   const id = useId();
   return (
-    <svg width={size} height={size} viewBox="0 0 64 64" fill="none" aria-hidden="true" className={`text-text ${className}`}>
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 64 64"
+      fill="none"
+      aria-hidden="true"
+      className={`text-text ${className}`}
+    >
       <defs>
         <mask id={id} maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">
           <rect width="64" height="64" fill="white" />

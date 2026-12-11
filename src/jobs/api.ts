@@ -151,9 +151,7 @@ export type JobEvent =
  * that arrives in pieces (text_delta) and is joined onto the previous piece. Usage events
  * return null: they update the metric tiles instead.
  */
-export function describeProviderEvent(
-  ev: ProviderEvent,
-): { text: string; error?: boolean; stream?: boolean } | null {
+export function describeProviderEvent(ev: ProviderEvent): { text: string; error?: boolean; stream?: boolean } | null {
   switch (ev.kind) {
     case "started":
       return { text: `started (${ev.model})` };
@@ -206,7 +204,10 @@ export interface ProviderMeta {
 }
 
 export function providerMeta(provider: string): ProviderMeta {
-  const key = provider.trim().toLowerCase().replace(/[\s_-]+/g, "");
+  const key = provider
+    .trim()
+    .toLowerCase()
+    .replace(/[\s_-]+/g, "");
   switch (key) {
     case "claudecode":
     case "claude":
@@ -272,15 +273,7 @@ export function providerMeta(provider: string): ProviderMeta {
   }
 }
 
-export function formatTokens(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}m`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}k`;
-  return String(Math.round(n));
-}
-
-export function formatUsd(amount: number): string {
-  return `$${amount.toFixed(2)}`;
-}
+export { formatTokens, formatUsd } from "../lib/format";
 
 export function formatTimeStamp(ts?: string | number): string {
   if (typeof ts === "string" && /^\d{2}:\d{2}:\d{2}$/.test(ts)) return ts;
@@ -293,8 +286,7 @@ export const startJob = (request: StartJobRequest) => invoke<Job>("start_job", {
 export const getJob = (jobId: string) => invoke<Job>("get_job", { jobId });
 export const listJobs = () => invoke<Job[]>("list_jobs");
 export const cancelJob = (jobId: string) => invoke<Job>("cancel_job", { jobId });
-export const cancelAgent = (jobId: string, agentId: string) =>
-  invoke<Job>("cancel_agent", { jobId, agentId });
+export const cancelAgent = (jobId: string, agentId: string) => invoke<Job>("cancel_agent", { jobId, agentId });
 
 export const onJobEvent = (handler: (event: JobEvent) => void): Promise<UnlistenFn> =>
   listen<JobEvent>("job-event", (e) => handler(e.payload));

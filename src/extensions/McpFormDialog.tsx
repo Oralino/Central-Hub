@@ -5,9 +5,8 @@ import { useEffect, useState } from "react";
 import type { ArgInput, Change, Extension, McpForm, Plan, SecretInput, Tool, ToolStatus, Transport } from "./api";
 import { errorText } from "./api";
 import { api } from "./client";
-import Modal from "./Modal";
 import { TOOL_LABEL } from "./ui";
-import { Button, Chip, inputClass, Segmented, textareaClass } from "../ui";
+import { Button, Chip, Dialog, inputClass, Segmented, textareaClass } from "../ui";
 
 export type FormMode = { kind: "add" } | { kind: "edit"; ext: Extension };
 
@@ -69,7 +68,11 @@ export default function McpFormDialog({
         setCommand(f.command ?? "");
         setArgsText(f.args.map((a, i) => (a.masked ? `${MASK} #${i + 1}` : a.value)).join("\n"));
         setUrl(f.url ?? "");
-        const toRow = (s: { key: string; hasValue: boolean }): SecretRow => ({ key: s.key, value: "", existing: s.hasValue });
+        const toRow = (s: { key: string; hasValue: boolean }): SecretRow => ({
+          key: s.key,
+          value: "",
+          existing: s.hasValue,
+        });
         setEnv(f.env.map(toRow));
         setHeaders(f.headers.map(toRow));
         setLoading(false);
@@ -116,7 +119,8 @@ export default function McpFormDialog({
     } else {
       const n = name.trim();
       if (!n) return setError("Enter a name.");
-      if (!(editing && n === orig?.name) && !NAME_RE.test(n)) return setError("Use letters, digits, - and _ in the name.");
+      if (!(editing && n === orig?.name) && !NAME_RE.test(n))
+        return setError("Use letters, digits, - and _ in the name.");
       if (transport === "stdio" && !command.trim()) return setError("Enter the command to run.");
       const urlKeep = editing && !!orig?.urlMasked && !urlDirty;
       if (transport === "http" && !urlKeep && !url.trim()) return setError("Enter the server URL.");
@@ -132,7 +136,8 @@ export default function McpFormDialog({
           const kept = KEPT_RE.exec(line);
           const idx = kept ? Number(kept[1]) - 1 : -1;
           if (kept && orig?.args[idx]?.masked) args.push({ keep: idx });
-          else if (line.includes(MASK)) return setError("Replace ••••• with the real value, or keep the line as it was (••••• #N).");
+          else if (line.includes(MASK))
+            return setError("Replace ••••• with the real value, or keep the line as it was (••••• #N).");
           else args.push({ set: raw });
         }
       }
@@ -163,10 +168,29 @@ export default function McpFormDialog({
   const label = "block text-[11px] text-text-muted mb-0.5";
 
   return (
-    <Modal label={title} onClose={close}>
-      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
-        <h2 className="text-[15px] font-medium">{tab === "plugin" && !editing ? "Add plugin" : title}</h2>
-
+    <Dialog
+      open
+      onClose={close}
+      title={tab === "plugin" && !editing ? "Add plugin" : title}
+      onSubmit={() => void submit()}
+      footer={
+        <>
+          <Button size="sm" onClick={close}>
+            Cancel
+          </Button>
+          <Button
+            type="submit"
+            variant="primary"
+            size="sm"
+            busy={busy}
+            disabled={busy || loading || (editing && !orig)}
+          >
+            {tab === "plugin" && !editing ? "Preview install" : "Preview change"}
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-3">
         {!editing && (
           <Segmented
             size="sm"
@@ -255,7 +279,12 @@ export default function McpFormDialog({
                   <label className={label} htmlFor="mcp-cmd">
                     Command
                   </label>
-                  <input id="mcp-cmd" className={inputClass({ mono: true })} value={command} onChange={(e) => setCommand(e.target.value)} />
+                  <input
+                    id="mcp-cmd"
+                    className={inputClass({ mono: true })}
+                    value={command}
+                    onChange={(e) => setCommand(e.target.value)}
+                  />
                 </div>
                 <div>
                   <label className={label} htmlFor="mcp-args">
@@ -287,7 +316,9 @@ export default function McpFormDialog({
               </div>
             )}
             <SecretRows title="Environment" addLabel="Add variable" rows={env} onChange={setEnv} />
-            {transport === "http" && <SecretRows title="Headers" addLabel="Add header" rows={headers} onChange={setHeaders} />}
+            {transport === "http" && (
+              <SecretRows title="Headers" addLabel="Add header" rows={headers} onChange={setHeaders} />
+            )}
             <p className="text-[11px] text-text-muted">
               Values stay in the tool's own config file. The hub never shows them again.
             </p>
@@ -300,15 +331,7 @@ export default function McpFormDialog({
           </p>
         )}
       </div>
-      <div className="flex justify-end gap-2 border-t border-line px-4 py-3">
-        <Button size="sm" onClick={close}>
-          Cancel
-        </Button>
-        <Button variant="primary" size="sm" onClick={submit} disabled={busy || loading || (editing && !orig)}>
-          {tab === "plugin" && !editing ? "Preview install" : "Preview change"}
-        </Button>
-      </div>
-    </Modal>
+    </Dialog>
   );
 }
 
@@ -325,7 +348,8 @@ function SecretRows({
   rows: SecretRow[];
   onChange: (r: SecretRow[]) => void;
 }) {
-  const set = (i: number, patch: Partial<SecretRow>) => onChange(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
+  const set = (i: number, patch: Partial<SecretRow>) =>
+    onChange(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
   return (
     <div>
       <span className="mb-0.5 block text-[11px] text-text-muted">{title}</span>
@@ -353,7 +377,7 @@ function SecretRows({
               icon="trash"
               aria-label={`Remove ${r.key || "row"}`}
               onClick={() => onChange(rows.filter((_, j) => j !== i))}
-             />
+            />
           </div>
         ))}
       </div>

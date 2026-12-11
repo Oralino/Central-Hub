@@ -132,8 +132,14 @@ export interface ModelCatalog {
 }
 
 /** Starts a new chat in a tool's CLI (T-011); the chat id arrives in the "started" event. */
-export const startChat = (tool: ChatTool, model: string, effort: Effort | null, folder: string | null, prompt: string, mode: PermissionMode) =>
-  invoke<string>("start_chat", { tool, model, effort, folder, prompt, mode });
+export const startChat = (
+  tool: ChatTool,
+  model: string,
+  effort: Effort | null,
+  folder: string | null,
+  prompt: string,
+  mode: PermissionMode,
+) => invoke<string>("start_chat", { tool, model, effort, folder, prompt, mode });
 export const listModels = () => invoke<ModelCatalog>("list_models");
 /** Fires after the core rescanned chats because the hub created one. */
 export const onChatsChanged = (handler: () => void) => listen("chats-changed", () => handler());

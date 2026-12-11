@@ -8,12 +8,14 @@ Steps 1 to 4 and most of step 5 landed in T-021 (PR #16):
 - Fonts: Geist, Geist Mono and Newsreader are bundled through `@fontsource` and imported in `src/main.tsx`.
 - Theme: dark is the default (`src/theme.ts` and `ThemeMode::Dark` in the Rust store); Settings still offers system and light.
 - Icons: `src/ui/icons.tsx` is generated from `brand/icons/*.svg`; `@tabler/icons-react` is removed.
-- Components in `src/ui/`: Icon, Button, Spinner, Field (plus `inputClass`, `textareaClass`), Switch, Toggle, Checkbox, Segmented, Chip, Badge, Delta, StatusDot, ProviderMark, ProviderChip, Meter, SectionHeader, StatCard, Sparkline, SparkBars, NavItem, EmptyState, Card, LogoMark, Wordmark.
+- Components in `src/ui/`: Icon, Button, Spinner, Field (plus `inputClass`, `textareaClass`), FormField, Switch, Toggle, Checkbox, Segmented, Chip, Menu, Dialog, ConfirmDialog, Toast, Callout, QuotaRing, Badge, Delta, StatusDot, ProviderMark, ProviderChip, Meter, SectionHeader, StatCard, Sparkline, SparkBars, NavItem, EmptyState, Card, LogoMark, Wordmark.
 - Type: `text-title`, `text-label` and `text-stat` utilities in `src/styles.css` replace repeated arbitrary sizes; buttons, toggles, segmented groups and filter chips all come from `src/ui/`.
 - Shell: sidebar with the Orbit wordmark, NavItem rows and provider logos in the projects tree; Ctrl+N and Ctrl+, shortcuts; composer and context panel restyled.
-- Screens: Chat, Jobs (stat tiles, board, agents, live log), Roster, Usage, Extensions and Settings use the v2 look and components.
+- Screens: Home, Chat, Jobs (job list, stat tiles, timeline, board, agents, live log), Roster, Usage, Extensions and Settings use the v2 look and components. Every dialog, menu and toast uses the shared ones.
+- Home is what a new chat shows above its composer, so the chat stays the home screen (DESIGN.md "Chat (home)"): greeting, today's numbers, recent chats, and in the context panel quota left, the live job and the default team. Numbers come from the core only; there is no made-up trend line.
+- Tooling: Prettier (with the Tailwind class order plugin) and ESLint run in CI. `npm run format`, `npm run lint`, and `npm run icons` regenerates `src/ui/icons.tsx` with `scripts/generate-icons.mjs`.
 
-Still to do: the Home screen (needs the owner's OK, see step 5), the Jobs timeline and job list from `mockups/03-jobs.png`, a shared Dialog, Menu and Toast in `src/ui/` (dialogs still use their own shells, restyled), and the RAM check on the packaged app.
+Still to do: Tooltip (charts use the native title for now), TokenBars and Heatmap on Usage, and the RAM check on the packaged app.
 
 ## Target layout
 ```
