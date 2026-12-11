@@ -11,6 +11,7 @@ import type {
   ProviderEvent,
   Transcript,
 } from "./api";
+import { withVia } from "./api";
 
 const pause = <T>(v: T, ms = 120) => new Promise<T>((r) => setTimeout(() => r(v), ms));
 const now = Date.now();
@@ -54,6 +55,7 @@ const index: ChatIndex = {
           ),
         },
         { tool: "antigravity", chats: chats("antigravity", hub, ["Plan the job runner", "Antigravity CLI spike"], 2) },
+        { tool: "hub", chats: chats("hub", hub, ["Explain the run map"], 40) },
       ],
     },
     {
@@ -81,9 +83,10 @@ const index: ChatIndex = {
     { tool: "codex", installed: false, chats: 0 },
   ],
   warnings: [],
+  via: { "claudeCode-0": "qwen38-27b-64k via Ollama", "hub-40": "qwen38-27b-64k via Ollama" },
 };
 
-export const listChats = () => pause(index);
+export const listChats = () => pause(withVia(index));
 
 export const loadTranscript = (tool: ChatTool, id: string): Promise<Transcript> => {
   const all = [...index.folders.flatMap((f) => f.tools.flatMap((t) => t.chats)), ...index.loose];
@@ -187,6 +190,56 @@ export const listModels = (): Promise<ModelCatalog> =>
         { id: "claude-opus-5-5", label: "Claude Opus 5.5", efforts: ["low", "medium", "high"] },
       ],
       antigravityError: null,
+      local: [
+        {
+          id: "ollama",
+          label: "Ollama",
+          hint: "local",
+          models: [
+            { id: "qwen38-27b-64k", label: "qwen38-27b-64k", efforts: [] },
+            { id: "llama3.1:8b", label: "llama3.1:8b", efforts: [] },
+          ],
+          note: null,
+          engines: ["plain"],
+          toolsNote: "Coming soon for Ollama models.",
+        },
+        {
+          id: "strata",
+          label: "Strata",
+          hint: "local",
+          models: [],
+          note: "Strata isn't running.",
+          engines: ["claudeCode", "plain"],
+          toolsNote: null,
+        },
+        {
+          id: "freellm",
+          label: "FreeLLMAPI",
+          hint: "free",
+          models: [{ id: "auto", label: "auto", efforts: [] }],
+          note: null,
+          engines: ["claudeCode", "plain"],
+          toolsNote: null,
+        },
+        {
+          id: "anthropic",
+          label: "Anthropic API",
+          hint: "per token",
+          models: [{ id: "claude-sonnet-5-5", label: "claude-sonnet-5-5", efforts: [] }],
+          note: null,
+          engines: ["claudeCode", "plain"],
+          toolsNote: null,
+        },
+        {
+          id: "openai",
+          label: "OpenAI API",
+          hint: "per token",
+          models: [],
+          note: "No key saved. Add one in Settings > Providers.",
+          engines: ["plain"],
+          toolsNote: "Claude Code can't use OpenAI's API.",
+        },
+      ],
     },
     400,
   );

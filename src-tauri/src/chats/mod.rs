@@ -5,7 +5,9 @@
 
 pub mod agy_history;
 pub mod antigravity;
+pub mod backends;
 pub mod claude;
+pub mod hub;
 pub mod model;
 pub mod runs;
 
@@ -16,21 +18,27 @@ use crate::extensions::roots::Roots;
 use model::{ChatIndex, ChatSummary, ChatToolStatus, Folder, Tool, ToolGroup, Transcript};
 
 /// Order of tool rows inside a folder.
-const TOOL_ORDER: [Tool; 3] = [Tool::ClaudeCode, Tool::Antigravity, Tool::Codex];
+const TOOL_ORDER: [Tool; 4] = [Tool::ClaudeCode, Tool::Antigravity, Tool::Codex, Tool::Hub];
 
 pub struct ChatsState {
     pub roots: Roots,
     claude: Mutex<claude::ClaudeScanner>,
     /// Last index, so opening a chat can find its folder and title without a rescan.
     last: Mutex<Vec<ChatSummary>>,
+    /// Chats running on a Local · API model (T-034), kept in the app data folder.
+    pub backends: backends::Backends,
+    /// The hub's own Plain chats (T-035), saved in the app data folder.
+    pub hub: hub::HubStore,
 }
 
 impl ChatsState {
-    pub fn new(roots: Roots) -> Self {
+    pub fn new(roots: Roots, data_dir: &std::path::Path) -> Self {
         Self {
             roots,
             claude: Mutex::new(claude::ClaudeScanner::default()),
             last: Mutex::new(Vec::new()),
+            backends: backends::Backends::load(data_dir),
+            hub: hub::HubStore::new(data_dir),
         }
     }
 
@@ -45,6 +53,8 @@ impl ChatsState {
         let app_db = self.roots.agy_app_db();
         let cli_db = self.roots.agy_cli_db();
         chats.extend(antigravity::scan(&[&app_db, &cli_db], &mut warnings));
+        let hub_chats = self.hub.list(&mut warnings);
+        chats.extend(hub_chats.iter().map(hub::HubChat::summary));
         // Codex keeps sessions in ~/.codex/sessions/; not installed on this PC yet, so
         // there is no scanner. It would add its chats here.
         let tools = vec![
@@ -57,7 +67,16 @@ impl ChatsState {
             status(Tool::Codex, self.roots.codex_dir().is_dir(), &chats),
         ];
         *self.last.lock().unwrap_or_else(|e| e.into_inner()) = chats.clone();
-        build_index(chats, tools, warnings)
+        let mut index = build_index(chats, tools, warnings);
+        index.via = self.backends.labels();
+        index.via.extend(hub_chats.iter().map(|c| {
+            let backend = backends::ChatBackend {
+                source: c.source.clone(),
+                model: c.model.clone(),
+            };
+            (c.id.clone(), backend.label())
+        }));
+        index
     }
 
     /// A chat from the last scan; how T-010 finds a chat's folder without trusting the UI.
@@ -85,7 +104,13 @@ impl ChatsState {
             truncated: false,
             can_continue: can_continue(&self.roots, tool, id),
         };
-        if tool == Tool::ClaudeCode {
+        if tool == Tool::Hub {
+            let chat = self.hub.load(id)?;
+            let (messages, truncated) = chat.transcript_messages();
+            transcript.history_available = true;
+            transcript.messages = messages;
+            transcript.truncated = truncated;
+        } else if tool == Tool::ClaudeCode {
             let path = self
                 .claude
                 .lock()
@@ -117,7 +142,7 @@ impl ChatsState {
 /// becomes continuable once `copy_app_chat` has put a copy there (T-024).
 pub fn can_continue(roots: &Roots, tool: Tool, id: &str) -> bool {
     match tool {
-        Tool::ClaudeCode => true,
+        Tool::ClaudeCode | Tool::Hub => true,
         Tool::Antigravity => runs::valid_id(id) && roots.agy_cli_conversation(id).is_file(),
         _ => false,
     }
@@ -261,7 +286,8 @@ pub fn build_index(
     for chat in chats {
         match chat.folder.as_deref().filter(|f| !f.trim().is_empty()) {
             Some(f) if is_claude_scratch_workspace(f) => loose.push(chat),
-            Some(f) if is_scratch_folder(f) => continue,
+            // Hub chats are the hub's own: never hidden, whatever folder they're filed in.
+            Some(f) if is_scratch_folder(f) && chat.tool != Tool::Hub => continue,
             Some(f) => {
                 let (key, display) = folder_key(f);
                 folders
@@ -323,6 +349,7 @@ pub fn build_index(
         loose,
         tools,
         warnings,
+        via: HashMap::new(),
     }
 }
 

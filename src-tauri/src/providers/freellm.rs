@@ -23,6 +23,10 @@ use super::{
 
 pub const DEFAULT_BASE_URL: &str = "http://127.0.0.1:31415";
 
+/// Why FreeLLMAPI is unusable when it answers 401 or 403; shown in Settings and the picker.
+pub const NEEDS_TOKEN: &str =
+    "FreeLLMAPI is running but refused the hub. Add its access token in Settings > Providers.";
+
 /// Health and model list result from `GET /v1/models`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -107,6 +111,12 @@ pub fn check_status(
                 },
             }
         }
+        // Up, but refusing the hub: no token saved, or the wrong one (T-033).
+        Ok((401 | 403, _)) => FreeLlmStatus {
+            running: false,
+            models: Vec::new(),
+            error: Some(NEEDS_TOKEN.into()),
+        },
         Ok((status, _)) => FreeLlmStatus {
             running: false,
             models: Vec::new(),
@@ -239,11 +249,8 @@ impl Provider for FreeLlmProvider {
                 &normalize_base_url(Some(&config.base_url)),
                 "/chat/completions",
             );
-            let mut messages = Vec::new();
-            if let Some(sys) = config.system.as_deref().filter(|s| !s.trim().is_empty()) {
-                messages.push(json!({ "role": "system", "content": sys }));
-            }
-            messages.push(json!({ "role": "user", "content": request.prompt }));
+            let messages =
+                super::chat_messages(config.system.as_deref(), &request.history, &request.prompt);
 
             let payload = json!({
                 "model": request.model,
@@ -446,6 +453,7 @@ data: [DONE]\n\n";
             .start(TaskRequest {
                 prompt: "hello".into(),
                 model: "gemini-2.5-flash".into(),
+                history: Vec::new(),
             })
             .events
             .iter()

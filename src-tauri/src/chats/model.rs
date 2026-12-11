@@ -61,6 +61,8 @@ pub struct ChatIndex {
     pub tools: Vec<ChatToolStatus>,
     /// Sources that couldn't be read; never contains chat content.
     pub warnings: Vec<String>,
+    /// Claude Code chats on a Local · API model (T-034): session id -> "model via source".
+    pub via: std::collections::HashMap<String, String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

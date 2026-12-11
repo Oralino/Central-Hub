@@ -4,6 +4,7 @@
 
 pub mod anthropic_api;
 pub mod antigravity;
+pub mod claude_backend;
 pub mod claude_cli;
 pub mod credentials;
 pub mod freellm;
@@ -164,6 +165,59 @@ pub fn tool_detail(input: &serde_json::Value) -> String {
 pub struct TaskRequest {
     pub prompt: String,
     pub model: String,
+    /// Earlier turns of a Plain chat (T-035), oldest first; empty for workers.
+    pub history: Vec<ChatTurn>,
+}
+
+/// Who said a `ChatTurn`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TurnRole {
+    User,
+    Assistant,
+}
+
+impl TurnRole {
+    /// The role name every chat API uses.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            TurnRole::User => "user",
+            TurnRole::Assistant => "assistant",
+        }
+    }
+}
+
+/// One earlier message of a Plain chat, sent again so the model remembers the chat (T-035).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChatTurn {
+    pub role: TurnRole,
+    pub text: String,
+}
+
+/// The `messages` array of an OpenAI-style or Ollama chat request: `system` (if any), the
+/// history in order, then the prompt. Called by the Ollama, Chat Completions and FreeLLMAPI
+/// adapters; Anthropic (no system message) and Responses build theirs from `history_messages`.
+pub fn chat_messages(
+    system: Option<&str>,
+    history: &[ChatTurn],
+    prompt: &str,
+) -> Vec<serde_json::Value> {
+    let mut messages = Vec::new();
+    if let Some(sys) = system.filter(|s| !s.trim().is_empty()) {
+        messages.push(serde_json::json!({ "role": "system", "content": sys }));
+    }
+    messages.extend(history_messages(history, prompt));
+    messages
+}
+
+/// The history in order, then the prompt, as `{ role, content }` objects.
+pub fn history_messages(history: &[ChatTurn], prompt: &str) -> Vec<serde_json::Value> {
+    history
+        .iter()
+        .map(|t| serde_json::json!({ "role": t.role.as_str(), "content": t.text }))
+        .chain(std::iter::once(
+            serde_json::json!({ "role": "user", "content": prompt }),
+        ))
+        .collect()
 }
 
 /// A running task: its event stream plus a way to stop it.
@@ -313,11 +367,12 @@ pub fn provider_statuses_with(
             available: strata_status.running,
             configured: strata_status.installed || strata_status.running,
             masked_key: None,
+            // The one model `strata connect` serves, also listed for the new-chat picker (T-033).
+            models: strata_status.model.clone().into_iter().collect(),
             detail: strata_status
                 .model
                 .or(strata_status.base_url)
                 .or(strata_status.error),
-            models: Vec::new(),
         },
         ProviderStatus {
             id: "freellm".into(),
@@ -327,7 +382,14 @@ pub fn provider_statuses_with(
             configured: freellm_status.running
                 || freellm_key.as_ref().is_some_and(|k| k.configured),
             masked_key: freellm_key.and_then(|k| k.masked),
-            detail: Some(freellm::normalize_base_url(Some(freellm_url))),
+            // The token problem beats the URL: it's the one thing the owner must fix (T-033).
+            detail: Some(
+                freellm_status
+                    .error
+                    .clone()
+                    .filter(|e| e == freellm::NEEDS_TOKEN)
+                    .unwrap_or_else(|| freellm::normalize_base_url(Some(freellm_url))),
+            ),
             models: freellm_status.models,
         },
         ProviderStatus {
@@ -1691,6 +1753,33 @@ pub(crate) mod http {
         let mut drain = [0u8; 64];
         while matches!(stream.read(&mut drain), Ok(n) if n > 0) {}
     }
+
+    /// Serves one request with `body` as a 200 reply and hands back the request's JSON body,
+    /// so a test can check what a provider sent (T-035).
+    #[cfg(test)]
+    pub(crate) fn serve_once_capturing_body(
+        content_type: &'static str,
+        body: &'static str,
+    ) -> (
+        std::net::SocketAddr,
+        std::thread::JoinHandle<serde_json::Value>,
+    ) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let req = read_test_http_request(&mut stream);
+            let json = req.split_once("\r\n\r\n").map_or("", |(_, b)| b);
+            let sent = serde_json::from_str(json).unwrap();
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            write_test_http_response(&mut stream, resp.as_bytes());
+            sent
+        });
+        (addr, handle)
+    }
 }
 
 #[cfg(test)]
@@ -1698,6 +1787,36 @@ mod tests {
     use super::*;
     use credentials::{MemoryCredentialStore, save_provider_key};
     use std::net::TcpListener;
+
+    #[test]
+    fn chat_messages_put_system_then_history_then_prompt() {
+        let history = [
+            ChatTurn {
+                role: TurnRole::User,
+                text: "one".into(),
+            },
+            ChatTurn {
+                role: TurnRole::Assistant,
+                text: "two".into(),
+            },
+        ];
+        let roles = |m: Vec<serde_json::Value>| -> Vec<String> {
+            m.iter()
+                .map(|v| {
+                    format!(
+                        "{}:{}",
+                        v["role"].as_str().unwrap(),
+                        v["content"].as_str().unwrap()
+                    )
+                })
+                .collect()
+        };
+        assert_eq!(
+            roles(chat_messages(Some("be brief"), &history, "three")),
+            ["system:be brief", "user:one", "assistant:two", "user:three"]
+        );
+        assert_eq!(roles(chat_messages(Some("  "), &[], "hi")), ["user:hi"]);
+    }
 
     #[test]
     fn provider_statuses_reports_masked_keys_and_local_endpoints() {

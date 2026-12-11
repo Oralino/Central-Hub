@@ -683,6 +683,7 @@ fn mcp_file(roots: &Roots, tool: Tool) -> Result<JsonDoc, String> {
         }
         Tool::Codex => Err("Codex isn't installed. Install it, then rescan.".into()),
         Tool::ClaudeAi => Err("claude.ai connectors are managed on claude.ai.".into()),
+        Tool::Hub => Err("The hub has no MCP servers of its own.".into()),
     }
 }
 

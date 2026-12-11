@@ -52,7 +52,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       className={`${buttonClass({ variant, size, iconOnly })} ${className}`}
       {...rest}
     >
-      {busy ? <Spinner /> : icon ? <Icon name={icon} size={iconSize} /> : null}
+      {busy ? <Spinner /> : icon ? <Icon name={icon} size={iconSize} className="shrink-0" /> : null}
       {!iconOnly && children}
       {shortcut && <Kbd>{shortcut}</Kbd>}
     </button>

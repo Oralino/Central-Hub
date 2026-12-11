@@ -588,7 +588,7 @@ fn state_lists_and_opens_transcripts_and_reports_codex_missing() {
         &roots.agy_app_db(),
         &[("g1", "Agy chat", "", "2026-12-01 00:00:00+00:00", "", 0)],
     );
-    let state = ChatsState::new(roots);
+    let state = ChatsState::new(roots, &std::env::temp_dir().join("hub-test-no-backends"));
     let idx = state.list();
     let codex = idx.tools.iter().find(|t| t.tool == Tool::Codex).unwrap();
     assert!(!codex.installed);
@@ -671,7 +671,11 @@ fn claude_archived_chats_are_hidden_from_sidebar() {
         serde_json::json!({ "isArchived": true, "cliSessionId": "c_roam" }),
     );
 
-    let idx = ChatsState::new(Roots::new(h.path().to_path_buf())).list();
+    let idx = ChatsState::new(
+        Roots::new(h.path().to_path_buf()),
+        &std::env::temp_dir().join("hub-test-no-backends"),
+    )
+    .list();
     assert_eq!(idx.folders.len(), 1);
     assert_eq!(idx.folders[0].path, CWD);
     let mut ids: Vec<&str> = idx.folders[0].tools[0]
@@ -736,7 +740,10 @@ fn antigravity_archived_chats_are_hidden_from_sidebar() {
 #[test]
 #[ignore]
 fn real_home_timing() {
-    let state = ChatsState::new(Roots::from_env().unwrap());
+    let state = ChatsState::new(
+        Roots::from_env().unwrap(),
+        &std::env::temp_dir().join("hub-test-no-backends"),
+    );
     let t = std::time::Instant::now();
     let idx = state.list();
     let cold = t.elapsed();
@@ -983,4 +990,44 @@ fn real_agy_history() {
             }
         }
     }
+}
+
+#[test]
+fn hub_chats_are_listed_tagged_and_readable() {
+    let h = home();
+    let data = tempfile::tempdir().unwrap();
+    let state = ChatsState::new(Roots::new(h.path().to_path_buf()), data.path());
+    let chat = state
+        .hub
+        .create(
+            Some(CWD.to_string()),
+            "ollama",
+            "qwen3:8b:latest",
+            "What is Rust?",
+        )
+        .unwrap();
+    state
+        .hub
+        .append(&chat.id, super::hub::StoredRole::Assistant, "A language.")
+        .unwrap();
+    fs::write(data.path().join("hub-chats").join("broken.json"), b"nope").unwrap();
+
+    let idx = state.list();
+    assert_eq!(idx.folders.len(), 1);
+    let group = &idx.folders[0].tools[0];
+    assert_eq!(group.tool, Tool::Hub);
+    assert_eq!(group.chats[0].title, "What is Rust?");
+    assert_eq!(idx.via[&chat.id], "qwen3:8b via Ollama");
+    assert_eq!(
+        idx.warnings,
+        ["A hub chat file couldn't be read: broken.json"]
+    );
+
+    let t = state.transcript(Tool::Hub, &chat.id).unwrap();
+    assert!(t.history_available && t.can_continue && !t.truncated);
+    assert_eq!(
+        t.messages.iter().map(|m| m.role).collect::<Vec<_>>(),
+        [Role::User, Role::Assistant]
+    );
+    assert!(can_continue(&state.roots, Tool::Hub, &chat.id));
 }

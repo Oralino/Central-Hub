@@ -69,6 +69,7 @@ impl WorkerLauncher for ProviderLauncher {
         let task = self.provider.start(TaskRequest {
             prompt: ctx.prompt,
             model: ctx.model,
+            history: Vec::new(),
         });
         Ok(task)
     }

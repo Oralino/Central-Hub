@@ -1,18 +1,31 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../chats/client";
-import type { ChatTool, Effort, ModelCatalog, ModelFamily } from "../chats/api";
+import type { ChatTool, Effort, Engine, LocalSourceId, ModelCatalog, ModelFamily } from "../chats/api";
 import { Menu, MenuButton, MenuGroup, MenuItem, MenuNote, MenuSeparator } from "../ui";
 
 // New-chat pickers (T-011, mockup approved 2026-12-10): model grouped by how it's paid
 // for, thinking level, and folder. Used by ChatView's composer when no chat is open; the
 // choice is remembered in localStorage ("hub.newChat": ids and a folder path only).
+// T-033 (mockup approved 2026-12-11) adds the Local · API sources and the Engine picker.
 
 export interface NewChatPicks {
   tool: ChatTool;
   model: string;
   effort: Effort | null;
   folder: string | null;
+  /** A Local · API source when the model is one of its models; null for Claude Code and Antigravity */
+  source: LocalSourceId | null;
+  /** How a Local · API chat runs; ignored for the other tools */
+  engine: Engine;
 }
+
+const LOCAL_IDS: LocalSourceId[] = ["ollama", "strata", "freellm", "anthropic", "openai"];
+/** Sources that are servers on this PC: an empty list may fill once the owner starts one. */
+const LOCAL_SERVERS: LocalSourceId[] = ["ollama", "strata", "freellm"];
+const ENGINE_LABEL: Record<Engine, string> = { claudeCode: "Claude Code tools", plain: "Plain chat" };
+
+/** True when a local server had nothing to list, so the next menu open asks again. */
+const localStale = (c: ModelCatalog) => c.local.some((s) => LOCAL_SERVERS.includes(s.id) && s.models.length === 0);
 
 const PICKS_KEY = "hub.newChat";
 const EFFORT_LABEL: Record<Effort, string> = {
@@ -24,12 +37,20 @@ const EFFORT_LABEL: Record<Effort, string> = {
 };
 let catalogCache: Promise<ModelCatalog> | null = null;
 
-/** The model list, read once per session (Antigravity's takes a few seconds). */
+/** How long a list with a local server down is kept before the next menu open asks again. */
+const STALE_MS = 15_000;
+
+/**
+ * The model list, read once per session (Antigravity's takes a few seconds). An Antigravity
+ * error is retried at once; a local server that listed nothing is re-checked after STALE_MS,
+ * so starting Ollama later shows up without probing on every open.
+ */
 function loadCatalog() {
   catalogCache ??= api
     .listModels()
     .then((c) => {
       if (c.antigravityError) catalogCache = null;
+      else if (localStale(c)) setTimeout(() => (catalogCache = null), STALE_MS);
       return c;
     })
     .catch((e) => {
@@ -65,6 +86,8 @@ export function useNewChatPicks(defaultFolder: string | null) {
       model: typeof s.model === "string" ? s.model : "opus",
       effort,
       folder: "folder" in s ? (typeof s.folder === "string" ? s.folder : null) : (defaultFolder ?? null),
+      source: LOCAL_IDS.find((id) => id === s.source) ?? null,
+      engine: s.engine === "plain" ? "plain" : "claudeCode",
     };
   });
   const prevDefault = useRef(defaultFolder);
@@ -96,13 +119,23 @@ export function useNewChatPicks(defaultFolder: string | null) {
       return value;
     });
   }, []);
+  const source = (picks.source && catalog?.local.find((s) => s.id === picks.source)) || null;
   const family =
     catalog &&
-    (picks.tool === "claudeCode" ? (catalog.claudeInstalled ? catalog.claude : []) : catalog.antigravity).find(
-      (f) => f.id === picks.model,
-    );
+    (picks.source
+      ? (source?.models ?? [])
+      : picks.tool === "claudeCode"
+        ? catalog.claudeInstalled
+          ? catalog.claude
+          : []
+        : catalog.antigravity
+    ).find((f) => f.id === picks.model);
   const effort = family ? fitEffort(family, picks.effort) : picks.effort;
-  return { catalog, catalogError, reloadCatalog, picks, setPicks, family, effort };
+  // The engine the source can run: the remembered one, else its first.
+  // No engine (so no Engine picker, and the permission picker stays) until the model is listed.
+  const engine: Engine | null =
+    source && family ? (source.engines.includes(picks.engine) ? picks.engine : (source.engines[0] ?? null)) : null;
+  return { catalog, catalogError, reloadCatalog, picks, setPicks, family, effort, source, engine };
 }
 
 /** Closest effort the family offers: the same one, else medium, else its first. */
@@ -110,6 +143,34 @@ function fitEffort(f: ModelFamily, e: Effort | null): Effort | null {
   if (f.efforts.length === 0) return null;
   if (e && f.efforts.includes(e)) return e;
   return f.efforts.includes("medium") ? "medium" : f.efforts[0];
+}
+
+type FoldKey = "claude" | "antigravity" | "local";
+const FOLD_KEY = "hub.modelGroups";
+
+/** Which model-picker groups are folded (T-033), remembered in localStorage. */
+function useFoldedGroups() {
+  const [folded, setFolded] = useState<Record<FoldKey, boolean>>(() => {
+    try {
+      const s: unknown = JSON.parse(localStorage.getItem(FOLD_KEY) ?? "{}");
+      const o = s && typeof s === "object" ? (s as Record<string, unknown>) : {};
+      return { claude: o.claude === true, antigravity: o.antigravity === true, local: o.local === true };
+    } catch {
+      return { claude: false, antigravity: false, local: false };
+    }
+  });
+  const toggle = useCallback((key: FoldKey) => {
+    setFolded((prev) => {
+      const next = { ...prev, [key]: !prev[key] };
+      try {
+        localStorage.setItem(FOLD_KEY, JSON.stringify(next));
+      } catch {
+        /* storage blocked: folds last for this session only */
+      }
+      return next;
+    });
+  }, []);
+  return [folded, toggle] as const;
 }
 
 export function NewChatControls({
@@ -120,17 +181,29 @@ export function NewChatControls({
   setPicks,
   family,
   effort,
+  source,
+  engine,
 }: ReturnType<typeof useNewChatPicks>) {
   const modelLabel = family
-    ? picks.tool === "antigravity" && family.id.startsWith("claude")
+    ? !picks.source && picks.tool === "antigravity" && family.id.startsWith("claude")
       ? `${family.label} · Antigravity`
       : family.label
     : catalog
       ? "Pick a model"
       : "Models…";
   const pickModel = (tool: ChatTool, f: ModelFamily) =>
-    setPicks({ ...picks, tool, model: f.id, effort: fitEffort(f, picks.effort) });
+    setPicks({ ...picks, tool, source: null, model: f.id, effort: fitEffort(f, picks.effort) });
+  const pickLocal = (id: LocalSourceId, f: ModelFamily) =>
+    // `tool` and `effort` are kept for when the owner goes back to a Claude Code or Antigravity
+    // model; with a `source` set, the source decides how the chat runs, never `tool`.
+    setPicks({ ...picks, source: id, model: f.id });
   const effortLabel = EFFORT_LABEL[effort ?? "medium"];
+  const [folded, toggleFold] = useFoldedGroups();
+  // What a folded group shows: the current pick when it's inside, else how many models.
+  const summary = (inside: boolean, count: number) =>
+    inside && family ? family.label : `${count} ${count === 1 ? "model" : "models"}`;
+  const pickInClaude = !picks.source && picks.tool === "claudeCode";
+  const pickInAgy = !picks.source && picks.tool === "antigravity";
 
   return (
     <>
@@ -139,7 +212,7 @@ export function NewChatControls({
         placement="top-start"
         width={288}
         onOpen={() => {
-          if (!catalog || catalog.antigravityError) reloadCatalog();
+          if (!catalog || catalog.antigravityError || localStale(catalog)) reloadCatalog();
         }}
         trigger={(trigger) => (
           <MenuButton trigger={trigger} icon="sparkle" aria-label={`Model: ${modelLabel}`}>
@@ -152,23 +225,32 @@ export function NewChatControls({
             <MenuGroup
               label="Claude Code · plan"
               note={catalog.claudeInstalled ? null : "Claude Code isn't installed."}
+              collapsed={folded.claude}
+              onToggle={() => toggleFold("claude")}
+              summary={catalog.claudeInstalled ? summary(pickInClaude, catalog.claude.length) : "Not installed"}
             >
               {catalog.claudeInstalled &&
                 catalog.claude.map((f) => (
                   <MenuItem
                     key={f.id}
-                    checked={picks.tool === "claudeCode" && picks.model === f.id}
+                    checked={!picks.source && picks.tool === "claudeCode" && picks.model === f.id}
                     onSelect={() => pickModel("claudeCode", f)}
                   >
                     {f.label}
                   </MenuItem>
                 ))}
             </MenuGroup>
-            <MenuGroup label="Antigravity · quota" note={catalog.antigravityError}>
+            <MenuGroup
+              label="Antigravity · quota"
+              note={catalog.antigravityError}
+              collapsed={folded.antigravity}
+              onToggle={() => toggleFold("antigravity")}
+              summary={catalog.antigravityError ? "Unavailable" : summary(pickInAgy, catalog.antigravity.length)}
+            >
               {catalog.antigravity.map((f) => (
                 <MenuItem
                   key={f.id}
-                  checked={picks.tool === "antigravity" && picks.model === f.id}
+                  checked={!picks.source && picks.tool === "antigravity" && picks.model === f.id}
                   hint={f.id.startsWith("claude") ? "via Antigravity" : undefined}
                   onSelect={() => pickModel("antigravity", f)}
                 >
@@ -176,12 +258,69 @@ export function NewChatControls({
                 </MenuItem>
               ))}
             </MenuGroup>
-            <MenuGroup label="Local · API" note="Ollama, Strata and API keys come later." />
+            <MenuGroup
+              label="Local · API"
+              collapsed={folded.local}
+              onToggle={() => toggleFold("local")}
+              summary={summary(
+                !!picks.source,
+                catalog.local.reduce((n, s) => n + s.models.length, 0),
+              )}
+            >
+              {catalog.local.map((s) => (
+                <div key={s.id} role="group" aria-label={s.label}>
+                  <MenuNote>{s.note ? `${s.label}: ${s.note}` : s.label}</MenuNote>
+                  {s.models.map((f) => (
+                    <MenuItem
+                      key={f.id}
+                      checked={picks.source === s.id && picks.model === f.id}
+                      hint={s.hint}
+                      onSelect={() => pickLocal(s.id, f)}
+                    >
+                      {f.label}
+                    </MenuItem>
+                  ))}
+                </div>
+              ))}
+            </MenuGroup>
           </>
         ) : (
           <MenuNote>{catalogError ?? "Reading the model list…"}</MenuNote>
         )}
       </Menu>
+      {source && engine && (
+        <Menu
+          label="Engine"
+          placement="top-start"
+          width={272}
+          trigger={(trigger) => (
+            <MenuButton trigger={trigger} icon="tool" aria-label={`Engine: ${ENGINE_LABEL[engine]}`}>
+              {ENGINE_LABEL[engine]}
+            </MenuButton>
+          )}
+        >
+          <MenuNote>How this chat runs</MenuNote>
+          <MenuItem
+            checked={engine === "claudeCode"}
+            description={
+              source.engines.includes("claudeCode")
+                ? "Reads, edits and runs commands in the folder"
+                : (source.toolsNote ?? `Not available for ${source.label}.`)
+            }
+            disabled={!source.engines.includes("claudeCode")}
+            onSelect={() => setPicks((p) => ({ ...p, engine: "claudeCode" }))}
+          >
+            {ENGINE_LABEL.claudeCode}
+          </MenuItem>
+          <MenuItem
+            checked={engine === "plain"}
+            description="Text only, saved in the hub. Any model."
+            onSelect={() => setPicks((p) => ({ ...p, engine: "plain" }))}
+          >
+            {ENGINE_LABEL.plain}
+          </MenuItem>
+        </Menu>
+      )}
       {family && family.efforts.length > 0 && (
         <Menu
           label="Thinking"

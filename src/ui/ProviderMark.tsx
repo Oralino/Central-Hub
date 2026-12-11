@@ -9,6 +9,8 @@ import claude from "../assets/providers/claude.svg";
 import codexDark from "../assets/providers/codex-on-dark.svg";
 import codexLight from "../assets/providers/codex-on-light.svg";
 import freellm from "../assets/providers/freellm.svg";
+import hubDark from "../assets/providers/hub-on-dark.svg";
+import hubLight from "../assets/providers/hub-on-light.svg";
 import ollamaDark from "../assets/providers/ollama-on-dark.svg";
 import ollamaLight from "../assets/providers/ollama-on-light.svg";
 import strata from "../assets/providers/strata.svg";
@@ -24,7 +26,8 @@ export type Provider =
   | "openAi"
   | "strata"
   | "freellm"
-  | "freeLlmApi";
+  | "freeLlmApi"
+  | "hub";
 
 type Logo = { dark: string; light: string; name: string };
 
@@ -39,6 +42,7 @@ const LOGO: Record<Provider, Logo> = {
   strata: { dark: strata, light: strata, name: "Strata" },
   freellm: { dark: freellm, light: freellm, name: "FreeLLM" },
   freeLlmApi: { dark: freellm, light: freellm, name: "FreeLLM" },
+  hub: { dark: hubDark, light: hubLight, name: "Hub" },
 };
 
 export function providerName(p: Provider): string {
@@ -95,6 +99,8 @@ export function toProvider(raw: string): Provider | null {
   switch (key) {
     case "claudecode":
       return "claudeCode";
+    case "hub":
+      return "hub";
     case "claude":
       return "claude";
     case "anthropicapi":

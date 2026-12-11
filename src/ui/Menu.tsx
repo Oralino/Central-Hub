@@ -30,7 +30,8 @@ export type MenuTriggerProps = {
 
 type Placement = "bottom-start" | "bottom-end" | "top-start" | "top-end";
 
-const MenuContext = createContext<{ close: () => void } | null>(null);
+/** `relayout` re-places the open menu after its content changed height (a group folded). */
+const MenuContext = createContext<{ close: () => void; relayout: () => void } | null>(null);
 
 const GAP = 6;
 const EDGE = 8;
@@ -58,10 +59,14 @@ export function Menu({
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const menuId = useId();
+  const [layout, setLayout] = useState(0);
+  const relayout = useCallback(() => setLayout((n) => n + 1), []);
+  const focused = useRef(false);
 
   const close = useCallback((refocus = true) => {
     setOpen(false);
     setPosition(null);
+    focused.current = false;
     if (refocus) triggerRef.current?.focus();
   }, []);
 
@@ -91,12 +96,30 @@ export function Menu({
       left: Math.min(Math.max(EDGE, left), window.innerWidth - width - EDGE),
       maxHeight,
     });
-  }, [open, placement, width]);
+  }, [open, placement, width, layout]);
 
-  // Focus the first item, and close on an outside click, a scroll or a resize.
+  // Re-place the menu whenever its height changes: a group folded, or its items loaded late.
+  useEffect(() => {
+    const el = menuRef.current;
+    if (!open || !el || typeof ResizeObserver === "undefined") return;
+    let last = el.offsetHeight;
+    const ro = new ResizeObserver(() => {
+      if (el.offsetHeight !== last) {
+        last = el.offsetHeight;
+        relayout();
+      }
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [open, relayout]);
+
+  // Focus the first item once per opening, and close on an outside click, a scroll or a resize.
   useEffect(() => {
     if (!open || !position) return;
-    menuRef.current?.querySelector<HTMLElement>(ITEM_SELECTOR)?.focus();
+    if (!focused.current) {
+      focused.current = true;
+      menuRef.current?.querySelector<HTMLElement>(ITEM_SELECTOR)?.focus();
+    }
     const onPointer = (e: MouseEvent) => {
       const target = e.target as Node;
       if (!menuRef.current?.contains(target) && !triggerRef.current?.contains(target)) close(false);
@@ -160,7 +183,7 @@ export function Menu({
       })}
       {open &&
         createPortal(
-          <MenuContext.Provider value={{ close }}>
+          <MenuContext.Provider value={{ close, relayout }}>
             <div
               ref={menuRef}
               id={menuId}
@@ -257,13 +280,50 @@ export function MenuItem({
   );
 }
 
-/** A labelled group of items, with an optional note such as why the group is empty. */
-export function MenuGroup({ label, note, children }: { label: string; note?: ReactNode; children?: ReactNode }) {
+/**
+ * A labelled group of items, with an optional note such as why the group is empty. With
+ * `onToggle` the heading is a menu item that folds the group (T-033) without closing the
+ * menu; a folded group shows `summary` (a count or the current pick) beside its label.
+ */
+export function MenuGroup({
+  label,
+  note,
+  children,
+  collapsed = false,
+  onToggle,
+  summary,
+}: {
+  label: string;
+  note?: ReactNode;
+  children?: ReactNode;
+  collapsed?: boolean;
+  onToggle?: () => void;
+  summary?: ReactNode;
+}) {
+  const menu = useContext(MenuContext);
   return (
     <div role="group" aria-label={label}>
-      <p className="px-2 pt-2 pb-1 text-[11px] text-text-muted">{label}</p>
-      {note && <p className="px-2 pb-1 text-[12px] text-text-muted">{note}</p>}
-      {children}
+      {onToggle ? (
+        <button
+          type="button"
+          role="menuitem"
+          aria-expanded={!collapsed}
+          tabIndex={-1}
+          onClick={() => {
+            onToggle();
+            menu?.relayout();
+          }}
+          className="flex w-full items-center gap-1.5 rounded-sm px-2 pt-2 pb-1 text-left text-[11px] text-text-muted outline-none hover:bg-surface-raised hover:text-text-secondary focus:bg-surface-raised focus:text-text-secondary"
+        >
+          <Icon name={collapsed ? "chev-r" : "chev-d"} size={12} className="shrink-0" />
+          <span className="min-w-0 truncate">{label}</span>
+          {collapsed && summary && <span className="ml-auto max-w-[55%] shrink-0 truncate">{summary}</span>}
+        </button>
+      ) : (
+        <p className="px-2 pt-2 pb-1 text-[11px] text-text-muted">{label}</p>
+      )}
+      {!collapsed && note && <p className="px-2 pb-1 text-[12px] text-text-muted">{note}</p>}
+      {!collapsed && children}
     </div>
   );
 }
@@ -292,7 +352,15 @@ export function MenuButton({
   "aria-label"?: string;
 }) {
   return (
-    <Button {...trigger} variant="ghost" size="sm" icon={icon} title={title} aria-label={ariaLabel} className="min-w-0">
+    <Button
+      {...trigger}
+      variant="ghost"
+      size="sm"
+      icon={icon}
+      title={title}
+      aria-label={ariaLabel}
+      className="min-w-0 shrink!"
+    >
       <span className="truncate">{children}</span>
       <Icon name="chev-d" size={12} className="shrink-0 text-text-muted" />
     </Button>
