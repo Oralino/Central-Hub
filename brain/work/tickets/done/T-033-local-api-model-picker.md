@@ -1,8 +1,8 @@
 # T-033: Local · API models in the new-chat picker
 
 - **Type:** feature
-- **Status:** in progress
-- **Opened:** 2026-12-11 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-11 · **Closed:** 2026-12-11
 - **GitHub Issue:** -
 
 ## Summary
@@ -25,7 +25,9 @@ Branch `feat/T-033-local-api-picker`.
 - Core: `src-tauri/src/chats/runs.rs` (`Engine`, `LocalSource`, `ModelCatalog.local`, `local_sources` and its test), `src-tauri/src/providers/mod.rs` (Strata models).
 - UI: `src/components/NewChatControls.tsx` (Local · API group, Engine picker, picks `source` and `engine`, `useFoldedGroups`), `src/components/ChatView.tsx` (Send note, no permission picker for Plain chat), `src/ui/Menu.tsx` (collapsible `MenuGroup`, `relayout`), `src/chats/api.ts`, `src/chats/devMock.ts`.
 - Docs: `brain/design/DESIGN.md` (New chat), `brain/design/COMPONENTS.md` (MenuGroup props), `brain/engineering/ARCHITECTURE.md`.
-- Commits: (filled in at close)
+- PR [#19](https://github.com/Oralino/Central-Hub/pull/19), merged 2026-12-11 as `d8921c8`. Commits:
+  - `2b037cc` feat: list local and API models and fold groups in the new-chat picker (T-033)
+  - `9b27c48` docs: add screenshots for T-033 to T-037 (T-033)
 
 ## Verification
 - `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test` (224 passed, including `local_sources_list_running_servers_and_keyed_apis_only`); `npm run typecheck`, `npm run lint` and Prettier are clean.

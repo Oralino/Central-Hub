@@ -1,8 +1,8 @@
 # T-035: Chat engine "Plain chat" with hub-owned history
 
 - **Type:** feature
-- **Status:** in progress
-- **Opened:** 2026-12-11 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-11 · **Closed:** 2026-12-11
 - **GitHub Issue:** -
 
 ## Summary
@@ -45,7 +45,7 @@ A new chat with a Local · API model and the engine "Plain chat" talks to the mo
 - **Rejected:** SQLite (a new store for a few small files), and keeping chats in memory only.
 
 ## Changes
-- Branch `feat/T-033-local-api-picker` (not committed yet). Rust, `src-tauri/src/`:
+- Branch `feat/T-033-local-api-picker`. Rust, `src-tauri/src/`:
   - `chats/hub.rs` (new): `HubStore` and the chat file format, with tests.
   - `chats/mod.rs`: `hub` module and store in `ChatsState`; Hub chats in `list`, `transcript`, `can_continue`, `TOOL_ORDER`.
   - `chats/runs.rs`: `launch` takes a start closure and a Hub kind (announces `Started`, collects text, saves the reply, records usage); `reply_hub`, `start_plain_chat`, `plan_new_plain`, `check_local`, `plain_provider`, `trim_history`; tests.
@@ -55,6 +55,9 @@ A new chat with a Local · API model and the engine "Plain chat" talks to the mo
   - `providers/ollama.rs`, `openai.rs`, `anthropic_api.rs`, `freellm.rs`: send the history; tests for four of them.
   - `providers/mock.rs`, `providers/strata.rs`, `orchestrator/engine.rs`, `orchestrator/tests.rs`: `history: Vec::new()`.
 - UI, `src/`: `chats/api.ts`, `chats/liveRuns.ts`, `chats/ProjectsTree.tsx`, `chats/devMock.ts`, `components/ChatView.tsx`, `ui/ProviderMark.tsx`, `assets/providers/hub-on-dark.svg`, `hub-on-light.svg`.
+
+- PR [#19](https://github.com/Oralino/Central-Hub/pull/19), merged 2026-12-11 as `d8921c8`. Commits:
+  - `d80fcac` feat: plain chats with local and API models, saved by the hub (T-035)
 
 ## Verification
 - `cargo test`: 248 passed, including the hub store (6), history budget and folding, provider request bodies with history (Ollama, Chat Completions, Responses array and string, Anthropic with `system`), plain-chat start checks and the Hub index and transcript. Clippy, `cargo fmt --check`, typecheck, lint and Prettier are clean.
