@@ -259,6 +259,71 @@ fn spawn_watchdog(watch: Arc<Watch>, job: Arc<Job>, limits: Limits) {
     });
 }
 
+/// Runs a short read-only command (`strata ... --json`, `nvidia-smi`) to the end in its own
+/// job and returns its stdout. `timeout` bounds the whole run, not only silence, and kills the
+/// whole tree. `what` names it in errors ("strata connect"). Used by `strata` (T-037, T-038)
+/// and `crate::system` (T-039); the job drains output while it runs, so large output can't
+/// deadlock a pipe.
+pub fn run_collect(
+    program: &std::path::Path,
+    args: Vec<OsString>,
+    timeout: Duration,
+    what: &str,
+) -> Result<String, String> {
+    let cmd = CliCommand {
+        program: program.to_path_buf(),
+        args,
+        cwd: std::env::temp_dir(),
+        stdin: Vec::new(),
+        env_remove: Vec::new(),
+        env: Vec::new(),
+    };
+    let parser: LineParser = Box::new(|line: &str| {
+        vec![ProviderEvent::TextDelta {
+            text: line.to_string(),
+        }]
+    });
+    let limits = Limits {
+        idle: timeout,
+        grace: Duration::from_secs(2),
+        raw_lines: true,
+    };
+    let task = start(cmd, parser, limits).map_err(|e| format!("Could not run {what}: {e}"))?;
+    let (events, stop) = task.into_parts();
+    let deadline = Instant::now() + timeout;
+    let mut stop = Some(stop);
+    let mut stdout = String::new();
+    let mut outcome: Option<String> = None;
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        let event = match events.recv_timeout(left) {
+            Ok(e) => e,
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                if let Some(stop) = stop.take() {
+                    stop();
+                }
+                return Err(format!("Timed out waiting for {what}."));
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        };
+        match event {
+            ProviderEvent::TextDelta { text } => {
+                stdout.push_str(&text);
+                stdout.push('\n');
+            }
+            ProviderEvent::Failed { error } => outcome = Some(error),
+            ProviderEvent::Cancelled => outcome = Some(format!("{what} was stopped")),
+            _ => {}
+        }
+    }
+    // These commands never print a hub "result", so a clean exit arrives as exit code 0.
+    match outcome {
+        Some(e) if is_idle_stop(&e, program) => Err(format!("Timed out waiting for {what}.")),
+        Some(e) if !e.contains("(exit code 0)") => Err(e),
+        _ => Ok(stdout),
+    }
+}
+
 /// True when `error` is the idle-watchdog stop of the process started from `program`
 /// (not a failure whose stderr happens to contain similar words). Used by the sandbox.
 pub fn is_idle_stop(error: &str, program: &std::path::Path) -> bool {

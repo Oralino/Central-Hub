@@ -111,74 +111,91 @@ pub fn connect_args(harness: StrataHarness) -> [&'static str; 4] {
     ["connect", harness.arg(), "--output", "json"]
 }
 
-/// Runs `strata connect <harness> --output json` (read-only, never `--write`). It runs in a
-/// Job Object through `process::start`, so its output is drained while it runs (no pipe
-/// deadlock on large output) and the whole process tree is killed when `timeout` passes
-/// without output.
+/// Runs `strata connect <harness> --output json` (read-only, never `--write`) through
+/// `process::run_collect`: in a Job Object, output drained while it runs, the whole tree
+/// killed once `timeout` passes.
 pub fn read_connect(
     program: &Path,
     harness: StrataHarness,
     timeout: Duration,
 ) -> Result<StrataConnect, String> {
-    use super::ProviderEvent;
-    use super::process::{self, Limits, LineParser};
-    let cmd = CliCommand {
-        program: program.to_path_buf(),
-        args: connect_args(harness).iter().map(Into::into).collect(),
-        cwd: std::env::temp_dir(),
-        stdin: Vec::new(),
-        env_remove: Vec::new(),
-        env: Vec::new(),
-    };
-    let parser: LineParser = Box::new(|line: &str| {
-        vec![ProviderEvent::TextDelta {
-            text: line.to_string(),
-        }]
-    });
-    let limits = Limits {
-        idle: timeout,
-        grace: Duration::from_secs(2),
-        raw_lines: true,
-    };
-    let task = process::start(cmd, parser, limits)
-        .map_err(|e| format!("Could not run strata connect: {e}"))?;
-    // `timeout` bounds the whole run, not only silence: one that keeps trickling output
-    // is stopped too.
-    let (events, stop) = task.into_parts();
-    let deadline = std::time::Instant::now() + timeout;
-    let mut stop = Some(stop);
-    let mut stdout = String::new();
-    let mut outcome: Option<String> = None;
-    loop {
-        let left = deadline.saturating_duration_since(std::time::Instant::now());
-        let event = match events.recv_timeout(left) {
-            Ok(e) => e,
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                if let Some(stop) = stop.take() {
-                    stop();
-                }
-                return Err("Timed out waiting for strata connect.".into());
-            }
-            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+    let args = connect_args(harness).iter().map(Into::into).collect();
+    let stdout = super::process::run_collect(program, args, timeout, "strata connect")?;
+    parse_connect_json(&stdout)
+}
+
+/// One installed Strata model and the memory its files take (T-039). The size is the sum of
+/// the distinct model files its run config loads, which matches Strata's own "Needs N GB of
+/// memory" (graphics memory and RAM together: Strata keeps some experts in RAM).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StrataModelSize {
+    pub id: String,
+    pub bytes: u64,
+}
+
+/// The run-config components whose files make up a model's memory need; the engine,
+/// tokenizer and pack folder don't count. `vision/model` repeats `native`, so paths are
+/// counted once.
+const SIZE_COMPONENTS: &[&str] = &["native", "ple-gguf", "vision/mmproj", "vision/model"];
+
+/// Reads `strata models inspect <id> --json` and adds up the model files (T-039). Called by
+/// `crate::system::model_memory_need`. `size_of` is the file-size lookup, a parameter so the
+/// parsing is testable without the files.
+pub fn parse_model_size(
+    raw: &str,
+    size_of: impl Fn(&Path) -> Option<u64>,
+) -> Result<StrataModelSize, String> {
+    let v: Value = serde_json::from_str(raw.trim())
+        .map_err(|e| format!("strata models inspect printed no JSON: {e}"))?;
+    if v.get("ok").and_then(Value::as_bool) != Some(true) {
+        let msg = v
+            .pointer("/error/message")
+            .and_then(Value::as_str)
+            .unwrap_or("strata models inspect failed");
+        return Err(msg.to_string());
+    }
+    let id = v
+        .pointer("/model/id")
+        .and_then(Value::as_str)
+        .ok_or("strata models inspect named no model")?
+        .to_string();
+    let mut seen = std::collections::HashSet::new();
+    let mut bytes = 0u64;
+    for c in v
+        .pointer("/components/components")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let name = c.get("name").and_then(Value::as_str).unwrap_or_default();
+        let Some(path) = c.get("path").and_then(Value::as_str) else {
+            continue;
         };
-        match event {
-            ProviderEvent::TextDelta { text } => {
-                stdout.push_str(&text);
-                stdout.push('\n');
-            }
-            ProviderEvent::Failed { error } => outcome = Some(error),
-            ProviderEvent::Cancelled => outcome = Some("strata connect was stopped".into()),
-            _ => {}
+        // Windows paths: case and separator don't make a different file.
+        let key = path.to_lowercase().replace('/', "\\");
+        if SIZE_COMPONENTS.contains(&name) && seen.insert(key) {
+            // A missing file would under-count, so no figure beats a wrong one.
+            bytes += size_of(Path::new(path))
+                .ok_or_else(|| format!("Couldn't read the size of {path}."))?;
         }
     }
-    // The command never prints a hub "result", so a clean exit arrives as exit code 0.
-    match outcome {
-        Some(e) if process::is_idle_stop(&e, program) => {
-            Err("Timed out waiting for strata connect.".into())
-        }
-        Some(e) if !e.contains("(exit code 0)") => Err(e),
-        _ => parse_connect_json(&stdout),
+    if bytes == 0 {
+        return Err("Strata's run config lists no model files.".into());
     }
+    Ok(StrataModelSize { id, bytes })
+}
+
+/// Runs `strata models inspect <id> --json` (read-only) and returns the model's size.
+pub fn model_size(program: &Path, id: &str, timeout: Duration) -> Result<StrataModelSize, String> {
+    let args = vec![
+        "models".into(),
+        "inspect".into(),
+        id.into(),
+        "--json".into(),
+    ];
+    let raw = super::process::run_collect(program, args, timeout, "strata models inspect")?;
+    parse_model_size(&raw, |p| std::fs::metadata(p).ok().map(|m| m.len()))
 }
 
 /// Parses JSON emitted by `strata connect <harness> --output json`.
@@ -431,6 +448,50 @@ mod tests {
         let cfg = read_connect(&fake, StrataHarness::ClaudeCode, Duration::from_secs(10)).unwrap();
         assert_eq!(cfg.base_url, "http://127.0.0.1:8080");
         assert!(t0.elapsed() < Duration::from_secs(8));
+    }
+
+    #[test]
+    fn model_size_adds_each_model_file_once() {
+        // Trimmed from `strata models inspect qwen4-35b-a3b-ud-iq4_xs --json` on the owner's PC.
+        let raw = r#"{"schema_version": 1, "ok": true, "model": {"id": "qwen4-35b-a3b-ud-iq4_xs"},
+          "components": {"components": [
+            {"name": "engine", "path": "C:\\s\\strata.exe", "kind": "file"},
+            {"name": "pack", "path": "H:\\p\\pack", "kind": "directory"},
+            {"name": "native", "path": "H:\\m\\trunk40-UD-IQ4_XS.gguf", "kind": "file"},
+            {"name": "ple-gguf", "path": "H:\\m\\Q4_K_XL-00002-of-00002.gguf", "kind": "file"},
+            {"name": "vision/mmproj", "path": "H:\\m\\mmproj-BF16.gguf", "kind": "file"},
+            {"name": "vision/model", "path": "H:/M/TRUNK40-UD-IQ4_XS.gguf", "kind": "file"},
+            {"name": "monitor_tui", "kind": "python_module"}]}}"#;
+        let size = parse_model_size(raw, |p| {
+            let name = p.file_name()?.to_string_lossy().to_lowercase();
+            Some(match name.as_str() {
+                "trunk40-ud-iq4_xs.gguf" => 19_920_000_000,
+                "q4_k_xl-00002-of-00002.gguf" => 11_520_000_000,
+                "mmproj-bf16.gguf" => 900_000_000,
+                _ => 1_000_000_000_000, // engine and pack must not count
+            })
+        })
+        .unwrap();
+        assert_eq!(size.id, "qwen4-35b-a3b-ud-iq4_xs");
+        assert_eq!(size.bytes, 32_340_000_000);
+    }
+
+    #[test]
+    fn model_size_reports_strata_errors() {
+        let raw = r#"{"ok": false, "error": {"code": 2, "message": "no model called x"}}"#;
+        assert_eq!(
+            parse_model_size(raw, |_| Some(1)).unwrap_err(),
+            "no model called x"
+        );
+        assert!(parse_model_size("not json", |_| Some(1)).is_err());
+        let one_missing = r#"{"ok": true, "model": {"id": "m"}, "components": {"components": [
+            {"name": "native", "path": "H:\\m\\a.gguf"},
+            {"name": "ple-gguf", "path": "H:\\m\\gone.gguf"}]}}"#;
+        let err = parse_model_size(one_missing, |p| {
+            (!p.to_string_lossy().contains("gone")).then_some(5)
+        })
+        .unwrap_err();
+        assert!(err.contains("gone.gguf"), "{err}");
     }
 
     #[test]

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../chats/client";
-import type { ChatSummary, PermissionMode, Transcript } from "../chats/api";
+import type { ChatSummary, LocalSourceId, PermissionMode, Transcript } from "../chats/api";
 import { TOOL_NAME } from "../chats/ProjectsTree";
 import {
   clearItems,
@@ -56,6 +56,7 @@ export default function ChatView({
   projectFolders = [],
   onOpenJob,
   onJobStarted,
+  onPickedLocal,
 }: {
   chat: ChatSummary | null;
   defaultFolder: string | null;
@@ -65,6 +66,9 @@ export default function ChatView({
   projectFolders?: string[];
   onOpenJob?: (jobId: string, startedJob?: Job) => void;
   onJobStarted?: (startedJob: Job) => void;
+  /** The new-chat picker's Local · API model, for the context panel's "This computer" card
+   * (T-039); null when another kind of model is picked or an existing chat is open. */
+  onPickedLocal?: (local: { source: LocalSourceId; model: string } | null) => void;
 }) {
   const [transcript, setTranscript] = useState<Transcript | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -83,6 +87,13 @@ export default function ChatView({
   const activeChatKeyRef = useRef<string | null>(null);
   activeChatKeyRef.current = chat ? `${chat.tool}:${chat.id}` : null;
   const newChat = useNewChatPicks(defaultFolder);
+  // T-039: the picker's Local · API model goes up to App for the context panel. A chat the
+  // hub just started (`isNew`) has no sidebar tag yet, so its picks still stand for it.
+  const pickedSource = !chat || chat.isNew ? newChat.picks.source : null;
+  const pickedModel = pickedSource && newChat.family ? newChat.picks.model : null;
+  useEffect(() => {
+    onPickedLocal?.(pickedSource && pickedModel ? { source: pickedSource, model: pickedModel } : null);
+  }, [onPickedLocal, pickedSource, pickedModel]);
   const live = useLiveChat(chat ?? pendingKey);
   const running = live.run !== null;
   // A chat the hub just started isn't in the index until its first reply finishes.

@@ -10,6 +10,7 @@ mod memory;
 pub mod orchestrator;
 pub mod providers;
 pub mod store;
+pub mod system;
 pub mod usage;
 pub mod workspace;
 
@@ -115,6 +116,8 @@ pub fn run() {
             usage::get_provider_quotas,
             usage::check_claude_quota,
             providers::provider_statuses,
+            system::system_memory,
+            system::model_memory_need,
             providers::credentials::set_provider_key,
             providers::credentials::delete_provider_key,
         ])

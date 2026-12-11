@@ -3,6 +3,7 @@ import Sidebar, { type View } from "./components/Sidebar";
 import { useSidebarWidth } from "./components/SidebarResizer";
 import ChatView from "./components/ChatView";
 import ContextPanel, { ChatContext } from "./components/ContextPanel";
+import { ON_THIS_PC, ThisComputerCard, localModelOf, type LocalModel } from "./components/ThisComputerCard";
 import { HomeSidePanel } from "./home/HomeSidePanel";
 import ExtensionsView from "./extensions/ExtensionsView";
 import JobsView, { type JobFocusRequest, type JobLimitConfig } from "./jobs/JobsView";
@@ -54,6 +55,8 @@ export default function App() {
   const [settingsSection, setSettingsSection] = useState<SettingsSection | null>(null);
   // The imported chat open in the chat view (T-009); null is a new hub chat.
   const [chat, setChat] = useState<ChatSummary | null>(null);
+  // T-039: the new-chat picker's Local · API model, reported by ChatView.
+  const [pickedLocal, setPickedLocal] = useState<LocalModel | null>(null);
   // A new chat (T-011) starts in the folder of the chat the owner was last in.
   const [lastFolder, setLastFolder] = useState<string | null>(null);
   const [runningJobsCount, setRunningJobsCount] = useState(0);
@@ -148,6 +151,10 @@ export default function App() {
     view === "chat"
       ? "grid-cols-[var(--sidebar-w)_minmax(0,1fr)] min-[1200px]:grid-cols-[var(--sidebar-w)_minmax(0,1fr)_300px]"
       : "grid-cols-[var(--sidebar-w)_minmax(0,1fr)]";
+  // The model the "This computer" card is about (T-039): an open chat's own, else the picker's,
+  // and only when it runs on this PC.
+  const panelModel = chat && !chat.isNew ? localModelOf(chat.via) : pickedLocal;
+  const thisPcModel = panelModel && ON_THIS_PC.includes(panelModel.source) ? panelModel : null;
   return (
     <>
       <ThemeBackground theme={customTheme} />
@@ -191,11 +198,13 @@ export default function App() {
               rosters={rosters}
               projectFolders={projectFolders}
               onOpenJob={openJob}
+              onPickedLocal={setPickedLocal}
               onJobStarted={(startedJob) => {
                 setJobFocus({ id: startedJob.id, seq: ++jobFocusSeq.current, job: startedJob, focus: false });
               }}
             />
             <ContextPanel>
+              {thisPcModel && <ThisComputerCard local={thisPcModel} />}
               {chat ? (
                 <ChatContext />
               ) : (
