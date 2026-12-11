@@ -1,6 +1,5 @@
 // Jobs & Live Progress screen (T-013 / T-014). Matches jobs-mockup.html and DESIGN.md.
 import { useEffect, useMemo, useRef, useState } from "react";
-import { IconActivity, IconGitBranch, IconPlus } from "@tabler/icons-react";
 import { api } from "./client";
 import {
   describeProviderEvent,
@@ -17,6 +16,7 @@ import {
   type Task,
 } from "./api";
 import StartJobDialog, { type RosterPresetOption } from "./StartJobDialog";
+import { Badge, Button, EmptyState, Icon, inputClass, ProviderMark, SectionHeader, StatCard, StatusDot, toProvider, type Status, type Tone } from "../ui";
 
 export interface JobLimitConfig {
   costLimitUsd?: number | null;
@@ -61,7 +61,7 @@ const DEV_MOCK_INITIAL_LOGS: Record<string, LogEntry[]> = {
       ts: "14:20:04",
       agentId: "orchestrator",
       who: "Assistant",
-      textClass: "text-claude",
+      textClass: "text-provider-claude",
       text: "Created job branch hub/job-042 from HEAD (a84f2c1)",
     },
     {
@@ -69,7 +69,7 @@ const DEV_MOCK_INITIAL_LOGS: Record<string, LogEntry[]> = {
       ts: "14:20:09",
       agentId: "orchestrator",
       who: "Assistant",
-      textClass: "text-claude",
+      textClass: "text-provider-claude",
       text: "assign_task t-01 -> Backend #1 (worktree hub/job-042/t-01)",
     },
     {
@@ -77,7 +77,7 @@ const DEV_MOCK_INITIAL_LOGS: Record<string, LogEntry[]> = {
       ts: "14:21:12",
       agentId: "a5",
       who: "Local tester",
-      textClass: "text-strata",
+      textClass: "text-provider-strata",
       text: "run_command cargo test oauth_fixture -- 14 passed",
     },
     {
@@ -85,7 +85,7 @@ const DEV_MOCK_INITIAL_LOGS: Record<string, LogEntry[]> = {
       ts: "14:21:40",
       agentId: "orchestrator",
       who: "Assistant",
-      textClass: "text-claude",
+      textClass: "text-provider-claude",
       text: "merge_task t-02 (mock OAuth fixture) -> hub/job-042 clean",
     },
     {
@@ -93,7 +93,7 @@ const DEV_MOCK_INITIAL_LOGS: Record<string, LogEntry[]> = {
       ts: "14:22:08",
       agentId: "a2",
       who: "UI builder",
-      textClass: "text-agy",
+      textClass: "text-provider-antigravity",
       text: "write_file src/components/TokenExpiryBanner.tsx (+64 -4)",
     },
     {
@@ -101,7 +101,7 @@ const DEV_MOCK_INITIAL_LOGS: Record<string, LogEntry[]> = {
       ts: "14:22:19",
       agentId: "a1",
       who: "Backend #1",
-      textClass: "text-claude",
+      textClass: "text-provider-claude",
       text: "run_command cargo test retry_queue -- running 6 tests",
     },
     {
@@ -109,63 +109,39 @@ const DEV_MOCK_INITIAL_LOGS: Record<string, LogEntry[]> = {
       ts: "14:22:31",
       agentId: "a3",
       who: "Code reviewer",
-      textClass: "text-claude",
+      textClass: "text-provider-claude",
       text: "read_file src/auth/refresh_lock.rs (lines 1-140)",
     },
   ],
 };
 
-function jobStatusChipProps(status: JobStatus): {
-  label: string;
-  chipClass: string;
-  dotClass: string;
-} {
+function jobStatusChipProps(status: JobStatus): { label: string; tone: Tone; dot: Status } {
   switch (status) {
     case "running":
-      return {
-        label: "Running",
-        chipClass: "text-accent bg-accent/12",
-        dotClass: "bg-accent run-dot",
-      };
+      return { label: "Running", tone: "accent", dot: "running" };
     case "pending":
-      return {
-        label: "Pending",
-        chipClass: "text-fg-2 bg-hover",
-        dotClass: "bg-fg-muted",
-      };
+      return { label: "Pending", tone: "neutral", dot: "queued" };
     case "completed":
-      return {
-        label: "Done",
-        chipClass: "text-success bg-success/12",
-        dotClass: "bg-success",
-      };
+      return { label: "Done", tone: "success", dot: "done" };
     case "failed":
-      return {
-        label: "Failed",
-        chipClass: "text-danger bg-danger/12",
-        dotClass: "bg-danger",
-      };
+      return { label: "Failed", tone: "danger", dot: "failed" };
     case "cancelled":
-      return {
-        label: "Cancelled",
-        chipClass: "text-danger bg-danger/12",
-        dotClass: "bg-danger",
-      };
+      return { label: "Cancelled", tone: "danger", dot: "failed" };
   }
 }
 
-function agentDotProps(status: AgentStatus): { label: string; dotClass: string } {
+function agentDotProps(status: AgentStatus): { label: string; status: Status } {
   switch (status) {
     case "running":
-      return { label: "Running", dotClass: "bg-accent run-dot" };
+      return { label: "Running", status: "running" };
     case "done":
-      return { label: "Done", dotClass: "bg-success" };
+      return { label: "Done", status: "done" };
     case "failed":
-      return { label: "Failed", dotClass: "bg-danger" };
+      return { label: "Failed", status: "failed" };
     case "cancelled":
-      return { label: "Stopped", dotClass: "bg-danger" };
+      return { label: "Stopped", status: "failed" };
     case "idle":
-      return { label: "Idle", dotClass: "bg-fg-muted" };
+      return { label: "Idle", status: "idle" };
   }
 }
 
@@ -290,9 +266,9 @@ export default function JobsView({
         return { who: agent.role, textClass: providerMeta(agent.provider).textClass };
       }
       if (agentId === "orchestrator" || agentId === "orch") {
-        return { who: "Assistant", textClass: "text-claude" };
+        return { who: "Assistant", textClass: "text-provider-claude" };
       }
-      return { who: agentId || "Hub", textClass: "text-fg" };
+      return { who: agentId || "Hub", textClass: "text-text" };
     }
 
     function handleEvent(event: JobEvent) {
@@ -514,50 +490,42 @@ export default function JobsView({
 
   if (loading && jobs.length === 0) {
     return (
-      <main className="flex min-h-0 flex-col bg-page">
-        <header className="flex h-[44px] shrink-0 items-center justify-between border-b border-line px-4">
-          <h1 className="text-[15px] font-medium text-fg">Jobs</h1>
+      <main className="flex min-h-0 flex-col bg-bg">
+        <header className="flex h-14 shrink-0 items-center justify-between border-b border-line px-6">
+          <h1 className="text-title text-text">Jobs</h1>
         </header>
-        <div className="flex flex-1 items-center justify-center text-[13px] text-fg-muted">
-          Loading jobs…
-        </div>
+        <div className="flex flex-1 items-center justify-center text-[13px] text-text-muted">Loading jobs…</div>
       </main>
     );
   }
 
   if (!activeJob) {
     return (
-      <main className="flex min-h-0 flex-col bg-page">
-        <header className="flex h-[44px] shrink-0 items-center justify-between border-b border-line px-4">
-          <h1 className="text-[15px] font-medium text-fg">Jobs</h1>
-          <button
-            type="button"
-            onClick={() => openNewJobDialog()}
-            className="inline-flex h-7 items-center gap-1.5 rounded-lg bg-primary px-2.5 text-[12px] font-medium text-on-primary transition-opacity hover:opacity-90"
-          >
-            <IconPlus size={14} aria-hidden="true" />
+      <main className="flex min-h-0 flex-col bg-bg">
+        <header className="flex h-14 shrink-0 items-center justify-between border-b border-line px-6">
+          <h1 className="text-title text-text">Jobs</h1>
+          <Button variant="primary" size="sm" icon="plus" onClick={() => openNewJobDialog()}>
             Start job
-          </button>
+          </Button>
         </header>
 
-        <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center">
-          <IconActivity size={24} className="text-fg-muted" aria-hidden="true" />
-          <div className="text-[15px] font-medium text-fg">No build jobs yet</div>
-          <p className="max-w-[360px] text-[13px] text-fg-muted">
-            Start a job to run an orchestrator and workers on an isolated git branch without touching your checked-out branch.
-          </p>
-          {loadError && (
-            <p role="alert" className="mt-1 text-[12px] text-danger">
-              {loadError}
-            </p>
-          )}
-          <button
-            type="button"
-            onClick={() => openNewJobDialog()}
-            className="mt-2 h-8 rounded-lg bg-primary px-3.5 text-[12px] font-medium text-on-primary transition-opacity hover:opacity-90"
+        <div className="flex flex-1 flex-col items-center justify-center">
+          <EmptyState
+            icon="jobs"
+            title="No build jobs yet"
+            action={
+              <Button icon="play" onClick={() => openNewJobDialog()}>
+                Start job
+              </Button>
+            }
           >
-            Start job
-          </button>
+            Start a job to run an orchestrator and workers on an isolated git branch without touching your checked-out branch.
+            {loadError && (
+              <span role="alert" className="mt-2 block text-[12px] text-danger">
+                {loadError}
+              </span>
+            )}
+          </EmptyState>
         </div>
 
         <StartJobDialog
@@ -593,6 +561,9 @@ export default function JobsView({
   const taskById = new Map<string, Task>();
   for (const t of activeJob.tasks) taskById.set(t.id, t);
 
+  const activeAgents = activeJob.agents.filter((a) => a.status === "running").length;
+  const taskPct = activeJob.tasks.length > 0 ? (doneTasks.length / activeJob.tasks.length) * 100 : 0;
+
   // Limit tile calculation (API cost cap takes priority, else token limit, else No limit).
   const costCap = limitConfig?.costLimitUsd && limitConfig.costLimitUsd > 0 ? limitConfig.costLimitUsd : null;
   const tokenCap = limitConfig?.tokenLimit && limitConfig.tokenLimit > 0 ? limitConfig.tokenLimit : null;
@@ -605,18 +576,13 @@ export default function JobsView({
     limitPct = Math.round((usage.totalTokens / tokenCap) * 100);
     limitSub = `${formatTokens(usage.totalTokens)} of ${formatTokens(tokenCap)} tokens`;
   }
-  const limitBarClass =
-    limitPct !== null && limitPct >= 100
-      ? "bg-danger"
-      : limitPct !== null && limitPct >= 80
-        ? "bg-warning"
-        : "bg-accent";
 
   const selectedAgent = selectedAgentId ? agentById.get(selectedAgentId) ?? null : null;
 
   function renderTaskCard(task: Task, opts?: { muted?: boolean; failed?: boolean }) {
     const assignee = task.assigneeId ? agentById.get(task.assigneeId) : undefined;
     const chipMeta = providerMeta(assignee?.provider ?? "");
+    const mark = toProvider(assignee?.provider ?? "");
     const isFiltered = Boolean(task.assigneeId && selectedAgentId === task.assigneeId);
 
     return (
@@ -625,51 +591,45 @@ export default function JobsView({
         type="button"
         onClick={() => toggleAgentFilter(task.assigneeId)}
         title={task.reviewNote || task.summary || task.description || task.title}
-        className={`w-full rounded-md border bg-page p-2 text-left transition-colors hover:bg-hover ${
-          opts?.failed
-            ? "border-danger/40"
-            : isFiltered
-              ? "border-accent"
-              : "border-line"
+        className={`w-full rounded-md border bg-surface-sunk px-3 py-2.5 text-left dark:bg-surface-raised transition-colors hover:border-line-strong ${
+          opts?.failed ? "border-danger" : isFiltered ? "border-accent" : "border-line"
         }`}
       >
-        <div
-          className={`text-[12px] leading-snug ${opts?.muted ? "text-fg-2" : "text-fg"}`}
-        >
+        <div className={`text-[13px] leading-snug ${opts?.muted ? "text-text-tertiary" : "text-text"}`}>
+          <span className="mr-1.5 font-mono text-[11px] text-text-muted">{task.id}</span>
           {task.title}
         </div>
         {opts?.failed && (task.reviewNote || task.summary) && (
-          <div className="mt-1 truncate text-[11px] text-danger">
-            {task.reviewNote || task.summary}
-          </div>
+          <div className="mt-1 truncate text-[11px] text-danger">{task.reviewNote || task.summary}</div>
         )}
-        <div className="mt-1.5 flex items-center justify-between gap-1.5">
-          <span
-            className={`inline-flex max-w-[72%] items-center truncate rounded-md px-1.5 py-0.5 text-[11px] font-medium ${chipMeta.chipClass}`}
-          >
-            {task.assigneeRole || assignee?.role || "Unassigned"}
-            {chipMeta.billed ? " $" : ""}
+        <div className="mt-2 flex items-center justify-between gap-1.5">
+          <span className="flex min-w-0 items-center gap-1.5 text-[12px] text-text-tertiary">
+            {mark && <ProviderMark provider={mark} size="sm" />}
+            <span className="truncate">
+              {task.assigneeRole || assignee?.role || "Unassigned"}
+              {chipMeta.billed ? " · API $" : ""}
+            </span>
           </span>
           {opts?.failed ? (
-            <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-danger/12 px-1.5 py-0.5 text-[11px] font-medium text-danger">
-              <span className="size-[6px] rounded-full bg-danger" aria-hidden="true" />
-              Failed
-            </span>
+            <StatusDot status="failed" label />
           ) : opts?.muted ? (
-            <span className="shrink-0 text-[11px] text-fg-muted">
-              {task.mergedCommit ? "Merged" : "Done"}
-            </span>
-          ) : (
-            <span className="shrink-0 font-mono text-[11px] text-fg-muted">{task.id}</span>
-          )}
+            <span className="shrink-0 font-mono text-[11px] text-text-muted">{task.mergedCommit ? "merged" : "done"}</span>
+          ) : null}
         </div>
       </button>
     );
   }
 
+  const columns: { title: string; status: Status; tasks: Task[]; empty: string; extra?: Task[] }[] = [
+    { title: "Queued", status: "queued", tasks: queuedTasks, empty: "No queued tasks" },
+    { title: "Running", status: "running", tasks: runningTasks, empty: "No running tasks" },
+    { title: "Review", status: "review", tasks: reviewTasks, empty: "Nothing in review" },
+    { title: "Done", status: "done", tasks: doneTasks, empty: "No completed tasks", extra: failedTasks },
+  ];
+
   return (
-    <main className="flex min-h-0 flex-col bg-page">
-      <header className="flex shrink-0 items-center justify-between gap-4 border-b border-line px-4 py-2.5">
+    <main className="flex min-h-0 flex-col bg-bg">
+      <header className="flex shrink-0 items-center justify-between gap-4 border-b border-line px-6 py-3">
         <div className="min-w-0">
           <div className="flex items-center gap-2.5">
             {jobs.length > 1 ? (
@@ -681,7 +641,7 @@ export default function JobsView({
                   setSelectedAgentId(null);
                   setActionError(null);
                 }}
-                className="h-7 max-w-[420px] truncate rounded-lg border border-line-strong bg-raised px-2 text-[14px] font-medium text-fg"
+                className={`${inputClass({ size: "sm" })} max-w-[420px] truncate text-[14px] font-semibold`}
               >
                 {jobs.map((j) => (
                   <option key={j.id} value={j.id}>
@@ -690,227 +650,157 @@ export default function JobsView({
                 ))}
               </select>
             ) : (
-              <h1 className="truncate text-[15px] font-medium text-fg">{activeJob.title}</h1>
+              <h1 className="truncate text-title text-text">{activeJob.title}</h1>
             )}
-            <span
-              role="status"
-              aria-live="polite"
-              className={`inline-flex shrink-0 items-center gap-1.5 rounded-md px-1.5 py-0.5 text-[11px] font-medium ${statusChip.chipClass}`}
-            >
-              <span className={`size-[7px] rounded-full ${statusChip.dotClass}`} aria-hidden="true" />
-              {statusChip.label}
+            <span role="status" aria-live="polite">
+              <Badge tone={statusChip.tone} dot={statusChip.dot}>
+                {statusChip.label}
+              </Badge>
             </span>
           </div>
 
-          <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-fg-muted">
-            <span className="inline-flex items-center gap-1 font-mono">
-              <IconGitBranch size={12} aria-hidden="true" />
+          <div className="mt-1 flex flex-wrap items-center gap-2 font-mono text-[11px] text-text-muted">
+            <span className="inline-flex items-center gap-1">
+              <Icon name="branch" size={12} />
               {activeJob.jobBranch}
             </span>
+            {activeJob.rosterName && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="font-sans">{activeJob.rosterName}</span>
+              </>
+            )}
             <span aria-hidden="true">·</span>
-            {activeJob.rosterName && <span>Roster: {activeJob.rosterName}</span>}
-            <span aria-hidden="true">·</span>
-            <span className="truncate font-mono" title={activeJob.repoPath}>
+            <span className="truncate" title={activeJob.repoPath}>
               {activeJob.repoPath}
             </span>
           </div>
         </div>
 
         <div className="flex shrink-0 items-center gap-2">
-          <button
-            type="button"
-            onClick={() => openNewJobDialog()}
-            className="h-7 rounded-lg border border-line-strong px-2.5 text-[12px] font-medium text-fg transition-colors hover:bg-hover"
-          >
+          <Button size="sm" icon="plus" onClick={() => openNewJobDialog()}>
             Start job
-          </button>
+          </Button>
           {isJobActive ? (
-            <button
-              type="button"
-              onClick={() => handleCancelJob(activeJob)}
-              className="h-7 rounded-lg border border-line-strong px-2.5 text-[12px] font-medium text-danger transition-colors hover:bg-hover"
-            >
+            <Button size="sm" variant="danger" icon="stop" busy={cancellingJob} onClick={() => handleCancelJob(activeJob)}>
               {cancellingJob ? "Cancelling…" : "Cancel job"}
-            </button>
+            </Button>
           ) : (
-            <button
-              type="button"
-              onClick={() => openNewJobDialog(activeJob.goal, activeJob.repoPath)}
-              className="h-7 rounded-lg border border-line-strong px-2.5 text-[12px] font-medium text-fg transition-colors hover:bg-hover"
-            >
+            <Button size="sm" icon="refresh" onClick={() => openNewJobDialog(activeJob.goal, activeJob.repoPath)}>
               Start again
-            </button>
+            </Button>
           )}
         </div>
       </header>
 
-      <div className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-hidden p-4">
+      <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-hidden px-6 py-5">
         {(actionError || activeJob.error) && (
-          <div
-            role="alert"
-            className="shrink-0 rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-[12px] text-danger"
-          >
+          <div role="alert" className="flex shrink-0 items-start gap-2 rounded-md border border-danger bg-danger-tint px-3 py-2 text-[12px] text-danger">
+            <Icon name="alert" size={14} className="mt-px shrink-0" />
             {actionError || activeJob.error}
           </div>
         )}
 
         {activeJob.summary && activeJob.status === "completed" && (
-          <div className="shrink-0 rounded-lg border border-line bg-sunk px-3 py-2 text-[12px] text-fg-2">
+          <div className="flex shrink-0 items-start gap-2 rounded-md border border-line bg-surface-card px-3 py-2 text-[12px] text-text-secondary">
+            <Icon name="check" size={14} className="mt-px shrink-0 text-success" />
             {activeJob.summary}
           </div>
         )}
 
-        {/* 4 metric tiles */}
-        <section className="grid shrink-0 grid-cols-4 gap-2.5" aria-label="Job metrics">
-          <div className="rounded-lg border border-line bg-sunk p-3">
-            <div className="text-[11px] text-fg-muted">Tasks</div>
-            <div className="mt-0.5 text-[18px] font-medium text-fg tabular-nums">
-              {doneTasks.length} of {activeJob.tasks.length}
-            </div>
-            <div className="mt-0.5 truncate text-[11px] text-fg-muted">
-              {runningTasks.length} running · {reviewTasks.length} review · {queuedTasks.length} queued
-              {failedTasks.length > 0 && (
-                <span className="text-danger"> · {failedTasks.length} failed</span>
-              )}
-            </div>
-          </div>
-
-          <div className="rounded-lg border border-line bg-sunk p-3">
-            <div className="text-[11px] text-fg-muted">Tokens</div>
-            <div className="mt-0.5 text-[18px] font-medium text-fg tabular-nums">
-              {formatTokens(usage.totalTokens)}
-            </div>
-            <div className="mt-0.5 text-[11px] text-fg-muted tabular-nums">
-              {formatTokens(usage.inputTokens)} in · {formatTokens(usage.outputTokens)} out
-            </div>
-          </div>
-
-          <div className="rounded-lg border border-line bg-sunk p-3">
-            <div className="text-[11px] text-fg-muted">API cost</div>
-            <div className="mt-0.5 text-[18px] font-medium text-fg tabular-nums">
-              {formatUsd(usage.apiCostUsd)}
-            </div>
-            <div className="mt-0.5 truncate text-[11px] text-fg-muted">
-              API-billed only (plan separate)
-            </div>
-          </div>
-
-          <div className="rounded-lg border border-line bg-sunk p-3">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] text-fg-muted">
-                {limitPct !== null ? "% of limit" : "Limit"}
+        <section className="grid shrink-0 grid-cols-4 gap-3" aria-label="Job metrics">
+          <StatCard
+            label="Tasks"
+            value={`${doneTasks.length} / ${activeJob.tasks.length}`}
+            bar={{ pct: taskPct, tone: "success" }}
+            sub={
+              <>
+                {runningTasks.length} running · {reviewTasks.length} review · {queuedTasks.length} queued
+                {failedTasks.length > 0 && <span className="text-danger"> · {failedTasks.length} failed</span>}
+              </>
+            }
+          />
+          <StatCard
+            label="Tokens"
+            value={formatTokens(usage.totalTokens)}
+            bar={{ pct: usage.totalTokens > 0 ? (usage.outputTokens / usage.totalTokens) * 100 : 0, tone: "accent" }}
+            sub={
+              <span className="font-mono">
+                {formatTokens(usage.inputTokens)} in · {formatTokens(usage.outputTokens)} out
               </span>
-              {onOpenSettings ? (
-                <button
-                  type="button"
-                  onClick={onOpenSettings}
-                  className="text-[11px] text-accent hover:underline"
-                >
-                  Settings
-                </button>
-              ) : (
-                <span className="text-[11px] text-fg-muted">Settings</span>
-              )}
-            </div>
-            <div className="mt-0.5 text-[18px] font-medium text-fg tabular-nums">
-              {limitPct !== null ? `${limitPct}%` : "No limit"}
-            </div>
-            <div className="mt-0.5 truncate text-[11px] text-fg-muted">{limitSub}</div>
-            {limitPct !== null && (
-              <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-line">
-                <div
-                  className={`h-full rounded-full transition-[width] duration-300 ease-out ${limitBarClass}`}
-                  style={{ width: `${Math.min(100, Math.max(0, limitPct))}%` }}
-                />
-              </div>
-            )}
-          </div>
+            }
+          />
+          <StatCard
+            label="API cost"
+            value={formatUsd(usage.apiCostUsd)}
+            // With no limit set the track stays empty, so the four cards keep the same shape.
+            bar={{
+              pct: limitPct ?? 0,
+              tone: limitPct === null ? "text" : limitPct >= 100 ? "danger" : limitPct >= 80 ? "warning" : "text",
+            }}
+            sub={limitPct !== null ? `${limitPct}% · ${limitSub}` : "API-billed only (plan separate)"}
+            action={
+              onOpenSettings ? (
+                <Button variant="ghost" size="sm" onClick={onOpenSettings}>
+                  {limitPct !== null ? "Limit" : "Set limit"}
+                </Button>
+              ) : undefined
+            }
+          />
+          <StatCard
+            label="Agents"
+            value={`${activeAgents} / ${activeJob.agents.length}`}
+            bar={{ pct: activeJob.agents.length > 0 ? (activeAgents / activeJob.agents.length) * 100 : 0, tone: "accent" }}
+            sub={limitPct === null ? limitSub : `${activeJob.agents.length - activeAgents} not running`}
+          />
         </section>
 
-        {/* 4-column task board */}
-        <section className="grid shrink-0 grid-cols-4 gap-2.5" aria-label="Task board">
-          <div className="flex max-h-[240px] flex-col gap-2 overflow-y-auto rounded-lg border border-line bg-sunk p-2.5">
-            <div className="flex items-center justify-between px-0.5">
-              <span className="text-[12px] font-medium text-fg">Queued</span>
-              <span className="text-[11px] text-fg-muted tabular-nums">{queuedTasks.length}</span>
-            </div>
-            {queuedTasks.length === 0 ? (
-              <div className="px-0.5 py-2 text-[11px] text-fg-muted">No queued tasks</div>
-            ) : (
-              queuedTasks.map((task) => renderTaskCard(task))
-            )}
-          </div>
-
-          <div className="flex max-h-[240px] flex-col gap-2 overflow-y-auto rounded-lg border border-line bg-sunk p-2.5">
-            <div className="flex items-center justify-between px-0.5">
-              <span className="flex items-center gap-1.5 text-[12px] font-medium text-fg">
-                <span
-                  className={`size-[7px] rounded-full ${runningTasks.length > 0 ? "bg-accent run-dot" : "bg-fg-muted"}`}
-                  aria-hidden="true"
-                />
-                Running
-              </span>
-              <span className="text-[11px] text-fg-muted tabular-nums">{runningTasks.length}</span>
-            </div>
-            {runningTasks.length === 0 ? (
-              <div className="px-0.5 py-2 text-[11px] text-fg-muted">No running tasks</div>
-            ) : (
-              runningTasks.map((task) => renderTaskCard(task))
-            )}
-          </div>
-
-          <div className="flex max-h-[240px] flex-col gap-2 overflow-y-auto rounded-lg border border-line bg-sunk p-2.5">
-            <div className="flex items-center justify-between px-0.5">
-              <span className="text-[12px] font-medium text-fg">Review</span>
-              <span className="text-[11px] text-fg-muted tabular-nums">{reviewTasks.length}</span>
-            </div>
-            {reviewTasks.length === 0 ? (
-              <div className="px-0.5 py-2 text-[11px] text-fg-muted">Nothing in review</div>
-            ) : (
-              reviewTasks.map((task) => renderTaskCard(task))
-            )}
-          </div>
-
-          <div className="flex max-h-[240px] flex-col gap-2 overflow-y-auto rounded-lg border border-line bg-sunk p-2.5">
-            <div className="flex items-center justify-between px-0.5">
-              <span className="flex items-center gap-1.5 text-[12px] font-medium text-fg">
-                Done
-                {failedTasks.length > 0 && (
-                  <span className="rounded-md bg-danger/12 px-1.5 py-px text-[11px] font-medium text-danger">
-                    {failedTasks.length} failed
-                  </span>
+        <section className="flex shrink-0 flex-col gap-3" aria-label="Task board">
+          <SectionHeader title="Task board" meta={`${activeJob.tasks.length} tasks`} />
+          <div className="grid grid-cols-4 gap-3">
+            {columns.map((col) => (
+              <div key={col.title} className="flex max-h-[260px] flex-col gap-2 overflow-y-auto rounded-lg border border-line bg-surface-card p-2.5">
+                <div className="flex items-center gap-2 px-1 py-0.5">
+                  {/* The pulsing blue dot means work is happening, so an empty Running column shows a still one. */}
+                  <StatusDot status={col.status === "running" && col.tasks.length === 0 ? "queued" : col.status} />
+                  <span className="text-[12px] font-medium text-text">{col.title}</span>
+                  <span className="font-mono text-[11px] text-text-muted tabular-nums">{col.tasks.length}</span>
+                  {col.extra && col.extra.length > 0 && (
+                    <span className="ml-auto">
+                      <Badge tone="danger" dot="failed">
+                        {col.extra.length} failed
+                      </Badge>
+                    </span>
+                  )}
+                </div>
+                {col.extra?.map((task) => renderTaskCard(task, { failed: true }))}
+                {col.tasks.length === 0 && !(col.extra && col.extra.length > 0) ? (
+                  <div className="px-1 py-2 text-[12px] text-text-muted">{col.empty}</div>
+                ) : (
+                  col.tasks.map((task) => renderTaskCard(task, col.status === "done" ? { muted: true } : undefined))
                 )}
-              </span>
-              <span className="text-[11px] text-fg-muted tabular-nums">{doneTasks.length}</span>
-            </div>
-            {failedTasks.map((task) => renderTaskCard(task, { failed: true }))}
-            {doneTasks.length === 0 && failedTasks.length === 0 ? (
-              <div className="px-0.5 py-2 text-[11px] text-fg-muted">No completed tasks</div>
-            ) : (
-              doneTasks.map((task) => renderTaskCard(task, { muted: true }))
-            )}
+              </div>
+            ))}
           </div>
         </section>
 
-        {/* Agent list beside mono live log */}
-        <section className="grid min-h-0 flex-1 grid-cols-[280px_minmax(0,1fr)] gap-3">
-          <div className="flex min-h-0 flex-col overflow-hidden rounded-lg border border-line bg-page">
-            <div className="flex shrink-0 items-center justify-between border-b border-line bg-sunk px-3 py-2">
-              <span className="text-[12px] font-medium text-fg">Agents</span>
-              {selectedAgentId && (
-                <button
-                  type="button"
-                  onClick={() => setSelectedAgentId(null)}
-                  className="text-[11px] text-fg-muted hover:text-fg hover:underline"
-                >
-                  Show all
-                </button>
-              )}
-            </div>
-            <div className="min-h-0 flex-1 divide-y divide-line overflow-y-auto">
+        <section className="grid min-h-0 flex-1 grid-cols-[300px_minmax(0,1fr)] gap-3">
+          <div className="flex min-h-0 flex-col gap-2.5">
+            <SectionHeader
+              title="Agents"
+              action={
+                selectedAgentId ? (
+                  <Button variant="ghost" size="sm" onClick={() => setSelectedAgentId(null)}>
+                    Show all
+                  </Button>
+                ) : undefined
+              }
+            />
+            <div className="min-h-0 flex-1 divide-y divide-line overflow-y-auto rounded-lg border border-line bg-surface-card">
               {activeJob.agents.map((agent) => {
                 const dot = agentDotProps(agent.status);
                 const chip = providerMeta(agent.provider);
+                const mark = toProvider(agent.provider);
                 const currentTask = agent.currentTaskId ? taskById.get(agent.currentTaskId) : undefined;
                 const isSelected = selectedAgentId === agent.id;
                 const canStop = agent.status === "running" && !isOrchestratorAgent(agent);
@@ -922,10 +812,11 @@ export default function JobsView({
                   <div
                     key={agent.id}
                     onClick={() => toggleAgentFilter(agent.id)}
-                    className={`flex cursor-pointer items-start justify-between gap-2 px-3 py-2 transition-colors ${
-                      isSelected ? "bg-selected" : "hover:bg-hover"
+                    className={`flex cursor-pointer items-center gap-2.5 px-3 py-2.5 transition-colors ${
+                      isSelected ? "bg-surface-raised" : "hover:bg-surface-raised"
                     }`}
                   >
+                    {mark ? <ProviderMark provider={mark} /> : <span className="size-6 shrink-0" />}
                     <button
                       type="button"
                       onClick={(e) => {
@@ -934,39 +825,32 @@ export default function JobsView({
                       }}
                       aria-pressed={isSelected}
                       aria-label={`Show only ${agent.role}'s log`}
-                      className="min-w-0 flex-1 rounded-sm text-left"
+                      className="min-w-0 flex-1 rounded-xs text-left"
                     >
-                      <div className="flex items-center gap-1.5">
-                        <span
-                          className={`size-[7px] shrink-0 rounded-full ${dot.dotClass}`}
-                          title={dot.label}
-                          aria-label={dot.label}
-                          role="img"
-                        />
-                        <span className="truncate text-[12px] font-medium text-fg">{agent.role}</span>
-                        <span
-                          className={`ml-auto shrink-0 rounded-md px-1.5 py-0.5 text-[11px] font-medium ${chip.chipClass}`}
-                        >
-                          {chip.label}
+                      <div className="flex items-center gap-2">
+                        <span className="truncate text-[13px] font-medium text-text">{agent.role}</span>
+                        <span className="ml-auto shrink-0">
+                          <StatusDot status={dot.status} label={dot.label} />
                         </span>
                       </div>
-                      <div className="mt-0.5 truncate pl-3.5 text-[11px] text-fg-muted">
-                        {currentTask ? currentTask.title : dot.label}
+                      <div className="mt-0.5 truncate text-[12px] text-text-muted">
+                        {currentTask ? currentTask.title : chip.label}
                       </div>
                     </button>
 
                     {canStop && (
-                      <button
-                        type="button"
+                      <Button
+                        size="sm"
+                        variant="danger"
+                        busy={isStopping}
+                        title={`Stop ${agent.role}`}
                         onClick={(e) => {
                           e.stopPropagation();
                           handleStopAgent(activeJob.id, agent.id);
                         }}
-                        title={`Stop ${agent.role}`}
-                        className="shrink-0 rounded-md px-1.5 py-0.5 text-[11px] text-danger transition-colors hover:bg-hover"
                       >
                         {isStopping ? "Stopping…" : "Stop"}
-                      </button>
+                      </Button>
                     )}
                   </div>
                 );
@@ -974,41 +858,33 @@ export default function JobsView({
             </div>
           </div>
 
-          <div className="flex min-h-0 flex-col overflow-hidden rounded-lg border border-line bg-sunk">
-            <div className="flex shrink-0 items-center justify-between border-b border-line bg-page px-3 py-2">
-              <div className="flex items-center gap-2">
-                <span className="text-[12px] font-medium text-fg">Live log</span>
-                <span className="rounded-md border border-line bg-sunk px-1.5 py-0.5 text-[11px] text-fg-muted">
-                  {selectedAgent ? selectedAgent.role : "All agents"}
-                </span>
-              </div>
-              {selectedAgent && (
-                <button
-                  type="button"
-                  onClick={() => setSelectedAgentId(null)}
-                  className="text-[11px] text-fg-muted hover:text-fg hover:underline"
-                >
-                  Clear filter
-                </button>
-              )}
-            </div>
+          <div className="flex min-h-0 flex-col gap-2.5">
+            <SectionHeader
+              title="Live log"
+              meta={selectedAgent ? selectedAgent.role : "all agents"}
+              action={
+                selectedAgent ? (
+                  <Button variant="ghost" size="sm" onClick={() => setSelectedAgentId(null)}>
+                    Clear filter
+                  </Button>
+                ) : undefined
+              }
+            />
             <div
               ref={logBoxRef}
               aria-live="polite"
-              className="min-h-0 flex-1 space-y-1 overflow-y-auto p-3 font-mono text-[11.5px] leading-[1.6]"
+              className="min-h-0 flex-1 space-y-1 overflow-y-auto rounded-lg border border-line bg-surface-sunk p-3.5 font-mono text-[12px] leading-[1.65]"
             >
               {filteredLogs.length === 0 ? (
-                <div className="text-fg-muted">
-                  {selectedAgent
-                    ? `No log lines yet for ${selectedAgent.role}.`
-                    : "Waiting for agent activity…"}
+                <div className="text-text-muted">
+                  {selectedAgent ? `No log lines yet for ${selectedAgent.role}.` : "Waiting for agent activity…"}
                 </div>
               ) : (
                 filteredLogs.map((entry) => (
-                  <div key={entry.id} className="flex gap-2">
-                    <span className="shrink-0 text-fg-muted tabular-nums">[{entry.ts}]</span>
-                    <span className={`shrink-0 font-medium ${entry.textClass}`}>{entry.who}:</span>
-                    <span className="break-all text-fg-2">{entry.text}</span>
+                  <div key={entry.id} className="flex gap-2.5">
+                    <span className="shrink-0 text-text-muted tabular-nums">{entry.ts}</span>
+                    <span className={`shrink-0 ${entry.textClass}`}>{entry.who}</span>
+                    <span className="break-all text-text-secondary">{entry.text}</span>
                   </div>
                 ))
               )}
@@ -1034,3 +910,4 @@ export default function JobsView({
     </main>
   );
 }
+

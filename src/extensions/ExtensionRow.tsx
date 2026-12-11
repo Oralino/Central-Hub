@@ -1,9 +1,9 @@
 // One row of the extensions list plus its "…" action menu. Rendered by ExtensionsView; the
 // row is a button, the menu a sibling button (buttons cannot nest).
 import { useEffect, useRef, useState } from "react";
-import { IconDots } from "@tabler/icons-react";
 import type { Extension } from "./api";
 import { Highlight, KindIcon, SourceChip, StatusDot } from "./ui";
+import { Button } from "../ui";
 
 export type RowAction = "edit" | "toggle" | "reveal" | "remove";
 
@@ -22,7 +22,7 @@ export default function ExtensionRow({
 }) {
   const hasMenu = ext.canEdit || ext.canToggle || ext.canReveal || ext.canRemove;
   return (
-    <div className={`relative flex items-center border-b border-line ${selected ? "bg-selected" : "hover:bg-hover"}`}>
+    <div className={`relative flex items-center border-b border-line ${selected ? "bg-surface-raised" : "hover:bg-surface-raised"}`}>
       <button
         data-row
         onClick={onSelect}
@@ -32,13 +32,13 @@ export default function ExtensionRow({
         <KindIcon kind={ext.kind} />
         <span className="min-w-0 flex-1">
           <span className="flex items-baseline gap-1.5">
-            <span className="truncate text-fg">
+            <span className="truncate text-text">
               <Highlight text={ext.name} q={q} />
             </span>
-            {ext.parent && <span className="shrink-0 text-[11px] text-fg-muted">in {ext.parent}</span>}
+            {ext.parent && <span className="shrink-0 text-[11px] text-text-muted">in {ext.parent}</span>}
           </span>
           {ext.description && (
-            <span className="block truncate text-fg-2">
+            <span className="block truncate text-text-secondary">
               <Highlight text={ext.description} q={q} />
             </span>
           )}
@@ -68,7 +68,7 @@ function RowMenu({ ext, onAction }: { ext: Extension; onAction: (a: RowAction) =
     return () => document.removeEventListener("mousedown", away);
   }, [open]);
 
-  const item = "block w-full px-3 py-1.5 text-left hover:bg-hover";
+  const item = "block w-full px-3 py-1.5 text-left hover:bg-surface-raised";
   const pick = (a: RowAction) => {
     setOpen(false);
     onAction(a);
@@ -85,23 +85,20 @@ function RowMenu({ ext, onAction }: { ext: Extension; onAction: (a: RowAction) =
         }
       }}
     >
-      <button
+      <Button
+        variant="ghost"
+        size="sm"
+        iconOnly
+        icon="more"
         aria-label={`More actions for ${ext.name}`}
         aria-haspopup="menu"
         aria-expanded={open}
-        className="rounded-md p-1 text-fg-2 hover:bg-hover"
-        onClick={(e) => {
-          const r = e.currentTarget.getBoundingClientRect();
-          setUp(window.innerHeight - r.bottom < 170);
-          setOpen((o) => !o);
-        }}
-      >
-        <IconDots size={16} aria-hidden="true" />
-      </button>
+        onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setUp(window.innerHeight - r.bottom < 170); setOpen((o) => !o); }}
+       />
       {open && (
         <div
           role="menu"
-          className={`absolute right-1.5 z-20 w-40 overflow-hidden rounded-lg border border-line-strong bg-raised py-1 shadow-[0_8px_24px_rgb(0_0_0/0.12)] ${up ? "bottom-full" : "top-full"}`}
+          className={`absolute right-1.5 z-20 w-40 overflow-hidden rounded-lg border border-line-strong bg-surface-overlay py-1 shadow-overlay ${up ? "bottom-full" : "top-full"}`}
         >
           {ext.canEdit && (
             <button role="menuitem" className={item} onClick={() => pick("edit")}>

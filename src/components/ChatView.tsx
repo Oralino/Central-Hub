@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import { IconActivity, IconArrowUp, IconCheck, IconChevronDown, IconPlayerStopFilled, IconShieldCheck, IconTool } from "@tabler/icons-react";
 import { api } from "../chats/client";
 import type { ChatSummary, PermissionMode, Transcript } from "../chats/api";
 import { TOOL_NAME } from "../chats/ProjectsTree";
@@ -9,12 +8,7 @@ import ChatJobCard from "../jobs/ChatJobCard";
 import StartJobDialog, { type RosterPresetOption } from "../jobs/StartJobDialog";
 import { api as jobsApi } from "../jobs/client";
 import type { Job } from "../jobs/api";
-
-const TOOL_CHIP = {
-  claudeCode: "text-claude bg-claude-bg",
-  antigravity: "text-agy bg-agy-bg",
-  codex: "text-codex bg-codex-bg",
-} as const;
+import { Badge, Button, Icon, LogoMark, ProviderMark, type IconName } from "../ui";
 
 const MODES: { mode: PermissionMode; label: string; hint: string }[] = [
   { mode: "ask", label: "Ask first", hint: "Edits and commands are refused and listed" },
@@ -165,43 +159,41 @@ export default function ChatView({
   const stopKey = chat ?? pendingKey;
 
   return (
-    <main className="flex min-h-0 flex-col bg-page">
-      <header className="flex h-11 shrink-0 items-center gap-2 border-b border-line px-3.5">
-        {chat ? (
-          <>
-            <span className="min-w-0 truncate font-medium">
-              {folderName && <span className="font-normal text-fg-muted">{folderName} / </span>}
-              {chat.title}
+    <main className="flex min-h-0 flex-col bg-bg">
+      <header className="flex h-14 shrink-0 items-center gap-3 border-b border-line px-6">
+        <div className="flex min-w-0 flex-col">
+          <span className="truncate text-title text-text">{chat ? chat.title : "New chat"}</span>
+          {chat && (folderName || chat.folder) && (
+            <span className="truncate text-[12px] text-text-muted">
+              {folderName}
+              {chat.folder && <span className="font-mono text-[11px]"> / {chat.folder}</span>}
             </span>
-            <span className={`shrink-0 rounded-md px-1.5 py-px text-[11px] ${TOOL_CHIP[chat.tool]}`}>{toolName}</span>
-            {live.run && <RunningTimer startedAt={live.run.startedAt} />}
-          </>
-        ) : (
-          <>
-            <span className="font-medium">New chat</span>
-            {live.run && <RunningTimer startedAt={live.run.startedAt} />}
-          </>
-        )}
-        {jobFolder && (
-          <button
-            type="button"
-            onClick={() => setJobDialogOpen(true)}
-            className="ml-auto flex h-7 shrink-0 items-center gap-1.5 rounded-lg border border-line-strong px-2.5 text-[12px] font-medium text-fg transition-colors hover:bg-hover"
-          >
-            <IconActivity size={14} className="text-accent" aria-hidden="true" />
-            Start build job
-          </button>
-        )}
+          )}
+        </div>
+        <div className="ml-auto flex shrink-0 items-center gap-2.5">
+          {chat && (
+            <span className="inline-flex h-7 items-center gap-2 rounded-md border border-line bg-surface-card pr-2.5 pl-1 text-[12px] text-text-secondary">
+              <ProviderMark provider={chat.tool} size="sm" />
+              {toolName}
+            </span>
+          )}
+          {live.run && <RunningTimer startedAt={live.run.startedAt} />}
+          {jobFolder && (
+            <Button size="sm" icon="jobs" onClick={() => setJobDialogOpen(true)}>
+              Start build job
+            </Button>
+          )}
+        </div>
       </header>
 
       {chat ? (
-        <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
-          <div className="mx-auto flex max-w-[760px] flex-col gap-3" aria-live="polite">
+        <div className="min-h-0 flex-1 overflow-y-auto px-6 py-6">
+          <div className="mx-auto flex max-w-[760px] flex-col gap-4" aria-live="polite">
             {error && <p className="text-danger">{error}</p>}
-            {!transcript && !error && !waitingForNew && <p className="text-fg-muted">Loading this chat…</p>}
-            {transcript?.truncated && <p className="text-center text-[11px] text-fg-muted">Older messages aren't shown.</p>}
+            {!transcript && !error && !waitingForNew && <p className="text-text-muted">Loading this chat…</p>}
+            {transcript?.truncated && <p className="text-center font-mono text-[11px] text-text-muted">Older messages aren't shown.</p>}
             {transcript && !transcript.historyAvailable && (
-              <p className="rounded-lg bg-sunk px-3 py-2 text-fg-2">
+              <p className="rounded-lg border border-line bg-surface-card px-3.5 py-2.5 text-text-tertiary">
                 Earlier messages of this chat stay in {toolName}; the hub can't read them.
                 {transcript.canContinue && " New replies show here."}
               </p>
@@ -232,8 +224,8 @@ export default function ChatView({
           </div>
         </div>
       ) : pendingKey ? (
-        <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
-          <div className="mx-auto flex max-w-[760px] flex-col gap-3" aria-live="polite">
+        <div className="min-h-0 flex-1 overflow-y-auto px-6 py-6">
+          <div className="mx-auto flex max-w-[760px] flex-col gap-4" aria-live="polite">
             {live.items.map((item, i) => (
               <LiveLine key={`new-${i}`} item={item} toolName={TOOL_NAME[newChat.picks.tool]} />
             ))}
@@ -241,26 +233,29 @@ export default function ChatView({
           </div>
         </div>
       ) : (
-        <div className="flex flex-1 flex-col items-center justify-center gap-1 px-6 text-center">
-          <p className="font-[family-name:var(--font-voice)] text-[18px]">What are we building?</p>
-          <p className="text-fg-muted">Pick a model (and optionally a folder), then ask.</p>
+        <div className="flex flex-1 flex-col items-center justify-center gap-4 px-6 text-center">
+          <LogoMark size={44} />
+          <div className="flex flex-col gap-1.5">
+            <p className="font-voice text-[26px] leading-tight text-text">What are we building?</p>
+            <p className="text-text-tertiary">Pick a model (and optionally a folder), then ask.</p>
+          </div>
         </div>
       )}
 
-      <div className="px-3.5 pb-3">
+      <div className="mx-auto w-full max-w-[840px] px-6 pb-5">
         {note && (
-          <p className="pb-1.5 text-[12px] text-fg-muted" role="status">
+          <p className="pb-1.5 text-[12px] text-text-muted" role="status">
             {note}
           </p>
         )}
         {transcript && !transcript.canContinue ? (
-          <p className="rounded-xl border border-line-strong bg-raised px-3 py-2.5 text-fg-2" role="note">
+          <p className="rounded-xl border border-line-strong bg-surface-card px-4 py-3 text-text-tertiary" role="note">
             {transcript.tool === "antigravity"
               ? "This chat was started in the Antigravity app, and the Antigravity CLI can only continue its own chats. Continue it in Antigravity."
               : `Replying in ${toolName} chats from the hub isn't available yet. Continue it in ${toolName}.`}
           </p>
         ) : (
-        <div className="rounded-xl border border-line-strong bg-raised px-2.5 py-2">
+        <div className="rounded-xl border border-line-strong bg-surface-card px-3 pt-3 pb-2.5 transition-[border-color,box-shadow] duration-[120ms] focus-within:border-accent focus-within:shadow-focus">
           <textarea
             rows={2}
             value={draft}
@@ -274,9 +269,9 @@ export default function ChatView({
             }}
             placeholder={chat ? `Reply in this ${toolName} chat` : "Reply to your assistant"}
             aria-label={chat ? `Reply in this ${toolName} chat` : "Reply to your assistant"}
-            className="w-full resize-none bg-transparent px-0.5 text-[14px] outline-none placeholder:text-fg-muted"
+            className="w-full resize-none bg-transparent px-1 text-[14px] text-text outline-none placeholder:text-text-muted focus-visible:shadow-none"
           />
-          <div className="flex items-center gap-1">
+          <div className="mt-1.5 flex items-center gap-1">
             {chat ? (
               <>
                 <PermissionPicker
@@ -287,8 +282,8 @@ export default function ChatView({
                   }}
                 />
                 {chat.folder && (
-                  <span className="min-w-0 truncate px-1 text-[11px] text-fg-muted" title={chat.folder}>
-                    Runs in <span className="font-[family-name:var(--font-mono)]">{chat.folder}</span>
+                  <span className="min-w-0 truncate px-1 text-[11px] text-text-muted" title={chat.folder}>
+                    Runs in <span className="font-mono">{chat.folder}</span>
                   </span>
                 )}
               </>
@@ -302,20 +297,21 @@ export default function ChatView({
             <div className="flex-1" />
             {stopKey && live.run ? (
               <>
-                <span className="px-1 text-[11px] text-fg-muted tabular-nums">{formatTokens(live.run.outputTokens)}</span>
-                <button
-                  className="rounded-lg border border-line-strong p-1.5 text-fg hover:bg-hover"
-                  aria-label="Stop"
-                  title="Stop"
-                  onClick={() => stopReply(stopKey)}
-                >
-                  <IconPlayerStopFilled size={16} aria-hidden="true" />
-                </button>
+                <span className="px-1.5 font-mono text-[11px] text-text-muted tabular-nums">{formatTokens(live.run.outputTokens)}</span>
+                <Button size="sm" icon="stop" onClick={() => stopReply(stopKey)}>
+                  Stop
+                </Button>
               </>
             ) : (
-              <button className="rounded-lg bg-primary p-1.5 text-on-primary" aria-label="Send" onClick={chat ? send : start}>
-                <IconArrowUp size={16} aria-hidden="true" />
-              </button>
+              <Button
+                variant="primary"
+                iconOnly
+                icon="send"
+                aria-label="Send"
+                title="Send (Enter)"
+                disabled={!draft.trim()}
+                onClick={chat ? send : start}
+              />
             )}
           </div>
         </div>
@@ -339,18 +335,22 @@ export default function ChatView({
 }
 
 function UserBubble({ text }: { text: string }) {
-  return <div className="max-w-[80%] self-end whitespace-pre-wrap rounded-xl bg-bubble px-3 py-2 text-[14px]">{text}</div>;
+  return (
+    <div className="max-w-[80%] self-end rounded-xl border border-line-strong bg-surface-raised px-4 py-2.5 text-[14px] whitespace-pre-wrap text-text">
+      {text}
+    </div>
+  );
 }
 
 function Reply({ text }: { text: string }) {
-  return <div className="font-[family-name:var(--font-voice)] text-[14px] leading-[1.6] whitespace-pre-wrap">{text}</div>;
+  return <div className="font-voice text-[16px] leading-[1.65] whitespace-pre-wrap text-text">{text}</div>;
 }
 
 function ToolLine({ tool, detail, refused }: { tool: string; detail?: string; refused?: boolean }) {
   return (
-    <div className="flex min-w-0 items-center gap-1.5 font-[family-name:var(--font-mono)] text-[11px] text-fg-muted">
-      <IconTool size={14} aria-hidden="true" className="shrink-0" />
-      <span className="shrink-0">{refused ? `Refused: ${tool}` : tool}</span>
+    <div className={`flex min-w-0 items-center gap-2 font-mono text-[12px] ${refused ? "text-warning" : "text-text-muted"}`}>
+      <Icon name={refused ? "alert" : toolIcon(tool)} size={13} className="shrink-0" />
+      <span className={`shrink-0 ${refused ? "" : "text-text-secondary"}`}>{refused ? `Refused: ${tool}` : tool}</span>
       {detail && <span className="min-w-0 truncate" title={detail}>{detail}</span>}
     </div>
   );
@@ -367,11 +367,11 @@ function LiveLine({ item, toolName }: { item: LiveItem; toolName: string }) {
     case "refused":
       return <ToolLine tool={item.tool} detail={item.detail} refused />;
     case "stopped":
-      return <p className="text-[13px] text-fg-2">Stopped. Everything {toolName} started for this reply was closed.</p>;
+      return <p className="text-[13px] text-text-tertiary">Stopped. Everything {toolName} started for this reply was closed.</p>;
     case "failed":
       return (
         <p className="text-[13px] text-danger">
-          Failed: {item.error.replace(/\.$/, "")}. <span className="text-fg-2">Send the message again to retry.</span>
+          Failed: {item.error.replace(/\.$/, "")}. <span className="text-text-tertiary">Send the message again to retry.</span>
         </p>
       );
   }
@@ -386,11 +386,27 @@ function RunningTimer({ startedAt }: { startedAt: number }) {
   }, []);
   const s = Math.max(0, Math.floor((now - startedAt) / 1000));
   return (
-    <span className="flex shrink-0 items-center gap-1.5 text-[11px] text-fg-muted tabular-nums" role="status">
-      <span className="run-dot h-[7px] w-[7px] rounded-full bg-accent" aria-hidden="true" />
-      Running {Math.floor(s / 60)}:{String(s % 60).padStart(2, "0")}
+    <span role="status">
+      <Badge tone="accent" dot="running" mono>
+        Running {Math.floor(s / 60)}:{String(s % 60).padStart(2, "0")}
+      </Badge>
     </span>
   );
+}
+
+// Icon for a tool call line, by the tool's name (Read, Edit, Bash, start_job ...).
+// Picks an icon for a tool from the words providers use in its name; first match wins.
+const TOOL_ICONS: [words: string[], icon: IconName][] = [
+  [["read", "view", "edit", "write"], "file"],
+  [["grep", "search", "glob", "find"], "search"],
+  [["bash", "command", "shell"], "terminal"],
+  [["job", "task"], "jobs"],
+  [["web", "fetch"], "cloud"],
+];
+
+function toolIcon(tool: string): IconName {
+  const name = tool.toLowerCase();
+  return TOOL_ICONS.find(([words]) => words.some((w) => name.includes(w)))?.[1] ?? "tool";
 }
 
 function toTimestampMs(v: string | number): number {
@@ -417,37 +433,38 @@ function PermissionPicker({ mode, onChange }: { mode: PermissionMode; onChange: 
   const current = MODES.find((m) => m.mode === mode) ?? MODES[1];
   return (
     <div className="relative shrink-0" ref={box} onKeyDown={(e) => e.key === "Escape" && setOpen(false)}>
-      <button
-        className="flex items-center gap-1 rounded-lg px-2 py-1 text-[12px] text-fg-2 hover:bg-hover"
+      <Button
+        variant="ghost"
+        size="sm"
+        icon="shield"
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={() => setOpen(!open)}
       >
-        <IconShieldCheck size={16} aria-hidden="true" />
         {current.label}
-        <IconChevronDown size={14} aria-hidden="true" />
-      </button>
+        <Icon name="chev-d" size={12} className="text-text-muted" />
+      </Button>
       {open && (
         <div
           role="menu"
-          className="absolute bottom-full left-0 z-10 mb-1 w-72 rounded-lg border border-line-strong bg-raised p-1 shadow-[0_8px_24px_rgb(0_0_0/.12)]"
+          className="absolute bottom-full left-0 z-10 mb-1.5 w-72 rounded-lg border border-line-strong bg-surface-overlay p-1 shadow-overlay"
         >
-          <p className="px-2 pt-1 pb-1.5 text-[11px] text-fg-muted">What the agent may do without asking</p>
+          <p className="px-2 pt-1.5 pb-1.5 text-[11px] text-text-muted">What the agent may do without asking</p>
           {MODES.map((m) => (
             <button
               key={m.mode}
               role="menuitemradio"
               aria-checked={m.mode === mode}
-              className="flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left hover:bg-hover"
+              className="flex w-full items-start gap-2 rounded-sm px-2 py-1.5 text-left text-text-secondary hover:bg-surface-raised hover:text-text"
               onClick={() => {
                 onChange(m.mode);
                 setOpen(false);
               }}
             >
-              <IconCheck size={14} aria-hidden="true" className={`mt-0.5 shrink-0 ${m.mode === mode ? "" : "invisible"}`} />
+              <Icon name="check" size={14} className={`mt-0.5 shrink-0 ${m.mode === mode ? "" : "invisible"}`} />
               <span>
                 <span className="block text-[13px]">{m.label}</span>
-                <span className="block text-[11px] text-fg-muted">{m.hint}</span>
+                <span className="block text-[11px] text-text-muted">{m.hint}</span>
               </span>
             </button>
           ))}

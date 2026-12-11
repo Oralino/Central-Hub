@@ -22,6 +22,8 @@ Run from the repo root unless noted.
 | `README.md` | public description, setup, build | lead |
 | `brain/product/REQUIREMENTS.md` | goal, features, owner decisions, scope, acceptance | lead, from owner answers |
 | `brain/design/DESIGN.md` | look and UI rules | design-advisor drafts, owner approves |
+| `brain/design/UI-RULES.md`, `COMPONENTS.md`, `IMPLEMENTATION.md`, `UI-REVIEW-CHECKLIST.md` | rules for writing UI, component catalogue, how v2 is built, UI PR checklist | lead, with DESIGN.md |
+| `brain/design/brand/` | brand book, tokens (JSON source, generated CSS), logo, icons, provider logos | design-advisor drafts, owner approves |
 | `brain/engineering/ARCHITECTURE.md` | stack, modules, adapters, data flow, limits | lead |
 | `brain/engineering/WALKTHROUGH.md` | how to explain the code, decisions per component | lead, when tickets close |
 | `brain/work/TASKS.md` / `DONE.md` | index of open / closed tickets | lead |
@@ -43,6 +45,8 @@ Opus diagnoses and designs, plus `code-reviewer` and `qa-checker`, whatever the 
 
 ### Design
 `design-advisor` applies (UI project). Every UI design step (new screen, layout change, DESIGN.md direction) shows the owner a visual UI mockup before anything is built.
+
+**Any change to UI code** (`src/**/*.tsx`, `src/styles.css`) follows [brain/design/UI-RULES.md](brain/design/UI-RULES.md): read it and the relevant [COMPONENTS.md](brain/design/COMPONENTS.md) entries first, build from `src/ui/` components and design tokens only (no raw hex, no hand-rolled buttons, no other icon library), and paste the ticked [UI review checklist](brain/design/UI-REVIEW-CHECKLIST.md) with screenshots into the PR.
 
 ### Release checks
 Besides lint, tests and build: a secret scan of the repo and bundle; a packaged-app smoke test (`tauri build`, launch, run a job on the mock provider); idle RAM of the whole app under 200 MB private working set (raised to 200 MB by the owner on 2026-12-10, T-011; was 80 MB then 90 MB) with the window visible (`scripts/measure-ram.ps1` after `npm run tauri build`).

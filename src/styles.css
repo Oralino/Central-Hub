@@ -1,111 +1,182 @@
 @import "tailwindcss";
 
-/* Design tokens from brain/design/DESIGN.md. Components use these names, never raw hex. */
+/* Design tokens v2 "Telemetry" (T-021). Source: brain/design/brand/tokens.json, generated into
+ * brain/design/brand/tokens.css and copied here. Components use these names, never raw hex.
+ * Rules: brain/design/UI-RULES.md. */
 @custom-variant dark (&:where(.dark, .dark *));
 
 :root {
-  --surface-side: #f5f5f3;
-  --surface-page: #ffffff;
-  --surface-sunk: #f7f7f5;
-  --surface-raised: #ffffff;
-  --text-primary: #1f1f1e;
-  --text-secondary: #5c5b57;
-  --text-muted: #6b6a65;
-  --border: #e6e5e0;
-  --border-strong: #d3d1c7;
-  --fill-hover: rgb(0 0 0 / 0.05);
-  --fill-selected: rgb(0 0 0 / 0.1);
-  --fill-bubble: rgb(0 0 0 / 0.05);
-  --fill-primary: #1f1f1e;
+  color-scheme: light;
+  --bg: #ffffff;
+  --surface-sunk: #fafafa;
+  --surface-card: #ffffff;
+  --surface-raised: #f4f4f5;
+  --surface-overlay: #ffffff;
+  --line: #eaeaea;
+  --line-strong: #d4d4d8;
+  --text: #0a0a0a;
+  --text-secondary: #3f3f46;
+  --text-tertiary: #52525b;
+  --text-muted: #6b6b73;
+  --primary: #0a0a0a;
   --on-primary: #ffffff;
-  --accent: #1d4ed8;
+  --accent: #0b6bcb;
+  --accent-tint: rgba(11,107,203,0.10);
   --success: #15803d;
-  --danger: #b42318;
-  --warning: #8a5300;
-  --warning-bg: #fff4db;
-  --claude: #b4410f;
-  --claude-bg: #fdeee4;
-  --agy: #6234c8;
-  --agy-bg: #f1ecfd;
-  --ollama: #0e6b63;
-  --ollama-bg: #e3f5f2;
-  --strata: #b0215f;
-  --strata-bg: #fceaf2;
-  --codex: #4a4845;
-  --codex-bg: #efeeeb;
-  --freellm: #3f3f9e;
-  --freellm-bg: #eeeefb;
+  --success-tint: rgba(21,128,61,0.10);
+  --warning: #a16207;
+  --warning-tint: rgba(161,98,7,0.10);
+  --danger: #dc2626;
+  --danger-tint: rgba(220,38,38,0.08);
+  --provider-claude: #b4532a;
+  --provider-ollama: #00897a;
+  --provider-antigravity: #6d4fd8;
+  --provider-freellm: #4d7c0f;
+  --provider-strata: #be185d;
+  --provider-codex: #52525b;
+  --chart-input: #a1a1aa;
+  --chart-grid: #ececee;
+  --heat-0: #f4f4f5;
+  --heat-1: #d9d9de;
+  --heat-2: #a1a1aa;
+  --heat-3: #63636b;
+  --heat-4: #18181b;
+  --shadow-overlay: 0 12px 32px rgba(10,10,10,0.12);
+  --shadow-focus: 0 0 0 3px rgba(11,107,203,0.25);
+  --shadow-live: 0 0 0 3px rgba(11,107,203,0.15);
 }
 
 .dark {
-  --surface-side: #141413;
-  --surface-page: #1c1c1b;
-  --surface-sunk: #181817;
-  --surface-raised: #242423;
-  --text-primary: #ececea;
-  --text-secondary: #a9a8a3;
-  --text-muted: #8e8d88;
-  --border: #2c2c2a;
-  --border-strong: #3a3a38;
-  --fill-hover: rgb(255 255 255 / 0.07);
-  --fill-selected: rgb(255 255 255 / 0.12);
-  --fill-bubble: rgb(255 255 255 / 0.09);
-  --fill-primary: #ececea;
-  --on-primary: #1c1c1b;
-  --accent: #7ab0ff;
-  --success: #5fd58a;
-  --danger: #ff8a80;
-  --warning: #f5c451;
-  --warning-bg: #352a12;
-  --claude: #f6ad7b;
-  --claude-bg: #35231a;
-  --agy: #c3b2fb;
-  --agy-bg: #29213f;
-  --ollama: #6fd8c8;
-  --ollama-bg: #15302c;
-  --strata: #f4a6c8;
-  --strata-bg: #3a1d2a;
-  --codex: #d4d2cd;
-  --codex-bg: #2a2a28;
-  --freellm: #b4b4fa;
-  --freellm-bg: #22223b;
+  color-scheme: dark;
+  --bg: #000000;
+  --surface-sunk: #0a0a0a;
+  --surface-card: #0e0e0e;
+  --surface-raised: #161616;
+  --surface-overlay: #161616;
+  --line: #1c1c1c;
+  --line-strong: #2a2a2a;
+  --text: #ededed;
+  --text-secondary: #b5b5b5;
+  --text-tertiary: #a1a1a1;
+  --text-muted: #808080;
+  --primary: #ededed;
+  --on-primary: #000000;
+  --accent: #3b9eff;
+  --accent-tint: rgba(59,158,255,0.12);
+  --success: #3fcf6e;
+  --success-tint: rgba(63,207,110,0.12);
+  --warning: #f5a524;
+  --warning-tint: rgba(245,165,36,0.12);
+  --danger: #ff6b6b;
+  --danger-tint: rgba(255,107,107,0.10);
+  --provider-claude: #d9774e;
+  --provider-ollama: #3bafa0;
+  --provider-antigravity: #9077ee;
+  --provider-freellm: #7da82c;
+  --provider-strata: #db5d97;
+  --provider-codex: #a1a1a1;
+  --chart-input: #4a4a4a;
+  --chart-grid: #1f1f1f;
+  --heat-0: #141414;
+  --heat-1: #2a2a2a;
+  --heat-2: #4f4f4f;
+  --heat-3: #8f8f8f;
+  --heat-4: #e5e5e5;
+  --shadow-overlay: 0 12px 32px rgba(0,0,0,0.6);
+  --shadow-focus: 0 0 0 3px rgba(59,158,255,0.25);
+  --shadow-live: 0 0 0 3px rgba(59,158,255,0.18);
 }
 
+/* Theme-independent scales */
+:root {
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-7: 28px;
+  --space-10: 40px;
+  --radius-xs: 3px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 14px;
+  --radius-full: 999px;
+  --duration-fast: 120ms;
+  --duration-base: 200ms;
+  --duration-chart: 300ms;
+}
+
+/* Tailwind v4 utilities: bg-surface-card, text-text-muted, border-line, rounded-lg, shadow-overlay, font-mono ... */
 @theme inline {
-  --color-side: var(--surface-side);
-  --color-page: var(--surface-page);
-  --color-sunk: var(--surface-sunk);
-  --color-raised: var(--surface-raised);
-  --color-fg: var(--text-primary);
-  --color-fg-2: var(--text-secondary);
-  --color-fg-muted: var(--text-muted);
-  --color-line: var(--border);
-  --color-line-strong: var(--border-strong);
-  --color-hover: var(--fill-hover);
-  --color-selected: var(--fill-selected);
-  --color-bubble: var(--fill-bubble);
-  --color-primary: var(--fill-primary);
+  --color-bg: var(--bg);
+  --color-surface-sunk: var(--surface-sunk);
+  --color-surface-card: var(--surface-card);
+  --color-surface-raised: var(--surface-raised);
+  --color-surface-overlay: var(--surface-overlay);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-text: var(--text);
+  --color-text-secondary: var(--text-secondary);
+  --color-text-tertiary: var(--text-tertiary);
+  --color-text-muted: var(--text-muted);
+  --color-primary: var(--primary);
   --color-on-primary: var(--on-primary);
   --color-accent: var(--accent);
+  --color-accent-tint: var(--accent-tint);
   --color-success: var(--success);
-  --color-danger: var(--danger);
+  --color-success-tint: var(--success-tint);
   --color-warning: var(--warning);
-  --color-warning-bg: var(--warning-bg);
-  --color-claude: var(--claude);
-  --color-claude-bg: var(--claude-bg);
-  --color-agy: var(--agy);
-  --color-agy-bg: var(--agy-bg);
-  --color-ollama: var(--ollama);
-  --color-ollama-bg: var(--ollama-bg);
-  --color-strata: var(--strata);
-  --color-strata-bg: var(--strata-bg);
-  --color-codex: var(--codex);
-  --color-codex-bg: var(--codex-bg);
-  --color-freellm: var(--freellm);
-  --color-freellm-bg: var(--freellm-bg);
-  --font-sans: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
-  --font-voice: Georgia, "Times New Roman", serif;
-  --font-mono: "Cascadia Mono", Consolas, monospace;
+  --color-warning-tint: var(--warning-tint);
+  --color-danger: var(--danger);
+  --color-danger-tint: var(--danger-tint);
+  --color-provider-claude: var(--provider-claude);
+  --color-provider-ollama: var(--provider-ollama);
+  --color-provider-antigravity: var(--provider-antigravity);
+  --color-provider-freellm: var(--provider-freellm);
+  --color-provider-strata: var(--provider-strata);
+  --color-provider-codex: var(--provider-codex);
+  --color-chart-input: var(--chart-input);
+  --color-chart-grid: var(--chart-grid);
+  --color-heat-0: var(--heat-0);
+  --color-heat-1: var(--heat-1);
+  --color-heat-2: var(--heat-2);
+  --color-heat-3: var(--heat-3);
+  --color-heat-4: var(--heat-4);
+  --radius-xs: var(--radius-xs);
+  --radius-sm: var(--radius-sm);
+  --radius-md: var(--radius-md);
+  --radius-lg: var(--radius-lg);
+  --radius-xl: var(--radius-xl);
+  --shadow-overlay: var(--shadow-overlay);
+  --shadow-focus: var(--shadow-focus);
+  --shadow-live: var(--shadow-live);
+  --font-sans: "Geist Variable", Geist, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "Geist Mono Variable", "Geist Mono", "Cascadia Mono", Consolas, monospace;
+  --font-voice: Newsreader, Georgia, serif;
+}
+
+/* Type styles from DESIGN.md v2 "Type". Components use these instead of one-off sizes. */
+@utility text-title {
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 1.3;
+}
+@utility text-label {
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  line-height: 1.2;
+}
+@utility text-stat {
+  font-size: 28px;
+  font-weight: 300;
+  letter-spacing: -0.02em;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
 }
 
 html,
@@ -116,16 +187,28 @@ body,
 }
 
 body {
-  background: var(--surface-page);
-  color: var(--text-primary);
+  background: var(--bg);
+  color: var(--text);
   font-family: var(--font-sans);
   font-size: 13px;
+  line-height: 1.45;
+  
   -webkit-font-smoothing: antialiased;
 }
 
+::selection {
+  background: var(--accent-tint);
+}
+
 :focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+
+/* Thin, quiet scrollbars that follow the theme (WebView2 honours these). */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
 }
 
 /* Running dot (T-010): the one looping animation DESIGN.md allows; off with reduced motion. */

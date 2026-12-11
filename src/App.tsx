@@ -65,6 +65,23 @@ export default function App() {
     if (chat?.folder) setLastFolder(chat.folder);
   }, [chat]);
 
+  // Shortcuts shown in the sidebar: Ctrl+N new chat, Ctrl+, settings.
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if (!e.ctrlKey || e.altKey || e.shiftKey || e.metaKey) return;
+      if (e.key === "n" || e.key === "N") {
+        e.preventDefault();
+        setChat(null);
+        setView("chat");
+      } else if (e.key === ",") {
+        e.preventDefault();
+        setView("settings");
+      }
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
   // Theme on start; job limits again on each visit to Jobs (they change in Settings).
   const refreshSettings = view === "jobs";
   useEffect(() => {
@@ -102,10 +119,10 @@ export default function App() {
 
   const cols =
     view === "chat"
-      ? "grid-cols-[240px_minmax(0,1fr)] min-[1200px]:grid-cols-[240px_minmax(0,1fr)_260px]"
+      ? "grid-cols-[240px_minmax(0,1fr)] min-[1200px]:grid-cols-[240px_minmax(0,1fr)_300px]"
       : "grid-cols-[240px_minmax(0,1fr)]";
   return (
-    <div className={`grid h-full grid-rows-1 ${cols}`}>
+    <div className={`grid h-full grid-rows-1 bg-bg text-text ${cols}`}>
       <Sidebar
         view={view}
         onView={setView}

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useDialogFocus } from "../components/useDialogFocus";
-import { IconX } from "@tabler/icons-react";
 import { slugifyId, type AgentSpec, type RosterPreset } from "./api";
+import { Button } from "../ui";
 
 interface SavePresetDialogProps {
   open: boolean;
@@ -81,29 +81,22 @@ export function SavePresetDialog({
     >
       <div
         ref={dialogRef}
-        className="w-full max-w-[420px] overflow-hidden rounded-xl border border-line-strong bg-raised shadow-[0_8px_24px_rgb(0_0_0/0.12)]"
+        className="w-full max-w-[420px] overflow-hidden rounded-xl border border-line-strong bg-surface-overlay shadow-overlay"
         role="dialog"
         aria-modal="true"
         aria-labelledby="save-preset-title"
       >
         <div className="flex items-center justify-between border-b border-line px-4 py-3">
-          <h2 id="save-preset-title" className="text-[14px] font-medium text-fg">
+          <h2 id="save-preset-title" className="text-[14px] font-medium text-text">
             Save roster preset
           </h2>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-lg p-1 text-fg-2 transition-colors hover:bg-hover hover:text-fg"
-            aria-label="Close"
-          >
-            <IconX size={16} stroke={1.75} />
-          </button>
+          <Button variant="ghost" size="sm" iconOnly icon="x" onClick={onClose} aria-label="Close" />
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-3.5 p-4">
           {canUpdate && activePreset ? (
             <div className="space-y-1.5">
-              <label className="flex cursor-pointer items-center gap-2 text-[12px] text-fg">
+              <label className="flex cursor-pointer items-center gap-2 text-[12px] text-text">
                 <input
                   type="radio"
                   name="preset-save-mode"
@@ -116,7 +109,7 @@ export function SavePresetDialog({
                 />
                 <span>Update &ldquo;{activePreset.name}&rdquo;</span>
               </label>
-              <label className="flex cursor-pointer items-center gap-2 text-[12px] text-fg">
+              <label className="flex cursor-pointer items-center gap-2 text-[12px] text-text">
                 <input
                   type="radio"
                   name="preset-save-mode"
@@ -131,14 +124,14 @@ export function SavePresetDialog({
               </label>
             </div>
           ) : (
-            <div className="rounded-lg border border-line bg-sunk px-3 py-2 text-[11px] text-fg-muted">
+            <div className="rounded-lg border border-line bg-surface-card px-3 py-2 text-[11px] text-text-muted">
               Built-in presets stay unchanged. Saving creates a new custom preset you can edit or
               delete later.
             </div>
           )}
 
           <div>
-            <label htmlFor="roster-preset-name" className="mb-1 block text-[11px] text-fg-muted">
+            <label htmlFor="roster-preset-name" className="mb-1 block text-[11px] text-text-muted">
               Preset name
             </label>
             <input
@@ -148,11 +141,11 @@ export function SavePresetDialog({
               onChange={(e) => setName(e.target.value)}
               placeholder="e.g. Fast Rust squad"
               autoFocus
-              className="h-8 w-full rounded-lg border border-line-strong bg-raised px-2.5 text-[13px] text-fg placeholder:text-fg-muted"
+              className="h-8 w-full rounded-lg border border-line-strong bg-surface-overlay px-2.5 text-[13px] text-text placeholder:text-text-muted"
             />
           </div>
 
-          <div className="rounded-lg border border-line bg-sunk px-3 py-2 text-[11px] text-fg-2">
+          <div className="rounded-lg border border-line bg-surface-card px-3 py-2 text-[11px] text-text-secondary">
             {agents.length} role{agents.length === 1 ? "" : "s"} ({totalInstances} agent
             {totalInstances === 1 ? "" : "s"} total) will be saved to{" "}
             <span className="font-mono">rosters.json</span>.
@@ -165,20 +158,12 @@ export function SavePresetDialog({
           )}
 
           <div className="flex items-center justify-end gap-2 border-t border-line pt-3">
-            <button
-              type="button"
-              onClick={onClose}
-              className="h-8 rounded-lg border border-line-strong px-3 text-[12px] text-fg transition-colors hover:bg-hover"
-            >
+            <Button size="sm" onClick={onClose}>
               Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={saving}
-              className="h-8 rounded-lg bg-primary px-3.5 text-[12px] font-medium text-on-primary transition-opacity hover:opacity-90 disabled:opacity-60"
-            >
+            </Button>
+            <Button variant="primary" size="sm" type="submit" disabled={saving}>
               {saving ? "Saving…" : "Save preset"}
-            </button>
+            </Button>
           </div>
         </form>
       </div>

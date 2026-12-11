@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { IconBrain, IconCheck, IconChevronDown, IconFolder, IconSparkles } from "@tabler/icons-react";
 import { api } from "../chats/client";
 import type { ChatTool, Effort, ModelCatalog, ModelFamily } from "../chats/api";
+import { Button, Icon } from "../ui";
 
 // New-chat pickers (T-011, mockup approved 2026-12-10): model grouped by how it's paid
 // for, thinking level, and folder. Used by ChatView's composer when no chat is open; the
@@ -115,7 +115,7 @@ export function NewChatControls({
       <Menu
         label={modelLabel}
         ariaLabel={`Model: ${modelLabel}`}
-        icon={<IconSparkles size={16} aria-hidden="true" />}
+        icon={<Icon name="sparkle" size={14} />}
         heading={null}
         width="w-72"
         onOpen={() => {
@@ -123,7 +123,7 @@ export function NewChatControls({
         }}
         render={(close) => (
           <>
-            {!catalog && <p className="px-2 py-1.5 text-[12px] text-fg-muted">{catalogError ?? "Reading the model list…"}</p>}
+            {!catalog && <p className="px-2 py-1.5 text-[12px] text-text-muted">{catalogError ?? "Reading the model list…"}</p>}
             {catalog && (
               <>
                 <Group title="Claude Code · plan" note={catalog.claudeInstalled ? null : "Claude Code isn't installed."}>
@@ -164,7 +164,7 @@ export function NewChatControls({
         <Menu
           label={EFFORT_LABEL[effort ?? "medium"]}
           ariaLabel={`Thinking: ${EFFORT_LABEL[effort ?? "medium"]}`}
-          icon={<IconBrain size={16} aria-hidden="true" />}
+          icon={<Icon name="cpu" size={14} />}
           heading="Thinking"
           width="w-44"
           render={(close) =>
@@ -195,7 +195,7 @@ export function FolderPicker({ folder, onChange }: { folder: string | null; onCh
       label={name}
       ariaLabel={`Folder: ${name}`}
       title={folder ?? undefined}
-      icon={<IconFolder size={16} aria-hidden="true" />}
+      icon={<Icon name="folder" size={14} />}
       heading="Folder"
       width="w-72"
       align="right"
@@ -217,7 +217,7 @@ export function FolderPicker({ folder, onChange }: { folder: string | null; onCh
               close();
             }}
           />
-          {!folders && <p className="px-2 py-1.5 text-[12px] text-fg-muted">Reading your projects…</p>}
+          {!folders && <p className="px-2 py-1.5 text-[12px] text-text-muted">Reading your projects…</p>}
           {folders?.map((f) => (
             <Item
               key={f.path}
@@ -248,8 +248,8 @@ export function FolderPicker({ folder, onChange }: { folder: string | null; onCh
 function Group({ title, note, children }: { title: string; note?: string | null; children?: ReactNode }) {
   return (
     <div role="group" aria-label={title}>
-      <p className="px-2 pt-1.5 pb-1 text-[11px] text-fg-muted">{title}</p>
-      {note && <p className="px-2 pb-1 text-[12px] text-fg-muted">{note}</p>}
+      <p className="px-2 pt-2 pb-1 text-[11px] text-text-muted">{title}</p>
+      {note && <p className="px-2 pb-1 text-[12px] text-text-muted">{note}</p>}
       {children}
     </div>
   );
@@ -272,12 +272,12 @@ function Item({
     <button
       role={radio ? "menuitemradio" : "menuitem"}
       aria-checked={radio ? on : undefined}
-      className="flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-[13px] hover:bg-hover"
+      className="flex h-[30px] w-full items-center gap-2 rounded-sm px-2 text-left text-[13px] text-text-secondary hover:bg-surface-raised hover:text-text"
       onClick={onPick}
     >
-      <IconCheck size={14} aria-hidden="true" className={`shrink-0 ${on ? "" : "invisible"}`} />
+      <Icon name="check" size={14} className={`shrink-0 ${on ? "" : "invisible"}`} />
       <span className="shrink-0">{label}</span>
-      {hint && <span className="min-w-0 flex-1 truncate text-right text-[11px] text-fg-muted">{hint}</span>}
+      {hint && <span className="min-w-0 flex-1 truncate text-right text-[11px] text-text-muted">{hint}</span>}
     </button>
   );
 }
@@ -324,28 +324,26 @@ export function Menu({
         }
       }}
     >
-      <button
+      <Button
+        variant="ghost"
+        size="sm"
         ref={triggerRef}
-        className="flex max-w-full items-center gap-1 rounded-lg px-2 py-1 text-[12px] text-fg-2 hover:bg-hover"
         aria-label={ariaLabel}
         aria-haspopup="menu"
         aria-expanded={open}
         title={title}
-        onClick={() => {
-          if (!open) onOpen?.();
-          setOpen(!open);
-        }}
+        onClick={() => { if (!open) onOpen?.(); setOpen(!open); }}
       >
         <span className="shrink-0">{icon}</span>
         <span className="truncate">{label}</span>
-        <IconChevronDown size={14} aria-hidden="true" className="shrink-0" />
-      </button>
+        <Icon name="chev-d" size={12} className="shrink-0 text-text-muted" />
+      </Button>
       {open && (
         <div
           role="menu"
-          className={`absolute bottom-full ${align === "right" ? "right-0" : "left-0"} z-10 mb-1 max-h-[60vh] overflow-y-auto rounded-lg border border-line-strong bg-raised p-1 shadow-[0_8px_24px_rgb(0_0_0/.12)] ${width}`}
+          className={`absolute bottom-full ${align === "right" ? "right-0" : "left-0"} z-10 mb-1.5 max-h-[60vh] overflow-y-auto rounded-lg border border-line-strong bg-surface-overlay p-1 shadow-overlay ${width}`}
         >
-          {heading && <p className="px-2 pt-1 pb-1.5 text-[11px] text-fg-muted">{heading}</p>}
+          {heading && <p className="px-2 pt-1 pb-1.5 text-[11px] text-text-muted">{heading}</p>}
           {render(() => setOpen(false))}
         </div>
       )}

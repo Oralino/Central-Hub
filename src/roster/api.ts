@@ -47,7 +47,6 @@ export interface ProviderStatus {
 export interface ProviderMeta {
   kind: ProviderKind;
   label: string;
-  chipClass: string;
   billed: boolean;
   defaultHarness: HarnessKind;
   harnesses: HarnessKind[];
@@ -59,7 +58,6 @@ export const PROVIDER_META: Record<ProviderKind, ProviderMeta> = {
   claudeCode: {
     kind: "claudeCode",
     label: "Claude Code",
-    chipClass: "text-claude bg-claude-bg",
     billed: false,
     defaultHarness: "native",
     harnesses: ["native", "claudeCode"],
@@ -68,7 +66,6 @@ export const PROVIDER_META: Record<ProviderKind, ProviderMeta> = {
   antigravity: {
     kind: "antigravity",
     label: "Antigravity",
-    chipClass: "text-agy bg-agy-bg",
     billed: false,
     defaultHarness: "agyCli",
     harnesses: ["agyCli", "native"],
@@ -83,7 +80,6 @@ export const PROVIDER_META: Record<ProviderKind, ProviderMeta> = {
   freeLlmApi: {
     kind: "freeLlmApi",
     label: "FreeLLMAPI",
-    chipClass: "text-freellm bg-freellm-bg",
     billed: false,
     defaultHarness: "claudeCode",
     harnesses: ["claudeCode", "hubToolLoop"],
@@ -93,7 +89,6 @@ export const PROVIDER_META: Record<ProviderKind, ProviderMeta> = {
   ollama: {
     kind: "ollama",
     label: "Ollama",
-    chipClass: "text-ollama bg-ollama-bg",
     billed: false,
     defaultHarness: "claudeCode",
     harnesses: ["claudeCode", "hubToolLoop"],
@@ -102,7 +97,6 @@ export const PROVIDER_META: Record<ProviderKind, ProviderMeta> = {
   strata: {
     kind: "strata",
     label: "Strata",
-    chipClass: "text-strata bg-strata-bg",
     billed: false,
     defaultHarness: "claudeCode",
     harnesses: ["claudeCode", "hubToolLoop"],
@@ -111,7 +105,6 @@ export const PROVIDER_META: Record<ProviderKind, ProviderMeta> = {
   anthropicApi: {
     kind: "anthropicApi",
     label: "Anthropic API",
-    chipClass: "text-claude bg-claude-bg",
     billed: true,
     defaultHarness: "hubToolLoop",
     harnesses: ["hubToolLoop", "claudeCode", "native"],
@@ -120,7 +113,6 @@ export const PROVIDER_META: Record<ProviderKind, ProviderMeta> = {
   openAi: {
     kind: "openAi",
     label: "OpenAI API",
-    chipClass: "text-codex bg-codex-bg",
     billed: true,
     defaultHarness: "hubToolLoop",
     harnesses: ["hubToolLoop", "claudeCode", "native"],
@@ -129,7 +121,6 @@ export const PROVIDER_META: Record<ProviderKind, ProviderMeta> = {
   codex: {
     kind: "codex",
     label: "Codex",
-    chipClass: "text-codex bg-codex-bg",
     billed: false,
     defaultHarness: "native",
     harnesses: ["native"],

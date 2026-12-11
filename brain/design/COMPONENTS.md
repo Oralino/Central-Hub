@@ -1,0 +1,443 @@
+# Components
+
+The catalogue of Central Hub's base components (v2 "Telemetry", T-021). **Build UI from these; do not invent new ones.** If a screen needs something missing, add it here first (spec, image, props) in the same PR, following [UI-RULES.md](UI-RULES.md).
+
+- Look and class names: [brand/components.css](brand/components.css) (`ch-` classes). In React they live in `src/ui/` with the props below.
+- Props are the proposed API for `src/ui/`. `IconName` is a key of the hub icon set ([brand/icons/](brand/icons/)); `Provider` and `Status` are defined under ProviderMark and StatusDot.
+- Every image is the reference rendering in the dark theme. The light theme uses the same components with the light token values.
+
+## Index
+- **Actions:** [Button](#button), [Segmented](#segmented), [Chip](#chip)
+- **Inputs:** [Field](#field), [Toggle](#toggle), [Menu](#menu), [Composer](#composer)
+- **Status:** [Badge](#badge), [StatusDot](#statusdot), [ProviderMark](#providermark), [Meter](#meter)
+- **Layout:** [SectionHeader](#sectionheader), [StatCard](#statcard), [DataTable](#datatable), [JobCard](#jobcard), [NavItem](#navitem)
+- **Feedback:** [Dialog](#dialog), [Toast](#toast), [Tooltip](#tooltip), [EmptyState](#emptystate), [Message](#message)
+- **Charts:** [Sparkline](#sparkline), [TokenBars](#tokenbars), [Heatmap](#heatmap), [Timeline](#timeline), [QuotaRing](#quotaring)
+
+## Actions
+
+### Button
+
+![Button](components/img/Button.png)
+
+Buttons start, confirm or stop work; there is one primary button per view region.
+
+#### Variants
+| Class | Use |
+|---|---|
+| `ch-btn ch-btn--primary` | The one action the view exists for: Run job, Send, Merge. `--primary` fill, `--on-primary` text. |
+| `ch-btn` | Secondary actions: New chat, Retry, Export. |
+| `ch-btn ch-btn--ghost` | Tertiary actions inside rows and toolbars; no border until hover. |
+| `ch-btn ch-btn--danger` | Stops or destroys something: Stop job, Delete worktree. Always confirm in a Dialog when it cannot be undone. |
+| `--sm` | 28px, for table rows, cards and dialog footers. |
+| `--icon` | Square, icon only. Must carry `aria-label`. |
+
+#### States
+Hover lifts the fill one step (`--surface-raised` to `--line-strong`), press moves 1px down, focus shows the blue ring (`--shadow-focus`). Busy: set `aria-busy="true"`, swap the icon for `.ch-spin` and change the label to the present participle ("Merging…"). Disabled: 40% opacity, and say why in a Tooltip.
+
+#### Rules
+- Label with a verb and its object: "Run job", not "OK". Sentence case.
+- A keyboard shortcut goes inside the button as a `ch-kbd`.
+- Icons are 14px at default size, 13px at `--sm`, before the label.
+- Never blue fill for buttons: blue (`--accent`) means "running" in this system.
+
+#### Props
+```ts
+type ButtonProps = { variant?: "primary" | "secondary" | "ghost" | "danger"; size?: "md" | "sm"; icon?: IconName; iconOnly?: boolean; busy?: boolean; shortcut?: string; "aria-label"?: string } & ButtonHTMLAttributes<HTMLButtonElement>
+```
+
+### Segmented
+
+![Segmented](components/img/Segmented.png)
+
+A segmented control switches between 2 to 5 views or ranges of the same data.
+
+Use it for time ranges (24h, 7d, 30d, All) above charts and for view modes (Timeline, Board, List). The selected segment carries `aria-pressed="true"` and is lifted on `--surface-raised` with a `--line-strong` inner ring. Put filters in one row above the charts they control. More than five options: use a Menu.
+
+#### Props
+```ts
+type SegmentedProps<T extends string> = { options: { value: T; label: string }[]; value: T; onChange: (v: T) => void; "aria-label": string }
+```
+
+### Chip
+
+![Chip](components/img/Chip.png)
+
+Filter chips narrow a list by status or provider; several can be on at once.
+
+A chip shows a label, an optional StatusDot or icon in front and a count in `--text-muted`. Pressed chips (`aria-pressed="true"`) sit on `--surface-raised` with a `--line-strong` border. Use them above the Jobs board and the Roster table. For one-of-many choices use Segmented.
+
+#### Props
+```ts
+type ChipProps = { label: string; pressed?: boolean; count?: number; status?: Status; icon?: IconName; onToggle?: () => void }
+```
+
+## Inputs
+
+### Field
+
+![Field](components/img/Field.png)
+
+A labelled text input, with an optional hint or error below it.
+
+- Label above the input in `--text-secondary`, 12px. Hint in `--text-muted`, 11px.
+- Inputs sit on `--surface-sunk` with a `--line-strong` border; focus turns the border `--accent` and adds `--shadow-focus`.
+- `ch-input--mono` for keys, paths, model ids, token counts and commands.
+- Errors: set `aria-invalid="true"` and replace the hint with `ch-field__hint--error`. Say what to enter, not what went wrong: "Enter a whole number up to 5,000,000."
+- Secrets are shown masked except the last four characters, and the hint names where they are stored.
+
+#### Props
+```ts
+type FieldProps = { label: string; hint?: string; error?: string; mono?: boolean } & InputHTMLAttributes<HTMLInputElement>
+```
+
+### Toggle
+
+![Toggle](components/img/Toggle.png)
+
+Switches, checkboxes and choice cards set options; each is a different kind of decision.
+
+| Control | Use |
+|---|---|
+| `ch-switch` (`role="switch"`) | A setting that applies at once: Auto-merge, Start with Windows. On = `--accent`. |
+| `ch-check` (`role="checkbox"`) | Several independent options that apply on Save. Checked = `--primary` fill with a check icon. |
+| `ch-choice` + `ch-radio` | One of 2 to 4 options that need a sentence each. Selected card: `--accent` border on `--accent-tint`. |
+
+Put the label on the left and the switch on the right edge of its row, with a one-line hint under the label when the effect is not obvious.
+
+#### Props
+```ts
+type SwitchProps = { checked: boolean; onChange: (v: boolean) => void; label: string; hint?: string }
+type CheckboxProps = { checked: boolean; onChange: (v: boolean) => void; label: string }
+type ChoiceCardProps = { selected: boolean; onSelect: () => void; title: string; description: string }
+```
+
+### Menu
+
+![Menu](components/img/Menu.png)
+
+A floating list for picking one item, such as a worker or a model, or for row actions.
+
+Opens below its trigger on `--surface-overlay` with `--line-strong` border and `--shadow-overlay`. Items are 30px, with a ProviderMark or 14px icon first and a Kbd or Badge last. Group headings in `--text-muted`. Keyboard: arrows move, Enter picks, Esc closes, typing filters. The trigger keeps `aria-expanded` in sync.
+
+#### Props
+```ts
+type MenuProps = { trigger: ReactNode; groups: { label?: string; items: { id: string; label: string; provider?: Provider; icon?: IconName; shortcut?: string; badge?: string; onSelect: () => void }[] }[]; placement?: "bottom" | "top" }
+```
+
+### Composer
+
+![Composer](components/img/Composer.png)
+
+The message box at the bottom of a chat, with the project, orchestrator and worker pickers in its bar.
+
+- Radius `--radius-xl`, `--surface-card`, `--line-strong` border. Input text 14px.
+- The bar holds, left to right: project folder, orchestrator model, worker count, then the job's spend against its limit in mono, attach, and Send (primary icon button).
+- Enter sends, Shift+Enter adds a line. While a job runs, Send becomes a danger Stop button.
+- Keep the composer pinned to the bottom of the chat column; its width matches the message column (max 720px).
+
+#### Props
+```ts
+type ComposerProps = { value: string; onChange: (v: string) => void; onSend: () => void; onStop?: () => void; running?: boolean; placeholder: string; pickers?: ReactNode; spend?: { used: number; limit: number } }
+```
+
+## Status
+
+### Badge
+
+![Badge](components/img/Badge.png)
+
+A small label for a state, a change or a short id.
+
+- Neutral `ch-badge` for metadata (local, version, branch in mono).
+- Tinted badges carry state, always with an icon or dot so colour is never the only signal: `--accent` running, `--success` merged or passed, `--warning` needs review, `--danger` failed.
+- Delta pills (+12.4%, −3.1%) use success for good and danger for bad, not for up and down: a cost going up is bad. Use the true minus sign (−).
+
+#### Props
+```ts
+type BadgeProps = { tone?: "neutral" | "accent" | "success" | "warning" | "danger"; icon?: IconName; dot?: Status; mono?: boolean; children: ReactNode }
+type DeltaProps = { value: number; good: boolean; format?: (n: number) => string }
+```
+
+### StatusDot
+
+![StatusDot](components/img/StatusDot.png)
+
+A 6px dot that tells an agent's or job's state at a glance; always next to its word.
+
+| State | Class | Token |
+|---|---|---|
+| Running | `ch-dot--running` | `--accent` with `--shadow-live` glow |
+| Needs review | `ch-dot--review` | `--warning` |
+| Done | `ch-dot--done` | `--success` |
+| Failed | `ch-dot--failed` | `--danger` |
+| Idle | `ch-dot--idle` | hollow, `--text-muted` ring |
+| Queued | `ch-dot` | `--text-muted` |
+
+These state colours are reserved: never use them for a provider, a chart series or decoration.
+
+#### Props
+```ts
+type Status = "running" | "review" | "done" | "failed" | "idle" | "queued"
+type StatusDotProps = { status: Status; label?: string }  // label shown next to the dot unless the row already says it
+```
+
+### ProviderMark
+
+![ProviderMark](components/img/ProviderMark.png)
+
+The provider's official logo on a neutral tile, so the owner sees at a glance which agent or model does the work.
+
+- Logos are the providers' own (Claude Code, Claude, Anthropic, Antigravity, Ollama, OpenAI Codex), from Lobe Icons (MIT). Files and sources: [brand/providers/](brand/providers/) and its README. They are trademarks of their owners and only identify the integration.
+- Strata and FreeLLM publish no logo, so they use a hub monogram in their provider colour until they do.
+- The tile is always neutral (`--surface-raised` with a `--line` ring): colour logos keep their own colours, monochrome logos take `--text` through `currentColor` so they work in both themes. Never recolour or tint a logo.
+- Provider colours (`--provider-*`) stay for what has no logo room: chart series, share bars and timeline dots.
+- 24px (`ch-mark`) in rows, menus and chips; 36px (`--lg`) in cards and the roster. Show the provider's name next to it the first time it appears in a view.
+
+#### Props
+```ts
+type Provider = "claudeCode" | "claude" | "anthropicApi" | "antigravity" | "ollama" | "codex" | "strata" | "freellm"
+type ProviderMarkProps = { provider: Provider; size?: "md" | "lg"; showName?: boolean }
+```
+
+### Meter
+
+![Meter](components/img/Meter.png)
+
+A thin bar for a quantity against a limit: budget, context window, quota, steps.
+
+- 6px track on `--surface-raised`, fill in `--text` by default. Turns `--warning` past 80% and `--danger` at 100%, and the number turns with it.
+- Label left, the value as "used / limit" in mono right, above the bar.
+- `ch-steps` shows discrete progress through a job's phases: done in `--success`, the current one in `--accent`.
+
+#### Props
+```ts
+type MeterProps = { value: number; max: number; label: string; format?: (v: number, max: number) => string }  // turns warning at 80%, danger at 100%
+type StepMeterProps = { steps: ("done" | "current" | "todo")[] }
+```
+
+## Layout
+
+### SectionHeader
+
+![SectionHeader](components/img/SectionHeader.png)
+
+An uppercase label with a hairline rule that opens each block of a screen.
+
+11px, weight 500, `.04em` tracking, `--text-tertiary`, followed by a 1px `--line` rule to the edge and optional meta text in `--text-muted`. Use it instead of boxed panels: Central Hub groups by rules and space, not by nested cards.
+
+#### Props
+```ts
+type SectionHeaderProps = { title: string; meta?: ReactNode; action?: ReactNode }
+```
+
+### StatCard
+
+![StatCard](components/img/StatCard.png)
+
+One headline number with its label, change and trend; the home screen's top row is four of them.
+
+- Label in the `label` style (uppercase, `--text-tertiary`) with a 14px icon on the right in `--text-muted`.
+- The number in `stat-xl` (34px, weight 300, tabular figures). Units stay small: write "4.82M", "$31.20".
+- Below: a delta Badge (green for good, red for bad, whatever the direction) with its comparison, and a Sparkline of the same metric.
+- `--surface-card` on `--bg` with a `--line` border and `--radius-lg`. No shadows on cards.
+
+#### Props
+```ts
+type StatCardProps = { label: string; icon?: IconName; value: string; delta?: DeltaProps; sub?: string; trend?: number[] }
+```
+
+### DataTable
+
+![DataTable](components/img/DataTable.png)
+
+Rows of agents, jobs or models with numbers you compare down a column.
+
+- 34px rows split by 1px `--line` rules; no zebra stripes, no outer border. Header in 12px `--text-muted`, not uppercase.
+- First column in `--text`, the rest `--text-secondary`. Numbers right-aligned in mono with tabular figures.
+- A thin 4px bar in the provider's colour shows each row's share; the number beside it carries the value.
+- Row hover lifts to `--surface-raised`; the whole row opens its detail.
+
+#### Props
+```ts
+type Column<T> = { key: string; header: string; align?: "left" | "right"; mono?: boolean; render?: (row: T) => ReactNode }
+type DataTableProps<T> = { columns: Column<T>[]; rows: T[]; rowKey: (row: T) => string; onRowClick?: (row: T) => void; empty?: ReactNode }
+```
+
+### JobCard
+
+![JobCard](components/img/JobCard.png)
+
+A job on the Jobs board: its state, title, workers, progress, branch and cost.
+
+- Top line: a state Badge and the job number with elapsed time in mono.
+- Title in 14px weight 600, one line, truncated.
+- The workers as ProviderMarks, then a step Meter while it runs.
+- Footer in mono: the job's branch and its tokens and spend.
+- A job waiting for review gets a warning-tinted border and its Merge and Diff actions inline. Merge is primary because it is the decision the card is waiting for.
+
+#### Props
+```ts
+type JobCardProps = { id: string; title: string; status: Status; elapsed: string; workers: Provider[]; steps?: StepMeterProps["steps"]; branch: string; tokens: string; cost: string; diff?: { added: number; removed: number; files: number }; onMerge?: () => void; onDiff?: () => void; onOpen?: () => void }
+```
+
+### NavItem
+
+![NavItem](components/img/NavItem.png)
+
+The sidebar's rows: the app sections, then recent chats with their live state.
+
+- 30px rows, a 16px icon then the label, `--text-tertiary` at rest. Hover and the current page (`aria-current="page"`) lift to `--surface-raised` with `--text`.
+- A count Badge on the right only when something needs the owner (running jobs, reviews).
+- Recent chats show a StatusDot instead of an icon. Chat titles come from the owner's first message, never from system text.
+- The sidebar sits on `--surface-sunk`, one step off the black canvas.
+
+#### Props
+```ts
+type NavItemProps = { icon?: IconName; status?: Status; label: string; current?: boolean; badge?: number; href?: string; onClick?: () => void }
+```
+
+## Feedback
+
+### Dialog
+
+![Dialog](components/img/Dialog.png)
+
+A modal that asks the owner to confirm a step that cannot be undone, or to fill a short form.
+
+- 440px, `--radius-xl`, `--surface-overlay`, `--shadow-overlay`. Footer on `--surface-sunk` with buttons on the right.
+- The title is the question, naming the thing: "Delete worktree for job #139?". The body says exactly what will be lost.
+- Buttons repeat the verb: "Delete worktree" and "Keep worktree", never "OK" and "Cancel". The safe one is on the left.
+- Esc and the safe button close it; focus starts on the safe button for destructive dialogs.
+
+#### Props
+```ts
+type DialogProps = { open: boolean; title: string; tone?: "default" | "danger"; children: ReactNode; confirmLabel: string; cancelLabel: string; onConfirm: () => void; onCancel: () => void; busy?: boolean }
+```
+
+### Toast
+
+![Toast](components/img/Toast.png)
+
+A short notice in the bottom-right corner after something finishes or fails in the background.
+
+Icon in the state colour, one sentence that names the thing, and at most one action (Undo, Retry, Open). Success toasts leave after 5 seconds; error toasts stay until dismissed. Never use a toast for something the owner must decide: use a Dialog or the job's review state.
+
+#### Props
+```ts
+type ToastOptions = { tone: "success" | "danger" | "info"; message: ReactNode; action?: { label: string; onClick: () => void }; persistent?: boolean }  // toast.show(options)
+```
+
+### Tooltip
+
+![Tooltip](components/img/Tooltip.png)
+
+A small floating label for a chart value or a disabled control's reason.
+
+Shows after 400ms on hover or at once on focus. Chart tooltips list the time first in `--text-muted`, then each series with its swatch, name and value in mono. Text in tooltips wears text tokens; only the swatch carries the series colour.
+
+#### Props
+```ts
+type TooltipProps = { content: ReactNode; children: ReactElement; delay?: number }
+```
+
+### EmptyState
+
+![EmptyState](components/img/EmptyState.png)
+
+What a list or board shows before it has anything, with the one step that fills it.
+
+A dashed `--line-strong` box with a 22px icon, a title that states the fact ("No jobs yet"), one sentence on how items get here, and a secondary button for that step. No illustrations.
+
+#### Props
+```ts
+type EmptyStateProps = { icon: IconName; title: string; description: string; action?: { label: string; icon?: IconName; onClick: () => void } }
+```
+
+### Message
+
+![Message](components/img/Message.png)
+
+The chat's turns: the owner's message, the orchestrator's steps and its reply.
+
+- The owner's message: right-aligned bubble on `--surface-raised`, 14px Geist.
+- The orchestrator's tool steps: compact 22px mono lines in `--text-muted`, the agent's name in `--text-tertiary`, a StatusDot while a step runs.
+- The orchestrator's reply: no bubble, set in the `assistant` style (Newsreader 16/26). The serif is the hub's voice and appears only here.
+
+#### Props
+```ts
+type UserMessageProps = { children: ReactNode }
+type StepLineProps = { icon?: IconName; status?: Status; agent: string; detail: string; time?: string }
+type AssistantMessageProps = { children: ReactNode }  // serif voice
+```
+
+## Charts
+
+### Sparkline
+
+![Sparkline](components/img/Sparkline.png)
+
+A small trend line with no axes, for the shape of a metric next to its number.
+
+Smooth curve (Catmull-Rom), 1.5px stroke, a gradient fill from 25% to 0, and a 2.5px dot on the latest value. Neutral `--text-tertiary` by default; the series colour when it stands for one provider or for output (`--accent`). Never on its own: always beside the number it summarizes. Hovering the card shows the value under the pointer.
+
+#### Props
+```ts
+type SparklineProps = { values: number[]; width?: number; height?: number; color?: string /* a token var, default --text-tertiary */; label: string /* aria */ }
+```
+
+### TokenBars
+
+![TokenBars](components/img/TokenBars.png)
+
+Tokens over time as a mirrored bar chart: input rises above the baseline, output hangs below it.
+
+- Input in `--chart-input` (neutral grey), output in `--accent`: output is what the agents produced, so it gets the one colour.
+- 4px rounded data ends, a 2px gap between bars, dashed `--chart-grid` lines, mono axis labels in `--text-muted`.
+- Each column has a full-height hover target and a Tooltip with the hour, input and output.
+- A legend sits above the chart. Pair it with a Segmented range control (24h, 7d, 30d).
+
+#### Props
+```ts
+type TokenBarsProps = { buckets: { label: string; input: number; output: number }[]; height?: number }
+```
+
+### Heatmap
+
+![Heatmap](components/img/Heatmap.png)
+
+Agent activity by weekday and hour, in five steps of one grey ramp.
+
+`--heat-0` to `--heat-4`, one hue from near-black to near-white (sequential, never a rainbow). 16px cells, 3px radius, 3px gaps. Each cell has a Tooltip with its day, hour and value. A "Less to More" legend sits below.
+
+#### Props
+```ts
+type HeatmapProps = { cells: number[][] /* 7 rows x 24 cols, 0-4 */; rowLabels?: string[]; onHover?: (row: number, col: number) => void }
+```
+
+### Timeline
+
+![Timeline](components/img/Timeline.png)
+
+A Gantt of what each worker did during a job, with a "now" line.
+
+- One row per worker, with its provider dot and name. Segments by state: done solid `--text-muted`, running striped `--accent` (moving), review outlined `--warning`, failed outlined `--danger`. State is told by fill and outline as well as colour.
+- A dashed `--text` "now" line. Hovering a segment shows its task, duration and tokens.
+
+#### Props
+```ts
+type TimelineProps = { rows: { id: string; label: string; provider: Provider; segments: { start: number; end: number; state: "done" | "running" | "review" | "failed"; title: string }[] }[]; now: number; span: [number, number] }
+```
+
+### QuotaRing
+
+![QuotaRing](components/img/QuotaRing.png)
+
+A ring for a subscription quota or rate-limit window, with the percentage inside.
+
+6px stroke on a `--surface-raised` track, round cap, starting at 12 o'clock. `--text` by default, `--warning` from 80%, `--danger` at 100%. The label below names the plan and window ("Claude Max · 5h"). Use a Meter instead when the limit is money.
+
+#### Props
+```ts
+type QuotaRingProps = { percent: number; label: string; size?: number }
+```
