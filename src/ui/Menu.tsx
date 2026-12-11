@@ -292,7 +292,15 @@ export function MenuButton({
   "aria-label"?: string;
 }) {
   return (
-    <Button {...trigger} variant="ghost" size="sm" icon={icon} title={title} aria-label={ariaLabel} className="min-w-0">
+    <Button
+      {...trigger}
+      variant="ghost"
+      size="sm"
+      icon={icon}
+      title={title}
+      aria-label={ariaLabel}
+      className="min-w-0 shrink!"
+    >
       <span className="truncate">{children}</span>
       <Icon name="chev-d" size={12} className="shrink-0 text-text-muted" />
     </Button>
