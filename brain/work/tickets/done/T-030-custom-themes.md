@@ -1,8 +1,8 @@
 # T-030: Custom themes with an image, GIF or video background
 
 - **Type:** feature
-- **Status:** in progress
-- **Opened:** 2026-12-11 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-11 · **Closed:** 2026-12-11
 - **GitHub Issue:** -
 
 ## Summary
@@ -23,5 +23,6 @@ Branch `feat/T-022-sidebar-quota-antigravity` (uncommitted).
 
 ## Verification
 - `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, `cargo test` (store and backgrounds tests: rules, round trip, traversal names, size and extension limits, cleanup) pass; `npm run typecheck`, `lint`, `format:check` pass.
-- Not yet checked by hand in the running app: picking a real file, video playback, the asset scope on a packaged build.
+- Checked by the owner in the running dev app (picker, file access, background shown). Not yet checked in a packaged build.
 - Known limit: under reduced motion a GIF or animated WebP keeps animating; browsers cannot pause an `<img>`. Only video is held on its first frame.
+- Owner checked it in the running dev app on 2026-12-11 with a real file: it works. Follow-up: move and zoom the background (T-031).

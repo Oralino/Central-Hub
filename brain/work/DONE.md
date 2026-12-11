@@ -3,6 +3,7 @@
 Closed tickets and releases, newest first. Open work: [TASKS.md](TASKS.md).
 
 - 2026-12-11: [T-031 Move and zoom a custom theme's background](tickets/done/T-031-background-position.md)
+- 2026-12-11: [T-030 Custom themes with an image, GIF or video background](tickets/done/T-030-custom-themes.md)
 - 2026-12-11: [T-029 Charcoal theme (Claude desktop dark palette)](tickets/done/T-029-charcoal-theme.md)
 - 2026-12-11: [T-028 Warm dark theme](tickets/done/T-028-warm-dark-theme.md)
 - 2026-12-11: [T-027 Settings as a pop-up card](tickets/done/T-027-settings-popup.md)
