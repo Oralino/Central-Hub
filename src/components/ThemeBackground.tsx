@@ -52,10 +52,14 @@ export default function ThemeBackground({ theme }: { theme: CustomTheme | null }
 
   if (!shown || !url || !theme) return null;
   const blur = theme.blur;
+  // Position and zoom (T-031); themes saved before it have none, so default to centred at 100%.
+  const offsetX = theme.offsetX ?? 0;
+  const offsetY = theme.offsetY ?? 0;
+  // Slightly larger when blurred so the blurred edges don't show as a halo.
+  const scale = ((theme.zoom ?? 100) / 100) * (blur > 0 ? 1.05 : 1);
   const mediaStyle = {
     filter: blur > 0 ? `blur(${blur}px)` : undefined,
-    // Slightly larger so the blurred edges don't show as a halo.
-    transform: blur > 0 ? "scale(1.05)" : undefined,
+    transform: offsetX || offsetY || scale !== 1 ? `translate(${offsetX}%, ${offsetY}%) scale(${scale})` : undefined,
   };
   return (
     <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-0 overflow-hidden">

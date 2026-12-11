@@ -558,6 +558,9 @@ fn sample_theme(id: &str) -> CustomTheme {
             kind: BackgroundKind::Image,
         }),
         dim: 40,
+        offset_x: 0,
+        offset_y: 0,
+        zoom: 100,
         blur: 6,
         areas: ThemeAreas {
             chat: true,
@@ -672,4 +675,32 @@ fn save_settings_removes_unused_backgrounds_only() {
     // Fresh files are inside the grace period, so nothing is removed yet.
     assert!(bg.join("0123456789abcdef.png").exists());
     assert!(dir.path().join("keep.png").exists());
+}
+
+// Background position and zoom (T-031).
+
+#[test]
+fn background_position_defaults_and_limits() {
+    // A theme saved before T-031 has no position fields: centred at 100%.
+    let mut json = serde_json::to_value(sample_theme("a")).unwrap();
+    let obj = json.as_object_mut().unwrap();
+    obj.remove("offsetX");
+    obj.remove("offsetY");
+    obj.remove("zoom");
+    let t: CustomTheme = serde_json::from_value(json).unwrap();
+    assert_eq!((t.offset_x, t.offset_y, t.zoom), (0, 0, 100));
+
+    let bad = |mutate: fn(&mut CustomTheme)| {
+        let mut t = sample_theme("a");
+        mutate(&mut t);
+        validate_settings(&custom_settings(vec![t], Some("a"))).is_err()
+    };
+    assert!(!bad(|t| t.offset_x = -50));
+    assert!(!bad(|t| t.offset_y = 50));
+    assert!(bad(|t| t.offset_x = 51));
+    assert!(bad(|t| t.offset_y = -51));
+    assert!(!bad(|t| t.zoom = 50));
+    assert!(!bad(|t| t.zoom = 200));
+    assert!(bad(|t| t.zoom = 49));
+    assert!(bad(|t| t.zoom = 201));
 }

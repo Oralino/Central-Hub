@@ -365,6 +365,9 @@ mod tests {
             }),
             dim: 0,
             blur: 0,
+            offset_x: 0,
+            offset_y: 0,
+            zoom: 100,
             areas: Default::default(),
         });
         assert!(delete_in(dir.path(), "0000000000000001.png", &s).is_err());

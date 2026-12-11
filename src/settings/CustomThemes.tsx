@@ -22,6 +22,9 @@ export function addTheme(cur: AppSettings, id: string): AppSettings {
     dim: 40,
     blur: 0,
     areas: { chat: true, sidebar: false, panel: false },
+    offsetX: 0,
+    offsetY: 0,
+    zoom: 100,
   };
   return { ...cur, customThemes: [...cur.customThemes, theme], theme: "custom", activeCustomTheme: id };
 }
@@ -96,6 +99,7 @@ function Thumb({
 function RangeRow({
   label,
   unit,
+  min = 0,
   max,
   value,
   onLive,
@@ -103,6 +107,7 @@ function RangeRow({
 }: {
   label: string;
   unit: string;
+  min?: number;
   max: number;
   value: number;
   onLive: (v: number) => void;
@@ -120,10 +125,10 @@ function RangeRow({
   };
   return (
     <label className="flex items-center gap-3">
-      <span className="w-12 text-text">{label}</span>
+      <span className="w-16 text-text">{label}</span>
       <input
         type="range"
-        min={0}
+        min={min}
         max={max}
         step={1}
         value={value}
@@ -156,6 +161,7 @@ function Editor({
   onDone: () => void;
 }) {
   const [name, setName] = useState(theme.name);
+  const [positionKey, setPositionKey] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [missingFile, setMissingFile] = useState<string | null>(null);
@@ -262,6 +268,54 @@ function Editor({
           onCommit={(blur) => onCommit({ blur })}
         />
       </div>
+
+      {theme.background && (
+        // Position and zoom (T-031): bring a part of the picture that sits behind a solid
+        // area into view. Remounted on Reset so each row's saved value starts fresh.
+        <div className="space-y-2 text-[13px]" key={positionKey}>
+          <div className="flex items-center justify-between">
+            <span className="text-text-secondary">Position</span>
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={theme.offsetX === 0 && theme.offsetY === 0 && theme.zoom === 100}
+              onClick={async () => {
+                onLive({ offsetX: 0, offsetY: 0, zoom: 100 });
+                if (await onCommit({ offsetX: 0, offsetY: 0, zoom: 100 })) setPositionKey((k) => k + 1);
+              }}
+            >
+              Reset position
+            </Button>
+          </div>
+          <RangeRow
+            label="Sideways"
+            unit="%"
+            min={-50}
+            max={50}
+            value={theme.offsetX}
+            onLive={(offsetX) => onLive({ offsetX })}
+            onCommit={(offsetX) => onCommit({ offsetX })}
+          />
+          <RangeRow
+            label="Up/down"
+            unit="%"
+            min={-50}
+            max={50}
+            value={theme.offsetY}
+            onLive={(offsetY) => onLive({ offsetY })}
+            onCommit={(offsetY) => onCommit({ offsetY })}
+          />
+          <RangeRow
+            label="Zoom"
+            unit="%"
+            min={50}
+            max={200}
+            value={theme.zoom}
+            onLive={(zoom) => onLive({ zoom })}
+            onCommit={(zoom) => onCommit({ zoom })}
+          />
+        </div>
+      )}
     </div>
   );
 }

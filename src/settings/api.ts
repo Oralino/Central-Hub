@@ -30,6 +30,11 @@ export interface CustomTheme {
   /** 0 to 20 px. */
   blur: number;
   areas: ThemeAreas;
+  /** Background position (T-031): -50 to 50, percent of the window. */
+  offsetX: number;
+  offsetY: number;
+  /** Background size, 50 to 200 percent; 100 fills the window. */
+  zoom: number;
 }
 
 /** Pick a media file the background layer can play: the formats the importer accepts. */

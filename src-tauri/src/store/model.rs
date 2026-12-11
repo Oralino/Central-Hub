@@ -126,6 +126,14 @@ pub const MAX_CUSTOM_THEMES: usize = 20;
 pub const MAX_THEME_NAME_LEN: usize = 40;
 pub const MAX_THEME_DIM: u8 = 90;
 pub const MAX_THEME_BLUR: u8 = 20;
+/// Background position (T-031): offsets in percent of the window, zoom in percent.
+pub const MAX_THEME_OFFSET: i8 = 50;
+pub const MIN_THEME_ZOOM: u16 = 50;
+pub const MAX_THEME_ZOOM: u16 = 200;
+
+fn default_zoom() -> u16 {
+    100
+}
 
 /// Kind of a custom theme background file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -168,6 +176,15 @@ pub struct CustomTheme {
     pub blur: u8,
     #[serde(default)]
     pub areas: ThemeAreas,
+    /// Moves the background sideways / up and down, -50..=50 % of the window (T-031), so a
+    /// part of the picture hidden behind a solid area can be brought into view.
+    #[serde(default)]
+    pub offset_x: i8,
+    #[serde(default)]
+    pub offset_y: i8,
+    /// Background size, 50..=200 % (100 fills the window). Below 100 the whole picture fits.
+    #[serde(default = "default_zoom")]
+    pub zoom: u16,
 }
 
 /// Validates the custom theme list and the active id. Called by `validate_settings`.
@@ -203,6 +220,16 @@ fn validate_custom_themes(settings: &AppSettings) -> Result<(), String> {
         }
         if t.blur > MAX_THEME_BLUR {
             return Err(format!("Blur must be between 0 and {MAX_THEME_BLUR}."));
+        }
+        if t.offset_x.abs() > MAX_THEME_OFFSET || t.offset_y.abs() > MAX_THEME_OFFSET {
+            return Err(format!(
+                "Background position must be between -{MAX_THEME_OFFSET} and {MAX_THEME_OFFSET}."
+            ));
+        }
+        if !(MIN_THEME_ZOOM..=MAX_THEME_ZOOM).contains(&t.zoom) {
+            return Err(format!(
+                "Background zoom must be between {MIN_THEME_ZOOM} and {MAX_THEME_ZOOM}."
+            ));
         }
         if let Some(bg) = &t.background {
             let kind = super::backgrounds::kind_of_background_name(&bg.file)
