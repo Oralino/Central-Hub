@@ -12,7 +12,7 @@ The UI works but looks generic, and the base components are plain: 88 `<button>`
 - Direction "Telemetry", chosen by Oscar on 2026-12-10 over two others (A "Mission control", B "Atelier") and a rejected generic chat look. Keep v1's structure (sidebar, chat with composer at the bottom, context panel) and screen behaviour; change the look.
 - Pure black canvas, Geist and Geist Mono, Newsreader only for the orchestrator's replies, blue reserved for running, fixed provider colours validated for colour-blind separation, hub-drawn interface icons replacing Tabler, official provider logos (Lobe Icons, MIT) on neutral tiles, uppercase section labels with hairline rules, stat cards and thin charts.
 - Provider logos: a first pass used hub-drawn provider glyphs; Oscar rejected them on 2026-12-11 ("they must be real"), so the providers' own logos are used. Strata and FreeLLM publish none and keep a monogram.
-- New logo mark: "Orbit" (a core inside a ring with one signal-blue satellite) Proposed to replace the T-017 app icon only if the owner agrees.
+- New logo mark: "Orbit" (a core inside a ring with one signal-blue satellite). Proposed to replace the T-017 app icon only if the owner agrees.
 - Rejected: keeping Segoe UI (too close to stock Windows for the look), blue primary buttons (clash with "running").
 
 ## Plan
