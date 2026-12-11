@@ -9,7 +9,7 @@ use rusqlite::{Connection, params};
 
 use super::model::{
     AgentUsageTotals, BillingBreakdown, BillingKind, JobUsageTotals, ProviderUsageSummary,
-    TokenTotals, UsageEntry, UsagePeriod, UsageSummary,
+    TokenTotals, UsageBucket, UsageEntry, UsagePeriod, UsageSummary,
 };
 
 const MS_PER_DAY: u64 = 86_400_000;
@@ -119,7 +119,15 @@ impl UsageLedger {
 
     /// Summarizes usage for the given period ending at `now_ms`.
     pub fn summarize(&self, period: UsagePeriod, now_ms: u64) -> Result<UsageSummary, String> {
-        let since_ms = period_start_ms(period, now_ms);
+        self.summarize_since(period, period_start_ms(period, now_ms, None))
+    }
+
+    /// Summarizes usage recorded at or after `since_ms`, labelled with `period`.
+    pub fn summarize_since(
+        &self,
+        period: UsagePeriod,
+        since_ms: u64,
+    ) -> Result<UsageSummary, String> {
         let mut stmt = self
             .conn
             .prepare(
@@ -297,11 +305,47 @@ impl UsageLedger {
         })
         .map_err(|e| format!("query chat totals: {e}"))
     }
+
+    /// Token totals per time bucket since `since_ms`, oldest first, for the Usage charts (T-041).
+    /// Buckets start at multiples of `bucket_ms` since the epoch; empty buckets are left out.
+    pub fn series(&self, since_ms: u64, bucket_ms: u64) -> Result<Vec<UsageBucket>, String> {
+        let bucket = i64::try_from(bucket_ms.max(1)).unwrap_or(i64::MAX);
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT (timestamp_ms / ?2) * ?2 AS bucket,
+                        SUM(input_tokens), SUM(output_tokens)
+                 FROM usage_events
+                 WHERE timestamp_ms >= ?1
+                 GROUP BY bucket
+                 ORDER BY bucket",
+            )
+            .map_err(|e| format!("prepare usage series: {e}"))?;
+        let rows = stmt
+            .query_map(params![since_ms as i64, bucket], |r| {
+                let start: i64 = r.get(0)?;
+                let input: i64 = r.get(1)?;
+                let output: i64 = r.get(2)?;
+                Ok(UsageBucket {
+                    start_ms: start.max(0) as u64,
+                    input_tokens: input.max(0) as u64,
+                    output_tokens: output.max(0) as u64,
+                })
+            })
+            .map_err(|e| format!("query usage series: {e}"))?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|e| format!("read usage series row: {e}"))
+    }
 }
 
-fn period_start_ms(period: UsagePeriod, now_ms: u64) -> u64 {
+/// Where a period starts. "Today" starts at the owner's local midnight when the UI sends it
+/// (`local_day_start_ms`, at most a day old), else at UTC midnight.
+pub fn period_start_ms(period: UsagePeriod, now_ms: u64, local_day_start_ms: Option<u64>) -> u64 {
     match period {
-        UsagePeriod::Today => now_ms - (now_ms % MS_PER_DAY),
+        UsagePeriod::Today => match local_day_start_ms {
+            Some(start) if start <= now_ms && now_ms - start < MS_PER_DAY => start,
+            _ => now_ms - (now_ms % MS_PER_DAY),
+        },
         UsagePeriod::Week => now_ms.saturating_sub(7 * MS_PER_DAY),
         UsagePeriod::Month => now_ms.saturating_sub(30 * MS_PER_DAY),
         UsagePeriod::All => 0,

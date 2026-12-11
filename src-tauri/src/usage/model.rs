@@ -172,6 +172,16 @@ pub struct ProviderUsageSummary {
     pub cost_usd: Option<f64>,
 }
 
+/// Token totals for one time bucket of the Usage charts (T-041).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UsageBucket {
+    /// Bucket start, ms since the epoch (UTC).
+    pub start_ms: u64,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+}
+
 /// Aggregated usage summary for a time period.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

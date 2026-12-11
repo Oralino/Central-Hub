@@ -3,11 +3,11 @@ use tempfile::tempdir;
 use crate::extensions::roots::Roots;
 use crate::providers::Usage;
 
-use super::ledger::UsageLedger;
+use super::ledger::{UsageLedger, period_start_ms};
 use super::limits::check_limits;
 use super::model::{
-    BillingKind, JobUsageTotals, LimitConfig, LimitStatus, QuotaStatus, TokenTotals, UsageEntry,
-    UsagePeriod,
+    BillingKind, JobUsageTotals, LimitConfig, LimitStatus, QuotaStatus, TokenTotals, UsageBucket,
+    UsageEntry, UsagePeriod,
 };
 use super::quota::{parse_agy_usage, read_agy_quota, read_provider_quotas};
 
@@ -526,4 +526,96 @@ Claude and GPT models\tFive Hour Limit Remaining\t100%\n";
     assert_eq!(other.five_hour_remaining_pct, Some(100.0));
     assert_eq!(other.weekly_remaining_pct, Some(50.0));
     assert_eq!(other.five_hour_resets, None);
+}
+
+fn record_tokens(ledger: &UsageLedger, at_ms: u64, input: u64, output: u64) {
+    ledger
+        .record(&UsageEntry::from_provider_usage(
+            at_ms,
+            "claude_code",
+            "opus",
+            BillingKind::Plan,
+            Usage {
+                input_tokens: input,
+                output_tokens: output,
+                cache_read_tokens: 7,
+            },
+            None,
+        ))
+        .unwrap();
+}
+
+#[test]
+fn series_sums_tokens_per_bucket_oldest_first() {
+    let ledger = UsageLedger::open_in_memory().unwrap();
+    let quarter = 15 * 60 * 1000;
+    let base = 1_700_000_100 * 1000 / quarter * quarter; // a bucket boundary
+    record_tokens(&ledger, base + 5 * quarter + 1_000, 30, 3);
+    record_tokens(&ledger, base + 1_000, 10, 1);
+    record_tokens(&ledger, base + quarter - 1, 20, 2); // same bucket as the one above
+    record_tokens(&ledger, base - 1, 999, 999); // before `since`, left out
+
+    let series = ledger.series(base, quarter).unwrap();
+    assert_eq!(
+        series,
+        vec![
+            UsageBucket {
+                start_ms: base,
+                input_tokens: 30,
+                output_tokens: 3,
+            },
+            UsageBucket {
+                start_ms: base + 5 * quarter,
+                input_tokens: 30,
+                output_tokens: 3,
+            },
+        ]
+    );
+    assert!(
+        ledger
+            .series(base + 6 * quarter, quarter)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn today_starts_at_local_midnight_when_the_ui_sends_it() {
+    let now = 20_000 * DAY_MS + 2 * 3_600_000; // 02:00 UTC
+    let utc_midnight = 20_000 * DAY_MS;
+    let local_midnight = utc_midnight - 19 * 3_600_000; // 19:00 UTC the day before (UTC-5)
+    assert_eq!(period_start_ms(UsagePeriod::Today, now, None), utc_midnight);
+    assert_eq!(
+        period_start_ms(UsagePeriod::Today, now, Some(local_midnight)),
+        local_midnight
+    );
+    // A start in the future or more than a day old is ignored.
+    assert_eq!(
+        period_start_ms(UsagePeriod::Today, now, Some(now + 1)),
+        utc_midnight
+    );
+    assert_eq!(
+        period_start_ms(UsagePeriod::Today, now, Some(now - DAY_MS)),
+        utc_midnight
+    );
+    // Other periods don't depend on it.
+    assert_eq!(
+        period_start_ms(UsagePeriod::Week, now, Some(local_midnight)),
+        now - 7 * DAY_MS
+    );
+
+    let ledger = UsageLedger::open_in_memory().unwrap();
+    record_tokens(&ledger, utc_midnight - 3_600_000, 100, 0); // 20:00 local, "today" locally
+    let local = ledger
+        .summarize_since(UsagePeriod::Today, local_midnight)
+        .unwrap();
+    assert_eq!(local.tokens.total_tokens, 100);
+    assert_eq!(
+        ledger
+            .summarize(UsagePeriod::Today, now)
+            .unwrap()
+            .tokens
+            .total_tokens,
+        0
+    );
 }
