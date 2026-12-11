@@ -411,7 +411,7 @@ export default function UsageView() {
   }, [agyQuota]);
 
   return (
-    <main className="relative flex min-h-0 flex-col bg-bg">
+    <main data-area="chat" className="relative flex min-h-0 flex-col bg-bg">
       <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-line px-6">
         <h1 className="text-title text-text">Usage</h1>
         <div className="flex items-center gap-2">

@@ -156,6 +156,7 @@ Period picker; tiles for tokens, API cost, and plan quota (per provider, as %); 
 Like Claude's settings: a card over the dimmed app (`bg/70` backdrop), not a page. 920 x 680px at most (shrinks with the window), `surface-overlay`, `border-strong`, `rounded-2xl`, `shadow-overlay`, `role="dialog"` with a focus trap.
 - Left (200px, `surface-sunk`, right hairline): "Settings" title, then NavItems for Appearance, Build-job workers, Job limits, Providers; "settings.json · Windows Credential Manager" in muted mono at the bottom.
 - Right: one section at a time, scrolling on its own, with its SectionHeader; a ghost X (Close settings) top right.
+- **Appearance, custom themes** (T-030, mockup approved by the owner 2026-12-11): below the Theme switch (which gains a "Custom" choice) a "Custom themes" block lists the saved themes (thumbnail of the background or the base colours, name, base, Use or "In use", Edit, Delete) and a "New custom theme" button. Edit opens an inline editor: Name, Base colours (Dark, Warm dark, Charcoal, Light), Background (Choose, Replace, Remove, preview), "Show background in" (Chat area, Sidebar, Side panel), Dim 0 to 90% and Blur 0 to 20 px. The background is one full-window layer behind the app; each chosen area becomes see-through with a wash of its own colour at the Dim strength.
 - Opens from the sidebar's Settings row and Ctrl+, (on Appearance), and from Jobs' limit links (on Job limits). Closes with Esc, the X or a click on the backdrop. Changes save as they are made, so there is no Save button.
 
 ### Extensions (T-005)

@@ -58,6 +58,8 @@ pub enum ThemeMode {
     Warm,
     /// The Claude desktop dark palette (T-029); also applied on top of dark.
     Charcoal,
+    /// One of the owner's saved custom themes (T-030), named by `active_custom_theme`.
+    Custom,
 }
 
 /// One agent entry inside a roster preset.
@@ -112,6 +114,111 @@ pub struct AppSettings {
     /// ignores, so long tool loops don't silently lose their early messages.
     #[serde(default)]
     pub ollama_context_tokens: Option<u32>,
+    /// Saved custom themes (T-030).
+    #[serde(default)]
+    pub custom_themes: Vec<CustomTheme>,
+    /// Id of the custom theme in use; required when `theme` is `custom`.
+    #[serde(default)]
+    pub active_custom_theme: Option<String>,
+}
+
+pub const MAX_CUSTOM_THEMES: usize = 20;
+pub const MAX_THEME_NAME_LEN: usize = 40;
+pub const MAX_THEME_DIM: u8 = 90;
+pub const MAX_THEME_BLUR: u8 = 20;
+
+/// Kind of a custom theme background file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum BackgroundKind {
+    Image,
+    Video,
+}
+
+/// A background file the hub copied into its own `backgrounds` folder (see `backgrounds.rs`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThemeBackground {
+    pub file: String,
+    pub kind: BackgroundKind,
+}
+
+/// Which areas of the window show the background.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThemeAreas {
+    #[serde(default)]
+    pub chat: bool,
+    #[serde(default)]
+    pub sidebar: bool,
+    #[serde(default)]
+    pub panel: bool,
+}
+
+/// A named custom theme: base palette, optional background, dim and blur, and its areas.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CustomTheme {
+    pub id: String,
+    pub name: String,
+    pub base: ThemeMode,
+    #[serde(default)]
+    pub background: Option<ThemeBackground>,
+    pub dim: u8,
+    pub blur: u8,
+    #[serde(default)]
+    pub areas: ThemeAreas,
+}
+
+/// Validates the custom theme list and the active id. Called by `validate_settings`.
+fn validate_custom_themes(settings: &AppSettings) -> Result<(), String> {
+    if settings.custom_themes.len() > MAX_CUSTOM_THEMES {
+        return Err(format!(
+            "You can save at most {MAX_CUSTOM_THEMES} custom themes."
+        ));
+    }
+    let mut seen = HashSet::new();
+    for t in &settings.custom_themes {
+        validate_id(&t.id, "Custom theme")?;
+        if !seen.insert(t.id.as_str()) {
+            return Err(format!("Duplicate custom theme id '{}'.", t.id));
+        }
+        let name = t.name.trim();
+        if name.is_empty() || name.chars().count() > MAX_THEME_NAME_LEN {
+            return Err(format!(
+                "Custom theme name must be 1 to {MAX_THEME_NAME_LEN} characters."
+            ));
+        }
+        if name.chars().any(|c| c.is_control()) {
+            return Err("Custom theme name cannot contain control characters.".into());
+        }
+        if !matches!(
+            t.base,
+            ThemeMode::Light | ThemeMode::Dark | ThemeMode::Warm | ThemeMode::Charcoal
+        ) {
+            return Err("A custom theme's base must be Light, Dark, Warm or Charcoal.".into());
+        }
+        if t.dim > MAX_THEME_DIM {
+            return Err(format!("Dim must be between 0 and {MAX_THEME_DIM}."));
+        }
+        if t.blur > MAX_THEME_BLUR {
+            return Err(format!("Blur must be between 0 and {MAX_THEME_BLUR}."));
+        }
+        if let Some(bg) = &t.background {
+            let kind = super::backgrounds::kind_of_background_name(&bg.file)
+                .ok_or("A theme background must be a file the hub imported.")?;
+            if kind != bg.kind {
+                return Err("The theme background's kind doesn't match its file.".into());
+            }
+        }
+    }
+    if settings.theme == ThemeMode::Custom {
+        match &settings.active_custom_theme {
+            Some(id) if seen.contains(id.as_str()) => {}
+            _ => return Err("The active custom theme doesn't exist.".into()),
+        }
+    }
+    Ok(())
 }
 
 /// Bounds for `AppSettings::ollama_context_tokens`.
@@ -374,5 +481,5 @@ pub fn validate_settings(settings: &AppSettings) -> Result<(), String> {
             "Ollama context window must be between {MIN_OLLAMA_CONTEXT} and {MAX_OLLAMA_CONTEXT} tokens."
         ));
     }
-    Ok(())
+    validate_custom_themes(settings)
 }

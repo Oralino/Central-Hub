@@ -23,6 +23,7 @@ import {
   type IconName,
 } from "../ui";
 import { useFocusTrap } from "../ui/useFocusTrap";
+import { CustomThemes, addTheme, newThemeId, type SettingsUpdate } from "./CustomThemes";
 
 export type SettingsSection = "appearance" | "workers" | "limits" | "providers";
 
@@ -34,7 +35,8 @@ const SECTIONS: { id: SettingsSection; label: string; icon: IconName }[] = [
 ];
 
 export interface SettingsViewProps {
-  onThemeChange?: (theme: ThemePreference) => void;
+  /** Called with the new settings whenever the theme choice or a custom theme changes. */
+  onAppearanceChange?: (settings: AppSettings) => void;
   onClose: () => void;
   /** The section shown first, e.g. "limits" when opened from Jobs. */
   initialSection?: SettingsSection;
@@ -58,6 +60,7 @@ const THEME_OPTIONS: { value: ThemePreference; label: string }[] = [
   { value: "dark", label: "Dark" },
   { value: "warm", label: "Warm dark" },
   { value: "charcoal", label: "Charcoal" },
+  { value: "custom", label: "Custom" },
 ];
 
 type CanonicalProviderId =
@@ -269,7 +272,11 @@ function CredentialForm({ placeholder, saveLabel, saving, onSave, onCancel }: Cr
   );
 }
 
-export default function SettingsView({ onThemeChange, onClose, initialSection = "appearance" }: SettingsViewProps) {
+export default function SettingsView({
+  onAppearanceChange,
+  onClose,
+  initialSection = "appearance",
+}: SettingsViewProps) {
   const [section, setSection] = useState<SettingsSection>(initialSection);
   const panelRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
@@ -281,7 +288,22 @@ export default function SettingsView({ onThemeChange, onClose, initialSection = 
     workerPermissions: "acceptEdits",
     workerMaxMinutes: null,
     ollamaContextTokens: null,
+    customThemes: [],
+    activeCustomTheme: null,
   });
+  // The newest settings (also while a save is running), the last saved ones, and a chain that
+  // runs saves one at a time, so no edit is built from, or overwritten by, an older state.
+  const latestRef = useRef(settings);
+  const savedRef = useRef<AppSettings | null>(null);
+  const saveQueueRef = useRef<Promise<unknown>>(Promise.resolve());
+  const pendingSavesRef = useRef(0);
+  const onAppearanceRef = useRef(onAppearanceChange);
+  onAppearanceRef.current = onAppearanceChange;
+  const [editingThemeId, setEditingThemeId] = useState<string | null>(null);
+  const showSettings = useCallback((next: AppSettings) => {
+    latestRef.current = next;
+    setSettings(next);
+  }, []);
   const [minutesDraft, setMinutesDraft] = useState(String(DEFAULT_WORKER_MINUTES));
   const [contextDraft, setContextDraft] = useState(String(DEFAULT_OLLAMA_CONTEXT));
   const [costDraft, setCostDraft] = useState(DEFAULT_COST_LIMIT_USD.toFixed(2));
@@ -309,7 +331,8 @@ export default function SettingsView({ onThemeChange, onClose, initialSection = 
     try {
       const loaded = await api.getSettings();
       if (!current()) return;
-      setSettings(loaded);
+      savedRef.current = loaded;
+      showSettings(loaded);
       if (loaded.costLimitUsd !== null) {
         setCostDraft(loaded.costLimitUsd.toFixed(2));
       }
@@ -325,7 +348,7 @@ export default function SettingsView({ onThemeChange, onClose, initialSection = 
     } catch (e) {
       if (current()) setError(errorText(e));
     }
-  }, [beginSettingsLoad]);
+  }, [beginSettingsLoad, showSettings]);
 
   const loadProviders = useCallback(
     async (successMessage?: string) => {
@@ -354,26 +377,68 @@ export default function SettingsView({ onThemeChange, onClose, initialSection = 
   }, [loadSettings, loadProviders]);
 
   const persistSettings = useCallback(
-    async (next: AppSettings, successMessage?: string) => {
-      setSettings(next);
+    (next: AppSettings, successMessage?: string): Promise<boolean> => {
+      showSettings(next);
+      pendingSavesRef.current += 1;
       setSavingSettings(true);
       setError(null);
-      try {
-        const saved = await api.saveSettings(next);
-        setSettings(saved);
-        if (successMessage) notify(successMessage);
-      } catch (e) {
-        setError(errorText(e));
-      } finally {
-        setSavingSettings(false);
-      }
+      const job = saveQueueRef.current.then(async () => {
+        try {
+          const saved = await api.saveSettings(next);
+          savedRef.current = saved;
+          if (pendingSavesRef.current === 1) showSettings(saved);
+          if (successMessage) notify(successMessage);
+          return true;
+        } catch (e) {
+          setError(errorText(e));
+          // Show the last saved settings again instead of an unsaved state.
+          const back = savedRef.current;
+          if (back) {
+            showSettings(back);
+            onAppearanceRef.current?.(back);
+          }
+          return false;
+        } finally {
+          pendingSavesRef.current -= 1;
+          if (pendingSavesRef.current === 0) setSavingSettings(false);
+        }
+      });
+      saveQueueRef.current = job;
+      return job;
     },
-    [notify],
+    [notify, showSettings],
   );
 
+  // Applies a theme or custom-theme change on screen, then saves it. The change is built from
+  // the latest settings, not from this render's. Resolves true when saved.
+  function commitAppearance(update: SettingsUpdate): Promise<boolean> {
+    const next = update(latestRef.current);
+    onAppearanceChange?.(next);
+    return persistSettings(next);
+  }
+
+  function liveAppearance(update: SettingsUpdate) {
+    const next = update(latestRef.current);
+    showSettings(next);
+    onAppearanceChange?.(next);
+  }
+
+  function createCustomTheme() {
+    const id = newThemeId();
+    void commitAppearance((cur) => addTheme(cur, id));
+    setEditingThemeId(id);
+  }
+
   function handleThemeSelect(theme: ThemePreference) {
-    onThemeChange?.(theme);
-    persistSettings({ ...settings, theme });
+    if (theme === "custom") {
+      // Back to the theme in use, or the first saved one; with none, make the first.
+      const cur = latestRef.current;
+      const id = cur.activeCustomTheme ?? cur.customThemes[0]?.id ?? null;
+      if (id) void commitAppearance((c) => ({ ...c, theme, activeCustomTheme: id }));
+      else createCustomTheme();
+      return;
+    }
+    void commitAppearance((c) => ({ ...c, theme }));
   }
 
   function handleWorkerPermissions(workerPermissions: WorkerPermissions) {
@@ -630,12 +695,12 @@ export default function SettingsView({ onThemeChange, onClose, initialSection = 
               {section === "appearance" && (
                 <section className="space-y-2.5">
                   <SectionHeader title="Appearance" />
-                  <div className="flex items-center justify-between gap-4 rounded-lg border border-line bg-surface-card p-3.5">
+                  <div className="space-y-2.5 rounded-lg border border-line bg-surface-card p-3.5">
                     <div>
                       <div className="text-[13px] text-text">Theme</div>
                       <div className="text-[11px] text-text-muted">
                         Dark by default. Warm dark and Charcoal are softer darks; Charcoal matches the Claude desktop
-                        app. System follows the Windows light or dark setting.
+                        app. System follows the Windows light or dark setting. Custom uses one of your themes below.
                       </div>
                     </div>
                     <Segmented
@@ -646,6 +711,14 @@ export default function SettingsView({ onThemeChange, onClose, initialSection = 
                       onChange={handleThemeSelect}
                     />
                   </div>
+                  <CustomThemes
+                    settings={settings}
+                    editingId={editingThemeId}
+                    onEditingChange={setEditingThemeId}
+                    onCreate={createCustomTheme}
+                    onLive={liveAppearance}
+                    onCommit={commitAppearance}
+                  />
                 </section>
               )}
 

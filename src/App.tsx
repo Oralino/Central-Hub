@@ -16,6 +16,8 @@ import UsageView from "./usage/UsageView";
 import SettingsView, { type SettingsSection } from "./settings/SettingsView";
 import { api as settingsApi } from "./settings/client";
 import { applyTheme } from "./theme";
+import ThemeBackground from "./components/ThemeBackground";
+import type { AppSettings, CustomTheme } from "./settings/api";
 import type { ChatSummary } from "./chats/api";
 
 // Turns a saved roster into what the Start job dialog takes: the Assistant row becomes the
@@ -61,6 +63,12 @@ export default function App() {
   // Saved rosters and known project folders for StartJobDialog, loaded for Chat & Jobs.
   const [rosters, setRosters] = useState<RosterPresetOption[] | undefined>(undefined);
   const [projectFolders, setProjectFolders] = useState<string[]>([]);
+  // The saved theme choice (T-030): applied to <html> and, for a custom theme, its background.
+  const [appearance, setAppearance] = useState<Pick<AppSettings, "theme" | "customThemes" | "activeCustomTheme">>({
+    theme: "dark",
+    customThemes: [],
+    activeCustomTheme: null,
+  });
   const [limitConfig, setLimitConfig] = useState<JobLimitConfig>({
     costLimitUsd: null,
     tokenLimit: null,
@@ -101,7 +109,7 @@ export default function App() {
       .getSettings()
       .then((s) => {
         if (!alive) return;
-        applyTheme(s.theme);
+        setAppearance({ theme: s.theme, customThemes: s.customThemes, activeCustomTheme: s.activeCustomTheme });
         setLimitConfig({ costLimitUsd: s.costLimitUsd, tokenLimit: s.tokenLimit });
       })
       .catch(() => {
@@ -111,6 +119,14 @@ export default function App() {
       alive = false;
     };
   }, [refreshSettings]);
+
+  const customTheme: CustomTheme | null =
+    appearance.theme === "custom"
+      ? (appearance.customThemes.find((t) => t.id === appearance.activeCustomTheme) ?? null)
+      : null;
+  useEffect(() => {
+    applyTheme(appearance.theme, customTheme?.base);
+  }, [appearance.theme, customTheme?.base]);
 
   useEffect(() => {
     if (view !== "jobs" && view !== "chat") return;
@@ -133,71 +149,82 @@ export default function App() {
       ? "grid-cols-[var(--sidebar-w)_minmax(0,1fr)] min-[1200px]:grid-cols-[var(--sidebar-w)_minmax(0,1fr)_300px]"
       : "grid-cols-[var(--sidebar-w)_minmax(0,1fr)]";
   return (
-    <div
-      className={`grid h-full grid-rows-1 bg-bg text-text ${cols}`}
-      style={{ "--sidebar-w": `${sidebarWidth}px` } as CSSProperties}
-    >
-      <Sidebar
-        view={view}
-        onView={setView}
-        selected={chat}
-        onSelect={setChat}
-        runningJobsCount={runningJobsCount}
-        width={sidebarWidth}
-        onWidth={setSidebarWidth}
-        settingsOpen={settingsSection !== null}
-        onOpenSettings={() => setSettingsSection("appearance")}
-      />
-      {/* Jobs stays mounted (hidden) so its logs, live listener and the sidebar's running
-          count survive switching tabs; `contents` keeps it a direct grid cell when shown. */}
-      <div className={view === "jobs" ? "contents" : "hidden"}>
-        <JobsView
-          jobRequest={jobFocus}
-          rosters={rosters}
-          projectFolders={projectFolders}
-          limitConfig={limitConfig}
-          onOpenSettings={() => setSettingsSection("limits")}
-          onRunningCountChange={setRunningJobsCount}
-          onJobsChange={setJobs}
-          visible={view === "jobs"}
+    <>
+      <ThemeBackground theme={customTheme} />
+      <div
+        data-app-root
+        className={`relative z-10 grid h-full grid-rows-1 bg-bg text-text ${cols}`}
+        style={{ "--sidebar-w": `${sidebarWidth}px` } as CSSProperties}
+      >
+        <Sidebar
+          view={view}
+          onView={setView}
+          selected={chat}
+          onSelect={setChat}
+          runningJobsCount={runningJobsCount}
+          width={sidebarWidth}
+          onWidth={setSidebarWidth}
+          settingsOpen={settingsSection !== null}
+          onOpenSettings={() => setSettingsSection("appearance")}
         />
-      </div>
-      {view === "chat" ? (
-        <>
-          <ChatView
-            chat={chat}
-            defaultFolder={lastFolder}
-            onOpenChat={setChat}
-            jobs={jobs}
+        {/* Jobs stays mounted (hidden) so its logs, live listener and the sidebar's running
+          count survive switching tabs; `contents` keeps it a direct grid cell when shown. */}
+        <div className={view === "jobs" ? "contents" : "hidden"}>
+          <JobsView
+            jobRequest={jobFocus}
             rosters={rosters}
             projectFolders={projectFolders}
-            onOpenJob={openJob}
-            onJobStarted={(startedJob) => {
-              setJobFocus({ id: startedJob.id, seq: ++jobFocusSeq.current, job: startedJob, focus: false });
-            }}
+            limitConfig={limitConfig}
+            onOpenSettings={() => setSettingsSection("limits")}
+            onRunningCountChange={setRunningJobsCount}
+            onJobsChange={setJobs}
+            visible={view === "jobs"}
           />
-          <ContextPanel>
-            {chat ? (
-              <ChatContext />
-            ) : (
-              <HomeSidePanel jobs={jobs} team={rosters?.[0]} onOpenJob={openJob} onEditTeam={() => setView("roster")} />
-            )}
-          </ContextPanel>
-        </>
-      ) : view === "jobs" ? null : view === "roster" ? (
-        <RosterView />
-      ) : view === "extensions" ? (
-        <ExtensionsView />
-      ) : (
-        <UsageView />
-      )}
-      {settingsSection && (
-        <SettingsView
-          onThemeChange={applyTheme}
-          initialSection={settingsSection}
-          onClose={() => setSettingsSection(null)}
-        />
-      )}
-    </div>
+        </div>
+        {view === "chat" ? (
+          <>
+            <ChatView
+              chat={chat}
+              defaultFolder={lastFolder}
+              onOpenChat={setChat}
+              jobs={jobs}
+              rosters={rosters}
+              projectFolders={projectFolders}
+              onOpenJob={openJob}
+              onJobStarted={(startedJob) => {
+                setJobFocus({ id: startedJob.id, seq: ++jobFocusSeq.current, job: startedJob, focus: false });
+              }}
+            />
+            <ContextPanel>
+              {chat ? (
+                <ChatContext />
+              ) : (
+                <HomeSidePanel
+                  jobs={jobs}
+                  team={rosters?.[0]}
+                  onOpenJob={openJob}
+                  onEditTeam={() => setView("roster")}
+                />
+              )}
+            </ContextPanel>
+          </>
+        ) : view === "jobs" ? null : view === "roster" ? (
+          <RosterView />
+        ) : view === "extensions" ? (
+          <ExtensionsView />
+        ) : (
+          <UsageView />
+        )}
+        {settingsSection && (
+          <SettingsView
+            onAppearanceChange={(s) =>
+              setAppearance({ theme: s.theme, customThemes: s.customThemes, activeCustomTheme: s.activeCustomTheme })
+            }
+            initialSection={settingsSection}
+            onClose={() => setSettingsSection(null)}
+          />
+        )}
+      </div>
+    </>
   );
 }

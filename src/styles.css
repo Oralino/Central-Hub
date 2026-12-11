@@ -5,7 +5,8 @@
  * Rules: brain/design/UI-RULES.md. */
 @custom-variant dark (&:where(.dark, .dark *));
 
-:root {
+:root,
+.theme-light {
   color-scheme: light;
   --bg: #ffffff;
   --surface-sunk: #fafafa;
@@ -277,6 +278,27 @@ body {
   line-height: 1.45;
 
   -webkit-font-smoothing: antialiased;
+}
+
+/* Custom theme backgrounds (T-030). ThemeBackground.tsx sets data-bg-chat / -sidebar / -panel
+ * and --bg-dim on <html>; an area then shows its own colour at the dim strength over the media
+ * layer. Cards, bubbles and the composer keep their own fills. */
+html[data-bg-chat],
+html[data-bg-sidebar],
+html[data-bg-panel] {
+  --bg-wash: calc(var(--bg-dim, 0.4) * 100%);
+}
+html[data-bg-chat] [data-app-root],
+html[data-bg-sidebar] [data-app-root],
+html[data-bg-panel] [data-app-root] {
+  background: transparent;
+}
+[data-bg-chat] [data-area="chat"],
+[data-bg-panel] [data-area="panel"] {
+  background: color-mix(in srgb, var(--bg) var(--bg-wash), transparent);
+}
+[data-bg-sidebar] [data-area="sidebar"] {
+  background: color-mix(in srgb, var(--surface-sunk) var(--bg-wash), transparent);
 }
 
 ::selection {

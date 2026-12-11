@@ -5,6 +5,7 @@
 //! Corrupt files are quarantined to `<name>.<unix ms>.bad` (earlier copies are kept) and
 //! replaced in memory with safe defaults. Unknown fields are ignored, not quarantined.
 
+pub mod backgrounds;
 pub mod io;
 pub mod model;
 
@@ -15,8 +16,9 @@ use std::sync::Mutex;
 use serde::{Deserialize, Serialize};
 
 pub use model::{
-    AgentSpec, AppSettings, DEFAULT_ROSTER_ID, Effort, HarnessKind, ProviderKind, RosterPreset,
-    ThemeMode, default_rosters, validate_agent, validate_id, validate_roster, validate_settings,
+    AgentSpec, AppSettings, BackgroundKind, CustomTheme, DEFAULT_ROSTER_ID, Effort, HarnessKind,
+    ProviderKind, RosterPreset, ThemeAreas, ThemeBackground, ThemeMode, default_rosters,
+    validate_agent, validate_id, validate_roster, validate_settings,
 };
 
 const ROSTERS_FILE_NAME: &str = "rosters.json";
@@ -75,6 +77,11 @@ impl StoreState {
 
     pub fn rosters_path(&self) -> PathBuf {
         self.data_dir.join(ROSTERS_FILE_NAME)
+    }
+
+    /// Folder holding imported theme backgrounds (T-030).
+    pub fn backgrounds_dir(&self) -> PathBuf {
+        self.data_dir.join(backgrounds::BACKGROUNDS_DIR)
     }
 
     pub fn settings_path(&self) -> PathBuf {
@@ -180,7 +187,13 @@ impl StoreState {
             .map_err(|e| format!("Couldn't serialize settings: {e}."))?;
         let mut guard = self.settings.lock().unwrap_or_else(|e| e.into_inner());
         io::write_atomic_verified(&self.settings_path(), &bytes)?;
+        let before = backgrounds::referenced_files(&guard);
         *guard = settings.clone();
+        drop(guard);
+        // Backgrounds no saved theme uses any more (T-030), only when the used set changed.
+        if before != backgrounds::referenced_files(&settings) {
+            backgrounds::cleanup_unreferenced(&self.backgrounds_dir(), &settings);
+        }
         Ok(settings)
     }
 }

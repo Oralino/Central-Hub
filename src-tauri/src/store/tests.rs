@@ -90,6 +90,7 @@ fn wire_serialization_uses_camel_case() {
         (ThemeMode::Dark, "\"dark\""),
         (ThemeMode::Warm, "\"warm\""),
         (ThemeMode::Charcoal, "\"charcoal\""),
+        (ThemeMode::Custom, "\"custom\""),
     ];
     for (variant, expected) in themes {
         assert_eq!(serde_json::to_string(&variant).unwrap(), expected);
@@ -104,6 +105,8 @@ fn wire_serialization_uses_camel_case() {
         worker_permissions: Default::default(),
         worker_max_minutes: None,
         ollama_context_tokens: None,
+        custom_themes: Vec::new(),
+        active_custom_theme: None,
     };
     let val = serde_json::to_value(&settings).unwrap();
     assert_eq!(val["theme"], "dark");
@@ -176,6 +179,8 @@ fn settings_round_trip_persistence() {
         worker_permissions: Default::default(),
         worker_max_minutes: None,
         ollama_context_tokens: None,
+        custom_themes: Vec::new(),
+        active_custom_theme: None,
     };
     let saved = store.save_settings(custom.clone()).unwrap();
     assert_eq!(saved, custom);
@@ -192,6 +197,8 @@ fn settings_round_trip_persistence() {
         worker_permissions: Default::default(),
         worker_max_minutes: None,
         ollama_context_tokens: None,
+        custom_themes: Vec::new(),
+        active_custom_theme: None,
     };
     reloaded.save_settings(cleared.clone()).unwrap();
     let reloaded2 = StoreState::new(dir.path().to_path_buf());
@@ -286,6 +293,8 @@ fn settings_validation_errors() {
             worker_permissions: Default::default(),
             worker_max_minutes: None,
             ollama_context_tokens: None,
+            custom_themes: Vec::new(),
+            active_custom_theme: None,
         };
         assert!(
             store.save_settings(s).is_err(),
@@ -300,6 +309,8 @@ fn settings_validation_errors() {
         worker_permissions: Default::default(),
         worker_max_minutes: None,
         ollama_context_tokens: None,
+        custom_themes: Vec::new(),
+        active_custom_theme: None,
     };
     assert!(store.save_settings(zero_tokens).is_err());
 
@@ -533,4 +544,132 @@ fn only_the_newest_bad_copies_are_kept() {
         io::quarantine_corrupt(&path);
     }
     assert_eq!(bad_copies(dir.path(), "settings.json").len(), 5);
+}
+
+// Custom themes (T-030).
+
+fn sample_theme(id: &str) -> CustomTheme {
+    CustomTheme {
+        id: id.to_string(),
+        name: "Night city".to_string(),
+        base: ThemeMode::Warm,
+        background: Some(ThemeBackground {
+            file: "0123456789abcdef.png".to_string(),
+            kind: BackgroundKind::Image,
+        }),
+        dim: 40,
+        blur: 6,
+        areas: ThemeAreas {
+            chat: true,
+            sidebar: false,
+            panel: true,
+        },
+    }
+}
+
+fn custom_settings(themes: Vec<CustomTheme>, active: Option<&str>) -> AppSettings {
+    AppSettings {
+        theme: ThemeMode::Custom,
+        custom_themes: themes,
+        active_custom_theme: active.map(str::to_string),
+        ..AppSettings::default()
+    }
+}
+
+#[test]
+fn old_settings_without_custom_theme_fields_still_load() {
+    let s: AppSettings = serde_json::from_str(r#"{ "theme": "warm", "tokenLimit": 5 }"#).unwrap();
+    assert!(s.custom_themes.is_empty());
+    assert_eq!(s.active_custom_theme, None);
+    assert!(validate_settings(&s).is_ok());
+}
+
+#[test]
+fn custom_themes_round_trip() {
+    let dir = TempDir::new().unwrap();
+    let store = StoreState::new(dir.path().to_path_buf());
+    let wanted = custom_settings(vec![sample_theme("a"), sample_theme("b-2")], Some("b-2"));
+    store.save_settings(wanted.clone()).unwrap();
+    let json = std::fs::read_to_string(store.settings_path()).unwrap();
+    assert!(json.contains("\"customThemes\"") && json.contains("\"activeCustomTheme\""));
+    let reloaded = StoreState::new(dir.path().to_path_buf());
+    assert_eq!(reloaded.get_settings(), wanted);
+}
+
+#[test]
+fn custom_theme_validation_rules() {
+    let bad = |mutate: fn(&mut CustomTheme)| {
+        let mut t = sample_theme("a");
+        mutate(&mut t);
+        validate_settings(&custom_settings(vec![t], Some("a"))).is_err()
+    };
+    assert!(!bad(|_| {}));
+    assert!(bad(|t| t.name = "   ".into()));
+    assert!(bad(|t| t.name = "x".repeat(41)));
+    assert!(!bad(|t| t.name = format!("  {}  ", "x".repeat(40))));
+    assert!(bad(|t| t.id = "".into()));
+    assert!(bad(|t| t.id = "../a".into()));
+    assert!(bad(|t| t.id = "a".repeat(65)));
+    assert!(bad(|t| t.base = ThemeMode::System));
+    assert!(bad(|t| t.base = ThemeMode::Custom));
+    assert!(!bad(|t| t.base = ThemeMode::Light));
+    assert!(bad(|t| t.dim = 91));
+    assert!(!bad(|t| t.dim = 90));
+    assert!(bad(|t| t.blur = 21));
+    assert!(!bad(|t| t.blur = 20));
+    for file in [
+        "../a.png",
+        "a/b.png",
+        "a\\b.png",
+        "a.exe",
+        "A.png",
+        "..",
+        "",
+        "a.png.exe",
+    ] {
+        let mut t = sample_theme("a");
+        t.background.as_mut().unwrap().file = file.to_string();
+        assert!(
+            validate_settings(&custom_settings(vec![t], Some("a"))).is_err(),
+            "{file:?}"
+        );
+    }
+    assert!(bad(
+        |t| t.background.as_mut().unwrap().kind = BackgroundKind::Video
+    ));
+    assert!(!bad(|t| t.background = None));
+}
+
+#[test]
+fn custom_theme_list_rules() {
+    let dup = custom_settings(vec![sample_theme("a"), sample_theme("a")], Some("a"));
+    assert!(validate_settings(&dup).is_err());
+    let many: Vec<CustomTheme> = (0..21).map(|i| sample_theme(&format!("t{i}"))).collect();
+    assert!(validate_settings(&custom_settings(many, Some("t0"))).is_err());
+    let twenty: Vec<CustomTheme> = (0..20).map(|i| sample_theme(&format!("t{i}"))).collect();
+    assert!(validate_settings(&custom_settings(twenty, Some("t0"))).is_ok());
+    // Active id must exist when the theme is custom.
+    assert!(validate_settings(&custom_settings(vec![sample_theme("a")], Some("zzz"))).is_err());
+    assert!(validate_settings(&custom_settings(vec![sample_theme("a")], None)).is_err());
+    assert!(validate_settings(&custom_settings(vec![], Some("a"))).is_err());
+    // Other themes don't need an active id.
+    let mut s = custom_settings(vec![sample_theme("a")], None);
+    s.theme = ThemeMode::Dark;
+    assert!(validate_settings(&s).is_ok());
+}
+
+#[test]
+fn save_settings_removes_unused_backgrounds_only() {
+    let dir = TempDir::new().unwrap();
+    let store = StoreState::new(dir.path().to_path_buf());
+    let bg = store.backgrounds_dir();
+    std::fs::create_dir_all(&bg).unwrap();
+    std::fs::write(bg.join("0123456789abcdef.png"), b"x").unwrap();
+    std::fs::write(dir.path().join("keep.png"), b"x").unwrap();
+    store
+        .save_settings(custom_settings(vec![sample_theme("a")], Some("a")))
+        .unwrap();
+    // Fresh files are inside the grace period, so nothing is removed yet.
+    assert!(bg.join("0123456789abcdef.png").exists());
+    assert!(dir.path().join("keep.png").exists());
 }

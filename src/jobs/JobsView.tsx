@@ -139,7 +139,7 @@ export default function JobsView({
 
   if (!activeJob) {
     return (
-      <main className="flex min-h-0 flex-col bg-bg">
+      <main data-area="chat" className="flex min-h-0 flex-col bg-bg">
         <header className="flex h-14 shrink-0 items-center justify-between border-b border-line px-6">
           <h1 className="text-title text-text">Jobs</h1>
         </header>
@@ -179,7 +179,7 @@ export default function JobsView({
   const errorText = actionError || liveError || activeJob.error;
 
   return (
-    <main className="grid min-h-0 grid-cols-[264px_minmax(0,1fr)] bg-bg">
+    <main data-area="chat" className="grid min-h-0 grid-cols-[264px_minmax(0,1fr)] bg-bg">
       <JobList jobs={jobs} selectedId={activeJob.id} onSelect={selectJob} onNewJob={() => openStartDialog()} />
 
       <div className="flex min-h-0 flex-col">

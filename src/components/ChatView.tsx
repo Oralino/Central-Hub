@@ -194,7 +194,7 @@ export default function ChatView({
   const stopKey = chat ?? pendingKey;
 
   return (
-    <main className="flex min-h-0 flex-col bg-bg">
+    <main data-area="chat" className="flex min-h-0 flex-col bg-bg">
       <header className="flex h-14 shrink-0 items-center gap-3 border-b border-line px-6">
         <div className="flex min-w-0 flex-col">
           <span className="truncate text-title text-text">{chat ? chat.title : "New chat"}</span>

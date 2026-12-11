@@ -2,12 +2,14 @@
 // can switch to light, to following the Windows setting ("system"), or to warm dark (T-028),
 // which is `dark` plus `warm`: the .dark.warm tokens in styles.css override the black ones.
 // Charcoal (T-029, the Claude desktop dark palette) works the same way with `charcoal`.
-export type ThemePreference = "system" | "light" | "dark" | "warm" | "charcoal";
+// A custom theme (T-030) applies the palette of its base; its background is ThemeBackground.tsx.
+export type BuiltInTheme = "system" | "light" | "dark" | "warm" | "charcoal";
+export type ThemePreference = BuiltInTheme | "custom";
 
 /** Dark themes that add their own class on top of `dark`. */
 const DARK_VARIANTS = ["warm", "charcoal"] as const;
 
-let preference: ThemePreference = "dark";
+let preference: BuiltInTheme = "dark";
 let listenerAttached = false;
 
 function syncTheme(): void {
@@ -18,8 +20,9 @@ function syncTheme(): void {
   for (const v of DARK_VARIANTS) document.documentElement.classList.toggle(v, v === variant);
 }
 
-export function applyTheme(mode: ThemePreference): void {
-  preference = mode;
+/** Sets the palette classes on <html>. For "custom", `customBase` is the active theme's base. */
+export function applyTheme(mode: ThemePreference, customBase: BuiltInTheme = "dark"): void {
+  preference = mode === "custom" ? customBase : mode;
   syncTheme();
 }
 
