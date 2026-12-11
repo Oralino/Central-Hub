@@ -31,4 +31,4 @@ Icons and charts: ![Icons and charts](mockups/09-icons-and-charts.png)
 
 Logo, "Orbit" (chosen from six concepts): ![Logo concepts](mockups/10-logo.png)
 
-The mockups use sample project names and data. They were built in Claude as a design canvas and a live design system, which the owner can open from links in the T-021 pull request.
+The mockups use sample project names and data. An interactive version (design canvas and live design system) can be shared with the owner on request.
