@@ -86,6 +86,7 @@ mod tests {
         TaskRequest {
             prompt: "build a todo app".into(),
             model: "mock-1".into(),
+            history: Vec::new(),
         }
     }
 

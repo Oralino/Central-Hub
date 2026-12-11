@@ -101,9 +101,15 @@ impl Provider for OpenAiProvider {
         thread::spawn(move || {
             let (endpoint, payload) = match config.api_mode {
                 OpenAiApiMode::Responses => {
+                    // With history, `input` is a message array; alone, the plain string.
+                    let input = if request.history.is_empty() {
+                        Value::String(request.prompt.clone())
+                    } else {
+                        Value::Array(super::history_messages(&request.history, &request.prompt))
+                    };
                     let mut body = json!({
                         "model": request.model,
-                        "input": request.prompt,
+                        "input": input,
                         "stream": true,
                     });
                     if let Some(sys) = config.system.as_deref().filter(|s| !s.trim().is_empty()) {
@@ -115,11 +121,11 @@ impl Provider for OpenAiProvider {
                     )
                 }
                 OpenAiApiMode::ChatCompletions => {
-                    let mut messages = Vec::new();
-                    if let Some(sys) = config.system.as_deref().filter(|s| !s.trim().is_empty()) {
-                        messages.push(json!({ "role": "system", "content": sys }));
-                    }
-                    messages.push(json!({ "role": "user", "content": request.prompt }));
+                    let messages = super::chat_messages(
+                        config.system.as_deref(),
+                        &request.history,
+                        &request.prompt,
+                    );
                     let body = json!({
                         "model": request.model,
                         "messages": messages,
@@ -976,6 +982,78 @@ data: [DONE]
         );
     }
 
+    /// What an OpenAI-style provider sends for one earlier exchange plus a new prompt.
+    fn sent_with_history(mode: OpenAiApiMode, history: bool) -> serde_json::Value {
+        use crate::providers::{ChatTurn, TurnRole};
+        let fixture = match mode {
+            OpenAiApiMode::Responses => RESPONSES_FIXTURE,
+            OpenAiApiMode::ChatCompletions => CHAT_FIXTURE,
+        };
+        let (addr, server) =
+            crate::providers::http::serve_once_capturing_body("text/event-stream", fixture);
+        let provider = OpenAiProvider::with_config(
+            Arc::new(MemoryCredentialStore::new()),
+            OpenAiConfig {
+                base_url: format!("http://{addr}/v1"),
+                api_mode: mode,
+                require_auth: false,
+                ..OpenAiConfig::default()
+            },
+        );
+        let history = if history {
+            vec![
+                ChatTurn {
+                    role: TurnRole::User,
+                    text: "one".into(),
+                },
+                ChatTurn {
+                    role: TurnRole::Assistant,
+                    text: "two".into(),
+                },
+            ]
+        } else {
+            Vec::new()
+        };
+        let _: Vec<_> = provider
+            .start(TaskRequest {
+                prompt: "three".into(),
+                model: "gpt-5".into(),
+                history,
+            })
+            .events
+            .iter()
+            .collect();
+        server.join().unwrap()
+    }
+
+    #[test]
+    fn chat_completions_send_the_history_as_messages() {
+        let sent = sent_with_history(OpenAiApiMode::ChatCompletions, true);
+        assert_eq!(
+            sent["messages"],
+            json!([
+                { "role": "user", "content": "one" },
+                { "role": "assistant", "content": "two" },
+                { "role": "user", "content": "three" },
+            ])
+        );
+    }
+
+    #[test]
+    fn responses_send_an_array_with_history_and_a_string_without() {
+        let with = sent_with_history(OpenAiApiMode::Responses, true);
+        assert_eq!(
+            with["input"],
+            json!([
+                { "role": "user", "content": "one" },
+                { "role": "assistant", "content": "two" },
+                { "role": "user", "content": "three" },
+            ])
+        );
+        let without = sent_with_history(OpenAiApiMode::Responses, false);
+        assert_eq!(without["input"], json!("three"));
+    }
+
     #[test]
     fn client_streams_responses_over_local_tcp_listener() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -1012,6 +1090,7 @@ data: [DONE]
             .start(TaskRequest {
                 prompt: "hi".into(),
                 model: "gpt-5".into(),
+                history: Vec::new(),
             })
             .events
             .iter()

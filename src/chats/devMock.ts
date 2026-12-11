@@ -55,6 +55,7 @@ const index: ChatIndex = {
           ),
         },
         { tool: "antigravity", chats: chats("antigravity", hub, ["Plan the job runner", "Antigravity CLI spike"], 2) },
+        { tool: "hub", chats: chats("hub", hub, ["Explain the run map"], 40) },
       ],
     },
     {
@@ -82,7 +83,7 @@ const index: ChatIndex = {
     { tool: "codex", installed: false, chats: 0 },
   ],
   warnings: [],
-  via: { "claudeCode-0": "qwen38-27b-64k via Ollama" },
+  via: { "claudeCode-0": "qwen38-27b-64k via Ollama", "hub-40": "qwen38-27b-64k via Ollama" },
 };
 
 export const listChats = () => pause(withVia(index));

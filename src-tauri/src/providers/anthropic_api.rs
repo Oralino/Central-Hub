@@ -93,7 +93,7 @@ impl Provider for AnthropicApiProvider {
                 "model": request.model,
                 "max_tokens": config.max_tokens,
                 "stream": true,
-                "messages": [{ "role": "user", "content": request.prompt }],
+                "messages": super::history_messages(&request.history, &request.prompt),
             });
             if let Some(sys) = config.system.as_deref().filter(|s| !s.trim().is_empty()) {
                 body["system"] = Value::String(sys.to_string());
@@ -482,12 +482,58 @@ data: {\"type\":\"message_stop\"}
     }
 
     #[test]
+    fn messages_carry_the_history_and_keep_system_apart() {
+        use crate::providers::{ChatTurn, TurnRole};
+        let (addr, server) =
+            crate::providers::http::serve_once_capturing_body("text/event-stream", FIXTURE_SSE);
+        let store = Arc::new(MemoryCredentialStore::new());
+        save_provider_key(store.as_ref(), "anthropic", "sk-ant-test-9999").unwrap();
+        let provider = AnthropicApiProvider::with_config(
+            store,
+            AnthropicConfig {
+                base_url: format!("http://{addr}"),
+                system: Some("be brief".into()),
+                ..AnthropicConfig::default()
+            },
+        );
+        let _: Vec<_> = provider
+            .start(TaskRequest {
+                prompt: "three".into(),
+                model: "claude-sonnet-5-5".into(),
+                history: vec![
+                    ChatTurn {
+                        role: TurnRole::User,
+                        text: "one".into(),
+                    },
+                    ChatTurn {
+                        role: TurnRole::Assistant,
+                        text: "two".into(),
+                    },
+                ],
+            })
+            .events
+            .iter()
+            .collect();
+        let sent = server.join().unwrap();
+        assert_eq!(sent["system"], "be brief");
+        assert_eq!(
+            sent["messages"],
+            json!([
+                { "role": "user", "content": "one" },
+                { "role": "assistant", "content": "two" },
+                { "role": "user", "content": "three" },
+            ])
+        );
+    }
+
+    #[test]
     fn missing_key_fails_immediately_without_network() {
         let store = Arc::new(MemoryCredentialStore::new());
         let provider = AnthropicApiProvider::new(store);
         let task = provider.start(TaskRequest {
             prompt: "hi".into(),
             model: "claude-sonnet-5-5".into(),
+            history: Vec::new(),
         });
         let events: Vec<_> = task.events.iter().collect();
         assert_eq!(
@@ -531,6 +577,7 @@ data: {\"type\":\"message_stop\"}
         let task = provider.start(TaskRequest {
             prompt: "hello".into(),
             model: "claude-sonnet-5-5".into(),
+            history: Vec::new(),
         });
         let events: Vec<_> = task.events.iter().collect();
         server.join().unwrap();
@@ -588,6 +635,7 @@ data: {\"type\":\"message_stop\"}
         let task = provider.start(TaskRequest {
             prompt: "hi".into(),
             model: "claude-sonnet-5-5".into(),
+            history: Vec::new(),
         });
         let first = task.events.recv_timeout(Duration::from_secs(3)).unwrap();
         assert!(matches!(first, ProviderEvent::Started { .. }));
@@ -599,6 +647,7 @@ data: {\"type\":\"message_stop\"}
             .start(TaskRequest {
                 prompt: "hi".into(),
                 model: "claude-sonnet-5-5".into(),
+                history: Vec::new(),
             })
             .events
             .iter()

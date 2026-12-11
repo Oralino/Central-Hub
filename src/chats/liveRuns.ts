@@ -133,12 +133,12 @@ export function startNewChat(
   folder: string | null,
   prompt: string,
   mode: PermissionMode,
-  /** A Local · API model (T-034): the chat runs in Claude Code pointed at that source. */
+  /** A Local · API model: Claude Code pointed at that source (T-034), or a Hub chat (T-035). */
   local: { source: LocalSourceId; engine: Engine } | null = null,
 ): string {
   const key = `new:${++nextNew}`;
   const title = prompt.trim().split(/\s+/).join(" ").slice(0, 60);
-  if (local) tool = "claudeCode";
+  if (local) tool = local.engine === "plain" ? "hub" : "claudeCode";
   pending.set(key, { tool, folder, title, mode });
   update(key, () => ({
     items: [{ kind: "user", text: prompt }],

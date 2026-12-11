@@ -249,11 +249,8 @@ impl Provider for FreeLlmProvider {
                 &normalize_base_url(Some(&config.base_url)),
                 "/chat/completions",
             );
-            let mut messages = Vec::new();
-            if let Some(sys) = config.system.as_deref().filter(|s| !s.trim().is_empty()) {
-                messages.push(json!({ "role": "system", "content": sys }));
-            }
-            messages.push(json!({ "role": "user", "content": request.prompt }));
+            let messages =
+                super::chat_messages(config.system.as_deref(), &request.history, &request.prompt);
 
             let payload = json!({
                 "model": request.model,
@@ -456,6 +453,7 @@ data: [DONE]\n\n";
             .start(TaskRequest {
                 prompt: "hello".into(),
                 model: "gemini-2.5-flash".into(),
+                history: Vec::new(),
             })
             .events
             .iter()

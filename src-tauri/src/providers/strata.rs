@@ -511,6 +511,7 @@ data: [DONE]\n\n";
             .start(TaskRequest {
                 prompt: "ping".into(),
                 model: "strata".into(),
+                history: Vec::new(),
             })
             .events
             .iter()

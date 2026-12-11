@@ -122,3 +122,18 @@ Add a section when a ticket closes with a decision worth explaining.
 - *Can a key leak?* It goes only into the child's environment, never into args (tested), files or logs. Inherited `ANTHROPIC_*` variables are removed first, so a key in the hub's own environment never reaches a local server.
 - *What if Ollama is stopped when I continue?* Claude Code fails to connect, and the chat shows "Failed: …". Nothing falls back to the paid plan.
 - *Why does the folder tree show it under Claude Code?* It is a Claude Code chat; the tag says which model it runs on.
+## Plain chat, the hub's own chats (T-035)
+**What it is for.** Text-only chats with any Local · API model, small ones included, and for now the way to chat with Ollama models. No other tool owns them, so the hub saves them. Core: `src-tauri/src/chats/hub.rs` (store), `chats/runs.rs` (`start_plain_chat`, `reply_hub`, `plain_provider`, `trim_history`, `hub_request`); providers send `TaskRequest.history`.
+
+**How it connects.** A new Plain chat creates its file with the owner's first message, then `launch` runs the provider and sends a `Started` with the hub's chat id first, so the UI adopts it like a new Claude Code chat. A reply loads the file, saves the owner's message, and sends the earlier turns as history. When the run ends, the reply (or what streamed before Stop) is appended and the sidebar rescans.
+
+**Decisions.**
+- *One file per chat, not SQLite:* a few small files; written through a temp file and rename so a crash can't leave half a file.
+- *History is trimmed only when sent:* the file keeps everything. The newest turn always goes (its end, if it alone is too long), and turns of the same role in a row are joined, because the APIs expect turns to alternate.
+- *No cost limit like jobs:* each sent message makes exactly one request, with no tools and no loop, so nothing can run on by itself. Spend shows in Usage.
+
+**Gotchas.** Providers report usage as running totals; record only the change since the last report, or tokens and cost are inflated. Anthropic needs the first message to be the owner's, so a leading assistant turn is dropped from the history.
+
+**Likely questions.**
+- *Where are my Plain chats?* In the app data folder's `hub-chats`, one JSON file each. Copy them to back them up.
+- *Why does a chat show under "Hub" and not under Ollama?* The group is who owns the chat (the hub); the tag says which model it runs on.

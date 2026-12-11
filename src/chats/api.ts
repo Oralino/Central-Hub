@@ -4,7 +4,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
-export type ChatTool = "claudeCode" | "antigravity" | "codex";
+export type ChatTool = "claudeCode" | "antigravity" | "codex" | "hub";
 
 export interface ChatSummary {
   tool: ChatTool;
@@ -49,14 +49,14 @@ export interface ChatIndex {
   loose: ChatSummary[];
   tools: ChatToolStatus[];
   warnings: string[];
-  /** Claude Code session id -> "model via source" (T-034); copied onto each chat's `via` */
+  /** Claude Code session id or Hub chat id -> "model via source" (T-034, T-035); copied onto each chat's `via` */
   via: Record<string, string>;
 }
 
 /** Copies the index's `via` tags onto the Claude Code chats they belong to. */
 export function withVia(index: ChatIndex): ChatIndex {
   const tag = (c: ChatSummary): ChatSummary =>
-    c.tool === "claudeCode" && index.via?.[c.id] ? { ...c, via: index.via[c.id] } : c;
+    (c.tool === "claudeCode" || c.tool === "hub") && index.via?.[c.id] ? { ...c, via: index.via[c.id] } : c;
   return {
     ...index,
     folders: index.folders.map((f) => ({

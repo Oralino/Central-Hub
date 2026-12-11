@@ -114,6 +114,7 @@ export default function ChatView({
         // agy writes the reply to its file as it ends; clear only once the file shows it.
         if (
           chat.tool === "claudeCode" ||
+          chat.tool === "hub" ||
           (t.historyAvailable && t.messages[t.messages.length - 1]?.role === "assistant")
         )
           clearItems(chat);
@@ -186,10 +187,6 @@ export default function ChatView({
     const { picks, family, effort } = newChat;
     if (!family) return setNote("Pick a model first.");
     const { source, engine } = newChat;
-    // Plain chat lands in T-035; Claude Code tools on a Local · API model runs now (T-034).
-    if (source && engine === "plain") {
-      return setNote("Plain chat isn't ready yet. Pick Claude Code tools for now.");
-    }
     setNote(null);
     const local = source && engine ? { source: source.id, engine } : null;
     const key = startNewChat(picks.tool, picks.model, local ? null : effort, picks.folder, draft, mode, local);
@@ -329,16 +326,19 @@ export default function ChatView({
             <div className="mt-1.5 flex items-center gap-1">
               {chat ? (
                 <>
-                  <PermissionPicker
-                    mode={mode}
-                    onChange={(m) => {
-                      setMode(m);
-                      saveMode(chat, m);
-                    }}
-                  />
+                  {/* A Hub chat is plain text, so there is nothing to permit (T-035). */}
+                  {chat.tool !== "hub" && (
+                    <PermissionPicker
+                      mode={mode}
+                      onChange={(m) => {
+                        setMode(m);
+                        saveMode(chat, m);
+                      }}
+                    />
+                  )}
                   {chat.folder && (
                     <span className="min-w-0 truncate px-1 text-[11px] text-text-muted" title={chat.folder}>
-                      Runs in <span className="font-mono">{chat.folder}</span>
+                      {chat.tool === "hub" ? "Filed under" : "Runs in"} <span className="font-mono">{chat.folder}</span>
                     </span>
                   )}
                 </>

@@ -26,6 +26,7 @@ impl ChatBackend {
             "strata" => "Strata",
             "freellm" => "FreeLLMAPI",
             "anthropic" => "Anthropic API",
+            "openai" => "OpenAI API",
             other => other,
         };
         let model = self.model.strip_suffix(":latest").unwrap_or(&self.model);

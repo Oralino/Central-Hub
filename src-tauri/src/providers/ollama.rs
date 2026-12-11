@@ -210,11 +210,8 @@ impl Provider for OllamaProvider {
 
         thread::spawn(move || {
             let endpoint = format!("{base_url}/api/chat");
-            let mut messages = Vec::new();
-            if let Some(sys) = system.as_deref().filter(|s| !s.trim().is_empty()) {
-                messages.push(json!({ "role": "system", "content": sys }));
-            }
-            messages.push(json!({ "role": "user", "content": request.prompt }));
+            let messages =
+                super::chat_messages(system.as_deref(), &request.history, &request.prompt);
 
             let payload = json!({
                 "model": request.model,
@@ -469,6 +466,42 @@ mod tests {
     }
 
     #[test]
+    fn chat_sends_the_history_before_the_prompt() {
+        let (addr, server) = crate::providers::http::serve_once_capturing_body(
+            "application/x-ndjson",
+            "{\"message\":{\"role\":\"assistant\",\"content\":\"ok\"},\"done\":true}\n",
+        );
+        let provider = OllamaProvider::with_base_url(format!("http://{addr}"));
+        let _: Vec<_> = provider
+            .start(TaskRequest {
+                prompt: "three".into(),
+                model: "qwen3:8b".into(),
+                history: vec![
+                    crate::providers::ChatTurn {
+                        role: crate::providers::TurnRole::User,
+                        text: "one".into(),
+                    },
+                    crate::providers::ChatTurn {
+                        role: crate::providers::TurnRole::Assistant,
+                        text: "two".into(),
+                    },
+                ],
+            })
+            .events
+            .iter()
+            .collect();
+        let sent = server.join().unwrap();
+        assert_eq!(
+            sent["messages"],
+            json!([
+                { "role": "user", "content": "one" },
+                { "role": "assistant", "content": "two" },
+                { "role": "user", "content": "three" },
+            ])
+        );
+    }
+
+    #[test]
     fn status_tags_and_streaming_over_local_tcp_listener() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
@@ -518,6 +551,7 @@ mod tests {
             .start(TaskRequest {
                 prompt: "ping".into(),
                 model: "qwen3:8b".into(),
+                history: Vec::new(),
             })
             .events
             .iter()

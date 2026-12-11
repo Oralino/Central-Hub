@@ -6,24 +6,32 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use super::ChatsState;
 use super::backends::ChatBackend;
+use super::hub::{StoredMessage, StoredRole};
 use super::model::{ChatSummary, Tool};
 use crate::extensions::roots::Roots;
 use crate::providers::antigravity::ModelFamily;
 use crate::providers::claude_backend::{self, Backend};
 use crate::providers::credentials::{CredentialStore, WindowsCredentialStore};
 use crate::providers::process::{self, CliCommand, Limits, LineParser};
-use crate::providers::{Effort, PermissionMode, ProviderEvent, antigravity, claude_cli};
+use crate::providers::{
+    ChatTurn, Effort, PermissionMode, Provider, ProviderEvent, RunningTask, TaskRequest, TurnRole,
+    antigravity, claude_cli,
+};
 
 /// Longest prompt the hub sends (characters); far above anything typed by hand.
 const MAX_PROMPT: usize = 200_000;
+
+/// Most characters of earlier turns a Plain chat sends with each message (T-035). The saved
+/// chat keeps everything; only what is sent is trimmed, oldest first.
+const HISTORY_BUDGET: usize = 60_000;
 
 /// Why an Antigravity app chat can't be continued from the hub.
 pub const APP_CHAT: &str = "This chat was started in the Antigravity app. Continue a copy in the hub first, or continue it in Antigravity.";
@@ -225,6 +233,10 @@ pub fn send_chat_message(
     let chat = chats
         .summary(tool, &id)
         .ok_or("This chat is no longer in the list. Refresh and try again.")?;
+    // A Hub chat is the hub's own: no CLI, and the permission mode doesn't apply (T-035).
+    if tool == Tool::Hub {
+        return reply_hub(&app, &chats, &runs, &id, prompt);
+    }
 
     let claude = (tool == Tool::ClaudeCode)
         .then(|| find_claude(&chats.roots.home))
@@ -244,14 +256,44 @@ pub fn send_chat_message(
     if backend.as_ref().is_some_and(|b| b.source == "anthropic") {
         add_budget(&app, &mut cmd);
     }
-    launch(&app, &runs, tool, id, cmd, parser, Launch::Reply)
+    launch(
+        &app,
+        &runs,
+        tool,
+        id,
+        Launch::Reply,
+        cli_start(tool, cmd, parser),
+    )
 }
 
 /// What `launch` starts: a reply in a known chat, or a new chat, with the Local · API
-/// model it runs on (T-034) so the chat can be found again with the same model.
+/// model it runs on (T-034) so the chat can be found again with the same model. The Hub
+/// kinds (T-035) are Plain chats the hub saves itself.
 enum Launch {
     Reply,
     New(Option<ChatBackend>),
+    HubNew(HubRun),
+    HubReply(HubRun),
+}
+
+/// The Hub chat a run belongs to: its saved id and the source and model it runs on.
+#[derive(Clone)]
+struct HubRun {
+    id: String,
+    source: String,
+    model: String,
+}
+
+/// The start step of a CLI run, for `launch`: spawns the process tree.
+fn cli_start(
+    tool: Tool,
+    cmd: CliCommand,
+    parser: LineParser,
+) -> impl FnOnce() -> Result<RunningTask, String> {
+    move || {
+        process::start(cmd, parser, Limits::default())
+            .map_err(|e| format!("Couldn't start {}: {e}.", tool.label()))
+    }
 }
 
 /// Real API spend in a chat stops at Settings > Job limits' cost limit, as workers do (T-034).
@@ -266,21 +308,25 @@ fn add_budget(app: &AppHandle, cmd: &mut CliCommand) {
     }
 }
 
-/// Starts a planned run, records it as busy for its chat, and forwards its events as
-/// `chat-event`s. For a new chat (`chat_id` empty) the index is rescanned before the final
-/// event goes out, so the chat view's history reload and the sidebar both find the chat.
+/// Starts a run through `start`, records it as busy for its chat, and forwards its events as
+/// `chat-event`s. `start` runs after the chat is marked busy, so a refused second run has no
+/// side effects. For a new chat the index is rescanned before the final event goes out, so
+/// the chat view's history reload and the sidebar both find the chat. A Hub run (T-035) also
+/// announces its chat with a `Started` event, keeps the reply text, saves it on the run's
+/// last event and records its usage.
 fn launch(
     app: &AppHandle,
     runs: &ChatRuns,
     tool: Tool,
     chat_id: String,
-    cmd: CliCommand,
-    parser: LineParser,
     kind: Launch,
+    start: impl FnOnce() -> Result<RunningTask, String>,
 ) -> Result<String, String> {
-    let (new_chat, backend) = match kind {
-        Launch::Reply => (false, None),
-        Launch::New(b) => (true, b),
+    let (new_chat, backend, hub) = match kind {
+        Launch::Reply => (false, None, None),
+        Launch::New(b) => (true, b, None),
+        Launch::HubNew(h) => (true, None, Some(h)),
+        Launch::HubReply(h) => (false, None, Some(h)),
     };
     let run_id = {
         let mut map = runs.runs.lock().unwrap_or_else(|e| e.into_inner());
@@ -300,14 +346,14 @@ fn launch(
         run_id
     };
 
-    let task = match process::start(cmd, parser, Limits::default()) {
+    let task = match start() {
         Ok(task) => task,
         Err(e) => {
             runs.runs
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .remove(&run_id);
-            return Err(format!("Couldn't start {}: {e}.", tool.label()));
+            return Err(e);
         }
     };
     let (events, cancel) = task.into_parts();
@@ -332,8 +378,27 @@ fn launch(
                 .unwrap_or_else(|e| e.into_inner())
                 .remove(&forward_id);
         };
-        let mut created_id: Option<String> = None;
+        // A Hub chat is rescanned after every run, new or reply, as its file just changed.
+        let mut created_id: Option<String> = hub.as_ref().map(|h| h.id.clone());
         let mut held_terminal: Option<ProviderEvent> = None;
+        let mut reply = String::new();
+        // The running usage totals a Hub run's provider has reported so far.
+        let mut seen = crate::providers::Usage {
+            input_tokens: 0,
+            output_tokens: 0,
+            cache_read_tokens: 0,
+        };
+        // A Hub run says which chat it is before anything else; the provider's own
+        // `Started` (no chat id) is dropped.
+        let announce = hub.as_ref().map(|h| ProviderEvent::Started {
+            model: h.model.clone(),
+            session_id: h.id.clone(),
+        });
+        let events = announce.into_iter().chain(
+            events
+                .into_iter()
+                .filter(|e| hub.is_none() || !matches!(e, ProviderEvent::Started { .. })),
+        );
         for event in events {
             if let ProviderEvent::Started { session_id, .. } = &event
                 && new_chat
@@ -359,10 +424,46 @@ fn launch(
                     r.chat_id = session_id.clone();
                 }
             }
+            if let Some(h) = &hub {
+                match &event {
+                    ProviderEvent::TextDelta { text } => reply.push_str(text),
+                    // Providers report running totals: record only what's new since the last.
+                    ProviderEvent::Usage(u) => {
+                        let delta = crate::providers::Usage {
+                            input_tokens: u.input_tokens.saturating_sub(seen.input_tokens),
+                            output_tokens: u.output_tokens.saturating_sub(seen.output_tokens),
+                            cache_read_tokens: u
+                                .cache_read_tokens
+                                .saturating_sub(seen.cache_read_tokens),
+                        };
+                        seen = *u;
+                        if delta.input_tokens + delta.output_tokens + delta.cache_read_tokens > 0 {
+                            record_chat_usage(&app, h, delta);
+                        }
+                    }
+                    _ => {}
+                }
+            }
             // Free the chat as soon as its reply ends, so a quick follow-up isn't refused
             // while the CLI spends its grace period exiting (that tree is still closed).
             let terminal = event.is_terminal();
             if terminal {
+                // The reply (or what the owner saw of it) is saved before the chat is listed.
+                if let Some(h) = &hub {
+                    let text = match &event {
+                        ProviderEvent::Done { response } if !response.trim().is_empty() => {
+                            response.as_str()
+                        }
+                        _ => reply.as_str(),
+                    };
+                    if let Err(e) =
+                        app.state::<ChatsState>()
+                            .hub
+                            .append(&h.id, StoredRole::Assistant, text)
+                    {
+                        eprintln!("central-hub: couldn't save a Hub chat's reply ({e})");
+                    }
+                }
                 free();
                 if let Some(id) = &created_id {
                     let chats = app.state::<ChatsState>();
@@ -401,6 +502,168 @@ fn launch(
         }
     });
     Ok(run_id)
+}
+
+/// Records one usage delta of a Hub run in the ledger so Usage shows chat spend (T-035). The
+/// cost is set only for API-billed sources, as for workers; there's no job id.
+fn record_chat_usage(app: &AppHandle, hub: &HubRun, delta: crate::providers::Usage) {
+    use crate::usage::{UsageEntry, now_ms, pricing};
+    let billing = pricing::billing_for(&hub.source);
+    let cost = (billing == crate::usage::model::BillingKind::ApiBilled)
+        .then(|| pricing::api_cost_usd(&hub.model, delta));
+    let entry =
+        UsageEntry::from_provider_usage(now_ms(), &hub.source, &hub.model, billing, delta, cost);
+    if let Err(e) = app.state::<crate::usage::UsageState>().record(&entry) {
+        eprintln!("central-hub: couldn't record a chat's usage ({e})");
+    }
+}
+
+/// The provider that answers a Plain chat on `source` (T-035). The sources are the picker's;
+/// keys are read by the providers from `store` at send time. Strata's address comes from
+/// `strata connect`, falling back to its default. Called by `start_chat` and `reply_hub`.
+fn plain_provider(
+    source: &str,
+    store: Arc<dyn CredentialStore>,
+) -> Result<Box<dyn Provider>, String> {
+    use crate::providers::openai::{OpenAiApiMode, OpenAiConfig, OpenAiProvider};
+    use crate::providers::{anthropic_api, freellm, ollama, strata};
+    Ok(match source {
+        "ollama" => Box::new(ollama::OllamaProvider::default()),
+        "freellm" => Box::new(freellm::FreeLlmProvider::new(store)),
+        "strata" => {
+            let base = strata::find_strata()
+                .and_then(|bin| {
+                    strata::read_connect(
+                        &bin,
+                        strata::StrataHarness::ClaudeCode,
+                        std::time::Duration::from_secs(15),
+                    )
+                    .ok()
+                })
+                .map(|c| c.base_url)
+                .unwrap_or_else(|| strata::DEFAULT_BASE_URL.to_string());
+            Box::new(strata::StrataProvider::new(
+                format!("{}/v1", base.trim_end_matches('/')),
+                OpenAiApiMode::ChatCompletions,
+            ))
+        }
+        "anthropic" => Box::new(anthropic_api::AnthropicApiProvider::new(store)),
+        "openai" => Box::new(OpenAiProvider::with_config(
+            store,
+            OpenAiConfig {
+                api_mode: OpenAiApiMode::ChatCompletions,
+                ..OpenAiConfig::default()
+            },
+        )),
+        _ => return Err("Pick a model from the list.".into()),
+    })
+}
+
+/// The newest turns of a saved chat whose texts add up to at most `budget` characters, oldest
+/// dropped first (T-035). The newest turn is always kept (its end, if it alone is over the
+/// budget), so one long answer never wipes the whole context. Turns of the same role in a
+/// row (a reply that failed) are joined, and a leading assistant turn is dropped, as some
+/// APIs need turns to alternate starting with the owner. Called by `reply_hub`; the stored
+/// chat is never trimmed.
+fn trim_history(messages: &[StoredMessage], budget: usize) -> Vec<ChatTurn> {
+    let role = |r: StoredRole| match r {
+        StoredRole::User => TurnRole::User,
+        StoredRole::Assistant => TurnRole::Assistant,
+    };
+    let mut used = 0;
+    let mut kept: Vec<ChatTurn> = Vec::new();
+    for m in messages.iter().rev() {
+        let len = m.text.chars().count();
+        if used + len > budget {
+            if kept.is_empty() {
+                let skip = len - budget;
+                kept.push(ChatTurn {
+                    role: role(m.role),
+                    text: m.text.chars().skip(skip).collect(),
+                });
+            }
+            break;
+        }
+        used += len;
+        kept.push(ChatTurn {
+            role: role(m.role),
+            text: m.text.clone(),
+        });
+    }
+    kept.reverse();
+    let mut joined: Vec<ChatTurn> = Vec::with_capacity(kept.len());
+    for t in kept {
+        match joined.last_mut() {
+            Some(prev) if prev.role == t.role => {
+                prev.text.push_str("\n\n");
+                prev.text.push_str(&t.text);
+            }
+            _ => joined.push(t),
+        }
+    }
+    if joined
+        .first()
+        .is_some_and(|t| t.role == TurnRole::Assistant)
+    {
+        joined.remove(0);
+    }
+    joined
+}
+
+/// The request for a Hub reply: an unanswered owner turn left by a failed reply is folded
+/// into this prompt, so the model sees one owner message, as the APIs expect. Called by
+/// `reply_hub`.
+fn hub_request(mut history: Vec<ChatTurn>, prompt: String, model: String) -> TaskRequest {
+    let prompt = match history.last() {
+        Some(t) if t.role == TurnRole::User => {
+            let earlier = history.pop().map(|t| t.text).unwrap_or_default();
+            format!("{earlier}\n\n{prompt}")
+        }
+        _ => prompt,
+    };
+    TaskRequest {
+        prompt,
+        model,
+        history,
+    }
+}
+
+/// A reply in a Hub chat (T-035): the owner's message is saved to the chat file first, so it
+/// survives a crash, then the chat's model answers with the (trimmed) earlier turns.
+fn reply_hub(
+    app: &AppHandle,
+    chats: &ChatsState,
+    runs: &ChatRuns,
+    id: &str,
+    prompt: String,
+) -> Result<String, String> {
+    let stored = chats.hub.load(id)?;
+    if !valid_model(&stored.model) {
+        return Err("This chat's model settings can't be read. Start a new chat.".into());
+    }
+    let provider = plain_provider(&stored.source, Arc::new(WindowsCredentialStore))?;
+    let hub = HubRun {
+        id: id.to_string(),
+        source: stored.source,
+        model: stored.model,
+    };
+    let model = hub.model.clone();
+    launch(
+        app,
+        runs,
+        Tool::Hub,
+        id.to_string(),
+        Launch::HubReply(hub),
+        || {
+            let chat = chats.hub.append(id, StoredRole::User, &prompt)?;
+            let earlier = &chat.messages[..chat.messages.len().saturating_sub(1)];
+            Ok(provider.start(hub_request(
+                trim_history(earlier, HISTORY_BUDGET),
+                prompt,
+                model,
+            )))
+        },
+    )
 }
 
 /// Reads `agy models` once (about 3 s, it asks Antigravity's servers) and keeps the result.
@@ -666,23 +929,15 @@ fn chat_cwd(roots: &Roots, folder: Option<&str>) -> Result<PathBuf, String> {
     }
 }
 
-/// Builds a new chat on a Local · API model (T-034): Claude Code pointed at the source.
-/// The source, model and engine must be ones the picker offers now (`sources` is a fresh
-/// `local_sources`), so nothing from the UI is trusted. Plain chat lands in T-035.
-#[allow(clippy::too_many_arguments)]
-pub fn plan_new_local(
-    roots: &Roots,
-    claude_exe: Option<PathBuf>,
+/// Checks that a new Local · API chat's source, model and engine are ones the picker offers
+/// now (`sources` is a fresh `local_sources`), so nothing from the UI is trusted. Called by
+/// `plan_new_local` and `plan_new_plain`.
+fn check_local(
     sources: &[LocalSource],
     source: &str,
     model: &str,
     engine: Engine,
-    folder: Option<&str>,
-    prompt: &str,
-    mode: PermissionMode,
-    store: &dyn CredentialStore,
-) -> Result<(CliCommand, LineParser, ChatBackend), String> {
-    let cwd = chat_cwd(roots, folder)?;
+) -> Result<(), String> {
     let s = sources
         .iter()
         .find(|s| s.id == source)
@@ -699,8 +954,44 @@ pub fn plan_new_local(
     if !s.engines.contains(&engine) {
         return Err(format!("{} can't run this engine.", s.label));
     }
+    Ok(())
+}
+
+/// Checks a new Plain chat (T-035) and returns the folder to save with it: the picked
+/// folder if it exists, `None` when none was given (the chat is listed as loose). Plain chats
+/// run no tools, so the folder is only where the chat is filed.
+pub fn plan_new_plain(
+    roots: &Roots,
+    sources: &[LocalSource],
+    source: &str,
+    model: &str,
+    folder: Option<&str>,
+) -> Result<Option<String>, String> {
+    check_local(sources, source, model, Engine::Plain)?;
+    let has_folder = folder.is_some_and(|f| !f.trim().is_empty());
+    let cwd = chat_cwd(roots, folder)?;
+    Ok(has_folder.then(|| cwd.to_string_lossy().into_owned()))
+}
+
+/// Builds a new chat on a Local · API model (T-034): Claude Code pointed at the source.
+/// Plain chats (T-035) go through `plan_new_plain` instead.
+#[allow(clippy::too_many_arguments)]
+pub fn plan_new_local(
+    roots: &Roots,
+    claude_exe: Option<PathBuf>,
+    sources: &[LocalSource],
+    source: &str,
+    model: &str,
+    engine: Engine,
+    folder: Option<&str>,
+    prompt: &str,
+    mode: PermissionMode,
+    store: &dyn CredentialStore,
+) -> Result<(CliCommand, LineParser, ChatBackend), String> {
+    let cwd = chat_cwd(roots, folder)?;
+    check_local(sources, source, model, engine)?;
     if engine == Engine::Plain {
-        return Err("Plain chat isn't ready yet. Use Claude Code tools for now.".into());
+        return Err("Plain chat doesn't run through Claude Code.".into());
     }
     let backend = Backend::from_source(source).ok_or("Pick a model from the list.")?;
     let exe = claude_exe
@@ -743,6 +1034,17 @@ pub fn start_chat(
     }
     // A Local · API model (T-034): checked against what the sources list right now.
     if let Some(source) = source {
+        if engine == Some(Engine::Plain) {
+            return start_plain_chat(
+                &app,
+                &chats,
+                &runs,
+                &source,
+                &model,
+                folder.as_deref(),
+                prompt,
+            );
+        }
         let (mut cmd, parser, backend) = plan_new_local(
             &chats.roots,
             find_claude(&chats.roots.home),
@@ -763,9 +1065,8 @@ pub fn start_chat(
             &runs,
             Tool::ClaudeCode,
             String::new(),
-            cmd,
-            parser,
             Launch::New(Some(backend)),
+            cli_start(Tool::ClaudeCode, cmd, parser),
         );
     }
     let agy = if tool == Tool::Antigravity {
@@ -792,10 +1093,45 @@ pub fn start_chat(
         &runs,
         tool,
         String::new(),
-        cmd,
-        parser,
         Launch::New(None),
+        cli_start(tool, cmd, parser),
     )
+}
+
+/// Starts a new Plain chat (T-035): checks the source, model and engine against what the
+/// sources list now, saves the chat with the owner's first message, and starts the model.
+/// The chat's `Started` event carries its Hub id, which the chat view adopts.
+fn start_plain_chat(
+    app: &AppHandle,
+    chats: &ChatsState,
+    runs: &ChatRuns,
+    source: &str,
+    model: &str,
+    folder: Option<&str>,
+    prompt: String,
+) -> Result<String, String> {
+    let folder = plan_new_plain(
+        &chats.roots,
+        &current_local_sources(&chats.roots),
+        source,
+        model,
+        folder,
+    )?;
+    let provider = plain_provider(source, Arc::new(WindowsCredentialStore))?;
+    let chat = chats.hub.create(folder, source, model, &prompt)?;
+    let hub = HubRun {
+        id: chat.id.clone(),
+        source: source.to_string(),
+        model: model.to_string(),
+    };
+    let model = model.to_string();
+    launch(app, runs, Tool::Hub, chat.id, Launch::HubNew(hub), || {
+        Ok(provider.start(TaskRequest {
+            prompt,
+            model,
+            history: Vec::new(),
+        }))
+    })
 }
 
 /// Stops a run and everything it started. A run that already ended is not an error.
@@ -1126,6 +1462,124 @@ mod tests {
         ] {
             assert!(!valid_id(bad), "{bad}");
         }
+    }
+
+    fn stored(role: StoredRole, text: &str) -> StoredMessage {
+        StoredMessage {
+            role,
+            text: text.into(),
+        }
+    }
+
+    #[test]
+    fn history_keeps_the_newest_turns_within_the_budget() {
+        let chat = [
+            stored(StoredRole::User, "aaaa"),
+            stored(StoredRole::Assistant, "bbbb"),
+            stored(StoredRole::User, "cccc"),
+            stored(StoredRole::Assistant, "dddd"),
+        ];
+        let texts = |h: Vec<ChatTurn>| -> Vec<String> { h.into_iter().map(|t| t.text).collect() };
+        assert_eq!(
+            texts(trim_history(&chat, 100)),
+            ["aaaa", "bbbb", "cccc", "dddd"]
+        );
+        // 12 characters fit the newest three; the leading assistant turn is then dropped.
+        assert_eq!(texts(trim_history(&chat, 12)), ["cccc", "dddd"]);
+        // Only "dddd" fits in 7, and it is an assistant turn, so nothing is sent.
+        assert_eq!(texts(trim_history(&chat, 7)), Vec::<String>::new());
+        assert_eq!(trim_history(&chat, 0), Vec::new());
+        assert_eq!(trim_history(&chat[2..], 8)[0].role, TurnRole::User);
+    }
+
+    #[test]
+    fn a_long_last_turn_keeps_its_end_and_failed_replies_fold_into_the_prompt() {
+        let long = "x".repeat(50) + "END";
+        let chat = [
+            stored(StoredRole::User, "question"),
+            stored(StoredRole::Assistant, &long),
+        ];
+        // The newest turn alone is over the budget: its end is kept, not nothing.
+        let h = trim_history(&[stored(StoredRole::User, &long)], 10);
+        assert_eq!(h.len(), 1);
+        assert!(h[0].text.ends_with("END") && h[0].text.chars().count() == 10);
+        assert_eq!(
+            trim_history(&chat, 10),
+            Vec::new(),
+            "a lone assistant end is dropped"
+        );
+        // A reply that failed leaves two owner turns in a row: they're joined, and the
+        // unanswered one goes into the new prompt so turns alternate.
+        let failed = [
+            stored(StoredRole::User, "one"),
+            stored(StoredRole::Assistant, "ok"),
+            stored(StoredRole::User, "two"),
+            stored(StoredRole::User, "three"),
+        ];
+        let h = trim_history(&failed, 1000);
+        assert_eq!(h.len(), 3);
+        assert_eq!(h[2].text, "two\n\nthree");
+        let req = hub_request(h, "four".into(), "m".into());
+        assert_eq!(req.history.len(), 2);
+        assert_eq!(req.prompt, "two\n\nthree\n\nfour");
+        assert_eq!(req.history.last().unwrap().role, TurnRole::Assistant);
+    }
+
+    #[test]
+    fn plain_chats_check_source_model_engine_and_folder() {
+        let home = tempfile::tempdir().unwrap();
+        let roots = Roots::new(home.path().to_path_buf());
+        let mut tools_only = ollama_source();
+        tools_only.id = "strata".into();
+        tools_only.engines = vec![Engine::ClaudeCode];
+        let sources = vec![ollama_source(), tools_only];
+        let plan = |source: &str, model: &str, folder: Option<&str>| {
+            plan_new_plain(&roots, &sources, source, model, folder)
+        };
+        let m = "qwen38-27b-64k:latest";
+        assert!(
+            plan("openai", m, None)
+                .unwrap_err()
+                .contains("Pick a model")
+        );
+        assert!(
+            plan("ollama", "--bad", None)
+                .unwrap_err()
+                .contains("doesn't list")
+        );
+        assert!(
+            plan("strata", m, None)
+                .unwrap_err()
+                .contains("can't run this engine")
+        );
+        assert_eq!(plan("ollama", m, None).unwrap(), None);
+        assert_eq!(plan("ollama", m, Some("  ")).unwrap(), None);
+        assert!(
+            plan("ollama", m, Some("C:\\no\\such\\folder"))
+                .unwrap_err()
+                .contains("folder")
+        );
+        let dir = home.path().to_string_lossy().into_owned();
+        assert_eq!(plan("ollama", m, Some(&dir)).unwrap(), Some(dir));
+    }
+
+    #[test]
+    fn each_source_gets_its_own_plain_provider() {
+        let store = || -> Arc<dyn CredentialStore> { Arc::new(MemoryCredentialStore::new()) };
+        for (source, name) in [
+            ("ollama", "ollama"),
+            ("freellm", "freellm"),
+            ("anthropic", "anthropic"),
+            ("openai", "openai"),
+        ] {
+            let p = plain_provider(source, store()).unwrap();
+            assert!(
+                p.name().to_ascii_lowercase().contains(name),
+                "{source} -> {}",
+                p.name()
+            );
+        }
+        assert!(plain_provider("nope", store()).is_err());
     }
 
     #[test]

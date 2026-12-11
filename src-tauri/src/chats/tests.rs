@@ -991,3 +991,43 @@ fn real_agy_history() {
         }
     }
 }
+
+#[test]
+fn hub_chats_are_listed_tagged_and_readable() {
+    let h = home();
+    let data = tempfile::tempdir().unwrap();
+    let state = ChatsState::new(Roots::new(h.path().to_path_buf()), data.path());
+    let chat = state
+        .hub
+        .create(
+            Some(CWD.to_string()),
+            "ollama",
+            "qwen3:8b:latest",
+            "What is Rust?",
+        )
+        .unwrap();
+    state
+        .hub
+        .append(&chat.id, super::hub::StoredRole::Assistant, "A language.")
+        .unwrap();
+    fs::write(data.path().join("hub-chats").join("broken.json"), b"nope").unwrap();
+
+    let idx = state.list();
+    assert_eq!(idx.folders.len(), 1);
+    let group = &idx.folders[0].tools[0];
+    assert_eq!(group.tool, Tool::Hub);
+    assert_eq!(group.chats[0].title, "What is Rust?");
+    assert_eq!(idx.via[&chat.id], "qwen3:8b via Ollama");
+    assert_eq!(
+        idx.warnings,
+        ["A hub chat file couldn't be read: broken.json"]
+    );
+
+    let t = state.transcript(Tool::Hub, &chat.id).unwrap();
+    assert!(t.history_available && t.can_continue && !t.truncated);
+    assert_eq!(
+        t.messages.iter().map(|m| m.role).collect::<Vec<_>>(),
+        [Role::User, Role::Assistant]
+    );
+    assert!(can_continue(&state.roots, Tool::Hub, &chat.id));
+}

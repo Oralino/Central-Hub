@@ -14,6 +14,8 @@ pub enum Tool {
     Antigravity,
     Codex,
     ClaudeAi,
+    /// The hub's own Plain chats (T-035); never an extension owner.
+    Hub,
 }
 
 impl Tool {
@@ -24,6 +26,7 @@ impl Tool {
             Tool::Antigravity => "Antigravity",
             Tool::Codex => "Codex",
             Tool::ClaudeAi => "claude.ai",
+            Tool::Hub => "Hub",
         }
     }
 
@@ -34,6 +37,7 @@ impl Tool {
             Tool::Antigravity => "antigravity",
             Tool::Codex => "codex",
             Tool::ClaudeAi => "claudeAi",
+            Tool::Hub => "hub",
         }
     }
 }

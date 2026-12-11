@@ -65,6 +65,7 @@ impl WorkerLauncher for WorktreeMockLauncher {
         Ok(self.mock.start(TaskRequest {
             prompt: ctx.prompt,
             model: ctx.model,
+            history: Vec::new(),
         }))
     }
 }
@@ -652,6 +653,7 @@ fn worker_mcp_config_is_created_for_shared_server_and_deleted_on_finish() {
             Ok(mock.start(TaskRequest {
                 prompt: ctx.prompt,
                 model: ctx.model,
+                history: Vec::new(),
             }))
         }
     }
