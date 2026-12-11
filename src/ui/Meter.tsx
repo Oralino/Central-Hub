@@ -5,11 +5,14 @@ export function Meter({
   max,
   label,
   format,
+  ariaLabel,
 }: {
   value: number;
   max: number;
   label?: string;
   format?: (v: number, max: number) => string;
+  /** Names the bar when its text sits elsewhere (no label or format given) */
+  ariaLabel?: string;
 }) {
   const pct = max > 0 ? Math.min(100, (value / max) * 100) : 0;
   const tone = pct >= 100 ? "danger" : pct >= 80 ? "warning" : "text";
@@ -27,7 +30,7 @@ export function Meter({
       )}
       <div
         role="meter"
-        aria-label={label}
+        aria-label={label ?? ariaLabel}
         aria-valuemin={0}
         aria-valuemax={max}
         aria-valuenow={value}

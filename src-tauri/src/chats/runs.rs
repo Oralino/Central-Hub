@@ -328,6 +328,16 @@ fn launch(
         Launch::HubNew(h) => (true, None, Some(h)),
         Launch::HubReply(h) => (false, None, Some(h)),
     };
+    // A reply on Strata keeps the model the hub started from its idle stop (T-038).
+    let on_strata = hub.as_ref().is_some_and(|h| h.source == "strata")
+        || backend.as_ref().is_some_and(|b| b.source == "strata")
+        || (!new_chat
+            && hub.is_none()
+            && app
+                .state::<ChatsState>()
+                .backends
+                .get(&chat_id)
+                .is_some_and(|b| b.source == "strata"));
     let run_id = {
         let mut map = runs.runs.lock().unwrap_or_else(|e| e.into_inner());
         if !new_chat && map.values().any(|r| r.tool == tool && r.chat_id == chat_id) {
@@ -371,6 +381,9 @@ fn launch(
     let app = app.clone();
     let forward_id = run_id.clone();
     std::thread::spawn(move || {
+        // Held for the whole run, so the idle stop never ends a model mid-reply (T-038).
+        let _strata_use =
+            on_strata.then(|| crate::providers::strata_runtime::StrataUse::new(app.clone()));
         let free = || {
             app.state::<ChatRuns>()
                 .runs

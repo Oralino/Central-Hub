@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../chats/client";
 import type { ChatTool, Effort, Engine, LocalSourceId, ModelCatalog, ModelFamily } from "../chats/api";
-import { Menu, MenuButton, MenuGroup, MenuItem, MenuNote, MenuSeparator } from "../ui";
+import { Menu, MenuButton, MenuGroup, MenuItem, MenuNote, MenuSeparator, useMenuClose } from "../ui";
+import { StrataLoadDialog } from "../strata/StrataLoadDialog";
+import { StrataRows } from "../strata/StrataRows";
+import { useStrata } from "../strata/useStrata";
 
 // New-chat pickers (T-011, mockup approved 2026-12-10): model grouped by how it's paid
 // for, thinking level, and folder. Used by ChatView's composer when no chat is open; the
@@ -184,6 +187,13 @@ export function NewChatControls({
   source,
   engine,
 }: ReturnType<typeof useNewChatPicks>) {
+  // Strata's installed models and their runs live here, not in the menu, which unmounts when
+  // it closes (T-038). A model turning ready re-reads the catalog so it becomes pickable.
+  const strata = useStrata(() => {
+    catalogCache = null;
+    reloadCatalog();
+  });
+  const [loadFor, setLoadFor] = useState<string | null>(null);
   const modelLabel = family
     ? !picks.source && picks.tool === "antigravity" && family.id.startsWith("claude")
       ? `${family.label} · Antigravity`
@@ -213,6 +223,7 @@ export function NewChatControls({
         width={288}
         onOpen={() => {
           if (!catalog || catalog.antigravityError || localStale(catalog)) reloadCatalog();
+          strata.refresh();
         }}
         trigger={(trigger) => (
           <MenuButton trigger={trigger} icon="sparkle" aria-label={`Model: ${modelLabel}`}>
@@ -269,7 +280,9 @@ export function NewChatControls({
             >
               {catalog.local.map((s) => (
                 <div key={s.id} role="group" aria-label={s.label}>
-                  <MenuNote>{s.note ? `${s.label}: ${s.note}` : s.label}</MenuNote>
+                  <MenuNote>
+                    {s.note && !(s.id === "strata" && strata.models.length > 0) ? `${s.label}: ${s.note}` : s.label}
+                  </MenuNote>
                   {s.models.map((f) => (
                     <MenuItem
                       key={f.id}
@@ -280,6 +293,9 @@ export function NewChatControls({
                       {f.label}
                     </MenuItem>
                   ))}
+                  {s.id === "strata" && (
+                    <StartRows strata={strata} served={s.models} onStart={(id) => setLoadFor(id)} />
+                  )}
                 </div>
               ))}
             </MenuGroup>
@@ -288,6 +304,7 @@ export function NewChatControls({
           <MenuNote>{catalogError ?? "Reading the model list…"}</MenuNote>
         )}
       </Menu>
+      {loadFor && <StrataLoadDialog models={strata.models} initialId={loadFor} onClose={() => setLoadFor(null)} />}
       {source && engine && (
         <Menu
           label="Engine"
@@ -341,6 +358,31 @@ export function NewChatControls({
         </Menu>
       )}
     </>
+  );
+}
+
+/** The Strata rows inside the menu; Start closes the menu first, so only the dialog floats. */
+function StartRows({
+  strata,
+  served,
+  onStart,
+}: {
+  strata: ReturnType<typeof useStrata>;
+  served: ModelFamily[];
+  onStart: (id: string) => void;
+}) {
+  const closeMenu = useMenuClose();
+  return (
+    <StrataRows
+      models={strata.models}
+      runs={strata.runs}
+      served={served}
+      idleMinutes={strata.idleMinutes}
+      onStart={(id) => {
+        closeMenu();
+        onStart(id);
+      }}
+    />
   );
 }
 

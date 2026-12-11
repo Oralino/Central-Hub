@@ -137,3 +137,20 @@ Add a section when a ticket closes with a decision worth explaining.
 **Likely questions.**
 - *Where are my Plain chats?* In the app data folder's `hub-chats`, one JSON file each. Copy them to back them up.
 - *Why does a chat show under "Hub" and not under Ollama?* The group is who owns the chat (the hub); the tag says which model it runs on.
+
+## "This computer" card (T-039)
+**What it's for.** Before picking or starting a local model, the owner sees whether it fits: the graphics card and RAM free right now, and what the picked model needs. It sits at the top of the context panel only for Ollama and Strata models, the ones that load on this PC.
+
+**How it connects.** `App` decides which model the card is about: an open chat's own (parsed from its sidebar tag, `localModelOf`), or the new-chat picker's choice, which `ChatView` passes up through `onPickedLocal`. The card calls two core commands in `system.rs`: `system_memory` every 2 s, and `model_memory_need` once per model.
+
+**Decisions.**
+- *`nvidia-smi` over NVML or DXGI:* it ships with the NVIDIA driver, needs no new dependency, and answers in about 120 ms. NVML would mean loading `nvml.dll` by hand. DXGI's budget figures aren't "free" in the same sense. The cost is one short process every 2 s, run in a Job Object like every other child process, and only while the card is on screen.
+- *Poll only while shown:* the panel hides below 1200 px and the window can be minimized, so the hook checks `matchMedia` and `visibilitychange` and stops the timer. Nothing runs in the core between calls.
+- *Strata's need is the model files added up:* `strata models inspect` has no memory estimate. The sum of the distinct files the run config loads matches Strata's own "Needs 32 GB of memory". Strata splits that between graphics memory and RAM, so the hub compares it with both, free. If any file can't be read the figure is dropped rather than shown too low.
+- *Ollama's need is the model file:* `/api/tags` gives it, so the card says "for its weights"; the conversation's memory comes on top.
+- *Used-memory bars:* the shared `Meter` fills with what's in use and turns amber past 80%, the same as every other bar in the hub. The free amount is the large number above each bar.
+
+**Questions a reviewer may ask.**
+- *Why GiB but "GB"?* Windows and Task Manager label GiB as "GB". Every figure on the card uses the same unit, so they compare directly.
+- *What if there's no NVIDIA card?* `nvidia-smi` fails, the card says the graphics card's memory can't be read, and shows RAM only. An Ollama model then says the hub can't tell if it fits.
+- *Why does a Strata model only show the card once Strata serves it?* The picker lists Strata models only while Strata serves one. T-038 lists installed models and lifts that limit.

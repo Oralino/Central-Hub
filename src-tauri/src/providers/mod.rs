@@ -13,6 +13,7 @@ pub mod ollama;
 pub mod openai;
 pub mod process;
 pub mod strata;
+pub mod strata_runtime;
 
 pub use credentials::{delete_provider_key, set_provider_key};
 
