@@ -4,6 +4,8 @@ Owns: how Central Hub looks: layout, colour, type, components and states. What e
 
 Status: **v2 "Telemetry", proposed in T-021 (2026-12-11), pending owner approval.** v1 was approved on 2026-12-09 from mockups v3 (chat-first with project folders) and the missing-instructions panel (T-002). v2 keeps v1's structure and screen behaviour (Layout and Screens below) and replaces the look: direction, tokens, type, icons and components. Nothing in `src/` changes until the owner approves; the migration is follow-up work in T-021. Any UI change that departs from this file gets a mockup shown to the owner first.
 
+Writing UI? Start with [UI-RULES.md](UI-RULES.md); components are in [COMPONENTS.md](COMPONENTS.md), the build plan in [IMPLEMENTATION.md](IMPLEMENTATION.md), reference screens in [mockups/](mockups/), and the index of design docs in [README.md](README.md).
+
 Brand kit (in this folder): [brand/BRAND.md](brand/BRAND.md) is the full brand book (logo, colour, type, icons, charts, voice, accessibility, do and don't); [brand/tokens.json](brand/tokens.json) holds every token for both themes; [brand/components.css](brand/components.css) is the reference CSS for the base components (`ch-` classes); `brand/logo/`, `brand/icons/` and `brand/providers/` hold the SVGs.
 
 ## Direction

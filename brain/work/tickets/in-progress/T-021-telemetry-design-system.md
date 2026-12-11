@@ -16,12 +16,15 @@ The UI works but looks generic, and the base components are plain: 88 `<button>`
 - Rejected: keeping Segoe UI (too close to stock Windows for the look), blue primary buttons (clash with "running").
 
 ## Plan
-1. This PR: DESIGN.md v2 and the brand kit in `brain/design/brand/` (BRAND.md, tokens.json, components.css, logo, icons, provider glyphs). No code changes. Mockups of every screen and the live design system are shared with the owner for review.
+1. This PR, docs and assets only:
+   - DESIGN.md v2 and the brand kit in `brain/design/brand/`: BRAND.md, tokens.json, the generated tokens.css, components.css, logo, icons and provider logos.
+   - Guides so that every later UI change, mostly written by agents, follows the system: UI-RULES.md, COMPONENTS.md (26 components with images and props), IMPLEMENTATION.md (migration plan) and UI-REVIEW-CHECKLIST.md.
+   - Reference screenshots in `mockups/`, an index in `brain/design/README.md`, a UI section in CLAUDE.md, and AGENTS.md for non-Claude agents.
 2. After approval: tokens into `src/styles.css` (`@theme`), fonts bundled, `color-scheme`, shared components in `src/ui/` with an icon component, then screens migrated one PR at a time (sidebar and chat, jobs, roster, usage, extensions, settings).
 3. Separate fix: chat titles in the sidebar can show a `<wake reason=…` system prefix; `chats/claude.rs` should strip it like the other wrapper tags.
 
 ## Changes
-Branch `claude/project-thread-tnytok`. Files: `brain/design/DESIGN.md`, `brain/design/brand/**`, this ticket, `brain/work/TASKS.md`.
+Branch `claude/project-thread-tnytok`. Files: `brain/design/**`, `CLAUDE.md` (UI section and documents table), `AGENTS.md` (new), this ticket, `brain/work/TASKS.md`.
 
 ## Verification
 Contrast checked for every text ink on its surface in both themes (WCAG AA). Provider palette run through a colour-vision check (lightness band, chroma floor, protan/deutan/tritan separation) on the dark card surface and on white. Components rendered and looked at in dark.
