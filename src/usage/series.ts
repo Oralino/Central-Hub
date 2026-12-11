@@ -1,5 +1,5 @@
 // Groups the ledger's 15-minute buckets (UTC) into what the Usage charts show, in the PC's
-// local time (T-041): token bars per hour (Today), per day (7 and 30 days, and All up to 60
+// local time (T-042): token bars per hour (Today), per day (7 and 30 days, and All up to 60
 // days) or per week (longer All ranges), and a weekday x hour heatmap of total tokens.
 import type { TokenBucket } from "../ui";
 import type { UsageBucket, UsagePeriod } from "./api";

@@ -198,7 +198,7 @@ pub fn get_usage_summary(
     state.summarize_local(period, today_start_ms)
 }
 
-/// Returns input and output tokens per 15-minute bucket for the period (T-041). The UI groups
+/// Returns input and output tokens per 15-minute bucket for the period (T-042). The UI groups
 /// them into local hours and days; 15 minutes keeps half- and quarter-hour time zones exact.
 #[tauri::command(async)]
 pub fn get_usage_series(

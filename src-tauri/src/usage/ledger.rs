@@ -306,7 +306,7 @@ impl UsageLedger {
         .map_err(|e| format!("query chat totals: {e}"))
     }
 
-    /// Token totals per time bucket since `since_ms`, oldest first, for the Usage charts (T-041).
+    /// Token totals per time bucket since `since_ms`, oldest first, for the Usage charts (T-042).
     /// Buckets start at multiples of `bucket_ms` since the epoch; empty buckets are left out.
     pub fn series(&self, since_ms: u64, bucket_ms: u64) -> Result<Vec<UsageBucket>, String> {
         let bucket = i64::try_from(bucket_ms.max(1)).unwrap_or(i64::MAX);

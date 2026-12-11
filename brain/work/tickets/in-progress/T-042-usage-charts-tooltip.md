@@ -1,4 +1,4 @@
-# T-041: Usage charts (token bars, heatmap) and the Tooltip component
+# T-042: Usage charts (token bars, heatmap) and the Tooltip component
 
 - **Type:** feature
 - **Status:** in progress
@@ -18,11 +18,11 @@ The Telemetry redesign (T-021) left three pieces of DESIGN.md v2 unbuilt: the To
 - **Rejected:** a heat value of "agent runs" as in the mockup's caption: the ledger records usage deltas, not runs, so tokens are the honest measure. Hourly buckets from the core: wrong by 30 or 45 minutes in some time zones.
 
 ## Changes
-Branch `claude/project-thread-tovq0o`.
+Branch `claude/project-thread-tovq0o`, PR #22. Renumbered from T-041 after another T-041 (Load switch, PR #23) merged first; the first four commits still say T-041.
 - Core: `src-tauri/src/usage/ledger.rs` (`series`, `summarize_since`, public `period_start_ms` with the local day start), `usage/model.rs` (`UsageBucket`), `usage/mod.rs` (`get_usage_series`, `todayStartMs` on `get_usage_summary`, `SERIES_BUCKET_MS`), `usage/tests.rs`, `lib.rs`.
 - UI: `src/ui/Tooltip.tsx`, `TokenBars.tsx`, `Heatmap.tsx` (new), `src/ui/Button.tsx`, `src/ui/index.ts`, `src/usage/series.ts` (new), `src/usage/UsageView.tsx`, `src/usage/api.ts`, `src/usage/devMock.ts`, `src/lib/format.ts`.
 - Docs: `brain/design/COMPONENTS.md` (Button, Tooltip, TokenBars, Heatmap), `brain/design/DESIGN.md` (Usage), `brain/engineering/ARCHITECTURE.md`.
-- Screenshots: `T-041-shots/` (dev UI with mock data).
+- Screenshots: `brain/work/tickets/shots/T-042/` (dev UI with mock data).
 
 ## Verification
 - `cargo test usage::`: 20 passed, including `series_sums_tokens_per_bucket_oldest_first` and `today_starts_at_local_midnight_when_the_ui_sends_it`. `cargo fmt --check` clean.

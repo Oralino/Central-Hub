@@ -153,7 +153,7 @@ Preset picker and Add agent at the top. A table, one row per agent: role, provid
 
 ### Usage
 Period picker; tiles for tokens, API cost, and plan quota (per provider, as %); horizontal bars of tokens by provider in provider colours, with the amount and how it's paid (plan, quota, $ cost, local) on the right. Plan usage and billed cost are never added into one number.
-- **Activity (T-041, mockup `06-usage`)**: below the tiles, two sections side by side (stacked under 1280px). Left, TokenBars: "Tokens by hour" for Today, "by day" for 7 and 30 days and for All up to 60 days, "by week" beyond; meta "N of M days with agents · X per active day". Right, "When they work": a Heatmap of input plus output tokens by weekday (Monday first) and local hour over the same period, with "Busiest: <day> <hour> · <tokens>" below. The Total tokens tile carries a Sparkline of the same bars.
+- **Activity (T-042, mockup `06-usage`)**: below the tiles, two sections side by side (stacked under 1280px). Left, TokenBars: "Tokens by hour" for Today, "by day" for 7 and 30 days and for All up to 60 days, "by week" beyond; meta "N of M days with agents · X per active day". Right, "When they work": a Heatmap of input plus output tokens by weekday (Monday first) and local hour over the same period, with "Busiest: <day> <hour> · <tokens>" below. The Total tokens tile carries a Sparkline of the same bars.
 - Times are the PC's local time: "Today" starts at local midnight (the UI sends it to the core), and the core returns 15-minute buckets that the UI groups into local hours and days.
 
 ### Settings (pop-up, T-027, mockup approved by the owner 2026-12-11)

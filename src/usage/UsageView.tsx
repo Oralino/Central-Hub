@@ -1,6 +1,6 @@
 // Usage tab (T-015): token totals, API-billed spend, account quota meters, and
 // per-provider horizontal bars. Plan, quota, local, and API-billed usage are never combined.
-// T-041 adds tokens over time (TokenBars) and when the agents work (Heatmap).
+// T-042 adds tokens over time (TokenBars) and when the agents work (Heatmap).
 import { useLatestRequest } from "../components/useLatestRequest";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type {

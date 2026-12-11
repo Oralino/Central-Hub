@@ -172,7 +172,7 @@ pub struct ProviderUsageSummary {
     pub cost_usd: Option<f64>,
 }
 
-/// Token totals for one time bucket of the Usage charts (T-041).
+/// Token totals for one time bucket of the Usage charts (T-042).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UsageBucket {

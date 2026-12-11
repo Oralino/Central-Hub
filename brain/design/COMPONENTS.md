@@ -361,7 +361,7 @@ type CalloutProps = { tone: "danger" | "warning" | "success" | "info"; icon?: Ic
 
 A small floating label for a chart value or a disabled control's reason.
 
-Shows after 400ms on hover or at once on keyboard focus; chart values use a short delay (60ms). Sits above its trigger and flips below when there's no room; rendered in a portal so scroll areas never clip it; Esc or a scroll closes it. The trigger gets `aria-describedby` while it's open. Chart tooltips list the time first in `--text-muted` (`TooltipTitle`), then each series with its swatch, name and value in mono (`TooltipRow`). Text in tooltips wears text tokens; only the swatch carries the series colour. Built in `src/ui/Tooltip.tsx` (T-041).
+Shows after 400ms on hover or at once on keyboard focus; chart values use a short delay (60ms). Sits above its trigger and flips below when there's no room; rendered in a portal so scroll areas never clip it; Esc or a scroll closes it. The trigger gets `aria-describedby` while it's open. Chart tooltips list the time first in `--text-muted` (`TooltipTitle`), then each series with its swatch, name and value in mono (`TooltipRow`). Text in tooltips wears text tokens; only the swatch carries the series colour. Built in `src/ui/Tooltip.tsx` (T-042).
 
 #### Props
 ```ts
@@ -443,7 +443,7 @@ Tokens over time as a mirrored bar chart: input rises above the baseline, output
 - Each column has a full-height hover target and a Tooltip with the hour, input and output.
 - A legend sits above the chart (`TokenBarsLegend`). Pair it with a Segmented range control (24h, 7d, 30d).
 - Input and output each have their own scale (input is often 100x output); the y axis shows both maxima, half the input maximum and 0 at the baseline. The x axis labels the first, middle and last columns only.
-- Columns are tab stops with an `aria-label` that reads the values, so the chart works from the keyboard. Built in `src/ui/TokenBars.tsx` (T-041).
+- Columns are tab stops with an `aria-label` that reads the values, so the chart works from the keyboard. Built in `src/ui/TokenBars.tsx` (T-042).
 
 #### Props
 ```ts
@@ -463,7 +463,7 @@ Agent activity by weekday and hour, in five steps of one grey ramp.
 ```ts
 type HeatmapProps = { values: number[][] /* 7 rows x 24 hours, raw */; rowLabels: string[]; rowNames: string[]; formatValue: (v: number) => string; label: string /* aria */ }
 ```
-Steps come from the largest value (`heatStep`): 0 is no activity, then 1 to 4 by quarters. Cells are hover targets but not tab stops (168 would bury the page), so the screen states the busiest hour in text beside the chart. Built in `src/ui/Heatmap.tsx` (T-041).
+Steps come from the largest value (`heatStep`): 0 is no activity, then 1 to 4 by quarters. Cells are hover targets but not tab stops (168 would bury the page), so the screen states the busiest hour in text beside the chart. Built in `src/ui/Heatmap.tsx` (T-042).
 
 ### Timeline
 

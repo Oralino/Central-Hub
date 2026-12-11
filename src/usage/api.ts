@@ -62,7 +62,7 @@ export interface ProviderQuota {
   asOfMs: number | null;
 }
 
-/** One 15-minute bucket of the Usage charts (T-041); `startMs` is UTC. */
+/** One 15-minute bucket of the Usage charts (T-042); `startMs` is UTC. */
 export interface UsageBucket {
   startMs: number;
   inputTokens: number;
