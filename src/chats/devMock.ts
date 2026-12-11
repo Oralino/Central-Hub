@@ -11,6 +11,7 @@ import type {
   ProviderEvent,
   Transcript,
 } from "./api";
+import { withVia } from "./api";
 
 const pause = <T>(v: T, ms = 120) => new Promise<T>((r) => setTimeout(() => r(v), ms));
 const now = Date.now();
@@ -81,9 +82,10 @@ const index: ChatIndex = {
     { tool: "codex", installed: false, chats: 0 },
   ],
   warnings: [],
+  via: { "claudeCode-0": "qwen38-27b-64k via Ollama" },
 };
 
-export const listChats = () => pause(index);
+export const listChats = () => pause(withVia(index));
 
 export const loadTranscript = (tool: ChatTool, id: string): Promise<Transcript> => {
   const all = [...index.folders.flatMap((f) => f.tools.flatMap((t) => t.chats)), ...index.loose];
@@ -197,7 +199,8 @@ export const listModels = (): Promise<ModelCatalog> =>
             { id: "llama3.1:8b", label: "llama3.1:8b", efforts: [] },
           ],
           note: null,
-          engines: ["claudeCode", "plain"],
+          engines: ["plain"],
+          toolsNote: "Coming soon for Ollama models.",
         },
         {
           id: "strata",
@@ -206,6 +209,7 @@ export const listModels = (): Promise<ModelCatalog> =>
           models: [],
           note: "Strata isn't running.",
           engines: ["claudeCode", "plain"],
+          toolsNote: null,
         },
         {
           id: "freellm",
@@ -214,6 +218,7 @@ export const listModels = (): Promise<ModelCatalog> =>
           models: [{ id: "auto", label: "auto", efforts: [] }],
           note: null,
           engines: ["claudeCode", "plain"],
+          toolsNote: null,
         },
         {
           id: "anthropic",
@@ -222,6 +227,7 @@ export const listModels = (): Promise<ModelCatalog> =>
           models: [{ id: "claude-sonnet-5-5", label: "claude-sonnet-5-5", efforts: [] }],
           note: null,
           engines: ["claudeCode", "plain"],
+          toolsNote: null,
         },
         {
           id: "openai",
@@ -230,6 +236,7 @@ export const listModels = (): Promise<ModelCatalog> =>
           models: [],
           note: "No key saved. Add one in Settings > Providers.",
           engines: ["plain"],
+          toolsNote: "Claude Code can't use OpenAI's API.",
         },
       ],
     },

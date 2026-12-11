@@ -305,7 +305,7 @@ export function NewChatControls({
             description={
               source.engines.includes("claudeCode")
                 ? "Reads, edits and runs commands in the folder"
-                : `Not available for ${source.label}: Claude Code can't use its API`
+                : (source.toolsNote ?? `Not available for ${source.label}.`)
             }
             disabled={!source.engines.includes("claudeCode")}
             onSelect={() => setPicks((p) => ({ ...p, engine: "claudeCode" }))}

@@ -321,11 +321,13 @@ function ChatList({
             <button
               onClick={() => onSelect(c)}
               aria-current={sel ? "true" : undefined}
-              title={`${c.title} · ${TOOL_NAME[c.tool]}${c.updatedMs > 0 ? ` · ${new Date(c.updatedMs).toLocaleString()}` : ""}`}
+              title={`${c.title} · ${c.via ?? TOOL_NAME[c.tool]}${c.updatedMs > 0 ? ` · ${new Date(c.updatedMs).toLocaleString()}` : ""}`}
               className={`flex h-7 w-full items-center gap-2 rounded-md pr-1.5 ${indent} text-left ${sel ? "bg-surface-raised text-text" : "text-text-tertiary hover:bg-surface-raised hover:text-text"}`}
             >
               {showDot && <ProviderMark provider={c.tool} size="sm" />}
               <span className="truncate">{c.title}</span>
+              {/* T-034: the Local · API model a Claude Code chat runs on, as in the mockup */}
+              {c.via && <span className="min-w-0 shrink truncate text-[11px] text-text-muted">· {c.via}</span>}
               {running.has(chatKey(c)) && (
                 <span role="img" aria-label="Running" title="Running" className="ml-auto flex">
                   <StatusDot status="running" />

@@ -10,6 +10,8 @@ import {
   type ChatSummary,
   type ChatTool,
   type Effort,
+  type Engine,
+  type LocalSourceId,
   type PermissionMode,
   type ProviderEvent,
 } from "./api";
@@ -131,9 +133,12 @@ export function startNewChat(
   folder: string | null,
   prompt: string,
   mode: PermissionMode,
+  /** A Local · API model (T-034): the chat runs in Claude Code pointed at that source. */
+  local: { source: LocalSourceId; engine: Engine } | null = null,
 ): string {
   const key = `new:${++nextNew}`;
   const title = prompt.trim().split(/\s+/).join(" ").slice(0, 60);
+  if (local) tool = "claudeCode";
   pending.set(key, { tool, folder, title, mode });
   update(key, () => ({
     items: [{ kind: "user", text: prompt }],
@@ -147,7 +152,16 @@ export function startNewChat(
         throw e;
       });
       await listening;
-      const id = await api.startChat(tool, model, effort, folder, prompt, mode);
+      const id = await api.startChat(
+        tool,
+        model,
+        effort,
+        folder,
+        prompt,
+        mode,
+        local?.source ?? null,
+        local?.engine ?? null,
+      );
       runToChat.set(id, key);
       update(key, (c) => ({ ...c, run: c.run && { ...c.run, id } }));
       if (stopWhenStarted.delete(key)) void api.cancelChatRun(id);

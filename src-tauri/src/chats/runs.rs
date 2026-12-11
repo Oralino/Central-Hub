@@ -13,9 +13,12 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use super::ChatsState;
+use super::backends::ChatBackend;
 use super::model::{ChatSummary, Tool};
 use crate::extensions::roots::Roots;
 use crate::providers::antigravity::ModelFamily;
+use crate::providers::claude_backend::{self, Backend};
+use crate::providers::credentials::{CredentialStore, WindowsCredentialStore};
 use crate::providers::process::{self, CliCommand, Limits, LineParser};
 use crate::providers::{Effort, PermissionMode, ProviderEvent, antigravity, claude_cli};
 
@@ -44,7 +47,7 @@ pub const OPENAI_API_MODELS: [&str; 3] = ["gpt-5.2", "gpt-5.2-mini", "o4-mini"];
 
 /// How a chat on a Local · API model runs (T-033): Claude Code pointed at the model
 /// (T-034), or the hub talking to the model's API itself, text only (T-035).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Engine {
     ClaudeCode,
@@ -65,6 +68,8 @@ pub struct LocalSource {
     pub note: Option<String>,
     /// The engines this source can run; Claude Code needs an Anthropic-style endpoint.
     pub engines: Vec<Engine>,
+    /// Why "Claude Code tools" isn't offered, when it isn't (shown in the Engine picker).
+    pub tools_note: Option<String>,
 }
 
 /// Runs in flight, by run id, plus the Antigravity model list once read (T-011).
@@ -113,14 +118,27 @@ pub fn valid_id(id: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
+/// Model ids from a source's own list (Ollama `qwen3:8b`, FreeLLMAPI `org/model`); anything
+/// else is refused so a model can never be read as a flag (T-034).
+pub fn valid_model(model: &str) -> bool {
+    (1..=200).contains(&model.len())
+        && !model.starts_with('-')
+        && model
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "-_.:/@+".contains(c))
+}
+
 /// Builds the CLI run and its parser for one chat. Pure apart from the file checks, so
-/// the folder and program rules are testable.
+/// the folder and program rules are testable. A Claude Code chat with a `backend` (started
+/// on a Local · API model, T-034) gets that model and source again on every reply.
 pub fn plan_run(
     roots: &Roots,
     claude_exe: Option<PathBuf>,
     chat: &ChatSummary,
     prompt: &str,
     mode: PermissionMode,
+    backend: Option<&ChatBackend>,
+    store: &dyn CredentialStore,
 ) -> Result<(CliCommand, LineParser), String> {
     let folder = chat
         .folder
@@ -135,11 +153,16 @@ pub fn plan_run(
             let exe = claude_exe.ok_or(
                 "Claude Code isn't installed where the hub can find it (claude.exe on PATH).",
             )?;
+            let mut cmd = claude_cli::command(exe, &chat.id, cwd, prompt, mode);
+            if let Some(b) = backend {
+                let source = Backend::from_source(&b.source)
+                    .filter(|_| valid_model(&b.model))
+                    .ok_or("This chat's model settings can't be read. Start a new chat.")?;
+                cmd.args.extend(["--model".into(), b.model.clone().into()]);
+                claude_backend::apply(&mut cmd, source, store, Some(&b.model))?;
+            }
             let mut parser = claude_cli::Parser::default();
-            Ok((
-                claude_cli::command(exe, &chat.id, cwd, prompt, mode),
-                Box::new(move |l: &str| parser.line(l)),
-            ))
+            Ok((cmd, Box::new(move |l: &str| parser.line(l))))
         }
         Tool::Antigravity => {
             let exe = roots.agy_exe();
@@ -206,8 +229,41 @@ pub fn send_chat_message(
     let claude = (tool == Tool::ClaudeCode)
         .then(|| find_claude(&chats.roots.home))
         .flatten();
-    let (cmd, parser) = plan_run(&chats.roots, claude, &chat, &prompt, mode)?;
-    launch(&app, &runs, tool, id, cmd, parser, false)
+    let backend = (tool == Tool::ClaudeCode)
+        .then(|| chats.backends.get(&id))
+        .flatten();
+    let (mut cmd, parser) = plan_run(
+        &chats.roots,
+        claude,
+        &chat,
+        &prompt,
+        mode,
+        backend.as_ref(),
+        &WindowsCredentialStore,
+    )?;
+    if backend.as_ref().is_some_and(|b| b.source == "anthropic") {
+        add_budget(&app, &mut cmd);
+    }
+    launch(&app, &runs, tool, id, cmd, parser, Launch::Reply)
+}
+
+/// What `launch` starts: a reply in a known chat, or a new chat, with the Local · API
+/// model it runs on (T-034) so the chat can be found again with the same model.
+enum Launch {
+    Reply,
+    New(Option<ChatBackend>),
+}
+
+/// Real API spend in a chat stops at Settings > Job limits' cost limit, as workers do (T-034).
+fn add_budget(app: &AppHandle, cmd: &mut CliCommand) {
+    let limit = app
+        .state::<crate::store::StoreState>()
+        .get_settings()
+        .cost_limit_usd;
+    if let Some(limit) = limit.filter(|l| *l > 0.0) {
+        cmd.args.push("--max-budget-usd".into());
+        cmd.args.push(format!("{limit}").into());
+    }
 }
 
 /// Starts a planned run, records it as busy for its chat, and forwards its events as
@@ -220,8 +276,12 @@ fn launch(
     chat_id: String,
     cmd: CliCommand,
     parser: LineParser,
-    new_chat: bool,
+    kind: Launch,
 ) -> Result<String, String> {
+    let (new_chat, backend) = match kind {
+        Launch::Reply => (false, None),
+        Launch::New(b) => (true, b),
+    };
     let run_id = {
         let mut map = runs.runs.lock().unwrap_or_else(|e| e.into_inner());
         if !new_chat && map.values().any(|r| r.tool == tool && r.chat_id == chat_id) {
@@ -280,6 +340,15 @@ fn launch(
                 && !session_id.is_empty()
             {
                 created_id = Some(session_id.clone());
+                // Recorded before the chat is listed, so its first sidebar row has the tag.
+                if let Some(b) = &backend
+                    && let Err(e) = app
+                        .state::<ChatsState>()
+                        .backends
+                        .set(session_id, b.clone())
+                {
+                    eprintln!("central-hub: couldn't save a chat's model ({e})");
+                }
                 if let Some(r) = app
                     .state::<ChatRuns>()
                     .runs
@@ -409,23 +478,27 @@ pub fn list_models(chats: State<'_, ChatsState>, runs: State<'_, ChatRuns>) -> M
         Ok(m) => (m, None),
         Err(e) => (Vec::new(), Some(e)),
     };
-    // Short probes of the local servers (500 ms each) and whether API keys are saved;
-    // never a paid call.
-    let statuses = crate::providers::provider_statuses_with(
-        &crate::providers::credentials::WindowsCredentialStore,
-        Some(&chats.roots),
-        crate::providers::ollama::DEFAULT_BASE_URL,
-        crate::providers::strata::find_strata().as_deref(),
-        crate::providers::strata::DEFAULT_BASE_URL,
-        crate::providers::freellm::DEFAULT_BASE_URL,
-    );
     ModelCatalog {
         claude,
         claude_installed: find_claude(&chats.roots.home).is_some(),
         antigravity,
         antigravity_error,
-        local: local_sources(&statuses),
+        local: current_local_sources(&chats.roots),
     }
+}
+
+/// The Local · API sources right now: short probes of the local servers (500 ms each) and
+/// whether API keys are saved; never a paid call. Used by `list_models` and `start_chat`.
+fn current_local_sources(roots: &Roots) -> Vec<LocalSource> {
+    let statuses = crate::providers::provider_statuses_with(
+        &WindowsCredentialStore,
+        Some(roots),
+        crate::providers::ollama::DEFAULT_BASE_URL,
+        crate::providers::strata::find_strata().as_deref(),
+        crate::providers::strata::DEFAULT_BASE_URL,
+        crate::providers::freellm::DEFAULT_BASE_URL,
+    );
+    local_sources(&statuses)
 }
 
 /// Builds the picker's Local · API sources from the provider statuses (T-033). Pure, so the
@@ -458,6 +531,7 @@ pub fn local_sources(statuses: &[crate::providers::ProviderStatus]) -> Vec<Local
             models,
             note,
             engines: both.clone(),
+            tools_note: None,
         }
     };
     let paid = |id: &str, label: &str, list: &[&str], engines: Vec<Engine>| {
@@ -472,11 +546,18 @@ pub fn local_sources(statuses: &[crate::providers::ProviderStatus]) -> Vec<Local
                 Vec::new()
             },
             note: (!keyed).then(|| "No key saved. Add one in Settings > Providers.".into()),
+            tools_note: (!engines.contains(&Engine::ClaudeCode))
+                .then(|| "Claude Code can't use OpenAI's API.".into()),
             engines,
         }
     };
+    // Ollama's chat templates (Qwen's) refuse Claude Code's requests as sent: they need the
+    // reshaping relay of T-040 first, so Ollama is Plain chat only until then.
+    let mut ollama = local("ollama", "Ollama", "local", "Ollama isn't running.".into());
+    ollama.engines = vec![Engine::Plain];
+    ollama.tools_note = Some("Coming soon for Ollama models.".into());
     vec![
-        local("ollama", "Ollama", "local", "Ollama isn't running.".into()),
+        ollama,
         local(
             "strata",
             "Strata",
@@ -535,16 +616,7 @@ pub fn plan_new(
     prompt: &str,
     mode: PermissionMode,
 ) -> Result<(CliCommand, LineParser), String> {
-    let cwd = match folder.map(str::trim).filter(|s| !s.is_empty()) {
-        Some(f) => {
-            let p = PathBuf::from(f);
-            if !p.is_absolute() || !p.is_dir() {
-                return Err("Pick a folder that exists for this chat.".into());
-            }
-            p
-        }
-        None => roots.home.clone(),
-    };
+    let cwd = chat_cwd(roots, folder)?;
     match tool {
         Tool::ClaudeCode => {
             if !CLAUDE_MODELS.iter().any(|(id, _)| *id == model) {
@@ -580,6 +652,72 @@ pub fn plan_new(
     }
 }
 
+/// A new chat's folder: an existing absolute directory, or the home folder when none.
+fn chat_cwd(roots: &Roots, folder: Option<&str>) -> Result<PathBuf, String> {
+    match folder.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(f) => {
+            let p = PathBuf::from(f);
+            if !p.is_absolute() || !p.is_dir() {
+                return Err("Pick a folder that exists for this chat.".into());
+            }
+            Ok(p)
+        }
+        None => Ok(roots.home.clone()),
+    }
+}
+
+/// Builds a new chat on a Local · API model (T-034): Claude Code pointed at the source.
+/// The source, model and engine must be ones the picker offers now (`sources` is a fresh
+/// `local_sources`), so nothing from the UI is trusted. Plain chat lands in T-035.
+#[allow(clippy::too_many_arguments)]
+pub fn plan_new_local(
+    roots: &Roots,
+    claude_exe: Option<PathBuf>,
+    sources: &[LocalSource],
+    source: &str,
+    model: &str,
+    engine: Engine,
+    folder: Option<&str>,
+    prompt: &str,
+    mode: PermissionMode,
+    store: &dyn CredentialStore,
+) -> Result<(CliCommand, LineParser, ChatBackend), String> {
+    let cwd = chat_cwd(roots, folder)?;
+    let s = sources
+        .iter()
+        .find(|s| s.id == source)
+        .ok_or("Pick a model from the list.")?;
+    if !s.models.iter().any(|m| m.id == model) || !valid_model(model) {
+        return Err(match &s.note {
+            Some(note) => format!("{}: {note}", s.label),
+            None => format!(
+                "{} doesn't list {model} any more. Pick another model.",
+                s.label
+            ),
+        });
+    }
+    if !s.engines.contains(&engine) {
+        return Err(format!("{} can't run this engine.", s.label));
+    }
+    if engine == Engine::Plain {
+        return Err("Plain chat isn't ready yet. Use Claude Code tools for now.".into());
+    }
+    let backend = Backend::from_source(source).ok_or("Pick a model from the list.")?;
+    let exe = claude_exe
+        .ok_or("Claude Code isn't installed where the hub can find it (claude.exe on PATH).")?;
+    let mut cmd = claude_cli::new_command(exe, cwd, prompt, mode, model, None);
+    claude_backend::apply(&mut cmd, backend, store, Some(model))?;
+    let mut parser = claude_cli::Parser::default();
+    Ok((
+        cmd,
+        Box::new(move |l: &str| parser.line(l)),
+        ChatBackend {
+            source: source.to_string(),
+            model: model.to_string(),
+        },
+    ))
+}
+
 /// Starts a new chat in the tool's own CLI (T-011); returns the run id. The chat's id
 /// arrives in the run's `started` event.
 #[tauri::command(async)]
@@ -594,12 +732,41 @@ pub fn start_chat(
     folder: Option<String>,
     prompt: String,
     mode: PermissionMode,
+    source: Option<String>,
+    engine: Option<Engine>,
 ) -> Result<String, String> {
     if prompt.trim().is_empty() {
         return Err("Type a message first.".into());
     }
     if prompt.chars().count() > MAX_PROMPT {
         return Err("This message is too long to send.".into());
+    }
+    // A Local · API model (T-034): checked against what the sources list right now.
+    if let Some(source) = source {
+        let (mut cmd, parser, backend) = plan_new_local(
+            &chats.roots,
+            find_claude(&chats.roots.home),
+            &current_local_sources(&chats.roots),
+            &source,
+            &model,
+            engine.unwrap_or(Engine::ClaudeCode),
+            folder.as_deref(),
+            &prompt,
+            mode,
+            &WindowsCredentialStore,
+        )?;
+        if backend.source == "anthropic" {
+            add_budget(&app, &mut cmd);
+        }
+        return launch(
+            &app,
+            &runs,
+            Tool::ClaudeCode,
+            String::new(),
+            cmd,
+            parser,
+            Launch::New(Some(backend)),
+        );
     }
     let agy = if tool == Tool::Antigravity {
         agy_models(&chats.roots, &runs)?
@@ -620,7 +787,15 @@ pub fn start_chat(
         &prompt,
         mode,
     )?;
-    launch(&app, &runs, tool, String::new(), cmd, parser, true)
+    launch(
+        &app,
+        &runs,
+        tool,
+        String::new(),
+        cmd,
+        parser,
+        Launch::New(None),
+    )
 }
 
 /// Stops a run and everything it started. A run that already ended is not an error.
@@ -639,6 +814,154 @@ pub fn cancel_chat_run(runs: State<'_, ChatRuns>, run_id: String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::providers::credentials::MemoryCredentialStore;
+
+    /// `plan_run` for a chat with no Local · API model (shadows the glob import).
+    fn plan_run(
+        roots: &Roots,
+        claude_exe: Option<PathBuf>,
+        chat: &ChatSummary,
+        prompt: &str,
+        mode: PermissionMode,
+    ) -> Result<(CliCommand, LineParser), String> {
+        super::plan_run(
+            roots,
+            claude_exe,
+            chat,
+            prompt,
+            mode,
+            None,
+            &MemoryCredentialStore::new(),
+        )
+    }
+
+    fn ollama_source() -> LocalSource {
+        LocalSource {
+            id: "ollama".into(),
+            label: "Ollama".into(),
+            hint: "local".into(),
+            models: vec![ModelFamily {
+                id: "qwen38-27b-64k:latest".into(),
+                label: "qwen38-27b-64k:latest".into(),
+                efforts: Vec::new(),
+            }],
+            note: None,
+            engines: vec![Engine::ClaudeCode, Engine::Plain],
+            tools_note: None,
+        }
+    }
+
+    #[test]
+    fn local_chats_check_source_model_and_engine() {
+        let home = tempfile::tempdir().unwrap();
+        let roots = Roots::new(home.path().to_path_buf());
+        let exe = Some(PathBuf::from("claude.exe"));
+        let store = MemoryCredentialStore::new();
+        let sources = vec![ollama_source()];
+        let plan = |source: &str, model: &str, engine| {
+            plan_new_local(
+                &roots,
+                exe.clone(),
+                &sources,
+                source,
+                model,
+                engine,
+                None,
+                "hi",
+                PermissionMode::AcceptEdits,
+                &store,
+            )
+        };
+        let err =
+            |r: Result<(CliCommand, LineParser, ChatBackend), String>| r.err().unwrap_or_default();
+        assert!(err(plan("openai", "gpt-5.2", Engine::ClaudeCode)).contains("Pick a model"));
+        assert!(
+            err(plan(
+                "ollama",
+                "--dangerously-skip-permissions",
+                Engine::ClaudeCode
+            ))
+            .contains("doesn't list")
+        );
+        assert!(err(plan("ollama", "qwen38-27b-64k:latest", Engine::Plain)).contains("Plain chat"));
+        let (cmd, _, backend) =
+            plan("ollama", "qwen38-27b-64k:latest", Engine::ClaudeCode).unwrap();
+        assert_eq!(backend.model, "qwen38-27b-64k:latest");
+        assert!(
+            cmd.args
+                .windows(2)
+                .any(|w| w[0] == "--model" && w[1] == "qwen38-27b-64k:latest")
+        );
+        assert!(
+            cmd.env
+                .iter()
+                .any(|(k, v)| k == "ANTHROPIC_BASE_URL" && v.contains("11434"))
+        );
+        assert!(cmd.env_remove.contains(&"ANTHROPIC_API_KEY"));
+        // A source that's down says why.
+        let mut down = ollama_source();
+        down.models.clear();
+        down.note = Some("Ollama isn't running.".into());
+        let r = plan_new_local(
+            &roots,
+            exe.clone(),
+            &[down],
+            "ollama",
+            "qwen38-27b-64k:latest",
+            Engine::ClaudeCode,
+            None,
+            "hi",
+            PermissionMode::AcceptEdits,
+            &store,
+        );
+        assert_eq!(err(r), "Ollama: Ollama isn't running.");
+    }
+
+    #[test]
+    fn a_local_chat_resumes_on_the_same_model() {
+        let home = tempfile::tempdir().unwrap();
+        let roots = Roots::new(home.path().to_path_buf());
+        let c = chat(Tool::ClaudeCode, Some(home.path()));
+        let b = ChatBackend {
+            source: "ollama".into(),
+            model: "qwen38-27b-64k:latest".into(),
+        };
+        let store = MemoryCredentialStore::new();
+        let run = |b: Option<&ChatBackend>| {
+            super::plan_run(
+                &roots,
+                Some(PathBuf::from("claude.exe")),
+                &c,
+                "hi",
+                PermissionMode::AcceptEdits,
+                b,
+                &store,
+            )
+            .map(|(cmd, _)| cmd)
+        };
+        let cmd = run(Some(&b)).unwrap();
+        assert!(cmd.args.iter().any(|a| a == "--resume"));
+        assert!(
+            cmd.args
+                .windows(2)
+                .any(|w| w[0] == "--model" && w[1] == "qwen38-27b-64k:latest")
+        );
+        assert!(
+            cmd.env
+                .iter()
+                .any(|(k, _)| k == "ANTHROPIC_SMALL_FAST_MODEL")
+        );
+        let plain = run(None).unwrap();
+        assert!(plain.env.is_empty() && !plain.args.iter().any(|a| a == "--model"));
+        let bad = ChatBackend {
+            source: "ollama".into(),
+            model: "-p".into(),
+        };
+        assert!(
+            run(Some(&bad)).is_err(),
+            "a model that looks like a flag is refused"
+        );
+    }
 
     #[test]
     fn new_chats_check_folder_and_model() {
@@ -754,7 +1077,14 @@ mod tests {
             [Engine::Plain],
             "OpenAI can't run Claude Code"
         );
-        assert_eq!(s[0].engines, [Engine::ClaudeCode, Engine::Plain]);
+        assert_eq!(
+            s[0].engines,
+            [Engine::Plain],
+            "Ollama waits for the T-040 relay"
+        );
+        assert!(s[0].tools_note.is_some() && s[4].tools_note.is_some());
+        assert_eq!(s[1].engines, [Engine::ClaudeCode, Engine::Plain]);
+        assert!(s[1].tools_note.is_none());
         // No status at all (the probe failed) reads as not installed / not running.
         let mut refused = statuses.clone();
         refused[2] = status("freellm", false, false, &[]);

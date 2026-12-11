@@ -4,6 +4,7 @@
 
 pub mod anthropic_api;
 pub mod antigravity;
+pub mod claude_backend;
 pub mod claude_cli;
 pub mod credentials;
 pub mod freellm;

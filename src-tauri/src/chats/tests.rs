@@ -588,7 +588,7 @@ fn state_lists_and_opens_transcripts_and_reports_codex_missing() {
         &roots.agy_app_db(),
         &[("g1", "Agy chat", "", "2026-12-01 00:00:00+00:00", "", 0)],
     );
-    let state = ChatsState::new(roots);
+    let state = ChatsState::new(roots, &std::env::temp_dir().join("hub-test-no-backends"));
     let idx = state.list();
     let codex = idx.tools.iter().find(|t| t.tool == Tool::Codex).unwrap();
     assert!(!codex.installed);
@@ -671,7 +671,11 @@ fn claude_archived_chats_are_hidden_from_sidebar() {
         serde_json::json!({ "isArchived": true, "cliSessionId": "c_roam" }),
     );
 
-    let idx = ChatsState::new(Roots::new(h.path().to_path_buf())).list();
+    let idx = ChatsState::new(
+        Roots::new(h.path().to_path_buf()),
+        &std::env::temp_dir().join("hub-test-no-backends"),
+    )
+    .list();
     assert_eq!(idx.folders.len(), 1);
     assert_eq!(idx.folders[0].path, CWD);
     let mut ids: Vec<&str> = idx.folders[0].tools[0]
@@ -736,7 +740,10 @@ fn antigravity_archived_chats_are_hidden_from_sidebar() {
 #[test]
 #[ignore]
 fn real_home_timing() {
-    let state = ChatsState::new(Roots::from_env().unwrap());
+    let state = ChatsState::new(
+        Roots::from_env().unwrap(),
+        &std::env::temp_dir().join("hub-test-no-backends"),
+    );
     let t = std::time::Instant::now();
     let idx = state.list();
     let cold = t.elapsed();

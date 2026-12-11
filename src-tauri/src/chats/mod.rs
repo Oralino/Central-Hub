@@ -5,6 +5,7 @@
 
 pub mod agy_history;
 pub mod antigravity;
+pub mod backends;
 pub mod claude;
 pub mod model;
 pub mod runs;
@@ -23,14 +24,17 @@ pub struct ChatsState {
     claude: Mutex<claude::ClaudeScanner>,
     /// Last index, so opening a chat can find its folder and title without a rescan.
     last: Mutex<Vec<ChatSummary>>,
+    /// Chats running on a Local · API model (T-034), kept in the app data folder.
+    pub backends: backends::Backends,
 }
 
 impl ChatsState {
-    pub fn new(roots: Roots) -> Self {
+    pub fn new(roots: Roots, data_dir: &std::path::Path) -> Self {
         Self {
             roots,
             claude: Mutex::new(claude::ClaudeScanner::default()),
             last: Mutex::new(Vec::new()),
+            backends: backends::Backends::load(data_dir),
         }
     }
 
@@ -57,7 +61,9 @@ impl ChatsState {
             status(Tool::Codex, self.roots.codex_dir().is_dir(), &chats),
         ];
         *self.last.lock().unwrap_or_else(|e| e.into_inner()) = chats.clone();
-        build_index(chats, tools, warnings)
+        let mut index = build_index(chats, tools, warnings);
+        index.via = self.backends.labels();
+        index
     }
 
     /// A chat from the last scan; how T-010 finds a chat's folder without trusting the UI.
@@ -323,6 +329,7 @@ pub fn build_index(
         loose,
         tools,
         warnings,
+        via: HashMap::new(),
     }
 }
 

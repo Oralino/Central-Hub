@@ -40,17 +40,8 @@ pub enum LaunchPlan {
     ToolLoop(Backend),
 }
 
-/// Which model service a worker talks to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Backend {
-    /// Claude Code's own sign-in (the owner's subscription).
-    Anthropic,
-    /// The Anthropic API with the key saved in Credential Manager (billed per token).
-    AnthropicApi,
-    Ollama,
-    FreeLlm,
-    Strata,
-}
+/// Which model service a worker talks to; shared with hub chats since T-034.
+pub use crate::providers::claude_backend::Backend;
 
 /// Maps a roster provider (`claudeCode`, `anthropicApi`, `ollama`, ...) and harness
 /// (`claudeCode`, `hubToolLoop`, `agyCli`, `native`) to a launch plan. Local backends run
@@ -134,31 +125,21 @@ impl RealLauncher {
             cmd.args.push(path.clone().into_os_string());
         }
         cmd.args.push("--strict-mcp-config".into());
-        // Worker-only environment: points this one child at its backend. The owner's
-        // Claude Code settings are never touched. A key in the hub's own environment is not
-        // passed on to a local gateway.
-        if backend != Backend::Anthropic {
-            cmd.env_remove.extend([
-                "ANTHROPIC_API_KEY",
-                "ANTHROPIC_AUTH_TOKEN",
-                "ANTHROPIC_BASE_URL",
-            ]);
+        // Real API spend: Claude Code also stops itself at the job's cost limit.
+        if backend == Backend::AnthropicApi
+            && let Some(limit) = (self.mode)().cost_limit_usd.filter(|l| *l > 0.0)
+        {
+            cmd.args.push("--max-budget-usd".into());
+            cmd.args.push(format!("{limit}").into());
         }
-        cmd.env = match backend {
-            Backend::Anthropic => Vec::new(),
-            Backend::AnthropicApi => {
-                // Real API spend: Claude Code also stops itself at the job's cost limit.
-                if let Some(limit) = (self.mode)().cost_limit_usd.filter(|l| *l > 0.0) {
-                    cmd.args.push("--max-budget-usd".into());
-                    cmd.args.push(format!("{limit}").into());
-                }
-                let key = self.anthropic_key()?;
-                vec![("ANTHROPIC_API_KEY".into(), key.expose().to_string())]
-            }
-            Backend::Ollama => ollama::harness_a_env(None),
-            Backend::FreeLlm => freellm::harness_a_env_from_store(None, self.store.as_ref())?,
-            Backend::Strata => self.strata_connect()?.env,
-        };
+        // Worker-only environment (shared with chats, T-034): the owner's Claude Code
+        // settings are never touched.
+        crate::providers::claude_backend::apply(
+            &mut cmd,
+            backend,
+            self.store.as_ref(),
+            Some(&ctx.model),
+        )?;
         Ok(cmd)
     }
 

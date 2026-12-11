@@ -17,6 +17,8 @@ export interface ChatSummary {
   updatedMs: number;
   /** UI only (T-011): a chat the hub just started, not yet in the index */
   isNew?: boolean;
+  /** A Claude Code chat on a Local · API model (T-034): "qwen38-27b-64k via Ollama" */
+  via?: string;
 }
 
 export interface ToolGroup {
@@ -47,6 +49,22 @@ export interface ChatIndex {
   loose: ChatSummary[];
   tools: ChatToolStatus[];
   warnings: string[];
+  /** Claude Code session id -> "model via source" (T-034); copied onto each chat's `via` */
+  via: Record<string, string>;
+}
+
+/** Copies the index's `via` tags onto the Claude Code chats they belong to. */
+export function withVia(index: ChatIndex): ChatIndex {
+  const tag = (c: ChatSummary): ChatSummary =>
+    c.tool === "claudeCode" && index.via?.[c.id] ? { ...c, via: index.via[c.id] } : c;
+  return {
+    ...index,
+    folders: index.folders.map((f) => ({
+      ...f,
+      tools: f.tools.map((g) => ({ ...g, chats: g.chats.map(tag) })),
+    })),
+    loose: index.loose.map(tag),
+  };
 }
 
 export type Role = "user" | "assistant" | "tool";
@@ -79,7 +97,7 @@ export interface ChatRef {
 
 export const chatKey = (c: ChatRef) => `${c.tool}:${c.id}`;
 
-export const listChats = () => invoke<ChatIndex>("list_chats");
+export const listChats = () => invoke<ChatIndex>("list_chats").then(withVia);
 export const loadTranscript = (tool: ChatTool, id: string) => invoke<Transcript>("load_transcript", { tool, id });
 /** Copies an Antigravity app chat for the CLI so the hub can continue it (T-024); returns the new transcript. */
 export const copyAntigravityChat = (id: string) => invoke<Transcript>("copy_antigravity_chat", { id });
@@ -150,6 +168,8 @@ export interface LocalSource {
   /** Why `models` is empty: not running, or no key saved */
   note: string | null;
   engines: Engine[];
+  /** Why "Claude Code tools" isn't offered (OpenAI's API; Ollama until T-040) */
+  toolsNote: string | null;
 }
 
 /** Starts a new chat in a tool's CLI (T-011); the chat id arrives in the "started" event. */
@@ -160,7 +180,10 @@ export const startChat = (
   folder: string | null,
   prompt: string,
   mode: PermissionMode,
-) => invoke<string>("start_chat", { tool, model, effort, folder, prompt, mode });
+  /** A Local · API source and engine (T-034); null for Claude Code and Antigravity models */
+  source: LocalSourceId | null = null,
+  engine: Engine | null = null,
+) => invoke<string>("start_chat", { tool, model, effort, folder, prompt, mode, source, engine });
 export const listModels = () => invoke<ModelCatalog>("list_models");
 /** Fires after the core rescanned chats because the hub created one. */
 export const onChatsChanged = (handler: () => void) => listen("chats-changed", () => handler());

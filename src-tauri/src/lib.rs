@@ -23,7 +23,7 @@ pub fn run() {
             use tauri::Manager;
             let roots = extensions::roots::Roots::from_env().ok_or("USERPROFILE is not set")?;
             let data_dir = app.path().app_data_dir()?;
-            app.manage(chats::ChatsState::new(roots.clone()));
+            app.manage(chats::ChatsState::new(roots.clone(), &data_dir));
             app.manage(chats::runs::ChatRuns::default());
             app.manage(extensions::ExtensionsState::new(
                 roots.clone(),

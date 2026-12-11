@@ -185,12 +185,14 @@ export default function ChatView({
     if (running || !draft.trim()) return;
     const { picks, family, effort } = newChat;
     if (!family) return setNote("Pick a model first.");
-    // T-033 ships the Local · API picker; the engines that run these chats follow (T-034, T-035).
-    if (newChat.source) {
-      return setNote(`Chats on ${newChat.source.label} models aren't ready yet. They come in the next update.`);
+    const { source, engine } = newChat;
+    // Plain chat lands in T-035; Claude Code tools on a Local · API model runs now (T-034).
+    if (source && engine === "plain") {
+      return setNote("Plain chat isn't ready yet. Pick Claude Code tools for now.");
     }
     setNote(null);
-    const key = startNewChat(picks.tool, picks.model, effort, picks.folder, draft, mode);
+    const local = source && engine ? { source: source.id, engine } : null;
+    const key = startNewChat(picks.tool, picks.model, local ? null : effort, picks.folder, draft, mode, local);
     pendingKeyRef.current = key;
     setPendingKey(key);
     setDraft("");
