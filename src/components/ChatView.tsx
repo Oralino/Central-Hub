@@ -4,11 +4,14 @@ import type { ChatSummary, PermissionMode, Transcript } from "../chats/api";
 import { TOOL_NAME } from "../chats/ProjectsTree";
 import { clearItems, onNewChat, saveMode, savedMode, sendMessage, startNewChat, stopReply, useLiveChat, type LiveItem } from "../chats/liveRuns";
 import { FolderPicker, NewChatControls, useNewChatPicks } from "./NewChatControls";
+import { HomeOverview } from "../home/HomeOverview";
 import ChatJobCard from "../jobs/ChatJobCard";
 import StartJobDialog, { type RosterPresetOption } from "../jobs/StartJobDialog";
 import { api as jobsApi } from "../jobs/client";
 import type { Job } from "../jobs/api";
-import { Badge, Button, Icon, LogoMark, ProviderMark, type IconName } from "../ui";
+import { formatTokens } from "../lib/format";
+import { toTimestampMs } from "../lib/time";
+import { Badge, Button, Icon, Menu, MenuButton, MenuItem, MenuNote, ProviderMark, type IconName } from "../ui";
 
 const MODES: { mode: PermissionMode; label: string; hint: string }[] = [
   { mode: "ask", label: "Ask first", hint: "Edits and commands are refused and listed" },
@@ -233,12 +236,8 @@ export default function ChatView({
           </div>
         </div>
       ) : (
-        <div className="flex flex-1 flex-col items-center justify-center gap-4 px-6 text-center">
-          <LogoMark size={44} />
-          <div className="flex flex-col gap-1.5">
-            <p className="font-voice text-[26px] leading-tight text-text">What are we building?</p>
-            <p className="text-text-tertiary">Pick a model (and optionally a folder), then ask.</p>
-          </div>
+        <div className="min-h-0 flex-1 overflow-y-auto px-6 py-6">
+          <HomeOverview jobs={jobs} onOpenChat={onOpenChat} />
         </div>
       )}
 
@@ -297,7 +296,7 @@ export default function ChatView({
             <div className="flex-1" />
             {stopKey && live.run ? (
               <>
-                <span className="px-1.5 font-mono text-[11px] text-text-muted tabular-nums">{formatTokens(live.run.outputTokens)}</span>
+                <span className="px-1.5 font-mono text-[11px] text-text-muted tabular-nums">{formatTokens(live.run.outputTokens)} tokens</span>
                 <Button size="sm" icon="stop" onClick={() => stopReply(stopKey)}>
                   Stop
                 </Button>
@@ -409,67 +408,25 @@ function toolIcon(tool: string): IconName {
   return TOOL_ICONS.find(([words]) => words.some((w) => name.includes(w)))?.[1] ?? "tool";
 }
 
-function toTimestampMs(v: string | number): number {
-  const trimmed = typeof v === "string" ? v.trim() : "";
-  const n = typeof v === "number" ? v : /^\d+$/.test(trimmed) ? Number(trimmed) : Date.parse(trimmed);
-  if (!Number.isFinite(n) || n <= 0) return 0;
-  return n < 1e12 ? n * 1000 : n;
-}
-
-function formatTokens(n: number) {
-  if (n < 1000) return `${n} tokens`;
-  return `${(n / 1000).toFixed(n < 10_000 ? 1 : 0)}k tokens`;
-}
-
 function PermissionPicker({ mode, onChange }: { mode: PermissionMode; onChange: (m: PermissionMode) => void }) {
-  const [open, setOpen] = useState(false);
-  const box = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const close = (e: MouseEvent) => box.current && !box.current.contains(e.target as Node) && setOpen(false);
-    document.addEventListener("mousedown", close);
-    return () => document.removeEventListener("mousedown", close);
-  }, [open]);
   const current = MODES.find((m) => m.mode === mode) ?? MODES[1];
   return (
-    <div className="relative shrink-0" ref={box} onKeyDown={(e) => e.key === "Escape" && setOpen(false)}>
-      <Button
-        variant="ghost"
-        size="sm"
-        icon="shield"
-        aria-haspopup="menu"
-        aria-expanded={open}
-        onClick={() => setOpen(!open)}
-      >
-        {current.label}
-        <Icon name="chev-d" size={12} className="text-text-muted" />
-      </Button>
-      {open && (
-        <div
-          role="menu"
-          className="absolute bottom-full left-0 z-10 mb-1.5 w-72 rounded-lg border border-line-strong bg-surface-overlay p-1 shadow-overlay"
-        >
-          <p className="px-2 pt-1.5 pb-1.5 text-[11px] text-text-muted">What the agent may do without asking</p>
-          {MODES.map((m) => (
-            <button
-              key={m.mode}
-              role="menuitemradio"
-              aria-checked={m.mode === mode}
-              className="flex w-full items-start gap-2 rounded-sm px-2 py-1.5 text-left text-text-secondary hover:bg-surface-raised hover:text-text"
-              onClick={() => {
-                onChange(m.mode);
-                setOpen(false);
-              }}
-            >
-              <Icon name="check" size={14} className={`mt-0.5 shrink-0 ${m.mode === mode ? "" : "invisible"}`} />
-              <span>
-                <span className="block text-[13px]">{m.label}</span>
-                <span className="block text-[11px] text-text-muted">{m.hint}</span>
-              </span>
-            </button>
-          ))}
-        </div>
+    <Menu
+      label="Permissions"
+      placement="top-start"
+      width={288}
+      trigger={(trigger) => (
+        <MenuButton trigger={trigger} icon="shield" aria-label={`Permissions: ${current.label}`}>
+          {current.label}
+        </MenuButton>
       )}
-    </div>
+    >
+      <MenuNote>What the agent may do without asking</MenuNote>
+      {MODES.map((m) => (
+        <MenuItem key={m.mode} checked={m.mode === mode} description={m.hint} onSelect={() => onChange(m.mode)}>
+          {m.label}
+        </MenuItem>
+      ))}
+    </Menu>
   );
 }

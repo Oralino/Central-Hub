@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import Sidebar, { type View } from "./components/Sidebar";
 import ChatView from "./components/ChatView";
-import ContextPanel from "./components/ContextPanel";
+import ContextPanel, { ChatContext } from "./components/ContextPanel";
+import { HomeSidePanel } from "./home/HomeSidePanel";
 import ExtensionsView from "./extensions/ExtensionsView";
 import JobsView, { type JobFocusRequest, type JobLimitConfig } from "./jobs/JobsView";
 import type { Job } from "./jobs/api";
@@ -64,6 +65,12 @@ export default function App() {
   useEffect(() => {
     if (chat?.folder) setLastFolder(chat.folder);
   }, [chat]);
+
+  // Shows a job on the Jobs screen; `startedJob` lets it appear before the core lists it.
+  function openJob(jobId: string, startedJob?: Job) {
+    setJobFocus({ id: jobId, seq: ++jobFocusSeq.current, job: startedJob, focus: true });
+    setView("jobs");
+  }
 
   // Shortcuts shown in the sidebar: Ctrl+N new chat, Ctrl+, settings.
   useEffect(() => {
@@ -153,15 +160,18 @@ export default function App() {
             jobs={jobs}
             rosters={rosters}
             projectFolders={projectFolders}
-            onOpenJob={(jobId, startedJob) => {
-              setJobFocus({ id: jobId, seq: ++jobFocusSeq.current, job: startedJob, focus: true });
-              setView("jobs");
-            }}
+            onOpenJob={openJob}
             onJobStarted={(startedJob) => {
               setJobFocus({ id: startedJob.id, seq: ++jobFocusSeq.current, job: startedJob, focus: false });
             }}
           />
-          <ContextPanel />
+          <ContextPanel>
+            {chat ? (
+              <ChatContext />
+            ) : (
+              <HomeSidePanel jobs={jobs} team={rosters?.[0]} onOpenJob={openJob} onEditTeam={() => setView("roster")} />
+            )}
+          </ContextPanel>
         </>
       ) : view === "jobs" ? null : view === "roster" ? (
         <RosterView />
