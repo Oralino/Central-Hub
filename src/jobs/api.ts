@@ -201,7 +201,6 @@ export function normalizeUsage(u?: JobUsage | null): NormalizedUsage {
 
 export interface ProviderMeta {
   label: string;
-  chipClass: string;
   textClass: string;
   billed: boolean;
 }
@@ -213,7 +212,6 @@ export function providerMeta(provider: string): ProviderMeta {
     case "claude":
       return {
         label: "Claude Code",
-        chipClass: "text-provider-claude bg-provider-claude/15",
         textClass: "text-provider-claude",
         billed: false,
       };
@@ -221,7 +219,6 @@ export function providerMeta(provider: string): ProviderMeta {
     case "anthropic":
       return {
         label: "Anthropic API $",
-        chipClass: "text-provider-claude bg-provider-claude/15",
         textClass: "text-provider-claude",
         billed: true,
       };
@@ -229,21 +226,18 @@ export function providerMeta(provider: string): ProviderMeta {
     case "agy":
       return {
         label: "Antigravity",
-        chipClass: "text-provider-antigravity bg-provider-antigravity/15",
         textClass: "text-provider-antigravity",
         billed: false,
       };
     case "ollama":
       return {
         label: "Ollama",
-        chipClass: "text-provider-ollama bg-provider-ollama/15",
         textClass: "text-provider-ollama",
         billed: false,
       };
     case "strata":
       return {
         label: "Strata",
-        chipClass: "text-provider-strata bg-provider-strata/15",
         textClass: "text-provider-strata",
         billed: false,
       };
@@ -252,7 +246,6 @@ export function providerMeta(provider: string): ProviderMeta {
     case "gateway":
       return {
         label: "FreeLLMAPI",
-        chipClass: "text-provider-freellm bg-provider-freellm/15",
         textClass: "text-provider-freellm",
         billed: false,
       };
@@ -260,7 +253,6 @@ export function providerMeta(provider: string): ProviderMeta {
     case "openaiapi":
       return {
         label: "OpenAI $",
-        chipClass: "text-provider-codex bg-provider-codex/15",
         textClass: "text-provider-codex",
         billed: true,
       };
@@ -268,14 +260,12 @@ export function providerMeta(provider: string): ProviderMeta {
     case "codexcli":
       return {
         label: "Codex",
-        chipClass: "text-provider-codex bg-provider-codex/15",
         textClass: "text-provider-codex",
         billed: false,
       };
     default:
       return {
         label: provider || "Provider",
-        chipClass: "text-provider-codex bg-provider-codex/15",
         textClass: "text-provider-codex",
         billed: false,
       };

@@ -11,7 +11,7 @@ import ExtensionRow, { type RowAction } from "./ExtensionRow";
 import McpFormDialog, { type FormMode } from "./McpFormDialog";
 import PreviewDialog from "./PreviewDialog";
 import { KIND_LABEL, TOOL_LABEL } from "./ui";
-import { Icon, buttonClass } from "../ui";
+import { Button, Chip, Icon, inputClass } from "../ui";
 
 const KIND_CHIPS: { id: Kind | "all"; label: string }[] = [
   { id: "all", label: "All" },
@@ -138,27 +138,22 @@ export default function ExtensionsView() {
     listRef.current?.querySelectorAll<HTMLElement>("[data-row]")[next]?.focus();
   }
 
-  const chip = (on: boolean) =>
-    `rounded-md px-2 py-0.5 text-[12px] ${on ? "bg-surface-raised text-text" : "text-text-secondary hover:bg-surface-raised"}`;
-
   return (
     <main className="relative flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-bg">
       <header className="flex h-14 shrink-0 items-center gap-2 border-b border-line px-6">
-        <h1 className="flex-1 text-[15px] font-semibold tracking-[-.01em] text-text">Extensions</h1>
-        <button
-          className="rounded-lg p-1.5 text-text-secondary hover:bg-surface-raised"
+        <h1 className="flex-1 text-title text-text">Extensions</h1>
+        <Button
+          variant="ghost"
+          size="sm"
+          iconOnly
+          icon="clock"
           aria-label="Backups"
           onClick={() => setBackupsOpen(true)}
-        >
-          <Icon name="clock" size={16} />
-        </button>
-        <button className="rounded-lg p-1.5 text-text-secondary hover:bg-surface-raised" aria-label="Rescan" onClick={load}>
-          <Icon name="refresh" size={16} />
-        </button>
-        <button className={`${buttonClass({ size: "sm" })} flex items-center gap-1`} onClick={() => setForm({ kind: "add" })}>
-          <Icon name="plus" size={16} />
+         />
+        <Button variant="ghost" size="sm" iconOnly icon="refresh" aria-label="Rescan" onClick={load} />
+        <Button size="sm" icon="plus" className="flex items-center gap-1" onClick={() => setForm({ kind: "add" })}>
           Add
-        </button>
+        </Button>
       </header>
 
       <div className="flex min-h-0 flex-1">
@@ -171,24 +166,24 @@ export default function ExtensionsView() {
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Search by name, tool or what it does"
                 aria-label="Search extensions"
-                className="h-8 w-full rounded-lg border border-line-strong bg-bg pr-2 pl-8 text-text placeholder:text-text-muted"
+                className={`${inputClass()} pl-8`}
               />
             </div>
             <div className="flex flex-wrap gap-1" role="group" aria-label="Type">
               {KIND_CHIPS.map((c) => (
-                <button key={c.id} aria-pressed={kind === c.id} className={chip(kind === c.id)} onClick={() => setKind(c.id)}>
-                  {c.label} <span className="text-text-muted">{counts[c.id] ?? 0}</span>
-                </button>
+                <Chip key={c.id} pressed={kind === c.id} count={counts[c.id] ?? 0} onToggle={() => setKind(c.id)}>
+                  {c.label}
+                </Chip>
               ))}
             </div>
             <div className="flex flex-wrap items-center gap-1" role="group" aria-label="From">
-              <button aria-pressed={tool === "all"} className={chip(tool === "all")} onClick={() => setTool("all")}>
+              <Chip pressed={tool === "all"} onToggle={() => setTool("all")}>
                 All tools
-              </button>
+              </Chip>
               {TOOL_CHIPS.map((t) => (
-                <button key={t} aria-pressed={tool === t} className={chip(tool === t)} onClick={() => setTool(t)}>
+                <Chip key={t} pressed={tool === t} onToggle={() => setTool(t)}>
                   {TOOL_LABEL[t]}
-                </button>
+                </Chip>
               ))}
               {missingTools.map((t) => (
                 <span key={t.tool} className="px-2 text-[12px] text-text-muted">
@@ -221,9 +216,9 @@ export default function ExtensionsView() {
                 <p role="alert" className="text-danger">
                   {loadError}
                 </p>
-                <button className={`${buttonClass({ size: "sm" })} mt-2`} onClick={load}>
+                <Button size="sm" className="mt-2" onClick={load}>
                   Try again
-                </button>
+                </Button>
               </div>
             ) : !inv ? (
               <p className="p-4 text-text-muted">Scanning your tools</p>
@@ -232,9 +227,9 @@ export default function ExtensionsView() {
                 <p>{q ? `No extensions match "${query.trim()}"` : "No extensions found"}</p>
                 <p className="text-text-muted">Try a tool name like Antigravity, or clear the filters.</p>
                 {filtering && (
-                  <button className={`${buttonClass({ size: "sm" })} mt-2`} onClick={clearFilters}>
+                  <Button size="sm" className="mt-2" onClick={clearFilters}>
                     Clear filters
-                  </button>
+                  </Button>
                 )}
               </div>
             ) : (
@@ -269,16 +264,13 @@ export default function ExtensionsView() {
           <span className="size-[7px] rounded-full bg-success" />
           <span>{toast.text}</span>
           {toast.changeId && (
-            <button
-              className="rounded-md px-2 py-0.5 text-accent hover:bg-surface-raised"
-              onClick={() => {
-                const id = toast.changeId!;
-                setToast(null);
-                startChange({ op: "undo", changeId: id });
-              }}
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => { const id = toast.changeId!; setToast(null); startChange({ op: "undo", changeId: id }); }}
             >
               Undo
-            </button>
+            </Button>
           )}
         </div>
       )}

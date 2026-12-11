@@ -6,7 +6,7 @@ import { errorText } from "./api";
 import { api } from "./client";
 import type { RowAction } from "./ExtensionRow";
 import { SourceChip, StatusDot } from "./ui";
-import { buttonClass } from "../ui";
+import { Button } from "../ui";
 
 const SHARE_TOOLS: Tool[] = ["claudeCode", "antigravity", "codex"];
 const SHARE_LABEL: Record<string, string> = { claudeCode: "Claude Code", antigravity: "Antigravity", codex: "Codex" };
@@ -126,19 +126,19 @@ function Body({
 
       <div className="flex flex-wrap gap-2">
         {ext.canToggle && (
-          <button className={buttonClass({ size: "sm" })} onClick={() => onAction("toggle")}>
+          <Button size="sm" onClick={() => onAction("toggle")}>
             {ext.enabled ? "Turn off" : "Turn on"}
-          </button>
+          </Button>
         )}
         {ext.canEdit && (
-          <button className={buttonClass({ size: "sm" })} onClick={() => onAction("edit")}>
+          <Button size="sm" onClick={() => onAction("edit")}>
             Edit
-          </button>
+          </Button>
         )}
         {ext.canReveal && (
-          <button className={buttonClass({ size: "sm" })} onClick={() => onAction("reveal")}>
+          <Button size="sm" onClick={() => onAction("reveal")}>
             Show in folder
-          </button>
+          </Button>
         )}
       </div>
     </div>

@@ -1,7 +1,7 @@
 // Inline job card rendered inside ChatView when a build job is associated with a conversation.
 // Matches the approved chat_job_card_mockup.html / jobs-mockup.html card and DESIGN.md rules (T-020).
 import type { Job } from "./api";
-import { Icon } from "../ui";
+import { Button, Icon } from "../ui";
 
 export interface ChatJobCardProps {
   job: Job;
@@ -93,25 +93,20 @@ export default function ChatJobCard({
           <span className="truncate">{statusText}</span>
         </div>
         <div className="flex shrink-0 items-center gap-2">
-          <button
-            type="button"
-            onClick={() => onOpenJob(job.id)}
-            aria-label={`Open job: ${job.title}`}
-            className="h-7 rounded-lg border border-line-strong px-2.5 text-[12px] font-medium text-text transition-colors hover:bg-surface-raised"
-          >
+          <Button size="sm" onClick={() => onOpenJob(job.id)} aria-label={`Open job: ${job.title}`}>
             Open job
-          </button>
+          </Button>
           {isActive && onCancel && (
-            <button
-              type="button"
+            <Button
+              variant="danger"
+              size="sm"
               disabled={cancelling}
               aria-busy={cancelling}
               aria-label={`Cancel job: ${job.title}`}
               onClick={() => onCancel(job.id)}
-              className="h-7 rounded-lg border border-line-strong px-2.5 text-[12px] text-danger transition-colors hover:bg-surface-raised disabled:opacity-50"
             >
               {cancelling ? "Cancelling…" : "Cancel job"}
-            </button>
+            </Button>
           )}
         </div>
       </div>

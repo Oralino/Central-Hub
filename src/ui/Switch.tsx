@@ -2,6 +2,41 @@
 import type { ReactNode } from "react";
 import { Icon } from "./icons";
 
+// The bare switch control. Use it alone with `aria-label` when the row already shows the label.
+export function Toggle({
+  checked,
+  onChange,
+  disabled,
+  ...rest
+}: {
+  checked: boolean;
+  onChange: (v: boolean) => void;
+  disabled?: boolean;
+  "aria-label"?: string;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={rest["aria-label"]}
+      disabled={disabled}
+      onClick={() => onChange(!checked)}
+      className={`relative h-[18px] w-8 shrink-0 rounded-full border transition-colors duration-[120ms] disabled:opacity-50 ${
+        checked ? "border-primary bg-primary" : "border-line-strong bg-surface-raised"
+      }`}
+    >
+      <span
+        aria-hidden="true"
+        className={`absolute top-[2px] left-[2px] size-3 rounded-full transition-transform duration-[120ms] ${
+          checked ? "translate-x-[14px] bg-on-primary" : "bg-text-muted"
+        }`}
+      />
+    </button>
+  );
+}
+
+// A switch with its label and optional hint beside it.
 export function Switch({
   checked,
   onChange,
@@ -17,22 +52,9 @@ export function Switch({
 }) {
   return (
     <label className={`flex items-start gap-3 ${disabled ? "opacity-50" : "cursor-pointer"}`}>
-      <button
-        type="button"
-        role="switch"
-        aria-checked={checked}
-        disabled={disabled}
-        onClick={() => onChange(!checked)}
-        className={`relative mt-px h-[18px] w-8 shrink-0 rounded-full border transition-colors duration-[120ms] ${
-          checked ? "border-primary bg-primary" : "border-line-strong bg-surface-raised"
-        }`}
-      >
-        <span
-          className={`absolute top-[2px] size-3 rounded-full transition-[left] duration-[120ms] ${
-            checked ? "left-[16px] bg-on-primary" : "left-[2px] bg-text-muted"
-          }`}
-        />
-      </button>
+      <span className="mt-px">
+        <Toggle checked={checked} onChange={onChange} disabled={disabled} />
+      </span>
       <span className="flex flex-col gap-0.5">
         <span className="text-text">{label}</span>
         {hint && <span className="text-[11px] text-text-muted">{hint}</span>}

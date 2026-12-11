@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useDialogFocus } from "../components/useDialogFocus";
 import { slugifyId, type AgentSpec, type RosterPreset } from "./api";
-import { Icon } from "../ui";
+import { Button } from "../ui";
 
 interface SavePresetDialogProps {
   open: boolean;
@@ -90,14 +90,7 @@ export function SavePresetDialog({
           <h2 id="save-preset-title" className="text-[14px] font-medium text-text">
             Save roster preset
           </h2>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-lg p-1 text-text-secondary transition-colors hover:bg-surface-raised hover:text-text"
-            aria-label="Close"
-          >
-            <Icon name="x" size={16} />
-          </button>
+          <Button variant="ghost" size="sm" iconOnly icon="x" onClick={onClose} aria-label="Close" />
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-3.5 p-4">
@@ -165,20 +158,12 @@ export function SavePresetDialog({
           )}
 
           <div className="flex items-center justify-end gap-2 border-t border-line pt-3">
-            <button
-              type="button"
-              onClick={onClose}
-              className="h-8 rounded-lg border border-line-strong px-3 text-[12px] text-text transition-colors hover:bg-surface-raised"
-            >
+            <Button size="sm" onClick={onClose}>
               Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={saving}
-              className="h-8 rounded-lg bg-primary px-3.5 text-[12px] font-medium text-on-primary transition-opacity hover:opacity-90 disabled:opacity-60"
-            >
+            </Button>
+            <Button variant="primary" size="sm" type="submit" disabled={saving}>
               {saving ? "Saving…" : "Save preset"}
-            </button>
+            </Button>
           </div>
         </form>
       </div>

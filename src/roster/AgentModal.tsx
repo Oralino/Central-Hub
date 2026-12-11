@@ -13,7 +13,7 @@ import {
   type ProviderKind,
   type ProviderStatus,
 } from "./api";
-import { Icon } from "../ui";
+import { Button } from "../ui";
 
 interface AgentModalProps {
   open: boolean;
@@ -187,14 +187,7 @@ export function AgentModal({
           <h2 id="agent-modal-title" className="text-[14px] font-medium text-text">
             {agent ? `Edit ${agent.role}` : "Add agent"}
           </h2>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-lg p-1 text-text-secondary transition-colors hover:bg-surface-raised hover:text-text"
-            aria-label="Close"
-          >
-            <Icon name="x" size={16} />
-          </button>
+          <Button variant="ghost" size="sm" iconOnly icon="x" onClick={onClose} aria-label="Close" />
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-3.5 p-4">
@@ -391,19 +384,12 @@ export function AgentModal({
           )}
 
           <div className="flex items-center justify-end gap-2 border-t border-line pt-3">
-            <button
-              type="button"
-              onClick={onClose}
-              className="h-8 rounded-lg border border-line-strong px-3 text-[12px] text-text transition-colors hover:bg-surface-raised"
-            >
+            <Button size="sm" onClick={onClose}>
               Cancel
-            </button>
-            <button
-              type="submit"
-              className="h-8 rounded-lg bg-primary px-3.5 text-[12px] font-medium text-on-primary transition-opacity hover:opacity-90"
-            >
+            </Button>
+            <Button variant="primary" size="sm" type="submit">
               {agent ? "Save changes" : "Add agent"}
-            </button>
+            </Button>
           </div>
         </form>
       </div>

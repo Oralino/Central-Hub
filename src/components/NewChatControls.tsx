@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { api } from "../chats/client";
 import type { ChatTool, Effort, ModelCatalog, ModelFamily } from "../chats/api";
-import { Icon } from "../ui";
+import { Button, Icon } from "../ui";
 
 // New-chat pickers (T-011, mockup approved 2026-12-10): model grouped by how it's paid
 // for, thinking level, and folder. Used by ChatView's composer when no chat is open; the
@@ -324,22 +324,20 @@ export function Menu({
         }
       }}
     >
-      <button
+      <Button
+        variant="ghost"
+        size="sm"
         ref={triggerRef}
-        className="flex h-7 max-w-full items-center gap-1.5 rounded-md px-2 text-[12px] text-text-secondary hover:bg-surface-raised hover:text-text"
         aria-label={ariaLabel}
         aria-haspopup="menu"
         aria-expanded={open}
         title={title}
-        onClick={() => {
-          if (!open) onOpen?.();
-          setOpen(!open);
-        }}
+        onClick={() => { if (!open) onOpen?.(); setOpen(!open); }}
       >
         <span className="shrink-0">{icon}</span>
         <span className="truncate">{label}</span>
         <Icon name="chev-d" size={12} className="shrink-0 text-text-muted" />
-      </button>
+      </Button>
       {open && (
         <div
           role="menu"

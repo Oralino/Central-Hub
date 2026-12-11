@@ -20,12 +20,6 @@ export const TOOL_NAME: Record<ChatTool, string> = {
   codex: "Codex",
 };
 
-export const TOOL_DOT: Record<ChatTool, string> = {
-  claudeCode: "bg-provider-claude",
-  antigravity: "bg-provider-antigravity",
-  codex: "bg-provider-codex",
-};
-
 function loadOpen(): Set<string> | null {
   try {
     const raw = localStorage.getItem(OPEN_KEY);
@@ -105,14 +99,16 @@ export default function ProjectsTree({
         title="Projects"
         className="px-1.5 pt-4 pb-1.5"
         action={
-          <button
+          <Button
+            variant="ghost"
+            size="sm"
+            iconOnly
+            icon="refresh"
+            busy={loading}
             onClick={refresh}
-            className="flex size-5 items-center justify-center rounded-xs text-text-muted hover:bg-surface-raised hover:text-text"
             aria-label="Refresh projects and chats"
             title="Refresh"
-          >
-            <Icon name="refresh" size={13} className={loading ? "animate-spin motion-reduce:animate-none" : ""} />
-          </button>
+           />
         }
       />
       <div className="min-h-0 flex-1 overflow-y-auto">

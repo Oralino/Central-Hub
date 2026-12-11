@@ -5,7 +5,7 @@ import type { Applied, Plan } from "./api";
 import { errorText } from "./api";
 import { api } from "./client";
 import Modal from "./Modal";
-import { Icon, buttonClass } from "../ui";
+import { Button, Icon } from "../ui";
 
 export default function PreviewDialog({
   plan,
@@ -106,12 +106,12 @@ export default function PreviewDialog({
         )}
       </div>
       <div className="flex justify-end gap-2 border-t border-line px-4 py-3">
-        <button className={buttonClass({ size: "sm" })} onClick={cancel} disabled={busy}>
+        <Button size="sm" onClick={cancel} disabled={busy}>
           Cancel
-        </button>
-        <button className={buttonClass({ variant: "primary", size: "sm" })} onClick={save} disabled={busy}>
+        </Button>
+        <Button variant="primary" size="sm" onClick={save} disabled={busy}>
           {busy ? "Saving" : "Back up and save"}
-        </button>
+        </Button>
       </div>
     </Modal>
   );

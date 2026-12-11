@@ -7,7 +7,7 @@ import { errorText } from "./api";
 import { api } from "./client";
 import Modal from "./Modal";
 import { SourceChip } from "./ui";
-import { buttonClass } from "../ui";
+import { Button } from "../ui";
 
 // "Today 14:32", "Yesterday 18:40" or "9 Dec 2026, 14:32", in local time.
 function formatTime(unix: number): string {
@@ -80,9 +80,9 @@ export default function BackupsDialog({ onClose, onPlan }: { onClose: () => void
                       <div className="text-[11px] text-text-muted">{formatTime(en.time)}</div>
                     </div>
                     {en.undoable && <span className="text-[11px] text-success">Undo available</span>}
-                    <button className={`${buttonClass({ size: "sm" })}`} disabled={busy} onClick={() => restore(en)}>
+                    <Button size="sm" disabled={busy} onClick={() => restore(en)}>
                       Restore
-                    </button>
+                    </Button>
                   </li>
                 ))}
               </ul>
@@ -95,9 +95,9 @@ export default function BackupsDialog({ onClose, onPlan }: { onClose: () => void
         </p>
       </div>
       <div className="flex justify-end border-t border-line px-4 py-3">
-        <button className={buttonClass({ size: "sm" })} onClick={onClose}>
+        <Button size="sm" onClick={onClose}>
           Close
-        </button>
+        </Button>
       </div>
     </Modal>
   );

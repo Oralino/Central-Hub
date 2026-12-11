@@ -7,7 +7,7 @@ import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } fro
 import type { AppSettings, ProviderStatus, ThemePreference, WorkerPermissions } from "./api";
 import { errorText } from "./api";
 import { api } from "./client";
-import { Icon, ProviderChip, SectionHeader } from "../ui";
+import { Button, ProviderChip, SectionHeader, Segmented, Toggle } from "../ui";
 
 export interface SettingsViewProps {
   onThemeChange?: (theme: ThemePreference) => void;
@@ -22,15 +22,15 @@ const MIN_OLLAMA_CONTEXT = 2_048;
 const MAX_OLLAMA_CONTEXT = 1_048_576;
 const TOAST_MS = 3000;
 
-const WORKER_OPTIONS: { id: WorkerPermissions; label: string }[] = [
-  { id: "acceptEdits", label: "File edits" },
-  { id: "fullAccess", label: "Full access" },
+const WORKER_OPTIONS: { value: WorkerPermissions; label: string }[] = [
+  { value: "acceptEdits", label: "File edits" },
+  { value: "fullAccess", label: "Full access" },
 ];
 
-const THEME_OPTIONS: { id: ThemePreference; label: string }[] = [
-  { id: "system", label: "System" },
-  { id: "light", label: "Light" },
-  { id: "dark", label: "Dark" },
+const THEME_OPTIONS: { value: ThemePreference; label: string }[] = [
+  { value: "system", label: "System" },
+  { value: "light", label: "Light" },
+  { value: "dark", label: "Dark" },
 ];
 
 type CanonicalProviderId =
@@ -177,36 +177,6 @@ function defaultProviderFallback(id: CanonicalProviderId): ProviderStatus {
   }
 }
 
-function ToggleSwitch({
-  checked,
-  label,
-  onToggle,
-}: {
-  checked: boolean;
-  label: string;
-  onToggle: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
-      aria-label={label}
-      onClick={onToggle}
-      className={`relative h-[19px] w-[34px] shrink-0 cursor-pointer rounded-full border transition-colors duration-[120ms] ease-out ${
-        checked ? "border-primary bg-primary" : "border-line-strong bg-surface-card"
-      }`}
-    >
-      <span
-       
-        className={`absolute top-[2px] left-[2px] size-[13px] rounded-full transition-transform duration-[120ms] ease-out ${
-          checked ? "translate-x-[15px] bg-on-primary" : "translate-x-0 bg-text-muted"
-        }`}
-      />
-    </button>
-  );
-}
-
 interface CredentialFormProps {
   placeholder: string;
   saveLabel: string;
@@ -260,20 +230,12 @@ function CredentialForm({ placeholder, saveLabel, saving, onSave, onCancel }: Cr
           aria-describedby={formError ? "credential-form-error" : undefined}
           className="h-8 flex-1 rounded-lg border border-line-strong bg-surface-overlay px-2.5 font-mono text-[12px] text-text placeholder:text-text-muted"
         />
-        <button
-          type="submit"
-          disabled={saving}
-          className="h-8 rounded-lg bg-primary px-3 text-[12px] font-medium text-on-primary transition-opacity duration-[120ms] hover:opacity-90 disabled:opacity-50"
-        >
+        <Button variant="primary" size="sm" type="submit" disabled={saving}>
           {saving ? "Saving…" : saveLabel}
-        </button>
-        <button
-          type="button"
-          onClick={handleCancel}
-          className="h-8 rounded-lg border border-line-strong px-2.5 text-[12px] text-text transition-colors duration-[120ms] hover:bg-surface-raised"
-        >
+        </Button>
+        <Button size="sm" onClick={handleCancel}>
           Cancel
-        </button>
+        </Button>
       </div>
       {formError && (
         <div id="credential-form-error" role="alert" className="text-[11px] text-danger">
@@ -595,7 +557,7 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
   return (
     <main className="relative flex min-h-0 flex-col bg-bg">
       <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-line px-6">
-        <h1 className="text-[15px] font-semibold tracking-[-.01em] text-text">Settings</h1>
+        <h1 className="text-title text-text">Settings</h1>
         <span className="font-mono text-[11px] text-text-muted">
           settings.json · Windows Credential Manager
         </span>
@@ -618,30 +580,13 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
                   Dark by default. System follows the Windows light or dark setting.
                 </div>
               </div>
-              <div
-                className="inline-flex gap-0.5 rounded-lg border border-line bg-surface-sunk p-[3px] text-[12px]"
-                role="group"
-                aria-label="Theme override"
-              >
-                {THEME_OPTIONS.map((opt) => {
-                  const active = settings.theme === opt.id;
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      aria-pressed={active}
-                      onClick={() => handleThemeSelect(opt.id)}
-                      className={
-                        active
-                          ? "rounded-md bg-surface-raised px-2.5 py-1 text-text ring-1 ring-line-strong ring-inset"
-                          : "rounded-md px-2.5 py-1 text-text-tertiary transition-colors duration-[120ms] hover:text-text"
-                      }
-                    >
-                      {opt.label}
-                    </button>
-                  );
-                })}
-              </div>
+              <Segmented
+                size="sm"
+                aria-label="Theme"
+                options={THEME_OPTIONS}
+                value={settings.theme}
+                onChange={handleThemeSelect}
+              />
             </div>
           </section>
 
@@ -655,30 +600,13 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
                     File edits: Claude Code and Antigravity edit files only; hub workers also run build and test commands (cargo, npm, git, ...). With no job limit set, a worker runs until it finishes or you stop it.
                   </div>
                 </div>
-                <div
-                  className="inline-flex shrink-0 gap-0.5 rounded-lg border border-line bg-surface-sunk p-[3px] text-[12px]"
-                  role="group"
+                <Segmented
+                  size="sm"
                   aria-label="Worker permissions"
-                >
-                  {WORKER_OPTIONS.map((opt) => {
-                    const active = settings.workerPermissions === opt.id;
-                    return (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        aria-pressed={active}
-                        onClick={() => handleWorkerPermissions(opt.id)}
-                        className={
-                          active
-                            ? "rounded-md bg-surface-raised px-2.5 py-1 text-text ring-1 ring-line-strong ring-inset"
-                            : "rounded-md px-2.5 py-1 text-text-tertiary transition-colors duration-[120ms] hover:text-text"
-                        }
-                      >
-                        {opt.label}
-                      </button>
-                    );
-                  })}
-                </div>
+                  options={WORKER_OPTIONS}
+                  value={settings.workerPermissions}
+                  onChange={handleWorkerPermissions}
+                />
               </div>
               {settings.workerPermissions === "fullAccess" && (
                 <p className="mt-2.5 rounded-md bg-warning-tint px-2.5 py-1.5 text-[11px] text-warning" role="note">
@@ -695,11 +623,7 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
                       early messages. Off uses Ollama's default.
                     </div>
                   </div>
-                  <ToggleSwitch
-                    checked={settings.ollamaContextTokens !== null}
-                    label="Set the Ollama context window"
-                    onToggle={handleToggleOllamaContext}
-                  />
+                  <Toggle checked={settings.ollamaContextTokens !== null} aria-label="Set the Ollama context window" onChange={handleToggleOllamaContext} />
                 </div>
                 {settings.ollamaContextTokens !== null && (
                   <div className="flex items-center gap-2 pt-2.5">
@@ -744,11 +668,7 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
                       <span className="font-mono">--max-budget-usd</span> for Claude Code workers on your API key.
                     </div>
                   </div>
-                  <ToggleSwitch
-                    checked={costEnabled}
-                    label="Enable per-job API cost limit"
-                    onToggle={handleToggleCostLimit}
-                  />
+                  <Toggle checked={costEnabled} aria-label="Enable per-job API cost limit" onChange={handleToggleCostLimit} />
                 </div>
                 {costEnabled && (
                   <div className="flex items-center gap-2 pt-1">
@@ -788,11 +708,7 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
                       Optional ceiling on total input plus output tokens for a single job.
                     </div>
                   </div>
-                  <ToggleSwitch
-                    checked={tokenEnabled}
-                    label="Enable per-job token limit"
-                    onToggle={handleToggleTokenLimit}
-                  />
+                  <Toggle checked={tokenEnabled} aria-label="Enable per-job token limit" onChange={handleToggleTokenLimit} />
                 </div>
                 {tokenEnabled && (
                   <div className="flex items-center gap-2 pt-1">
@@ -825,11 +741,7 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
                       Optional. A worker still running after this long is stopped.
                     </div>
                   </div>
-                  <ToggleSwitch
-                    checked={settings.workerMaxMinutes !== null}
-                    label="Enable max runtime per worker"
-                    onToggle={handleToggleWorkerMinutes}
-                  />
+                  <Toggle checked={settings.workerMaxMinutes !== null} aria-label="Enable max runtime per worker" onChange={handleToggleWorkerMinutes} />
                 </div>
                 {settings.workerMaxMinutes !== null && (
                   <div className="flex items-center gap-2 pt-1">
@@ -873,16 +785,14 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
                   workers via process env vars, never written to global configs.
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() =>
-                  loadProviders("Checked local CLI paths, Credential Manager, and endpoints.")
-                }
-                className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg border border-line-strong px-2.5 text-[12px] text-text transition-colors duration-[120ms] hover:bg-surface-raised"
+              <Button
+                size="sm"
+                icon="refresh"
+                busy={checkingProviders}
+                onClick={() => loadProviders("Checked local CLI paths, Credential Manager, and endpoints.")}
               >
-                <Icon name="refresh" size={14} className={checkingProviders ? "animate-spin motion-reduce:animate-none" : ""} />
                 Check status
-              </button>
+              </Button>
             </div>
 
             <div className="divide-y divide-line rounded-lg border border-line bg-surface-card">
@@ -979,22 +889,18 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
                           </div>
                         </div>
                         <div className="flex shrink-0 items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => setOpenKeyForm(isOpen ? null : canon)}
-                            className="h-7 rounded-lg border border-line-strong px-2.5 text-[12px] text-text transition-colors duration-[120ms] hover:bg-surface-raised"
-                          >
+                          <Button size="sm" onClick={() => setOpenKeyForm(isOpen ? null : canon)}>
                             {status.configured ? "Update key" : "Add key"}
-                          </button>
+                          </Button>
                           {status.configured && (
-                            <button
-                              type="button"
+                            <Button
+                              variant="danger"
+                              size="sm"
                               disabled={savingKeyFor === canon}
                               onClick={() => handleRemoveKey(canon, `${label} key`)}
-                              className="h-7 rounded-lg px-2 text-[12px] text-danger transition-colors duration-[120ms] hover:bg-surface-raised disabled:opacity-50"
                             >
                               Remove
-                            </button>
+                            </Button>
                           )}
                         </div>
                       </div>
@@ -1073,13 +979,9 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
                           )}
                         </div>
                       </div>
-                      <button
-                        type="button"
-                        onClick={handleProbeStrata}
-                        className="h-7 shrink-0 rounded-lg border border-line-strong px-2.5 text-[12px] text-text transition-colors duration-[120ms] hover:bg-surface-raised"
-                      >
+                      <Button size="sm" onClick={handleProbeStrata}>
                         Probe Strata
-                      </button>
+                      </Button>
                     </div>
                   );
                 }
@@ -1130,22 +1032,18 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
                           </div>
                         </div>
                         <div className="flex shrink-0 items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => setOpenKeyForm(isOpen ? null : "freellm")}
-                            className="h-7 rounded-lg border border-line-strong px-2.5 text-[12px] text-text transition-colors duration-[120ms] hover:bg-surface-raised"
-                          >
+                          <Button size="sm" onClick={() => setOpenKeyForm(isOpen ? null : "freellm")}>
                             {status.configured ? "Update token" : "Add token"}
-                          </button>
+                          </Button>
                           {status.configured && (
-                            <button
-                              type="button"
+                            <Button
+                              variant="danger"
+                              size="sm"
                               disabled={savingKeyFor === "freellm"}
                               onClick={() => handleRemoveKey("freellm", "FreeLLMAPI token")}
-                              className="h-7 rounded-lg px-2 text-[12px] text-danger transition-colors duration-[120ms] hover:bg-surface-raised disabled:opacity-50"
                             >
                               Remove
-                            </button>
+                            </Button>
                           )}
                         </div>
                       </div>

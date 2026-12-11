@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { api } from "./client";
 import { providerMeta, type Job, type WorkerSpec } from "./api";
-import { Icon, ProviderChip } from "../ui";
+import { Button, ProviderChip } from "../ui";
 
 export interface RosterPresetOption {
   id: string;
@@ -229,14 +229,7 @@ export default function StartJobDialog({
           <h2 id="start-job-dialog-title" className="text-[14px] font-medium text-text">
             Start build job
           </h2>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close"
-            className="rounded-lg p-1 text-text-secondary transition-colors hover:bg-surface-raised hover:text-text"
-          >
-            <Icon name="x" size={16} />
-          </button>
+          <Button variant="ghost" size="sm" iconOnly icon="x" onClick={onClose} aria-label="Close" />
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-3.5 p-4">
@@ -291,14 +284,9 @@ export default function StartJobDialog({
                   className="h-8 min-w-0 flex-1 rounded-lg border border-line-strong bg-surface-overlay px-2.5 font-mono text-[12px] text-text placeholder:text-text-muted"
                 />
               )}
-              <button
-                type="button"
-                onClick={handlePickFolder}
-                className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-line-strong px-2.5 text-[12px] text-text transition-colors hover:bg-surface-raised"
-              >
-                <Icon name="folder" size={14} />
+              <Button size="sm" icon="folder" onClick={handlePickFolder}>
                 Choose folder…
-              </button>
+              </Button>
             </div>
             <p className="mt-1.5 text-[11px] text-text-muted">
               Creates an isolated <span className="font-mono text-text-secondary">hub/job</span> branch from HEAD. Your checked-out branch is never touched.
@@ -347,19 +335,12 @@ export default function StartJobDialog({
           )}
 
           <div className="flex items-center justify-end gap-2 border-t border-line pt-2.5">
-            <button
-              type="button"
-              onClick={onClose}
-              className="h-8 rounded-lg border border-line-strong px-3 text-[12px] text-text transition-colors hover:bg-surface-raised"
-            >
+            <Button size="sm" onClick={onClose}>
               Cancel
-            </button>
-            <button
-              type="submit"
-              className="h-8 rounded-lg bg-primary px-3.5 text-[12px] font-medium text-on-primary transition-opacity hover:opacity-90"
-            >
+            </Button>
+            <Button variant="primary" size="sm" type="submit">
               {submitting ? "Starting…" : "Start job"}
-            </button>
+            </Button>
           </div>
         </form>
       </div>

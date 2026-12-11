@@ -7,7 +7,7 @@ import { errorText } from "./api";
 import { api } from "./client";
 import Modal from "./Modal";
 import { TOOL_LABEL } from "./ui";
-import { Icon, buttonClass, inputClass, textareaClass } from "../ui";
+import { Button, Chip, inputClass, Segmented, textareaClass } from "../ui";
 
 export type FormMode = { kind: "add" } | { kind: "edit"; ext: Extension };
 
@@ -168,18 +168,16 @@ export default function McpFormDialog({
         <h2 className="text-[15px] font-medium">{tab === "plugin" && !editing ? "Add plugin" : title}</h2>
 
         {!editing && (
-          <div role="group" aria-label="What to add" className="inline-flex rounded-lg border border-line-strong p-0.5">
-            {(["mcp", "plugin"] as const).map((t) => (
-              <button
-                key={t}
-                aria-pressed={tab === t}
-                onClick={() => setTab(t)}
-                className={`rounded-md px-3 py-0.5 ${tab === t ? "bg-surface-raised text-text" : "text-text-secondary hover:bg-surface-raised"}`}
-              >
-                {t === "mcp" ? "MCP server" : "Plugin"}
-              </button>
-            ))}
-          </div>
+          <Segmented
+            size="sm"
+            aria-label="What to add"
+            options={[
+              { value: "mcp", label: "MCP server" },
+              { value: "plugin", label: "Plugin" },
+            ]}
+            value={tab}
+            onChange={setTab}
+          />
         )}
 
         {!editing && (
@@ -187,27 +185,27 @@ export default function McpFormDialog({
             <span className={label}>Add to</span>
             <div className="flex flex-wrap gap-1">
               {ADD_TOOLS.map((t) => (
-                <button
+                <Chip
                   key={t}
-                  aria-pressed={tool === t}
+                  pressed={tool === t}
                   disabled={!installed(t)}
-                  onClick={() => {
+                  onToggle={() => {
                     setTool(t);
                     setToolNote(null);
                   }}
-                  className={`rounded-md border border-line-strong px-2 py-0.5 disabled:opacity-50 ${tool === t ? "bg-surface-raised text-text" : "text-text-secondary hover:bg-surface-raised"}`}
                 >
                   {TOOL_LABEL[t]}
-                </button>
+                </Chip>
               ))}
               {!installed("codex") && (
-                <button
+                <Button
+                  variant="ghost"
+                  size="sm"
                   aria-disabled="true"
                   onClick={() => setToolNote("Codex is not installed on this PC, so there is nothing to add to.")}
-                  className="rounded-md border border-line px-2 py-0.5 text-text-muted"
                 >
                   Codex · not installed
-                </button>
+                </Button>
               )}
             </div>
             {toolNote && <p className="mt-1 text-[12px] text-text-muted">{toolNote}</p>}
@@ -303,12 +301,12 @@ export default function McpFormDialog({
         )}
       </div>
       <div className="flex justify-end gap-2 border-t border-line px-4 py-3">
-        <button className={buttonClass({ size: "sm" })} onClick={close}>
+        <Button size="sm" onClick={close}>
           Cancel
-        </button>
-        <button className={buttonClass({ variant: "primary", size: "sm" })} onClick={submit} disabled={busy || loading || (editing && !orig)}>
+        </Button>
+        <Button variant="primary" size="sm" onClick={submit} disabled={busy || loading || (editing && !orig)}>
           {tab === "plugin" && !editing ? "Preview install" : "Preview change"}
-        </button>
+        </Button>
       </div>
     </Modal>
   );
@@ -348,23 +346,26 @@ function SecretRows({
               placeholder={r.existing ? `${MASK} kept` : "Value"}
               onChange={(e) => set(i, { value: e.target.value })}
             />
-            <button
+            <Button
+              variant="ghost"
+              size="sm"
+              iconOnly
+              icon="trash"
               aria-label={`Remove ${r.key || "row"}`}
-              className="rounded-md p-1 text-text-secondary hover:bg-surface-raised"
               onClick={() => onChange(rows.filter((_, j) => j !== i))}
-            >
-              <Icon name="trash" size={16} />
-            </button>
+             />
           </div>
         ))}
       </div>
-      <button
-        className="mt-1 flex items-center gap-1 rounded-md px-1 py-0.5 text-text-secondary hover:bg-surface-raised"
+      <Button
+        variant="ghost"
+        size="sm"
+        icon="plus"
+        className="mt-1"
         onClick={() => onChange([...rows, { key: "", value: "", existing: false }])}
       >
-        <Icon name="plus" size={16} />
         {addLabel}
-      </button>
+      </Button>
     </div>
   );
 }

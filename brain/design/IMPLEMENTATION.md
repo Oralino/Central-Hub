@@ -8,11 +8,12 @@ Steps 1 to 4 and most of step 5 landed in T-021 (PR #16):
 - Fonts: Geist, Geist Mono and Newsreader are bundled through `@fontsource` and imported in `src/main.tsx`.
 - Theme: dark is the default (`src/theme.ts` and `ThemeMode::Dark` in the Rust store); Settings still offers system and light.
 - Icons: `src/ui/icons.tsx` is generated from `brand/icons/*.svg`; `@tabler/icons-react` is removed.
-- Components in `src/ui/`: Icon, Button, Spinner, Field (plus `inputClass`, `textareaClass`), Switch, Checkbox, Segmented, Badge, Delta, StatusDot, ProviderMark, ProviderChip, Meter, SectionHeader, StatCard, Sparkline, SparkBars, NavItem, EmptyState, Card, LogoMark, Wordmark.
+- Components in `src/ui/`: Icon, Button, Spinner, Field (plus `inputClass`, `textareaClass`), Switch, Toggle, Checkbox, Segmented, Chip, Badge, Delta, StatusDot, ProviderMark, ProviderChip, Meter, SectionHeader, StatCard, Sparkline, SparkBars, NavItem, EmptyState, Card, LogoMark, Wordmark.
+- Type: `text-title`, `text-label` and `text-stat` utilities in `src/styles.css` replace repeated arbitrary sizes; buttons, toggles, segmented groups and filter chips all come from `src/ui/`.
 - Shell: sidebar with the Orbit wordmark, NavItem rows and provider logos in the projects tree; Ctrl+N and Ctrl+, shortcuts; composer and context panel restyled.
 - Screens: Chat, Jobs (stat tiles, board, agents, live log), Roster, Usage, Extensions and Settings use the v2 look and components.
 
-Still to do: the Home screen (needs the owner's OK, see step 5), the Jobs timeline and job list from `mockups/03-jobs.png`, a shared Dialog, Menu and Toast in `src/ui/` (dialogs still use their own shells, restyled), Switch adoption in Settings, and the RAM check on the packaged app.
+Still to do: the Home screen (needs the owner's OK, see step 5), the Jobs timeline and job list from `mockups/03-jobs.png`, a shared Dialog, Menu and Toast in `src/ui/` (dialogs still use their own shells, restyled), and the RAM check on the packaged app.
 
 ## Target layout
 ```

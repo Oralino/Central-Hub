@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { Extension } from "./api";
 import { Highlight, KindIcon, SourceChip, StatusDot } from "./ui";
-import { Icon } from "../ui";
+import { Button } from "../ui";
 
 export type RowAction = "edit" | "toggle" | "reveal" | "remove";
 
@@ -85,19 +85,16 @@ function RowMenu({ ext, onAction }: { ext: Extension; onAction: (a: RowAction) =
         }
       }}
     >
-      <button
+      <Button
+        variant="ghost"
+        size="sm"
+        iconOnly
+        icon="more"
         aria-label={`More actions for ${ext.name}`}
         aria-haspopup="menu"
         aria-expanded={open}
-        className="rounded-md p-1 text-text-secondary hover:bg-surface-raised"
-        onClick={(e) => {
-          const r = e.currentTarget.getBoundingClientRect();
-          setUp(window.innerHeight - r.bottom < 170);
-          setOpen((o) => !o);
-        }}
-      >
-        <Icon name="more" size={16} />
-      </button>
+        onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setUp(window.innerHeight - r.bottom < 170); setOpen((o) => !o); }}
+       />
       {open && (
         <div
           role="menu"

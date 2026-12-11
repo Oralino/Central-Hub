@@ -15,7 +15,7 @@ import {
 import { api } from "./client";
 import { AgentModal } from "./AgentModal";
 import { SavePresetDialog } from "./SavePresetDialog";
-import { Badge, Icon, ProviderChip } from "../ui";
+import { Badge, Button, ProviderChip } from "../ui";
 
 interface RowMenuState {
   agentId: string;
@@ -275,7 +275,7 @@ export function RosterView() {
     <div className="flex h-full min-h-0 flex-col bg-bg text-text">
       <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-line px-6">
         <div className="flex min-w-0 items-center gap-3">
-          <h1 className="text-[15px] font-semibold tracking-[-.01em] text-text">Roster</h1>
+          <h1 className="text-title text-text">Roster</h1>
           <div className="h-4 w-px bg-line" />
           <div className="flex min-w-0 items-center gap-2">
             <label htmlFor="roster-preset-select" className="text-[11px] text-text-muted">
@@ -309,39 +309,26 @@ export function RosterView() {
         </div>
 
         <div className="flex shrink-0 items-center gap-2">
-          <button
-            type="button"
+          <Button
+            variant="ghost"
+            size="sm"
+            iconOnly
+            icon="refresh"
             onClick={() => void loadData(activePresetId)}
-            className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-text-secondary transition-colors hover:bg-surface-raised hover:text-text"
             aria-label="Refresh rosters"
             title="Refresh rosters and provider status"
-          >
-            <Icon name="refresh" size={15} />
-          </button>
+           />
           {activePreset && !activePreset.builtIn && (
-            <button
-              type="button"
-              onClick={() => void handleDeletePreset()}
-              className="h-7 rounded-lg px-2.5 text-[12px] text-danger transition-colors hover:bg-surface-raised"
-            >
+            <Button variant="danger" size="sm" onClick={() => void handleDeletePreset()}>
               Delete preset
-            </button>
+            </Button>
           )}
-          <button
-            type="button"
-            onClick={() => setSaveDialogOpen(true)}
-            className="h-7 rounded-lg border border-line-strong px-2.5 text-[12px] font-medium text-text transition-colors hover:bg-surface-raised"
-          >
+          <Button size="sm" onClick={() => setSaveDialogOpen(true)}>
             Save preset
-          </button>
-          <button
-            type="button"
-            onClick={openAddAgent}
-            className="inline-flex h-7 items-center gap-1.5 rounded-lg bg-primary px-3 text-[12px] font-medium text-on-primary transition-opacity hover:opacity-90"
-          >
-            <Icon name="plus" size={14} />
+          </Button>
+          <Button variant="primary" size="sm" icon="plus" onClick={openAddAgent}>
             Add agent
-          </button>
+          </Button>
         </div>
       </header>
 
@@ -466,24 +453,16 @@ export function RosterView() {
                       {agent.count}
                     </td>
                     <td className="px-2 py-2.5 text-right">
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          const rect = e.currentTarget.getBoundingClientRect();
-                          setRowMenu({
-                            agentId: agent.id,
-                            top: rect.bottom + 4,
-                            left: Math.max(8, rect.right - 160),
-                          });
-                        }}
-                        className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-text-secondary transition-colors hover:bg-surface-raised hover:text-text"
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        iconOnly
+                        icon="more"
+                        onClick={(e) => { e.stopPropagation(); const rect = e.currentTarget.getBoundingClientRect(); setRowMenu({ agentId: agent.id, top: rect.bottom + 4, left: Math.max(8, rect.right - 160), }); }}
                         aria-label={`Row actions for ${agent.role}`}
                         aria-haspopup="menu"
                         aria-expanded={rowMenu?.agentId === agent.id}
-                      >
-                        <Icon name="more" size={15} />
-                      </button>
+                       />
                     </td>
                   </tr>
                 );
