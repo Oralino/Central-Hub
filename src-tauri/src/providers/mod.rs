@@ -22,7 +22,8 @@ use std::sync::mpsc::Receiver;
 
 /// Token counts as reported by a provider. Plan-based and billed usage are kept apart
 /// by the usage module; this struct only carries the raw numbers.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Usage {
     pub input_tokens: u64,
     pub output_tokens: u64,

@@ -388,6 +388,68 @@ fn e2e_auto_run_with_built_in_mock_provider_completes() {
     assert!(done.tasks.iter().all(|t| t.status == TaskStatus::Done));
     assert!(done.total_usage.total() > 0);
     assert_eq!(state.list_jobs().len(), 1);
+
+    // T-043: a restart (a new state on the same app data) lists the finished job unchanged.
+    drop(state);
+    let reopened = make_state(&tmp);
+    assert_eq!(reopened.list_jobs(), vec![done.clone()]);
+    assert_eq!(reopened.get_job(&job.id).unwrap(), done);
+}
+
+#[test]
+fn a_job_running_when_the_hub_closed_comes_back_failed() {
+    let (tmp, repo) = init_temp_repo();
+    let state = make_state(&tmp);
+    state.register_provider(
+        "mock",
+        Arc::new(MockProvider {
+            step_delay: Duration::ZERO,
+        }),
+    );
+    let (sink, _events) = collect_sink();
+    let job = state
+        .create_job(
+            StartJobRequest {
+                title: Some("Left running".into()),
+                goal: "Left running".into(),
+                repo_path: repo.to_string_lossy().into_owned(),
+                roster_name: None,
+                orchestrator_provider: None,
+                orchestrator_model: None,
+                workers: vec![WorkerSpec {
+                    id: "w1".into(),
+                    role: "Builder".into(),
+                    provider: "mock".into(),
+                    model: "m1".into(),
+                    effort: None,
+                    harness: None,
+                    tool: None,
+                }],
+                auto_run: Some(false),
+                chat_id: None,
+            },
+            sink,
+        )
+        .unwrap();
+    assert_eq!(job.status, JobStatus::Running);
+    drop(state);
+
+    let reopened = make_state(&tmp);
+    let back = reopened.get_job(&job.id).unwrap();
+    assert_eq!(back.status, JobStatus::Failed);
+    assert_eq!(back.error.as_deref(), Some(super::history::INTERRUPTED));
+    assert!(
+        back.agents
+            .iter()
+            .all(|a| a.status == AgentStatus::Cancelled)
+    );
+    assert_eq!(back.job_branch, job.job_branch);
+    // The fix is saved, so the next start reads it as failed too.
+    drop(reopened);
+    assert_eq!(
+        make_state(&tmp).get_job(&job.id).unwrap().status,
+        JobStatus::Failed
+    );
 }
 
 #[cfg(windows)]
