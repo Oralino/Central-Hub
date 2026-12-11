@@ -6,7 +6,7 @@
 - **GitHub Issue:** -
 
 ## Summary
-Today the owner has to load a model in the Strata window before the hub can use it. The owner asked for the hub to do it. The new-chat picker's Strata block lists the installed Strata models with a **Start** button. A model the hub started stops when the hub closes, and after an idle time set in Settings. Mockup: `strata_start_in_picker_mockup` (waiting for owner approval). Always-hard area: agent process lifecycle (spawning, stopping, no orphans).
+Today the owner has to load a model in the Strata window before the hub can use it. The owner asked for the hub to do it. The new-chat picker's Strata block lists the installed Strata models with a **Start** button. A model the hub started stops when the hub closes, and after an idle time set in Settings. Mockup: `t038_strata_load_form_mockup`, **approved by the owner 2026-12-11** (described under "Approved mockup"; Strata's own form for reference: [shots/T-038-039/strata-load-model-form.png](../shots/T-038-039/strata-load-model-form.png)). It replaces the earlier `strata_start_in_picker_mockup`. Always-hard area: agent process lifecycle (spawning, stopping, no orphans).
 
 ## Decision (owner answers 2026-12-11)
 - **Start:** an explicit Start button per model in the picker (rejected: auto-start on Send). The menu stays open, and the row shows "Starting m:ss" until `strata runtime start` reports the API ready. Then the model can be picked like any other.
@@ -18,6 +18,20 @@ Today the owner has to load a model in the Strata window before the hub can use 
   - `runtime status` and `runtime stop`.
   - The hub never runs `install`, `update` or `download` commands, and never `connect --write`.
 - **Load options (owner request, 2026-12-11):** Start opens a form like Strata's own "Load model" panel instead of starting with the defaults: Model, Version (with its memory need and Downloaded badge), Conversation context (for example 128K), Drafting (Auto recommended), Computer use (Leave room for my work / Full performance), Loop, Read pictures, and **Load model**. The values go into a hub-owned Strata profile through `strata profile create` and `strata profile set <name> key=value`, previewed with `--plan` first. The hub never edits Strata's own `app-1` profile. A revised mockup with this form is needed before the build (the approved one has a bare Start button). The setting names come from a run config read while a model is loaded: the `app-1` profile's `source_config` file only exists then.
+- **Approved mockup (2026-12-11):** the inline widget wasn't saved as a file, so this is the record.
+  - **Picker:** the Strata group in the new-chat picker lists installed models, each with a secondary **Start** button. The other groups (Ollama, FreeLLMAPI) stay folded as today.
+  - **Dialog:** Start opens a "Load a Strata model" dialog over the picker, not a form inside the menu (a menu can't hold a form, and only two floating layers are allowed). Fields in order:
+    - Model (select) and Version (select, with a Downloaded badge and "Needs N GB of memory" on the right).
+    - Under Version, a caption with the graphics memory and RAM free right now, from T-039's reader.
+    - Conversation context and Drafting, side by side (selects, "Auto (recommended)" default).
+    - Computer use, a two-option segmented control: Leave room for my work / Full performance.
+    - Loop (2 steps) select with an info icon, and a Read pictures checkbox.
+  - **Footer:** the caption "Saved to the hub's own Strata profile. Strata's app-1 isn't changed.", then Cancel (secondary) and **Load model** (primary).
+  - **Row states after Load model:**
+    - Starting: a spinner and "Starting m:ss".
+    - Started by the hub: a green dot, a **Stop** button, and the caption "Started by the hub · stops after 15 min idle" (the Settings value).
+    - Started in Strata: a green dot, no Stop, and the caption "Started in Strata · the hub won't stop it".
+  - **Still to read before the build:** the option lists (context sizes, Drafting and Loop values) from Strata's run config while a model is loaded.
 - **Open questions for the build:** the exact JSON shapes of `runtime start/status --json` (read them on this PC before coding), and how long the 35B model takes to load (the timeout and the "Starting" text).
 
 ## Changes
