@@ -33,6 +33,40 @@ pub const CLAUDE_MODELS: [(&str, &str); 4] = [
     ("haiku", "Haiku 5.5"),
 ];
 
+/// Paid API models the picker offers; the same ids the Roster suggests (`src/roster/api.ts`).
+pub const ANTHROPIC_API_MODELS: [&str; 4] = [
+    "claude-fable-5-2",
+    "claude-opus-5-5",
+    "claude-sonnet-5-5",
+    "claude-haiku-5-5",
+];
+pub const OPENAI_API_MODELS: [&str; 3] = ["gpt-5.2", "gpt-5.2-mini", "o4-mini"];
+
+/// How a chat on a Local · API model runs (T-033): Claude Code pointed at the model
+/// (T-034), or the hub talking to the model's API itself, text only (T-035).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Engine {
+    ClaudeCode,
+    Plain,
+}
+
+/// One source in the picker's Local · API group. Mirrors `LocalSource` in `api.ts`.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalSource {
+    /// `ollama`, `strata`, `freellm`, `anthropic` or `openai` (the provider ids).
+    pub id: String,
+    pub label: String,
+    /// How it's paid for, shown beside each model: local, free or per token.
+    pub hint: String,
+    pub models: Vec<ModelFamily>,
+    /// Why `models` is empty: the server isn't running, or no key is saved.
+    pub note: Option<String>,
+    /// The engines this source can run; Claude Code needs an Anthropic-style endpoint.
+    pub engines: Vec<Engine>,
+}
+
 /// Runs in flight, by run id, plus the Antigravity model list once read (T-011).
 #[derive(Default)]
 pub struct ChatRuns {
@@ -50,6 +84,8 @@ pub struct ModelCatalog {
     pub antigravity: Vec<ModelFamily>,
     /// Why Antigravity's list is empty (not installed, or `agy models` failed).
     pub antigravity_error: Option<String>,
+    /// Ollama, Strata, FreeLLMAPI and the paid APIs, in that order (T-033).
+    pub local: Vec<LocalSource>,
 }
 
 struct Run {
@@ -373,12 +409,115 @@ pub fn list_models(chats: State<'_, ChatsState>, runs: State<'_, ChatRuns>) -> M
         Ok(m) => (m, None),
         Err(e) => (Vec::new(), Some(e)),
     };
+    // Short probes of the local servers (500 ms each) and whether API keys are saved;
+    // never a paid call.
+    let statuses = crate::providers::provider_statuses_with(
+        &crate::providers::credentials::WindowsCredentialStore,
+        Some(&chats.roots),
+        crate::providers::ollama::DEFAULT_BASE_URL,
+        crate::providers::strata::find_strata().as_deref(),
+        crate::providers::strata::DEFAULT_BASE_URL,
+        crate::providers::freellm::DEFAULT_BASE_URL,
+    );
     ModelCatalog {
         claude,
         claude_installed: find_claude(&chats.roots.home).is_some(),
         antigravity,
         antigravity_error,
+        local: local_sources(&statuses),
     }
+}
+
+/// Builds the picker's Local · API sources from the provider statuses (T-033). Pure, so the
+/// notes and engine rules are testable. Called by `list_models`.
+pub fn local_sources(statuses: &[crate::providers::ProviderStatus]) -> Vec<LocalSource> {
+    let find = |id: &str| statuses.iter().find(|s| s.id == id);
+    let family = |id: &str| ModelFamily {
+        id: id.to_string(),
+        label: id.to_string(),
+        efforts: Vec::new(),
+    };
+    let both = vec![Engine::ClaudeCode, Engine::Plain];
+    let local = |id: &str, label: &str, hint: &str, down: String| {
+        let status = find(id);
+        let models: Vec<ModelFamily> = status
+            .filter(|s| s.available)
+            .map(|s| s.models.iter().map(|m| family(m)).collect())
+            .unwrap_or_default();
+        let note = if !status.is_some_and(|s| s.available) {
+            Some(down)
+        } else if models.is_empty() {
+            Some(format!("{label} has no models yet."))
+        } else {
+            None
+        };
+        LocalSource {
+            id: id.into(),
+            label: label.into(),
+            hint: hint.into(),
+            models,
+            note,
+            engines: both.clone(),
+        }
+    };
+    let paid = |id: &str, label: &str, list: &[&str], engines: Vec<Engine>| {
+        let keyed = find(id).is_some_and(|s| s.configured);
+        LocalSource {
+            id: id.into(),
+            label: label.into(),
+            hint: "per token".into(),
+            models: if keyed {
+                list.iter().map(|m| family(m)).collect()
+            } else {
+                Vec::new()
+            },
+            note: (!keyed).then(|| "No key saved. Add one in Settings > Providers.".into()),
+            engines,
+        }
+    };
+    vec![
+        local("ollama", "Ollama", "local", "Ollama isn't running.".into()),
+        local(
+            "strata",
+            "Strata",
+            "local",
+            if find("strata").is_some_and(|s| s.configured) {
+                "Strata isn't running.".into()
+            } else {
+                "Strata isn't installed.".into()
+            },
+        ),
+        local(
+            "freellm",
+            "FreeLLMAPI",
+            "free",
+            // Up but refusing the hub reads as such, not as "not running".
+            if find("freellm").and_then(|s| s.detail.as_deref())
+                == Some(crate::providers::freellm::NEEDS_TOKEN)
+            {
+                "It's running but refused the hub. Add its access token in Settings > Providers."
+                    .into()
+            } else {
+                format!(
+                    "FreeLLMAPI isn't running at {}.",
+                    crate::providers::freellm::DEFAULT_BASE_URL.trim_start_matches("http://")
+                )
+            },
+        ),
+        paid(
+            "anthropic",
+            "Anthropic API",
+            &ANTHROPIC_API_MODELS,
+            both.clone(),
+        ),
+        // Claude Code can't speak OpenAI's API, so OpenAI models are plain chat only.
+        paid(
+            "openai",
+            "OpenAI API",
+            &OPENAI_API_MODELS,
+            vec![Engine::Plain],
+        ),
+    ]
 }
 
 /// Builds the run for a new chat. When a folder is given, it must be an existing absolute
@@ -575,6 +714,58 @@ mod tests {
             plan(Tool::Antigravity, "gemini-4-neon", Some(Effort::Low), None).unwrap();
         assert_eq!(a_no_folder.cwd, home.path());
         assert!(plan(Tool::Codex, "x", None, Some(&dir)).is_err());
+    }
+
+    #[test]
+    fn local_sources_list_running_servers_and_keyed_apis_only() {
+        use crate::providers::{ProviderKind, ProviderStatus};
+        let status =
+            |id: &str, available: bool, configured: bool, models: &[&str]| ProviderStatus {
+                id: id.into(),
+                label: id.into(),
+                kind: ProviderKind::Local,
+                available,
+                configured,
+                masked_key: None,
+                detail: None,
+                models: models.iter().map(|m| m.to_string()).collect(),
+            };
+        let statuses = vec![
+            status("ollama", true, true, &["qwen38-27b-64k", "llama3.1:8b"]),
+            status("strata", false, true, &[]),
+            status("freellm", true, true, &[]),
+            status("anthropic", true, true, &[]),
+            status("openai", false, false, &[]),
+        ];
+        let s = local_sources(&statuses);
+        let ids: Vec<&str> = s.iter().map(|x| x.id.as_str()).collect();
+        assert_eq!(ids, ["ollama", "strata", "freellm", "anthropic", "openai"]);
+        assert_eq!(s[0].models.len(), 2);
+        assert!(s[0].note.is_none() && s[0].models[0].efforts.is_empty());
+        assert_eq!(s[1].note.as_deref(), Some("Strata isn't running."));
+        assert_eq!(s[2].note.as_deref(), Some("FreeLLMAPI has no models yet."));
+        assert_eq!(s[3].models.len(), ANTHROPIC_API_MODELS.len());
+        assert!(s[4].models.is_empty() && s[4].note.as_deref().unwrap().contains("No key"));
+        assert_eq!(
+            s[4].engines,
+            [Engine::Plain],
+            "OpenAI can't run Claude Code"
+        );
+        assert_eq!(s[0].engines, [Engine::ClaudeCode, Engine::Plain]);
+        // No status at all (the probe failed) reads as not installed / not running.
+        let mut refused = statuses.clone();
+        refused[2] = status("freellm", false, false, &[]);
+        refused[2].detail = Some(crate::providers::freellm::NEEDS_TOKEN.into());
+        assert!(
+            local_sources(&refused)[2]
+                .note
+                .as_deref()
+                .unwrap()
+                .contains("access token")
+        );
+        let none = local_sources(&[]);
+        assert_eq!(none[0].note.as_deref(), Some("Ollama isn't running."));
+        assert_eq!(none[1].note.as_deref(), Some("Strata isn't installed."));
     }
 
     fn chat(tool: Tool, folder: Option<&Path>) -> ChatSummary {

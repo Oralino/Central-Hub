@@ -185,6 +185,10 @@ export default function ChatView({
     if (running || !draft.trim()) return;
     const { picks, family, effort } = newChat;
     if (!family) return setNote("Pick a model first.");
+    // T-033 ships the Local · API picker; the engines that run these chats follow (T-034, T-035).
+    if (newChat.source) {
+      return setNote(`Chats on ${newChat.source.label} models aren't ready yet. They come in the next update.`);
+    }
     setNote(null);
     const key = startNewChat(picks.tool, picks.model, effort, picks.folder, draft, mode);
     pendingKeyRef.current = key;
@@ -339,7 +343,8 @@ export default function ChatView({
               ) : (
                 <>
                   <NewChatControls {...newChat} />
-                  <PermissionPicker mode={mode} onChange={setMode} />
+                  {/* Plain chat has no tools, so nothing to permit (T-033). */}
+                  {newChat.engine !== "plain" && <PermissionPicker mode={mode} onChange={setMode} />}
                   <FolderPicker
                     folder={newChat.picks.folder}
                     onChange={(f) => newChat.setPicks((p) => ({ ...p, folder: f }))}

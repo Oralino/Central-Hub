@@ -313,11 +313,12 @@ pub fn provider_statuses_with(
             available: strata_status.running,
             configured: strata_status.installed || strata_status.running,
             masked_key: None,
+            // The one model `strata connect` serves, also listed for the new-chat picker (T-033).
+            models: strata_status.model.clone().into_iter().collect(),
             detail: strata_status
                 .model
                 .or(strata_status.base_url)
                 .or(strata_status.error),
-            models: Vec::new(),
         },
         ProviderStatus {
             id: "freellm".into(),
@@ -327,7 +328,14 @@ pub fn provider_statuses_with(
             configured: freellm_status.running
                 || freellm_key.as_ref().is_some_and(|k| k.configured),
             masked_key: freellm_key.and_then(|k| k.masked),
-            detail: Some(freellm::normalize_base_url(Some(freellm_url))),
+            // The token problem beats the URL: it's the one thing the owner must fix (T-033).
+            detail: Some(
+                freellm_status
+                    .error
+                    .clone()
+                    .filter(|e| e == freellm::NEEDS_TOKEN)
+                    .unwrap_or_else(|| freellm::normalize_base_url(Some(freellm_url))),
+            ),
             models: freellm_status.models,
         },
         ProviderStatus {

@@ -131,6 +131,25 @@ export interface ModelCatalog {
   antigravity: ModelFamily[];
   /** Why the Antigravity list is empty */
   antigravityError: string | null;
+  /** Local · API sources (T-033): Ollama, Strata, FreeLLMAPI, Anthropic API, OpenAI API */
+  local: LocalSource[];
+}
+
+/** How a chat on a Local · API model runs: Claude Code on the model (T-034), or text only (T-035). */
+export type Engine = "claudeCode" | "plain";
+
+export type LocalSourceId = "ollama" | "strata" | "freellm" | "anthropic" | "openai";
+
+/** One source in the picker's Local · API group. Mirrors `LocalSource` in chats/runs.rs. */
+export interface LocalSource {
+  id: LocalSourceId;
+  label: string;
+  /** How it's paid for: "local", "free" or "per token" */
+  hint: string;
+  models: ModelFamily[];
+  /** Why `models` is empty: not running, or no key saved */
+  note: string | null;
+  engines: Engine[];
 }
 
 /** Starts a new chat in a tool's CLI (T-011); the chat id arrives in the "started" event. */
