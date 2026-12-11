@@ -563,13 +563,9 @@ fn cancel_single_agent_stops_only_that_worker() {
         )
         .unwrap();
 
-    let t1 = execute_hub_tool(
-        &state,
-        &job.id,
-        "assign_task",
-        json!({ "title": "Task 1", "description": "one two three four five six seven", "agentId": "w1" }),
-    )
-    .unwrap();
+    // w2 starts first so it is running while w1 is cancelled. w1 is cancelled straight
+    // after its assign returns: assigning creates a git worktree, which can take seconds
+    // on CI, long enough for w1's scripted reply to finish if another assign came between.
     let t2 = execute_hub_tool(
         &state,
         &job.id,
@@ -577,10 +573,16 @@ fn cancel_single_agent_stops_only_that_worker() {
         json!({ "title": "Task 2", "description": "alpha beta", "agentId": "w2" }),
     )
     .unwrap();
+    let t1 = execute_hub_tool(
+        &state,
+        &job.id,
+        "assign_task",
+        json!({ "title": "Task 1", "description": "one two three four five six seven", "agentId": "w1" }),
+    )
+    .unwrap();
+    let _ = state.cancel_agent(&job.id, "w1").unwrap();
     let t1_id = t1["id"].as_str().unwrap().to_string();
     let t2_id = t2["id"].as_str().unwrap().to_string();
-
-    let _ = state.cancel_agent(&job.id, "w1").unwrap();
     let task1 = state
         .wait_for_task(&job.id, &t1_id, Duration::from_secs(5))
         .unwrap();

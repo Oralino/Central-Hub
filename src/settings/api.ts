@@ -1,9 +1,44 @@
 // Contract between the Settings tab and the Rust `store` and `providers` modules (T-016).
 // Raw API keys are sent only to `set_provider_key` (Windows Credential Manager) and
 // are never returned by Rust; only masked suffixes cross back to the UI.
-import { invoke } from "@tauri-apps/api/core";
+import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 
-export type ThemePreference = "system" | "light" | "dark";
+export type ThemePreference = "system" | "light" | "dark" | "warm" | "charcoal" | "custom";
+/** Palettes a custom theme can be based on. */
+export type CustomBase = "light" | "dark" | "warm" | "charcoal";
+export type BackgroundKind = "image" | "video";
+
+/** A file the hub copied into its own backgrounds folder (T-030); `file` is its name only. */
+export interface ThemeBackground {
+  file: string;
+  kind: BackgroundKind;
+}
+
+export interface ThemeAreas {
+  chat: boolean;
+  sidebar: boolean;
+  panel: boolean;
+}
+
+export interface CustomTheme {
+  id: string;
+  name: string;
+  base: CustomBase;
+  background: ThemeBackground | null;
+  /** 0 to 90: how strongly each area's own colour covers the background. */
+  dim: number;
+  /** 0 to 20 px. */
+  blur: number;
+  areas: ThemeAreas;
+  /** Background position (T-031): -50 to 50, percent of the window. */
+  offsetX: number;
+  offsetY: number;
+  /** Background size, 50 to 200 percent; 100 fills the window. */
+  zoom: number;
+}
+
+/** Pick a media file the background layer can play: the formats the importer accepts. */
+export const BACKGROUND_EXTENSIONS = ["png", "jpg", "jpeg", "webp", "gif", "mp4", "webm"];
 export type ProviderKind = "cli" | "api" | "local";
 /** What build-job workers may do without asking; `fullAccess` is opt-in. */
 export type WorkerPermissions = "acceptEdits" | "fullAccess";
@@ -17,6 +52,10 @@ export interface AppSettings {
   workerMaxMinutes: number | null;
   /** Context window (tokens) for hub workers on Ollama; null = Ollama's own default. */
   ollamaContextTokens: number | null;
+  /** Saved custom themes (T-030). */
+  customThemes: CustomTheme[];
+  /** Id of the theme in use when `theme` is "custom". */
+  activeCustomTheme: string | null;
 }
 
 export interface ProviderStatus {
@@ -39,6 +78,26 @@ export interface KeyStatus {
 export const getSettings = () => invoke<AppSettings>("get_settings");
 
 export const saveSettings = (settings: AppSettings) => invoke<AppSettings>("save_settings", { settings });
+
+/** Opens the file dialog and copies the chosen file into the hub's backgrounds folder; null when cancelled. */
+export async function pickThemeBackground(): Promise<ThemeBackground | null> {
+  const { open } = await import("@tauri-apps/plugin-dialog");
+  const path = await open({
+    multiple: false,
+    directory: false,
+    filters: [{ name: "Pictures and videos", extensions: BACKGROUND_EXTENSIONS }],
+  });
+  if (typeof path !== "string") return null;
+  return invoke<ThemeBackground>("import_theme_background", { path });
+}
+
+/** Deletes an imported background no saved theme uses; refused by the core otherwise. */
+export const deleteThemeBackground = (file: string) => invoke<void>("delete_theme_background", { file });
+
+/** The URL the webview loads a background from (asset protocol, scoped to the backgrounds folder). */
+export async function themeBackgroundUrl(file: string): Promise<string> {
+  return convertFileSrc(await invoke<string>("theme_background_path", { file }));
+}
 
 export const providerStatuses = () => invoke<ProviderStatus[]>("provider_statuses");
 

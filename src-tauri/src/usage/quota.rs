@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use crate::chats::runs::find_claude;
 use crate::extensions::roots::Roots;
 use crate::providers::ProviderEvent;
+use crate::providers::claude_cli;
 use crate::providers::process::{self, CliCommand, Limits, LineParser};
 
 use super::model::{ProviderQuota, QuotaPool, QuotaStatus};
@@ -18,36 +19,52 @@ const QUOTA_CACHE: Duration = Duration::from_secs(30);
 
 /// Reads quotas for all supported plan/quota providers.
 /// Missing or unauthenticated CLIs produce a graceful unavailable entry rather than an error.
-/// A reading is reused for `QUOTA_CACHE`, and calls that overlap wait for the one already
-/// running instead of each starting `agy usage` (the Usage tab asks on every visit).
+/// The `agy usage` reading is reused for `QUOTA_CACHE`, and calls that overlap wait for the
+/// one already running instead of each starting `agy usage` (the Usage tab asks on every
+/// visit). Claude Code's entry is never cached: it is the in-memory latest reading, cheap
+/// to build, and a fresh one must show at once.
 pub fn read_provider_quotas(roots: &Roots) -> Vec<ProviderQuota> {
-    type Reading = (std::path::PathBuf, Instant, Vec<ProviderQuota>);
+    type Reading = (std::path::PathBuf, Instant, ProviderQuota);
     static CACHE: Mutex<Option<Reading>> = Mutex::new(None);
     let key = roots.agy_exe();
     let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((for_exe, at, quotas)) = cache.as_ref()
-        && *for_exe == key
-        && at.elapsed() < QUOTA_CACHE
-    {
-        return quotas.clone();
-    }
-    let quotas = vec![
-        read_agy_quota(&roots.agy_exe(), &roots.home),
-        read_claude_quota(&roots.home),
-    ];
-    // Only good readings are reused: right after the owner signs in or installs agy, the
-    // next visit should try again rather than show a stale "unavailable".
-    // (Claude Code's entry is always "unavailable": it exposes no percentages.)
-    if quotas
-        .iter()
-        .filter(|q| q.provider == "antigravity")
-        .all(|q| q.status != QuotaStatus::Unavailable)
-    {
-        *cache = Some((key, Instant::now(), quotas.clone()));
-    }
-    quotas
+    let agy = match cache.as_ref() {
+        Some((for_exe, at, quota)) if *for_exe == key && at.elapsed() < QUOTA_CACHE => {
+            quota.clone()
+        }
+        _ => {
+            let quota = read_agy_quota(&key, &roots.home);
+            // Only good readings are reused: right after the owner signs in or installs agy,
+            // the next visit should try again rather than show a stale "unavailable".
+            if quota.status != QuotaStatus::Unavailable {
+                *cache = Some((key, Instant::now(), quota.clone()));
+            }
+            quota
+        }
+    };
+    drop(cache);
+    vec![agy, read_claude_quota(&roots.home)]
 }
 
+/// The latest Claude Code quota reading: the pool and when it was taken (ms since epoch).
+struct ClaudeReading {
+    pool: QuotaPool,
+    at_ms: u64,
+    /// When each window resets (Unix seconds), to show a window that has since reset as full.
+    five_resets_s: Option<i64>,
+    week_resets_s: Option<i64>,
+}
+
+static CLAUDE_READING: Mutex<Option<ClaudeReading>> = Mutex::new(None);
+
+/// When the latest Claude Code reading was taken, if there is one.
+fn claude_reading_at() -> Option<u64> {
+    let reading = CLAUDE_READING.lock().unwrap_or_else(|e| e.into_inner());
+    reading.as_ref().map(|r| r.at_ms)
+}
+
+/// Claude Code's quota card: the latest reading from any hub run or probe, or a hint to
+/// run the probe. Called by `read_provider_quotas` and `check_claude_quota`.
 fn read_claude_quota(home: &Path) -> ProviderQuota {
     if find_claude(home).is_none() {
         return ProviderQuota {
@@ -55,13 +72,194 @@ fn read_claude_quota(home: &Path) -> ProviderQuota {
             status: QuotaStatus::NotInstalled,
             pools: Vec::new(),
             message: Some("Claude Code CLI isn't installed.".into()),
+            as_of_ms: None,
         };
     }
-    ProviderQuota {
+    let reading = CLAUDE_READING.lock().unwrap_or_else(|e| e.into_inner());
+    match reading.as_ref() {
+        Some(r) => ProviderQuota {
+            provider: "claude_code".into(),
+            status: QuotaStatus::Available,
+            pools: vec![reset_windows(r, (super::now_ms() / 1000) as i64)],
+            message: None,
+            as_of_ms: Some(r.at_ms),
+        },
+        None => ProviderQuota {
+            provider: "claude_code".into(),
+            status: QuotaStatus::Unavailable,
+            pools: Vec::new(),
+            message: Some("No reading yet. Check now to get one.".into()),
+            as_of_ms: None,
+        },
+    }
+}
+
+/// The reading's pool, with any window whose reset time has passed shown as full (100%,
+/// no reset time): usage starts again at zero then. Called by `read_claude_quota`.
+fn reset_windows(r: &ClaudeReading, now_s: i64) -> QuotaPool {
+    let mut pool = r.pool.clone();
+    if r.five_resets_s.is_some_and(|t| t <= now_s) {
+        pool.five_hour_remaining_pct = Some(100.0);
+        pool.five_hour_resets = None;
+    }
+    if r.week_resets_s.is_some_and(|t| t <= now_s) {
+        pool.weekly_remaining_pct = Some(100.0);
+        pool.weekly_resets = None;
+    }
+    pool
+}
+
+/// Records Claude Code's quota from the `rate_limit_info` of a `rate_limit_event` line
+/// (`unifiedWindows.five_hour` / `seven_day`, utilization 0..1, `resetsAt` Unix seconds).
+/// Called by `claude_cli::Parser::line` for every hub run. Older versions send `{}`: that
+/// and any unreadable shape are ignored; a reading needs at least one window.
+pub fn note_claude_rate_limit(info: &serde_json::Value) {
+    if let Some(pool) = parse_claude_rate_limit(info) {
+        let resets = |key: &str| info["unifiedWindows"][key]["resetsAt"].as_i64();
+        *CLAUDE_READING.lock().unwrap_or_else(|e| e.into_inner()) = Some(ClaudeReading {
+            pool,
+            at_ms: super::now_ms(),
+            five_resets_s: resets("five_hour"),
+            week_resets_s: resets("seven_day"),
+        });
+    }
+}
+
+/// Pure part of `note_claude_rate_limit`: the pool, or None when no window is present.
+pub fn parse_claude_rate_limit(info: &serde_json::Value) -> Option<QuotaPool> {
+    let windows = &info["unifiedWindows"];
+    let window = |key: &str| {
+        let w = &windows[key];
+        let remaining = w["utilization"]
+            .as_f64()
+            .filter(|u| u.is_finite())
+            .map(|u| ((1.0 - u) * 100.0).round().clamp(0.0, 100.0))?;
+        Some((remaining, w["resetsAt"].as_i64().map(rfc3339_utc)))
+    };
+    let five = window("five_hour");
+    let week = window("seven_day");
+    if five.is_none() && week.is_none() {
+        return None;
+    }
+    let (five_pct, five_resets) = five.unzip();
+    let (week_pct, week_resets) = week.unzip();
+    Some(QuotaPool {
+        name: "Claude".into(),
+        five_hour_remaining_pct: five_pct,
+        weekly_remaining_pct: week_pct,
+        five_hour_resets: five_resets.flatten(),
+        weekly_resets: week_resets.flatten(),
+    })
+}
+
+/// Unix seconds as an RFC 3339 UTC string ("2026-12-11T20:10:00Z"); the Usage tab shows it
+/// in local time. Hand-rolled (days to civil date) to avoid a date crate for one format.
+fn rfc3339_utc(secs: i64) -> String {
+    let days = secs.div_euclid(86_400);
+    let rem = secs.rem_euclid(86_400);
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
+        rem / 3600,
+        rem % 3600 / 60,
+        rem % 60
+    )
+}
+
+/// Runs a tiny `claude -p` request (haiku, no tools, empty folder, no session saved) to get
+/// a fresh reading, through `process::start` like every agent run. Called by the
+/// `check_claude_quota` command. One probe at a time: a second caller waits, then gets the
+/// reading the first one took. Stops the process as soon as a reading is stored.
+pub fn check_claude_quota(home: &Path) -> ProviderQuota {
+    static PROBE: Mutex<()> = Mutex::new(());
+    let _one_at_a_time = PROBE.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(program) = find_claude(home) else {
+        return read_claude_quota(home);
+    };
+    let unavailable = |why: &str| ProviderQuota {
         provider: "claude_code".into(),
         status: QuotaStatus::Unavailable,
         pools: Vec::new(),
-        message: Some("Claude Code CLI does not expose quota percentages.".into()),
+        message: Some(why.into()),
+        as_of_ms: None,
+    };
+    let started = super::now_ms();
+    let fresh_at = |at: Option<u64>| at.is_some_and(|t| t >= started);
+
+    // An empty folder, so no CLAUDE.md or project settings are loaded into the request.
+    let cwd = std::env::temp_dir().join("central-hub-quota-probe");
+    if let Err(e) = std::fs::create_dir_all(&cwd) {
+        return unavailable(&format!("Couldn't prepare the check: {e}."));
+    }
+    let args = [
+        "-p",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--model",
+        "haiku",
+        "--no-session-persistence",
+        "--system-prompt",
+        "Reply briefly.",
+        "--tools",
+        "",
+        "--strict-mcp-config",
+    ];
+    // Same env handling as `claude_cli::build`, plus the API key variables: the probe must
+    // measure the owner's plan, never switch to pay-per-token API billing.
+    let cmd = CliCommand {
+        program,
+        args: args.iter().map(Into::into).collect(),
+        cwd,
+        stdin: b"Reply with the single word ok".to_vec(),
+        env_remove: vec![
+            "CLAUDECODE",
+            "CLAUDE_CODE_ENTRYPOINT",
+            "ANTHROPIC_API_KEY",
+            "ANTHROPIC_AUTH_TOKEN",
+        ],
+        env: Vec::new(),
+    };
+    let mut parser = claude_cli::Parser::default();
+    let parse: LineParser = Box::new(move |line: &str| parser.line(line));
+    let limits = Limits {
+        idle: Duration::from_secs(60),
+        grace: Duration::from_secs(5),
+        raw_lines: false,
+    };
+    let task = match process::start(cmd, parse, limits) {
+        Ok(t) => t,
+        Err(e) => return unavailable(&format!("Couldn't run Claude Code: {e}.")),
+    };
+    let mut failed: Option<String> = None;
+    // The parser stores the reading without emitting an event, so poll for it rather than
+    // wait for the next event: the probe stops as soon as the reading is in.
+    loop {
+        if fresh_at(claude_reading_at()) {
+            break;
+        }
+        match task.events.recv_timeout(Duration::from_millis(200)) {
+            Ok(ProviderEvent::Failed { error }) => failed = Some(error),
+            Ok(_) | Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+    }
+    task.cancel(); // no-op when it already ended; otherwise closes the whole process tree
+    let quota = read_claude_quota(home);
+    if fresh_at(quota.as_of_ms) {
+        return quota;
+    }
+    match failed {
+        Some(e) => unavailable(&format!("Claude Code check failed: {e}")),
+        None => unavailable("Claude Code didn't report quota. Update Claude Code and try again."),
     }
 }
 
@@ -73,6 +271,7 @@ pub fn read_agy_quota(agy_exe: &Path, cwd: &Path) -> ProviderQuota {
             status: QuotaStatus::NotInstalled,
             pools: Vec::new(),
             message: Some("Antigravity CLI isn't installed (~\\.gemini\\bin\\agy.exe).".into()),
+            as_of_ms: None,
         };
     }
 
@@ -103,6 +302,7 @@ pub fn read_agy_quota(agy_exe: &Path, cwd: &Path) -> ProviderQuota {
                 status: QuotaStatus::Unavailable,
                 pools: Vec::new(),
                 message: Some(format!("Couldn't run agy usage: {e}.")),
+                as_of_ms: None,
             };
         }
     };
@@ -138,6 +338,7 @@ pub fn parse_agy_usage(text: &str, exit_error: Option<&str>) -> ProviderQuota {
             status: QuotaStatus::NotSignedIn,
             pools: Vec::new(),
             message: Some("Sign in to Antigravity to view quota.".into()),
+            as_of_ms: None,
         };
     }
 
@@ -152,6 +353,7 @@ pub fn parse_agy_usage(text: &str, exit_error: Option<&str>) -> ProviderQuota {
             status: QuotaStatus::Unavailable,
             pools: Vec::new(),
             message: Some(msg),
+            as_of_ms: None,
         };
     }
 
@@ -190,6 +392,7 @@ pub fn parse_agy_usage(text: &str, exit_error: Option<&str>) -> ProviderQuota {
             status: QuotaStatus::Unavailable,
             pools: Vec::new(),
             message: Some(msg),
+            as_of_ms: None,
         };
     }
 
@@ -198,6 +401,7 @@ pub fn parse_agy_usage(text: &str, exit_error: Option<&str>) -> ProviderQuota {
         status: QuotaStatus::Available,
         pools,
         message: None,
+        as_of_ms: None,
     }
 }
 
@@ -288,8 +492,11 @@ fn parse_text_pools(text: &str, gemini: &mut QuotaPool, claude_gpt: &mut QuotaPo
     }
 }
 
+/// agy 1.5.27 spells it out ("Five Hour Limit Remaining"); older output used "5-hour".
+const FIVE_HOUR_LABELS: [&str; 5] = ["5-hour", "5 hour", "5h", "five hour", "five-hour"];
+
 fn contains_5h_label(lower: &str) -> bool {
-    lower.contains("5-hour") || lower.contains("5 hour") || lower.contains("5h")
+    FIVE_HOUR_LABELS.iter().any(|k| lower.contains(k))
 }
 
 fn contains_weekly_label(lower: &str) -> bool {
@@ -300,7 +507,7 @@ fn contains_weekly_label(lower: &str) -> bool {
 }
 
 fn find_5h_pos(lower: &str) -> usize {
-    ["5-hour", "5 hour", "5h"]
+    FIVE_HOUR_LABELS
         .iter()
         .filter_map(|k| lower.find(k))
         .min()
@@ -344,11 +551,25 @@ fn extract_percentages(line: &str) -> Vec<f64> {
     out
 }
 
+/// The reset time of a quota line: text from "reset" on ("resets in 2h"), or else a bare
+/// RFC 3339 UTC column, as agy 1.5.27 prints tab-separated rows
+/// ("Gemini Models\tFive Hour Limit Remaining\t100%\t2026-12-11T10:02:42Z").
 fn extract_reset(line: &str) -> Option<String> {
     let lower = line.to_ascii_lowercase();
-    let idx = lower.find("reset")?;
-    let slice = line[idx..].trim_end_matches([')', ' ']);
-    (!slice.is_empty()).then(|| slice.to_string())
+    if let Some(idx) = lower.find("reset") {
+        let slice = line[idx..].trim_end_matches([')', ' ']);
+        return (!slice.is_empty()).then(|| slice.to_string());
+    }
+    line.split_whitespace()
+        .find(|t| {
+            let b = t.as_bytes();
+            b.len() >= 20
+                && b[..4].iter().all(u8::is_ascii_digit)
+                && b[4] == b'-'
+                && b[10] == b'T'
+                && t.ends_with('Z')
+        })
+        .map(str::to_string)
 }
 
 fn parse_json_pools(val: &serde_json::Value, gemini: &mut QuotaPool, claude_gpt: &mut QuotaPool) {

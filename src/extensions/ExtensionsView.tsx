@@ -136,7 +136,7 @@ export default function ExtensionsView() {
   }
 
   return (
-    <main className="relative flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-bg">
+    <main data-area="chat" className="relative flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-bg">
       <header className="flex h-14 shrink-0 items-center gap-2 border-b border-line px-6">
         <h1 className="flex-1 text-title text-text">Extensions</h1>
         <Button

@@ -764,3 +764,223 @@ fn real_home_timing() {
         idx2.folders.len() == idx.folders.len()
     );
 }
+
+// --- Antigravity history decoding and app-chat copy (T-024) ---
+
+/// Protobuf helpers for fixtures: a length-delimited field and a varint field.
+fn pb_bytes(num: u32, body: &[u8]) -> Vec<u8> {
+    let mut out = pb_varint_raw(u64::from(num) << 3 | 2);
+    out.extend(pb_varint_raw(body.len() as u64));
+    out.extend_from_slice(body);
+    out
+}
+fn pb_varint(num: u32, v: u64) -> Vec<u8> {
+    let mut out = pb_varint_raw(u64::from(num) << 3);
+    out.extend(pb_varint_raw(v));
+    out
+}
+fn pb_varint_raw(mut v: u64) -> Vec<u8> {
+    let mut out = Vec::new();
+    loop {
+        let b = (v & 0x7f) as u8;
+        v >>= 7;
+        if v == 0 {
+            out.push(b);
+            return out;
+        }
+        out.push(b | 0x80);
+    }
+}
+
+/// A conversation file with the real `steps` columns and the given (type, payload) rows.
+fn agy_conversation(path: &Path, steps: &[(i64, Vec<u8>)]) {
+    let conn = rusqlite::Connection::open(path).unwrap();
+    conn.execute_batch(
+        "CREATE TABLE steps (idx integer PRIMARY KEY, step_type integer NOT NULL DEFAULT 0, \
+         status integer NOT NULL DEFAULT 0, step_payload blob, step_format integer NOT NULL DEFAULT 0)",
+    )
+    .unwrap();
+    for (i, (kind, payload)) in steps.iter().enumerate() {
+        conn.execute(
+            "INSERT INTO steps (idx, step_type, step_payload) VALUES (?1, ?2, ?3)",
+            rusqlite::params![i as i64, kind, payload],
+        )
+        .unwrap();
+    }
+}
+
+fn user_step(text: &str) -> (i64, Vec<u8>) {
+    // Metadata first (field 5), as in real files, then the user input at 19.2.
+    let mut p = pb_bytes(5, &pb_bytes(12, b"some-id"));
+    p.extend(pb_bytes(
+        19,
+        &[
+            pb_bytes(2, text.as_bytes()),
+            pb_bytes(3, &pb_bytes(1, text.as_bytes())),
+        ]
+        .concat(),
+    ));
+    (14, p)
+}
+fn reply_step(text: &str) -> (i64, Vec<u8>) {
+    let mut p = pb_varint(1, 7);
+    p.extend(pb_bytes(
+        20,
+        &[pb_bytes(1, text.as_bytes()), pb_bytes(3, b"thinking")].concat(),
+    ));
+    (15, p)
+}
+fn tool_step(name: &str, output_len: usize) -> (i64, Vec<u8>) {
+    let meta = pb_bytes(
+        4,
+        &[pb_bytes(1, b"call_1"), pb_bytes(2, name.as_bytes())].concat(),
+    );
+    let mut p = pb_bytes(5, &meta);
+    p.extend(pb_bytes(140, &vec![b'x'; output_len]));
+    (132, p)
+}
+
+#[test]
+fn agy_history_maps_steps_to_messages() {
+    let h = home();
+    let db = h.path().join("c.db");
+    agy_conversation(
+        &db,
+        &[
+            user_step("can you see my message?"),
+            (101, pb_bytes(114, &pb_bytes(1, b"[Message] system notice"))),
+            reply_step("Looking."),
+            tool_step("read_file", 20_000),
+            reply_step("Yes, I can."),
+            reply_step("Anything else?"),
+            (17, pb_bytes(24, &pb_bytes(3, &pb_bytes(1, b"error")))),
+            reply_step("   "),
+        ],
+    );
+    let (messages, truncated) = super::agy_history::read_transcript(&db).unwrap();
+    assert!(!truncated);
+    let got: Vec<(Role, &str)> = messages.iter().map(|m| (m.role, m.text.as_str())).collect();
+    assert_eq!(
+        got,
+        vec![
+            (Role::User, "can you see my message?"),
+            (Role::Assistant, "Looking."),
+            (Role::Tool, "read_file"),
+            (Role::Assistant, "Yes, I can.\n\nAnything else?"),
+        ]
+    );
+}
+
+#[test]
+fn agy_history_keeps_the_newest_messages() {
+    let h = home();
+    let db = h.path().join("c.db");
+    let steps: Vec<_> = (0..super::claude::TRANSCRIPT_KEEP + 5)
+        .map(|i| user_step(&format!("m{i}")))
+        .collect();
+    agy_conversation(&db, &steps);
+    let (messages, truncated) = super::agy_history::read_transcript(&db).unwrap();
+    assert!(truncated);
+    assert_eq!(messages.len(), super::claude::TRANSCRIPT_KEEP);
+    assert_eq!(messages[0].text, "m5");
+}
+
+#[test]
+fn agy_string_at_handles_cut_and_bad_payloads() {
+    use super::agy_history::string_at;
+    let (_, payload) = tool_step("run_command", 50_000);
+    // Cut mid-output, as the reader's substr does: the name still decodes.
+    assert_eq!(
+        string_at(&payload[..200], &[5, 4, 2]).as_deref(),
+        Some("run_command")
+    );
+    assert_eq!(string_at(&payload, &[19, 2]), None, "missing field");
+    assert_eq!(string_at(&[0xff, 0xff, 0xff], &[1]), None, "not protobuf");
+    assert_eq!(string_at(&[0x0b, 0x01], &[1]), None, "group wire type");
+    assert_eq!(string_at(&[], &[1]), None);
+}
+
+#[test]
+fn agy_transcript_reads_app_chats_and_copy_makes_them_continuable() {
+    let h = home();
+    let roots = Roots::new(h.path().to_path_buf());
+    let id = "be79849d-62dc-44aa-9b49-c17c247a5c13";
+    let app = roots.agy_app_conversation(id);
+    fs::create_dir_all(app.parent().unwrap()).unwrap();
+    agy_conversation(&app, &[user_step("hello"), reply_step("hi")]);
+    let before = fs::read(&app).unwrap();
+
+    assert!(!can_continue(&roots, Tool::Antigravity, id));
+    assert!(copy_app_chat(&roots, id).is_err(), "no agy.exe yet");
+    fs::create_dir_all(roots.agy_exe().parent().unwrap()).unwrap();
+    fs::write(roots.agy_exe(), b"").unwrap();
+
+    copy_app_chat(&roots, id).unwrap();
+    assert!(can_continue(&roots, Tool::Antigravity, id));
+    assert_eq!(
+        fs::read(&app).unwrap(),
+        before,
+        "the app's file is untouched"
+    );
+    let cli = roots.agy_cli_conversation(id);
+    let (messages, _) = super::agy_history::read_transcript(&cli).unwrap();
+    assert_eq!(messages.len(), 2);
+    let left: Vec<_> = fs::read_dir(cli.parent().unwrap())
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name())
+        .collect();
+    assert_eq!(left.len(), 1, "no temp file left: {left:?}");
+
+    // An existing CLI copy is never overwritten.
+    fs::write(&cli, b"cli copy").unwrap();
+    copy_app_chat(&roots, id).unwrap();
+    assert_eq!(fs::read(&cli).unwrap(), b"cli copy");
+
+    assert!(copy_app_chat(&roots, "../evil").is_err());
+    assert!(
+        copy_app_chat(&roots, "0000-missing").is_err(),
+        "no app file"
+    );
+}
+
+/// Owner's real Antigravity files, counts and timing only (`cargo test real_agy_history -- --ignored --nocapture`).
+#[test]
+#[ignore]
+fn real_agy_history() {
+    let roots = Roots::from_env().unwrap();
+    for dir in [
+        roots
+            .agy_app_conversation("x")
+            .parent()
+            .unwrap()
+            .to_path_buf(),
+        roots
+            .agy_cli_conversation("x")
+            .parent()
+            .unwrap()
+            .to_path_buf(),
+    ] {
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for e in entries.flatten() {
+            let start = std::time::Instant::now();
+            let r = super::agy_history::read_transcript(&e.path());
+            let ms = start.elapsed().as_millis();
+            match r {
+                Ok((m, t)) => {
+                    let count = |r: Role| m.iter().filter(|x| x.role == r).count();
+                    println!(
+                        "{:>6} ms  user {:>3}  reply {:>3}  tool {:>4}  cut {t}",
+                        ms,
+                        count(Role::User),
+                        count(Role::Assistant),
+                        count(Role::Tool)
+                    );
+                }
+                Err(err) => println!("ERR {err}"),
+            }
+        }
+    }
+}

@@ -176,6 +176,13 @@ pub fn get_provider_quotas(state: State<'_, UsageState>) -> Vec<ProviderQuota> {
     read_provider_quotas(&state.roots)
 }
 
+/// Runs a tiny Claude Code request for a fresh 5-hour and weekly reading (Usage tab "Check
+/// now"). Spends a few plan tokens; see `quota::check_claude_quota`.
+#[tauri::command(async)]
+pub fn check_claude_quota(state: State<'_, UsageState>) -> ProviderQuota {
+    quota::check_claude_quota(&state.roots.home)
+}
+
 /// True when SQLite reports the file itself is damaged (not a lock or access problem).
 fn is_corrupt(err: &str) -> bool {
     let e = err.to_ascii_lowercase();

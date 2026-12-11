@@ -2,6 +2,17 @@
 
 Closed tickets and releases, newest first. Open work: [TASKS.md](TASKS.md).
 
+- 2026-12-11: [T-032 Flaky test cancel_single_agent_stops_only_that_worker](tickets/done/T-032-flaky-cancel-agent-test.md)
+- 2026-12-11: [T-031 Move and zoom a custom theme's background](tickets/done/T-031-background-position.md)
+- 2026-12-11: [T-030 Custom themes with an image, GIF or video background](tickets/done/T-030-custom-themes.md)
+- 2026-12-11: [T-029 Charcoal theme (Claude desktop dark palette)](tickets/done/T-029-charcoal-theme.md)
+- 2026-12-11: [T-028 Warm dark theme](tickets/done/T-028-warm-dark-theme.md)
+- 2026-12-11: [T-027 Settings as a pop-up card](tickets/done/T-027-settings-popup.md)
+- 2026-12-11: [T-026 Show only text in chats and render replies as Markdown](tickets/done/T-026-chat-markdown.md)
+- 2026-12-11: [T-024 Read Antigravity chat history and continue app chats](tickets/done/T-024-antigravity-app-chats.md)
+- 2026-12-11: [T-023 Show Claude Code quota percentages](tickets/done/T-023-claude-quota.md)
+- 2026-12-11: [T-022 Collapse chat lists and resize the sidebar](tickets/done/T-022-sidebar-collapse-resize.md)
+- 2026-12-11: [T-025 Antigravity 5-hour quota missing on the Usage tab](tickets/done/T-025-agy-five-hour-quota.md)
 - 2026-12-10: [T-020 LLM orchestrator and ChatJobCard in ChatView](tickets/done/T-020-llm-orchestrator.md)
 - 2026-12-10: [T-019 Git timeout kills only git; interrupted merge not aborted](tickets/done/T-019-git-timeout-job-object.md)
 - 2026-12-10: [T-018 MVP robustness, accessibility and Ollama context window](tickets/done/T-018-mvp-robustness.md)

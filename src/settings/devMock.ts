@@ -1,6 +1,12 @@
 // In-memory mock for browser preview (npm run dev). Real settings live in settings.json
 // and API keys live in Windows Credential Manager via Rust.
-import type { AppSettings, KeyStatus, ProviderStatus } from "./api";
+import {
+  BACKGROUND_EXTENSIONS,
+  type AppSettings,
+  type KeyStatus,
+  type ProviderStatus,
+  type ThemeBackground,
+} from "./api";
 
 let mockSettings: AppSettings = {
   theme: "dark",
@@ -9,6 +15,8 @@ let mockSettings: AppSettings = {
   workerPermissions: "acceptEdits",
   workerMaxMinutes: null,
   ollamaContextTokens: null,
+  customThemes: [],
+  activeCustomTheme: null,
 };
 
 let mockProviders: ProviderStatus[] = [
@@ -112,6 +120,8 @@ export async function saveSettings(settings: AppSettings): Promise<AppSettings> 
     workerPermissions: settings.workerPermissions,
     workerMaxMinutes: settings.workerMaxMinutes,
     ollamaContextTokens: settings.ollamaContextTokens,
+    customThemes: settings.customThemes.map((t) => ({ ...t, areas: { ...t.areas } })),
+    activeCustomTheme: settings.activeCustomTheme,
   };
   return { ...mockSettings };
 }
@@ -151,4 +161,43 @@ export async function deleteProviderKey(provider: string): Promise<KeyStatus> {
       : p,
   );
   return { provider, configured: false, masked: null };
+}
+
+// Theme backgrounds (T-030): a file picked in the browser becomes an object URL under a fake
+// name; any other name shows a sample gradient, so the editor works without the Tauri core.
+const mockBackgrounds = new Map<string, string>();
+const SAMPLE_GRADIENT =
+  "data:image/svg+xml," +
+  encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="400"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1e3a8a"/><stop offset="1" stop-color="#9d174d"/></linearGradient></defs><rect width="640" height="400" fill="url(#g)"/></svg>',
+  );
+
+export async function pickThemeBackground(): Promise<ThemeBackground | null> {
+  const input = document.createElement("input");
+  input.type = "file";
+  input.accept = BACKGROUND_EXTENSIONS.map((e) => `.${e}`).join(",");
+  const file = await new Promise<File | null>((resolve) => {
+    input.addEventListener("change", () => resolve(input.files?.[0] ?? null));
+    input.addEventListener("cancel", () => resolve(null));
+    input.click();
+  });
+  if (!file) return null;
+  const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
+  if (!BACKGROUND_EXTENSIONS.includes(ext)) throw new Error("Choose a PNG, JPG, WebP, GIF, MP4 or WebM file.");
+  const name = `${Math.random().toString(16).slice(2, 18).padEnd(16, "0")}.${ext}`;
+  mockBackgrounds.set(name, URL.createObjectURL(file));
+  return { file: name, kind: ext === "mp4" || ext === "webm" ? "video" : "image" };
+}
+
+export async function deleteThemeBackground(file: string): Promise<void> {
+  if (mockSettings.customThemes.some((t) => t.background?.file === file)) {
+    throw new Error("A saved theme still uses that background.");
+  }
+  const url = mockBackgrounds.get(file);
+  if (url) URL.revokeObjectURL(url);
+  mockBackgrounds.delete(file);
+}
+
+export async function themeBackgroundUrl(file: string): Promise<string> {
+  return mockBackgrounds.get(file) ?? SAMPLE_GRADIENT;
 }

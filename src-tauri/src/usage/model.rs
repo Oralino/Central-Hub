@@ -239,6 +239,9 @@ pub struct ProviderQuota {
     pub status: QuotaStatus,
     pub pools: Vec<QuotaPool>,
     pub message: Option<String>,
+    /// When the reading was taken (ms since epoch). Only Claude Code's is a stored reading;
+    /// Antigravity's is read live, so None.
+    pub as_of_ms: Option<u64>,
 }
 
 /// Optional per-job cost/token limits. Defaults to no limits (owner decision 2026-12-10).

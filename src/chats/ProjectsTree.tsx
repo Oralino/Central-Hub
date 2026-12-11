@@ -1,7 +1,7 @@
 // Sidebar Projects and Chats sections (T-009), the owner-approved three-level layout:
-// folder -> one row per tool with chats there -> that tool's chats (3 newest, then Show more).
-// Data comes from `list_chats` via client.ts; open state is kept in localStorage (folder keys
-// and tool rows only, never titles). Used by Sidebar.tsx; selecting a chat calls onSelect.
+// folder -> one row per tool with chats there -> that tool's chats (3 newest, then Show more,
+// and Show less once expanded, T-022). Data comes from `list_chats` via client.ts; open state
+// is kept in localStorage (folder keys, tool rows and whether Chats is open; never titles). Used by Sidebar.tsx; selecting a chat calls onSelect.
 import { useEffect, useRef, useState } from "react";
 import { api } from "./client";
 import { useRunningChatKeys } from "./liveRuns";
@@ -13,6 +13,7 @@ const FOLDERS_STEP = 10;
 const CHATS_FIRST = 3;
 const CHATS_STEP = 10;
 const OPEN_KEY = "hub.sidebar.open";
+const CHATS_OPEN_KEY = "hub.sidebar.chatsOpen";
 
 export const TOOL_NAME: Record<ChatTool, string> = {
   claudeCode: "Claude Code",
@@ -29,7 +30,8 @@ function loadOpen(): Set<string> | null {
   }
 }
 
-/** Remembered open rows. With nothing saved yet, the newest folder starts open. */
+/** Remembered open rows. With nothing saved yet, the newest folder starts open.
+ * `collapseAll` closes every folder and tool row (the Projects header's button, T-022). */
 function useOpenState(index: ChatIndex | null) {
   const [open, setOpen] = useState<Set<string> | null>(loadOpen);
   useEffect(() => {
@@ -50,7 +52,28 @@ function useOpenState(index: ChatIndex | null) {
       // Storage full or turned off: the tree still works, it just won't remember.
     }
   }, [open]);
-  return { isOpen: (key: string) => open?.has(key) ?? false, toggle };
+  return { isOpen: (key: string) => open?.has(key) ?? false, toggle, collapseAll: () => setOpen(new Set()) };
+}
+
+/** Whether the loose Chats section is open (T-022); remembered, open by default. */
+function useChatsOpen() {
+  const [open, setOpen] = useState(() => {
+    try {
+      return localStorage.getItem(CHATS_OPEN_KEY) !== "0";
+    } catch {
+      return true;
+    }
+  });
+  const toggle = () =>
+    setOpen((was) => {
+      try {
+        localStorage.setItem(CHATS_OPEN_KEY, was ? "0" : "1");
+      } catch {
+        // Storage off: the toggle still works for this session.
+      }
+      return !was;
+    });
+  return [open, toggle] as const;
 }
 
 export default function ProjectsTree({
@@ -64,7 +87,8 @@ export default function ProjectsTree({
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [folderCount, setFolderCount] = useState(FOLDERS_FIRST);
-  const { isOpen, toggle } = useOpenState(index);
+  const { isOpen, toggle, collapseAll } = useOpenState(index);
+  const [chatsOpen, toggleChats] = useChatsOpen();
 
   // Only the newest request may update the tree, so quick clicks can't land out of order.
   const request = useRef(0);
@@ -101,16 +125,30 @@ export default function ProjectsTree({
         title="Projects"
         className="px-1.5 pt-4 pb-1.5"
         action={
-          <Button
-            variant="ghost"
-            size="sm"
-            iconOnly
-            icon="refresh"
-            busy={loading}
-            onClick={refresh}
-            aria-label="Refresh projects and chats"
-            title="Refresh"
-          />
+          <span className="flex items-center gap-0.5">
+            <Button
+              variant="ghost"
+              size="sm"
+              iconOnly
+              icon="collapse"
+              onClick={() => {
+                collapseAll();
+                setFolderCount(FOLDERS_FIRST);
+              }}
+              aria-label="Collapse all projects"
+              title="Collapse all"
+            />
+            <Button
+              variant="ghost"
+              size="sm"
+              iconOnly
+              icon="refresh"
+              busy={loading}
+              onClick={refresh}
+              aria-label="Refresh projects and chats"
+              title="Refresh"
+            />
+          </span>
         }
       />
       <div className="min-h-0 flex-1 overflow-y-auto">
@@ -126,21 +164,52 @@ export default function ProjectsTree({
             <FolderRow key={f.key} folder={f} isOpen={isOpen} toggle={toggle} selKey={selKey} onSelect={onSelect} />
           ))}
         </ul>
-        {more > 0 && (
-          <Button
-            variant="ghost"
-            size="sm"
-            className="w-full text-text-muted"
-            onClick={() => setFolderCount((n) => n + FOLDERS_STEP)}
-          >
-            Show {Math.min(more, FOLDERS_STEP)} more folders
-          </Button>
+        {(more > 0 || folderCount > FOLDERS_FIRST) && (
+          <div className="flex">
+            {more > 0 && (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="flex-1 text-text-muted"
+                onClick={() => setFolderCount((n) => n + FOLDERS_STEP)}
+              >
+                Show {Math.min(more, FOLDERS_STEP)} more folders
+              </Button>
+            )}
+            {folderCount > FOLDERS_FIRST && (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="flex-1 text-text-muted"
+                onClick={() => setFolderCount(FOLDERS_FIRST)}
+              >
+                Show fewer folders
+              </Button>
+            )}
+          </div>
         )}
 
         {index && index.loose.length > 0 && (
           <>
-            <SectionHeader title="Chats" className="px-1.5 pt-4 pb-1.5" />
-            <ChatList chats={index.loose} selKey={selKey} onSelect={onSelect} indent="pl-2" showDot label="chats" />
+            <SectionHeader
+              title="Chats"
+              className="px-1.5 pt-4 pb-1.5"
+              action={
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  iconOnly
+                  icon={chatsOpen ? "chev-d" : "chev-r"}
+                  onClick={toggleChats}
+                  aria-expanded={chatsOpen}
+                  aria-label={chatsOpen ? "Collapse chats" : "Expand chats"}
+                  title={chatsOpen ? "Collapse" : "Expand"}
+                />
+              }
+            />
+            {chatsOpen && (
+              <ChatList chats={index.loose} selKey={selKey} onSelect={onSelect} indent="pl-2" showDot label="chats" />
+            )}
           </>
         )}
         {index?.warnings.map((w) => (
@@ -266,15 +335,26 @@ function ChatList({
           </li>
         );
       })}
-      {more > 0 && (
-        <li>
-          <button
-            onClick={() => setCount((n) => n + CHATS_STEP)}
-            aria-label={`Show more ${label}`}
-            className={`h-6 w-full rounded-md pr-1.5 ${indent} text-left text-[11px] text-text-muted hover:bg-surface-raised hover:text-text`}
-          >
-            Show more
-          </button>
+      {(more > 0 || count > CHATS_FIRST) && (
+        <li className={`flex gap-1 pr-1.5 ${indent}`}>
+          {more > 0 && (
+            <button
+              onClick={() => setCount((n) => n + CHATS_STEP)}
+              aria-label={`Show more ${label}`}
+              className="h-6 rounded-md px-1 text-left text-[11px] text-text-muted hover:bg-surface-raised hover:text-text"
+            >
+              Show more
+            </button>
+          )}
+          {count > CHATS_FIRST && (
+            <button
+              onClick={() => setCount(CHATS_FIRST)}
+              aria-label={`Show fewer ${label}`}
+              className="h-6 rounded-md px-1 text-left text-[11px] text-text-muted hover:bg-surface-raised hover:text-text"
+            >
+              Show less
+            </button>
+          )}
         </li>
       )}
     </ul>

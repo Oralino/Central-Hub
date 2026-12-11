@@ -1,16 +1,45 @@
-// Settings tab (T-016): appearance theme override, optional per-job cost/token limits,
-// and provider status / Windows Credential Manager key management.
+// Settings (T-016), shown as a pop-up card like Claude's (T-027): a section list on the left,
+// one section at a time on the right. App.tsx mounts it only while open, so each opening
+// reads fresh settings; it closes with Esc, the X or a click outside. Sections: appearance
+// theme override, build-job workers, optional per-job cost/token limits, and provider
+// status / Windows Credential Manager key management.
 // Raw API keys are read directly from an uncontrolled input ref, sent to Rust, and cleared
 // immediately — never stored in React state, localStorage, or logs.
 import { useLatestRequest } from "../components/useLatestRequest";
-import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type { AppSettings, ProviderStatus, ThemePreference, WorkerPermissions } from "./api";
 import { errorText } from "./api";
 import { api } from "./client";
-import { Button, Callout, ProviderChip, SectionHeader, Segmented, Toggle, useToast } from "../ui";
+import {
+  Button,
+  Callout,
+  NavItem,
+  ProviderChip,
+  SectionHeader,
+  Segmented,
+  Toggle,
+  useToast,
+  type IconName,
+} from "../ui";
+import { useFocusTrap } from "../ui/useFocusTrap";
+import { CustomThemes, addTheme, newThemeId, type SettingsUpdate } from "./CustomThemes";
+
+export type SettingsSection = "appearance" | "workers" | "limits" | "providers";
+
+const SECTIONS: { id: SettingsSection; label: string; icon: IconName }[] = [
+  { id: "appearance", label: "Appearance", icon: "eye" },
+  { id: "workers", label: "Build-job workers", icon: "tool" },
+  { id: "limits", label: "Job limits", icon: "gauge" },
+  { id: "providers", label: "Providers", icon: "plug" },
+];
 
 export interface SettingsViewProps {
-  onThemeChange?: (theme: ThemePreference) => void;
+  /** Called with the new settings whenever the theme choice or a custom theme changes. */
+  onAppearanceChange?: (settings: AppSettings) => void;
+  onClose: () => void;
+  /** The section shown first, e.g. "limits" when opened from Jobs. */
+  initialSection?: SettingsSection;
 }
 
 const DEFAULT_COST_LIMIT_USD = 5.0;
@@ -29,6 +58,9 @@ const THEME_OPTIONS: { value: ThemePreference; label: string }[] = [
   { value: "system", label: "System" },
   { value: "light", label: "Light" },
   { value: "dark", label: "Dark" },
+  { value: "warm", label: "Warm dark" },
+  { value: "charcoal", label: "Charcoal" },
+  { value: "custom", label: "Custom" },
 ];
 
 type CanonicalProviderId =
@@ -240,7 +272,15 @@ function CredentialForm({ placeholder, saveLabel, saving, onSave, onCancel }: Cr
   );
 }
 
-export default function SettingsView({ onThemeChange }: SettingsViewProps) {
+export default function SettingsView({
+  onAppearanceChange,
+  onClose,
+  initialSection = "appearance",
+}: SettingsViewProps) {
+  const [section, setSection] = useState<SettingsSection>(initialSection);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const titleId = useId();
+  useFocusTrap(true, panelRef, onClose);
   const [settings, setSettings] = useState<AppSettings>({
     theme: "dark",
     costLimitUsd: null,
@@ -248,7 +288,22 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
     workerPermissions: "acceptEdits",
     workerMaxMinutes: null,
     ollamaContextTokens: null,
+    customThemes: [],
+    activeCustomTheme: null,
   });
+  // The newest settings (also while a save is running), the last saved ones, and a chain that
+  // runs saves one at a time, so no edit is built from, or overwritten by, an older state.
+  const latestRef = useRef(settings);
+  const savedRef = useRef<AppSettings | null>(null);
+  const saveQueueRef = useRef<Promise<unknown>>(Promise.resolve());
+  const pendingSavesRef = useRef(0);
+  const onAppearanceRef = useRef(onAppearanceChange);
+  onAppearanceRef.current = onAppearanceChange;
+  const [editingThemeId, setEditingThemeId] = useState<string | null>(null);
+  const showSettings = useCallback((next: AppSettings) => {
+    latestRef.current = next;
+    setSettings(next);
+  }, []);
   const [minutesDraft, setMinutesDraft] = useState(String(DEFAULT_WORKER_MINUTES));
   const [contextDraft, setContextDraft] = useState(String(DEFAULT_OLLAMA_CONTEXT));
   const [costDraft, setCostDraft] = useState(DEFAULT_COST_LIMIT_USD.toFixed(2));
@@ -276,7 +331,8 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
     try {
       const loaded = await api.getSettings();
       if (!current()) return;
-      setSettings(loaded);
+      savedRef.current = loaded;
+      showSettings(loaded);
       if (loaded.costLimitUsd !== null) {
         setCostDraft(loaded.costLimitUsd.toFixed(2));
       }
@@ -292,7 +348,7 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
     } catch (e) {
       if (current()) setError(errorText(e));
     }
-  }, [beginSettingsLoad]);
+  }, [beginSettingsLoad, showSettings]);
 
   const loadProviders = useCallback(
     async (successMessage?: string) => {
@@ -321,26 +377,68 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
   }, [loadSettings, loadProviders]);
 
   const persistSettings = useCallback(
-    async (next: AppSettings, successMessage?: string) => {
-      setSettings(next);
+    (next: AppSettings, successMessage?: string): Promise<boolean> => {
+      showSettings(next);
+      pendingSavesRef.current += 1;
       setSavingSettings(true);
       setError(null);
-      try {
-        const saved = await api.saveSettings(next);
-        setSettings(saved);
-        if (successMessage) notify(successMessage);
-      } catch (e) {
-        setError(errorText(e));
-      } finally {
-        setSavingSettings(false);
-      }
+      const job = saveQueueRef.current.then(async () => {
+        try {
+          const saved = await api.saveSettings(next);
+          savedRef.current = saved;
+          if (pendingSavesRef.current === 1) showSettings(saved);
+          if (successMessage) notify(successMessage);
+          return true;
+        } catch (e) {
+          setError(errorText(e));
+          // Show the last saved settings again instead of an unsaved state.
+          const back = savedRef.current;
+          if (back) {
+            showSettings(back);
+            onAppearanceRef.current?.(back);
+          }
+          return false;
+        } finally {
+          pendingSavesRef.current -= 1;
+          if (pendingSavesRef.current === 0) setSavingSettings(false);
+        }
+      });
+      saveQueueRef.current = job;
+      return job;
     },
-    [notify],
+    [notify, showSettings],
   );
 
+  // Applies a theme or custom-theme change on screen, then saves it. The change is built from
+  // the latest settings, not from this render's. Resolves true when saved.
+  function commitAppearance(update: SettingsUpdate): Promise<boolean> {
+    const next = update(latestRef.current);
+    onAppearanceChange?.(next);
+    return persistSettings(next);
+  }
+
+  function liveAppearance(update: SettingsUpdate) {
+    const next = update(latestRef.current);
+    showSettings(next);
+    onAppearanceChange?.(next);
+  }
+
+  function createCustomTheme() {
+    const id = newThemeId();
+    void commitAppearance((cur) => addTheme(cur, id));
+    setEditingThemeId(id);
+  }
+
   function handleThemeSelect(theme: ThemePreference) {
-    onThemeChange?.(theme);
-    persistSettings({ ...settings, theme });
+    if (theme === "custom") {
+      // Back to the theme in use, or the first saved one; with none, make the first.
+      const cur = latestRef.current;
+      const id = cur.activeCustomTheme ?? cur.customThemes[0]?.id ?? null;
+      if (id) void commitAppearance((c) => ({ ...c, theme, activeCustomTheme: id }));
+      else createCustomTheme();
+      return;
+    }
+    void commitAppearance((c) => ({ ...c, theme }));
   }
 
   function handleWorkerPermissions(workerPermissions: WorkerPermissions) {
@@ -544,584 +642,647 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
   const costEnabled = settings.costLimitUsd !== null;
   const tokenEnabled = settings.tokenLimit !== null;
 
-  return (
-    <main className="relative flex min-h-0 flex-col bg-bg">
-      <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-line px-6">
-        <h1 className="text-title text-text">Settings</h1>
-        <span className="font-mono text-[11px] text-text-muted">settings.json · Windows Credential Manager</span>
-      </header>
+  return createPortal(
+    <div
+      className="fixed inset-0 z-40 flex items-center justify-center bg-bg/70 p-6"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div
+        ref={panelRef}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        className="grid h-[min(680px,90vh)] w-[min(920px,100%)] grid-cols-[200px_minmax(0,1fr)] overflow-hidden rounded-2xl border border-line-strong bg-surface-overlay shadow-overlay outline-none"
+      >
+        <nav
+          className="flex min-h-0 flex-col gap-px border-r border-line bg-surface-sunk px-2.5 py-4"
+          aria-label="Settings sections"
+        >
+          <h2 id={titleId} className="px-2 pb-3 text-[16px] font-medium text-text">
+            Settings
+          </h2>
+          {SECTIONS.map((sec) => (
+            <NavItem
+              key={sec.id}
+              icon={sec.icon}
+              label={sec.label}
+              current={section === sec.id}
+              onClick={() => setSection(sec.id)}
+            />
+          ))}
+          <span className="mt-auto px-2 font-mono text-[11px] leading-relaxed text-text-muted">
+            settings.json · Windows Credential Manager
+          </span>
+        </nav>
+        <div className="relative flex min-h-0 flex-col">
+          <Button
+            variant="ghost"
+            size="sm"
+            iconOnly
+            icon="x"
+            aria-label="Close settings"
+            title="Close (Esc)"
+            onClick={onClose}
+            className="absolute top-3 right-3 z-10"
+          />
+          <div className="min-h-0 flex-1 overflow-y-auto px-6 pt-5 pb-6">
+            <div className="max-w-[640px] space-y-6 pr-8">
+              {error && <Callout tone="warning">{error}</Callout>}
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
-        <div className="max-w-[720px] space-y-6">
-          {error && <Callout tone="warning">{error}</Callout>}
-
-          <section className="space-y-2.5">
-            <SectionHeader title="Appearance" />
-            <div className="flex items-center justify-between gap-4 rounded-lg border border-line bg-surface-card p-3.5">
-              <div>
-                <div className="text-[13px] text-text">Theme</div>
-                <div className="text-[11px] text-text-muted">
-                  Dark by default. System follows the Windows light or dark setting.
-                </div>
-              </div>
-              <Segmented
-                size="sm"
-                aria-label="Theme"
-                options={THEME_OPTIONS}
-                value={settings.theme}
-                onChange={handleThemeSelect}
-              />
-            </div>
-          </section>
-
-          <section className="space-y-2.5">
-            <SectionHeader title="Build-job workers" />
-            <div className="rounded-lg border border-line bg-surface-card p-3.5">
-              <div className="flex items-center justify-between gap-4">
-                <div>
-                  <div className="text-[13px] text-text">Permissions</div>
-                  <div className="text-[11px] text-text-muted">
-                    File edits: Claude Code and Antigravity edit files only; hub workers also run build and test
-                    commands (cargo, npm, git, ...). With no job limit set, a worker runs until it finishes or you stop
-                    it.
-                  </div>
-                </div>
-                <Segmented
-                  size="sm"
-                  aria-label="Worker permissions"
-                  options={WORKER_OPTIONS}
-                  value={settings.workerPermissions}
-                  onChange={handleWorkerPermissions}
-                />
-              </div>
-              {settings.workerPermissions === "fullAccess" && (
-                <p className="mt-2.5 rounded-md bg-warning-tint px-2.5 py-1.5 text-[11px] text-warning" role="note">
-                  Full access: Claude Code, Antigravity and hub workers run any command on this PC without asking,
-                  including outside their worktree. Turn on only for jobs you trust.
-                </p>
-              )}
-              <div className="mt-3 border-t border-line pt-3">
-                <div className="flex items-center justify-between gap-4">
-                  <div>
-                    <div className="text-[13px] text-text">Ollama context window</div>
-                    <div className="text-[11px] text-text-muted">
-                      Optional. Hub workers on Ollama ask for this many tokens, so long runs keep their early messages.
-                      Off uses Ollama's default.
+              {section === "appearance" && (
+                <section className="space-y-2.5">
+                  <SectionHeader title="Appearance" />
+                  <div className="space-y-2.5 rounded-lg border border-line bg-surface-card p-3.5">
+                    <div>
+                      <div className="text-[13px] text-text">Theme</div>
+                      <div className="text-[11px] text-text-muted">
+                        Dark by default. Warm dark and Charcoal are softer darks; Charcoal matches the Claude desktop
+                        app. System follows the Windows light or dark setting. Custom uses one of your themes below.
+                      </div>
                     </div>
-                  </div>
-                  <Toggle
-                    checked={settings.ollamaContextTokens !== null}
-                    aria-label="Set the Ollama context window"
-                    onChange={handleToggleOllamaContext}
-                  />
-                </div>
-                {settings.ollamaContextTokens !== null && (
-                  <div className="flex items-center gap-2 pt-2.5">
-                    <label htmlFor="ollamaContextInput" className="text-[11px] text-text-muted">
-                      Tokens
-                    </label>
-                    <input
-                      id="ollamaContextInput"
-                      type="number"
-                      step="1024"
-                      min={MIN_OLLAMA_CONTEXT}
-                      max={MAX_OLLAMA_CONTEXT}
-                      value={contextDraft}
-                      onChange={(e) => setContextDraft(e.target.value)}
-                      onBlur={commitContextDraft}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") commitContextDraft();
-                      }}
-                      className="h-8 w-32 rounded-lg border border-line-strong bg-surface-overlay px-2.5 text-[13px] text-text tabular-nums"
+                    <Segmented
+                      size="sm"
+                      aria-label="Theme"
+                      options={THEME_OPTIONS}
+                      value={settings.theme}
+                      onChange={handleThemeSelect}
                     />
                   </div>
-                )}
-              </div>
-            </div>
-          </section>
-
-          <section className="space-y-2.5">
-            <div>
-              <SectionHeader title="Job limits" />
-              <p className="mt-1.5 text-[11px] text-text-muted">
-                No cost or token limit is active by default, matching Claude Code and Antigravity.
-              </p>
-            </div>
-
-            <div className="divide-y divide-line rounded-lg border border-line bg-surface-card">
-              <div className="space-y-2.5 p-3.5">
-                <div className="flex items-center justify-between gap-4">
-                  <div>
-                    <div className="text-[13px] text-text">Per-job API cost limit</div>
-                    <div className="text-[11px] text-text-muted">
-                      Optional cap in USD. Warns in the job log at 80% and stops the job when reached. Maps to{" "}
-                      <span className="font-mono">--max-budget-usd</span> for Claude Code workers on your API key.
-                    </div>
-                  </div>
-                  <Toggle
-                    checked={costEnabled}
-                    aria-label="Enable per-job API cost limit"
-                    onChange={handleToggleCostLimit}
+                  <CustomThemes
+                    settings={settings}
+                    editingId={editingThemeId}
+                    onEditingChange={setEditingThemeId}
+                    onCreate={createCustomTheme}
+                    onLive={liveAppearance}
+                    onCommit={commitAppearance}
                   />
-                </div>
-                {costEnabled && (
-                  <div className="flex items-center gap-2 pt-1">
-                    <label htmlFor="costLimitInput" className="text-[11px] text-text-muted">
-                      Maximum per job (USD)
-                    </label>
-                    <div className="relative w-32">
-                      <span className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-[12px] text-text-muted">
-                        $
-                      </span>
-                      <input
-                        id="costLimitInput"
-                        type="number"
-                        step="0.50"
-                        min="0.50"
-                        value={costDraft}
-                        onChange={(e) => setCostDraft(e.target.value)}
-                        onBlur={commitCostDraft}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") commitCostDraft();
-                        }}
-                        className="h-8 w-full rounded-lg border border-line-strong bg-surface-overlay pr-2.5 pl-6 text-[13px] text-text tabular-nums"
+                </section>
+              )}
+
+              {section === "workers" && (
+                <section className="space-y-2.5">
+                  <SectionHeader title="Build-job workers" />
+                  <div className="rounded-lg border border-line bg-surface-card p-3.5">
+                    <div className="flex items-center justify-between gap-4">
+                      <div>
+                        <div className="text-[13px] text-text">Permissions</div>
+                        <div className="text-[11px] text-text-muted">
+                          File edits: Claude Code and Antigravity edit files only; hub workers also run build and test
+                          commands (cargo, npm, git, ...). With no job limit set, a worker runs until it finishes or you
+                          stop it.
+                        </div>
+                      </div>
+                      <Segmented
+                        size="sm"
+                        aria-label="Worker permissions"
+                        options={WORKER_OPTIONS}
+                        value={settings.workerPermissions}
+                        onChange={handleWorkerPermissions}
                       />
                     </div>
-                    <span className="text-[11px] text-text-muted">
-                      {savingSettings ? "Saving…" : "Saved automatically"}
-                    </span>
-                  </div>
-                )}
-              </div>
-
-              <div className="space-y-2.5 p-3.5">
-                <div className="flex items-center justify-between gap-4">
-                  <div>
-                    <div className="text-[13px] text-text">Per-job token limit</div>
-                    <div className="text-[11px] text-text-muted">
-                      Optional ceiling on total input plus output tokens for a single job.
-                    </div>
-                  </div>
-                  <Toggle
-                    checked={tokenEnabled}
-                    aria-label="Enable per-job token limit"
-                    onChange={handleToggleTokenLimit}
-                  />
-                </div>
-                {tokenEnabled && (
-                  <div className="flex items-center gap-2 pt-1">
-                    <label htmlFor="tokenLimitInput" className="text-[11px] text-text-muted">
-                      Maximum tokens
-                    </label>
-                    <input
-                      id="tokenLimitInput"
-                      type="number"
-                      step="50000"
-                      min="10000"
-                      value={tokenDraft}
-                      onChange={(e) => setTokenDraft(e.target.value)}
-                      onBlur={commitTokenDraft}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") commitTokenDraft();
-                      }}
-                      className="h-8 w-40 rounded-lg border border-line-strong bg-surface-overlay px-2.5 text-[13px] text-text tabular-nums"
-                    />
-                    <span className="text-[11px] text-text-muted">input + output</span>
-                  </div>
-                )}
-              </div>
-
-              <div className="space-y-2.5 p-3.5">
-                <div className="flex items-center justify-between gap-4">
-                  <div>
-                    <div className="text-[13px] text-text">Max runtime per worker</div>
-                    <div className="text-[11px] text-text-muted">
-                      Optional. A worker still running after this long is stopped.
-                    </div>
-                  </div>
-                  <Toggle
-                    checked={settings.workerMaxMinutes !== null}
-                    aria-label="Enable max runtime per worker"
-                    onChange={handleToggleWorkerMinutes}
-                  />
-                </div>
-                {settings.workerMaxMinutes !== null && (
-                  <div className="flex items-center gap-2 pt-1">
-                    <label htmlFor="workerMinutesInput" className="text-[11px] text-text-muted">
-                      Minutes
-                    </label>
-                    <input
-                      id="workerMinutesInput"
-                      type="number"
-                      step="1"
-                      min="1"
-                      max="10080"
-                      value={minutesDraft}
-                      onChange={(e) => setMinutesDraft(e.target.value)}
-                      onBlur={commitMinutesDraft}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") commitMinutesDraft();
-                      }}
-                      className="h-8 w-28 rounded-lg border border-line-strong bg-surface-overlay px-2.5 text-[13px] text-text tabular-nums"
-                    />
-                  </div>
-                )}
-              </div>
-
-              <div className="flex items-center gap-2 bg-surface-card px-3.5 py-2.5 text-[11px] text-text-secondary">
-                <span className="size-[7px] shrink-0 rounded-full bg-success" />
-                <span>
-                  Idle watchdog is always on: any run with no output for 30 minutes is stopped and its process tree is
-                  closed.
-                </span>
-              </div>
-            </div>
-          </section>
-
-          <section className="space-y-2.5">
-            <div className="flex items-start justify-between gap-4">
-              <div className="min-w-0 flex-1">
-                <SectionHeader title="Providers" />
-                <p className="mt-1.5 text-[11px] text-text-muted">
-                  API keys are stored only in Windows Credential Manager. Local endpoints are passed to workers via
-                  process env vars, never written to global configs.
-                </p>
-              </div>
-              <Button
-                size="sm"
-                icon="refresh"
-                busy={checkingProviders}
-                onClick={() => loadProviders("Checked local CLI paths, Credential Manager, and endpoints.")}
-              >
-                Check status
-              </Button>
-            </div>
-
-            <div className="divide-y divide-line rounded-lg border border-line bg-surface-card">
-              {orderedProviders.core.map(({ canon, status }) => {
-                if (canon === "claude") {
-                  return (
-                    <div key={canon} className="flex items-start justify-between gap-4 p-3.5">
-                      <div className="space-y-1">
-                        <div className="flex items-center gap-2">
-                          <ProviderChip provider="claudeCode">Claude Code</ProviderChip>
-                          <span
-                            className={`inline-flex items-center gap-1.5 text-[12px] ${status.available ? "text-text-secondary" : "text-text-muted"}`}
-                          >
-                            <span
-                              className={`size-[7px] rounded-full ${status.available ? "bg-success" : "bg-text-muted"}`}
-                            />
-                            {status.available ? "Installed · Plan login" : "Not installed"}
-                          </span>
-                        </div>
-                        <div className="font-mono text-[11px] text-text-muted">
-                          {status.detail ?? "Install Claude Code CLI to run plan workers"}
-                        </div>
-                      </div>
-                      <span className="shrink-0 text-[11px] text-text-muted">Uses local CLI login</span>
-                    </div>
-                  );
-                }
-
-                if (canon === "antigravity") {
-                  return (
-                    <div key={canon} className="flex items-start justify-between gap-4 p-3.5">
-                      <div className="space-y-1">
-                        <div className="flex items-center gap-2">
-                          <ProviderChip provider="antigravity">Antigravity</ProviderChip>
-                          <span
-                            className={`inline-flex items-center gap-1.5 text-[12px] ${status.available ? "text-text-secondary" : "text-text-muted"}`}
-                          >
-                            <span
-                              className={`size-[7px] rounded-full ${status.available ? "bg-success" : "bg-text-muted"}`}
-                            />
-                            {status.available ? "Installed · agy CLI" : "Not installed"}
-                          </span>
-                        </div>
-                        <div className="font-mono text-[11px] text-text-muted">
-                          {status.detail ?? "Install Antigravity CLI (agy) to run quota workers"}
-                        </div>
-                      </div>
-                      <span className="shrink-0 text-[11px] text-text-muted">Uses local CLI login</span>
-                    </div>
-                  );
-                }
-
-                if (canon === "anthropic" || canon === "openai") {
-                  const isAnthropic = canon === "anthropic";
-                  const label = isAnthropic ? "Anthropic API" : "OpenAI API";
-                  const targetName = isAnthropic ? "CentralHub:anthropic" : "CentralHub:openai";
-                  const placeholder = isAnthropic ? "sk-ant-..." : "sk-...";
-                  const isOpen = openKeyForm === canon;
-
-                  return (
-                    <div key={canon} className="space-y-2.5 p-3.5">
-                      <div className="flex items-start justify-between gap-4">
-                        <div className="space-y-1">
-                          <div className="flex items-center gap-2">
-                            <ProviderChip provider={isAnthropic ? "anthropicApi" : "openAi"}>
-                              {label} <span className="font-mono">$</span>
-                            </ProviderChip>
-                            <span
-                              className={`inline-flex items-center gap-1.5 text-[12px] ${
-                                status.configured ? "text-text-secondary" : "text-text-muted"
-                              }`}
-                            >
-                              <span
-                                className={`size-[7px] rounded-full ${
-                                  status.configured ? "bg-success" : "bg-text-muted"
-                                }`}
-                              />
-                              {status.configured ? (
-                                <>
-                                  Key saved{" "}
-                                  {status.maskedKey && (
-                                    <span>
-                                      (<span className="font-mono text-[11px]">{status.maskedKey}</span>)
-                                    </span>
-                                  )}
-                                </>
-                              ) : (
-                                "Not configured"
-                              )}
-                            </span>
-                          </div>
-                          <div className="text-[11px] text-text-muted">
-                            Windows Credential Manager target: <span className="font-mono">{targetName}</span>
-                          </div>
-                        </div>
-                        <div className="flex shrink-0 items-center gap-1.5">
-                          <Button size="sm" onClick={() => setOpenKeyForm(isOpen ? null : canon)}>
-                            {status.configured ? "Update key" : "Add key"}
-                          </Button>
-                          {status.configured && (
-                            <Button
-                              variant="danger"
-                              size="sm"
-                              disabled={savingKeyFor === canon}
-                              onClick={() => handleRemoveKey(canon, `${label} key`)}
-                            >
-                              Remove
-                            </Button>
-                          )}
-                        </div>
-                      </div>
-                      {isOpen && (
-                        <CredentialForm
-                          placeholder={placeholder}
-                          saveLabel="Save key"
-                          saving={savingKeyFor === canon}
-                          onSave={(raw) => handleSaveKey(canon, `${label} key`, raw)}
-                          onCancel={() => setOpenKeyForm(null)}
-                        />
-                      )}
-                    </div>
-                  );
-                }
-
-                if (canon === "ollama") {
-                  return (
-                    <div key={canon} className="flex items-start justify-between gap-4 p-3.5">
-                      <div className="space-y-1">
-                        <div className="flex items-center gap-2">
-                          <ProviderChip provider="ollama">Ollama</ProviderChip>
-                          <span
-                            className={`inline-flex items-center gap-1.5 text-[12px] ${status.available ? "text-text-secondary" : "text-text-muted"}`}
-                          >
-                            <span
-                              className={`size-[7px] rounded-full ${status.available ? "bg-success" : "bg-text-muted"}`}
-                            />
-                            {status.available ? "Running" : "Server stopped"}
-                          </span>
-                        </div>
-                        <div className="text-[11px] text-text-muted">
-                          Endpoint:{" "}
-                          <span className="font-mono text-text-secondary">
-                            {status.detail ?? "http://127.0.0.1:11434"}
-                          </span>
-                          {status.models.length > 0 && (
-                            <>
-                              {" "}
-                              · Models: <span className="font-mono">{status.models.join(", ")}</span>
-                            </>
-                          )}
-                        </div>
-                      </div>
-                      <span className="shrink-0 text-[11px] text-text-muted">Local · Harness A or B</span>
-                    </div>
-                  );
-                }
-
-                if (canon === "strata") {
-                  return (
-                    <div key={canon} className="flex items-start justify-between gap-4 p-3.5">
-                      <div className="space-y-1">
-                        <div className="flex items-center gap-2">
-                          <ProviderChip provider="strata">Strata</ProviderChip>
-                          <span
-                            className={`inline-flex items-center gap-1.5 text-[12px] ${status.available ? "text-text-secondary" : "text-text-muted"}`}
-                          >
-                            <span
-                              className={`size-[7px] rounded-full ${status.available ? "bg-success" : "bg-text-muted"}`}
-                            />
-                            {status.available ? "Running" : "Server stopped"}
-                          </span>
-                        </div>
-                        <div className="text-[11px] text-text-muted">
-                          Endpoint:{" "}
-                          <span className="font-mono text-text-secondary">
-                            {status.detail ?? "http://127.0.0.1:8080"}
-                          </span>{" "}
-                          · Reads <span className="font-mono">strata connect claude-code --output json</span>{" "}
-                          (read-only)
-                          {status.models.length > 0 && (
-                            <>
-                              {" "}
-                              · Models: <span className="font-mono">{status.models.join(", ")}</span>
-                            </>
-                          )}
-                        </div>
-                      </div>
-                      <Button size="sm" onClick={handleProbeStrata}>
-                        Probe Strata
-                      </Button>
-                    </div>
-                  );
-                }
-
-                if (canon === "freellm") {
-                  const isOpen = openKeyForm === "freellm";
-                  return (
-                    <div key={canon} className="space-y-2.5 p-3.5">
-                      <div className="flex items-start justify-between gap-4">
-                        <div className="space-y-1">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <ProviderChip provider="freellm">FreeLLMAPI</ProviderChip>
-                            <span
-                              className={`inline-flex items-center gap-1.5 text-[12px] ${
-                                status.available ? "text-text-secondary" : "text-text-muted"
-                              }`}
-                            >
-                              <span
-                                className={`size-[7px] rounded-full ${
-                                  status.available ? "bg-success" : "bg-text-muted"
-                                }`}
-                              />
-                              {status.available ? "Running · Free cloud gateway" : "Gateway stopped"}
-                              {status.configured && status.maskedKey && (
-                                <span className="text-text-muted">
-                                  · Token (<span className="font-mono text-[11px]">{status.maskedKey}</span>)
-                                </span>
-                              )}
-                            </span>
-                          </div>
-                          <div className="text-[11px] text-text-muted">
-                            Endpoint:{" "}
-                            <span className="font-mono text-text-secondary">
-                              {status.detail ?? "http://127.0.0.1:31415"}
-                            </span>
-                            {status.models.length > 0 && (
-                              <>
-                                {" "}
-                                · Models: <span className="font-mono">{status.models.join(", ")}</span>
-                              </>
-                            )}
-                          </div>
-                          <div className="inline-block rounded-md bg-warning-tint px-2 py-0.5 text-[11px] text-warning">
-                            Non-private text leaves this PC via the free cloud gateway. Do not use for private code or
-                            secrets. Optional token stored in <span className="font-mono">CentralHub:freellm</span>.
-                          </div>
-                        </div>
-                        <div className="flex shrink-0 items-center gap-1.5">
-                          <Button size="sm" onClick={() => setOpenKeyForm(isOpen ? null : "freellm")}>
-                            {status.configured ? "Update token" : "Add token"}
-                          </Button>
-                          {status.configured && (
-                            <Button
-                              variant="danger"
-                              size="sm"
-                              disabled={savingKeyFor === "freellm"}
-                              onClick={() => handleRemoveKey("freellm", "FreeLLMAPI token")}
-                            >
-                              Remove
-                            </Button>
-                          )}
-                        </div>
-                      </div>
-                      {isOpen && (
-                        <CredentialForm
-                          placeholder="Optional gateway bearer token"
-                          saveLabel="Save token"
-                          saving={savingKeyFor === "freellm"}
-                          onSave={(raw) => handleSaveKey("freellm", "FreeLLMAPI token", raw)}
-                          onCancel={() => setOpenKeyForm(null)}
-                        />
-                      )}
-                    </div>
-                  );
-                }
-
-                // Codex CLI
-                return (
-                  <div
-                    key={canon}
-                    className={`flex items-start justify-between gap-4 p-3.5 ${status.available ? "" : "opacity-70"}`}
-                  >
-                    <div className="space-y-1">
-                      <div className="flex items-center gap-2">
-                        <ProviderChip provider="codex">Codex CLI</ProviderChip>
-                        <span
-                          className={`inline-flex items-center gap-1.5 text-[12px] ${
-                            status.available ? "text-text-secondary" : "text-text-muted"
-                          }`}
-                        >
-                          <span
-                            className={`size-[7px] rounded-full ${status.available ? "bg-success" : "bg-text-muted"}`}
-                          />
-                          {status.available ? "Installed" : "Not installed"}
-                        </span>
-                      </div>
-                      <div className="text-[11px] text-text-muted">
-                        {status.detail ? (
-                          <span className="font-mono">{status.detail}</span>
-                        ) : (
-                          <>
-                            Optional provider. Install Codex CLI to run{" "}
-                            <span className="font-mono">codex exec --json</span> workers.
-                          </>
-                        )}
-                      </div>
-                    </div>
-                    <span className="shrink-0 text-[11px] text-text-muted">Optional</span>
-                  </div>
-                );
-              })}
-
-              {orderedProviders.extras.map((extra) => (
-                <div key={extra.id} className="flex items-start justify-between gap-4 p-3.5">
-                  <div className="space-y-1">
-                    <div className="flex items-center gap-2">
-                      <ProviderChip provider={extra.label}>{extra.label}</ProviderChip>
-                      <span
-                        className={`inline-flex items-center gap-1.5 text-[12px] ${
-                          extra.available ? "text-text-secondary" : "text-text-muted"
-                        }`}
+                    {settings.workerPermissions === "fullAccess" && (
+                      <p
+                        className="mt-2.5 rounded-md bg-warning-tint px-2.5 py-1.5 text-[11px] text-warning"
+                        role="note"
                       >
-                        <span
-                          className={`size-[7px] rounded-full ${extra.available ? "bg-success" : "bg-text-muted"}`}
+                        Full access: Claude Code, Antigravity and hub workers run any command on this PC without asking,
+                        including outside their worktree. Turn on only for jobs you trust.
+                      </p>
+                    )}
+                    <div className="mt-3 border-t border-line pt-3">
+                      <div className="flex items-center justify-between gap-4">
+                        <div>
+                          <div className="text-[13px] text-text">Ollama context window</div>
+                          <div className="text-[11px] text-text-muted">
+                            Optional. Hub workers on Ollama ask for this many tokens, so long runs keep their early
+                            messages. Off uses Ollama's default.
+                          </div>
+                        </div>
+                        <Toggle
+                          checked={settings.ollamaContextTokens !== null}
+                          aria-label="Set the Ollama context window"
+                          onChange={handleToggleOllamaContext}
                         />
-                        {extra.available ? "Available" : "Unavailable"}
+                      </div>
+                      {settings.ollamaContextTokens !== null && (
+                        <div className="flex items-center gap-2 pt-2.5">
+                          <label htmlFor="ollamaContextInput" className="text-[11px] text-text-muted">
+                            Tokens
+                          </label>
+                          <input
+                            id="ollamaContextInput"
+                            type="number"
+                            step="1024"
+                            min={MIN_OLLAMA_CONTEXT}
+                            max={MAX_OLLAMA_CONTEXT}
+                            value={contextDraft}
+                            onChange={(e) => setContextDraft(e.target.value)}
+                            onBlur={commitContextDraft}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") commitContextDraft();
+                            }}
+                            className="h-8 w-32 rounded-lg border border-line-strong bg-surface-overlay px-2.5 text-[13px] text-text tabular-nums"
+                          />
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </section>
+              )}
+
+              {section === "limits" && (
+                <section className="space-y-2.5">
+                  <div>
+                    <SectionHeader title="Job limits" />
+                    <p className="mt-1.5 text-[11px] text-text-muted">
+                      No cost or token limit is active by default, matching Claude Code and Antigravity.
+                    </p>
+                  </div>
+
+                  <div className="divide-y divide-line rounded-lg border border-line bg-surface-card">
+                    <div className="space-y-2.5 p-3.5">
+                      <div className="flex items-center justify-between gap-4">
+                        <div>
+                          <div className="text-[13px] text-text">Per-job API cost limit</div>
+                          <div className="text-[11px] text-text-muted">
+                            Optional cap in USD. Warns in the job log at 80% and stops the job when reached. Maps to{" "}
+                            <span className="font-mono">--max-budget-usd</span> for Claude Code workers on your API key.
+                          </div>
+                        </div>
+                        <Toggle
+                          checked={costEnabled}
+                          aria-label="Enable per-job API cost limit"
+                          onChange={handleToggleCostLimit}
+                        />
+                      </div>
+                      {costEnabled && (
+                        <div className="flex items-center gap-2 pt-1">
+                          <label htmlFor="costLimitInput" className="text-[11px] text-text-muted">
+                            Maximum per job (USD)
+                          </label>
+                          <div className="relative w-32">
+                            <span className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-[12px] text-text-muted">
+                              $
+                            </span>
+                            <input
+                              id="costLimitInput"
+                              type="number"
+                              step="0.50"
+                              min="0.50"
+                              value={costDraft}
+                              onChange={(e) => setCostDraft(e.target.value)}
+                              onBlur={commitCostDraft}
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter") commitCostDraft();
+                              }}
+                              className="h-8 w-full rounded-lg border border-line-strong bg-surface-overlay pr-2.5 pl-6 text-[13px] text-text tabular-nums"
+                            />
+                          </div>
+                          <span className="text-[11px] text-text-muted">
+                            {savingSettings ? "Saving…" : "Saved automatically"}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="space-y-2.5 p-3.5">
+                      <div className="flex items-center justify-between gap-4">
+                        <div>
+                          <div className="text-[13px] text-text">Per-job token limit</div>
+                          <div className="text-[11px] text-text-muted">
+                            Optional ceiling on total input plus output tokens for a single job.
+                          </div>
+                        </div>
+                        <Toggle
+                          checked={tokenEnabled}
+                          aria-label="Enable per-job token limit"
+                          onChange={handleToggleTokenLimit}
+                        />
+                      </div>
+                      {tokenEnabled && (
+                        <div className="flex items-center gap-2 pt-1">
+                          <label htmlFor="tokenLimitInput" className="text-[11px] text-text-muted">
+                            Maximum tokens
+                          </label>
+                          <input
+                            id="tokenLimitInput"
+                            type="number"
+                            step="50000"
+                            min="10000"
+                            value={tokenDraft}
+                            onChange={(e) => setTokenDraft(e.target.value)}
+                            onBlur={commitTokenDraft}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") commitTokenDraft();
+                            }}
+                            className="h-8 w-40 rounded-lg border border-line-strong bg-surface-overlay px-2.5 text-[13px] text-text tabular-nums"
+                          />
+                          <span className="text-[11px] text-text-muted">input + output</span>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="space-y-2.5 p-3.5">
+                      <div className="flex items-center justify-between gap-4">
+                        <div>
+                          <div className="text-[13px] text-text">Max runtime per worker</div>
+                          <div className="text-[11px] text-text-muted">
+                            Optional. A worker still running after this long is stopped.
+                          </div>
+                        </div>
+                        <Toggle
+                          checked={settings.workerMaxMinutes !== null}
+                          aria-label="Enable max runtime per worker"
+                          onChange={handleToggleWorkerMinutes}
+                        />
+                      </div>
+                      {settings.workerMaxMinutes !== null && (
+                        <div className="flex items-center gap-2 pt-1">
+                          <label htmlFor="workerMinutesInput" className="text-[11px] text-text-muted">
+                            Minutes
+                          </label>
+                          <input
+                            id="workerMinutesInput"
+                            type="number"
+                            step="1"
+                            min="1"
+                            max="10080"
+                            value={minutesDraft}
+                            onChange={(e) => setMinutesDraft(e.target.value)}
+                            onBlur={commitMinutesDraft}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") commitMinutesDraft();
+                            }}
+                            className="h-8 w-28 rounded-lg border border-line-strong bg-surface-overlay px-2.5 text-[13px] text-text tabular-nums"
+                          />
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-2 bg-surface-card px-3.5 py-2.5 text-[11px] text-text-secondary">
+                      <span className="size-[7px] shrink-0 rounded-full bg-success" />
+                      <span>
+                        Idle watchdog is always on: any run with no output for 30 minutes is stopped and its process
+                        tree is closed.
                       </span>
                     </div>
-                    {extra.detail && <div className="font-mono text-[11px] text-text-muted">{extra.detail}</div>}
                   </div>
-                  <span className="shrink-0 text-[11px] text-text-muted">{extra.kind}</span>
-                </div>
-              ))}
+                </section>
+              )}
+
+              {section === "providers" && (
+                <section className="space-y-2.5">
+                  <div className="flex items-start justify-between gap-4">
+                    <div className="min-w-0 flex-1">
+                      <SectionHeader title="Providers" />
+                      <p className="mt-1.5 text-[11px] text-text-muted">
+                        API keys are stored only in Windows Credential Manager. Local endpoints are passed to workers
+                        via process env vars, never written to global configs.
+                      </p>
+                    </div>
+                    <Button
+                      size="sm"
+                      icon="refresh"
+                      busy={checkingProviders}
+                      onClick={() => loadProviders("Checked local CLI paths, Credential Manager, and endpoints.")}
+                    >
+                      Check status
+                    </Button>
+                  </div>
+
+                  <div className="divide-y divide-line rounded-lg border border-line bg-surface-card">
+                    {orderedProviders.core.map(({ canon, status }) => {
+                      if (canon === "claude") {
+                        return (
+                          <div key={canon} className="flex items-start justify-between gap-4 p-3.5">
+                            <div className="space-y-1">
+                              <div className="flex items-center gap-2">
+                                <ProviderChip provider="claudeCode">Claude Code</ProviderChip>
+                                <span
+                                  className={`inline-flex items-center gap-1.5 text-[12px] ${status.available ? "text-text-secondary" : "text-text-muted"}`}
+                                >
+                                  <span
+                                    className={`size-[7px] rounded-full ${status.available ? "bg-success" : "bg-text-muted"}`}
+                                  />
+                                  {status.available ? "Installed · Plan login" : "Not installed"}
+                                </span>
+                              </div>
+                              <div className="font-mono text-[11px] text-text-muted">
+                                {status.detail ?? "Install Claude Code CLI to run plan workers"}
+                              </div>
+                            </div>
+                            <span className="shrink-0 text-[11px] text-text-muted">Uses local CLI login</span>
+                          </div>
+                        );
+                      }
+
+                      if (canon === "antigravity") {
+                        return (
+                          <div key={canon} className="flex items-start justify-between gap-4 p-3.5">
+                            <div className="space-y-1">
+                              <div className="flex items-center gap-2">
+                                <ProviderChip provider="antigravity">Antigravity</ProviderChip>
+                                <span
+                                  className={`inline-flex items-center gap-1.5 text-[12px] ${status.available ? "text-text-secondary" : "text-text-muted"}`}
+                                >
+                                  <span
+                                    className={`size-[7px] rounded-full ${status.available ? "bg-success" : "bg-text-muted"}`}
+                                  />
+                                  {status.available ? "Installed · agy CLI" : "Not installed"}
+                                </span>
+                              </div>
+                              <div className="font-mono text-[11px] text-text-muted">
+                                {status.detail ?? "Install Antigravity CLI (agy) to run quota workers"}
+                              </div>
+                            </div>
+                            <span className="shrink-0 text-[11px] text-text-muted">Uses local CLI login</span>
+                          </div>
+                        );
+                      }
+
+                      if (canon === "anthropic" || canon === "openai") {
+                        const isAnthropic = canon === "anthropic";
+                        const label = isAnthropic ? "Anthropic API" : "OpenAI API";
+                        const targetName = isAnthropic ? "CentralHub:anthropic" : "CentralHub:openai";
+                        const placeholder = isAnthropic ? "sk-ant-..." : "sk-...";
+                        const isOpen = openKeyForm === canon;
+
+                        return (
+                          <div key={canon} className="space-y-2.5 p-3.5">
+                            <div className="flex items-start justify-between gap-4">
+                              <div className="space-y-1">
+                                <div className="flex items-center gap-2">
+                                  <ProviderChip provider={isAnthropic ? "anthropicApi" : "openAi"}>
+                                    {label} <span className="font-mono">$</span>
+                                  </ProviderChip>
+                                  <span
+                                    className={`inline-flex items-center gap-1.5 text-[12px] ${
+                                      status.configured ? "text-text-secondary" : "text-text-muted"
+                                    }`}
+                                  >
+                                    <span
+                                      className={`size-[7px] rounded-full ${
+                                        status.configured ? "bg-success" : "bg-text-muted"
+                                      }`}
+                                    />
+                                    {status.configured ? (
+                                      <>
+                                        Key saved{" "}
+                                        {status.maskedKey && (
+                                          <span>
+                                            (<span className="font-mono text-[11px]">{status.maskedKey}</span>)
+                                          </span>
+                                        )}
+                                      </>
+                                    ) : (
+                                      "Not configured"
+                                    )}
+                                  </span>
+                                </div>
+                                <div className="text-[11px] text-text-muted">
+                                  Windows Credential Manager target: <span className="font-mono">{targetName}</span>
+                                </div>
+                              </div>
+                              <div className="flex shrink-0 items-center gap-1.5">
+                                <Button size="sm" onClick={() => setOpenKeyForm(isOpen ? null : canon)}>
+                                  {status.configured ? "Update key" : "Add key"}
+                                </Button>
+                                {status.configured && (
+                                  <Button
+                                    variant="danger"
+                                    size="sm"
+                                    disabled={savingKeyFor === canon}
+                                    onClick={() => handleRemoveKey(canon, `${label} key`)}
+                                  >
+                                    Remove
+                                  </Button>
+                                )}
+                              </div>
+                            </div>
+                            {isOpen && (
+                              <CredentialForm
+                                placeholder={placeholder}
+                                saveLabel="Save key"
+                                saving={savingKeyFor === canon}
+                                onSave={(raw) => handleSaveKey(canon, `${label} key`, raw)}
+                                onCancel={() => setOpenKeyForm(null)}
+                              />
+                            )}
+                          </div>
+                        );
+                      }
+
+                      if (canon === "ollama") {
+                        return (
+                          <div key={canon} className="flex items-start justify-between gap-4 p-3.5">
+                            <div className="space-y-1">
+                              <div className="flex items-center gap-2">
+                                <ProviderChip provider="ollama">Ollama</ProviderChip>
+                                <span
+                                  className={`inline-flex items-center gap-1.5 text-[12px] ${status.available ? "text-text-secondary" : "text-text-muted"}`}
+                                >
+                                  <span
+                                    className={`size-[7px] rounded-full ${status.available ? "bg-success" : "bg-text-muted"}`}
+                                  />
+                                  {status.available ? "Running" : "Server stopped"}
+                                </span>
+                              </div>
+                              <div className="text-[11px] text-text-muted">
+                                Endpoint:{" "}
+                                <span className="font-mono text-text-secondary">
+                                  {status.detail ?? "http://127.0.0.1:11434"}
+                                </span>
+                                {status.models.length > 0 && (
+                                  <>
+                                    {" "}
+                                    · Models: <span className="font-mono">{status.models.join(", ")}</span>
+                                  </>
+                                )}
+                              </div>
+                            </div>
+                            <span className="shrink-0 text-[11px] text-text-muted">Local · Harness A or B</span>
+                          </div>
+                        );
+                      }
+
+                      if (canon === "strata") {
+                        return (
+                          <div key={canon} className="flex items-start justify-between gap-4 p-3.5">
+                            <div className="space-y-1">
+                              <div className="flex items-center gap-2">
+                                <ProviderChip provider="strata">Strata</ProviderChip>
+                                <span
+                                  className={`inline-flex items-center gap-1.5 text-[12px] ${status.available ? "text-text-secondary" : "text-text-muted"}`}
+                                >
+                                  <span
+                                    className={`size-[7px] rounded-full ${status.available ? "bg-success" : "bg-text-muted"}`}
+                                  />
+                                  {status.available ? "Running" : "Server stopped"}
+                                </span>
+                              </div>
+                              <div className="text-[11px] text-text-muted">
+                                Endpoint:{" "}
+                                <span className="font-mono text-text-secondary">
+                                  {status.detail ?? "http://127.0.0.1:8080"}
+                                </span>{" "}
+                                · Reads <span className="font-mono">strata connect claude-code --output json</span>{" "}
+                                (read-only)
+                                {status.models.length > 0 && (
+                                  <>
+                                    {" "}
+                                    · Models: <span className="font-mono">{status.models.join(", ")}</span>
+                                  </>
+                                )}
+                              </div>
+                            </div>
+                            <Button size="sm" onClick={handleProbeStrata}>
+                              Probe Strata
+                            </Button>
+                          </div>
+                        );
+                      }
+
+                      if (canon === "freellm") {
+                        const isOpen = openKeyForm === "freellm";
+                        return (
+                          <div key={canon} className="space-y-2.5 p-3.5">
+                            <div className="flex items-start justify-between gap-4">
+                              <div className="space-y-1">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <ProviderChip provider="freellm">FreeLLMAPI</ProviderChip>
+                                  <span
+                                    className={`inline-flex items-center gap-1.5 text-[12px] ${
+                                      status.available ? "text-text-secondary" : "text-text-muted"
+                                    }`}
+                                  >
+                                    <span
+                                      className={`size-[7px] rounded-full ${
+                                        status.available ? "bg-success" : "bg-text-muted"
+                                      }`}
+                                    />
+                                    {status.available ? "Running · Free cloud gateway" : "Gateway stopped"}
+                                    {status.configured && status.maskedKey && (
+                                      <span className="text-text-muted">
+                                        · Token (<span className="font-mono text-[11px]">{status.maskedKey}</span>)
+                                      </span>
+                                    )}
+                                  </span>
+                                </div>
+                                <div className="text-[11px] text-text-muted">
+                                  Endpoint:{" "}
+                                  <span className="font-mono text-text-secondary">
+                                    {status.detail ?? "http://127.0.0.1:31415"}
+                                  </span>
+                                  {status.models.length > 0 && (
+                                    <>
+                                      {" "}
+                                      · Models: <span className="font-mono">{status.models.join(", ")}</span>
+                                    </>
+                                  )}
+                                </div>
+                                <div className="inline-block rounded-md bg-warning-tint px-2 py-0.5 text-[11px] text-warning">
+                                  Non-private text leaves this PC via the free cloud gateway. Do not use for private
+                                  code or secrets. Optional token stored in{" "}
+                                  <span className="font-mono">CentralHub:freellm</span>.
+                                </div>
+                              </div>
+                              <div className="flex shrink-0 items-center gap-1.5">
+                                <Button size="sm" onClick={() => setOpenKeyForm(isOpen ? null : "freellm")}>
+                                  {status.configured ? "Update token" : "Add token"}
+                                </Button>
+                                {status.configured && (
+                                  <Button
+                                    variant="danger"
+                                    size="sm"
+                                    disabled={savingKeyFor === "freellm"}
+                                    onClick={() => handleRemoveKey("freellm", "FreeLLMAPI token")}
+                                  >
+                                    Remove
+                                  </Button>
+                                )}
+                              </div>
+                            </div>
+                            {isOpen && (
+                              <CredentialForm
+                                placeholder="Optional gateway bearer token"
+                                saveLabel="Save token"
+                                saving={savingKeyFor === "freellm"}
+                                onSave={(raw) => handleSaveKey("freellm", "FreeLLMAPI token", raw)}
+                                onCancel={() => setOpenKeyForm(null)}
+                              />
+                            )}
+                          </div>
+                        );
+                      }
+
+                      // Codex CLI
+                      return (
+                        <div
+                          key={canon}
+                          className={`flex items-start justify-between gap-4 p-3.5 ${status.available ? "" : "opacity-70"}`}
+                        >
+                          <div className="space-y-1">
+                            <div className="flex items-center gap-2">
+                              <ProviderChip provider="codex">Codex CLI</ProviderChip>
+                              <span
+                                className={`inline-flex items-center gap-1.5 text-[12px] ${
+                                  status.available ? "text-text-secondary" : "text-text-muted"
+                                }`}
+                              >
+                                <span
+                                  className={`size-[7px] rounded-full ${status.available ? "bg-success" : "bg-text-muted"}`}
+                                />
+                                {status.available ? "Installed" : "Not installed"}
+                              </span>
+                            </div>
+                            <div className="text-[11px] text-text-muted">
+                              {status.detail ? (
+                                <span className="font-mono">{status.detail}</span>
+                              ) : (
+                                <>
+                                  Optional provider. Install Codex CLI to run{" "}
+                                  <span className="font-mono">codex exec --json</span> workers.
+                                </>
+                              )}
+                            </div>
+                          </div>
+                          <span className="shrink-0 text-[11px] text-text-muted">Optional</span>
+                        </div>
+                      );
+                    })}
+
+                    {orderedProviders.extras.map((extra) => (
+                      <div key={extra.id} className="flex items-start justify-between gap-4 p-3.5">
+                        <div className="space-y-1">
+                          <div className="flex items-center gap-2">
+                            <ProviderChip provider={extra.label}>{extra.label}</ProviderChip>
+                            <span
+                              className={`inline-flex items-center gap-1.5 text-[12px] ${
+                                extra.available ? "text-text-secondary" : "text-text-muted"
+                              }`}
+                            >
+                              <span
+                                className={`size-[7px] rounded-full ${extra.available ? "bg-success" : "bg-text-muted"}`}
+                              />
+                              {extra.available ? "Available" : "Unavailable"}
+                            </span>
+                          </div>
+                          {extra.detail && <div className="font-mono text-[11px] text-text-muted">{extra.detail}</div>}
+                        </div>
+                        <span className="shrink-0 text-[11px] text-text-muted">{extra.kind}</span>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              )}
             </div>
-          </section>
+          </div>
         </div>
       </div>
-    </main>
+    </div>,
+    document.body,
   );
 }

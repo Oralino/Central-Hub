@@ -1,11 +1,12 @@
 import ProjectsTree from "../chats/ProjectsTree";
+import { SidebarResizer } from "./SidebarResizer";
 import type { ChatRef, ChatSummary } from "../chats/api";
 import { Badge, Button, Kbd, NavItem, StatusDot, Wordmark } from "../ui";
 
 // Left sidebar (DESIGN.md v2 "Layout", mockups/02-chat.png): logo, new chat, nav, projects with
 // their chats, loose chats, settings. Projects and chats come from other tools' history
-// (ProjectsTree, T-009).
-export type View = "chat" | "jobs" | "roster" | "extensions" | "usage" | "settings";
+// (ProjectsTree, T-009). Its width is set by dragging the right edge (SidebarResizer, T-022).
+export type View = "chat" | "jobs" | "roster" | "extensions" | "usage";
 
 export default function Sidebar({
   view,
@@ -13,16 +14,26 @@ export default function Sidebar({
   selected,
   onSelect,
   runningJobsCount = 0,
+  width,
+  onWidth,
+  settingsOpen = false,
+  onOpenSettings,
 }: {
   view: View;
   onView: (v: View) => void;
   selected: ChatRef | null;
   onSelect: (c: ChatSummary | null) => void;
   runningJobsCount?: number;
+  width: number;
+  onWidth: (w: number) => void;
+  /** Settings is a pop-up (T-027), not a view. */
+  settingsOpen?: boolean;
+  onOpenSettings: () => void;
 }) {
   return (
     <nav
-      className="flex min-h-0 flex-col gap-px border-r border-line bg-surface-sunk px-2.5 pt-3.5 pb-2.5"
+      data-area="sidebar"
+      className="relative flex min-h-0 flex-col gap-px border-r border-line bg-surface-sunk px-2.5 pt-3.5 pb-2.5"
       aria-label="Main"
     >
       <div className="flex items-center justify-between px-1.5 pb-3.5">
@@ -75,11 +86,12 @@ export default function Sidebar({
         <NavItem
           icon="settings"
           label="Settings"
-          current={view === "settings"}
-          onClick={() => onView("settings")}
+          current={settingsOpen}
+          onClick={onOpenSettings}
           badge={<Kbd>ctrl ,</Kbd>}
         />
       </div>
+      <SidebarResizer width={width} onWidth={onWidth} />
     </nav>
   );
 }

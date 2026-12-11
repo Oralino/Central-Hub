@@ -5,7 +5,8 @@
  * Rules: brain/design/UI-RULES.md. */
 @custom-variant dark (&:where(.dark, .dark *));
 
-:root {
+:root,
+.theme-light {
   color-scheme: light;
   --bg: #ffffff;
   --surface-sunk: #fafafa;
@@ -85,6 +86,89 @@
   --shadow-overlay: 0 12px 32px rgba(0, 0, 0, 0.6);
   --shadow-focus: 0 0 0 3px rgba(59, 158, 255, 0.25);
   --shadow-live: 0 0 0 3px rgba(59, 158, 255, 0.18);
+}
+
+/* Warm dark (T-028): a softer dark, applied together with .dark. From tokens.json "warm". */
+.dark.warm {
+  --bg: #262624;
+  --surface-sunk: #1f1e1d;
+  --surface-card: #30302e;
+  --surface-raised: #3a3936;
+  --surface-overlay: #30302e;
+  --line: #3a3936;
+  --line-strong: #4a4945;
+  --text: #faf9f5;
+  --text-secondary: #c2c0b6;
+  --text-tertiary: #a6a39a;
+  --text-muted: #9c9a92;
+  --primary: #faf9f5;
+  --on-primary: #1f1e1d;
+  --accent: #d97757;
+  --accent-tint: rgba(217, 119, 87, 0.14);
+  --success: #5cb87a;
+  --success-tint: rgba(92, 184, 122, 0.14);
+  --warning: #e3a84a;
+  --warning-tint: rgba(227, 168, 74, 0.14);
+  --danger: #ef7a6b;
+  --danger-tint: rgba(239, 122, 107, 0.12);
+  --provider-claude: #c96442;
+  --provider-ollama: #3bafa0;
+  --provider-antigravity: #9a84f0;
+  --provider-freellm: #8bb33a;
+  --provider-strata: #db5d97;
+  --provider-codex: #a6a39a;
+  --chart-input: #5b5a56;
+  --chart-grid: #353432;
+  --heat-0: #2c2b29;
+  --heat-1: #403f3c;
+  --heat-2: #5f5d58;
+  --heat-3: #9c9a92;
+  --heat-4: #eeece5;
+  --shadow-overlay: 0 12px 32px rgba(0, 0, 0, 0.45);
+  --shadow-focus: 0 0 0 3px rgba(217, 119, 87, 0.3);
+  --shadow-live: 0 0 0 3px rgba(217, 119, 87, 0.2);
+}
+
+/* Charcoal (T-029): the Claude desktop dark palette 1 for 1, applied together with .dark.
+ * From tokens.json "charcoal". Translucent whites blend exactly as they do in Claude. */
+.dark.charcoal {
+  --bg: #191919;
+  --surface-sunk: #1f1f1f;
+  --surface-card: #303030;
+  --surface-raised: rgba(255, 255, 255, 0.05);
+  --surface-overlay: #303030;
+  --line: rgba(255, 255, 255, 0.1);
+  --line-strong: rgba(255, 255, 255, 0.2);
+  --text: rgba(255, 255, 255, 0.93);
+  --text-secondary: rgba(255, 255, 255, 0.7);
+  --text-tertiary: rgba(255, 255, 255, 0.57);
+  --text-muted: rgba(255, 255, 255, 0.45);
+  --primary: #efefef;
+  --on-primary: #191919;
+  --accent: #6aabf1;
+  --accent-tint: rgba(37, 125, 224, 0.12);
+  --success: #53c556;
+  --success-tint: rgba(16, 161, 34, 0.12);
+  --warning: #e49c06;
+  --warning-tint: rgba(251, 179, 21, 0.08);
+  --danger: #f49090;
+  --danger-tint: rgba(220, 60, 61, 0.2);
+  --provider-claude: #d97757;
+  --provider-ollama: #2bc6a5;
+  --provider-antigravity: #a89af0;
+  --provider-freellm: #7da82c;
+  --provider-strata: #ee7fac;
+  --provider-codex: #a1a1a1;
+  --chart-input: #4a4a4a;
+  --chart-grid: #262626;
+  --heat-0: #222222;
+  --heat-1: #333333;
+  --heat-2: #555555;
+  --heat-3: #909090;
+  --heat-4: #e5e5e5;
+  --shadow-overlay: 0 8px 24px rgba(0, 0, 0, 0.32), 0 2px 6px rgba(0, 0, 0, 0.2);
+  --shadow-focus: 0 0 0 1px #257de0, 0 0 6px 1px rgba(23, 87, 172, 0.6);
+  --shadow-live: 0 0 0 3px rgba(37, 125, 224, 0.18);
 }
 
 /* Theme-independent scales */
@@ -194,6 +278,27 @@ body {
   line-height: 1.45;
 
   -webkit-font-smoothing: antialiased;
+}
+
+/* Custom theme backgrounds (T-030). ThemeBackground.tsx sets data-bg-chat / -sidebar / -panel
+ * and --bg-dim on <html>; an area then shows its own colour at the dim strength over the media
+ * layer. Cards, bubbles and the composer keep their own fills. */
+html[data-bg-chat],
+html[data-bg-sidebar],
+html[data-bg-panel] {
+  --bg-wash: calc(var(--bg-dim, 0.4) * 100%);
+}
+html[data-bg-chat] [data-app-root],
+html[data-bg-sidebar] [data-app-root],
+html[data-bg-panel] [data-app-root] {
+  background: transparent;
+}
+[data-bg-chat] [data-area="chat"],
+[data-bg-panel] [data-area="panel"] {
+  background: color-mix(in srgb, var(--bg) var(--bg-wash), transparent);
+}
+[data-bg-sidebar] [data-area="sidebar"] {
+  background: color-mix(in srgb, var(--surface-sunk) var(--bg-wash), transparent);
 }
 
 ::selection {

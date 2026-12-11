@@ -58,11 +58,16 @@ export interface ProviderQuota {
   status: QuotaStatus;
   pools: QuotaPool[];
   message: string | null;
+  /** When the reading was taken (ms since epoch); only Claude Code's is a stored reading. */
+  asOfMs: number | null;
 }
 
 export const getUsageSummary = (period: UsagePeriod) => invoke<UsageSummary>("get_usage_summary", { period });
 
 export const getProviderQuotas = () => invoke<ProviderQuota[]>("get_provider_quotas");
+
+/** Runs a tiny Claude Code request for a fresh quota reading (spends a few plan tokens). */
+export const checkClaudeQuota = () => invoke<ProviderQuota>("check_claude_quota");
 
 export function errorText(e: unknown): string {
   return typeof e === "string" ? e : e instanceof Error ? e.message : "Something went wrong. Try again.";

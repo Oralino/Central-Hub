@@ -19,6 +19,10 @@ Three rules carry the look:
 ## Theme
 Dark is the product and the default; light follows the same rules for owners who pick it, docs and exports. The theme switch keeps v1's mechanism (`dark` class on `<html>` from `src/theme.ts`) but the default becomes dark, with "Follow Windows" and "Light" in Settings. Set `color-scheme: dark` (or `light`) on the root so WebView2 draws matching scrollbars and form controls.
 
+**Warm dark** (T-028, mockup approved by the owner 2026-12-11) is a fourth choice for owners who find pure black too dark: warm charcoal surfaces (`bg` #262624, sidebar #1f1e1d, cards #30302e), cream text (#faf9f5) and a clay `accent` (#d97757). It is the `dark` class plus `warm`; the `.dark.warm` block overrides every colour and shadow token, so components need no changes. Values live under `"warm"` in `brand/tokens.json`. Dark stays the default.
+
+**Charcoal** (T-029, owner request 2026-12-11) copies the Claude desktop dark palette 1 for 1: main `#191919`, sidebar and panels `#1f1f1f`, composer, cards and dialogs `#303030`, raised fills and the user bubble white at 5%, hairlines white at 10% and 20%, text white at 93 / 70 / 57 / 45%, links `#6aabf1`, focus `#257de0`, clay `#d97757` only for the Claude provider mark. Read from claude.ai's own CSS variables and checked against pixels of the owner's Claude window. Same mechanism: `dark` plus `charcoal`.
+
 ## Colour tokens
 Full list with usage notes: [brand/tokens.json](brand/tokens.json). Components use tokens, never raw hex. Every text ink passes 4.5:1 on `surface-card` in both themes.
 
@@ -95,15 +99,16 @@ The mark is an **orbit**: a core inside a ring, the orchestrator and the work it
 ## Layout
 Window minimum 1000 x 640.
 ```
-| sidebar 240px | main (flex) ...................... | context panel 260px |
+| sidebar 240px (drag 200–420) | main (flex) ......... | context panel 260px |
 ```
-- **Sidebar** (`surface-side`, right hairline): app name; New chat (outlined); nav items Jobs (with running count badge), Roster, Extensions, Usage; **Projects** heading with a Refresh icon button, then the project tree (T-009, layout approved by the owner 2026-12-09):
-  - Level 1, folders: every folder found in Claude Code and Antigravity history, merged across tools and newest activity first. Each row has a chevron, a folder icon (open/closed) and the last path segment, with the full path as a tooltip. The first 8 are shown, then "Show N more folders" (10 at a time, muted).
+- **Sidebar** (`surface-side`, right hairline): app name; New chat (outlined); nav items Jobs (with running count badge), Roster, Extensions, Usage; **Projects** heading with Collapse all and Refresh icon buttons, then the project tree (T-009, layout approved by the owner 2026-12-09):
+  - Level 1, folders: every folder found in Claude Code and Antigravity history, merged across tools and newest activity first. Each row has a chevron, a folder icon (open/closed) and the last path segment, with the full path as a tooltip. The first 8 are shown, then "Show N more folders" (10 at a time, muted) and, once expanded, "Show fewer folders" (T-022).
   - Level 2, tools: one row per tool with chats in that folder, in the order Claude Code, Antigravity, Codex. Each row has a 7px provider-colour dot, the tool name, and a muted count on the right. Tools with no chats there are left out. A muted "Hub chats" row appears once the hub has its own chats.
-  - Level 3, chats: the 3 newest titles, then "Show more" (10 at a time, muted).
+  - Level 3, chats: the 3 newest titles, then "Show more" (10 at a time, muted) and, once expanded, "Show less" back to 3 (T-022).
   - Open and closed folders and tool rows are remembered (`localStorage`). With nothing saved, the newest folder starts open. The selected chat gets `fill-selected`. Toggle rows carry `aria-expanded`.
 
-  The **Chats** heading lists chats that have no folder, each with its provider dot. Read warnings show as small `warning` notes under the tree. The tree scrolls on its own; Settings pinned to the bottom. A chat whose job is running shows an `accent` dot. Projects remember open/closed state.
+  The **Chats** heading (with a chevron that collapses the section, remembered) lists chats that have no folder, each with its provider dot. Read warnings show as small `warning` notes under the tree. The tree scrolls on its own; Settings pinned to the bottom (it opens the Settings pop-up, not a view). A chat whose job is running shows an `accent` dot. Projects remember open/closed state.
+- **Sidebar width** (T-022, mockup approved 2026-12-11): a 6px `role="separator"` handle on the right edge; a 1px `accent` line on hover and while dragging (2px when keyboard-focused). 200 to 420px, double-click or Home resets to 240, arrow keys move 16px; remembered in `localStorage`.
 - **Main**: header bar 44px with breadcrumb `project / chat title` (project part in `text-muted`) and a `…` menu for project settings.
 - **Context panel** (`surface-side`, left hairline): only on chat screens. Shows the project's folder path and instruction files found; the job team (agents with status dot, current task) and the latest log lines while a job runs. Collapsible; collapses automatically below 1200px window width.
 
@@ -112,7 +117,7 @@ Screen behaviour is unchanged from v1. Read the v1 token names in this section t
 
 ### Chat (home)
 - Your messages: right-aligned, max 80% width, `fill-selected`-weight grey bubble (`bg-black/5` / `bg-white/[.09]`), `rounded-xl`, `px-3 py-2`, sans 14px.
-- Assistant messages: full width, no bubble, serif 14px. Inline code in mono.
+- Assistant messages: full width, no bubble, serif 14px, rendered as Markdown (COMPONENTS.md "Markdown", T-026): bold, lists, headings, inline code in mono, code boxes, tables, links.
 - **Job card** inside the conversation when a build job is linked to the chat (T-020, mockup approved 2026-12-10): `border-strong` outline, `rounded-lg`, `max-w-[540px]`, title with activity icon in `accent` (or `success`/`danger`), "x of y tasks" on the right, a 5px progress bar, status line, and buttons **Open job** and **Cancel job** (while running). Triggered from a right-aligned **Start build job** secondary button in the 44px chat header whenever a project folder is known.
 - **Composer**: `surface-raised`, `border-strong`, `rounded-xl`, at the bottom with 14px side margins. Placeholder "Reply to your assistant". Control row: **model picker**, **thinking picker**, attach, then Send (`fill-primary`, arrow-up icon) on the right.
 - **Model picker** menu groups models by how they're paid for: "Claude Code · plan", "Antigravity · quota", "Local" (Ollama, Strata), "API · billed". A provider that isn't set up shows "add key" or "not installed" in `text-muted` and opens its setup. The choice is per chat; a project can set the default.
@@ -121,9 +126,9 @@ Screen behaviour is unchanged from v1. Read the v1 token names in this section t
 ### Continued chat (T-010, mockup approved by the owner 2026-12-10)
 An imported Claude Code or Antigravity chat, replied to from the hub. Mockup: the `t010_continued_chat_view_mockup` widget in the T-009 session.
 - **Header**: breadcrumb, then the tool chip; while a reply runs, a 7px `accent` running dot (the 1.6s fade, off with reduced motion) and "Running m:ss" in `text-muted`, `role="status"`.
-- **Conversation**: history first, then this session's live items. Tool steps are muted mono 11px lines (tool icon, tool name, then the short detail truncated, full text as tooltip). Refused steps read "Refused: <tool> <detail>" in the same style. The reply streams in the serif voice. The list is `aria-live="polite"`.
+- **Conversation**: history first, then this session's live items. Only text is shown: tool steps are left out (T-026, owner decision 2026-12-11). Refused steps still show, as muted mono lines reading "Refused: <tool> <detail>" in the same style. The reply streams in the serif voice. The list is `aria-live="polite"`.
 - **End lines** (13px): "Stopped. Everything <tool> started for this reply was closed." in `text-secondary`; "Failed: <reason>." in `danger` followed by "Send the message again to retry." in `text-secondary`.
-- **Antigravity note** (`surface-sunk`, `rounded-lg`): "Earlier messages of this chat stay in Antigravity; the hub can't read them. New replies show here." For a chat started in the Antigravity app, which the CLI can't continue, the note drops the last sentence and the composer is replaced by a `surface-raised`, `border-strong`, `rounded-xl` note: "This chat was started in the Antigravity app, and the Antigravity CLI can only continue its own chats. Continue it in Antigravity."
+- **Antigravity history** (T-024): decoded from Antigravity's own files, so it shows like Claude Code's. Only if a file can't be read does the note (`surface-sunk`, `rounded-lg`) say "Earlier messages of this chat stay in Antigravity; the hub can't read them." For a chat started in the Antigravity app, the composer is replaced by a `surface-raised`, `border-strong`, `rounded-xl` note: "This chat was started in the Antigravity app. To reply here, the hub continues a copy of it." with a secondary **Continue a copy in the hub** button. It opens a confirm dialog ("Continue a copy in the hub?", Cancel / **Copy and continue**) that says the app's chat stays as it is and replies go to the copy only (mockup approved 2026-12-11).
 - **Composer**: placeholder "Reply in this <tool> chat". The control row has the **permission picker** in place of the model and thinking pickers (the chat keeps its own model), then "Runs in <cwd>" (11px muted, path in mono, truncated with a tooltip). Enter sends, Shift+Enter adds a line. While running, Send becomes a secondary **Stop** button (stop icon, `aria-label="Stop"`) with the output token count beside it ("1.2k tokens", tabular numbers).
 - **Permission picker**: shield icon plus the current choice; its menu opens upward, headed "What the agent may do without asking", with three radio items and a hint line each: Ask first (edits and commands are refused and listed), Accept edits (file edits yes, risky commands refused; the default), Plan only (reads and plans, changes nothing). The choice is remembered per chat.
 
@@ -146,6 +151,13 @@ Preset picker and Add agent at the top. A table, one row per agent: role, provid
 
 ### Usage
 Period picker; tiles for tokens, API cost, and plan quota (per provider, as %); horizontal bars of tokens by provider in provider colours, with the amount and how it's paid (plan, quota, $ cost, local) on the right. Plan usage and billed cost are never added into one number.
+
+### Settings (pop-up, T-027, mockup approved by the owner 2026-12-11)
+Like Claude's settings: a card over the dimmed app (`bg/70` backdrop), not a page. 920 x 680px at most (shrinks with the window), `surface-overlay`, `border-strong`, `rounded-2xl`, `shadow-overlay`, `role="dialog"` with a focus trap.
+- Left (200px, `surface-sunk`, right hairline): "Settings" title, then NavItems for Appearance, Build-job workers, Job limits, Providers; "settings.json · Windows Credential Manager" in muted mono at the bottom.
+- Right: one section at a time, scrolling on its own, with its SectionHeader; a ghost X (Close settings) top right.
+- **Appearance, custom themes** (T-030, mockup approved by the owner 2026-12-11): below the Theme switch (which gains a "Custom" choice) a "Custom themes" block lists the saved themes (thumbnail of the background or the base colours, name, base, Use or "In use", Edit, Delete) and a "New custom theme" button. Edit opens an inline editor: Name, Base colours (Dark, Warm dark, Charcoal, Light), Background (Choose, Replace, Remove, preview), "Show background in" (Chat area, Sidebar, Side panel), Dim 0 to 90% and Blur 0 to 20 px, and, once a background is set, Position (T-031): Sideways and Up/down −50 to 50% of the window and Zoom 50 to 200%, with Reset position, so a part of the picture hidden behind a solid area can be moved into view or the whole picture fitted. The background is one full-window layer behind the app; each chosen area becomes see-through with a wash of its own colour at the Dim strength.
+- Opens from the sidebar's Settings row and Ctrl+, (on Appearance), and from Jobs' limit links (on Job limits). Closes with Esc, the X or a click on the backdrop. Changes save as they are made, so there is no Save button.
 
 ### Extensions (T-005)
 Approved from mockup v2 (layout) and the preview-dialog and add/edit-form mockups (owner, 2026-12-09). No context panel on this screen.

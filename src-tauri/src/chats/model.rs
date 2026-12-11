@@ -87,12 +87,13 @@ pub struct Transcript {
     pub id: String,
     pub title: String,
     pub folder: Option<String>,
-    /// False when the hub can't read this tool's history (Antigravity stores it as protobuf).
+    /// False when the hub can't read this chat's history (Codex, or an Antigravity file that
+    /// couldn't be decoded; T-024 decodes Antigravity's protobuf steps).
     pub history_available: bool,
     pub messages: Vec<Message>,
     /// True when older messages were left out (only the newest are kept).
     pub truncated: bool,
     /// False when the hub can't reply in this chat (T-010): Codex, and Antigravity chats
-    /// started in the app, which `agy` can't continue ("trajectory not found").
+    /// started in the app until the owner copies them for the CLI (T-024).
     pub can_continue: bool,
 }

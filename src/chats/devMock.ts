@@ -94,8 +94,8 @@ export const loadTranscript = (tool: ChatTool, id: string): Promise<Transcript> 
     id,
     title: c.title,
     folder: c.folder,
-    historyAvailable: tool === "claudeCode",
-    canContinue: tool !== "antigravity" || id.endsWith("3") || id.includes("-new-"),
+    historyAvailable: true,
+    canContinue: tool !== "antigravity" || id.endsWith("3") || id.includes("-new-") || copied.has(id),
     truncated: false,
     messages:
       tool === "claudeCode"
@@ -103,10 +103,25 @@ export const loadTranscript = (tool: ChatTool, id: string): Promise<Transcript> 
             { role: "user", text: "Show the real chats in the sidebar." },
             { role: "assistant", text: "I'll read the session files' heads and tails only, so it stays fast." },
             { role: "tool", text: "Read" },
-            { role: "assistant", text: "Done: folders, then tools, then chats." },
+            {
+              role: "assistant",
+              text: "**Cause:** the CLI writes `Five Hour` spelled out. It returns:\n\n```\nGemini Models   Five Hour Limit Remaining  100%\nClaude and GPT  Weekly Limit Remaining     50%\n```\n\n- Folders, then tools, then chats.\n- Reset times show in [local time](https://example.com).\n\n| Pool | 5-hour |\n|---|---|\n| Gemini | 100% |",
+            },
           ]
-        : [],
+        : [
+            { role: "user", text: "Run final QA checks on the branch." },
+            { role: "tool", text: "run_command" },
+            { role: "assistant", text: "No secrets or debug leftovers found." },
+          ],
   });
+};
+
+// T-024: the copy makes a mock app chat continuable.
+const copied = new Set<string>();
+export const copyAntigravityChat = async (id: string): Promise<Transcript> => {
+  copied.add(id);
+  const t = await loadTranscript("antigravity", id);
+  return { ...t, canContinue: true };
 };
 
 // T-010: a scripted reply so the continued-chat view can be tried in a browser.
