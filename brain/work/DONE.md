@@ -2,6 +2,7 @@
 
 Closed tickets and releases, newest first. Open work: [TASKS.md](TASKS.md).
 
+- 2026-12-11: [T-032 Flaky test cancel_single_agent_stops_only_that_worker](tickets/done/T-032-flaky-cancel-agent-test.md)
 - 2026-12-11: [T-031 Move and zoom a custom theme's background](tickets/done/T-031-background-position.md)
 - 2026-12-11: [T-030 Custom themes with an image, GIF or video background](tickets/done/T-030-custom-themes.md)
 - 2026-12-11: [T-029 Charcoal theme (Claude desktop dark palette)](tickets/done/T-029-charcoal-theme.md)
