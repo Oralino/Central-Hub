@@ -1,8 +1,8 @@
 # T-024: Read Antigravity chat history and continue app chats
 
 - **Type:** feature
-- **Status:** in progress
-- **Opened:** 2026-12-11 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-11 · **Closed:** 2026-12-11
 - **GitHub Issue:** -
 
 ## Summary
@@ -25,3 +25,4 @@ Antigravity chats show "Earlier messages of this chat stay in Antigravity; the h
 - Code review (2026-12-11) fixes: unique temp name plus a process-wide lock, and publish with a hard link (fails if the target exists) instead of a rename that replaces on Windows; the copy result only updates the chat still on screen.
 - Dev UI (mock): app chat shows its history, the note and the button; the dialog copies and the composer appears.
 - Not yet checked in the packaged app on a real app chat through the button (the manual copy test above covered `agy` itself).
+- Owner tested it in the running dev app on 2026-12-11. Screenshots: [T-022-031-shots](T-022-031-shots/).

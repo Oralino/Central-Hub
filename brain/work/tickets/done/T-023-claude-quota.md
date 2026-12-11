@@ -1,8 +1,8 @@
 # T-023: Show Claude Code quota percentages
 
 - **Type:** feature
-- **Status:** in progress
-- **Opened:** 2026-12-11 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-11 · **Closed:** 2026-12-11
 - **GitHub Issue:** -
 
 ## Summary
@@ -28,3 +28,4 @@ Claude Code 2.1.334 prints a `rate_limit_event` in `claude -p --output-format st
 - cargo fmt, clippy -D warnings, cargo test; npm typecheck, lint, format:check all pass.
 - Code review (2026-12-11) fixes: the probe now polls for the reading every 200 ms and stops as soon as it lands, instead of waiting for the next stream event; a window whose reset time has passed shows as 100% left.
 - Dev UI (mock): the Claude Code card shows the pool, "as of" and Check now. Branch `feat/T-022-sidebar-quota-antigravity`.
+- Owner tested it in the running dev app on 2026-12-11. Screenshots: [T-022-031-shots](T-022-031-shots/).

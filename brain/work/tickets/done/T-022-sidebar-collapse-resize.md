@@ -1,8 +1,8 @@
 # T-022: Collapse chat lists and resize the sidebar
 
 - **Type:** change
-- **Status:** in progress
-- **Opened:** 2026-12-11 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-11 · **Closed:** 2026-12-11
 - **GitHub Issue:** -
 
 ## Summary
@@ -24,3 +24,4 @@ Mockup approved by the owner on 2026-12-11:
 - Dev UI (`npm run dev`, mock data): Show more then Show less on a tool row; Show 4 more folders then Show fewer folders; Collapse all closes every folder; Chats chevron hides and shows the section; dragging the edge gave 339 px and was remembered; double-click reset to 240; ArrowRight gave 256. No console errors.
 - Code review: added `aria-valuetext` and a 2px focus line on the handle.
 - npm typecheck, lint, format:check pass.
+- Owner tested it in the running dev app on 2026-12-11. Screenshots: [T-022-031-shots](T-022-031-shots/).
