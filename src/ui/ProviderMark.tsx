@@ -88,7 +88,10 @@ export function ProviderMark({
 
 // Maps the provider strings the core sends (ProviderKind ids, CLI names) to a logo key.
 export function toProvider(raw: string): Provider | null {
-  const key = raw.trim().toLowerCase().replace(/[\s_-]+/g, "");
+  const key = raw
+    .trim()
+    .toLowerCase()
+    .replace(/[\s_-]+/g, "");
   switch (key) {
     case "claudecode":
       return "claudeCode";

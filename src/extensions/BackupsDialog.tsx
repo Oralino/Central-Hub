@@ -61,43 +61,43 @@ export default function BackupsDialog({ onClose, onPlan }: { onClose: () => void
         </Button>
       }
     >
-        {!files && !error && <p className="text-text-muted">Loading</p>}
-        {error && (
-          <p role="alert" className="text-danger">
-            {error}
-          </p>
-        )}
-        {empty && <p className="text-text-muted">No backups yet. The hub makes one before every change it saves.</p>}
-
-        {files
-          ?.filter((f) => f.entries.length > 0)
-          .map((f) => (
-            <div key={f.file} className="mt-4">
-              <div className="mb-1 flex items-center gap-2">
-                <SourceChip tool={f.tool} />
-                <span className="min-w-0 font-mono text-[11px] break-all">{f.file}</span>
-              </div>
-              <ul className="rounded-lg border border-line">
-                {f.entries.map((en) => (
-                  <li key={en.id} className="flex items-center gap-2 border-b border-line px-3 py-2 last:border-b-0">
-                    <div className="min-w-0 flex-1">
-                      <div className="truncate">{en.label ?? "Backup"}</div>
-                      <div className="text-[11px] text-text-muted">{formatTime(en.time)}</div>
-                    </div>
-                    {en.undoable && <span className="text-[11px] text-success">Undo available</span>}
-                    <Button size="sm" disabled={busy} onClick={() => restore(en)}>
-                      Restore
-                    </Button>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ))}
-
-        <p className="mt-4 text-[11px] text-text-muted">
-          Restore brings back the extension settings in this file from the backup. Other settings in the file stay as
-          they are.
+      {!files && !error && <p className="text-text-muted">Loading</p>}
+      {error && (
+        <p role="alert" className="text-danger">
+          {error}
         </p>
+      )}
+      {empty && <p className="text-text-muted">No backups yet. The hub makes one before every change it saves.</p>}
+
+      {files
+        ?.filter((f) => f.entries.length > 0)
+        .map((f) => (
+          <div key={f.file} className="mt-4">
+            <div className="mb-1 flex items-center gap-2">
+              <SourceChip tool={f.tool} />
+              <span className="min-w-0 font-mono text-[11px] break-all">{f.file}</span>
+            </div>
+            <ul className="rounded-lg border border-line">
+              {f.entries.map((en) => (
+                <li key={en.id} className="flex items-center gap-2 border-b border-line px-3 py-2 last:border-b-0">
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate">{en.label ?? "Backup"}</div>
+                    <div className="text-[11px] text-text-muted">{formatTime(en.time)}</div>
+                  </div>
+                  {en.undoable && <span className="text-[11px] text-success">Undo available</span>}
+                  <Button size="sm" disabled={busy} onClick={() => restore(en)}>
+                    Restore
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))}
+
+      <p className="mt-4 text-[11px] text-text-muted">
+        Restore brings back the extension settings in this file from the backup. Other settings in the file stay as they
+        are.
+      </p>
     </Dialog>
   );
 }

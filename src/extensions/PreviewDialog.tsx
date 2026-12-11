@@ -53,69 +53,72 @@ export default function PreviewDialog({
         </>
       }
     >
+      {plan.files.length > 0 && (
+        <div>
+          <div className="text-[11px] text-text-muted">{plan.fileLabel}</div>
+          {plan.files.map((f) => (
+            <div key={f} className="font-mono text-[11px] break-all">
+              {f}
+            </div>
+          ))}
+        </div>
+      )}
 
-        {plan.files.length > 0 && (
-          <div>
-            <div className="text-[11px] text-text-muted">{plan.fileLabel}</div>
-            {plan.files.map((f) => (
-              <div key={f} className="font-mono text-[11px] break-all">
-                {f}
+      {plan.diff.length > 0 && (
+        <>
+          <div className="mt-3 overflow-x-auto rounded-lg border border-line bg-surface-card p-2 font-mono text-[11px]">
+            {plan.diff.map((l, i) => (
+              <div
+                key={i}
+                className={`whitespace-pre ${
+                  l.kind === "add"
+                    ? "bg-success-tint text-success"
+                    : l.kind === "del"
+                      ? "bg-danger-tint text-danger"
+                      : "text-text-secondary"
+                }`}
+              >
+                {l.kind === "add" ? "+ " : l.kind === "del" ? "- " : "  "}
+                {l.text}
               </div>
             ))}
           </div>
-        )}
+          <p className="mt-1 text-[11px] text-text-muted">Env and header values are hidden: ••••• means unchanged.</p>
+        </>
+      )}
 
-        {plan.diff.length > 0 && (
-          <>
-            <div className="mt-3 overflow-x-auto rounded-lg border border-line bg-surface-card p-2 font-mono text-[11px]">
-              {plan.diff.map((l, i) => (
-                <div
-                  key={i}
-                  className={`whitespace-pre ${
-                    l.kind === "add" ? "bg-success-tint text-success" : l.kind === "del" ? "bg-danger-tint text-danger" : "text-text-secondary"
-                  }`}
-                >
-                  {l.kind === "add" ? "+ " : l.kind === "del" ? "- " : "  "}
-                  {l.text}
-                </div>
-              ))}
-            </div>
-            <p className="mt-1 text-[11px] text-text-muted">Env and header values are hidden: ••••• means unchanged.</p>
-          </>
-        )}
+      {plan.command && (
+        <div className="mt-3">
+          <div className="text-[11px] text-text-muted">Command the hub will run</div>
+          <div className="font-mono text-[11px] break-all">{plan.command}</div>
+        </div>
+      )}
 
-        {plan.command && (
-          <div className="mt-3">
-            <div className="text-[11px] text-text-muted">Command the hub will run</div>
-            <div className="font-mono text-[11px] break-all">{plan.command}</div>
+      {plan.notes.map((n, i) => (
+        <p key={i} className="mt-2 text-[12px] text-text-muted">
+          {n}
+        </p>
+      ))}
+
+      {plan.backups.length > 0 && (
+        <div className="mt-3 flex gap-2 rounded-lg border border-line bg-surface-card p-2">
+          <Icon name="archive" size={16} className="mt-0.5 shrink-0 text-text-secondary" />
+          <div className="min-w-0">
+            <div className="text-text-secondary">Backup first</div>
+            {plan.backups.map((b) => (
+              <div key={b} className="font-mono text-[11px] break-all text-text-secondary">
+                {b}
+              </div>
+            ))}
           </div>
-        )}
+        </div>
+      )}
 
-        {plan.notes.map((n, i) => (
-          <p key={i} className="mt-2 text-[12px] text-text-muted">
-            {n}
-          </p>
-        ))}
-
-        {plan.backups.length > 0 && (
-          <div className="mt-3 flex gap-2 rounded-lg border border-line bg-surface-card p-2">
-            <Icon name="archive" size={16} className="mt-0.5 shrink-0 text-text-secondary" />
-            <div className="min-w-0">
-              <div className="text-text-secondary">Backup first</div>
-              {plan.backups.map((b) => (
-                <div key={b} className="font-mono text-[11px] break-all text-text-secondary">
-                  {b}
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {error && (
-          <p role="alert" className="mt-3 text-danger">
-            {error}
-          </p>
-        )}
+      {error && (
+        <p role="alert" className="mt-3 text-danger">
+          {error}
+        </p>
+      )}
     </Dialog>
   );
 }

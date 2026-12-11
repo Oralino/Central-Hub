@@ -156,8 +156,8 @@ export default function JobsView({
                 </Button>
               }
             >
-              Start a job to run an orchestrator and workers on an isolated git branch without touching your
-              checked-out branch.
+              Start a job to run an orchestrator and workers on an isolated git branch without touching your checked-out
+              branch.
               {loadError && (
                 <span role="alert" className="mt-2 block text-[12px] text-danger">
                   {loadError}
@@ -174,7 +174,7 @@ export default function JobsView({
   const buckets = bucketTasks(activeJob.tasks);
   const agentsById = new Map<string, AgentState>(activeJob.agents.map((a) => [a.id, a]));
   const tasksById = new Map<string, Task>(activeJob.tasks.map((t) => [t.id, t]));
-  const filterAgent = filterAgentId ? agentsById.get(filterAgentId) ?? null : null;
+  const filterAgent = filterAgentId ? (agentsById.get(filterAgentId) ?? null) : null;
   const logs = logsByJob[activeJob.id] ?? [];
   const errorText = actionError || liveError || activeJob.error;
 

@@ -15,7 +15,13 @@ export interface NewChatPicks {
 }
 
 const PICKS_KEY = "hub.newChat";
-const EFFORT_LABEL: Record<Effort, string> = { low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max" };
+const EFFORT_LABEL: Record<Effort, string> = {
+  low: "Low",
+  medium: "Medium",
+  high: "High",
+  xhigh: "Extra high",
+  max: "Max",
+};
 let catalogCache: Promise<ModelCatalog> | null = null;
 
 /** The model list, read once per session (Antigravity's takes a few seconds). */
@@ -49,12 +55,16 @@ export function useNewChatPicks(defaultFolder: string | null) {
   const [picks, setPicksState] = useState<NewChatPicks>(() => {
     const s = savedPicks();
     const effort: Effort | null =
-      s.effort === null ? null : typeof s.effort === "string" && s.effort in EFFORT_LABEL ? (s.effort as Effort) : "medium";
+      s.effort === null
+        ? null
+        : typeof s.effort === "string" && s.effort in EFFORT_LABEL
+          ? (s.effort as Effort)
+          : "medium";
     return {
       tool: s.tool === "antigravity" ? "antigravity" : "claudeCode",
       model: typeof s.model === "string" ? s.model : "opus",
       effort,
-      folder: "folder" in s ? (typeof s.folder === "string" ? s.folder : null) : defaultFolder ?? null,
+      folder: "folder" in s ? (typeof s.folder === "string" ? s.folder : null) : (defaultFolder ?? null),
     };
   });
   const prevDefault = useRef(defaultFolder);
@@ -88,7 +98,9 @@ export function useNewChatPicks(defaultFolder: string | null) {
   }, []);
   const family =
     catalog &&
-    (picks.tool === "claudeCode" ? (catalog.claudeInstalled ? catalog.claude : []) : catalog.antigravity).find((f) => f.id === picks.model);
+    (picks.tool === "claudeCode" ? (catalog.claudeInstalled ? catalog.claude : []) : catalog.antigravity).find(
+      (f) => f.id === picks.model,
+    );
   const effort = family ? fitEffort(family, picks.effort) : picks.effort;
   return { catalog, catalogError, reloadCatalog, picks, setPicks, family, effort };
 }
@@ -137,7 +149,10 @@ export function NewChatControls({
       >
         {catalog ? (
           <>
-            <MenuGroup label="Claude Code · plan" note={catalog.claudeInstalled ? null : "Claude Code isn't installed."}>
+            <MenuGroup
+              label="Claude Code · plan"
+              note={catalog.claudeInstalled ? null : "Claude Code isn't installed."}
+            >
               {catalog.claudeInstalled &&
                 catalog.claude.map((f) => (
                   <MenuItem

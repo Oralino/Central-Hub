@@ -3,7 +3,16 @@
 // useLiveChat; events arrive on the "chat-event" stream from src-tauri/src/chats/runs.rs.
 import { useSyncExternalStore } from "react";
 import { api } from "./client";
-import { chatKey, type ChatEvent, type ChatRef, type ChatSummary, type ChatTool, type Effort, type PermissionMode, type ProviderEvent } from "./api";
+import {
+  chatKey,
+  type ChatEvent,
+  type ChatRef,
+  type ChatSummary,
+  type ChatTool,
+  type Effort,
+  type PermissionMode,
+  type ProviderEvent,
+} from "./api";
 
 export type LiveItem =
   | { kind: "user"; text: string }
@@ -81,7 +90,14 @@ function adopt(runId: string, oldKey: string, sessionId: string): string {
   const meta = pending.get(oldKey);
   if (!meta || !sessionId) return oldKey;
   pending.delete(oldKey);
-  const chat: ChatSummary = { tool: meta.tool, id: sessionId, title: meta.title, folder: meta.folder, updatedMs: Date.now(), isNew: true };
+  const chat: ChatSummary = {
+    tool: meta.tool,
+    id: sessionId,
+    title: meta.title,
+    folder: meta.folder,
+    updatedMs: Date.now(),
+    isNew: true,
+  };
   const key = chatKey(chat);
   chats.set(key, chats.get(oldKey) ?? EMPTY);
   chats.delete(oldKey);
@@ -119,7 +135,11 @@ export function startNewChat(
   const key = `new:${++nextNew}`;
   const title = prompt.trim().split(/\s+/).join(" ").slice(0, 60);
   pending.set(key, { tool, folder, title, mode });
-  update(key, () => ({ items: [{ kind: "user", text: prompt }], run: { id: "", startedAt: Date.now(), outputTokens: 0 }, doneCount: 0 }));
+  update(key, () => ({
+    items: [{ kind: "user", text: prompt }],
+    run: { id: "", startedAt: Date.now(), outputTokens: 0 },
+    doneCount: 0,
+  }));
   void (async () => {
     try {
       listening ??= api.onChatEvent(onEvent).catch((e) => {
@@ -152,7 +172,11 @@ export function onNewChat(l: (oldKey: string, c: ChatSummary) => void) {
 /** Sends a message; the reply streams into this chat's live items. */
 export async function sendMessage(chat: ChatRef, prompt: string, mode: PermissionMode) {
   const key = chatKey(chat);
-  update(key, (c) => ({ ...c, items: [...c.items, { kind: "user", text: prompt }], run: { id: "", startedAt: Date.now(), outputTokens: 0 } }));
+  update(key, (c) => ({
+    ...c,
+    items: [...c.items, { kind: "user", text: prompt }],
+    run: { id: "", startedAt: Date.now(), outputTokens: 0 },
+  }));
   try {
     listening ??= api.onChatEvent(onEvent).catch((e) => {
       listening = null; // try subscribing again on the next send
@@ -199,7 +223,9 @@ export function useLiveChat(chat: ChatRef | string | null): LiveChat {
 /** Keys of the chats with a reply running right now. */
 const runningSnapshot = { keys: new Set<string>() };
 function runningKeys(): ReadonlySet<string> {
-  const same = [...chats].every(([k, c]) => !c.run || runningSnapshot.keys.has(k)) && [...runningSnapshot.keys].every((k) => chats.get(k)?.run);
+  const same =
+    [...chats].every(([k, c]) => !c.run || runningSnapshot.keys.has(k)) &&
+    [...runningSnapshot.keys].every((k) => chats.get(k)?.run);
   if (!same) runningSnapshot.keys = new Set([...chats].filter(([, c]) => c.run).map(([k]) => k));
   return runningSnapshot.keys;
 }

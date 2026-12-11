@@ -38,16 +38,14 @@ export interface KeyStatus {
 
 export const getSettings = () => invoke<AppSettings>("get_settings");
 
-export const saveSettings = (settings: AppSettings) =>
-  invoke<AppSettings>("save_settings", { settings });
+export const saveSettings = (settings: AppSettings) => invoke<AppSettings>("save_settings", { settings });
 
 export const providerStatuses = () => invoke<ProviderStatus[]>("provider_statuses");
 
 export const setProviderKey = (provider: string, key: string) =>
   invoke<KeyStatus>("set_provider_key", { provider, key });
 
-export const deleteProviderKey = (provider: string) =>
-  invoke<KeyStatus>("delete_provider_key", { provider });
+export const deleteProviderKey = (provider: string) => invoke<KeyStatus>("delete_provider_key", { provider });
 
 export function errorText(e: unknown): string {
   return typeof e === "string" ? e : e instanceof Error ? e.message : "Something went wrong. Try again.";

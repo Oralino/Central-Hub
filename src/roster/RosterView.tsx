@@ -40,37 +40,38 @@ export function RosterView() {
   // Only the newest load may update the view, and none after unmount.
   const beginLoad = useLatestRequest();
 
-  const loadData = useCallback(async (selectPresetId?: string) => {
-    const current = beginLoad();
-    setLoading(true);
-    setError(null);
-    try {
-      const [loadedPresets, loadedStatuses] = await Promise.all([
-        api.listRosters(),
-        api.providerStatuses().catch(() => [] as ProviderStatus[]),
-      ]);
-      if (!current()) return;
-      setPresets(loadedPresets);
-      setStatuses(loadedStatuses);
+  const loadData = useCallback(
+    async (selectPresetId?: string) => {
+      const current = beginLoad();
+      setLoading(true);
+      setError(null);
+      try {
+        const [loadedPresets, loadedStatuses] = await Promise.all([
+          api.listRosters(),
+          api.providerStatuses().catch(() => [] as ProviderStatus[]),
+        ]);
+        if (!current()) return;
+        setPresets(loadedPresets);
+        setStatuses(loadedStatuses);
 
-      const target =
-        (selectPresetId && loadedPresets.find((p) => p.id === selectPresetId)) ||
-        loadedPresets[0] ||
-        null;
-      if (target) {
-        setActivePresetId(target.id);
-        setWorkingAgents(target.agents.map((a) => ({ ...a })));
-      } else {
-        setActivePresetId("");
-        setWorkingAgents([]);
+        const target =
+          (selectPresetId && loadedPresets.find((p) => p.id === selectPresetId)) || loadedPresets[0] || null;
+        if (target) {
+          setActivePresetId(target.id);
+          setWorkingAgents(target.agents.map((a) => ({ ...a })));
+        } else {
+          setActivePresetId("");
+          setWorkingAgents([]);
+        }
+        setIsDirty(false);
+      } catch (e) {
+        if (current()) setError(e instanceof Error ? e.message : String(e));
+      } finally {
+        if (current()) setLoading(false);
       }
-      setIsDirty(false);
-    } catch (e) {
-      if (current()) setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      if (current()) setLoading(false);
-    }
-  }, [beginLoad]);
+    },
+    [beginLoad],
+  );
 
   useEffect(() => {
     void loadData();
@@ -85,10 +86,7 @@ export function RosterView() {
     return map;
   }, [statuses]);
 
-  const activePreset = useMemo(
-    () => presets.find((p) => p.id === activePresetId) ?? null,
-    [presets, activePresetId],
-  );
+  const activePreset = useMemo(() => presets.find((p) => p.id === activePresetId) ?? null, [presets, activePresetId]);
 
   const isProviderAvailable = useCallback(
     (kind: ProviderKind): boolean => {
@@ -232,7 +230,6 @@ export function RosterView() {
     }
   }
 
-
   return (
     <div className="flex h-full min-h-0 flex-col bg-bg text-text">
       <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-line px-6">
@@ -279,7 +276,7 @@ export function RosterView() {
             onClick={() => void loadData(activePresetId)}
             aria-label="Refresh rosters"
             title="Refresh rosters and provider status"
-           />
+          />
           {activePreset && !activePreset.builtIn && (
             <Button variant="danger" size="sm" onClick={() => void handleDeletePreset()}>
               Delete preset
@@ -300,9 +297,7 @@ export function RosterView() {
             ? "Loading roster…"
             : `${summary.orchestrators} orchestrator + ${summary.workers} active worker${
                 summary.workers === 1 ? "" : "s"
-              } across ${summary.installedRoles} available role${
-                summary.installedRoles === 1 ? "" : "s"
-              }`}
+              } across ${summary.installedRoles} available role${summary.installedRoles === 1 ? "" : "s"}`}
         </div>
         {summary.hasUninstalled && (
           <Callout tone="warning" className="py-1">
@@ -357,12 +352,8 @@ export function RosterView() {
                   >
                     <td className="px-3 py-2.5">
                       <div className="flex items-center gap-1.5 font-medium">
-                        <span className={available ? "text-text" : "text-text-muted"}>
-                          {agent.role}
-                        </span>
-                        {orchestrator && (
-                          <Badge>Orchestrator</Badge>
-                        )}
+                        <span className={available ? "text-text" : "text-text-muted"}>{agent.role}</span>
+                        {orchestrator && <Badge>Orchestrator</Badge>}
                       </div>
                     </td>
                     <td className="px-3 py-2.5">
@@ -371,9 +362,7 @@ export function RosterView() {
                           {meta.label}
                           {meta.billed && <span className="font-mono"> $</span>}
                         </ProviderChip>
-                        {!available && (
-                          <span className="text-[11px] text-text-muted">Not installed</span>
-                        )}
+                        {!available && <span className="text-[11px] text-text-muted">Not installed</span>}
                       </div>
                     </td>
                     <td className="px-3 py-2.5">
@@ -381,9 +370,7 @@ export function RosterView() {
                         <span className="text-text-muted">Set in chat</span>
                       ) : (
                         <span
-                          className={`font-mono text-[12px] ${
-                            available ? "text-text-secondary" : "text-text-muted"
-                          }`}
+                          className={`font-mono text-[12px] ${available ? "text-text-secondary" : "text-text-muted"}`}
                         >
                           {agent.model}
                         </span>
@@ -443,8 +430,8 @@ export function RosterView() {
 
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-[11px] text-text-muted">
           <span>
-            Each worker runs in its own git worktree. Raw-model and FreeLLMAPI workers use either
-            Claude Code CLI (Harness A) or the Hub tool loop (Harness B).
+            Each worker runs in its own git worktree. Raw-model and FreeLLMAPI workers use either Claude Code CLI
+            (Harness A) or the Hub tool loop (Harness B).
           </span>
           <span className="font-mono">rosters.json</span>
         </div>

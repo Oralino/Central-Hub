@@ -13,7 +13,11 @@ export function Segmented<T extends string>({
   "aria-label": string;
 }) {
   return (
-    <div role="group" aria-label={rest["aria-label"]} className="inline-flex shrink-0 gap-0.5 rounded-lg border border-line bg-surface-sunk p-[3px]">
+    <div
+      role="group"
+      aria-label={rest["aria-label"]}
+      className="inline-flex shrink-0 gap-0.5 rounded-lg border border-line bg-surface-sunk p-[3px]"
+    >
       {options.map((o) => {
         const on = o.value === value;
         return (
@@ -23,7 +27,9 @@ export function Segmented<T extends string>({
             aria-pressed={on}
             onClick={() => onChange(o.value)}
             className={`rounded-md whitespace-nowrap ${size === "sm" ? "h-[22px] px-2.5 text-[11px]" : "h-[26px] px-3 text-[12px]"} transition-colors duration-[120ms] ${
-              on ? "bg-surface-raised text-text ring-1 ring-line-strong ring-inset" : "text-text-tertiary hover:text-text"
+              on
+                ? "bg-surface-raised text-text ring-1 ring-line-strong ring-inset"
+                : "text-text-tertiary hover:text-text"
             }`}
           >
             {o.label}

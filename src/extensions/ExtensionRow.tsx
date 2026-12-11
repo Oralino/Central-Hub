@@ -21,7 +21,9 @@ export default function ExtensionRow({
 }) {
   const hasMenu = ext.canEdit || ext.canToggle || ext.canReveal || ext.canRemove;
   return (
-    <div className={`relative flex items-center border-b border-line ${selected ? "bg-surface-raised" : "hover:bg-surface-raised"}`}>
+    <div
+      className={`relative flex items-center border-b border-line ${selected ? "bg-surface-raised" : "hover:bg-surface-raised"}`}
+    >
       <button
         data-row
         onClick={onSelect}
@@ -60,11 +62,20 @@ function RowMenu({ ext, onAction }: { ext: Extension; onAction: (a: RowAction) =
         placement="bottom-end"
         width={168}
         trigger={(props) => (
-          <Button {...props} variant="ghost" size="sm" iconOnly icon="more" aria-label={`More actions for ${ext.name}`} />
+          <Button
+            {...props}
+            variant="ghost"
+            size="sm"
+            iconOnly
+            icon="more"
+            aria-label={`More actions for ${ext.name}`}
+          />
         )}
       >
         {ext.canEdit && <MenuItem onSelect={() => onAction("edit")}>Edit</MenuItem>}
-        {ext.canToggle && <MenuItem onSelect={() => onAction("toggle")}>{ext.enabled ? "Turn off" : "Turn on"}</MenuItem>}
+        {ext.canToggle && (
+          <MenuItem onSelect={() => onAction("toggle")}>{ext.enabled ? "Turn off" : "Turn on"}</MenuItem>
+        )}
         {ext.canReveal && (
           <MenuItem icon="folder" onSelect={() => onAction("reveal")}>
             Show in folder

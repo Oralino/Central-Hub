@@ -26,7 +26,14 @@ export function QuotaRing({
     <figure className="flex w-full min-w-0 flex-col items-center gap-1.5 text-center">
       <div className="relative" style={{ width: size, height: size }}>
         <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="-rotate-90" aria-hidden="true">
-          <circle cx={size / 2} cy={size / 2} r={radius} fill="none" strokeWidth={STROKE} className="stroke-surface-raised" />
+          <circle
+            cx={size / 2}
+            cy={size / 2}
+            r={radius}
+            fill="none"
+            strokeWidth={STROKE}
+            className="stroke-surface-raised"
+          />
           <circle
             cx={size / 2}
             cy={size / 2}
@@ -39,7 +46,9 @@ export function QuotaRing({
             className={`${tone} transition-[stroke-dashoffset] duration-500 ease-out`}
           />
         </svg>
-        <span className={`absolute inset-0 flex items-center justify-center text-[15px] font-medium tabular-nums ${ink}`}>
+        <span
+          className={`absolute inset-0 flex items-center justify-center text-[15px] font-medium tabular-nums ${ink}`}
+        >
           {Math.round(left)}
           <span className="text-[10px] text-text-muted">%</span>
         </span>

@@ -1,13 +1,29 @@
 // Stand-in for the chat commands so `npm run dev` in a plain browser shows the sidebar tree
 // and a transcript. Chosen by client.ts only when __TAURI_INTERNALS__ is absent.
-import type { ChatEvent, ChatIndex, ChatSummary, ChatTool, Effort, ModelCatalog, PermissionMode, ProviderEvent, Transcript } from "./api";
+import type {
+  ChatEvent,
+  ChatIndex,
+  ChatSummary,
+  ChatTool,
+  Effort,
+  ModelCatalog,
+  PermissionMode,
+  ProviderEvent,
+  Transcript,
+} from "./api";
 
 const pause = <T>(v: T, ms = 120) => new Promise<T>((r) => setTimeout(() => r(v), ms));
 const now = Date.now();
 const h = 3_600_000;
 
 function chats(tool: ChatTool, folder: string | null, titles: string[], start: number): ChatSummary[] {
-  return titles.map((title, i) => ({ tool, id: `${tool}-${start + i}`, title, folder, updatedMs: now - (start + i) * h }));
+  return titles.map((title, i) => ({
+    tool,
+    id: `${tool}-${start + i}`,
+    title,
+    folder,
+    updatedMs: now - (start + i) * h,
+  }));
 }
 
 const hub = "C:\\Documents\\Script\\Central Hub";
@@ -23,7 +39,19 @@ const index: ChatIndex = {
       tools: [
         {
           tool: "claudeCode",
-          chats: chats("claudeCode", hub, ["Sidebar projects and chats", "Extensions follow-ups", "Trim WebView2 memory", "Add CI", "Scaffold the app", "Provider spikes"], 0),
+          chats: chats(
+            "claudeCode",
+            hub,
+            [
+              "Sidebar projects and chats",
+              "Extensions follow-ups",
+              "Trim WebView2 memory",
+              "Add CI",
+              "Scaffold the app",
+              "Provider spikes",
+            ],
+            0,
+          ),
         },
         { tool: "antigravity", chats: chats("antigravity", hub, ["Plan the job runner", "Antigravity CLI spike"], 2) },
       ],
@@ -89,7 +117,10 @@ const emit = (runId: string, event: ProviderEvent) => handlers.forEach((h) => h(
 
 export const sendChatMessage = (tool: ChatTool, _id: string, prompt: string, mode: PermissionMode): Promise<string> => {
   const runId = `mock-${++nextRun}`;
-  const words = `Here's a mock reply to "${prompt.slice(0, 40)}", streamed a few words at a time so the view can be checked.`.split(" ");
+  const words =
+    `Here's a mock reply to "${prompt.slice(0, 40)}", streamed a few words at a time so the view can be checked.`.split(
+      " ",
+    );
   const script: ProviderEvent[] = [
     { kind: "started", model: tool === "claudeCode" ? "claude-opus-5-5" : "", session_id: "" },
     { kind: "tool_use", tool: "Read", detail: "src\\components\\ChatView.tsx" },
@@ -97,7 +128,9 @@ export const sendChatMessage = (tool: ChatTool, _id: string, prompt: string, mod
     { kind: "tool_use", tool: "Bash", detail: "npm run typecheck" },
     ...(mode === "ask" ? [{ kind: "refused", tool: "Bash", detail: "npm run typecheck" } as ProviderEvent] : []),
     { kind: "usage", input_tokens: 1200, output_tokens: 340, cache_read_tokens: 9000 },
-    prompt.includes("fail") ? { kind: "failed", error: "Claude Code stopped (exit code 1): No conversation found" } : { kind: "done", response: "" },
+    prompt.includes("fail")
+      ? { kind: "failed", error: "Claude Code stopped (exit code 1): No conversation found" }
+      : { kind: "done", response: "" },
   ];
   timers.set(
     runId,
@@ -106,7 +139,14 @@ export const sendChatMessage = (tool: ChatTool, _id: string, prompt: string, mod
   return pause(runId, 80);
 };
 
-export const startChat = (tool: ChatTool, model: string, _effort: Effort | null, folder: string | null, prompt: string, mode: PermissionMode) => {
+export const startChat = (
+  tool: ChatTool,
+  model: string,
+  _effort: Effort | null,
+  folder: string | null,
+  prompt: string,
+  mode: PermissionMode,
+) => {
   const id = `${tool}-new-${++nextRun}`;
   index.loose.unshift({ tool, id, title: prompt.slice(0, 60), folder, updatedMs: Date.now() });
   return sendChatMessage(tool, id, prompt, mode).then((runId) => {
@@ -116,22 +156,25 @@ export const startChat = (tool: ChatTool, model: string, _effort: Effort | null,
 };
 
 export const listModels = (): Promise<ModelCatalog> =>
-  pause({
-    claude: [
-      { id: "fable", label: "Fable 5.2", efforts: ["low", "medium", "high", "xhigh", "max"] },
-      { id: "opus", label: "Opus 5.5", efforts: ["low", "medium", "high", "xhigh", "max"] },
-      { id: "sonnet", label: "Sonnet 5.5", efforts: ["low", "medium", "high", "xhigh", "max"] },
-      { id: "haiku", label: "Haiku 5.5", efforts: ["low", "medium", "high", "xhigh", "max"] },
-    ],
-    claudeInstalled: true,
-    antigravity: [
-      { id: "gemini-4-neon", label: "Gemini 4 Neon", efforts: ["low", "medium", "high", "xhigh"] },
-      { id: "gemini-4-carbon", label: "Gemini 4 Carbon", efforts: ["low", "medium", "high"] },
-      { id: "gemini-pro-orchestrator", label: "Orchestrator (Carbon)", efforts: [] },
-      { id: "claude-opus-5-5", label: "Claude Opus 5.5", efforts: ["low", "medium", "high"] },
-    ],
-    antigravityError: null,
-  }, 400);
+  pause(
+    {
+      claude: [
+        { id: "fable", label: "Fable 5.2", efforts: ["low", "medium", "high", "xhigh", "max"] },
+        { id: "opus", label: "Opus 5.5", efforts: ["low", "medium", "high", "xhigh", "max"] },
+        { id: "sonnet", label: "Sonnet 5.5", efforts: ["low", "medium", "high", "xhigh", "max"] },
+        { id: "haiku", label: "Haiku 5.5", efforts: ["low", "medium", "high", "xhigh", "max"] },
+      ],
+      claudeInstalled: true,
+      antigravity: [
+        { id: "gemini-4-neon", label: "Gemini 4 Neon", efforts: ["low", "medium", "high", "xhigh"] },
+        { id: "gemini-4-carbon", label: "Gemini 4 Carbon", efforts: ["low", "medium", "high"] },
+        { id: "gemini-pro-orchestrator", label: "Orchestrator (Carbon)", efforts: [] },
+        { id: "claude-opus-5-5", label: "Claude Opus 5.5", efforts: ["low", "medium", "high"] },
+      ],
+      antigravityError: null,
+    },
+    400,
+  );
 
 export const onChatsChanged = (_handler: () => void) => Promise.resolve(() => {});
 export const pickFolder = () => pause<string | null>("C:\\Code\\new-project");

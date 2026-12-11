@@ -79,7 +79,15 @@ export function Dialog({
               </p>
             )}
           </div>
-          <Button variant="ghost" size="sm" iconOnly icon="x" aria-label="Close" disabled={closeDisabled} onClick={close} />
+          <Button
+            variant="ghost"
+            size="sm"
+            iconOnly
+            icon="x"
+            aria-label="Close"
+            disabled={closeDisabled}
+            onClick={close}
+          />
         </header>
         {onSubmit ? (
           <form

@@ -3,14 +3,7 @@
 import { invoke } from "@tauri-apps/api/core";
 
 export type ProviderKind =
-  | "claudeCode"
-  | "anthropicApi"
-  | "openAi"
-  | "codex"
-  | "ollama"
-  | "strata"
-  | "antigravity"
-  | "freeLlmApi";
+  "claudeCode" | "anthropicApi" | "openAi" | "codex" | "ollama" | "strata" | "antigravity" | "freeLlmApi";
 
 export type HarnessKind = "native" | "claudeCode" | "hubToolLoop" | "agyCli";
 
@@ -69,13 +62,7 @@ export const PROVIDER_META: Record<ProviderKind, ProviderMeta> = {
     billed: false,
     defaultHarness: "agyCli",
     harnesses: ["agyCli", "native"],
-    fallbackModels: [
-      "gemini-4-neon",
-      "gemini-4-carbon",
-      "gemini-4-hydrogen",
-      "claude-opus-5-5",
-      "claude-sonnet-5-5",
-    ],
+    fallbackModels: ["gemini-4-neon", "gemini-4-carbon", "gemini-4-hydrogen", "claude-opus-5-5", "claude-sonnet-5-5"],
   },
   freeLlmApi: {
     kind: "freeLlmApi",
@@ -137,10 +124,8 @@ export const HARNESS_LABELS: Record<HarnessKind, string> = {
 
 export const HARNESS_HINTS: Record<HarnessKind, string> = {
   native: "Uses the provider CLI's own tool loop directly inside the worker's git worktree.",
-  claudeCode:
-    "Harness A: runs Claude Code CLI pointed at the provider's endpoint via worker env vars.",
-  hubToolLoop:
-    "Harness B: Central Hub's built-in read/write/run loop scoped strictly to the worktree.",
+  claudeCode: "Harness A: runs Claude Code CLI pointed at the provider's endpoint via worker env vars.",
+  hubToolLoop: "Harness B: Central Hub's built-in read/write/run loop scoped strictly to the worktree.",
   agyCli: "Runs Antigravity headless via agy.exe inside the worker's git worktree.",
 };
 

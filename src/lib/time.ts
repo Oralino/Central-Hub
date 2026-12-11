@@ -5,8 +5,7 @@
 export function toTimestampMs(value: string | number | null | undefined): number {
   if (value === null || value === undefined) return 0;
   const trimmed = typeof value === "string" ? value.trim() : "";
-  const n =
-    typeof value === "number" ? value : /^\d+$/.test(trimmed) ? Number(trimmed) : Date.parse(trimmed);
+  const n = typeof value === "number" ? value : /^\d+$/.test(trimmed) ? Number(trimmed) : Date.parse(trimmed);
   if (!Number.isFinite(n) || n <= 0) return 0;
   return n < 1e12 ? n * 1000 : n;
 }

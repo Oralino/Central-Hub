@@ -21,7 +21,10 @@ export default function Sidebar({
   runningJobsCount?: number;
 }) {
   return (
-    <nav className="flex min-h-0 flex-col gap-px border-r border-line bg-surface-sunk px-2.5 pt-3.5 pb-2.5" aria-label="Main">
+    <nav
+      className="flex min-h-0 flex-col gap-px border-r border-line bg-surface-sunk px-2.5 pt-3.5 pb-2.5"
+      aria-label="Main"
+    >
       <div className="flex items-center justify-between px-1.5 pb-3.5">
         <Wordmark />
         <Badge mono>beta</Badge>
@@ -53,7 +56,12 @@ export default function Sidebar({
         }
       />
       <NavItem icon="roster" label="Roster" current={view === "roster"} onClick={() => onView("roster")} />
-      <NavItem icon="extensions" label="Extensions" current={view === "extensions"} onClick={() => onView("extensions")} />
+      <NavItem
+        icon="extensions"
+        label="Extensions"
+        current={view === "extensions"}
+        onClick={() => onView("extensions")}
+      />
       <NavItem icon="usage" label="Usage" current={view === "usage"} onClick={() => onView("usage")} />
 
       <ProjectsTree

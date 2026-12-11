@@ -43,14 +43,7 @@ function uniqueId(base: string, existingIds: string[]): string {
   return `${base}-${Date.now().toString(36)}`;
 }
 
-export function AgentModal({
-  open,
-  agent,
-  existingIds,
-  providerStatusMap,
-  onClose,
-  onSave,
-}: AgentModalProps) {
+export function AgentModal({ open, agent, existingIds, providerStatusMap, onClose, onSave }: AgentModalProps) {
   const isOrchestrator = agent ? isOrchestratorAgent(agent) : false;
 
   const [role, setRole] = useState("");
@@ -88,11 +81,7 @@ export function AgentModal({
     setRole(agent ? agent.role : "");
     setProvider(nextProvider);
     setEffort(agent ? (agent.effort ?? "") : "medium");
-    setHarness(
-      agent && nextMeta.harnesses.includes(agent.harness)
-        ? agent.harness
-        : nextMeta.defaultHarness,
-    );
+    setHarness(agent && nextMeta.harnesses.includes(agent.harness) ? agent.harness : nextMeta.defaultHarness);
     setCount(String(agent ? agent.count : 1));
     setError(null);
 
@@ -148,9 +137,7 @@ export function AgentModal({
       return;
     }
 
-    const id = agent
-      ? agent.id
-      : uniqueId(slugifyId(trimmedRole, "agent"), existingIds);
+    const id = agent ? agent.id : uniqueId(slugifyId(trimmedRole, "agent"), existingIds);
 
     onSave({
       id,
@@ -182,7 +169,9 @@ export function AgentModal({
     >
       <div className="flex flex-col gap-4">
         {isOrchestrator && (
-          <Callout tone="info">The Assistant orchestrates jobs. Its model and thinking level are chosen per chat.</Callout>
+          <Callout tone="info">
+            The Assistant orchestrates jobs. Its model and thinking level are chosen per chat.
+          </Callout>
         )}
 
         <Field
@@ -219,9 +208,7 @@ export function AgentModal({
                   <option value="openAi">OpenAI API · $</option>
                 </optgroup>
                 <optgroup label="Optional CLI">
-                  <option value="codex">
-                    Codex CLI{providerStatusMap.codex?.available ? "" : " · not installed"}
-                  </option>
+                  <option value="codex">Codex CLI{providerStatusMap.codex?.available ? "" : " · not installed"}</option>
                 </optgroup>
               </select>
             )}

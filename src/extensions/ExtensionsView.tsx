@@ -65,10 +65,7 @@ export default function ExtensionsView() {
   const all = useMemo(() => inv?.extensions ?? [], [inv]);
 
   // Rows after search and the From filter; type chip counts come from this set.
-  const base = useMemo(
-    () => all.filter((e) => (tool === "all" || e.tool === tool) && matches(e, q)),
-    [all, tool, q],
-  );
+  const base = useMemo(() => all.filter((e) => (tool === "all" || e.tool === tool) && matches(e, q)), [all, tool, q]);
   const shown = useMemo(() => base.filter((e) => kind === "all" || e.kind === kind), [base, kind]);
   const counts = useMemo(() => {
     const c: Record<string, number> = { all: base.length };
@@ -100,7 +97,8 @@ export default function ExtensionsView() {
   function onAction(e: Extension, a: RowAction) {
     setSelectedId(e.id);
     if (a === "toggle") startChange({ op: "setEnabled", id: e.id, enabled: !e.enabled });
-    else if (a === "remove") startChange(e.kind === "plugin" ? { op: "uninstallPlugin", id: e.id } : { op: "removeMcp", id: e.id });
+    else if (a === "remove")
+      startChange(e.kind === "plugin" ? { op: "uninstallPlugin", id: e.id } : { op: "removeMcp", id: e.id });
     else if (a === "edit") setForm({ kind: "edit", ext: e });
     else {
       setActionError(null);
@@ -113,7 +111,9 @@ export default function ExtensionsView() {
     toast.show({
       tone: "success",
       message: `${a.message} Backup kept.`,
-      action: a.undoable ? { label: "Undo", onClick: () => startChange({ op: "undo", changeId: a.changeId }) } : undefined,
+      action: a.undoable
+        ? { label: "Undo", onClick: () => startChange({ op: "undo", changeId: a.changeId }) }
+        : undefined,
     });
     load();
   }
@@ -146,7 +146,7 @@ export default function ExtensionsView() {
           icon="clock"
           aria-label="Backups"
           onClick={() => setBackupsOpen(true)}
-         />
+        />
         <Button variant="ghost" size="sm" iconOnly icon="refresh" aria-label="Rescan" onClick={load} />
         <Button size="sm" icon="plus" className="flex items-center gap-1" onClick={() => setForm({ kind: "add" })}>
           Add

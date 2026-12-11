@@ -4,14 +4,7 @@
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { useToast } from "../ui";
 import { api } from "./client";
-import {
-  describeProviderEvent,
-  formatTimeStamp,
-  providerMeta,
-  type Job,
-  type JobEvent,
-  type JobStatus,
-} from "./api";
+import { describeProviderEvent, formatTimeStamp, providerMeta, type Job, type JobEvent, type JobStatus } from "./api";
 import { isJobActive, isOrchestratorAgent, upsertJob } from "./display";
 import type { LogEntry } from "./LiveLog";
 
@@ -162,7 +155,10 @@ export function useJobFeed(): JobFeed {
       entry = { ...entry, text: entry.text.replace(/\s+$/, "") };
       setLogsByJob((prev) => {
         const list = prev[jobId] ?? [];
-        const next = list.length >= MAX_LOG_LINES ? [...list.slice(1 - MAX_LOG_LINES), { id, ...entry }] : [...list, { id, ...entry }];
+        const next =
+          list.length >= MAX_LOG_LINES
+            ? [...list.slice(1 - MAX_LOG_LINES), { id, ...entry }]
+            : [...list, { id, ...entry }];
         return { ...prev, [jobId]: next };
       });
     }
@@ -282,9 +278,7 @@ export function useJobFeed(): JobFeed {
           setJobs((prev) =>
             prev.map((j) => {
               if (j.id !== event.jobId) return j;
-              const nextAgents = j.agents.map((a) =>
-                a.id === event.agentId ? { ...a, usage: event.usage } : a,
-              );
+              const nextAgents = j.agents.map((a) => (a.id === event.agentId ? { ...a, usage: event.usage } : a));
               const nextTasks = event.taskId
                 ? j.tasks.map((t) => (t.id === event.taskId ? { ...t, usage: event.usage } : t))
                 : j.tasks;

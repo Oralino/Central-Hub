@@ -130,13 +130,7 @@ export default function App() {
       : "grid-cols-[240px_minmax(0,1fr)]";
   return (
     <div className={`grid h-full grid-rows-1 bg-bg text-text ${cols}`}>
-      <Sidebar
-        view={view}
-        onView={setView}
-        selected={chat}
-        onSelect={setChat}
-        runningJobsCount={runningJobsCount}
-      />
+      <Sidebar view={view} onView={setView} selected={chat} onSelect={setChat} runningJobsCount={runningJobsCount} />
       {/* Jobs stays mounted (hidden) so its logs, live listener and the sidebar's running
           count survive switching tabs; `contents` keeps it a direct grid cell when shown. */}
       <div className={view === "jobs" ? "contents" : "hidden"}>

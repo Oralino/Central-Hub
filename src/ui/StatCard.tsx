@@ -46,7 +46,9 @@ export function StatCard({
       {(delta || sub) && (
         <div className="flex min-w-0 items-center gap-2 text-[12px]">
           {delta}
-          {sub && <span className={`truncate ${subTone === "warning" ? "text-warning" : "text-text-muted"}`}>{sub}</span>}
+          {sub && (
+            <span className={`truncate ${subTone === "warning" ? "text-warning" : "text-text-muted"}`}>{sub}</span>
+          )}
         </div>
       )}
     </div>

@@ -238,7 +238,13 @@ export function MenuItem({
             : "text-text-secondary hover:bg-surface-raised hover:text-text focus:bg-surface-raised focus:text-text"
       }`}
     >
-      {radio && <Icon name="check" size={14} className={`shrink-0 self-start ${description ? "mt-0.5" : "mt-[3px]"} ${checked ? "" : "invisible"}`} />}
+      {radio && (
+        <Icon
+          name="check"
+          size={14}
+          className={`shrink-0 self-start ${description ? "mt-0.5" : "mt-[3px]"} ${checked ? "" : "invisible"}`}
+        />
+      )}
       {provider && <ProviderMark provider={provider} size="sm" />}
       {icon && <Icon name={icon} size={14} className="shrink-0" />}
       <span className="min-w-0 flex-1">

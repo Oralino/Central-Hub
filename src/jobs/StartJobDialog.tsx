@@ -19,11 +19,35 @@ export const DEFAULT_ROSTER_PRESETS: RosterPresetOption[] = [
     orchestratorProvider: "claudeCode",
     orchestratorModel: "claude-opus-5-5",
     workers: [
-      { id: "backend-1", role: "Backend #1", provider: "claudeCode", model: "claude-sonnet-5-5", harness: "claudeCode" },
-      { id: "backend-2", role: "Backend #2", provider: "claudeCode", model: "claude-sonnet-5-5", harness: "claudeCode" },
+      {
+        id: "backend-1",
+        role: "Backend #1",
+        provider: "claudeCode",
+        model: "claude-sonnet-5-5",
+        harness: "claudeCode",
+      },
+      {
+        id: "backend-2",
+        role: "Backend #2",
+        provider: "claudeCode",
+        model: "claude-sonnet-5-5",
+        harness: "claudeCode",
+      },
       { id: "ui-builder", role: "UI builder", provider: "antigravity", model: "gemini-4-neon", harness: "agyCli" },
-      { id: "reviewer", role: "Code reviewer", provider: "anthropicApi", model: "claude-opus-5-5", harness: "hubToolLoop" },
-      { id: "quick-fixer", role: "Quick fixer", provider: "ollama", model: "qwen2.5-coder:14b", harness: "hubToolLoop" },
+      {
+        id: "reviewer",
+        role: "Code reviewer",
+        provider: "anthropicApi",
+        model: "claude-opus-5-5",
+        harness: "hubToolLoop",
+      },
+      {
+        id: "quick-fixer",
+        role: "Quick fixer",
+        provider: "ollama",
+        model: "qwen2.5-coder:14b",
+        harness: "hubToolLoop",
+      },
       { id: "local-tester", role: "Local tester", provider: "strata", model: "qwen3-coder", harness: "claudeCode" },
     ],
   },
@@ -44,10 +68,22 @@ export const DEFAULT_ROSTER_PRESETS: RosterPresetOption[] = [
     orchestratorProvider: "claudeCode",
     orchestratorModel: "claude-opus-5-5",
     workers: [
-      { id: "lead-builder", role: "Lead builder", provider: "claudeCode", model: "claude-sonnet-5-5", harness: "claudeCode" },
+      {
+        id: "lead-builder",
+        role: "Lead builder",
+        provider: "claudeCode",
+        model: "claude-sonnet-5-5",
+        harness: "claudeCode",
+      },
       { id: "gw-1", role: "Draft helper #1", provider: "freeLlmApi", model: "free-coder", harness: "hubToolLoop" },
       { id: "gw-2", role: "Draft helper #2", provider: "freeLlmApi", model: "free-coder", harness: "hubToolLoop" },
-      { id: "local-check", role: "Local tester", provider: "ollama", model: "qwen2.5-coder:14b", harness: "hubToolLoop" },
+      {
+        id: "local-check",
+        role: "Local tester",
+        provider: "ollama",
+        model: "qwen2.5-coder:14b",
+        harness: "hubToolLoop",
+      },
     ],
   },
   {
@@ -57,7 +93,13 @@ export const DEFAULT_ROSTER_PRESETS: RosterPresetOption[] = [
     orchestratorModel: "claude-opus-5-5",
     workers: [
       { id: "impl-1", role: "Implementer", provider: "claudeCode", model: "claude-opus-5-5", harness: "claudeCode" },
-      { id: "audit-1", role: "Security reviewer", provider: "anthropicApi", model: "claude-opus-5-5", harness: "hubToolLoop" },
+      {
+        id: "audit-1",
+        role: "Security reviewer",
+        provider: "anthropicApi",
+        model: "claude-opus-5-5",
+        harness: "hubToolLoop",
+      },
       { id: "codex-1", role: "Test writer", provider: "codex", model: "gpt-5-codex", harness: "native" },
     ],
   },
@@ -116,7 +158,7 @@ export default function StartJobDialog({
     setGoal(defaultGoal);
     setFolders(initialFolders);
     setRepoPath(defaultFolder?.trim() || initialFolders[0] || "");
-    setRosterId((prev) => (presets.some((p) => p.id === prev) ? prev : presets[0]?.id ?? ""));
+    setRosterId((prev) => (presets.some((p) => p.id === prev) ? prev : (presets[0]?.id ?? "")));
     setError(null);
     setSubmitting(false);
   }, [open, defaultGoal, defaultFolder, initialFolders, presets]);
@@ -128,10 +170,7 @@ export default function StartJobDialog({
   // Summarize provider counts for the team strip (including orchestrator).
   const teamCounts = new Map<string, number>();
   if (selectedPreset?.orchestratorProvider) {
-    teamCounts.set(
-      selectedPreset.orchestratorProvider,
-      (teamCounts.get(selectedPreset.orchestratorProvider) ?? 0) + 1,
-    );
+    teamCounts.set(selectedPreset.orchestratorProvider, (teamCounts.get(selectedPreset.orchestratorProvider) ?? 0) + 1);
   }
   for (const w of selectedPreset?.workers ?? []) {
     teamCounts.set(w.provider, (teamCounts.get(w.provider) ?? 0) + 1);
@@ -142,9 +181,7 @@ export default function StartJobDialog({
       const picked = await api.pickFolder();
       if (!picked) return;
       setRepoPath(picked);
-      setFolders((prev) =>
-        prev.some((p) => p.toLowerCase() === picked.toLowerCase()) ? prev : [picked, ...prev],
-      );
+      setFolders((prev) => (prev.some((p) => p.toLowerCase() === picked.toLowerCase()) ? prev : [picked, ...prev]));
       setError(null);
     } catch (err) {
       setError(String(err));
@@ -276,7 +313,12 @@ export default function StartJobDialog({
 
         <FormField label="Roster preset">
           {(control) => (
-            <select {...control} value={rosterId} onChange={(e) => setRosterId(e.target.value)} className={inputClass()}>
+            <select
+              {...control}
+              value={rosterId}
+              onChange={(e) => setRosterId(e.target.value)}
+              className={inputClass()}
+            >
               {presets.map((preset) => (
                 <option key={preset.id} value={preset.id}>
                   {preset.name} ({preset.workers.length} {preset.workers.length === 1 ? "worker" : "workers"})

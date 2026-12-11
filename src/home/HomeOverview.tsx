@@ -51,13 +51,7 @@ export function HomeOverview({ jobs, onOpenChat }: { jobs: Job[]; onOpenChat: (c
   );
 }
 
-function RecentChats({
-  chats,
-  onOpenChat,
-}: {
-  chats: Loaded<ChatSummary[]>;
-  onOpenChat: (chat: ChatSummary) => void;
-}) {
+function RecentChats({ chats, onOpenChat }: { chats: Loaded<ChatSummary[]>; onOpenChat: (chat: ChatSummary) => void }) {
   if (chats.status !== "ready") {
     return (
       <p className="py-2 text-[13px] text-text-muted">
@@ -100,7 +94,8 @@ function RecentChats({
 }
 
 function tokensCard(today: Loaded<UsageSummary>) {
-  if (today.status !== "ready") return { value: "—", sub: today.status === "loading" ? "Loading" : "Usage unavailable" };
+  if (today.status !== "ready")
+    return { value: "—", sub: today.status === "loading" ? "Loading" : "Usage unavailable" };
   const { totalTokens, inputTokens, cacheReadTokens } = today.value.tokens;
   const read = inputTokens + cacheReadTokens;
   return {

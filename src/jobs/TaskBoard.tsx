@@ -114,7 +114,9 @@ function TaskCard({
         </span>
         {variant === "failed" && <StatusDot status="failed" label />}
         {variant === "done" && (
-          <span className="shrink-0 font-mono text-[11px] text-text-muted">{task.mergedCommit ? "merged" : "done"}</span>
+          <span className="shrink-0 font-mono text-[11px] text-text-muted">
+            {task.mergedCommit ? "merged" : "done"}
+          </span>
         )}
       </div>
     </button>

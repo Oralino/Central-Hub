@@ -36,9 +36,7 @@ export function KindIcon({ kind }: { kind: Kind }) {
 }
 
 export function SourceChip({ tool }: { tool: Tool }) {
-  return (
-    <ProviderChip provider={tool === "claudeAi" ? "claude" : tool}>{TOOL_LABEL[tool]}</ProviderChip>
-  );
+  return <ProviderChip provider={tool === "claudeAi" ? "claude" : tool}>{TOOL_LABEL[tool]}</ProviderChip>;
 }
 
 // Status is a dot plus text, never colour alone.

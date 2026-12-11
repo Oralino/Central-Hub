@@ -2,7 +2,17 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "../chats/client";
 import type { ChatSummary, PermissionMode, Transcript } from "../chats/api";
 import { TOOL_NAME } from "../chats/ProjectsTree";
-import { clearItems, onNewChat, saveMode, savedMode, sendMessage, startNewChat, stopReply, useLiveChat, type LiveItem } from "../chats/liveRuns";
+import {
+  clearItems,
+  onNewChat,
+  saveMode,
+  savedMode,
+  sendMessage,
+  startNewChat,
+  stopReply,
+  useLiveChat,
+  type LiveItem,
+} from "../chats/liveRuns";
 import { FolderPicker, NewChatControls, useNewChatPicks } from "./NewChatControls";
 import { HomeOverview } from "../home/HomeOverview";
 import ChatJobCard from "../jobs/ChatJobCard";
@@ -64,9 +74,7 @@ export default function ChatView({
   const end = useRef<HTMLDivElement>(null);
   const jobFolder = chat ? chat.folder : newChat.picks.folder;
   const chatJobs = chat
-    ? jobs
-        .filter((j) => j.chatId === chat.id)
-        .sort((a, b) => toTimestampMs(a.createdAt) - toTimestampMs(b.createdAt))
+    ? jobs.filter((j) => j.chatId === chat.id).sort((a, b) => toTimestampMs(a.createdAt) - toTimestampMs(b.createdAt))
     : [];
 
   // Loads the history on open, and again after a Claude Code reply finishes (the session
@@ -194,7 +202,9 @@ export default function ChatView({
           <div className="mx-auto flex max-w-[760px] flex-col gap-4" aria-live="polite">
             {error && <p className="text-danger">{error}</p>}
             {!transcript && !error && !waitingForNew && <p className="text-text-muted">Loading this chat…</p>}
-            {transcript?.truncated && <p className="text-center font-mono text-[11px] text-text-muted">Older messages aren't shown.</p>}
+            {transcript?.truncated && (
+              <p className="text-center font-mono text-[11px] text-text-muted">Older messages aren't shown.</p>
+            )}
             {transcript && !transcript.historyAvailable && (
               <p className="rounded-lg border border-line bg-surface-card px-3.5 py-2.5 text-text-tertiary">
                 Earlier messages of this chat stay in {toolName}; the hub can't read them.
@@ -254,66 +264,71 @@ export default function ChatView({
               : `Replying in ${toolName} chats from the hub isn't available yet. Continue it in ${toolName}.`}
           </p>
         ) : (
-        <div className="rounded-xl border border-line-strong bg-surface-card px-3 pt-3 pb-2.5 transition-[border-color,box-shadow] duration-[120ms] focus-within:border-accent focus-within:shadow-focus">
-          <textarea
-            rows={2}
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-                e.preventDefault();
-                if (chat) send();
-                else start();
-              }
-            }}
-            placeholder={chat ? `Reply in this ${toolName} chat` : "Reply to your assistant"}
-            aria-label={chat ? `Reply in this ${toolName} chat` : "Reply to your assistant"}
-            className="w-full resize-none bg-transparent px-1 text-[14px] text-text outline-none placeholder:text-text-muted focus-visible:shadow-none"
-          />
-          <div className="mt-1.5 flex items-center gap-1">
-            {chat ? (
-              <>
-                <PermissionPicker
-                  mode={mode}
-                  onChange={(m) => {
-                    setMode(m);
-                    saveMode(chat, m);
-                  }}
-                />
-                {chat.folder && (
-                  <span className="min-w-0 truncate px-1 text-[11px] text-text-muted" title={chat.folder}>
-                    Runs in <span className="font-mono">{chat.folder}</span>
+          <div className="rounded-xl border border-line-strong bg-surface-card px-3 pt-3 pb-2.5 transition-[border-color,box-shadow] duration-[120ms] focus-within:border-accent focus-within:shadow-focus">
+            <textarea
+              rows={2}
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  if (chat) send();
+                  else start();
+                }
+              }}
+              placeholder={chat ? `Reply in this ${toolName} chat` : "Reply to your assistant"}
+              aria-label={chat ? `Reply in this ${toolName} chat` : "Reply to your assistant"}
+              className="w-full resize-none bg-transparent px-1 text-[14px] text-text outline-none placeholder:text-text-muted focus-visible:shadow-none"
+            />
+            <div className="mt-1.5 flex items-center gap-1">
+              {chat ? (
+                <>
+                  <PermissionPicker
+                    mode={mode}
+                    onChange={(m) => {
+                      setMode(m);
+                      saveMode(chat, m);
+                    }}
+                  />
+                  {chat.folder && (
+                    <span className="min-w-0 truncate px-1 text-[11px] text-text-muted" title={chat.folder}>
+                      Runs in <span className="font-mono">{chat.folder}</span>
+                    </span>
+                  )}
+                </>
+              ) : (
+                <>
+                  <NewChatControls {...newChat} />
+                  <PermissionPicker mode={mode} onChange={setMode} />
+                  <FolderPicker
+                    folder={newChat.picks.folder}
+                    onChange={(f) => newChat.setPicks((p) => ({ ...p, folder: f }))}
+                  />
+                </>
+              )}
+              <div className="flex-1" />
+              {stopKey && live.run ? (
+                <>
+                  <span className="px-1.5 font-mono text-[11px] text-text-muted tabular-nums">
+                    {formatTokens(live.run.outputTokens)} tokens
                   </span>
-                )}
-              </>
-            ) : (
-              <>
-                <NewChatControls {...newChat} />
-                <PermissionPicker mode={mode} onChange={setMode} />
-                <FolderPicker folder={newChat.picks.folder} onChange={(f) => newChat.setPicks((p) => ({ ...p, folder: f }))} />
-              </>
-            )}
-            <div className="flex-1" />
-            {stopKey && live.run ? (
-              <>
-                <span className="px-1.5 font-mono text-[11px] text-text-muted tabular-nums">{formatTokens(live.run.outputTokens)} tokens</span>
-                <Button size="sm" icon="stop" onClick={() => stopReply(stopKey)}>
-                  Stop
-                </Button>
-              </>
-            ) : (
-              <Button
-                variant="primary"
-                iconOnly
-                icon="send"
-                aria-label="Send"
-                title="Send (Enter)"
-                disabled={!draft.trim()}
-                onClick={chat ? send : start}
-              />
-            )}
+                  <Button size="sm" icon="stop" onClick={() => stopReply(stopKey)}>
+                    Stop
+                  </Button>
+                </>
+              ) : (
+                <Button
+                  variant="primary"
+                  iconOnly
+                  icon="send"
+                  aria-label="Send"
+                  title="Send (Enter)"
+                  disabled={!draft.trim()}
+                  onClick={chat ? send : start}
+                />
+              )}
+            </div>
           </div>
-        </div>
         )}
       </div>
       <StartJobDialog
@@ -347,10 +362,16 @@ function Reply({ text }: { text: string }) {
 
 function ToolLine({ tool, detail, refused }: { tool: string; detail?: string; refused?: boolean }) {
   return (
-    <div className={`flex min-w-0 items-center gap-2 font-mono text-[12px] ${refused ? "text-warning" : "text-text-muted"}`}>
+    <div
+      className={`flex min-w-0 items-center gap-2 font-mono text-[12px] ${refused ? "text-warning" : "text-text-muted"}`}
+    >
       <Icon name={refused ? "alert" : toolIcon(tool)} size={13} className="shrink-0" />
       <span className={`shrink-0 ${refused ? "" : "text-text-secondary"}`}>{refused ? `Refused: ${tool}` : tool}</span>
-      {detail && <span className="min-w-0 truncate" title={detail}>{detail}</span>}
+      {detail && (
+        <span className="min-w-0 truncate" title={detail}>
+          {detail}
+        </span>
+      )}
     </div>
   );
 }
@@ -366,11 +387,16 @@ function LiveLine({ item, toolName }: { item: LiveItem; toolName: string }) {
     case "refused":
       return <ToolLine tool={item.tool} detail={item.detail} refused />;
     case "stopped":
-      return <p className="text-[13px] text-text-tertiary">Stopped. Everything {toolName} started for this reply was closed.</p>;
+      return (
+        <p className="text-[13px] text-text-tertiary">
+          Stopped. Everything {toolName} started for this reply was closed.
+        </p>
+      );
     case "failed":
       return (
         <p className="text-[13px] text-danger">
-          Failed: {item.error.replace(/\.$/, "")}. <span className="text-text-tertiary">Send the message again to retry.</span>
+          Failed: {item.error.replace(/\.$/, "")}.{" "}
+          <span className="text-text-tertiary">Send the message again to retry.</span>
         </p>
       );
   }

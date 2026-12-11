@@ -58,14 +58,7 @@ export function JobTimeline({ job, nowMs }: { job: Job; nowMs: number }) {
         </div>
 
         {rows.map(({ agent, bars, leadPct }) => (
-          <TimelineRow
-            key={agent.id}
-            agent={agent}
-            bars={bars}
-            leadPct={leadPct}
-            tickPcts={tickPcts}
-            nowPct={nowPct}
-          />
+          <TimelineRow key={agent.id} agent={agent} bars={bars} leadPct={leadPct} tickPcts={tickPcts} nowPct={nowPct} />
         ))}
       </div>
     </section>
@@ -95,7 +88,12 @@ function TimelineRow({
       </div>
       <div className="relative h-8" role="list" aria-label={`${agent.role}'s tasks`}>
         {tickPcts.map((left) => (
-          <span key={left} aria-hidden="true" className="absolute inset-y-0 w-px bg-line" style={{ left: `${left}%` }} />
+          <span
+            key={left}
+            aria-hidden="true"
+            className="absolute inset-y-0 w-px bg-line"
+            style={{ left: `${left}%` }}
+          />
         ))}
         {leadPct !== null && (
           <span
@@ -181,6 +179,7 @@ function barsFor(
 
 /** The smallest step in TICK_STEPS_MIN that gives at most TARGET_TICKS intervals. */
 function tickStepMs(spanMs: number): number {
-  const minutes = TICK_STEPS_MIN.find((m) => spanMs / (m * 60_000) <= TARGET_TICKS) ?? TICK_STEPS_MIN[TICK_STEPS_MIN.length - 1];
+  const minutes =
+    TICK_STEPS_MIN.find((m) => spanMs / (m * 60_000) <= TARGET_TICKS) ?? TICK_STEPS_MIN[TICK_STEPS_MIN.length - 1];
   return minutes * 60_000;
 }

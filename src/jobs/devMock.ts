@@ -251,7 +251,11 @@ function pastJob(
     summary: status === "completed" ? `${title}: merged into hub/${id}.` : null,
     createdAt: startedAt,
     updatedAt: endedAt,
-    agents: initialJob.agents.map((a) => ({ ...a, status: a.id === "orchestrator" ? "done" : "idle", currentTaskId: null })),
+    agents: initialJob.agents.map((a) => ({
+      ...a,
+      status: a.id === "orchestrator" ? "done" : "idle",
+      currentTaskId: null,
+    })),
     tasks: taskStatuses.map((taskStatus, i) => ({
       ...structuredClone(initialJob.tasks[0]),
       id: `t-0${i + 1}`,
@@ -267,9 +271,25 @@ function pastJob(
 let jobs: Job[] = [
   structuredClone(initialJob),
   pastJob("job-041", "Webhook retry tests", "completed", 120, 18, ["done", "done", "done"], 0.32),
-  pastJob("job-039", "Refactor auth middleware", "completed", 60 * 26, 41, ["done", "done", "done", "done", "done"], 11.4),
+  pastJob(
+    "job-039",
+    "Refactor auth middleware",
+    "completed",
+    60 * 26,
+    41,
+    ["done", "done", "done", "done", "done"],
+    11.4,
+  ),
   pastJob("job-037", "Migrate billing tables", "failed", 60 * 72, 22, ["done", "done", "failed", "queued"], 8.9),
-  pastJob("job-035", "Gym app onboarding flow", "completed", 60 * 120, 35, ["done", "done", "done", "done", "done", "done"], 9.75),
+  pastJob(
+    "job-035",
+    "Gym app onboarding flow",
+    "completed",
+    60 * 120,
+    35,
+    ["done", "done", "done", "done", "done", "done"],
+    9.75,
+  ),
 ];
 
 function cloneJob(job: Job): Job {
@@ -349,13 +369,24 @@ export const startJob = (request: StartJobRequest): Promise<Job> => {
 
   jobs = [created, ...jobs];
   setTimeout(() => {
-    emit({ kind: "job_updated", jobId: id, status: "running", jobBranch: created.jobBranch, summary: null, error: null });
+    emit({
+      kind: "job_updated",
+      jobId: id,
+      status: "running",
+      jobBranch: created.jobBranch,
+      summary: null,
+      error: null,
+    });
     emit({
       kind: "agent_log",
       jobId: id,
       agentId: "orchestrator",
       taskId: null,
-      event: { kind: "tool_use", tool: "hub", detail: `Created job branch hub/${id} from HEAD. Dispatching initial tasks.` },
+      event: {
+        kind: "tool_use",
+        tool: "hub",
+        detail: `Created job branch hub/${id} from HEAD. Dispatching initial tasks.`,
+      },
     });
   }, 120);
 
@@ -367,18 +398,27 @@ export const cancelJob = (jobId: string): Promise<Job> => {
   if (!job) return Promise.reject(`Job "${jobId}" not found.`);
   job.status = "cancelled";
   job.updatedAt = Date.now();
-  job.agents = job.agents.map((a) =>
-    a.status === "running" ? { ...a, status: "cancelled" } : a,
-  );
+  job.agents = job.agents.map((a) => (a.status === "running" ? { ...a, status: "cancelled" } : a));
   const snap = cloneJob(job);
   setTimeout(() => {
-    emit({ kind: "job_updated", jobId, status: "cancelled", jobBranch: snap.jobBranch, summary: snap.summary, error: snap.error });
+    emit({
+      kind: "job_updated",
+      jobId,
+      status: "cancelled",
+      jobBranch: snap.jobBranch,
+      summary: snap.summary,
+      error: snap.error,
+    });
     emit({
       kind: "agent_log",
       jobId,
       agentId: "orchestrator",
       taskId: null,
-      event: { kind: "tool_use", tool: "hub", detail: "Job cancelled. Terminated active worker processes and cleaned worktrees." },
+      event: {
+        kind: "tool_use",
+        tool: "hub",
+        detail: "Job cancelled. Terminated active worker processes and cleaned worktrees.",
+      },
     });
   }, 60);
   return pause(snap, 80);
