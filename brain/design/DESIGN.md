@@ -88,7 +88,7 @@ One colour per provider, used for chart series, share bars and timeline dots, ne
 - Motion: `duration-fast` 120ms for hover and press, `duration-base` 200ms for panels and menus, `duration-chart` 300ms for data. Loops only where something is running (the running dot's glow, striped running segments), off when Windows "animation effects" is off.
 
 ## Logo and app icon
-The mark is a hub with four satellites: the orchestrator in the centre, its workers around it, the top-right one in signal blue for the agent that is running. Files in `brand/logo/`. It is proposed to replace the T-017 app icon (Concept 1) once the owner approves; until then the current icon stays. Rules in [brand/BRAND.md](brand/BRAND.md#logo).
+The mark is an **orbit** (chosen by Oscar on 2026-12-11 from six concepts): a core inside a ring, the orchestrator and the work it holds together, with one signal-blue satellite on the ring for the agent that is running. It reads cleanly at 16px. Files in `brand/logo/`. It is proposed to replace the T-017 app icon (Concept 1) once the owner approves; until then the current icon stays. Rules in [brand/BRAND.md](brand/BRAND.md#logo).
 
 ## Layout
 Window minimum 1000 x 640.

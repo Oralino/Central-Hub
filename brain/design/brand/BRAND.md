@@ -14,7 +14,7 @@ This book is the source of truth for the look of the app. Tokens live in `tokens
 
 ## Logo
 
-The mark is a hub with four satellites: the orchestrator in the centre, its workers around it. The top-right satellite is signal blue, the one agent that is running right now. It is the only place the logo uses colour.
+The mark is an **orbit**: a core with a ring around it, the orchestrator and the work it holds together, and one signal-blue satellite on the ring, the agent that is running right now. It is the only place the logo uses colour. The satellite cuts a clean gap in the ring (a mask, not a painted outline), so the mark sits on any background.
 
 | Asset | Use |
 |---|---|
@@ -24,8 +24,8 @@ The mark is a hub with four satellites: the orchestrator in the centre, its work
 | `logo/wordmark-on-dark.svg`, `wordmark-on-light.svg` | Mark plus "Central Hub" in Geist 600, for the README, installer and splash. |
 
 - Minimum size 16px for the mark. Smaller than that, use the app icon instead.
-- Clear space around the mark equals one satellite's diameter.
-- Never recolour the satellites, add a glow, put the mark on a photo, or set "Central Hub" in another typeface.
+- Clear space around the mark equals the satellite's diameter.
+- Never recolour the satellite or the ring, move the satellite, add a glow, put the mark on a photo, or set "Central Hub" in another typeface.
 - The wordmark's text is live Geist; outline it before using it outside the app.
 
 ## Colour
