@@ -153,4 +153,41 @@ Add a section when a ticket closes with a decision worth explaining.
 **Questions a reviewer may ask.**
 - *Why GiB but "GB"?* Windows and Task Manager label GiB as "GB". Every figure on the card uses the same unit, so they compare directly.
 - *What if there's no NVIDIA card?* `nvidia-smi` fails, the card says the graphics card's memory can't be read, and shows RAM only. An Ollama model then says the hub can't tell if it fits.
-- *Why does a Strata model only show the card once Strata serves it?* The picker lists Strata models only while Strata serves one. T-038 lists installed models and lifts that limit.
+- *Why does a Strata model show the card before Strata serves it?* Since T-041 the picker lists Strata's installed models, served or not, so the card (and its Load switch) shows for any of them.
+
+## Starting Strata models from the hub (T-038)
+**What it's for.** The hub starts and stops Strata models itself, with Strata's own Load form choices (version, context, drafting, computer use, loop, read pictures). It stops only what it started: on Stop, after the idle time in Settings, and when the hub ends.
+
+**How it connects.** `providers/strata_runtime.rs` owns the runs and the `strata_models`, `strata_runs`, `strata_load` and `strata_stop` commands, and sends `strata-run` events. It writes the embedded `strata_hub.py` next to the hub's data and runs it with Strata's own Python. `chats::runs::launch` holds a `StrataUse` guard for each chat run on Strata, so the idle stop waits. `lib.rs` runs the leftover cleanup and the idle watcher at startup. The UI is the Load form (`StrataLoadDialog`, opened through `StrataLoadHost`; see T-041).
+
+**Decisions.**
+- *Strata's code writes the run config, not the hub:* `strata profile set` takes only serving keys, and `strata launch` takes the form's flags but starts with no `--die-with-pid`. So the helper runs Strata's own `launch` with `Runner.run(start=False)`. Strata applies its current rules and writes the `launch-hub-<id>` profile, and the hub starts it with `runtime start --die-with-pid <hub pid>`. Rejected: copying Strata's rules into the hub, which every Strata update would break. The helper exits 90 if the hook it relies on changes, so the hub says "Strata changed" instead of guessing.
+- *Following Strata's updates:* Strata Desktop installs newer Controls under `%LOCALAPPDATA%\Strata\components\control` and points `active.json` at one. `strata.py` hands over to it, and so does the helper, by the same rule (`strata_cli.handover.find_target`). That way the run config comes from the Control that starts the model.
+- *Never a download:* `launch --plan` must report nothing to download and a usable engine before anything is written. A missing picture reader gets its own message: turn off Read pictures.
+- *A job kept per run:* the shared `process::start` ends everything left in its job when the CLI exits, which would kill the service `runtime start` leaves behind. `run_keeping_job` returns the job, and the run holds it until Stop. A hub crash closes the job, and Strata's `--die-with-pid` drains the model too. `strata-started.json` lists what the hub started, so the next start stops leftovers before any Load is allowed.
+- *Every state change is a compare-and-set:* a Stop can arrive at any point of a load. The job is stored only in the step that marks the run ready, and a stop that Strata doesn't confirm leaves the run Ready with the error, still listed.
+
+**Gotchas.**
+- Strata answers a stop of a profile that isn't running with an error (exit 3, or exit 5 for an unsaved profile). `runtime status` saying `stopped` counts as stopped.
+- Python runs with `-E -s -X utf8`, not `-I`: `-I` drops the script's folder from the import path, and `strata.py` imports from there.
+- Lock guards in a `match` scrutinee live to the end of the match: `models()` deadlocked that way once.
+
+**Questions a reviewer may ask.**
+- *Can the hub stop a model I started in the Strata app?* No. It has no entry for it, so the switch shows "Started in Strata" and stays disabled.
+- *What if Stop is pressed while it loads?* The row shows Stopping. Strata's start can't be interrupted, so the model is stopped as soon as it's ready, which takes up to the load time (about 50 s for the 35B).
+
+## Load switch on the This computer card (T-041)
+**What it's for.** One place to load and unload the picked local model, and to see that it needs loading before chatting. Grey "Not loaded", blue "Loading m:ss", green "Loaded".
+
+**How it connects.** `LoadSwitch` in `ThisComputerCard.tsx` reads the state every 2 s while shown: Ollama's `/api/ps` through `ollama_loaded`, Strata through `strata_runs` and its events. `system/localLoad.ts` keeps one Ollama load in flight per model, so a load that Send started also shows on the card. It also opens Strata's form with a window event, which `StrataLoadHost` in App listens for. `ChatView.readyToSend` runs before every Send.
+
+**Decisions.**
+- *The card's look stays as it was:* the owner asked for only the switch to be added. The spinner from the mockup was dropped because the title row is about 225 px wide inside and the title wrapped. The state is always shown in words.
+- *Ollama keeps its own idle unload:* a manual load leaves `keep_alive` unset, so Ollama unloads after 5 min unused (owner's choice), and a forgotten model doesn't hold graphics memory. Unload sends `keep_alive: 0`.
+- *Strata models are plain picker items:* the owner replaced T-038's picker Start buttons. Strata now works like Ollama: pick the model, then load it from the switch, or press Send and the form opens.
+- *Send on a model that isn't loaded:* Ollama loads it and sends, because Ollama would load it on the request anyway. Strata opens the form and keeps the message, since a Strata model needs the form's choices first.
+- *A window event, not a registered callback:* a hot reload of `localLoad.ts` once left the callback empty in the real app, so Send opened nothing.
+
+**Questions a reviewer may ask.**
+- *Why not send the Strata message automatically once it's loaded?* The load can take a minute or more, and the owner may change their mind or the text. The message waits in the box with a note.
+- *Why can't the switch be clicked while it's blue?* A load or unload is in flight, and a second one in the other direction would race it. `localLoad` also queues an opposite request behind the running one.
