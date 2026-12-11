@@ -1,8 +1,8 @@
 # T-034: Chat engine "Claude Code tools" on local and API models
 
 - **Type:** feature
-- **Status:** in progress
-- **Opened:** 2026-12-11 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-11 · **Closed:** 2026-12-11
 - **GitHub Issue:** -
 
 ## Summary
@@ -25,7 +25,8 @@ A new chat with a Local · API model and the engine "Claude Code tools" runs Cla
 Branch `feat/T-033-local-api-picker`.
 - Core: `src-tauri/src/providers/claude_backend.rs` (new, with tests), `src-tauri/src/providers/mod.rs`, `src-tauri/src/orchestrator/launchers.rs`, `src-tauri/src/chats/backends.rs` (new, with tests), `src-tauri/src/chats/mod.rs` (`ChatsState::new(roots, data_dir)`, `via`), `src-tauri/src/chats/model.rs`, `src-tauri/src/chats/runs.rs` (`valid_model`, `plan_new_local`, `plan_run` with a backend, `Launch`, `add_budget`, `current_local_sources`, tests), `src-tauri/src/chats/tests.rs`, `src-tauri/src/lib.rs`.
 - UI: `src/chats/api.ts` (`via`, `withVia`, `startChat` source/engine), `src/chats/liveRuns.ts`, `src/chats/devMock.ts`, `src/chats/ProjectsTree.tsx` (tag), `src/components/ChatView.tsx`.
-- Commits: (filled in at close)
+- PR [#19](https://github.com/Oralino/Central-Hub/pull/19), merged 2026-12-11 as `d8921c8`. Commits:
+  - `9df8685` feat: run Claude Code chats on local and API models (T-034)
 
 ## Verification
 - `cargo test`: 233 passed, including `claude_backend` (Ollama strips inherited keys, pins every slot, sets the launcher marker and `--effort medium`; an API key goes only into the env; a missing key fails), `backends` (round trip, corrupt file), `local_chats_check_source_model_and_engine` and `a_local_chat_resumes_on_the_same_model`. Typecheck and lint are clean.
