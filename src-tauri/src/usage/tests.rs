@@ -443,3 +443,60 @@ fn invalid_costs_are_refused_and_limits_fail_closed() {
         LimitStatus::Exceeded { .. }
     ));
 }
+
+const CLAUDE_LINE: &str = r#"{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","resetsAt":1796979000,"rateLimitType":"five_hour","overageStatus":"rejected","isUsingOverage":false,"unifiedWindows":{"five_hour":{"utilization":0.11,"resetsAt":1796979000,"status":"allowed"},"seven_day":{"utilization":0.42,"resetsAt":1797303600,"status":"allowed"}}},"uuid":"u","session_id":"s"}"#;
+
+fn claude_info(line: &str) -> serde_json::Value {
+    serde_json::from_str::<serde_json::Value>(line).unwrap()["rate_limit_info"].clone()
+}
+
+#[test]
+fn claude_rate_limit_line_gives_remaining_percentages_and_resets() {
+    let pool = super::quota::parse_claude_rate_limit(&claude_info(CLAUDE_LINE)).unwrap();
+    assert_eq!(pool.name, "Claude");
+    assert_eq!(pool.five_hour_remaining_pct, Some(89.0));
+    assert_eq!(pool.weekly_remaining_pct, Some(58.0));
+    assert_eq!(
+        pool.five_hour_resets.as_deref(),
+        Some("2026-12-11T08:50:00Z")
+    );
+    assert_eq!(pool.weekly_resets.as_deref(), Some("2026-12-15T03:00:00Z"));
+}
+
+#[test]
+fn claude_rate_limit_empty_info_is_ignored() {
+    assert!(super::quota::parse_claude_rate_limit(&serde_json::json!({})).is_none());
+    assert!(super::quota::parse_claude_rate_limit(&serde_json::Value::Null).is_none());
+    // Must not panic or store anything.
+    super::quota::note_claude_rate_limit(&serde_json::json!({}));
+}
+
+#[test]
+fn claude_rate_limit_one_window_only() {
+    let info = serde_json::json!({"unifiedWindows":{"seven_day":{"utilization":0.5,"resetsAt":1797303600}}});
+    let pool = super::quota::parse_claude_rate_limit(&info).unwrap();
+    assert_eq!(pool.five_hour_remaining_pct, None);
+    assert_eq!(pool.five_hour_resets, None);
+    assert_eq!(pool.weekly_remaining_pct, Some(50.0));
+}
+
+#[test]
+fn claude_rate_limit_utilization_is_clamped() {
+    let info = serde_json::json!({"unifiedWindows":{
+        "five_hour":{"utilization":1.7},"seven_day":{"utilization":-0.3}}});
+    let pool = super::quota::parse_claude_rate_limit(&info).unwrap();
+    assert_eq!(pool.five_hour_remaining_pct, Some(0.0));
+    assert_eq!(pool.weekly_remaining_pct, Some(100.0));
+    assert_eq!(pool.five_hour_resets, None);
+}
+
+/// Real probe: spends a few plan tokens. Run by hand with `cargo test probe -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn claude_probe_gets_a_real_reading() {
+    let home = std::path::PathBuf::from(std::env::var_os("USERPROFILE").unwrap());
+    let start = std::time::Instant::now();
+    let q = super::quota::check_claude_quota(&home);
+    println!("probe took {:?}: {q:?}", start.elapsed());
+    assert_eq!(q.status, QuotaStatus::Available);
+}

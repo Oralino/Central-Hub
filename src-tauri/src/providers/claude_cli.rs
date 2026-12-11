@@ -113,6 +113,11 @@ impl Parser {
                 })
                 .collect(),
             Some("result") => result(&v),
+            Some("rate_limit_event") => {
+                // Records Claude Code's quota for the Usage tab; no chat event.
+                crate::usage::quota::note_claude_rate_limit(&v["rate_limit_info"]);
+                Vec::new()
+            }
             _ => Vec::new(),
         }
     }

@@ -132,6 +132,22 @@ function formatCheckedAt(date: Date | null): string {
   return `Checked ${hrs}h ago · via claude & agy usage`;
 }
 
+// Reset times from Claude Code arrive as RFC 3339 UTC; show them in local time.
+function formatReset(text: string | null): string | null {
+  if (!text || !/^\d{4}-\d{2}-\d{2}T[\d:]+Z$/.test(text)) return text;
+  const date = new Date(text);
+  if (Number.isNaN(date.getTime())) return text;
+  const when = date.toLocaleString(undefined, { weekday: "short", hour: "2-digit", minute: "2-digit" });
+  return `Resets ${when}`;
+}
+
+function formatAsOf(ms: number): string {
+  const mins = Math.floor(Math.max(0, Date.now() - ms) / 60_000);
+  if (mins < 1) return "as of just now";
+  if (mins < 60) return `as of ${mins}m ago`;
+  return `as of ${Math.floor(mins / 60)}h ago`;
+}
+
 function QuotaMeter({
   label,
   pct,
@@ -162,12 +178,25 @@ function QuotaMeter({
           style={{ width: `${clamped ?? 0}%` }}
         />
       </div>
-      {resetText && <div className="mt-0.5 truncate text-[11px] text-text-muted">{resetText}</div>}
+      {resetText && <div className="mt-0.5 truncate text-[11px] text-text-muted">{formatReset(resetText)}</div>}
     </div>
   );
 }
 
-function QuotaPoolCard({ quota, pool }: { quota: ProviderQuota; pool: QuotaPool }) {
+interface CheckNow {
+  checking: boolean;
+  onCheck: () => void;
+}
+
+function CheckNowButton({ checking, onCheck }: CheckNow) {
+  return (
+    <Button variant="ghost" size="sm" icon="refresh" busy={checking} onClick={onCheck}>
+      Check now
+    </Button>
+  );
+}
+
+function QuotaPoolCard({ quota, pool, check }: { quota: ProviderQuota; pool: QuotaPool; check?: CheckNow }) {
   const visual = providerVisual(quota.provider);
   const fivePct = clampPct(pool.fiveHourRemainingPct);
   const isLow = fivePct !== null && fivePct <= 20;
@@ -200,11 +229,17 @@ function QuotaPoolCard({ quota, pool }: { quota: ProviderQuota; pool: QuotaPool 
         resetText={pool.weeklyResets}
         barClass={visual.barClass}
       />
+      {check && (
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[11px] text-text-muted">{quota.asOfMs !== null ? formatAsOf(quota.asOfMs) : ""}</span>
+          <CheckNowButton {...check} />
+        </div>
+      )}
     </div>
   );
 }
 
-function QuotaStatusCard({ quota }: { quota: ProviderQuota }) {
+function QuotaStatusCard({ quota, check }: { quota: ProviderQuota; check?: CheckNow }) {
   const visual = providerVisual(quota.provider);
   return (
     <div className="space-y-2 rounded-lg border border-line bg-surface-card p-3">
@@ -215,6 +250,7 @@ function QuotaStatusCard({ quota }: { quota: ProviderQuota }) {
       <p className="text-[12px] text-text-muted">
         {quota.message ?? "Quota details are not available for this provider right now."}
       </p>
+      {check && <CheckNowButton {...check} />}
     </div>
   );
 }
@@ -227,6 +263,7 @@ export default function UsageView() {
   const [refreshingQuotas, setRefreshingQuotas] = useState(false);
   const [summaryError, setSummaryError] = useState<string | null>(null);
   const [quotaError, setQuotaError] = useState<string | null>(null);
+  const [checkingClaude, setCheckingClaude] = useState(false);
   const [checkedAt, setCheckedAt] = useState<Date | null>(null);
   const toast = useToast();
   const notify = useCallback(
@@ -274,6 +311,29 @@ export default function UsageView() {
     },
     [beginQuotas, notify],
   );
+
+  // "Check now" on the Claude Code card: a tiny claude run for a fresh reading. A failed
+  // check keeps the old reading and shows why.
+  const checkClaude = useCallback(async () => {
+    setCheckingClaude(true);
+    setQuotaError(null);
+    try {
+      const next = await api.checkClaudeQuota();
+      if (next.status === "available") {
+        setQuotas((prev) =>
+          prev.some((q) => q.provider === next.provider)
+            ? prev.map((q) => (q.provider === next.provider ? next : q))
+            : [...prev, next],
+        );
+      } else {
+        setQuotaError(next.message ?? "Claude Code didn't report quota.");
+      }
+    } catch (e) {
+      setQuotaError(errorText(e));
+    } finally {
+      setCheckingClaude(false);
+    }
+  }, []);
 
   useEffect(() => {
     loadSummary(period);
@@ -406,15 +466,19 @@ export default function UsageView() {
             </div>
           ) : (
             <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-              {quotas.map((quota) =>
-                quota.status === "available" && quota.pools.length > 0 ? (
+              {quotas.map((quota) => {
+                const check =
+                  quota.provider.toLowerCase().includes("claude") && quota.status !== "notInstalled"
+                    ? { checking: checkingClaude, onCheck: checkClaude }
+                    : undefined;
+                return quota.status === "available" && quota.pools.length > 0 ? (
                   quota.pools.map((pool) => (
-                    <QuotaPoolCard key={`${quota.provider}:${pool.name}`} quota={quota} pool={pool} />
+                    <QuotaPoolCard key={`${quota.provider}:${pool.name}`} quota={quota} pool={pool} check={check} />
                   ))
                 ) : (
-                  <QuotaStatusCard key={quota.provider} quota={quota} />
-                ),
-              )}
+                  <QuotaStatusCard key={quota.provider} quota={quota} check={check} />
+                );
+              })}
             </div>
           )}
         </section>

@@ -269,6 +269,7 @@ const MOCK_QUOTAS: ProviderQuota[] = [
       },
     ],
     message: null,
+    asOfMs: Date.now() - 4 * 60_000,
   },
   {
     provider: "antigravity",
@@ -290,6 +291,7 @@ const MOCK_QUOTAS: ProviderQuota[] = [
       },
     ],
     message: null,
+    asOfMs: null,
   },
 ];
 
@@ -352,4 +354,9 @@ export async function getProviderQuotas(): Promise<ProviderQuota[]> {
     ...q,
     pools: q.pools.map((p) => ({ ...p })),
   }));
+}
+
+export async function checkClaudeQuota(): Promise<ProviderQuota> {
+  const claude = MOCK_QUOTAS[0];
+  return { ...claude, pools: claude.pools.map((p) => ({ ...p })), asOfMs: Date.now() };
 }
