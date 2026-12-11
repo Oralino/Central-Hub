@@ -21,7 +21,19 @@ import { api as jobsApi } from "../jobs/client";
 import type { Job } from "../jobs/api";
 import { formatTokens } from "../lib/format";
 import { toTimestampMs } from "../lib/time";
-import { Badge, Button, Dialog, Icon, Menu, MenuButton, MenuItem, MenuNote, ProviderMark, type IconName } from "../ui";
+import {
+  Badge,
+  Button,
+  Dialog,
+  Icon,
+  Markdown,
+  Menu,
+  MenuButton,
+  MenuItem,
+  MenuNote,
+  ProviderMark,
+  type IconName,
+} from "../ui";
 
 const MODES: { mode: PermissionMode; label: string; hint: string }[] = [
   { mode: "ask", label: "Ask first", hint: "Edits and commands are refused and listed" },
@@ -223,14 +235,13 @@ export default function ChatView({
                 {transcript.canContinue && " New replies show here."}
               </p>
             )}
+            {/* Only the conversation's text is shown; tool steps are left out (T-026). */}
             {transcript?.messages.map((m, i) =>
               m.role === "user" ? (
                 <UserBubble key={i} text={m.text} />
               ) : m.role === "assistant" ? (
                 <Reply key={i} text={m.text} />
-              ) : (
-                <ToolLine key={i} tool={m.text} />
-              ),
+              ) : null,
             )}
             {live.items.map((item, i) => (
               <LiveLine key={`live-${i}`} item={item} toolName={toolName} />
@@ -421,8 +432,9 @@ function UserBubble({ text }: { text: string }) {
   );
 }
 
+/** An agent's reply, rendered as Markdown (T-026) in the serif voice. */
 function Reply({ text }: { text: string }) {
-  return <div className="font-voice text-[16px] leading-[1.65] whitespace-pre-wrap text-text">{text}</div>;
+  return <Markdown text={text} className="font-voice text-[16px] leading-[1.65] text-text" />;
 }
 
 function ToolLine({ tool, detail, refused }: { tool: string; detail?: string; refused?: boolean }) {
@@ -448,7 +460,8 @@ function LiveLine({ item, toolName }: { item: LiveItem; toolName: string }) {
     case "text":
       return <Reply text={item.text} />;
     case "tool":
-      return <ToolLine tool={item.tool} detail={item.detail} />;
+      // Tool steps aren't shown (T-026); refusals still are, since the owner must act on them.
+      return null;
     case "refused":
       return <ToolLine tool={item.tool} detail={item.detail} refused />;
     case "stopped":

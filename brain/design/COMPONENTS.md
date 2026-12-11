@@ -11,7 +11,7 @@ The catalogue of Central Hub's base components (v2 "Telemetry", T-021). **Build 
 - **Inputs:** [Field](#field), [Toggle](#toggle), [Menu](#menu), [Composer](#composer)
 - **Status:** [Badge](#badge), [StatusDot](#statusdot), [ProviderMark](#providermark), [Meter](#meter)
 - **Layout:** [SectionHeader](#sectionheader), [StatCard](#statcard), [DataTable](#datatable), [JobCard](#jobcard), [NavItem](#navitem)
-- **Feedback:** [Dialog](#dialog), [Toast](#toast), [Callout](#callout), [Tooltip](#tooltip), [EmptyState](#emptystate), [Message](#message)
+- **Feedback:** [Dialog](#dialog), [Toast](#toast), [Callout](#callout), [Tooltip](#tooltip), [EmptyState](#emptystate), [Message](#message), [Markdown](#markdown)
 - **Charts:** [Sparkline](#sparkline), [TokenBars](#tokenbars), [Heatmap](#heatmap), [Timeline](#timeline), [QuotaRing](#quotaring)
 
 ## Actions
@@ -384,13 +384,28 @@ The chat's turns: the owner's message, the orchestrator's steps and its reply.
 
 - The owner's message: right-aligned bubble on `--surface-raised`, 14px Geist.
 - The orchestrator's tool steps: compact 22px mono lines in `--text-muted`, the agent's name in `--text-tertiary`, a StatusDot while a step runs.
-- The orchestrator's reply: no bubble, set in the `assistant` style (Newsreader 16/26). The serif is the hub's voice and appears only here.
+- The orchestrator's reply: no bubble, set in the `assistant` style (Newsreader 16/26). The serif is the hub's voice and appears only here. Its text is rendered with [Markdown](#markdown).
+- In imported and continued chats (ChatView), tool steps are not shown at all, only the text (T-026, owner decision 2026-12-11); "Refused: <tool>" lines still are.
 
 #### Props
 ```ts
 type UserMessageProps = { children: ReactNode }
 type StepLineProps = { icon?: IconName; status?: Status; agent: string; detail: string; time?: string }
 type AssistantMessageProps = { children: ReactNode }  // serif voice
+```
+
+### Markdown
+
+`src/ui/Markdown.tsx` (T-026, mockup approved 2026-12-11). Renders an agent's reply like Claude does, with `react-markdown` and `remark-gfm`.
+
+- Inherits the font from its parent (the serif voice in a reply). Paragraphs 12px apart; **bold** in `font-semibold`; headings in sans 18/16/15/14px semibold.
+- Inline code: mono 0.82em on `--surface-raised`, `rounded-sm`. Code blocks: mono 12.5px on `--surface-sunk` with a `--line` border, `rounded-lg`, scroll sideways rather than wrap.
+- Lists with muted markers, quotes with a `--line-strong` left rule, tables in sans 13px with hairline rows.
+- Links in `--accent`, underlined; they open in the system browser (opener plugin) and never navigate the app. Raw HTML in the text is never rendered.
+
+#### Props
+```ts
+type MarkdownProps = { text: string; className?: string }
 ```
 
 ## Charts

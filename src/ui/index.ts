@@ -23,3 +23,4 @@ export { Menu, MenuButton, MenuGroup, MenuItem, MenuNote, MenuSeparator, type Me
 export { Card } from "./Card";
 export { ToastProvider, useToast, type ToastOptions } from "./Toast";
 export { LogoMark, Wordmark } from "./Logo";
+export { Markdown } from "./Markdown";

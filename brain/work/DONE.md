@@ -2,6 +2,7 @@
 
 Closed tickets and releases, newest first. Open work: [TASKS.md](TASKS.md).
 
+- 2026-12-11: [T-026 Show only text in chats and render replies as Markdown](tickets/done/T-026-chat-markdown.md)
 - 2026-12-11: [T-025 Antigravity 5-hour quota missing on the Usage tab](tickets/done/T-025-agy-five-hour-quota.md)
 - 2026-12-10: [T-020 LLM orchestrator and ChatJobCard in ChatView](tickets/done/T-020-llm-orchestrator.md)
 - 2026-12-10: [T-019 Git timeout kills only git; interrupted merge not aborted](tickets/done/T-019-git-timeout-job-object.md)

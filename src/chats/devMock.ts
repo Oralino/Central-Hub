@@ -103,7 +103,10 @@ export const loadTranscript = (tool: ChatTool, id: string): Promise<Transcript> 
             { role: "user", text: "Show the real chats in the sidebar." },
             { role: "assistant", text: "I'll read the session files' heads and tails only, so it stays fast." },
             { role: "tool", text: "Read" },
-            { role: "assistant", text: "Done: folders, then tools, then chats." },
+            {
+              role: "assistant",
+              text: "**Cause:** the CLI writes `Five Hour` spelled out. It returns:\n\n```\nGemini Models   Five Hour Limit Remaining  100%\nClaude and GPT  Weekly Limit Remaining     50%\n```\n\n- Folders, then tools, then chats.\n- Reset times show in [local time](https://example.com).\n\n| Pool | 5-hour |\n|---|---|\n| Gemini | 100% |",
+            },
           ]
         : [
             { role: "user", text: "Run final QA checks on the branch." },
