@@ -1,9 +1,8 @@
 // One row of the extensions list plus its "…" action menu. Rendered by ExtensionsView; the
 // row is a button, the menu a sibling button (buttons cannot nest).
-import { useEffect, useRef, useState } from "react";
 import type { Extension } from "./api";
 import { Highlight, KindIcon, SourceChip, StatusDot } from "./ui";
-import { Button } from "../ui";
+import { Button, Menu, MenuItem, MenuSeparator } from "../ui";
 
 export type RowAction = "edit" | "toggle" | "reveal" | "remove";
 
@@ -53,75 +52,33 @@ export default function ExtensionRow({
   );
 }
 
-// Popover menu; opens upward when little room is left below the button.
 function RowMenu({ ext, onAction }: { ext: Extension; onAction: (a: RowAction) => void }) {
-  const [open, setOpen] = useState(false);
-  const [up, setUp] = useState(false);
-  const wrap = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const away = (e: MouseEvent) => {
-      if (!wrap.current?.contains(e.target as Node)) setOpen(false);
-    };
-    document.addEventListener("mousedown", away);
-    return () => document.removeEventListener("mousedown", away);
-  }, [open]);
-
-  const item = "block w-full px-3 py-1.5 text-left hover:bg-surface-raised";
-  const pick = (a: RowAction) => {
-    setOpen(false);
-    onAction(a);
-  };
-
   return (
-    <div
-      ref={wrap}
-      className="relative shrink-0 pr-1.5"
-      onKeyDown={(e) => {
-        if (e.key === "Escape" && open) {
-          e.stopPropagation();
-          setOpen(false);
-        }
-      }}
-    >
-      <Button
-        variant="ghost"
-        size="sm"
-        iconOnly
-        icon="more"
-        aria-label={`More actions for ${ext.name}`}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setUp(window.innerHeight - r.bottom < 170); setOpen((o) => !o); }}
-       />
-      {open && (
-        <div
-          role="menu"
-          className={`absolute right-1.5 z-20 w-40 overflow-hidden rounded-lg border border-line-strong bg-surface-overlay py-1 shadow-overlay ${up ? "bottom-full" : "top-full"}`}
-        >
-          {ext.canEdit && (
-            <button role="menuitem" className={item} onClick={() => pick("edit")}>
-              Edit
-            </button>
-          )}
-          {ext.canToggle && (
-            <button role="menuitem" className={item} onClick={() => pick("toggle")}>
-              {ext.enabled ? "Turn off" : "Turn on"}
-            </button>
-          )}
-          {ext.canReveal && (
-            <button role="menuitem" className={item} onClick={() => pick("reveal")}>
-              Show in folder
-            </button>
-          )}
-          {ext.canRemove && (
-            <button role="menuitem" className={`${item} text-danger`} onClick={() => pick("remove")}>
+    <span className="shrink-0 pr-1.5">
+      <Menu
+        label={`Actions for ${ext.name}`}
+        placement="bottom-end"
+        width={168}
+        trigger={(props) => (
+          <Button {...props} variant="ghost" size="sm" iconOnly icon="more" aria-label={`More actions for ${ext.name}`} />
+        )}
+      >
+        {ext.canEdit && <MenuItem onSelect={() => onAction("edit")}>Edit</MenuItem>}
+        {ext.canToggle && <MenuItem onSelect={() => onAction("toggle")}>{ext.enabled ? "Turn off" : "Turn on"}</MenuItem>}
+        {ext.canReveal && (
+          <MenuItem icon="folder" onSelect={() => onAction("reveal")}>
+            Show in folder
+          </MenuItem>
+        )}
+        {ext.canRemove && (
+          <>
+            <MenuSeparator />
+            <MenuItem icon="trash" tone="danger" onSelect={() => onAction("remove")}>
               Remove
-            </button>
-          )}
-        </div>
-      )}
-    </div>
+            </MenuItem>
+          </>
+        )}
+      </Menu>
+    </span>
   );
 }

@@ -7,7 +7,7 @@ import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } fro
 import type { AppSettings, ProviderStatus, ThemePreference, WorkerPermissions } from "./api";
 import { errorText } from "./api";
 import { api } from "./client";
-import { Button, ProviderChip, SectionHeader, Segmented, Toggle } from "../ui";
+import { Button, Callout, ProviderChip, SectionHeader, Segmented, Toggle, useToast } from "../ui";
 
 export interface SettingsViewProps {
   onThemeChange?: (theme: ThemePreference) => void;
@@ -20,8 +20,6 @@ const DEFAULT_WORKER_MINUTES = 60;
 const DEFAULT_OLLAMA_CONTEXT = 32_768;
 const MIN_OLLAMA_CONTEXT = 2_048;
 const MAX_OLLAMA_CONTEXT = 1_048_576;
-const TOAST_MS = 3000;
-
 const WORKER_OPTIONS: { value: WorkerPermissions; label: string }[] = [
   { value: "acceptEdits", label: "File edits" },
   { value: "fullAccess", label: "Full access" },
@@ -270,13 +268,12 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
   const [savingKeyFor, setSavingKeyFor] = useState<string | null>(null);
 
   const [error, setError] = useState<string | null>(null);
-  const [toast, setToast] = useState<string | null>(null);
+  const toast = useToast();
+  const notify = useCallback(
+    (message: string, tone: "success" | "info" = "success") => toast.show({ tone, message }),
+    [toast],
+  );
 
-  useEffect(() => {
-    if (!toast) return;
-    const timer = setTimeout(() => setToast(null), TOAST_MS);
-    return () => clearTimeout(timer);
-  }, [toast]);
 
   // Only the newest load of each kind may update the view, and none after unmount.
   const beginSettingsLoad = useLatestRequest();
@@ -306,7 +303,7 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
   }, [beginSettingsLoad]);
 
   const loadProviders = useCallback(
-    async (toastMessage?: string) => {
+    async (successMessage?: string) => {
       const current = beginProvidersLoad();
       setCheckingProviders(true);
       setError(null);
@@ -314,7 +311,7 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
         const next = await api.providerStatuses();
         if (!current()) return null;
         setProviders(next);
-        if (toastMessage) setToast(toastMessage);
+        if (successMessage) notify(successMessage);
         return next;
       } catch (e) {
         if (current()) setError(errorText(e));
@@ -323,7 +320,7 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
         if (current()) setCheckingProviders(false);
       }
     },
-    [beginProvidersLoad],
+    [beginProvidersLoad, notify],
   );
 
   useEffect(() => {
@@ -331,20 +328,20 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
     loadProviders();
   }, [loadSettings, loadProviders]);
 
-  const persistSettings = useCallback(async (next: AppSettings, toastMsg?: string) => {
+  const persistSettings = useCallback(async (next: AppSettings, successMessage?: string) => {
     setSettings(next);
     setSavingSettings(true);
     setError(null);
     try {
       const saved = await api.saveSettings(next);
       setSettings(saved);
-      if (toastMsg) setToast(toastMsg);
+      if (successMessage) notify(successMessage);
     } catch (e) {
       setError(errorText(e));
     } finally {
       setSavingSettings(false);
     }
-  }, []);
+  }, [notify]);
 
   function handleThemeSelect(theme: ThemePreference) {
     onThemeChange?.(theme);
@@ -485,7 +482,7 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
         return updated;
       });
       setOpenKeyForm(null);
-      setToast(`${label} saved to Windows Credential Manager.`);
+      notify(`${label} saved to Windows Credential Manager.`);
     } catch (e) {
       setError(errorText(e));
     } finally {
@@ -511,7 +508,7 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
         ),
       );
       if (openKeyForm === providerId) setOpenKeyForm(null);
-      setToast(`${label} removed from Windows Credential Manager.`);
+      notify(`${label} removed from Windows Credential Manager.`);
     } catch (e) {
       setError(errorText(e));
     } finally {
@@ -524,9 +521,9 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
     if (!next) return;
     const strata = next.find((p) => canonicalId(p.id) === "strata");
     if (strata?.available) {
-      setToast(`Strata responded on ${strata.detail ?? "http://127.0.0.1:8080"}.`);
+      notify(`Strata responded on ${strata.detail ?? "http://127.0.0.1:8080"}.`);
     } else {
-      setToast("Strata server is currently stopped.");
+      notify("Strata server is currently stopped.", "info");
     }
   }
 
@@ -566,9 +563,7 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
       <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
         <div className="max-w-[720px] space-y-6">
           {error && (
-            <div className="rounded-lg bg-warning-tint px-3 py-2 text-[12px] text-warning" role="alert">
-              {error}
-            </div>
+            <Callout tone="warning">{error}</Callout>
           )}
 
           <section className="space-y-2.5">
@@ -1132,16 +1127,6 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
         </div>
       </div>
 
-      {toast && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="fixed right-4 bottom-4 z-40 flex items-center gap-2 rounded-lg border border-line-strong bg-surface-overlay px-3 py-2 text-[12px] text-text shadow-overlay"
-        >
-          <span className="size-[7px] rounded-full bg-success" />
-          <span>{toast}</span>
-        </div>
-      )}
     </main>
   );
 }

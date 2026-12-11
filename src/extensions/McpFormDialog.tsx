@@ -5,9 +5,8 @@ import { useEffect, useState } from "react";
 import type { ArgInput, Change, Extension, McpForm, Plan, SecretInput, Tool, ToolStatus, Transport } from "./api";
 import { errorText } from "./api";
 import { api } from "./client";
-import Modal from "./Modal";
 import { TOOL_LABEL } from "./ui";
-import { Button, Chip, inputClass, Segmented, textareaClass } from "../ui";
+import { Button, Chip, Dialog, inputClass, Segmented, textareaClass } from "../ui";
 
 export type FormMode = { kind: "add" } | { kind: "edit"; ext: Extension };
 
@@ -163,9 +162,23 @@ export default function McpFormDialog({
   const label = "block text-[11px] text-text-muted mb-0.5";
 
   return (
-    <Modal label={title} onClose={close}>
-      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
-        <h2 className="text-[15px] font-medium">{tab === "plugin" && !editing ? "Add plugin" : title}</h2>
+    <Dialog
+      open
+      onClose={close}
+      title={tab === "plugin" && !editing ? "Add plugin" : title}
+      onSubmit={() => void submit()}
+      footer={
+        <>
+          <Button size="sm" onClick={close}>
+            Cancel
+          </Button>
+          <Button type="submit" variant="primary" size="sm" busy={busy} disabled={busy || loading || (editing && !orig)}>
+            {tab === "plugin" && !editing ? "Preview install" : "Preview change"}
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-3">
 
         {!editing && (
           <Segmented
@@ -300,15 +313,7 @@ export default function McpFormDialog({
           </p>
         )}
       </div>
-      <div className="flex justify-end gap-2 border-t border-line px-4 py-3">
-        <Button size="sm" onClick={close}>
-          Cancel
-        </Button>
-        <Button variant="primary" size="sm" onClick={submit} disabled={busy || loading || (editing && !orig)}>
-          {tab === "plugin" && !editing ? "Preview install" : "Preview change"}
-        </Button>
-      </div>
-    </Modal>
+    </Dialog>
   );
 }
 

@@ -11,7 +11,7 @@ import ExtensionRow, { type RowAction } from "./ExtensionRow";
 import McpFormDialog, { type FormMode } from "./McpFormDialog";
 import PreviewDialog from "./PreviewDialog";
 import { KIND_LABEL, TOOL_LABEL } from "./ui";
-import { Button, Chip, Icon, inputClass } from "../ui";
+import { Button, Callout, Chip, Icon, inputClass, useToast } from "../ui";
 
 const KIND_CHIPS: { id: Kind | "all"; label: string }[] = [
   { id: "all", label: "All" },
@@ -22,7 +22,6 @@ const KIND_CHIPS: { id: Kind | "all"; label: string }[] = [
   { id: "connector", label: "Connectors" },
 ];
 const TOOL_CHIPS: Tool[] = ["claudeCode", "antigravity", "claudeAi"];
-const TOAST_MS = 12000;
 
 // True when every word-less query string occurs in any searchable field of the row.
 function matches(e: Extension, q: string): boolean {
@@ -43,7 +42,7 @@ export default function ExtensionsView() {
   const [plan, setPlan] = useState<Plan | null>(null);
   const [backupsOpen, setBackupsOpen] = useState(false);
   const [form, setForm] = useState<FormMode | null>(null);
-  const [toast, setToast] = useState<{ text: string; changeId: string | null } | null>(null);
+  const toast = useToast();
   const listRef = useRef<HTMLDivElement>(null);
 
   const load = useCallback(async () => {
@@ -62,14 +61,8 @@ export default function ExtensionsView() {
     load();
   }, [load]);
 
-  useEffect(() => {
-    if (!toast) return;
-    const t = setTimeout(() => setToast(null), TOAST_MS);
-    return () => clearTimeout(t);
-  }, [toast]);
-
   const q = query.trim().toLowerCase();
-  const all = inv?.extensions ?? [];
+  const all = useMemo(() => inv?.extensions ?? [], [inv]);
 
   // Rows after search and the From filter; type chip counts come from this set.
   const base = useMemo(
@@ -117,7 +110,11 @@ export default function ExtensionsView() {
 
   function onApplied(a: Applied) {
     setPlan(null);
-    setToast({ text: `${a.message} Backup kept.`, changeId: a.undoable ? a.changeId : null });
+    toast.show({
+      tone: "success",
+      message: `${a.message} Backup kept.`,
+      action: a.undoable ? { label: "Undo", onClick: () => startChange({ op: "undo", changeId: a.changeId }) } : undefined,
+    });
     load();
   }
 
@@ -198,16 +195,16 @@ export default function ExtensionsView() {
           </div>
 
           {inv && inv.warnings.length > 0 && (
-            <div className="mx-3 mb-2 shrink-0 rounded-lg bg-warning-tint p-2 text-[12px] text-warning">
+            <Callout tone="warning" className="mx-3 mb-2 shrink-0">
               {inv.warnings.map((w, i) => (
                 <p key={i}>{w}</p>
               ))}
-            </div>
+            </Callout>
           )}
           {actionError && (
-            <p role="alert" className="mx-3 mb-2 shrink-0 text-danger">
+            <Callout tone="danger" className="mx-3 mb-2 shrink-0">
               {actionError}
-            </p>
+            </Callout>
           )}
 
           <div ref={listRef} onKeyDown={onListKey} className="min-h-0 flex-1 overflow-y-auto border-t border-line">
@@ -254,26 +251,6 @@ export default function ExtensionsView() {
           onShared={onShared}
         />
       </div>
-
-      {toast && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="absolute bottom-4 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-lg border border-line-strong bg-surface-overlay px-3 py-2 shadow-overlay"
-        >
-          <span className="size-[7px] rounded-full bg-success" />
-          <span>{toast.text}</span>
-          {toast.changeId && (
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => { const id = toast.changeId!; setToast(null); startChange({ op: "undo", changeId: id }); }}
-            >
-              Undo
-            </Button>
-          )}
-        </div>
-      )}
 
       {plan && <PreviewDialog plan={plan} onCancel={() => setPlan(null)} onApplied={onApplied} />}
       {backupsOpen && (

@@ -1,5 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { useDialogFocus } from "../components/useDialogFocus";
+import { useEffect, useMemo, useState } from "react";
 import {
   EFFORT_LABELS,
   HARNESS_HINTS,
@@ -13,7 +12,7 @@ import {
   type ProviderKind,
   type ProviderStatus,
 } from "./api";
-import { Button } from "../ui";
+import { Button, Callout, Dialog, Field, FormField, inputClass } from "../ui";
 
 interface AgentModalProps {
   open: boolean;
@@ -111,10 +110,6 @@ export function AgentModal({
     }
   }, [open, agent, providerStatusMap]);
 
-  // Focus trap, Escape to close, focus back to the opener on close.
-  const dialogRef = useRef<HTMLDivElement>(null);
-  useDialogFocus(open, dialogRef, onClose);
-
   if (!open) return null;
 
   function handleProviderChange(next: ProviderKind) {
@@ -131,8 +126,7 @@ export function AgentModal({
     setError(null);
   }
 
-  function handleSubmit(e: FormEvent) {
-    e.preventDefault();
+  function handleSubmit() {
     const trimmedRole = role.trim();
     if (!trimmedRole) {
       setError("Enter a role name for this agent.");
@@ -170,62 +164,44 @@ export function AgentModal({
   }
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/35 p-4"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+    <Dialog
+      open
+      onClose={onClose}
+      title={agent ? `Edit ${agent.role}` : "Add agent"}
+      onSubmit={handleSubmit}
+      footer={
+        <>
+          <Button size="sm" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button variant="primary" size="sm" type="submit">
+            {agent ? "Save changes" : "Add agent"}
+          </Button>
+        </>
+      }
     >
-      <div
-        ref={dialogRef}
-        className="w-full max-w-[460px] overflow-hidden rounded-xl border border-line-strong bg-surface-overlay shadow-overlay"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="agent-modal-title"
-      >
-        <div className="flex items-center justify-between border-b border-line px-4 py-3">
-          <h2 id="agent-modal-title" className="text-[14px] font-medium text-text">
-            {agent ? `Edit ${agent.role}` : "Add agent"}
-          </h2>
-          <Button variant="ghost" size="sm" iconOnly icon="x" onClick={onClose} aria-label="Close" />
-        </div>
+      <div className="flex flex-col gap-4">
+        {isOrchestrator && (
+          <Callout tone="info">The Assistant orchestrates jobs. Its model and thinking level are chosen per chat.</Callout>
+        )}
 
-        <form onSubmit={handleSubmit} className="space-y-3.5 p-4">
-          {isOrchestrator && (
-            <div className="rounded-lg border border-line bg-surface-card px-3 py-2 text-[12px] text-text-secondary">
-              The Assistant orchestrates jobs. Its model and thinking level are chosen per chat.
-            </div>
-          )}
+        <Field
+          label="Role"
+          value={role}
+          onChange={(e) => setRole(e.target.value)}
+          disabled={isOrchestrator}
+          placeholder="e.g. Backend builder, Code reviewer, Test writer"
+          autoFocus={!isOrchestrator}
+        />
 
-          <div>
-            <label htmlFor="roster-agent-role" className="mb-1 block text-[11px] text-text-muted">
-              Role
-            </label>
-            <input
-              id="roster-agent-role"
-              type="text"
-              value={role}
-              onChange={(e) => setRole(e.target.value)}
-              readOnly={isOrchestrator}
-              placeholder="e.g. Backend builder, Code reviewer, Test writer"
-              autoFocus={!isOrchestrator}
-              className="h-8 w-full rounded-lg border border-line-strong bg-surface-overlay px-2.5 text-[13px] text-text placeholder:text-text-muted read-only:bg-surface-card read-only:text-text-secondary"
-            />
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label
-                htmlFor="roster-agent-provider"
-                className="mb-1 block text-[11px] text-text-muted"
-              >
-                Provider
-              </label>
+        <div className="grid grid-cols-2 gap-3">
+          <FormField label="Provider">
+            {(control) => (
               <select
-                id="roster-agent-provider"
+                {...control}
                 value={provider}
                 onChange={(e) => handleProviderChange(e.target.value as ProviderKind)}
-                className="h-8 w-full rounded-lg border border-line-strong bg-surface-overlay px-2 text-[13px] text-text"
+                className={inputClass()}
               >
                 <optgroup label="Plan & quota">
                   <option value="claudeCode">Claude Code · plan</option>
@@ -244,31 +220,23 @@ export function AgentModal({
                 </optgroup>
                 <optgroup label="Optional CLI">
                   <option value="codex">
-                    Codex CLI
-                    {providerStatusMap.codex?.available ? "" : " · not installed"}
+                    Codex CLI{providerStatusMap.codex?.available ? "" : " · not installed"}
                   </option>
                 </optgroup>
               </select>
-            </div>
+            )}
+          </FormField>
 
-            <div>
-              <label htmlFor="roster-agent-model" className="mb-1 block text-[11px] text-text-muted">
-                Model
-              </label>
-              {isOrchestrator ? (
-                <input
-                  id="roster-agent-model"
-                  type="text"
-                  value="Set in chat"
-                  readOnly
-                  className="h-8 w-full rounded-lg border border-line-strong bg-surface-card px-2.5 text-[13px] text-text-muted"
-                />
-              ) : (
+          {isOrchestrator ? (
+            <Field label="Model" value="Set in chat" disabled />
+          ) : (
+            <FormField label="Model">
+              {(control) => (
                 <select
-                  id="roster-agent-model"
+                  {...control}
                   value={modelSelect}
                   onChange={(e) => setModelSelect(e.target.value)}
-                  className="h-8 w-full rounded-lg border border-line-strong bg-surface-overlay px-2 text-[13px] text-text"
+                  className={inputClass()}
                 >
                   {modelChoices.map((m) => (
                     <option key={m} value={m}>
@@ -278,52 +246,38 @@ export function AgentModal({
                   <option value={CUSTOM_MODEL_VALUE}>Custom model…</option>
                 </select>
               )}
-            </div>
-          </div>
-
-          {!isOrchestrator && modelSelect === CUSTOM_MODEL_VALUE && (
-            <div>
-              <label
-                htmlFor="roster-agent-custom-model"
-                className="mb-1 block text-[11px] text-text-muted"
-              >
-                Custom model identifier
-              </label>
-              <input
-                id="roster-agent-custom-model"
-                type="text"
-                value={customModel}
-                onChange={(e) => setCustomModel(e.target.value)}
-                placeholder="e.g. qwen38-27b-64k"
-                className="h-8 w-full rounded-lg border border-line-strong bg-surface-overlay px-2.5 font-mono text-[12px] text-text placeholder:text-text-muted"
-              />
-            </div>
+            </FormField>
           )}
+        </div>
 
-          {meta.note && (
-            <div className="rounded-lg bg-warning-tint px-3 py-2 text-[11px] text-warning">
-              {meta.note}
-            </div>
-          )}
+        {!isOrchestrator && modelSelect === CUSTOM_MODEL_VALUE && (
+          <Field
+            label="Custom model identifier"
+            mono
+            value={customModel}
+            onChange={(e) => setCustomModel(e.target.value)}
+            placeholder="e.g. qwen38-27b-64k"
+          />
+        )}
 
-          {!isAvailable && (
-            <div className="rounded-lg bg-warning-tint px-3 py-2 text-[11px] text-warning">
-              {meta.label} is not installed or running on this PC. You can still save this row in
-              your roster; it stays muted until available.
-            </div>
-          )}
+        {meta.note && <Callout tone="warning">{meta.note}</Callout>}
 
-          <div className="grid grid-cols-3 gap-3">
-            <div>
-              <label htmlFor="roster-agent-effort" className="mb-1 block text-[11px] text-text-muted">
-                Effort
-              </label>
+        {!isAvailable && (
+          <Callout tone="warning">
+            {meta.label} is not installed or running on this PC. You can still save this row in your roster; it stays
+            muted until available.
+          </Callout>
+        )}
+
+        <div className="grid grid-cols-3 gap-3">
+          <FormField label="Effort">
+            {(control) => (
               <select
-                id="roster-agent-effort"
+                {...control}
                 value={isOrchestrator ? "" : effort}
                 onChange={(e) => setEffort(e.target.value as Effort | "")}
                 disabled={isOrchestrator}
-                className="h-8 w-full rounded-lg border border-line-strong bg-surface-overlay px-2 text-[13px] text-text disabled:bg-surface-card disabled:text-text-muted"
+                className={inputClass()}
               >
                 {isOrchestrator ? (
                   <option value="">Set in chat</option>
@@ -335,20 +289,16 @@ export function AgentModal({
                   ))
                 )}
               </select>
-            </div>
+            )}
+          </FormField>
 
-            <div>
-              <label
-                htmlFor="roster-agent-harness"
-                className="mb-1 block text-[11px] text-text-muted"
-              >
-                Harness
-              </label>
+          <FormField label="Harness">
+            {(control) => (
               <select
-                id="roster-agent-harness"
+                {...control}
                 value={harness}
                 onChange={(e) => setHarness(e.target.value as HarnessKind)}
-                className="h-8 w-full rounded-lg border border-line-strong bg-surface-overlay px-2 text-[13px] text-text"
+                className={inputClass()}
               >
                 {meta.harnesses.map((h) => (
                   <option key={h} value={h}>
@@ -356,43 +306,25 @@ export function AgentModal({
                   </option>
                 ))}
               </select>
-            </div>
+            )}
+          </FormField>
 
-            <div>
-              <label htmlFor="roster-agent-count" className="mb-1 block text-[11px] text-text-muted">
-                Count (1–16)
-              </label>
-              <input
-                id="roster-agent-count"
-                type="number"
-                min={1}
-                max={16}
-                value={isOrchestrator ? "1" : count}
-                onChange={(e) => setCount(e.target.value)}
-                disabled={isOrchestrator}
-                className="h-8 w-full rounded-lg border border-line-strong bg-surface-overlay px-2.5 text-[13px] tabular-nums text-text disabled:bg-surface-card disabled:text-text-muted"
-              />
-            </div>
-          </div>
+          <Field
+            label="Count (1–16)"
+            type="number"
+            min={1}
+            max={16}
+            value={isOrchestrator ? "1" : count}
+            onChange={(e) => setCount(e.target.value)}
+            disabled={isOrchestrator}
+            className="tabular-nums"
+          />
+        </div>
 
-          <p className="text-[11px] leading-relaxed text-text-muted">{HARNESS_HINTS[harness]}</p>
+        <p className="text-[11px] leading-relaxed text-text-muted">{HARNESS_HINTS[harness]}</p>
 
-          {error && (
-            <p role="alert" className="text-[12px] text-danger">
-              {error}
-            </p>
-          )}
-
-          <div className="flex items-center justify-end gap-2 border-t border-line pt-3">
-            <Button size="sm" onClick={onClose}>
-              Cancel
-            </Button>
-            <Button variant="primary" size="sm" type="submit">
-              {agent ? "Save changes" : "Add agent"}
-            </Button>
-          </div>
-        </form>
+        {error && <Callout tone="danger">{error}</Callout>}
       </div>
-    </div>
+    </Dialog>
   );
 }

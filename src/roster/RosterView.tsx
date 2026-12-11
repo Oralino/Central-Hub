@@ -1,5 +1,5 @@
 import { useLatestRequest } from "../components/useLatestRequest";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   EFFORT_LABELS,
   HARNESS_LABELS,
@@ -15,13 +15,7 @@ import {
 import { api } from "./client";
 import { AgentModal } from "./AgentModal";
 import { SavePresetDialog } from "./SavePresetDialog";
-import { Badge, Button, ProviderChip } from "../ui";
-
-interface RowMenuState {
-  agentId: string;
-  top: number;
-  left: number;
-}
+import { Badge, Button, Callout, Menu, MenuItem, MenuSeparator, ProviderChip, useToast } from "../ui";
 
 export function RosterView() {
   const [presets, setPresets] = useState<RosterPreset[]>([]);
@@ -32,31 +26,16 @@ export function RosterView() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [toast, setToast] = useState<string | null>(null);
 
-  const [rowMenu, setRowMenu] = useState<RowMenuState | null>(null);
   const [agentModalOpen, setAgentModalOpen] = useState(false);
   const [editingAgent, setEditingAgent] = useState<AgentSpec | null>(null);
   const [saveDialogOpen, setSaveDialogOpen] = useState(false);
 
-  const toastTimer = useRef<number | null>(null);
-
-  const showToast = useCallback((message: string) => {
-    setToast(message);
-    if (toastTimer.current !== null) {
-      window.clearTimeout(toastTimer.current);
-    }
-    toastTimer.current = window.setTimeout(() => {
-      setToast(null);
-      toastTimer.current = null;
-    }, 2600);
-  }, []);
-
-  useEffect(() => {
-    return () => {
-      if (toastTimer.current !== null) window.clearTimeout(toastTimer.current);
-    };
-  }, []);
+  const toast = useToast();
+  const showToast = useCallback(
+    (message: string, tone: "success" | "info" = "success") => toast.show({ tone, message }),
+    [toast],
+  );
 
   // Only the newest load may update the view, and none after unmount.
   const beginLoad = useLatestRequest();
@@ -96,20 +75,6 @@ export function RosterView() {
   useEffect(() => {
     void loadData();
   }, [loadData]);
-
-  useEffect(() => {
-    if (!rowMenu) return;
-    const close = () => setRowMenu(null);
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setRowMenu(null);
-    };
-    window.addEventListener("click", close);
-    window.addEventListener("keydown", onKey);
-    return () => {
-      window.removeEventListener("click", close);
-      window.removeEventListener("keydown", onKey);
-    };
-  }, [rowMenu]);
 
   const providerStatusMap = useMemo(() => {
     const map: Partial<Record<ProviderKind, ProviderStatus>> = {};
@@ -162,7 +127,6 @@ export function RosterView() {
     setActivePresetId(found.id);
     setWorkingAgents(found.agents.map((a) => ({ ...a })));
     setIsDirty(false);
-    setRowMenu(null);
     setError(null);
   }
 
@@ -188,7 +152,6 @@ export function RosterView() {
   }
 
   function handleRowAction(action: "edit" | "duplicate" | "remove", agent: AgentSpec) {
-    setRowMenu(null);
     const orchestrator = isOrchestratorAgent(agent);
 
     if (action === "edit") {
@@ -199,7 +162,7 @@ export function RosterView() {
 
     if (action === "duplicate") {
       if (orchestrator) {
-        showToast("Each roster has one Assistant orchestrator.");
+        showToast("Each roster has one Assistant orchestrator.", "info");
         return;
       }
       const existing = new Set(workingAgents.map((a) => a.id));
@@ -223,11 +186,11 @@ export function RosterView() {
 
     if (action === "remove") {
       if (orchestrator) {
-        showToast("The Assistant row cannot be removed.");
+        showToast("The Assistant row cannot be removed.", "info");
         return;
       }
       if (workingAgents.length <= 1) {
-        showToast("A roster must keep at least one agent.");
+        showToast("A roster must keep at least one agent.", "info");
         return;
       }
       setWorkingAgents((prev) => prev.filter((a) => a.id !== agent.id));
@@ -269,7 +232,6 @@ export function RosterView() {
     }
   }
 
-  const menuAgent = rowMenu ? workingAgents.find((a) => a.id === rowMenu.agentId) ?? null : null;
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-bg text-text">
@@ -343,20 +305,16 @@ export function RosterView() {
               }`}
         </div>
         {summary.hasUninstalled && (
-          <div className="flex items-center gap-1.5 rounded-md bg-warning-tint px-2 py-1 text-[11px] text-warning">
-            <span className="h-[7px] w-[7px] shrink-0 rounded-full bg-warning" />
-            <span>Rows for unavailable providers are skipped when a job starts.</span>
-          </div>
+          <Callout tone="warning" className="py-1">
+            Rows for unavailable providers are skipped when a job starts.
+          </Callout>
         )}
       </div>
 
       {error && (
-        <div
-          role="alert"
-          className="mx-4 mt-3 rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-[12px] text-danger"
-        >
+        <Callout tone="danger" className="mx-4 mt-3">
           {error}
-        </div>
+        </Callout>
       )}
 
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
@@ -453,16 +411,28 @@ export function RosterView() {
                       {agent.count}
                     </td>
                     <td className="px-2 py-2.5 text-right">
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        iconOnly
-                        icon="more"
-                        onClick={(e) => { e.stopPropagation(); const rect = e.currentTarget.getBoundingClientRect(); setRowMenu({ agentId: agent.id, top: rect.bottom + 4, left: Math.max(8, rect.right - 160), }); }}
-                        aria-label={`Row actions for ${agent.role}`}
-                        aria-haspopup="menu"
-                        aria-expanded={rowMenu?.agentId === agent.id}
-                       />
+                      <Menu
+                        label={`Actions for ${agent.role}`}
+                        placement="bottom-end"
+                        width={168}
+                        trigger={(props) => (
+                          <Button
+                            {...props}
+                            variant="ghost"
+                            size="sm"
+                            iconOnly
+                            icon="more"
+                            aria-label={`Row actions for ${agent.role}`}
+                          />
+                        )}
+                      >
+                        <MenuItem onSelect={() => handleRowAction("edit", agent)}>Edit agent</MenuItem>
+                        <MenuItem onSelect={() => handleRowAction("duplicate", agent)}>Duplicate row</MenuItem>
+                        <MenuSeparator />
+                        <MenuItem icon="trash" tone="danger" onSelect={() => handleRowAction("remove", agent)}>
+                          Remove
+                        </MenuItem>
+                      </Menu>
                     </td>
                   </tr>
                 );
@@ -479,52 +449,6 @@ export function RosterView() {
           <span className="font-mono">rosters.json</span>
         </div>
       </div>
-
-      {rowMenu && menuAgent && (
-        <div
-          role="menu"
-          style={{ top: rowMenu.top, left: rowMenu.left }}
-          className="fixed z-50 w-40 rounded-lg border border-line-strong bg-surface-overlay p-1 text-[12px] shadow-overlay"
-          onClick={(e) => e.stopPropagation()}
-        >
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => handleRowAction("edit", menuAgent)}
-            className="flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left text-text transition-colors hover:bg-surface-raised"
-          >
-            Edit agent
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => handleRowAction("duplicate", menuAgent)}
-            className="flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left text-text transition-colors hover:bg-surface-raised"
-          >
-            Duplicate row
-          </button>
-          <div className="my-1 border-t border-line" />
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => handleRowAction("remove", menuAgent)}
-            className="flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left text-danger transition-colors hover:bg-surface-raised"
-          >
-            Remove
-          </button>
-        </div>
-      )}
-
-      {toast && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="fixed bottom-4 right-4 z-40 flex items-center gap-2 rounded-lg border border-line-strong bg-surface-overlay px-3 py-2 text-[12px] text-text shadow-overlay"
-        >
-          <span className="h-[7px] w-[7px] rounded-full bg-success" />
-          <span>{toast}</span>
-        </div>
-      )}
 
       <AgentModal
         open={agentModalOpen}

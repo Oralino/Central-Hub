@@ -1,0 +1,294 @@
+// Menu (COMPONENTS.md "Menu"): a floating list for picking one item or for row actions.
+// Opens beside its trigger in a portal (so table and scroll containers never clip it) and
+// flips above or below to stay on screen. Keyboard: arrows, Home and End move, Enter or Space
+// picks, Esc closes and returns focus to the trigger, Tab closes.
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
+import { createPortal } from "react-dom";
+import { Button } from "./Button";
+import { Icon, type IconName } from "./icons";
+import { ProviderMark, type Provider } from "./ProviderMark";
+
+/** Props the trigger element must spread so the menu can open from it and stay in sync. */
+export type MenuTriggerProps = {
+  ref: (el: HTMLButtonElement | null) => void;
+  onClick: () => void;
+  "aria-haspopup": "menu";
+  "aria-expanded": boolean;
+  "aria-controls"?: string;
+};
+
+type Placement = "bottom-start" | "bottom-end" | "top-start" | "top-end";
+
+const MenuContext = createContext<{ close: () => void } | null>(null);
+
+const GAP = 6;
+const EDGE = 8;
+const ITEM_SELECTOR = '[role^="menuitem"]:not([aria-disabled="true"])';
+
+export function Menu({
+  trigger,
+  placement = "bottom-start",
+  width = 200,
+  label,
+  onOpen,
+  children,
+}: {
+  trigger: (props: MenuTriggerProps) => ReactNode;
+  /** Preferred side; the menu flips when that side has no room. */
+  placement?: Placement;
+  width?: number;
+  /** Accessible name of the menu. */
+  label: string;
+  onOpen?: () => void;
+  children: ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  const [position, setPosition] = useState<{ top: number; left: number; maxHeight: number } | null>(null);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const menuId = useId();
+
+  const close = useCallback((refocus = true) => {
+    setOpen(false);
+    setPosition(null);
+    if (refocus) triggerRef.current?.focus();
+  }, []);
+
+  const toggle = () => {
+    if (open) {
+      close();
+      return;
+    }
+    onOpen?.();
+    setOpen(true);
+  };
+
+  // Place the menu once it has rendered and its height is known.
+  useLayoutEffect(() => {
+    if (!open || !triggerRef.current || !menuRef.current) return;
+    const anchor = triggerRef.current.getBoundingClientRect();
+    const height = menuRef.current.scrollHeight;
+    const below = window.innerHeight - anchor.bottom - GAP - EDGE;
+    const above = anchor.top - GAP - EDGE;
+    const wantsTop = placement.startsWith("top");
+    const top = wantsTop ? above >= height || above > below : !(below >= height || below >= above);
+    const maxHeight = Math.max(120, top ? above : below);
+    const shown = Math.min(height, maxHeight);
+    const left = placement.endsWith("end") ? anchor.right - width : anchor.left;
+    setPosition({
+      top: top ? anchor.top - GAP - shown : anchor.bottom + GAP,
+      left: Math.min(Math.max(EDGE, left), window.innerWidth - width - EDGE),
+      maxHeight,
+    });
+  }, [open, placement, width]);
+
+  // Focus the first item, and close on an outside click, a scroll or a resize.
+  useEffect(() => {
+    if (!open || !position) return;
+    menuRef.current?.querySelector<HTMLElement>(ITEM_SELECTOR)?.focus();
+    const onPointer = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (!menuRef.current?.contains(target) && !triggerRef.current?.contains(target)) close(false);
+    };
+    const onScroll = (e: Event) => {
+      if (!menuRef.current?.contains(e.target as Node)) close(false);
+    };
+    const onResize = () => close(false);
+    document.addEventListener("mousedown", onPointer);
+    window.addEventListener("scroll", onScroll, true);
+    window.addEventListener("resize", onResize);
+    return () => {
+      document.removeEventListener("mousedown", onPointer);
+      window.removeEventListener("scroll", onScroll, true);
+      window.removeEventListener("resize", onResize);
+    };
+  }, [open, position, close]);
+
+  function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
+    const items = Array.from(menuRef.current?.querySelectorAll<HTMLElement>(ITEM_SELECTOR) ?? []);
+    const index = items.indexOf(document.activeElement as HTMLElement);
+    const focusAt = (i: number) => items[(i + items.length) % items.length]?.focus();
+    switch (e.key) {
+      case "ArrowDown":
+        e.preventDefault();
+        focusAt(index + 1);
+        break;
+      case "ArrowUp":
+        e.preventDefault();
+        focusAt(index - 1);
+        break;
+      case "Home":
+        e.preventDefault();
+        focusAt(0);
+        break;
+      case "End":
+        e.preventDefault();
+        focusAt(items.length - 1);
+        break;
+      case "Escape":
+        e.preventDefault();
+        e.stopPropagation();
+        close();
+        break;
+      case "Tab":
+        close(false);
+        break;
+    }
+  }
+
+  return (
+    <>
+      {trigger({
+        ref: (el) => {
+          triggerRef.current = el;
+        },
+        onClick: toggle,
+        "aria-haspopup": "menu",
+        "aria-expanded": open,
+        "aria-controls": open ? menuId : undefined,
+      })}
+      {open &&
+        createPortal(
+          <MenuContext.Provider value={{ close }}>
+            <div
+              ref={menuRef}
+              id={menuId}
+              role="menu"
+              aria-label={label}
+              onKeyDown={onKeyDown}
+              style={{
+                width,
+                top: position?.top ?? 0,
+                left: position?.left ?? 0,
+                maxHeight: position?.maxHeight,
+                visibility: position ? "visible" : "hidden",
+              }}
+              className="fixed z-50 overflow-y-auto rounded-lg border border-line-strong bg-surface-overlay p-1 shadow-overlay"
+            >
+              {children}
+            </div>
+          </MenuContext.Provider>,
+          document.body,
+        )}
+    </>
+  );
+}
+
+/**
+ * One choice. With `checked` it is a radio item that shows a check when picked. Selecting it
+ * runs `onSelect` and closes the menu.
+ */
+export function MenuItem({
+  onSelect,
+  icon,
+  provider,
+  checked,
+  hint,
+  description,
+  shortcut,
+  tone = "default",
+  disabled = false,
+  children,
+}: {
+  onSelect: () => void;
+  icon?: IconName;
+  provider?: Provider;
+  checked?: boolean;
+  /** Short text at the end of the row, such as a path or a count. */
+  hint?: ReactNode;
+  /** A second line under the label. */
+  description?: ReactNode;
+  shortcut?: string;
+  tone?: "default" | "danger";
+  disabled?: boolean;
+  children: ReactNode;
+}) {
+  const menu = useContext(MenuContext);
+  const radio = checked !== undefined;
+  return (
+    <button
+      type="button"
+      role={radio ? "menuitemradio" : "menuitem"}
+      aria-checked={radio ? checked : undefined}
+      aria-disabled={disabled || undefined}
+      tabIndex={-1}
+      onClick={() => {
+        if (disabled) return;
+        menu?.close();
+        onSelect();
+      }}
+      className={`flex w-full items-center gap-2 rounded-sm px-2 text-left text-[13px] outline-none ${
+        description ? "py-1.5" : "h-[30px]"
+      } ${
+        disabled
+          ? "cursor-default text-text-muted"
+          : tone === "danger"
+            ? "text-danger hover:bg-danger-tint focus:bg-danger-tint"
+            : "text-text-secondary hover:bg-surface-raised hover:text-text focus:bg-surface-raised focus:text-text"
+      }`}
+    >
+      {radio && <Icon name="check" size={14} className={`shrink-0 self-start ${description ? "mt-0.5" : "mt-[3px]"} ${checked ? "" : "invisible"}`} />}
+      {provider && <ProviderMark provider={provider} size="sm" />}
+      {icon && <Icon name={icon} size={14} className="shrink-0" />}
+      <span className="min-w-0 flex-1">
+        <span className="block truncate">{children}</span>
+        {description && <span className="block text-[11px] text-text-muted">{description}</span>}
+      </span>
+      {hint && <span className="max-w-[55%] shrink-0 truncate text-[11px] text-text-muted">{hint}</span>}
+      {shortcut && <span className="shrink-0 font-mono text-[10px] text-text-muted">{shortcut}</span>}
+    </button>
+  );
+}
+
+/** A labelled group of items, with an optional note such as why the group is empty. */
+export function MenuGroup({ label, note, children }: { label: string; note?: ReactNode; children?: ReactNode }) {
+  return (
+    <div role="group" aria-label={label}>
+      <p className="px-2 pt-2 pb-1 text-[11px] text-text-muted">{label}</p>
+      {note && <p className="px-2 pb-1 text-[12px] text-text-muted">{note}</p>}
+      {children}
+    </div>
+  );
+}
+
+export function MenuSeparator() {
+  return <div role="separator" className="my-1 border-t border-line" />;
+}
+
+/** Plain text inside a menu: a loading line or a short explanation. */
+export function MenuNote({ children }: { children: ReactNode }) {
+  return <p className="px-2 py-1.5 text-[12px] text-text-muted">{children}</p>;
+}
+
+/** A picker's trigger: a small ghost button with an icon, the current value and a chevron. */
+export function MenuButton({
+  trigger,
+  icon,
+  children,
+  title,
+  "aria-label": ariaLabel,
+}: {
+  trigger: MenuTriggerProps;
+  icon: IconName;
+  children: ReactNode;
+  title?: string;
+  "aria-label"?: string;
+}) {
+  return (
+    <Button {...trigger} variant="ghost" size="sm" icon={icon} title={title} aria-label={ariaLabel} className="min-w-0">
+      <span className="truncate">{children}</span>
+      <Icon name="chev-d" size={12} className="shrink-0 text-text-muted" />
+    </Button>
+  );
+}

@@ -1,5 +1,6 @@
-// Hub icon set, generated from brain/design/brand/icons/*.svg (T-021). Do not edit by hand:
-// add or change the SVG there and regenerate. 24px grid, 1.6px stroke, currentColor.
+// Hub icon set, generated from brain/design/brand/icons/*.svg by scripts/generate-icons.mjs
+// (T-021). Do not edit by hand: add or change the SVG there and run `npm run icons`.
+// 24px grid, 1.6px stroke, currentColor.
 import type { SVGProps } from "react";
 
 const PATHS = {
@@ -22,6 +23,7 @@ const PATHS = {
   "filter": [{ d: "M4 6.5h16M7 12h10M10 17.5h4" }],
   "folder": [{ d: "M3.5 7.5A1.5 1.5 0 0 1 5 6h4l2 2h8a1.5 1.5 0 0 1 1.5 1.5v8A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5z" }],
   "gauge": [{ d: "M4 16a8 8 0 1 1 16 0M12 16l4-5" }, { d: "M12 16h.01", dot: true }],
+  "info": [{ d: "M12 20.5a8.5 8.5 0 1 0 0-17 8.5 8.5 0 0 0 0 17zM12 11v5" }, { d: "M12 8h.01", dot: true }],
   "jobs": [{ d: "M3 12h3.5l2.5-6 4 12 2.5-6H21" }],
   "key": [{ d: "M8 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7zM11.5 12H20M17.5 12v3M20 12v2" }],
   "layers": [{ d: "M12 3.5 20.5 8 12 12.5 3.5 8zM3.5 12.5 12 17l8.5-4.5" }],
