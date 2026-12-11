@@ -200,8 +200,8 @@ export const listModels = (): Promise<ModelCatalog> =>
             { id: "llama3.1:8b", label: "llama3.1:8b", efforts: [] },
           ],
           note: null,
-          engines: ["plain"],
-          toolsNote: "Coming soon for Ollama models.",
+          engines: ["claudeCode", "plain"],
+          toolsNote: null,
         },
         {
           id: "strata",
