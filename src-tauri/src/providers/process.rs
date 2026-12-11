@@ -324,6 +324,105 @@ pub fn run_collect(
     }
 }
 
+/// Runs a command that starts a background service and exits (`strata runtime start`, T-038),
+/// and keeps its job: the service stays in it if it didn't break away, so it lives while the
+/// caller holds the returned `Job` and dies when the job is dropped (Stop, or the hub ending,
+/// a crash included). `run_collect` instead ends everything left in the job at exit. Returns
+/// stdout once the command exits with code 0; past `timeout` the whole tree is killed. A
+/// service that inherited the stdout pipe can't block it: output is taken when the command
+/// exits, not at the pipe's end.
+pub fn run_keeping_job(
+    cmd: CliCommand,
+    timeout: Duration,
+    what: &str,
+) -> Result<(String, Job), String> {
+    let (job, mut child) = spawn_in_job(&cmd).map_err(|e| format!("Could not run {what}: {e}"))?;
+    drop(child.stdin.take());
+    let drain = |pipe: Option<Box<dyn Read + Send>>| {
+        let buf = Arc::new(Mutex::new(Vec::new()));
+        let done = Arc::new(AtomicBool::new(false));
+        if let Some(mut pipe) = pipe {
+            let (buf, done) = (Arc::clone(&buf), Arc::clone(&done));
+            thread::spawn(move || {
+                let mut chunk = [0u8; 4096];
+                while let Ok(n) = pipe.read(&mut chunk) {
+                    if n == 0 {
+                        break;
+                    }
+                    let mut b = buf.lock().unwrap_or_else(|e| e.into_inner());
+                    if b.len() < 1 << 20 {
+                        b.extend_from_slice(&chunk[..n]);
+                    }
+                }
+                done.store(true, Ordering::SeqCst);
+            });
+        } else {
+            done.store(true, Ordering::SeqCst);
+        }
+        (buf, done)
+    };
+    let (out, out_done) = drain(
+        child
+            .stdout
+            .take()
+            .map(|p| Box::new(p) as Box<dyn Read + Send>),
+    );
+    let (err, err_done) = drain(
+        child
+            .stderr
+            .take()
+            .map(|p| Box::new(p) as Box<dyn Read + Send>),
+    );
+    let deadline = Instant::now() + timeout;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(200)),
+            Ok(None) => {
+                job.terminate();
+                let _ = child.wait();
+                return Err(format!("Timed out waiting for {what}."));
+            }
+            Err(e) => {
+                job.terminate();
+                return Err(format!("Could not run {what}: {e}"));
+            }
+        }
+    };
+    // The pipes close at exit unless the service holds them; then take what arrived.
+    let settle = Instant::now() + Duration::from_secs(2);
+    while !(out_done.load(Ordering::SeqCst) && err_done.load(Ordering::SeqCst))
+        && Instant::now() < settle
+    {
+        thread::sleep(Duration::from_millis(20));
+    }
+    let take = |b: &Arc<Mutex<Vec<u8>>>| {
+        String::from_utf8_lossy(&b.lock().unwrap_or_else(|e| e.into_inner())).into_owned()
+    };
+    let stdout = take(&out);
+    if status.success() {
+        return Ok((stdout, job));
+    }
+    job.terminate();
+    let stderr = take(&err);
+    let last = stderr
+        .lines()
+        .rev()
+        .find(|l| !l.trim().is_empty())
+        .unwrap_or("");
+    // Strata prints its own error as JSON on stdout; the caller reads it from the message.
+    let mut message = format!("{what} failed (exit code {})", status.code().unwrap_or(-1));
+    if !last.trim().is_empty() {
+        message.push_str(": ");
+        message.push_str(last.trim());
+    }
+    if !stdout.trim().is_empty() {
+        message.push('\n');
+        message.push_str(stdout.trim());
+    }
+    Err(message)
+}
+
 /// True when `error` is the idle-watchdog stop of the process started from `program`
 /// (not a failure whose stderr happens to contain similar words). Used by the sandbox.
 pub fn is_idle_stop(error: &str, program: &std::path::Path) -> bool {

@@ -105,6 +105,7 @@ fn wire_serialization_uses_camel_case() {
         worker_permissions: Default::default(),
         worker_max_minutes: None,
         ollama_context_tokens: None,
+        strata_idle_minutes: Default::default(),
         custom_themes: Vec::new(),
         active_custom_theme: None,
     };
@@ -179,6 +180,7 @@ fn settings_round_trip_persistence() {
         worker_permissions: Default::default(),
         worker_max_minutes: None,
         ollama_context_tokens: None,
+        strata_idle_minutes: Default::default(),
         custom_themes: Vec::new(),
         active_custom_theme: None,
     };
@@ -197,6 +199,7 @@ fn settings_round_trip_persistence() {
         worker_permissions: Default::default(),
         worker_max_minutes: None,
         ollama_context_tokens: None,
+        strata_idle_minutes: Default::default(),
         custom_themes: Vec::new(),
         active_custom_theme: None,
     };
@@ -293,6 +296,7 @@ fn settings_validation_errors() {
             worker_permissions: Default::default(),
             worker_max_minutes: None,
             ollama_context_tokens: None,
+            strata_idle_minutes: Default::default(),
             custom_themes: Vec::new(),
             active_custom_theme: None,
         };
@@ -309,6 +313,7 @@ fn settings_validation_errors() {
         worker_permissions: Default::default(),
         worker_max_minutes: None,
         ollama_context_tokens: None,
+        strata_idle_minutes: Default::default(),
         custom_themes: Vec::new(),
         active_custom_theme: None,
     };

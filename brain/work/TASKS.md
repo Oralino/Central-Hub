@@ -11,7 +11,7 @@ Index of open and in-progress tickets. Closed ones: [DONE.md](DONE.md). Template
 
 ## Open
 - [T-040 Shaping relay so Claude Code tools work on Ollama models](tickets/open/T-040-ollama-shaping-relay.md): owner chose this 2026-12-11; Ollama is Plain chat only until then
-- [T-038 Start and stop Strata models from the hub](tickets/open/T-038-start-strata-from-picker.md): load-form mockup approved 2026-12-11; CLI path needs an owner decision
+- [T-038 Start and stop Strata models from the hub](tickets/in-progress/T-038-start-strata-from-picker.md): in progress, built and tested on this PC, not committed yet
 
 ## Owner
 - Approve or change DESIGN.md v2 and the brand kit (T-021)
