@@ -52,7 +52,7 @@ Claude Code pointed straight at Ollama (T-034) fails on Qwen models. The chat te
   - Run 2: Claude Code called `Read` on NOTE.txt and answered "The secret word in `NOTE.txt` is **LIGHTHOUSE-42**." It took 45 s from cold, and Ollama's prefix cache served 22.8k of 23k input tokens.
   - Continue in the same session: the reply streamed as about 130 text deltas, with the first token 21 s after send (the model had unloaded) and the rest within 3 s.
   - Stop during a long reply: `cancelled` within 0.3 s, and GPU use dropped from 97% to 3% within 2 s, so Ollama stopped generating.
-  - The Engine picker on an Ollama model offers "Claude Code tools" and "Plain chat" (screenshot in the PR).
+  - The Engine picker on an Ollama model offers "Claude Code tools" and "Plain chat" (screenshot: `../shots/T-040/engine-ollama.png`).
 - **`code-reviewer`:** nothing blocking. Fixed after the review:
   - the token, path and method are checked before any of the body is read, and the body grows as it arrives instead of reserving the declared length (stops a 32 × 32 MiB memory hold);
   - reading a request has one overall 30 s deadline (408), not 30 s per read;
