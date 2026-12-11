@@ -2,71 +2,93 @@
 
 Owns: how Central Hub looks: layout, colour, type, components and states. What each screen must do: [REQUIREMENTS.md](../product/REQUIREMENTS.md). Stack (React + Tailwind CSS): [ARCHITECTURE.md](../engineering/ARCHITECTURE.md).
 
-Status: approved by the owner on 2026-12-09 from mockups v3 (chat-first with project folders) and the missing-instructions panel (T-002). Any UI change that departs from this file gets a mockup shown to the owner first.
+Status: **v2 "Telemetry", proposed in T-021 (2026-12-11), pending owner approval.** v1 was approved on 2026-12-09 from mockups v3 (chat-first with project folders) and the missing-instructions panel (T-002). v2 keeps v1's structure and screen behaviour (Layout and Screens below) and replaces the look: direction, tokens, type, icons and components. Nothing in `src/` changes until the owner approves; the migration is follow-up work in T-021. Any UI change that departs from this file gets a mockup shown to the owner first.
+
+Brand kit (in this folder): [brand/BRAND.md](brand/BRAND.md) is the full brand book (logo, colour, type, icons, charts, voice, accessibility, do and don't); [brand/tokens.json](brand/tokens.json) holds every token for both themes; [brand/components.css](brand/components.css) is the reference CSS for the base components (`ch-` classes); `brand/logo/`, `brand/icons/` and `brand/providers/` hold the SVGs.
 
 ## Direction
-A quiet, compact developer tool you talk to. The chat with your assistant is home; jobs, roster and usage are places you visit. Flat surfaces, hairline borders, colour only where it means something. No gradients, glass, glow, emoji or card grids for decoration.
+An instrument panel for a team of agents. The structure stays: sidebar, chat with the composer at the bottom, context panel on the right. What changes is how each part looks: pure black canvas, big light numbers, thin charts, hairline rules and uppercase section labels, in the spirit of an agent-usage dashboard. No gradients for decoration, glass, emoji or card grids.
 
-Two rules carry the look:
-1. **Colour means provider or status, nothing else.** Each provider has one colour, used on its chips everywhere. Blue, green, red and amber are reserved for state (running, done, failed, warning).
-2. **Typography says who's talking.** The assistant's replies are serif; everything else (UI, your messages, logs) is sans or mono.
+Three rules carry the look:
+1. **Colour means provider or state, nothing else.** Greys carry the layout. Blue means running. Green, amber and red are state. Each provider has one fixed colour.
+2. **Data is the decoration.** Stat cards, sparklines, token bars, heatmaps and agent timelines make the screens feel alive; ornaments don't.
+3. **Typography says who's talking.** The orchestrator's replies are serif; everything else is sans, and anything a machine wrote (tokens, costs, branches, paths, ids) is mono.
 
 ## Theme
-Follows the Windows light/dark setting by default, with a manual override in Settings. A `dark` class on `<html>` (Tailwind custom variant); `src/theme.ts` sets it from `prefers-color-scheme`, which WebView2 takes from Windows, and listens for changes.
+Dark is the product and the default; light follows the same rules for owners who pick it, docs and exports. The theme switch keeps v1's mechanism (`dark` class on `<html>` from `src/theme.ts`) but the default becomes dark, with "Follow Windows" and "Light" in Settings. Set `color-scheme: dark` (or `light`) on the root so WebView2 draws matching scrollbars and form controls.
 
 ## Colour tokens
-Defined as CSS variables in `src/styles.css` and mapped to Tailwind v4 colours with `@theme` (`bg-side`, `bg-page`, `bg-sunk`, `bg-raised`, `text-fg`, `text-fg-2`, `text-fg-muted`, `border-line`, `border-line-strong`, `bg-hover`, `bg-selected`, `bg-primary`, `text-accent`, provider pairs such as `text-claude` on `bg-claude-bg`). Components use the tokens, never raw hex. Ratios are WCAG contrast on the surface named; all pass AA (4.5:1 for text).
+Full list with usage notes: [brand/tokens.json](brand/tokens.json). Components use tokens, never raw hex. Every text ink passes 4.5:1 on `surface-card` in both themes.
 
 ### Neutrals
-| Token | Light | Dark | Use |
+| Token | Dark | Light | Use |
 |---|---|---|---|
-| `surface-side` | `#F5F5F3` | `#141413` | sidebar, side panels |
-| `surface-page` | `#FFFFFF` | `#1C1C1B` | main content |
-| `surface-sunk` | `#F7F7F5` | `#181817` | task-board columns, log box, project panel |
-| `surface-raised` | `#FFFFFF` | `#242423` | composer, menus, dialogs |
-| `text-primary` | `#1F1F1E` (16.5) | `#ECECEA` (14.4) | body, headings |
-| `text-secondary` | `#5C5B57` (6.8) | `#A9A8A3` (7.2) | supporting text, log lines |
-| `text-muted` | `#6B6A65` (5.4; 5.0 on side) | `#8E8D88` (5.1; 5.5 on side) | labels, captions, timestamps, placeholders |
-| `border` | `#E6E5E0` | `#2C2C2A` | default 1px hairline |
-| `border-strong` | `#D3D1C7` | `#3A3A38` | composer, inputs, job card, window edge |
-| `fill-hover` | `black/5` | `white/[.07]` | row and ghost-button hover |
-| `fill-selected` | `black/10` | `white/[.12]` | selected nav item and chat |
-| `fill-primary` / `on-primary` | `#1F1F1E` / `#FFFFFF` (16.5) | `#ECECEA` / `#1C1C1B` (14.4) | the one primary button per view, Send |
+| `bg` | `#000000` | `#FFFFFF` | the canvas, main column |
+| `surface-sunk` | `#0A0A0A` | `#FAFAFA` | sidebar, context panel, inputs, dialog footers |
+| `surface-card` | `#0E0E0E` | `#FFFFFF` | cards, composer |
+| `surface-raised` | `#161616` | `#F4F4F5` | hover, pressed, selected |
+| `surface-overlay` | `#161616` | `#FFFFFF` | menus, dialogs, tooltips, toasts |
+| `line` | `#1C1C1C` | `#EAEAEA` | hairlines, rules, table rows |
+| `line-strong` | `#2A2A2A` | `#D4D4D8` | control borders, overlays |
+| `text` | `#EDEDED` | `#0A0A0A` | primary text and numbers |
+| `text-secondary` | `#B5B5B5` | `#3F3F46` | body, table cells |
+| `text-tertiary` | `#A1A1A1` | `#52525B` | labels, nav at rest |
+| `text-muted` | `#808080` (4.9:1) | `#6B6B73` | hints, axes, timestamps, placeholders |
+| `primary` / `on-primary` | `#EDEDED` / `#000000` | `#0A0A0A` / `#FFFFFF` | the one primary button per region, Send |
 
-### Status
-| Token | Light (on page) | Dark (on page) | Means |
+### State
+| Token | Dark | Light | Means |
 |---|---|---|---|
-| `accent` | `#1D4ED8` (6.7) | `#7AB0FF` (7.7) | running, links, focus ring, selection |
-| `success` | `#15803D` (5.0) | `#5FD58A` (9.2) | done, connected, file found |
-| `danger` | `#B42318` (6.6) | `#FF8A80` (7.5) | failed, cancel, over limit |
-| `warning` text / bg | `#8A5300` on `#FFF4DB` (5.8) | `#F5C451` on `#352A12` (8.6) | needs attention (missing instructions, near limit) |
-| idle dot | `text-muted` | `text-muted` | waiting, not started |
+| `accent` | `#3B9EFF` | `#0B6BCB` | running, live, focus ring, output tokens |
+| `success` | `#3FCF6E` | `#15803D` | done, merged, passed, good change |
+| `warning` | `#F5A524` | `#A16207` | needs review, near a limit |
+| `danger` | `#FF6B6B` | `#DC2626` | failed, stopped, destructive, bad change |
 
-Status dots are 7px circles. Tints for status backgrounds are the status colour at 12% (light) / 16% (dark).
+Each has a `-tint` token for badge and card backgrounds. State never relies on colour alone: dots come with a word, badges with an icon.
 
 ### Providers
-Chip = provider text colour on its tint. One colour per provider; the Anthropic API shares Claude's colour and adds a `$` marker to show it's billed.
-| Provider | Light text on tint | Dark text on tint |
-|---|---|---|
-| Claude Code, Anthropic API | `#B4410F` on `#FDEEE4` (5.0) | `#F6AD7B` on `#35231A` (7.9) |
-| Antigravity | `#6234C8` on `#F1ECFD` (6.4) | `#C3B2FB` on `#29213F` (8.0) |
-| Ollama | `#0E6B63` on `#E3F5F2` (5.6) | `#6FD8C8` on `#15302C` (8.3) |
-| Strata | `#B0215F` on `#FCEAF2` (5.6) | `#F4A6C8` on `#3A1D2A` (8.0) |
-| OpenAI / Codex, and any provider not set up | `#4A4845` on `#EFEEEB` (7.9) | `#D4D2CD` on `#2A2A28` (9.5) |
+One colour per provider, used on its mark, chart series and bars, never for anything else. The dark set was validated for colour-blind separation on `#0E0E0E`; in light, Strata and FreeLLM come close for some readers, so a provider's colour always travels with its glyph and name.
+| Provider | Token | Dark | Light |
+|---|---|---|---|
+| Claude Code, Anthropic API | `provider-claude` | `#D9774E` | `#B4532A` |
+| Ollama | `provider-ollama` | `#3BAFA0` | `#00897A` |
+| Antigravity | `provider-antigravity` | `#9077EE` | `#6D4FD8` |
+| FreeLLM | `provider-freellm` | `#7DA82C` | `#4D7C0F` |
+| Strata | `provider-strata` | `#DB5D97` | `#BE185D` |
+| OpenAI / Codex, and any provider not set up | `provider-codex` | `#A1A1A1` | `#52525B` |
+
+### Charts
+`chart-input` (neutral grey) for input tokens, `accent` for output tokens, `chart-grid` for dashed grid lines, `heat-0` to `heat-4` for the one-hue activity ramp.
+
+### Migrating from v1 tokens
+| v1 | v2 |
+|---|---|
+| `surface-page` | `bg` |
+| `surface-side` | `surface-sunk` |
+| `surface-sunk` | `surface-sunk` |
+| `surface-raised` (composer, menus) | `surface-card` (composer), `surface-overlay` (menus, dialogs) |
+| `text-primary` | `text` |
+| `border` / `border-strong` | `line` / `line-strong` |
+| `fill-hover` / `fill-selected` | `surface-raised` |
+| `fill-primary` | `primary` |
+| provider text-on-tint pairs | `provider-*` on the same colour at 12% (see `ch-mark` in components.css) |
 
 ## Typography
-- **UI:** `Segoe UI Variable`, `Segoe UI`, system-ui. Ships with Windows 11, so nothing to bundle.
-- **Assistant replies:** serif, 14px, line-height 1.6. `Georgia` (ships with Windows; decided in T-001 to avoid bundling a font). Source Serif 4 can be bundled later if Georgia feels off.
-- **Code, paths, logs:** `Cascadia Mono`, `Consolas`, monospace, 11-12px.
-- Weights: 400 and 500 only.
-- Scale (Tailwind): screen title `text-[15px] font-medium`; body `text-[13px]`; chat messages `text-[14px]`; labels and captions `text-[11px] text-muted`; metric numbers `text-[18px] font-medium`. Nothing below 11px.
-- Sentence case everywhere. No ALL CAPS labels.
+- **UI: Geist** (SIL OFL), bundled with the app as woff2. Fallback `Segoe UI Variable`, `Segoe UI`, system-ui.
+- **Data: Geist Mono**, bundled. Fallback `Cascadia Mono`, `Consolas`. Tokens, costs, branches, paths, model ids, keys, timestamps, axis labels.
+- **Orchestrator replies: Newsreader** (SIL OFL), bundled, 16px on 26px. Fallback Georgia. The serif appears only there.
+- Weights 300 (big numbers), 400, 500 (labels, buttons), 600 (titles).
+- Scale: `stat-xl` 34/40/300, `stat-md` 26/32/300, `title` 18/24/600, `heading` 15/22/600, `body-lg` 14/21, `body` 13/20, `caption` 12/16, `label` 11/14/500 uppercase with .04em tracking, `mono` 12, `mono-sm` 11. Nothing below 11px. Tabular figures wherever numbers line up.
+- Sentence case everywhere, except the `label` style used by section headers and stat labels.
 
 ## Spacing, shape, motion
-- 4px base grid. Common: `gap-2` (8px) inside rows, `p-3`/`p-3.5` (12-14px) panel padding, `gap-3` (12px) between chat messages.
-- Radius: `rounded-md` (6px) for chips, task cards and menu items; `rounded-lg` (8px) for buttons, inputs, columns; `rounded-xl` (12px) for the composer, message bubbles and dialogs.
-- Borders are 1px hairlines in `border` or `border-strong`. No shadows except menus and dialogs (`0 8px 24px rgb(0 0 0 / .12)`).
-- Motion: 120ms ease-out for hover, menus and panel collapse; progress bars animate width at 300ms. Nothing pulses or loops except the running dot (a 1.6s opacity fade, off when Windows "animation effects" is off).
+- 4px grid: `space-1` (4) to `space-10` (40). Card padding 14×16, screen gutters 24 to 28.
+- Radius: `radius-xs` 3 (bars, meters), `radius-sm` 6 (badges, kbd, menu items), `radius-md` 8 (buttons, inputs), `radius-lg` 12 (cards), `radius-xl` 14 (composer, dialogs).
+- Borders are 1px `line` or `line-strong`. No shadows on cards; only overlays get `shadow-overlay`. Group content with section headers and space, not cards inside cards.
+- Motion: `duration-fast` 120ms for hover and press, `duration-base` 200ms for panels and menus, `duration-chart` 300ms for data. Loops only where something is running (the running dot's glow, striped running segments), off when Windows "animation effects" is off.
+
+## Logo and app icon
+The mark is a hub with four satellites: the orchestrator in the centre, its workers around it, the top-right one in signal blue for the agent that is running. Files in `brand/logo/`. It is proposed to replace the T-017 app icon (Concept 1) once the owner approves; until then the current icon stays. Rules in [brand/BRAND.md](brand/BRAND.md#logo).
 
 ## Layout
 Window minimum 1000 x 640.
@@ -84,6 +106,7 @@ Window minimum 1000 x 640.
 - **Context panel** (`surface-side`, left hairline): only on chat screens. Shows the project's folder path and instruction files found; the job team (agents with status dot, current task) and the latest log lines while a job runs. Collapsible; collapses automatically below 1200px window width.
 
 ## Screens
+Screen behaviour is unchanged from v1. Read the v1 token names in this section through the migration table above; visuals follow the v2 tokens and components. The mockups shared for T-021 show every screen in v2.
 
 ### Chat (home)
 - Your messages: right-aligned, max 80% width, `fill-selected`-weight grey bubble (`bg-black/5` / `bg-white/[.09]`), `rounded-xl`, `px-3 py-2`, sans 14px.
@@ -140,21 +163,24 @@ In the context panel or as a dialog from project settings:
 - Preview pane: Save as (`CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, or both CLAUDE.md and AGENTS.md, the default), the file in mono, a note when the source is a global file already loaded by that tool, then Edit with assistant and Save file (primary). Not now dismisses it.
 
 ## Components
-- **Buttons**: secondary is the default (hairline `border-strong`, transparent, `fill-hover` on hover); one primary per view; ghost for icon buttons in toolbars. Icon-only buttons have an `aria-label`. Avoid disabled buttons: keep them enabled and explain on click.
-- **Chips**: `text-[11px] px-1.5 py-0.5 rounded-md`, provider or status colours only.
-- **Menus**: `surface-raised`, `border-strong`, `rounded-lg`, shadow above, 4px padding; group headings in `text-muted` 11px.
-- **Inputs and selects**: 32px tall, `rounded-lg`, `border-strong`, focus ring 2px `accent`.
-- **Icons**: Tabler Icons outline (`@tabler/icons-react`, MIT) at 16px (18px in the sidebar header).
+Reference CSS: [brand/components.css](brand/components.css). Each has a live preview and guidelines in the design system shared with the owner for T-021. In `src/` they become shared React components in `src/ui/` (follow-up), replacing the per-file class strings.
+- **Button**: primary (one per region: Run job, Send, Merge), secondary (default), ghost (rows, toolbars), danger (Stop job, Delete worktree); 32px, 28px small; icon-only buttons are square with an `aria-label`. Busy state swaps the icon for a spinner and the label for "Merging…". Never a blue fill: blue means running.
+- **Inputs**: Field (label above, hint or error below, mono variant for keys and paths), Segmented (time ranges, view modes), Chip (filters with counts), Switch, Checkbox, Choice card (radio with a sentence), Menu (grouped, with provider marks and shortcuts), Composer (project, model and worker pickers, spend against limit, Send).
+- **Status**: Badge (neutral, or tinted state with an icon; delta pills green for good and red for bad whatever the direction), StatusDot (running, review, done, failed, idle, queued, always with a word), ProviderMark (hub-drawn glyph on its provider tint, 24px and 36px), Meter and step meter (turn amber past 80%).
+- **Layout**: SectionHeader (uppercase label plus hairline rule), StatCard (label, big number, delta, sparkline), DataTable (34px rows, mono right-aligned numbers, thin provider share bars), JobCard (state, title, workers, steps, branch, cost; review cards carry Merge and Diff), NavItem (sidebar rows, recent chats with live dots).
+- **Feedback**: Dialog (the question names the thing, buttons repeat the verb), Toast (one sentence, at most one action), Tooltip, EmptyState (fact plus next step), Message (owner bubble, mono tool steps, serif reply).
+- **Charts**: Sparkline, TokenBars (input above the baseline, output below), Heatmap, Timeline (agent Gantt with a now line), QuotaRing. Every chart has hover tooltips and a legend when it has two or more series; one y-axis only.
+- **Icons**: the hub's own set, 42 icons on a 24px grid, 1.6px stroke, round caps (`brand/icons/`), replacing Tabler. Provider glyphs in `brand/providers/` are drawn in the same style and are not vendor logos. 16px in navigation, 14px in buttons, 12 to 13px in dense rows, coloured with `currentColor`.
 
 ## Accessibility
-- AA contrast for every text pair (ratios above).
-- Visible focus ring on every interactive element; full keyboard use: Ctrl+N new chat, Ctrl+K switch chat, Enter send, Shift+Enter new line, Esc closes menus.
-- Status is never colour-only: dots come with a text label or tooltip.
+- AA contrast for every text pair in both themes; icons and control borders 3:1.
+- Visible focus ring (`shadow-focus`, `accent`) on every interactive element; full keyboard use: Ctrl+N new chat, Ctrl+K switch chat, Enter send, Shift+Enter new line, Esc closes menus.
+- Status is never colour-only: dots come with a word, badges with an icon, timeline segments with fill and outline.
 - Live log and job status use `aria-live="polite"`.
 
 ## Copy
-Sentence case, verb-first buttons ("Start job", "Save file", "Open job"), no "please", no exclamation marks. Errors say what happened and what to do. The UI never says "I"; only the assistant speaks in first person, in chat.
+Sentence case, verb-first buttons ("Run job", "Merge into main", "Delete worktree"), no "please", no exclamation marks. Name the thing ("Job #142 merged into hub/job-142"). Errors say what happened and what to do. Costs and tokens always carry units ("$3.10", "412k tok"). The UI never says "I"; only the orchestrator speaks in first person, in chat.
 
 ## Open
-- App icon: still the default Tauri icon; needs a real one.
-- Window chrome: native Windows title bar for now (decided in T-001); a custom title bar can come later.
+- Font bundling: Geist, Geist Mono and Newsreader as woff2 add about 300 KB to the installer; check idle RAM stays under the 200 MB release limit after the migration.
+- Window chrome: native Windows title bar for now (decided in T-001); a custom black title bar would match v2 better and can come later.
