@@ -11,7 +11,7 @@ The catalogue of Central Hub's base components (v2 "Telemetry", T-021). **Build 
 - **Inputs:** [Field](#field), [Toggle](#toggle), [Menu](#menu), [Composer](#composer)
 - **Status:** [Badge](#badge), [StatusDot](#statusdot), [ProviderMark](#providermark), [Meter](#meter)
 - **Layout:** [SectionHeader](#sectionheader), [StatCard](#statcard), [DataTable](#datatable), [JobCard](#jobcard), [NavItem](#navitem)
-- **Feedback:** [Dialog](#dialog), [Toast](#toast), [Tooltip](#tooltip), [EmptyState](#emptystate), [Message](#message)
+- **Feedback:** [Dialog](#dialog), [Toast](#toast), [Callout](#callout), [Tooltip](#tooltip), [EmptyState](#emptystate), [Message](#message)
 - **Charts:** [Sparkline](#sparkline), [TokenBars](#tokenbars), [Heatmap](#heatmap), [Timeline](#timeline), [QuotaRing](#quotaring)
 
 ## Actions
@@ -88,7 +88,9 @@ A labelled text input, with an optional hint or error below it.
 
 #### Props
 ```ts
-type FieldProps = { label: string; hint?: string; error?: string; mono?: boolean } & InputHTMLAttributes<HTMLInputElement>
+type FieldProps = { label: string; hint?: ReactNode; error?: string; mono?: boolean } & InputHTMLAttributes<HTMLInputElement>
+// Any other control (select, textarea, a row of controls): the render prop gets the id and ARIA wiring.
+type FormFieldProps = { label: string; hint?: ReactNode; error?: string; children: (control: { id: string; "aria-describedby"?: string; "aria-invalid"?: true }) => ReactNode }
 ```
 
 ### Toggle
@@ -122,7 +124,11 @@ Opens below its trigger on `--surface-overlay` with `--line-strong` border and `
 
 #### Props
 ```ts
-type MenuProps = { trigger: ReactNode; groups: { label?: string; items: { id: string; label: string; provider?: Provider; icon?: IconName; shortcut?: string; badge?: string; onSelect: () => void }[] }[]; placement?: "bottom" | "top" }
+// Renders in a portal and flips to stay on screen. The trigger spreads the props it is given.
+type MenuProps = { trigger: (props: MenuTriggerProps) => ReactNode; label: string; placement?: "bottom-start" | "bottom-end" | "top-start" | "top-end"; width?: number; onOpen?: () => void; children: ReactNode }
+// Children: MenuItem (checked makes it a radio item), MenuGroup, MenuSeparator, MenuNote.
+type MenuItemProps = { onSelect: () => void; icon?: IconName; provider?: Provider; checked?: boolean; hint?: ReactNode; description?: ReactNode; shortcut?: string; tone?: "default" | "danger"; disabled?: boolean; children: ReactNode }
+// A picker's trigger: <MenuButton trigger={props} icon="folder">acme-shop</MenuButton>
 ```
 
 ### Composer
@@ -312,7 +318,10 @@ A modal that asks the owner to confirm a step that cannot be undone, or to fill 
 
 #### Props
 ```ts
-type DialogProps = { open: boolean; title: string; tone?: "default" | "danger"; children: ReactNode; confirmLabel: string; cancelLabel: string; onConfirm: () => void; onCancel: () => void; busy?: boolean }
+// A form or any modal content; the footer holds its buttons, safe action first.
+type DialogProps = { open: boolean; onClose: () => void; title: string; description?: ReactNode; size?: "sm" | "md" | "lg"; footer?: ReactNode; onSubmit?: () => void; closeDisabled?: boolean; children?: ReactNode }
+// Confirming one step that cannot be undone.
+type ConfirmDialogProps = { open: boolean; title: string; tone?: "default" | "danger"; children?: ReactNode; confirmLabel: string; cancelLabel: string; onConfirm: () => void; onCancel: () => void; busy?: boolean }
 ```
 
 ### Toast
@@ -325,7 +334,20 @@ Icon in the state colour, one sentence that names the thing, and at most one act
 
 #### Props
 ```ts
-type ToastOptions = { tone: "success" | "danger" | "info"; message: ReactNode; action?: { label: string; onClick: () => void }; persistent?: boolean }  // toast.show(options)
+type ToastOptions = { tone: "success" | "danger" | "info"; message: ReactNode; action?: { label: string; onClick: () => void }; persistent?: boolean }
+// <ToastProvider> wraps the app once (src/main.tsx); then const toast = useToast(); toast.show(options).
+// A toast with an action stays 10 seconds, so Undo can be reached.
+```
+
+### Callout
+
+An inline notice inside a screen or dialog: a failed load, a skipped file, a limit reached, a built-in rule.
+
+`--danger-tint` or `--warning-tint` with the state colour for problems (announced with `role="alert"`); `--surface-card` with secondary text for success and info. A 14px icon first, one or two sentences. Use a Toast for something that happened in the background, and a Dialog for a decision.
+
+#### Props
+```ts
+type CalloutProps = { tone: "danger" | "warning" | "success" | "info"; icon?: IconName | null; className?: string; children: ReactNode }
 ```
 
 ### Tooltip
@@ -423,6 +445,7 @@ A Gantt of what each worker did during a job, with a "now" line.
 
 - One row per worker, with its provider dot and name. Segments by state: done solid `--text-muted`, running striped `--accent` (moving), review outlined `--warning`, failed outlined `--danger`. State is told by fill and outline as well as colour.
 - A dashed `--text` "now" line. Hovering a segment shows its task, duration and tokens.
+- Built for the Jobs screen as `src/jobs/JobTimeline.tsx`: a segment runs from the task's creation to its last update. The orchestrator's row shows one line for the whole job.
 
 #### Props
 ```ts
@@ -435,9 +458,9 @@ type TimelineProps = { rows: { id: string; label: string; provider: Provider; se
 
 A ring for a subscription quota or rate-limit window, with the percentage inside.
 
-6px stroke on a `--surface-raised` track, round cap, starting at 12 o'clock. `--text` by default, `--warning` from 80%, `--danger` at 100%. The label below names the plan and window ("Claude Max · 5h"). Use a Meter instead when the limit is money.
+6px stroke on a `--surface-raised` track, round cap, starting at 12 o'clock. The ring shows what is left: `--text` by default, `--warning` at 20% left or less, `--danger` when none is. The label below names the plan and window ("Claude Code 5h"), the detail when it resets. Use a Meter instead when the limit is money.
 
 #### Props
 ```ts
-type QuotaRingProps = { percent: number; label: string; size?: number }
+type QuotaRingProps = { percentLeft: number; label: string; detail?: string; size?: number }
 ```
