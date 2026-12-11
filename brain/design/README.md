@@ -29,6 +29,6 @@ Everything about how Central Hub looks and how UI is built. Start with **[UI-RUL
 
 Icons and charts: ![Icons and charts](mockups/09-icons-and-charts.png)
 
-Logo, "Orbit" (chosen from six concepts): ![Logo concepts](mockups/10-logo.png)
+Logo, "Orbit": ![Orbit logo](mockups/10-logo.png)
 
 The mockups use sample project names and data. An interactive version (design canvas and live design system) can be shared with the owner on request.
