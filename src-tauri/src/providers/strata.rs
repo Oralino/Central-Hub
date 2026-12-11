@@ -94,10 +94,12 @@ pub fn find_strata() -> Option<PathBuf> {
             return Some(hit);
         }
     }
+    // Strata Desktop ships its CLI as `control\bin\strata.cmd` (T-037), not as strata.exe.
     [
         PathBuf::from(r"H:\Strata\strata.exe"),
         PathBuf::from(r"H:\Strata\bin\strata.exe"),
         PathBuf::from(r"H:\Strata\strata.cmd"),
+        PathBuf::from(r"H:\Strata\control\bin\strata.cmd"),
     ]
     .into_iter()
     .find(|candidate| candidate.is_file())

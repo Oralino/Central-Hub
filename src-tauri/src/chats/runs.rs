@@ -482,7 +482,7 @@ pub fn local_sources(statuses: &[crate::providers::ProviderStatus]) -> Vec<Local
             "Strata",
             "local",
             if find("strata").is_some_and(|s| s.configured) {
-                "Strata isn't running.".into()
+                "Strata isn't serving a model. Start one in Strata.".into()
             } else {
                 "Strata isn't installed.".into()
             },
@@ -742,7 +742,10 @@ mod tests {
         assert_eq!(ids, ["ollama", "strata", "freellm", "anthropic", "openai"]);
         assert_eq!(s[0].models.len(), 2);
         assert!(s[0].note.is_none() && s[0].models[0].efforts.is_empty());
-        assert_eq!(s[1].note.as_deref(), Some("Strata isn't running."));
+        assert_eq!(
+            s[1].note.as_deref(),
+            Some("Strata isn't serving a model. Start one in Strata.")
+        );
         assert_eq!(s[2].note.as_deref(), Some("FreeLLMAPI has no models yet."));
         assert_eq!(s[3].models.len(), ANTHROPIC_API_MODELS.len());
         assert!(s[4].models.is_empty() && s[4].note.as_deref().unwrap().contains("No key"));
