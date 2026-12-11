@@ -500,3 +500,30 @@ fn claude_probe_gets_a_real_reading() {
     println!("probe took {:?}: {q:?}", start.elapsed());
     assert_eq!(q.status, QuotaStatus::Available);
 }
+
+/// Real `agy usage` output from agy 1.5.27 (2026-12-11): tab-separated, "Five Hour" spelled
+/// out, reset as a bare RFC 3339 column, and one row with no reset.
+#[test]
+fn parse_agy_usage_tab_rows_with_spelled_out_five_hour() {
+    let text = "Gemini Models\tWeekly Limit Remaining\t56%\t2026-12-17T00:15:41Z\n\
+Gemini Models\tFive Hour Limit Remaining\t100%\t2026-12-11T10:02:42Z\n\
+Claude and GPT models\tWeekly Limit Remaining\t50%\t2026-12-17T07:43:48Z\n\
+Claude and GPT models\tFive Hour Limit Remaining\t100%\n";
+    let q = parse_agy_usage(text, None);
+    assert_eq!(q.status, QuotaStatus::Available);
+    let gemini = &q.pools[0];
+    assert_eq!(gemini.five_hour_remaining_pct, Some(100.0));
+    assert_eq!(gemini.weekly_remaining_pct, Some(56.0));
+    assert_eq!(
+        gemini.five_hour_resets.as_deref(),
+        Some("2026-12-11T10:02:42Z")
+    );
+    assert_eq!(
+        gemini.weekly_resets.as_deref(),
+        Some("2026-12-17T00:15:41Z")
+    );
+    let other = &q.pools[1];
+    assert_eq!(other.five_hour_remaining_pct, Some(100.0));
+    assert_eq!(other.weekly_remaining_pct, Some(50.0));
+    assert_eq!(other.five_hour_resets, None);
+}

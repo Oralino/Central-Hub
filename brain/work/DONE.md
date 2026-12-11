@@ -23,3 +23,5 @@ Closed tickets and releases, newest first. Open work: [TASKS.md](TASKS.md).
 - 2026-12-09: [T-004 Check Ollama, Strata and Codex endpoints](tickets/done/T-004-provider-endpoints.md)
 - 2026-12-09: [T-003 Spike: how to drive Antigravity](tickets/done/T-003-antigravity-spike.md)
 - 2026-12-09: project setup (brain/, CLAUDE.md, README.md); no ticket.
+
+- [T-025 Antigravity 5-hour quota missing on the Usage tab](tickets/done/T-025-agy-five-hour-quota.md)

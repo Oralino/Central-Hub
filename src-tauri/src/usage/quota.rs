@@ -492,8 +492,11 @@ fn parse_text_pools(text: &str, gemini: &mut QuotaPool, claude_gpt: &mut QuotaPo
     }
 }
 
+/// agy 1.5.27 spells it out ("Five Hour Limit Remaining"); older output used "5-hour".
+const FIVE_HOUR_LABELS: [&str; 5] = ["5-hour", "5 hour", "5h", "five hour", "five-hour"];
+
 fn contains_5h_label(lower: &str) -> bool {
-    lower.contains("5-hour") || lower.contains("5 hour") || lower.contains("5h")
+    FIVE_HOUR_LABELS.iter().any(|k| lower.contains(k))
 }
 
 fn contains_weekly_label(lower: &str) -> bool {
@@ -504,7 +507,7 @@ fn contains_weekly_label(lower: &str) -> bool {
 }
 
 fn find_5h_pos(lower: &str) -> usize {
-    ["5-hour", "5 hour", "5h"]
+    FIVE_HOUR_LABELS
         .iter()
         .filter_map(|k| lower.find(k))
         .min()
@@ -548,11 +551,25 @@ fn extract_percentages(line: &str) -> Vec<f64> {
     out
 }
 
+/// The reset time of a quota line: text from "reset" on ("resets in 2h"), or else a bare
+/// RFC 3339 UTC column, as agy 1.5.27 prints tab-separated rows
+/// ("Gemini Models\tFive Hour Limit Remaining\t100%\t2026-12-11T10:02:42Z").
 fn extract_reset(line: &str) -> Option<String> {
     let lower = line.to_ascii_lowercase();
-    let idx = lower.find("reset")?;
-    let slice = line[idx..].trim_end_matches([')', ' ']);
-    (!slice.is_empty()).then(|| slice.to_string())
+    if let Some(idx) = lower.find("reset") {
+        let slice = line[idx..].trim_end_matches([')', ' ']);
+        return (!slice.is_empty()).then(|| slice.to_string());
+    }
+    line.split_whitespace()
+        .find(|t| {
+            let b = t.as_bytes();
+            b.len() >= 20
+                && b[..4].iter().all(u8::is_ascii_digit)
+                && b[4] == b'-'
+                && b[10] == b'T'
+                && t.ends_with('Z')
+        })
+        .map(str::to_string)
 }
 
 fn parse_json_pools(val: &serde_json::Value, gemini: &mut QuotaPool, claude_gpt: &mut QuotaPool) {
