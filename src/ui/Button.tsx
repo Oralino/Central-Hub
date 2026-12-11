@@ -1,8 +1,11 @@
 // Button (COMPONENTS.md "Button"): primary for the one action a region exists for, secondary,
 // ghost for rows and toolbars, danger for stop/delete. Never a blue fill: blue means running.
-import { forwardRef, type ButtonHTMLAttributes } from "react";
+// Hints show in a Tooltip, never the native title: `tooltip`, else `title`, else an icon-only
+// button's aria-label.
+import { forwardRef, type ButtonHTMLAttributes, type ReactNode } from "react";
 import { Icon, type IconName } from "./icons";
 import { Spinner } from "./Spinner";
+import { Tooltip } from "./Tooltip";
 
 export type ButtonVariant = "primary" | "secondary" | "ghost" | "danger";
 
@@ -13,6 +16,8 @@ export type ButtonProps = {
   iconOnly?: boolean;
   busy?: boolean;
   shortcut?: string;
+  /** Hint shown on hover and keyboard focus. */
+  tooltip?: ReactNode;
 } & ButtonHTMLAttributes<HTMLButtonElement>;
 
 const VARIANT: Record<ButtonVariant, string> = {
@@ -40,22 +45,38 @@ export function buttonClass({
 }
 
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
-  { variant = "secondary", size = "md", icon, iconOnly, busy, shortcut, className = "", children, type, ...rest },
+  {
+    variant = "secondary",
+    size = "md",
+    icon,
+    iconOnly,
+    busy,
+    shortcut,
+    tooltip,
+    title,
+    className = "",
+    children,
+    type,
+    ...rest
+  },
   ref,
 ) {
   const iconSize = size === "sm" ? 13 : 14;
+  const hint = tooltip ?? title ?? (iconOnly ? rest["aria-label"] : undefined);
   return (
-    <button
-      ref={ref}
-      type={type ?? "button"}
-      aria-busy={busy || undefined}
-      className={`${buttonClass({ variant, size, iconOnly })} ${className}`}
-      {...rest}
-    >
-      {busy ? <Spinner /> : icon ? <Icon name={icon} size={iconSize} className="shrink-0" /> : null}
-      {!iconOnly && children}
-      {shortcut && <Kbd>{shortcut}</Kbd>}
-    </button>
+    <Tooltip content={hint}>
+      <button
+        ref={ref}
+        type={type ?? "button"}
+        aria-busy={busy || undefined}
+        className={`${buttonClass({ variant, size, iconOnly })} ${className}`}
+        {...rest}
+      >
+        {busy ? <Spinner /> : icon ? <Icon name={icon} size={iconSize} className="shrink-0" /> : null}
+        {!iconOnly && children}
+        {shortcut && <Kbd>{shortcut}</Kbd>}
+      </button>
+    </Tooltip>
   );
 });
 
