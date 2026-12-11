@@ -1,5 +1,6 @@
 // In-memory mock for browser preview (npm run dev). Real usage data comes from Rust.
-import type { ProviderQuota, ProviderUsageSummary, TokenTotals, UsagePeriod, UsageSummary } from "./api";
+import type { ProviderQuota, ProviderUsageSummary, TokenTotals, UsageBucket, UsagePeriod, UsageSummary } from "./api";
+import { todayStartMs } from "./api";
 
 const MOCK_PROVIDERS: Record<UsagePeriod, ProviderUsageSummary[]> = {
   today: [
@@ -359,4 +360,27 @@ export async function getProviderQuotas(): Promise<ProviderQuota[]> {
 export async function checkClaudeQuota(): Promise<ProviderQuota> {
   const claude = MOCK_QUOTAS[0];
   return { ...claude, pools: claude.pools.map((p) => ({ ...p })), asOfMs: Date.now() };
+}
+
+const QUARTER_MS = 15 * 60 * 1000;
+const PERIOD_DAYS: Record<UsagePeriod, number> = { today: 0, week: 7, month: 30, all: 75 };
+
+/** Busy weekday afternoons and evenings, quiet nights, a lighter weekend; repeatable. */
+export async function getUsageSeries(period: UsagePeriod): Promise<UsageBucket[]> {
+  const now = Date.now();
+  const since = period === "today" ? todayStartMs() : now - PERIOD_DAYS[period] * 86_400_000;
+  const out: UsageBucket[] = [];
+  for (let t = Math.ceil(since / QUARTER_MS) * QUARTER_MS; t <= now; t += QUARTER_MS) {
+    const d = new Date(t);
+    const hour = d.getHours();
+    const weekend = d.getDay() === 0 || d.getDay() === 6;
+    const seed = Math.sin(t / QUARTER_MS) * 10_000;
+    const noise = seed - Math.floor(seed);
+    const busy = hour >= 9 && hour <= 23 ? (hour >= 14 && hour <= 20 ? 1 : 0.45) : 0.04;
+    const chance = busy * (weekend ? 0.5 : 1);
+    if (noise > chance) continue;
+    const input = Math.round(40_000 + noise * 260_000 * busy);
+    out.push({ startMs: t, inputTokens: input, outputTokens: Math.round(input * (0.03 + noise * 0.05)) });
+  }
+  return out;
 }
