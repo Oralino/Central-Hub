@@ -14,6 +14,10 @@ import {
   type LiveItem,
 } from "../chats/liveRuns";
 import { FolderPicker, NewChatControls, useNewChatPicks } from "./NewChatControls";
+import { localModelOf, type LocalModel } from "./ThisComputerCard";
+import { api as strataApi } from "../strata/client";
+import { api as systemApi } from "../system/client";
+import { openStrataLoad, setOllamaLoaded } from "../system/localLoad";
 import { HomeOverview } from "../home/HomeOverview";
 import ChatJobCard from "../jobs/ChatJobCard";
 import StartJobDialog, { type RosterPresetOption } from "../jobs/StartJobDialog";
@@ -187,23 +191,66 @@ export default function ChatView({
   const folderName = chat?.folder?.split("\\").filter(Boolean).pop();
   const toolName = chat ? TOOL_NAME[chat.tool] : "";
 
-  const send = () => {
-    if (!chat || running || !draft.trim()) return;
-    void sendMessage(chat, draft, mode);
-    setDraft("");
+  /**
+   * T-041: before a message goes to a model on this PC. Ollama: if it isn't in memory, start
+   * loading it so the card's switch shows the progress, and send (the reply waits for the
+   * load). Strata: if it isn't serving, open its Load form and keep the message; false means
+   * don't send yet.
+   */
+  const readyToSend = async (local: LocalModel | null): Promise<boolean> => {
+    if (local?.source === "strata") {
+      // If the runs can't be read, send anyway: start_chat refuses a model Strata isn't serving.
+      const runs = await strataApi.strataRuns().catch(() => null);
+      if (!runs || runs.some((r) => r.id === local.model && r.state === "ready")) return true;
+      openStrataLoad(local.model);
+      setNote("Load the model first. Your message stays here; send it once the model is loaded.");
+      return false;
+    }
+    if (local?.source === "ollama") {
+      const loaded = await systemApi.ollamaLoaded(local.model).catch(() => null);
+      if (loaded === false) {
+        const model = local.model;
+        void setOllamaLoaded(model, true).catch((e: unknown) =>
+          setNote(`Ollama couldn't load ${model}: ${e instanceof Error ? e.message : String(e)}`),
+        );
+      }
+    }
+    return true;
   };
 
-  const start = () => {
+  // Set while Send checks the model, so a second Enter can't send the same message twice.
+  const sendingRef = useRef(false);
+  /** Sends `text` once the model is ready; clears the box only if it still holds that text. */
+  const sendChecked = async (local: LocalModel | null, go: (text: string) => void) => {
+    if (sendingRef.current) return;
+    sendingRef.current = true;
+    const text = draft;
+    try {
+      if (!(await readyToSend(local))) return;
+      setNote(null);
+      go(text);
+      setDraft((d) => (d === text ? "" : d));
+    } finally {
+      sendingRef.current = false;
+    }
+  };
+
+  const send = async () => {
+    if (!chat || running || !draft.trim()) return;
+    await sendChecked(localModelOf(chat.via), (text) => void sendMessage(chat, text, mode));
+  };
+
+  const start = async () => {
     if (running || !draft.trim()) return;
     const { picks, family, effort } = newChat;
     if (!family) return setNote("Pick a model first.");
     const { source, engine } = newChat;
-    setNote(null);
     const local = source && engine ? { source: source.id, engine } : null;
-    const key = startNewChat(picks.tool, picks.model, local ? null : effort, picks.folder, draft, mode, local);
-    pendingKeyRef.current = key;
-    setPendingKey(key);
-    setDraft("");
+    await sendChecked(source ? { source: source.id, model: picks.model } : null, (text) => {
+      const key = startNewChat(picks.tool, picks.model, local ? null : effort, picks.folder, text, mode, local);
+      pendingKeyRef.current = key;
+      setPendingKey(key);
+    });
   };
   const stopKey = chat ?? pendingKey;
 
@@ -322,12 +369,14 @@ export default function ChatView({
             <textarea
               rows={2}
               value={draft}
-              onChange={(e) => setDraft(e.target.value)}
+              onChange={(e) => {
+                setDraft(e.target.value);
+                setNote(null);
+              }}
               onKeyDown={(e) => {
                 if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                   e.preventDefault();
-                  if (chat) send();
-                  else start();
+                  void (chat ? send() : start());
                 }
               }}
               placeholder={chat ? `Reply in this ${toolName} chat` : "Reply to your assistant"}
@@ -382,7 +431,7 @@ export default function ChatView({
                   aria-label="Send"
                   title="Send (Enter)"
                   disabled={!draft.trim()}
-                  onClick={chat ? send : start}
+                  onClick={() => void (chat ? send() : start())}
                 />
               )}
             </div>

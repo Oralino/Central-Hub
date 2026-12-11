@@ -291,6 +291,21 @@ pub fn check_plan(raw: &str) -> Result<(), String> {
     let gb = d.get("gb").and_then(Value::as_f64).unwrap_or(f64::MAX);
     let missing = d.get("engine_missing").and_then(Value::as_bool) != Some(false);
     let usable = d.get("engine_usable").and_then(Value::as_bool) == Some(true);
+    // Only the picture reader is missing: say the one-click way out (T-041).
+    let parts = d.get("parts").and_then(Value::as_array);
+    if !missing
+        && usable
+        && gb > 0.0
+        && parts.is_some_and(|p| {
+            !p.is_empty()
+                && p.iter()
+                    .all(|x| x.get("kind").and_then(Value::as_str) == Some("mmproj"))
+        })
+    {
+        return Err(format!(
+            "Read pictures needs the picture reader ({gb:.1} GB), which isn't downloaded. Turn off Read pictures, or get it in Strata first."
+        ));
+    }
     if gb > 0.0 || missing || !usable {
         let text = d.get("text").and_then(Value::as_str).unwrap_or("");
         return Err(format!(
@@ -1108,6 +1123,16 @@ mod tests {
             check_plan(r#"{"ok": false, "error": "No such model"}"#),
             Err("No such model".into())
         );
+    }
+
+    #[test]
+    fn missing_picture_reader_says_turn_off_read_pictures() {
+        let raw = r#"{"ok": true, "plan": {"download": {"gb": 0.9, "parts": [{"kind": "mmproj", "label": "the picture reader", "gb": 0.9}], "engine_missing": false, "engine_usable": true, "text": "About 0.9 GB to download"}}}"#;
+        let e = check_plan(raw).unwrap_err();
+        assert!(e.starts_with("Read pictures needs the picture reader (0.9 GB)"));
+        assert!(e.contains("Turn off Read pictures"));
+        let model = raw.replace("\"kind\": \"mmproj\"", "\"kind\": \"model\"");
+        assert!(check_plan(&model).unwrap_err().contains("never does"));
     }
 
     #[test]

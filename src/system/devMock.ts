@@ -23,3 +23,17 @@ export const modelMemoryNeed = (source: string, model: string): Promise<ModelNee
         ? { bytes: model.startsWith("qwen38") ? 17_200_000_000 : 4_920_000_000, scope: "graphics" }
         : null,
   );
+
+/** T-041: one model in memory at a time; a load takes 4 s, an unload 1 s. */
+let inMemory: string | null = null;
+export const ollamaLoaded = (model: string): Promise<boolean | null> => Promise.resolve(inMemory === model);
+export const ollamaSetLoaded = (model: string, loaded: boolean): Promise<void> =>
+  new Promise((done) =>
+    setTimeout(
+      () => {
+        inMemory = loaded ? model : inMemory === model ? null : inMemory;
+        done();
+      },
+      loaded ? 4000 : 1000,
+    ),
+  );

@@ -33,12 +33,6 @@ type Placement = "bottom-start" | "bottom-end" | "top-start" | "top-end";
 /** `relayout` re-places the open menu after its content changed height (a group folded). */
 const MenuContext = createContext<{ close: () => void; relayout: () => void } | null>(null);
 
-/** Lets content inside a menu close it, such as a button that opens a Dialog (T-038). */
-export function useMenuClose(): () => void {
-  const menu = useContext(MenuContext);
-  return () => menu?.close();
-}
-
 const GAP = 6;
 const EDGE = 8;
 const ITEM_SELECTOR = '[role^="menuitem"]:not([aria-disabled="true"])';
