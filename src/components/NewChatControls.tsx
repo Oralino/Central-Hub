@@ -1,10 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../chats/client";
 import type { ChatTool, Effort, Engine, LocalSourceId, ModelCatalog, ModelFamily } from "../chats/api";
-import { Menu, MenuButton, MenuGroup, MenuItem, MenuNote, MenuSeparator, useMenuClose } from "../ui";
-import { StrataLoadDialog } from "../strata/StrataLoadDialog";
-import { StrataRows } from "../strata/StrataRows";
-import { useStrata } from "../strata/useStrata";
+import { Menu, MenuButton, MenuGroup, MenuItem, MenuNote, MenuSeparator } from "../ui";
+import { api as strataApi } from "../strata/client";
 
 // New-chat pickers (T-011, mockup approved 2026-12-10): model grouped by how it's paid
 // for, thinking level, and folder. Used by ChatView's composer when no chat is open; the
@@ -63,6 +61,39 @@ function loadCatalog() {
   return catalogCache;
 }
 
+/** Strata's installed model ids, read once per session and again on each menu open (T-041). */
+let strataCache: Promise<string[]> | null = null;
+function loadStrataInstalled(fresh = false) {
+  if (fresh || !strataCache) {
+    strataCache = strataApi
+      .strataModels()
+      .then((models) => models.map((m) => m.id))
+      .catch(() => {
+        strataCache = null;
+        return [];
+      });
+  }
+  return strataCache;
+}
+
+/**
+ * The catalog with Strata's installed models listed under Strata like Ollama's, served or not
+ * (T-041, owner request): a model that isn't loaded is loaded from the This computer card's
+ * switch, or Send opens its Load form. Pure, so it can be tested.
+ */
+export function withStrataInstalled(c: ModelCatalog | null, installed: string[]): ModelCatalog | null {
+  if (!c || installed.length === 0) return c;
+  return {
+    ...c,
+    local: c.local.map((s) => {
+      if (s.id !== "strata") return s;
+      const extra = installed.filter((id) => !s.models.some((m) => m.id === id));
+      const models = [...s.models, ...extra.map((id) => ({ id, label: id, efforts: [] }))];
+      return { ...s, models, note: null, engines: s.engines.length > 0 ? s.engines : ["claudeCode", "plain"] };
+    }),
+  };
+}
+
 function savedPicks(): Partial<NewChatPicks> {
   try {
     const parsed: unknown = JSON.parse(localStorage.getItem(PICKS_KEY) ?? "{}");
@@ -74,7 +105,9 @@ function savedPicks(): Partial<NewChatPicks> {
 
 /** Picks state plus the catalog; the folder defaults to the project the owner was last in. */
 export function useNewChatPicks(defaultFolder: string | null) {
-  const [catalog, setCatalog] = useState<ModelCatalog | null>(null);
+  const [served, setCatalog] = useState<ModelCatalog | null>(null);
+  const [strataInstalled, setStrataInstalled] = useState<string[]>([]);
+  const catalog = useMemo(() => withStrataInstalled(served, strataInstalled), [served, strataInstalled]);
   const [catalogError, setCatalogError] = useState<string | null>(null);
   const [picks, setPicksState] = useState<NewChatPicks>(() => {
     const s = savedPicks();
@@ -111,6 +144,10 @@ export function useNewChatPicks(defaultFolder: string | null) {
     };
   }, []);
   useEffect(() => reloadCatalog(), [reloadCatalog]);
+  const reloadStrata = useCallback((fresh = false) => {
+    void loadStrataInstalled(fresh).then(setStrataInstalled);
+  }, []);
+  useEffect(() => reloadStrata(), [reloadStrata]);
   const setPicks = useCallback((next: NewChatPicks | ((prev: NewChatPicks) => NewChatPicks)) => {
     setPicksState((prev) => {
       const value = typeof next === "function" ? next(prev) : next;
@@ -138,7 +175,7 @@ export function useNewChatPicks(defaultFolder: string | null) {
   // No engine (so no Engine picker, and the permission picker stays) until the model is listed.
   const engine: Engine | null =
     source && family ? (source.engines.includes(picks.engine) ? picks.engine : (source.engines[0] ?? null)) : null;
-  return { catalog, catalogError, reloadCatalog, picks, setPicks, family, effort, source, engine };
+  return { catalog, catalogError, reloadCatalog, reloadStrata, picks, setPicks, family, effort, source, engine };
 }
 
 /** Closest effort the family offers: the same one, else medium, else its first. */
@@ -180,6 +217,7 @@ export function NewChatControls({
   catalog,
   catalogError,
   reloadCatalog,
+  reloadStrata,
   picks,
   setPicks,
   family,
@@ -187,13 +225,6 @@ export function NewChatControls({
   source,
   engine,
 }: ReturnType<typeof useNewChatPicks>) {
-  // Strata's installed models and their runs live here, not in the menu, which unmounts when
-  // it closes (T-038). A model turning ready re-reads the catalog so it becomes pickable.
-  const strata = useStrata(() => {
-    catalogCache = null;
-    reloadCatalog();
-  });
-  const [loadFor, setLoadFor] = useState<string | null>(null);
   const modelLabel = family
     ? !picks.source && picks.tool === "antigravity" && family.id.startsWith("claude")
       ? `${family.label} · Antigravity`
@@ -223,7 +254,7 @@ export function NewChatControls({
         width={288}
         onOpen={() => {
           if (!catalog || catalog.antigravityError || localStale(catalog)) reloadCatalog();
-          strata.refresh();
+          reloadStrata(true);
         }}
         trigger={(trigger) => (
           <MenuButton trigger={trigger} icon="sparkle" aria-label={`Model: ${modelLabel}`}>
@@ -280,9 +311,7 @@ export function NewChatControls({
             >
               {catalog.local.map((s) => (
                 <div key={s.id} role="group" aria-label={s.label}>
-                  <MenuNote>
-                    {s.note && !(s.id === "strata" && strata.models.length > 0) ? `${s.label}: ${s.note}` : s.label}
-                  </MenuNote>
+                  <MenuNote>{s.note ? `${s.label}: ${s.note}` : s.label}</MenuNote>
                   {s.models.map((f) => (
                     <MenuItem
                       key={f.id}
@@ -293,9 +322,6 @@ export function NewChatControls({
                       {f.label}
                     </MenuItem>
                   ))}
-                  {s.id === "strata" && (
-                    <StartRows strata={strata} served={s.models} onStart={(id) => setLoadFor(id)} />
-                  )}
                 </div>
               ))}
             </MenuGroup>
@@ -304,7 +330,6 @@ export function NewChatControls({
           <MenuNote>{catalogError ?? "Reading the model list…"}</MenuNote>
         )}
       </Menu>
-      {loadFor && <StrataLoadDialog models={strata.models} initialId={loadFor} onClose={() => setLoadFor(null)} />}
       {source && engine && (
         <Menu
           label="Engine"
@@ -358,31 +383,6 @@ export function NewChatControls({
         </Menu>
       )}
     </>
-  );
-}
-
-/** The Strata rows inside the menu; Start closes the menu first, so only the dialog floats. */
-function StartRows({
-  strata,
-  served,
-  onStart,
-}: {
-  strata: ReturnType<typeof useStrata>;
-  served: ModelFamily[];
-  onStart: (id: string) => void;
-}) {
-  const closeMenu = useMenuClose();
-  return (
-    <StrataRows
-      models={strata.models}
-      runs={strata.runs}
-      served={served}
-      idleMinutes={strata.idleMinutes}
-      onStart={(id) => {
-        closeMenu();
-        onStart(id);
-      }}
-    />
   );
 }
 

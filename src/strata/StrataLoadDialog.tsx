@@ -4,6 +4,7 @@ import type { MemorySnapshot } from "../system/api";
 import { Badge, Button, Callout, Checkbox, Dialog, FormField, Icon, Segmented, inputClass } from "../ui";
 import type { StrataContext, StrataDrafting, StrataModel } from "./api";
 import { api } from "./client";
+import { strataChanged } from "../system/localLoad";
 
 const CONTEXTS: { value: StrataContext; label: string }[] = [
   { value: "32k", label: "32K" },
@@ -94,6 +95,7 @@ export function StrataLoadDialog({
         vision: model.images && vision,
         leaveRoom,
       });
+      strataChanged();
       onClose();
     } catch (e) {
       setError(typeof e === "string" ? e : e instanceof Error ? e.message : "Couldn't start the model.");

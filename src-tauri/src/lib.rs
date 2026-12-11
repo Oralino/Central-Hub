@@ -132,6 +132,8 @@ pub fn run() {
             providers::provider_statuses,
             system::system_memory,
             system::model_memory_need,
+            system::ollama_loaded,
+            system::ollama_set_loaded,
             providers::strata_runtime::strata_models,
             providers::strata_runtime::strata_runs,
             providers::strata_runtime::strata_load,

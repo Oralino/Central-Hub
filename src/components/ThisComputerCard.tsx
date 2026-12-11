@@ -1,8 +1,11 @@
 import { useEffect, useState } from "react";
 import type { LocalSourceId } from "../chats/api";
+import type { StrataRun } from "../strata/api";
+import { api as strataApi } from "../strata/client";
 import type { MemorySnapshot, ModelNeed } from "../system/api";
 import { api } from "../system/client";
-import { Card, Meter } from "../ui";
+import { STRATA_CHANGED_EVENT, openStrataLoad, setOllamaLoaded, useOllamaPhase } from "../system/localLoad";
+import { Card, Meter, Toggle, useToast } from "../ui";
 
 /** A model that runs on this PC, picked in the new-chat picker or behind an open chat. */
 export interface LocalModel {
@@ -37,7 +40,10 @@ export function ThisComputerCard({ local }: { local: LocalModel }) {
   return (
     <Card role="region" className="flex flex-col gap-3 p-4" aria-label="This computer">
       <div className="flex flex-col gap-1">
-        <h2 className="text-title text-text">This computer</h2>
+        <div className="flex items-center gap-2">
+          <h2 className="flex-1 text-title whitespace-nowrap text-text">This computer</h2>
+          <LoadSwitch local={local} />
+        </div>
         <p className="text-[12px] text-text-tertiary">
           {memory === null
             ? failed
@@ -72,6 +78,146 @@ export function ThisComputerCard({ local }: { local: LocalModel }) {
       )}
     </Card>
   );
+}
+
+const clock = (ms: number) => {
+  const sec = Math.max(0, Math.floor(ms / 1000));
+  return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`;
+};
+
+/**
+ * The picked model's Load switch on the card's title row (T-041, owner mockup 2026-12-11),
+ * always with its state in words beside it: grey "Not loaded", accent blue "Loading m:ss" (or
+ * "Unloading") while it changes, green "Loaded". Ollama loads and unloads here (`localLoad`, so a load Send started shows too);
+ * Strata opens its Load form on and stops on off, and leaves a model started in the Strata app
+ * alone. Reads the state every 2 s while shown.
+ */
+function LoadSwitch({ local }: { local: LocalModel }) {
+  const toast = useToast();
+  const state = useLoadedState(local);
+  const ollamaPhase = useOllamaPhase(local.source === "ollama" ? local.model : "");
+  const strataRun = state.strataRun;
+  const busy =
+    local.source === "ollama"
+      ? ollamaPhase
+      : strataRun && ["preparing", "starting", "stopping"].includes(strataRun.state)
+        ? { kind: strataRun.state === "stopping" ? "unloading" : "loading", since: strataRun.startedMs }
+        : null;
+  const [now, setNow] = useState(() => Date.now());
+  const ticking = busy !== null;
+  useEffect(() => {
+    if (!ticking) return;
+    setNow(Date.now());
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [ticking]);
+
+  if (state.loaded === null && !busy) return null;
+  const loaded = busy ? busy.kind === "loading" : state.loaded === true;
+  const external = local.source === "strata" && strataRun?.state === "ready" && !strataRun.byHub;
+  const toggle = (on: boolean) => {
+    if (local.source === "ollama") {
+      setOllamaLoaded(local.model, on)
+        .then(state.recheck)
+        .catch((e: unknown) => toast.show({ tone: "danger", message: e instanceof Error ? e.message : String(e) }));
+    } else if (on) {
+      openStrataLoad(local.model);
+    } else {
+      strataApi
+        .strataStop(local.model)
+        .catch((e: unknown) => toast.show({ tone: "danger", message: e instanceof Error ? e.message : String(e) }));
+    }
+  };
+  return (
+    <>
+      {/* Always a word beside the switch, so "Not loaded" says there's a step before chatting.
+        The panel is about 225 px inside: no spinner (the blue switch shows it's busy), and an
+        unload, about a second, shows no timer; truncates rather than wrap the title. */}
+      <span
+        className={`min-w-0 truncate text-[12px] whitespace-nowrap tabular-nums ${
+          busy ? "text-accent" : loaded ? "text-success" : "text-text-muted"
+        }`}
+      >
+        {busy
+          ? busy.kind === "loading"
+            ? `Loading ${clock(now - busy.since)}`
+            : "Unloading…"
+          : external
+            ? "Started in Strata"
+            : loaded
+              ? "Loaded"
+              : "Not loaded"}
+      </span>
+      <Toggle
+        status
+        busy={busy !== null}
+        checked={loaded}
+        disabled={external}
+        onChange={toggle}
+        aria-label={`${loaded ? "Unload" : "Load"} ${local.model}`}
+        title={external ? "Started in Strata. The hub won't stop it." : `${loaded ? "Unload" : "Load"} ${local.model}`}
+      />
+    </>
+  );
+}
+
+/** Whether the model is in memory now: Ollama's `/api/ps`, or Strata's runs (ready, or the
+ * run in progress). `loaded` is null until the first answer and when Ollama doesn't answer. */
+function useLoadedState({ source, model }: LocalModel): {
+  loaded: boolean | null;
+  strataRun: StrataRun | null;
+  recheck: () => void;
+} {
+  const [loaded, setLoaded] = useState<{ key: string; value: boolean | null } | null>(null);
+  const [run, setRunFor] = useState<{ key: string; value: StrataRun | null } | null>(null);
+  const [tick, setTick] = useState(0);
+  const key = `${source}:${model}`;
+  useEffect(() => {
+    let alive = true;
+    const setRun = (value: StrataRun | null) => setRunFor({ key, value });
+    const ask = () => {
+      if (document.visibilityState !== "visible") return;
+      if (source === "ollama") {
+        // A failed poll keeps the last answer, so the switch doesn't flicker away.
+        api
+          .ollamaLoaded(model)
+          .then((value) => alive && value !== null && setLoaded({ key, value }))
+          .catch(() => undefined);
+      } else {
+        strataApi
+          .strataRuns()
+          .then((runs) => {
+            if (!alive) return;
+            const r = runs.find((x) => x.id === model) ?? null;
+            setRun(r);
+            setLoaded({ key, value: r?.state === "ready" });
+          })
+          .catch(() => undefined);
+      }
+    };
+    ask();
+    const t = setInterval(ask, POLL_MS);
+    window.addEventListener(STRATA_CHANGED_EVENT, ask);
+    const off =
+      source === "strata"
+        ? strataApi.onStrataRun((r) => {
+            if (!alive || r.id !== model) return;
+            setRun(r.state === "stopped" ? null : r);
+            setLoaded({ key, value: r.state === "ready" });
+          })
+        : null;
+    return () => {
+      alive = false;
+      clearInterval(t);
+      window.removeEventListener(STRATA_CHANGED_EVENT, ask);
+      void off?.then((u) => u());
+    };
+  }, [key, source, model, tick]);
+  return {
+    loaded: loaded?.key === key ? loaded.value : null,
+    strataRun: source === "strata" && run?.key === key ? run.value : null,
+    recheck: () => setTick((n) => n + 1),
+  };
 }
 
 function FreeRow({ label, freeMb, totalMb }: { label: string; freeMb: number; totalMb: number }) {

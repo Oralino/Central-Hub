@@ -162,6 +162,31 @@ pub fn model_memory_need(source: String, model: String) -> Option<ModelNeed> {
     }
 }
 
+/// Tauri command (T-041): whether Ollama has `model` in memory now, or `None` when Ollama
+/// didn't answer. Polled with `system_memory` by `ThisComputerCard` for its Load switch.
+#[tauri::command(async)]
+pub fn ollama_loaded(model: String) -> Option<bool> {
+    if !crate::chats::runs::valid_model(&model) {
+        return None;
+    }
+    ollama::is_loaded(ollama::DEFAULT_BASE_URL, &model, Duration::from_millis(800)).ok()
+}
+
+/// Tauri command (T-041): loads or unloads `model` in Ollama for the card's Load switch and
+/// returns once done. A load reads the whole model into memory, so it may take a minute.
+#[tauri::command(async)]
+pub fn ollama_set_loaded(model: String, loaded: bool) -> Result<(), String> {
+    if !crate::chats::runs::valid_model(&model) {
+        return Err("This model name isn't one the hub can send to Ollama.".into());
+    }
+    ollama::set_loaded(
+        ollama::DEFAULT_BASE_URL,
+        &model,
+        loaded,
+        Duration::from_secs(300),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

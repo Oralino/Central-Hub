@@ -4,6 +4,7 @@ import { useSidebarWidth } from "./components/SidebarResizer";
 import ChatView from "./components/ChatView";
 import ContextPanel, { ChatContext } from "./components/ContextPanel";
 import { ON_THIS_PC, ThisComputerCard, localModelOf, type LocalModel } from "./components/ThisComputerCard";
+import { StrataLoadHost } from "./strata/StrataLoadHost";
 import { HomeSidePanel } from "./home/HomeSidePanel";
 import ExtensionsView from "./extensions/ExtensionsView";
 import JobsView, { type JobFocusRequest, type JobLimitConfig } from "./jobs/JobsView";
@@ -203,6 +204,8 @@ export default function App() {
                 setJobFocus({ id: startedJob.id, seq: ++jobFocusSeq.current, job: startedJob, focus: false });
               }}
             />
+            {/* Strata's Load form, opened by the card's switch or by Send (T-041). */}
+            <StrataLoadHost />
             <ContextPanel>
               {thisPcModel && <ThisComputerCard local={thisPcModel} />}
               {chat ? (

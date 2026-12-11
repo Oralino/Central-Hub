@@ -64,11 +64,36 @@ def prepare(args):
     sys.exit(main(args))
 
 
+def hand_over():
+    """Runs this helper again in a newer Control that `strata update` installed, as `strata.py`
+    itself does (strata_cli.handover): the Terminal at the given folder may be older than the
+    Control Strata now runs, and the run config must come from the one that starts it."""
+    try:
+        import os
+        import subprocess
+
+        import strata_cli
+        from strata_cli import handover
+    except ImportError:
+        return  # an older Strata without hand-over: run as is
+    if os.environ.get(handover.ENV_GUARD):
+        return  # already the Control it handed over to
+    try:
+        folder, _version, _problem = handover.find_target(strata_cli.version())
+    except Exception:  # noqa: BLE001 - never the reason the helper fails
+        return
+    if folder is None:
+        return
+    command = [str(handover.bundled_python(folder)), "-E", "-s", "-X", "utf8", __file__, str(folder), *sys.argv[2:]]
+    sys.exit(subprocess.call(command, env=handover._child_env(os.environ)))
+
+
 def entry():
     if len(sys.argv) < 3:
         print("usage: strata_hub.py <control dir> models | prepare launch ...", file=sys.stderr)
         sys.exit(2)
     sys.path.insert(0, sys.argv[1])
+    hand_over()
     command = sys.argv[2]
     if command == "models":
         models()

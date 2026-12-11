@@ -29,3 +29,8 @@ export const systemMemory = () => invoke<MemorySnapshot>("system_memory");
 /** Null when the need isn't known (another source, a model that isn't installed). */
 export const modelMemoryNeed = (source: string, model: string) =>
   invoke<ModelNeed | null>("model_memory_need", { source, model });
+
+/** T-041: whether Ollama has the model in memory now; null when Ollama didn't answer. */
+export const ollamaLoaded = (model: string) => invoke<boolean | null>("ollama_loaded", { model });
+/** T-041: loads or unloads the model in Ollama; resolves once done. */
+export const ollamaSetLoaded = (model: string, loaded: boolean) => invoke<void>("ollama_set_loaded", { model, loaded });

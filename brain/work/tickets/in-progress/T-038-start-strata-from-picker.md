@@ -58,6 +58,8 @@ Today the owner has to load a model in the Strata window before the hub can use 
   - *Test leftovers:* the profile `launch-hub-qwen4-35b` and `Strata\launch\hub-qwen4-35b.*` now exist from the tests. The hub reuses that name, so they aren't stray.
 - **Open questions for the build:** the exact JSON shapes of `runtime start/status --json` (read them on this PC before coding), and how long the 35B model takes to load (the timeout and the "Starting" text).
 
+- **Changed by the owner (2026-12-11, T-041):** the picker's Start buttons are replaced. Installed Strata models are plain picker items like Ollama's, and loading goes through the This computer card's switch, or through Send on a model that isn't loaded. Both open this Load form. See [T-041](T-041-load-switch-this-computer.md).
+
 ## Changes
 - Branch `feat/T-038-strata-start` (not pushed yet).
 - `src-tauri/src/providers/strata_hub.py` (new): the helper the hub writes to `<app data>/strata_hub.py` and runs with Strata's Python (`-E -s -X utf8`; not `-I`, which drops `strata.py`'s folder from the import path). `models` (installed catalog rows) and `prepare launch ...` (Runner.run with `start=False`); exit 90 when Strata changed that code.
