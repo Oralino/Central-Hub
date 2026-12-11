@@ -2,6 +2,9 @@
 
 Closed tickets and releases, newest first. Open work: [TASKS.md](TASKS.md).
 
+- 2026-12-11: [T-041 Load and unload local models from the This computer card](tickets/done/T-041-load-switch-this-computer.md), PR #23
+- 2026-12-11: [T-038 Start and stop Strata models from the hub](tickets/done/T-038-start-strata-from-picker.md), PR #21
+- 2026-12-11: [T-039 "This computer" memory card beside the chat](tickets/done/T-039-this-computer-panel.md), PR #21
 - 2026-12-11: [T-035 Chat engine "Plain chat" with hub-owned history](tickets/done/T-035-chat-engine-plain-chat.md), PR #19
 - 2026-12-11: [T-034 Chat engine "Claude Code tools" on local and API models](tickets/done/T-034-chat-engine-claude-code-tools.md), PR #19
 - 2026-12-11: [T-033 Local · API models in the new-chat picker](tickets/done/T-033-local-api-model-picker.md), PR #19

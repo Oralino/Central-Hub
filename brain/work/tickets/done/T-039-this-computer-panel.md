@@ -1,8 +1,8 @@
 # T-039: "This computer" memory card beside the chat
 
 - **Type:** feature
-- **Status:** in progress
-- **Opened:** 2026-12-11 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-11 · **Closed:** 2026-12-11
 - **GitHub Issue:** -
 
 ## Summary
@@ -27,6 +27,7 @@ The owner asked for something like Strata's "This computer" window near the chat
 - **Cost:** no polling while hidden or minimized, and no background thread in the core.
 
 ## Changes
+- **Merged:** PR [#21](https://github.com/Oralino/Central-Hub/pull/21), merged 2026-12-11 as `3e0b6be`. Commit: `0d3e96b` feat: show this computer's free memory beside local model chats (T-039). The Load switch on this card came with T-041 (PR #23).
 - Branch `feat/T-039-this-computer`.
 - `src-tauri/src/system.rs` (new): `parse_nvidia_smi`, `read_ram`, the `system_memory` and `model_memory_need` commands, and tests.
 - `src-tauri/src/providers/process.rs`: `run_collect`, lifted from `strata::read_connect`, which now calls it. T-038's Strata commands will use it too.

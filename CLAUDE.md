@@ -27,10 +27,11 @@ Run from the repo root unless noted.
 | `brain/design/UI-RULES.md`, `COMPONENTS.md`, `IMPLEMENTATION.md`, `UI-REVIEW-CHECKLIST.md` | rules for writing UI, component catalogue, how v2 is built, UI PR checklist | lead, with DESIGN.md |
 | `brain/design/brand/` | brand book, tokens (JSON source, generated CSS), logo, icons, provider logos | design-advisor drafts, owner approves |
 | `brain/engineering/ARCHITECTURE.md` | stack, modules, adapters, data flow, limits | lead |
-| `brain/engineering/WALKTHROUGH.md` | how to explain the code, decisions per component | lead, when tickets close |
 | `brain/work/TASKS.md` / `DONE.md` | index of open / closed tickets | lead |
 | `brain/work/tickets/` | one file per change or bug, by status | lead |
 | `brain/archive/` | retired docs (PROJECT_SETUP.md); not context | - |
+
+This project keeps no `WALKTHROUGH.md` (owner, 2026-12-11: it cost tokens for no use). The global rule to write one does not apply here: decisions live in the tickets' Decision sections.
 
 ## Agents
 The team is defined in `~/.claude/` (CLAUDE.md "Engineering team" and `~/.claude/agents/`). Without those agents, the main session does the work itself. This project adds no agents of its own.

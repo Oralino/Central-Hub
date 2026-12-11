@@ -1,8 +1,8 @@
 # T-041: Load and unload local models from the This computer card
 
 - **Type:** feature
-- **Status:** in progress
-- **Opened:** 2026-12-11 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-11 · **Closed:** 2026-12-11
 - **GitHub Issue:** -
 
 ## Summary
@@ -26,6 +26,7 @@ The owner wants to load and unload a local model by hand, and to see whether it'
 - **Read pictures without the picture reader:** Strata's plan lists the missing file as a part of kind `mmproj`. The hub now says "Read pictures needs the picture reader (0.9 GB), which isn't downloaded. Turn off Read pictures, or get it in Strata first." instead of Strata's long download text.
 
 ## Changes
+- **Merged:** PR [#23](https://github.com/Oralino/Central-Hub/pull/23), merged 2026-12-11 as `11b6759` (stacked on #21, retargeted to `main` after #21 merged). Commits: `9594cd1` feat: load and unload local models from the This computer card (T-041); `b5042a6` docs: list T-041 as in progress (T-041).
 - Branch `feat/T-041-load-switch`, on top of `feat/T-038-strata-start` (PR #21: the card is new there).
 - `src-tauri/src/providers/ollama.rs`: `parse_ps`, `same_model`, `is_loaded`, `load_body`, `set_loaded`. `system.rs`: the `ollama_loaded` and `ollama_set_loaded` commands. `strata_runtime.rs`: the picture-reader message in `check_plan`.
 - `src/ui/Switch.tsx`: `Toggle` gets `status` (green when on) and `busy` (accent, not clickable). Existing switches are unchanged.

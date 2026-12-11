@@ -1,8 +1,8 @@
 # T-038: Start and stop Strata models from the hub
 
 - **Type:** feature
-- **Status:** in progress
-- **Opened:** 2026-12-11 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-11 · **Closed:** 2026-12-11
 - **GitHub Issue:** -
 
 ## Summary
@@ -61,7 +61,8 @@ Today the owner has to load a model in the Strata window before the hub can use 
 - **Changed by the owner (2026-12-11, T-041):** the picker's Start buttons are replaced. Installed Strata models are plain picker items like Ollama's, and loading goes through the This computer card's switch, or through Send on a model that isn't loaded. Both open this Load form. See [T-041](T-041-load-switch-this-computer.md).
 
 ## Changes
-- Branch `feat/T-038-strata-start` (not pushed yet).
+- **Merged:** PR [#21](https://github.com/Oralino/Central-Hub/pull/21), merged 2026-12-11 as `3e0b6be`. Commits: `86d392f` docs: record the approved T-038 load-form mockup and Strata's form (T-038); `b1d71d7` feat: start and stop Strata models from the hub (T-038); `e657607` merge of `main` (docs PR #20 conflict in TASKS.md). The picker Start rows were replaced by T-041 in PR #23.
+- Branch `feat/T-038-strata-start` .
 - `src-tauri/src/providers/strata_hub.py` (new): the helper the hub writes to `<app data>/strata_hub.py` and runs with Strata's Python (`-E -s -X utf8`; not `-I`, which drops `strata.py`'s folder from the import path). `models` (installed catalog rows) and `prepare launch ...` (Runner.run with `start=False`); exit 90 when Strata changed that code.
 - `src-tauri/src/providers/strata_runtime.rs` (new): plan guard, prepare, `runtime start --die-with-pid <hub pid> --wait 600`, `runtime stop --if-instance-id`; every state change is a compare-and-set, so a Stop at any point is seen; `strata-started.json` under a file lock, cleaned at startup before any Load is allowed; idle watcher (skips while a chat run holds `StrataUse` or an unfinished job has a Strata agent); commands `strata_models`, `strata_runs`, `strata_load`, `strata_stop` and the `strata-run` event.
 - `src-tauri/src/providers/process.rs`: `run_keeping_job`. The existing `start` terminates everything left in the job when the CLI exits, which would kill the service `runtime start` leaves behind; this one returns the job, which the run holds until Stop (and which dies with the hub).
