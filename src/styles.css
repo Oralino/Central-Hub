@@ -128,6 +128,48 @@
   --shadow-live: 0 0 0 3px rgba(217, 119, 87, 0.2);
 }
 
+/* Charcoal (T-029): the Claude desktop dark palette 1 for 1, applied together with .dark.
+ * From tokens.json "charcoal". Translucent whites blend exactly as they do in Claude. */
+.dark.charcoal {
+  --bg: #191919;
+  --surface-sunk: #1f1f1f;
+  --surface-card: #303030;
+  --surface-raised: rgba(255, 255, 255, 0.05);
+  --surface-overlay: #303030;
+  --line: rgba(255, 255, 255, 0.1);
+  --line-strong: rgba(255, 255, 255, 0.2);
+  --text: rgba(255, 255, 255, 0.93);
+  --text-secondary: rgba(255, 255, 255, 0.7);
+  --text-tertiary: rgba(255, 255, 255, 0.57);
+  --text-muted: rgba(255, 255, 255, 0.45);
+  --primary: #efefef;
+  --on-primary: #191919;
+  --accent: #6aabf1;
+  --accent-tint: rgba(37, 125, 224, 0.12);
+  --success: #53c556;
+  --success-tint: rgba(16, 161, 34, 0.12);
+  --warning: #e49c06;
+  --warning-tint: rgba(251, 179, 21, 0.08);
+  --danger: #f49090;
+  --danger-tint: rgba(220, 60, 61, 0.2);
+  --provider-claude: #d97757;
+  --provider-ollama: #2bc6a5;
+  --provider-antigravity: #a89af0;
+  --provider-freellm: #7da82c;
+  --provider-strata: #ee7fac;
+  --provider-codex: #a1a1a1;
+  --chart-input: #4a4a4a;
+  --chart-grid: #262626;
+  --heat-0: #222222;
+  --heat-1: #333333;
+  --heat-2: #555555;
+  --heat-3: #909090;
+  --heat-4: #e5e5e5;
+  --shadow-overlay: 0 8px 24px rgba(0, 0, 0, 0.32), 0 2px 6px rgba(0, 0, 0, 0.2);
+  --shadow-focus: 0 0 0 1px #257de0, 0 0 6px 1px rgba(23, 87, 172, 0.6);
+  --shadow-live: 0 0 0 3px rgba(37, 125, 224, 0.18);
+}
+
 /* Theme-independent scales */
 :root {
   --space-1: 4px;

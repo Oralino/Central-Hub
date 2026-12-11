@@ -21,6 +21,8 @@ Dark is the product and the default; light follows the same rules for owners who
 
 **Warm dark** (T-028, mockup approved by the owner 2026-12-11) is a fourth choice for owners who find pure black too dark: warm charcoal surfaces (`bg` #262624, sidebar #1f1e1d, cards #30302e), cream text (#faf9f5) and a clay `accent` (#d97757). It is the `dark` class plus `warm`; the `.dark.warm` block overrides every colour and shadow token, so components need no changes. Values live under `"warm"` in `brand/tokens.json`. Dark stays the default.
 
+**Charcoal** (T-029, owner request 2026-12-11) copies the Claude desktop dark palette 1 for 1: main `#191919`, sidebar and panels `#1f1f1f`, composer, cards and dialogs `#303030`, raised fills and the user bubble white at 5%, hairlines white at 10% and 20%, text white at 93 / 70 / 57 / 45%, links `#6aabf1`, focus `#257de0`, clay `#d97757` only for the Claude provider mark. Read from claude.ai's own CSS variables and checked against pixels of the owner's Claude window. Same mechanism: `dark` plus `charcoal`.
+
 ## Colour tokens
 Full list with usage notes: [brand/tokens.json](brand/tokens.json). Components use tokens, never raw hex. Every text ink passes 4.5:1 on `surface-card` in both themes.
 

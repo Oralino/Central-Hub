@@ -57,6 +57,7 @@ const THEME_OPTIONS: { value: ThemePreference; label: string }[] = [
   { value: "light", label: "Light" },
   { value: "dark", label: "Dark" },
   { value: "warm", label: "Warm dark" },
+  { value: "charcoal", label: "Charcoal" },
 ];
 
 type CanonicalProviderId =
@@ -633,8 +634,8 @@ export default function SettingsView({ onThemeChange, onClose, initialSection = 
                     <div>
                       <div className="text-[13px] text-text">Theme</div>
                       <div className="text-[11px] text-text-muted">
-                        Dark by default. Warm dark is a softer dark with warm grays. System follows the Windows light or
-                        dark setting.
+                        Dark by default. Warm dark and Charcoal are softer darks; Charcoal matches the Claude desktop
+                        app. System follows the Windows light or dark setting.
                       </div>
                     </div>
                     <Segmented

@@ -2,6 +2,7 @@
 
 Closed tickets and releases, newest first. Open work: [TASKS.md](TASKS.md).
 
+- 2026-12-11: [T-029 Charcoal theme (Claude desktop dark palette)](tickets/done/T-029-charcoal-theme.md)
 - 2026-12-11: [T-028 Warm dark theme](tickets/done/T-028-warm-dark-theme.md)
 - 2026-12-11: [T-027 Settings as a pop-up card](tickets/done/T-027-settings-popup.md)
 - 2026-12-11: [T-026 Show only text in chats and render replies as Markdown](tickets/done/T-026-chat-markdown.md)

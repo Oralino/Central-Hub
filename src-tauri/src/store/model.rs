@@ -56,6 +56,8 @@ pub enum ThemeMode {
     Dark,
     /// Softer dark with warm grays (T-028); the UI applies it on top of dark.
     Warm,
+    /// The Claude desktop dark palette (T-029); also applied on top of dark.
+    Charcoal,
 }
 
 /// One agent entry inside a roster preset.

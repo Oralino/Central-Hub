@@ -89,6 +89,7 @@ fn wire_serialization_uses_camel_case() {
         (ThemeMode::Light, "\"light\""),
         (ThemeMode::Dark, "\"dark\""),
         (ThemeMode::Warm, "\"warm\""),
+        (ThemeMode::Charcoal, "\"charcoal\""),
     ];
     for (variant, expected) in themes {
         assert_eq!(serde_json::to_string(&variant).unwrap(), expected);

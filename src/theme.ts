@@ -1,17 +1,21 @@
 // Toggles the `dark` and `warm` classes on <html>. Dark is the default (DESIGN.md v2); Settings
 // can switch to light, to following the Windows setting ("system"), or to warm dark (T-028),
 // which is `dark` plus `warm`: the .dark.warm tokens in styles.css override the black ones.
-export type ThemePreference = "system" | "light" | "dark" | "warm";
+// Charcoal (T-029, the Claude desktop dark palette) works the same way with `charcoal`.
+export type ThemePreference = "system" | "light" | "dark" | "warm" | "charcoal";
+
+/** Dark themes that add their own class on top of `dark`. */
+const DARK_VARIANTS = ["warm", "charcoal"] as const;
 
 let preference: ThemePreference = "dark";
 let listenerAttached = false;
 
 function syncTheme(): void {
   const prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
-  const warm = preference === "warm";
-  const dark = warm || preference === "dark" || (preference === "system" && prefersDark);
+  const variant = DARK_VARIANTS.find((v) => v === preference);
+  const dark = !!variant || preference === "dark" || (preference === "system" && prefersDark);
   document.documentElement.classList.toggle("dark", dark);
-  document.documentElement.classList.toggle("warm", warm);
+  for (const v of DARK_VARIANTS) document.documentElement.classList.toggle(v, v === variant);
 }
 
 export function applyTheme(mode: ThemePreference): void {
