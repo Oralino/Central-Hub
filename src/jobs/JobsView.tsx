@@ -16,7 +16,7 @@ import {
   type Task,
 } from "./api";
 import StartJobDialog, { type RosterPresetOption } from "./StartJobDialog";
-import { Badge, Button, EmptyState, Icon, ProviderMark, SectionHeader, StatusDot, inputClass, toProvider, type Status, type Tone } from "../ui";
+import { Badge, Button, EmptyState, Icon, inputClass, ProviderMark, SectionHeader, StatCard, StatusDot, toProvider, type Status, type Tone } from "../ui";
 
 export interface JobLimitConfig {
   costLimitUsd?: number | null;
@@ -492,7 +492,7 @@ export default function JobsView({
     return (
       <main className="flex min-h-0 flex-col bg-bg">
         <header className="flex h-14 shrink-0 items-center justify-between border-b border-line px-6">
-          <h1 className="text-[15px] font-semibold tracking-[-.01em] text-text">Jobs</h1>
+          <h1 className="text-title text-text">Jobs</h1>
         </header>
         <div className="flex flex-1 items-center justify-center text-[13px] text-text-muted">Loading jobs…</div>
       </main>
@@ -503,7 +503,7 @@ export default function JobsView({
     return (
       <main className="flex min-h-0 flex-col bg-bg">
         <header className="flex h-14 shrink-0 items-center justify-between border-b border-line px-6">
-          <h1 className="text-[15px] font-semibold tracking-[-.01em] text-text">Jobs</h1>
+          <h1 className="text-title text-text">Jobs</h1>
           <Button variant="primary" size="sm" icon="plus" onClick={() => openNewJobDialog()}>
             Start job
           </Button>
@@ -650,7 +650,7 @@ export default function JobsView({
                 ))}
               </select>
             ) : (
-              <h1 className="truncate text-[17px] font-semibold tracking-[-.01em] text-text">{activeJob.title}</h1>
+              <h1 className="truncate text-title text-text">{activeJob.title}</h1>
             )}
             <span role="status" aria-live="polite">
               <Badge tone={statusChip.tone} dot={statusChip.dot}>
@@ -709,10 +709,10 @@ export default function JobsView({
         )}
 
         <section className="grid shrink-0 grid-cols-4 gap-3" aria-label="Job metrics">
-          <MetricTile
+          <StatCard
             label="Tasks"
             value={`${doneTasks.length} / ${activeJob.tasks.length}`}
-            bar={{ pct: taskPct, className: "bg-success" }}
+            bar={{ pct: taskPct, tone: "success" }}
             sub={
               <>
                 {runningTasks.length} running · {reviewTasks.length} review · {queuedTasks.length} queued
@@ -720,43 +720,37 @@ export default function JobsView({
               </>
             }
           />
-          <MetricTile
+          <StatCard
             label="Tokens"
             value={formatTokens(usage.totalTokens)}
-            bar={{ pct: usage.totalTokens > 0 ? (usage.outputTokens / usage.totalTokens) * 100 : 0, className: "bg-accent" }}
+            bar={{ pct: usage.totalTokens > 0 ? (usage.outputTokens / usage.totalTokens) * 100 : 0, tone: "accent" }}
             sub={
               <span className="font-mono">
                 {formatTokens(usage.inputTokens)} in · {formatTokens(usage.outputTokens)} out
               </span>
             }
           />
-          <MetricTile
+          <StatCard
             label="API cost"
             value={formatUsd(usage.apiCostUsd)}
-            bar={
-              limitPct !== null
-                ? {
-                    pct: limitPct,
-                    className: limitPct >= 100 ? "bg-danger" : limitPct >= 80 ? "bg-warning" : "bg-text",
-                  }
-                : undefined
-            }
+            // With no limit set the track stays empty, so the four cards keep the same shape.
+            bar={{
+              pct: limitPct ?? 0,
+              tone: limitPct === null ? "text" : limitPct >= 100 ? "danger" : limitPct >= 80 ? "warning" : "text",
+            }}
             sub={limitPct !== null ? `${limitPct}% · ${limitSub}` : "API-billed only (plan separate)"}
             action={
               onOpenSettings ? (
-                <button type="button" onClick={onOpenSettings} className="text-[11px] text-text-muted hover:text-text">
+                <Button variant="ghost" size="sm" onClick={onOpenSettings}>
                   {limitPct !== null ? "Limit" : "Set limit"}
-                </button>
+                </Button>
               ) : undefined
             }
           />
-          <MetricTile
+          <StatCard
             label="Agents"
             value={`${activeAgents} / ${activeJob.agents.length}`}
-            bar={{
-              pct: activeJob.agents.length > 0 ? (activeAgents / activeJob.agents.length) * 100 : 0,
-              className: "bg-accent",
-            }}
+            bar={{ pct: activeJob.agents.length > 0 ? (activeAgents / activeJob.agents.length) * 100 : 0, tone: "accent" }}
             sub={limitPct === null ? limitSub : `${activeJob.agents.length - activeAgents} not running`}
           />
         </section>
@@ -767,6 +761,7 @@ export default function JobsView({
             {columns.map((col) => (
               <div key={col.title} className="flex max-h-[260px] flex-col gap-2 overflow-y-auto rounded-lg border border-line bg-surface-card p-2.5">
                 <div className="flex items-center gap-2 px-1 py-0.5">
+                  {/* The pulsing blue dot means work is happening, so an empty Running column shows a still one. */}
                   <StatusDot status={col.status === "running" && col.tasks.length === 0 ? "queued" : col.status} />
                   <span className="text-[12px] font-medium text-text">{col.title}</span>
                   <span className="font-mono text-[11px] text-text-muted tabular-nums">{col.tasks.length}</span>
@@ -916,36 +911,3 @@ export default function JobsView({
   );
 }
 
-// One headline number for the job: label, value, a thin bar and a sub line (StatCard family).
-function MetricTile({
-  label,
-  value,
-  sub,
-  bar,
-  action,
-}: {
-  label: string;
-  value: string;
-  sub: React.ReactNode;
-  bar?: { pct: number; className: string };
-  action?: React.ReactNode;
-}) {
-  return (
-    <div className="flex min-w-0 flex-col gap-2.5 rounded-lg border border-line bg-surface-card p-4">
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-[11px] font-medium tracking-[.04em] text-text-tertiary uppercase">{label}</span>
-        {action}
-      </div>
-      <div className="text-[28px] leading-none font-light tracking-[-.02em] text-text tabular-nums">{value}</div>
-      <div className="h-[3px] overflow-hidden rounded-full bg-surface-raised">
-        {bar && (
-          <div
-            className={`h-full rounded-full transition-[width] duration-300 ease-out ${bar.className}`}
-            style={{ width: `${Math.min(100, Math.max(0, bar.pct))}%` }}
-          />
-        )}
-      </div>
-      <div className="truncate text-[12px] text-text-muted">{sub}</div>
-    </div>
-  );
-}

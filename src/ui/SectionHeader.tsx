@@ -17,7 +17,7 @@ export function SectionHeader({
 }) {
   return (
     <div className={`flex items-center gap-3 ${className}`}>
-      <Tag className="text-[11px] font-medium tracking-[.04em] whitespace-nowrap text-text-tertiary uppercase">{title}</Tag>
+      <Tag className="text-label whitespace-nowrap text-text-tertiary">{title}</Tag>
       <span aria-hidden="true" className="h-px flex-1 bg-line" />
       {meta && <span className="truncate text-[11px] whitespace-nowrap text-text-muted">{meta}</span>}
       {action}

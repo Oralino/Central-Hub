@@ -162,7 +162,7 @@ export default function ChatView({
     <main className="flex min-h-0 flex-col bg-bg">
       <header className="flex h-14 shrink-0 items-center gap-3 border-b border-line px-6">
         <div className="flex min-w-0 flex-col">
-          <span className="truncate text-[15px] font-semibold tracking-[-.01em] text-text">{chat ? chat.title : "New chat"}</span>
+          <span className="truncate text-title text-text">{chat ? chat.title : "New chat"}</span>
           {chat && (folderName || chat.folder) && (
             <span className="truncate text-[12px] text-text-muted">
               {folderName}
@@ -395,15 +395,18 @@ function RunningTimer({ startedAt }: { startedAt: number }) {
 }
 
 // Icon for a tool call line, by the tool's name (Read, Edit, Bash, start_job ...).
+// Picks an icon for a tool from the words providers use in its name; first match wins.
+const TOOL_ICONS: [words: string[], icon: IconName][] = [
+  [["read", "view", "edit", "write"], "file"],
+  [["grep", "search", "glob", "find"], "search"],
+  [["bash", "command", "shell"], "terminal"],
+  [["job", "task"], "jobs"],
+  [["web", "fetch"], "cloud"],
+];
+
 function toolIcon(tool: string): IconName {
-  const t = tool.toLowerCase();
-  if (t.includes("read") || t.includes("view")) return "file";
-  if (t.includes("edit") || t.includes("write")) return "file";
-  if (t.includes("grep") || t.includes("search") || t.includes("glob") || t.includes("find")) return "search";
-  if (t.includes("bash") || t.includes("command") || t.includes("shell")) return "terminal";
-  if (t.includes("job") || t.includes("task")) return "jobs";
-  if (t.includes("web") || t.includes("fetch")) return "cloud";
-  return "tool";
+  const name = tool.toLowerCase();
+  return TOOL_ICONS.find(([words]) => words.some((w) => name.includes(w)))?.[1] ?? "tool";
 }
 
 function toTimestampMs(v: string | number): number {
@@ -430,16 +433,17 @@ function PermissionPicker({ mode, onChange }: { mode: PermissionMode; onChange: 
   const current = MODES.find((m) => m.mode === mode) ?? MODES[1];
   return (
     <div className="relative shrink-0" ref={box} onKeyDown={(e) => e.key === "Escape" && setOpen(false)}>
-      <button
-        className="flex h-7 items-center gap-1.5 rounded-md px-2 text-[12px] text-text-secondary hover:bg-surface-raised hover:text-text"
+      <Button
+        variant="ghost"
+        size="sm"
+        icon="shield"
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={() => setOpen(!open)}
       >
-        <Icon name="shield" size={14} />
         {current.label}
         <Icon name="chev-d" size={12} className="text-text-muted" />
-      </button>
+      </Button>
       {open && (
         <div
           role="menu"

@@ -26,7 +26,9 @@ export type Provider =
   | "freellm"
   | "freeLlmApi";
 
-const LOGO: Record<Provider, { dark: string; light: string; name: string }> = {
+type Logo = { dark: string; light: string; name: string };
+
+const LOGO: Record<Provider, Logo> = {
   claudeCode: { dark: claudeCode, light: claudeCode, name: "Claude Code" },
   claude: { dark: claude, light: claude, name: "Claude" },
   anthropicApi: { dark: anthropicDark, light: anthropicLight, name: "Anthropic API" },
@@ -41,6 +43,17 @@ const LOGO: Record<Provider, { dark: string; light: string; name: string }> = {
 
 export function providerName(p: Provider): string {
   return LOGO[p]?.name ?? p;
+}
+
+// The logo image; a logo with a light-theme variant renders both and lets the theme pick one.
+function LogoImage({ logo, size, alt }: { logo: Logo; size: number; alt: string }) {
+  if (logo.dark === logo.light) return <img src={logo.dark} width={size} height={size} alt={alt} />;
+  return (
+    <>
+      <img src={logo.light} width={size} height={size} alt={alt} className="dark:hidden" />
+      <img src={logo.dark} width={size} height={size} alt={alt} className="hidden dark:block" />
+    </>
+  );
 }
 
 export function ProviderMark({
@@ -61,14 +74,7 @@ export function ProviderMark({
       className={`inline-flex shrink-0 items-center justify-center border border-line bg-surface-raised ${box}`}
       title={showName ? undefined : logo.name}
     >
-      {logo.dark === logo.light ? (
-        <img src={logo.dark} width={img} height={img} alt={showName ? "" : logo.name} />
-      ) : (
-        <>
-          <img src={logo.light} width={img} height={img} alt={showName ? "" : logo.name} className="dark:hidden" />
-          <img src={logo.dark} width={img} height={img} alt={showName ? "" : logo.name} className="hidden dark:block" />
-        </>
-      )}
+      <LogoImage logo={logo} size={img} alt={showName ? "" : logo.name} />
     </span>
   );
   if (!showName) return tile;
@@ -120,15 +126,7 @@ export function ProviderChip({ provider, children }: { provider: string; childre
   const logo = p ? LOGO[p] : null;
   return (
     <span className="inline-flex h-6 max-w-full shrink-0 items-center gap-1.5 rounded-sm border border-line bg-surface-raised px-1.5 text-[12px] whitespace-nowrap text-text-secondary">
-      {logo &&
-        (logo.dark === logo.light ? (
-          <img src={logo.dark} width={12} height={12} alt="" />
-        ) : (
-          <>
-            <img src={logo.light} width={12} height={12} alt="" className="dark:hidden" />
-            <img src={logo.dark} width={12} height={12} alt="" className="hidden dark:block" />
-          </>
-        ))}
+      {logo && <LogoImage logo={logo} size={12} alt="" />}
       <span className="truncate">{children}</span>
     </span>
   );

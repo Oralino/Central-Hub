@@ -13,13 +13,13 @@ import type {
 } from "./api";
 import { errorText } from "./api";
 import { api } from "./client";
-import { Icon, ProviderChip, SectionHeader } from "../ui";
+import { Button, ProviderChip, SectionHeader, Segmented, StatCard } from "../ui";
 
-const PERIODS: { id: UsagePeriod; label: string }[] = [
-  { id: "today", label: "Today" },
-  { id: "week", label: "7 days" },
-  { id: "month", label: "30 days" },
-  { id: "all", label: "All time" },
+const PERIODS: { value: UsagePeriod; label: string }[] = [
+  { value: "today", label: "Today" },
+  { value: "week", label: "7 days" },
+  { value: "month", label: "30 days" },
+  { value: "all", label: "All time" },
 ];
 
 const TOAST_MS = 3000;
@@ -383,40 +383,18 @@ export default function UsageView() {
   return (
     <main className="relative flex min-h-0 flex-col bg-bg">
       <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-line px-6">
-        <h1 className="text-[15px] font-semibold tracking-[-.01em] text-text">Usage</h1>
+        <h1 className="text-title text-text">Usage</h1>
         <div className="flex items-center gap-2">
-          <div
-            className="inline-flex gap-0.5 rounded-lg border border-line bg-surface-sunk p-[3px] text-[12px]"
-            role="group"
+          <Segmented
+            size="sm"
             aria-label="Usage period"
-          >
-            {PERIODS.map((p) => {
-              const active = p.id === period;
-              return (
-                <button
-                  key={p.id}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => setPeriod(p.id)}
-                  className={
-                    active
-                      ? "rounded-md bg-surface-raised px-2.5 py-0.5 text-text ring-1 ring-line-strong ring-inset"
-                      : "rounded-md px-2.5 py-0.5 text-text-tertiary transition-colors duration-[120ms] hover:text-text"
-                  }
-                >
-                  {p.label}
-                </button>
-              );
-            })}
-          </div>
-          <button
-            type="button"
-            onClick={() => loadQuotas(true)}
-            className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-line-strong px-2.5 text-[12px] text-text transition-colors duration-[120ms] hover:bg-surface-raised"
-          >
-            <Icon name="refresh" size={14} className={refreshingQuotas ? "animate-spin motion-reduce:animate-none" : ""} />
+            options={PERIODS}
+            value={period}
+            onChange={setPeriod}
+          />
+          <Button size="sm" icon="refresh" busy={refreshingQuotas} onClick={() => loadQuotas(true)}>
             Refresh quotas
-          </button>
+          </Button>
         </div>
       </header>
 
@@ -433,41 +411,32 @@ export default function UsageView() {
         )}
 
         <section className="grid grid-cols-2 gap-3 lg:grid-cols-4" aria-label="Usage summary">
-          <div className="flex flex-col gap-2 rounded-lg border border-line bg-surface-card p-4">
-            <div className="text-[11px] font-medium tracking-[.04em] text-text-tertiary uppercase">Total tokens</div>
-            <div className="text-[28px] leading-none font-light tracking-[-.02em] text-text tabular-nums">
-              {loadingSummary && !summary ? "…" : formatTokens(summary?.tokens.totalTokens ?? 0)}
-            </div>
-            <div className="mt-0.5 text-[11px] tabular-nums text-text-muted">
-              {summary
+          <StatCard
+            label="Total tokens"
+            value={loadingSummary && !summary ? "…" : formatTokens(summary?.tokens.totalTokens ?? 0)}
+            sub={
+              summary
                 ? `${formatTokens(summary.tokens.inputTokens)} in · ${formatTokens(summary.tokens.outputTokens)} out`
-                : "Input and output tokens"}
-            </div>
-          </div>
-
-          <div className="flex flex-col gap-2 rounded-lg border border-line bg-surface-card p-4">
-            <div className="text-[11px] font-medium tracking-[.04em] text-text-tertiary uppercase">API-billed cost</div>
-            <div className="text-[28px] leading-none font-light tracking-[-.02em] text-text tabular-nums">
-              {loadingSummary && !summary ? "…" : formatUsd(summary?.apiCostUsd ?? 0)}
-            </div>
-            <div className="mt-0.5 text-[11px] text-text-muted">API keys only · plan excluded</div>
-          </div>
-
-          <div className="flex flex-col gap-2 rounded-lg border border-line bg-surface-card p-4">
-            <div className="text-[11px] font-medium tracking-[.04em] text-text-tertiary uppercase">Claude Code plan</div>
-            <div className="text-[28px] leading-none font-light tracking-[-.02em] text-text tabular-nums">{claudeTile.value}</div>
-            <div className={`mt-0.5 truncate text-[11px] ${claudeTile.warn ? "text-warning" : "text-text-muted"}`}>
-              {claudeTile.sub}
-            </div>
-          </div>
-
-          <div className="flex flex-col gap-2 rounded-lg border border-line bg-surface-card p-4">
-            <div className="text-[11px] font-medium tracking-[.04em] text-text-tertiary uppercase">Antigravity quota</div>
-            <div className="text-[28px] leading-none font-light tracking-[-.02em] text-text tabular-nums">{agyTile.value}</div>
-            <div className={`mt-0.5 truncate text-[11px] ${agyTile.warn ? "text-warning" : "text-text-muted"}`}>
-              {agyTile.sub}
-            </div>
-          </div>
+                : "Input and output tokens"
+            }
+          />
+          <StatCard
+            label="API-billed cost"
+            value={loadingSummary && !summary ? "…" : formatUsd(summary?.apiCostUsd ?? 0)}
+            sub="API keys only · plan excluded"
+          />
+          <StatCard
+            label="Claude Code plan"
+            value={claudeTile.value}
+            sub={claudeTile.sub}
+            subTone={claudeTile.warn ? "warning" : "muted"}
+          />
+          <StatCard
+            label="Antigravity quota"
+            value={agyTile.value}
+            sub={agyTile.sub}
+            subTone={agyTile.warn ? "warning" : "muted"}
+          />
         </section>
 
         <section className="space-y-2.5">
