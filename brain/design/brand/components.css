@@ -69,16 +69,10 @@
 .ch-chip[aria-pressed="true"]{background:var(--surface-raised);border-color:var(--line-strong);color:var(--text)}
 .ch-chip__count{color:var(--text-muted)}
 
-/* Provider mark */
-.ch-mark{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border-radius:7px;flex-shrink:0}
+/* Provider mark: official logo on a neutral tile */
+.ch-mark{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border-radius:7px;flex-shrink:0;background:var(--surface-raised);box-shadow:inset 0 0 0 1px var(--line);color:var(--text)}
 .ch-mark--lg{width:36px;height:36px;border-radius:10px}
 .ch-mark svg{display:block}
-.ch-mark--claude{color:var(--provider-claude);background:color-mix(in srgb,var(--provider-claude) 12%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--provider-claude) 25%,transparent)}
-.ch-mark--antigravity{color:var(--provider-antigravity);background:color-mix(in srgb,var(--provider-antigravity) 12%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--provider-antigravity) 25%,transparent)}
-.ch-mark--ollama{color:var(--provider-ollama);background:color-mix(in srgb,var(--provider-ollama) 12%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--provider-ollama) 25%,transparent)}
-.ch-mark--strata{color:var(--provider-strata);background:color-mix(in srgb,var(--provider-strata) 12%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--provider-strata) 25%,transparent)}
-.ch-mark--freellm{color:var(--provider-freellm);background:color-mix(in srgb,var(--provider-freellm) 12%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--provider-freellm) 25%,transparent)}
-.ch-mark--codex{color:var(--provider-codex);background:color-mix(in srgb,var(--provider-codex) 10%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--provider-codex) 22%,transparent)}
 
 /* Section header */
 .ch-section{display:flex;align-items:center;gap:10px;font:500 11px/14px var(--font-sans);letter-spacing:.04em;text-transform:uppercase;color:var(--text-tertiary)}

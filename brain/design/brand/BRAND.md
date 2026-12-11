@@ -60,7 +60,7 @@ Each has a `-tint` for badge and card backgrounds.
 | Strata | `--provider-strata` | #DB5D97 | #BE185D |
 | Codex | `--provider-codex` | #A1A1A1 | #52525B |
 
-The dark set was checked for colour blindness on #0E0E0E (every adjacent pair stays apart under protanopia, deuteranopia and tritanopia). In light, Strata and FreeLLM come close for some readers, so a provider's colour always travels with its glyph and name.
+The dark set was checked for colour blindness on #0E0E0E (every adjacent pair stays apart under protanopia, deuteranopia and tritanopia). In light, Strata and FreeLLM come close for some readers, so a provider's colour always travels with its logo and name. Logos sit on neutral tiles; provider colours are for charts, share bars and timeline dots.
 
 ## Typography
 
@@ -93,7 +93,7 @@ Numbers use tabular figures everywhere they line up.
 
 42 interface icons in `icons/`, drawn for Central Hub on a 24px grid: 1.6px stroke, round caps and joins, no fills. Use them at 16px in navigation, 14px in buttons and 12 to 13px in dense rows, coloured with the text ink of their context (the SVG files ship in #8F8F8F; inline them with `stroke="currentColor"` in the app).
 
-Provider glyphs in `providers/` follow the same grid and stroke. They are the hub's own drawings, not vendor logos, so they always look like one family. Use them inside a ProviderMark.
+Providers are shown with their **official logos** (`providers/`): Claude Code, Claude, Anthropic, Antigravity, Ollama and OpenAI Codex, taken from Lobe Icons (MIT). They are trademarks of their owners and only identify the integration. Show them on a neutral tile (ProviderMark), never recoloured. Strata and FreeLLM publish no logo, so they use a hub monogram in their provider colour until they do.
 
 ## Charts
 
@@ -128,6 +128,6 @@ The hub speaks like a calm senior engineer: short, specific, no exclamation mark
 | One primary button per region | Blue buttons (blue means running) |
 | Big light numbers with a delta and a sparkline | Pie charts, 3D, dual axes |
 | Hairline rules and uppercase section labels | Cards inside cards, drop shadows on cards |
-| Provider colour + glyph + name | Provider colour alone |
+| Official logo on a neutral tile + name | Recoloured or tinted logos, provider colour alone |
 | Mono for data | Mono for prose |
 | Serif only for the orchestrator's replies | Serif in buttons, labels or headings |

@@ -47,7 +47,7 @@ Full list with usage notes: [brand/tokens.json](brand/tokens.json). Components u
 Each has a `-tint` token for badge and card backgrounds. State never relies on colour alone: dots come with a word, badges with an icon.
 
 ### Providers
-One colour per provider, used on its mark, chart series and bars, never for anything else. The dark set was validated for colour-blind separation on `#0E0E0E`; in light, Strata and FreeLLM come close for some readers, so a provider's colour always travels with its glyph and name.
+One colour per provider, used for chart series, share bars and timeline dots, never for anything else. Logos keep their own colours. The dark set was validated for colour-blind separation on `#0E0E0E`; in light, Strata and FreeLLM come close for some readers, so a provider's colour always travels with its logo and name.
 | Provider | Token | Dark | Light |
 |---|---|---|---|
 | Claude Code, Anthropic API | `provider-claude` | `#D9774E` | `#B4532A` |
@@ -71,7 +71,7 @@ One colour per provider, used on its mark, chart series and bars, never for anyt
 | `border` / `border-strong` | `line` / `line-strong` |
 | `fill-hover` / `fill-selected` | `surface-raised` |
 | `fill-primary` | `primary` |
-| provider text-on-tint pairs | `provider-*` on the same colour at 12% (see `ch-mark` in components.css) |
+| provider text-on-tint chips | official logo on a neutral `ch-mark` tile (see components.css); `provider-*` for charts |
 
 ## Typography
 - **UI: Geist** (SIL OFL), bundled with the app as woff2. Fallback `Segoe UI Variable`, `Segoe UI`, system-ui.
@@ -166,11 +166,11 @@ In the context panel or as a dialog from project settings:
 Reference CSS: [brand/components.css](brand/components.css). Each has a live preview and guidelines in the design system shared with the owner for T-021. In `src/` they become shared React components in `src/ui/` (follow-up), replacing the per-file class strings.
 - **Button**: primary (one per region: Run job, Send, Merge), secondary (default), ghost (rows, toolbars), danger (Stop job, Delete worktree); 32px, 28px small; icon-only buttons are square with an `aria-label`. Busy state swaps the icon for a spinner and the label for "Merging…". Never a blue fill: blue means running.
 - **Inputs**: Field (label above, hint or error below, mono variant for keys and paths), Segmented (time ranges, view modes), Chip (filters with counts), Switch, Checkbox, Choice card (radio with a sentence), Menu (grouped, with provider marks and shortcuts), Composer (project, model and worker pickers, spend against limit, Send).
-- **Status**: Badge (neutral, or tinted state with an icon; delta pills green for good and red for bad whatever the direction), StatusDot (running, review, done, failed, idle, queued, always with a word), ProviderMark (hub-drawn glyph on its provider tint, 24px and 36px), Meter and step meter (turn amber past 80%).
+- **Status**: Badge (neutral, or tinted state with an icon; delta pills green for good and red for bad whatever the direction), StatusDot (running, review, done, failed, idle, queued, always with a word), ProviderMark (official logo on a neutral tile, 24px and 36px), Meter and step meter (turn amber past 80%).
 - **Layout**: SectionHeader (uppercase label plus hairline rule), StatCard (label, big number, delta, sparkline), DataTable (34px rows, mono right-aligned numbers, thin provider share bars), JobCard (state, title, workers, steps, branch, cost; review cards carry Merge and Diff), NavItem (sidebar rows, recent chats with live dots).
 - **Feedback**: Dialog (the question names the thing, buttons repeat the verb), Toast (one sentence, at most one action), Tooltip, EmptyState (fact plus next step), Message (owner bubble, mono tool steps, serif reply).
 - **Charts**: Sparkline, TokenBars (input above the baseline, output below), Heatmap, Timeline (agent Gantt with a now line), QuotaRing. Every chart has hover tooltips and a legend when it has two or more series; one y-axis only.
-- **Icons**: the hub's own set, 42 icons on a 24px grid, 1.6px stroke, round caps (`brand/icons/`), replacing Tabler. Provider glyphs in `brand/providers/` are drawn in the same style and are not vendor logos. 16px in navigation, 14px in buttons, 12 to 13px in dense rows, coloured with `currentColor`.
+- **Icons**: the hub's own set, 42 icons on a 24px grid, 1.6px stroke, round caps (`brand/icons/`), replacing Tabler. Providers use their official logos (`brand/providers/`, from Lobe Icons, MIT; trademarks of their owners) on a neutral tile, never recoloured; Strata and FreeLLM, which publish no logo, use a hub monogram. 16px in navigation, 14px in buttons, 12 to 13px in dense rows, coloured with `currentColor`.
 
 ## Accessibility
 - AA contrast for every text pair in both themes; icons and control borders 3:1.
