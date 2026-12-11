@@ -23,7 +23,7 @@ use crate::providers::{Effort, PermissionMode, ProviderEvent, antigravity, claud
 const MAX_PROMPT: usize = 200_000;
 
 /// Why an Antigravity app chat can't be continued from the hub.
-pub const APP_CHAT: &str = "This chat was started in the Antigravity app, and the Antigravity CLI can only continue its own chats. Continue it in Antigravity.";
+pub const APP_CHAT: &str = "This chat was started in the Antigravity app. Continue a copy in the hub first, or continue it in Antigravity.";
 
 /// Claude Code's model aliases (always the newest of each) and how the picker names them.
 pub const CLAUDE_MODELS: [(&str, &str); 4] = [

@@ -1,0 +1,148 @@
+//! Antigravity chat history (T-024). Each conversation is a SQLite file whose `steps` table
+//! holds one protobuf `step_payload` per step; the app and the `agy` CLI use the same format.
+//! There is no published schema, so this walks the protobuf wire format and reads only the
+//! fields mapped on 2026-12-11 (see the T-024 ticket). Called by `ChatsState::transcript`.
+//! Read-only: the file is opened with SQLITE_OPEN_READ_ONLY.
+
+use std::collections::VecDeque;
+use std::path::Path;
+
+use rusqlite::{Connection, OpenFlags};
+
+use super::claude::TRANSCRIPT_KEEP;
+use super::model::{Message, Role};
+
+/// Step types (`steps.step_type`) the hub shows. Others (101 system or subagent messages,
+/// 17 errors, 23) are left out.
+const USER_INPUT: i64 = 14;
+const AGENT_RESPONSE: i64 = 15;
+const TOOL_STEP: i64 = 132;
+
+/// Field paths inside `step_payload`.
+const USER_TEXT: &[u32] = &[19, 2];
+const AGENT_TEXT: &[u32] = &[20, 1];
+const TOOL_NAME: &[u32] = &[5, 4, 2];
+
+/// Tool steps carry the tool's whole output; the name sits in the first few hundred bytes,
+/// so only this much of each tool payload is read.
+const TOOL_PREFIX_BYTES: i64 = 8192;
+
+/// Reads a conversation file into chat messages (the newest `TRANSCRIPT_KEEP`), and
+/// whether older ones were left out. Steps it can't decode are skipped, not fatal.
+pub fn read_transcript(path: &Path) -> Result<(Vec<Message>, bool), String> {
+    let conn = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .map_err(|e| e.to_string())?;
+    // Antigravity may be writing; wait a little rather than fail with SQLITE_BUSY.
+    conn.busy_timeout(std::time::Duration::from_secs(2))
+        .map_err(|e| e.to_string())?;
+    let mut stmt = conn
+        .prepare(
+            "SELECT step_type, CASE WHEN step_type = ?1 THEN substr(step_payload, 1, ?2) \
+             ELSE step_payload END \
+             FROM steps WHERE step_type IN (?3, ?4, ?1) AND step_format = 0 ORDER BY idx",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map(
+            rusqlite::params![TOOL_STEP, TOOL_PREFIX_BYTES, USER_INPUT, AGENT_RESPONSE],
+            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<Vec<u8>>>(1)?)),
+        )
+        .map_err(|e| e.to_string())?;
+
+    let mut out: VecDeque<Message> = VecDeque::new();
+    let mut truncated = false;
+    for row in rows {
+        let Ok((kind, Some(payload))) = row else {
+            continue;
+        };
+        let Some(message) = step_message(kind, &payload) else {
+            continue;
+        };
+        // An agent turn spans several response steps around its tool calls: join text
+        // that follows text, as the Claude Code reader does.
+        if let (Some(last), Role::Assistant) = (out.back_mut(), message.role)
+            && last.role == Role::Assistant
+        {
+            last.text.push_str("\n\n");
+            last.text.push_str(&message.text);
+            continue;
+        }
+        out.push_back(message);
+        if out.len() > TRANSCRIPT_KEEP {
+            out.pop_front();
+            truncated = true;
+        }
+    }
+    Ok((out.into(), truncated))
+}
+
+/// One step as a message, or None for steps with no text to show.
+pub fn step_message(kind: i64, payload: &[u8]) -> Option<Message> {
+    let (role, path) = match kind {
+        USER_INPUT => (Role::User, USER_TEXT),
+        AGENT_RESPONSE => (Role::Assistant, AGENT_TEXT),
+        TOOL_STEP => (Role::Tool, TOOL_NAME),
+        _ => return None,
+    };
+    let text = string_at(payload, path)?;
+    let text = text.trim();
+    (!text.is_empty()).then(|| Message {
+        role,
+        text: text.to_string(),
+    })
+}
+
+/// The first string at a field path (`[19, 2]` = field 2 inside field 19), or None.
+/// A length that runs past the buffer is clamped, so a payload cut short by
+/// `TOOL_PREFIX_BYTES` still yields the fields that fit.
+pub fn string_at(buf: &[u8], path: &[u32]) -> Option<String> {
+    let mut cur = buf;
+    for &want in path {
+        cur = field(cur, want)?;
+    }
+    std::str::from_utf8(cur).ok().map(str::to_string)
+}
+
+/// The bytes of the first length-delimited field `want` at this level, or None.
+fn field(buf: &[u8], want: u32) -> Option<&[u8]> {
+    let mut i = 0;
+    while i < buf.len() {
+        let key = varint(buf, &mut i)?;
+        let (num, wire) = (key >> 3, key & 7);
+        match wire {
+            0 => {
+                varint(buf, &mut i)?;
+            }
+            1 => i = i.checked_add(8)?,
+            5 => i = i.checked_add(4)?,
+            2 => {
+                let len = usize::try_from(varint(buf, &mut i)?).ok()?;
+                let end = i.saturating_add(len).min(buf.len());
+                if num == u64::from(want) {
+                    return Some(&buf[i..end]);
+                }
+                i = end;
+            }
+            // Groups (3, 4) are not used by this format; anything else means it isn't protobuf.
+            _ => return None,
+        }
+    }
+    None
+}
+
+/// Reads a base-128 varint at `*i` and moves past it.
+fn varint(buf: &[u8], i: &mut usize) -> Option<u64> {
+    let mut value = 0u64;
+    for shift in (0..64).step_by(7) {
+        let byte = *buf.get(*i)?;
+        *i += 1;
+        value |= u64::from(byte & 0x7f) << shift;
+        if byte < 0x80 {
+            return Some(value);
+        }
+    }
+    None
+}

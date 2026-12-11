@@ -122,6 +122,14 @@ impl Roots {
             .join("conversations")
             .join(format!("{id}.db"))
     }
+    /// A conversation file of the Antigravity app, read for its history (T-024).
+    pub fn agy_app_conversation(&self, id: &str) -> PathBuf {
+        self.home
+            .join(".gemini")
+            .join("antigravity")
+            .join("conversations")
+            .join(format!("{id}.db"))
+    }
     pub fn codex_dir(&self) -> PathBuf {
         self.home.join(".codex")
     }

@@ -21,7 +21,7 @@ import { api as jobsApi } from "../jobs/client";
 import type { Job } from "../jobs/api";
 import { formatTokens } from "../lib/format";
 import { toTimestampMs } from "../lib/time";
-import { Badge, Button, Icon, Menu, MenuButton, MenuItem, MenuNote, ProviderMark, type IconName } from "../ui";
+import { Badge, Button, Dialog, Icon, Menu, MenuButton, MenuItem, MenuNote, ProviderMark, type IconName } from "../ui";
 
 const MODES: { mode: PermissionMode; label: string; hint: string }[] = [
   { mode: "ask", label: "Ask first", hint: "Edits and commands are refused and listed" },
@@ -62,6 +62,10 @@ export default function ChatView({
   const pendingKeyRef = useRef<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [jobDialogOpen, setJobDialogOpen] = useState(false);
+  // T-024: copying an Antigravity app chat for the CLI, after the owner confirms.
+  const [copyOpen, setCopyOpen] = useState(false);
+  const [copying, setCopying] = useState(false);
+  const [copyError, setCopyError] = useState<string | null>(null);
   const [cancellingJobIds, setCancellingJobIds] = useState<Set<string>>(() => new Set());
   const [jobActionError, setJobActionError] = useState<string | null>(null);
   const activeChatKeyRef = useRef<string | null>(null);
@@ -79,7 +83,8 @@ export default function ChatView({
 
   // Loads the history on open, and again after a Claude Code reply finishes (the session
   // file then holds it). A loaded Claude Code history replaces the live copy unless a reply
-  // is still running; Antigravity history can't be read, so its live items stay.
+  // is still running. Antigravity history is decoded too (T-024), so the same goes for it
+  // whenever its file could be read.
   // `live` is this chat's state, so doneCount changes only when this chat's reply ends.
   useEffect(() => {
     if (!chat) {
@@ -94,7 +99,12 @@ export default function ChatView({
         if (!alive) return;
         setTranscript(t);
         setError(null);
-        if (chat.tool === "claudeCode") clearItems(chat);
+        // agy writes the reply to its file as it ends; clear only once the file shows it.
+        if (
+          chat.tool === "claudeCode" ||
+          (t.historyAvailable && t.messages[t.messages.length - 1]?.role === "assistant")
+        )
+          clearItems(chat);
       })
       .catch((e) => alive && setError(typeof e === "string" ? e : "Couldn't load this chat."));
     return () => {
@@ -109,6 +119,8 @@ export default function ChatView({
     setNote(null);
     setJobDialogOpen(false);
     setJobActionError(null);
+    setCopyOpen(false);
+    setCopyError(null);
     pendingKeyRef.current = null;
     setPendingKey(null);
     if (chat) setMode(savedMode(chat));
@@ -257,11 +269,28 @@ export default function ChatView({
             {note}
           </p>
         )}
-        {transcript && !transcript.canContinue ? (
+        {transcript && !transcript.canContinue && transcript.tool === "antigravity" ? (
+          <div
+            className="flex items-center gap-3 rounded-xl border border-line-strong bg-surface-card px-4 py-3 text-text-tertiary"
+            role="note"
+          >
+            <span className="flex-1">
+              This chat was started in the Antigravity app. To reply here, the hub continues a copy of it.
+              {copyError && <span className="mt-1 block text-danger">{copyError}</span>}
+            </span>
+            <Button
+              size="sm"
+              onClick={() => {
+                setCopyError(null);
+                setCopyOpen(true);
+              }}
+            >
+              Continue a copy in the hub
+            </Button>
+          </div>
+        ) : transcript && !transcript.canContinue ? (
           <p className="rounded-xl border border-line-strong bg-surface-card px-4 py-3 text-text-tertiary" role="note">
-            {transcript.tool === "antigravity"
-              ? "This chat was started in the Antigravity app, and the Antigravity CLI can only continue its own chats. Continue it in Antigravity."
-              : `Replying in ${toolName} chats from the hub isn't available yet. Continue it in ${toolName}.`}
+            {`Replying in ${toolName} chats from the hub isn't available yet. Continue it in ${toolName}.`}
           </p>
         ) : (
           <div className="rounded-xl border border-line-strong bg-surface-card px-3 pt-3 pb-2.5 transition-[border-color,box-shadow] duration-[120ms] focus-within:border-accent focus-within:shadow-focus">
@@ -331,6 +360,42 @@ export default function ChatView({
           </div>
         )}
       </div>
+      <Dialog
+        open={copyOpen}
+        onClose={() => setCopyOpen(false)}
+        closeDisabled={copying}
+        title="Continue a copy in the hub?"
+        description="The hub copies this chat into the Antigravity CLI's chats folder so it can reply in it, with the full history. The chat in the Antigravity app stays as it is, and replies sent here go to the copy only."
+        onSubmit={() => {
+          if (!transcript || copying) return;
+          const id = transcript.id;
+          // The owner may open another chat while the copy runs: only update this one.
+          const stillHere = () => activeChatKeyRef.current === `antigravity:${id}`;
+          setCopying(true);
+          api
+            .copyAntigravityChat(id)
+            .then((t) => {
+              if (stillHere()) setTranscript(t);
+            })
+            .catch((e) => {
+              if (stillHere()) setCopyError(typeof e === "string" ? e : "Couldn't copy this chat.");
+            })
+            .finally(() => {
+              setCopying(false);
+              setCopyOpen(false);
+            });
+        }}
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setCopyOpen(false)} disabled={copying}>
+              Cancel
+            </Button>
+            <Button variant="primary" type="submit" busy={copying}>
+              Copy and continue
+            </Button>
+          </>
+        }
+      />
       <StartJobDialog
         open={jobDialogOpen}
         onClose={() => setJobDialogOpen(false)}

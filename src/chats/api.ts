@@ -81,6 +81,8 @@ export const chatKey = (c: ChatRef) => `${c.tool}:${c.id}`;
 
 export const listChats = () => invoke<ChatIndex>("list_chats");
 export const loadTranscript = (tool: ChatTool, id: string) => invoke<Transcript>("load_transcript", { tool, id });
+/** Copies an Antigravity app chat for the CLI so the hub can continue it (T-024); returns the new transcript. */
+export const copyAntigravityChat = (id: string) => invoke<Transcript>("copy_antigravity_chat", { id });
 
 // Continuing a chat from the hub (T-010). Mirrors src-tauri/src/chats/runs.rs and the
 // ProviderEvent contract in src-tauri/src/providers/mod.rs.
