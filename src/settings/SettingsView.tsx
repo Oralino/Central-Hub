@@ -4,10 +4,10 @@
 // immediately — never stored in React state, localStorage, or logs.
 import { useLatestRequest } from "../components/useLatestRequest";
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { IconRefresh } from "@tabler/icons-react";
 import type { AppSettings, ProviderStatus, ThemePreference, WorkerPermissions } from "./api";
 import { errorText } from "./api";
 import { api } from "./client";
+import { Icon, ProviderChip, SectionHeader } from "../ui";
 
 export interface SettingsViewProps {
   onThemeChange?: (theme: ThemePreference) => void;
@@ -193,14 +193,14 @@ function ToggleSwitch({
       aria-checked={checked}
       aria-label={label}
       onClick={onToggle}
-      className={`relative h-[19px] w-[34px] shrink-0 cursor-pointer rounded-full border transition-colors duration-120 ease-out ${
-        checked ? "border-primary bg-primary" : "border-line-strong bg-sunk"
+      className={`relative h-[19px] w-[34px] shrink-0 cursor-pointer rounded-full border transition-colors duration-[120ms] ease-out ${
+        checked ? "border-primary bg-primary" : "border-line-strong bg-surface-card"
       }`}
     >
       <span
-        aria-hidden="true"
-        className={`absolute top-[2px] left-[2px] size-[13px] rounded-full transition-transform duration-120 ease-out ${
-          checked ? "translate-x-[15px] bg-on-primary" : "translate-x-0 bg-fg-muted"
+       
+        className={`absolute top-[2px] left-[2px] size-[13px] rounded-full transition-transform duration-[120ms] ease-out ${
+          checked ? "translate-x-[15px] bg-on-primary" : "translate-x-0 bg-text-muted"
         }`}
       />
     </button>
@@ -247,7 +247,7 @@ function CredentialForm({ placeholder, saveLabel, saving, onSave, onCancel }: Cr
   }
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-2 rounded-lg border border-line bg-sunk p-2.5">
+    <form onSubmit={handleSubmit} className="space-y-2 rounded-lg border border-line bg-surface-card p-2.5">
       <div className="flex items-center gap-2">
         <input
           ref={inputRef}
@@ -258,19 +258,19 @@ function CredentialForm({ placeholder, saveLabel, saving, onSave, onCancel }: Cr
           aria-label={placeholder}
           aria-invalid={formError ? true : undefined}
           aria-describedby={formError ? "credential-form-error" : undefined}
-          className="h-8 flex-1 rounded-lg border border-line-strong bg-raised px-2.5 font-mono text-[12px] text-fg placeholder:text-fg-muted"
+          className="h-8 flex-1 rounded-lg border border-line-strong bg-surface-overlay px-2.5 font-mono text-[12px] text-text placeholder:text-text-muted"
         />
         <button
           type="submit"
           disabled={saving}
-          className="h-8 rounded-lg bg-primary px-3 text-[12px] font-medium text-on-primary transition-opacity duration-120 hover:opacity-90 disabled:opacity-50"
+          className="h-8 rounded-lg bg-primary px-3 text-[12px] font-medium text-on-primary transition-opacity duration-[120ms] hover:opacity-90 disabled:opacity-50"
         >
           {saving ? "Saving…" : saveLabel}
         </button>
         <button
           type="button"
           onClick={handleCancel}
-          className="h-8 rounded-lg border border-line-strong px-2.5 text-[12px] text-fg transition-colors duration-120 hover:bg-hover"
+          className="h-8 rounded-lg border border-line-strong px-2.5 text-[12px] text-text transition-colors duration-[120ms] hover:bg-surface-raised"
         >
           Cancel
         </button>
@@ -280,7 +280,7 @@ function CredentialForm({ placeholder, saveLabel, saving, onSave, onCancel }: Cr
           {formError}
         </div>
       )}
-      <div className="text-[11px] text-fg-muted">
+      <div className="text-[11px] text-text-muted">
         Stored encrypted in Windows Credential Manager. Never written to disk, logs, or UI state.
       </div>
     </form>
@@ -289,7 +289,7 @@ function CredentialForm({ placeholder, saveLabel, saving, onSave, onCancel }: Cr
 
 export default function SettingsView({ onThemeChange }: SettingsViewProps) {
   const [settings, setSettings] = useState<AppSettings>({
-    theme: "system",
+    theme: "dark",
     costLimitUsd: null,
     tokenLimit: null,
     workerPermissions: "acceptEdits",
@@ -593,10 +593,10 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
   const tokenEnabled = settings.tokenLimit !== null;
 
   return (
-    <main className="relative flex min-h-0 flex-col bg-page">
-      <header className="flex h-[44px] shrink-0 items-center justify-between border-b border-line px-4">
-        <h1 className="text-[15px] font-medium text-fg">Settings</h1>
-        <span className="font-mono text-[11px] text-fg-muted">
+    <main className="relative flex min-h-0 flex-col bg-bg">
+      <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-line px-6">
+        <h1 className="text-[15px] font-semibold tracking-[-.01em] text-text">Settings</h1>
+        <span className="font-mono text-[11px] text-text-muted">
           settings.json · Windows Credential Manager
         </span>
       </header>
@@ -604,22 +604,22 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
       <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
         <div className="max-w-[720px] space-y-6">
           {error && (
-            <div className="rounded-lg bg-warning-bg px-3 py-2 text-[12px] text-warning" role="alert">
+            <div className="rounded-lg bg-warning-tint px-3 py-2 text-[12px] text-warning" role="alert">
               {error}
             </div>
           )}
 
           <section className="space-y-2.5">
-            <h2 className="text-[13px] font-medium text-fg">Appearance</h2>
-            <div className="flex items-center justify-between gap-4 rounded-lg border border-line bg-page p-3.5">
+            <SectionHeader title="Appearance" />
+            <div className="flex items-center justify-between gap-4 rounded-lg border border-line bg-surface-card p-3.5">
               <div>
-                <div className="text-[13px] text-fg">Theme</div>
-                <div className="text-[11px] text-fg-muted">
-                  Follows the Windows light or dark setting by default.
+                <div className="text-[13px] text-text">Theme</div>
+                <div className="text-[11px] text-text-muted">
+                  Dark by default. System follows the Windows light or dark setting.
                 </div>
               </div>
               <div
-                className="inline-flex rounded-lg border border-line-strong bg-sunk p-0.5 text-[12px]"
+                className="inline-flex gap-0.5 rounded-lg border border-line bg-surface-sunk p-[3px] text-[12px]"
                 role="group"
                 aria-label="Theme override"
               >
@@ -633,8 +633,8 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
                       onClick={() => handleThemeSelect(opt.id)}
                       className={
                         active
-                          ? "rounded-md border border-line bg-page px-2.5 py-1 font-medium text-fg"
-                          : "rounded-md px-2.5 py-1 text-fg-2 transition-colors duration-120 hover:bg-hover"
+                          ? "rounded-md bg-surface-raised px-2.5 py-1 text-text ring-1 ring-line-strong ring-inset"
+                          : "rounded-md px-2.5 py-1 text-text-tertiary transition-colors duration-[120ms] hover:text-text"
                       }
                     >
                       {opt.label}
@@ -646,17 +646,17 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
           </section>
 
           <section className="space-y-2.5">
-            <h2 className="text-[13px] font-medium text-fg">Build-job workers</h2>
-            <div className="rounded-lg border border-line bg-page p-3.5">
+            <SectionHeader title="Build-job workers" />
+            <div className="rounded-lg border border-line bg-surface-card p-3.5">
               <div className="flex items-center justify-between gap-4">
                 <div>
-                  <div className="text-[13px] text-fg">Permissions</div>
-                  <div className="text-[11px] text-fg-muted">
+                  <div className="text-[13px] text-text">Permissions</div>
+                  <div className="text-[11px] text-text-muted">
                     File edits: Claude Code and Antigravity edit files only; hub workers also run build and test commands (cargo, npm, git, ...). With no job limit set, a worker runs until it finishes or you stop it.
                   </div>
                 </div>
                 <div
-                  className="inline-flex shrink-0 rounded-lg border border-line-strong bg-sunk p-0.5 text-[12px]"
+                  className="inline-flex shrink-0 gap-0.5 rounded-lg border border-line bg-surface-sunk p-[3px] text-[12px]"
                   role="group"
                   aria-label="Worker permissions"
                 >
@@ -670,8 +670,8 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
                         onClick={() => handleWorkerPermissions(opt.id)}
                         className={
                           active
-                            ? "rounded-md border border-line bg-page px-2.5 py-1 font-medium text-fg"
-                            : "rounded-md px-2.5 py-1 text-fg-2 transition-colors duration-120 hover:bg-hover"
+                            ? "rounded-md bg-surface-raised px-2.5 py-1 text-text ring-1 ring-line-strong ring-inset"
+                            : "rounded-md px-2.5 py-1 text-text-tertiary transition-colors duration-[120ms] hover:text-text"
                         }
                       >
                         {opt.label}
@@ -681,7 +681,7 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
                 </div>
               </div>
               {settings.workerPermissions === "fullAccess" && (
-                <p className="mt-2.5 rounded-md bg-warning-bg px-2.5 py-1.5 text-[11px] text-warning" role="note">
+                <p className="mt-2.5 rounded-md bg-warning-tint px-2.5 py-1.5 text-[11px] text-warning" role="note">
                   Full access: Claude Code, Antigravity and hub workers run any command on this PC
                   without asking, including outside their worktree. Turn on only for jobs you trust.
                 </p>
@@ -689,8 +689,8 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
               <div className="mt-3 border-t border-line pt-3">
                 <div className="flex items-center justify-between gap-4">
                   <div>
-                    <div className="text-[13px] text-fg">Ollama context window</div>
-                    <div className="text-[11px] text-fg-muted">
+                    <div className="text-[13px] text-text">Ollama context window</div>
+                    <div className="text-[11px] text-text-muted">
                       Optional. Hub workers on Ollama ask for this many tokens, so long runs keep their
                       early messages. Off uses Ollama's default.
                     </div>
@@ -703,7 +703,7 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
                 </div>
                 {settings.ollamaContextTokens !== null && (
                   <div className="flex items-center gap-2 pt-2.5">
-                    <label htmlFor="ollamaContextInput" className="text-[11px] text-fg-muted">
+                    <label htmlFor="ollamaContextInput" className="text-[11px] text-text-muted">
                       Tokens
                     </label>
                     <input
@@ -718,7 +718,7 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
                       onKeyDown={(e) => {
                         if (e.key === "Enter") commitContextDraft();
                       }}
-                      className="h-8 w-32 rounded-lg border border-line-strong bg-raised px-2.5 text-[13px] tabular-nums text-fg"
+                      className="h-8 w-32 rounded-lg border border-line-strong bg-surface-overlay px-2.5 text-[13px] tabular-nums text-text"
                     />
                   </div>
                 )}
@@ -728,18 +728,18 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
 
           <section className="space-y-2.5">
             <div>
-              <h2 className="text-[13px] font-medium text-fg">Job limits</h2>
-              <p className="mt-0.5 text-[11px] text-fg-muted">
+              <SectionHeader title="Job limits" />
+              <p className="mt-1.5 text-[11px] text-text-muted">
                 No cost or token limit is active by default, matching Claude Code and Antigravity.
               </p>
             </div>
 
-            <div className="divide-y divide-line rounded-lg border border-line bg-page">
+            <div className="divide-y divide-line rounded-lg border border-line bg-surface-card">
               <div className="space-y-2.5 p-3.5">
                 <div className="flex items-center justify-between gap-4">
                   <div>
-                    <div className="text-[13px] text-fg">Per-job API cost limit</div>
-                    <div className="text-[11px] text-fg-muted">
+                    <div className="text-[13px] text-text">Per-job API cost limit</div>
+                    <div className="text-[11px] text-text-muted">
                       Optional cap in USD. Warns in the job log at 80% and stops the job when reached. Maps to{" "}
                       <span className="font-mono">--max-budget-usd</span> for Claude Code workers on your API key.
                     </div>
@@ -752,11 +752,11 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
                 </div>
                 {costEnabled && (
                   <div className="flex items-center gap-2 pt-1">
-                    <label htmlFor="costLimitInput" className="text-[11px] text-fg-muted">
+                    <label htmlFor="costLimitInput" className="text-[11px] text-text-muted">
                       Maximum per job (USD)
                     </label>
                     <div className="relative w-32">
-                      <span className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-[12px] text-fg-muted">
+                      <span className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-[12px] text-text-muted">
                         $
                       </span>
                       <input
@@ -770,10 +770,10 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
                         onKeyDown={(e) => {
                           if (e.key === "Enter") commitCostDraft();
                         }}
-                        className="h-8 w-full rounded-lg border border-line-strong bg-raised pr-2.5 pl-6 text-[13px] tabular-nums text-fg"
+                        className="h-8 w-full rounded-lg border border-line-strong bg-surface-overlay pr-2.5 pl-6 text-[13px] tabular-nums text-text"
                       />
                     </div>
-                    <span className="text-[11px] text-fg-muted">
+                    <span className="text-[11px] text-text-muted">
                       {savingSettings ? "Saving…" : "Saved automatically"}
                     </span>
                   </div>
@@ -783,8 +783,8 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
               <div className="space-y-2.5 p-3.5">
                 <div className="flex items-center justify-between gap-4">
                   <div>
-                    <div className="text-[13px] text-fg">Per-job token limit</div>
-                    <div className="text-[11px] text-fg-muted">
+                    <div className="text-[13px] text-text">Per-job token limit</div>
+                    <div className="text-[11px] text-text-muted">
                       Optional ceiling on total input plus output tokens for a single job.
                     </div>
                   </div>
@@ -796,7 +796,7 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
                 </div>
                 {tokenEnabled && (
                   <div className="flex items-center gap-2 pt-1">
-                    <label htmlFor="tokenLimitInput" className="text-[11px] text-fg-muted">
+                    <label htmlFor="tokenLimitInput" className="text-[11px] text-text-muted">
                       Maximum tokens
                     </label>
                     <input
@@ -810,9 +810,9 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
                       onKeyDown={(e) => {
                         if (e.key === "Enter") commitTokenDraft();
                       }}
-                      className="h-8 w-40 rounded-lg border border-line-strong bg-raised px-2.5 text-[13px] tabular-nums text-fg"
+                      className="h-8 w-40 rounded-lg border border-line-strong bg-surface-overlay px-2.5 text-[13px] tabular-nums text-text"
                     />
-                    <span className="text-[11px] text-fg-muted">input + output</span>
+                    <span className="text-[11px] text-text-muted">input + output</span>
                   </div>
                 )}
               </div>
@@ -820,8 +820,8 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
               <div className="space-y-2.5 p-3.5">
                 <div className="flex items-center justify-between gap-4">
                   <div>
-                    <div className="text-[13px] text-fg">Max runtime per worker</div>
-                    <div className="text-[11px] text-fg-muted">
+                    <div className="text-[13px] text-text">Max runtime per worker</div>
+                    <div className="text-[11px] text-text-muted">
                       Optional. A worker still running after this long is stopped.
                     </div>
                   </div>
@@ -833,7 +833,7 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
                 </div>
                 {settings.workerMaxMinutes !== null && (
                   <div className="flex items-center gap-2 pt-1">
-                    <label htmlFor="workerMinutesInput" className="text-[11px] text-fg-muted">
+                    <label htmlFor="workerMinutesInput" className="text-[11px] text-text-muted">
                       Minutes
                     </label>
                     <input
@@ -848,14 +848,14 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
                       onKeyDown={(e) => {
                         if (e.key === "Enter") commitMinutesDraft();
                       }}
-                      className="h-8 w-28 rounded-lg border border-line-strong bg-raised px-2.5 text-[13px] tabular-nums text-fg"
+                      className="h-8 w-28 rounded-lg border border-line-strong bg-surface-overlay px-2.5 text-[13px] tabular-nums text-text"
                     />
                   </div>
                 )}
               </div>
 
-              <div className="flex items-center gap-2 bg-sunk px-3.5 py-2.5 text-[11px] text-fg-2">
-                <span className="size-[7px] shrink-0 rounded-full bg-success" aria-hidden="true" />
+              <div className="flex items-center gap-2 bg-surface-card px-3.5 py-2.5 text-[11px] text-text-secondary">
+                <span className="size-[7px] shrink-0 rounded-full bg-success" />
                 <span>
                   Idle watchdog is always on: any run with no output for 30 minutes is stopped and its
                   process tree is closed.
@@ -866,9 +866,9 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
 
           <section className="space-y-2.5">
             <div className="flex items-start justify-between gap-4">
-              <div>
-                <h2 className="text-[13px] font-medium text-fg">Providers</h2>
-                <p className="mt-0.5 text-[11px] text-fg-muted">
+              <div className="min-w-0 flex-1">
+                <SectionHeader title="Providers" />
+                <p className="mt-1.5 text-[11px] text-text-muted">
                   API keys are stored only in Windows Credential Manager. Local endpoints are passed to
                   workers via process env vars, never written to global configs.
                 </p>
@@ -878,36 +878,34 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
                 onClick={() =>
                   loadProviders("Checked local CLI paths, Credential Manager, and endpoints.")
                 }
-                className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg border border-line-strong px-2.5 text-[12px] text-fg transition-colors duration-120 hover:bg-hover"
+                className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg border border-line-strong px-2.5 text-[12px] text-text transition-colors duration-[120ms] hover:bg-surface-raised"
               >
-                <IconRefresh size={14} className={checkingProviders ? "animate-spin motion-reduce:animate-none" : ""} aria-hidden="true" />
+                <Icon name="refresh" size={14} className={checkingProviders ? "animate-spin motion-reduce:animate-none" : ""} />
                 Check status
               </button>
             </div>
 
-            <div className="divide-y divide-line rounded-lg border border-line bg-page">
+            <div className="divide-y divide-line rounded-lg border border-line bg-surface-card">
               {orderedProviders.core.map(({ canon, status }) => {
                 if (canon === "claude") {
                   return (
                     <div key={canon} className="flex items-start justify-between gap-4 p-3.5">
                       <div className="space-y-1">
                         <div className="flex items-center gap-2">
-                          <span className="inline-flex items-center rounded-md bg-claude-bg px-1.5 py-0.5 text-[11px] font-medium text-claude">
-                            Claude Code
-                          </span>
-                          <span className={`inline-flex items-center gap-1.5 text-[12px] ${status.available ? "text-fg-2" : "text-fg-muted"}`}>
+                          <ProviderChip provider="claudeCode">Claude Code</ProviderChip>
+                          <span className={`inline-flex items-center gap-1.5 text-[12px] ${status.available ? "text-text-secondary" : "text-text-muted"}`}>
                             <span
-                              className={`size-[7px] rounded-full ${status.available ? "bg-success" : "bg-fg-muted"}`}
-                              aria-hidden="true"
+                              className={`size-[7px] rounded-full ${status.available ? "bg-success" : "bg-text-muted"}`}
+                             
                             />
                             {status.available ? "Installed · Plan login" : "Not installed"}
                           </span>
                         </div>
-                        <div className="font-mono text-[11px] text-fg-muted">
+                        <div className="font-mono text-[11px] text-text-muted">
                           {status.detail ?? "Install Claude Code CLI to run plan workers"}
                         </div>
                       </div>
-                      <span className="shrink-0 text-[11px] text-fg-muted">Uses local CLI login</span>
+                      <span className="shrink-0 text-[11px] text-text-muted">Uses local CLI login</span>
                     </div>
                   );
                 }
@@ -917,22 +915,20 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
                     <div key={canon} className="flex items-start justify-between gap-4 p-3.5">
                       <div className="space-y-1">
                         <div className="flex items-center gap-2">
-                          <span className="inline-flex items-center rounded-md bg-agy-bg px-1.5 py-0.5 text-[11px] font-medium text-agy">
-                            Antigravity
-                          </span>
-                          <span className={`inline-flex items-center gap-1.5 text-[12px] ${status.available ? "text-fg-2" : "text-fg-muted"}`}>
+                          <ProviderChip provider="antigravity">Antigravity</ProviderChip>
+                          <span className={`inline-flex items-center gap-1.5 text-[12px] ${status.available ? "text-text-secondary" : "text-text-muted"}`}>
                             <span
-                              className={`size-[7px] rounded-full ${status.available ? "bg-success" : "bg-fg-muted"}`}
-                              aria-hidden="true"
+                              className={`size-[7px] rounded-full ${status.available ? "bg-success" : "bg-text-muted"}`}
+                             
                             />
                             {status.available ? "Installed · agy CLI" : "Not installed"}
                           </span>
                         </div>
-                        <div className="font-mono text-[11px] text-fg-muted">
+                        <div className="font-mono text-[11px] text-text-muted">
                           {status.detail ?? "Install Antigravity CLI (agy) to run quota workers"}
                         </div>
                       </div>
-                      <span className="shrink-0 text-[11px] text-fg-muted">Uses local CLI login</span>
+                      <span className="shrink-0 text-[11px] text-text-muted">Uses local CLI login</span>
                     </div>
                   );
                 }
@@ -940,9 +936,6 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
                 if (canon === "anthropic" || canon === "openai") {
                   const isAnthropic = canon === "anthropic";
                   const label = isAnthropic ? "Anthropic API" : "OpenAI API";
-                  const chipClass = isAnthropic
-                    ? "bg-claude-bg text-claude"
-                    : "bg-codex-bg text-codex";
                   const targetName = isAnthropic ? "CentralHub:anthropic" : "CentralHub:openai";
                   const placeholder = isAnthropic ? "sk-ant-..." : "sk-...";
                   const isOpen = openKeyForm === canon;
@@ -952,21 +945,19 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
                       <div className="flex items-start justify-between gap-4">
                         <div className="space-y-1">
                           <div className="flex items-center gap-2">
-                            <span
-                              className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium ${chipClass}`}
-                            >
+                            <ProviderChip provider={isAnthropic ? "anthropicApi" : "openAi"}>
                               {label} <span className="font-mono">$</span>
-                            </span>
+                            </ProviderChip>
                             <span
                               className={`inline-flex items-center gap-1.5 text-[12px] ${
-                                status.configured ? "text-fg-2" : "text-fg-muted"
+                                status.configured ? "text-text-secondary" : "text-text-muted"
                               }`}
                             >
                               <span
                                 className={`size-[7px] rounded-full ${
-                                  status.configured ? "bg-success" : "bg-fg-muted"
+                                  status.configured ? "bg-success" : "bg-text-muted"
                                 }`}
-                                aria-hidden="true"
+                               
                               />
                               {status.configured ? (
                                 <>
@@ -982,7 +973,7 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
                               )}
                             </span>
                           </div>
-                          <div className="text-[11px] text-fg-muted">
+                          <div className="text-[11px] text-text-muted">
                             Windows Credential Manager target:{" "}
                             <span className="font-mono">{targetName}</span>
                           </div>
@@ -991,7 +982,7 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
                           <button
                             type="button"
                             onClick={() => setOpenKeyForm(isOpen ? null : canon)}
-                            className="h-7 rounded-lg border border-line-strong px-2.5 text-[12px] text-fg transition-colors duration-120 hover:bg-hover"
+                            className="h-7 rounded-lg border border-line-strong px-2.5 text-[12px] text-text transition-colors duration-[120ms] hover:bg-surface-raised"
                           >
                             {status.configured ? "Update key" : "Add key"}
                           </button>
@@ -1000,7 +991,7 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
                               type="button"
                               disabled={savingKeyFor === canon}
                               onClick={() => handleRemoveKey(canon, `${label} key`)}
-                              className="h-7 rounded-lg px-2 text-[12px] text-danger transition-colors duration-120 hover:bg-hover disabled:opacity-50"
+                              className="h-7 rounded-lg px-2 text-[12px] text-danger transition-colors duration-[120ms] hover:bg-surface-raised disabled:opacity-50"
                             >
                               Remove
                             </button>
@@ -1025,20 +1016,18 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
                     <div key={canon} className="flex items-start justify-between gap-4 p-3.5">
                       <div className="space-y-1">
                         <div className="flex items-center gap-2">
-                          <span className="inline-flex items-center rounded-md bg-ollama-bg px-1.5 py-0.5 text-[11px] font-medium text-ollama">
-                            Ollama
-                          </span>
-                          <span className={`inline-flex items-center gap-1.5 text-[12px] ${status.available ? "text-fg-2" : "text-fg-muted"}`}>
+                          <ProviderChip provider="ollama">Ollama</ProviderChip>
+                          <span className={`inline-flex items-center gap-1.5 text-[12px] ${status.available ? "text-text-secondary" : "text-text-muted"}`}>
                             <span
-                              className={`size-[7px] rounded-full ${status.available ? "bg-success" : "bg-fg-muted"}`}
-                              aria-hidden="true"
+                              className={`size-[7px] rounded-full ${status.available ? "bg-success" : "bg-text-muted"}`}
+                             
                             />
                             {status.available ? "Running" : "Server stopped"}
                           </span>
                         </div>
-                        <div className="text-[11px] text-fg-muted">
+                        <div className="text-[11px] text-text-muted">
                           Endpoint:{" "}
-                          <span className="font-mono text-fg-2">
+                          <span className="font-mono text-text-secondary">
                             {status.detail ?? "http://127.0.0.1:11434"}
                           </span>
                           {status.models.length > 0 && (
@@ -1050,7 +1039,7 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
                           )}
                         </div>
                       </div>
-                      <span className="shrink-0 text-[11px] text-fg-muted">Local · Harness A or B</span>
+                      <span className="shrink-0 text-[11px] text-text-muted">Local · Harness A or B</span>
                     </div>
                   );
                 }
@@ -1060,20 +1049,18 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
                     <div key={canon} className="flex items-start justify-between gap-4 p-3.5">
                       <div className="space-y-1">
                         <div className="flex items-center gap-2">
-                          <span className="inline-flex items-center rounded-md bg-strata-bg px-1.5 py-0.5 text-[11px] font-medium text-strata">
-                            Strata
-                          </span>
-                          <span className={`inline-flex items-center gap-1.5 text-[12px] ${status.available ? "text-fg-2" : "text-fg-muted"}`}>
+                          <ProviderChip provider="strata">Strata</ProviderChip>
+                          <span className={`inline-flex items-center gap-1.5 text-[12px] ${status.available ? "text-text-secondary" : "text-text-muted"}`}>
                             <span
-                              className={`size-[7px] rounded-full ${status.available ? "bg-success" : "bg-fg-muted"}`}
-                              aria-hidden="true"
+                              className={`size-[7px] rounded-full ${status.available ? "bg-success" : "bg-text-muted"}`}
+                             
                             />
                             {status.available ? "Running" : "Server stopped"}
                           </span>
                         </div>
-                        <div className="text-[11px] text-fg-muted">
+                        <div className="text-[11px] text-text-muted">
                           Endpoint:{" "}
-                          <span className="font-mono text-fg-2">
+                          <span className="font-mono text-text-secondary">
                             {status.detail ?? "http://127.0.0.1:8080"}
                           </span>{" "}
                           · Reads <span className="font-mono">strata connect claude-code --output json</span>{" "}
@@ -1089,7 +1076,7 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
                       <button
                         type="button"
                         onClick={handleProbeStrata}
-                        className="h-7 shrink-0 rounded-lg border border-line-strong px-2.5 text-[12px] text-fg transition-colors duration-120 hover:bg-hover"
+                        className="h-7 shrink-0 rounded-lg border border-line-strong px-2.5 text-[12px] text-text transition-colors duration-[120ms] hover:bg-surface-raised"
                       >
                         Probe Strata
                       </button>
@@ -1104,31 +1091,29 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
                       <div className="flex items-start justify-between gap-4">
                         <div className="space-y-1">
                           <div className="flex flex-wrap items-center gap-2">
-                            <span className="inline-flex items-center rounded-md bg-freellm-bg px-1.5 py-0.5 text-[11px] font-medium text-freellm">
-                              FreeLLMAPI
-                            </span>
+                            <ProviderChip provider="freellm">FreeLLMAPI</ProviderChip>
                             <span
                               className={`inline-flex items-center gap-1.5 text-[12px] ${
-                                status.available ? "text-fg-2" : "text-fg-muted"
+                                status.available ? "text-text-secondary" : "text-text-muted"
                               }`}
                             >
                               <span
                                 className={`size-[7px] rounded-full ${
-                                  status.available ? "bg-success" : "bg-fg-muted"
+                                  status.available ? "bg-success" : "bg-text-muted"
                                 }`}
-                                aria-hidden="true"
+                               
                               />
                               {status.available ? "Running · Free cloud gateway" : "Gateway stopped"}
                               {status.configured && status.maskedKey && (
-                                <span className="text-fg-muted">
+                                <span className="text-text-muted">
                                   · Token (<span className="font-mono text-[11px]">{status.maskedKey}</span>)
                                 </span>
                               )}
                             </span>
                           </div>
-                          <div className="text-[11px] text-fg-muted">
+                          <div className="text-[11px] text-text-muted">
                             Endpoint:{" "}
-                            <span className="font-mono text-fg-2">
+                            <span className="font-mono text-text-secondary">
                               {status.detail ?? "http://127.0.0.1:31415"}
                             </span>
                             {status.models.length > 0 && (
@@ -1138,7 +1123,7 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
                               </>
                             )}
                           </div>
-                          <div className="inline-block rounded-md bg-warning-bg px-2 py-0.5 text-[11px] text-warning">
+                          <div className="inline-block rounded-md bg-warning-tint px-2 py-0.5 text-[11px] text-warning">
                             Non-private text leaves this PC via the free cloud gateway. Do not use for private
                             code or secrets. Optional token stored in{" "}
                             <span className="font-mono">CentralHub:freellm</span>.
@@ -1148,7 +1133,7 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
                           <button
                             type="button"
                             onClick={() => setOpenKeyForm(isOpen ? null : "freellm")}
-                            className="h-7 rounded-lg border border-line-strong px-2.5 text-[12px] text-fg transition-colors duration-120 hover:bg-hover"
+                            className="h-7 rounded-lg border border-line-strong px-2.5 text-[12px] text-text transition-colors duration-[120ms] hover:bg-surface-raised"
                           >
                             {status.configured ? "Update token" : "Add token"}
                           </button>
@@ -1157,7 +1142,7 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
                               type="button"
                               disabled={savingKeyFor === "freellm"}
                               onClick={() => handleRemoveKey("freellm", "FreeLLMAPI token")}
-                              className="h-7 rounded-lg px-2 text-[12px] text-danger transition-colors duration-120 hover:bg-hover disabled:opacity-50"
+                              className="h-7 rounded-lg px-2 text-[12px] text-danger transition-colors duration-[120ms] hover:bg-surface-raised disabled:opacity-50"
                             >
                               Remove
                             </button>
@@ -1187,24 +1172,22 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
                   >
                     <div className="space-y-1">
                       <div className="flex items-center gap-2">
-                        <span className="inline-flex items-center rounded-md bg-codex-bg px-1.5 py-0.5 text-[11px] font-medium text-codex">
-                          Codex CLI
-                        </span>
+                        <ProviderChip provider="codex">Codex CLI</ProviderChip>
                         <span
                           className={`inline-flex items-center gap-1.5 text-[12px] ${
-                            status.available ? "text-fg-2" : "text-fg-muted"
+                            status.available ? "text-text-secondary" : "text-text-muted"
                           }`}
                         >
                           <span
                             className={`size-[7px] rounded-full ${
-                              status.available ? "bg-success" : "bg-fg-muted"
+                              status.available ? "bg-success" : "bg-text-muted"
                             }`}
-                            aria-hidden="true"
+                           
                           />
                           {status.available ? "Installed" : "Not installed"}
                         </span>
                       </div>
-                      <div className="text-[11px] text-fg-muted">
+                      <div className="text-[11px] text-text-muted">
                         {status.detail ? (
                           <span className="font-mono">{status.detail}</span>
                         ) : (
@@ -1215,7 +1198,7 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
                         )}
                       </div>
                     </div>
-                    <span className="shrink-0 text-[11px] text-fg-muted">Optional</span>
+                    <span className="shrink-0 text-[11px] text-text-muted">Optional</span>
                   </div>
                 );
               })}
@@ -1224,28 +1207,26 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
                 <div key={extra.id} className="flex items-start justify-between gap-4 p-3.5">
                   <div className="space-y-1">
                     <div className="flex items-center gap-2">
-                      <span className="inline-flex items-center rounded-md bg-codex-bg px-1.5 py-0.5 text-[11px] font-medium text-codex">
-                        {extra.label}
-                      </span>
+                      <ProviderChip provider={extra.label}>{extra.label}</ProviderChip>
                       <span
                         className={`inline-flex items-center gap-1.5 text-[12px] ${
-                          extra.available ? "text-fg-2" : "text-fg-muted"
+                          extra.available ? "text-text-secondary" : "text-text-muted"
                         }`}
                       >
                         <span
                           className={`size-[7px] rounded-full ${
-                            extra.available ? "bg-success" : "bg-fg-muted"
+                            extra.available ? "bg-success" : "bg-text-muted"
                           }`}
-                          aria-hidden="true"
+                         
                         />
                         {extra.available ? "Available" : "Unavailable"}
                       </span>
                     </div>
                     {extra.detail && (
-                      <div className="font-mono text-[11px] text-fg-muted">{extra.detail}</div>
+                      <div className="font-mono text-[11px] text-text-muted">{extra.detail}</div>
                     )}
                   </div>
-                  <span className="shrink-0 text-[11px] text-fg-muted">{extra.kind}</span>
+                  <span className="shrink-0 text-[11px] text-text-muted">{extra.kind}</span>
                 </div>
               ))}
             </div>
@@ -1257,9 +1238,9 @@ export default function SettingsView({ onThemeChange }: SettingsViewProps) {
         <div
           role="status"
           aria-live="polite"
-          className="fixed right-4 bottom-4 z-40 flex items-center gap-2 rounded-lg border border-line-strong bg-raised px-3 py-2 text-[12px] text-fg shadow-[0_8px_24px_rgb(0_0_0_/_.12)]"
+          className="fixed right-4 bottom-4 z-40 flex items-center gap-2 rounded-lg border border-line-strong bg-surface-overlay px-3 py-2 text-[12px] text-text shadow-overlay"
         >
-          <span className="size-[7px] rounded-full bg-success" aria-hidden="true" />
+          <span className="size-[7px] rounded-full bg-success" />
           <span>{toast}</span>
         </div>
       )}

@@ -213,38 +213,38 @@ export function providerMeta(provider: string): ProviderMeta {
     case "claude":
       return {
         label: "Claude Code",
-        chipClass: "text-claude bg-claude-bg",
-        textClass: "text-claude",
+        chipClass: "text-provider-claude bg-provider-claude/15",
+        textClass: "text-provider-claude",
         billed: false,
       };
     case "anthropicapi":
     case "anthropic":
       return {
         label: "Anthropic API $",
-        chipClass: "text-claude bg-claude-bg",
-        textClass: "text-claude",
+        chipClass: "text-provider-claude bg-provider-claude/15",
+        textClass: "text-provider-claude",
         billed: true,
       };
     case "antigravity":
     case "agy":
       return {
         label: "Antigravity",
-        chipClass: "text-agy bg-agy-bg",
-        textClass: "text-agy",
+        chipClass: "text-provider-antigravity bg-provider-antigravity/15",
+        textClass: "text-provider-antigravity",
         billed: false,
       };
     case "ollama":
       return {
         label: "Ollama",
-        chipClass: "text-ollama bg-ollama-bg",
-        textClass: "text-ollama",
+        chipClass: "text-provider-ollama bg-provider-ollama/15",
+        textClass: "text-provider-ollama",
         billed: false,
       };
     case "strata":
       return {
         label: "Strata",
-        chipClass: "text-strata bg-strata-bg",
-        textClass: "text-strata",
+        chipClass: "text-provider-strata bg-provider-strata/15",
+        textClass: "text-provider-strata",
         billed: false,
       };
     case "freellmapi":
@@ -252,31 +252,31 @@ export function providerMeta(provider: string): ProviderMeta {
     case "gateway":
       return {
         label: "FreeLLMAPI",
-        chipClass: "text-freellm bg-freellm-bg",
-        textClass: "text-freellm",
+        chipClass: "text-provider-freellm bg-provider-freellm/15",
+        textClass: "text-provider-freellm",
         billed: false,
       };
     case "openai":
     case "openaiapi":
       return {
         label: "OpenAI $",
-        chipClass: "text-codex bg-codex-bg",
-        textClass: "text-codex",
+        chipClass: "text-provider-codex bg-provider-codex/15",
+        textClass: "text-provider-codex",
         billed: true,
       };
     case "codex":
     case "codexcli":
       return {
         label: "Codex",
-        chipClass: "text-codex bg-codex-bg",
-        textClass: "text-codex",
+        chipClass: "text-provider-codex bg-provider-codex/15",
+        textClass: "text-provider-codex",
         billed: false,
       };
     default:
       return {
         label: provider || "Provider",
-        chipClass: "text-codex bg-codex-bg",
-        textClass: "text-codex",
+        chipClass: "text-provider-codex bg-provider-codex/15",
+        textClass: "text-provider-codex",
         billed: false,
       };
   }

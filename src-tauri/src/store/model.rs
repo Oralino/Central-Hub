@@ -50,9 +50,9 @@ pub enum HarnessKind {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ThemeMode {
-    #[default]
     System,
     Light,
+    #[default]
     Dark,
 }
 

@@ -43,14 +43,14 @@ export default function Modal({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40" onKeyDown={onKeyDown}>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-bg/70" onKeyDown={onKeyDown}>
       <div
         ref={ref}
         tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-label={label}
-        className="flex max-h-[85vh] w-[520px] max-w-[calc(100vw-32px)] flex-col rounded-xl border border-line-strong bg-raised shadow-[0_8px_24px_rgb(0_0_0/0.12)] outline-none"
+        className="flex max-h-[85vh] w-[520px] max-w-[calc(100vw-32px)] flex-col rounded-xl border border-line-strong bg-surface-overlay shadow-overlay outline-none"
       >
         {children}
       </div>

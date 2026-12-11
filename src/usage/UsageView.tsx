@@ -2,7 +2,6 @@
 // per-provider horizontal bars. Plan, quota, local, and API-billed usage are never combined.
 import { useLatestRequest } from "../components/useLatestRequest";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { IconRefresh } from "@tabler/icons-react";
 import type {
   BillingKind,
   ProviderQuota,
@@ -14,6 +13,7 @@ import type {
 } from "./api";
 import { errorText } from "./api";
 import { api } from "./client";
+import { Icon, ProviderChip, SectionHeader } from "../ui";
 
 const PERIODS: { id: UsagePeriod; label: string }[] = [
   { id: "today", label: "Today" },
@@ -26,7 +26,6 @@ const TOAST_MS = 3000;
 
 interface ProviderVisual {
   label: string;
-  chipClass: string;
   barClass: string;
   isFreeGateway?: boolean;
 }
@@ -38,62 +37,53 @@ function providerVisual(provider: string, billing?: BillingKind): ProviderVisual
     case "claude":
       return {
         label: billing === "apiBilled" ? "Anthropic API $" : "Claude Code",
-        chipClass: "text-claude bg-claude-bg",
-        barClass: "bg-claude",
+        barClass: "bg-provider-claude",
       };
     case "anthropic":
     case "anthropicapi":
       return {
         label: "Anthropic API $",
-        chipClass: "text-claude bg-claude-bg",
-        barClass: "bg-claude",
+        barClass: "bg-provider-claude",
       };
     case "antigravity":
     case "agy":
       return {
         label: "Antigravity",
-        chipClass: "text-agy bg-agy-bg",
-        barClass: "bg-agy",
+        barClass: "bg-provider-antigravity",
       };
     case "ollama":
       return {
         label: "Ollama",
-        chipClass: "text-ollama bg-ollama-bg",
-        barClass: "bg-ollama",
+        barClass: "bg-provider-ollama",
       };
     case "strata":
       return {
         label: "Strata",
-        chipClass: "text-strata bg-strata-bg",
-        barClass: "bg-strata",
+        barClass: "bg-provider-strata",
       };
     case "freellm":
     case "freellmapi":
       return {
         label: "FreeLLMAPI",
-        chipClass: "text-freellm bg-freellm-bg",
-        barClass: "bg-freellm",
+        barClass: "bg-provider-freellm",
         isFreeGateway: true,
       };
     case "openai":
     case "openaiapi":
       return {
         label: "OpenAI API $",
-        chipClass: "text-codex bg-codex-bg",
-        barClass: "bg-codex",
+        barClass: "bg-provider-codex",
       };
     case "codex":
     case "codexcli":
       return {
         label: "Codex",
-        chipClass: "text-codex bg-codex-bg",
-        barClass: "bg-codex",
+        barClass: "bg-provider-codex",
       };
     default:
       return {
         label: provider,
-        chipClass: "text-codex bg-codex-bg",
-        barClass: "bg-codex",
+        barClass: "bg-provider-codex",
       };
   }
 }
@@ -180,8 +170,8 @@ function QuotaMeter({
   return (
     <div>
       <div className="mb-1 flex justify-between text-[11px]">
-        <span className="text-fg-2">{label}</span>
-        <span className={`font-medium tabular-nums ${isLow ? "text-warning" : "text-fg"}`}>
+        <span className="text-text-secondary">{label}</span>
+        <span className={`font-medium tabular-nums ${isLow ? "text-warning" : "text-text"}`}>
           {clamped !== null ? `${clamped}% left` : "—"}
         </span>
       </div>
@@ -191,7 +181,7 @@ function QuotaMeter({
           style={{ width: `${clamped ?? 0}%` }}
         />
       </div>
-      {resetText && <div className="mt-0.5 truncate text-[11px] text-fg-muted">{resetText}</div>}
+      {resetText && <div className="mt-0.5 truncate text-[11px] text-text-muted">{resetText}</div>}
     </div>
   );
 }
@@ -213,17 +203,15 @@ function QuotaPoolCard({
   const isPlan = quota.provider.toLowerCase().includes("claude");
 
   return (
-    <div className="space-y-2.5 rounded-lg border border-line bg-page p-3">
+    <div className="space-y-2.5 rounded-lg border border-line bg-surface-card p-3">
       <div className="flex items-center justify-between gap-2">
-        <span className={`inline-flex items-center rounded-md px-1.5 py-0.5 text-[11px] font-medium ${visual.chipClass}`}>
-          {chipTitle}
-        </span>
+        <ProviderChip provider={quota.provider}>{chipTitle}</ProviderChip>
         {isLow ? (
-          <span className="rounded-md bg-warning-bg px-1.5 py-0.5 text-[11px] font-medium text-warning">
+          <span className="rounded-md bg-warning-tint px-1.5 py-0.5 text-[11px] font-medium text-warning">
             Low 5h
           </span>
         ) : (
-          <span className="text-[11px] text-fg-muted">{isPlan ? "Plan" : "Quota"}</span>
+          <span className="text-[11px] text-text-muted">{isPlan ? "Plan" : "Quota"}</span>
         )}
       </div>
       <QuotaMeter
@@ -246,14 +234,12 @@ function QuotaPoolCard({
 function QuotaStatusCard({ quota }: { quota: ProviderQuota }) {
   const visual = providerVisual(quota.provider);
   return (
-    <div className="space-y-2 rounded-lg border border-line bg-page p-3">
+    <div className="space-y-2 rounded-lg border border-line bg-surface-card p-3">
       <div className="flex items-center justify-between gap-2">
-        <span className={`inline-flex items-center rounded-md px-1.5 py-0.5 text-[11px] font-medium ${visual.chipClass}`}>
-          {visual.label}
-        </span>
-        <span className="text-[11px] text-fg-muted">{quotaStatusLabel(quota.status)}</span>
+        <ProviderChip provider={quota.provider}>{visual.label}</ProviderChip>
+        <span className="text-[11px] text-text-muted">{quotaStatusLabel(quota.status)}</span>
       </div>
-      <p className="text-[12px] text-fg-muted">
+      <p className="text-[12px] text-text-muted">
         {quota.message ?? "Quota details are not available for this provider right now."}
       </p>
     </div>
@@ -395,12 +381,12 @@ export default function UsageView() {
   }, [agyQuota]);
 
   return (
-    <main className="relative flex min-h-0 flex-col bg-page">
-      <header className="flex h-[44px] shrink-0 items-center justify-between border-b border-line px-4">
-        <h1 className="text-[15px] font-medium text-fg">Usage</h1>
+    <main className="relative flex min-h-0 flex-col bg-bg">
+      <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-line px-6">
+        <h1 className="text-[15px] font-semibold tracking-[-.01em] text-text">Usage</h1>
         <div className="flex items-center gap-2">
           <div
-            className="inline-flex rounded-lg border border-line-strong bg-sunk p-0.5 text-[12px]"
+            className="inline-flex gap-0.5 rounded-lg border border-line bg-surface-sunk p-[3px] text-[12px]"
             role="group"
             aria-label="Usage period"
           >
@@ -414,8 +400,8 @@ export default function UsageView() {
                   onClick={() => setPeriod(p.id)}
                   className={
                     active
-                      ? "rounded-md border border-line bg-page px-2.5 py-0.5 font-medium text-fg"
-                      : "rounded-md px-2.5 py-0.5 text-fg-2 transition-colors duration-120 hover:bg-hover"
+                      ? "rounded-md bg-surface-raised px-2.5 py-0.5 text-text ring-1 ring-line-strong ring-inset"
+                      : "rounded-md px-2.5 py-0.5 text-text-tertiary transition-colors duration-[120ms] hover:text-text"
                   }
                 >
                   {p.label}
@@ -426,9 +412,9 @@ export default function UsageView() {
           <button
             type="button"
             onClick={() => loadQuotas(true)}
-            className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-line-strong px-2.5 text-[12px] text-fg transition-colors duration-120 hover:bg-hover"
+            className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-line-strong px-2.5 text-[12px] text-text transition-colors duration-[120ms] hover:bg-surface-raised"
           >
-            <IconRefresh size={14} className={refreshingQuotas ? "animate-spin motion-reduce:animate-none" : ""} aria-hidden="true" />
+            <Icon name="refresh" size={14} className={refreshingQuotas ? "animate-spin motion-reduce:animate-none" : ""} />
             Refresh quotas
           </button>
         </div>
@@ -436,68 +422,65 @@ export default function UsageView() {
 
       <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-5 py-4">
         {summaryError && (
-          <div className="rounded-lg bg-warning-bg px-3 py-2 text-[12px] text-warning" role="alert">
+          <div className="rounded-lg bg-warning-tint px-3 py-2 text-[12px] text-warning" role="alert">
             Could not load usage summary: {summaryError}
           </div>
         )}
         {summary?.warning && (
-          <div className="rounded-lg bg-warning-bg px-3 py-2 text-[12px] text-warning" role="alert">
+          <div className="rounded-lg bg-warning-tint px-3 py-2 text-[12px] text-warning" role="alert">
             {summary.warning}
           </div>
         )}
 
         <section className="grid grid-cols-2 gap-3 lg:grid-cols-4" aria-label="Usage summary">
-          <div className="rounded-lg border border-line bg-sunk p-3">
-            <div className="text-[11px] text-fg-muted">Total tokens</div>
-            <div className="mt-0.5 text-[18px] font-medium tabular-nums text-fg">
+          <div className="flex flex-col gap-2 rounded-lg border border-line bg-surface-card p-4">
+            <div className="text-[11px] font-medium tracking-[.04em] text-text-tertiary uppercase">Total tokens</div>
+            <div className="text-[28px] leading-none font-light tracking-[-.02em] text-text tabular-nums">
               {loadingSummary && !summary ? "…" : formatTokens(summary?.tokens.totalTokens ?? 0)}
             </div>
-            <div className="mt-0.5 text-[11px] tabular-nums text-fg-muted">
+            <div className="mt-0.5 text-[11px] tabular-nums text-text-muted">
               {summary
                 ? `${formatTokens(summary.tokens.inputTokens)} in · ${formatTokens(summary.tokens.outputTokens)} out`
                 : "Input and output tokens"}
             </div>
           </div>
 
-          <div className="rounded-lg border border-line bg-sunk p-3">
-            <div className="text-[11px] text-fg-muted">API-billed cost</div>
-            <div className="mt-0.5 text-[18px] font-medium tabular-nums text-fg">
+          <div className="flex flex-col gap-2 rounded-lg border border-line bg-surface-card p-4">
+            <div className="text-[11px] font-medium tracking-[.04em] text-text-tertiary uppercase">API-billed cost</div>
+            <div className="text-[28px] leading-none font-light tracking-[-.02em] text-text tabular-nums">
               {loadingSummary && !summary ? "…" : formatUsd(summary?.apiCostUsd ?? 0)}
             </div>
-            <div className="mt-0.5 text-[11px] text-fg-muted">API keys only · plan excluded</div>
+            <div className="mt-0.5 text-[11px] text-text-muted">API keys only · plan excluded</div>
           </div>
 
-          <div className="rounded-lg border border-line bg-sunk p-3">
-            <div className="text-[11px] text-fg-muted">Claude Code plan</div>
-            <div className="mt-0.5 text-[18px] font-medium tabular-nums text-fg">{claudeTile.value}</div>
-            <div className={`mt-0.5 truncate text-[11px] ${claudeTile.warn ? "text-warning" : "text-fg-muted"}`}>
+          <div className="flex flex-col gap-2 rounded-lg border border-line bg-surface-card p-4">
+            <div className="text-[11px] font-medium tracking-[.04em] text-text-tertiary uppercase">Claude Code plan</div>
+            <div className="text-[28px] leading-none font-light tracking-[-.02em] text-text tabular-nums">{claudeTile.value}</div>
+            <div className={`mt-0.5 truncate text-[11px] ${claudeTile.warn ? "text-warning" : "text-text-muted"}`}>
               {claudeTile.sub}
             </div>
           </div>
 
-          <div className="rounded-lg border border-line bg-sunk p-3">
-            <div className="text-[11px] text-fg-muted">Antigravity quota</div>
-            <div className="mt-0.5 text-[18px] font-medium tabular-nums text-fg">{agyTile.value}</div>
-            <div className={`mt-0.5 truncate text-[11px] ${agyTile.warn ? "text-warning" : "text-fg-muted"}`}>
+          <div className="flex flex-col gap-2 rounded-lg border border-line bg-surface-card p-4">
+            <div className="text-[11px] font-medium tracking-[.04em] text-text-tertiary uppercase">Antigravity quota</div>
+            <div className="text-[28px] leading-none font-light tracking-[-.02em] text-text tabular-nums">{agyTile.value}</div>
+            <div className={`mt-0.5 truncate text-[11px] ${agyTile.warn ? "text-warning" : "text-text-muted"}`}>
               {agyTile.sub}
             </div>
           </div>
         </section>
 
         <section className="space-y-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="text-[13px] font-medium text-fg">Account quotas</h2>
-            <span className="text-[11px] text-fg-muted">{formatCheckedAt(checkedAt)}</span>
-          </div>
+          <SectionHeader title="Account quotas" meta={formatCheckedAt(checkedAt)} />
 
           {quotaError && (
-            <div className="rounded-lg bg-warning-bg px-3 py-2 text-[12px] text-warning" role="alert">
+            <div className="rounded-lg bg-warning-tint px-3 py-2 text-[12px] text-warning" role="alert">
               Could not check account quotas: {quotaError}
             </div>
           )}
 
           {quotas.length === 0 && !refreshingQuotas ? (
-            <div className="rounded-lg border border-line bg-page px-3.5 py-4 text-[12px] text-fg-muted">
+            <div className="rounded-lg border border-line bg-surface-card px-3.5 py-4 text-[12px] text-text-muted">
               No account quota sources reported. Install or sign in to Claude Code or Antigravity to view live windows.
             </div>
           ) : (
@@ -516,16 +499,11 @@ export default function UsageView() {
         </section>
 
         <section className="space-y-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="text-[13px] font-medium text-fg">Tokens by provider</h2>
-            <span className="text-[11px] text-fg-muted">
-              Plan, quota, local, and API-billed spend are never combined
-            </span>
-          </div>
+          <SectionHeader title="Tokens by provider" meta="Plan, quota, local, and API-billed spend are never combined" />
 
-          <div className="divide-y divide-line rounded-lg border border-line bg-page">
+          <div className="divide-y divide-line rounded-lg border border-line bg-surface-card">
             {sortedProviders.length === 0 ? (
-              <div className="px-3.5 py-5 text-[12px] text-fg-muted">
+              <div className="px-3.5 py-5 text-[12px] text-text-muted">
                 {loadingSummary ? "Loading usage…" : "No usage recorded for this period."}
               </div>
             ) : (
@@ -542,24 +520,20 @@ export default function UsageView() {
                     className="grid grid-cols-[152px_minmax(0,1fr)_74px_144px] items-center gap-3 px-3.5 py-2.5"
                   >
                     <div>
-                      <span
-                        className={`inline-flex items-center rounded-md px-1.5 py-0.5 text-[11px] font-medium ${visual.chipClass}`}
-                      >
-                        {visual.label}
-                      </span>
+                      <ProviderChip provider={row.provider}>{visual.label}</ProviderChip>
                     </div>
-                    <div className="h-2 overflow-hidden rounded-full border border-line bg-sunk">
+                    <div className="h-2 overflow-hidden rounded-full border border-line bg-surface-card">
                       <div
                         className={`h-full rounded-full transition-[width] duration-300 ease-out ${visual.barClass}`}
                         style={{ width: `${pct}%` }}
                       />
                     </div>
-                    <div className="text-right text-[12px] tabular-nums text-fg-2">
+                    <div className="text-right text-[12px] tabular-nums text-text-secondary">
                       {formatTokens(row.totalTokens)}
                     </div>
                     <div
                       className={`text-right text-[11px] ${
-                        isApi ? "font-medium tabular-nums text-fg" : "text-fg-muted"
+                        isApi ? "font-medium tabular-nums text-text" : "text-text-muted"
                       }`}
                     >
                       {billingLabel(row, visual)}
@@ -570,19 +544,19 @@ export default function UsageView() {
             )}
 
             {summary && sortedProviders.length > 0 && (
-              <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 bg-sunk px-3.5 py-2 text-[11px] text-fg-muted">
+              <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 bg-surface-card px-3.5 py-2 text-[11px] text-text-muted">
                 <span>
-                  Plan: <strong className="font-medium tabular-nums text-fg-2">{formatTokens(summary.byBilling.plan.totalTokens)}</strong>
+                  Plan: <strong className="font-medium tabular-nums text-text-secondary">{formatTokens(summary.byBilling.plan.totalTokens)}</strong>
                 </span>
                 <span>
-                  Quota: <strong className="font-medium tabular-nums text-fg-2">{formatTokens(summary.byBilling.quota.totalTokens)}</strong>
+                  Quota: <strong className="font-medium tabular-nums text-text-secondary">{formatTokens(summary.byBilling.quota.totalTokens)}</strong>
                 </span>
                 <span>
-                  Local: <strong className="font-medium tabular-nums text-fg-2">{formatTokens(summary.byBilling.local.totalTokens)}</strong>
+                  Local: <strong className="font-medium tabular-nums text-text-secondary">{formatTokens(summary.byBilling.local.totalTokens)}</strong>
                 </span>
                 <span>
                   API-billed:{" "}
-                  <strong className="font-medium tabular-nums text-fg">
+                  <strong className="font-medium tabular-nums text-text">
                     {formatTokens(summary.byBilling.apiBilled.tokens.totalTokens)} ({formatUsd(summary.byBilling.apiBilled.costUsd)})
                   </strong>
                 </span>
@@ -596,9 +570,9 @@ export default function UsageView() {
         <div
           role="status"
           aria-live="polite"
-          className="fixed right-4 bottom-4 z-40 flex items-center gap-2 rounded-lg border border-line-strong bg-raised px-3 py-2 text-[12px] text-fg shadow-[0_8px_24px_rgb(0_0_0_/_.12)]"
+          className="fixed right-4 bottom-4 z-40 flex items-center gap-2 rounded-lg border border-line-strong bg-surface-overlay px-3 py-2 text-[12px] text-text shadow-overlay"
         >
-          <span className="size-[7px] rounded-full bg-success" aria-hidden="true" />
+          <span className="size-[7px] rounded-full bg-success" />
           <span>{toast}</span>
         </div>
       )}

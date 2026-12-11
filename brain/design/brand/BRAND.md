@@ -91,7 +91,7 @@ Numbers use tabular figures everywhere they line up.
 
 ## Iconography
 
-42 interface icons in `icons/`, drawn for Central Hub on a 24px grid: 1.6px stroke, round caps and joins, no fills. Use them at 16px in navigation, 14px in buttons and 12 to 13px in dense rows, coloured with the text ink of their context (the SVG files ship in #8F8F8F; inline them with `stroke="currentColor"` in the app).
+44 interface icons in `icons/`, drawn for Central Hub on a 24px grid: 1.6px stroke, round caps and joins, no fills. Use them at 16px in navigation, 14px in buttons and 12 to 13px in dense rows, coloured with the text ink of their context (the SVG files ship in #8F8F8F; inline them with `stroke="currentColor"` in the app).
 
 Providers are shown with their **official logos** (`providers/`): Claude Code, Claude, Anthropic, Antigravity, Ollama and OpenAI Codex, taken from Lobe Icons (MIT). They are trademarks of their owners and only identify the integration. Show them on a neutral tile (ProviderMark), never recoloured. Strata and FreeLLM publish no logo, so they use a hub monogram in their provider colour until they do.
 

@@ -1,8 +1,8 @@
 // Dialog for starting a new build job (T-013 / T-014). Matches jobs-mockup.html and DESIGN.md.
 import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
-import { IconFolderOpen, IconX } from "@tabler/icons-react";
 import { api } from "./client";
 import { providerMeta, type Job, type WorkerSpec } from "./api";
+import { Icon, ProviderChip } from "../ui";
 
 export interface RosterPresetOption {
   id: string;
@@ -211,7 +211,7 @@ export default function StartJobDialog({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-bg/70 p-4"
       onKeyDown={handleKeyDown}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
@@ -223,25 +223,25 @@ export default function StartJobDialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby="start-job-dialog-title"
-        className="w-full max-w-[480px] overflow-hidden rounded-xl border border-line-strong bg-raised shadow-[0_8px_24px_rgb(0_0_0/0.12)] outline-none"
+        className="w-full max-w-[480px] overflow-hidden rounded-xl border border-line-strong bg-surface-overlay shadow-overlay outline-none"
       >
         <div className="flex items-center justify-between border-b border-line px-4 py-3">
-          <h2 id="start-job-dialog-title" className="text-[14px] font-medium text-fg">
+          <h2 id="start-job-dialog-title" className="text-[14px] font-medium text-text">
             Start build job
           </h2>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close"
-            className="rounded-lg p-1 text-fg-2 transition-colors hover:bg-hover hover:text-fg"
+            className="rounded-lg p-1 text-text-secondary transition-colors hover:bg-surface-raised hover:text-text"
           >
-            <IconX size={16} aria-hidden="true" />
+            <Icon name="x" size={16} />
           </button>
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-3.5 p-4">
           <div>
-            <label htmlFor="start-job-goal" className="mb-1 block text-[11px] text-fg-muted">
+            <label htmlFor="start-job-goal" className="mb-1 block text-[11px] text-text-muted">
               Goal
             </label>
             <textarea
@@ -253,12 +253,12 @@ export default function StartJobDialog({
                 if (error) setError(null);
               }}
               placeholder="Describe what the team should build, fix, or verify"
-              className="w-full rounded-lg border border-line-strong bg-raised px-2.5 py-2 text-[13px] text-fg placeholder:text-fg-muted"
+              className="w-full rounded-lg border border-line-strong bg-surface-overlay px-2.5 py-2 text-[13px] text-text placeholder:text-text-muted"
             />
           </div>
 
           <div>
-            <label htmlFor="start-job-folder" className="mb-1 block text-[11px] text-fg-muted">
+            <label htmlFor="start-job-folder" className="mb-1 block text-[11px] text-text-muted">
               Target project folder
             </label>
             <div className="flex gap-2">
@@ -270,7 +270,7 @@ export default function StartJobDialog({
                     setRepoPath(e.target.value);
                     if (error) setError(null);
                   }}
-                  className="h-8 min-w-0 flex-1 rounded-lg border border-line-strong bg-raised px-2.5 font-mono text-[12px] text-fg"
+                  className="h-8 min-w-0 flex-1 rounded-lg border border-line-strong bg-surface-overlay px-2.5 font-mono text-[12px] text-text"
                 >
                   {folders.map((folder) => (
                     <option key={folder} value={folder}>
@@ -288,32 +288,32 @@ export default function StartJobDialog({
                     if (error) setError(null);
                   }}
                   placeholder="C:\Projects\my-repo"
-                  className="h-8 min-w-0 flex-1 rounded-lg border border-line-strong bg-raised px-2.5 font-mono text-[12px] text-fg placeholder:text-fg-muted"
+                  className="h-8 min-w-0 flex-1 rounded-lg border border-line-strong bg-surface-overlay px-2.5 font-mono text-[12px] text-text placeholder:text-text-muted"
                 />
               )}
               <button
                 type="button"
                 onClick={handlePickFolder}
-                className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-line-strong px-2.5 text-[12px] text-fg transition-colors hover:bg-hover"
+                className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-line-strong px-2.5 text-[12px] text-text transition-colors hover:bg-surface-raised"
               >
-                <IconFolderOpen size={14} aria-hidden="true" />
+                <Icon name="folder" size={14} />
                 Choose folder…
               </button>
             </div>
-            <p className="mt-1.5 text-[11px] text-fg-muted">
-              Creates an isolated <span className="font-mono text-fg-2">hub/job</span> branch from HEAD. Your checked-out branch is never touched.
+            <p className="mt-1.5 text-[11px] text-text-muted">
+              Creates an isolated <span className="font-mono text-text-secondary">hub/job</span> branch from HEAD. Your checked-out branch is never touched.
             </p>
           </div>
 
           <div>
-            <label htmlFor="start-job-roster" className="mb-1 block text-[11px] text-fg-muted">
+            <label htmlFor="start-job-roster" className="mb-1 block text-[11px] text-text-muted">
               Roster preset
             </label>
             <select
               id="start-job-roster"
               value={rosterId}
               onChange={(e) => setRosterId(e.target.value)}
-              className="h-8 w-full rounded-lg border border-line-strong bg-raised px-2.5 text-[13px] text-fg"
+              className="h-8 w-full rounded-lg border border-line-strong bg-surface-overlay px-2.5 text-[13px] text-text"
             >
               {presets.map((preset) => (
                 <option key={preset.id} value={preset.id}>
@@ -324,17 +324,14 @@ export default function StartJobDialog({
           </div>
 
           {teamCounts.size > 0 && (
-            <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-line bg-sunk px-3 py-2 text-[11px]">
-              <span className="mr-1 text-fg-muted">Team:</span>
+            <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-line bg-surface-card px-3 py-2 text-[11px]">
+              <span className="mr-1 text-text-muted">Team:</span>
               {Array.from(teamCounts.entries()).map(([provider, count]) => {
                 const meta = providerMeta(provider);
                 return (
-                  <span
-                    key={provider}
-                    className={`inline-flex items-center rounded-md px-1.5 py-0.5 text-[11px] font-medium ${meta.chipClass}`}
-                  >
+                  <ProviderChip key={provider} provider={provider}>
                     {meta.label} ×{count}
-                  </span>
+                  </ProviderChip>
                 );
               })}
             </div>
@@ -353,7 +350,7 @@ export default function StartJobDialog({
             <button
               type="button"
               onClick={onClose}
-              className="h-8 rounded-lg border border-line-strong px-3 text-[12px] text-fg transition-colors hover:bg-hover"
+              className="h-8 rounded-lg border border-line-strong px-3 text-[12px] text-text transition-colors hover:bg-surface-raised"
             >
               Cancel
             </button>

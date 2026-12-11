@@ -59,7 +59,7 @@ export const PROVIDER_META: Record<ProviderKind, ProviderMeta> = {
   claudeCode: {
     kind: "claudeCode",
     label: "Claude Code",
-    chipClass: "text-claude bg-claude-bg",
+    chipClass: "text-provider-claude bg-provider-claude/15",
     billed: false,
     defaultHarness: "native",
     harnesses: ["native", "claudeCode"],
@@ -68,7 +68,7 @@ export const PROVIDER_META: Record<ProviderKind, ProviderMeta> = {
   antigravity: {
     kind: "antigravity",
     label: "Antigravity",
-    chipClass: "text-agy bg-agy-bg",
+    chipClass: "text-provider-antigravity bg-provider-antigravity/15",
     billed: false,
     defaultHarness: "agyCli",
     harnesses: ["agyCli", "native"],
@@ -83,7 +83,7 @@ export const PROVIDER_META: Record<ProviderKind, ProviderMeta> = {
   freeLlmApi: {
     kind: "freeLlmApi",
     label: "FreeLLMAPI",
-    chipClass: "text-freellm bg-freellm-bg",
+    chipClass: "text-provider-freellm bg-provider-freellm/15",
     billed: false,
     defaultHarness: "claudeCode",
     harnesses: ["claudeCode", "hubToolLoop"],
@@ -93,7 +93,7 @@ export const PROVIDER_META: Record<ProviderKind, ProviderMeta> = {
   ollama: {
     kind: "ollama",
     label: "Ollama",
-    chipClass: "text-ollama bg-ollama-bg",
+    chipClass: "text-provider-ollama bg-provider-ollama/15",
     billed: false,
     defaultHarness: "claudeCode",
     harnesses: ["claudeCode", "hubToolLoop"],
@@ -102,7 +102,7 @@ export const PROVIDER_META: Record<ProviderKind, ProviderMeta> = {
   strata: {
     kind: "strata",
     label: "Strata",
-    chipClass: "text-strata bg-strata-bg",
+    chipClass: "text-provider-strata bg-provider-strata/15",
     billed: false,
     defaultHarness: "claudeCode",
     harnesses: ["claudeCode", "hubToolLoop"],
@@ -111,7 +111,7 @@ export const PROVIDER_META: Record<ProviderKind, ProviderMeta> = {
   anthropicApi: {
     kind: "anthropicApi",
     label: "Anthropic API",
-    chipClass: "text-claude bg-claude-bg",
+    chipClass: "text-provider-claude bg-provider-claude/15",
     billed: true,
     defaultHarness: "hubToolLoop",
     harnesses: ["hubToolLoop", "claudeCode", "native"],
@@ -120,7 +120,7 @@ export const PROVIDER_META: Record<ProviderKind, ProviderMeta> = {
   openAi: {
     kind: "openAi",
     label: "OpenAI API",
-    chipClass: "text-codex bg-codex-bg",
+    chipClass: "text-provider-codex bg-provider-codex/15",
     billed: true,
     defaultHarness: "hubToolLoop",
     harnesses: ["hubToolLoop", "claudeCode", "native"],
@@ -129,7 +129,7 @@ export const PROVIDER_META: Record<ProviderKind, ProviderMeta> = {
   codex: {
     kind: "codex",
     label: "Codex",
-    chipClass: "text-codex bg-codex-bg",
+    chipClass: "text-provider-codex bg-provider-codex/15",
     billed: false,
     defaultHarness: "native",
     harnesses: ["native"],

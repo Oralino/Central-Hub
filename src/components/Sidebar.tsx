@@ -1,18 +1,10 @@
-import type { ReactNode } from "react";
 import ProjectsTree from "../chats/ProjectsTree";
 import type { ChatRef, ChatSummary } from "../chats/api";
-import {
-  IconActivity,
-  IconChartBar,
-  IconHierarchy2,
-  IconPlus,
-  IconPuzzle,
-  IconSettings,
-  IconUsers,
-} from "@tabler/icons-react";
+import { Badge, Button, Kbd, NavItem, StatusDot, Wordmark } from "../ui";
 
-// Left sidebar from DESIGN.md: new chat, nav, projects with their chats, loose chats, settings.
-// Projects and chats come from other tools' history (ProjectsTree, T-009).
+// Left sidebar (DESIGN.md v2 "Layout", mockups/02-chat.png): logo, new chat, nav, projects with
+// their chats, loose chats, settings. Projects and chats come from other tools' history
+// (ProjectsTree, T-009).
 export type View = "chat" | "jobs" | "roster" | "extensions" | "usage" | "settings";
 
 export default function Sidebar({
@@ -29,55 +21,40 @@ export default function Sidebar({
   runningJobsCount?: number;
 }) {
   return (
-    <nav className="flex min-h-0 flex-col gap-0.5 border-r border-line bg-side px-2 py-2.5" aria-label="Main">
-      <div className="flex items-center gap-2 px-2 pb-2.5 font-medium">
-        <IconHierarchy2 size={18} aria-hidden="true" />
-        Central Hub
+    <nav className="flex min-h-0 flex-col gap-px border-r border-line bg-surface-sunk px-2.5 pt-3.5 pb-2.5" aria-label="Main">
+      <div className="flex items-center justify-between px-1.5 pb-3.5">
+        <Wordmark />
+        <Badge mono>beta</Badge>
       </div>
-      <button
+      <Button
+        icon="plus"
+        className="mb-3 w-full justify-start"
         onClick={() => {
           onSelect(null);
           onView("chat");
         }}
-        className="mb-1.5 flex items-center gap-2 rounded-lg border border-line-strong px-2 py-1.5 text-fg-2 hover:bg-hover">
-        <IconPlus size={16} aria-hidden="true" />
-        New chat
-      </button>
+      >
+        <span className="flex-1 text-left">New chat</span>
+        <Kbd>ctrl n</Kbd>
+      </Button>
       <NavItem
-        icon={<IconActivity size={16} aria-hidden="true" />}
+        icon="jobs"
         label="Jobs"
-        active={view === "jobs"}
+        current={view === "jobs"}
         onClick={() => onView("jobs")}
+        title={runningJobsCount > 0 ? `${runningJobsCount} running job${runningJobsCount === 1 ? "" : "s"}` : undefined}
         badge={
           runningJobsCount > 0 ? (
-            <span
-              className="ml-auto inline-flex items-center gap-1 rounded-md bg-accent/15 px-1.5 py-0.5 text-[11px] font-medium text-accent tabular-nums"
-              title={`${runningJobsCount} running job${runningJobsCount === 1 ? "" : "s"}`}
-            >
-              <span className="run-dot size-[7px] rounded-full bg-accent" aria-hidden="true" />
-              {runningJobsCount}
+            <span className="inline-flex items-center gap-1.5 font-mono text-[11px] text-accent tabular-nums">
+              <StatusDot status="running" />
+              {runningJobsCount} running
             </span>
           ) : undefined
         }
       />
-      <NavItem
-        icon={<IconUsers size={16} aria-hidden="true" />}
-        label="Roster"
-        active={view === "roster"}
-        onClick={() => onView("roster")}
-      />
-      <NavItem
-        icon={<IconPuzzle size={16} aria-hidden="true" />}
-        label="Extensions"
-        active={view === "extensions"}
-        onClick={() => onView("extensions")}
-      />
-      <NavItem
-        icon={<IconChartBar size={16} aria-hidden="true" />}
-        label="Usage"
-        active={view === "usage"}
-        onClick={() => onView("usage")}
-      />
+      <NavItem icon="roster" label="Roster" current={view === "roster"} onClick={() => onView("roster")} />
+      <NavItem icon="extensions" label="Extensions" current={view === "extensions"} onClick={() => onView("extensions")} />
+      <NavItem icon="usage" label="Usage" current={view === "usage"} onClick={() => onView("usage")} />
 
       <ProjectsTree
         selected={view === "chat" ? selected : null}
@@ -86,38 +63,15 @@ export default function Sidebar({
           onView("chat");
         }}
       />
-      <NavItem
-        icon={<IconSettings size={16} aria-hidden="true" />}
-        label="Settings"
-        active={view === "settings"}
-        onClick={() => onView("settings")}
-      />
+      <div className="border-t border-line pt-2">
+        <NavItem
+          icon="settings"
+          label="Settings"
+          current={view === "settings"}
+          onClick={() => onView("settings")}
+          badge={<Kbd>ctrl ,</Kbd>}
+        />
+      </div>
     </nav>
-  );
-}
-
-function NavItem({
-  icon,
-  label,
-  active,
-  onClick,
-  badge,
-}: {
-  icon: ReactNode;
-  label: string;
-  active?: boolean;
-  onClick?: () => void;
-  badge?: ReactNode;
-}) {
-  return (
-    <button
-      onClick={onClick}
-      aria-current={active ? "page" : undefined}
-      className={`flex items-center gap-2 rounded-lg px-2 py-1.5 ${active ? "bg-selected text-fg" : "text-fg-2 hover:bg-hover"}`}
-    >
-      {icon}
-      <span>{label}</span>
-      {badge}
-    </button>
   );
 }

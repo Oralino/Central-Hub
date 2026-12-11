@@ -3,11 +3,16 @@
 How to move the app from DESIGN.md v1 to v2 "Telemetry" without breaking it, and how new UI is built afterwards. For what it should look like see [DESIGN.md](DESIGN.md), [COMPONENTS.md](COMPONENTS.md) and [mockups/](mockups/); for the rules every change must follow see [UI-RULES.md](UI-RULES.md).
 
 ## Where things stand
-- Tokens: `src/styles.css`, v1 names (`--surface-side`, `--text-primary`, provider text/tint pairs), mapped to Tailwind with `@theme inline` (`bg-side`, `text-fg`, `border-line-strong` ...).
-- Theme: `src/theme.ts` toggles `.dark` on `<html>`; Settings offers system, light and dark. Default is system.
-- Components: none shared. About 88 `<button>`s across 18 files each carry their own class string; only `src/extensions/ui.tsx` exports `BTN_PRIMARY`, `BTN_SECONDARY` and `INPUT`.
-- Icons: `@tabler/icons-react` in 17 files.
-- Fonts: system fonts (Segoe UI, Georgia, Cascadia Mono). `color-scheme` is not set, so WebView2 draws white scrollbars on the dark theme.
+Steps 1 to 4 and most of step 5 landed in T-021 (PR #16):
+- Tokens: `src/styles.css` holds the v2 tokens from `brand/tokens.css`. The v1 alias block is already gone; every screen uses v2 names (`bg-surface-card`, `text-text-muted`, `bg-provider-claude` ...).
+- Fonts: Geist, Geist Mono and Newsreader are bundled through `@fontsource` and imported in `src/main.tsx`.
+- Theme: dark is the default (`src/theme.ts` and `ThemeMode::Dark` in the Rust store); Settings still offers system and light.
+- Icons: `src/ui/icons.tsx` is generated from `brand/icons/*.svg`; `@tabler/icons-react` is removed.
+- Components in `src/ui/`: Icon, Button, Spinner, Field (plus `inputClass`, `textareaClass`), Switch, Checkbox, Segmented, Badge, Delta, StatusDot, ProviderMark, ProviderChip, Meter, SectionHeader, StatCard, Sparkline, SparkBars, NavItem, EmptyState, Card, LogoMark, Wordmark.
+- Shell: sidebar with the Orbit wordmark, NavItem rows and provider logos in the projects tree; Ctrl+N and Ctrl+, shortcuts; composer and context panel restyled.
+- Screens: Chat, Jobs (stat tiles, board, agents, live log), Roster, Usage, Extensions and Settings use the v2 look and components.
+
+Still to do: the Home screen (needs the owner's OK, see step 5), the Jobs timeline and job list from `mockups/03-jobs.png`, a shared Dialog, Menu and Toast in `src/ui/` (dialogs still use their own shells, restyled), Switch adoption in Settings, and the RAM check on the packaged app.
 
 ## Target layout
 ```

@@ -5,7 +5,8 @@ import type { Extension, Tool } from "./api";
 import { errorText } from "./api";
 import { api } from "./client";
 import type { RowAction } from "./ExtensionRow";
-import { BTN_SECONDARY, SourceChip, StatusDot } from "./ui";
+import { SourceChip, StatusDot } from "./ui";
+import { buttonClass } from "../ui";
 
 const SHARE_TOOLS: Tool[] = ["claudeCode", "antigravity", "codex"];
 const SHARE_LABEL: Record<string, string> = { claudeCode: "Claude Code", antigravity: "Antigravity", codex: "Codex" };
@@ -24,12 +25,12 @@ export default function DetailsPanel({
   return (
     <aside
       aria-label="Details"
-      className="min-h-0 w-[240px] shrink-0 overflow-y-auto border-l border-line bg-side p-3"
+      className="min-h-0 w-[240px] shrink-0 overflow-y-auto border-l border-line bg-surface-sunk p-3"
     >
       {ext ? (
         <Body key={ext.id} ext={ext} codexInstalled={codexInstalled} onAction={onAction} onShared={onShared} />
       ) : (
-        <p className="text-fg-muted">Select an extension to see its details.</p>
+        <p className="text-text-muted">Select an extension to see its details.</p>
       )}
     </aside>
   );
@@ -70,17 +71,17 @@ function Body({
           <StatusDot enabled={ext.enabled} />
         </div>
       </div>
-      {ext.description && <p className="text-fg-2">{ext.description}</p>}
+      {ext.description && <p className="text-text-secondary">{ext.description}</p>}
 
       <div>
-        <div className="text-[11px] text-fg-muted">Defined in</div>
+        <div className="text-[11px] text-text-muted">Defined in</div>
         <div className="font-mono text-[11px] break-all">{ext.definedIn}</div>
       </div>
 
       {ext.provides.length > 0 && (
         <div>
-          <div className="text-[11px] text-fg-muted">Provides</div>
-          <ul className="text-fg-2">
+          <div className="text-[11px] text-text-muted">Provides</div>
+          <ul className="text-text-secondary">
             {ext.provides.map((p, i) => (
               <li key={i} className="break-words">
                 {p}
@@ -92,7 +93,7 @@ function Body({
 
       {ext.shareable && (
         <fieldset>
-          <legend className="text-[11px] text-fg-muted">Available to hub agents on</legend>
+          <legend className="text-[11px] text-text-muted">Available to hub agents on</legend>
           {SHARE_TOOLS.map((t) => {
             const own = t === ext.tool;
             const label = t === "codex" && !codexInstalled ? "Codex (not installed)" : SHARE_LABEL[t];
@@ -104,8 +105,8 @@ function Body({
                   disabled={own}
                   onChange={(e) => toggleShare(t, e.target.checked)}
                 />
-                <span className={own ? "text-fg-muted" : "text-fg"}>{label}</span>
-                {own && <span className="text-[11px] text-fg-muted">native</span>}
+                <span className={own ? "text-text-muted" : "text-text"}>{label}</span>
+                {own && <span className="text-[11px] text-text-muted">native</span>}
               </label>
             );
           })}
@@ -118,24 +119,24 @@ function Body({
       )}
 
       {ext.readOnly ? (
-        <div className="rounded-lg bg-sunk p-2 text-fg-2">
+        <div className="rounded-lg bg-surface-card p-2 text-text-secondary">
           {ext.readOnlyReason ?? "This item is read-only."}
         </div>
       ) : null}
 
       <div className="flex flex-wrap gap-2">
         {ext.canToggle && (
-          <button className={BTN_SECONDARY} onClick={() => onAction("toggle")}>
+          <button className={buttonClass({ size: "sm" })} onClick={() => onAction("toggle")}>
             {ext.enabled ? "Turn off" : "Turn on"}
           </button>
         )}
         {ext.canEdit && (
-          <button className={BTN_SECONDARY} onClick={() => onAction("edit")}>
+          <button className={buttonClass({ size: "sm" })} onClick={() => onAction("edit")}>
             Edit
           </button>
         )}
         {ext.canReveal && (
-          <button className={BTN_SECONDARY} onClick={() => onAction("reveal")}>
+          <button className={buttonClass({ size: "sm" })} onClick={() => onAction("reveal")}>
             Show in folder
           </button>
         )}

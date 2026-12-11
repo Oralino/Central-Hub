@@ -3,7 +3,7 @@
 import type { AppSettings, KeyStatus, ProviderStatus } from "./api";
 
 let mockSettings: AppSettings = {
-  theme: "system",
+  theme: "dark",
   costLimitUsd: null,
   tokenLimit: null,
   workerPermissions: "acceptEdits",

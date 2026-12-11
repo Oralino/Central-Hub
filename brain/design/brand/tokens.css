@@ -150,8 +150,8 @@
   --shadow-overlay: var(--shadow-overlay);
   --shadow-focus: var(--shadow-focus);
   --shadow-live: var(--shadow-live);
-  --font-sans: Geist, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
-  --font-mono: "Geist Mono", "Cascadia Mono", Consolas, monospace;
+  --font-sans: "Geist Variable", Geist, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "Geist Mono Variable", "Geist Mono", "Cascadia Mono", Consolas, monospace;
   --font-voice: Newsreader, Georgia, serif;
 }
 

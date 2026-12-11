@@ -46,7 +46,7 @@ fn defaults_when_data_dir_is_empty() {
     assert!(validate_roster(&rosters[0]).is_ok());
 
     let settings = store.get_settings();
-    assert_eq!(settings.theme, ThemeMode::System);
+    assert_eq!(settings.theme, ThemeMode::Dark);
     assert_eq!(settings.cost_limit_usd, None);
     assert_eq!(settings.token_limit, None);
 

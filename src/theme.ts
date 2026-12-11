@@ -1,8 +1,8 @@
-// Follows the Windows light/dark setting by toggling the `dark` class on <html>,
-// with support for a manual override ("system" | "light" | "dark") from Settings.
+// Toggles the `dark` class on <html>. Dark is the default (DESIGN.md v2); Settings can switch
+// to light or to following the Windows setting ("system").
 export type ThemePreference = "system" | "light" | "dark";
 
-let preference: ThemePreference = "system";
+let preference: ThemePreference = "dark";
 let listenerAttached = false;
 
 function syncTheme(): void {
