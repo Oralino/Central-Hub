@@ -336,9 +336,14 @@ pub fn plan_run(
             }
             let cwd = folder.unwrap_or_else(|| roots.home.clone());
             let mut parser = antigravity::Parser::default();
+            // The browser tools reach `agy` through the folder's workspace config for this reply (T-065).
+            let browser_guard = crate::browser::agy::guard(&cwd);
             Ok((
                 antigravity::command(exe, &chat.id, cwd, prompt, mode),
-                Box::new(move |l: &str| parser.line(l)),
+                Box::new(move |l: &str| {
+                    let _ = &browser_guard;
+                    parser.line(l)
+                }),
             ))
         }
         other => Err(format!(
@@ -1350,9 +1355,14 @@ pub fn plan_new(
                 .model_id(effort)
                 .ok_or("Pick a thinking level this model offers.")?;
             let mut parser = antigravity::Parser::default();
+            // The browser tools reach `agy` through the folder's workspace config for this reply (T-065).
+            let browser_guard = crate::browser::agy::guard(&cwd);
             Ok((
                 antigravity::new_command(roots.agy_exe(), &id, cwd, prompt, mode),
-                Box::new(move |l: &str| parser.line(l)),
+                Box::new(move |l: &str| {
+                    let _ = &browser_guard;
+                    parser.line(l)
+                }),
             ))
         }
         other => Err(format!(
@@ -2808,9 +2818,14 @@ fn build_resume_switch_cmd(
             }
             let cwd = folder_buf.unwrap_or_else(|| chats.roots.home.clone());
             let mut parser = antigravity::Parser::default();
+            // The browser tools reach `agy` through the folder's workspace config for this reply (T-065).
+            let browser_guard = crate::browser::agy::guard(&cwd);
             Ok((
                 antigravity::command(exe, session_id, cwd, prompt, mode),
-                Box::new(move |l: &str| parser.line(l)),
+                Box::new(move |l: &str| {
+                    let _ = &browser_guard;
+                    parser.line(l)
+                }),
                 BackendUpdate::Keep,
             ))
         }

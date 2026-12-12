@@ -42,6 +42,7 @@ const BODIES: Record<ArtifactKind, ComponentType<BodyProps>> = {
   git: lazy(() => import("./GitArtifact")),
   preview: lazy(() => import("./PreviewArtifact")),
   component: lazy(() => import("./ComponentArtifact")),
+  browser: lazy(() => import("./BrowserArtifact")),
 };
 
 const KIND_ICON: Record<ArtifactKind, IconName> = {
@@ -52,6 +53,7 @@ const KIND_ICON: Record<ArtifactKind, IconName> = {
   git: "branch",
   preview: "globe",
   component: "eye",
+  browser: "globe",
 };
 
 export default function ArtifactPanel({

@@ -1,0 +1,32 @@
+# T-065: Browser artifact the agents can use
+
+- **Type:** feature
+- **Status:** in progress
+- **Opened:** 2026-12-12 · **Closed:** -
+- **GitHub Issue:** -
+
+## Summary
+A web browser inside the artifacts panel that the owner and the chat's agent both use: Claude and the local models (which run through Claude Code) in this ticket; Antigravity is open (see Decision).
+
+## Decision
+- **Real engine, not an iframe:** a WebView2 child webview (Tauri `unstable` multiwebview feature) laid over the panel body; the panel reports where the body is on every resize, tab switch and window resize. An iframe was rejected: many sites refuse framing and the hub could not read or act on the page.
+- **Agent control:** a localhost Streamable-HTTP MCP server (`hub-browser`, random bearer token, started with the app) reusing the job MCP server's HTTP helpers. Chat commands for Claude Code get `--mcp-config <file> --allowedTools mcp__hub-browser` from `add_chat_tools`. Tools: navigate, read, click, type, scroll, back. Elements are numbered by a script that tags them `data-hub-i`; results come back as text. Page JS runs through WebView2 `ExecuteScript` (already a dependency), so no page can call back into the hub.
+- **Safety:** http and https only (also on in-page navigation and new windows); the capability covers only the `main` window so pages get no Tauri IPC; tool output labels page text as untrusted. Tools are pre-approved because everything the agent does shows in the panel.
+- **Antigravity:** its CLI has no per-process MCP flag, so for each reply the hub adds `hub-browser` to `<chat folder>/.agents/mcp_config.json` (the file job workers use) and puts it back afterwards: an owner's file is merged and restored byte for byte, a new one deleted, a file that isn't JSON left alone. The guard rides in the run's line parser, so it ends with the run; a crash's leftovers are restored at the next launch from a list in the data folder. The global `~/.gemini` config is never touched. While a reply runs the file holds that run's token, so it shows in `git status` of the folder. Owner decision (2026-12-12): the silent write is fine. As the confirmation step, it only happens after the owner has opened a browser panel in the session (`browser::OPENED`); before that no project folder is touched.
+- **Overlays:** the native webview draws above hub UI, so while a dialog, menu, listbox or toast is open the panel takes a still of the page (WebView2 `CapturePreview`), hides the webview and shows the still, then swaps back.
+- **Screenshots:** `browser_screenshot` returns the same capture as an MCP image.
+- **Downloads:** saved to the Downloads folder under a free name (never overwriting), with a toast.
+- **Left out on purpose:** one browser per app; file uploads by the agent (it would let a page-steered agent send arbitrary local files; the owner can still upload by hand).
+
+## Changes
+Branch `feat/T-065-browser-artifact`.
+- Core: `src-tauri/src/browser/` (`mod.rs`, `mcp.rs`, `scripts.rs`, `capture.rs`, `agy.rs`), `chats/runs.rs` (Antigravity guard), `Cargo.toml` (`windows` for the capture stream), `lib.rs`, `providers/claude_cli.rs`, `orchestrator/hub_mcp.rs` (helpers made `pub(crate)`), `Cargo.toml` (`unstable`).
+- UI: `src/artifacts/BrowserArtifact.tsx`, `browserEvents.ts`, store, panel, api, dev mock, Artifacts menu; icons `globe`, `arrow-left`, `arrow-right`.
+
+## Verification
+- `cargo test`, clippy, fmt, eslint: clean. Unit tests cover address parsing and scheme refusal.
+- Run in `tauri dev` with the real MCP server: tools/list, 401 without the token, `browser_navigate` (panel opens by itself), `browser_read` and `browser_click` (followed a link to iana.org) all worked; example.com rendered in the panel.
+- Code review fixes: webview-exists check before a page counts as open; open/close serialised and the close deferred on remount; no double navigation on a freshly created browser; loading reset on a failed navigation; exact loopback host test; password values not read; one agent call at a time.
+- Added later: unit tests for the Antigravity config guard (merge, restore, shared runs, non-JSON) and base64; live `browser_screenshot` returned the page as a PNG.
+- Not yet run: the overlay swap on screen, an Antigravity chat, from a real Claude Code chat (flags come from `add_chat_tools`), the packaged build, RAM with the browser open.
+- Known, left for the owner: the agent may navigate to localhost and other local services (needed for testing dev servers).

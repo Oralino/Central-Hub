@@ -175,6 +175,9 @@ questions and one-step changes.";
 /// `chats::runs` for every chat session it starts or resumes; build-job workers keep Claude
 /// Code's default. Without the task tools (the tool probe failed) neither is added.
 pub fn add_chat_tools(cmd: &mut CliCommand) {
+    // The browser panel's tools (T-065); empty when its MCP server isn't running.
+    cmd.args
+        .extend(crate::browser::claude_args().into_iter().map(Into::into));
     if let Some(tools) = chat_tools_arg(&cmd.program) {
         cmd.args.extend([
             "--tools".into(),

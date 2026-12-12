@@ -66,6 +66,13 @@ export function ArtifactsMenu({ folder }: { folder: string }) {
       >
         Browser preview
       </MenuItem>
+      <MenuItem
+        icon="globe"
+        onSelect={() => openArtifact({ kind: "browser", root: "" })}
+        description="Web pages the agent can use too"
+      >
+        Browser
+      </MenuItem>
     </Menu>
   );
 }
