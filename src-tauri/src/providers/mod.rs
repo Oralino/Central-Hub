@@ -231,11 +231,28 @@ pub fn history_messages(history: &[ChatTurn], prompt: &str) -> Vec<serde_json::V
 pub struct RunningTask {
     pub events: Receiver<ProviderEvent>,
     cancel: Box<dyn Fn() + Send>,
+    /// The Job Object the task's processes run in, when it runs a CLI (T-063: its RAM).
+    job: Option<std::sync::Arc<process::Job>>,
 }
 
 impl RunningTask {
     pub fn new(events: Receiver<ProviderEvent>, cancel: Box<dyn Fn() + Send>) -> Self {
-        Self { events, cancel }
+        Self {
+            events,
+            cancel,
+            job: None,
+        }
+    }
+
+    /// The same task, with the Job Object its processes run in. Called by `process::start`.
+    pub fn with_job(mut self, job: std::sync::Arc<process::Job>) -> Self {
+        self.job = Some(job);
+        self
+    }
+
+    /// The Job Object the task's processes run in, if any, for the RAM tracker (T-063).
+    pub fn job(&self) -> Option<std::sync::Arc<process::Job>> {
+        self.job.clone()
     }
 
     /// The event stream and the stop function, for owners that keep them apart

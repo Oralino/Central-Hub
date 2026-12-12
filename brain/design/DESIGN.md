@@ -178,6 +178,12 @@ In the context panel or as a dialog from project settings:
 - Option rows (`rounded-lg`, hairline, hover fill; selected row gets an `accent` border and tint): "Write one with your assistant"; then "Or import from": Claude, Codex, Antigravity, Another project. A source that isn't on the PC is muted with "Not found on this PC".
 - Preview pane: Save as (`CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, or both CLAUDE.md and AGENTS.md, the default), the file in mono, a note when the source is a global file already loaded by that tool, then Edit with assistant and Save file (primary). Not now dismisses it.
 
+### Memory (T-063, mockups approved by the owner 2026-12-12)
+RAM of the hub app, its agents and local models, sampled every 5 s by the core (private working set, as Task Manager shows it).
+- **Usage > Memory** (between Account quotas and Tokens by provider; not tied to the period picker): four StatCards: Hub app with a bar against the 200 MB budget and its peak, Agents (running count and peak), Local models (what is loaded), Free RAM (bar against the PC's total). Then a StackedArea of the last hour (hub app, then one band per provider), then one row per process tree: provider chip, what it is, a thin grey bar, MB and peak. Finished runs stay a minute, marked "ended". Off Windows a Callout says readings aren't available.
+- **Chat**: while a reply runs, the working line ends with a cpu icon and the reply's RAM ("252 MB", mono, right-aligned). The "Worked for" line adds "peak 321 MB RAM". Only replies that run a process (Claude Code, Antigravity, Codex) show it.
+- **Jobs**: each agent row shows its worker's RAM (mono, `text-tertiary`) beside the task, or its peak once it ends; the Agents header meta reads "Team 484 MB RAM".
+
 ## Components
 Reference CSS: [brand/components.css](brand/components.css). Each has a live preview and guidelines in the design system shared with the owner for T-021. In `src/` they become shared React components in `src/ui/` (follow-up), replacing the per-file class strings.
 - **Button**: primary (one per region: Run job, Send, Merge), secondary (default), ghost (rows, toolbars), danger (Stop job, Delete worktree); 32px, 28px small; icon-only buttons are square with an `aria-label`. Busy state swaps the icon for a spinner and the label for "Merging…". Never a blue fill: blue means running.

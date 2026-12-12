@@ -46,6 +46,8 @@ windows-sys = { version = "0.61", features = [
     # GlobalMemoryStatusEx for the "This computer" card (T-039).
     "Win32_System_SystemInformation",
     "Win32_System_JobObjects",
+    # Private working set per process for the RAM view (T-063).
+    "Win32_System_ProcessStatus",
     "Win32_System_Threading",
 ] }
 

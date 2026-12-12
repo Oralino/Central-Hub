@@ -179,13 +179,15 @@ pub fn start(cmd: CliCommand, parse: LineParser, limits: Limits) -> io::Result<R
         }
     });
 
+    let held = Arc::clone(&job);
     Ok(RunningTask::new(
         rx,
         Box::new(move || {
             watch.cancelled.store(true, Ordering::SeqCst);
             job.terminate();
         }),
-    ))
+    )
+    .with_job(held))
 }
 
 struct Watch {
@@ -555,7 +557,8 @@ mod win {
     };
     use windows_sys::Win32::System::JobObjects::{
         AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
+        JOBOBJECT_BASIC_PROCESS_ID_LIST, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JobObjectBasicProcessIdList, JobObjectExtendedLimitInformation, QueryInformationJobObject,
         SetInformationJobObject, TerminateJobObject,
     };
     use windows_sys::Win32::System::Threading::{OpenThread, ResumeThread, THREAD_SUSPEND_RESUME};
@@ -607,6 +610,43 @@ mod win {
         pub fn terminate(&self) {
             // SAFETY: the handle stays open until Drop.
             unsafe { TerminateJobObject(self.0, 1) };
+        }
+
+        /// The ids of the processes in the job now (T-063: their RAM). Read-only; empty when
+        /// the list can't be read.
+        pub fn pids(&self) -> Vec<u32> {
+            let header = std::mem::offset_of!(JOBOBJECT_BASIC_PROCESS_ID_LIST, ProcessIdList);
+            let word = size_of::<usize>();
+            let mut room = 32usize;
+            loop {
+                // usize-aligned room for the header and `room` ids.
+                let mut buf = vec![0usize; header.div_ceil(word) + room];
+                let bytes = (buf.len() * word) as u32;
+                // SAFETY: `buf` is `bytes` long, aligned for the struct, and outlives the call.
+                let ok = unsafe {
+                    QueryInformationJobObject(
+                        self.0,
+                        JobObjectBasicProcessIdList,
+                        buf.as_mut_ptr().cast(),
+                        bytes,
+                        std::ptr::null_mut(),
+                    )
+                };
+                // SAFETY: the buffer starts with the struct's header, filled or zeroed.
+                let list = unsafe { &*buf.as_ptr().cast::<JOBOBJECT_BASIC_PROCESS_ID_LIST>() };
+                let (assigned, listed) = (
+                    list.NumberOfAssignedProcesses as usize,
+                    list.NumberOfProcessIdsInList as usize,
+                );
+                if ok != 0 && listed >= assigned {
+                    let ids = &buf[header.div_ceil(word)..][..listed.min(room)];
+                    return ids.iter().map(|&id| id as u32).collect();
+                }
+                if assigned <= room || room >= 4096 {
+                    return Vec::new();
+                }
+                room = assigned + 8;
+            }
         }
     }
 
@@ -676,6 +716,9 @@ mod other {
             Ok(())
         }
         pub fn terminate(&self) {}
+        pub fn pids(&self) -> Vec<u32> {
+            Vec::new()
+        }
     }
     pub fn resume(_pid: u32) -> io::Result<()> {
         Ok(())

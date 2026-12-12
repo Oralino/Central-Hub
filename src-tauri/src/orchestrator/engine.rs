@@ -851,6 +851,18 @@ impl OrchestratorState {
         };
 
         let running = launcher.launch(ctx).map_err(|e| fail(e, true))?;
+        // The worker's processes' RAM shows on its agent card (T-063).
+        if let Some(job) = running.job() {
+            crate::ram::track(
+                crate::ram::Owner::Agent {
+                    job_id: job_id.to_string(),
+                    agent_id: worker_spec.id.clone(),
+                },
+                worker_spec.role.clone(),
+                worker_spec.provider.clone(),
+                &job,
+            );
+        }
 
         let (events_rx, provider_cancel) = running.into_parts();
         agent_cancel.register(provider_cancel);

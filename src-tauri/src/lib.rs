@@ -9,6 +9,7 @@ pub mod harness;
 mod memory;
 pub mod orchestrator;
 pub mod providers;
+pub mod ram;
 pub mod store;
 pub mod system;
 mod tray;
@@ -107,6 +108,8 @@ pub fn run() {
                 app.package_info().version.to_string(),
             ));
             updater::start_background_loop(app.handle().clone());
+            // RAM of the hub, its agents and local models, every few seconds (T-063).
+            ram::start(app.handle().clone());
             tray::setup_tray(app)?;
             Ok(())
         })
@@ -135,6 +138,7 @@ pub fn run() {
             chats::runs::get_chat_context,
             chats::runs::refresh_chat_handoff,
             chats::runs::switch_chat_model,
+            ram::ram_overview,
             store::list_rosters,
             store::save_roster,
             store::delete_roster,

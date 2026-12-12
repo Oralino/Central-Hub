@@ -154,7 +154,7 @@ struct HubRun {
     run: StrataRun,
     profile: String,
     instance: Option<String>,
-    job: Option<Job>,
+    job: Option<Arc<Job>>,
     /// The start step was reached: a failure from here may have left it serving.
     launched: bool,
     /// Set by Stop while it loads: ends the running Strata step at once (T-046).
@@ -734,6 +734,9 @@ impl StrataRuntime {
                     h.instance = instance.clone();
                     // The window chats budget for, recorded only once it serves (T-046).
                     note_loaded_context(&o.id, o.context.tokens());
+                    let job = Arc::new(job);
+                    // Its RAM shows under local models in Usage (T-063).
+                    crate::ram::track(crate::ram::Owner::Local, o.id.clone(), "strata", &job);
                     h.job = Some(job);
                     let run = h.run.clone();
                     inner.last_use = Some(Instant::now());

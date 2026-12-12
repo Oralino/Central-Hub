@@ -2,6 +2,7 @@
 // per-provider horizontal bars. Plan, quota, local, and API-billed usage are never combined.
 import { useLatestRequest } from "../components/useLatestRequest";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { MemorySection } from "./MemorySection";
 import type {
   BillingKind,
   ProviderQuota,
@@ -482,6 +483,8 @@ export default function UsageView() {
             </div>
           )}
         </section>
+
+        <MemorySection />
 
         <section className="space-y-2.5">
           <SectionHeader
