@@ -588,13 +588,13 @@ impl ChatsState {
     /// One chat's history, read only now that the owner opened it. Multi-segment threads are
     /// stitched in segment order with `Role::Switch` dividers and assistant `model_label` tags.
     pub fn transcript(&self, tool: Tool, id: &str) -> Result<Transcript, String> {
-        let summary = self
-            .summary(tool, id)
-            .ok_or("This chat is no longer in the list. Refresh and try again.")?;
+        let summary = self.summary(tool, id);
         let thread = self.threads.find_by_chat(tool, id);
         if let Some(t) = thread.as_ref().filter(|t| t.segments.len() > 1) {
-            return self.stitched_transcript(&summary, t);
+            return self.stitched_transcript(summary.as_ref(), t);
         }
+        let summary =
+            summary.ok_or("This chat is no longer in the list. Refresh and try again.")?;
 
         let mut transcript = Transcript {
             tool,
@@ -680,7 +680,7 @@ impl ChatsState {
 
     fn stitched_transcript(
         &self,
-        summary: &ChatSummary,
+        summary: Option<&ChatSummary>,
         thread: &threads::Thread,
     ) -> Result<Transcript, String> {
         let mut cache: HashMap<(Tool, String), Option<Vec<Message>>> = HashMap::new();
@@ -758,11 +758,14 @@ impl ChatsState {
             tool: active.tool,
             id: active.chat_id.clone(),
             title: thread.title.clone(),
-            folder: summary.folder.clone().or_else(|| thread.folder.clone()),
+            folder: summary
+                .and_then(|s| s.folder.clone())
+                .or_else(|| thread.folder.clone()),
             history_available,
             messages,
             truncated,
-            can_continue: can_continue(&self.roots, active.tool, &active.chat_id),
+            can_continue: can_continue(&self.roots, active.tool, &active.chat_id)
+                || summary.is_none(),
             model: (!active.model.is_empty()).then(|| active.model.clone()),
             model_label: Some(active.model_label.clone()),
             source: active.source.clone(),

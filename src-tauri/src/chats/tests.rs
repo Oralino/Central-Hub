@@ -1470,3 +1470,87 @@ fn delete_session_file_guards_paths_and_deletes_valid_threads() {
             .is_none()
     );
 }
+
+#[test]
+fn stitched_transcript_loads_before_switched_segment_flushes() {
+    let h = home();
+    let roots = Roots::new(h.path().to_path_buf());
+    let old_id = "11111111-1111-1111-1111-111111111111";
+    let new_id = "22222222-2222-2222-2222-222222222222";
+    let old_cli = roots.agy_cli_conversation(old_id);
+    fs::create_dir_all(old_cli.parent().unwrap()).unwrap();
+    agy_conversation(&old_cli, &[user_step("first task"), reply_step("working")]);
+    agy_db(
+        &roots.agy_cli_db(),
+        &[(
+            old_id,
+            "Switched chat",
+            "",
+            "2026-12-12 00:00:00+00:00",
+            r#"["file:///c%3A/Code/App"]"#,
+            0,
+        )],
+    );
+
+    let data_dir = h.path().join("hub-data");
+    let state = ChatsState::new(roots, &data_dir);
+    state.list();
+    let old_summary = state.summary(Tool::Antigravity, old_id).unwrap();
+    let thread = state
+        .threads
+        .ensure_thread(
+            &old_summary,
+            super::threads::Segment {
+                tool: Tool::Antigravity,
+                chat_id: old_id.into(),
+                model: "claude-sonnet-4-6".into(),
+                model_label: "Sonnet".into(),
+                source: None,
+                engine: None,
+                effort: None,
+                carry: None,
+                handoff_text: None,
+                handoff_tokens: None,
+                is_switch_back: false,
+                started_ms: 1,
+                start_index: 0,
+                left_at_count: None,
+            },
+        )
+        .unwrap();
+    state
+        .threads
+        .commit_switch(
+            &thread.id,
+            2,
+            super::threads::Segment {
+                tool: Tool::Antigravity,
+                chat_id: new_id.into(),
+                model: "gemini-4-neon".into(),
+                model_label: "Gemini".into(),
+                source: None,
+                engine: None,
+                effort: None,
+                carry: Some(crate::store::model::SwitchCarry::Full),
+                handoff_text: Some("full".into()),
+                handoff_tokens: Some(42),
+                is_switch_back: false,
+                started_ms: 2,
+                start_index: 0,
+                left_at_count: None,
+            },
+        )
+        .unwrap();
+
+    // `new_id` has no conversation file or index summary yet, as right after `Started`.
+    assert!(state.summary(Tool::Antigravity, new_id).is_none());
+    let t = state.transcript(Tool::Antigravity, new_id).unwrap();
+    assert!(t.history_available);
+    assert!(t.can_continue);
+    assert_eq!(t.id, new_id);
+    assert_eq!(t.model_label.as_deref(), Some("Gemini"));
+    assert_eq!(t.messages.len(), 3);
+    assert_eq!(t.messages[0].text, "first task");
+    assert_eq!(t.messages[1].text, "working");
+    assert_eq!(t.messages[2].role, Role::Switch);
+}

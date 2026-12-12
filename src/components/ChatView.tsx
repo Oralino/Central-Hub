@@ -263,43 +263,54 @@ export default function ChatView({
   // `live` is this chat's state, so doneCount changes only when this chat's reply ends.
   const chatTool = chat?.tool ?? null;
   const chatId = chat?.id ?? null;
+  const hasThread = Boolean(chat?.thread);
+  // A brand-new unthreaded chat has no history until its first reply ends; a switched chat
+  // already has prior segments in its thread and must keep showing them while running.
+  const waitingForNewTranscript = waitingForNew && !hasThread;
   const runningRef = useRef(running);
   runningRef.current = running;
-  // Last live item's kind, read by the transcript effect without re-running it.
-  const lastLiveKindRef = useRef<string | undefined>(undefined);
-  lastLiveKindRef.current = live.items[live.items.length - 1]?.kind;
-  useEffect(() => {
-    if (!chatTool || !chatId) {
-      setTranscript(null);
-      return;
-    }
-    // Re-runs when `running` flips, so a run that fails or is cancelled still loads the history.
-    if (waitingForNew || runningRef.current) return;
-    let alive = true;
-    api
-      .loadTranscript(chatTool, chatId)
-      .then((t) => {
-        if (!alive) return;
-        setTranscript(t);
-        setError(null);
-        // agy writes the reply to its file as it ends; clear only once the file shows it.
-        // A failed or stopped run keeps its live item: the error and quota callout stay visible.
-        const keepLive = lastLiveKindRef.current === "failed" || lastLiveKindRef.current === "stopped";
-        if (keepLive) return;
-        // Only once the history holds the reply: a brand-new chat's file may not have it yet, and
-        // clearing then would leave the chat blank until it is reopened.
-        if (t.messages[t.messages.length - 1]?.role === "assistant") clearItems({ tool: chatTool, id: chatId });
-      })
-      .catch((e) => alive && setError(typeof e === "string" ? e : "Couldn't load this chat."));
-    return () => {
-      alive = false;
-    };
-  }, [chatTool, chatId, live.doneCount, waitingForNew, running]);
+  // Chat key whose transcript is currently loaded (or carried across a same-thread model switch).
+  const transcriptLoadedKeyRef = useRef<string | null>(null);
+  // Set by adoptSwitchedChat right before onOpenChat so the reset effect keeps prior history visible.
+  const adoptedKeyRef = useRef<string | null>(null);
+  const liveItemsRef = useRef(live.items);
+  liveItemsRef.current = live.items;
 
   useEffect(() => {
-    setTranscript(null);
+    const adoptedSameThread = currentChatKey !== null && adoptedKeyRef.current === currentChatKey;
+    adoptedKeyRef.current = null;
+    if (adoptedSameThread && chat) {
+      // Keep the prior messages visible while the switched session runs; refresh session metadata
+      // so the composer pill and tool checks reflect the newly adopted model/tool.
+      if (transcriptLoadedKeyRef.current !== null) {
+        transcriptLoadedKeyRef.current = currentChatKey;
+      }
+      setTranscript((prev) =>
+        prev
+          ? {
+              ...prev,
+              tool: chat.tool,
+              id: chat.id,
+              title: chat.title,
+              folder: chat.folder,
+              canContinue: true,
+              model: chat.pendingModel ?? null,
+              modelLabel: chat.via ?? chat.pendingModel ?? TOOL_NAME[chat.tool],
+              source: chat.pendingSource ?? null,
+              engine: chat.pendingSource ? (chat.tool === "hub" ? "plain" : "claudeCode") : null,
+              effort: null,
+              thread: chat.thread ?? prev.thread,
+              tasks: [],
+            }
+          : null,
+      );
+    } else {
+      transcriptLoadedKeyRef.current = null;
+      setTranscript(null);
+      setDraft("");
+      setContextBusy(null);
+    }
     setError(null);
-    setDraft("");
     setNote(null);
     setJobDialogOpen(false);
     setJobActionError(null);
@@ -312,7 +323,6 @@ export default function ChatView({
     setContextInfo(null);
     setContextDialogOpen(false);
     setContextRefreshing(false);
-    setContextBusy(null);
     setSwitchCarry(appSettings?.switchCarry ?? "handoff");
     pendingKeyRef.current = null;
     setPendingKey(null);
@@ -320,6 +330,43 @@ export default function ChatView({
     // Only reset per-chat UI state when switching to a different chat key.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentChatKey]);
+
+  useEffect(() => {
+    if (!chatTool || !chatId) {
+      transcriptLoadedKeyRef.current = null;
+      setTranscript(null);
+      return;
+    }
+    const key = `${chatTool}:${chatId}`;
+    // Skip only while a brand-new unthreaded chat has no history yet, or while this chat is
+    // running and we already have its pre-run transcript on screen. Re-runs when `running` flips
+    // to false so a finished, failed, or cancelled run loads the full stitched history.
+    if (waitingForNewTranscript) return;
+    if (runningRef.current && transcriptLoadedKeyRef.current === key) return;
+    let alive = true;
+    api
+      .loadTranscript(chatTool, chatId)
+      .then((t) => {
+        if (!alive) return;
+        const stillRunning = runningRef.current;
+        transcriptLoadedKeyRef.current = key;
+        setTranscript(stillRunning ? trimInFlightTranscript(t, liveItemsRef.current) : t);
+        setError(null);
+        if (stillRunning) return;
+        // agy writes the reply to its file as it ends; clear only once the file shows it.
+        // A failed or stopped run keeps its live item: the error and quota callout stay visible.
+        const lastKind = liveItemsRef.current[liveItemsRef.current.length - 1]?.kind;
+        const keepLive = lastKind === "failed" || lastKind === "stopped";
+        if (keepLive) return;
+        // Only once the history holds the reply: a brand-new chat's file may not have it yet, and
+        // clearing then would leave the chat blank until it is reopened.
+        if (t.messages[t.messages.length - 1]?.role === "assistant") clearItems({ tool: chatTool, id: chatId });
+      })
+      .catch((e) => alive && setError(typeof e === "string" ? e : "Couldn't load this chat."));
+    return () => {
+      alive = false;
+    };
+  }, [chatTool, chatId, live.doneCount, waitingForNewTranscript, running]);
 
   useEffect(
     () =>
@@ -471,6 +518,7 @@ export default function ChatView({
 
   const adoptSwitchedChat = (adopted: ChatSummary) => {
     if (activeChatKeyRef.current === currentChatKey || activeChatKeyRef.current === chatKey(adopted)) {
+      adoptedKeyRef.current = chatKey(adopted);
       onOpenChat(adopted);
     }
   };
@@ -1057,7 +1105,7 @@ export default function ChatView({
             {note}
           </p>
         )}
-        {transcript && !transcript.canContinue && transcript.tool === "antigravity" ? (
+        {!running && transcript && !transcript.canContinue && transcript.tool === "antigravity" ? (
           <div
             className="flex items-center gap-3 rounded-xl border border-line-strong bg-surface-card px-4 py-3 text-text-tertiary"
             role="note"
@@ -1076,7 +1124,7 @@ export default function ChatView({
               Continue a copy in the hub
             </Button>
           </div>
-        ) : transcript && !transcript.canContinue ? (
+        ) : !running && transcript && !transcript.canContinue ? (
           <p className="rounded-xl border border-line-strong bg-surface-card px-4 py-3 text-text-tertiary" role="note">
             {`Replying in ${toolName} chats from the hub isn't available yet. Continue it in ${toolName}.`}
           </p>
@@ -1292,6 +1340,24 @@ export default function ChatView({
 function formatAgeAgo(ms: number): string {
   const age = formatAge(ms);
   return age === "now" ? "just now" : `${age} ago`;
+}
+
+// Strips the trailing in-flight turn from a transcript loaded mid-run (called by ChatView's
+// transcript effect when reopening a running chat) so live.items doesn't duplicate the prompt
+// or partial reply that the tool's session file already flushed.
+function trimInFlightTranscript(t: Transcript, liveItems: LiveItem[]): Transcript {
+  const firstUser = liveItems.find((it) => it.kind === "user");
+  if (!firstUser || firstUser.kind !== "user") return t;
+  const msgs = t.messages;
+  const last = msgs[msgs.length - 1];
+  const prev = msgs[msgs.length - 2];
+  if (last?.role === "user" && last.text === firstUser.text) {
+    return { ...t, messages: msgs.slice(0, -1) };
+  }
+  if (last?.role === "assistant" && prev?.role === "user" && prev.text === firstUser.text) {
+    return { ...t, messages: msgs.slice(0, -2) };
+  }
+  return t;
 }
 
 function UserBubble({ text }: { text: string }) {
