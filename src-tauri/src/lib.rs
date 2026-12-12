@@ -3,8 +3,8 @@
 //! and `chats` (sidebar import of other tools' chats, T-009, continued from the hub in
 //! T-010 through the Claude Code and Antigravity CLI adapters) have code so far.
 
-pub mod artifacts;
 pub mod approvals;
+pub mod artifacts;
 pub mod chats;
 pub mod extensions;
 pub mod harness;

@@ -574,6 +574,7 @@ mod tests {
             roots,
             Arc::new(crate::providers::credentials::WindowsCredentialStore),
             Arc::new(WorkerSettings::default),
+            None,
         );
         let runtime_dir = dir.path().join("runtime");
         let repo_path = dir.path().join("repo");
