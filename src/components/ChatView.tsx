@@ -63,6 +63,7 @@ import StartJobDialog, { type RosterPresetOption } from "../jobs/StartJobDialog"
 import { api as jobsApi } from "../jobs/client";
 import type { Job } from "../jobs/api";
 import { ChatTasks } from "./ChatTasks";
+import { WorkedLine, WorkingIndicator } from "./ActivityTrail";
 import { formatTokens } from "../lib/format";
 import { formatAge, toTimestampMs } from "../lib/time";
 import {
@@ -79,7 +80,6 @@ import {
   MenuSeparator,
   ProviderMark,
   Segmented,
-  Spinner,
   useMenuClose,
   type IconName,
 } from "../ui";
@@ -926,6 +926,7 @@ export default function ChatView({
             {live.items.map((item, i) => (
               <LiveLine key={`live-${i}`} item={item} toolName={toolName} />
             ))}
+            {live.run && <WorkingIndicator startedAt={live.run.startedAt} items={live.items} />}
             {queuedHere && queued && <QueuedMessage queued={queued} {...queuedActions} />}
             {jobActionError && <p className="text-danger">{jobActionError}</p>}
             {chatJobs.map((job) => (
@@ -946,6 +947,7 @@ export default function ChatView({
             {live.items.map((item, i) => (
               <LiveLine key={`new-${i}`} item={item} toolName={TOOL_NAME[newChat.picks.tool]} />
             ))}
+            {live.run && <WorkingIndicator startedAt={live.run.startedAt} items={live.items} />}
             {queuedHere && queued && <QueuedMessage queued={queued} {...queuedActions} />}
             <div ref={end} />
           </div>
@@ -1058,7 +1060,6 @@ export default function ChatView({
             {note}
           </p>
         )}
-        {live.run && <WorkingIndicator startedAt={live.run.startedAt} />}
         {transcript && !transcript.canContinue && transcript.tool === "antigravity" ? (
           <div
             className="flex items-center gap-3 rounded-xl border border-line-strong bg-surface-card px-4 py-3 text-text-tertiary"
@@ -1405,6 +1406,8 @@ function LiveLine({ item, toolName }: { item: LiveItem; toolName: string }) {
       return null;
     case "refused":
       return <ToolLine tool={item.tool} detail={item.detail} refused />;
+    case "worked":
+      return <WorkedLine seconds={item.seconds} summary={item.summary} />;
     case "stopped":
       return (
         <p className="text-[13px] text-text-tertiary">
@@ -1435,25 +1438,6 @@ function RunningTimer({ startedAt }: { startedAt: number }) {
         Running {Math.floor(s / 60)}:{String(s % 60).padStart(2, "0")}
       </Badge>
     </span>
-  );
-}
-
-/** Spinner, "Working…" and elapsed time above the composer while a reply runs. */
-function WorkingIndicator({ startedAt }: { startedAt: number }) {
-  const [now, setNow] = useState(Date.now());
-  useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(t);
-  }, []);
-  const s = Math.max(0, Math.floor((now - startedAt) / 1000));
-  return (
-    <p className="flex items-center gap-2 pb-1.5 text-[12px] text-text-muted" role="status">
-      <Spinner />
-      <span>Working…</span>
-      <span className="font-mono text-[11px] tabular-nums">
-        {Math.floor(s / 60)}:{String(s % 60).padStart(2, "0")}
-      </span>
-    </p>
   );
 }
 
