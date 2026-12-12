@@ -66,6 +66,39 @@ pub struct ChatIndex {
     pub warnings: Vec<String>,
     /// Claude Code chats on a Local · API model (T-034): session id -> "model via source".
     pub via: std::collections::HashMap<String, String>,
+    /// Number of archived chats across tools (T-050).
+    #[serde(default)]
+    pub archived_count: usize,
+}
+
+/// Archived chats list returned for the sidebar's Archived view (T-050).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArchivedChats {
+    pub chats: Vec<ChatSummary>,
+    pub via: std::collections::HashMap<String, String>,
+}
+
+/// Outcome of archiving or unarchiving a chat (T-050).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArchiveResult {
+    pub archived_in_source: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+/// Preview shown in the Delete confirmation dialog before deleting files on disk (T-050).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeletePreview {
+    pub title: String,
+    pub tool: Tool,
+    pub can_delete: bool,
+    pub files: Vec<String>,
+    pub archived_segments: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

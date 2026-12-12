@@ -235,6 +235,15 @@ impl ChatRuns {
             .filter_map(|r| r.ollama_model.clone())
             .collect()
     }
+
+    /// True if any in-flight run belongs to `(tool, chat_id)`.
+    pub fn is_chat_running(&self, tool: Tool, chat_id: &str) -> bool {
+        self.runs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .values()
+            .any(|r| r.tool == tool && r.chat_id == chat_id)
+    }
 }
 
 /// Payload of the `chat-event` Tauri event.

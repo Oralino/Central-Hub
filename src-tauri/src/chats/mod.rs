@@ -5,6 +5,7 @@
 
 pub mod agy_history;
 pub mod antigravity;
+pub mod archives;
 pub mod backends;
 pub mod claude;
 pub mod handoff;
@@ -13,12 +14,13 @@ pub mod model;
 pub mod runs;
 pub mod threads;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 
 use crate::extensions::roots::Roots;
 use model::{
-    ChatIndex, ChatSummary, ChatToolStatus, Folder, Message, Role, Tool, ToolGroup, Transcript,
+    ArchiveResult, ArchivedChats, ChatIndex, ChatSummary, ChatToolStatus, DeletePreview, Folder,
+    Message, Role, Tool, ToolGroup, Transcript,
 };
 
 /// Newest stitched messages kept when a multi-segment thread transcript is opened.
@@ -38,6 +40,8 @@ pub struct ChatsState {
     pub hub: hub::HubStore,
     /// Multi-model chat threads and cached handoffs (T-046), kept in `<app data>/chat-threads.json`.
     pub threads: threads::ThreadStore,
+    /// Hub-side archived chat keys (T-050), kept in `<app data>/chat-archives.json`.
+    pub archives: archives::ArchiveStore,
     /// Background worker queue updating chat handoffs (T-046).
     pub handoffs: handoff::HandoffManager,
 }
@@ -81,23 +85,73 @@ impl ChatsState {
             backends: backends::Backends::load(data_dir),
             hub: hub::HubStore::new(data_dir),
             threads: threads::ThreadStore::load(data_dir),
+            archives: archives::ArchiveStore::load(data_dir),
             handoffs: handoff::HandoffManager::new(),
         }
     }
 
-    /// Scans every tool, folds multi-segment threads into their active row, and builds the sidebar index.
+    /// Scans every tool, filters archived chats/threads, folds multi-segment threads into their
+    /// active row, and builds the sidebar index.
     pub fn list(&self) -> ChatIndex {
         let mut warnings = Vec::new();
-        let mut chats = {
-            let mut scanner = self.claude.lock().unwrap_or_else(|e| e.into_inner());
-            let archived = scanner.archived_session_ids(&self.roots.claude_session_dirs());
-            scanner.scan_excluding(&self.roots.claude_projects(), &archived)
-        };
+        let hub_archived = self.archives.all();
         let app_db = self.roots.agy_app_db();
         let cli_db = self.roots.agy_cli_db();
-        chats.extend(antigravity::scan(&[&app_db, &cli_db], &mut warnings));
         let hub_chats = self.hub.list(&mut warnings);
+
+        let (mut chats, archived_claude, agy_archived_chats) = {
+            let mut scanner = self.claude.lock().unwrap_or_else(|e| e.into_inner());
+            let archived_claude = scanner.archived_session_ids(&self.roots.claude_session_dirs());
+            let mut exclude = archived_claude.clone();
+            for k in &hub_archived {
+                if let Some(id) = k.strip_prefix("claudeCode:") {
+                    exclude.insert(id.to_string());
+                }
+            }
+            let claude_chats = scanner.scan_excluding(&self.roots.claude_projects(), &exclude);
+            let mut agy_warn = Vec::new();
+            let agy_archived_chats = antigravity::scan_archived(&[&app_db, &cli_db], &mut agy_warn);
+            (claude_chats, archived_claude, agy_archived_chats)
+        };
+
+        chats.extend(antigravity::scan(&[&app_db, &cli_db], &mut warnings));
         chats.extend(hub_chats.iter().map(hub::HubChat::summary));
+
+        let mut archived_keys = hub_archived.clone();
+        for id in &archived_claude {
+            archived_keys.insert(archives::archive_key(Tool::ClaudeCode, id));
+        }
+        for c in &agy_archived_chats {
+            archived_keys.insert(archives::archive_key(Tool::Antigravity, &c.id));
+        }
+
+        // Exclude any chat or thread that has an archived segment before folding.
+        let archived_threads: HashSet<String> = self
+            .threads
+            .all()
+            .into_iter()
+            .filter(|t| {
+                t.segments
+                    .iter()
+                    .any(|s| archived_keys.contains(&archives::archive_key(s.tool, &s.chat_id)))
+            })
+            .map(|t| t.id)
+            .collect();
+        let mut raw_archived_ids_in_threads = HashSet::new();
+        if !archived_threads.is_empty() {
+            for t in self.threads.all() {
+                if archived_threads.contains(&t.id) {
+                    for s in t.segments {
+                        raw_archived_ids_in_threads.insert((s.tool, s.chat_id));
+                    }
+                }
+            }
+        }
+        chats.retain(|c| {
+            !archived_keys.contains(&archives::archive_key(c.tool, &c.id))
+                && !raw_archived_ids_in_threads.contains(&(c.tool, c.id.clone()))
+        });
+
         // Fold switched threads BEFORE `build_index` so only each thread's active segment appears.
         let chats = self.threads.fold_summaries(chats);
         // Codex keeps sessions in ~/.codex/sessions/; not installed on this PC yet, so
@@ -121,20 +175,149 @@ impl ChatsState {
             };
             (c.id.clone(), backend.label())
         }));
+        index.archived_count = self
+            .collect_archived(
+                &hub_archived,
+                &archived_claude,
+                agy_archived_chats,
+                &hub_chats,
+            )
+            .chats
+            .len();
         index
     }
 
-    /// A chat from the last scan; how T-010 finds a chat's folder without trusting the UI.
+    /// Lists archived chats across tools (folded by thread, newest first) for the sidebar's
+    /// Archived view (T-050).
+    pub fn list_archived(&self) -> ArchivedChats {
+        let mut warnings = Vec::new();
+        let hub_archived = self.archives.all();
+        let app_db = self.roots.agy_app_db();
+        let cli_db = self.roots.agy_cli_db();
+        let hub_chats = self.hub.list(&mut warnings);
+        let archived_claude = self
+            .claude
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .archived_session_ids(&self.roots.claude_session_dirs());
+        let agy_archived_chats = antigravity::scan_archived(&[&app_db, &cli_db], &mut warnings);
+        self.collect_archived(
+            &hub_archived,
+            &archived_claude,
+            agy_archived_chats,
+            &hub_chats,
+        )
+    }
+
+    fn collect_archived(
+        &self,
+        hub_archived: &HashSet<String>,
+        archived_claude: &HashSet<String>,
+        agy_archived_chats: Vec<ChatSummary>,
+        hub_chats: &[hub::HubChat],
+    ) -> ArchivedChats {
+        let mut claude_ids: HashSet<String> = archived_claude.clone();
+        for k in hub_archived {
+            if let Some(id) = k.strip_prefix("claudeCode:") {
+                claude_ids.insert(id.to_string());
+            }
+        }
+        let mut archived_keys = hub_archived.clone();
+        for id in &claude_ids {
+            archived_keys.insert(archives::archive_key(Tool::ClaudeCode, id));
+        }
+        for c in &agy_archived_chats {
+            archived_keys.insert(archives::archive_key(Tool::Antigravity, &c.id));
+        }
+
+        // Any thread with an archived segment contributes all its segments so thread folding
+        // yields one archived row under the active segment.
+        let mut thread_claude_ids = claude_ids.clone();
+        let mut thread_agy_ids = HashSet::new();
+        for t in self.threads.all() {
+            if t.segments
+                .iter()
+                .any(|s| archived_keys.contains(&archives::archive_key(s.tool, &s.chat_id)))
+            {
+                for s in t.segments {
+                    archived_keys.insert(archives::archive_key(s.tool, &s.chat_id));
+                    match s.tool {
+                        Tool::ClaudeCode => {
+                            thread_claude_ids.insert(s.chat_id);
+                        }
+                        Tool::Antigravity => {
+                            thread_agy_ids.insert(s.chat_id);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+
+        let mut chats = {
+            let mut scanner = self.claude.lock().unwrap_or_else(|e| e.into_inner());
+            scanner.scan_archived(&self.roots.claude_projects(), &thread_claude_ids)
+        };
+        chats.extend(agy_archived_chats);
+        if !thread_agy_ids.is_empty() {
+            let app_db = self.roots.agy_app_db();
+            let cli_db = self.roots.agy_cli_db();
+            let mut w = Vec::new();
+            for c in antigravity::scan(&[&app_db, &cli_db], &mut w) {
+                if thread_agy_ids.contains(&c.id)
+                    && !chats
+                        .iter()
+                        .any(|x| x.tool == Tool::Antigravity && x.id == c.id)
+                {
+                    chats.push(c);
+                }
+            }
+        }
+        for h in hub_chats {
+            if archived_keys.contains(&archives::archive_key(Tool::Hub, &h.id)) {
+                chats.push(h.summary());
+            }
+        }
+        let mut chats = self.threads.fold_summaries(chats);
+        chats.retain(is_visible_chat);
+        chats.sort_by(|a, b| {
+            b.updated_ms
+                .cmp(&a.updated_ms)
+                .then_with(|| a.id.cmp(&b.id))
+        });
+
+        let mut via = self.backends.labels();
+        via.extend(hub_chats.iter().map(|c| {
+            let backend = backends::ChatBackend {
+                source: c.source.clone(),
+                model: c.model.clone(),
+            };
+            (c.id.clone(), backend.label())
+        }));
+        ArchivedChats { chats, via }
+    }
+
+    /// A chat from the last scan (or archived list when acted on from Archived);
+    /// how T-010 finds a chat's folder without trusting the UI.
     pub fn summary(&self, tool: Tool, id: &str) -> Option<ChatSummary> {
-        self.last
+        if let Some(found) = self
+            .last
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .iter()
             .find(|c| c.tool == tool && c.id == id)
             .cloned()
+        {
+            return Some(found);
+        }
+        self.list_archived()
+            .chats
+            .into_iter()
+            .find(|c| c.tool == tool && c.id == id)
     }
 
-    /// Returns the JSONL file path for a Claude Code session id, scanning once if not cached yet.
+    /// Returns the JSONL file path for a Claude Code session id, scanning once if not cached yet,
+    /// and falling back to a direct projects walk so archived sessions are found too.
     pub fn claude_path(&self, id: &str) -> Option<std::path::PathBuf> {
         if let Some(p) = self
             .claude
@@ -148,7 +331,180 @@ impl ChatsState {
         let mut scanner = self.claude.lock().unwrap_or_else(|e| e.into_inner());
         let archived = scanner.archived_session_ids(&self.roots.claude_session_dirs());
         scanner.scan_excluding(&self.roots.claude_projects(), &archived);
-        scanner.path_of(id).cloned()
+        scanner
+            .path_of(id)
+            .cloned()
+            .or_else(|| claude::find_session_path(&self.roots.claude_projects(), id))
+    }
+
+    /// Archives or unarchives a chat (and every segment of its thread) in Hub and in source tools
+    /// where supported (T-050).
+    pub fn set_archived(
+        &self,
+        tool: Tool,
+        id: &str,
+        archived: bool,
+    ) -> Result<ArchiveResult, String> {
+        if !runs::valid_id(id) {
+            return Err("This chat's id isn't valid.".into());
+        }
+        let segments = self.threads.thread_segments(tool, id);
+        let keys: Vec<String> = segments
+            .iter()
+            .map(|(t, seg_id)| archives::archive_key(*t, seg_id))
+            .collect();
+        if archived {
+            self.archives.archive(&keys)?;
+        }
+
+        let session_dirs = self.roots.claude_session_dirs();
+        let app_db = self.roots.agy_app_db();
+        let cli_db = self.roots.agy_cli_db();
+        let mut archived_in_source = false;
+        let mut notes = Vec::new();
+        for (seg_tool, seg_id) in segments {
+            match seg_tool {
+                Tool::ClaudeCode => {
+                    match claude::set_session_archived(&session_dirs, &seg_id, archived) {
+                        Ok(true) => archived_in_source = true,
+                        Ok(false) => {}
+                        Err(e) => {
+                            if !archived {
+                                return Err(e);
+                            }
+                            notes.push(e);
+                        }
+                    }
+                }
+                Tool::Antigravity => {
+                    match antigravity::set_conversation_archived(
+                        &[&app_db, &cli_db],
+                        &seg_id,
+                        archived,
+                    ) {
+                        Ok(true) => archived_in_source = true,
+                        Ok(false) => {}
+                        Err(e) => {
+                            if !archived {
+                                return Err(e);
+                            }
+                            notes.push(format!("Hidden in Central Hub only ({e})"));
+                        }
+                    }
+                }
+                Tool::Hub | Tool::Codex | Tool::ClaudeAi => {}
+            }
+        }
+        if !archived {
+            self.archives.unarchive(&keys)?;
+        }
+        self.claude
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear_archived_cache();
+        Ok(ArchiveResult {
+            archived_in_source,
+            note: (!notes.is_empty()).then(|| notes.join(" ")),
+        })
+    }
+
+    /// Returns the exact on-disk file path(s) that would be removed for a Delete dialog (T-050).
+    pub fn preview_delete(&self, tool: Tool, id: &str) -> Result<DeletePreview, String> {
+        if !runs::valid_id(id) {
+            return Err("This chat's id isn't valid.".into());
+        }
+        let title = self
+            .summary(tool, id)
+            .map(|s| s.title)
+            .unwrap_or_else(|| id.to_string());
+        if !matches!(tool, Tool::Hub | Tool::ClaudeCode) {
+            return Ok(DeletePreview {
+                title,
+                tool,
+                can_delete: false,
+                files: Vec::new(),
+                archived_segments: 0,
+                reason: Some(
+                    "Antigravity and Codex chats can only be archived from Central Hub.".into(),
+                ),
+            });
+        }
+        let segments = self.threads.thread_segments(tool, id);
+        let mut files = Vec::new();
+        let mut archived_segments = 0usize;
+        for (seg_tool, seg_id) in segments {
+            let path = match seg_tool {
+                Tool::Hub => self.hub.file_path(&seg_id),
+                Tool::ClaudeCode => self.claude_path(&seg_id),
+                Tool::Antigravity | Tool::Codex | Tool::ClaudeAi => {
+                    archived_segments += 1;
+                    None
+                }
+            };
+            if let Some(p) = path {
+                let s = p.to_string_lossy().into_owned();
+                if !files.contains(&s) {
+                    files.push(s);
+                }
+            }
+        }
+        Ok(DeletePreview {
+            title,
+            tool,
+            can_delete: true,
+            files,
+            archived_segments,
+            reason: None,
+        })
+    }
+
+    /// Permanently deletes Hub/Claude Code session files for `(tool, id)` (and its thread segments),
+    /// while archiving any non-deletable segments in a mixed thread and clearing thread/archive state.
+    pub fn delete_chat(&self, tool: Tool, id: &str) -> Result<(), String> {
+        if !runs::valid_id(id) {
+            return Err("This chat's id isn't valid.".into());
+        }
+        if !matches!(tool, Tool::Hub | Tool::ClaudeCode) {
+            return Err("Only Hub and Claude Code chats can be permanently deleted.".into());
+        }
+        if self.archives.is_read_only() || self.threads.is_read_only() {
+            return Err("Saved chat metadata is read-only right now. Restart the app before deleting chats.".into());
+        }
+        let segments = self.threads.thread_segments(tool, id);
+        let mut archive_cleanup = Vec::new();
+        let mut seen = HashSet::new();
+        for (seg_tool, seg_id) in &segments {
+            if !seen.insert((*seg_tool, seg_id.clone())) {
+                continue;
+            }
+            match seg_tool {
+                Tool::Hub => {
+                    if self.hub.file_path(seg_id).is_some() {
+                        self.hub.delete(seg_id)?;
+                    }
+                    archive_cleanup.push(archives::archive_key(Tool::Hub, seg_id));
+                }
+                Tool::ClaudeCode => {
+                    if let Some(path) = self.claude_path(seg_id) {
+                        claude::delete_session_file(&path, &self.roots.claude_projects())?;
+                        self.claude
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .forget(seg_id, &path);
+                    }
+                    let _ = self.backends.remove(seg_id);
+                    archive_cleanup.push(archives::archive_key(Tool::ClaudeCode, seg_id));
+                }
+                Tool::Antigravity | Tool::Codex | Tool::ClaudeAi => {
+                    // External tools whose files aren't deleted get hidden in Hub if part of a mixed thread.
+                    let key = archives::archive_key(*seg_tool, seg_id);
+                    let _ = self.archives.archive(&[key]);
+                }
+            }
+        }
+        self.archives.unarchive(&archive_cleanup)?;
+        self.threads.remove_thread_for(tool, id)?;
+        Ok(())
     }
 
     /// Reads every raw message (no `TRANSCRIPT_KEEP` cap) for one segment, plus Claude's last
@@ -273,11 +629,7 @@ impl ChatsState {
             transcript.model_label = Some(backend.label());
         } else if tool == Tool::ClaudeCode {
             let path = self
-                .claude
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .path_of(id)
-                .cloned()
+                .claude_path(id)
                 .ok_or("This chat's file is gone. Refresh and try again.")?;
             let (messages, truncated, raw_model) = claude::read_transcript_with_model(&path)
                 .map_err(|e| format!("Couldn't read this chat's history: {e}."))?;
@@ -420,11 +772,8 @@ impl ChatsState {
             tasks: if active.tool == Tool::Antigravity {
                 agy_tasks(&self.roots, &active.chat_id)
             } else if active.tool == Tool::ClaudeCode {
-                self.claude
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .path_of(&active.chat_id)
-                    .map(|p| crate::providers::tasks::TaskBoard::from_session(p).tasks())
+                self.claude_path(&active.chat_id)
+                    .map(|p| crate::providers::tasks::TaskBoard::from_session(&p).tasks())
                     .unwrap_or_default()
             } else {
                 Vec::new()
@@ -604,6 +953,16 @@ fn is_scratch_folder(path: &str) -> bool {
     has_path_segment(path, &PATTERNS)
 }
 
+/// True when a chat isn't hidden inside an internal scratch/temp folder.
+fn is_visible_chat(chat: &ChatSummary) -> bool {
+    !(chat
+        .folder
+        .as_deref()
+        .filter(|f| !f.trim().is_empty())
+        .is_some_and(is_scratch_folder)
+        && chat.tool != Tool::Hub)
+}
+
 /// Merges chats into folders: folders by newest activity, tool rows in `TOOL_ORDER`,
 /// chats newest first. Chats with no folder go to `loose`.
 pub fn build_index(
@@ -680,6 +1039,7 @@ pub fn build_index(
         tools,
         warnings,
         via: HashMap::new(),
+        archived_count: 0,
     }
 }
 
@@ -723,6 +1083,89 @@ pub async fn copy_antigravity_chat(
     })
     .await
     .map_err(|e| format!("Copying the chat stopped unexpectedly: {e}."))?
+}
+
+#[tauri::command]
+pub async fn list_archived_chats(app: tauri::AppHandle) -> Result<ArchivedChats, String> {
+    use tauri::Manager;
+    tauri::async_runtime::spawn_blocking(move || app.state::<ChatsState>().list_archived())
+        .await
+        .map_err(|e| format!("Loading archived chats stopped unexpectedly: {e}."))
+}
+
+#[tauri::command]
+pub async fn archive_chat(
+    app: tauri::AppHandle,
+    tool: Tool,
+    id: String,
+) -> Result<ArchiveResult, String> {
+    use tauri::{Emitter, Manager};
+    let state = app.state::<ChatsState>();
+    let runs = app.state::<runs::ChatRuns>();
+    for (seg_tool, seg_id) in state.threads.thread_segments(tool, &id) {
+        if runs.is_chat_running(seg_tool, &seg_id) {
+            return Err("Stop this chat before archiving it.".into());
+        }
+    }
+    let app_for_emit = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = app.state::<ChatsState>().set_archived(tool, &id, true)?;
+        let _ = app_for_emit.emit("chats-changed", ());
+        Ok(res)
+    })
+    .await
+    .map_err(|e| format!("Archiving the chat stopped unexpectedly: {e}."))?
+}
+
+#[tauri::command]
+pub async fn unarchive_chat(
+    app: tauri::AppHandle,
+    tool: Tool,
+    id: String,
+) -> Result<ArchiveResult, String> {
+    use tauri::{Emitter, Manager};
+    let app_for_emit = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = app.state::<ChatsState>().set_archived(tool, &id, false)?;
+        let _ = app_for_emit.emit("chats-changed", ());
+        Ok(res)
+    })
+    .await
+    .map_err(|e| format!("Unarchiving the chat stopped unexpectedly: {e}."))?
+}
+
+#[tauri::command]
+pub async fn preview_delete_chat(
+    app: tauri::AppHandle,
+    tool: Tool,
+    id: String,
+) -> Result<DeletePreview, String> {
+    use tauri::Manager;
+    tauri::async_runtime::spawn_blocking(move || {
+        app.state::<ChatsState>().preview_delete(tool, &id)
+    })
+    .await
+    .map_err(|e| format!("Inspecting this chat stopped unexpectedly: {e}."))?
+}
+
+#[tauri::command]
+pub async fn delete_chat(app: tauri::AppHandle, tool: Tool, id: String) -> Result<(), String> {
+    use tauri::{Emitter, Manager};
+    let state = app.state::<ChatsState>();
+    let runs = app.state::<runs::ChatRuns>();
+    for (seg_tool, seg_id) in state.threads.thread_segments(tool, &id) {
+        if runs.is_chat_running(seg_tool, &seg_id) {
+            return Err("Stop this chat before deleting it.".into());
+        }
+    }
+    let app_for_emit = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        app.state::<ChatsState>().delete_chat(tool, &id)?;
+        let _ = app_for_emit.emit("chats-changed", ());
+        Ok(())
+    })
+    .await
+    .map_err(|e| format!("Deleting the chat stopped unexpectedly: {e}."))?
 }
 
 #[cfg(test)]

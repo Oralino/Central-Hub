@@ -182,6 +182,10 @@ fn default_zoom() -> u16 {
     100
 }
 
+fn default_box_opacity() -> u8 {
+    100
+}
+
 /// Kind of a custom theme background file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -232,6 +236,13 @@ pub struct CustomTheme {
     /// Background size, 50..=200 % (100 fills the window). Below 100 the whole picture fits.
     #[serde(default = "default_zoom")]
     pub zoom: u16,
+    /// Per-panel card/box opacity (0..=100 %) when that area shows a background (T-051).
+    #[serde(default)]
+    pub sidebar_opacity: u8,
+    #[serde(default = "default_box_opacity")]
+    pub chat_opacity: u8,
+    #[serde(default = "default_box_opacity")]
+    pub panel_opacity: u8,
 }
 
 /// Validates the custom theme list and the active id. Called by `validate_settings`.
@@ -277,6 +288,9 @@ fn validate_custom_themes(settings: &AppSettings) -> Result<(), String> {
             return Err(format!(
                 "Background zoom must be between {MIN_THEME_ZOOM} and {MAX_THEME_ZOOM}."
             ));
+        }
+        if t.sidebar_opacity > 100 || t.chat_opacity > 100 || t.panel_opacity > 100 {
+            return Err("Box opacity must be between 0 and 100.".into());
         }
         if let Some(bg) = &t.background {
             let kind = super::backgrounds::kind_of_background_name(&bg.file)

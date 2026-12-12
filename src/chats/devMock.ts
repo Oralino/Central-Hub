@@ -1,10 +1,13 @@
 // Stand-in for the chat commands so `npm run dev` in a plain browser shows the sidebar tree
 // and a transcript. Chosen by client.ts only when __TAURI_INTERNALS__ is absent.
 import type {
+  ArchiveResult,
+  ArchivedChats,
   ChatEvent,
   ChatIndex,
   ChatSummary,
   ChatTool,
+  DeletePreview,
   Effort,
   HandoffInfo,
   LocalSourceId,
@@ -17,7 +20,7 @@ import type {
   SwitchTarget,
   Transcript,
 } from "./api";
-import { withVia } from "./api";
+import { chatKey, withVia } from "./api";
 
 const pause = <T>(v: T, ms = 120) => new Promise<T>((r) => setTimeout(() => r(v), ms));
 const now = Date.now();
@@ -92,7 +95,77 @@ const index: ChatIndex = {
   via: { "claudeCode-0": "qwen38-27b-64k via Ollama", "hub-40": "qwen38-27b-64k via Ollama" },
 };
 
-export const listChats = () => pause(withVia(index));
+const mockArchived = new Set<string>();
+const mockDeleted = new Set<string>();
+const mockListeners = new Set<() => void>();
+const notifyMock = () => mockListeners.forEach((fn) => fn());
+
+const allMockChats = (): ChatSummary[] => [
+  ...index.folders.flatMap((f) => f.tools.flatMap((g) => g.chats)),
+  ...index.loose,
+];
+
+export const listChats = () => {
+  const active = (c: ChatSummary) => !mockArchived.has(chatKey(c)) && !mockDeleted.has(chatKey(c));
+  const filtered: ChatIndex = {
+    ...index,
+    folders: index.folders
+      .map((f) => ({
+        ...f,
+        tools: f.tools.map((g) => ({ ...g, chats: g.chats.filter(active) })).filter((g) => g.chats.length > 0),
+      }))
+      .filter((f) => f.tools.length > 0),
+    loose: index.loose.filter(active),
+    archivedCount: allMockChats().filter((c) => mockArchived.has(chatKey(c)) && !mockDeleted.has(chatKey(c))).length,
+  };
+  return pause(withVia(filtered));
+};
+
+export const listArchivedChats = (): Promise<ArchivedChats> => {
+  const chats = allMockChats()
+    .filter((c) => mockArchived.has(chatKey(c)) && !mockDeleted.has(chatKey(c)))
+    .map((c) => (index.via[c.id] ? { ...c, via: index.via[c.id] } : c));
+  return pause({ chats, via: index.via });
+};
+
+export const archiveChat = (tool: ChatTool, id: string): Promise<ArchiveResult> => {
+  mockArchived.add(chatKey({ tool, id }));
+  notifyMock();
+  return pause({ archivedInSource: tool === "antigravity" });
+};
+
+export const unarchiveChat = (tool: ChatTool, id: string): Promise<ArchiveResult> => {
+  mockArchived.delete(chatKey({ tool, id }));
+  notifyMock();
+  return pause({ archivedInSource: tool === "antigravity" });
+};
+
+export const previewDeleteChat = (tool: ChatTool, id: string): Promise<DeletePreview> => {
+  const found = allMockChats().find((c) => c.tool === tool && c.id === id);
+  const canDelete = tool === "hub" || tool === "claudeCode";
+  return pause({
+    title: found?.title ?? id,
+    tool,
+    canDelete,
+    files: canDelete
+      ? [
+          tool === "hub"
+            ? `C:\\Users\\demo\\AppData\\Roaming\\Central Hub\\hub-chats\\${id}.json`
+            : `C:\\Users\\demo\\.claude\\projects\\C--Documents-Script-Central-Hub\\${id}.jsonl`,
+        ]
+      : [],
+    archivedSegments: 0,
+    reason: canDelete ? null : "Antigravity and Codex chats can only be archived from Central Hub.",
+  });
+};
+
+export const deleteChat = (tool: ChatTool, id: string): Promise<void> => {
+  const k = chatKey({ tool, id });
+  mockArchived.delete(k);
+  mockDeleted.add(k);
+  notifyMock();
+  return pause(undefined);
+};
 
 interface MockChatState {
   messages: Message[];
@@ -512,7 +585,10 @@ export const listModels = (): Promise<ModelCatalog> =>
     400,
   );
 
-export const onChatsChanged = (_handler: () => void) => Promise.resolve(() => {});
+export const onChatsChanged = (handler: () => void) => {
+  mockListeners.add(handler);
+  return Promise.resolve(() => void mockListeners.delete(handler));
+};
 export const pickFolder = () => pause<string | null>("C:\\Code\\new-project");
 
 export const cancelChatRun = (runId: string) => {

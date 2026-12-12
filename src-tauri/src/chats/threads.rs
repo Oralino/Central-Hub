@@ -130,6 +130,10 @@ impl ThreadStore {
         self.lock().clone()
     }
 
+    pub fn is_read_only(&self) -> bool {
+        self.read_only.load(Ordering::SeqCst)
+    }
+
     /// Looks up a thread by its own id.
     pub fn get(&self, thread_id: &str) -> Option<Thread> {
         self.lock().iter().find(|t| t.id == thread_id).cloned()
@@ -140,6 +144,35 @@ impl ThreadStore {
     pub fn find_by_chat(&self, tool: Tool, chat_id: &str) -> Option<Thread> {
         let guard = self.lock();
         find_thread_index(&guard, tool, chat_id).map(|idx| guard[idx].clone())
+    }
+
+    /// Returns all unique `(tool, chat_id)` pairs belonging to the thread containing
+    /// `(tool, chat_id)`, or just `[(tool, chat_id)]` if the chat is unthreaded.
+    pub fn thread_segments(&self, tool: Tool, chat_id: &str) -> Vec<(Tool, String)> {
+        let Some(thread) = self.find_by_chat(tool, chat_id) else {
+            return vec![(tool, chat_id.to_string())];
+        };
+        let mut out = Vec::new();
+        let mut seen = HashSet::new();
+        for seg in thread.segments {
+            if seen.insert((seg.tool, seg.chat_id.clone())) {
+                out.push((seg.tool, seg.chat_id));
+            }
+        }
+        out
+    }
+
+    /// Removes the thread owning `(tool, chat_id)` when its chat(s) are deleted (T-050).
+    pub fn remove_thread_for(&self, tool: Tool, chat_id: &str) -> Result<bool, String> {
+        let mut guard = self.lock();
+        let Some(idx) = find_thread_index(&guard, tool, chat_id) else {
+            return Ok(false);
+        };
+        let mut next = guard.clone();
+        next.remove(idx);
+        self.save_vec(&next)?;
+        *guard = next;
+        Ok(true)
     }
 
     /// Lazily creates a `Thread` on first switch or first background handoff save if `(summary.tool,

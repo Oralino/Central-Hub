@@ -149,6 +149,29 @@ impl HubStore {
         }
     }
 
+    /// Returns the on-disk path of an existing Hub chat file, or `None` if invalid/missing.
+    pub fn file_path(&self, id: &str) -> Option<PathBuf> {
+        if !super::runs::valid_id(id) {
+            return None;
+        }
+        let p = self.path(id);
+        p.is_file().then_some(p)
+    }
+
+    /// Permanently deletes a saved Hub chat file, returning its path on success (T-050).
+    pub fn delete(&self, id: &str) -> Result<PathBuf, String> {
+        if !super::runs::valid_id(id) {
+            return Err("This chat's id isn't valid.".into());
+        }
+        let _one = self.write.lock().unwrap_or_else(|e| e.into_inner());
+        let p = self.path(id);
+        if !p.is_file() {
+            return Err("This Hub chat's file is gone. Refresh and try again.".into());
+        }
+        std::fs::remove_file(&p).map_err(|e| format!("Couldn't delete this Hub chat: {e}."))?;
+        Ok(p)
+    }
+
     /// Reads one chat. The id is checked, so it can't point outside the folder.
     pub fn load(&self, id: &str) -> Result<HubChat, String> {
         if !super::runs::valid_id(id) {

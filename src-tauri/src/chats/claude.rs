@@ -96,12 +96,39 @@ impl ClaudeScanner {
         projects: &Path,
         excluded_ids: &HashSet<String>,
     ) -> Vec<ChatSummary> {
+        self.scan_filtered(projects, None, excluded_ids, true)
+    }
+
+    /// Scans only the session IDs in `included_ids` (used for the sidebar's Archived view).
+    /// Reuses `self.cache` without replacing active `by_id` or evicting active cache entries.
+    pub fn scan_archived(
+        &mut self,
+        projects: &Path,
+        included_ids: &HashSet<String>,
+    ) -> Vec<ChatSummary> {
+        if included_ids.is_empty() {
+            return Vec::new();
+        }
+        self.scan_filtered(projects, Some(included_ids), &HashSet::new(), false)
+    }
+
+    fn scan_filtered(
+        &mut self,
+        projects: &Path,
+        included_ids: Option<&HashSet<String>>,
+        excluded_ids: &HashSet<String>,
+        update_index: bool,
+    ) -> Vec<ChatSummary> {
         let mut out = Vec::new();
         let mut seen: HashMap<String, (PathBuf, u64)> = HashMap::new();
-        self.last_reads = 0;
+        if update_index {
+            self.last_reads = 0;
+        }
         let Ok(dirs) = std::fs::read_dir(projects) else {
-            self.cache.clear();
-            self.by_id.clear();
+            if update_index {
+                self.cache.clear();
+                self.by_id.clear();
+            }
             return out;
         };
         for dir in dirs.flatten() {
@@ -116,7 +143,7 @@ impl ClaudeScanner {
                 let Some(id) = path.file_stem().and_then(|s| s.to_str()) else {
                     continue;
                 };
-                if excluded_ids.contains(id) {
+                if excluded_ids.contains(id) || included_ids.is_some_and(|inc| !inc.contains(id)) {
                     continue;
                 }
                 let Ok(meta) = file.metadata() else { continue };
@@ -131,7 +158,9 @@ impl ClaudeScanner {
                         let Ok(entry) = read_entry(&path, len, mtime) else {
                             continue;
                         };
-                        self.last_reads += 1;
+                        if update_index {
+                            self.last_reads += 1;
+                        }
                         self.cache.insert(
                             path.clone(),
                             Cached {
@@ -170,10 +199,23 @@ impl ClaudeScanner {
                 });
             }
         }
-        let live: std::collections::HashSet<&PathBuf> = seen.values().map(|(p, _)| p).collect();
-        self.cache.retain(|p, _| live.contains(p));
-        self.by_id = seen.into_iter().map(|(id, (p, _))| (id, p)).collect();
+        if update_index {
+            let live: std::collections::HashSet<&PathBuf> = seen.values().map(|(p, _)| p).collect();
+            self.cache.retain(|p, _| live.contains(p));
+            self.by_id = seen.into_iter().map(|(id, (p, _))| (id, p)).collect();
+        }
         out
+    }
+
+    /// Drops cached state for a deleted session file.
+    pub fn forget(&mut self, id: &str, path: &Path) {
+        self.by_id.remove(id);
+        self.cache.remove(path);
+    }
+
+    /// Clears the Claude Desktop archived metadata cache so the next scan reads fresh flags.
+    pub fn clear_archived_cache(&mut self) {
+        self.archived_cache.clear();
     }
 
     /// The file for a session id seen in the last scan.
@@ -270,6 +312,146 @@ fn read_archived_meta_ids(path: &Path) -> Vec<String> {
         ids.extend(prior.into_iter().filter(|s| !s.is_empty()));
     }
     ids
+}
+
+/// Finds a Claude Code `.jsonl` session file directly under `projects/*/<id>.jsonl`,
+/// including archived sessions omitted from `ClaudeScanner::by_id` (T-050).
+pub fn find_session_path(projects: &Path, id: &str) -> Option<PathBuf> {
+    if !super::runs::valid_id(id) {
+        return None;
+    }
+    let dirs = std::fs::read_dir(projects).ok()?;
+    let target = format!("{id}.jsonl");
+    let mut best: Option<(SystemTime, PathBuf)> = None;
+    for dir in dirs.flatten() {
+        let candidate = dir.path().join(&target);
+        let Ok(meta) = std::fs::metadata(&candidate) else {
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        let mtime = meta.modified().unwrap_or(UNIX_EPOCH);
+        if best.as_ref().is_none_or(|(old, _)| mtime > *old) {
+            best = Some((mtime, candidate));
+        }
+    }
+    best.map(|(_, p)| p)
+}
+
+/// Safely deletes one Claude Code `.jsonl` session file inside `<projects_root>/<enc>/<id>.jsonl`.
+/// Rejects symlinks and refuses anything outside a direct project subfolder.
+pub fn delete_session_file(path: &Path, projects_root: &Path) -> Result<(), String> {
+    let meta = std::fs::symlink_metadata(path)
+        .map_err(|_| "This chat's file is gone. Refresh and try again.".to_string())?;
+    if meta.file_type().is_symlink() {
+        return Err("Refused: session file is a symlink.".into());
+    }
+    if let Some(parent) = path.parent()
+        && std::fs::symlink_metadata(parent).is_ok_and(|m| m.file_type().is_symlink())
+    {
+        return Err("Refused: session folder is a symlink.".into());
+    }
+    let canon_root = std::fs::canonicalize(projects_root)
+        .map_err(|e| format!("Claude projects folder is missing ({e})."))?;
+    let canon_file = std::fs::canonicalize(path)
+        .map_err(|_| "This chat's file is gone. Refresh and try again.".to_string())?;
+    if canon_file.extension().is_none_or(|e| e != "jsonl") {
+        return Err("Refused: target is not a Claude session file.".into());
+    }
+    if !canon_file.starts_with(&canon_root)
+        || canon_file.parent().and_then(|p| p.parent()) != Some(canon_root.as_path())
+    {
+        return Err("Refused: session file is outside the Claude projects folder.".into());
+    }
+    std::fs::remove_file(&canon_file).map_err(|e| format!("Couldn't delete this chat's file: {e}."))
+}
+
+/// Marks matching Claude Desktop `local_*.json` session metadata files as archived or active
+/// with a `.bak` backup and atomic `.tmp` + rename write. Returns `Ok(true)` if any matching
+/// file existed and was updated, or `Ok(false)` for CLI-only sessions with no metadata file.
+pub fn set_session_archived(
+    session_dirs: &[PathBuf],
+    session_id: &str,
+    archived: bool,
+) -> Result<bool, String> {
+    let mut files = Vec::new();
+    for dir in session_dirs {
+        collect_session_meta_files(dir, 0, &mut files);
+    }
+    let mut updated = false;
+    for path in files {
+        let Ok(bytes) = std::fs::read(&path) else {
+            continue;
+        };
+        let Ok(mut val) = serde_json::from_slice::<Value>(&bytes) else {
+            continue;
+        };
+        let matches = val["cliSessionId"].as_str() == Some(session_id)
+            || val["priorCliSessionIds"]
+                .as_array()
+                .is_some_and(|arr| arr.iter().any(|x| x.as_str() == Some(session_id)));
+        if !matches {
+            continue;
+        }
+        if val["isArchived"].as_bool() == Some(archived) {
+            updated = true;
+            continue;
+        }
+        let Some(obj) = val.as_object_mut() else {
+            continue;
+        };
+        obj.insert("isArchived".into(), Value::Bool(archived));
+        let out = serde_json::to_vec_pretty(&val).map_err(|e| e.to_string())?;
+        // Keep the initial pre-hub backup intact across later archive/unarchive toggles.
+        let bak = path.with_extension("json.bak");
+        if !bak.exists() {
+            std::fs::write(&bak, &bytes)
+                .map_err(|e| format!("Couldn't back up Claude metadata: {e}."))?;
+        }
+        let save = || -> Result<(), String> {
+            let tmp = path.with_extension("json.tmp");
+            {
+                use std::io::Write;
+                let mut f = std::fs::File::create(&tmp).map_err(|e| e.to_string())?;
+                f.write_all(&out).map_err(|e| e.to_string())?;
+                f.sync_all().map_err(|e| e.to_string())?;
+            }
+            std::fs::rename(&tmp, &path).map_err(|e| e.to_string())
+        };
+        save()
+            .or_else(|_| {
+                std::thread::sleep(std::time::Duration::from_millis(200));
+                save()
+            })
+            .map_err(|e| format!("Couldn't update Claude Desktop metadata: {e}."))?;
+        updated = true;
+    }
+    Ok(updated)
+}
+
+fn collect_session_meta_files(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
+    if depth > 4 {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
+        let path = entry.path();
+        if ft.is_dir() {
+            collect_session_meta_files(&path, depth + 1, out);
+        } else if ft.is_file()
+            && let Some(name) = path.file_name().and_then(|n| n.to_str())
+            && name.starts_with("local_")
+            && name.ends_with(".json")
+        {
+            out.push(path);
+        }
+    }
 }
 
 fn millis(t: SystemTime) -> u64 {

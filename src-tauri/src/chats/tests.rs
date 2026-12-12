@@ -1274,3 +1274,199 @@ fn multi_segment_thread_folds_sidebar_and_stitches_transcript_with_switch_marker
     assert_eq!(tr.messages[6].text, "Back to opus");
     assert_eq!(tr.messages[7].model_label.as_deref(), Some("Opus 5.5"));
 }
+
+#[test]
+fn archive_and_unarchive_sync_hub_claude_and_antigravity() {
+    let h = home();
+    let data_dir = h.path().join("hub-data");
+    let roots = Roots::new(h.path().to_path_buf());
+    session(
+        h.path(),
+        "p1",
+        "c_desk",
+        &[user(CWD, "Desktop claude chat")],
+    );
+    session(h.path(), "p1", "c_cli", &[user(CWD, "CLI claude chat")]);
+    let meta_dir = h
+        .path()
+        .join("AppData\\Local\\Claude-Data\\claude_prof\\claude-code-sessions\\org\\usr");
+    write_claude_meta(
+        &meta_dir,
+        "local_1.json",
+        serde_json::json!({ "isArchived": false, "cliSessionId": "c_desk", "title": "Keep" }),
+    );
+    agy_db(
+        &roots.agy_app_db(),
+        &[(
+            "a_1",
+            "Agy chat",
+            "",
+            "2026-12-01 00:00:00+00:00",
+            r#"["file:///c%3A/Code/App"]"#,
+            0,
+        )],
+    );
+    let conn = rusqlite::Connection::open(roots.agy_app_db()).unwrap();
+    conn.execute_batch(
+        "CREATE TABLE conversations_fts (conversation_id text, archived integer);
+         INSERT INTO conversations_fts (conversation_id, archived) VALUES ('a_1', 0);",
+    )
+    .unwrap();
+    drop(conn);
+
+    let state = ChatsState::new(roots.clone(), &data_dir);
+    let hub_chat = state
+        .hub
+        .create(Some(CWD.into()), "ollama", "llama3.1:8b", "Hub chat")
+        .unwrap();
+
+    // Archive Claude Desktop-backed chat, CLI-only chat, Antigravity chat, and Hub chat.
+    let res_desk = state
+        .set_archived(Tool::ClaudeCode, "c_desk", true)
+        .unwrap();
+    assert!(res_desk.archived_in_source);
+    assert!(
+        meta_dir.join("local_1.json.bak").is_file(),
+        "backup created"
+    );
+    let meta: serde_json::Value =
+        serde_json::from_slice(&fs::read(meta_dir.join("local_1.json")).unwrap()).unwrap();
+    assert_eq!(meta["isArchived"], true);
+    assert_eq!(meta["title"], "Keep");
+
+    let res_cli = state.set_archived(Tool::ClaudeCode, "c_cli", true).unwrap();
+    assert!(!res_cli.archived_in_source);
+
+    let res_agy = state.set_archived(Tool::Antigravity, "a_1", true).unwrap();
+    assert!(res_agy.archived_in_source);
+
+    state.set_archived(Tool::Hub, &hub_chat.id, true).unwrap();
+
+    let idx = state.list();
+    assert!(idx.folders.is_empty());
+    assert_eq!(idx.archived_count, 4);
+
+    let archived = state.list_archived();
+    assert_eq!(archived.chats.len(), 4);
+    assert!(
+        state.transcript(Tool::ClaudeCode, "c_desk").is_ok(),
+        "archived Claude transcript can still be opened"
+    );
+
+    // Unarchive reverses Hub + source tools cleanly, preserving original .bak content.
+    state
+        .set_archived(Tool::ClaudeCode, "c_desk", false)
+        .unwrap();
+    let meta_after: serde_json::Value =
+        serde_json::from_slice(&fs::read(meta_dir.join("local_1.json")).unwrap()).unwrap();
+    assert_eq!(meta_after["isArchived"], false);
+    let bak_after: serde_json::Value =
+        serde_json::from_slice(&fs::read(meta_dir.join("local_1.json.bak")).unwrap()).unwrap();
+    assert_eq!(bak_after["isArchived"], false, "original backup preserved");
+
+    state.set_archived(Tool::Antigravity, "a_1", false).unwrap();
+    state
+        .set_archived(Tool::ClaudeCode, "c_cli", false)
+        .unwrap();
+    state.set_archived(Tool::Hub, &hub_chat.id, false).unwrap();
+
+    let idx2 = state.list();
+    assert_eq!(idx2.archived_count, 0);
+    assert_eq!(idx2.folders.len(), 1);
+}
+
+#[test]
+fn delete_session_file_guards_paths_and_deletes_valid_threads() {
+    let h = home();
+    let data_dir = h.path().join("hub-data");
+    let roots = Roots::new(h.path().to_path_buf());
+    let valid_path = session(h.path(), "p1", "c_del", &[user(CWD, "Delete me")]);
+    let outside = h.path().join("outside.jsonl");
+    fs::write(&outside, "{}").unwrap();
+    let subagent = h.path().join(".claude/projects/p1/sub/agent.jsonl");
+    fs::create_dir_all(subagent.parent().unwrap()).unwrap();
+    fs::write(&subagent, "{}").unwrap();
+    let non_jsonl = h.path().join(".claude/projects/p1/note.txt");
+    fs::write(&non_jsonl, "keep").unwrap();
+
+    assert!(super::claude::delete_session_file(&outside, &roots.claude_projects()).is_err());
+    assert!(super::claude::delete_session_file(&subagent, &roots.claude_projects()).is_err());
+    assert!(super::claude::delete_session_file(&non_jsonl, &roots.claude_projects()).is_err());
+    assert!(outside.is_file());
+    assert!(subagent.is_file());
+    assert!(non_jsonl.is_file());
+
+    let state = ChatsState::new(roots.clone(), &data_dir);
+    let hub_chat = state
+        .hub
+        .create(Some(CWD.into()), "ollama", "llama3.1:8b", "Thread part 1")
+        .unwrap();
+    let thread = state
+        .threads
+        .ensure_thread(
+            &hub_chat.summary(),
+            super::threads::Segment {
+                tool: Tool::Hub,
+                chat_id: hub_chat.id.clone(),
+                model: "llama3.1:8b".into(),
+                model_label: "llama3.1:8b via Ollama".into(),
+                source: Some("ollama".into()),
+                engine: Some(super::runs::Engine::Plain),
+                effort: None,
+                carry: None,
+                handoff_text: None,
+                handoff_tokens: None,
+                is_switch_back: false,
+                started_ms: 1,
+                start_index: 0,
+                left_at_count: None,
+            },
+        )
+        .unwrap();
+    state
+        .threads
+        .commit_switch(
+            &thread.id,
+            1,
+            super::threads::Segment {
+                tool: Tool::ClaudeCode,
+                chat_id: "c_del".into(),
+                model: "sonnet".into(),
+                model_label: "Sonnet 5.5".into(),
+                source: None,
+                engine: None,
+                effort: None,
+                carry: Some(crate::store::model::SwitchCarry::Handoff),
+                handoff_text: Some("Goal".into()),
+                handoff_tokens: Some(1),
+                is_switch_back: false,
+                started_ms: 2,
+                start_index: 0,
+                left_at_count: None,
+            },
+        )
+        .unwrap();
+
+    // Antigravity cannot be deleted.
+    let agy_preview = state.preview_delete(Tool::Antigravity, "a_1").unwrap();
+    assert!(!agy_preview.can_delete);
+    assert!(state.delete_chat(Tool::Antigravity, "a_1").is_err());
+
+    // Thread preview lists both the Hub chat file and the Claude Code session file.
+    let preview = state.preview_delete(Tool::ClaudeCode, "c_del").unwrap();
+    assert!(preview.can_delete);
+    assert_eq!(preview.files.len(), 2);
+
+    state.delete_chat(Tool::ClaudeCode, "c_del").unwrap();
+    assert!(!valid_path.is_file(), "Claude JSONL deleted");
+    assert!(
+        state.hub.file_path(&hub_chat.id).is_none(),
+        "Hub file deleted"
+    );
+    assert!(
+        state
+            .threads
+            .find_by_chat(Tool::ClaudeCode, "c_del")
+            .is_none()
+    );
+}
