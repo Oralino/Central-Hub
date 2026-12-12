@@ -4,6 +4,7 @@
 import { useSyncExternalStore } from "react";
 import { api } from "./client";
 import { summarizeSteps } from "../components/ActivityTrail";
+import { chatPeakMb } from "../ram/useRam";
 import {
   chatKey,
   type ChatEvent,
@@ -26,7 +27,7 @@ export type LiveItem =
   | { kind: "thinking"; text: string; startedAt: number; endedAt: number | null }
   | { kind: "tool"; tool: string; detail: string }
   | { kind: "refused"; tool: string; detail: string }
-  | { kind: "worked"; seconds: number; summary: string }
+  | { kind: "worked"; seconds: number; summary: string; peakMb?: number }
   | { kind: "stopped" }
   | { kind: "failed"; error: string };
 
@@ -132,7 +133,9 @@ function apply(key: string, ev: ProviderEvent) {
         // T-056: leave a "Worked for 45s · Ran 2 commands" line when the reply had tool steps or ran a while.
         const seconds = run ? (Date.now() - run.startedAt) / 1000 : 0;
         const summary = summarizeSteps(items);
-        if (run && (summary || seconds >= 5)) items.push({ kind: "worked", seconds, summary });
+        // T-063: with the highest RAM its processes used, when it had any.
+        const peakMb = run?.id ? (chatPeakMb(run.id) ?? undefined) : undefined;
+        if (run && (summary || seconds >= 5)) items.push({ kind: "worked", seconds, summary, peakMb });
         return { ...c, items, run: null, doneCount: c.doneCount + 1 };
       }
       case "failed":

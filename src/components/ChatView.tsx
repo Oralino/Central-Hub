@@ -974,7 +974,7 @@ export default function ChatView({
             {live.items.map((item, i) => (
               <LiveLine key={`live-${i}`} item={item} toolName={toolName} />
             ))}
-            {live.run && <WorkingIndicator startedAt={live.run.startedAt} items={live.items} />}
+            {live.run && <WorkingIndicator startedAt={live.run.startedAt} items={live.items} runId={live.run.id} />}
             {queuedHere && queued && <QueuedMessage queued={queued} {...queuedActions} />}
             {jobActionError && <p className="text-danger">{jobActionError}</p>}
             {chatJobs.map((job) => (
@@ -995,7 +995,7 @@ export default function ChatView({
             {live.items.map((item, i) => (
               <LiveLine key={`new-${i}`} item={item} toolName={TOOL_NAME[newChat.picks.tool]} />
             ))}
-            {live.run && <WorkingIndicator startedAt={live.run.startedAt} items={live.items} />}
+            {live.run && <WorkingIndicator startedAt={live.run.startedAt} items={live.items} runId={live.run.id} />}
             {queuedHere && queued && <QueuedMessage queued={queued} {...queuedActions} />}
             <div ref={end} />
           </div>
@@ -1481,7 +1481,7 @@ function LiveLine({ item, toolName }: { item: LiveItem; toolName: string }) {
     case "refused":
       return <ToolLine tool={item.tool} detail={item.detail} refused />;
     case "worked":
-      return <WorkedLine seconds={item.seconds} summary={item.summary} />;
+      return <WorkedLine seconds={item.seconds} summary={item.summary} peakMb={item.peakMb} />;
     case "stopped":
       return (
         <p className="text-[13px] text-text-tertiary">

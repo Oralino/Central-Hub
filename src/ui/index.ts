@@ -12,6 +12,7 @@ export { Badge, Delta, type Tone } from "./Badge";
 export { StatusDot, STATUS_LABEL, type Status } from "./StatusDot";
 export { ProviderChip, ProviderMark, providerName, toProvider, type Provider } from "./ProviderMark";
 export { Meter } from "./Meter";
+export { StackedArea, type AreaSeries, type AreaTone } from "./StackedArea";
 export { QuotaRing } from "./QuotaRing";
 export { SectionHeader } from "./SectionHeader";
 export { StatCard } from "./StatCard";

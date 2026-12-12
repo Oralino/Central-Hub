@@ -6,6 +6,8 @@ import { useEffect, useState } from "react";
 import type { LiveItem } from "../chats/liveRuns";
 import { formatElapsed } from "../lib/format";
 import { Icon, Spinner, type IconName } from "../ui";
+import { formatMb } from "../lib/format";
+import { chatRam, useRamNow } from "../ram/useRam";
 
 type Kind = "read" | "edit" | "command" | "search" | "web" | "task" | "other";
 
@@ -90,8 +92,18 @@ export function summarizeSteps(items: LiveItem[]): string {
 }
 
 /** Spinner, "Working…", elapsed time and the current step, above the composer while a reply runs. */
-export function WorkingIndicator({ startedAt, items }: { startedAt: number; items: LiveItem[] }) {
+export function WorkingIndicator({
+  startedAt,
+  items,
+  runId,
+}: {
+  startedAt: number;
+  items: LiveItem[];
+  /** Shows the RAM of the reply's processes when it has any (T-063). */
+  runId?: string;
+}) {
   const [now, setNow] = useState(Date.now());
+  const ram = chatRam(useRamNow(), runId ?? "");
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(t);
@@ -114,17 +126,27 @@ export function WorkingIndicator({ startedAt, items }: { startedAt: number; item
           <span className="min-w-0 truncate font-mono text-[11px]">{activity.text}</span>
         </>
       )}
+      {ram?.running && ram.mb > 0 && (
+        <span
+          className="ml-auto flex shrink-0 items-center gap-1.5 font-mono text-[11px] tabular-nums"
+          aria-label={`This reply's agent uses ${formatMb(ram.mb)} of RAM`}
+        >
+          <Icon name="cpu" size={12} />
+          {formatMb(ram.mb)}
+        </span>
+      )}
     </p>
   );
 }
 
-/** "Worked for 45s · Ran 2 commands" left in the chat after a reply ends. */
-export function WorkedLine({ seconds, summary }: { seconds: number; summary: string }) {
+/** "Worked for 45s · Ran 2 commands · peak 351 MB RAM" left in the chat after a reply ends. */
+export function WorkedLine({ seconds, summary, peakMb }: { seconds: number; summary: string; peakMb?: number }) {
   return (
     <p className="flex items-center gap-2 text-[12px] text-text-tertiary">
       <Icon name="check" size={12} />
       <span>Worked for {formatElapsed(seconds)}</span>
       {summary && <span className="font-mono text-[11px]">· {summary}</span>}
+      {peakMb ? <span className="font-mono text-[11px]">· peak {formatMb(peakMb)} RAM</span> : null}
     </p>
   );
 }

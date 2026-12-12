@@ -1,10 +1,15 @@
 // The job's agents: who is working on what, with Stop for a running worker. Clicking an agent
-// filters the live log to it.
+// filters the live log to it. Each worker shows the RAM its processes use, and the header the
+// team's total (T-063).
+import { formatMb } from "../lib/format";
+import type { Tracked } from "../ram/api";
+import { agentRam, useRamNow } from "../ram/useRam";
 import { Button, ProviderMark, SectionHeader, StatusDot, toProvider } from "../ui";
 import { providerMeta, type AgentState, type Task } from "./api";
 import { agentStatusDot, isOrchestratorAgent } from "./display";
 
 export function AgentPanel({
+  jobId,
   agents,
   tasksById,
   filterAgentId,
@@ -13,6 +18,7 @@ export function AgentPanel({
   onClearFilter,
   onStop,
 }: {
+  jobId: string;
   agents: AgentState[];
   tasksById: Map<string, Task>;
   filterAgentId: string | null;
@@ -21,10 +27,16 @@ export function AgentPanel({
   onClearFilter: () => void;
   onStop: (agentId: string) => void;
 }) {
+  const ram = useRamNow();
+  const team = agents.reduce((sum, a) => {
+    const t = agentRam(ram, jobId, a.id);
+    return t?.running ? sum + t.mb : sum;
+  }, 0);
   return (
     <div className="flex min-h-0 flex-col gap-2.5">
       <SectionHeader
         title="Agents"
+        meta={team > 0 ? `Team ${formatMb(team)} RAM` : undefined}
         action={
           filterAgentId ? (
             <Button variant="ghost" size="sm" onClick={onClearFilter}>
@@ -38,6 +50,7 @@ export function AgentPanel({
           <AgentRow
             key={agent.id}
             agent={agent}
+            ram={agentRam(ram, jobId, agent.id)}
             currentTask={agent.currentTaskId ? tasksById.get(agent.currentTaskId) : undefined}
             selected={filterAgentId === agent.id}
             stopping={stoppingIds.has(agent.id)}
@@ -52,6 +65,7 @@ export function AgentPanel({
 
 function AgentRow({
   agent,
+  ram,
   currentTask,
   selected,
   stopping,
@@ -59,6 +73,7 @@ function AgentRow({
   onStop,
 }: {
   agent: AgentState;
+  ram?: Tracked;
   currentTask?: Task;
   selected: boolean;
   stopping: boolean;
@@ -95,8 +110,16 @@ function AgentRow({
             <StatusDot status={dot.status} label={dot.label} />
           </span>
         </span>
-        <span className="mt-0.5 block truncate text-[12px] text-text-muted">
-          {currentTask ? currentTask.title : providerMeta(agent.provider).label}
+        <span className="mt-0.5 flex items-center gap-2 text-[12px] text-text-muted">
+          <span className="truncate">{currentTask ? currentTask.title : providerMeta(agent.provider).label}</span>
+          {ram && ram.peakMb > 0 && (
+            <span
+              className="ml-auto shrink-0 font-mono text-[11px] text-text-tertiary tabular-nums"
+              title={`Peak ${formatMb(ram.peakMb)}`}
+            >
+              {ram.running ? formatMb(ram.mb) : `peak ${formatMb(ram.peakMb)}`}
+            </span>
+          )}
         </span>
       </button>
       {canStop && (

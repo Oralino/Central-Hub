@@ -18,6 +18,12 @@ export function formatTokens(count: number): string {
   return String(Math.round(count));
 }
 
+/** Memory in MB as people read it: "84 MB", "1.2 GB", "5.3 GB". */
+export function formatMb(mb: number): string {
+  if (!Number.isFinite(mb) || mb <= 0) return "0 MB";
+  return mb >= 1000 ? `${(mb / 1024).toFixed(1)} GB` : `${Math.round(mb)} MB`;
+}
+
 /** US dollars with cents: "$0.00", "$6.10". */
 export function formatUsd(amount: number): string {
   if (!Number.isFinite(amount) || amount <= 0) return "$0.00";

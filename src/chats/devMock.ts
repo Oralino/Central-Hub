@@ -279,6 +279,8 @@ const THINKING =
 
 const timers = new Map<string, ReturnType<typeof setTimeout>[]>();
 const emit = (runId: string, event: ProviderEvent) => handlers.forEach((h) => h({ runId, event }));
+/** Mock replies still running, for the RAM mock's per-chat figures (T-063). */
+export const devRunningReplies = new Map<string, { chatId: string; tool: ChatTool }>();
 
 /** Mock of the real backend: the sent prompt and its reply join the chat's stored messages, so a reload keeps them. */
 export const sendChatMessage = (tool: ChatTool, id: string, prompt: string, mode: PermissionMode): Promise<string> => {
@@ -329,9 +331,18 @@ export const sendChatMessage = (tool: ChatTool, id: string, prompt: string, mode
     const gap = Math.max(1, Math.floor((script.length - 2) / steps.length));
     steps.forEach((ev, i) => script.splice(1 + i * (gap + 1), 0, ev));
   }
+  devRunningReplies.set(runId, { chatId: id, tool });
   timers.set(
     runId,
-    script.map((ev, i) => setTimeout(() => emit(runId, ev), 300 + i * 180)),
+    script.map((ev, i) =>
+      setTimeout(
+        () => {
+          if (ev.kind === "done" || ev.kind === "failed") devRunningReplies.delete(runId);
+          emit(runId, ev);
+        },
+        300 + i * 180,
+      ),
+    ),
   );
   return pause(runId, 80);
 };
@@ -600,6 +611,7 @@ export const pickFolder = () => pause<string | null>("C:\\Code\\new-project");
 export const cancelChatRun = (runId: string) => {
   (timers.get(runId) ?? []).forEach(clearTimeout);
   timers.delete(runId);
+  devRunningReplies.delete(runId);
   setTimeout(() => emit(runId, { kind: "cancelled" }), 150);
   return Promise.resolve();
 };

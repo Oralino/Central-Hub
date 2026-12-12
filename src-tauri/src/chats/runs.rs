@@ -677,6 +677,24 @@ fn launch_with_reservation(
         chats.list();
         let _ = app.emit("chats-changed", ());
     }
+    // Its processes' RAM shows beside the reply while it runs (T-063).
+    if let Some(job) = task.job() {
+        let provider = match tool {
+            Tool::ClaudeCode | Tool::ClaudeAi => "claude",
+            Tool::Antigravity => "antigravity",
+            Tool::Codex => "codex",
+            Tool::Hub => hub.as_ref().map_or("hub", |h| h.source.as_str()),
+        };
+        crate::ram::track(
+            crate::ram::Owner::Chat {
+                chat_id: chat_id.clone(),
+                run_id: run_id.clone(),
+            },
+            tool.label(),
+            provider,
+            &job,
+        );
+    }
     let (events, cancel) = task.into_parts();
     {
         let mut map = runs.runs.lock().unwrap_or_else(|e| e.into_inner());

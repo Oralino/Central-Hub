@@ -3,6 +3,7 @@
 // T-042 adds tokens over time (TokenBars) and when the agents work (Heatmap).
 import { useLatestRequest } from "../components/useLatestRequest";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { MemorySection } from "./MemorySection";
 import type {
   BillingKind,
   ProviderQuota,
@@ -505,6 +506,8 @@ export default function UsageView() {
             </div>
           )}
         </section>
+
+        <MemorySection />
 
         <section className="space-y-2.5">
           <SectionHeader

@@ -524,3 +524,20 @@ A ring for a subscription quota or rate-limit window, with the percentage inside
 ```ts
 type QuotaRingProps = { percentLeft: number; label: string; detail?: string; size?: number }
 ```
+
+### StackedArea
+
+![StackedArea](components/img/StackedArea.png)
+
+How a whole splits into parts over time: one band per part, stacked from the bottom. Used for RAM in Usage > Memory (T-063).
+
+- The bottom band is the neutral one (`--text-tertiary`, the hub app); the others wear their provider colour at 85% opacity. Never more than one band per provider.
+- Three `--chart-grid` lines at quarters, no y axis: the legend carries the numbers. Mono axis labels in `--text-tertiary` under the chart (oldest, newest).
+- The legend sits above the chart: each part's swatch, name and latest value in mono. While the pointer is over the chart, a 1px `--text-muted` line marks the point and the legend shows that point's values, with its time on the left.
+- `role="img"` with an `aria-label` saying what it shows. Built in `src/ui/StackedArea.tsx`.
+
+#### Props
+```ts
+type AreaTone = "neutral" | "claude" | "ollama" | "antigravity" | "freellm" | "strata" | "codex"
+type StackedAreaProps = { series: { key: string; label: string; tone: AreaTone; values: number[] }[] /* bottom first */; height?: number; format?: (v: number) => string; pointLabel?: (i: number) => string; axis?: string[]; label: string /* aria */ }
+```

@@ -91,8 +91,9 @@ fn read_gpus() -> Result<Vec<Gpu>, String> {
     Ok(parse_nvidia_smi(&out))
 }
 
+/// Total and free physical RAM in MB. Also read by the RAM sampler (`ram`, T-063).
 #[cfg(windows)]
-fn read_ram() -> (u64, u64) {
+pub(crate) fn read_ram() -> (u64, u64) {
     use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
     // SAFETY: a plain struct for the call to fill; dwLength must be set first.
     unsafe {
@@ -106,7 +107,7 @@ fn read_ram() -> (u64, u64) {
 }
 
 #[cfg(not(windows))]
-fn read_ram() -> (u64, u64) {
+pub(crate) fn read_ram() -> (u64, u64) {
     (0, 0)
 }
 

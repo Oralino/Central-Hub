@@ -214,6 +214,7 @@ export default function JobsView({
 
           <section className="grid h-[340px] shrink-0 grid-cols-[300px_minmax(0,1fr)] gap-3">
             <AgentPanel
+              jobId={activeJob.id}
               agents={activeJob.agents}
               tasksById={tasksById}
               filterAgentId={filterAgentId}
