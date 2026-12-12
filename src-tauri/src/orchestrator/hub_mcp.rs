@@ -531,7 +531,7 @@ fn read_http_request(
     })
 }
 
-fn find_header_end(buf: &[u8]) -> Option<usize> {
+pub(crate) fn find_header_end(buf: &[u8]) -> Option<usize> {
     buf.windows(4).position(|w| w == b"\r\n\r\n")
 }
 
@@ -548,7 +548,7 @@ fn is_authorized(header: Option<&str>, expected_token: &str) -> bool {
     constant_time_eq(provided.trim().as_bytes(), expected_token.as_bytes())
 }
 
-fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+pub(crate) fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
         return false;
     }
@@ -577,7 +577,7 @@ fn write_http_response(
     stream.flush()
 }
 
-fn generate_hex_token() -> Result<String, String> {
+pub(crate) fn generate_hex_token() -> Result<String, String> {
     let mut bytes = [0u8; 32];
     random_bytes(&mut bytes)?;
     let mut out = String::with_capacity(64);

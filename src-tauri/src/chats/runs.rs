@@ -827,13 +827,10 @@ pub fn local_sources(statuses: &[crate::providers::ProviderStatus]) -> Vec<Local
             engines,
         }
     };
-    // Ollama's chat templates (Qwen's) refuse Claude Code's requests as sent: they need the
-    // reshaping relay of T-040 first, so Ollama is Plain chat only until then.
-    let mut ollama = local("ollama", "Ollama", "local", "Ollama isn't running.".into());
-    ollama.engines = vec![Engine::Plain];
-    ollama.tools_note = Some("Coming soon for Ollama models.".into());
+    // Ollama runs Claude Code through the hub's shaping relay (T-040), which reshapes the
+    // requests its chat templates (Qwen's) would otherwise refuse.
     vec![
-        ollama,
+        local("ollama", "Ollama", "local", "Ollama isn't running.".into()),
         local(
             "strata",
             "Strata",
@@ -1241,11 +1238,10 @@ mod tests {
                 .windows(2)
                 .any(|w| w[0] == "--model" && w[1] == "qwen38-27b-64k:latest")
         );
-        assert!(
-            cmd.env
-                .iter()
-                .any(|(k, v)| k == "ANTHROPIC_BASE_URL" && v.contains("11434"))
-        );
+        // Through the hub's shaping relay (T-040), not straight to Ollama's port.
+        assert!(cmd.env.iter().any(|(k, v)| k == "ANTHROPIC_BASE_URL"
+            && v.starts_with("http://127.0.0.1:")
+            && !v.contains("11434")));
         assert!(cmd.env_remove.contains(&"ANTHROPIC_API_KEY"));
         // A source that's down says why.
         let mut down = ollama_source();
@@ -1428,10 +1424,10 @@ mod tests {
         );
         assert_eq!(
             s[0].engines,
-            [Engine::Plain],
-            "Ollama waits for the T-040 relay"
+            [Engine::ClaudeCode, Engine::Plain],
+            "Ollama runs Claude Code through the T-040 relay"
         );
-        assert!(s[0].tools_note.is_some() && s[4].tools_note.is_some());
+        assert!(s[0].tools_note.is_none() && s[4].tools_note.is_some());
         assert_eq!(s[1].engines, [Engine::ClaudeCode, Engine::Plain]);
         assert!(s[1].tools_note.is_none());
         // No status at all (the probe failed) reads as not installed / not running.

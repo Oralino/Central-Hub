@@ -168,7 +168,7 @@ export interface LocalSource {
   /** Why `models` is empty: not running, or no key saved */
   note: string | null;
   engines: Engine[];
-  /** Why "Claude Code tools" isn't offered (OpenAI's API; Ollama until T-040) */
+  /** Why "Claude Code tools" isn't offered (OpenAI's API) */
   toolsNote: string | null;
 }
 
