@@ -19,8 +19,9 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-# protocol-asset: theme backgrounds folder (T-030); tray-icon: hide window to tray on close (T-052).
-tauri = { version = "2", features = ["protocol-asset", "tray-icon"] }
+# protocol-asset: theme backgrounds folder (T-030); tray-icon: hide window to tray on close (T-052);
+# unstable: child webviews for the browser artifact (T-065).
+tauri = { version = "2", features = ["protocol-asset", "tray-icon", "unstable"] }
 tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }
 # preserve_order keeps key order when the hub rewrites another tool's JSON config (T-005).
@@ -37,6 +38,8 @@ tempfile = "3"
 # Same versions Tauri already uses (see Cargo.lock); for the WebView2 memory target (T-006).
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.39"
+# IStream for page screenshots (T-065); same version as webview2-com uses.
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Com", "Win32_System_Com_StructuredStorage"] }
 windows-core = "0.62"
 # Job Objects and process start for agent CLI runs (T-010); same version as in Cargo.lock.
 windows-sys = { version = "0.61", features = [

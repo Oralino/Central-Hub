@@ -224,13 +224,13 @@ fn accept_loop(
     }
 }
 
-struct ParsedRequest {
-    method: String,
-    path: String,
-    body: Vec<u8>,
+pub(crate) struct ParsedRequest {
+    pub(crate) method: String,
+    pub(crate) path: String,
+    pub(crate) body: Vec<u8>,
 }
 
-enum ReadError {
+pub(crate) enum ReadError {
     Empty,
     BadRequest(&'static str),
     Unauthorized,
@@ -451,7 +451,7 @@ pub(crate) fn json_rpc_error(id: Value, code: i64, message: &str) -> Value {
     })
 }
 
-fn read_http_request(
+pub(crate) fn read_http_request(
     stream: &mut TcpStream,
     authorize: &mut dyn FnMut(Option<&str>) -> bool,
 ) -> Result<ParsedRequest, ReadError> {
@@ -584,7 +584,7 @@ pub(crate) fn find_header_end(buf: &[u8]) -> Option<usize> {
     buf.windows(4).position(|w| w == b"\r\n\r\n")
 }
 
-fn is_authorized(header: Option<&str>, expected_token: &str) -> bool {
+pub(crate) fn is_authorized(header: Option<&str>, expected_token: &str) -> bool {
     bearer_token(header).is_some_and(|t| constant_time_eq(t.as_bytes(), expected_token.as_bytes()))
 }
 
@@ -607,7 +607,7 @@ pub(crate) fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     diff == 0
 }
 
-fn write_http_response(
+pub(crate) fn write_http_response(
     stream: &mut TcpStream,
     status: u16,
     reason: &str,

@@ -5,6 +5,7 @@
 
 pub mod approvals;
 pub mod artifacts;
+pub mod browser;
 pub mod chats;
 pub mod extensions;
 pub mod harness;
@@ -42,8 +43,14 @@ pub fn run() {
                 data_dir.clone(),
             ));
             app.manage(store::StoreState::new(data_dir.clone()));
+            app.manage(artifacts::preview::PreviewState::default());
             app.manage(artifacts::ArtifactsState::new(&data_dir));
             app.manage(artifacts::terminal::TerminalState::default());
+            // Browser artifact and its MCP server for the chat agents (T-067).
+            app.manage(browser::BrowserState::default());
+            if let Err(e) = browser::mcp::start(app.handle().clone(), &data_dir.join("runtime")) {
+                eprintln!("central-hub: browser tools unavailable: {e}");
+            }
             // "Ask every time" approvals (T-065): requests go to the UI as events; the
             // timeout is read from Settings for each request.
             let approvals = {
@@ -157,6 +164,16 @@ pub fn run() {
             artifacts::artifact_open_external,
             artifacts::terminal::artifact_terminal_run,
             artifacts::terminal::artifact_terminal_stop,
+            artifacts::preview::artifact_preview_ports,
+            artifacts::preview::artifact_sandbox_url,
+            browser::browser_open,
+            browser::browser_bounds,
+            browser::browser_go,
+            browser::browser_close,
+            browser::browser_capture,
+            browser::browser_dev_drain,
+            browser::browser_dev_cmd,
+            browser::browser_agent_pause,
             extensions::list_extensions,
             extensions::get_mcp_form,
             extensions::plan_change,
