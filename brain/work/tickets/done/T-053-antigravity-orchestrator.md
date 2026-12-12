@@ -1,15 +1,16 @@
 # T-053: Support Antigravity as a build-job orchestrator
 
 - **Type:** feature
-- **Status:** in progress
-- **Opened:** 2026-12-12 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-12 · **Closed:** 2026-12-12
 - **GitHub Issue:** -
+- **PR:** #34 (`ad7a4f7`, merged `50ad741`)
 
 ## Summary
 Setting Antigravity as the build-job orchestrator in Roster failed at job start with `"Antigravity is not supported as an orchestrator yet; use Claude Code or an API/local model."`, even though `agy.exe models` provides `gemini-pro-orchestrator-neon`, `gemini-pro-orchestrator`, `gemini-pro-orchestrator-argon`, and Claude Opus/Sonnet 5.5 models. Additionally, `AgentModal` locked the Assistant/orchestrator row's model and thinking level to `"Set in chat"` and didn't expose `gemini-pro-orchestrator*` choices.
 
 ## Decision
-1. **Antigravity MCP wiring via workspace `.agents/mcp_config.json`:** Empirical check confirmed `agy.exe --settings` rejects `mcpServers`, whereas `agy.exe` discovers `.agents/mcp_config.json` in its working directory and speaks Streamable HTTP JSON-RPC (`initialize`, `notifications/initialized`, `tools/list`, `tools/call`) with `Authorization: Bearer <token>`. Running `agy.exe` inside `ctx.runtime_dir` with an ephemeral `.agents/mcp_config.json` (cleaned up on `HubMcpServer` drop), `--add-dir <repo_path>`, and `--dangerously-skip-permissions` exposes our 6 hub tools without modifying `~/.gemini/config/mcp_config.json` or the user's repo.
+1. **Antigravity MCP wiring via workspace `.agents/mcp_config.json`:** Empirical check confirmed `agy.exe --settings` rejects `mcpServers`, whereas `agy.exe` discovers `.agents/mcp_config.json` in its working directory and speaks Streamable HTTP JSON-RPC (`initialize`, `notifications/initialized`, `tools/list`, `tools/call`) with `Authorization: Bearer <token>`. Running `agy.exe` inside `ctx.runtime_dir` with an ephemeral `.agents/mcp_config.json` (cleaned up on `HubMcpServer` drop), `--add-dir <repo_path>`, `PermissionMode::Ask`, and session-only `--settings` allowing MCP permission solely for `central-hub` exposes our 6 hub tools without modifying `~/.gemini/config/mcp_config.json` or granting unrestricted file/shell access.
 2. **Orchestrator model aliases & suffixes:** `gemini-pro-orchestrator*` models have no effort variants (`-low`/`-medium`/`-high`), so `agy_model` leaves them untouched; legacy Claude short aliases (`"opus"` -> `"claude-opus-5-5"`, `"sonnet"` -> `"claude-sonnet-5-5"`) map cleanly if inherited on an orchestrator row.
 3. **Roster orchestrator configuration:** Allow picking the orchestrator's Model and Thinking level in `AgentModal` while keeping Role and Count (`1`) locked, and include `gemini-pro-orchestrator-neon`, `gemini-pro-orchestrator`, and `gemini-pro-orchestrator-argon` in `PROVIDER_META.antigravity.fallbackModels`.
 
