@@ -3,6 +3,7 @@
 //! and `chats` (sidebar import of other tools' chats, T-009, continued from the hub in
 //! T-010 through the Claude Code and Antigravity CLI adapters) have code so far.
 
+pub mod approvals;
 pub mod artifacts;
 pub mod browser;
 pub mod chats;
@@ -45,11 +46,36 @@ pub fn run() {
             app.manage(artifacts::preview::PreviewState::default());
             app.manage(artifacts::ArtifactsState::new(&data_dir));
             app.manage(artifacts::terminal::TerminalState::default());
-            // Browser artifact and its MCP server for the chat agents (T-065).
+            // Browser artifact and its MCP server for the chat agents (T-067).
             app.manage(browser::BrowserState::default());
             if let Err(e) = browser::mcp::start(app.handle().clone(), &data_dir.join("runtime")) {
                 eprintln!("central-hub: browser tools unavailable: {e}");
             }
+            // "Ask every time" approvals (T-065): requests go to the UI as events; the
+            // timeout is read from Settings for each request.
+            let approvals = {
+                use tauri::Emitter;
+                let emitter = app.handle().clone();
+                let settings = app.handle().clone();
+                let broker = approvals::Broker::new(
+                    std::sync::Arc::new(move |event| {
+                        let _ = match event {
+                            approvals::BrokerEvent::Requested(request) => {
+                                emitter.emit("approval-requested", request)
+                            }
+                            approvals::BrokerEvent::Resolved(resolved) => {
+                                emitter.emit("approval-resolved", resolved)
+                            }
+                        };
+                    }),
+                    std::sync::Arc::new(move || {
+                        let s = settings.state::<store::StoreState>().get_settings();
+                        approvals::Timeouts::from_minutes(s.approval_timeout_minutes.0)
+                    }),
+                );
+                approvals::Approvals::new(broker, data_dir.join("runtime").join("approvals"))
+            };
+            app.manage(approvals.clone());
             // Strata models the hub starts (T-038): stop what a crash left running, then
             // watch the idle time.
             app.manage(providers::strata_runtime::StrataRuntime::new(
@@ -83,6 +109,7 @@ pub fn run() {
                         }
                     })
                 },
+                Some(approvals),
             );
             // Every worker usage delta is recorded and checked against the owner's limits;
             // a limit that is reached stops the job.
@@ -205,6 +232,8 @@ pub fn run() {
             updater::check_for_update,
             updater::get_active_work_counts,
             updater::install_update,
+            approvals::list_approvals,
+            approvals::answer_approval,
         ])
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
@@ -212,6 +241,15 @@ pub fn run() {
             }
             memory::on_window_event(window, event);
         })
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while running tauri application")
+        .run(|app, event| {
+            // Quitting denies every pending approval, so no CLI is left waiting (T-065).
+            if let tauri::RunEvent::Exit = event {
+                use tauri::Manager;
+                if let Some(a) = app.try_state::<approvals::Approvals>() {
+                    a.shutdown();
+                }
+            }
+        });
 }

@@ -1,4 +1,4 @@
-//! Browser artifact (T-065): a WebView2 child webview laid over the artifacts panel's body,
+//! Browser artifact (T-067): a WebView2 child webview laid over the artifacts panel's body,
 //! so pages run in a real browser engine, and a localhost MCP server (`mcp.rs`) that lets
 //! the chat's agent drive it (navigate, read, click, type, scroll). The panel's
 //! `BrowserArtifact.tsx` owns the toolbar and tells us where the body is; agents call

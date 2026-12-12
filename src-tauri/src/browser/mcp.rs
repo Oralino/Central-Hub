@@ -1,4 +1,4 @@
-//! The browser's MCP server (T-065): one localhost Streamable-HTTP server for the whole app
+//! The browser's MCP server (T-067): one localhost Streamable-HTTP server for the whole app
 //! run, started at launch, protected by a random bearer token. Claude Code (and the local
 //! models that run through it) reach it with `--mcp-config <file>` on each chat command;
 //! `claude_args` gives those flags. The config file holds the token, so it sits in the app's
@@ -81,7 +81,9 @@ pub fn start(app: AppHandle, dir: &Path) -> Result<(), String> {
 fn handle(mut stream: TcpStream, app: &AppHandle, token: &str) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(60)));
-    let req = match read_http_request(&mut stream, token) {
+    let req = match read_http_request(&mut stream, &mut |h| {
+        crate::orchestrator::hub_mcp::is_authorized(h, token)
+    }) {
         Ok(r) => r,
         Err(ReadError::Empty) => return,
         Err(e) => {

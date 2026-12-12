@@ -1,4 +1,4 @@
-//! Browser tools for Antigravity chats (T-065). The `agy` CLI has no per-process MCP flag;
+//! Browser tools for Antigravity chats (T-067). The `agy` CLI has no per-process MCP flag;
 //! it reads `<folder>/.agents/mcp_config.json` (what job workers use too), never the owner's
 //! global config. So while a chat's reply runs, the hub adds the `hub-browser` server to that
 //! file and takes it out again afterwards: an existing file is kept and restored byte for

@@ -1,4 +1,4 @@
-//! Page screenshots (T-065): WebView2's `CapturePreview` into an in-memory stream, as PNG.
+//! Page screenshots (T-067): WebView2's `CapturePreview` into an in-memory stream, as PNG.
 //! Used by the panel (a still of the page shown while a hub dialog, menu or toast covers the
 //! native webview) and by the agent's `browser_screenshot` tool. Windows only.
 

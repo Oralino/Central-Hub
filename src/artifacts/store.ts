@@ -17,7 +17,7 @@ export type ArtifactSpec =
   | { kind: "git"; root: string }
   /** One React component file rendered in the sandbox (T-066). */
   | { kind: "component"; root: string; path: string; exportName?: string }
-  /** The web browser (T-065, T-066): one per app, not tied to a folder (`root` is empty). `startedBy`
+  /** The web browser (T-067, T-066): one per app, not tied to a folder (`root` is empty). `startedBy`
    * says who started a dev server it was opened for. */
   | { kind: "browser"; root: string; url?: string; startedBy?: string };
 

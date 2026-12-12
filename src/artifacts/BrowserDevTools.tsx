@@ -1,4 +1,4 @@
-// Dev tools for the browser artifact (T-066 merged into T-065): Console, Network and Elements
+// Dev tools for the browser artifact (T-066 merged into T-067): Console, Network and Elements
 // for whatever page the browser shows. The page's devtools script (src-tauri/src/browser/
 // devtools.js) queues what it sees; `useBrowserDev` drains that queue while the tab is visible
 // and `DevToolsDrawer` draws it. The agent's own steps are added to the Console as "agent" lines.

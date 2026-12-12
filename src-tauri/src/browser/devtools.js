@@ -1,4 +1,4 @@
-// Added to every page of the hub's browser (T-065 + T-066) as a webview initialization script.
+// Added to every page of the hub's browser (T-067 + T-066) as a webview initialization script.
 // Collects console messages, errors, requests, the element picker's result and the owner's own
 // clicks and keys into a queue that the hub drains by evaluating `__hubDev.drain()`; it does
 // nothing in nested frames. The page can read this queue, but it only holds the page's own

@@ -1,4 +1,4 @@
-# T-065: Browser artifact the agents can use
+# T-067: One browser tab: dev servers and agent-driven pages
 
 - **Type:** feature
 - **Status:** in progress
@@ -19,7 +19,7 @@ A web browser inside the artifacts panel that the owner and the chat's agent bot
 - **Left out on purpose:** one browser per app; file uploads by the agent (it would let a page-steered agent send arbitrary local files; the owner can still upload by hand).
 
 ## Changes
-Branch `feat/T-065-browser-artifact`.
+Branch `feat/T-065-unified-browser` (PR #51). Renumbered from T-065 on 2026-12-12: main already has T-065 for approvals.
 - Core: `src-tauri/src/browser/` (`mod.rs`, `mcp.rs`, `scripts.rs`, `capture.rs`, `agy.rs`), `chats/runs.rs` (Antigravity guard), `Cargo.toml` (`windows` for the capture stream), `lib.rs`, `providers/claude_cli.rs`, `orchestrator/hub_mcp.rs` (helpers made `pub(crate)`), `Cargo.toml` (`unstable`).
 - UI: `src/artifacts/BrowserArtifact.tsx`, `browserEvents.ts`, store, panel, api, dev mock, Artifacts menu; icons `globe`, `arrow-left`, `arrow-right`.
 

@@ -1,4 +1,4 @@
-// The agent's browser tools (T-065) ask the hub to open the browser panel through this
+// The agent's browser tools (T-067) ask the hub to open the browser panel through this
 // event. App mounts it for the whole run, so the request works while the panel is closed;
 // the Tauri API and the panel load only when the first request arrives or the owner opens one.
 import { useEffect } from "react";

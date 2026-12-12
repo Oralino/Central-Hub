@@ -240,16 +240,32 @@ pub(crate) enum ReadError {
 }
 
 fn handle_connection(
-    mut stream: TcpStream,
+    stream: TcpStream,
     engine: &OrchestratorState,
     job_id: &str,
     expected_token: &str,
+) {
+    serve_json_rpc(
+        stream,
+        &mut |header| is_authorized(header, expected_token),
+        &mut |id, method, params| dispatch_json_rpc(engine, job_id, id, method, params),
+    );
+}
+
+/// Answers one HTTP request on `stream`: checks the `Authorization` header with `authorize`
+/// before the body is read, parses the JSON-RPC 2.0 message and passes `(id, method, params)`
+/// to `dispatch`, whose reply is written back. Notifications get 202 with no body. Shared by
+/// the per-job hub tools and the approval server (`crate::approvals::server`, T-065).
+pub(crate) fn serve_json_rpc(
+    mut stream: TcpStream,
+    authorize: &mut dyn FnMut(Option<&str>) -> bool,
+    dispatch: &mut dyn FnMut(Value, &str, Value) -> Value,
 ) {
     let _ = stream.set_nonblocking(false);
     let _ = stream.set_read_timeout(Some(SOCKET_TIMEOUT));
     let _ = stream.set_write_timeout(Some(SOCKET_TIMEOUT));
 
-    let req = match read_http_request(&mut stream, expected_token) {
+    let req = match read_http_request(&mut stream, authorize) {
         Ok(req) => req,
         Err(ReadError::Empty) => return,
         Err(ReadError::BadRequest(msg)) => {
@@ -346,7 +362,7 @@ fn handle_connection(
     };
 
     let params = obj.get("params").cloned().unwrap_or(Value::Null);
-    let response = dispatch_json_rpc(engine, job_id, id, method, params);
+    let response = dispatch(id, method, params);
     let bytes = serde_json::to_vec(&response).unwrap_or_default();
     let _ = write_http_response(&mut stream, 200, "OK", "application/json", &bytes);
 }
@@ -437,7 +453,7 @@ pub(crate) fn json_rpc_error(id: Value, code: i64, message: &str) -> Value {
 
 pub(crate) fn read_http_request(
     stream: &mut TcpStream,
-    expected_token: &str,
+    authorize: &mut dyn FnMut(Option<&str>) -> bool,
 ) -> Result<ParsedRequest, ReadError> {
     let mut buf = Vec::with_capacity(2048);
     let mut chunk = [0u8; 2048];
@@ -523,7 +539,7 @@ pub(crate) fn read_http_request(
         }
     }
 
-    if !is_authorized(auth_header, expected_token) {
+    if !authorize(auth_header) {
         return Err(ReadError::Unauthorized);
     }
 
@@ -568,17 +584,16 @@ pub(crate) fn find_header_end(buf: &[u8]) -> Option<usize> {
     buf.windows(4).position(|w| w == b"\r\n\r\n")
 }
 
-fn is_authorized(header: Option<&str>, expected_token: &str) -> bool {
-    let Some(raw) = header else {
-        return false;
-    };
-    let Some((scheme, provided)) = raw.split_once(' ') else {
-        return false;
-    };
-    if !scheme.eq_ignore_ascii_case("Bearer") {
-        return false;
-    }
-    constant_time_eq(provided.trim().as_bytes(), expected_token.as_bytes())
+pub(crate) fn is_authorized(header: Option<&str>, expected_token: &str) -> bool {
+    bearer_token(header).is_some_and(|t| constant_time_eq(t.as_bytes(), expected_token.as_bytes()))
+}
+
+/// The token of an `Authorization: Bearer <token>` header, if it is one.
+pub(crate) fn bearer_token(header: Option<&str>) -> Option<&str> {
+    let (scheme, provided) = header?.split_once(' ')?;
+    scheme
+        .eq_ignore_ascii_case("Bearer")
+        .then(|| provided.trim())
 }
 
 pub(crate) fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {

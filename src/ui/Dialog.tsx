@@ -1,6 +1,7 @@
 // Dialog (COMPONENTS.md "Dialog"): a modal for a short form or for confirming a step that
 // cannot be undone. Header with the title, a scrolling body, and a footer on the sunken
-// surface with the buttons on the right. Esc, the close button and a backdrop click close it.
+// surface with the buttons on the right. Esc, the close button and a backdrop click close it
+// (the backdrop only when `backdropClose` is left on).
 import { useId, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Button } from "./Button";
@@ -17,6 +18,7 @@ export function Dialog({
   footer,
   onSubmit,
   closeDisabled = false,
+  backdropClose = true,
   children,
 }: {
   open: boolean;
@@ -30,6 +32,8 @@ export function Dialog({
   onSubmit?: () => void;
   /** While a save runs, Esc, the close button and the backdrop do nothing. */
   closeDisabled?: boolean;
+  /** False when a stray click must not answer the dialog (approvals, T-065); Esc and the close button still do. */
+  backdropClose?: boolean;
   children?: ReactNode;
 }) {
   const panelRef = useRef<HTMLDivElement>(null);
@@ -45,7 +49,7 @@ export function Dialog({
     <>
       <div className="min-h-0 flex-1 overflow-y-auto p-4 text-[13px] text-text-secondary">{children}</div>
       {footer && (
-        <footer className="flex shrink-0 items-center justify-end gap-2 border-t border-line bg-surface-sunk px-4 py-3">
+        <footer className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-line bg-surface-sunk px-4 py-3">
           {footer}
         </footer>
       )}
@@ -56,7 +60,11 @@ export function Dialog({
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-bg/70 p-4"
       onMouseDown={(e) => {
-        if (e.target === e.currentTarget) close();
+        if (e.target !== e.currentTarget) return;
+        if (backdropClose) close();
+        // A click that must do nothing also mustn't take focus out of the dialog: Esc and Tab
+        // are handled inside it.
+        else e.preventDefault();
       }}
     >
       <div

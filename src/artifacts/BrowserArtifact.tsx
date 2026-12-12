@@ -1,4 +1,4 @@
-// Browser artifact (T-065): a real web view in the artifacts panel that the owner and the
+// Browser artifact (T-067): a real web view in the artifacts panel that the owner and the
 // chat's agent both use. The page is a native WebView2 child webview that Rust lays over
 // this component's body `div`; this file draws the toolbar, reports where the body is
 // (on every resize, tab switch and window move), and shows the address and loading state

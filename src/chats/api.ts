@@ -175,7 +175,8 @@ export const copyAntigravityChat = (id: string) => invoke<Transcript>("copy_anti
 // Continuing a chat from the hub (T-010). Mirrors src-tauri/src/chats/runs.rs and the
 // ProviderEvent contract in src-tauri/src/providers/mod.rs.
 
-/** What the agent may do without asking; default "acceptEdits" (owner, 2026-12-10). */
+/** What the agent may do without asking; default "acceptEdits" (owner, 2026-12-10). "ask" is
+ * shown as "Ask every time" (T-065): Claude Code asks the owner through the approval dialog. */
 export type PermissionMode = "ask" | "acceptEdits" | "plan" | "fullAccess";
 
 export interface Usage {

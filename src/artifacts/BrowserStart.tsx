@@ -1,4 +1,4 @@
-// The browser tab's start page (T-066 merged into T-065): dev servers answering on this PC, and
+// The browser tab's start page (T-066 merged into T-067): dev servers answering on this PC, and
 // what the chat's agent can do with the browser. Shown until an address is opened; the webview
 // itself isn't created before that. Called by BrowserArtifact.
 import { useEffect, useState } from "react";

@@ -1441,6 +1441,7 @@ fn orchestrator_build_failure_emits_failed_log_and_marks_job_failed() {
         Roots::new(tmp.path().join("home")),
         Arc::new(crate::providers::credentials::MemoryCredentialStore::new()),
         Arc::new(super::launchers::WorkerSettings::default),
+        None,
     );
 
     let (sink, events) = collect_sink();
