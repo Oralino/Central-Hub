@@ -1156,14 +1156,21 @@ pub async fn delete_chat(app: tauri::AppHandle, tool: Tool, id: String) -> Resul
     use tauri::{Emitter, Manager};
     let state = app.state::<ChatsState>();
     let runs = app.state::<runs::ChatRuns>();
-    for (seg_tool, seg_id) in state.threads.thread_segments(tool, &id) {
-        if runs.is_chat_running(seg_tool, &seg_id) {
+    let segments = state.threads.thread_segments(tool, &id);
+    for (seg_tool, seg_id) in &segments {
+        if runs.is_chat_running(*seg_tool, seg_id) {
             return Err("Stop this chat before deleting it.".into());
         }
     }
     let app_for_emit = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         app.state::<ChatsState>().delete_chat(tool, &id)?;
+        // The chat is gone, so are the "Allow for this chat" rules saved for it (T-065).
+        let approvals = app.state::<crate::approvals::Approvals>();
+        approvals.broker().forget_chat(&id);
+        for (_, seg_id) in &segments {
+            approvals.broker().forget_chat(seg_id);
+        }
         let _ = app_for_emit.emit("chats-changed", ());
         Ok(())
     })

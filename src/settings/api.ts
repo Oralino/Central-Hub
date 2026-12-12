@@ -44,8 +44,9 @@ export interface CustomTheme {
 /** Pick a media file the background layer can play: the formats the importer accepts. */
 export const BACKGROUND_EXTENSIONS = ["png", "jpg", "jpeg", "webp", "gif", "mp4", "webm"];
 export type ProviderKind = "cli" | "api" | "local";
-/** What build-job workers may do without asking; `fullAccess` is opt-in. */
-export type WorkerPermissions = "acceptEdits" | "fullAccess";
+/** What build-job workers may do without asking; `fullAccess` is opt-in. `ask` is shown as
+ * "Ask every time" (T-065): Claude Code workers ask the owner before each edit and command. */
+export type WorkerPermissions = "ask" | "acceptEdits" | "fullAccess";
 /** How an open chat moves to another model by default (T-046). */
 export type SwitchCarrySetting = "handoff" | "full";
 /** Which model keeps the rolling context handoff up to date (T-046). */
@@ -78,6 +79,8 @@ export interface AppSettings {
   closeToTray: boolean;
   /** Check GitHub Releases automatically and download verified updates in the background (T-054). */
   autoCheckUpdates: boolean;
+  /** Minutes before an unanswered "Ask every time" request is denied (2, 10 or 30); null = never (T-065). */
+  approvalTimeoutMinutes: number | null;
 }
 
 export interface ProviderStatus {

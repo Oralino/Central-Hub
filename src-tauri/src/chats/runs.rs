@@ -16,6 +16,7 @@ use super::ChatsState;
 use super::backends::ChatBackend;
 use super::hub::{StoredMessage, StoredRole};
 use super::model::{ChatSummary, Tool};
+use crate::approvals::{ApprovalSource, Approvals};
 use crate::extensions::roots::Roots;
 use crate::providers::antigravity::ModelFamily;
 use crate::providers::claude_backend::{self, Backend};
@@ -415,14 +416,8 @@ pub fn send_chat_message(
     if backend.as_ref().is_some_and(|b| b.source == "anthropic") {
         add_budget(&app, &mut cmd);
     }
-    launch(
-        &app,
-        &runs,
-        tool,
-        id,
-        Launch::Reply,
-        cli_start(tool, cmd, parser),
-    )
+    let start = cli_start(&app, tool, cmd, parser, mode, Some(id.clone()));
+    launch(&app, &runs, tool, id, Launch::Reply, start)
 }
 
 /// What `launch` starts: a reply in a known chat, a new chat, or a switched segment (T-046).
@@ -461,15 +456,47 @@ struct HubRun {
     model: String,
 }
 
-/// The start step of a CLI run, for `launch`: spawns the process tree.
+/// The start step of a CLI run, for `launch`: spawns the process tree. A Claude Code run in
+/// Ask or Plan mode first opens its approvals (T-065), so each permission request reaches the
+/// owner; `chat_id` is `None` for a new chat, whose id arrives with the run's first line.
 fn cli_start(
+    app: &AppHandle,
     tool: Tool,
-    cmd: CliCommand,
+    mut cmd: CliCommand,
     parser: LineParser,
+    mode: PermissionMode,
+    chat_id: Option<String>,
 ) -> impl FnOnce() -> Result<RunningTask, String> {
+    let all_approvals =
+        (tool == Tool::ClaudeCode).then(|| app.state::<Approvals>().inner().clone());
+    // A chat sent in a mode other than "Ask every time" has left it: its saved "Allow for this
+    // chat" rules go, so choosing Ask again later starts from nothing (T-065).
+    if mode != PermissionMode::Ask
+        && let (Some(a), Some(id)) = (&all_approvals, &chat_id)
+    {
+        a.broker().forget_chat_rules(id);
+    }
+    let approvals = all_approvals.filter(|_| claude_cli::asks_owner(mode));
     move || {
-        process::start(cmd, parser, Limits::default())
-            .map_err(|e| format!("Couldn't start {}: {e}.", tool.label()))
+        let failed = |e: std::io::Error| format!("Couldn't start {}: {e}.", tool.label());
+        match approvals {
+            Some(a) => {
+                let cwd = cmd.cwd.clone();
+                let session = a.open(
+                    ApprovalSource::Chat {
+                        chat_id,
+                        model: None,
+                    },
+                    &cwd,
+                    None,
+                )?;
+                session.arm(&mut cmd, mode);
+                session
+                    .start(cmd, parser, Limits::default())
+                    .map_err(failed)
+            }
+            None => process::start(cmd, parser, Limits::default()).map_err(failed),
+        }
     }
 }
 
@@ -1514,7 +1541,7 @@ pub fn start_chat(
             Tool::ClaudeCode,
             String::new(),
             Launch::New(Some(backend)),
-            cli_start(Tool::ClaudeCode, cmd, parser),
+            cli_start(&app, Tool::ClaudeCode, cmd, parser, mode, None),
         );
     }
     let agy = if tool == Tool::Antigravity {
@@ -1542,7 +1569,7 @@ pub fn start_chat(
         tool,
         String::new(),
         Launch::New(None),
-        cli_start(tool, cmd, parser),
+        cli_start(&app, tool, cmd, parser, mode, None),
     )
 }
 
@@ -2043,7 +2070,14 @@ pub fn switch_chat_model(
                     next_segment,
                 },
             },
-            cli_start(validated.tool, cmd, parser),
+            cli_start(
+                &app,
+                validated.tool,
+                cmd,
+                parser,
+                mode,
+                Some(sb.chat_id.clone()),
+            ),
         )?;
         return Ok(SwitchChatResult {
             run_id,
@@ -2179,7 +2213,7 @@ pub fn switch_chat_model(
                     next_segment,
                 },
             },
-            cli_start(Tool::ClaudeCode, cmd, parser),
+            cli_start(&app, Tool::ClaudeCode, cmd, parser, mode, Some(id.clone())),
         )?;
         return Ok(SwitchChatResult {
             run_id,
@@ -2346,7 +2380,7 @@ pub fn switch_chat_model(
                 next_segment,
             },
         },
-        cli_start(validated.tool, cmd, parser),
+        cli_start(&app, validated.tool, cmd, parser, mode, None),
     )?;
     Ok(SwitchChatResult {
         run_id,

@@ -65,6 +65,8 @@ import type { Job } from "../jobs/api";
 import { ChatTasks } from "./ChatTasks";
 import { AgentEdits, ArtifactsMenu } from "../artifacts/ChatArtifacts";
 import { WorkedLine, WorkingIndicator } from "./ActivityTrail";
+import { dismissTimedOut, useApprovals } from "../approvals/store";
+import { actionNoun, clock, shortAction } from "../approvals/describe";
 import { formatTokens } from "../lib/format";
 import { formatAge, toTimestampMs } from "../lib/time";
 import {
@@ -87,7 +89,7 @@ import {
 } from "../ui";
 
 const MODES: { mode: PermissionMode; label: string; hint: string }[] = [
-  { mode: "ask", label: "Ask first", hint: "Edits and commands are refused and listed" },
+  { mode: "ask", label: "Ask every time", hint: "Asks you before each edit and risky command" },
   { mode: "acceptEdits", label: "Accept edits", hint: "File edits yes, risky commands refused" },
   { mode: "plan", label: "Plan only", hint: "Reads and plans, changes nothing" },
   { mode: "fullAccess", label: "Full access", hint: "Edits and runs any command without asking" },
@@ -111,6 +113,7 @@ export default function ChatView({
   onPickedLocal,
   onChatContextChange,
   settingsVersion = 0,
+  onChangeApprovalTimeout,
 }: {
   chat: ChatSummary | null;
   defaultFolder: string | null;
@@ -127,6 +130,8 @@ export default function ChatView({
   onChatContextChange?: (state: ChatContextPanelState | null) => void;
   /** Incremented by App when Settings closes so ChatView reloads switching/quota settings. */
   settingsVersion?: number;
+  /** Opens Settings on the approval timeout (the timed-out line's "Change timeout", T-065). */
+  onChangeApprovalTimeout?: () => void;
 }) {
   const [transcript, setTranscript] = useState<Transcript | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -569,6 +574,28 @@ export default function ChatView({
     await sendChecked(activePcLocal, (text) => void sendMessage(chat, text, mode), activePcLocal !== null);
   };
 
+  // Why a message can't be sent to this chat right now, for the timed-out "Retry" (T-065).
+  const retryBlocked: string | null = running
+    ? "The agent is still replying. Retry once it has finished."
+    : pendingSwitch
+      ? "Finish or cancel the model switch first."
+      : waitingHere
+        ? "A message is already waiting for the model to load."
+        : transcript && !transcript.canContinue
+          ? "This chat can't take new messages here."
+          : null;
+
+  /** Sends the agent a short message through the composer's own send path, so the denied step
+   * is asked for again (raising a fresh approval request). */
+  const retryDenied = (text: string) => {
+    if (!chat || retryBlocked !== null) return;
+    const local =
+      activeSource && ON_THIS_PC.includes(activeSource) && activeModel
+        ? { source: activeSource, model: activeModel }
+        : null;
+    void sendTextChecked(text, local, false, (t) => void sendMessage(chat, t, mode), local !== null);
+  };
+
   const start = async () => {
     if (running || !draft.trim()) return;
     if (waitingHere) return setNote("A message is already waiting for the model to load.");
@@ -977,6 +1004,12 @@ export default function ChatView({
               <LiveLine key={`live-${i}`} item={item} toolName={toolName} />
             ))}
             {live.run && <WorkingIndicator startedAt={live.run.startedAt} items={live.items} runId={live.run.id} />}
+            <TimedOutLines
+              chatId={chat.id}
+              retryBlocked={retryBlocked}
+              onRetry={retryDenied}
+              onChangeTimeout={onChangeApprovalTimeout}
+            />
             {queuedHere && queued && <QueuedMessage queued={queued} {...queuedActions} />}
             {jobActionError && <p className="text-danger">{jobActionError}</p>}
             {chatJobs.map((job) => (
@@ -1005,6 +1038,12 @@ export default function ChatView({
               <LiveLine key={`new-${i}`} item={item} toolName={TOOL_NAME[newChat.picks.tool]} />
             ))}
             {live.run && <WorkingIndicator startedAt={live.run.startedAt} items={live.items} runId={live.run.id} />}
+            <TimedOutLines
+              chatId={null}
+              retryBlocked="Retry once this chat has its first reply."
+              onRetry={() => {}}
+              onChangeTimeout={onChangeApprovalTimeout}
+            />
             {queuedHere && queued && <QueuedMessage queued={queued} {...queuedActions} />}
             <div ref={end} />
           </div>
@@ -1207,6 +1246,7 @@ export default function ChatView({
                   {(pendingSwitch ? pendingEngine !== "plain" : chat.tool !== "hub") && (
                     <PermissionPicker
                       mode={mode}
+                      tool={pendingSwitch ? pendingSwitch.tool : (transcript?.tool ?? chat.tool)}
                       onChange={(m) => {
                         setMode(m);
                         saveMode(chat, m);
@@ -1224,7 +1264,9 @@ export default function ChatView({
                 <>
                   <NewChatControls {...newChat} />
                   {/* Plain chat has no tools, so nothing to permit (T-033). */}
-                  {newChat.engine !== "plain" && <PermissionPicker mode={mode} onChange={setMode} />}
+                  {newChat.engine !== "plain" && (
+                    <PermissionPicker mode={mode} tool={newChat.picks.tool} onChange={setMode} />
+                  )}
                   <FolderPicker
                     folder={newChat.picks.folder}
                     onChange={(f) => newChat.setPicks((p) => ({ ...p, folder: f }))}
@@ -1401,6 +1443,80 @@ function ToolLine({ tool, detail, refused }: { tool: string; detail?: string; re
   );
 }
 
+/** Approval requests of this chat that nobody answered in time (T-065, mockup e). The compact
+ * "Denied (no answer)" row says what was denied; the Callout under it says why, with Retry
+ * (asks the agent to try the step again), Change timeout (opens Settings on it) and Dismiss.
+ * `chatId` null is a new chat whose id hasn't arrived. `retryBlocked` is why a message can't
+ * be sent to this chat right now (null when it can): Retry then shows disabled with that reason.
+ * Only chats get this line; a build job has no place in the UI to send its worker a message. */
+function TimedOutLines({
+  chatId,
+  retryBlocked,
+  onRetry,
+  onChangeTimeout,
+}: {
+  chatId: string | null;
+  retryBlocked: string | null;
+  onRetry: (text: string) => void;
+  onChangeTimeout?: () => void;
+}) {
+  const { timedOut } = useApprovals();
+  const mine = timedOut.filter((t) => t.request.source.kind === "chat" && t.request.source.chatId === chatId);
+  return mine.map((item) => {
+    const { request } = item;
+    const waited = request.expiresAtMs !== null ? clock(request.expiresAtMs - request.createdAtMs) : null;
+    const plan = actionNoun(request) === "plan";
+    const blocked = item.devRetryBlocked ?? retryBlocked;
+    return (
+      <div key={request.id} className="flex flex-col gap-2">
+        <div className="flex min-w-0 items-center gap-2 font-mono text-[12px] text-warning">
+          <Icon name="alert" size={13} className="shrink-0" />
+          <span className="shrink-0">Denied (no answer)</span>
+          <span className="min-w-0 truncate" title={shortAction(request)}>
+            {shortAction(request)}
+          </span>
+        </div>
+        <Callout tone="warning">
+          <div className="space-y-1.5">
+            <p className="font-medium">{waited ? `Nobody answered in ${waited}.` : "Nobody answered in time."}</p>
+            <p className="text-text-secondary">
+              {plan
+                ? "The agent was told to keep planning. Nothing was changed."
+                : "Nothing was changed. The agent was told the request timed out and carried on without it."}
+            </p>
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <Button
+                size="sm"
+                icon="refresh"
+                disabled={blocked !== null}
+                onClick={() => {
+                  onRetry(
+                    plan
+                      ? "Please present the plan again for my approval."
+                      : `Please try the denied step again: ${shortAction(request)}.`,
+                  );
+                  dismissTimedOut(request.id);
+                }}
+              >
+                Ask the agent to retry
+              </Button>
+              {onChangeTimeout && (
+                <Button size="sm" variant="ghost" icon="clock" onClick={onChangeTimeout}>
+                  Change timeout
+                </Button>
+              )}
+              <Button size="sm" variant="ghost" onClick={() => dismissTimedOut(request.id)}>
+                Dismiss
+              </Button>
+            </div>
+            {blocked && <p className="text-[11px] text-text-muted">{blocked}</p>}
+          </div>
+        </Callout>
+      </div>
+    );
+  });
+}
+
 /** The queued message's bubble and its waiting or "Not sent" line (T-047). Rendered by
  * ChatView under the live items, in an open chat or a new one. */
 function QueuedMessage({
@@ -1565,7 +1681,20 @@ function formatResetLabel(raw: string | null): string | null {
   return raw;
 }
 
-function PermissionPicker({ mode, onChange }: { mode: PermissionMode; onChange: (m: PermissionMode) => void }) {
+/** Why a mode can't be picked for `tool`, or null. Antigravity's CLI has no way to ask (T-065). */
+function modeBlocked(m: PermissionMode, tool: ChatTool): string | null {
+  return m === "ask" && tool === "antigravity" ? "Antigravity cannot ask before acting" : null;
+}
+
+function PermissionPicker({
+  mode,
+  tool,
+  onChange,
+}: {
+  mode: PermissionMode;
+  tool: ChatTool;
+  onChange: (m: PermissionMode) => void;
+}) {
   const current = MODES.find((m) => m.mode === mode) ?? MODES[1];
   return (
     <Menu
@@ -1582,7 +1711,13 @@ function PermissionPicker({ mode, onChange }: { mode: PermissionMode; onChange: 
       {MODES.map((m) => (
         <span key={m.mode} className="contents">
           {m.mode === "fullAccess" && <MenuSeparator />}
-          <MenuItem checked={m.mode === mode} description={m.hint} onSelect={() => onChange(m.mode)}>
+          <MenuItem
+            checked={m.mode === mode}
+            description={modeBlocked(m.mode, tool) ?? m.hint}
+            hint={modeBlocked(m.mode, tool) ? "No prompts" : undefined}
+            disabled={modeBlocked(m.mode, tool) !== null}
+            onSelect={() => onChange(m.mode)}
+          >
             {m.label}
           </MenuItem>
         </span>
