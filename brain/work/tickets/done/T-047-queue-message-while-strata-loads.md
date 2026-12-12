@@ -1,8 +1,8 @@
 # T-047: Queue a message while its Strata model loads
 
 - **Type:** change
-- **Status:** in progress
-- **Opened:** 2026-12-11 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-11 · **Closed:** 2026-12-12
 - **Renumbered:** opened as T-044; renumbered 2026-12-11 (PR #26 also uses T-044).
 - **GitHub Issue:** -
 
@@ -19,6 +19,7 @@ Owner approved the mockup on 2026-12-11 (shown in chat, three states):
 ## Changes
 - `src/components/ChatView.tsx`: `readyToSend` returns `"queue"` for a Strata model that isn't serving (opens the Load form unless that model is already loading); `sendTextChecked` then stores the message (`QueuedSend`) and clears the draft instead of keeping it in the composer. An effect listens to `strata-run` events and the Load form's close, sends the message when the run is `ready`, and marks it not sent on `failed`, on closing without loading, or when a different model was loaded. New `QueuedMessage` and `WaitingTimer` (Badge with the running dot). Sending again while a message waits is refused with a note.
 - `src/strata/StrataLoadDialog.tsx`, `StrataLoadHost.tsx`, `src/system/localLoad.ts`: `onClose(startedId?)` and the `hub:strata-load-closed` event (`StrataLoadClosed`), so the chat knows whether a load started.
+- Merged via [PR #29](https://github.com/Oralino/Central-Hub/pull/29): `9edcbe5` (`feat: switch models with handoff, queued Strata send, chat tasks, and full-access mode (T-046, T-047, T-048, T-049)`), merge commit `2405f90`.
 
 ### Review fixes (2026-12-11)
 `code-reviewer` found 1 high and 5 medium issues; fixed:

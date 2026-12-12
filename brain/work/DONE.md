@@ -2,6 +2,10 @@
 
 Closed tickets and releases, newest first. Open work: [TASKS.md](TASKS.md).
 
+- 2026-12-12: [T-049 Full access permission mode in chats](tickets/done/T-049-full-access-chat-permission.md), PR #29
+- 2026-12-12: [T-048 Task list box in chats](tickets/done/T-048-task-list-in-chats.md), PR #29
+- 2026-12-12: [T-047 Queue a message while its Strata model loads](tickets/done/T-047-queue-message-while-strata-loads.md), PR #29
+- 2026-12-12: [T-046 Switch models in an open chat, with a context handoff](tickets/done/T-046-switch-models-in-a-chat.md), PR #29
 - 2026-12-11: [T-040 Shaping relay so Claude Code tools work on Ollama models](tickets/done/T-040-ollama-shaping-relay.md), PR #27
 - 2026-12-11: [T-041 Load and unload local models from the This computer card](tickets/done/T-041-load-switch-this-computer.md), PR #23
 - 2026-12-11: [T-038 Start and stop Strata models from the hub](tickets/done/T-038-start-strata-from-picker.md), PR #21

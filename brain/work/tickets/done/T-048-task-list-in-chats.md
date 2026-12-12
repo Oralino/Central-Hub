@@ -1,8 +1,8 @@
 # T-048: Task list box in chats
 
 - **Type:** feature
-- **Status:** in progress
-- **Opened:** 2026-12-11 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-11 · **Closed:** 2026-12-12
 - **Renumbered:** opened as T-045; renumbered 2026-12-11 (kept in order after T-046 and T-047).
 - **GitHub Issue:** -
 
@@ -28,6 +28,7 @@ Owner approved the mockup on 2026-12-11:
 - `chats/model.rs`, `chats/mod.rs`: `Transcript::tasks` for Claude Code chats (plain and stitched).
 - Antigravity: `providers/tasks.rs` `apply_steps` and `from_agy_logs`; `providers/antigravity.rs` `Parser` emits `Tasks` on `update_steps` (every update of that step is read, the tool line still shows once); `chats/mod.rs` `agy_tasks` fills `Transcript::tasks` for Antigravity chats (plain and stitched).
 - `src/chats/api.ts` (`PlanTask`, `tasks` event, `Transcript.tasks`), `liveRuns.ts` (`LiveChat.tasks`, reset to null on send), `src/components/ChatTasks.tsx` (new box), `ChatView.tsx` (renders it above the composer), `devMock.ts` (a prompt with "plan" works through a mock list).
+- Merged via [PR #29](https://github.com/Oralino/Central-Hub/pull/29): `9edcbe5` (`feat: switch models with handoff, queued Strata send, chat tasks, and full-access mode (T-046, T-047, T-048, T-049)`), merge commit `2405f90`.
 
 ### Review (2026-12-11)
 `code-reviewer`: no problems in other `ProviderEvent` consumers, `agy_tasks` path safety or the shown-list rules. Fixed: a resumed run whose session file isn't at the encoded-folder path (long or non-ASCII folders) is now found by id across `~/.claude/projects/*/` (`find_claude_session`). Left as is: `from_session` and `from_agy_logs` read the whole file on each transcript load and resumed send (a cheap line filter skips most lines); cache by mtime if large sessions feel slow.

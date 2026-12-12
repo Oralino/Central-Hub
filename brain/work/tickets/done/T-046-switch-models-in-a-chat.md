@@ -1,8 +1,8 @@
 # T-046: Switch models in an open chat, with a context handover
 
 - **Type:** feature
-- **Status:** in progress (owner decisions in and mockup v2 approved, 2026-12-11)
-- **Opened:** 2026-12-11 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-11 · **Closed:** 2026-12-12
 - **Renumbered:** first opened as T-043 (commit ed15765, PR #28); renumbered 2026-12-11 because PR #25 also uses T-043.
 - **GitHub Issue:** -
 - **ID note:** T-042 is kept for the friend's PR #22 (usage charts), which needs to move off its clashing T-041.
@@ -74,6 +74,7 @@ An earlier draft continued same-tool switches with the full history. The owner p
 - `src/ui/Meter.tsx`, `Badge.tsx`, `brain/design/COMPONENTS.md`: added `warnAt`/`dangerAt` threshold props on `Meter` and optional `className` on `Badge` for truncated paths.
 - `src/chats/api.ts`, `quotaHelper.ts`, `liveRuns.ts`, `devMock.ts`, `src/system/`, `src/components/NewChatControls.tsx`, `ChatView.tsx`, `ChatContextCard.tsx`, `ThisComputerCard.tsx`, `App.tsx`, `src/ui/Menu.tsx`: extracted reusable `ModelMenu`, rendered `switch` dividers and `View handoff` dialog, added low-quota and quota-failure `Callout`, synced `This computer` card + auto-unload-before-reload, and added the right-hand `Context` card (`ChatContextCard`), composer `%` pill, and `ChatContextDialog` (`Reset with handoff`, `Compact chat`, `View handoff`).
 - `brain/engineering/ARCHITECTURE.md`: documented `threads.rs`, `handoff.rs`, `runs.rs`, `ChatContextCard`, `HANDOFF.md` auto-replacement, and auto-unload flow.
+- Merged via [PR #29](https://github.com/Oralino/Central-Hub/pull/29): `9edcbe5` (`feat: switch models with handoff, queued Strata send, chat tasks, and full-access mode (T-046, T-047, T-048, T-049)`), merge commit `2405f90`.
 
 ### Review fixes (2026-12-11, second review)
 Three `code-reviewer` passes on the whole diff plus read-only probing of the running app found these; all fixed:

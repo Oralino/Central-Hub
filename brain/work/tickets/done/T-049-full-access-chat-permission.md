@@ -1,8 +1,8 @@
 # T-049: Full access permission mode in chats
 
 - **Type:** feature
-- **Status:** in progress
-- **Opened:** 2026-12-12 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-12 · **Closed:** 2026-12-12
 - **GitHub Issue:** -
 
 ## Summary
@@ -16,6 +16,7 @@ The Rust backend already implements `PermissionMode::FullAccess` (`--dangerously
 - `src/chats/liveRuns.ts`: accepted `"fullAccess"` in `savedMode` while keeping `"acceptEdits"` as the default.
 - `src/components/ChatView.tsx`: added `"fullAccess"` to `MODES` and rendered `MenuSeparator` before it in `PermissionPicker`.
 - `src-tauri/src/providers/mod.rs`: updated `PermissionMode::FullAccess` doc comment.
+- Merged via [PR #29](https://github.com/Oralino/Central-Hub/pull/29): `9edcbe5` (`feat: switch models with handoff, queued Strata send, chat tasks, and full-access mode (T-046, T-047, T-048, T-049)`), merge commit `2405f90`.
 
 ## Verification
 - Frontend: `npm run typecheck`, `npm run lint`, `npm run format:check`, `npm run build` (all exit 0).
