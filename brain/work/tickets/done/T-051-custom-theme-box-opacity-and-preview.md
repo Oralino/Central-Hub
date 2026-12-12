@@ -1,9 +1,10 @@
 # T-051: Custom theme per-panel box opacity, sidebar-locked background, and live preview
 
 - **Type:** feature
-- **Status:** in progress
-- **Opened:** 2026-12-12 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-12 · **Closed:** 2026-12-12
 - **GitHub Issue:** -
+- **PR:** #30 (`571b311`, merged `9df3e80`)
 
 ## Summary
 When a custom theme places an image or video in the sidebar (or chat / side panel), text can become hard to read against busy artwork, the background layer resizes/shifts when the app window is resized, and the Settings popup covers the main window so the owner cannot see live changes when adjusting Position / Zoom / Dim / Blur.

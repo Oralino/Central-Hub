@@ -1,9 +1,10 @@
 # T-050: Archive and delete chats from the sidebar
 
 - **Type:** feature
-- **Status:** in progress
-- **Opened:** 2026-12-12 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-12 · **Closed:** 2026-12-12
 - **GitHub Issue:** -
+- **PR:** #30 (`571b311`, merged `9df3e80`)
 
 ## Summary
 The owner wants to archive or delete chats directly from the sidebar, and view/unarchive archived chats when needed.
