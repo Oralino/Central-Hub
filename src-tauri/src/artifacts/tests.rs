@@ -295,6 +295,27 @@ fn reverting_keeps_crlf_files_crlf_with_autocrlf() {
 }
 
 #[test]
+fn diffs_read_the_same_whatever_the_owners_git_config() {
+    // Non-ASCII names stay readable and headers keep a/ b/ with diff.noprefix set.
+    let (_d, root) = repo();
+    git(&root, &["config", "diff.noprefix", "true"]);
+    git(&root, &["config", "core.quotePath", "true"]);
+    let patches = tempfile::tempdir().unwrap();
+    fs::write(root.join("café.txt"), "a\n").unwrap();
+    git(&root, &["add", "."]);
+    git(&root, &["commit", "-q", "-m", "add"]);
+    fs::write(root.join("café.txt"), "b\n").unwrap();
+    let d = diff(&root, None, None).unwrap();
+    assert!(
+        d.diff.contains("diff --git a/café.txt b/café.txt"),
+        "{}",
+        d.diff
+    );
+    revert_hunk(&root, patches.path(), &hunk_of(&d.diff, "café.txt")).unwrap();
+    assert_eq!(fs::read_to_string(root.join("café.txt")).unwrap(), "a\n");
+}
+
+#[test]
 fn a_stale_hunk_changes_nothing() {
     let (_d, root) = repo();
     let patches = tempfile::tempdir().unwrap();

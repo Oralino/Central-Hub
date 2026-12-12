@@ -18,7 +18,51 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::Serialize;
 use tauri::State;
 
-use crate::workspace::git::{normalize_git_path, run_git, run_git_ok};
+use std::ffi::{OsStr, OsString};
+
+use crate::workspace::git::{self, GitOutput, normalize_git_path};
+
+/// Settings that make git's output the same on every machine: file names unquoted (so
+/// non-ASCII names read as they are) and diffs with `a/` and `b/` prefixes, whatever the
+/// owner's own git config says.
+const GIT_FIXED: [&str; 8] = [
+    "-c",
+    "core.quotePath=false",
+    "-c",
+    "diff.noprefix=false",
+    "-c",
+    "diff.mnemonicPrefix=false",
+    "-c",
+    "color.ui=never",
+];
+
+fn fixed_args<I, S>(args: I) -> Vec<OsString>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<OsStr>,
+{
+    GIT_FIXED
+        .iter()
+        .map(OsString::from)
+        .chain(args.into_iter().map(|a| a.as_ref().to_os_string()))
+        .collect()
+}
+
+fn run_git<I, S>(root: &Path, args: I) -> Result<GitOutput, String>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<OsStr>,
+{
+    git::run_git(root, fixed_args(args))
+}
+
+fn run_git_ok<I, S>(root: &Path, args: I) -> Result<String, String>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<OsStr>,
+{
+    git::run_git_ok(root, fixed_args(args))
+}
 
 /// Files listed in one tree; a bigger folder is cut and says so.
 pub const MAX_TREE_FILES: usize = 20_000;
