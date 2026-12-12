@@ -120,7 +120,7 @@ export const PROVIDER_META: Record<ProviderKind, ProviderMeta> = {
     billed: false,
     defaultHarness: "native",
     harnesses: ["native"],
-    fallbackModels: ["codex-5", "codex-5-mini"],
+    fallbackModels: ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna"],
   },
 };
 
