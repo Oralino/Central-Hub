@@ -35,6 +35,15 @@ fn gate() -> &'static tauri::async_runtime::Mutex<()> {
 /// the Antigravity config write (`agy::guard`): until then no project folder is touched.
 pub(crate) static OPENED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// Reports console, network and picker data from the page (devtools.js); the panel drains it.
+const DEVTOOLS_JS: &str = include_str!("devtools.js");
+
+/// Set while the owner has paused the agent's browser tools; a call then waits.
+static AGENT_PAUSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static AGENT_STEP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// The longest an agent call waits for the owner to resume.
+const PAUSE_WAIT: Duration = Duration::from_secs(600);
+
 /// How long an agent call waits for the panel to open the browser, and for a page to load.
 const OPEN_WAIT: Duration = Duration::from_secs(25);
 const LOAD_WAIT: Duration = Duration::from_secs(20);
@@ -211,6 +220,7 @@ pub async fn browser_open(
     let (app_new, label_new) = (app.clone(), label.clone());
     let app_dl = app.clone();
     let builder = WebviewBuilder::new(&label, WebviewUrl::External(start.clone()))
+        .initialization_script(DEVTOOLS_JS)
         .on_navigation(|u| matches!(u.scheme(), "http" | "https" | "about"))
         // A page that opens a new window loads in this browser instead.
         .on_new_window(move |u, _| {
@@ -291,6 +301,53 @@ pub async fn browser_open(
             Err(format!("Couldn't start the browser: {e}"))
         }
     }
+}
+
+/// Takes what the page's devtools script collected since the last call (console lines,
+/// requests, a picked element, the owner's own input). The panel polls this while it shows.
+#[tauri::command]
+pub async fn browser_dev_drain(app: AppHandle, id: String) -> Result<Value, String> {
+    let Some(label) = app.state::<BrowserState>().label_of(&id) else {
+        return Ok(json!([]));
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        eval_json(
+            &app,
+            &label,
+            "(() => window.__hubDev ? window.__hubDev.drain() : '[]')()".into(),
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Tells the devtools script to `pick`, `unpick` or `unmark` (hide the agent's outline).
+#[tauri::command]
+pub async fn browser_dev_cmd(app: AppHandle, id: String, cmd: String) -> Result<(), String> {
+    if !matches!(cmd.as_str(), "pick" | "unpick" | "unmark") {
+        return Err("Unknown command.".into());
+    }
+    let Some(label) = app.state::<BrowserState>().label_of(&id) else {
+        return Ok(());
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        eval_json(
+            &app,
+            &label,
+            format!(
+                "(() => {{ if (window.__hubDev) window.__hubDev.cmd('{cmd}'); return '{{}}'; }})()"
+            ),
+        )
+        .map(|_| ())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// The owner pauses or resumes the agent's browser tools (the agent strip's buttons).
+#[tauri::command]
+pub fn browser_agent_pause(paused: bool) {
+    AGENT_PAUSED.store(paused, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// `dir/name`, or `dir/name (2)`, `(3)`... when that exists, so a download never overwrites.
@@ -382,6 +439,8 @@ pub async fn browser_go(
 /// Closes the browser's webview; called when its tab closes.
 #[tauri::command]
 pub async fn browser_close(app: AppHandle, id: String) -> Result<(), String> {
+    // A pause the owner left behind must not hold the next agent call.
+    AGENT_PAUSED.store(false, std::sync::atomic::Ordering::Relaxed);
     let _turn = gate().lock().await;
     let state = app.state::<BrowserState>();
     let label = state.with(|i| {
@@ -475,6 +534,15 @@ fn wait_loaded(app: &AppHandle, id: &str) {
 /// One MCP tool call from an agent, run on the MCP server's connection thread. Returns text
 /// for the model: the page as it is after the action.
 pub fn agent_call(app: &AppHandle, tool: &str, args: &Value) -> Result<Vec<Value>, String> {
+    wait_while_paused(app)?;
+    let step = AGENT_STEP.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+    // Clicks and typing announce themselves once the page has named the element.
+    if !matches!(tool, "browser_click" | "browser_type") {
+        let _ = app.emit(
+            "browser://agent",
+            json!({ "step": step, "tool": tool, "target": args["url"].as_str(), "paused": false }),
+        );
+    }
     if tool == "browser_screenshot" {
         let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
         let (_, label) = app
@@ -488,6 +556,26 @@ pub fn agent_call(app: &AppHandle, tool: &str, args: &Value) -> Result<Vec<Value
         ]);
     }
     agent_text(app, tool, args).map(|t| vec![json!({ "type": "text", "text": t })])
+}
+
+/// Holds an agent call while the owner has the agent paused; the panel shows the strip.
+fn wait_while_paused(app: &AppHandle) -> Result<(), String> {
+    use std::sync::atomic::Ordering::Relaxed;
+    if !AGENT_PAUSED.load(Relaxed) {
+        return Ok(());
+    }
+    let _ = app.emit(
+        "browser://agent",
+        json!({ "paused": true, "tool": "paused" }),
+    );
+    let deadline = Instant::now() + PAUSE_WAIT;
+    while AGENT_PAUSED.load(Relaxed) {
+        if Instant::now() > deadline {
+            return Err("The owner kept the browser paused, so the call was cancelled.".into());
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    Ok(())
 }
 
 /// One call at a time: concurrent ones would renumber the page's elements under each other.
@@ -535,6 +623,12 @@ fn agent_text(app: &AppHandle, tool: &str, args: &Value) -> Result<String, Strin
         let r = eval_json(app, &label, js)?;
         if let Some(e) = r["error"].as_str() {
             return Err(e.to_string());
+        }
+        if let Some(label) = r["label"].as_str() {
+            let _ = app.emit(
+                "browser://agent",
+                json!({ "step": AGENT_STEP.load(std::sync::atomic::Ordering::Relaxed), "tool": tool, "target": label, "paused": false }),
+            );
         }
         // A click or Enter may start a navigation: give it a moment to begin, then wait.
         std::thread::sleep(Duration::from_millis(500));

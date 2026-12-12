@@ -1,18 +1,14 @@
-// Added by Central Hub's preview proxy (T-066) to each HTML page of a previewed dev server.
-// Reports console messages, errors, requests and the page's location to the hub, and runs
-// the hub's back, forward, reload and element-picker commands. It only talks to the window
-// that frames the page (the hub), and does nothing in nested frames or outside a frame.
+// Added to every page of the hub's browser (T-065 + T-066) as a webview initialization script.
+// Collects console messages, errors, requests, the element picker's result and the owner's own
+// clicks and keys into a queue that the hub drains by evaluating `__hubDev.drain()`; it does
+// nothing in nested frames. The page can read this queue, but it only holds the page's own
+// output, and nothing here reaches outside the page.
 (function () {
-  if (window.__hubPreview || window.parent === window || window.parent !== window.top) return;
-  window.__hubPreview = true;
-  var hub = window.parent;
+  if (window.__hubDev || window.parent !== window) return;
+  var queue = [];
   function send(msg) {
-    msg.__hubPreview = 1;
-    try {
-      hub.postMessage(msg, "*");
-    } catch (e) {
-      /* a value that can't be cloned: dropped */
-    }
+    queue.push(msg);
+    if (queue.length > 400) queue.splice(0, queue.length - 400);
   }
   function show(v) {
     if (typeof v === "string") return v;
@@ -48,7 +44,7 @@
       send({ type: "console", level: "error", text: "Couldn't load " + e.target.tagName.toLowerCase() + " " + url, source: "" });
       return;
     }
-    var src = e.filename ? e.filename.split("/").pop().split("?")[0] + ":" + e.lineno : where(e.error && e.error.stack);
+    var src = e.filename ? (e.filename.split("/").pop().split("?")[0] || "page") + ":" + e.lineno : where(e.error && e.error.stack);
     send({ type: "console", level: "error", text: e.error ? show(e.error) : String(e.message), source: src });
   }, true);
   addEventListener("unhandledrejection", function (e) {
@@ -104,22 +100,6 @@
       return sendXhr.apply(this, arguments);
     };
   }
-
-  function where2() {
-    send({ type: "location", path: location.pathname + location.search + location.hash, title: document.title });
-  }
-  ["pushState", "replaceState"].forEach(function (k) {
-    var orig = history[k];
-    history[k] = function () {
-      var r = orig.apply(this, arguments);
-      setTimeout(where2, 0);
-      return r;
-    };
-  });
-  addEventListener("popstate", where2);
-  addEventListener("hashchange", where2);
-  addEventListener("DOMContentLoaded", where2);
-  where2();
 
   // Element picker.
   var box = null;
@@ -214,28 +194,56 @@
     send({ type: "pick-ended" });
   }
 
-  addEventListener("message", function (e) {
-    if (e.source !== hub || !e.data || !e.data.__hubCmd) return;
-    switch (e.data.__hubCmd) {
-      case "back":
-        history.back();
-        break;
-      case "forward":
-        history.forward();
-        break;
-      case "reload":
-        location.reload();
-        break;
-      case "pick":
-        startPick();
-        break;
-      case "unpick":
-        if (picking) stopPick();
-        break;
-      case "hello":
-        where2();
-        break;
-    }
+  // The owner's own input (not the agent's scripted clicks) tells the hub to pause the agent.
+  ["click", "keydown"].forEach(function (t) {
+    addEventListener(t, function (e) {
+      if (e.isTrusted && !picking) send({ type: "user-input" });
+    }, true);
   });
+
+  // The outline on the element the agent last touched.
+  var mark = null;
+  var markTimer = 0;
+  function markEl(el, label) {
+    if (!mark) {
+      mark = document.createElement("div");
+      mark.setAttribute("data-hub-picker", "");
+      mark.style.cssText =
+        "position:fixed;z-index:2147483646;pointer-events:none;border:2px solid #3B9EFF;border-radius:4px;box-sizing:border-box";
+      var tag = document.createElement("span");
+      tag.style.cssText =
+        "position:absolute;right:-2px;top:-22px;font:11px/18px ui-monospace,Consolas,monospace;padding:0 6px;border-radius:4px;background:#3B9EFF;color:#000;white-space:nowrap";
+      mark.appendChild(tag);
+      document.documentElement.appendChild(mark);
+    }
+    var r = el.getBoundingClientRect();
+    mark.style.left = r.left + "px";
+    mark.style.top = r.top + "px";
+    mark.style.width = r.width + "px";
+    mark.style.height = r.height + "px";
+    mark.firstChild.textContent = label;
+    mark.firstChild.style.top = r.top < 24 ? "auto" : "-22px";
+    mark.firstChild.style.bottom = r.top < 24 ? "-22px" : "auto";
+    mark.style.display = "block";
+    clearTimeout(markTimer);
+    markTimer = setTimeout(function () {
+      mark.style.display = "none";
+    }, 8000);
+  }
+
+  window.__hubDev = {
+    drain: function () {
+      var out = queue;
+      queue = [];
+      return JSON.stringify(out);
+    },
+    cmd: function (name) {
+      if (name === "pick") startPick();
+      else if (name === "unpick" && picking) stopPick();
+      else if (name === "unmark" && mark) mark.style.display = "none";
+    },
+    mark: markEl,
+    describe: describe,
+  };
   send({ type: "ready" });
 })();

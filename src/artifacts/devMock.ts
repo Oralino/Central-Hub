@@ -403,7 +403,7 @@ export const onTerminal = (cb: (e: TerminalEvent) => void) => {
   });
 };
 
-export { previewOpen, previewPorts, sandboxUrl } from "./devMockWeb";
+export { previewPorts, sandboxUrl } from "./devMockWeb";
 // The browser is a native webview; the plain-browser preview has none, so these do nothing.
 export const browserOpen = () => pause(undefined);
 export const browserBounds = () => pause(undefined);
@@ -411,5 +411,9 @@ export const browserGo = () => pause(undefined);
 export const browserClose = () => pause(undefined);
 export const onBrowserState = () => Promise.resolve(() => {});
 export const onBrowserOpen = () => Promise.resolve(() => {});
+export const browserDevDrain = () => pause([]);
+export const browserDevCmd = () => pause(undefined);
+export const browserAgentPause = () => pause(undefined);
+export const onBrowserAgent = () => Promise.resolve(() => {});
 export const browserCapture = () => pause("");
 export const onBrowserDownload = () => Promise.resolve(() => {});

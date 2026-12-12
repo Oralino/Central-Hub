@@ -5,7 +5,7 @@
 // drops its versions (owner, 2026-12-12: no RAM for artifacts nobody is looking at).
 import { useSyncExternalStore } from "react";
 
-export type ArtifactKind = "code" | "diff" | "tree" | "terminal" | "git" | "preview" | "component" | "browser";
+export type ArtifactKind = "code" | "diff" | "tree" | "terminal" | "git" | "component" | "browser";
 
 export type ArtifactSpec =
   /** One file in `root`, viewed and edited. */
@@ -15,12 +15,11 @@ export type ArtifactSpec =
   | { kind: "tree"; root: string }
   | { kind: "terminal"; root: string; command?: string }
   | { kind: "git"; root: string }
-  /** A dev server on this PC (T-066); `root` is the project it serves, for Open folder. */
-  | { kind: "preview"; root: string; url: string; startedBy?: string }
   /** One React component file rendered in the sandbox (T-066). */
   | { kind: "component"; root: string; path: string; exportName?: string }
-  /** The web browser (T-065): one per app, not tied to a folder (`root` is empty). */
-  | { kind: "browser"; root: string; url?: string };
+  /** The web browser (T-065, T-066): one per app, not tied to a folder (`root` is empty). `startedBy`
+   * says who started a dev server it was opened for. */
+  | { kind: "browser"; root: string; url?: string; startedBy?: string };
 
 export type VersionSource = "opened" | "agent" | "owner" | "refresh";
 
@@ -81,8 +80,6 @@ export function artifactId(spec: ArtifactSpec): string {
       return `code:${root}:${spec.path}`;
     case "diff":
       return `diff:${root}:${spec.commit ?? spec.base ?? "HEAD"}:${spec.path ?? ""}`;
-    case "preview":
-      return `preview:${previewHost(spec.url)}`;
     case "component":
       return `component:${root}:${spec.path}`;
     case "browser":
@@ -106,8 +103,6 @@ export function artifactTitle(spec: ArtifactSpec): string {
       return "Terminal";
     case "git":
       return `Git · ${baseName(spec.root)}`;
-    case "preview":
-      return previewHost(spec.url) || "Browser preview";
     case "component":
       return baseName(spec.path);
     case "browser":
@@ -115,7 +110,7 @@ export function artifactTitle(spec: ArtifactSpec): string {
   }
 }
 
-/** `localhost:5173` from a preview URL. */
+/** `localhost:5173` from a URL. */
 export function previewHost(url: string): string {
   return url.replace(/^https?:\/\//, "").split(/[/?#]/)[0] || url;
 }
@@ -185,8 +180,8 @@ export function notifyFilesChanged(root: string, paths: string[] | null, source:
   let touched = false;
   const open = state.open.map((a) => {
     if (!sameRoot(a.spec.root, root) && !isInside(a.spec.root, root)) return a;
-    // Terminals don't reload; previews reload through their dev server's hot reload.
-    if (a.spec.kind === "terminal" || a.spec.kind === "preview" || a.spec.kind === "browser") return a;
+    // Terminals and the browser don't reload: the page has its own hot reload.
+    if (a.spec.kind === "terminal" || a.spec.kind === "browser") return a;
     if (
       a.spec.kind === "code" &&
       paths &&

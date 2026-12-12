@@ -12,6 +12,32 @@ export interface BrowserRect {
   h: number;
 }
 
+/** One thing the page's devtools script reported (src-tauri/src/browser/devtools.js). */
+export type DevMessage =
+  | { type: "ready" }
+  | { type: "user-input" }
+  | { type: "pick-ended" }
+  | { type: "console"; level: "log" | "info" | "warn" | "error" | "debug"; text: string; source: string }
+  | { type: "request"; method: string; url: string; status: number; ms: number; failed: boolean }
+  | {
+      type: "picked";
+      label: string;
+      selector: string;
+      width: number;
+      height: number;
+      text: string;
+      html: string;
+      styles: Record<string, string>;
+    };
+
+/** An agent browser tool call, or the owner's pause being honoured (`browser://agent`). */
+export interface BrowserAgentEvent {
+  step?: number;
+  tool: string;
+  target?: string | null;
+  paused: boolean;
+}
+
 /** What the browser toolbar shows (src-tauri/src/browser/mod.rs `StateEvent`). */
 export interface BrowserState {
   id: string;
@@ -89,15 +115,6 @@ export type TerminalEvent =
   | { kind: "failed"; runId: string; error: string }
   | { kind: "stopped"; runId: string };
 
-/** Where the browser preview loads a dev server (T-066): `proxy + path` is the iframe's src. */
-export interface PreviewTarget {
-  /** The loopback proxy's origin, `http://127.0.0.1:<port>`. */
-  proxy: string;
-  path: string;
-  /** The dev server, `http://localhost:5173`. */
-  target: string;
-}
-
 export const artifactsApi = {
   tree: (root: string) => invoke<TreeListing>("artifact_tree", { root }),
   readFile: (root: string, path: string) => invoke<FileContent>("artifact_read_file", { root, path }),
@@ -123,6 +140,12 @@ export const artifactsApi = {
     invoke<void>("browser_go", { id, action, url: url ?? null }),
   browserClose: (id: string) => invoke<void>("browser_close", { id }),
   /** A PNG data URL of the page, shown while a hub overlay covers the native webview. */
+  /** What the page's devtools script collected since the last call (console, requests, picks). */
+  browserDevDrain: (id: string) => invoke<DevMessage[]>("browser_dev_drain", { id }),
+  browserDevCmd: (id: string, cmd: "pick" | "unpick" | "unmark") => invoke<void>("browser_dev_cmd", { id, cmd }),
+  browserAgentPause: (paused: boolean) => invoke<void>("browser_agent_pause", { paused }),
+  onBrowserAgent: (cb: (e: BrowserAgentEvent) => void): Promise<UnlistenFn> =>
+    listen<BrowserAgentEvent>("browser://agent", (e) => cb(e.payload)),
   browserCapture: (id: string) => invoke<string>("browser_capture", { id }),
   onBrowserDownload: (cb: (e: { path: string | null; success: boolean }) => void): Promise<UnlistenFn> =>
     listen<{ path: string | null; success: boolean }>("browser://download", (e) => cb(e.payload)),
@@ -134,7 +157,6 @@ export const artifactsApi = {
   onTerminal: (cb: (e: TerminalEvent) => void): Promise<UnlistenFn> =>
     listen<TerminalEvent>("artifact-terminal", (e) => cb(e.payload)),
   // Web artifacts (T-066, preview.rs).
-  previewOpen: (url: string) => invoke<PreviewTarget>("artifact_preview_open", { url }),
   /** Dev servers answering on this PC now, as `http://localhost:<port>`. */
   previewPorts: () => invoke<string[]>("artifact_preview_ports"),
   sandboxUrl: () => invoke<string>("artifact_sandbox_url"),

@@ -33,8 +33,10 @@ pub fn click(i: u64) -> String {
   const el = document.querySelector('[data-hub-i="{i}"]');
   if (!el) return JSON.stringify({{ error: {miss} }});
   el.scrollIntoView({{ block: 'center' }});
+  const label = (window.__hubDev ? window.__hubDev.describe(el) : el.tagName.toLowerCase());
+  if (window.__hubDev) window.__hubDev.mark(el, 'clicked · ' + label);
   el.click();
-  return JSON.stringify({{ ok: true }});
+  return JSON.stringify({{ ok: true, label }});
 }})()"#,
         miss = serde_json::to_string(MISSING).unwrap_or_default()
     )
@@ -48,6 +50,8 @@ pub fn type_text(i: u64, text: &str, submit: bool) -> String {
   const el = document.querySelector('[data-hub-i="{i}"]');
   if (!el) return JSON.stringify({{ error: {miss} }});
   el.scrollIntoView({{ block: 'center' }});
+  const label = (window.__hubDev ? window.__hubDev.describe(el) : el.tagName.toLowerCase());
+  if (window.__hubDev) window.__hubDev.mark(el, 'typed in · ' + label);
   el.focus();
   const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
   const setter = Object.getOwnPropertyDescriptor(proto, 'value');
@@ -61,7 +65,7 @@ pub fn type_text(i: u64, text: &str, submit: bool) -> String {
       el.dispatchEvent(new KeyboardEvent(t, {{ key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }}));
     if (el.form) {{ if (el.form.requestSubmit) el.form.requestSubmit(); else el.form.submit(); }}
   }}
-  return JSON.stringify({{ ok: true }});
+  return JSON.stringify({{ ok: true, label }});
 }})()"#,
         miss = serde_json::to_string(MISSING).unwrap_or_default(),
         text = serde_json::to_string(text).unwrap_or_default(),

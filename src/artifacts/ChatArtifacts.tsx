@@ -61,13 +61,6 @@ export function ArtifactsMenu({ folder }: { folder: string }) {
       </MenuItem>
       <MenuItem
         icon="globe"
-        onSelect={() => openArtifact({ kind: "preview", root: folder, url: "" })}
-        description="A dev server running on this PC"
-      >
-        Browser preview
-      </MenuItem>
-      <MenuItem
-        icon="globe"
         onSelect={() => openArtifact({ kind: "browser", root: "" })}
         description="Web pages the agent can use too"
       >
@@ -204,7 +197,7 @@ function WebArtifacts({
     <div className="flex flex-col gap-2">
       {servers.map((s) =>
         row(s.url, "globe", s.url.replace(/^https?:\/\//, ""), "Preview", "Open", () =>
-          openArtifact({ kind: "preview", root: folder, url: s.url, startedBy: s.startedBy }, "agent"),
+          openArtifact({ kind: "browser", root: "", url: s.url, startedBy: s.startedBy }, "agent"),
         ),
       )}
       {components.map((p) =>
