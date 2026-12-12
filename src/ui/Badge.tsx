@@ -20,6 +20,7 @@ export function Badge({
   dot,
   mono,
   title,
+  className = "",
   children,
 }: {
   tone?: Tone;
@@ -27,6 +28,7 @@ export function Badge({
   dot?: Status;
   mono?: boolean;
   title?: string;
+  className?: string;
   children: ReactNode;
 }) {
   return (
@@ -34,7 +36,7 @@ export function Badge({
       title={title}
       className={`inline-flex h-5 shrink-0 items-center gap-1 rounded-sm border px-1.5 text-[11px] leading-none font-medium whitespace-nowrap tabular-nums ${
         mono ? "font-mono font-normal" : ""
-      } ${TONE[tone]}`}
+      } ${TONE[tone]} ${className}`}
     >
       {dot && <StatusDot status={dot} />}
       {icon && <Icon name={icon} size={12} />}

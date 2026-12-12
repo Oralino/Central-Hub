@@ -8,30 +8,50 @@
 import { useLatestRequest } from "../components/useLatestRequest";
 import { type FormEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import type { AppSettings, ProviderStatus, ThemePreference, WorkerPermissions } from "./api";
+import type {
+  AppSettings,
+  HandoffWriter,
+  ProviderStatus,
+  SwitchCarrySetting,
+  ThemePreference,
+  WorkerPermissions,
+} from "./api";
 import { errorText } from "./api";
 import { api } from "./client";
 import {
   Button,
   Callout,
+  Markdown,
+  Menu,
+  MenuButton,
+  MenuItem,
+  MenuNote,
+  Meter,
   NavItem,
   ProviderChip,
   SectionHeader,
   Segmented,
+  Spinner,
+  StatusDot,
   Toggle,
   inputClass,
   useToast,
   type IconName,
 } from "../ui";
 import { useFocusTrap } from "../ui/useFocusTrap";
+import { formatAge } from "../lib/time";
+import { formatBytes } from "../updater/api";
+import type { UpdaterController } from "../updater/useUpdater";
 import { CustomThemes, addTheme, newThemeId, type SettingsUpdate } from "./CustomThemes";
 
-export type SettingsSection = "appearance" | "workers" | "limits" | "providers";
+export type SettingsSection = "general" | "appearance" | "workers" | "limits" | "switching" | "providers";
 
 const SECTIONS: { id: SettingsSection; label: string; icon: IconName }[] = [
+  { id: "general", label: "General", icon: "settings" },
   { id: "appearance", label: "Appearance", icon: "eye" },
   { id: "workers", label: "Build-job workers", icon: "tool" },
   { id: "limits", label: "Job limits", icon: "gauge" },
+  { id: "switching", label: "Model switching", icon: "branch" },
   { id: "providers", label: "Providers", icon: "plug" },
 ];
 
@@ -41,11 +61,23 @@ export interface SettingsViewProps {
   onClose: () => void;
   /** The section shown first, e.g. "limits" when opened from Jobs. */
   initialSection?: SettingsSection;
+  /** Live auto-updater controller for the Updates card in General (T-054). */
+  updater?: UpdaterController;
 }
 
 const DEFAULT_COST_LIMIT_USD = 5.0;
 const DEFAULT_TOKEN_LIMIT = 500_000;
 const DEFAULT_WORKER_MINUTES = 60;
+const DEFAULT_QUOTA_WARN_PCT = 5;
+const SWITCH_CARRY_OPTIONS: { value: SwitchCarrySetting; label: string }[] = [
+  { value: "handoff", label: "Handoff" },
+  { value: "full", label: "Full history" },
+];
+const HANDOFF_WRITER_OPTIONS: { value: HandoffWriter; label: string }[] = [
+  { value: "local", label: "Local model (Ollama), else Haiku" },
+  { value: "haiku", label: "Haiku" },
+  { value: "chatModel", label: "The chat's own model" },
+];
 // Ollama context window bounds; match MIN/MAX_OLLAMA_CONTEXT in store/model.rs.
 const DEFAULT_OLLAMA_CONTEXT = 32_768;
 const MIN_OLLAMA_CONTEXT = 2_048;
@@ -276,7 +308,8 @@ function CredentialForm({ placeholder, saveLabel, saving, onSave, onCancel }: Cr
 export default function SettingsView({
   onAppearanceChange,
   onClose,
-  initialSection = "appearance",
+  initialSection = "general",
+  updater,
 }: SettingsViewProps) {
   const [section, setSection] = useState<SettingsSection>(initialSection);
   const panelRef = useRef<HTMLDivElement>(null);
@@ -292,6 +325,12 @@ export default function SettingsView({
     strataIdleMinutes: 15,
     customThemes: [],
     activeCustomTheme: null,
+    switchCarry: "handoff",
+    handoffWriter: "local",
+    handoffLocalModel: null,
+    quotaWarnPct: DEFAULT_QUOTA_WARN_PCT,
+    closeToTray: true,
+    autoCheckUpdates: true,
   });
   // The newest settings (also while a save is running), the last saved ones, and a chain that
   // runs saves one at a time, so no edit is built from, or overwritten by, an older state.
@@ -310,6 +349,7 @@ export default function SettingsView({
   const [contextDraft, setContextDraft] = useState(String(DEFAULT_OLLAMA_CONTEXT));
   const [costDraft, setCostDraft] = useState(DEFAULT_COST_LIMIT_USD.toFixed(2));
   const [tokenDraft, setTokenDraft] = useState(String(DEFAULT_TOKEN_LIMIT));
+  const [quotaWarnDraft, setQuotaWarnDraft] = useState(String(DEFAULT_QUOTA_WARN_PCT));
   const [savingSettings, setSavingSettings] = useState(false);
 
   const [providers, setProviders] = useState<ProviderStatus[]>([]);
@@ -346,6 +386,9 @@ export default function SettingsView({
       }
       if (loaded.ollamaContextTokens !== null) {
         setContextDraft(String(loaded.ollamaContextTokens));
+      }
+      if (loaded.quotaWarnPct !== null) {
+        setQuotaWarnDraft(String(loaded.quotaWarnPct));
       }
     } catch (e) {
       if (current()) setError(errorText(e));
@@ -544,6 +587,30 @@ export default function SettingsView({
     }
   }
 
+  function parseQuotaWarnPct(raw: string): number {
+    const n = Number.parseInt(raw, 10);
+    return Number.isFinite(n) && n >= 1 && n <= 99 ? n : DEFAULT_QUOTA_WARN_PCT;
+  }
+
+  function handleToggleQuotaWarn() {
+    if (settings.quotaWarnPct !== null) {
+      persistSettings({ ...settings, quotaWarnPct: null }, "Low-quota warning turned off.");
+      return;
+    }
+    const next = parseQuotaWarnPct(quotaWarnDraft);
+    setQuotaWarnDraft(String(next));
+    persistSettings({ ...settings, quotaWarnPct: next }, `Low-quota warning set to ${next}% left.`);
+  }
+
+  function commitQuotaWarnDraft() {
+    if (settings.quotaWarnPct === null) return;
+    const next = parseQuotaWarnPct(quotaWarnDraft);
+    setQuotaWarnDraft(String(next));
+    if (next !== settings.quotaWarnPct) {
+      persistSettings({ ...settings, quotaWarnPct: next });
+    }
+  }
+
   async function handleSaveKey(providerId: "anthropic" | "openai" | "freellm", label: string, rawKey: string) {
     setSavingKeyFor(providerId);
     setError(null);
@@ -693,6 +760,194 @@ export default function SettingsView({
           <div className="min-h-0 flex-1 overflow-y-auto px-6 pt-5 pb-6">
             <div className="max-w-[640px] space-y-6 pr-8">
               {error && <Callout tone="warning">{error}</Callout>}
+
+              {section === "general" && (
+                <section className="space-y-2.5">
+                  <SectionHeader title="General" />
+                  <div className="flex items-center justify-between gap-4 rounded-lg border border-line bg-surface-card p-3.5">
+                    <div>
+                      <div className="text-[13px] text-text">Close to system tray</div>
+                      <div className="text-[11px] text-text-muted">
+                        When you click X, hide Central Hub to the Windows system tray instead of quitting. Click the
+                        tray icon to reopen, or right-click it to quit.
+                      </div>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-2">
+                      <span className={`text-[12px] ${settings.closeToTray ? "text-success" : "text-text-muted"}`}>
+                        {settings.closeToTray ? "On" : "Off"}
+                      </span>
+                      <Toggle
+                        status
+                        checked={settings.closeToTray}
+                        aria-label="Close to system tray"
+                        onChange={(next) =>
+                          persistSettings(
+                            { ...latestRef.current, closeToTray: next },
+                            next
+                              ? "Closing the window hides to the system tray"
+                              : "Closing the window quits Central Hub",
+                          )
+                        }
+                      />
+                    </div>
+                  </div>
+
+                  {updater && (
+                    <div className="space-y-3 rounded-lg border border-line bg-surface-card p-3.5">
+                      <div className="flex items-center justify-between gap-4">
+                        <div>
+                          <div className="text-[13px] text-text">Automatic updates</div>
+                          <div className="text-[11px] text-text-muted">
+                            Check GitHub Releases on startup and every 4 hours, and download verified updates in the
+                            background.
+                          </div>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-2">
+                          <span
+                            className={`text-[12px] ${settings.autoCheckUpdates ? "text-success" : "text-text-muted"}`}
+                          >
+                            {settings.autoCheckUpdates ? "On" : "Off"}
+                          </span>
+                          <Toggle
+                            status
+                            checked={settings.autoCheckUpdates}
+                            aria-label="Automatic updates"
+                            onChange={(next) =>
+                              persistSettings(
+                                { ...latestRef.current, autoCheckUpdates: next },
+                                next
+                                  ? "Central Hub will check for updates automatically."
+                                  : "Automatic update checks turned off.",
+                              )
+                            }
+                          />
+                        </div>
+                      </div>
+
+                      <div className="space-y-2.5 border-t border-line pt-3">
+                        <div className="flex items-center justify-between gap-4">
+                          <div className="min-w-0 space-y-0.5">
+                            <div className="flex items-center gap-2 text-[13px] text-text">
+                              <span>Version</span>
+                              <span className="font-mono text-[12px] text-text-secondary tabular-nums">
+                                v{updater.snapshot.currentVersion}
+                              </span>
+                            </div>
+                            <div
+                              aria-live="polite"
+                              className="flex flex-wrap items-center gap-1.5 text-[11px] text-text-muted"
+                            >
+                              {updater.snapshot.status === "checking" && (
+                                <>
+                                  <Spinner size={11} />
+                                  <span>Checking GitHub Releases…</span>
+                                </>
+                              )}
+                              {updater.snapshot.status === "downloading" && (
+                                <>
+                                  <Spinner size={11} />
+                                  <span>
+                                    Downloading{" "}
+                                    <span className="font-mono tabular-nums">
+                                      v{updater.snapshot.availableVersion ?? ""}
+                                    </span>
+                                    {updater.snapshot.downloadedBytes > 0 && !updater.snapshot.totalBytes
+                                      ? ` (${formatBytes(updater.snapshot.downloadedBytes)})`
+                                      : "…"}
+                                  </span>
+                                </>
+                              )}
+                              {updater.snapshot.status === "ready" && (
+                                <>
+                                  <StatusDot status="done" />
+                                  <span className="text-text-secondary">
+                                    Update{" "}
+                                    <span className="font-mono tabular-nums">
+                                      v{updater.snapshot.availableVersion ?? ""}
+                                    </span>{" "}
+                                    is ready to install
+                                  </span>
+                                </>
+                              )}
+                              {updater.snapshot.status === "installing" && (
+                                <>
+                                  <Spinner size={11} />
+                                  <span>
+                                    Installing{" "}
+                                    <span className="font-mono tabular-nums">
+                                      v{updater.snapshot.availableVersion ?? ""}
+                                    </span>
+                                    …
+                                  </span>
+                                </>
+                              )}
+                              {updater.snapshot.status === "upToDate" && (
+                                <span>
+                                  Up to date
+                                  {updater.snapshot.lastCheckedMs
+                                    ? ` · Last checked ${formatAge(updater.snapshot.lastCheckedMs)}`
+                                    : ""}
+                                </span>
+                              )}
+                              {(updater.snapshot.status === "idle" || updater.snapshot.status === "error") && (
+                                <span>
+                                  Checks GitHub Releases for signed Windows installers.
+                                  {updater.snapshot.lastCheckedMs
+                                    ? ` Last checked ${formatAge(updater.snapshot.lastCheckedMs)}.`
+                                    : ""}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+
+                          {updater.snapshot.status === "ready" || updater.snapshot.status === "installing" ? (
+                            <Button
+                              variant="primary"
+                              size="sm"
+                              busy={updater.snapshot.status === "installing" || updater.installing}
+                              onClick={() => void updater.requestInstall()}
+                            >
+                              Restart to update
+                            </Button>
+                          ) : (
+                            <Button
+                              size="sm"
+                              icon="refresh"
+                              busy={updater.snapshot.status === "checking" || updater.snapshot.status === "downloading"}
+                              onClick={() => void updater.checkNow()}
+                            >
+                              Check for updates
+                            </Button>
+                          )}
+                        </div>
+
+                        {updater.snapshot.status === "downloading" &&
+                          updater.snapshot.totalBytes !== null &&
+                          updater.snapshot.totalBytes > 0 && (
+                            <Meter
+                              value={updater.snapshot.downloadedBytes}
+                              max={updater.snapshot.totalBytes}
+                              warnAt={101}
+                              dangerAt={101}
+                              label={`Downloading v${updater.snapshot.availableVersion ?? ""}`}
+                              format={(v, m) => `${formatBytes(v)} / ${formatBytes(m)}`}
+                            />
+                          )}
+
+                        {updater.snapshot.status === "error" && updater.snapshot.error && (
+                          <Callout tone="warning">{updater.snapshot.error}</Callout>
+                        )}
+
+                        {updater.snapshot.status === "ready" && updater.snapshot.releaseNotes && (
+                          <div className="max-h-40 overflow-y-auto rounded-md border border-line bg-surface-sunk px-3 py-2 text-[12px] text-text-secondary">
+                            <Markdown text={updater.snapshot.releaseNotes} />
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </section>
+              )}
 
               {section === "appearance" && (
                 <section className="space-y-2.5">
@@ -929,6 +1184,157 @@ export default function SettingsView({
                       <span>
                         Idle watchdog is always on: any run with no output for 30 minutes is stopped and its process
                         tree is closed.
+                      </span>
+                    </div>
+                  </div>
+                </section>
+              )}
+
+              {section === "switching" && (
+                <section className="space-y-2.5">
+                  <div>
+                    <SectionHeader title="Model switching" />
+                    <p className="mt-1.5 text-[11px] text-text-muted">How a chat moves to another model or provider.</p>
+                  </div>
+
+                  <div className="divide-y divide-line rounded-lg border border-line bg-surface-card">
+                    <div className="flex items-center justify-between gap-4 p-3.5">
+                      <div className="min-w-0 flex-1">
+                        <div className="text-[13px] text-text">Carry a chat over as</div>
+                        <div className="text-[11px] text-text-muted">
+                          What the new model gets when you switch. You can still pick the other one each time.
+                        </div>
+                      </div>
+                      <Segmented
+                        size="sm"
+                        aria-label="Carry a chat over as"
+                        options={SWITCH_CARRY_OPTIONS}
+                        value={settings.switchCarry}
+                        onChange={(switchCarry) => void persistSettings({ ...settings, switchCarry })}
+                      />
+                    </div>
+
+                    <div className="flex items-center justify-between gap-4 p-3.5">
+                      <div className="min-w-0 flex-1">
+                        <div className="text-[13px] text-text">Who writes the handoff</div>
+                        <div className="text-[11px] text-text-muted">
+                          Kept up to date in the background after replies. A local model costs no plan tokens.
+                        </div>
+                      </div>
+                      <Menu
+                        label="Who writes the handoff"
+                        placement="bottom-end"
+                        width={268}
+                        trigger={(trigger) => (
+                          <MenuButton trigger={trigger} icon="sparkle">
+                            {HANDOFF_WRITER_OPTIONS.find((o) => o.value === settings.handoffWriter)?.label ??
+                              "Local model (Ollama), else Haiku"}
+                          </MenuButton>
+                        )}
+                      >
+                        {HANDOFF_WRITER_OPTIONS.map((opt) => (
+                          <MenuItem
+                            key={opt.value}
+                            checked={settings.handoffWriter === opt.value}
+                            onSelect={() => void persistSettings({ ...settings, handoffWriter: opt.value })}
+                          >
+                            {opt.label}
+                          </MenuItem>
+                        ))}
+                      </Menu>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-4 p-3.5">
+                      <div className="min-w-0 flex-1">
+                        <div className="text-[13px] text-text">Local model for handoffs</div>
+                        <div className="text-[11px] text-text-muted">Used when the setting above is a local model.</div>
+                      </div>
+                      {(() => {
+                        const ollamaModels = providers.find((p) => canonicalId(p.id) === "ollama")?.models ?? [];
+                        return (
+                          <Menu
+                            label="Local model for handoffs"
+                            placement="bottom-end"
+                            width={256}
+                            trigger={(trigger) => (
+                              <MenuButton trigger={trigger} icon="cpu">
+                                {settings.handoffLocalModel ? (
+                                  <span className="font-mono">{settings.handoffLocalModel}</span>
+                                ) : (
+                                  "Auto (first Ollama model)"
+                                )}
+                              </MenuButton>
+                            )}
+                          >
+                            <MenuItem
+                              checked={settings.handoffLocalModel === null}
+                              onSelect={() => void persistSettings({ ...settings, handoffLocalModel: null })}
+                            >
+                              Auto (first Ollama model)
+                            </MenuItem>
+                            {ollamaModels.length > 0 ? (
+                              ollamaModels.map((model) => (
+                                <MenuItem
+                                  key={model}
+                                  checked={settings.handoffLocalModel === model}
+                                  onSelect={() => void persistSettings({ ...settings, handoffLocalModel: model })}
+                                >
+                                  <span className="font-mono">{model}</span>
+                                </MenuItem>
+                              ))
+                            ) : (
+                              <MenuNote>No Ollama models available right now.</MenuNote>
+                            )}
+                          </Menu>
+                        );
+                      })()}
+                    </div>
+
+                    <div className="flex items-center justify-between gap-4 p-3.5">
+                      <div className="min-w-0 flex-1">
+                        <div className="text-[13px] text-text">Warn when quota is low</div>
+                        <div className="text-[11px] text-text-muted">
+                          Shows the callout with a handoff and the model with the most quota left.
+                        </div>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-2">
+                        <span className="text-[12px] text-text-secondary">at</span>
+                        <input
+                          type="number"
+                          min={1}
+                          max={99}
+                          aria-label="Quota warning threshold percent"
+                          disabled={settings.quotaWarnPct === null}
+                          value={quotaWarnDraft}
+                          onChange={(e) => setQuotaWarnDraft(e.target.value)}
+                          onBlur={commitQuotaWarnDraft}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") commitQuotaWarnDraft();
+                          }}
+                          className="h-7 w-14 rounded-md border border-line-strong bg-surface-sunk px-2 text-right font-mono text-[12px] text-text tabular-nums outline-none focus:border-accent focus:shadow-focus disabled:opacity-50"
+                        />
+                        <span className="text-[12px] text-text-secondary">% left</span>
+                        <span
+                          className={`text-[12px] ${
+                            settings.quotaWarnPct !== null ? "text-success" : "text-text-muted"
+                          }`}
+                        >
+                          {settings.quotaWarnPct !== null ? "On" : "Off"}
+                        </span>
+                        <Toggle
+                          status
+                          checked={settings.quotaWarnPct !== null}
+                          aria-label="Warn when quota is low"
+                          onChange={handleToggleQuotaWarn}
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 bg-surface-sunk px-3.5 py-2.5 text-[11px] text-text-secondary">
+                      <StatusDot status="done" />
+                      <span>
+                        Fallback is always the model with the most quota left. Local models have no quota and never
+                        warn.
                       </span>
                     </div>
                   </div>

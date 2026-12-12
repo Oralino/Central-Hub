@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { api } from "../chats/client";
-import type { ChatTool, Effort, Engine, LocalSourceId, ModelCatalog, ModelFamily } from "../chats/api";
+import type { ChatTool, Effort, Engine, LocalSource, LocalSourceId, ModelCatalog, ModelFamily } from "../chats/api";
+import { quotaForTarget } from "../chats/quotaHelper";
+import type { ProviderQuota } from "../usage/api";
 import { Menu, MenuButton, MenuGroup, MenuItem, MenuNote, MenuSeparator } from "../ui";
 import { api as strataApi } from "../strata/client";
 
@@ -23,13 +25,14 @@ export interface NewChatPicks {
 const LOCAL_IDS: LocalSourceId[] = ["ollama", "strata", "freellm", "anthropic", "openai"];
 /** Sources that are servers on this PC: an empty list may fill once the owner starts one. */
 const LOCAL_SERVERS: LocalSourceId[] = ["ollama", "strata", "freellm"];
-const ENGINE_LABEL: Record<Engine, string> = { claudeCode: "Claude Code tools", plain: "Plain chat" };
+export const ENGINE_LABEL: Record<Engine, string> = { claudeCode: "Claude Code tools", plain: "Plain chat" };
 
 /** True when a local server had nothing to list, so the next menu open asks again. */
-const localStale = (c: ModelCatalog) => c.local.some((s) => LOCAL_SERVERS.includes(s.id) && s.models.length === 0);
+export const localStale = (c: ModelCatalog) =>
+  c.local.some((s) => LOCAL_SERVERS.includes(s.id) && s.models.length === 0);
 
 const PICKS_KEY = "hub.newChat";
-const EFFORT_LABEL: Record<Effort, string> = {
+export const EFFORT_LABEL: Record<Effort, string> = {
   low: "Low",
   medium: "Medium",
   high: "High",
@@ -179,10 +182,56 @@ export function useNewChatPicks(defaultFolder: string | null) {
 }
 
 /** Closest effort the family offers: the same one, else medium, else its first. */
-function fitEffort(f: ModelFamily, e: Effort | null): Effort | null {
+export function fitEffort(f: ModelFamily, e: Effort | null): Effort | null {
   if (f.efforts.length === 0) return null;
   if (e && f.efforts.includes(e)) return e;
   return f.efforts.includes("medium") ? "medium" : f.efforts[0];
+}
+
+export interface ModelPick {
+  tool: ChatTool;
+  model: string;
+  source: LocalSourceId | null;
+}
+
+/** Matches a catalog family id (e.g. "opus") against either itself or a full model id ("claude-opus-4-6"). */
+export function sameModelId(a: string, b: string): boolean {
+  if (!a || !b) return false;
+  const la = a.toLowerCase();
+  const lb = b.toLowerCase();
+  if (la === lb) return true;
+  return la.includes(`-${lb}-`) || la.endsWith(`-${lb}`) || lb.includes(`-${la}-`) || lb.endsWith(`-${la}`);
+}
+
+function findFamily(catalog: ModelCatalog | null, pick: ModelPick | null): ModelFamily | null {
+  if (!catalog || !pick || !pick.model) return null;
+  const list = pick.source
+    ? (catalog.local.find((s) => s.id === pick.source)?.models ?? [])
+    : pick.tool === "claudeCode"
+      ? catalog.claudeInstalled
+        ? catalog.claude
+        : []
+      : pick.tool === "antigravity"
+        ? catalog.antigravity
+        : [];
+  return list.find((f) => sameModelId(f.id, pick.model)) ?? null;
+}
+
+function quotaHint(
+  quotas: ProviderQuota[] | undefined,
+  quotaWarnPct: number | null | undefined,
+  tool: ChatTool,
+  modelId: string,
+  isCurrent: boolean,
+  fallbackHint?: string,
+): ReactNode {
+  const q = quotas ? quotaForTarget(quotas, tool, modelId, null) : null;
+  const pct = q ? Math.round(q.remainingPct) : null;
+  const low = pct !== null && quotaWarnPct !== null && quotaWarnPct !== undefined && pct <= quotaWarnPct;
+  const pctText = pct !== null ? `${pct}% left${low ? " · low" : ""}` : fallbackHint;
+  const text = isCurrent ? (pctText ? `current · ${pctText}` : "current") : pctText;
+  if (!text) return undefined;
+  return low ? <span className="text-warning">{text}</span> : text;
 }
 
 type FoldKey = "claude" | "antigravity" | "local";
@@ -213,6 +262,251 @@ function useFoldedGroups() {
   return [folded, toggle] as const;
 }
 
+/** Reusable model picker menu for both new chats and switching models in an open chat (T-046). */
+export function ModelMenu({
+  catalog,
+  catalogError,
+  onOpen,
+  value,
+  currentTarget,
+  triggerLabel,
+  onPickModel,
+  onPickLocal,
+  quotas,
+  quotaWarnPct,
+  footer,
+  triggerRef,
+}: {
+  catalog: ModelCatalog | null;
+  catalogError?: string | null;
+  onOpen?: () => void;
+  value: ModelPick | null;
+  currentTarget?: ModelPick | null;
+  triggerLabel?: string;
+  onPickModel: (tool: ChatTool, family: ModelFamily) => void;
+  onPickLocal: (sourceId: LocalSourceId, family: ModelFamily) => void;
+  quotas?: ProviderQuota[];
+  quotaWarnPct?: number | null;
+  footer?: ReactNode;
+  triggerRef?: RefObject<HTMLButtonElement | null>;
+}) {
+  const family = findFamily(catalog, value);
+  const label =
+    triggerLabel ??
+    (family
+      ? !value?.source && value?.tool === "antigravity" && family.id.startsWith("claude")
+        ? `${family.label} · Antigravity`
+        : family.label
+      : catalog
+        ? "Pick a model"
+        : "Models…");
+  const [folded, toggleFold] = useFoldedGroups();
+  const summary = (inside: boolean, count: number) =>
+    inside && family ? family.label : `${count} ${count === 1 ? "model" : "models"}`;
+  const pickInClaude = !!value && !value.source && value.tool === "claudeCode";
+  const pickInAgy = !!value && !value.source && value.tool === "antigravity";
+
+  return (
+    <Menu
+      label="Model"
+      placement="top-start"
+      width={footer ? 348 : 288}
+      onOpen={onOpen}
+      trigger={(trigger) => (
+        <MenuButton
+          trigger={{
+            ...trigger,
+            ref: (el) => {
+              trigger.ref(el);
+              if (triggerRef) triggerRef.current = el;
+            },
+          }}
+          icon="sparkle"
+          aria-label={`Model: ${label}`}
+        >
+          {label}
+        </MenuButton>
+      )}
+    >
+      {catalog ? (
+        <>
+          <MenuGroup
+            label="Claude Code · plan"
+            note={catalog.claudeInstalled ? null : "Claude Code isn't installed."}
+            collapsed={folded.claude}
+            onToggle={() => toggleFold("claude")}
+            summary={catalog.claudeInstalled ? summary(pickInClaude, catalog.claude.length) : "Not installed"}
+          >
+            {catalog.claudeInstalled &&
+              catalog.claude.map((f) => {
+                const isSelected =
+                  !!value && !value.source && value.tool === "claudeCode" && sameModelId(value.model, f.id);
+                const isCurrent =
+                  !!currentTarget &&
+                  !currentTarget.source &&
+                  currentTarget.tool === "claudeCode" &&
+                  sameModelId(currentTarget.model, f.id);
+                return (
+                  <MenuItem
+                    key={f.id}
+                    checked={isSelected}
+                    hint={quotaHint(quotas, quotaWarnPct, "claudeCode", f.id, isCurrent)}
+                    onSelect={() => onPickModel("claudeCode", f)}
+                  >
+                    {f.label}
+                  </MenuItem>
+                );
+              })}
+          </MenuGroup>
+          <MenuGroup
+            label="Antigravity · quota"
+            note={catalog.antigravityError}
+            collapsed={folded.antigravity}
+            onToggle={() => toggleFold("antigravity")}
+            summary={catalog.antigravityError ? "Unavailable" : summary(pickInAgy, catalog.antigravity.length)}
+          >
+            {catalog.antigravity.map((f) => {
+              const isSelected =
+                !!value && !value.source && value.tool === "antigravity" && sameModelId(value.model, f.id);
+              const isCurrent =
+                !!currentTarget &&
+                !currentTarget.source &&
+                currentTarget.tool === "antigravity" &&
+                sameModelId(currentTarget.model, f.id);
+              return (
+                <MenuItem
+                  key={f.id}
+                  checked={isSelected}
+                  hint={quotaHint(
+                    quotas,
+                    quotaWarnPct,
+                    "antigravity",
+                    f.id,
+                    isCurrent,
+                    f.id.startsWith("claude") ? "via Antigravity" : undefined,
+                  )}
+                  onSelect={() => onPickModel("antigravity", f)}
+                >
+                  {f.label}
+                </MenuItem>
+              );
+            })}
+          </MenuGroup>
+          <MenuGroup
+            label="Local · API"
+            collapsed={folded.local}
+            onToggle={() => toggleFold("local")}
+            summary={summary(
+              !!value?.source,
+              catalog.local.reduce((n, s) => n + s.models.length, 0),
+            )}
+          >
+            {catalog.local.map((s) => (
+              <div key={s.id} role="group" aria-label={s.label}>
+                <MenuNote>{s.note ? `${s.label}: ${s.note}` : s.label}</MenuNote>
+                {s.models.map((f) => {
+                  const isSelected = value?.source === s.id && sameModelId(value.model, f.id);
+                  const isCurrent = currentTarget?.source === s.id && sameModelId(currentTarget.model, f.id);
+                  return (
+                    <MenuItem
+                      key={f.id}
+                      checked={isSelected}
+                      hint={isCurrent ? `current · ${s.hint}` : s.hint}
+                      onSelect={() => onPickLocal(s.id, f)}
+                    >
+                      {f.label}
+                    </MenuItem>
+                  );
+                })}
+              </div>
+            ))}
+          </MenuGroup>
+        </>
+      ) : (
+        <MenuNote>{catalogError ?? "Reading the model list…"}</MenuNote>
+      )}
+      {footer}
+    </Menu>
+  );
+}
+
+/** Engine picker for Local · API models (Claude Code tools vs Plain chat). */
+export function EngineMenu({
+  source,
+  engine,
+  onChange,
+}: {
+  source: LocalSource;
+  engine: Engine;
+  onChange: (engine: Engine) => void;
+}) {
+  return (
+    <Menu
+      label="Engine"
+      placement="top-start"
+      width={272}
+      trigger={(trigger) => (
+        <MenuButton trigger={trigger} icon="tool" aria-label={`Engine: ${ENGINE_LABEL[engine]}`}>
+          {ENGINE_LABEL[engine]}
+        </MenuButton>
+      )}
+    >
+      <MenuNote>How this chat runs</MenuNote>
+      <MenuItem
+        checked={engine === "claudeCode"}
+        description={
+          source.engines.includes("claudeCode")
+            ? "Reads, edits and runs commands in the folder"
+            : (source.toolsNote ?? `Not available for ${source.label}.`)
+        }
+        disabled={!source.engines.includes("claudeCode")}
+        onSelect={() => onChange("claudeCode")}
+      >
+        {ENGINE_LABEL.claudeCode}
+      </MenuItem>
+      <MenuItem
+        checked={engine === "plain"}
+        description="Text only, saved in the hub. Any model."
+        onSelect={() => onChange("plain")}
+      >
+        {ENGINE_LABEL.plain}
+      </MenuItem>
+    </Menu>
+  );
+}
+
+/** Thinking-effort picker for model families that expose effort levels. */
+export function ThinkingMenu({
+  efforts,
+  effort,
+  onChange,
+}: {
+  efforts: Effort[];
+  effort: Effort | null;
+  onChange: (effort: Effort) => void;
+}) {
+  const effortLabel = EFFORT_LABEL[effort ?? "medium"];
+  return (
+    <Menu
+      label="Thinking"
+      placement="top-start"
+      width={176}
+      trigger={(trigger) => (
+        <MenuButton trigger={trigger} icon="cpu" aria-label={`Thinking: ${effortLabel}`}>
+          {effortLabel}
+        </MenuButton>
+      )}
+    >
+      <MenuNote>Thinking</MenuNote>
+      {efforts.map((e) => (
+        <MenuItem key={e} checked={effort === e} onSelect={() => onChange(e)}>
+          {EFFORT_LABEL[e]}
+        </MenuItem>
+      ))}
+    </Menu>
+  );
+}
+
 export function NewChatControls({
   catalog,
   catalogError,
@@ -225,162 +519,35 @@ export function NewChatControls({
   source,
   engine,
 }: ReturnType<typeof useNewChatPicks>) {
-  const modelLabel = family
-    ? !picks.source && picks.tool === "antigravity" && family.id.startsWith("claude")
-      ? `${family.label} · Antigravity`
-      : family.label
-    : catalog
-      ? "Pick a model"
-      : "Models…";
   const pickModel = (tool: ChatTool, f: ModelFamily) =>
     setPicks({ ...picks, tool, source: null, model: f.id, effort: fitEffort(f, picks.effort) });
   const pickLocal = (id: LocalSourceId, f: ModelFamily) =>
     // `tool` and `effort` are kept for when the owner goes back to a Claude Code or Antigravity
     // model; with a `source` set, the source decides how the chat runs, never `tool`.
     setPicks({ ...picks, source: id, model: f.id });
-  const effortLabel = EFFORT_LABEL[effort ?? "medium"];
-  const [folded, toggleFold] = useFoldedGroups();
-  // What a folded group shows: the current pick when it's inside, else how many models.
-  const summary = (inside: boolean, count: number) =>
-    inside && family ? family.label : `${count} ${count === 1 ? "model" : "models"}`;
-  const pickInClaude = !picks.source && picks.tool === "claudeCode";
-  const pickInAgy = !picks.source && picks.tool === "antigravity";
 
   return (
     <>
-      <Menu
-        label="Model"
-        placement="top-start"
-        width={288}
+      <ModelMenu
+        catalog={catalog}
+        catalogError={catalogError}
         onOpen={() => {
           if (!catalog || catalog.antigravityError || localStale(catalog)) reloadCatalog();
           reloadStrata(true);
         }}
-        trigger={(trigger) => (
-          <MenuButton trigger={trigger} icon="sparkle" aria-label={`Model: ${modelLabel}`}>
-            {modelLabel}
-          </MenuButton>
-        )}
-      >
-        {catalog ? (
-          <>
-            <MenuGroup
-              label="Claude Code · plan"
-              note={catalog.claudeInstalled ? null : "Claude Code isn't installed."}
-              collapsed={folded.claude}
-              onToggle={() => toggleFold("claude")}
-              summary={catalog.claudeInstalled ? summary(pickInClaude, catalog.claude.length) : "Not installed"}
-            >
-              {catalog.claudeInstalled &&
-                catalog.claude.map((f) => (
-                  <MenuItem
-                    key={f.id}
-                    checked={!picks.source && picks.tool === "claudeCode" && picks.model === f.id}
-                    onSelect={() => pickModel("claudeCode", f)}
-                  >
-                    {f.label}
-                  </MenuItem>
-                ))}
-            </MenuGroup>
-            <MenuGroup
-              label="Antigravity · quota"
-              note={catalog.antigravityError}
-              collapsed={folded.antigravity}
-              onToggle={() => toggleFold("antigravity")}
-              summary={catalog.antigravityError ? "Unavailable" : summary(pickInAgy, catalog.antigravity.length)}
-            >
-              {catalog.antigravity.map((f) => (
-                <MenuItem
-                  key={f.id}
-                  checked={!picks.source && picks.tool === "antigravity" && picks.model === f.id}
-                  hint={f.id.startsWith("claude") ? "via Antigravity" : undefined}
-                  onSelect={() => pickModel("antigravity", f)}
-                >
-                  {f.label}
-                </MenuItem>
-              ))}
-            </MenuGroup>
-            <MenuGroup
-              label="Local · API"
-              collapsed={folded.local}
-              onToggle={() => toggleFold("local")}
-              summary={summary(
-                !!picks.source,
-                catalog.local.reduce((n, s) => n + s.models.length, 0),
-              )}
-            >
-              {catalog.local.map((s) => (
-                <div key={s.id} role="group" aria-label={s.label}>
-                  <MenuNote>{s.note ? `${s.label}: ${s.note}` : s.label}</MenuNote>
-                  {s.models.map((f) => (
-                    <MenuItem
-                      key={f.id}
-                      checked={picks.source === s.id && picks.model === f.id}
-                      hint={s.hint}
-                      onSelect={() => pickLocal(s.id, f)}
-                    >
-                      {f.label}
-                    </MenuItem>
-                  ))}
-                </div>
-              ))}
-            </MenuGroup>
-          </>
-        ) : (
-          <MenuNote>{catalogError ?? "Reading the model list…"}</MenuNote>
-        )}
-      </Menu>
+        value={{ tool: picks.tool, model: picks.model, source: picks.source }}
+        onPickModel={pickModel}
+        onPickLocal={pickLocal}
+      />
       {source && engine && (
-        <Menu
-          label="Engine"
-          placement="top-start"
-          width={272}
-          trigger={(trigger) => (
-            <MenuButton trigger={trigger} icon="tool" aria-label={`Engine: ${ENGINE_LABEL[engine]}`}>
-              {ENGINE_LABEL[engine]}
-            </MenuButton>
-          )}
-        >
-          <MenuNote>How this chat runs</MenuNote>
-          <MenuItem
-            checked={engine === "claudeCode"}
-            description={
-              source.engines.includes("claudeCode")
-                ? "Reads, edits and runs commands in the folder"
-                : (source.toolsNote ?? `Not available for ${source.label}.`)
-            }
-            disabled={!source.engines.includes("claudeCode")}
-            onSelect={() => setPicks((p) => ({ ...p, engine: "claudeCode" }))}
-          >
-            {ENGINE_LABEL.claudeCode}
-          </MenuItem>
-          <MenuItem
-            checked={engine === "plain"}
-            description="Text only, saved in the hub. Any model."
-            onSelect={() => setPicks((p) => ({ ...p, engine: "plain" }))}
-          >
-            {ENGINE_LABEL.plain}
-          </MenuItem>
-        </Menu>
+        <EngineMenu source={source} engine={engine} onChange={(e) => setPicks((p) => ({ ...p, engine: e }))} />
       )}
       {family && family.efforts.length > 0 && (
-        <Menu
-          label="Thinking"
-          placement="top-start"
-          width={176}
-          trigger={(trigger) => (
-            <MenuButton trigger={trigger} icon="cpu" aria-label={`Thinking: ${effortLabel}`}>
-              {effortLabel}
-            </MenuButton>
-          )}
-        >
-          <MenuNote>Thinking</MenuNote>
-          {family.efforts.map((e) => (
-            <MenuItem key={e} checked={effort === e} onSelect={() => setPicks((p) => ({ ...p, effort: e }))}>
-              {EFFORT_LABEL[e]}
-            </MenuItem>
-          ))}
-        </Menu>
+        <ThinkingMenu
+          efforts={family.efforts}
+          effort={effort}
+          onChange={(e) => setPicks((p) => ({ ...p, effort: e }))}
+        />
       )}
     </>
   );

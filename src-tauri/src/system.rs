@@ -187,6 +187,97 @@ pub fn ollama_set_loaded(model: String, loaded: bool) -> Result<(), String> {
     )
 }
 
+/// Tauri command (T-046): unloads other loaded local models (Ollama in memory, or hub-started
+/// Strata runs) before switching models or loading another local one, freeing memory. Ollama
+/// unloads are best-effort; returns the names or ids unloaded or stopped, or an error when a
+/// Strata run did not stop in time (so the caller doesn't load a second model beside it).
+#[tauri::command(async)]
+pub fn unload_other_local_models(
+    app: tauri::AppHandle,
+    keep_source: Option<String>,
+    keep_model: Option<String>,
+) -> Result<Vec<String>, String> {
+    use tauri::Manager;
+
+    let mut unloaded = Vec::new();
+    let keeps_ollama = keep_source.as_deref() == Some("ollama");
+    let keep_ollama = keeps_ollama.then_some(keep_model.as_deref()).flatten();
+    // Keeping "an Ollama model" without naming it: unload nothing rather than everything.
+    let skip_ollama = keeps_ollama && keep_ollama.is_none();
+
+    if !skip_ollama
+        && let Ok(loaded) =
+            ollama::loaded_models(ollama::DEFAULT_BASE_URL, Duration::from_millis(800))
+    {
+        for name in loaded {
+            if keep_ollama.is_some_and(|k| ollama::same_model(&name, k))
+                || !crate::chats::runs::valid_model(&name)
+            {
+                continue;
+            }
+            // Re-read right before each unload: earlier unloads can take seconds, and a run, job
+            // or handoff writer may have started on this model since.
+            if ollama_models_in_use(&app)
+                .iter()
+                .any(|u| ollama::same_model(&name, u))
+            {
+                continue;
+            }
+            if ollama::set_loaded(
+                ollama::DEFAULT_BASE_URL,
+                &name,
+                false,
+                Duration::from_secs(30),
+            )
+            .is_ok()
+            {
+                unloaded.push(name);
+            }
+        }
+    }
+
+    let keep_strata = (keep_source.as_deref() == Some("strata"))
+        .then_some(keep_model.as_deref())
+        .flatten();
+    let rt = app.state::<crate::providers::strata_runtime::StrataRuntime>();
+    unloaded.extend(rt.stop_other_hub_runs(&app, keep_strata)?);
+    Ok(unloaded)
+}
+
+/// Ollama models in use right now: chat runs and switches in flight, non-terminal orchestrator
+/// jobs, and the background handoff writer. Called by `unload_other_local_models` and
+/// `chats::handoff::OllamaWriterGuard` before unloading a model.
+pub(crate) fn ollama_models_in_use(app: &tauri::AppHandle) -> Vec<String> {
+    use tauri::Manager;
+    let mut in_use = app
+        .state::<crate::chats::runs::ChatRuns>()
+        .active_ollama_models();
+    if let Some(m) = app
+        .state::<crate::chats::ChatsState>()
+        .handoffs
+        .active_ollama_model()
+    {
+        in_use.push(m);
+    }
+    for job in app
+        .state::<crate::orchestrator::OrchestratorState>()
+        .list_jobs()
+    {
+        if job.status.is_terminal() {
+            continue;
+        }
+        if !job.orchestrator_model.is_empty() {
+            in_use.push(job.orchestrator_model);
+        }
+        for agent in job.agents {
+            if agent.provider.eq_ignore_ascii_case("ollama") {
+                in_use.push(agent.model);
+            }
+        }
+    }
+    in_use
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

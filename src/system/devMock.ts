@@ -25,15 +25,26 @@ export const modelMemoryNeed = (source: string, model: string): Promise<ModelNee
   );
 
 /** T-041: one model in memory at a time; a load takes 4 s, an unload 1 s. */
+const sameModel = (a: string, b: string) => a.replace(/:latest$/, "") === b.replace(/:latest$/, "");
 let inMemory: string | null = null;
-export const ollamaLoaded = (model: string): Promise<boolean | null> => Promise.resolve(inMemory === model);
+export const ollamaLoaded = (model: string): Promise<boolean | null> =>
+  Promise.resolve(inMemory !== null && sameModel(inMemory, model));
 export const ollamaSetLoaded = (model: string, loaded: boolean): Promise<void> =>
   new Promise((done) =>
     setTimeout(
       () => {
-        inMemory = loaded ? model : inMemory === model ? null : inMemory;
+        inMemory = loaded ? model : inMemory !== null && sameModel(inMemory, model) ? null : inMemory;
         done();
       },
       loaded ? 4000 : 1000,
     ),
   );
+export const unloadOtherLocalModels = (keepSource: string | null, keepModel: string | null): Promise<string[]> => {
+  if (!inMemory) return Promise.resolve([]);
+  if (keepSource === "ollama" && keepModel && sameModel(inMemory, keepModel)) {
+    return Promise.resolve([]);
+  }
+  const dropped = inMemory;
+  inMemory = null;
+  return Promise.resolve([dropped]);
+};

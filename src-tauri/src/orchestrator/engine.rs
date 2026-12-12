@@ -468,6 +468,12 @@ impl OrchestratorState {
 
             if let (Some(orch_provider), Some(launcher)) = (custom_provider, orch_launcher) {
                 let orch_model = job.orchestrator_model.clone();
+                let orch_effort = request
+                    .orchestrator_effort
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|e| !e.is_empty())
+                    .map(str::to_string);
                 let repo_root = PathBuf::from(&job.repo_path);
                 let branch = job.job_branch.clone();
                 let rt_dir = handle.runtime_dir.clone();
@@ -476,7 +482,7 @@ impl OrchestratorState {
                         job_id: driver_job_id,
                         provider: orch_provider,
                         model: orch_model,
-                        effort: None,
+                        effort: orch_effort,
                         goal,
                         repo_path: repo_root,
                         job_branch: branch,
@@ -525,6 +531,17 @@ impl OrchestratorState {
             .filter_map(|id| map.get(id))
             .map(|h| h.job.lock().unwrap_or_else(|e| e.into_inner()).clone())
             .collect()
+    }
+
+    /// Number of build jobs currently in the `Running` state.
+    /// Used by `updater::get_active_work_counts` to warn before restarting for an update (T-054).
+    pub fn active_job_count(&self) -> usize {
+        let map = self.inner.jobs.lock().unwrap_or_else(|e| e.into_inner());
+        map.values()
+            .filter(|h| {
+                h.job.lock().unwrap_or_else(|e| e.into_inner()).status == JobStatus::Running
+            })
+            .count()
     }
 
     pub fn is_job_terminal(&self, job_id: &str) -> bool {

@@ -6,6 +6,8 @@ export function Meter({
   label,
   format,
   ariaLabel,
+  warnAt = 80,
+  dangerAt = 100,
 }: {
   value: number;
   max: number;
@@ -13,9 +15,11 @@ export function Meter({
   format?: (v: number, max: number) => string;
   /** Names the bar when its text sits elsewhere (no label or format given) */
   ariaLabel?: string;
+  warnAt?: number;
+  dangerAt?: number;
 }) {
   const pct = max > 0 ? Math.min(100, (value / max) * 100) : 0;
-  const tone = pct >= 100 ? "danger" : pct >= 80 ? "warning" : "text";
+  const tone = pct >= dangerAt ? "danger" : pct >= warnAt ? "warning" : "text";
   const fill = tone === "danger" ? "bg-danger" : tone === "warning" ? "bg-warning" : "bg-text";
   const ink = tone === "danger" ? "text-danger" : tone === "warning" ? "text-warning" : "text-text-secondary";
   return (

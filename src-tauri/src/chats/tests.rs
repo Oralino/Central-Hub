@@ -448,6 +448,8 @@ fn chat(tool: Tool, id: &str, folder: Option<&str>, t: u64) -> ChatSummary {
         title: id.into(),
         folder: folder.map(Into::into),
         updated_ms: t,
+        thread: None,
+        group_tool: None,
     }
 }
 
@@ -488,6 +490,32 @@ fn index_merges_folders_across_tools_and_sorts() {
 }
 
 #[test]
+fn index_groups_switched_thread_under_its_starting_tool() {
+    // A Hub chat switched to Antigravity: the active segment is Antigravity, but the
+    // sidebar keeps it under Hub, including in a scratch folder Hub chats are shown in.
+    let switched = ChatSummary {
+        group_tool: Some(Tool::Hub),
+        ..chat(Tool::Antigravity, "a1", Some("C:\\Code\\App"), 50)
+    };
+    let scratch = ChatSummary {
+        group_tool: Some(Tool::Hub),
+        ..chat(
+            Tool::Antigravity,
+            "a2",
+            Some("C:\\Users\\alice\\AppData\\Local\\Temp\\x"),
+            40,
+        )
+    };
+    let idx = build_index(vec![switched, scratch], vec![], vec![]);
+    assert_eq!(idx.folders.len(), 2);
+    for f in &idx.folders {
+        let tools: Vec<Tool> = f.tools.iter().map(|g| g.tool).collect();
+        assert_eq!(tools, vec![Tool::Hub]);
+        assert_eq!(f.tools[0].chats[0].tool, Tool::Antigravity);
+    }
+}
+
+#[test]
 fn scratch_and_temp_folders_are_hidden_from_sidebar() {
     let chats = vec![
         ChatSummary {
@@ -496,6 +524,8 @@ fn scratch_and_temp_folders_are_hidden_from_sidebar() {
             title: "Scratch".into(),
             folder: Some("C:\\Users\\alice\\.gemini\\antigravity\\scratch\\demo".into()),
             updated_ms: 90,
+            thread: None,
+            group_tool: None,
         },
         ChatSummary {
             tool: Tool::Antigravity,
@@ -503,6 +533,8 @@ fn scratch_and_temp_folders_are_hidden_from_sidebar() {
             title: "Playground".into(),
             folder: Some("C:/Users/alice/.gemini/antigravity-cli/playground/foo".into()),
             updated_ms: 80,
+            thread: None,
+            group_tool: None,
         },
         ChatSummary {
             tool: Tool::ClaudeCode,
@@ -510,6 +542,8 @@ fn scratch_and_temp_folders_are_hidden_from_sidebar() {
             title: "Brain".into(),
             folder: Some("C:\\Users\\alice\\.gemini\\antigravity\\brain\\conv-1".into()),
             updated_ms: 70,
+            thread: None,
+            group_tool: None,
         },
         ChatSummary {
             tool: Tool::ClaudeCode,
@@ -517,6 +551,8 @@ fn scratch_and_temp_folders_are_hidden_from_sidebar() {
             title: "Temp".into(),
             folder: Some("C:\\Users\\alice\\AppData\\Local\\Temp\\wt".into()),
             updated_ms: 60,
+            thread: None,
+            group_tool: None,
         },
         ChatSummary {
             tool: Tool::ClaudeCode,
@@ -527,6 +563,8 @@ fn scratch_and_temp_folders_are_hidden_from_sidebar() {
                     .into(),
             ),
             updated_ms: 58,
+            thread: None,
+            group_tool: None,
         },
         ChatSummary {
             tool: Tool::ClaudeCode,
@@ -537,6 +575,8 @@ fn scratch_and_temp_folders_are_hidden_from_sidebar() {
                     .into(),
             ),
             updated_ms: 56,
+            thread: None,
+            group_tool: None,
         },
         ChatSummary {
             tool: Tool::ClaudeCode,
@@ -547,6 +587,8 @@ fn scratch_and_temp_folders_are_hidden_from_sidebar() {
                     .into(),
             ),
             updated_ms: 54,
+            thread: None,
+            group_tool: None,
         },
         ChatSummary {
             tool: Tool::ClaudeCode,
@@ -554,6 +596,8 @@ fn scratch_and_temp_folders_are_hidden_from_sidebar() {
             title: "Claude dot scratch".into(),
             folder: Some("C:\\Users\\alice\\.claude\\scratch\\tmp".into()),
             updated_ms: 52,
+            thread: None,
+            group_tool: None,
         },
         ChatSummary {
             tool: Tool::ClaudeCode,
@@ -561,6 +605,8 @@ fn scratch_and_temp_folders_are_hidden_from_sidebar() {
             title: "Real project".into(),
             folder: Some("C:\\Code\\real-project".into()),
             updated_ms: 50,
+            thread: None,
+            group_tool: None,
         },
     ];
     let idx = build_index(chats, Vec::new(), Vec::new());
@@ -1030,4 +1076,518 @@ fn hub_chats_are_listed_tagged_and_readable() {
         [Role::User, Role::Assistant]
     );
     assert!(can_continue(&state.roots, Tool::Hub, &chat.id));
+}
+
+#[test]
+fn claude_transcript_reads_last_assistant_model() {
+    let h = home();
+    let p = session(
+        h.path(),
+        "p",
+        "m1",
+        &[
+            user(CWD, "hi"),
+            serde_json::json!({
+                "type": "assistant",
+                "cwd": CWD,
+                "message": {
+                    "model": "claude-opus-5-5",
+                    "role": "assistant",
+                    "content": [{"type": "text", "text": "hello"}]
+                }
+            })
+            .to_string(),
+        ],
+    );
+    let (msgs, truncated, model) = claude::read_transcript_with_model(&p).unwrap();
+    assert!(!truncated);
+    assert_eq!(msgs.len(), 2);
+    assert_eq!(model.as_deref(), Some("claude-opus-5-5"));
+}
+
+#[test]
+fn multi_segment_thread_folds_sidebar_and_stitches_transcript_with_switch_markers() {
+    let h = home();
+    let data = tempfile::tempdir().unwrap();
+    let roots = Roots::new(h.path().to_path_buf());
+    fs::create_dir_all(roots.agy_exe().parent().unwrap()).unwrap();
+    fs::write(roots.agy_exe(), b"").unwrap();
+
+    // Segment 0: Claude Code session c1 (Opus).
+    session(
+        h.path(),
+        "p",
+        "c1",
+        &[
+            user(CWD, "Initial prompt"),
+            serde_json::json!({
+                "type": "assistant",
+                "cwd": CWD,
+                "message": {
+                    "model": "claude-opus-5-5",
+                    "role": "assistant",
+                    "content": [{"type": "text", "text": "First reply"}]
+                }
+            })
+            .to_string(),
+        ],
+    );
+
+    // Segment 1: Hub chat h1 seeded with handoff.
+    let state = ChatsState::new(roots, data.path());
+    let hub_prompt = handoff::wrap_seeded_prompt("Goal: finish auth", "Second question");
+    let h1 = state
+        .hub
+        .create(Some(CWD.to_string()), "ollama", "qwen3:8b", &hub_prompt)
+        .unwrap();
+    state
+        .hub
+        .append(&h1.id, super::hub::StoredRole::Assistant, "Hub answer")
+        .unwrap();
+
+    // Segment 2: Switch back to c1 with delta prompt.
+    let back_prompt = handoff::wrap_seeded_prompt(
+        "Since you were last here:\nUser: Second question",
+        "Back to opus",
+    );
+    session(
+        h.path(),
+        "p",
+        "c1",
+        &[
+            user(CWD, "Initial prompt"),
+            serde_json::json!({
+                "type": "assistant",
+                "cwd": CWD,
+                "message": {
+                    "model": "claude-opus-5-5",
+                    "role": "assistant",
+                    "content": [{"type": "text", "text": "First reply"}]
+                }
+            })
+            .to_string(),
+            user(CWD, &back_prompt),
+            serde_json::json!({
+                "type": "assistant",
+                "cwd": CWD,
+                "message": {
+                    "model": "claude-opus-5-5",
+                    "role": "assistant",
+                    "content": [{"type": "text", "text": "Final reply"}]
+                }
+            })
+            .to_string(),
+        ],
+    );
+
+    let initial_summary = ChatSummary {
+        tool: Tool::ClaudeCode,
+        id: "c1".into(),
+        title: "Initial prompt".into(),
+        folder: Some(CWD.into()),
+        updated_ms: 100,
+        thread: None,
+        group_tool: None,
+    };
+    let t = state
+        .threads
+        .ensure_thread(
+            &initial_summary,
+            threads::Segment {
+                tool: Tool::ClaudeCode,
+                chat_id: "c1".into(),
+                model: "opus".into(),
+                model_label: "Opus 5.5".into(),
+                source: None,
+                engine: None,
+                effort: None,
+                carry: None,
+                handoff_text: None,
+                handoff_tokens: None,
+                is_switch_back: false,
+                started_ms: 100,
+                start_index: 0,
+                left_at_count: None,
+            },
+        )
+        .unwrap();
+    state
+        .threads
+        .commit_switch(
+            &t.id,
+            2,
+            threads::Segment {
+                tool: Tool::Hub,
+                chat_id: h1.id.clone(),
+                model: "qwen3:8b".into(),
+                model_label: "qwen3:8b via Ollama".into(),
+                source: Some("ollama".into()),
+                engine: Some(runs::Engine::Plain),
+                effort: None,
+                carry: Some(crate::store::model::SwitchCarry::Handoff),
+                handoff_text: Some("Goal: finish auth".into()),
+                handoff_tokens: Some(5),
+                is_switch_back: false,
+                started_ms: 200,
+                start_index: 0,
+                left_at_count: None,
+            },
+        )
+        .unwrap();
+    state
+        .threads
+        .commit_switch(
+            &t.id,
+            2,
+            threads::Segment {
+                tool: Tool::ClaudeCode,
+                chat_id: "c1".into(),
+                model: "opus".into(),
+                model_label: "Opus 5.5".into(),
+                source: None,
+                engine: None,
+                effort: None,
+                carry: Some(crate::store::model::SwitchCarry::Handoff),
+                handoff_text: Some("Since you were last here:\nUser: Second question".into()),
+                handoff_tokens: Some(12),
+                is_switch_back: true,
+                started_ms: 300,
+                start_index: 2,
+                left_at_count: None,
+            },
+        )
+        .unwrap();
+
+    // Sidebar folding hides h1 and exposes only active c1 with thread id & original title.
+    let idx = state.list();
+    assert_eq!(idx.folders.len(), 1);
+    assert_eq!(idx.folders[0].tools.len(), 1);
+    let shown = &idx.folders[0].tools[0].chats;
+    assert_eq!(shown.len(), 1);
+    assert_eq!(shown[0].id, "c1");
+    assert_eq!(shown[0].title, "Initial prompt");
+    assert_eq!(shown[0].thread.as_deref(), Some(t.id.as_str()));
+
+    // Transcript stitches all 3 segments cleanly with Switch markers and stripped wrappers.
+    let tr = state.transcript(Tool::ClaudeCode, "c1").unwrap();
+    assert!(tr.history_available);
+    assert_eq!(tr.thread.as_deref(), Some(t.id.as_str()));
+    assert_eq!(tr.model.as_deref(), Some("opus"));
+    assert_eq!(tr.model_label.as_deref(), Some("Opus 5.5"));
+
+    let roles: Vec<Role> = tr.messages.iter().map(|m| m.role).collect();
+    assert_eq!(
+        roles,
+        [
+            Role::User,
+            Role::Assistant,
+            Role::Switch,
+            Role::User,
+            Role::Assistant,
+            Role::Switch,
+            Role::User,
+            Role::Assistant,
+        ]
+    );
+    assert_eq!(tr.messages[0].text, "Initial prompt");
+    assert_eq!(tr.messages[1].model_label.as_deref(), Some("Opus 5.5"));
+    assert_eq!(
+        tr.messages[2].text,
+        "Opus 5.5 → qwen3:8b via Ollama · Handoff, 5 tokens"
+    );
+    assert_eq!(
+        tr.messages[2].handoff_text.as_deref(),
+        Some("Goal: finish auth")
+    );
+    assert_eq!(tr.messages[3].text, "Second question");
+    assert_eq!(
+        tr.messages[4].model_label.as_deref(),
+        Some("qwen3:8b via Ollama")
+    );
+    assert_eq!(
+        tr.messages[5].text,
+        "qwen3:8b via Ollama → Opus 5.5 · Switch back, 12 tokens"
+    );
+    assert_eq!(tr.messages[6].text, "Back to opus");
+    assert_eq!(tr.messages[7].model_label.as_deref(), Some("Opus 5.5"));
+}
+
+#[test]
+fn archive_and_unarchive_sync_hub_claude_and_antigravity() {
+    let h = home();
+    let data_dir = h.path().join("hub-data");
+    let roots = Roots::new(h.path().to_path_buf());
+    session(
+        h.path(),
+        "p1",
+        "c_desk",
+        &[user(CWD, "Desktop claude chat")],
+    );
+    session(h.path(), "p1", "c_cli", &[user(CWD, "CLI claude chat")]);
+    let meta_dir = h
+        .path()
+        .join("AppData\\Local\\Claude-Data\\claude_prof\\claude-code-sessions\\org\\usr");
+    write_claude_meta(
+        &meta_dir,
+        "local_1.json",
+        serde_json::json!({ "isArchived": false, "cliSessionId": "c_desk", "title": "Keep" }),
+    );
+    agy_db(
+        &roots.agy_app_db(),
+        &[(
+            "a_1",
+            "Agy chat",
+            "",
+            "2026-12-01 00:00:00+00:00",
+            r#"["file:///c%3A/Code/App"]"#,
+            0,
+        )],
+    );
+    let conn = rusqlite::Connection::open(roots.agy_app_db()).unwrap();
+    conn.execute_batch(
+        "CREATE TABLE conversations_fts (conversation_id text, archived integer);
+         INSERT INTO conversations_fts (conversation_id, archived) VALUES ('a_1', 0);",
+    )
+    .unwrap();
+    drop(conn);
+
+    let state = ChatsState::new(roots.clone(), &data_dir);
+    let hub_chat = state
+        .hub
+        .create(Some(CWD.into()), "ollama", "llama3.1:8b", "Hub chat")
+        .unwrap();
+
+    // Archive Claude Desktop-backed chat, CLI-only chat, Antigravity chat, and Hub chat.
+    let res_desk = state
+        .set_archived(Tool::ClaudeCode, "c_desk", true)
+        .unwrap();
+    assert!(res_desk.archived_in_source);
+    assert!(
+        meta_dir.join("local_1.json.bak").is_file(),
+        "backup created"
+    );
+    let meta: serde_json::Value =
+        serde_json::from_slice(&fs::read(meta_dir.join("local_1.json")).unwrap()).unwrap();
+    assert_eq!(meta["isArchived"], true);
+    assert_eq!(meta["title"], "Keep");
+
+    let res_cli = state.set_archived(Tool::ClaudeCode, "c_cli", true).unwrap();
+    assert!(!res_cli.archived_in_source);
+
+    let res_agy = state.set_archived(Tool::Antigravity, "a_1", true).unwrap();
+    assert!(res_agy.archived_in_source);
+
+    state.set_archived(Tool::Hub, &hub_chat.id, true).unwrap();
+
+    let idx = state.list();
+    assert!(idx.folders.is_empty());
+    assert_eq!(idx.archived_count, 4);
+
+    let archived = state.list_archived();
+    assert_eq!(archived.chats.len(), 4);
+    assert!(
+        state.transcript(Tool::ClaudeCode, "c_desk").is_ok(),
+        "archived Claude transcript can still be opened"
+    );
+
+    // Unarchive reverses Hub + source tools cleanly, preserving original .bak content.
+    state
+        .set_archived(Tool::ClaudeCode, "c_desk", false)
+        .unwrap();
+    let meta_after: serde_json::Value =
+        serde_json::from_slice(&fs::read(meta_dir.join("local_1.json")).unwrap()).unwrap();
+    assert_eq!(meta_after["isArchived"], false);
+    let bak_after: serde_json::Value =
+        serde_json::from_slice(&fs::read(meta_dir.join("local_1.json.bak")).unwrap()).unwrap();
+    assert_eq!(bak_after["isArchived"], false, "original backup preserved");
+
+    state.set_archived(Tool::Antigravity, "a_1", false).unwrap();
+    state
+        .set_archived(Tool::ClaudeCode, "c_cli", false)
+        .unwrap();
+    state.set_archived(Tool::Hub, &hub_chat.id, false).unwrap();
+
+    let idx2 = state.list();
+    assert_eq!(idx2.archived_count, 0);
+    assert_eq!(idx2.folders.len(), 1);
+}
+
+#[test]
+fn delete_session_file_guards_paths_and_deletes_valid_threads() {
+    let h = home();
+    let data_dir = h.path().join("hub-data");
+    let roots = Roots::new(h.path().to_path_buf());
+    let valid_path = session(h.path(), "p1", "c_del", &[user(CWD, "Delete me")]);
+    let outside = h.path().join("outside.jsonl");
+    fs::write(&outside, "{}").unwrap();
+    let subagent = h.path().join(".claude/projects/p1/sub/agent.jsonl");
+    fs::create_dir_all(subagent.parent().unwrap()).unwrap();
+    fs::write(&subagent, "{}").unwrap();
+    let non_jsonl = h.path().join(".claude/projects/p1/note.txt");
+    fs::write(&non_jsonl, "keep").unwrap();
+
+    assert!(super::claude::delete_session_file(&outside, &roots.claude_projects()).is_err());
+    assert!(super::claude::delete_session_file(&subagent, &roots.claude_projects()).is_err());
+    assert!(super::claude::delete_session_file(&non_jsonl, &roots.claude_projects()).is_err());
+    assert!(outside.is_file());
+    assert!(subagent.is_file());
+    assert!(non_jsonl.is_file());
+
+    let state = ChatsState::new(roots.clone(), &data_dir);
+    let hub_chat = state
+        .hub
+        .create(Some(CWD.into()), "ollama", "llama3.1:8b", "Thread part 1")
+        .unwrap();
+    let thread = state
+        .threads
+        .ensure_thread(
+            &hub_chat.summary(),
+            super::threads::Segment {
+                tool: Tool::Hub,
+                chat_id: hub_chat.id.clone(),
+                model: "llama3.1:8b".into(),
+                model_label: "llama3.1:8b via Ollama".into(),
+                source: Some("ollama".into()),
+                engine: Some(super::runs::Engine::Plain),
+                effort: None,
+                carry: None,
+                handoff_text: None,
+                handoff_tokens: None,
+                is_switch_back: false,
+                started_ms: 1,
+                start_index: 0,
+                left_at_count: None,
+            },
+        )
+        .unwrap();
+    state
+        .threads
+        .commit_switch(
+            &thread.id,
+            1,
+            super::threads::Segment {
+                tool: Tool::ClaudeCode,
+                chat_id: "c_del".into(),
+                model: "sonnet".into(),
+                model_label: "Sonnet 5.5".into(),
+                source: None,
+                engine: None,
+                effort: None,
+                carry: Some(crate::store::model::SwitchCarry::Handoff),
+                handoff_text: Some("Goal".into()),
+                handoff_tokens: Some(1),
+                is_switch_back: false,
+                started_ms: 2,
+                start_index: 0,
+                left_at_count: None,
+            },
+        )
+        .unwrap();
+
+    // Antigravity cannot be deleted.
+    let agy_preview = state.preview_delete(Tool::Antigravity, "a_1").unwrap();
+    assert!(!agy_preview.can_delete);
+    assert!(state.delete_chat(Tool::Antigravity, "a_1").is_err());
+
+    // Thread preview lists both the Hub chat file and the Claude Code session file.
+    let preview = state.preview_delete(Tool::ClaudeCode, "c_del").unwrap();
+    assert!(preview.can_delete);
+    assert_eq!(preview.files.len(), 2);
+
+    state.delete_chat(Tool::ClaudeCode, "c_del").unwrap();
+    assert!(!valid_path.is_file(), "Claude JSONL deleted");
+    assert!(
+        state.hub.file_path(&hub_chat.id).is_none(),
+        "Hub file deleted"
+    );
+    assert!(
+        state
+            .threads
+            .find_by_chat(Tool::ClaudeCode, "c_del")
+            .is_none()
+    );
+}
+
+#[test]
+fn stitched_transcript_loads_before_switched_segment_flushes() {
+    let h = home();
+    let roots = Roots::new(h.path().to_path_buf());
+    let old_id = "11111111-1111-1111-1111-111111111111";
+    let new_id = "22222222-2222-2222-2222-222222222222";
+    let old_cli = roots.agy_cli_conversation(old_id);
+    fs::create_dir_all(old_cli.parent().unwrap()).unwrap();
+    agy_conversation(&old_cli, &[user_step("first task"), reply_step("working")]);
+    agy_db(
+        &roots.agy_cli_db(),
+        &[(
+            old_id,
+            "Switched chat",
+            "",
+            "2026-12-12 00:00:00+00:00",
+            r#"["file:///c%3A/Code/App"]"#,
+            0,
+        )],
+    );
+
+    let data_dir = h.path().join("hub-data");
+    let state = ChatsState::new(roots, &data_dir);
+    state.list();
+    let old_summary = state.summary(Tool::Antigravity, old_id).unwrap();
+    let thread = state
+        .threads
+        .ensure_thread(
+            &old_summary,
+            super::threads::Segment {
+                tool: Tool::Antigravity,
+                chat_id: old_id.into(),
+                model: "claude-sonnet-4-6".into(),
+                model_label: "Sonnet".into(),
+                source: None,
+                engine: None,
+                effort: None,
+                carry: None,
+                handoff_text: None,
+                handoff_tokens: None,
+                is_switch_back: false,
+                started_ms: 1,
+                start_index: 0,
+                left_at_count: None,
+            },
+        )
+        .unwrap();
+    state
+        .threads
+        .commit_switch(
+            &thread.id,
+            2,
+            super::threads::Segment {
+                tool: Tool::Antigravity,
+                chat_id: new_id.into(),
+                model: "gemini-4-neon".into(),
+                model_label: "Gemini".into(),
+                source: None,
+                engine: None,
+                effort: None,
+                carry: Some(crate::store::model::SwitchCarry::Full),
+                handoff_text: Some("full".into()),
+                handoff_tokens: Some(42),
+                is_switch_back: false,
+                started_ms: 2,
+                start_index: 0,
+                left_at_count: None,
+            },
+        )
+        .unwrap();
+
+    // `new_id` has no conversation file or index summary yet, as right after `Started`.
+    assert!(state.summary(Tool::Antigravity, new_id).is_none());
+    let t = state.transcript(Tool::Antigravity, new_id).unwrap();
+    assert!(t.history_available);
+    assert!(t.can_continue);
+    assert_eq!(t.id, new_id);
+    assert_eq!(t.model_label.as_deref(), Some("Gemini"));
+    assert_eq!(t.messages.len(), 3);
+    assert_eq!(t.messages[0].text, "first task");
+    assert_eq!(t.messages[1].text, "working");
+    assert_eq!(t.messages[2].role, Role::Switch);
 }

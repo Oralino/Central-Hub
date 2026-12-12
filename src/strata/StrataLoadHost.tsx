@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { STRATA_LOAD_EVENT } from "../system/localLoad";
+import { STRATA_LOAD_CLOSED_EVENT, STRATA_LOAD_EVENT, type StrataLoadClosed } from "../system/localLoad";
 import type { StrataModel } from "./api";
 import { api } from "./client";
 import { StrataLoadDialog } from "./StrataLoadDialog";
@@ -30,5 +30,11 @@ export function StrataLoadHost() {
     return () => window.removeEventListener(STRATA_LOAD_EVENT, open);
   }, []);
   if (!openFor || !models.some((m) => m.id === openFor)) return null;
-  return <StrataLoadDialog models={models} initialId={openFor} onClose={() => setOpenFor(null)} />;
+  // Tell a chat waiting on this model (T-047) whether a load started, and for which model.
+  const close = (startedId?: string) => {
+    const detail: StrataLoadClosed = { requested: openFor, started: startedId ?? null };
+    setOpenFor(null);
+    window.dispatchEvent(new CustomEvent<StrataLoadClosed>(STRATA_LOAD_CLOSED_EVENT, { detail }));
+  };
+  return <StrataLoadDialog models={models} initialId={openFor} onClose={close} />;
 }

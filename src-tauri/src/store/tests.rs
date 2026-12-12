@@ -102,12 +102,7 @@ fn wire_serialization_uses_camel_case() {
         theme: ThemeMode::Dark,
         cost_limit_usd: Some(12.5),
         token_limit: Some(250_000),
-        worker_permissions: Default::default(),
-        worker_max_minutes: None,
-        ollama_context_tokens: None,
-        strata_idle_minutes: Default::default(),
-        custom_themes: Vec::new(),
-        active_custom_theme: None,
+        ..Default::default()
     };
     let val = serde_json::to_value(&settings).unwrap();
     assert_eq!(val["theme"], "dark");
@@ -177,12 +172,7 @@ fn settings_round_trip_persistence() {
         theme: ThemeMode::Dark,
         cost_limit_usd: Some(15.75),
         token_limit: Some(1_000_000),
-        worker_permissions: Default::default(),
-        worker_max_minutes: None,
-        ollama_context_tokens: None,
-        strata_idle_minutes: Default::default(),
-        custom_themes: Vec::new(),
-        active_custom_theme: None,
+        ..Default::default()
     };
     let saved = store.save_settings(custom.clone()).unwrap();
     assert_eq!(saved, custom);
@@ -196,12 +186,7 @@ fn settings_round_trip_persistence() {
         theme: ThemeMode::Light,
         cost_limit_usd: None,
         token_limit: None,
-        worker_permissions: Default::default(),
-        worker_max_minutes: None,
-        ollama_context_tokens: None,
-        strata_idle_minutes: Default::default(),
-        custom_themes: Vec::new(),
-        active_custom_theme: None,
+        ..Default::default()
     };
     reloaded.save_settings(cleared.clone()).unwrap();
     let reloaded2 = StoreState::new(dir.path().to_path_buf());
@@ -292,13 +277,7 @@ fn settings_validation_errors() {
         let s = AppSettings {
             theme: ThemeMode::System,
             cost_limit_usd: Some(invalid_cost),
-            token_limit: None,
-            worker_permissions: Default::default(),
-            worker_max_minutes: None,
-            ollama_context_tokens: None,
-            strata_idle_minutes: Default::default(),
-            custom_themes: Vec::new(),
-            active_custom_theme: None,
+            ..Default::default()
         };
         assert!(
             store.save_settings(s).is_err(),
@@ -308,14 +287,8 @@ fn settings_validation_errors() {
 
     let zero_tokens = AppSettings {
         theme: ThemeMode::System,
-        cost_limit_usd: None,
         token_limit: Some(0),
-        worker_permissions: Default::default(),
-        worker_max_minutes: None,
-        ollama_context_tokens: None,
-        strata_idle_minutes: Default::default(),
-        custom_themes: Vec::new(),
-        active_custom_theme: None,
+        ..Default::default()
     };
     assert!(store.save_settings(zero_tokens).is_err());
 
@@ -566,6 +539,9 @@ fn sample_theme(id: &str) -> CustomTheme {
         offset_x: 0,
         offset_y: 0,
         zoom: 100,
+        sidebar_opacity: 75,
+        chat_opacity: 100,
+        panel_opacity: 100,
         blur: 6,
         areas: ThemeAreas {
             chat: true,
@@ -708,4 +684,156 @@ fn background_position_defaults_and_limits() {
     assert!(!bad(|t| t.zoom = 200));
     assert!(bad(|t| t.zoom = 49));
     assert!(bad(|t| t.zoom = 201));
+}
+
+#[test]
+fn box_opacity_defaults_and_limits() {
+    // Legacy themes saved before T-051 lack opacity fields: sidebar 0%, chat & panel 100%.
+    let mut json = serde_json::to_value(sample_theme("a")).unwrap();
+    let obj = json.as_object_mut().unwrap();
+    obj.remove("sidebarOpacity");
+    obj.remove("chatOpacity");
+    obj.remove("panelOpacity");
+    let t: CustomTheme = serde_json::from_value(json).unwrap();
+    assert_eq!(
+        (t.sidebar_opacity, t.chat_opacity, t.panel_opacity),
+        (0, 100, 100)
+    );
+
+    let bad = |mutate: fn(&mut CustomTheme)| {
+        let mut t = sample_theme("a");
+        mutate(&mut t);
+        validate_settings(&custom_settings(vec![t], Some("a"))).is_err()
+    };
+    assert!(!bad(|t| t.sidebar_opacity = 0));
+    assert!(!bad(|t| t.sidebar_opacity = 100));
+    assert!(bad(|t| t.sidebar_opacity = 101));
+    assert!(bad(|t| t.chat_opacity = 101));
+    assert!(bad(|t| t.panel_opacity = 101));
+}
+
+// Model switching settings (T-046).
+
+#[test]
+fn model_switching_settings_defaults_wire_and_validation() {
+    let def = AppSettings::default();
+    assert_eq!(def.switch_carry, SwitchCarry::Handoff);
+    assert_eq!(def.handoff_writer, HandoffWriter::Local);
+    assert_eq!(def.handoff_local_model, None);
+    assert_eq!(def.quota_warn_pct, QuotaWarnPct(Some(5)));
+    assert!(validate_settings(&def).is_ok());
+
+    // Wire camelCase round-trip.
+    assert_eq!(
+        serde_json::to_string(&SwitchCarry::Handoff).unwrap(),
+        "\"handoff\""
+    );
+    assert_eq!(
+        serde_json::to_string(&SwitchCarry::Full).unwrap(),
+        "\"full\""
+    );
+    assert_eq!(
+        serde_json::to_string(&HandoffWriter::Local).unwrap(),
+        "\"local\""
+    );
+    assert_eq!(
+        serde_json::to_string(&HandoffWriter::Haiku).unwrap(),
+        "\"haiku\""
+    );
+    assert_eq!(
+        serde_json::to_string(&HandoffWriter::ChatModel).unwrap(),
+        "\"chatModel\""
+    );
+
+    // Missing fields in an old settings.json get defaults (quotaWarnPct -> 5%).
+    let loaded: AppSettings = serde_json::from_str(r#"{ "theme": "dark" }"#).unwrap();
+    assert_eq!(loaded.switch_carry, SwitchCarry::Handoff);
+    assert_eq!(loaded.handoff_writer, HandoffWriter::Local);
+    assert_eq!(loaded.handoff_local_model, None);
+    assert_eq!(loaded.quota_warn_pct, QuotaWarnPct(Some(5)));
+
+    // Explicit null quotaWarnPct stays None (warning off).
+    let off: AppSettings = serde_json::from_str(r#"{ "quotaWarnPct": null }"#).unwrap();
+    assert_eq!(off.quota_warn_pct, QuotaWarnPct(None));
+    assert!(validate_settings(&off).is_ok());
+
+    // Valid bounds: 1 and 99 pass; 0 and 100 fail.
+    for valid in [1, 5, 99] {
+        let s = AppSettings {
+            quota_warn_pct: QuotaWarnPct(Some(valid)),
+            ..Default::default()
+        };
+        assert!(validate_settings(&s).is_ok(), "pct {valid}");
+    }
+    for invalid in [0, 100] {
+        let s = AppSettings {
+            quota_warn_pct: QuotaWarnPct(Some(invalid)),
+            ..Default::default()
+        };
+        assert!(validate_settings(&s).is_err(), "pct {invalid}");
+    }
+
+    // handoff_local_model validation: valid models pass; empty, flags and secrets fail.
+    for ok_model in ["qwen38-27b-64k", "  llama3.1:8b  "] {
+        let s = AppSettings {
+            handoff_local_model: Some(ok_model.into()),
+            ..Default::default()
+        };
+        assert!(validate_settings(&s).is_ok(), "model {ok_model}");
+    }
+    for bad_model in [
+        "",
+        "   ",
+        "-p",
+        "sk-ant-api03-abcdef123456",
+        "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.sig",
+    ] {
+        let s = AppSettings {
+            handoff_local_model: Some(bad_model.into()),
+            ..Default::default()
+        };
+        assert!(validate_settings(&s).is_err(), "bad model {bad_model}");
+    }
+}
+
+#[test]
+fn close_to_tray_defaults_true_and_roundtrips() {
+    let def = AppSettings::default();
+    assert!(def.close_to_tray.0);
+    assert!(validate_settings(&def).is_ok());
+
+    // Legacy settings.json files without closeToTray default to enabled.
+    let loaded: AppSettings = serde_json::from_str(r#"{ "theme": "dark" }"#).unwrap();
+    assert!(loaded.close_to_tray.0);
+
+    // Explicit false persists and round-trips through JSON.
+    let off = AppSettings {
+        close_to_tray: CloseToTray(false),
+        ..Default::default()
+    };
+    let wire = serde_json::to_value(&off).unwrap();
+    assert_eq!(wire["closeToTray"], serde_json::json!(false));
+    let roundtrip: AppSettings = serde_json::from_value(wire).unwrap();
+    assert!(!roundtrip.close_to_tray.0);
+}
+
+#[test]
+fn auto_check_updates_defaults_true_and_roundtrips() {
+    let def = AppSettings::default();
+    assert!(def.auto_check_updates.0);
+    assert!(validate_settings(&def).is_ok());
+
+    // Legacy settings.json files without autoCheckUpdates default to enabled.
+    let loaded: AppSettings = serde_json::from_str(r#"{ "theme": "dark" }"#).unwrap();
+    assert!(loaded.auto_check_updates.0);
+
+    // Explicit false persists and round-trips through JSON.
+    let off = AppSettings {
+        auto_check_updates: AutoCheckUpdates(false),
+        ..Default::default()
+    };
+    let wire = serde_json::to_value(&off).unwrap();
+    assert_eq!(wire["autoCheckUpdates"], serde_json::json!(false));
+    let roundtrip: AppSettings = serde_json::from_value(wire).unwrap();
+    assert!(!roundtrip.auto_check_updates.0);
 }
