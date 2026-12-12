@@ -161,7 +161,7 @@ export default function App() {
   const thisPcModel = pickedLocal && ON_THIS_PC.includes(pickedLocal.source) ? pickedLocal : null;
   return (
     <>
-      <ThemeBackground theme={customTheme} />
+      <ThemeBackground theme={customTheme} sidebarWidth={sidebarWidth} />
       <div
         data-app-root
         className={`relative z-10 grid h-full grid-rows-1 bg-bg text-text ${cols}`}
@@ -172,6 +172,14 @@ export default function App() {
           onView={setView}
           selected={chat}
           onSelect={setChat}
+          onChatRemoved={(removed) => {
+            setChat((cur) => {
+              if (!cur) return cur;
+              if (cur.tool === removed.tool && cur.id === removed.id) return null;
+              if (cur.thread && removed.thread && cur.thread === removed.thread) return null;
+              return cur;
+            });
+          }}
           runningJobsCount={runningJobsCount}
           width={sidebarWidth}
           onWidth={setSidebarWidth}

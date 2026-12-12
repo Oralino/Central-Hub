@@ -539,6 +539,9 @@ fn sample_theme(id: &str) -> CustomTheme {
         offset_x: 0,
         offset_y: 0,
         zoom: 100,
+        sidebar_opacity: 75,
+        chat_opacity: 100,
+        panel_opacity: 100,
         blur: 6,
         areas: ThemeAreas {
             chat: true,
@@ -681,6 +684,32 @@ fn background_position_defaults_and_limits() {
     assert!(!bad(|t| t.zoom = 200));
     assert!(bad(|t| t.zoom = 49));
     assert!(bad(|t| t.zoom = 201));
+}
+
+#[test]
+fn box_opacity_defaults_and_limits() {
+    // Legacy themes saved before T-051 lack opacity fields: sidebar 0%, chat & panel 100%.
+    let mut json = serde_json::to_value(sample_theme("a")).unwrap();
+    let obj = json.as_object_mut().unwrap();
+    obj.remove("sidebarOpacity");
+    obj.remove("chatOpacity");
+    obj.remove("panelOpacity");
+    let t: CustomTheme = serde_json::from_value(json).unwrap();
+    assert_eq!(
+        (t.sidebar_opacity, t.chat_opacity, t.panel_opacity),
+        (0, 100, 100)
+    );
+
+    let bad = |mutate: fn(&mut CustomTheme)| {
+        let mut t = sample_theme("a");
+        mutate(&mut t);
+        validate_settings(&custom_settings(vec![t], Some("a"))).is_err()
+    };
+    assert!(!bad(|t| t.sidebar_opacity = 0));
+    assert!(!bad(|t| t.sidebar_opacity = 100));
+    assert!(bad(|t| t.sidebar_opacity = 101));
+    assert!(bad(|t| t.chat_opacity = 101));
+    assert!(bad(|t| t.panel_opacity = 101));
 }
 
 // Model switching settings (T-046).

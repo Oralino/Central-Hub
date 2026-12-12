@@ -56,6 +56,27 @@ export interface ChatIndex {
   warnings: string[];
   /** Claude Code session id or Hub chat id -> "model via source" (T-034, T-035); copied onto each chat's `via` */
   via: Record<string, string>;
+  /** Number of archived chats across tools (T-050). */
+  archivedCount?: number;
+}
+
+export interface ArchivedChats {
+  chats: ChatSummary[];
+  via: Record<string, string>;
+}
+
+export interface ArchiveResult {
+  archivedInSource: boolean;
+  note?: string | null;
+}
+
+export interface DeletePreview {
+  title: string;
+  tool: ChatTool;
+  canDelete: boolean;
+  files: string[];
+  archivedSegments: number;
+  reason?: string | null;
 }
 
 /** Copies the index's `via` tags onto the Claude Code chats they belong to. */
@@ -118,6 +139,18 @@ export interface ChatRef {
 export const chatKey = (c: ChatRef) => `${c.tool}:${c.id}`;
 
 export const listChats = () => invoke<ChatIndex>("list_chats").then(withVia);
+export const listArchivedChats = () =>
+  invoke<ArchivedChats>("list_archived_chats").then((res) => ({
+    ...res,
+    chats: res.chats.map((c) =>
+      (c.tool === "claudeCode" || c.tool === "hub") && res.via?.[c.id] ? { ...c, via: res.via[c.id] } : c,
+    ),
+  }));
+export const archiveChat = (tool: ChatTool, id: string) => invoke<ArchiveResult>("archive_chat", { tool, id });
+export const unarchiveChat = (tool: ChatTool, id: string) => invoke<ArchiveResult>("unarchive_chat", { tool, id });
+export const previewDeleteChat = (tool: ChatTool, id: string) =>
+  invoke<DeletePreview>("preview_delete_chat", { tool, id });
+export const deleteChat = (tool: ChatTool, id: string) => invoke<void>("delete_chat", { tool, id });
 export const loadTranscript = (tool: ChatTool, id: string) => invoke<Transcript>("load_transcript", { tool, id });
 /** Copies an Antigravity app chat for the CLI so the hub can continue it (T-024); returns the new transcript. */
 export const copyAntigravityChat = (id: string) => invoke<Transcript>("copy_antigravity_chat", { id });

@@ -35,6 +35,10 @@ export interface CustomTheme {
   offsetY: number;
   /** Background size, 50 to 200 percent; 100 fills the window. */
   zoom: number;
+  /** Per-panel card/box opacity (0 to 100%) when that panel shows a background (T-051). */
+  sidebarOpacity?: number;
+  chatOpacity?: number;
+  panelOpacity?: number;
 }
 
 /** Pick a media file the background layer can play: the formats the importer accepts. */
