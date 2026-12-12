@@ -231,7 +231,7 @@
     }, 8000);
   }
 
-  window.__hubDev = {
+  var api = {
     drain: function () {
       var out = queue;
       queue = [];
@@ -245,5 +245,7 @@
     mark: markEl,
     describe: describe,
   };
+  // Not replaceable by the page (a casual guard; the hub validates what it reads anyway).
+  Object.defineProperty(window, "__hubDev", { value: api, writable: false, configurable: false });
   send({ type: "ready" });
 })();

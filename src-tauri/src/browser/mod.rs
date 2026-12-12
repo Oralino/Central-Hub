@@ -42,7 +42,9 @@ const DEVTOOLS_JS: &str = include_str!("devtools.js");
 static AGENT_PAUSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static AGENT_STEP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 /// The longest an agent call waits for the owner to resume.
-const PAUSE_WAIT: Duration = Duration::from_secs(600);
+const PAUSE_WAIT: Duration = Duration::from_secs(90);
+/// The most a page may hand back in one drain or script answer.
+const MAX_PAGE_ANSWER: usize = 2 * 1024 * 1024;
 
 /// How long an agent call waits for the panel to open the browser, and for a page to load.
 const OPEN_WAIT: Duration = Duration::from_secs(25);
@@ -310,7 +312,7 @@ pub async fn browser_dev_drain(app: AppHandle, id: String) -> Result<Value, Stri
     let Some(label) = app.state::<BrowserState>().label_of(&id) else {
         return Ok(json!([]));
     };
-    tauri::async_runtime::spawn_blocking(move || {
+    let raw = tauri::async_runtime::spawn_blocking(move || {
         eval_json(
             &app,
             &label,
@@ -318,7 +320,80 @@ pub async fn browser_dev_drain(app: AppHandle, id: String) -> Result<Value, Stri
         )
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())??;
+    // The page wrote this, so only well-formed, bounded messages go on to the panel.
+    Ok(Value::Array(
+        raw.as_array()
+            .into_iter()
+            .flatten()
+            .take(400)
+            .filter_map(clean_dev_message)
+            .collect(),
+    ))
+}
+
+/// Cuts page text to `n` characters on one line, without control characters.
+fn tidy(v: &Value, n: usize) -> String {
+    v.as_str()
+        .unwrap_or_default()
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .take(n)
+        .collect()
+}
+
+/// Keeps a devtools message only when it has a known type, then rebuilds it from bounded
+/// fields so a page can't send the panel odd shapes or huge strings.
+fn clean_dev_message(m: &Value) -> Option<Value> {
+    let multiline = |k: &str, n: usize| {
+        m[k].as_str()
+            .unwrap_or_default()
+            .chars()
+            .take(n)
+            .collect::<String>()
+    };
+    Some(match m["type"].as_str()? {
+        t @ ("ready" | "user-input" | "pick-ended") => json!({ "type": t }),
+        "console" => {
+            let level = match m["level"].as_str()? {
+                l @ ("log" | "info" | "warn" | "error" | "debug") => l,
+                _ => return None,
+            };
+            json!({ "type": "console", "level": level, "text": multiline("text", 4000), "source": tidy(&m["source"], 120) })
+        }
+        "request" => json!({
+            "type": "request",
+            "method": tidy(&m["method"], 12),
+            "url": tidy(&m["url"], 500),
+            "status": m["status"].as_u64().unwrap_or(0).min(999),
+            "ms": m["ms"].as_u64().unwrap_or(0).min(3_600_000),
+            "failed": m["failed"].as_bool().unwrap_or(false),
+        }),
+        "picked" => {
+            let styles: serde_json::Map<String, Value> = m["styles"]
+                .as_object()?
+                .iter()
+                .take(12)
+                .map(|(k, v)| {
+                    (
+                        tidy(&Value::from(k.as_str()), 40),
+                        Value::from(tidy(v, 200)),
+                    )
+                })
+                .collect();
+            json!({
+                "type": "picked",
+                "label": tidy(&m["label"], 120),
+                "selector": tidy(&m["selector"], 400),
+                "width": m["width"].as_u64().unwrap_or(0).min(100_000),
+                "height": m["height"].as_u64().unwrap_or(0).min(100_000),
+                "text": multiline("text", 300),
+                "html": multiline("html", 3000),
+                "styles": styles,
+            })
+        }
+        _ => return None,
+    })
 }
 
 /// Tells the devtools script to `pick`, `unpick` or `unmark` (hide the agent's outline).
@@ -480,6 +555,9 @@ fn eval_json(app: &AppHandle, label: &str, js: String) -> Result<Value, String> 
     let raw = rx
         .recv_timeout(EVAL_WAIT)
         .map_err(|_| "The page didn't answer (it may be loading or busy).".to_string())?;
+    if raw.len() > MAX_PAGE_ANSWER {
+        return Err("The page's answer was too large and was dropped.".into());
+    }
     let inner: String = serde_json::from_str(&raw)
         .map_err(|_| "The page gave no answer (it may have navigated).".to_string())?;
     serde_json::from_str(&inner).map_err(|e| format!("Unreadable page answer: {e}"))
@@ -624,7 +702,7 @@ fn agent_text(app: &AppHandle, tool: &str, args: &Value) -> Result<String, Strin
         if let Some(e) = r["error"].as_str() {
             return Err(e.to_string());
         }
-        if let Some(label) = r["label"].as_str() {
+        if let Some(label) = r["label"].as_str().map(|l| tidy(&Value::from(l), 80)) {
             let _ = app.emit(
                 "browser://agent",
                 json!({ "step": AGENT_STEP.load(std::sync::atomic::Ordering::Relaxed), "tool": tool, "target": label, "paused": false }),
@@ -721,6 +799,35 @@ pub fn tool_definitions() -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dev_messages_from_a_page_are_checked_and_bounded() {
+        let long = json!({ "type": "console", "level": "error", "text": "x".repeat(9000), "source": "a.js:1" });
+        assert_eq!(
+            clean_dev_message(&long).unwrap()["text"]
+                .as_str()
+                .unwrap()
+                .len(),
+            4000
+        );
+        assert!(
+            clean_dev_message(&json!({ "type": "console", "level": "agent", "text": "" }))
+                .is_none()
+        );
+        assert!(clean_dev_message(&json!({ "type": "nope" })).is_none());
+        // A forged pick without styles is dropped instead of reaching the panel.
+        assert!(clean_dev_message(&json!({ "type": "picked" })).is_none());
+        let p = clean_dev_message(
+            &json!({ "type": "picked", "styles": { "k": "v\nw" }, "label": "a\nb" }),
+        )
+        .unwrap();
+        assert_eq!(p["label"], "a b");
+        assert_eq!(p["styles"]["k"], "v w");
+        assert_eq!(
+            clean_dev_message(&json!({ "type": "user-input" })).unwrap()["type"],
+            "user-input"
+        );
+    }
 
     #[test]
     fn addresses_become_http_urls_or_searches() {
