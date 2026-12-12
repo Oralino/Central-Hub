@@ -1,8 +1,8 @@
 # T-061: Unload the background handoff Ollama model after it finishes
 
 - **Type:** change
-- **Status:** in progress
-- **Opened:** 2026-12-12 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-12 · **Closed:** 2026-12-12
 - **GitHub Issue:** -
 
 ## Summary
@@ -14,7 +14,8 @@ Before starting the local writer in `run_local_writer`, check `ollama::is_loaded
 ## Changes
 - `src-tauri/src/chats/handoff.rs`
 - `src-tauri/src/system.rs`
-- Branch: `fix/T-061-unload-handoff-ollama`
+- Branch: `fix/T-061-unload-handoff-ollama`, PR #42
+- Commit: `5dfda3b` fix: unload local handoff Ollama model after summary finishes (T-061)
 
 ## Verification
 - Unit tests in `src-tauri/src/chats/handoff.rs` (`writer_unloads_only_when_it_loaded_model_and_nothing_uses_it`).

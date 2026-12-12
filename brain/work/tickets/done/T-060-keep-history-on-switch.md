@@ -1,8 +1,8 @@
 # T-060: Keep prior chat history visible while a switched model runs
 
 - **Type:** bug
-- **Status:** in progress
-- **Opened:** 2026-12-12 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-12 · **Closed:** 2026-12-12
 - **GitHub Issue:** -
 
 ## Summary
@@ -22,7 +22,8 @@ After switching models in an open chat (e.g. Antigravity Sonnet to Gemini) and s
 ## Changes
 - `src/components/ChatView.tsx`
 - `src-tauri/src/chats/mod.rs`, `src-tauri/src/chats/tests.rs`
-- Branch: `fix/T-060-keep-history-on-switch`
+- Branch: `fix/T-060-keep-history-on-switch`, PR #41
+- Commit: `02cc3a4` fix: keep prior chat history visible while a switched model runs (T-060)
 
 ## Verification
 - Unit test `stitched_transcript_loads_before_switched_segment_flushes` and full `chats` test suite (`cargo test --lib chats`).
