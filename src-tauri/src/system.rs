@@ -245,8 +245,9 @@ pub fn unload_other_local_models(
 }
 
 /// Ollama models in use right now: chat runs and switches in flight, non-terminal orchestrator
-/// jobs, and the background handoff writer. Called by `unload_other_local_models` before each unload.
-fn ollama_models_in_use(app: &tauri::AppHandle) -> Vec<String> {
+/// jobs, and the background handoff writer. Called by `unload_other_local_models` and
+/// `chats::handoff::OllamaWriterGuard` before unloading a model.
+pub(crate) fn ollama_models_in_use(app: &tauri::AppHandle) -> Vec<String> {
     use tauri::Manager;
     let mut in_use = app
         .state::<crate::chats::runs::ChatRuns>()

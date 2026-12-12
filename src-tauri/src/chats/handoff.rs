@@ -939,20 +939,54 @@ impl Drop for WorkerGuard {
 }
 
 /// Marks an Ollama model as the writer's current one until dropped (also on error or panic).
-struct OllamaWriterGuard(Arc<HandoffInner>);
+/// When constructed via `new_and_unload` (because the writer loaded the model itself), dropping
+/// unloads it once nothing else in the hub is using it (T-061).
+struct OllamaWriterGuard {
+    inner: Arc<HandoffInner>,
+    unload: Option<(AppHandle, String)>,
+}
 
 impl OllamaWriterGuard {
     fn new(inner: &Arc<HandoffInner>, model: &str) -> Self {
         let mut state = inner.state.lock().unwrap_or_else(|e| e.into_inner());
         state.ollama_model = Some(model.to_string());
-        Self(Arc::clone(inner))
+        Self {
+            inner: Arc::clone(inner),
+            unload: None,
+        }
     }
+
+    fn new_and_unload(inner: &Arc<HandoffInner>, app: &AppHandle, model: &str) -> Self {
+        let mut guard = Self::new(inner, model);
+        guard.unload = Some((app.clone(), model.to_string()));
+        guard
+    }
+}
+
+/// True when the local handoff writer should unload `chosen` on finish: only if it was not
+/// already loaded beforehand and no chat run or build job is using it now. Called by
+/// `OllamaWriterGuard::drop`.
+fn should_unload_writer_model(was_loaded: bool, chosen: &str, in_use: &[String]) -> bool {
+    !was_loaded && !in_use.iter().any(|m| ollama::same_model(m, chosen))
 }
 
 impl Drop for OllamaWriterGuard {
     fn drop(&mut self) {
-        let mut state = self.0.state.lock().unwrap_or_else(|e| e.into_inner());
-        state.ollama_model = None;
+        {
+            let mut state = self.inner.state.lock().unwrap_or_else(|e| e.into_inner());
+            state.ollama_model = None;
+        }
+        if let Some((app, model)) = self.unload.take() {
+            let in_use = crate::system::ollama_models_in_use(&app);
+            if should_unload_writer_model(false, &model, &in_use) {
+                let _ = ollama::set_loaded(
+                    ollama::DEFAULT_BASE_URL,
+                    &model,
+                    false,
+                    Duration::from_secs(5),
+                );
+            }
+        }
     }
 }
 
@@ -1045,7 +1079,7 @@ fn execute_job(job: &QueuedJob, inner: &Arc<HandoffInner>) -> Result<(), String>
     let (text, writer) = match settings.handoff_writer {
         // Owner decision (T-046): "Local model (Ollama), else Haiku". The summary is redacted
         // for credential-shaped words before it is saved, whichever writer produced it.
-        HandoffWriter::Local => match run_local_writer(&settings, &prompt, inner) {
+        HandoffWriter::Local => match run_local_writer(&job.app, &settings, &prompt, inner) {
             Ok(res) => res,
             Err(_) => run_haiku_writer(&chats.roots, &prompt)?,
         },
@@ -1276,8 +1310,11 @@ fn count_turns(messages: &[Message]) -> usize {
 }
 
 /// Runs the summary on the local Ollama model chosen in settings (`execute_job` falls back to
-/// Haiku on error, per the owner's T-046 decision); marks that model as active for `HandoffManager::active_ollama_model` while it runs.
+/// Haiku on error, per the owner's T-046 decision); marks that model as active for
+/// `HandoffManager::active_ollama_model` while it runs, and unloads it on finish if this call
+/// loaded it and nothing else in the hub is using it (T-061).
 fn run_local_writer(
+    app: &AppHandle,
     settings: &AppSettings,
     prompt: &str,
     inner: &Arc<HandoffInner>,
@@ -1305,7 +1342,17 @@ fn run_local_writer(
         })
         .unwrap_or_else(|| models[0].name.clone());
 
-    let _active = OllamaWriterGuard::new(inner, &chosen);
+    let was_loaded = ollama::is_loaded(
+        ollama::DEFAULT_BASE_URL,
+        &chosen,
+        Duration::from_millis(500),
+    )
+    .unwrap_or(false);
+    let _active = if was_loaded {
+        OllamaWriterGuard::new(inner, &chosen)
+    } else {
+        OllamaWriterGuard::new_and_unload(inner, app, &chosen)
+    };
     let provider = ollama::OllamaProvider {
         system: Some(WRITER_SYSTEM_PROMPT.to_string()),
         idle_timeout: Duration::from_secs(60),
@@ -1839,5 +1886,29 @@ mod tests {
     #[test]
     fn active_ollama_model_is_none_when_idle() {
         assert_eq!(HandoffManager::new().active_ollama_model(), None);
+    }
+
+    #[test]
+    fn writer_unloads_only_when_it_loaded_model_and_nothing_uses_it() {
+        assert!(should_unload_writer_model(
+            false,
+            "qwen38-27b-64k:latest",
+            &[]
+        ));
+        assert!(should_unload_writer_model(
+            false,
+            "qwen38-27b-64k:latest",
+            &["llama3.1:8b".into()]
+        ));
+        assert!(!should_unload_writer_model(
+            true,
+            "qwen38-27b-64k:latest",
+            &[]
+        ));
+        assert!(!should_unload_writer_model(
+            false,
+            "qwen38-27b-64k:latest",
+            &["qwen38-27b-64k".into()]
+        ));
     }
 }
