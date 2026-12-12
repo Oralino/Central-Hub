@@ -24,6 +24,7 @@ let mockSettings: AppSettings = {
   quotaWarnPct: 5,
   closeToTray: true,
   autoCheckUpdates: true,
+  approvalTimeoutMinutes: 10,
 };
 
 let mockProviders: ProviderStatus[] = [
@@ -136,6 +137,7 @@ export async function saveSettings(settings: AppSettings): Promise<AppSettings> 
     quotaWarnPct: settings.quotaWarnPct,
     closeToTray: settings.closeToTray,
     autoCheckUpdates: settings.autoCheckUpdates,
+    approvalTimeoutMinutes: settings.approvalTimeoutMinutes,
   };
   return { ...mockSettings };
 }

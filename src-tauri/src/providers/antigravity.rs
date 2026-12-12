@@ -13,7 +13,7 @@ use super::process::CliCommand;
 use super::{Effort, PermissionMode, ProviderEvent, Usage, shorten, tool_detail};
 
 /// `agy --conversation <id> --input-format stream-json --output-format stream-json
-/// [--mode <m>] -p=` with one `{"event":"user",...}` line on stdin. "Ask first" passes no
+/// [--mode <m>] -p=` with one `{"event":"user",...}` line on stdin. "Ask every time" passes no
 /// `--mode`: agy then refuses steps that need permission, as headless mode can't ask.
 pub fn command(
     program: PathBuf,

@@ -55,12 +55,20 @@ const SECTIONS: { id: SettingsSection; label: string; icon: IconName }[] = [
   { id: "providers", label: "Providers", icon: "plug" },
 ];
 
+/** Controls other screens can open Settings on. */
+export type SettingsFocus = "approvalTimeout";
+
+/** Element id of each focus target's wrapper; its pressed or first button takes the focus. */
+const FOCUS_IDS: Record<SettingsFocus, string> = { approvalTimeout: "settings-approval-timeout" };
+
 export interface SettingsViewProps {
   /** Called with the new settings whenever the theme choice or a custom theme changes. */
   onAppearanceChange?: (settings: AppSettings) => void;
   onClose: () => void;
   /** The section shown first, e.g. "limits" when opened from Jobs. */
   initialSection?: SettingsSection;
+  /** A control to scroll to and focus once the section shows, e.g. the chat's "Change timeout" (T-065). */
+  initialFocus?: SettingsFocus;
   /** Live auto-updater controller for the Updates card in General (T-054). */
   updater?: UpdaterController;
 }
@@ -83,8 +91,17 @@ const DEFAULT_OLLAMA_CONTEXT = 32_768;
 const MIN_OLLAMA_CONTEXT = 2_048;
 const MAX_OLLAMA_CONTEXT = 1_048_576;
 const WORKER_OPTIONS: { value: WorkerPermissions; label: string }[] = [
+  { value: "ask", label: "Ask every time" },
   { value: "acceptEdits", label: "File edits" },
   { value: "fullAccess", label: "Full access" },
+];
+
+/** How long an "Ask every time" request waits before it is denied (T-065); "never" is null. */
+const APPROVAL_TIMEOUT_OPTIONS: { value: string; label: string }[] = [
+  { value: "2", label: "2 min" },
+  { value: "10", label: "10 min" },
+  { value: "30", label: "30 min" },
+  { value: "never", label: "Never auto-deny" },
 ];
 
 const THEME_OPTIONS: { value: ThemePreference; label: string }[] = [
@@ -309,12 +326,20 @@ export default function SettingsView({
   onAppearanceChange,
   onClose,
   initialSection = "general",
+  initialFocus,
   updater,
 }: SettingsViewProps) {
   const [section, setSection] = useState<SettingsSection>(initialSection);
   const panelRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
   useFocusTrap(true, panelRef, onClose);
+  // After the focus trap has moved focus into the panel: show and focus the requested control.
+  useEffect(() => {
+    if (!initialFocus) return;
+    const target = document.getElementById(FOCUS_IDS[initialFocus]);
+    target?.scrollIntoView({ block: "center" });
+    target?.querySelector<HTMLElement>('button[aria-pressed="true"], button')?.focus();
+  }, [initialFocus]);
   const [settings, setSettings] = useState<AppSettings>({
     theme: "dark",
     costLimitUsd: null,
@@ -331,6 +356,7 @@ export default function SettingsView({
     quotaWarnPct: DEFAULT_QUOTA_WARN_PCT,
     closeToTray: true,
     autoCheckUpdates: true,
+    approvalTimeoutMinutes: 10,
   });
   // The newest settings (also while a save is running), the last saved ones, and a chain that
   // runs saves one at a time, so no edit is built from, or overwritten by, an older state.
@@ -492,7 +518,20 @@ export default function SettingsView({
       { ...settings, workerPermissions },
       workerPermissions === "fullAccess"
         ? "Workers can now run any command without asking."
-        : "Workers are limited to file edits.",
+        : workerPermissions === "ask"
+          ? "Claude Code workers now ask you before each edit and command."
+          : "Workers are limited to file edits.",
+    );
+  }
+
+  function handleApprovalTimeout(value: string) {
+    const minutes = value === "never" ? null : Number(value);
+    if (minutes === settings.approvalTimeoutMinutes) return;
+    persistSettings(
+      { ...settings, approvalTimeoutMinutes: minutes },
+      minutes === null
+        ? "Approval requests now wait until you answer."
+        : `Unanswered approval requests are denied after ${minutes} minutes.`,
     );
   }
 
@@ -1009,6 +1048,41 @@ export default function SettingsView({
                         including outside their worktree. Turn on only for jobs you trust.
                       </p>
                     )}
+                    {settings.workerPermissions === "ask" && (
+                      <p className="mt-2.5 text-[11px] text-text-muted" role="note">
+                        Ask every time: Claude Code workers pause and ask you before each edit and risky command.
+                        Antigravity and hub workers can't ask, so they stay on file edits.
+                      </p>
+                    )}
+                    <div className="mt-3 border-t border-line pt-3">
+                      <div className="flex items-center justify-between gap-4">
+                        <div>
+                          <div className="text-[13px] text-text">Approval timeout</div>
+                          <div className="text-[11px] text-text-muted">
+                            For Ask every time in chats and jobs: an unanswered request is denied after this long, and
+                            the agent is told it timed out. Plan approvals wait at least 30 minutes.
+                          </div>
+                        </div>
+                        <div id={FOCUS_IDS.approvalTimeout}>
+                          <Segmented
+                            size="sm"
+                            aria-label="Approval timeout"
+                            options={APPROVAL_TIMEOUT_OPTIONS}
+                            value={
+                              settings.approvalTimeoutMinutes === null
+                                ? "never"
+                                : String(settings.approvalTimeoutMinutes)
+                            }
+                            onChange={handleApprovalTimeout}
+                          />
+                        </div>
+                      </div>
+                      {settings.approvalTimeoutMinutes === null && (
+                        <Callout tone="warning" className="mt-2.5">
+                          Never auto-deny: a chat or worker that asks stays paused until you answer.
+                        </Callout>
+                      )}
+                    </div>
                     <div className="mt-3 border-t border-line pt-3">
                       <div className="flex items-center justify-between gap-4">
                         <div>

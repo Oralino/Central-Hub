@@ -16,7 +16,7 @@ import { isOrchestratorAgent, type RosterPreset } from "./roster/api";
 import { api as chatsApi } from "./chats/client";
 import RosterView from "./roster/RosterView";
 import UsageView from "./usage/UsageView";
-import SettingsView, { type SettingsSection } from "./settings/SettingsView";
+import SettingsView, { type SettingsFocus, type SettingsSection } from "./settings/SettingsView";
 import { api as settingsApi } from "./settings/client";
 import { applyTheme } from "./theme";
 import ThemeBackground from "./components/ThemeBackground";
@@ -29,6 +29,7 @@ import { useArtifactsWidth } from "./artifacts/useArtifactsWidth";
 
 // The artifacts panel (T-064) and everything it shows load only once an artifact opens.
 const ArtifactPanel = lazy(() => import("./artifacts/ArtifactPanel"));
+import { ApprovalHost } from "./approvals/ApprovalHost";
 
 // Turns a saved roster into what the Start job dialog takes: the Assistant row becomes the
 // orchestrator, and a worker row with count N becomes N workers with their own ids.
@@ -64,6 +65,8 @@ export default function App() {
   const updater = useUpdater();
   // Settings is a pop-up over the current view (T-027); null when closed.
   const [settingsSection, setSettingsSection] = useState<SettingsSection | null>(null);
+  // A control Settings scrolls to and focuses when opened from elsewhere (T-065).
+  const [settingsFocus, setSettingsFocus] = useState<SettingsFocus | undefined>(undefined);
   const [settingsVersion, setSettingsVersion] = useState(0);
   // The imported chat open in the chat view (T-009); null is a new hub chat.
   const [chat, setChat] = useState<ChatSummary | null>(null);
@@ -245,6 +248,10 @@ export default function App() {
               onPickedLocal={setPickedLocal}
               onChatContextChange={setChatContext}
               settingsVersion={settingsVersion}
+              onChangeApprovalTimeout={() => {
+                setSettingsFocus("approvalTimeout");
+                setSettingsSection("workers");
+              }}
               onJobStarted={(startedJob) => {
                 setJobFocus({ id: startedJob.id, seq: ++jobFocusSeq.current, job: startedJob, focus: false });
               }}
@@ -283,13 +290,20 @@ export default function App() {
               setAppearance({ theme: s.theme, customThemes: s.customThemes, activeCustomTheme: s.activeCustomTheme })
             }
             initialSection={settingsSection}
+            initialFocus={settingsFocus}
             updater={updater}
             onClose={() => {
               setSettingsSection(null);
+              setSettingsFocus(undefined);
               setSettingsVersion((v) => v + 1);
             }}
           />
         )}
+        {/* "Ask every time" requests (T-065): a modal for the chat in view, else a docked card. */}
+        <ApprovalHost
+          chatInView={view === "chat" && chat?.tool === "claudeCode" && settingsSection === null ? chat.id : null}
+          jobs={jobs}
+        />
         <ConfirmDialog
           open={updater.confirmWork !== null}
           title={`Restart to install Central Hub v${updater.snapshot.availableVersion ?? ""}?`}

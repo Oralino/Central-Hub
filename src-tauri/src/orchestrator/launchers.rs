@@ -13,6 +13,7 @@ use super::driver::{
     OrchestratorContext, OrchestratorLauncher,
 };
 use super::engine::{OrchestratorState, WorkerContext, WorkerLauncher};
+use crate::approvals::{ApprovalSession, ApprovalSource, Approvals};
 use crate::chats::runs::find_claude;
 use crate::extensions::roots::Roots;
 use crate::harness::cancel::CancelToken;
@@ -93,14 +94,27 @@ pub struct RealLauncher {
     roots: Roots,
     store: Arc<dyn CredentialStore>,
     mode: WorkerMode,
+    /// Where Claude Code workers in "Ask every time" send their requests (T-065).
+    approvals: Option<Approvals>,
 }
 
 impl RealLauncher {
-    pub fn new(roots: Roots, store: Arc<dyn CredentialStore>, mode: WorkerMode) -> Self {
-        Self { roots, store, mode }
+    pub fn new(
+        roots: Roots,
+        store: Arc<dyn CredentialStore>,
+        mode: WorkerMode,
+        approvals: Option<Approvals>,
+    ) -> Self {
+        Self {
+            roots,
+            store,
+            mode,
+            approvals,
+        }
     }
 
-    /// File edits only unless the owner opted in to full access in Settings.
+    /// File edits only unless the owner opted in to full access in Settings. Antigravity and
+    /// the hub's tool loop can't ask, so "Ask every time" keeps them on file edits.
     fn permission(&self) -> PermissionMode {
         match (self.mode)().permissions {
             PermissionMode::FullAccess => PermissionMode::FullAccess,
@@ -108,21 +122,44 @@ impl RealLauncher {
         }
     }
 
-    fn claude_command(&self, ctx: &WorkerContext, backend: Backend) -> Result<CliCommand, String> {
+    /// `permission`, except that Claude Code workers in "Ask every time" ask the owner
+    /// through the approval broker (T-065).
+    fn claude_permission(&self) -> PermissionMode {
+        match (self.mode)().permissions {
+            PermissionMode::Ask if self.approvals.is_some() => PermissionMode::Ask,
+            _ => self.permission(),
+        }
+    }
+
+    fn claude_command(
+        &self,
+        ctx: &WorkerContext,
+        backend: Backend,
+        mode: PermissionMode,
+        approval: Option<&ApprovalSession>,
+    ) -> Result<CliCommand, String> {
         let program = find_claude(&self.roots.home)
             .ok_or_else(|| "Claude Code (claude.exe) was not found on PATH.".to_string())?;
         let mut cmd = claude_cli::new_command(
             program,
             ctx.worktree_path.clone(),
             &ctx.prompt,
-            self.permission(),
+            mode,
             &ctx.model,
             parse_effort(ctx.effort.as_deref()),
         );
-        // Only the MCP servers the job shares, never the owner's global ones.
-        if let Some(path) = &ctx.mcp_config_path {
-            cmd.args.push("--mcp-config".into());
-            cmd.args.push(path.clone().into_os_string());
+        // Only the MCP servers the job shares, never the owner's global ones. A worker that
+        // asks gets one config holding those servers plus the approval server.
+        match approval {
+            Some(a) => {
+                a.arm(&mut cmd, mode);
+            }
+            None => {
+                if let Some(path) = &ctx.mcp_config_path {
+                    cmd.args.push("--mcp-config".into());
+                    cmd.args.push(path.clone().into_os_string());
+                }
+            }
         }
         cmd.args.push("--strict-mcp-config".into());
         // Real API spend: Claude Code also stops itself at the job's cost limit.
@@ -337,10 +374,31 @@ impl RealLauncher {
     fn start(&self, ctx: WorkerContext) -> Result<RunningTask, String> {
         match plan_launch(&ctx.provider, ctx.harness.as_deref())? {
             LaunchPlan::ClaudeCli(backend) => {
-                let cmd = self.claude_command(&ctx, backend)?;
+                let mode = self.claude_permission();
+                let approval = match &self.approvals {
+                    Some(a) if claude_cli::asks_owner(mode) => Some(a.open(
+                        ApprovalSource::Job {
+                            job_id: ctx.job_id.clone(),
+                            task_id: ctx.task_id.clone(),
+                            agent_id: ctx.agent_id.clone(),
+                            role: ctx.role.clone(),
+                            provider: ctx.provider.clone(),
+                            model: ctx.model.clone(),
+                        },
+                        &ctx.worktree_path,
+                        ctx.mcp_config_path.as_deref(),
+                    )?),
+                    _ => None,
+                };
+                let cmd = self.claude_command(&ctx, backend, mode, approval.as_ref())?;
                 let mut parser = claude_cli::Parser::default();
-                process::start(cmd, Box::new(move |l| parser.line(l)), Limits::default())
-                    .map_err(|e| format!("Couldn't start Claude Code: {e}."))
+                let parse: process::LineParser = Box::new(move |l| parser.line(l));
+                match approval {
+                    // Tied to the run: Stop or the worker's exit denies what it waits on.
+                    Some(a) => a.start(cmd, parse, Limits::default()),
+                    None => process::start(cmd, parse, Limits::default()),
+                }
+                .map_err(|e| format!("Couldn't start Claude Code: {e}."))
             }
             LaunchPlan::AntigravityCli => {
                 let exe = self.roots.agy_exe();
@@ -387,8 +445,9 @@ pub fn register_real_providers(
     roots: Roots,
     store: Arc<dyn CredentialStore>,
     mode: WorkerMode,
+    approvals: Option<Approvals>,
 ) {
-    let real = Arc::new(RealLauncher::new(roots, store, mode));
+    let real = Arc::new(RealLauncher::new(roots, store, mode, approvals));
     let launcher: Arc<dyn WorkerLauncher> = real.clone();
     for name in [
         "claudeCode",
