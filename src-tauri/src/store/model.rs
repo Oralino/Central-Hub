@@ -87,6 +87,37 @@ pub struct RosterPreset {
     pub built_in: bool,
 }
 
+/// How switching models in an open chat carries context over (T-046).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SwitchCarry {
+    #[default]
+    Handoff,
+    Full,
+}
+
+/// Which model writes background chat handoff summaries (T-046).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum HandoffWriter {
+    #[default]
+    Local,
+    Haiku,
+    ChatModel,
+}
+
+/// `AppSettings::quota_warn_pct` (T-046): percentage left at which a low-quota callout appears,
+/// or `None` for off. Its own type so a settings file without the field defaults to 5%.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct QuotaWarnPct(pub Option<u8>);
+
+impl Default for QuotaWarnPct {
+    fn default() -> Self {
+        Self(Some(5))
+    }
+}
+
 /// Application-wide settings persisted in `settings.json`.
 ///
 /// Cost and token limits default to `None` (no limit, matching owner decision).
@@ -124,6 +155,18 @@ pub struct AppSettings {
     /// Id of the custom theme in use; required when `theme` is `custom`.
     #[serde(default)]
     pub active_custom_theme: Option<String>,
+    /// Default way to carry context when switching models in a chat (T-046).
+    #[serde(default)]
+    pub switch_carry: SwitchCarry,
+    /// Which model writes background handoff summaries (T-046).
+    #[serde(default)]
+    pub handoff_writer: HandoffWriter,
+    /// Optional Ollama model override for writing handoff summaries (T-046).
+    #[serde(default)]
+    pub handoff_local_model: Option<String>,
+    /// Remaining quota percentage that triggers the low-quota warning callout (T-046).
+    #[serde(default)]
+    pub quota_warn_pct: QuotaWarnPct,
 }
 
 pub const MAX_CUSTOM_THEMES: usize = 20;
@@ -334,6 +377,33 @@ pub fn validate_id(id: &str, kind: &str) -> Result<(), String> {
 /// and punctuation (`key=sk-...`, `"ghp_..."`, `(AKIA...)`), then checks key prefixes,
 /// AWS ids, JWTs, long hex runs and long mixed-case runs.
 fn reject_secret_like(value: &str, field: &str) -> Result<(), String> {
+    let reject = || {
+        Err(format!(
+            "{field} looks like a secret or token. Credentials must never be stored in roster settings."
+        ))
+    };
+    if value.to_ascii_lowercase().starts_with("bearer ") {
+        return reject();
+    }
+    if value
+        .split(is_secret_separator)
+        .filter(|w| !w.is_empty())
+        .any(looks_like_secret)
+    {
+        return reject();
+    }
+    Ok(())
+}
+
+/// Characters that split a value into words for secret detection (`key=sk-...`, `"ghp_..."`).
+pub(crate) fn is_secret_separator(c: char) -> bool {
+    c.is_whitespace() || "=:\"'`(),;<>[]{}|".contains(c)
+}
+
+/// True when one word looks like an API key or token: provider key prefixes, AWS ids, JWTs,
+/// long hex runs or long mixed-case runs. Shared by `reject_secret_like` and the handoff
+/// summary redaction in `chats::handoff`.
+pub(crate) fn looks_like_secret(word: &str) -> bool {
     // Lower-case prefixes of common providers' keys and tokens.
     const PREFIXES: [&str; 26] = [
         "sk-",
@@ -366,52 +436,41 @@ fn reject_secret_like(value: &str, field: &str) -> Result<(), String> {
     // Short words with a key prefix are ordinary names ("sk-learn", "Aizawa"); real keys
     // are much longer.
     const MIN_PREFIXED_KEY_LEN: usize = 16;
-    let reject = || {
-        Err(format!(
-            "{field} looks like a secret or token. Credentials must never be stored in roster settings."
-        ))
-    };
-    if value.to_ascii_lowercase().starts_with("bearer ") {
-        return reject();
+    let lower = word.to_ascii_lowercase();
+    if word.len() >= MIN_PREFIXED_KEY_LEN && PREFIXES.iter().any(|p| lower.starts_with(p)) {
+        return true;
     }
-    let separators = |c: char| c.is_whitespace() || "=:\"'`(),;<>[]{}|".contains(c);
-    for word in value.split(separators).filter(|w| !w.is_empty()) {
-        let lower = word.to_ascii_lowercase();
-        if word.len() >= MIN_PREFIXED_KEY_LEN && PREFIXES.iter().any(|p| lower.starts_with(p)) {
-            return reject();
-        }
-        // AWS access key ids: AKIA/ASIA + 16 upper-case letters or digits.
-        if word.len() == 20
-            && (word.starts_with("AKIA") || word.starts_with("ASIA"))
-            && word
-                .chars()
-                .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
-        {
-            return reject();
-        }
-        // JWTs (Google, Azure and many others): base64 JSON header and dot-separated parts.
-        if word.starts_with("eyJ") && word.matches('.').count() >= 2 {
-            return reject();
-        }
-        // Hex tokens (GitHub classic PATs, Heroku and Azure keys): 32+ hex digits.
-        if word.len() >= 32 && word.chars().all(|c| c.is_ascii_hexdigit()) {
-            return reject();
-        }
-        // Generic keys: a long run of mixed-case letters and digits, optionally with
-        // base64 punctuation. Model names are short segments between separators.
-        if word.len() >= 32
-            && word
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || "-_+/".contains(c))
-            && word.chars().any(|c| c.is_ascii_uppercase())
-            && word.chars().any(|c| c.is_ascii_lowercase())
-            && word.chars().any(|c| c.is_ascii_digit())
-            && longest_alnum_run(word) >= 24
-        {
-            return reject();
-        }
+    // AWS access key ids: AKIA/ASIA + 16 upper-case letters or digits.
+    if word.len() == 20
+        && (word.starts_with("AKIA") || word.starts_with("ASIA"))
+        && word
+            .chars()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+    {
+        return true;
     }
-    Ok(())
+    // JWTs (Google, Azure and many others): base64 JSON header and dot-separated parts.
+    if word.starts_with("eyJ") && word.matches('.').count() >= 2 {
+        return true;
+    }
+    // Hex tokens (GitHub classic PATs, Heroku and Azure keys): 32+ hex digits.
+    if word.len() >= 32 && word.chars().all(|c| c.is_ascii_hexdigit()) {
+        return true;
+    }
+    // Generic keys: a long run of mixed-case letters and digits, optionally with
+    // base64 punctuation. Model names are short segments between separators.
+    if word.len() >= 32
+        && word
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "-_+/".contains(c))
+        && word.chars().any(|c| c.is_ascii_uppercase())
+        && word.chars().any(|c| c.is_ascii_lowercase())
+        && word.chars().any(|c| c.is_ascii_digit())
+        && longest_alnum_run(word) >= 24
+    {
+        return true;
+    }
+    false
 }
 
 /// Length of the longest run of ASCII letters and digits in `word`, so model names made
@@ -531,6 +590,21 @@ pub fn validate_settings(settings: &AppSettings) -> Result<(), String> {
         && !STRATA_IDLE_CHOICES.contains(&m)
     {
         return Err("Strata idle stop must be 5, 15, 30 or 60 minutes, or Never.".into());
+    }
+    if let Some(pct) = settings.quota_warn_pct.0
+        && !(1..=99).contains(&pct)
+    {
+        return Err("Quota warning threshold must be between 1% and 99%, or off.".into());
+    }
+    if let Some(raw_model) = settings.handoff_local_model.as_deref() {
+        let model = raw_model.trim();
+        if model.is_empty() {
+            return Err("Handoff local model cannot be empty.".into());
+        }
+        reject_secret_like(model, "Handoff local model")?;
+        if !crate::chats::runs::valid_model(model) {
+            return Err("Handoff local model has an invalid model name.".into());
+        }
     }
     validate_custom_themes(settings)
 }

@@ -13,7 +13,10 @@ import {
   type Engine,
   type LocalSourceId,
   type PermissionMode,
+  type PlanTask,
   type ProviderEvent,
+  type SwitchCarry,
+  type SwitchTarget,
 } from "./api";
 
 export type LiveItem =
@@ -36,6 +39,11 @@ export interface LiveChat {
   run: LiveRun | null;
   /** Counts finished replies (done only), so the view knows when to reload history */
   doneCount: number;
+  /** Most recent prompt sent in this chat, used to resend after a quota failure (T-046). */
+  lastPrompt?: string;
+  /** Claude Code's task list from this session's runs (T-048): null once a new message was
+   * sent (hide the old list), undefined when no run here reported one (use the transcript's). */
+  tasks?: PlanTask[] | null;
 }
 
 const EMPTY: LiveChat = { items: [], run: null, doneCount: 0 };
@@ -45,7 +53,35 @@ const runToChat = new Map<string, string>();
 const early = new Map<string, ProviderEvent[]>();
 const listeners = new Set<() => void>();
 /** New chats (key "new:N") until their tool reports the chat id */
-const pending = new Map<string, { tool: ChatTool; folder: string | null; title: string; mode: PermissionMode }>();
+const pending = new Map<
+  string,
+  {
+    tool: ChatTool;
+    model: string;
+    source: LocalSourceId | null;
+    folder: string | null;
+    title: string;
+    mode: PermissionMode;
+  }
+>();
+/** Model switches (by runId) waiting for the newly spawned CLI session's `started` event (T-046). */
+const pendingSwitches = new Map<
+  string,
+  {
+    oldKey: string;
+    activeTool: ChatTool;
+    activeModel: string;
+    activeSource: LocalSourceId | null;
+    activeVia: string | null;
+    threadId: string;
+    title: string;
+    folder: string | null;
+    mode: PermissionMode;
+    onAdopted: (c: ChatSummary) => void;
+  }
+>();
+/** Switched runs (by runId) whose old chat key stays busy until the run ends (T-046). */
+const switchedFrom = new Map<string, string>();
 const newChatListeners = new Set<(oldKey: string, c: ChatSummary) => void>();
 let nextNew = 0;
 /** Chats whose Stop was pressed before their run id came back */
@@ -72,6 +108,8 @@ function apply(key: string, ev: ProviderEvent) {
         return { ...c, items: [...items, { kind: "tool", tool: ev.tool, detail: ev.detail }] };
       case "refused":
         return { ...c, items: [...items, { kind: "refused", tool: ev.tool, detail: ev.detail }] };
+      case "tasks":
+        return { ...c, tasks: ev.tasks };
       case "usage":
         if (run) run.outputTokens = Math.max(run.outputTokens, ev.output_tokens);
         return { ...c, run };
@@ -99,6 +137,8 @@ function adopt(runId: string, oldKey: string, sessionId: string): string {
     folder: meta.folder,
     updatedMs: Date.now(),
     isNew: true,
+    pendingModel: meta.model,
+    pendingSource: meta.source,
   };
   const key = chatKey(chat);
   chats.set(key, chats.get(oldKey) ?? EMPTY);
@@ -114,9 +154,51 @@ function adopt(runId: string, oldKey: string, sessionId: string): string {
 function onEvent({ runId, event }: ChatEvent) {
   let key = runToChat.get(runId);
   if (key && event.kind === "started" && key.startsWith("new:")) key = adopt(runId, key, event.session_id);
+  if (event.kind === "started" && pendingSwitches.has(runId)) {
+    const ps = pendingSwitches.get(runId)!;
+    pendingSwitches.delete(runId);
+    const newId = event.session_id;
+    if (newId) {
+      const newKey = chatKey({ tool: ps.activeTool, id: newId });
+      if (newKey !== ps.oldKey) {
+        const old = chats.get(ps.oldKey);
+        chats.set(newKey, {
+          items: old?.lastPrompt ? [{ kind: "user", text: old.lastPrompt }] : [],
+          run: old?.run ?? null,
+          doneCount: 0,
+          lastPrompt: old?.lastPrompt,
+        });
+        // Keep the old chat marked busy until the run ends, so it can't take a second send.
+        switchedFrom.set(runId, ps.oldKey);
+        runToChat.set(runId, newKey);
+        if (stopWhenStarted.delete(ps.oldKey)) stopWhenStarted.add(newKey);
+        key = newKey;
+      }
+      saveMode({ tool: ps.activeTool, id: newId }, ps.mode);
+      listeners.forEach((l) => l());
+      ps.onAdopted({
+        tool: ps.activeTool,
+        id: newId,
+        title: ps.title,
+        folder: ps.folder,
+        thread: ps.threadId,
+        updatedMs: Date.now(),
+        isNew: newKey !== ps.oldKey,
+        pendingModel: ps.activeModel,
+        pendingSource: ps.activeSource,
+        via: ps.activeVia ?? undefined,
+      });
+    }
+  }
   if (key) apply(key, event);
   else early.set(runId, [...(early.get(runId) ?? []), event]);
   if (event.kind === "done" || event.kind === "failed" || event.kind === "cancelled") {
+    pendingSwitches.delete(runId);
+    const from = switchedFrom.get(runId);
+    if (from) {
+      switchedFrom.delete(runId);
+      update(from, (c) => ({ ...c, run: null, doneCount: event.kind === "done" ? c.doneCount + 1 : c.doneCount }));
+    }
     if (key) {
       runToChat.delete(runId);
       if (key.startsWith("new:")) pending.delete(key);
@@ -139,11 +221,12 @@ export function startNewChat(
   const key = `new:${++nextNew}`;
   const title = prompt.trim().split(/\s+/).join(" ").slice(0, 60);
   if (local) tool = local.engine === "plain" ? "hub" : "claudeCode";
-  pending.set(key, { tool, folder, title, mode });
+  pending.set(key, { tool, model, source: local?.source ?? null, folder, title, mode });
   update(key, () => ({
     items: [{ kind: "user", text: prompt }],
     run: { id: "", startedAt: Date.now(), outputTokens: 0 },
     doneCount: 0,
+    lastPrompt: prompt,
   }));
   void (async () => {
     try {
@@ -190,6 +273,8 @@ export async function sendMessage(chat: ChatRef, prompt: string, mode: Permissio
     ...c,
     items: [...c.items, { kind: "user", text: prompt }],
     run: { id: "", startedAt: Date.now(), outputTokens: 0 },
+    tasks: null,
+    lastPrompt: prompt,
   }));
   try {
     listening ??= api.onChatEvent(onEvent).catch((e) => {
@@ -208,6 +293,105 @@ export async function sendMessage(chat: ChatRef, prompt: string, mode: Permissio
     stopWhenStarted.delete(key);
     apply(key, { kind: "failed", error: typeof e === "string" ? e : "The message couldn't be sent." });
   }
+}
+
+/** Switches an open chat to another model/provider and sends `prompt` (T-046). Called by ChatView.
+ * `onFailed` runs only when the switch request itself fails, so the view can restore the user's choice. */
+export function switchChat(
+  chat: ChatRef & { title?: string; folder?: string | null },
+  target: SwitchTarget,
+  carry: SwitchCarry,
+  prompt: string,
+  mode: PermissionMode,
+  onAdopted: (c: ChatSummary) => void,
+  onAfterSwitch?: () => void,
+  resetContext = false,
+  onFailed?: () => void,
+): string {
+  const oldKey = chatKey(chat);
+  const title = chat.title ?? prompt.trim().split(/\s+/).join(" ").slice(0, 60);
+  const folder = chat.folder ?? null;
+  update(oldKey, (c) => ({
+    ...c,
+    items: [...c.items, { kind: "user", text: prompt }],
+    run: { id: "", startedAt: Date.now(), outputTokens: 0 },
+    tasks: null,
+    lastPrompt: prompt,
+  }));
+  void (async () => {
+    let result: Awaited<ReturnType<typeof api.switchChatModel>>;
+    try {
+      listening ??= api.onChatEvent(onEvent).catch((e) => {
+        listening = null;
+        throw e;
+      });
+      await listening;
+      result = await api.switchChatModel(chat.tool, chat.id, target, carry, prompt, mode, resetContext);
+    } catch (e) {
+      stopWhenStarted.delete(oldKey);
+      apply(oldKey, { kind: "failed", error: typeof e === "string" ? e : "Couldn't switch model." });
+      onFailed?.();
+      return;
+    }
+    try {
+      onAfterSwitch?.();
+      let activeKey = oldKey;
+      if (result.activeId) {
+        const nextKey = chatKey({ tool: result.activeTool, id: result.activeId });
+        const switchedSession = nextKey !== oldKey;
+        if (switchedSession) {
+          const old = chats.get(oldKey);
+          chats.set(nextKey, {
+            items: [{ kind: "user", text: prompt }],
+            run: old?.run ?? null,
+            doneCount: 0,
+            lastPrompt: prompt,
+          });
+          switchedFrom.set(result.runId, oldKey);
+          if (stopWhenStarted.delete(oldKey)) stopWhenStarted.add(nextKey);
+          activeKey = nextKey;
+        }
+        runToChat.set(result.runId, activeKey);
+        update(activeKey, (c) => ({ ...c, run: c.run && { ...c.run, id: result.runId } }));
+        saveMode({ tool: result.activeTool, id: result.activeId }, mode);
+        onAdopted({
+          tool: result.activeTool,
+          id: result.activeId,
+          title,
+          folder,
+          thread: result.threadId,
+          updatedMs: Date.now(),
+          isNew: switchedSession,
+          pendingModel: target.model,
+          pendingSource: target.source,
+          via: result.activeVia ?? undefined,
+        });
+      } else {
+        pendingSwitches.set(result.runId, {
+          oldKey,
+          activeTool: result.activeTool,
+          activeModel: target.model,
+          activeSource: target.source,
+          activeVia: result.activeVia,
+          threadId: result.threadId,
+          title,
+          folder,
+          mode,
+          onAdopted,
+        });
+        runToChat.set(result.runId, oldKey);
+        update(oldKey, (c) => ({ ...c, run: c.run && { ...c.run, id: result.runId } }));
+      }
+      if (stopWhenStarted.delete(activeKey)) void api.cancelChatRun(result.runId);
+      const waiting = early.get(result.runId) ?? [];
+      early.delete(result.runId);
+      for (const ev of waiting) onEvent({ runId: result.runId, event: ev });
+    } catch (e) {
+      // The switch itself worked; a failure here is in the follow-up bookkeeping, not the switch.
+      console.error("Model switch follow-up failed", e);
+    }
+  })();
+  return oldKey;
 }
 
 /** Stops the chat's running reply, if any. Takes a chat or a temporary new-chat key. */
@@ -255,7 +439,7 @@ export function savedMode(chat: ChatRef): PermissionMode {
   try {
     const all = JSON.parse(localStorage.getItem(MODE_KEY) ?? "{}") as Record<string, PermissionMode>;
     const m = all[chatKey(chat)];
-    return m === "ask" || m === "plan" || m === "acceptEdits" ? m : "acceptEdits";
+    return m === "ask" || m === "plan" || m === "acceptEdits" || m === "fullAccess" ? m : "acceptEdits";
   } catch {
     return "acceptEdits";
   }

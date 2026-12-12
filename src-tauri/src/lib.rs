@@ -25,6 +25,10 @@ pub fn run() {
             let roots = extensions::roots::Roots::from_env().ok_or("USERPROFILE is not set")?;
             let data_dir = app.path().app_data_dir()?;
             app.manage(chats::ChatsState::new(roots.clone(), &data_dir));
+            // Read Claude Code's default tools once, so chats can add its task tools (T-048).
+            if let Some(exe) = chats::runs::find_claude(&roots.home) {
+                std::thread::spawn(move || providers::claude_cli::probe_default_tools(exe));
+            }
             app.manage(chats::runs::ChatRuns::default());
             app.manage(extensions::ExtensionsState::new(
                 roots.clone(),
@@ -113,6 +117,10 @@ pub fn run() {
             chats::runs::cancel_chat_run,
             chats::runs::start_chat,
             chats::runs::list_models,
+            chats::runs::get_chat_handoff,
+            chats::runs::get_chat_context,
+            chats::runs::refresh_chat_handoff,
+            chats::runs::switch_chat_model,
             store::list_rosters,
             store::save_roster,
             store::delete_roster,
@@ -134,6 +142,7 @@ pub fn run() {
             system::model_memory_need,
             system::ollama_loaded,
             system::ollama_set_loaded,
+            system::unload_other_local_models,
             providers::strata_runtime::strata_models,
             providers::strata_runtime::strata_runs,
             providers::strata_runtime::strata_load,

@@ -166,6 +166,7 @@ impl ClaudeScanner {
                         .unwrap_or_else(|| "Untitled chat".into()),
                     folder: entry.cwd.clone(),
                     updated_ms: entry.updated_ms,
+                    thread: None,
                 });
             }
         }
@@ -308,7 +309,8 @@ fn read_head(file: &mut File, entry: &mut Entry) -> std::io::Result<()> {
             entry.cwd = line.cwd.clone().filter(|c| !c.is_empty());
         }
         if entry.prompt.is_none() {
-            entry.prompt = prompt_text(&line).map(|t| shorten(&t, TITLE_CHARS));
+            entry.prompt = prompt_text(&line)
+                .map(|t| shorten(super::handoff::strip_seeded_prompt(&t), TITLE_CHARS));
         }
         if entry.cwd.is_some() && entry.prompt.is_some() {
             break;
@@ -448,9 +450,33 @@ pub fn shorten(text: &str, max: usize) -> String {
 /// step names, newest `TRANSCRIPT_KEEP` kept. Lines that aren't user or assistant turns are
 /// skipped before parsing. Returns (messages, truncated).
 pub fn read_transcript(path: &Path) -> std::io::Result<(Vec<Message>, bool)> {
+    let (messages, truncated, _) = read_transcript_with_model(path)?;
+    Ok((messages, truncated))
+}
+
+/// Like `read_transcript`, also returning the last `message.model` seen in assistant turns.
+/// Called by `ChatsState::transcript` and `runs::switch_chat_model` (T-046).
+pub fn read_transcript_with_model(
+    path: &Path,
+) -> std::io::Result<(Vec<Message>, bool, Option<String>)> {
+    read_transcript_inner(path, Some(TRANSCRIPT_KEEP))
+}
+
+/// Reads every message in a session file without `TRANSCRIPT_KEEP` truncation, plus the last
+/// `message.model`. Called when stitching segments or computing switch handoffs (T-046).
+pub fn read_transcript_full(path: &Path) -> std::io::Result<(Vec<Message>, Option<String>)> {
+    let (messages, _, model) = read_transcript_inner(path, None)?;
+    Ok((messages, model))
+}
+
+fn read_transcript_inner(
+    path: &Path,
+    keep: Option<usize>,
+) -> std::io::Result<(Vec<Message>, bool, Option<String>)> {
     let mut reader = BufReader::new(File::open(path)?);
     let mut out: VecDeque<Message> = VecDeque::new();
     let mut truncated = false;
+    let mut last_model: Option<String> = None;
     let mut buf = Vec::new();
     let mut push = |out: &mut VecDeque<Message>, msg: Message| {
         // Claude Code logs each assistant content block as its own line: join the text.
@@ -462,7 +488,9 @@ pub fn read_transcript(path: &Path) -> std::io::Result<(Vec<Message>, bool)> {
             return;
         }
         out.push_back(msg);
-        if out.len() > TRANSCRIPT_KEEP {
+        if let Some(limit) = keep
+            && out.len() > limit
+        {
             out.pop_front();
             truncated = true;
         }
@@ -489,16 +517,20 @@ pub fn read_transcript(path: &Path) -> std::io::Result<(Vec<Message>, bool)> {
         match line.kind.as_deref() {
             Some("user") => {
                 if let Some(text) = prompt_text(&line) {
-                    push(
-                        &mut out,
-                        Message {
-                            role: Role::User,
-                            text,
-                        },
-                    );
+                    push(&mut out, Message::new(Role::User, text));
                 }
             }
             Some("assistant") => {
+                if let Some(m) = line
+                    .message
+                    .as_ref()
+                    .and_then(|m| m.get("model"))
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    last_model = Some(m.to_string());
+                }
                 let Some(Value::Array(parts)) =
                     line.message.as_ref().and_then(|m| m.get("content"))
                 else {
@@ -510,24 +542,12 @@ pub fn read_transcript(path: &Path) -> std::io::Result<(Vec<Message>, bool)> {
                             if let Some(t) = part.get("text").and_then(Value::as_str)
                                 && !t.trim().is_empty()
                             {
-                                push(
-                                    &mut out,
-                                    Message {
-                                        role: Role::Assistant,
-                                        text: t.trim().to_string(),
-                                    },
-                                );
+                                push(&mut out, Message::new(Role::Assistant, t.trim()));
                             }
                         }
                         Some("tool_use") => {
                             let name = part.get("name").and_then(Value::as_str).unwrap_or("tool");
-                            push(
-                                &mut out,
-                                Message {
-                                    role: Role::Tool,
-                                    text: name.to_string(),
-                                },
-                            );
+                            push(&mut out, Message::new(Role::Tool, name));
                         }
                         _ => {}
                     }
@@ -536,5 +556,159 @@ pub fn read_transcript(path: &Path) -> std::io::Result<(Vec<Message>, bool)> {
             _ => {}
         }
     }
-    Ok((out.into(), truncated))
+    Ok((out.into(), truncated, last_model))
+}
+
+/// Last assistant turn's token usage read from a Claude Code JSONL file (T-046).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SessionUsage {
+    pub input_tokens: u64,
+    pub cache_creation_tokens: u64,
+    pub cache_read_tokens: u64,
+    pub output_tokens: u64,
+}
+
+impl SessionUsage {
+    /// Total tokens in the model's context window on that turn.
+    pub fn total_context(self) -> u64 {
+        self.input_tokens + self.cache_creation_tokens + self.cache_read_tokens + self.output_tokens
+    }
+}
+
+fn parse_assistant_usage(raw: &[u8]) -> Option<SessionUsage> {
+    if !contains(raw, b"\"type\":\"assistant\"") {
+        return None;
+    }
+    let line: Line = serde_json::from_slice(raw).ok()?;
+    if line.is_meta || line.is_sidechain || line.kind.as_deref() != Some("assistant") {
+        return None;
+    }
+    let u = line.message.as_ref()?.get("usage")?;
+    let usage = SessionUsage {
+        input_tokens: u["input_tokens"].as_u64().unwrap_or(0),
+        cache_creation_tokens: u["cache_creation_input_tokens"].as_u64().unwrap_or(0),
+        cache_read_tokens: u["cache_read_input_tokens"].as_u64().unwrap_or(0),
+        output_tokens: u["output_tokens"].as_u64().unwrap_or(0),
+    };
+    (usage.total_context() > 0).then_some(usage)
+}
+
+/// Reads the last non-sidechain assistant turn's token usage from a Claude Code session JSONL
+/// (tail 256 KB first, falling back to a scan of the last 4 MB that skips lines over 1 MB).
+pub fn read_last_turn_usage(path: &Path) -> Option<SessionUsage> {
+    const USAGE_TAIL_BYTES: u64 = 256 * 1024;
+    let mut file = File::open(path).ok()?;
+    let len = file.metadata().ok()?.len();
+    let start = len.saturating_sub(USAGE_TAIL_BYTES);
+    file.seek(SeekFrom::Start(start)).ok()?;
+    let mut buf = Vec::new();
+    Read::by_ref(&mut file)
+        .take(USAGE_TAIL_BYTES)
+        .read_to_end(&mut buf)
+        .ok()?;
+    let mut lines = buf.split(|b| *b == b'\n');
+    if start > 0 {
+        lines.next();
+    }
+    let mut last = None;
+    for raw in lines {
+        if let Some(u) = parse_assistant_usage(raw) {
+            last = Some(u);
+        }
+    }
+    if last.is_some() || start == 0 {
+        return last;
+    }
+
+    // Fallback: scan only the last 4 MB, skipping any line over 1 MB (huge tool results).
+    const SCAN_BYTES: u64 = 4 * 1024 * 1024;
+    const MAX_LINE: u64 = 1024 * 1024;
+    let scan_start = len.saturating_sub(SCAN_BYTES);
+    file.seek(SeekFrom::Start(scan_start)).ok()?;
+    let mut reader = BufReader::new(file);
+    let mut line_buf = Vec::new();
+    if scan_start > 0 {
+        // Drop the partial first line.
+        let _ = reader.read_until(b'\n', &mut line_buf);
+        line_buf.clear();
+    }
+    loop {
+        line_buf.clear();
+        let Ok(n) = Read::by_ref(&mut reader)
+            .take(MAX_LINE)
+            .read_until(b'\n', &mut line_buf)
+        else {
+            break;
+        };
+        if n == 0 {
+            break;
+        }
+        if line_buf.last() != Some(&b'\n') && n as u64 >= MAX_LINE {
+            // Over-long line: discard the rest of it without buffering.
+            loop {
+                let Ok(buf) = reader.fill_buf() else {
+                    return last;
+                };
+                if buf.is_empty() {
+                    return last;
+                }
+                match buf.iter().position(|b| *b == b'\n') {
+                    Some(i) => {
+                        reader.consume(i + 1);
+                        break;
+                    }
+                    None => {
+                        let l = buf.len();
+                        reader.consume(l);
+                    }
+                }
+            }
+            continue;
+        }
+        if let Some(u) = parse_assistant_usage(&line_buf) {
+            last = Some(u);
+        }
+    }
+    last
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn read_last_turn_usage_prefers_last_non_sidechain_assistant() {
+        let dir = std::env::temp_dir().join(format!(
+            "hub-claude-usage-{}",
+            std::time::SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("sess.jsonl");
+        let content = concat!(
+            r#"{"type":"user","message":{"role":"user","content":"hi"}}"#,
+            "\n",
+            r#"{"type":"assistant","message":{"role":"assistant","usage":{"input_tokens":100,"cache_creation_input_tokens":50,"cache_read_input_tokens":200,"output_tokens":30}}}"#,
+            "\n",
+            r#"{"type":"assistant","message":{"role":"assistant","usage":{"input_tokens":120,"cache_creation_input_tokens":10,"cache_read_input_tokens":500,"output_tokens":40}}}"#,
+            "\n",
+            r#"{"type":"assistant","isSidechain":true,"message":{"role":"assistant","usage":{"input_tokens":999,"output_tokens":999}}}"#,
+            "\n"
+        );
+        std::fs::write(&file, content).unwrap();
+        let u = read_last_turn_usage(&file).unwrap();
+        assert_eq!(
+            u,
+            SessionUsage {
+                input_tokens: 120,
+                cache_creation_tokens: 10,
+                cache_read_tokens: 500,
+                output_tokens: 40,
+            }
+        );
+        assert_eq!(u.total_context(), 670);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

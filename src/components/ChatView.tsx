@@ -1,6 +1,21 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../chats/client";
-import type { ChatSummary, LocalSourceId, PermissionMode, Transcript } from "../chats/api";
+import {
+  chatKey,
+  type ChatContextInfo,
+  type ChatSummary,
+  type ChatTool,
+  type Effort,
+  type Engine,
+  type HandoffInfo,
+  type LocalSourceId,
+  type ModelFamily,
+  type PermissionMode,
+  type SwitchCarry,
+  type SwitchTarget,
+  type Transcript,
+} from "../chats/api";
+import { isQuotaError, pickBestFallback, quotaForTarget } from "../chats/quotaHelper";
 import { TOOL_NAME } from "../chats/ProjectsTree";
 import {
   clearItems,
@@ -10,24 +25,50 @@ import {
   sendMessage,
   startNewChat,
   stopReply,
+  switchChat,
   useLiveChat,
   type LiveItem,
 } from "../chats/liveRuns";
-import { FolderPicker, NewChatControls, useNewChatPicks } from "./NewChatControls";
-import { localModelOf, type LocalModel } from "./ThisComputerCard";
+import {
+  EngineMenu,
+  FolderPicker,
+  ModelMenu,
+  NewChatControls,
+  ThinkingMenu,
+  fitEffort,
+  localStale,
+  sameModelId,
+  useNewChatPicks,
+} from "./NewChatControls";
+import { ON_THIS_PC, localModelOf, type LocalModel } from "./ThisComputerCard";
+import { ChatContextDialog, type ChatContextPanelState } from "./ChatContextCard";
+import { api as settingsApi } from "../settings/client";
+import type { AppSettings } from "../settings/api";
 import { api as strataApi } from "../strata/client";
 import { api as systemApi } from "../system/client";
-import { openStrataLoad, setOllamaLoaded } from "../system/localLoad";
+import { openStrataLoad, setOllamaLoaded, unloadOtherLocalModels } from "../system/localLoad";
+import {
+  cancelQueued,
+  queueSend,
+  retryQueued,
+  takeQueuedText,
+  useQueuedSend,
+  type QueuedSend,
+} from "../chats/queuedSend";
+import { api as usageApi } from "../usage/client";
+import type { ProviderQuota } from "../usage/api";
 import { HomeOverview } from "../home/HomeOverview";
 import ChatJobCard from "../jobs/ChatJobCard";
 import StartJobDialog, { type RosterPresetOption } from "../jobs/StartJobDialog";
 import { api as jobsApi } from "../jobs/client";
 import type { Job } from "../jobs/api";
+import { ChatTasks } from "./ChatTasks";
 import { formatTokens } from "../lib/format";
-import { toTimestampMs } from "../lib/time";
+import { formatAge, toTimestampMs } from "../lib/time";
 import {
   Badge,
   Button,
+  Callout,
   Dialog,
   Icon,
   Markdown,
@@ -35,7 +76,10 @@ import {
   MenuButton,
   MenuItem,
   MenuNote,
+  MenuSeparator,
   ProviderMark,
+  Segmented,
+  useMenuClose,
   type IconName,
 } from "../ui";
 
@@ -43,6 +87,7 @@ const MODES: { mode: PermissionMode; label: string; hint: string }[] = [
   { mode: "ask", label: "Ask first", hint: "Edits and commands are refused and listed" },
   { mode: "acceptEdits", label: "Accept edits", hint: "File edits yes, risky commands refused" },
   { mode: "plan", label: "Plan only", hint: "Reads and plans, changes nothing" },
+  { mode: "fullAccess", label: "Full access", hint: "Edits and runs any command without asking" },
 ];
 
 // Main chat screen from DESIGN.md "Chat (home)". With `chat` set it shows an imported chat's
@@ -61,6 +106,8 @@ export default function ChatView({
   onOpenJob,
   onJobStarted,
   onPickedLocal,
+  onChatContextChange,
+  settingsVersion = 0,
 }: {
   chat: ChatSummary | null;
   defaultFolder: string | null;
@@ -70,9 +117,13 @@ export default function ChatView({
   projectFolders?: string[];
   onOpenJob?: (jobId: string, startedJob?: Job) => void;
   onJobStarted?: (startedJob: Job) => void;
-  /** The new-chat picker's Local · API model, for the context panel's "This computer" card
-   * (T-039); null when another kind of model is picked or an existing chat is open. */
+  /** The new-chat picker's or pending switch's Local · API model, for the context panel's
+   * "This computer" card (T-039, T-046); null when another kind of model is active. */
   onPickedLocal?: (local: { source: LocalSourceId; model: string } | null) => void;
+  /** Live context window breakdown & actions for the active chat, shown in ContextPanel (T-046). */
+  onChatContextChange?: (state: ChatContextPanelState | null) => void;
+  /** Incremented by App when Settings closes so ChatView reloads switching/quota settings. */
+  settingsVersion?: number;
 }) {
   const [transcript, setTranscript] = useState<Transcript | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -88,16 +139,31 @@ export default function ChatView({
   const [copyError, setCopyError] = useState<string | null>(null);
   const [cancellingJobIds, setCancellingJobIds] = useState<Set<string>>(() => new Set());
   const [jobActionError, setJobActionError] = useState<string | null>(null);
-  const activeChatKeyRef = useRef<string | null>(null);
-  activeChatKeyRef.current = chat ? `${chat.tool}:${chat.id}` : null;
-  const newChat = useNewChatPicks(defaultFolder);
-  // T-039: the picker's Local · API model goes up to App for the context panel. A chat the
-  // hub just started (`isNew`) has no sidebar tag yet, so its picks still stand for it.
-  const pickedSource = !chat || chat.isNew ? newChat.picks.source : null;
-  const pickedModel = pickedSource && newChat.family ? newChat.picks.model : null;
+  // T-046: model switching, handoff preview, and quota callouts in open chats.
+  const [appSettings, setAppSettings] = useState<AppSettings | null>(null);
+  const [quotas, setQuotas] = useState<ProviderQuota[]>([]);
+  const [pendingSwitch, setPendingSwitch] = useState<SwitchTarget | null>(null);
+  const [switchCarry, setSwitchCarry] = useState<SwitchCarry>("handoff");
+  const [handoffInfo, setHandoffInfo] = useState<HandoffInfo | null>(null);
+  const [viewHandoff, setViewHandoff] = useState<{ text: string; tokens?: number } | null>(null);
+  const [dismissedWarnKey, setDismissedWarnKey] = useState<string | null>(null);
+  const [contextInfo, setContextInfo] = useState<ChatContextInfo | null>(null);
+  const [contextDialogOpen, setContextDialogOpen] = useState(false);
+  const [contextRefreshing, setContextRefreshing] = useState(false);
+  const [contextRefreshTick, setContextRefreshTick] = useState(0);
+  const [contextBusy, setContextBusy] = useState<"reset" | "compact" | null>(null);
+  const modelButtonRef = useRef<HTMLButtonElement | null>(null);
+  const aliveRef = useRef(true);
   useEffect(() => {
-    onPickedLocal?.(pickedSource && pickedModel ? { source: pickedSource, model: pickedModel } : null);
-  }, [onPickedLocal, pickedSource, pickedModel]);
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+    };
+  }, []);
+  const activeChatKeyRef = useRef<string | null>(null);
+  const currentChatKey = chat ? chatKey(chat) : null;
+  activeChatKeyRef.current = currentChatKey;
+  const newChat = useNewChatPicks(defaultFolder);
   const live = useLiveChat(chat ?? pendingKey);
   const running = live.run !== null;
   // A chat the hub just started isn't in the index until its first reply finishes.
@@ -108,37 +174,129 @@ export default function ChatView({
     ? jobs.filter((j) => j.chatId === chat.id).sort((a, b) => toTimestampMs(a.createdAt) - toTimestampMs(b.createdAt))
     : [];
 
+  const chatViaLocal = localModelOf(chat?.via);
+  const activeSource: LocalSourceId | null = chat
+    ? (transcript?.source ?? chatViaLocal?.source ?? chat.pendingSource ?? null)
+    : null;
+  const activeModel = chat ? (transcript?.model ?? chatViaLocal?.model ?? chat.pendingModel ?? "") : "";
+  const activeModelLabel = chat
+    ? (transcript?.modelLabel ?? chat.via ?? chat.pendingModel ?? TOOL_NAME[chat.tool])
+    : "";
+
+  // T-039 / T-046: report the active/pending Local · API model to App for "This computer".
+  const pickedSource = !chat ? newChat.picks.source : null;
+  const pickedModel = pickedSource && newChat.family ? newChat.picks.model : null;
+  const effectiveLocalSource = !chat ? pickedSource : pendingSwitch ? pendingSwitch.source : activeSource;
+  const effectiveLocalModel = !chat ? pickedModel : pendingSwitch ? pendingSwitch.model : activeModel;
+  useEffect(() => {
+    onPickedLocal?.(
+      effectiveLocalSource && effectiveLocalModel ? { source: effectiveLocalSource, model: effectiveLocalModel } : null,
+    );
+  }, [onPickedLocal, effectiveLocalSource, effectiveLocalModel]);
+
+  useEffect(() => {
+    let alive = true;
+    settingsApi
+      .getSettings()
+      .then((s) => alive && setAppSettings(s))
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [settingsVersion]);
+
+  useEffect(() => {
+    if (appSettings && !pendingSwitch) {
+      setSwitchCarry(appSettings.switchCarry);
+    }
+  }, [appSettings, pendingSwitch]);
+
+  useEffect(() => {
+    if (running) return;
+    let alive = true;
+    usageApi
+      .getProviderQuotas()
+      .then((q) => alive && setQuotas(q))
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [currentChatKey, live.doneCount, running]);
+
+  useEffect(() => {
+    if (!chat || waitingForNew) {
+      setContextInfo(null);
+      setContextRefreshing(false);
+      return;
+    }
+    let alive = true;
+    api
+      .getChatContext(chat.tool, chat.id)
+      .then((info) => alive && setContextInfo(info))
+      .catch(() => alive && setContextInfo(null))
+      .finally(() => alive && setContextRefreshing(false));
+    return () => {
+      alive = false;
+    };
+  }, [chat, waitingForNew, live.doneCount, running, contextRefreshTick]);
+
+  useEffect(() => {
+    if (!chat || waitingForNew) {
+      setHandoffInfo(null);
+      return;
+    }
+    let alive = true;
+    api
+      .getChatHandoff(chat.tool, chat.id, pendingSwitch)
+      .then((info) => alive && setHandoffInfo(info))
+      .catch(() => alive && setHandoffInfo(null));
+    return () => {
+      alive = false;
+    };
+  }, [chat, waitingForNew, live.doneCount, pendingSwitch]);
+
   // Loads the history on open, and again after a Claude Code reply finishes (the session
   // file then holds it). A loaded Claude Code history replaces the live copy unless a reply
   // is still running. Antigravity history is decoded too (T-024), so the same goes for it
   // whenever its file could be read.
   // `live` is this chat's state, so doneCount changes only when this chat's reply ends.
+  const chatTool = chat?.tool ?? null;
+  const chatId = chat?.id ?? null;
+  const runningRef = useRef(running);
+  runningRef.current = running;
+  // Last live item's kind, read by the transcript effect without re-running it.
+  const lastLiveKindRef = useRef<string | undefined>(undefined);
+  lastLiveKindRef.current = live.items[live.items.length - 1]?.kind;
   useEffect(() => {
-    if (!chat) {
+    if (!chatTool || !chatId) {
       setTranscript(null);
       return;
     }
-    if (waitingForNew) return;
+    // Re-runs when `running` flips, so a run that fails or is cancelled still loads the history.
+    if (waitingForNew || runningRef.current) return;
     let alive = true;
     api
-      .loadTranscript(chat.tool, chat.id)
+      .loadTranscript(chatTool, chatId)
       .then((t) => {
         if (!alive) return;
         setTranscript(t);
         setError(null);
         // agy writes the reply to its file as it ends; clear only once the file shows it.
+        // A failed or stopped run keeps its live item: the error and quota callout stay visible.
+        const keepLive = lastLiveKindRef.current === "failed" || lastLiveKindRef.current === "stopped";
+        if (keepLive) return;
         if (
-          chat.tool === "claudeCode" ||
-          chat.tool === "hub" ||
+          chatTool === "claudeCode" ||
+          chatTool === "hub" ||
           (t.historyAvailable && t.messages[t.messages.length - 1]?.role === "assistant")
         )
-          clearItems(chat);
+          clearItems({ tool: chatTool, id: chatId });
       })
       .catch((e) => alive && setError(typeof e === "string" ? e : "Couldn't load this chat."));
     return () => {
       alive = false;
     };
-  }, [chat, live.doneCount, waitingForNew]);
+  }, [chatTool, chatId, live.doneCount, waitingForNew, running]);
 
   useEffect(() => {
     setTranscript(null);
@@ -149,10 +307,21 @@ export default function ChatView({
     setJobActionError(null);
     setCopyOpen(false);
     setCopyError(null);
+    setPendingSwitch(null);
+    setHandoffInfo(null);
+    setViewHandoff(null);
+    setDismissedWarnKey(null);
+    setContextInfo(null);
+    setContextDialogOpen(false);
+    setContextRefreshing(false);
+    setContextBusy(null);
+    setSwitchCarry(appSettings?.switchCarry ?? "handoff");
     pendingKeyRef.current = null;
     setPendingKey(null);
     if (chat) setMode(savedMode(chat));
-  }, [chat]);
+    // Only reset per-chat UI state when switching to a different chat key.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentChatKey]);
 
   useEffect(
     () =>
@@ -197,62 +366,491 @@ export default function ChatView({
    * load). Strata: if it isn't serving, open its Load form and keep the message; false means
    * don't send yet.
    */
-  const readyToSend = async (local: LocalModel | null): Promise<boolean> => {
+  /** True when `local` can take a message now; "queue" for a Strata model that isn't serving yet
+   * (T-047): the message waits in the chat while it loads, and the Load form opens unless a load
+   * of that model is already under way. */
+  const readyToSend = async (local: LocalModel | null, isStale: () => boolean): Promise<boolean | "queue"> => {
     if (local?.source === "strata") {
       // If the runs can't be read, send anyway: start_chat refuses a model Strata isn't serving.
       const runs = await strataApi.strataRuns().catch(() => null);
+      if (isStale()) return false;
       if (!runs || runs.some((r) => r.id === local.model && r.state === "ready")) return true;
-      openStrataLoad(local.model);
-      setNote("Load the model first. Your message stays here; send it once the model is loaded.");
-      return false;
+      const loading = runs.some((r) => r.id === local.model && (r.state === "preparing" || r.state === "starting"));
+      if (!loading) openStrataLoad(local.model);
+      return "queue";
     }
     if (local?.source === "ollama") {
       const loaded = await systemApi.ollamaLoaded(local.model).catch(() => null);
+      if (isStale()) return false;
       if (loaded === false) {
         const model = local.model;
-        void setOllamaLoaded(model, true).catch((e: unknown) =>
-          setNote(`Ollama couldn't load ${model}: ${e instanceof Error ? e.message : String(e)}`),
-        );
+        void setOllamaLoaded(model, true).catch((e: unknown) => {
+          if (!isStale()) setNote(`Ollama couldn't load ${model}: ${e instanceof Error ? e.message : String(e)}`);
+        });
       }
     }
-    return true;
+    return !isStale();
   };
 
-  // Set while Send checks the model, so a second Enter can't send the same message twice.
-  const sendingRef = useRef(false);
-  /** Sends `text` once the model is ready; clears the box only if it still holds that text. */
-  const sendChecked = async (local: LocalModel | null, go: (text: string) => void) => {
-    if (sendingRef.current) return;
-    sendingRef.current = true;
-    const text = draft;
+  // Keyed per chat (null for new chat, undefined when idle) so a stalled unload can't leak across chats.
+  const sendingKeyRef = useRef<string | null | undefined>(undefined);
+  const sendSeqRef = useRef(0);
+  // One message waiting for its Strata model to load (T-047). `key` is the chat it belongs to
+  // (null for a new chat); `go` is the send it runs once the model is ready.
+  const queued = useQueuedSend();
+  const queuedHere = queued !== null && queued.key === currentChatKey;
+  // Only a message still waiting blocks another send; a "Not sent" one doesn't.
+  const waitingHere = queuedHere && !queued.failed;
+  /** Sends `text` once the model is ready; optionally clears the draft only if unchanged. */
+  const sendTextChecked = async (
+    text: string,
+    local: LocalModel | null,
+    clearDraft: boolean,
+    go: (t: string) => void,
+    unloadOthers = false,
+  ) => {
+    const expectedChatKey = activeChatKeyRef.current;
+    if (sendingKeyRef.current === expectedChatKey) return;
+    sendingKeyRef.current = expectedChatKey;
+    const seq = ++sendSeqRef.current;
+    const isStale = () =>
+      !aliveRef.current || activeChatKeyRef.current !== expectedChatKey || sendSeqRef.current !== seq;
     try {
-      if (!(await readyToSend(local))) return;
+      if (unloadOthers && local) {
+        const timer = window.setTimeout(() => {
+          if (!isStale()) setNote("Unloading previous local model…");
+        }, 150);
+        // A Strata model that hasn't stopped yet fails the unload: don't load a second model beside it.
+        let unloadError: string | null = null;
+        try {
+          await unloadOtherLocalModels(local).catch((e: unknown) => {
+            unloadError = e instanceof Error ? e.message : String(e);
+          });
+        } finally {
+          clearTimeout(timer);
+        }
+        if (isStale()) return;
+        if (unloadError) {
+          setNote(unloadError);
+          return;
+        }
+      }
+      const ready = await readyToSend(local, isStale);
+      if (isStale()) return;
+      if (ready === "queue" && local) {
+        setNote(null);
+        queueSend({ key: expectedChatKey, text, model: local.model, go });
+        if (clearDraft) setDraft((d) => (d === text ? "" : d));
+        return;
+      }
+      if (!ready) return;
       setNote(null);
       go(text);
-      setDraft((d) => (d === text ? "" : d));
+      if (clearDraft) setDraft((d) => (d === text ? "" : d));
     } finally {
-      sendingRef.current = false;
+      if (sendingKeyRef.current === expectedChatKey && sendSeqRef.current === seq) {
+        sendingKeyRef.current = undefined;
+      }
     }
+  };
+  const queuedActions = {
+    onOpenLoad: () => queued && openStrataLoad(queued.model),
+    onCancel: cancelQueued,
+    onRetry: retryQueued,
+    onEdit: () => {
+      const text = takeQueuedText();
+      if (text) setDraft((d) => (d ? `${text}\n\n${d}` : text));
+    },
+  };
+
+  const sendChecked = (local: LocalModel | null, go: (text: string) => void, unloadOthers = false) =>
+    sendTextChecked(draft, local, true, go, unloadOthers);
+
+  const cloudUnloadAfterSwitch = (nextLocal: LocalModel | null) =>
+    !nextLocal && activeSource && ON_THIS_PC.includes(activeSource)
+      ? () => void unloadOtherLocalModels(null).catch(() => {})
+      : undefined;
+
+  const adoptSwitchedChat = (adopted: ChatSummary) => {
+    if (activeChatKeyRef.current === currentChatKey || activeChatKeyRef.current === chatKey(adopted)) {
+      onOpenChat(adopted);
+    }
+  };
+
+  /** Puts the user's chosen model (and typed text) back when a switch request failed, if still on this chat. */
+  const restoreSwitch = (target: SwitchTarget | null, text: string | null) => () => {
+    if (!aliveRef.current || activeChatKeyRef.current !== currentChatKey) return;
+    // A failed reset restores only the draft: re-picking the active model would turn the next send into a switch.
+    if (target) setPendingSwitch(target);
+    if (text) setDraft((d) => d || text);
   };
 
   const send = async () => {
     if (!chat || running || !draft.trim()) return;
-    await sendChecked(localModelOf(chat.via), (text) => void sendMessage(chat, text, mode));
+    if (waitingHere) return setNote("A message is already waiting for the model to load.");
+    if (pendingSwitch) {
+      const target = pendingSwitch;
+      const carry = switchCarry;
+      const local =
+        target.source && ON_THIS_PC.includes(target.source) ? { source: target.source, model: target.model } : null;
+      const afterSwitch = cloudUnloadAfterSwitch(local);
+      await sendChecked(
+        local,
+        (text) => {
+          setPendingSwitch(null);
+          void switchChat(
+            chat,
+            target,
+            carry,
+            text,
+            mode,
+            adoptSwitchedChat,
+            afterSwitch,
+            false,
+            restoreSwitch(target, text),
+          );
+        },
+        local !== null,
+      );
+      return;
+    }
+    const activePcLocal =
+      activeSource && ON_THIS_PC.includes(activeSource) && activeModel
+        ? { source: activeSource, model: activeModel }
+        : null;
+    await sendChecked(activePcLocal, (text) => void sendMessage(chat, text, mode), activePcLocal !== null);
   };
 
   const start = async () => {
     if (running || !draft.trim()) return;
+    if (waitingHere) return setNote("A message is already waiting for the model to load.");
     const { picks, family, effort } = newChat;
     if (!family) return setNote("Pick a model first.");
     const { source, engine } = newChat;
     const local = source && engine ? { source: source.id, engine } : null;
-    await sendChecked(source ? { source: source.id, model: picks.model } : null, (text) => {
-      const key = startNewChat(picks.tool, picks.model, local ? null : effort, picks.folder, text, mode, local);
-      pendingKeyRef.current = key;
-      setPendingKey(key);
+    const pcLocal = source && ON_THIS_PC.includes(source.id) ? { source: source.id, model: picks.model } : null;
+    await sendChecked(
+      pcLocal,
+      (text) => {
+        const key = startNewChat(picks.tool, picks.model, local ? null : effort, picks.folder, text, mode, local);
+        // A queued new chat (T-047) that sends after the user opened another chat starts in the
+        // background (it shows in the sidebar) instead of pulling them away.
+        if (activeChatKeyRef.current !== null) return;
+        pendingKeyRef.current = key;
+        setPendingKey(key);
+      },
+      pcLocal !== null,
+    );
+  };
+  const handleResetWithHandoff = async () => {
+    if (!chat || running || !contextInfo?.canReset) return;
+    const activeTool = transcript?.tool ?? chat.tool;
+    const src = activeSource;
+    const engine: Engine | null = src ? (transcript?.engine ?? (activeTool === "hub" ? "plain" : "claudeCode")) : null;
+    const fallbackModel =
+      activeTool === "antigravity"
+        ? (newChat.catalog?.antigravity[0]?.id ?? "gemini-4-hydrogen")
+        : activeTool === "claudeCode"
+          ? (newChat.catalog?.claude[0]?.id ?? "sonnet")
+          : "";
+    const model = activeModel || fallbackModel;
+    if (!model) return;
+    const agyFam =
+      activeTool === "antigravity" && !src ? newChat.catalog?.antigravity.find((f) => sameModelId(f.id, model)) : null;
+    const effort: Effort | null = agyFam
+      ? fitEffort(agyFam, transcript?.effort ?? "medium")
+      : (transcript?.effort ?? null);
+    const target: SwitchTarget = {
+      tool: src ? (engine === "plain" ? "hub" : "claudeCode") : activeTool,
+      model,
+      effort,
+      source: src,
+      engine,
+    };
+    const pcLocal = src && ON_THIS_PC.includes(src) ? { source: src, model } : null;
+    const typedDraft = draft.trim();
+    const promptText =
+      typedDraft || "Acknowledge briefly that you have the handoff context and are ready for my next message.";
+    setContextBusy("reset");
+    let started = false;
+    await sendTextChecked(
+      promptText,
+      pcLocal,
+      Boolean(typedDraft),
+      (text) => {
+        started = true;
+        setPendingSwitch(null);
+        void switchChat(
+          chat,
+          target,
+          "handoff",
+          text,
+          mode,
+          adoptSwitchedChat,
+          undefined,
+          true,
+          restoreSwitch(null, typedDraft ? text : null),
+        );
+      },
+      false,
+    );
+    if (!started && aliveRef.current) setContextBusy((b) => (b === "reset" ? null : b));
+  };
+
+  // Goes through sendTextChecked like a normal send (in-flight guard, Ollama/Strata readiness).
+  const handleCompactContext = async () => {
+    if (!chat || running || !contextInfo?.canCompact) return;
+    const local =
+      activeSource && ON_THIS_PC.includes(activeSource) && activeModel
+        ? { source: activeSource, model: activeModel }
+        : null;
+    setContextBusy("compact");
+    let started = false;
+    await sendTextChecked(
+      "/compact",
+      local,
+      false,
+      (text) => {
+        started = true;
+        void sendMessage(chat, text, mode);
+      },
+      local !== null,
+    );
+    if (!started && aliveRef.current) setContextBusy((b) => (b === "compact" ? null : b));
+  };
+
+  // Clear Reset/Compact busy label only after the initiated run actually finishes (or when chat switches).
+  const contextBusyRunningRef = useRef(false);
+  useEffect(() => {
+    if (!contextBusy) {
+      contextBusyRunningRef.current = false;
+      return;
+    }
+    if (running) {
+      contextBusyRunningRef.current = true;
+    } else if (contextBusyRunningRef.current) {
+      contextBusyRunningRef.current = false;
+      setContextBusy(null);
+    }
+  }, [contextBusy, running]);
+
+  const contextHandlersRef = useRef({
+    refresh: () => {},
+    reset: () => {},
+    compact: () => {},
+    viewHandoff: () => {},
+  });
+  contextHandlersRef.current = {
+    refresh: () => {
+      setContextRefreshing(true);
+      setContextRefreshTick((t) => t + 1);
+    },
+    reset: () => void handleResetWithHandoff(),
+    compact: () => void handleCompactContext(),
+    viewHandoff: () => {
+      if (!contextInfo) return;
+      setViewHandoff({ text: contextInfo.handoffText, tokens: contextInfo.handoffTokens });
+    },
+  };
+
+  const onChatContextRef = useRef(onChatContextChange);
+  onChatContextRef.current = onChatContextChange;
+  useEffect(() => {
+    if (!chat || !contextInfo) {
+      onChatContextRef.current?.(null);
+      return;
+    }
+    // Handlers act on the latest chat via the ref, so ignore a click from a card of another chat.
+    const forThisChat = (f: () => void) => {
+      if (activeChatKeyRef.current === chatKey(chat)) f();
+    };
+    onChatContextRef.current?.({
+      info: contextInfo,
+      running,
+      refreshing: contextRefreshing,
+      resetting: contextBusy === "reset",
+      compacting: contextBusy === "compact",
+      onRefresh: () => forThisChat(() => contextHandlersRef.current.refresh()),
+      onReset: () => forThisChat(() => contextHandlersRef.current.reset()),
+      onCompact: () => forThisChat(() => contextHandlersRef.current.compact()),
+      onViewHandoff: () => forThisChat(() => contextHandlersRef.current.viewHandoff()),
+    });
+  }, [chat, contextInfo, running, contextRefreshing, contextBusy]);
+
+  useEffect(() => () => onChatContextRef.current?.(null), []);
+
+  const contextPct =
+    contextInfo && contextInfo.windowTokens > 0
+      ? Math.min(100, (contextInfo.usedTokens / contextInfo.windowTokens) * 100)
+      : 0;
+  const contextPanelState: ChatContextPanelState | null =
+    chat && contextInfo
+      ? {
+          info: contextInfo,
+          running,
+          refreshing: contextRefreshing,
+          resetting: contextBusy === "reset",
+          compacting: contextBusy === "compact",
+          onRefresh: () => contextHandlersRef.current.refresh(),
+          onReset: () => contextHandlersRef.current.reset(),
+          onCompact: () => contextHandlersRef.current.compact(),
+          onViewHandoff: () => contextHandlersRef.current.viewHandoff(),
+        }
+      : null;
+
+  const stopKey = chat ?? pendingKey;
+
+  const currentTarget = chat ? { tool: chat.tool, model: activeModel, source: activeSource } : null;
+  const pendingSource =
+    (pendingSwitch?.source && newChat.catalog?.local.find((s) => s.id === pendingSwitch.source)) || null;
+  const pendingFamily =
+    pendingSwitch && newChat.catalog
+      ? ((pendingSwitch.source
+          ? (pendingSource?.models ?? [])
+          : pendingSwitch.tool === "claudeCode"
+            ? newChat.catalog.claudeInstalled
+              ? newChat.catalog.claude
+              : []
+            : pendingSwitch.tool === "antigravity"
+              ? newChat.catalog.antigravity
+              : []
+        ).find((f) => sameModelId(f.id, pendingSwitch.model)) ?? null)
+      : null;
+  const pendingEngine =
+    pendingSource && pendingSwitch
+      ? pendingSwitch.engine && pendingSource.engines.includes(pendingSwitch.engine)
+        ? pendingSwitch.engine
+        : (pendingSource.engines[0] ?? "plain")
+      : null;
+
+  const pickOpenModel = (tool: ChatTool, f: ModelFamily) => {
+    if (
+      currentTarget &&
+      !currentTarget.source &&
+      currentTarget.tool === tool &&
+      sameModelId(currentTarget.model, f.id) &&
+      f.efforts.length <= 1
+    ) {
+      setPendingSwitch(null);
+      return;
+    }
+    setPendingSwitch({
+      tool,
+      model: f.id,
+      effort: fitEffort(f, pendingSwitch?.effort ?? "medium"),
+      source: null,
+      engine: null,
     });
   };
-  const stopKey = chat ?? pendingKey;
+
+  const pickOpenLocal = (sourceId: LocalSourceId, f: ModelFamily) => {
+    const src = newChat.catalog?.local.find((s) => s.id === sourceId);
+    const sameLocal = currentTarget?.source === sourceId && sameModelId(currentTarget.model, f.id);
+    if (sameLocal && (src?.engines.length ?? 0) <= 1) {
+      setPendingSwitch(null);
+      return;
+    }
+    const activeEng: Engine = chat?.tool === "hub" ? "plain" : "claudeCode";
+    const defaultEng = sameLocal
+      ? activeEng
+      : src && src.engines.includes("claudeCode")
+        ? "claudeCode"
+        : (src?.engines[0] ?? "plain");
+    setPendingSwitch({
+      tool: defaultEng === "plain" ? "hub" : "claudeCode",
+      model: f.id,
+      effort: null,
+      source: sourceId,
+      engine: defaultEng,
+    });
+  };
+
+  const lastLive = live.items[live.items.length - 1];
+  // Task list (T-048): this session's live list; on open, the transcript's only while unfinished
+  // (an old, finished plan stays hidden); none once a new message was sent until the run reports one.
+  const transcriptTasks = transcript?.tasks?.some((t) => t.status !== "completed") ? transcript.tasks : undefined;
+  const taskSource = live.tasks === undefined ? transcriptTasks : live.tasks;
+  const shownTasks = taskSource && taskSource.length > 0 ? taskSource : null;
+  const quotaErrorText = lastLive?.kind === "failed" && isQuotaError(lastLive.error) ? lastLive.error : null;
+  const inferredModelForQuota = activeModel || (activeModelLabel.toLowerCase().includes("claude") ? "claude" : "");
+  const activeQuota = chat && !activeSource ? quotaForTarget(quotas, chat.tool, inferredModelForQuota, null) : null;
+  const warnThreshold = appSettings?.quotaWarnPct ?? null;
+  const isLowQuota =
+    chat !== null &&
+    !pendingSwitch &&
+    activeQuota !== null &&
+    warnThreshold !== null &&
+    activeQuota.remainingPct <= warnThreshold;
+  const calloutDismissKey = chat
+    ? quotaErrorText !== null
+      ? `fail:${chatKey(chat)}:${live.items.length}`
+      : isLowQuota
+        ? `warn:${chatKey(chat)}:${warnThreshold}`
+        : null
+    : null;
+  const calloutVisible = calloutDismissKey !== null && dismissedWarnKey !== calloutDismissKey;
+  const fallbackPoolToExclude =
+    activeQuota?.poolName ??
+    (chat?.tool === "claudeCode"
+      ? "Claude"
+      : chat?.tool === "antigravity"
+        ? inferredModelForQuota.toLowerCase().includes("claude") || inferredModelForQuota.toLowerCase().includes("gpt")
+          ? "Claude / GPT"
+          : "Gemini"
+        : null);
+  const fallback = calloutVisible ? pickBestFallback(quotas, newChat.catalog, fallbackPoolToExclude) : null;
+
+  const handoffStatusText = !handoffInfo
+    ? "Reading handoff…"
+    : handoffInfo.handoffFile
+      ? `Using ${handoffInfo.handoffFile}${handoffInfo.updatedMs ? ` · updated ${formatAgeAgo(handoffInfo.updatedMs)}` : ""}`
+      : handoffInfo.status === "updating"
+        ? "Updating handoff…"
+        : handoffInfo.status === "none"
+          ? "No handoff yet"
+          : handoffInfo.isSwitchBack
+            ? `Resumes its own session${handoffInfo.updatedMs ? ` · updated ${formatAgeAgo(handoffInfo.updatedMs)}` : ""}`
+            : handoffInfo.updatedMs
+              ? `Handoff ready · updated ${formatAgeAgo(handoffInfo.updatedMs)}`
+              : "Handoff preview · verbatim";
+
+  const switchFooter = (
+    <div className="sticky -bottom-1 -mx-1 mt-1 bg-surface-overlay px-1 pb-1">
+      <MenuSeparator />
+      <MenuNote>Carry this chat over as</MenuNote>
+      <div className="px-2 pb-1">
+        <Segmented
+          size="sm"
+          aria-label="Carry this chat over as"
+          value={switchCarry}
+          onChange={setSwitchCarry}
+          options={[
+            {
+              value: "handoff",
+              label: handoffInfo ? `Handoff · ${formatTokens(handoffInfo.tokensEst)} tokens` : "Handoff",
+            },
+            {
+              value: "full",
+              label: handoffInfo
+                ? `Full history · ${formatTokens(handoffInfo.fullHistoryTokensEst)} tokens`
+                : "Full history",
+            },
+          ]}
+        />
+      </div>
+      <div className="flex items-center gap-1 px-2 pt-0.5 pb-1 text-[11px] text-text-muted">
+        <span className="min-w-0 truncate">{handoffStatusText}</span>
+        {handoffInfo?.text && (
+          <>
+            <span aria-hidden="true">·</span>
+            <MenuViewHandoffButton
+              onView={() => setViewHandoff({ text: handoffInfo.text, tokens: handoffInfo.tokensEst })}
+            />
+          </>
+        )}
+      </div>
+    </div>
+  );
 
   return (
     <main data-area="chat" className="flex min-h-0 flex-col bg-bg">
@@ -286,7 +884,9 @@ export default function ChatView({
         <div className="min-h-0 flex-1 overflow-y-auto px-6 py-6">
           <div className="mx-auto flex max-w-[760px] flex-col gap-4" aria-live="polite">
             {error && <p className="text-danger">{error}</p>}
-            {!transcript && !error && !waitingForNew && <p className="text-text-muted">Loading this chat…</p>}
+            {!transcript && !error && !waitingForNew && live.items.length === 0 && (
+              <p className="text-text-muted">Loading this chat…</p>
+            )}
             {transcript?.truncated && (
               <p className="text-center font-mono text-[11px] text-text-muted">Older messages aren't shown.</p>
             )}
@@ -301,12 +901,31 @@ export default function ChatView({
               m.role === "user" ? (
                 <UserBubble key={i} text={m.text} />
               ) : m.role === "assistant" ? (
-                <Reply key={i} text={m.text} />
+                <div key={i} className="flex flex-col gap-0.5">
+                  {m.modelLabel && <span className="text-[11px] text-text-muted">{m.modelLabel}</span>}
+                  <Reply text={m.text} />
+                </div>
+              ) : m.role === "switch" ? (
+                <div key={i} className="my-1 flex items-center gap-2.5 text-[11px] text-text-muted">
+                  <span aria-hidden="true" className="h-px flex-1 bg-line-strong" />
+                  <span className="shrink-0">{m.text}</span>
+                  {m.handoffText && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setViewHandoff({ text: m.handoffText ?? "", tokens: m.handoffTokens })}
+                    >
+                      View handoff
+                    </Button>
+                  )}
+                  <span aria-hidden="true" className="h-px flex-1 bg-line-strong" />
+                </div>
               ) : null,
             )}
             {live.items.map((item, i) => (
               <LiveLine key={`live-${i}`} item={item} toolName={toolName} />
             ))}
+            {queuedHere && queued && <QueuedMessage queued={queued} {...queuedActions} />}
             {jobActionError && <p className="text-danger">{jobActionError}</p>}
             {chatJobs.map((job) => (
               <ChatJobCard
@@ -320,12 +939,13 @@ export default function ChatView({
             <div ref={end} />
           </div>
         </div>
-      ) : pendingKey ? (
+      ) : pendingKey || queuedHere ? (
         <div className="min-h-0 flex-1 overflow-y-auto px-6 py-6">
           <div className="mx-auto flex max-w-[760px] flex-col gap-4" aria-live="polite">
             {live.items.map((item, i) => (
               <LiveLine key={`new-${i}`} item={item} toolName={TOOL_NAME[newChat.picks.tool]} />
             ))}
+            {queuedHere && queued && <QueuedMessage queued={queued} {...queuedActions} />}
             <div ref={end} />
           </div>
         </div>
@@ -336,6 +956,102 @@ export default function ChatView({
       )}
 
       <div className="mx-auto w-full max-w-[840px] px-6 pb-5">
+        {shownTasks && <ChatTasks tasks={shownTasks} running={running} />}
+        {calloutVisible && chat && (
+          <Callout tone="warning" className="mb-2">
+            <div className="space-y-2">
+              <p className="text-[12px] text-text">
+                {(() => {
+                  const resetNote = formatResetLabel(activeQuota?.resetsAt ?? null);
+                  if (quotaErrorText !== null) {
+                    return `${activeQuota?.poolName ?? toolName} hit a quota or rate limit${
+                      resetNote ? ` (${resetNote})` : ""
+                    }.${handoffInfo?.status === "ready" ? " A handoff of this chat is ready." : ""}`;
+                  }
+                  if (activeQuota) {
+                    return `${activeQuota.poolName} has ${Math.round(activeQuota.remainingPct)}% of its ${activeQuota.windowLabel} left${
+                      resetNote ? ` (${resetNote})` : ""
+                    }.${handoffInfo?.status === "ready" ? " A handoff of this chat is ready." : ""}`;
+                  }
+                  return "";
+                })()}
+              </p>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {fallback && (
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    disabled={running}
+                    onClick={() => {
+                      if (running) return;
+                      // Dismiss only once the send actually starts (sendTextChecked can return silently).
+                      const dismiss = () => setDismissedWarnKey(calloutDismissKey);
+                      const local =
+                        fallback.target.source && ON_THIS_PC.includes(fallback.target.source)
+                          ? { source: fallback.target.source, model: fallback.target.model }
+                          : null;
+                      const afterSwitch = cloudUnloadAfterSwitch(local);
+                      if (quotaErrorText !== null && live.lastPrompt) {
+                        void sendTextChecked(
+                          live.lastPrompt,
+                          local,
+                          false,
+                          (text) => {
+                            dismiss();
+                            setPendingSwitch(null);
+                            void switchChat(
+                              chat,
+                              fallback.target,
+                              "handoff",
+                              text,
+                              mode,
+                              adoptSwitchedChat,
+                              afterSwitch,
+                              false,
+                              restoreSwitch(fallback.target, null),
+                            );
+                          },
+                          local !== null,
+                        );
+                      } else if (draft.trim()) {
+                        void sendChecked(
+                          local,
+                          (text) => {
+                            dismiss();
+                            setPendingSwitch(null);
+                            void switchChat(
+                              chat,
+                              fallback.target,
+                              switchCarry,
+                              text,
+                              mode,
+                              adoptSwitchedChat,
+                              afterSwitch,
+                              false,
+                              restoreSwitch(fallback.target, text),
+                            );
+                          },
+                          local !== null,
+                        );
+                      } else {
+                        dismiss();
+                        setPendingSwitch(fallback.target);
+                      }
+                    }}
+                  >
+                    Continue on {fallback.label} · {Math.round(fallback.remainingPct)}% left
+                  </Button>
+                )}
+                <Button size="sm" onClick={() => modelButtonRef.current?.click()}>
+                  Pick another model
+                </Button>
+                <Button size="sm" onClick={() => setDismissedWarnKey(calloutDismissKey)}>
+                  Keep going on {activeModelLabel}
+                </Button>
+              </div>
+            </div>
+          </Callout>
+        )}
         {note && (
           <p className="pb-1.5 text-[12px] text-text-muted" role="status">
             {note}
@@ -386,8 +1102,49 @@ export default function ChatView({
             <div className="mt-1.5 flex items-center gap-1">
               {chat ? (
                 <>
+                  <ModelMenu
+                    catalog={newChat.catalog}
+                    catalogError={newChat.catalogError}
+                    onOpen={() => {
+                      if (!newChat.catalog || newChat.catalog.antigravityError || localStale(newChat.catalog)) {
+                        newChat.reloadCatalog();
+                      }
+                      newChat.reloadStrata(true);
+                    }}
+                    value={
+                      pendingSwitch
+                        ? { tool: pendingSwitch.tool, model: pendingSwitch.model, source: pendingSwitch.source }
+                        : currentTarget
+                    }
+                    currentTarget={currentTarget}
+                    triggerLabel={pendingSwitch ? undefined : activeModelLabel}
+                    onPickModel={pickOpenModel}
+                    onPickLocal={pickOpenLocal}
+                    quotas={quotas}
+                    quotaWarnPct={warnThreshold}
+                    footer={switchFooter}
+                    triggerRef={modelButtonRef}
+                  />
+                  {pendingSwitch && pendingSource && pendingEngine && (
+                    <EngineMenu
+                      source={pendingSource}
+                      engine={pendingEngine}
+                      onChange={(eng) =>
+                        setPendingSwitch((p) =>
+                          p ? { ...p, engine: eng, tool: eng === "plain" ? "hub" : "claudeCode" } : p,
+                        )
+                      }
+                    />
+                  )}
+                  {pendingSwitch && !pendingSwitch.source && pendingFamily && pendingFamily.efforts.length > 0 && (
+                    <ThinkingMenu
+                      efforts={pendingFamily.efforts}
+                      effort={pendingSwitch.effort}
+                      onChange={(eff) => setPendingSwitch((p) => (p ? { ...p, effort: eff } : p))}
+                    />
+                  )}
                   {/* A Hub chat is plain text, so there is nothing to permit (T-035). */}
-                  {chat.tool !== "hub" && (
+                  {(pendingSwitch ? pendingEngine !== "plain" : chat.tool !== "hub") && (
                     <PermissionPicker
                       mode={mode}
                       onChange={(m) => {
@@ -398,7 +1155,8 @@ export default function ChatView({
                   )}
                   {chat.folder && (
                     <span className="min-w-0 truncate px-1 text-[11px] text-text-muted" title={chat.folder}>
-                      {chat.tool === "hub" ? "Filed under" : "Runs in"} <span className="font-mono">{chat.folder}</span>
+                      {chat.tool === "hub" && !pendingSwitch ? "Filed under" : "Runs in"}{" "}
+                      <span className="font-mono">{chat.folder}</span>
                     </span>
                   )}
                 </>
@@ -414,6 +1172,25 @@ export default function ChatView({
                 </>
               )}
               <div className="flex-1" />
+              {chat && contextInfo && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  icon={contextPct >= 75 ? "alert" : "gauge"}
+                  aria-label={`Chat context: ${contextInfo.exact ? "" : "~"}${Math.round(contextPct)}% used`}
+                  title="View context breakdown, Reset with handoff, or Compact chat"
+                  onClick={() => setContextDialogOpen(true)}
+                >
+                  <span
+                    className={`font-mono tabular-nums ${
+                      contextPct >= 90 ? "text-danger" : contextPct >= 75 ? "text-warning" : "text-text-secondary"
+                    }`}
+                  >
+                    {contextInfo.exact ? "" : "~"}
+                    {Math.round(contextPct)}%
+                  </span>
+                </Button>
+              )}
               {stopKey && live.run ? (
                 <>
                   <span className="px-1.5 font-mono text-[11px] text-text-muted tabular-nums">
@@ -487,8 +1264,34 @@ export default function ChatView({
         chatId={chat?.id ?? null}
         rosters={rosters}
       />
+      <ChatContextDialog
+        open={contextDialogOpen}
+        onClose={() => setContextDialogOpen(false)}
+        state={contextPanelState}
+      />
+      <Dialog
+        open={viewHandoff !== null}
+        onClose={() => setViewHandoff(null)}
+        title="Context handoff"
+        description={viewHandoff?.tokens !== undefined ? `${formatTokens(viewHandoff.tokens)} tokens` : undefined}
+        size="md"
+        footer={
+          <Button size="sm" onClick={() => setViewHandoff(null)}>
+            Close
+          </Button>
+        }
+      >
+        <pre className="max-h-[60vh] overflow-y-auto rounded-lg border border-line bg-surface-sunk p-3 font-mono text-[12px] whitespace-pre-wrap text-text-secondary">
+          {viewHandoff?.text || "No handoff text recorded."}
+        </pre>
+      </Dialog>
     </main>
   );
+}
+
+function formatAgeAgo(ms: number): string {
+  const age = formatAge(ms);
+  return age === "now" ? "just now" : `${age} ago`;
 }
 
 function UserBubble({ text }: { text: string }) {
@@ -517,6 +1320,75 @@ function ToolLine({ tool, detail, refused }: { tool: string; detail?: string; re
         </span>
       )}
     </div>
+  );
+}
+
+/** The queued message's bubble and its waiting or "Not sent" line (T-047). Rendered by
+ * ChatView under the live items, in an open chat or a new one. */
+function QueuedMessage({
+  queued,
+  onOpenLoad,
+  onCancel,
+  onRetry,
+  onEdit,
+}: {
+  queued: QueuedSend;
+  onOpenLoad: () => void;
+  onCancel: () => void;
+  onRetry: () => void;
+  onEdit: () => void;
+}) {
+  if (queued.failed) {
+    return (
+      <div className="flex flex-col items-end gap-2">
+        <div className="max-w-[80%] rounded-xl border border-dashed border-line-strong px-4 py-2.5 text-[14px] whitespace-pre-wrap text-text-muted">
+          {queued.text}
+        </div>
+        <div className="flex flex-wrap items-center justify-end gap-2 text-[12px]" role="status">
+          <span className="text-danger">Not sent: {queued.failed}</span>
+          <Button size="sm" onClick={onRetry}>
+            Try again
+          </Button>
+          <Button size="sm" onClick={onEdit}>
+            Edit message
+          </Button>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <>
+      <UserBubble text={queued.text} />
+      <div className="flex flex-wrap items-center gap-2 text-[12px] text-text-muted">
+        <WaitingTimer since={queued.since} model={queued.model} />
+        <span className="ml-auto flex items-center gap-1">
+          <Button variant="ghost" size="sm" onClick={onOpenLoad}>
+            Open Load form
+          </Button>
+          <Button variant="ghost" size="sm" onClick={onCancel}>
+            Cancel
+          </Button>
+        </span>
+      </div>
+      <p className="-mt-2 text-[12px] text-text-muted">Sends by itself once the model is ready.</p>
+    </>
+  );
+}
+
+/** Pulsing badge with the time spent waiting for a Strata model to load (T-047). */
+function WaitingTimer({ since, model }: { since: number; model: string }) {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
+  const s = Math.max(0, Math.floor((now - since) / 1000));
+  return (
+    <span role="status" className="min-w-0">
+      <Badge tone="accent" dot="running">
+        Waiting for {model} to load · {Math.floor(s / 60)}:{String(s % 60).padStart(2, "0")}
+      </Badge>
+    </span>
   );
 }
 
@@ -579,6 +1451,32 @@ function toolIcon(tool: string): IconName {
   return TOOL_ICONS.find(([words]) => words.some((w) => name.includes(w)))?.[1] ?? "tool";
 }
 
+function MenuViewHandoffButton({ onView }: { onView: () => void }) {
+  const closeMenu = useMenuClose();
+  return (
+    <Button
+      variant="ghost"
+      size="sm"
+      onClick={() => {
+        closeMenu?.();
+        onView();
+      }}
+    >
+      View
+    </Button>
+  );
+}
+
+function formatResetLabel(raw: string | null): string | null {
+  if (!raw) return null;
+  const ms = Date.parse(raw);
+  if (!Number.isNaN(ms)) {
+    const time = new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
+    return `resets at ${time}`;
+  }
+  return raw;
+}
+
 function PermissionPicker({ mode, onChange }: { mode: PermissionMode; onChange: (m: PermissionMode) => void }) {
   const current = MODES.find((m) => m.mode === mode) ?? MODES[1];
   return (
@@ -594,9 +1492,12 @@ function PermissionPicker({ mode, onChange }: { mode: PermissionMode; onChange: 
     >
       <MenuNote>What the agent may do without asking</MenuNote>
       {MODES.map((m) => (
-        <MenuItem key={m.mode} checked={m.mode === mode} description={m.hint} onSelect={() => onChange(m.mode)}>
-          {m.label}
-        </MenuItem>
+        <span key={m.mode} className="contents">
+          {m.mode === "fullAccess" && <MenuSeparator />}
+          <MenuItem checked={m.mode === mode} description={m.hint} onSelect={() => onChange(m.mode)}>
+            {m.label}
+          </MenuItem>
+        </span>
       ))}
     </Menu>
   );

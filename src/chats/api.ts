@@ -17,8 +17,13 @@ export interface ChatSummary {
   updatedMs: number;
   /** UI only (T-011): a chat the hub just started, not yet in the index */
   isNew?: boolean;
+  /** UI only (T-046): model id & source known before `loadTranscript` finishes on a newly adopted chat */
+  pendingModel?: string;
+  pendingSource?: LocalSourceId | null;
   /** A Claude Code chat on a Local · API model (T-034): "qwen38-27b-64k via Ollama" */
   via?: string;
+  /** Hub thread id when this chat is part of a multi-model thread (T-046). */
+  thread?: string;
 }
 
 export interface ToolGroup {
@@ -67,15 +72,23 @@ export function withVia(index: ChatIndex): ChatIndex {
   };
 }
 
-export type Role = "user" | "assistant" | "tool";
+export type Role = "user" | "assistant" | "tool" | "switch";
 
 export interface Message {
   role: Role;
   /** For tool steps, the tool name only */
   text: string;
+  /** Model label shown above an assistant reply when a thread switches models (T-046). */
+  modelLabel?: string;
+  /** Context handoff text attached to a `switch` marker (T-046). */
+  handoffText?: string;
+  /** Estimated token count of the attached handoff (T-046). */
+  handoffTokens?: number;
 }
 
 export interface Transcript {
+  /** Claude Code's current task list from the session file (T-048); absent when there is none */
+  tasks?: PlanTask[];
   tool: ChatTool;
   id: string;
   title: string;
@@ -87,6 +100,13 @@ export interface Transcript {
   truncated: boolean;
   /** False when the hub can't reply here (Codex; Antigravity chats started in the app) */
   canContinue: boolean;
+  /** Active model id, display label, local source, engine, and thread id (T-046). */
+  model?: string | null;
+  modelLabel?: string | null;
+  source?: LocalSourceId | null;
+  engine?: Engine | null;
+  effort?: Effort | null;
+  thread?: string | null;
 }
 
 /** Identifies a chat across tools. */
@@ -106,12 +126,19 @@ export const copyAntigravityChat = (id: string) => invoke<Transcript>("copy_anti
 // ProviderEvent contract in src-tauri/src/providers/mod.rs.
 
 /** What the agent may do without asking; default "acceptEdits" (owner, 2026-12-10). */
-export type PermissionMode = "ask" | "acceptEdits" | "plan";
+export type PermissionMode = "ask" | "acceptEdits" | "plan" | "fullAccess";
 
 export interface Usage {
   input_tokens: number;
   output_tokens: number;
   cache_read_tokens: number;
+}
+
+/** One step of Claude Code's task list (T-048). */
+export interface PlanTask {
+  id: string;
+  subject: string;
+  status: "pending" | "in_progress" | "completed";
 }
 
 export type ProviderEvent =
@@ -120,6 +147,7 @@ export type ProviderEvent =
   | { kind: "tool_use"; tool: string; detail: string }
   | { kind: "refused"; tool: string; detail: string }
   | ({ kind: "usage" } & Usage)
+  | { kind: "tasks"; tasks: PlanTask[] }
   | { kind: "done"; response: string }
   | { kind: "failed"; error: string }
   | { kind: "cancelled" };
@@ -199,3 +227,66 @@ export const cancelChatRun = (runId: string) => invoke<void>("cancel_chat_run", 
 /** Subscribes to every run's events; resolves with the unsubscribe function. */
 export const onChatEvent = (handler: (e: ChatEvent) => void) =>
   listen<ChatEvent>("chat-event", (e) => handler(e.payload));
+
+/** How an open chat is carried across a model switch (T-046). */
+export type SwitchCarry = "handoff" | "full";
+
+export interface SwitchTarget {
+  tool: ChatTool;
+  model: string;
+  effort: Effort | null;
+  source: LocalSourceId | null;
+  engine: Engine | null;
+}
+
+export interface HandoffInfo {
+  status: "ready" | "updating" | "none";
+  text: string;
+  tokensEst: number;
+  fullHistoryTokensEst: number;
+  updatedMs: number | null;
+  writer: string | null;
+  isSwitchBack: boolean;
+  handoffFile?: string | null;
+}
+
+export interface ChatContextInfo {
+  usedTokens: number;
+  windowTokens: number;
+  exact: boolean;
+  messagesTokens: number;
+  cachedTokens: number;
+  systemTokens: number;
+  handoffTokens: number;
+  handoffFile: string | null;
+  canCompact: boolean;
+  canReset: boolean;
+  modelLabel: string;
+  handoffText: string;
+}
+
+export interface SwitchChatResult {
+  runId: string;
+  threadId: string;
+  activeTool: ChatTool;
+  activeId: string | null;
+  activeVia: string | null;
+}
+
+export const getChatHandoff = (tool: ChatTool, id: string, target?: SwitchTarget | null) =>
+  invoke<HandoffInfo>("get_chat_handoff", { tool, id, target: target ?? null });
+
+export const getChatContext = (tool: ChatTool, id: string) => invoke<ChatContextInfo>("get_chat_context", { tool, id });
+
+export const refreshChatHandoff = (tool: ChatTool, id: string) =>
+  invoke<HandoffInfo>("refresh_chat_handoff", { tool, id });
+
+export const switchChatModel = (
+  tool: ChatTool,
+  id: string,
+  target: SwitchTarget,
+  carry: SwitchCarry,
+  prompt: string,
+  mode: PermissionMode,
+  resetContext = false,
+) => invoke<SwitchChatResult>("switch_chat_model", { tool, id, target, carry, prompt, mode, resetContext });

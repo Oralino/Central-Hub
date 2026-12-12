@@ -10,7 +10,8 @@
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -63,6 +64,16 @@ pub enum StrataContext {
 }
 
 impl StrataContext {
+    /// The context window in tokens, for the chat's Context card and handoff budgets.
+    pub fn tokens(self) -> u64 {
+        match self {
+            Self::K32 => 32_768,
+            Self::K64 => 65_536,
+            Self::K128 => 131_072,
+            Self::K256 => 262_144,
+        }
+    }
+
     fn arg(self) -> &'static str {
         match self {
             Self::K32 => "32k",
@@ -146,6 +157,8 @@ struct HubRun {
     job: Option<Job>,
     /// The start step was reached: a failure from here may have left it serving.
     launched: bool,
+    /// Set by Stop while it loads: ends the running Strata step at once (T-046).
+    cancel: Arc<AtomicBool>,
 }
 
 #[derive(Default)]
@@ -167,6 +180,8 @@ pub struct StrataRuntime {
     inner: Mutex<Inner>,
     /// Serialises read-modify-write of `strata-started.json`.
     file: Mutex<()>,
+    /// Wakes `wait_until_others_stopped` whenever a run transitions, finishes, or rolls back.
+    state_changed: Condvar,
 }
 
 /// Strata Desktop's CLI pieces: `control\strata.py` and its own `control\python\python.exe`.
@@ -405,6 +420,7 @@ impl StrataRuntime {
             data_dir,
             inner: Mutex::new(Inner::default()),
             file: Mutex::new(()),
+            state_changed: Condvar::new(),
         }
     }
 
@@ -460,6 +476,23 @@ impl StrataRuntime {
         let mut inner = self.lock();
         inner.busy += 1;
         inner.last_use = Some(Instant::now());
+    }
+
+    /// Like `begin_use`, but refuses while a hub-started run is `Stopping`, so a reply is never
+    /// sent to a server that is shutting down. The check and the count share one lock, and
+    /// `stop_inner` checks `busy` under the same lock, so the two cannot interleave.
+    fn try_begin_use(&self) -> Result<(), String> {
+        let mut inner = self.lock();
+        if inner
+            .runs
+            .values()
+            .any(|h| h.run.by_hub && h.run.state == RunState::Stopping)
+        {
+            return Err("Strata is still stopping a model. Try again in a moment.".into());
+        }
+        inner.busy += 1;
+        inner.last_use = Some(Instant::now());
+        Ok(())
     }
 
     fn end_use(&self) {
@@ -536,17 +569,20 @@ impl StrataRuntime {
                 _ => return false,
             }
         };
+        self.state_changed.notify_all();
         let _ = app.emit(RUN_EVENT, run);
         true
     }
 
     /// Sends the end of a run and forgets it.
     fn finish_stopped(&self, app: &AppHandle, id: &str) {
+        forget_loaded_context(id);
         let run = self.lock().runs.remove(id).map(|mut h| {
             h.run.state = RunState::Stopped;
             h.run.error = None;
             h.run
         });
+        self.state_changed.notify_all();
         if let Some(run) = run {
             let _ = app.emit(RUN_EVENT, run);
         }
@@ -592,6 +628,7 @@ impl StrataRuntime {
                 instance: None,
                 job: None,
                 launched: false,
+                cancel: Arc::new(AtomicBool::new(false)),
             },
         );
         Ok(run)
@@ -608,13 +645,20 @@ impl StrataRuntime {
         o: &StrataLoadOptions,
     ) -> Result<(), String> {
         let paths = strata_paths()?;
+        let cancel = self
+            .lock()
+            .runs
+            .get(&o.id)
+            .map(|h| Arc::clone(&h.cancel))
+            .unwrap_or_default();
         let script: OsString = paths.control.join("strata.py").into();
         let plan_args = python_args(std::slice::from_ref(&script), &launch_args(model, o, true));
-        let plan = process::run_collect(
+        let plan = process::run_collect_cancellable(
             &paths.python,
             plan_args,
             Duration::from_secs(120),
             "strata launch --plan",
+            &cancel,
         )
         .map_err(|e| failure_words(&e))?;
         check_plan(&plan)?;
@@ -626,11 +670,12 @@ impl StrataRuntime {
             &[helper.into_os_string(), paths.control.clone().into()],
             &prep,
         );
-        let raw = process::run_collect(
+        let raw = process::run_collect_cancellable(
             &paths.python,
             prep_args,
             Duration::from_secs(180),
             "Strata's setup",
+            &cancel,
         )
         .map_err(|e| failure_words(&e))?;
         let profile = parse_prepare(&raw)?;
@@ -672,10 +717,11 @@ impl StrataRuntime {
             env_remove: Vec::new(),
             env: Vec::new(),
         };
-        let (out, job) = process::run_keeping_job(
+        let (out, job) = process::run_keeping_job_cancellable(
             start,
             Duration::from_secs(START_WAIT_SECS + 60),
             "strata runtime start",
+            &cancel,
         )
         .map_err(|e| failure_words(&e))?;
         // A result the hub can't read still may have started it: the failure path stops it.
@@ -686,6 +732,8 @@ impl StrataRuntime {
                 Some(h) if h.run.state == RunState::Starting => {
                     h.run.state = RunState::Ready;
                     h.instance = instance.clone();
+                    // The window chats budget for, recorded only once it serves (T-046).
+                    note_loaded_context(&o.id, o.context.tokens());
                     h.job = Some(job);
                     let run = h.run.clone();
                     inner.last_use = Some(Instant::now());
@@ -697,11 +745,23 @@ impl StrataRuntime {
                     let stopped = stop_profile(&profile, instance.as_deref());
                     drop(job);
                     match stopped {
-                        Ok(()) => self.forget(&profile),
+                        Ok(()) => {
+                            self.forget(&profile);
+                            self.finish_stopped(app, &o.id);
+                        }
                         // Kept in strata-started.json: the next start's cleanup tries again.
-                        Err(e) => eprintln!("central-hub: couldn't stop {profile} ({e})"),
+                        Err(e) => {
+                            eprintln!("central-hub: couldn't stop {profile} ({e})");
+                            forget_loaded_context(&o.id);
+                            self.transition(
+                                app,
+                                &o.id,
+                                &[RunState::Stopping],
+                                RunState::Failed,
+                                Some(format!("Strata didn't stop it: {e}")),
+                            );
+                        }
                     }
-                    self.finish_stopped(app, &o.id);
                     return Ok(());
                 }
             }
@@ -724,15 +784,29 @@ impl StrataRuntime {
             ),
             None => return,
         };
+        let mut cleanup_error = None;
         if launched {
             match stop_profile(&profile, None) {
                 Ok(()) => self.forget(&profile),
                 Err(e) => {
-                    eprintln!("central-hub: couldn't stop {profile} after a failed load ({e})")
+                    // Kept in strata-started.json: the next start's cleanup tries again.
+                    eprintln!("central-hub: couldn't stop {profile} after a failed load ({e})");
+                    cleanup_error = Some(e);
                 }
             }
         }
-        if stopping {
+        if stopping && let Some(e) = cleanup_error {
+            // Stopped mid-load but Strata didn't stop the engine: say so rather than "Stopped",
+            // which would hide that it may still hold memory (T-046).
+            forget_loaded_context(id);
+            self.transition(
+                app,
+                id,
+                &[RunState::Stopping],
+                RunState::Failed,
+                Some(format!("Strata didn't stop it: {e}")),
+            );
+        } else if stopping {
             self.finish_stopped(app, id);
         } else {
             self.transition(
@@ -750,8 +824,18 @@ impl StrataRuntime {
     /// can be tried again and the next start's cleanup still knows it. A model started in the
     /// Strata app has no entry here, so it can never be stopped by the hub.
     fn stop(&self, app: &AppHandle, id: &str) -> Result<(), String> {
+        self.stop_inner(app, id, false).map(|_| ())
+    }
+
+    fn stop_inner(&self, app: &AppHandle, id: &str, require_idle: bool) -> Result<bool, String> {
+        if require_idle && Self::job_on_strata(app) {
+            return Ok(false);
+        }
         let (profile, instance, job) = {
             let mut inner = self.lock();
+            if require_idle && inner.busy > 0 {
+                return Ok(false);
+            }
             let h = inner
                 .runs
                 .get_mut(id)
@@ -765,12 +849,14 @@ impl StrataRuntime {
                 // Still loading: the load thread sees Stopping at its next step and ends it.
                 RunState::Preparing | RunState::Starting => {
                     h.run.state = RunState::Stopping;
+                    // End the running Strata step now; `fail` then cleans up and finishes.
+                    h.cancel.store(true, Ordering::SeqCst);
                     let run = h.run.clone();
                     drop(inner);
                     let _ = app.emit(RUN_EVENT, run);
-                    return Ok(());
+                    return Ok(true);
                 }
-                _ => return Ok(()),
+                _ => return Ok(false),
             }
         };
         if let Some(run) = self.snapshot(id) {
@@ -781,7 +867,7 @@ impl StrataRuntime {
                 drop(job);
                 self.forget(&profile);
                 self.finish_stopped(app, id);
-                Ok(())
+                Ok(true)
             }
             Err(e) => {
                 let words = format!("Strata didn't stop it: {e}");
@@ -796,6 +882,7 @@ impl StrataRuntime {
                         h.run.clone()
                     })
                 };
+                self.state_changed.notify_all();
                 if let Some(run) = run {
                     let _ = app.emit(RUN_EVENT, run);
                 }
@@ -831,7 +918,12 @@ impl StrataRuntime {
         app.state::<crate::orchestrator::OrchestratorState>()
             .list_jobs()
             .iter()
-            .any(|j| !j.status.is_terminal() && j.agents.iter().any(|a| a.provider == "strata"))
+            .any(|j| {
+                !j.status.is_terminal()
+                    && j.agents
+                        .iter()
+                        .any(|a| a.provider.eq_ignore_ascii_case("strata"))
+            })
     }
 
     /// Stops the hub's model once no chat used it for the idle time set in Settings. Waits
@@ -872,6 +964,105 @@ impl StrataRuntime {
             }
         });
     }
+
+    /// Collects hub-started runs other than `keep_id` eligible to stop when idle (`busy == 0`).
+    fn other_hub_run_ids(&self, keep_id: Option<&str>) -> Vec<String> {
+        let inner = self.lock();
+        if inner.busy > 0 {
+            return Vec::new();
+        }
+        inner
+            .runs
+            .values()
+            .filter(|h| {
+                h.run.by_hub
+                    && keep_id != Some(h.run.id.as_str())
+                    && matches!(
+                        h.run.state,
+                        RunState::Preparing | RunState::Starting | RunState::Ready
+                    )
+            })
+            .map(|h| h.run.id.clone())
+            .collect()
+    }
+
+    fn wait_until_others_stopped(&self, keep_id: Option<&str>, timeout: Duration) -> bool {
+        let deadline = Instant::now() + timeout;
+        let has_stopping = |inner: &Inner| {
+            inner.runs.values().any(|h| {
+                h.run.by_hub
+                    && keep_id != Some(h.run.id.as_str())
+                    && h.run.state == RunState::Stopping
+            })
+        };
+        let mut inner = self.lock();
+        while has_stopping(&inner) {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return false;
+            }
+            let (guard, wait_res) = self
+                .state_changed
+                .wait_timeout(inner, left)
+                .unwrap_or_else(|e| e.into_inner());
+            inner = guard;
+            if wait_res.timed_out() && has_stopping(&inner) {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Stops hub-started Strata models other than `keep_id` (T-046): called when switching
+    /// models or loading another local model. Leaves externally started models alone and never
+    /// stops while a Strata chat reply (`busy > 0`) or build job is using it. Waits up to 30 s for
+    /// every `Stopping` run to finish; returns the ids that really stopped, or an error if one is
+    /// still stopping (a run caught mid-load only stops after its current Strata step ends).
+    pub fn stop_other_hub_runs(
+        &self,
+        app: &AppHandle,
+        keep_id: Option<&str>,
+    ) -> Result<Vec<String>, String> {
+        if Self::job_on_strata(app) {
+            return Ok(Vec::new());
+        }
+        let ids = self.other_hub_run_ids(keep_id);
+        let mut asked = Vec::new();
+        let mut refused = None;
+        for id in ids {
+            match self.stop_inner(app, &id, true) {
+                Ok(true) => asked.push(id),
+                Ok(false) => {}
+                // Strata refused: the run is Ready again and still holds memory.
+                Err(e) => {
+                    refused.get_or_insert(e);
+                }
+            }
+        }
+        if let Some(e) = refused {
+            return Err(e);
+        }
+        if !self.wait_until_others_stopped(keep_id, Duration::from_secs(30)) {
+            return Err(
+                "A Strata model is still stopping, so another model wasn't loaded beside it. \
+                 Try again in a moment."
+                    .into(),
+            );
+        }
+        // `finish_stopped` removes a run's entry; one still listed did not stop.
+        let inner = self.lock();
+        if let Some(e) = asked
+            .iter()
+            .filter_map(|id| inner.runs.get(id))
+            .find_map(|h| h.run.error.clone())
+        {
+            return Err(e);
+        }
+        Ok(asked
+            .into_iter()
+            .filter(|id| !inner.runs.contains_key(id))
+            .collect())
+    }
 }
 
 /// Holds a chat run on Strata as in use: the idle stop waits until it's dropped. Created by
@@ -882,6 +1073,14 @@ impl StrataUse {
     pub fn new(app: AppHandle) -> Self {
         app.state::<StrataRuntime>().begin_use();
         Self(app)
+    }
+
+    /// Takes the use only if no hub-started run is stopping. Called by `chats::runs::launch`
+    /// before `start()`, so an auto-unload that is already stopping Strata fails the send
+    /// cleanly instead of replying from a server that is shutting down.
+    pub fn try_new(app: AppHandle) -> Result<Self, String> {
+        app.state::<StrataRuntime>().try_begin_use()?;
+        Ok(Self(app))
     }
 }
 
@@ -980,6 +1179,37 @@ pub fn strata_models(rt: State<'_, StrataRuntime>) -> Result<Vec<StrataModel>, S
 pub fn strata_runs(rt: State<'_, StrataRuntime>) -> Vec<StrataRun> {
     let hub: Vec<StrataRun> = rt.lock().runs.values().map(|h| h.run.clone()).collect();
     merge_runs(hub, &served_ids())
+}
+
+/// Context windows the hub loaded Strata models with, by model id: the Load form's choice,
+/// which the model's name doesn't show. Read by `chats::handoff::context_window_tokens`.
+static LOADED_CONTEXT: std::sync::Mutex<Option<HashMap<String, u64>>> = std::sync::Mutex::new(None);
+
+/// The context window the hub last loaded `id` with, if it loaded it this session.
+pub fn loaded_context_tokens(id: &str) -> Option<u64> {
+    LOADED_CONTEXT
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .and_then(|m| m.get(id).copied())
+}
+
+fn forget_loaded_context(id: &str) {
+    if let Some(m) = LOADED_CONTEXT
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_mut()
+    {
+        m.remove(id);
+    }
+}
+
+fn note_loaded_context(id: &str, tokens: u64) {
+    LOADED_CONTEXT
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_or_insert_with(HashMap::new)
+        .insert(id.to_string(), tokens);
 }
 
 /// Returns once the run is recorded; progress arrives as `strata-run` events.
@@ -1264,5 +1494,81 @@ mod tests {
         assert!(!safe_value("-x"));
         assert!(!safe_value("a b"));
         assert!(!safe_value("a&b"));
+    }
+
+    #[test]
+    fn other_hub_run_ids_skips_kept_external_and_busy() {
+        let rt = StrataRuntime::new(std::env::temp_dir().join("hub-strata-test-other-hub"));
+        let make_run = |id: &str, state: RunState, by_hub: bool| HubRun {
+            run: StrataRun {
+                id: id.into(),
+                state,
+                started_ms: 0,
+                by_hub,
+                error: None,
+            },
+            profile: format!("launch-hub-{id}"),
+            instance: None,
+            job: None,
+            launched: state == RunState::Ready,
+            cancel: Arc::default(),
+        };
+        {
+            let mut inner = rt.lock();
+            inner
+                .runs
+                .insert("a".into(), make_run("a", RunState::Ready, true));
+            inner
+                .runs
+                .insert("b".into(), make_run("b", RunState::Preparing, true));
+            inner
+                .runs
+                .insert("c".into(), make_run("c", RunState::Stopped, true));
+            inner
+                .runs
+                .insert("ext".into(), make_run("ext", RunState::Ready, false));
+        }
+        let mut ids = rt.other_hub_run_ids(Some("a"));
+        ids.sort();
+        assert_eq!(ids, vec!["b"]);
+
+        let mut all = rt.other_hub_run_ids(None);
+        all.sort();
+        assert_eq!(all, vec!["a", "b"]);
+
+        rt.lock().busy = 1;
+        assert!(rt.other_hub_run_ids(None).is_empty());
+    }
+
+    #[test]
+    fn wait_until_others_stopped_wakes_on_state_change() {
+        let rt = std::sync::Arc::new(StrataRuntime::new(
+            std::env::temp_dir().join("hub-strata-test-wait-stop"),
+        ));
+        rt.lock().runs.insert(
+            "a".into(),
+            HubRun {
+                run: StrataRun {
+                    id: "a".into(),
+                    state: RunState::Stopping,
+                    started_ms: 0,
+                    by_hub: true,
+                    error: None,
+                },
+                profile: "launch-hub-a".into(),
+                instance: None,
+                job: None,
+                cancel: Arc::default(),
+                launched: true,
+            },
+        );
+        let rt2 = rt.clone();
+        let releaser = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(30));
+            rt2.lock().runs.remove("a");
+            rt2.state_changed.notify_all();
+        });
+        assert!(rt.wait_until_others_stopped(None, Duration::from_secs(2)));
+        releaser.join().unwrap();
     }
 }

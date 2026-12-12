@@ -8,16 +8,28 @@
 import { useLatestRequest } from "../components/useLatestRequest";
 import { type FormEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import type { AppSettings, ProviderStatus, ThemePreference, WorkerPermissions } from "./api";
+import type {
+  AppSettings,
+  HandoffWriter,
+  ProviderStatus,
+  SwitchCarrySetting,
+  ThemePreference,
+  WorkerPermissions,
+} from "./api";
 import { errorText } from "./api";
 import { api } from "./client";
 import {
   Button,
   Callout,
+  Menu,
+  MenuButton,
+  MenuItem,
+  MenuNote,
   NavItem,
   ProviderChip,
   SectionHeader,
   Segmented,
+  StatusDot,
   Toggle,
   inputClass,
   useToast,
@@ -26,12 +38,13 @@ import {
 import { useFocusTrap } from "../ui/useFocusTrap";
 import { CustomThemes, addTheme, newThemeId, type SettingsUpdate } from "./CustomThemes";
 
-export type SettingsSection = "appearance" | "workers" | "limits" | "providers";
+export type SettingsSection = "appearance" | "workers" | "limits" | "switching" | "providers";
 
 const SECTIONS: { id: SettingsSection; label: string; icon: IconName }[] = [
   { id: "appearance", label: "Appearance", icon: "eye" },
   { id: "workers", label: "Build-job workers", icon: "tool" },
   { id: "limits", label: "Job limits", icon: "gauge" },
+  { id: "switching", label: "Model switching", icon: "branch" },
   { id: "providers", label: "Providers", icon: "plug" },
 ];
 
@@ -46,6 +59,16 @@ export interface SettingsViewProps {
 const DEFAULT_COST_LIMIT_USD = 5.0;
 const DEFAULT_TOKEN_LIMIT = 500_000;
 const DEFAULT_WORKER_MINUTES = 60;
+const DEFAULT_QUOTA_WARN_PCT = 5;
+const SWITCH_CARRY_OPTIONS: { value: SwitchCarrySetting; label: string }[] = [
+  { value: "handoff", label: "Handoff" },
+  { value: "full", label: "Full history" },
+];
+const HANDOFF_WRITER_OPTIONS: { value: HandoffWriter; label: string }[] = [
+  { value: "local", label: "Local model (Ollama), else Haiku" },
+  { value: "haiku", label: "Haiku" },
+  { value: "chatModel", label: "The chat's own model" },
+];
 // Ollama context window bounds; match MIN/MAX_OLLAMA_CONTEXT in store/model.rs.
 const DEFAULT_OLLAMA_CONTEXT = 32_768;
 const MIN_OLLAMA_CONTEXT = 2_048;
@@ -292,6 +315,10 @@ export default function SettingsView({
     strataIdleMinutes: 15,
     customThemes: [],
     activeCustomTheme: null,
+    switchCarry: "handoff",
+    handoffWriter: "local",
+    handoffLocalModel: null,
+    quotaWarnPct: DEFAULT_QUOTA_WARN_PCT,
   });
   // The newest settings (also while a save is running), the last saved ones, and a chain that
   // runs saves one at a time, so no edit is built from, or overwritten by, an older state.
@@ -310,6 +337,7 @@ export default function SettingsView({
   const [contextDraft, setContextDraft] = useState(String(DEFAULT_OLLAMA_CONTEXT));
   const [costDraft, setCostDraft] = useState(DEFAULT_COST_LIMIT_USD.toFixed(2));
   const [tokenDraft, setTokenDraft] = useState(String(DEFAULT_TOKEN_LIMIT));
+  const [quotaWarnDraft, setQuotaWarnDraft] = useState(String(DEFAULT_QUOTA_WARN_PCT));
   const [savingSettings, setSavingSettings] = useState(false);
 
   const [providers, setProviders] = useState<ProviderStatus[]>([]);
@@ -346,6 +374,9 @@ export default function SettingsView({
       }
       if (loaded.ollamaContextTokens !== null) {
         setContextDraft(String(loaded.ollamaContextTokens));
+      }
+      if (loaded.quotaWarnPct !== null) {
+        setQuotaWarnDraft(String(loaded.quotaWarnPct));
       }
     } catch (e) {
       if (current()) setError(errorText(e));
@@ -541,6 +572,30 @@ export default function SettingsView({
     setContextDraft(String(next));
     if (next !== settings.ollamaContextTokens) {
       persistSettings({ ...settings, ollamaContextTokens: next });
+    }
+  }
+
+  function parseQuotaWarnPct(raw: string): number {
+    const n = Number.parseInt(raw, 10);
+    return Number.isFinite(n) && n >= 1 && n <= 99 ? n : DEFAULT_QUOTA_WARN_PCT;
+  }
+
+  function handleToggleQuotaWarn() {
+    if (settings.quotaWarnPct !== null) {
+      persistSettings({ ...settings, quotaWarnPct: null }, "Low-quota warning turned off.");
+      return;
+    }
+    const next = parseQuotaWarnPct(quotaWarnDraft);
+    setQuotaWarnDraft(String(next));
+    persistSettings({ ...settings, quotaWarnPct: next }, `Low-quota warning set to ${next}% left.`);
+  }
+
+  function commitQuotaWarnDraft() {
+    if (settings.quotaWarnPct === null) return;
+    const next = parseQuotaWarnPct(quotaWarnDraft);
+    setQuotaWarnDraft(String(next));
+    if (next !== settings.quotaWarnPct) {
+      persistSettings({ ...settings, quotaWarnPct: next });
     }
   }
 
@@ -929,6 +984,157 @@ export default function SettingsView({
                       <span>
                         Idle watchdog is always on: any run with no output for 30 minutes is stopped and its process
                         tree is closed.
+                      </span>
+                    </div>
+                  </div>
+                </section>
+              )}
+
+              {section === "switching" && (
+                <section className="space-y-2.5">
+                  <div>
+                    <SectionHeader title="Model switching" />
+                    <p className="mt-1.5 text-[11px] text-text-muted">How a chat moves to another model or provider.</p>
+                  </div>
+
+                  <div className="divide-y divide-line rounded-lg border border-line bg-surface-card">
+                    <div className="flex items-center justify-between gap-4 p-3.5">
+                      <div className="min-w-0 flex-1">
+                        <div className="text-[13px] text-text">Carry a chat over as</div>
+                        <div className="text-[11px] text-text-muted">
+                          What the new model gets when you switch. You can still pick the other one each time.
+                        </div>
+                      </div>
+                      <Segmented
+                        size="sm"
+                        aria-label="Carry a chat over as"
+                        options={SWITCH_CARRY_OPTIONS}
+                        value={settings.switchCarry}
+                        onChange={(switchCarry) => void persistSettings({ ...settings, switchCarry })}
+                      />
+                    </div>
+
+                    <div className="flex items-center justify-between gap-4 p-3.5">
+                      <div className="min-w-0 flex-1">
+                        <div className="text-[13px] text-text">Who writes the handoff</div>
+                        <div className="text-[11px] text-text-muted">
+                          Kept up to date in the background after replies. A local model costs no plan tokens.
+                        </div>
+                      </div>
+                      <Menu
+                        label="Who writes the handoff"
+                        placement="bottom-end"
+                        width={268}
+                        trigger={(trigger) => (
+                          <MenuButton trigger={trigger} icon="sparkle">
+                            {HANDOFF_WRITER_OPTIONS.find((o) => o.value === settings.handoffWriter)?.label ??
+                              "Local model (Ollama), else Haiku"}
+                          </MenuButton>
+                        )}
+                      >
+                        {HANDOFF_WRITER_OPTIONS.map((opt) => (
+                          <MenuItem
+                            key={opt.value}
+                            checked={settings.handoffWriter === opt.value}
+                            onSelect={() => void persistSettings({ ...settings, handoffWriter: opt.value })}
+                          >
+                            {opt.label}
+                          </MenuItem>
+                        ))}
+                      </Menu>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-4 p-3.5">
+                      <div className="min-w-0 flex-1">
+                        <div className="text-[13px] text-text">Local model for handoffs</div>
+                        <div className="text-[11px] text-text-muted">Used when the setting above is a local model.</div>
+                      </div>
+                      {(() => {
+                        const ollamaModels = providers.find((p) => canonicalId(p.id) === "ollama")?.models ?? [];
+                        return (
+                          <Menu
+                            label="Local model for handoffs"
+                            placement="bottom-end"
+                            width={256}
+                            trigger={(trigger) => (
+                              <MenuButton trigger={trigger} icon="cpu">
+                                {settings.handoffLocalModel ? (
+                                  <span className="font-mono">{settings.handoffLocalModel}</span>
+                                ) : (
+                                  "Auto (first Ollama model)"
+                                )}
+                              </MenuButton>
+                            )}
+                          >
+                            <MenuItem
+                              checked={settings.handoffLocalModel === null}
+                              onSelect={() => void persistSettings({ ...settings, handoffLocalModel: null })}
+                            >
+                              Auto (first Ollama model)
+                            </MenuItem>
+                            {ollamaModels.length > 0 ? (
+                              ollamaModels.map((model) => (
+                                <MenuItem
+                                  key={model}
+                                  checked={settings.handoffLocalModel === model}
+                                  onSelect={() => void persistSettings({ ...settings, handoffLocalModel: model })}
+                                >
+                                  <span className="font-mono">{model}</span>
+                                </MenuItem>
+                              ))
+                            ) : (
+                              <MenuNote>No Ollama models available right now.</MenuNote>
+                            )}
+                          </Menu>
+                        );
+                      })()}
+                    </div>
+
+                    <div className="flex items-center justify-between gap-4 p-3.5">
+                      <div className="min-w-0 flex-1">
+                        <div className="text-[13px] text-text">Warn when quota is low</div>
+                        <div className="text-[11px] text-text-muted">
+                          Shows the callout with a handoff and the model with the most quota left.
+                        </div>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-2">
+                        <span className="text-[12px] text-text-secondary">at</span>
+                        <input
+                          type="number"
+                          min={1}
+                          max={99}
+                          aria-label="Quota warning threshold percent"
+                          disabled={settings.quotaWarnPct === null}
+                          value={quotaWarnDraft}
+                          onChange={(e) => setQuotaWarnDraft(e.target.value)}
+                          onBlur={commitQuotaWarnDraft}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") commitQuotaWarnDraft();
+                          }}
+                          className="h-7 w-14 rounded-md border border-line-strong bg-surface-sunk px-2 text-right font-mono text-[12px] text-text tabular-nums outline-none focus:border-accent focus:shadow-focus disabled:opacity-50"
+                        />
+                        <span className="text-[12px] text-text-secondary">% left</span>
+                        <span
+                          className={`text-[12px] ${
+                            settings.quotaWarnPct !== null ? "text-success" : "text-text-muted"
+                          }`}
+                        >
+                          {settings.quotaWarnPct !== null ? "On" : "Off"}
+                        </span>
+                        <Toggle
+                          status
+                          checked={settings.quotaWarnPct !== null}
+                          aria-label="Warn when quota is low"
+                          onChange={handleToggleQuotaWarn}
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 bg-surface-sunk px-3.5 py-2.5 text-[11px] text-text-secondary">
+                      <StatusDot status="done" />
+                      <span>
+                        Fallback is always the model with the most quota left. Local models have no quota and never
+                        warn.
                       </span>
                     </div>
                   </div>

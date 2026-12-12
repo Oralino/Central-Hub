@@ -448,6 +448,7 @@ fn chat(tool: Tool, id: &str, folder: Option<&str>, t: u64) -> ChatSummary {
         title: id.into(),
         folder: folder.map(Into::into),
         updated_ms: t,
+        thread: None,
     }
 }
 
@@ -496,6 +497,7 @@ fn scratch_and_temp_folders_are_hidden_from_sidebar() {
             title: "Scratch".into(),
             folder: Some("C:\\Users\\alice\\.gemini\\antigravity\\scratch\\demo".into()),
             updated_ms: 90,
+            thread: None,
         },
         ChatSummary {
             tool: Tool::Antigravity,
@@ -503,6 +505,7 @@ fn scratch_and_temp_folders_are_hidden_from_sidebar() {
             title: "Playground".into(),
             folder: Some("C:/Users/alice/.gemini/antigravity-cli/playground/foo".into()),
             updated_ms: 80,
+            thread: None,
         },
         ChatSummary {
             tool: Tool::ClaudeCode,
@@ -510,6 +513,7 @@ fn scratch_and_temp_folders_are_hidden_from_sidebar() {
             title: "Brain".into(),
             folder: Some("C:\\Users\\alice\\.gemini\\antigravity\\brain\\conv-1".into()),
             updated_ms: 70,
+            thread: None,
         },
         ChatSummary {
             tool: Tool::ClaudeCode,
@@ -517,6 +521,7 @@ fn scratch_and_temp_folders_are_hidden_from_sidebar() {
             title: "Temp".into(),
             folder: Some("C:\\Users\\alice\\AppData\\Local\\Temp\\wt".into()),
             updated_ms: 60,
+            thread: None,
         },
         ChatSummary {
             tool: Tool::ClaudeCode,
@@ -527,6 +532,7 @@ fn scratch_and_temp_folders_are_hidden_from_sidebar() {
                     .into(),
             ),
             updated_ms: 58,
+            thread: None,
         },
         ChatSummary {
             tool: Tool::ClaudeCode,
@@ -537,6 +543,7 @@ fn scratch_and_temp_folders_are_hidden_from_sidebar() {
                     .into(),
             ),
             updated_ms: 56,
+            thread: None,
         },
         ChatSummary {
             tool: Tool::ClaudeCode,
@@ -547,6 +554,7 @@ fn scratch_and_temp_folders_are_hidden_from_sidebar() {
                     .into(),
             ),
             updated_ms: 54,
+            thread: None,
         },
         ChatSummary {
             tool: Tool::ClaudeCode,
@@ -554,6 +562,7 @@ fn scratch_and_temp_folders_are_hidden_from_sidebar() {
             title: "Claude dot scratch".into(),
             folder: Some("C:\\Users\\alice\\.claude\\scratch\\tmp".into()),
             updated_ms: 52,
+            thread: None,
         },
         ChatSummary {
             tool: Tool::ClaudeCode,
@@ -561,6 +570,7 @@ fn scratch_and_temp_folders_are_hidden_from_sidebar() {
             title: "Real project".into(),
             folder: Some("C:\\Code\\real-project".into()),
             updated_ms: 50,
+            thread: None,
         },
     ];
     let idx = build_index(chats, Vec::new(), Vec::new());
@@ -1030,4 +1040,237 @@ fn hub_chats_are_listed_tagged_and_readable() {
         [Role::User, Role::Assistant]
     );
     assert!(can_continue(&state.roots, Tool::Hub, &chat.id));
+}
+
+#[test]
+fn claude_transcript_reads_last_assistant_model() {
+    let h = home();
+    let p = session(
+        h.path(),
+        "p",
+        "m1",
+        &[
+            user(CWD, "hi"),
+            serde_json::json!({
+                "type": "assistant",
+                "cwd": CWD,
+                "message": {
+                    "model": "claude-opus-5-5",
+                    "role": "assistant",
+                    "content": [{"type": "text", "text": "hello"}]
+                }
+            })
+            .to_string(),
+        ],
+    );
+    let (msgs, truncated, model) = claude::read_transcript_with_model(&p).unwrap();
+    assert!(!truncated);
+    assert_eq!(msgs.len(), 2);
+    assert_eq!(model.as_deref(), Some("claude-opus-5-5"));
+}
+
+#[test]
+fn multi_segment_thread_folds_sidebar_and_stitches_transcript_with_switch_markers() {
+    let h = home();
+    let data = tempfile::tempdir().unwrap();
+    let roots = Roots::new(h.path().to_path_buf());
+    fs::create_dir_all(roots.agy_exe().parent().unwrap()).unwrap();
+    fs::write(roots.agy_exe(), b"").unwrap();
+
+    // Segment 0: Claude Code session c1 (Opus).
+    session(
+        h.path(),
+        "p",
+        "c1",
+        &[
+            user(CWD, "Initial prompt"),
+            serde_json::json!({
+                "type": "assistant",
+                "cwd": CWD,
+                "message": {
+                    "model": "claude-opus-5-5",
+                    "role": "assistant",
+                    "content": [{"type": "text", "text": "First reply"}]
+                }
+            })
+            .to_string(),
+        ],
+    );
+
+    // Segment 1: Hub chat h1 seeded with handoff.
+    let state = ChatsState::new(roots, data.path());
+    let hub_prompt = handoff::wrap_seeded_prompt("Goal: finish auth", "Second question");
+    let h1 = state
+        .hub
+        .create(Some(CWD.to_string()), "ollama", "qwen3:8b", &hub_prompt)
+        .unwrap();
+    state
+        .hub
+        .append(&h1.id, super::hub::StoredRole::Assistant, "Hub answer")
+        .unwrap();
+
+    // Segment 2: Switch back to c1 with delta prompt.
+    let back_prompt = handoff::wrap_seeded_prompt(
+        "Since you were last here:\nUser: Second question",
+        "Back to opus",
+    );
+    session(
+        h.path(),
+        "p",
+        "c1",
+        &[
+            user(CWD, "Initial prompt"),
+            serde_json::json!({
+                "type": "assistant",
+                "cwd": CWD,
+                "message": {
+                    "model": "claude-opus-5-5",
+                    "role": "assistant",
+                    "content": [{"type": "text", "text": "First reply"}]
+                }
+            })
+            .to_string(),
+            user(CWD, &back_prompt),
+            serde_json::json!({
+                "type": "assistant",
+                "cwd": CWD,
+                "message": {
+                    "model": "claude-opus-5-5",
+                    "role": "assistant",
+                    "content": [{"type": "text", "text": "Final reply"}]
+                }
+            })
+            .to_string(),
+        ],
+    );
+
+    let initial_summary = ChatSummary {
+        tool: Tool::ClaudeCode,
+        id: "c1".into(),
+        title: "Initial prompt".into(),
+        folder: Some(CWD.into()),
+        updated_ms: 100,
+        thread: None,
+    };
+    let t = state
+        .threads
+        .ensure_thread(
+            &initial_summary,
+            threads::Segment {
+                tool: Tool::ClaudeCode,
+                chat_id: "c1".into(),
+                model: "opus".into(),
+                model_label: "Opus 5.5".into(),
+                source: None,
+                engine: None,
+                effort: None,
+                carry: None,
+                handoff_text: None,
+                handoff_tokens: None,
+                is_switch_back: false,
+                started_ms: 100,
+                start_index: 0,
+                left_at_count: None,
+            },
+        )
+        .unwrap();
+    state
+        .threads
+        .commit_switch(
+            &t.id,
+            2,
+            threads::Segment {
+                tool: Tool::Hub,
+                chat_id: h1.id.clone(),
+                model: "qwen3:8b".into(),
+                model_label: "qwen3:8b via Ollama".into(),
+                source: Some("ollama".into()),
+                engine: Some(runs::Engine::Plain),
+                effort: None,
+                carry: Some(crate::store::model::SwitchCarry::Handoff),
+                handoff_text: Some("Goal: finish auth".into()),
+                handoff_tokens: Some(5),
+                is_switch_back: false,
+                started_ms: 200,
+                start_index: 0,
+                left_at_count: None,
+            },
+        )
+        .unwrap();
+    state
+        .threads
+        .commit_switch(
+            &t.id,
+            2,
+            threads::Segment {
+                tool: Tool::ClaudeCode,
+                chat_id: "c1".into(),
+                model: "opus".into(),
+                model_label: "Opus 5.5".into(),
+                source: None,
+                engine: None,
+                effort: None,
+                carry: Some(crate::store::model::SwitchCarry::Handoff),
+                handoff_text: Some("Since you were last here:\nUser: Second question".into()),
+                handoff_tokens: Some(12),
+                is_switch_back: true,
+                started_ms: 300,
+                start_index: 2,
+                left_at_count: None,
+            },
+        )
+        .unwrap();
+
+    // Sidebar folding hides h1 and exposes only active c1 with thread id & original title.
+    let idx = state.list();
+    assert_eq!(idx.folders.len(), 1);
+    assert_eq!(idx.folders[0].tools.len(), 1);
+    let shown = &idx.folders[0].tools[0].chats;
+    assert_eq!(shown.len(), 1);
+    assert_eq!(shown[0].id, "c1");
+    assert_eq!(shown[0].title, "Initial prompt");
+    assert_eq!(shown[0].thread.as_deref(), Some(t.id.as_str()));
+
+    // Transcript stitches all 3 segments cleanly with Switch markers and stripped wrappers.
+    let tr = state.transcript(Tool::ClaudeCode, "c1").unwrap();
+    assert!(tr.history_available);
+    assert_eq!(tr.thread.as_deref(), Some(t.id.as_str()));
+    assert_eq!(tr.model.as_deref(), Some("opus"));
+    assert_eq!(tr.model_label.as_deref(), Some("Opus 5.5"));
+
+    let roles: Vec<Role> = tr.messages.iter().map(|m| m.role).collect();
+    assert_eq!(
+        roles,
+        [
+            Role::User,
+            Role::Assistant,
+            Role::Switch,
+            Role::User,
+            Role::Assistant,
+            Role::Switch,
+            Role::User,
+            Role::Assistant,
+        ]
+    );
+    assert_eq!(tr.messages[0].text, "Initial prompt");
+    assert_eq!(tr.messages[1].model_label.as_deref(), Some("Opus 5.5"));
+    assert_eq!(
+        tr.messages[2].text,
+        "Opus 5.5 → qwen3:8b via Ollama · Handoff, 5 tokens"
+    );
+    assert_eq!(
+        tr.messages[2].handoff_text.as_deref(),
+        Some("Goal: finish auth")
+    );
+    assert_eq!(tr.messages[3].text, "Second question");
+    assert_eq!(
+        tr.messages[4].model_label.as_deref(),
+        Some("qwen3:8b via Ollama")
+    );
+    assert_eq!(
+        tr.messages[5].text,
+        "qwen3:8b via Ollama → Opus 5.5 · Switch back, 12 tokens"
+    );
+    assert_eq!(tr.messages[6].text, "Back to opus");
+    assert_eq!(tr.messages[7].model_label.as_deref(), Some("Opus 5.5"));
 }

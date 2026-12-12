@@ -29,10 +29,6 @@ use crate::providers::{
 /// Longest prompt the hub sends (characters); far above anything typed by hand.
 const MAX_PROMPT: usize = 200_000;
 
-/// Most characters of earlier turns a Plain chat sends with each message (T-035). The saved
-/// chat keeps everything; only what is sent is trimmed, oldest first.
-const HISTORY_BUDGET: usize = 60_000;
-
 /// Why an Antigravity app chat can't be continued from the hub.
 pub const APP_CHAT: &str = "This chat was started in the Antigravity app. Continue a copy in the hub first, or continue it in Antigravity.";
 
@@ -80,12 +76,132 @@ pub struct LocalSource {
     pub tools_note: Option<String>,
 }
 
+/// Target model for `get_chat_handoff` and `switch_chat_model` (T-046).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SwitchTarget {
+    pub tool: Tool,
+    pub model: String,
+    #[serde(default)]
+    pub effort: Option<Effort>,
+    #[serde(default)]
+    pub source: Option<String>,
+    #[serde(default)]
+    pub engine: Option<Engine>,
+}
+
+/// Preview and token counts for the handoff dialog and switch menu (T-046).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HandoffInfo {
+    pub status: String,
+    pub text: String,
+    pub tokens_est: u64,
+    pub full_history_tokens_est: u64,
+    pub updated_ms: Option<u64>,
+    pub writer: Option<String>,
+    pub is_switch_back: bool,
+    /// Optional on-disk `HANDOFF.md` relative path when replacing generated summaries (T-046).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub handoff_file: Option<String>,
+}
+
+/// Live context window breakdown and reset/compact capabilities for an open chat (T-046).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatContextInfo {
+    pub used_tokens: u64,
+    pub window_tokens: u64,
+    pub exact: bool,
+    pub messages_tokens: u64,
+    pub cached_tokens: u64,
+    pub system_tokens: u64,
+    pub handoff_tokens: u64,
+    pub handoff_file: Option<String>,
+    pub can_compact: bool,
+    pub can_reset: bool,
+    pub model_label: String,
+    pub handoff_text: String,
+}
+
+/// Outcome returned immediately by `switch_chat_model` (T-046).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SwitchChatResult {
+    pub run_id: String,
+    pub thread_id: String,
+    pub active_tool: Tool,
+    pub active_id: Option<String>,
+    pub active_via: Option<String>,
+}
+
+/// True when a provider error message indicates a quota, usage, or rate limit (T-046).
+pub fn is_quota_error(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    [
+        "usage limit",
+        "rate limit",
+        "429",
+        "resource_exhausted",
+        "quota",
+        "5-hour limit",
+    ]
+    .iter()
+    .any(|needle| lower.contains(needle))
+}
+
+/// Display label for a Claude Code plan model alias or full id.
+pub fn claude_model_label(model: &str) -> String {
+    if let Some((_, label)) = CLAUDE_MODELS.iter().find(|(id, _)| *id == model) {
+        return (*label).to_string();
+    }
+    let lower = model.trim().to_ascii_lowercase();
+    if lower.starts_with("claude-fable-5-2") {
+        "Fable 5.2".into()
+    } else if lower.starts_with("claude-opus-5-5") {
+        "Opus 5.5".into()
+    } else if lower.starts_with("claude-sonnet-5-5") {
+        "Sonnet 5.5".into()
+    } else if lower.starts_with("claude-haiku-5-5") {
+        "Haiku 5.5".into()
+    } else if lower.contains("fable") {
+        "Claude Fable".into()
+    } else if lower.contains("opus") {
+        "Claude Opus".into()
+    } else if lower.contains("sonnet") {
+        "Claude Sonnet".into()
+    } else if lower.contains("haiku") {
+        "Claude Haiku".into()
+    } else if model.trim().is_empty() {
+        "Claude Code".into()
+    } else {
+        model.trim().to_string()
+    }
+}
+
+/// Maps a Claude JSONL `message.model` (or alias) to `(picker_alias, display_label)`.
+pub fn normalize_claude_model(raw: &str) -> (String, String) {
+    let trimmed = raw.trim();
+    if let Some((alias, label)) = CLAUDE_MODELS.iter().find(|(id, _)| *id == trimmed) {
+        return ((*alias).to_string(), (*label).to_string());
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    let alias = ["fable", "opus", "sonnet", "haiku"]
+        .into_iter()
+        .find(|a| lower.contains(a))
+        .map(str::to_string)
+        .unwrap_or_else(|| trimmed.to_string());
+    (alias, claude_model_label(trimmed))
+}
+
 /// Runs in flight, by run id, plus the Antigravity model list once read (T-011).
 #[derive(Default)]
 pub struct ChatRuns {
     runs: Mutex<HashMap<String, Run>>,
     next: AtomicU64,
     agy_models: Mutex<Option<Vec<ModelFamily>>>,
+    /// Last finished turn's reported usage and source id for Hub (Plain) chats (T-046).
+    last_usage: Mutex<HashMap<(Tool, String), (crate::providers::Usage, String)>>,
 }
 
 /// What the new-chat model picker offers (T-011). Mirrors `ModelCatalog` in `api.ts`.
@@ -104,8 +220,21 @@ pub struct ModelCatalog {
 struct Run {
     tool: Tool,
     chat_id: String,
+    ollama_model: Option<String>,
     cancel: Option<Box<dyn Fn() + Send>>,
     cancel_requested: bool,
+}
+
+impl ChatRuns {
+    /// Models currently running Ollama chat turns or switches in flight.
+    pub fn active_ollama_models(&self) -> Vec<String> {
+        self.runs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .values()
+            .filter_map(|r| r.ollama_model.clone())
+            .collect()
+    }
 }
 
 /// Payload of the `chat-event` Tauri event.
@@ -161,7 +290,11 @@ pub fn plan_run(
             let exe = claude_exe.ok_or(
                 "Claude Code isn't installed where the hub can find it (claude.exe on PATH).",
             )?;
+            let session_file =
+                crate::providers::tasks::find_claude_session(&roots.home, &cwd, &chat.id);
             let mut cmd = claude_cli::command(exe, &chat.id, cwd, prompt, mode);
+            // Turn on Claude Code's task tools, which headless runs leave out (T-048).
+            claude_cli::add_chat_tools(&mut cmd);
             if let Some(b) = backend {
                 let source = Backend::from_source(&b.source)
                     .filter(|_| valid_model(&b.model))
@@ -169,7 +302,11 @@ pub fn plan_run(
                 cmd.args.extend(["--model".into(), b.model.clone().into()]);
                 claude_backend::apply(&mut cmd, source, store, Some(&b.model))?;
             }
-            let mut parser = claude_cli::Parser::default();
+            // Continue the session's task list so the run's TaskUpdate ids line up (T-048).
+            let board = session_file
+                .map(|p| crate::providers::tasks::TaskBoard::from_session(&p))
+                .unwrap_or_default();
+            let mut parser = claude_cli::Parser::with_tasks(board);
             Ok((cmd, Box::new(move |l: &str| parser.line(l))))
         }
         Tool::Antigravity => {
@@ -233,9 +370,16 @@ pub fn send_chat_message(
     let chat = chats
         .summary(tool, &id)
         .ok_or("This chat is no longer in the list. Refresh and try again.")?;
+    {
+        let existing_thread = chats.threads.find_by_chat(tool, &id);
+        let map = runs.runs.lock().unwrap_or_else(|e| e.into_inner());
+        if is_thread_busy(&map, tool, &id, existing_thread.as_ref()) {
+            return Err("This chat is still replying. Stop it or wait for it to finish.".into());
+        }
+    }
     // A Hub chat is the hub's own: no CLI, and the permission mode doesn't apply (T-035).
     if tool == Tool::Hub {
-        return reply_hub(&app, &chats, &runs, &id, prompt);
+        return reply_hub(&app, &chats, &runs, &id, prompt, None);
     }
 
     let claude = (tool == Tool::ClaudeCode)
@@ -266,14 +410,32 @@ pub fn send_chat_message(
     )
 }
 
-/// What `launch` starts: a reply in a known chat, or a new chat, with the Local · API
-/// model it runs on (T-034) so the chat can be found again with the same model. The Hub
-/// kinds (T-035) are Plain chats the hub saves itself.
+/// What `launch` starts: a reply in a known chat, a new chat, or a switched segment (T-046).
 enum Launch {
     Reply,
     New(Option<ChatBackend>),
     HubNew(HubRun),
     HubReply(HubRun),
+    SwitchNew {
+        backend: Option<ChatBackend>,
+        switch: PendingSwitch,
+    },
+    SwitchResume {
+        backend_update: BackendUpdate,
+        switch: PendingSwitch,
+    },
+}
+
+struct PendingSwitch {
+    thread_id: String,
+    left_at_count: usize,
+    next_segment: super::threads::Segment,
+}
+
+enum BackendUpdate {
+    Keep,
+    Set(ChatBackend),
+    Remove,
 }
 
 /// The Hub chat a run belongs to: its saved id and the source and model it runs on.
@@ -308,6 +470,39 @@ fn add_budget(app: &AppHandle, cmd: &mut CliCommand) {
     }
 }
 
+struct PendingRunGuard<'a> {
+    runs: &'a ChatRuns,
+    run_id: Option<String>,
+}
+
+impl Drop for PendingRunGuard<'_> {
+    fn drop(&mut self) {
+        if let Some(id) = self.run_id.take() {
+            self.runs
+                .runs
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&id);
+        }
+    }
+}
+
+fn is_thread_busy(
+    map: &HashMap<String, Run>,
+    tool: Tool,
+    id: &str,
+    existing_thread: Option<&super::threads::Thread>,
+) -> bool {
+    map.values().any(|r| {
+        (r.tool == tool && r.chat_id == id)
+            || existing_thread.is_some_and(|t| {
+                t.segments
+                    .iter()
+                    .any(|s| s.tool == r.tool && s.chat_id == r.chat_id)
+            })
+    })
+}
+
 /// Starts a run through `start`, records it as busy for its chat, and forwards its events as
 /// `chat-event`s. `start` runs after the chat is marked busy, so a refused second run has no
 /// side effects. For a new chat the index is rescanned before the final event goes out, so
@@ -322,24 +517,83 @@ fn launch(
     kind: Launch,
     start: impl FnOnce() -> Result<RunningTask, String>,
 ) -> Result<String, String> {
-    let (new_chat, backend, hub) = match kind {
-        Launch::Reply => (false, None, None),
-        Launch::New(b) => (true, b, None),
-        Launch::HubNew(h) => (true, None, Some(h)),
-        Launch::HubReply(h) => (false, None, Some(h)),
+    launch_with_reservation(app, runs, None, tool, chat_id, kind, start)
+}
+
+fn launch_with_reservation(
+    app: &AppHandle,
+    runs: &ChatRuns,
+    reserve: Option<&mut PendingRunGuard<'_>>,
+    tool: Tool,
+    chat_id: String,
+    kind: Launch,
+    start: impl FnOnce() -> Result<RunningTask, String>,
+) -> Result<String, String> {
+    let (new_chat, backend, hub, mut pending_switch, resume_switch) = match kind {
+        Launch::Reply => (false, None, None, None, None),
+        Launch::New(b) => (true, b, None, None, None),
+        Launch::HubNew(h) => (true, None, Some(h), None, None),
+        Launch::HubReply(h) => (false, None, Some(h), None, None),
+        Launch::SwitchNew { backend, switch } => (true, backend, None, Some(switch), None),
+        Launch::SwitchResume {
+            backend_update,
+            switch,
+        } => (false, None, None, None, Some((backend_update, switch))),
     };
     // A reply on Strata keeps the model the hub started from its idle stop (T-038).
     let on_strata = hub.as_ref().is_some_and(|h| h.source == "strata")
         || backend.as_ref().is_some_and(|b| b.source == "strata")
+        || resume_switch
+            .as_ref()
+            .is_some_and(|(u, _)| matches!(u, BackendUpdate::Set(b) if b.source == "strata"))
         || (!new_chat
             && hub.is_none()
+            && !matches!(
+                resume_switch.as_ref().map(|(u, _)| u),
+                Some(BackendUpdate::Set(_) | BackendUpdate::Remove)
+            )
             && app
                 .state::<ChatsState>()
                 .backends
                 .get(&chat_id)
                 .is_some_and(|b| b.source == "strata"));
+    let ollama_model: Option<String> = hub
+        .as_ref()
+        .filter(|h| h.source == "ollama")
+        .map(|h| h.model.clone())
+        .or_else(|| {
+            backend
+                .as_ref()
+                .filter(|b| b.source == "ollama")
+                .map(|b| b.model.clone())
+        })
+        .or_else(|| {
+            resume_switch.as_ref().and_then(|(u, _)| match u {
+                BackendUpdate::Set(b) if b.source == "ollama" => Some(b.model.clone()),
+                _ => None,
+            })
+        })
+        .or_else(|| {
+            (!new_chat
+                && hub.is_none()
+                && !matches!(
+                    resume_switch.as_ref().map(|(u, _)| u),
+                    Some(BackendUpdate::Set(_) | BackendUpdate::Remove)
+                ))
+            .then(|| {
+                app.state::<ChatsState>()
+                    .backends
+                    .get(&chat_id)
+                    .filter(|b| b.source == "ollama")
+                    .map(|b| b.model)
+            })
+            .flatten()
+        });
     let run_id = {
         let mut map = runs.runs.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(id) = reserve.and_then(|g| g.run_id.take()) {
+            map.remove(&id);
+        }
         if !new_chat && map.values().any(|r| r.tool == tool && r.chat_id == chat_id) {
             return Err("This chat is still replying. Stop it or wait for it to finish.".into());
         }
@@ -348,7 +602,8 @@ fn launch(
             run_id.clone(),
             Run {
                 tool,
-                chat_id,
+                chat_id: chat_id.clone(),
+                ollama_model,
                 cancel: None,
                 cancel_requested: false,
             },
@@ -356,6 +611,22 @@ fn launch(
         run_id
     };
 
+    // Held from before `start()` through the forwarded run thread so an idle stop or
+    // auto-unload can never terminate Strata mid-launch or mid-reply (T-038, T-046).
+    let strata_use = if on_strata {
+        match crate::providers::strata_runtime::StrataUse::try_new(app.clone()) {
+            Ok(u) => Some(u),
+            Err(e) => {
+                runs.runs
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .remove(&run_id);
+                return Err(e);
+            }
+        }
+    } else {
+        None
+    };
     let task = match start() {
         Ok(task) => task,
         Err(e) => {
@@ -366,6 +637,31 @@ fn launch(
             return Err(e);
         }
     };
+    if let Some((backend_update, switch)) = resume_switch {
+        let chats = app.state::<ChatsState>();
+        match backend_update {
+            BackendUpdate::Keep => {}
+            BackendUpdate::Set(b) => {
+                if let Err(e) = chats.backends.set(&chat_id, b) {
+                    eprintln!("central-hub: couldn't update a chat's backend ({e})");
+                }
+            }
+            BackendUpdate::Remove => {
+                if let Err(e) = chats.backends.remove(&chat_id) {
+                    eprintln!("central-hub: couldn't clear a chat's backend ({e})");
+                }
+            }
+        }
+        if let Err(e) = chats.threads.commit_switch(
+            &switch.thread_id,
+            switch.left_at_count,
+            switch.next_segment,
+        ) {
+            eprintln!("central-hub: couldn't record model switch ({e})");
+        }
+        chats.list();
+        let _ = app.emit("chats-changed", ());
+    }
     let (events, cancel) = task.into_parts();
     {
         let mut map = runs.runs.lock().unwrap_or_else(|e| e.into_inner());
@@ -380,10 +676,9 @@ fn launch(
 
     let app = app.clone();
     let forward_id = run_id.clone();
+    let initial_chat_id = chat_id;
     std::thread::spawn(move || {
-        // Held for the whole run, so the idle stop never ends a model mid-reply (T-038).
-        let _strata_use =
-            on_strata.then(|| crate::providers::strata_runtime::StrataUse::new(app.clone()));
+        let _strata_use = strata_use;
         let free = || {
             app.state::<ChatRuns>()
                 .runs
@@ -418,14 +713,24 @@ fn launch(
                 && !session_id.is_empty()
             {
                 created_id = Some(session_id.clone());
+                let chats = app.state::<ChatsState>();
                 // Recorded before the chat is listed, so its first sidebar row has the tag.
                 if let Some(b) = &backend
-                    && let Err(e) = app
-                        .state::<ChatsState>()
-                        .backends
-                        .set(session_id, b.clone())
+                    && let Err(e) = chats.backends.set(session_id, b.clone())
                 {
                     eprintln!("central-hub: couldn't save a chat's model ({e})");
+                }
+                if let Some(mut sw) = pending_switch.take() {
+                    sw.next_segment.chat_id = session_id.clone();
+                    if let Err(e) = chats.threads.commit_switch(
+                        &sw.thread_id,
+                        sw.left_at_count,
+                        sw.next_segment,
+                    ) {
+                        eprintln!("central-hub: couldn't record model switch ({e})");
+                    }
+                    chats.list();
+                    let _ = app.emit("chats-changed", ());
                 }
                 if let Some(r) = app
                     .state::<ChatRuns>()
@@ -460,6 +765,7 @@ fn launch(
             // Free the chat as soon as its reply ends, so a quick follow-up isn't refused
             // while the CLI spends its grace period exiting (that tree is still closed).
             let terminal = event.is_terminal();
+            let is_done = matches!(event, ProviderEvent::Done { .. });
             if terminal {
                 // The reply (or what the owner saw of it) is saved before the chat is listed.
                 if let Some(h) = &hub {
@@ -476,14 +782,21 @@ fn launch(
                     {
                         eprintln!("central-hub: couldn't save a Hub chat's reply ({e})");
                     }
+                    if is_done
+                        && seen.input_tokens + seen.cache_read_tokens + seen.output_tokens > 0
+                    {
+                        app.state::<ChatRuns>()
+                            .last_usage
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .insert((Tool::Hub, h.id.clone()), (seen, h.source.clone()));
+                    }
                 }
                 free();
                 if let Some(id) = &created_id {
                     let chats = app.state::<ChatsState>();
                     chats.list();
-                    if matches!(event, ProviderEvent::Done { .. })
-                        && chats.summary(tool, id).is_none()
-                    {
+                    if is_done && chats.summary(tool, id).is_none() {
                         held_terminal = Some(event);
                         continue;
                     }
@@ -499,10 +812,17 @@ fn launch(
             if terminal && created_id.is_some() {
                 let _ = app.emit("chats-changed", ());
             }
+            if is_done {
+                let active = created_id.as_deref().unwrap_or(&initial_chat_id);
+                if !active.is_empty() {
+                    maybe_enqueue_handoff(&app, tool, active);
+                }
+            }
         }
         // The stream closed: the process tree is gone (process::start ends the job).
         free();
         if let Some(event) = held_terminal {
+            let is_done = matches!(event, ProviderEvent::Done { .. });
             app.state::<ChatsState>().list();
             let _ = app.emit(
                 "chat-event",
@@ -512,9 +832,38 @@ fn launch(
                 },
             );
             let _ = app.emit("chats-changed", ());
+            if is_done {
+                let active = created_id.as_deref().unwrap_or(&initial_chat_id);
+                if !active.is_empty() {
+                    maybe_enqueue_handoff(&app, tool, active);
+                }
+            }
         }
     });
     Ok(run_id)
+}
+
+fn maybe_enqueue_handoff(app: &AppHandle, tool: Tool, chat_id: &str) {
+    let chats = app.state::<ChatsState>();
+    let thread = chats.threads.find_by_chat(tool, chat_id);
+    let existing = thread.as_ref().and_then(|t| t.handoff.as_ref());
+    let covered_chars = existing.map_or(0, |h| h.covers_chars);
+    let covered_count = existing.map_or(0, |h| h.covers_count);
+    if let Ok(collected) = chats.collect_thread_messages(tool, chat_id)
+        && super::handoff::should_refresh_handoff(
+            collected.total_chars,
+            covered_chars,
+            super::handoff::delta_turn_count(&collected.messages, covered_count),
+        )
+    {
+        chats.handoffs.enqueue(
+            app.clone(),
+            tool,
+            chat_id.to_string(),
+            thread.map(|t| t.id),
+            false,
+        );
+    }
 }
 
 /// Records one usage delta of a Hub run in the ledger so Usage shows chat spend (T-035). The
@@ -534,14 +883,28 @@ fn record_chat_usage(app: &AppHandle, hub: &HubRun, delta: crate::providers::Usa
 /// The provider that answers a Plain chat on `source` (T-035). The sources are the picker's;
 /// keys are read by the providers from `store` at send time. Strata's address comes from
 /// `strata connect`, falling back to its default. Called by `start_chat` and `reply_hub`.
-fn plain_provider(
+pub(crate) fn plain_provider(
     source: &str,
     store: Arc<dyn CredentialStore>,
+) -> Result<Box<dyn Provider>, String> {
+    plain_provider_with_timeout(source, store, None)
+}
+
+pub(crate) fn plain_provider_with_timeout(
+    source: &str,
+    store: Arc<dyn CredentialStore>,
+    idle_timeout: Option<std::time::Duration>,
 ) -> Result<Box<dyn Provider>, String> {
     use crate::providers::openai::{OpenAiApiMode, OpenAiConfig, OpenAiProvider};
     use crate::providers::{anthropic_api, freellm, ollama, strata};
     Ok(match source {
-        "ollama" => Box::new(ollama::OllamaProvider::default()),
+        "ollama" => {
+            let mut p = ollama::OllamaProvider::default();
+            if let Some(t) = idle_timeout {
+                p.idle_timeout = t;
+            }
+            Box::new(p)
+        }
         "freellm" => Box::new(freellm::FreeLlmProvider::new(store)),
         "strata" => {
             let base = strata::find_strata()
@@ -643,38 +1006,71 @@ fn hub_request(mut history: Vec<ChatTurn>, prompt: String, model: String) -> Tas
 
 /// A reply in a Hub chat (T-035): the owner's message is saved to the chat file first, so it
 /// survives a crash, then the chat's model answers with the (trimmed) earlier turns.
+/// When the active segment on a Hub chat was switched with `Carry::Handoff` (`start_index > 0`),
+/// it sends `[User(handoff_text), ...turns from start_index..]` trimmed to the target's budget.
 fn reply_hub(
     app: &AppHandle,
     chats: &ChatsState,
     runs: &ChatRuns,
     id: &str,
     prompt: String,
+    reserve: Option<&mut PendingRunGuard<'_>>,
 ) -> Result<String, String> {
     let stored = chats.hub.load(id)?;
     if !valid_model(&stored.model) {
         return Err("This chat's model settings can't be read. Start a new chat.".into());
     }
     let provider = plain_provider(&stored.source, Arc::new(WindowsCredentialStore))?;
+    // Chats run at the model's own context; `ollama_context_tokens` is for tool-loop workers.
+    let ollama_ctx: Option<u32> = None;
+    let window = super::handoff::context_window_tokens(
+        Tool::Hub,
+        Some(&stored.source),
+        &stored.model,
+        ollama_ctx,
+    );
+    let target_budget = super::handoff::full_history_budget_chars(window);
+    let handoff_slice = chats
+        .threads
+        .find_by_chat(Tool::Hub, id)
+        .and_then(|t| t.segments.into_iter().last())
+        .filter(|s| {
+            s.tool == Tool::Hub
+                && s.chat_id == id
+                && s.carry == Some(crate::store::model::SwitchCarry::Handoff)
+                && s.start_index > 0
+        })
+        .and_then(|s| s.handoff_text.map(|txt| (s.start_index, txt)));
     let hub = HubRun {
         id: id.to_string(),
         source: stored.source,
         model: stored.model,
     };
     let model = hub.model.clone();
-    launch(
+    launch_with_reservation(
         app,
         runs,
+        reserve,
         Tool::Hub,
         id.to_string(),
         Launch::HubReply(hub),
         || {
             let chat = chats.hub.append(id, StoredRole::User, &prompt)?;
             let earlier = &chat.messages[..chat.messages.len().saturating_sub(1)];
-            Ok(provider.start(hub_request(
-                trim_history(earlier, HISTORY_BUDGET),
-                prompt,
-                model,
-            )))
+            let history = if let Some((start_idx, seed)) = handoff_slice {
+                let mut seeded = Vec::with_capacity(1 + earlier.len().saturating_sub(start_idx));
+                seeded.push(StoredMessage {
+                    role: StoredRole::User,
+                    text: seed,
+                });
+                if start_idx < earlier.len() {
+                    seeded.extend_from_slice(&earlier[start_idx..]);
+                }
+                trim_history(&seeded, target_budget)
+            } else {
+                trim_history(earlier, target_budget)
+            };
+            Ok(provider.start(hub_request(history, prompt, model)))
         },
     )
 }
@@ -899,10 +1295,10 @@ pub fn plan_new(
                 "Claude Code isn't installed where the hub can find it (claude.exe on PATH).",
             )?;
             let mut parser = claude_cli::Parser::default();
-            Ok((
-                claude_cli::new_command(exe, cwd, prompt, mode, model, effort),
-                Box::new(move |l: &str| parser.line(l)),
-            ))
+            let mut cmd = claude_cli::new_command(exe, cwd, prompt, mode, model, effort);
+            // Turn on Claude Code's task tools, which headless runs leave out (T-048).
+            claude_cli::add_chat_tools(&mut cmd);
+            Ok((cmd, Box::new(move |l: &str| parser.line(l))))
         }
         Tool::Antigravity => {
             let family = agy
@@ -1007,6 +1403,7 @@ pub fn plan_new_local(
     let exe = claude_exe
         .ok_or("Claude Code isn't installed where the hub can find it (claude.exe on PATH).")?;
     let mut cmd = claude_cli::new_command(exe, cwd, prompt, mode, model, None);
+    claude_cli::add_chat_tools(&mut cmd);
     claude_backend::apply(&mut cmd, backend, store, Some(model))?;
     let mut parser = claude_cli::Parser::default();
     Ok((
@@ -1154,6 +1551,1229 @@ pub fn cancel_chat_run(runs: State<'_, ChatRuns>, run_id: String) {
         } else {
             run.cancel_requested = true;
         }
+    }
+}
+
+/// Preview of the handoff or switch-back context that would be sent when switching to `target` (T-046).
+#[tauri::command(async)]
+pub fn get_chat_handoff(
+    _app: AppHandle,
+    chats: State<'_, ChatsState>,
+    tool: Tool,
+    id: String,
+    target: Option<SwitchTarget>,
+) -> Result<HandoffInfo, String> {
+    if !valid_id(&id) {
+        return Err("This chat's id isn't valid.".into());
+    }
+    let summary = chats
+        .summary(tool, &id)
+        .ok_or("This chat is no longer in the list. Refresh and try again.")?;
+    let thread = chats.threads.find_by_chat(tool, &id);
+    let collected = chats.collect_thread_messages(tool, &id)?;
+    let raw_full_tokens: u64 = collected
+        .messages
+        .iter()
+        .map(|m| super::handoff::estimate_tokens(&m.text))
+        .sum();
+
+    let (t_tool, t_source, t_model, t_effort, _) = match &target {
+        Some(t) => {
+            let (tt, ts, tm, te) = resolve_target_preview(t)?;
+            (tt, ts, tm.clone(), te, tm)
+        }
+        None => current_model_tuple(&chats, &summary, thread.as_ref()),
+    };
+    let window = super::handoff::context_window_tokens(
+        t_tool,
+        t_source.as_deref(),
+        &t_model,
+        // Chats run at the model's own context; the setting is for tool-loop workers only.
+        None,
+    );
+    let handoff_budget = super::handoff::handoff_budget_chars(window);
+    let full_budget_chars = super::handoff::full_history_budget_chars(window);
+    let full_budget_tokens = super::handoff::full_history_budget_tokens(window);
+    let rendered_full = super::handoff::render_full_history(&collected.messages, full_budget_chars);
+    let rendered_full_tokens = super::handoff::estimate_tokens(&rendered_full);
+    let full_tokens = rendered_full_tokens.max(raw_full_tokens);
+
+    if target.is_some()
+        && let Some(th) = &thread
+        && let Some(sb) =
+            find_switch_back_candidate(&chats, th, t_tool, &t_model, t_source.as_deref(), t_effort)
+    {
+        let delta = collect_switch_back_delta(&chats, th, t_tool, &sb.chat_id);
+        let text = super::handoff::render_switch_back(&delta, handoff_budget);
+        let tokens_est = super::handoff::estimate_tokens(&text);
+        return Ok(HandoffInfo {
+            status: "ready".into(),
+            text,
+            tokens_est,
+            full_history_tokens_est: rendered_full_tokens,
+            updated_ms: None,
+            writer: None,
+            is_switch_back: true,
+            handoff_file: None,
+        });
+    }
+
+    let active_msgs = active_segment_messages(&chats, tool, &id, thread.as_ref(), &collected);
+    let (text, detected_file) =
+        resolve_handoff_preview(&summary, thread.as_ref(), &collected, &active_msgs, window);
+    let tokens_est = super::handoff::estimate_tokens(&text);
+    let same_native = t_tool == tool && t_tool == Tool::ClaudeCode;
+    let full_history_tokens_est = if same_native {
+        full_tokens
+    } else {
+        rendered_full_tokens.min(full_budget_tokens)
+    };
+    let existing = thread.as_ref().and_then(|t| t.handoff.as_ref());
+    let updating = detected_file.is_none()
+        && chats
+            .handoffs
+            .is_updating(tool, &id, thread.as_ref().map(|t| t.id.as_str()));
+    let status = if updating {
+        "updating"
+    } else if detected_file.is_some() || existing.is_some() || !text.trim().is_empty() {
+        "ready"
+    } else {
+        "none"
+    };
+    let (updated_ms, writer, handoff_file) = match detected_file {
+        Some(f) => (
+            Some(f.modified_ms),
+            Some(f.display_name.clone()),
+            Some(f.display_name),
+        ),
+        None => (
+            existing.map(|h| h.updated_ms),
+            existing.map(|h| h.writer.clone()),
+            None,
+        ),
+    };
+    Ok(HandoffInfo {
+        status: status.into(),
+        text,
+        tokens_est,
+        full_history_tokens_est,
+        updated_ms,
+        writer,
+        is_switch_back: false,
+        handoff_file,
+    })
+}
+
+/// Live context usage breakdown and reset/compact state for an open chat (T-046).
+#[tauri::command(async)]
+pub fn get_chat_context(
+    _app: AppHandle,
+    chats: State<'_, ChatsState>,
+    runs: State<'_, ChatRuns>,
+    tool: Tool,
+    id: String,
+) -> Result<ChatContextInfo, String> {
+    if !valid_id(&id) {
+        return Err("This chat's id isn't valid.".into());
+    }
+    let summary = chats
+        .summary(tool, &id)
+        .ok_or("This chat is no longer in the list. Refresh and try again.")?;
+    let thread = chats.threads.find_by_chat(tool, &id);
+    let (t_tool, t_source, t_model, _t_effort, model_label) =
+        current_model_tuple(&chats, &summary, thread.as_ref());
+    let mut window_tokens = super::handoff::context_window_tokens(
+        t_tool,
+        t_source.as_deref(),
+        &t_model,
+        // Chats run at the model's own context; the setting is for tool-loop workers only.
+        None,
+    );
+    let active_id = thread
+        .as_ref()
+        .and_then(|t| t.segments.last())
+        .map_or(id.as_str(), |s| s.chat_id.as_str());
+    // One parse of the live session serves the messages, the collected history (single
+    // segment) and the active segment slice; only multi-segment threads re-read for stitching.
+    let active_raw = chats
+        .read_raw_messages(t_tool, active_id)
+        .ok()
+        .map(|(r, _)| r);
+    let mut session_clean = Vec::new();
+    if let Some(raw) = &active_raw {
+        super::push_clean_user_assistant(raw, &mut session_clean);
+    }
+    let multi = thread.as_ref().is_some_and(|t| t.segments.len() > 1);
+    let (collected, active_msgs) = match (&active_raw, thread.as_ref()) {
+        (Some(_), None) => (
+            super::CollectedMessages::from_clean(session_clean.clone(), false),
+            session_clean.clone(),
+        ),
+        (Some(_), Some(t))
+            if !multi
+                && t.segments
+                    .first()
+                    .is_none_or(|s| s.start_index == 0 && s.left_at_count.is_none()) =>
+        {
+            (
+                super::CollectedMessages::from_clean(session_clean.clone(), false),
+                session_clean.clone(),
+            )
+        }
+        (Some(raw), Some(t)) => {
+            let collected = chats.collect_thread_messages(tool, &id)?;
+            let active = match t.segments.last() {
+                Some(last) if multi => active_messages_from_raw(raw, last),
+                _ => collected.messages.clone(),
+            };
+            (collected, active)
+        }
+        (None, _) => {
+            let collected = chats.collect_thread_messages(tool, &id)?;
+            let active = active_segment_messages(&chats, tool, &id, thread.as_ref(), &collected);
+            (collected, active)
+        }
+    };
+    // Count all clean User/Assistant text actually retained in this live session (Full resume
+    // and switch-back keep pre-switch turns inside the same session file).
+    let session_msgs = if active_raw.is_some() {
+        session_clean
+    } else {
+        active_msgs.clone()
+    };
+    let messages_tokens: u64 = session_msgs
+        .iter()
+        .map(|m| super::handoff::estimate_tokens(&m.text))
+        .sum();
+
+    let (used_tokens, exact, cached_tokens, system_tokens) = match t_tool {
+        Tool::ClaudeCode => {
+            if let Some(u) = chats
+                .claude_path(active_id)
+                .and_then(|p| super::claude::read_last_turn_usage(&p))
+            {
+                let total = u.total_context();
+                if total > window_tokens && window_tokens == 200_000 {
+                    window_tokens = 1_000_000;
+                }
+                (
+                    total,
+                    true,
+                    u.cache_read_tokens,
+                    total.saturating_sub(messages_tokens),
+                )
+            } else {
+                (messages_tokens, false, 0, 0)
+            }
+        }
+        Tool::Hub => {
+            let last = runs
+                .last_usage
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(&(Tool::Hub, active_id.to_string()))
+                .cloned();
+            if let Some((u, source)) = last {
+                // OpenAI-compatible endpoints report `prompt_tokens` inclusive of cached tokens;
+                // Anthropic and local relays report cache reads separately.
+                let total = if matches!(source.as_str(), "openai" | "freellm") {
+                    u.input_tokens + u.output_tokens
+                } else {
+                    u.input_tokens + u.cache_read_tokens + u.output_tokens
+                };
+                (
+                    total,
+                    true,
+                    u.cache_read_tokens,
+                    total.saturating_sub(messages_tokens),
+                )
+            } else {
+                (messages_tokens, false, 0, 0)
+            }
+        }
+        _ => (messages_tokens, false, 0, 0),
+    };
+
+    let (handoff_text, detected_file) = resolve_handoff_preview(
+        &summary,
+        thread.as_ref(),
+        &collected,
+        &active_msgs,
+        window_tokens,
+    );
+    let handoff_tokens = super::handoff::estimate_tokens(&handoff_text);
+    let can_continue = super::can_continue(&chats.roots, t_tool, active_id);
+    let can_compact = t_tool == Tool::ClaudeCode && t_source.is_none() && can_continue;
+    let can_reset = can_continue && !collected.messages.is_empty();
+
+    Ok(ChatContextInfo {
+        used_tokens,
+        window_tokens,
+        exact,
+        messages_tokens,
+        cached_tokens,
+        system_tokens,
+        handoff_tokens,
+        handoff_file: detected_file.map(|f| f.display_name),
+        can_compact,
+        can_reset,
+        model_label,
+        handoff_text,
+    })
+}
+
+/// Triggers an immediate handoff summary refresh and returns the updated `HandoffInfo` (T-046).
+#[tauri::command(async)]
+pub fn refresh_chat_handoff(
+    app: AppHandle,
+    chats: State<'_, ChatsState>,
+    tool: Tool,
+    id: String,
+) -> Result<HandoffInfo, String> {
+    if !valid_id(&id) {
+        return Err("This chat's id isn't valid.".into());
+    }
+    if chats.summary(tool, &id).is_none() {
+        return Err("This chat is no longer in the list. Refresh and try again.".into());
+    }
+    let thread_id = chats.threads.find_by_chat(tool, &id).map(|t| t.id);
+    chats.handoffs.run_and_wait(
+        app.clone(),
+        tool,
+        id.clone(),
+        thread_id,
+        true,
+        super::handoff::REFRESH_WAIT_TIMEOUT,
+    )?;
+    get_chat_handoff(app, chats, tool, id, None)
+}
+
+/// Switches an open chat to `target` with `carry` (Handoff or Full) and sends `prompt` (T-046).
+#[tauri::command(async)]
+#[allow(clippy::too_many_arguments)]
+pub fn switch_chat_model(
+    app: AppHandle,
+    chats: State<'_, ChatsState>,
+    runs: State<'_, ChatRuns>,
+    tool: Tool,
+    id: String,
+    target: SwitchTarget,
+    carry: crate::store::model::SwitchCarry,
+    prompt: String,
+    mode: PermissionMode,
+    reset_context: Option<bool>,
+) -> Result<SwitchChatResult, String> {
+    use super::threads::Segment;
+    use crate::store::model::SwitchCarry;
+    let is_reset = reset_context.unwrap_or(false);
+
+    if prompt.trim().is_empty() {
+        return Err("Type a message first.".into());
+    }
+    if prompt.chars().count() > MAX_PROMPT {
+        return Err("This message is too long to send.".into());
+    }
+    if !valid_id(&id) {
+        return Err("This chat's id isn't one the hub can continue.".into());
+    }
+    let chat = chats
+        .summary(tool, &id)
+        .ok_or("This chat is no longer in the list. Refresh and try again.")?;
+
+    let existing_thread = chats.threads.find_by_chat(tool, &id);
+    let mut pending_guard = {
+        let mut map = runs.runs.lock().unwrap_or_else(|e| e.into_inner());
+        if is_thread_busy(&map, tool, &id, existing_thread.as_ref()) {
+            return Err("This chat is still replying. Stop it or wait for it to finish.".into());
+        }
+        let reserve_id = format!("switch-{}", runs.next.fetch_add(1, Ordering::SeqCst) + 1);
+        map.insert(
+            reserve_id.clone(),
+            Run {
+                tool,
+                chat_id: id.clone(),
+                ollama_model: None,
+                cancel: None,
+                cancel_requested: false,
+            },
+        );
+        PendingRunGuard {
+            runs: &runs,
+            run_id: Some(reserve_id),
+        }
+    };
+
+    let validated = validate_switch_target(&chats, &runs, &target)?;
+    // Mark the reservation with its Ollama target so `unload_other_local_models` keeps it loaded
+    // while the handoff is written and the switched run starts.
+    if validated.source.as_deref() == Some("ollama")
+        && let Some(reserve_id) = pending_guard.run_id.as_ref()
+        && let Some(r) = runs
+            .runs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get_mut(reserve_id)
+    {
+        r.ollama_model = Some(validated.model.clone());
+    }
+    let (_, raw_model) = chats
+        .read_raw_messages(tool, &id)
+        .unwrap_or((Vec::new(), None));
+    let initial_seg = super::handoff::build_initial_segment(&chats, &chat, raw_model.as_deref());
+    let thread = chats.threads.ensure_thread(&chat, initial_seg)?;
+    let current_raw_len = chats.raw_message_len(tool, &id);
+    let window = super::handoff::context_window_tokens(
+        validated.tool,
+        validated.source.as_deref(),
+        &validated.model,
+        // Chats run at the model's own context; the setting is for tool-loop workers only.
+        None,
+    );
+    let active_via = validated.source.as_ref().map(|s| {
+        ChatBackend {
+            source: s.clone(),
+            model: validated.model.clone(),
+        }
+        .label()
+    });
+    let folder = thread.folder.clone().or_else(|| chat.folder.clone());
+    let now = crate::usage::now_ms();
+
+    // 1. Switch-back to an earlier resumable CLI segment matching (tool, model, source, effort).
+    if !is_reset
+        && let Some(sb) = find_switch_back_candidate(
+            &chats,
+            &thread,
+            validated.tool,
+            &validated.model,
+            validated.source.as_deref(),
+            validated.effort,
+        )
+    {
+        let delta = collect_switch_back_delta(&chats, &thread, validated.tool, &sb.chat_id);
+        let budget = match carry {
+            SwitchCarry::Handoff => super::handoff::handoff_budget_chars(window),
+            SwitchCarry::Full => super::handoff::full_history_budget_chars(window),
+        };
+        let seed = super::handoff::render_switch_back(&delta, budget);
+        let tokens_est = super::handoff::estimate_tokens(&seed);
+        let wrapped = super::handoff::wrap_seeded_prompt(&seed, &prompt);
+        let old_raw_len = chats.raw_message_len(validated.tool, &sb.chat_id);
+
+        let (cmd, parser, backend_update) = build_resume_switch_cmd(
+            &app,
+            &chats,
+            validated.tool,
+            &sb.chat_id,
+            &validated.model,
+            validated.source.as_deref(),
+            validated.effort,
+            folder.as_deref(),
+            &wrapped,
+            mode,
+        )?;
+        let next_segment = Segment {
+            tool: validated.tool,
+            chat_id: sb.chat_id.clone(),
+            model: validated.model,
+            model_label: validated.label,
+            source: validated.source,
+            engine: validated.engine,
+            effort: validated.effort,
+            carry: Some(carry),
+            handoff_text: Some(seed),
+            handoff_tokens: Some(tokens_est),
+            is_switch_back: true,
+            started_ms: now,
+            start_index: old_raw_len,
+            left_at_count: None,
+        };
+        let run_id = launch_with_reservation(
+            &app,
+            &runs,
+            Some(&mut pending_guard),
+            validated.tool,
+            sb.chat_id.clone(),
+            Launch::SwitchResume {
+                backend_update,
+                switch: PendingSwitch {
+                    thread_id: thread.id.clone(),
+                    left_at_count: current_raw_len,
+                    next_segment,
+                },
+            },
+            cli_start(validated.tool, cmd, parser),
+        )?;
+        return Ok(SwitchChatResult {
+            run_id,
+            thread_id: thread.id,
+            active_tool: validated.tool,
+            active_id: Some(sb.chat_id),
+            active_via,
+        });
+    }
+
+    // 2. Hub (Plain) -> Hub (Plain) Full history: update source/model in place; Handoff or reset opens a fresh seeded chat.
+    if !is_reset && carry == SwitchCarry::Full && tool == Tool::Hub && validated.tool == Tool::Hub {
+        let src = validated
+            .source
+            .as_deref()
+            .ok_or("Pick a model from the list.")?;
+        // Verify provider resolves before changing stored model or thread state.
+        let _ = plain_provider(src, Arc::new(WindowsCredentialStore))?;
+        let (carry_text, carry_tokens) = match carry {
+            SwitchCarry::Handoff => {
+                let seed = build_handoff_seed(&app, &chats, tool, &id, &thread, window);
+                let tokens = super::handoff::estimate_tokens(&seed);
+                (Some(seed), Some(tokens))
+            }
+            SwitchCarry::Full => {
+                let collected = chats.collect_thread_messages(tool, &id)?;
+                let raw_tokens: u64 = collected
+                    .messages
+                    .iter()
+                    .map(|m| super::handoff::estimate_tokens(&m.text))
+                    .sum();
+                (None, Some(raw_tokens))
+            }
+        };
+        let prev_hub = chats.hub.load(&id)?;
+        let prev_left_at = thread.segments.last().and_then(|s| s.left_at_count);
+        chats.hub.set_model(&id, src, &validated.model)?;
+        let next_segment = Segment {
+            tool: Tool::Hub,
+            chat_id: id.clone(),
+            model: validated.model,
+            model_label: validated.label,
+            source: validated.source,
+            engine: validated.engine,
+            effort: None,
+            carry: Some(carry),
+            handoff_text: carry_text,
+            handoff_tokens: carry_tokens,
+            is_switch_back: false,
+            started_ms: now,
+            start_index: current_raw_len,
+            left_at_count: None,
+        };
+        if let Err(e) = chats
+            .threads
+            .commit_switch(&thread.id, current_raw_len, next_segment)
+        {
+            let _ = chats.hub.set_model(&id, &prev_hub.source, &prev_hub.model);
+            return Err(e);
+        }
+        let run_id = match reply_hub(&app, &chats, &runs, &id, prompt, Some(&mut pending_guard)) {
+            Ok(rid) => rid,
+            Err(e) => {
+                let _ = chats.hub.set_model(&id, &prev_hub.source, &prev_hub.model);
+                let _ = chats
+                    .threads
+                    .rollback_last_switch(&thread.id, now, prev_left_at);
+                return Err(e);
+            }
+        };
+        chats.list();
+        let _ = app.emit("chats-changed", ());
+        return Ok(SwitchChatResult {
+            run_id,
+            thread_id: thread.id,
+            active_tool: Tool::Hub,
+            active_id: Some(id),
+            active_via,
+        });
+    }
+
+    // 3. Same-tool Full history (Claude Code -> Claude Code with Carry::Full): resume in place.
+    if !is_reset
+        && tool == Tool::ClaudeCode
+        && validated.tool == Tool::ClaudeCode
+        && carry == SwitchCarry::Full
+    {
+        let collected = chats.collect_thread_messages(tool, &id)?;
+        let raw_tokens: u64 = collected
+            .messages
+            .iter()
+            .map(|m| super::handoff::estimate_tokens(&m.text))
+            .sum();
+        let (cmd, parser, backend_update) = build_resume_switch_cmd(
+            &app,
+            &chats,
+            Tool::ClaudeCode,
+            &id,
+            &validated.model,
+            validated.source.as_deref(),
+            validated.effort,
+            folder.as_deref(),
+            &prompt,
+            mode,
+        )?;
+        let next_segment = Segment {
+            tool: Tool::ClaudeCode,
+            chat_id: id.clone(),
+            model: validated.model,
+            model_label: validated.label,
+            source: validated.source,
+            engine: validated.engine,
+            effort: validated.effort,
+            carry: Some(SwitchCarry::Full),
+            handoff_text: None,
+            handoff_tokens: Some(raw_tokens),
+            is_switch_back: false,
+            started_ms: now,
+            start_index: current_raw_len,
+            left_at_count: None,
+        };
+        let run_id = launch_with_reservation(
+            &app,
+            &runs,
+            Some(&mut pending_guard),
+            Tool::ClaudeCode,
+            id.clone(),
+            Launch::SwitchResume {
+                backend_update,
+                switch: PendingSwitch {
+                    thread_id: thread.id.clone(),
+                    left_at_count: current_raw_len,
+                    next_segment,
+                },
+            },
+            cli_start(Tool::ClaudeCode, cmd, parser),
+        )?;
+        return Ok(SwitchChatResult {
+            run_id,
+            thread_id: thread.id,
+            active_tool: Tool::ClaudeCode,
+            active_id: Some(id),
+            active_via,
+        });
+    }
+
+    // 4. Handoff (any tool, same tool included) or cross-tool Full history: seed and start a new session.
+    let seed = match carry {
+        SwitchCarry::Handoff => build_handoff_seed(&app, &chats, tool, &id, &thread, window),
+        SwitchCarry::Full => {
+            let collected = chats.collect_thread_messages(tool, &id)?;
+            let budget = super::handoff::full_history_budget_chars(window);
+            super::handoff::render_full_history(&collected.messages, budget)
+        }
+    };
+    let tokens_est = super::handoff::estimate_tokens(&seed);
+    let wrapped = super::handoff::wrap_seeded_prompt(&seed, &prompt);
+
+    if validated.tool == Tool::Hub {
+        let src = validated
+            .source
+            .as_deref()
+            .ok_or("Pick a model from the list.")?;
+        let hub_folder = plan_new_plain(
+            &chats.roots,
+            &validated.local_sources,
+            src,
+            &validated.model,
+            folder.as_deref(),
+        )?;
+        let provider = plain_provider(src, Arc::new(WindowsCredentialStore))?;
+        let hub_chat = chats
+            .hub
+            .create(hub_folder, src, &validated.model, &wrapped)?;
+        let next_segment = Segment {
+            tool: Tool::Hub,
+            chat_id: hub_chat.id.clone(),
+            model: validated.model.clone(),
+            model_label: validated.label,
+            source: validated.source.clone(),
+            engine: validated.engine,
+            effort: None,
+            carry: Some(carry),
+            handoff_text: Some(seed),
+            handoff_tokens: Some(tokens_est),
+            is_switch_back: false,
+            started_ms: now,
+            start_index: 0,
+            left_at_count: None,
+        };
+        let hub_run = HubRun {
+            id: hub_chat.id.clone(),
+            source: src.to_string(),
+            model: validated.model,
+        };
+        let run_model = hub_run.model.clone();
+        let active_id = hub_chat.id.clone();
+        let prev_left_at = thread.segments.last().and_then(|s| s.left_at_count);
+        if let Err(e) = chats
+            .threads
+            .commit_switch(&thread.id, current_raw_len, next_segment)
+        {
+            chats.hub.delete_unstarted(&active_id);
+            return Err(e);
+        }
+        let run_id = match launch_with_reservation(
+            &app,
+            &runs,
+            Some(&mut pending_guard),
+            Tool::Hub,
+            hub_chat.id,
+            Launch::HubNew(hub_run),
+            || {
+                Ok(provider.start(TaskRequest {
+                    prompt: wrapped,
+                    model: run_model,
+                    history: Vec::new(),
+                }))
+            },
+        ) {
+            Ok(rid) => rid,
+            Err(e) => {
+                chats.hub.delete_unstarted(&active_id);
+                let _ = chats
+                    .threads
+                    .rollback_last_switch(&thread.id, now, prev_left_at);
+                return Err(e);
+            }
+        };
+        chats.list();
+        let _ = app.emit("chats-changed", ());
+        return Ok(SwitchChatResult {
+            run_id,
+            thread_id: thread.id,
+            active_tool: Tool::Hub,
+            active_id: Some(active_id),
+            active_via,
+        });
+    }
+
+    let (cmd, parser, backend) = if let Some(src) = validated.source.as_deref() {
+        let (mut cmd, parser, backend) = plan_new_local(
+            &chats.roots,
+            find_claude(&chats.roots.home),
+            &validated.local_sources,
+            src,
+            &validated.model,
+            Engine::ClaudeCode,
+            folder.as_deref(),
+            &wrapped,
+            mode,
+            &WindowsCredentialStore,
+        )?;
+        if backend.source == "anthropic" {
+            add_budget(&app, &mut cmd);
+        }
+        (cmd, parser, Some(backend))
+    } else {
+        let (cmd, parser) = plan_new(
+            &chats.roots,
+            find_claude(&chats.roots.home),
+            &validated.agy_models,
+            validated.tool,
+            &validated.model,
+            validated.effort,
+            folder.as_deref(),
+            &wrapped,
+            mode,
+        )?;
+        (cmd, parser, None)
+    };
+
+    let next_segment = Segment {
+        tool: validated.tool,
+        chat_id: String::new(),
+        model: validated.model,
+        model_label: validated.label,
+        source: validated.source,
+        engine: validated.engine,
+        effort: validated.effort,
+        carry: Some(carry),
+        handoff_text: Some(seed),
+        handoff_tokens: Some(tokens_est),
+        is_switch_back: false,
+        started_ms: now,
+        start_index: 0,
+        left_at_count: None,
+    };
+    let run_id = launch_with_reservation(
+        &app,
+        &runs,
+        Some(&mut pending_guard),
+        validated.tool,
+        String::new(),
+        Launch::SwitchNew {
+            backend,
+            switch: PendingSwitch {
+                thread_id: thread.id.clone(),
+                left_at_count: current_raw_len,
+                next_segment,
+            },
+        },
+        cli_start(validated.tool, cmd, parser),
+    )?;
+    Ok(SwitchChatResult {
+        run_id,
+        thread_id: thread.id,
+        active_tool: validated.tool,
+        active_id: None,
+        active_via,
+    })
+}
+
+struct ValidatedTarget {
+    tool: Tool,
+    model: String,
+    label: String,
+    source: Option<String>,
+    engine: Option<Engine>,
+    effort: Option<Effort>,
+    local_sources: Vec<LocalSource>,
+    agy_models: Vec<ModelFamily>,
+}
+
+fn resolve_target_preview(
+    target: &SwitchTarget,
+) -> Result<(Tool, Option<String>, String, Option<Effort>), String> {
+    if !valid_model(&target.model) {
+        return Err("Pick a valid model from the list.".into());
+    }
+    if let Some(src) = target.source.as_deref() {
+        let engine = target.engine.unwrap_or(match target.tool {
+            Tool::Hub => Engine::Plain,
+            _ => Engine::ClaudeCode,
+        });
+        let tool = if engine == Engine::Plain {
+            Tool::Hub
+        } else {
+            Tool::ClaudeCode
+        };
+        return Ok((tool, Some(src.to_string()), target.model.clone(), None));
+    }
+    Ok((target.tool, None, target.model.clone(), target.effort))
+}
+
+fn current_model_tuple(
+    chats: &ChatsState,
+    summary: &ChatSummary,
+    thread: Option<&super::threads::Thread>,
+) -> (Tool, Option<String>, String, Option<Effort>, String) {
+    if let Some(seg) = thread.and_then(|t| t.segments.last()) {
+        return (
+            seg.tool,
+            seg.source.clone(),
+            seg.model.clone(),
+            seg.effort,
+            seg.model_label.clone(),
+        );
+    }
+    let (_, raw_model) = chats
+        .read_raw_messages(summary.tool, &summary.id)
+        .unwrap_or((Vec::new(), None));
+    let initial = super::handoff::build_initial_segment(chats, summary, raw_model.as_deref());
+    (
+        initial.tool,
+        initial.source,
+        initial.model,
+        initial.effort,
+        initial.model_label,
+    )
+}
+
+fn validate_switch_target(
+    chats: &ChatsState,
+    runs: &ChatRuns,
+    target: &SwitchTarget,
+) -> Result<ValidatedTarget, String> {
+    if let Some(src) = target.source.as_deref() {
+        let engine = target.engine.unwrap_or(match target.tool {
+            Tool::Hub => Engine::Plain,
+            _ => Engine::ClaudeCode,
+        });
+        if target.tool == Tool::Hub && engine != Engine::Plain {
+            return Err("Hub chats only run in Plain mode.".into());
+        }
+        if !matches!(target.tool, Tool::ClaudeCode | Tool::Hub) {
+            return Err("Pick a valid model from the list.".into());
+        }
+        let sources = current_local_sources(&chats.roots);
+        check_local(&sources, src, &target.model, engine)?;
+        let effective_tool = if engine == Engine::Plain {
+            Tool::Hub
+        } else {
+            if find_claude(&chats.roots.home).is_none() {
+                return Err(
+                    "Claude Code isn't installed where the hub can find it (claude.exe on PATH)."
+                        .into(),
+                );
+            }
+            Tool::ClaudeCode
+        };
+        let label = ChatBackend {
+            source: src.to_string(),
+            model: target.model.clone(),
+        }
+        .label();
+        return Ok(ValidatedTarget {
+            tool: effective_tool,
+            model: target.model.clone(),
+            label,
+            source: Some(src.to_string()),
+            engine: Some(engine),
+            effort: None,
+            local_sources: sources,
+            agy_models: Vec::new(),
+        });
+    }
+
+    match target.tool {
+        Tool::ClaudeCode => {
+            let (_, label) = CLAUDE_MODELS
+                .iter()
+                .find(|(id, _)| *id == target.model)
+                .ok_or("Pick a Claude Code model from the list.")?;
+            if target.engine.is_some_and(|e| e != Engine::ClaudeCode) {
+                return Err("Claude Code models run through Claude Code.".into());
+            }
+            if find_claude(&chats.roots.home).is_none() {
+                return Err(
+                    "Claude Code isn't installed where the hub can find it (claude.exe on PATH)."
+                        .into(),
+                );
+            }
+            Ok(ValidatedTarget {
+                tool: Tool::ClaudeCode,
+                model: target.model.clone(),
+                label: (*label).to_string(),
+                source: None,
+                engine: None,
+                effort: target.effort,
+                local_sources: Vec::new(),
+                agy_models: Vec::new(),
+            })
+        }
+        Tool::Antigravity => {
+            if !chats.roots.agy_exe().is_file() {
+                return Err(
+                    "The Antigravity CLI isn't installed (~\\.gemini\\bin\\agy.exe).".into(),
+                );
+            }
+            let agy = agy_models(&chats.roots, runs)?;
+            let family = agy
+                .iter()
+                .find(|f| f.id == target.model)
+                .ok_or("Pick an Antigravity model from the list.")?;
+            let _ = family
+                .model_id(target.effort)
+                .ok_or("Pick a thinking level this model offers.")?;
+            let label = match target.effort {
+                Some(e) => {
+                    let mut w = e.word().to_string();
+                    if let Some(first) = w.get_mut(0..1) {
+                        first.make_ascii_uppercase();
+                    }
+                    format!("{} ({w})", family.label)
+                }
+                None => family.label.clone(),
+            };
+            Ok(ValidatedTarget {
+                tool: Tool::Antigravity,
+                model: target.model.clone(),
+                label,
+                source: None,
+                engine: None,
+                effort: target.effort,
+                local_sources: Vec::new(),
+                agy_models: agy,
+            })
+        }
+        _ => Err("Switching to this tool isn't supported.".into()),
+    }
+}
+
+struct SwitchBackMatch {
+    chat_id: String,
+}
+
+fn find_switch_back_candidate(
+    chats: &ChatsState,
+    thread: &super::threads::Thread,
+    target_tool: Tool,
+    target_model: &str,
+    target_source: Option<&str>,
+    target_effort: Option<Effort>,
+) -> Option<SwitchBackMatch> {
+    if thread.segments.len() < 2 || !matches!(target_tool, Tool::ClaudeCode | Tool::Antigravity) {
+        return None;
+    }
+    let active = thread.segments.last()?;
+    for seg in thread.segments[..thread.segments.len() - 1].iter().rev() {
+        if seg.tool != target_tool || seg.chat_id == active.chat_id {
+            continue;
+        }
+        if seg.model != target_model || seg.source.as_deref() != target_source {
+            continue;
+        }
+        if target_tool == Tool::Antigravity && seg.effort != target_effort {
+            continue;
+        }
+        if !super::can_continue(&chats.roots, seg.tool, &seg.chat_id) {
+            continue;
+        }
+        if seg.tool == Tool::ClaudeCode && chats.claude_path(&seg.chat_id).is_none() {
+            continue;
+        }
+        return Some(SwitchBackMatch {
+            chat_id: seg.chat_id.clone(),
+        });
+    }
+    None
+}
+
+fn collect_switch_back_delta(
+    chats: &ChatsState,
+    thread: &super::threads::Thread,
+    target_tool: Tool,
+    target_chat_id: &str,
+) -> Vec<super::model::Message> {
+    let Some(last_idx) = thread
+        .segments
+        .iter()
+        .rposition(|s| s.tool == target_tool && s.chat_id == target_chat_id)
+    else {
+        return Vec::new();
+    };
+    let mut delta = Vec::new();
+    for seg in &thread.segments[last_idx + 1..] {
+        let Ok((raw, _)) = chats.read_raw_messages(seg.tool, &seg.chat_id) else {
+            continue;
+        };
+        let start = seg.start_index.min(raw.len());
+        let end = seg.left_at_count.unwrap_or(raw.len()).min(raw.len());
+        for m in &raw[start..end] {
+            if !matches!(
+                m.role,
+                super::model::Role::User | super::model::Role::Assistant
+            ) {
+                continue;
+            }
+            let txt = if m.role == super::model::Role::User {
+                super::handoff::strip_seeded_prompt(&m.text).trim()
+            } else {
+                m.text.trim()
+            };
+            if !txt.is_empty() {
+                delta.push(super::model::Message::new(m.role, txt));
+            }
+        }
+    }
+    delta
+}
+
+fn active_segment_messages(
+    chats: &ChatsState,
+    tool: Tool,
+    id: &str,
+    thread: Option<&super::threads::Thread>,
+    collected: &super::CollectedMessages,
+) -> Vec<super::model::Message> {
+    let Some(last) = thread.and_then(|t| t.segments.last()) else {
+        return collected.messages.clone();
+    };
+    let Ok((raw, _)) = chats.read_raw_messages(last.tool, &last.chat_id) else {
+        return if last.tool == tool && last.chat_id == id {
+            collected.messages.clone()
+        } else {
+            Vec::new()
+        };
+    };
+    active_messages_from_raw(&raw, last)
+}
+
+/// Clean `User`/`Assistant` turns of `last`'s own slice of its session. Called by
+/// `active_segment_messages` and `get_chat_context` (which already holds the parsed session).
+fn active_messages_from_raw(
+    raw: &[super::model::Message],
+    last: &super::threads::Segment,
+) -> Vec<super::model::Message> {
+    let start = last.start_index.min(raw.len());
+    let end = last.left_at_count.unwrap_or(raw.len()).min(raw.len());
+    if start >= end {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    super::push_clean_user_assistant(&raw[start..end], &mut out);
+    out
+}
+
+fn detect_chat_handoff_file(
+    summary: &ChatSummary,
+    thread: Option<&super::threads::Thread>,
+    active_msgs: &[super::model::Message],
+) -> Option<super::handoff::DetectedHandoffFile> {
+    let folder = summary
+        .folder
+        .as_deref()
+        .or_else(|| thread.and_then(|t| t.folder.as_deref()));
+    let min_mtime = thread.and_then(|t| {
+        (t.segments.len() > 1)
+            .then(|| t.segments.last().map(|s| s.started_ms))
+            .flatten()
+    });
+    super::handoff::find_recent_handoff_file(folder, active_msgs, summary.updated_ms, min_mtime)
+}
+
+fn resolve_handoff_preview(
+    summary: &ChatSummary,
+    thread: Option<&super::threads::Thread>,
+    collected: &super::CollectedMessages,
+    active_msgs: &[super::model::Message],
+    window: u64,
+) -> (String, Option<super::handoff::DetectedHandoffFile>) {
+    if let Some(file) = detect_chat_handoff_file(summary, thread, active_msgs) {
+        let text = super::handoff::render_handoff_from_file(
+            &file,
+            super::handoff::handoff_file_budget_chars(window),
+        );
+        return (text, Some(file));
+    }
+    let existing = thread.and_then(|t| t.handoff.as_ref());
+    let text = super::handoff::render_handoff(
+        existing.map(|h| h.text.as_str()),
+        &collected.first_request,
+        &collected.messages,
+        super::handoff::handoff_budget_chars(window),
+    );
+    (text, None)
+}
+
+fn build_handoff_seed(
+    app: &AppHandle,
+    chats: &ChatsState,
+    tool: Tool,
+    id: &str,
+    thread: &super::threads::Thread,
+    window: u64,
+) -> String {
+    let collected = chats
+        .collect_thread_messages(tool, id)
+        .unwrap_or(super::CollectedMessages {
+            messages: Vec::new(),
+            first_request: String::new(),
+            total_chars: 0,
+            incomplete: true,
+        });
+    if let Some(summary) = chats.summary(tool, id) {
+        let active_msgs = active_segment_messages(chats, tool, id, Some(thread), &collected);
+        if let Some(file) = detect_chat_handoff_file(&summary, Some(thread), &active_msgs) {
+            return super::handoff::render_handoff_from_file(
+                &file,
+                super::handoff::handoff_file_budget_chars(window),
+            );
+        }
+    } else if let Some(file) = super::handoff::find_recent_handoff_file(
+        thread.folder.as_deref(),
+        &collected.messages,
+        // No chat summary to give a last-activity time: only files written in the last few
+        // minutes (or explicitly mentioned within a day) count.
+        crate::usage::now_ms(),
+        None,
+    ) {
+        return super::handoff::render_handoff_from_file(
+            &file,
+            super::handoff::handoff_file_budget_chars(window),
+        );
+    }
+    let covered_chars = thread.handoff.as_ref().map_or(0, |h| h.covers_chars);
+    let covered_count = thread.handoff.as_ref().map_or(0, |h| h.covers_count);
+    let delta_turns = super::handoff::delta_turn_count(&collected.messages, covered_count);
+    if super::handoff::should_refresh_handoff(collected.total_chars, covered_chars, delta_turns) {
+        let _ = chats.handoffs.run_and_wait(
+            app.clone(),
+            tool,
+            id.to_string(),
+            Some(thread.id.clone()),
+            false,
+            super::handoff::SWITCH_WAIT_TIMEOUT,
+        );
+    }
+    let fresh_thread = chats.threads.get(&thread.id);
+    let summary = fresh_thread
+        .as_ref()
+        .and_then(|t| t.handoff.as_ref())
+        .or(thread.handoff.as_ref())
+        .map(|h| h.text.as_str());
+    let budget = super::handoff::handoff_budget_chars(window);
+    super::handoff::render_handoff(
+        summary,
+        &collected.first_request,
+        &collected.messages,
+        budget,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_resume_switch_cmd(
+    app: &AppHandle,
+    chats: &ChatsState,
+    tool: Tool,
+    session_id: &str,
+    model: &str,
+    source: Option<&str>,
+    effort: Option<Effort>,
+    folder: Option<&str>,
+    prompt: &str,
+    mode: PermissionMode,
+) -> Result<(CliCommand, LineParser, BackendUpdate), String> {
+    let folder_buf = folder.map(PathBuf::from).filter(|p| p.is_dir());
+    match tool {
+        Tool::ClaudeCode => {
+            let cwd = folder_buf
+                .or_else(|| Some(chats.roots.home.clone()).filter(|p| p.is_dir()))
+                .ok_or("This chat's folder is gone, and Claude Code can only continue a chat from its own folder.")?;
+            let exe = find_claude(&chats.roots.home).ok_or(
+                "Claude Code isn't installed where the hub can find it (claude.exe on PATH).",
+            )?;
+            // Continue the session's task list so resumed TaskUpdate ids line up (T-048).
+            let board =
+                crate::providers::tasks::find_claude_session(&chats.roots.home, &cwd, session_id)
+                    .map(|p| crate::providers::tasks::TaskBoard::from_session(&p))
+                    .unwrap_or_default();
+            let mut cmd = claude_cli::command(exe, session_id, cwd, prompt, mode);
+            claude_cli::add_chat_tools(&mut cmd);
+            cmd.args.extend(["--model".into(), model.into()]);
+            let update = if let Some(src) = source {
+                let b_enum = Backend::from_source(src)
+                    .filter(|_| valid_model(model))
+                    .ok_or("This chat's model settings can't be read.")?;
+                claude_backend::apply(&mut cmd, b_enum, &WindowsCredentialStore, Some(model))?;
+                if src == "anthropic" {
+                    add_budget(app, &mut cmd);
+                }
+                BackendUpdate::Set(ChatBackend {
+                    source: src.to_string(),
+                    model: model.to_string(),
+                })
+            } else {
+                if let Some(e) = effort {
+                    cmd.args.extend(["--effort".into(), e.word().into()]);
+                }
+                BackendUpdate::Remove
+            };
+            let mut parser = claude_cli::Parser::with_tasks(board);
+            Ok((cmd, Box::new(move |l: &str| parser.line(l)), update))
+        }
+        Tool::Antigravity => {
+            let exe = chats.roots.agy_exe();
+            if !exe.is_file() {
+                return Err(
+                    "The Antigravity CLI isn't installed (~\\.gemini\\bin\\agy.exe).".into(),
+                );
+            }
+            let cwd = folder_buf.unwrap_or_else(|| chats.roots.home.clone());
+            let mut parser = antigravity::Parser::default();
+            Ok((
+                antigravity::command(exe, session_id, cwd, prompt, mode),
+                Box::new(move |l: &str| parser.line(l)),
+                BackendUpdate::Keep,
+            ))
+        }
+        _ => Err("Resuming this tool isn't supported.".into()),
     }
 }
 
@@ -1453,6 +3073,7 @@ mod tests {
             title: "t".into(),
             folder: folder.map(|f| f.display().to_string()),
             updated_ms: 0,
+            thread: None,
         }
     }
 
@@ -1685,6 +3306,7 @@ mod tests {
             title: String::new(),
             folder: Some(var("HUB_SMOKE_CWD")),
             updated_ms: 0,
+            thread: None,
         };
         let claude = find_claude(&roots.home);
         let kinds = |events: &[ProviderEvent]| {
@@ -1746,5 +3368,125 @@ mod tests {
         );
         assert_eq!(seen.last(), Some(&ProviderEvent::Cancelled));
         assert!(t1.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn quota_errors_are_detected_case_insensitively() {
+        for err in [
+            "You hit your usage limit",
+            "RATE LIMIT exceeded",
+            "HTTP 429 too many requests",
+            "RESOURCE_EXHAUSTED from upstream",
+            "Your quota is depleted",
+            "5-hour limit reached",
+        ] {
+            assert!(is_quota_error(err), "expected quota error: {err}");
+        }
+        assert!(!is_quota_error("Syntax error on line 42"));
+        assert!(!is_quota_error("Connection refused"));
+    }
+
+    #[test]
+    fn switch_back_candidate_and_delta_exclude_stacked_handoffs() {
+        use crate::chats::{handoff, threads};
+        let h = tempfile::tempdir().unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let roots = Roots::new(h.path().to_path_buf());
+        let dir = h.path().join(".claude").join("projects").join("p");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("c1.jsonl"),
+            [
+                serde_json::json!({"type":"user","cwd":h.path(),"message":{"role":"user","content":"Start"}}).to_string(),
+                serde_json::json!({"type":"assistant","cwd":h.path(),"message":{"model":"claude-opus-5-5","role":"assistant","content":[{"type":"text","text":"Reply 1"}]}}).to_string(),
+            ]
+            .join("\n")
+                + "\n",
+        )
+        .unwrap();
+
+        let state = ChatsState::new(roots, data.path());
+        let seeded_q = handoff::wrap_seeded_prompt("OLD HANDOFF BRIEF", "Hub question");
+        let hub1 = state
+            .hub
+            .create(
+                Some(h.path().to_string_lossy().into_owned()),
+                "ollama",
+                "qwen3:8b",
+                &seeded_q,
+            )
+            .unwrap();
+        state
+            .hub
+            .append(&hub1.id, StoredRole::Assistant, "Hub reply")
+            .unwrap();
+
+        let thread = state
+            .threads
+            .ensure_thread(
+                &ChatSummary {
+                    tool: Tool::ClaudeCode,
+                    id: "c1".into(),
+                    title: "Start".into(),
+                    folder: None,
+                    updated_ms: 10,
+                    thread: None,
+                },
+                threads::Segment {
+                    tool: Tool::ClaudeCode,
+                    chat_id: "c1".into(),
+                    model: "opus".into(),
+                    model_label: "Opus 5.5".into(),
+                    source: None,
+                    engine: None,
+                    effort: None,
+                    carry: None,
+                    handoff_text: None,
+                    handoff_tokens: None,
+                    is_switch_back: false,
+                    started_ms: 10,
+                    start_index: 0,
+                    left_at_count: None,
+                },
+            )
+            .unwrap();
+        let thread = state
+            .threads
+            .commit_switch(
+                &thread.id,
+                2,
+                threads::Segment {
+                    tool: Tool::Hub,
+                    chat_id: hub1.id.clone(),
+                    model: "qwen3:8b".into(),
+                    model_label: "qwen3:8b via Ollama".into(),
+                    source: Some("ollama".into()),
+                    engine: Some(Engine::Plain),
+                    effort: None,
+                    carry: Some(crate::store::model::SwitchCarry::Handoff),
+                    handoff_text: Some("OLD HANDOFF BRIEF".into()),
+                    handoff_tokens: Some(4),
+                    is_switch_back: false,
+                    started_ms: 20,
+                    start_index: 0,
+                    left_at_count: None,
+                },
+            )
+            .unwrap();
+
+        let sb = find_switch_back_candidate(&state, &thread, Tool::ClaudeCode, "opus", None, None)
+            .expect("should match earlier Claude Code opus segment");
+        assert_eq!(sb.chat_id, "c1");
+        assert!(
+            find_switch_back_candidate(&state, &thread, Tool::ClaudeCode, "sonnet", None, None)
+                .is_none()
+        );
+
+        let delta = collect_switch_back_delta(&state, &thread, Tool::ClaudeCode, &sb.chat_id);
+        let rendered = handoff::render_switch_back(&delta, 4_000);
+        assert!(rendered.starts_with("Since you were last here:"));
+        assert!(rendered.contains("Hub question"));
+        assert!(rendered.contains("Hub reply"));
+        assert!(!rendered.contains("OLD HANDOFF BRIEF"));
     }
 }

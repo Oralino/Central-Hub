@@ -65,6 +65,7 @@ pub fn read_db(path: &Path) -> Result<(Vec<ChatSummary>, usize), String> {
             title,
             folder: first_workspace(&uris),
             updated_ms: parse_time(&time).unwrap_or(0),
+            thread: None,
         });
     }
     Ok((out, bad))

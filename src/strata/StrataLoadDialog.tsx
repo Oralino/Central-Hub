@@ -36,7 +36,8 @@ export function StrataLoadDialog({
   models: StrataModel[];
   /** The model whose Start was pressed */
   initialId: string;
-  onClose: () => void;
+  /** Called with the id of the model whose load started, or with nothing when closed without loading */
+  onClose: (startedId?: string) => void;
 }) {
   const [id, setId] = useState(initialId);
   const [context, setContext] = useState<StrataContext>("64k");
@@ -96,7 +97,7 @@ export function StrataLoadDialog({
         leaveRoom,
       });
       strataChanged();
-      onClose();
+      onClose(model.id);
     } catch (e) {
       setError(typeof e === "string" ? e : e instanceof Error ? e.message : "Couldn't start the model.");
       setBusy(false);
@@ -107,7 +108,7 @@ export function StrataLoadDialog({
   return (
     <Dialog
       open
-      onClose={onClose}
+      onClose={() => onClose()}
       title="Load a Strata model"
       size="md"
       closeDisabled={busy}
@@ -117,7 +118,7 @@ export function StrataLoadDialog({
           <p className="mr-auto min-w-0 text-[11px] text-text-muted">
             Saved to the hub&apos;s own Strata profile. Strata&apos;s app-1 isn&apos;t changed.
           </p>
-          <Button size="sm" onClick={onClose} disabled={busy}>
+          <Button size="sm" onClick={() => onClose()} disabled={busy}>
             Cancel
           </Button>
           <Button size="sm" variant="primary" type="submit" busy={busy}>

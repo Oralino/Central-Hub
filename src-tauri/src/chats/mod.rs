@@ -7,15 +7,22 @@ pub mod agy_history;
 pub mod antigravity;
 pub mod backends;
 pub mod claude;
+pub mod handoff;
 pub mod hub;
 pub mod model;
 pub mod runs;
+pub mod threads;
 
 use std::collections::HashMap;
 use std::sync::Mutex;
 
 use crate::extensions::roots::Roots;
-use model::{ChatIndex, ChatSummary, ChatToolStatus, Folder, Tool, ToolGroup, Transcript};
+use model::{
+    ChatIndex, ChatSummary, ChatToolStatus, Folder, Message, Role, Tool, ToolGroup, Transcript,
+};
+
+/// Newest stitched messages kept when a multi-segment thread transcript is opened.
+const STITCHED_TRANSCRIPT_KEEP: usize = 400;
 
 /// Order of tool rows inside a folder.
 const TOOL_ORDER: [Tool; 4] = [Tool::ClaudeCode, Tool::Antigravity, Tool::Codex, Tool::Hub];
@@ -29,6 +36,40 @@ pub struct ChatsState {
     pub backends: backends::Backends,
     /// The hub's own Plain chats (T-035), saved in the app data folder.
     pub hub: hub::HubStore,
+    /// Multi-model chat threads and cached handoffs (T-046), kept in `<app data>/chat-threads.json`.
+    pub threads: threads::ThreadStore,
+    /// Background worker queue updating chat handoffs (T-046).
+    pub handoffs: handoff::HandoffManager,
+}
+
+/// Cleaned `User`/`Assistant` messages across a chat or thread, used for handoff rendering
+/// and switch-back delta extraction (T-046).
+pub struct CollectedMessages {
+    pub messages: Vec<Message>,
+    pub first_request: String,
+    pub total_chars: usize,
+    /// True when a segment's session could not be read, so counts no longer line up with the
+    /// stored segment boundaries; callers must not save handoffs computed from it.
+    pub incomplete: bool,
+}
+
+impl CollectedMessages {
+    /// Builds the summary fields (`first_request`, `total_chars`) from already cleaned turns.
+    /// Used by `collect_thread_messages` and `runs::get_chat_context` (which reuses one parse).
+    pub fn from_clean(messages: Vec<Message>, incomplete: bool) -> Self {
+        let first_request = messages
+            .iter()
+            .find(|m| m.role == Role::User)
+            .map(|m| m.text.clone())
+            .unwrap_or_default();
+        let total_chars = messages.iter().map(|m| m.text.chars().count()).sum();
+        Self {
+            messages,
+            first_request,
+            total_chars,
+            incomplete,
+        }
+    }
 }
 
 impl ChatsState {
@@ -39,10 +80,12 @@ impl ChatsState {
             last: Mutex::new(Vec::new()),
             backends: backends::Backends::load(data_dir),
             hub: hub::HubStore::new(data_dir),
+            threads: threads::ThreadStore::load(data_dir),
+            handoffs: handoff::HandoffManager::new(),
         }
     }
 
-    /// Scans every tool and builds the sidebar index.
+    /// Scans every tool, folds multi-segment threads into their active row, and builds the sidebar index.
     pub fn list(&self) -> ChatIndex {
         let mut warnings = Vec::new();
         let mut chats = {
@@ -55,6 +98,8 @@ impl ChatsState {
         chats.extend(antigravity::scan(&[&app_db, &cli_db], &mut warnings));
         let hub_chats = self.hub.list(&mut warnings);
         chats.extend(hub_chats.iter().map(hub::HubChat::summary));
+        // Fold switched threads BEFORE `build_index` so only each thread's active segment appears.
+        let chats = self.threads.fold_summaries(chats);
         // Codex keeps sessions in ~/.codex/sessions/; not installed on this PC yet, so
         // there is no scanner. It would add its chats here.
         let tools = vec![
@@ -89,11 +134,112 @@ impl ChatsState {
             .cloned()
     }
 
-    /// One chat's history, read only now that the owner opened it.
+    /// Returns the JSONL file path for a Claude Code session id, scanning once if not cached yet.
+    pub fn claude_path(&self, id: &str) -> Option<std::path::PathBuf> {
+        if let Some(p) = self
+            .claude
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .path_of(id)
+            .cloned()
+        {
+            return Some(p);
+        }
+        let mut scanner = self.claude.lock().unwrap_or_else(|e| e.into_inner());
+        let archived = scanner.archived_session_ids(&self.roots.claude_session_dirs());
+        scanner.scan_excluding(&self.roots.claude_projects(), &archived);
+        scanner.path_of(id).cloned()
+    }
+
+    /// Reads every raw message (no `TRANSCRIPT_KEEP` cap) for one segment, plus Claude's last
+    /// `message.model` when available.
+    pub fn read_raw_messages(
+        &self,
+        tool: Tool,
+        id: &str,
+    ) -> Result<(Vec<Message>, Option<String>), String> {
+        match tool {
+            Tool::Hub => {
+                let chat = self.hub.load(id)?;
+                Ok((chat.all_messages(), Some(chat.model)))
+            }
+            Tool::ClaudeCode => {
+                let path = self
+                    .claude_path(id)
+                    .ok_or("This chat's file is gone. Refresh and try again.")?;
+                claude::read_transcript_full(&path)
+                    .map_err(|e| format!("Couldn't read this chat's history: {e}."))
+            }
+            Tool::Antigravity => {
+                let path = agy_conversation_file(&self.roots, id)
+                    .ok_or("Antigravity history is not available for this chat.")?;
+                let msgs = agy_history::read_transcript_full(&path)?;
+                Ok((msgs, None))
+            }
+            _ => Err("History is not available for this tool.".into()),
+        }
+    }
+
+    /// Raw message count of one underlying session (`start_index` / `left_at_count` coordinate).
+    pub fn raw_message_len(&self, tool: Tool, id: &str) -> usize {
+        match tool {
+            Tool::Hub => self.hub.load(id).map(|c| c.messages.len()).unwrap_or(0),
+            _ => self
+                .read_raw_messages(tool, id)
+                .map(|(m, _)| m.len())
+                .unwrap_or(0),
+        }
+    }
+
+    /// Collects all `User` and `Assistant` messages across `tool:id` (or its entire `Thread`
+    /// if threaded), stripping any `<!-- hub-handoff -->` wrappers so handoffs never stack.
+    /// An unreadable segment is skipped and flagged via `incomplete` (handoff writer refuses it).
+    pub fn collect_thread_messages(
+        &self,
+        tool: Tool,
+        id: &str,
+    ) -> Result<CollectedMessages, String> {
+        let mut messages = Vec::new();
+        let mut incomplete = false;
+        if let Some(thread) = self.threads.find_by_chat(tool, id) {
+            let mut cache: HashMap<(Tool, String), Vec<Message>> = HashMap::new();
+            for seg in &thread.segments {
+                let key = (seg.tool, seg.chat_id.clone());
+                if !cache.contains_key(&key) {
+                    let raw = match self.read_raw_messages(seg.tool, &seg.chat_id) {
+                        Ok((m, _)) => m,
+                        Err(_) => {
+                            incomplete = true;
+                            Vec::new()
+                        }
+                    };
+                    cache.insert(key.clone(), raw);
+                }
+                let raw = &cache[&key];
+                let start = seg.start_index.min(raw.len());
+                let end = seg.left_at_count.unwrap_or(raw.len()).min(raw.len());
+                if start < end {
+                    push_clean_user_assistant(&raw[start..end], &mut messages);
+                }
+            }
+        } else {
+            let (raw, _) = self.read_raw_messages(tool, id)?;
+            push_clean_user_assistant(&raw, &mut messages);
+        }
+        Ok(CollectedMessages::from_clean(messages, incomplete))
+    }
+
+    /// One chat's history, read only now that the owner opened it. Multi-segment threads are
+    /// stitched in segment order with `Role::Switch` dividers and assistant `model_label` tags.
     pub fn transcript(&self, tool: Tool, id: &str) -> Result<Transcript, String> {
         let summary = self
             .summary(tool, id)
             .ok_or("This chat is no longer in the list. Refresh and try again.")?;
+        let thread = self.threads.find_by_chat(tool, id);
+        if let Some(t) = thread.as_ref().filter(|t| t.segments.len() > 1) {
+            return self.stitched_transcript(&summary, t);
+        }
+
         let mut transcript = Transcript {
             tool,
             id: id.to_string(),
@@ -103,13 +249,28 @@ impl ChatsState {
             messages: Vec::new(),
             truncated: false,
             can_continue: can_continue(&self.roots, tool, id),
+            model: None,
+            model_label: None,
+            source: None,
+            engine: None,
+            effort: None,
+            thread: thread.as_ref().map(|t| t.id.clone()),
+            tasks: Vec::new(),
         };
         if tool == Tool::Hub {
             let chat = self.hub.load(id)?;
             let (messages, truncated) = chat.transcript_messages();
+            let backend = backends::ChatBackend {
+                source: chat.source.clone(),
+                model: chat.model.clone(),
+            };
             transcript.history_available = true;
             transcript.messages = messages;
             transcript.truncated = truncated;
+            transcript.model = Some(chat.model);
+            transcript.source = Some(chat.source);
+            transcript.engine = Some(runs::Engine::Plain);
+            transcript.model_label = Some(backend.label());
         } else if tool == Tool::ClaudeCode {
             let path = self
                 .claude
@@ -118,11 +279,22 @@ impl ChatsState {
                 .path_of(id)
                 .cloned()
                 .ok_or("This chat's file is gone. Refresh and try again.")?;
-            let (messages, truncated) = claude::read_transcript(&path)
+            let (messages, truncated, raw_model) = claude::read_transcript_with_model(&path)
                 .map_err(|e| format!("Couldn't read this chat's history: {e}."))?;
             transcript.history_available = true;
             transcript.messages = messages;
             transcript.truncated = truncated;
+            transcript.tasks = crate::providers::tasks::TaskBoard::from_session(&path).tasks();
+            if let Some(b) = self.backends.get(id) {
+                transcript.model_label = Some(b.label());
+                transcript.model = Some(b.model);
+                transcript.source = Some(b.source);
+                transcript.engine = Some(runs::Engine::ClaudeCode);
+            } else if let Some(m) = raw_model {
+                let (alias, label) = runs::normalize_claude_model(&m);
+                transcript.model = Some(alias);
+                transcript.model_label = Some(label);
+            }
         } else if tool == Tool::Antigravity
             && let Some(path) = agy_conversation_file(&self.roots, id)
         {
@@ -132,8 +304,148 @@ impl ChatsState {
                 transcript.messages = messages;
                 transcript.truncated = truncated;
             }
+            transcript.tasks = agy_tasks(&self.roots, id);
+        }
+        if let Some(seg) = thread.as_ref().and_then(|t| t.segments.last()) {
+            if transcript.model.is_none() && !seg.model.is_empty() {
+                transcript.model = Some(seg.model.clone());
+            }
+            if transcript.model_label.is_none() && !seg.model_label.is_empty() {
+                transcript.model_label = Some(seg.model_label.clone());
+            }
+            if transcript.source.is_none() {
+                transcript.source = seg.source.clone();
+            }
+            if transcript.engine.is_none() {
+                transcript.engine = seg.engine;
+            }
+            if transcript.effort.is_none() {
+                transcript.effort = seg.effort;
+            }
         }
         Ok(transcript)
+    }
+
+    fn stitched_transcript(
+        &self,
+        summary: &ChatSummary,
+        thread: &threads::Thread,
+    ) -> Result<Transcript, String> {
+        let mut cache: HashMap<(Tool, String), Option<Vec<Message>>> = HashMap::new();
+        let mut messages = Vec::new();
+        let mut history_available = false;
+
+        for (seg_idx, seg) in thread.segments.iter().enumerate() {
+            if seg_idx > 0 {
+                let prev = &thread.segments[seg_idx - 1];
+                let carry_word = if seg.is_switch_back {
+                    "Switch back"
+                } else if seg.carry == Some(crate::store::model::SwitchCarry::Full) {
+                    "Full history"
+                } else {
+                    "Handoff"
+                };
+                let tokens = seg.handoff_tokens.unwrap_or(0);
+                let text = if prev.model_label == seg.model_label && !seg.is_switch_back {
+                    format!("Context reset · {carry_word}, {tokens} tokens")
+                } else {
+                    format!(
+                        "{} → {} · {carry_word}, {tokens} tokens",
+                        prev.model_label, seg.model_label
+                    )
+                };
+                messages.push(Message {
+                    role: Role::Switch,
+                    text,
+                    model_label: None,
+                    handoff_text: seg.handoff_text.clone(),
+                    handoff_tokens: seg.handoff_tokens,
+                });
+            }
+
+            let key = (seg.tool, seg.chat_id.clone());
+            if !cache.contains_key(&key) {
+                let loaded = self
+                    .read_raw_messages(seg.tool, &seg.chat_id)
+                    .ok()
+                    .map(|(m, _)| m);
+                cache.insert(key.clone(), loaded);
+            }
+            let Some(raw) = cache[&key].as_ref() else {
+                continue;
+            };
+            history_available = true;
+            let start = seg.start_index.min(raw.len());
+            let end = seg.left_at_count.unwrap_or(raw.len()).min(raw.len());
+            if start >= end {
+                continue;
+            }
+            let mut stripped_first_user = seg_idx == 0;
+            for raw_msg in &raw[start..end] {
+                let mut msg = raw_msg.clone();
+                if !stripped_first_user && msg.role == Role::User {
+                    msg.text = handoff::strip_seeded_prompt(&msg.text).to_string();
+                    stripped_first_user = true;
+                }
+                if msg.role == Role::Assistant {
+                    msg.model_label = Some(seg.model_label.clone());
+                }
+                messages.push(msg);
+            }
+        }
+
+        let mut truncated = false;
+        if messages.len() > STITCHED_TRANSCRIPT_KEEP {
+            let drop_n = messages.len() - STITCHED_TRANSCRIPT_KEEP;
+            messages.drain(..drop_n);
+            truncated = true;
+        }
+
+        let active = thread.segments.last().expect("multi-segment thread");
+        Ok(Transcript {
+            tool: active.tool,
+            id: active.chat_id.clone(),
+            title: thread.title.clone(),
+            folder: summary.folder.clone().or_else(|| thread.folder.clone()),
+            history_available,
+            messages,
+            truncated,
+            can_continue: can_continue(&self.roots, active.tool, &active.chat_id),
+            model: (!active.model.is_empty()).then(|| active.model.clone()),
+            model_label: Some(active.model_label.clone()),
+            source: active.source.clone(),
+            engine: active.engine,
+            effort: active.effort,
+            thread: Some(thread.id.clone()),
+            tasks: if active.tool == Tool::Antigravity {
+                agy_tasks(&self.roots, &active.chat_id)
+            } else if active.tool == Tool::ClaudeCode {
+                self.claude
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .path_of(&active.chat_id)
+                    .map(|p| crate::providers::tasks::TaskBoard::from_session(p).tasks())
+                    .unwrap_or_default()
+            } else {
+                Vec::new()
+            },
+        })
+    }
+}
+
+pub(crate) fn push_clean_user_assistant(raw: &[Message], out: &mut Vec<Message>) {
+    for m in raw {
+        if !matches!(m.role, Role::User | Role::Assistant) {
+            continue;
+        }
+        let text = if m.role == Role::User {
+            handoff::strip_seeded_prompt(&m.text).trim()
+        } else {
+            m.text.trim()
+        };
+        if !text.is_empty() {
+            out.push(Message::new(m.role, text));
+        }
     }
 }
 
@@ -146,6 +458,24 @@ pub fn can_continue(roots: &Roots, tool: Tool, id: &str) -> bool {
         Tool::Antigravity => runs::valid_id(id) && roots.agy_cli_conversation(id).is_file(),
         _ => false,
     }
+}
+
+/// An Antigravity conversation's step list (T-048), from the `agy` CLI's logs or, for a chat
+/// the app ran, the app's. Called by `ChatsState::transcript` and `stitched_transcript`.
+fn agy_tasks(roots: &Roots, id: &str) -> Vec<crate::providers::tasks::PlanTask> {
+    if !runs::valid_id(id) {
+        return Vec::new();
+    }
+    ["antigravity-cli", "antigravity"]
+        .into_iter()
+        .map(|app| {
+            crate::providers::tasks::TaskBoard::from_agy_logs(
+                &roots.home.join(".gemini").join(app).join("brain").join(id),
+            )
+            .tasks()
+        })
+        .find(|t| !t.is_empty())
+        .unwrap_or_default()
 }
 
 /// An Antigravity chat's conversation file: the CLI's copy when there is one (that is the

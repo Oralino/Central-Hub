@@ -33,6 +33,11 @@ type Placement = "bottom-start" | "bottom-end" | "top-start" | "top-end";
 /** `relayout` re-places the open menu after its content changed height (a group folded). */
 const MenuContext = createContext<{ close: () => void; relayout: () => void } | null>(null);
 
+/** Allows custom footer controls inside a `Menu` to close the menu portal cleanly. */
+export function useMenuClose(): (() => void) | null {
+  return useContext(MenuContext)?.close ?? null;
+}
+
 const GAP = 6;
 const EDGE = 8;
 const ITEM_SELECTOR = '[role^="menuitem"]:not([aria-disabled="true"])';

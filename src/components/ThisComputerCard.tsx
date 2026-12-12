@@ -1,10 +1,16 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { LocalSourceId } from "../chats/api";
 import type { StrataRun } from "../strata/api";
 import { api as strataApi } from "../strata/client";
 import type { MemorySnapshot, ModelNeed } from "../system/api";
 import { api } from "../system/client";
-import { STRATA_CHANGED_EVENT, openStrataLoad, setOllamaLoaded, useOllamaPhase } from "../system/localLoad";
+import {
+  STRATA_CHANGED_EVENT,
+  openStrataLoad,
+  setOllamaLoaded,
+  unloadOtherLocalModels,
+  useOllamaPhase,
+} from "../system/localLoad";
 import { Card, Meter, Toggle, useToast } from "../ui";
 
 /** A model that runs on this PC, picked in the new-chat picker or behind an open chat. */
@@ -97,12 +103,26 @@ function LoadSwitch({ local }: { local: LocalModel }) {
   const state = useLoadedState(local);
   const ollamaPhase = useOllamaPhase(local.source === "ollama" ? local.model : "");
   const strataRun = state.strataRun;
+  const [unloading, setUnloading] = useState<{ key: string; since: number } | null>(null);
+  const togglingKeyRef = useRef<string | null>(null);
+  const aliveRef = useRef(true);
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+    };
+  }, []);
+  const localKey = `${local.source}:${local.model}`;
+  const localKeyRef = useRef(localKey);
+  localKeyRef.current = localKey;
   const busy =
-    local.source === "ollama"
-      ? ollamaPhase
-      : strataRun && ["preparing", "starting", "stopping"].includes(strataRun.state)
-        ? { kind: strataRun.state === "stopping" ? "unloading" : "loading", since: strataRun.startedMs }
-        : null;
+    unloading?.key === localKey
+      ? { kind: "unloading" as const, since: unloading.since }
+      : local.source === "ollama"
+        ? ollamaPhase
+        : strataRun && ["preparing", "starting", "stopping"].includes(strataRun.state)
+          ? { kind: strataRun.state === "stopping" ? "unloading" : "loading", since: strataRun.startedMs }
+          : null;
   const [now, setNow] = useState(() => Date.now());
   const ticking = busy !== null;
   useEffect(() => {
@@ -116,17 +136,56 @@ function LoadSwitch({ local }: { local: LocalModel }) {
   const loaded = busy ? busy.kind === "loading" : state.loaded === true;
   const external = local.source === "strata" && strataRun?.state === "ready" && !strataRun.byHub;
   const toggle = (on: boolean) => {
-    if (local.source === "ollama") {
-      setOllamaLoaded(local.model, on)
-        .then(state.recheck)
-        .catch((e: unknown) => toast.show({ tone: "danger", message: e instanceof Error ? e.message : String(e) }));
-    } else if (on) {
-      openStrataLoad(local.model);
-    } else {
-      strataApi
-        .strataStop(local.model)
-        .catch((e: unknown) => toast.show({ tone: "danger", message: e instanceof Error ? e.message : String(e) }));
+    if (!on) {
+      if (local.source === "ollama") {
+        setOllamaLoaded(local.model, false)
+          .then(state.recheck)
+          .catch((e: unknown) => toast.show({ tone: "danger", message: e instanceof Error ? e.message : String(e) }));
+      } else {
+        strataApi
+          .strataStop(local.model)
+          .catch((e: unknown) => toast.show({ tone: "danger", message: e instanceof Error ? e.message : String(e) }));
+      }
+      return;
     }
+    if (togglingKeyRef.current === localKey) return;
+    togglingKeyRef.current = localKey;
+    setUnloading({ key: localKey, since: Date.now() });
+    const target = local;
+    const targetKey = localKey;
+    void unloadOtherLocalModels(target)
+      .then(
+        () => null,
+        (e: unknown) => (e instanceof Error ? e.message : String(e)),
+      )
+      .then((unloadError) => {
+        if (togglingKeyRef.current === targetKey) togglingKeyRef.current = null;
+        // A Strata model still stopping: say so and don't load a second model beside it.
+        if (unloadError) {
+          if (aliveRef.current) {
+            toast.show({ tone: "danger", message: unloadError });
+            setUnloading((u) => (u?.key === targetKey ? null : u));
+          }
+          return;
+        }
+        if (aliveRef.current && localKeyRef.current !== targetKey) {
+          toast.show({ tone: "danger", message: `${target.model} wasn't loaded: the picked model changed.` });
+        }
+        if (aliveRef.current && localKeyRef.current === targetKey) {
+          if (target.source === "ollama") {
+            setOllamaLoaded(target.model, true)
+              .then(state.recheck)
+              .catch((e: unknown) =>
+                toast.show({ tone: "danger", message: e instanceof Error ? e.message : String(e) }),
+              );
+          } else {
+            openStrataLoad(target.model);
+          }
+        }
+        if (aliveRef.current) {
+          setUnloading((u) => (u?.key === targetKey ? null : u));
+        }
+      });
   };
   return (
     <>
