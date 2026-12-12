@@ -224,13 +224,13 @@ fn accept_loop(
     }
 }
 
-struct ParsedRequest {
-    method: String,
-    path: String,
-    body: Vec<u8>,
+pub(crate) struct ParsedRequest {
+    pub(crate) method: String,
+    pub(crate) path: String,
+    pub(crate) body: Vec<u8>,
 }
 
-enum ReadError {
+pub(crate) enum ReadError {
     Empty,
     BadRequest(&'static str),
     Unauthorized,
@@ -424,7 +424,7 @@ fn dispatch_json_rpc(
     }
 }
 
-fn json_rpc_error(id: Value, code: i64, message: &str) -> Value {
+pub(crate) fn json_rpc_error(id: Value, code: i64, message: &str) -> Value {
     json!({
         "jsonrpc": "2.0",
         "id": id,
@@ -435,7 +435,7 @@ fn json_rpc_error(id: Value, code: i64, message: &str) -> Value {
     })
 }
 
-fn read_http_request(
+pub(crate) fn read_http_request(
     stream: &mut TcpStream,
     expected_token: &str,
 ) -> Result<ParsedRequest, ReadError> {
@@ -592,7 +592,7 @@ pub(crate) fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     diff == 0
 }
 
-fn write_http_response(
+pub(crate) fn write_http_response(
     stream: &mut TcpStream,
     status: u16,
     reason: &str,

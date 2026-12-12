@@ -24,6 +24,7 @@ import type { AppSettings, CustomTheme } from "./settings/api";
 import type { ChatSummary } from "./chats/api";
 import { useUpdater } from "./updater/useUpdater";
 import { ConfirmDialog } from "./ui";
+import { useBrowserOpenRequests } from "./artifacts/browserEvents";
 import { useArtifacts } from "./artifacts/store";
 import { useArtifactsWidth } from "./artifacts/useArtifactsWidth";
 
@@ -164,6 +165,7 @@ export default function App() {
   // Open artifacts take the context panel's place in Chat; in Jobs, whose screen is already
   // two columns wide, they open as a drawer over the job's right side (T-064).
   const artifacts = useArtifacts();
+  useBrowserOpenRequests();
   const [artifactsWidth, setArtifactsWidth] = useArtifactsWidth();
   const hasArtifacts = artifacts.open.length > 0;
   const showArtifacts = hasArtifacts && view === "chat";

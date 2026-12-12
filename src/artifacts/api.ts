@@ -4,6 +4,22 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
+/** Where the browser's body is, in CSS pixels from the window's top left. */
+export interface BrowserRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** What the browser toolbar shows (src-tauri/src/browser/mod.rs `StateEvent`). */
+export interface BrowserState {
+  id: string;
+  url: string;
+  title: string;
+  loading: boolean;
+}
+
 export interface TreeFile {
   path: string;
   /** Two-letter `git status --porcelain` code (" M", "??", "A ", " D" ...); null when clean. */
@@ -90,6 +106,22 @@ export const artifactsApi = {
   openExternal: (root: string, path: string | null) => invoke<void>("artifact_open_external", { root, path }),
   terminalRun: (root: string, command: string) => invoke<string>("artifact_terminal_run", { root, command }),
   terminalStop: (runId: string) => invoke<void>("artifact_terminal_stop", { runId }),
+  browserOpen: (id: string, url: string, r: BrowserRect, visible: boolean) =>
+    invoke<void>("browser_open", { id, url, x: r.x, y: r.y, w: r.w, h: r.h, visible }),
+  browserBounds: (id: string, r: BrowserRect, visible: boolean) =>
+    invoke<void>("browser_bounds", { id, x: r.x, y: r.y, w: r.w, h: r.h, visible }),
+  browserGo: (id: string, action: "go" | "back" | "forward" | "reload" | "stop", url?: string) =>
+    invoke<void>("browser_go", { id, action, url: url ?? null }),
+  browserClose: (id: string) => invoke<void>("browser_close", { id }),
+  /** A PNG data URL of the page, shown while a hub overlay covers the native webview. */
+  browserCapture: (id: string) => invoke<string>("browser_capture", { id }),
+  onBrowserDownload: (cb: (e: { path: string | null; success: boolean }) => void): Promise<UnlistenFn> =>
+    listen<{ path: string | null; success: boolean }>("browser://download", (e) => cb(e.payload)),
+  onBrowserState: (cb: (e: BrowserState) => void): Promise<UnlistenFn> =>
+    listen<BrowserState>("browser://state", (e) => cb(e.payload)),
+  /** The agent asked for the browser; `url` is set only when none is open yet. */
+  onBrowserOpen: (cb: (url: string | null) => void): Promise<UnlistenFn> =>
+    listen<{ url: string | null }>("browser://open", (e) => cb(e.payload.url)),
   onTerminal: (cb: (e: TerminalEvent) => void): Promise<UnlistenFn> =>
     listen<TerminalEvent>("artifact-terminal", (e) => cb(e.payload)),
 };

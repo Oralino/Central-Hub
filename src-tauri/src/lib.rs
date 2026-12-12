@@ -4,6 +4,7 @@
 //! T-010 through the Claude Code and Antigravity CLI adapters) have code so far.
 
 pub mod artifacts;
+pub mod browser;
 pub mod chats;
 pub mod extensions;
 pub mod harness;
@@ -43,6 +44,11 @@ pub fn run() {
             app.manage(store::StoreState::new(data_dir.clone()));
             app.manage(artifacts::ArtifactsState::new(&data_dir));
             app.manage(artifacts::terminal::TerminalState::default());
+            // Browser artifact and its MCP server for the chat agents (T-065).
+            app.manage(browser::BrowserState::default());
+            if let Err(e) = browser::mcp::start(app.handle().clone(), &data_dir.join("runtime")) {
+                eprintln!("central-hub: browser tools unavailable: {e}");
+            }
             // Strata models the hub starts (T-038): stop what a crash left running, then
             // watch the idle time.
             app.manage(providers::strata_runtime::StrataRuntime::new(
@@ -130,6 +136,11 @@ pub fn run() {
             artifacts::artifact_open_external,
             artifacts::terminal::artifact_terminal_run,
             artifacts::terminal::artifact_terminal_stop,
+            browser::browser_open,
+            browser::browser_bounds,
+            browser::browser_go,
+            browser::browser_close,
+            browser::browser_capture,
             extensions::list_extensions,
             extensions::get_mcp_form,
             extensions::plan_change,

@@ -400,3 +400,13 @@ export const onTerminal = (cb: (e: TerminalEvent) => void) => {
     termListeners.delete(cb);
   });
 };
+
+// The browser is a native webview; the plain-browser preview has none, so these do nothing.
+export const browserOpen = () => pause(undefined);
+export const browserBounds = () => pause(undefined);
+export const browserGo = () => pause(undefined);
+export const browserClose = () => pause(undefined);
+export const onBrowserState = () => Promise.resolve(() => {});
+export const onBrowserOpen = () => Promise.resolve(() => {});
+export const browserCapture = () => pause("");
+export const onBrowserDownload = () => Promise.resolve(() => {});

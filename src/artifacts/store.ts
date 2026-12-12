@@ -5,7 +5,7 @@
 // drops its versions (owner, 2026-12-12: no RAM for artifacts nobody is looking at).
 import { useSyncExternalStore } from "react";
 
-export type ArtifactKind = "code" | "diff" | "tree" | "terminal" | "git";
+export type ArtifactKind = "code" | "diff" | "tree" | "terminal" | "git" | "browser";
 
 export type ArtifactSpec =
   /** One file in `root`, viewed and edited. */
@@ -14,7 +14,9 @@ export type ArtifactSpec =
   | { kind: "diff"; root: string; base?: string; path?: string; commit?: string; label?: string }
   | { kind: "tree"; root: string }
   | { kind: "terminal"; root: string; command?: string }
-  | { kind: "git"; root: string };
+  | { kind: "git"; root: string }
+  /** The web browser (T-065): one per app, not tied to a folder (`root` is empty). */
+  | { kind: "browser"; root: string; url?: string };
 
 export type VersionSource = "opened" | "agent" | "owner" | "refresh";
 
@@ -75,6 +77,8 @@ export function artifactId(spec: ArtifactSpec): string {
       return `code:${root}:${spec.path}`;
     case "diff":
       return `diff:${root}:${spec.commit ?? spec.base ?? "HEAD"}:${spec.path ?? ""}`;
+    case "browser":
+      return "browser";
     default:
       return `${spec.kind}:${root}`;
   }
@@ -94,6 +98,8 @@ export function artifactTitle(spec: ArtifactSpec): string {
       return "Terminal";
     case "git":
       return `Git · ${baseName(spec.root)}`;
+    case "browser":
+      return "Browser";
   }
 }
 
@@ -162,7 +168,7 @@ export function notifyFilesChanged(root: string, paths: string[] | null, source:
   let touched = false;
   const open = state.open.map((a) => {
     if (!sameRoot(a.spec.root, root) && !isInside(a.spec.root, root)) return a;
-    if (a.spec.kind === "terminal") return a;
+    if (a.spec.kind === "terminal" || a.spec.kind === "browser") return a;
     if (
       a.spec.kind === "code" &&
       paths &&
