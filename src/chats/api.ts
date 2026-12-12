@@ -24,6 +24,8 @@ export interface ChatSummary {
   via?: string;
   /** Hub thread id when this chat is part of a multi-model thread (T-046). */
   thread?: string;
+  /** Sidebar row of a switched thread: the tool it started in, when it differs from `tool`. */
+  groupTool?: ChatTool;
 }
 
 export interface ToolGroup {
@@ -87,10 +89,11 @@ export function withVia(index: ChatIndex): ChatIndex {
     (c.tool === "claudeCode" || c.tool === "hub") && index.via?.[c.id] ? { ...c, via: index.via[c.id] } : c;
   const regroup = (groups: ToolGroup[]): ToolGroup[] => {
     const tagged = groups.map((g) => ({ ...g, chats: g.chats.map(tag) }));
-    const moved = tagged.flatMap((g) => (g.tool === "claudeCode" ? g.chats.filter((c) => c.via) : []));
+    // Threaded chats already carry their starting sidebar group from fold_threads (T-059).
+    const moved = tagged.flatMap((g) => (g.tool === "claudeCode" ? g.chats.filter((c) => c.via && !c.thread) : []));
     if (moved.length === 0) return tagged;
     const out = tagged
-      .map((g) => (g.tool === "claudeCode" ? { ...g, chats: g.chats.filter((c) => !c.via) } : g))
+      .map((g) => (g.tool === "claudeCode" ? { ...g, chats: g.chats.filter((c) => !c.via || c.thread) } : g))
       .filter((g) => g.chats.length > 0 || g.tool === "hub");
     const hub = out.find((g) => g.tool === "hub");
     const byNewest = (a: ChatSummary, b: ChatSummary) => b.updatedMs - a.updatedMs;

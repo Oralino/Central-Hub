@@ -3089,6 +3089,7 @@ mod tests {
             folder: folder.map(|f| f.display().to_string()),
             updated_ms: 0,
             thread: None,
+            group_tool: None,
         }
     }
 
@@ -3322,6 +3323,7 @@ mod tests {
             folder: Some(var("HUB_SMOKE_CWD")),
             updated_ms: 0,
             thread: None,
+            group_tool: None,
         };
         let claude = find_claude(&roots.home);
         let kinds = |events: &[ProviderEvent]| {
@@ -3446,6 +3448,7 @@ mod tests {
                     folder: None,
                     updated_ms: 10,
                     thread: None,
+                    group_tool: None,
                 },
                 threads::Segment {
                     tool: Tool::ClaudeCode,

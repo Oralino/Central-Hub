@@ -356,8 +356,9 @@ fn find_thread_index(threads: &[Thread], tool: Tool, chat_id: &str) -> Option<us
 }
 
 /// Folds `chats` against `threads` so each thread appears once in the sidebar, under its
-/// active (last) segment with the thread's title, folder (if missing), `thread` id and
-/// newest `updated_ms` across its segments. Pure helper so folding is directly testable.
+/// active (last) segment with the thread's title, folder (if missing), `thread` id,
+/// `group_tool` (the first segment's sidebar tool) and newest `updated_ms` across its segments.
+/// Pure helper so folding is directly testable.
 pub fn fold_threads(chats: Vec<ChatSummary>, threads: &[Thread]) -> Vec<ChatSummary> {
     if threads.is_empty() {
         return chats;
@@ -410,6 +411,19 @@ pub fn fold_threads(chats: Vec<ChatSummary>, threads: &[Thread]) -> Vec<ChatSumm
         }
         let t = &threads[idx];
         c.thread = Some(t.id.clone());
+        // Keep the thread under the tool it started in, not the active model's tool.
+        // Local/API chats started via Claude Code belong under Hub (T-058).
+        c.group_tool = t
+            .segments
+            .first()
+            .map(|s| {
+                if s.source.is_some() {
+                    Tool::Hub
+                } else {
+                    s.tool
+                }
+            })
+            .filter(|&first| first != c.tool);
         // Single-segment threads (made lazily by a background handoff save) keep the live title
         // so later renames show.
         if t.segments.len() > 1 {
@@ -455,6 +469,7 @@ mod tests {
             folder: folder.map(str::to_string),
             updated_ms: ms,
             thread: None,
+            group_tool: None,
         }
     }
 
@@ -610,5 +625,59 @@ mod tests {
         assert_eq!(folded[0].updated_ms, 500);
         assert_eq!(folded[1].id, "h-other");
         assert_eq!(folded[1].thread, None);
+        // Switched back to the starting tool: no override needed.
+        assert_eq!(folded[0].group_tool, None);
+    }
+
+    #[test]
+    fn fold_keeps_thread_under_the_tool_it_started_in() {
+        let threads = vec![Thread {
+            id: "thr-1".into(),
+            title: "Local chat".into(),
+            folder: Some("C:\\Work".into()),
+            segments: vec![
+                seg(Tool::Hub, "h1", "qwen", 0),
+                seg(Tool::Antigravity, "a1", "gemini", 2),
+            ],
+            handoff: None,
+        }];
+        let chats = vec![
+            summary(Tool::Hub, "h1", "Local chat", Some("C:\\Work"), 100),
+            summary(Tool::Antigravity, "a1", "x", Some("C:\\Work"), 500),
+        ];
+        let folded = fold_threads(chats, &threads);
+        assert_eq!(folded.len(), 1);
+        assert_eq!(folded[0].tool, Tool::Antigravity);
+        assert_eq!(folded[0].id, "a1");
+        assert_eq!(folded[0].group_tool, Some(Tool::Hub));
+        assert_eq!(folded[0].group(), Tool::Hub);
+    }
+
+    #[test]
+    fn fold_keeps_local_claude_started_thread_under_hub() {
+        let mut first = seg(Tool::ClaudeCode, "c1", "llama3.1:8b", 0);
+        first.source = Some("ollama".into());
+        let threads = vec![Thread {
+            id: "thr-2".into(),
+            title: "Local tools chat".into(),
+            folder: Some("C:\\Work".into()),
+            segments: vec![first, seg(Tool::Antigravity, "a1", "gemini", 2)],
+            handoff: None,
+        }];
+        let chats = vec![
+            summary(
+                Tool::ClaudeCode,
+                "c1",
+                "Local tools chat",
+                Some("C:\\Work"),
+                100,
+            ),
+            summary(Tool::Antigravity, "a1", "x", Some("C:\\Work"), 500),
+        ];
+        let folded = fold_threads(chats, &threads);
+        assert_eq!(folded.len(), 1);
+        assert_eq!(folded[0].tool, Tool::Antigravity);
+        assert_eq!(folded[0].group_tool, Some(Tool::Hub));
+        assert_eq!(folded[0].group(), Tool::Hub);
     }
 }

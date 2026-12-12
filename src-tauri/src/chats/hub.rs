@@ -60,6 +60,7 @@ impl HubChat {
             folder: self.folder.clone(),
             updated_ms: self.updated_ms,
             thread: None,
+            group_tool: None,
         }
     }
 

@@ -449,6 +449,7 @@ fn chat(tool: Tool, id: &str, folder: Option<&str>, t: u64) -> ChatSummary {
         folder: folder.map(Into::into),
         updated_ms: t,
         thread: None,
+        group_tool: None,
     }
 }
 
@@ -489,6 +490,32 @@ fn index_merges_folders_across_tools_and_sorts() {
 }
 
 #[test]
+fn index_groups_switched_thread_under_its_starting_tool() {
+    // A Hub chat switched to Antigravity: the active segment is Antigravity, but the
+    // sidebar keeps it under Hub, including in a scratch folder Hub chats are shown in.
+    let switched = ChatSummary {
+        group_tool: Some(Tool::Hub),
+        ..chat(Tool::Antigravity, "a1", Some("C:\\Code\\App"), 50)
+    };
+    let scratch = ChatSummary {
+        group_tool: Some(Tool::Hub),
+        ..chat(
+            Tool::Antigravity,
+            "a2",
+            Some("C:\\Users\\alice\\AppData\\Local\\Temp\\x"),
+            40,
+        )
+    };
+    let idx = build_index(vec![switched, scratch], vec![], vec![]);
+    assert_eq!(idx.folders.len(), 2);
+    for f in &idx.folders {
+        let tools: Vec<Tool> = f.tools.iter().map(|g| g.tool).collect();
+        assert_eq!(tools, vec![Tool::Hub]);
+        assert_eq!(f.tools[0].chats[0].tool, Tool::Antigravity);
+    }
+}
+
+#[test]
 fn scratch_and_temp_folders_are_hidden_from_sidebar() {
     let chats = vec![
         ChatSummary {
@@ -498,6 +525,7 @@ fn scratch_and_temp_folders_are_hidden_from_sidebar() {
             folder: Some("C:\\Users\\alice\\.gemini\\antigravity\\scratch\\demo".into()),
             updated_ms: 90,
             thread: None,
+            group_tool: None,
         },
         ChatSummary {
             tool: Tool::Antigravity,
@@ -506,6 +534,7 @@ fn scratch_and_temp_folders_are_hidden_from_sidebar() {
             folder: Some("C:/Users/alice/.gemini/antigravity-cli/playground/foo".into()),
             updated_ms: 80,
             thread: None,
+            group_tool: None,
         },
         ChatSummary {
             tool: Tool::ClaudeCode,
@@ -514,6 +543,7 @@ fn scratch_and_temp_folders_are_hidden_from_sidebar() {
             folder: Some("C:\\Users\\alice\\.gemini\\antigravity\\brain\\conv-1".into()),
             updated_ms: 70,
             thread: None,
+            group_tool: None,
         },
         ChatSummary {
             tool: Tool::ClaudeCode,
@@ -522,6 +552,7 @@ fn scratch_and_temp_folders_are_hidden_from_sidebar() {
             folder: Some("C:\\Users\\alice\\AppData\\Local\\Temp\\wt".into()),
             updated_ms: 60,
             thread: None,
+            group_tool: None,
         },
         ChatSummary {
             tool: Tool::ClaudeCode,
@@ -533,6 +564,7 @@ fn scratch_and_temp_folders_are_hidden_from_sidebar() {
             ),
             updated_ms: 58,
             thread: None,
+            group_tool: None,
         },
         ChatSummary {
             tool: Tool::ClaudeCode,
@@ -544,6 +576,7 @@ fn scratch_and_temp_folders_are_hidden_from_sidebar() {
             ),
             updated_ms: 56,
             thread: None,
+            group_tool: None,
         },
         ChatSummary {
             tool: Tool::ClaudeCode,
@@ -555,6 +588,7 @@ fn scratch_and_temp_folders_are_hidden_from_sidebar() {
             ),
             updated_ms: 54,
             thread: None,
+            group_tool: None,
         },
         ChatSummary {
             tool: Tool::ClaudeCode,
@@ -563,6 +597,7 @@ fn scratch_and_temp_folders_are_hidden_from_sidebar() {
             folder: Some("C:\\Users\\alice\\.claude\\scratch\\tmp".into()),
             updated_ms: 52,
             thread: None,
+            group_tool: None,
         },
         ChatSummary {
             tool: Tool::ClaudeCode,
@@ -571,6 +606,7 @@ fn scratch_and_temp_folders_are_hidden_from_sidebar() {
             folder: Some("C:\\Code\\real-project".into()),
             updated_ms: 50,
             thread: None,
+            group_tool: None,
         },
     ];
     let idx = build_index(chats, Vec::new(), Vec::new());
@@ -1151,6 +1187,7 @@ fn multi_segment_thread_folds_sidebar_and_stitches_transcript_with_switch_marker
         folder: Some(CWD.into()),
         updated_ms: 100,
         thread: None,
+        group_tool: None,
     };
     let t = state
         .threads

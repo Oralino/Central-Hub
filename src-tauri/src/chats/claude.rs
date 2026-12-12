@@ -196,6 +196,7 @@ impl ClaudeScanner {
                     folder: entry.cwd.clone(),
                     updated_ms: entry.updated_ms,
                     thread: None,
+                    group_tool: None,
                 });
             }
         }

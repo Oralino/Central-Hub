@@ -960,10 +960,11 @@ fn is_visible_chat(chat: &ChatSummary) -> bool {
         .as_deref()
         .filter(|f| !f.trim().is_empty())
         .is_some_and(is_scratch_folder)
-        && chat.tool != Tool::Hub)
+        && chat.group() != Tool::Hub)
 }
 
-/// Merges chats into folders: folders by newest activity, tool rows in `TOOL_ORDER`,
+/// Merges chats into folders: folders by newest activity, tool rows in `TOOL_ORDER`
+/// (by `ChatSummary::group`, so a switched thread stays under the tool it started in),
 /// chats newest first. Chats with no folder go to `loose`.
 pub fn build_index(
     chats: Vec<ChatSummary>,
@@ -976,7 +977,7 @@ pub fn build_index(
         match chat.folder.as_deref().filter(|f| !f.trim().is_empty()) {
             Some(f) if is_claude_scratch_workspace(f) => loose.push(chat),
             // Hub chats are the hub's own: never hidden, whatever folder they're filed in.
-            Some(f) if is_scratch_folder(f) && chat.tool != Tool::Hub => continue,
+            Some(f) if is_scratch_folder(f) && chat.group() != Tool::Hub => continue,
             Some(f) => {
                 let (key, display) = folder_key(f);
                 folders
@@ -1006,7 +1007,7 @@ pub fn build_index(
                 .iter()
                 .filter_map(|t| {
                     let mine: Vec<ChatSummary> =
-                        chats.iter().filter(|c| c.tool == *t).cloned().collect();
+                        chats.iter().filter(|c| c.group() == *t).cloned().collect();
                     (!mine.is_empty()).then_some(ToolGroup {
                         tool: *t,
                         chats: mine,
