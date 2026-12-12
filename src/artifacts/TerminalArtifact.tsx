@@ -34,6 +34,15 @@ const ANSI = /\u001b\[[0-9;?]*[ -/]*[@-~]/g;
 const early = new Map<string, TerminalEvent[]>();
 const routes = new Map<string, (e: TerminalEvent) => void>();
 let listening = false;
+/** Stops a run nobody shows any more and drops what is left of its output. */
+function abandon(runId: string) {
+  early.delete(runId);
+  routes.set(runId, (e) => {
+    if (e.kind !== "line") routes.delete(runId);
+  });
+  void api.terminalStop(runId);
+}
+
 function listenOnce() {
   if (listening) return;
   listening = true;
@@ -56,6 +65,7 @@ export default function TerminalArtifact({ artifact, active }: BodyProps) {
   const agent = useSyncExternalStore(subscribeAgentCommands, () => agentCommands(spec.root));
   const runsRef = useRef(runs);
   runsRef.current = runs;
+  const alive = useRef(true);
 
   listenOnce();
 
@@ -92,6 +102,8 @@ export default function TerminalArtifact({ artifact, active }: BodyProps) {
       ]);
       try {
         const runId = await api.terminalRun(spec.root, cmd);
+        // The tab closed while the command was starting: stop it rather than leave it unseen.
+        if (!alive.current) return abandon(runId);
         routes.set(runId, (e) => {
           apply(key, e);
           if (e.kind !== "line") routes.delete(runId);
@@ -119,13 +131,14 @@ export default function TerminalArtifact({ artifact, active }: BodyProps) {
   }, [spec.command, run]);
 
   // Closing the tab stops what is still running.
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
       for (const r of runsRef.current)
-        if (r.runId && (r.state === "running" || r.state === "starting")) void api.terminalStop(r.runId);
-    },
-    [],
-  );
+        if (r.runId && (r.state === "running" || r.state === "starting")) abandon(r.runId);
+    };
+  }, []);
 
   useEffect(() => {
     const el = scroller.current;

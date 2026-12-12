@@ -105,6 +105,10 @@ export default function CodeArtifact({ artifact, active }: BodyProps) {
   const [stale, setStale] = useState(false);
   const dirtyRef = useRef(false);
   dirtyRef.current = dirty;
+  const viewingRef = useRef<number | null>(null);
+  viewingRef.current = viewing;
+  /** The owner's unsaved text while an older version is shown in its place. */
+  const draft = useRef<string | null>(null);
   const lang = languageFor(spec.path);
 
   const setDoc = useCallback((text: string) => {
@@ -129,18 +133,21 @@ export default function CodeArtifact({ artifact, active }: BodyProps) {
 
   // Load (and reload on agent edits).
   const load = useCallback(
-    async (source: "opened" | "agent" | "owner" | "refresh") => {
+    async (source: "opened" | "agent" | "owner" | "refresh", force = false) => {
       try {
         const f = await api.readFile(spec.root, spec.path);
         setError(null);
         setFile(f);
         if (f.text === null) return;
-        if (dirtyRef.current && source !== "opened") {
+        if (dirtyRef.current && source !== "opened" && !force) {
           setStale(true);
           return;
         }
         loaded.current = f;
-        setDoc(f.text);
+        draft.current = null;
+        // While an older version is shown, the new text waits for "Back to current".
+        if (viewingRef.current === null) setDoc(f.text);
+        else setDirty(false);
         setStale(false);
         addVersion(artifact.id, f.text, source);
         void loadChanges();
@@ -272,15 +279,22 @@ export default function CodeArtifact({ artifact, active }: BodyProps) {
     if (!v) return;
     const old = viewing !== null ? versions.find((x) => x.n === viewing) : null;
     v.dispatch({ effects: comps.current.readOnly.reconfigure(EditorState.readOnly.of(!!old)) });
-    if (old) v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: old.text } });
-    else if (loaded.current?.text !== undefined && loaded.current.text !== null && !dirtyRef.current)
-      v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: loaded.current.text } });
+    const replace = (text: string) => v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: text } });
+    if (old) {
+      // Keep the owner's unsaved edits aside, so they come back with "Back to current".
+      if (dirtyRef.current && draft.current === null) draft.current = v.state.doc.toString();
+      replace(old.text);
+    } else if (draft.current !== null) {
+      replace(draft.current);
+      draft.current = null;
+      setDirty(true);
+    } else if (loaded.current?.text != null) replace(loaded.current.text);
   }, [viewing]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const save = useCallback(
-    async (text?: string) => {
+    async (text?: string): Promise<boolean> => {
       const v = view.current;
-      if (!v || saving) return;
+      if (!v || saving) return false;
       const body = text ?? v.state.doc.toString();
       setSaving(true);
       try {
@@ -291,8 +305,10 @@ export default function CodeArtifact({ artifact, active }: BodyProps) {
         addVersion(artifact.id, body, "owner");
         toast.show({ tone: "success", message: `Saved ${baseName(spec.path)}` });
         void loadChanges();
+        return true;
       } catch (e) {
         toast.show({ tone: "danger", message: String(e) });
+        return false;
       } finally {
         setSaving(false);
       }
@@ -321,9 +337,21 @@ export default function CodeArtifact({ artifact, active }: BodyProps) {
   const restore = async () => {
     const old = versions.find((x) => x.n === viewing);
     if (!old) return;
-    setViewing(null);
-    await save(old.text);
-    setDoc(old.text);
+    if (await save(old.text)) {
+      // Restoring replaced the file, so it replaces unsaved edits too.
+      draft.current = null;
+      setViewing(null);
+      setDoc(old.text);
+    }
+  };
+
+  // Keep the owner's text, based on what is on disk now, so the next save writes over the
+  // agent's version on purpose instead of being refused as a conflict.
+  const keepMine = () => {
+    if (file?.text != null) loaded.current = file;
+    setStale(false);
+    const v = view.current;
+    if (v) setDirty(v.state.doc.toString() !== (loaded.current?.text ?? ""));
   };
 
   const unreadable = file && file.text === null;
@@ -391,10 +419,10 @@ export default function CodeArtifact({ artifact, active }: BodyProps) {
         <Callout tone="warning" className="m-3 mb-0">
           <span className="flex flex-wrap items-center gap-2">
             The agent changed this file while you were editing it.
-            <Button size="sm" onClick={() => void load("agent").then(() => setDirty(false))}>
+            <Button size="sm" onClick={() => void load("agent", true)}>
               Load their version
             </Button>
-            <Button size="sm" variant="ghost" onClick={() => setStale(false)}>
+            <Button size="sm" variant="ghost" onClick={keepMine}>
               Keep mine
             </Button>
           </span>

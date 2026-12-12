@@ -989,6 +989,7 @@ export default function ChatView({
               key={`${chat.tool}:${chat.id}`}
               folder={chat.folder}
               items={live.items}
+              running={running}
               onDraft={(t) => setDraft((d) => (d ? `${d}\n\n${t}` : t))}
             />
             <div ref={end} />

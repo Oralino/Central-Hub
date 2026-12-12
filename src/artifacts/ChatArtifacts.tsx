@@ -69,13 +69,19 @@ export function ArtifactsMenu({ folder }: { folder: string }) {
 export function AgentEdits({
   folder,
   items,
+  running,
   onDraft,
 }: {
   folder: string | null;
   items: LiveItem[];
+  /** Whether a reply is running; its end lands the last edit. */
+  running: boolean;
   onDraft: (text: string) => void;
 }) {
   const seen = useRef(0);
+  // A tool step arrives when the agent asks for the edit, before the file is written, so
+  // open artifacts reload once the next step arrives or the reply ends.
+  const pendingEdit = useRef(false);
   // Kept here because a finished reply folds its tool steps into one "Worked for" line.
   const [files, setFiles] = useState<string[]>([]);
   const draftRef = useRef(onDraft);
@@ -93,20 +99,30 @@ export function AgentEdits({
     seen.current = items.length;
     if (!folder) return;
     const edited: string[] = [];
-    let anyEdit = false;
+    let landed = false;
     for (const it of fresh) {
+      if (pendingEdit.current) {
+        pendingEdit.current = false;
+        landed = true;
+      }
       if (it.kind !== "tool") continue;
       if (isEditTool(it.tool)) {
-        anyEdit = true;
+        pendingEdit.current = true;
         const rel = !it.detail.endsWith("…") ? toRelative(folder, it.detail) : null;
         if (rel) edited.push(rel);
       } else if (isShellTool(it.tool) && it.detail && !it.detail.endsWith("…")) {
         pushAgentCommand(folder, it.detail);
       }
     }
-    if (anyEdit) notifyFilesChanged(folder, null, "agent");
+    if (landed) notifyFilesChanged(folder, null, "agent");
     if (edited.length) setFiles((f) => [...f, ...edited.filter((p, i) => !f.includes(p) && edited.indexOf(p) === i)]);
   }, [items, folder]);
+
+  useEffect(() => {
+    if (running || !folder || !pendingEdit.current) return;
+    pendingEdit.current = false;
+    notifyFilesChanged(folder, null, "agent");
+  }, [running, folder]);
 
   if (!folder || !files.length) return null;
   const shown = files.slice(0, 6);

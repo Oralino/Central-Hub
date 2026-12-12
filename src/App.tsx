@@ -167,11 +167,8 @@ export default function App() {
   const [artifactsWidth, setArtifactsWidth] = useArtifactsWidth();
   const hasArtifacts = artifacts.open.length > 0;
   const showArtifacts = hasArtifacts && view === "chat";
-  const artifactPanel = (overlay: boolean) => (
-    <Suspense fallback={null}>
-      <ArtifactPanel width={artifactsWidth} onWidth={setArtifactsWidth} overlay={overlay} />
-    </Suspense>
-  );
+  // One panel for every screen, so switching screens never unmounts it (unsaved edits and
+  // running terminal commands live in it); screens without it just hide it.
   const cols = showArtifacts
     ? "grid-cols-[var(--sidebar-w)_minmax(0,1fr)_var(--artifacts-w)]"
     : view === "chat"
@@ -225,7 +222,16 @@ export default function App() {
             visible={view === "jobs"}
           />
         </div>
-        {view === "jobs" && hasArtifacts && artifactPanel(true)}
+        {hasArtifacts && (
+          <Suspense fallback={null}>
+            <ArtifactPanel
+              width={artifactsWidth}
+              onWidth={setArtifactsWidth}
+              overlay={view === "jobs"}
+              hidden={view !== "chat" && view !== "jobs"}
+            />
+          </Suspense>
+        )}
         {view === "chat" ? (
           <>
             <ChatView
@@ -245,9 +251,7 @@ export default function App() {
             />
             {/* Strata's Load form, opened by the card's switch or by Send (T-041). */}
             <StrataLoadHost />
-            {showArtifacts ? (
-              artifactPanel(false)
-            ) : (
+            {!showArtifacts && (
               <ContextPanel>
                 {/* Disclosure rows sit close together (T-053); Home's sections keep the panel's gap. */}
                 <div className="flex flex-col gap-2 empty:hidden">

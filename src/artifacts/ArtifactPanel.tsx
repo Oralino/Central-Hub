@@ -54,11 +54,15 @@ export default function ArtifactPanel({
   width,
   onWidth,
   overlay = false,
+  hidden = false,
 }: {
   width: number;
   onWidth: (w: number) => void;
   /** A drawer over the screen's right side (Jobs) instead of a grid column (Chat). */
   overlay?: boolean;
+  /** Kept mounted but out of sight on screens without the panel, so unsaved edits and
+   * running terminal commands survive switching screens. */
+  hidden?: boolean;
 }) {
   const { open, activeId, fullscreen } = useArtifacts();
   const toast = useToast();
@@ -68,13 +72,13 @@ export default function ArtifactPanel({
   const exp = getExport(activeId);
 
   useEffect(() => {
-    if (!fullscreen) return;
+    if (!fullscreen || hidden) return;
     const onKey = (e: globalThis.KeyboardEvent) => {
       if (e.key === "Escape" && !e.defaultPrevented) setFullscreen(false);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [fullscreen]);
+  }, [fullscreen, hidden]);
 
   const copy = useCallback(async () => {
     const text = getExport(activeId)?.text?.();
@@ -118,12 +122,15 @@ export default function ArtifactPanel({
       data-area="artifacts"
       aria-label="Artifacts"
       style={overlay && !fullscreen ? { width } : undefined}
-      className={`flex min-h-0 min-w-0 flex-col border-l border-line bg-bg ${
-        fullscreen
-          ? "fixed inset-0 z-40 border-l-0"
-          : overlay
-            ? "fixed inset-y-0 right-0 z-30 shadow-overlay"
-            : "relative"
+      hidden={hidden}
+      className={`min-h-0 min-w-0 flex-col border-l border-line bg-bg ${
+        hidden
+          ? "hidden"
+          : fullscreen
+            ? "fixed inset-0 z-40 flex border-l-0"
+            : overlay
+              ? "fixed inset-y-0 right-0 z-30 flex shadow-overlay"
+              : "relative col-start-3 row-start-1 flex"
       }`}
     >
       {!fullscreen && <PanelResizer width={width} onWidth={onWidth} />}
@@ -202,7 +209,7 @@ export default function ArtifactPanel({
                 <div className="flex flex-1 items-center justify-center text-[12px] text-text-muted">Loading…</div>
               }
             >
-              <Body artifact={a} active={on} />
+              <Body artifact={a} active={on && !hidden} />
             </Suspense>
           </div>
         );

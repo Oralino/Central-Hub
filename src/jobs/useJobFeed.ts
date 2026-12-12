@@ -11,6 +11,9 @@ import { isEditTool, notifyFilesChanged } from "../artifacts/store";
 
 /** Task worktree by "jobId:taskId", so an agent's edit can reload artifacts open on it. */
 const taskWorktrees = new Map<string, string>();
+// Tasks whose last tool step was an edit: the file is written after the step is reported,
+// so their artifacts reload on the task's next event (T-064).
+const pendingTaskEdits = new Set<string>();
 
 const MAX_LOG_LINES = 500;
 
@@ -216,6 +219,7 @@ export function useJobFeed(): JobFeed {
           // Open artifacts on the task's worktree reload (T-064).
           if (event.task.worktreePath) {
             taskWorktrees.set(`${event.jobId}:${event.task.id}`, event.task.worktreePath);
+            pendingTaskEdits.delete(`${event.jobId}:${event.task.id}`);
             notifyFilesChanged(event.task.worktreePath, null, "agent");
           }
           setJobs((prev) =>
@@ -244,9 +248,13 @@ export function useJobFeed(): JobFeed {
           break;
         }
         case "agent_log": {
-          if (event.event.kind === "tool_use" && event.taskId && isEditTool(event.event.tool)) {
-            const root = taskWorktrees.get(`${event.jobId}:${event.taskId}`);
-            if (root) notifyFilesChanged(root, null, "agent");
+          if (event.taskId) {
+            const key = `${event.jobId}:${event.taskId}`;
+            if (pendingTaskEdits.delete(key)) {
+              const root = taskWorktrees.get(key);
+              if (root) notifyFilesChanged(root, null, "agent");
+            }
+            if (event.event.kind === "tool_use" && isEditTool(event.event.tool)) pendingTaskEdits.add(key);
           }
           const line = describeProviderEvent(event.event);
           if (!line) break;
