@@ -1,8 +1,8 @@
 # T-053: Collapsible rows in the context panel
 
 - **Type:** change
-- **Status:** in progress
-- **Opened:** 2026-12-12 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-12 · **Closed:** 2026-12-12
 - **GitHub Issue:** -
 
 ## Summary
@@ -20,8 +20,15 @@ Owner approved a mockup on 2026-12-12: each section becomes a summary row that o
 - `src/ui/Disclosure.tsx` (new), `src/ui/index.ts`
 - `src/components/ThisComputerCard.tsx`, `src/components/ChatContextCard.tsx`, `src/components/ContextPanel.tsx`, `src/App.tsx`
 - `brain/design/COMPONENTS.md` (Disclosure entry and image)
-- Branch `feat/T-053-collapsible-context-panel`
+- Branch `feat/T-053-collapsible-context-panel`, PR #32 (https://github.com/Oralino/Central-Hub/pull/32), merged as `6614a07`
+- `de1056c` feat: collapsible rows in the context panel (T-053)
+- `139094e` feat: show the local model's load state on the closed This computer row (T-053)
+- `817793b` feat: show only the model name on the closed This computer row (T-053)
+- `941f781` feat: match the context panel rows to the approved mockup (T-053)
+- `4e56bdd` feat: model name only on This computer, mockup-order context breakdown (T-053)
+- `7fc3ab6` feat: tooltip on the model name, refresh Disclosure reference image (T-053)
 
 ## Verification
 - `npm run typecheck`, `npm run lint`, `npm run format:check`, `npm run build` pass.
+- CI `check` passed on PR #32 (3m27s). Owner tested the live Tauri dev app.
 - Vite dev mock at 1400px: the Ollama chat's rows render; This computer opened by itself on a 16 GB model marked "may not fit"; Context opened and closed by click and showed meter, breakdown, Reset and the more menu; no console errors.
