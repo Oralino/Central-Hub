@@ -40,6 +40,8 @@ const BODIES: Record<ArtifactKind, ComponentType<BodyProps>> = {
   tree: lazy(() => import("./TreeArtifact")),
   terminal: lazy(() => import("./TerminalArtifact")),
   git: lazy(() => import("./GitArtifact")),
+  preview: lazy(() => import("./PreviewArtifact")),
+  component: lazy(() => import("./ComponentArtifact")),
 };
 
 const KIND_ICON: Record<ArtifactKind, IconName> = {
@@ -48,6 +50,8 @@ const KIND_ICON: Record<ArtifactKind, IconName> = {
   tree: "folder",
   terminal: "terminal",
   git: "branch",
+  preview: "globe",
+  component: "eye",
 };
 
 export default function ArtifactPanel({

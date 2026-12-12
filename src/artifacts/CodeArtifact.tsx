@@ -23,7 +23,7 @@ import { api } from "./client";
 import { hubHighlight, hubTheme, languageFor } from "./codemirror";
 import { parseDiff } from "./diff";
 import { BodyState, StatusLetter, SubHeader, VersionPicker, useArtifactExport, versionLabel } from "./parts";
-import { addVersion, baseName, openArtifact, takePendingSource, type ArtifactSpec } from "./store";
+import { addVersion, baseName, isComponentFile, openArtifact, takePendingSource, type ArtifactSpec } from "./store";
 import type { BodyProps } from "./ArtifactPanel";
 import type { FileContent } from "./api";
 
@@ -390,6 +390,17 @@ export default function CodeArtifact({ artifact, active }: BodyProps) {
               title="Show this file's changes"
               onClick={() => openArtifact({ kind: "diff", root: spec.root, path: spec.path })}
             />
+            {isComponentFile(spec.path) && (
+              <Button
+                variant="ghost"
+                size="sm"
+                icon="eye"
+                iconOnly
+                aria-label="Live preview of this component"
+                title="Live preview"
+                onClick={() => openArtifact({ kind: "component", root: spec.root, path: spec.path })}
+              />
+            )}
             <Button
               variant={dirty ? "primary" : "secondary"}
               size="sm"

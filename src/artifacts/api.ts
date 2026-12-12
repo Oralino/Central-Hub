@@ -73,6 +73,15 @@ export type TerminalEvent =
   | { kind: "failed"; runId: string; error: string }
   | { kind: "stopped"; runId: string };
 
+/** Where the browser preview loads a dev server (T-066): `proxy + path` is the iframe's src. */
+export interface PreviewTarget {
+  /** The loopback proxy's origin, `http://127.0.0.1:<port>`. */
+  proxy: string;
+  path: string;
+  /** The dev server, `http://localhost:5173`. */
+  target: string;
+}
+
 export const artifactsApi = {
   tree: (root: string) => invoke<TreeListing>("artifact_tree", { root }),
   readFile: (root: string, path: string) => invoke<FileContent>("artifact_read_file", { root, path }),
@@ -92,4 +101,9 @@ export const artifactsApi = {
   terminalStop: (runId: string) => invoke<void>("artifact_terminal_stop", { runId }),
   onTerminal: (cb: (e: TerminalEvent) => void): Promise<UnlistenFn> =>
     listen<TerminalEvent>("artifact-terminal", (e) => cb(e.payload)),
+  // Web artifacts (T-066, preview.rs).
+  previewOpen: (url: string) => invoke<PreviewTarget>("artifact_preview_open", { url }),
+  /** Dev servers answering on this PC now, as `http://localhost:<port>`. */
+  previewPorts: () => invoke<string[]>("artifact_preview_ports"),
+  sandboxUrl: () => invoke<string>("artifact_sandbox_url"),
 };

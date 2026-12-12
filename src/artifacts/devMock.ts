@@ -1,6 +1,7 @@
 // Stand-in for the artifact commands so `npm run dev` in a plain browser shows the panel
 // with a small sample repository (sample data only). Chosen by client.ts when
 // __TAURI_INTERNALS__ is absent. Every folder serves the same sample files.
+import { WEB_FILES } from "./devMockWeb";
 import type { CommitDetail, DiffResult, FileContent, GitLog, TerminalEvent, TreeListing } from "./api";
 
 const pause = <T>(v: T, ms = 90) => new Promise<T>((r) => setTimeout(() => r(v), ms));
@@ -178,13 +179,14 @@ delete work["src/old_worker.rs"];
 const mtimes: Record<string, number> = {};
 
 function status(path: string): string | null {
+  if (path in WEB_FILES) return null;
   if (!(path in head)) return "??";
   if (!(path in work)) return " D";
   return head[path] === work[path] ? null : " M";
 }
 
 export const tree = (root: string): Promise<TreeListing> => {
-  const paths = [...new Set([...Object.keys(head), ...Object.keys(work)])].sort();
+  const paths = [...new Set([...Object.keys(head), ...Object.keys(work), ...Object.keys(WEB_FILES)])].sort();
   return pause({
     root,
     isRepo: true,
@@ -195,7 +197,7 @@ export const tree = (root: string): Promise<TreeListing> => {
 };
 
 export const readFile = (_root: string, path: string): Promise<FileContent> => {
-  const text = work[path];
+  const text = work[path] ?? WEB_FILES[path];
   if (text === undefined) return Promise.reject(`${path} doesn't exist any more.`);
   return pause({
     path,
@@ -400,3 +402,5 @@ export const onTerminal = (cb: (e: TerminalEvent) => void) => {
     termListeners.delete(cb);
   });
 };
+
+export { previewOpen, previewPorts, sandboxUrl } from "./devMockWeb";

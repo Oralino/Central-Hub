@@ -2,11 +2,38 @@ import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import process from "node:process";
+import { fileURLToPath } from "node:url";
+import { rolldown } from "rolldown";
+import type { Plugin } from "vite";
 const host = process.env.TAURI_DEV_HOST;
+
+// The live component sandbox's runtime (T-066): React, React DOM and Sucrase bundled into one
+// script that the hub posts to the sandbox page as text. It is part of the lazy chunk of the
+// live component artifact only, so it costs nothing until that artifact opens.
+const SANDBOX_ID = "virtual:sandbox-runtime";
+function sandboxRuntime(): Plugin {
+  const entry = fileURLToPath(new URL("./src/artifacts/sandbox/runtime.ts", import.meta.url));
+  return {
+    name: "sandbox-runtime",
+    resolveId: (id) => (id === SANDBOX_ID ? "\0" + SANDBOX_ID : undefined),
+    async load(id) {
+      if (id !== "\0" + SANDBOX_ID) return;
+      this.addWatchFile(entry);
+      const bundle = await rolldown({
+        input: entry,
+        platform: "browser",
+        transform: { define: { "process.env.NODE_ENV": JSON.stringify("production") } },
+      });
+      const { output } = await bundle.generate({ format: "iife", minify: true });
+      await bundle.close();
+      return `export default ${JSON.stringify(output[0].code)};`;
+    },
+  };
+}
 
 // https://vite.dev/config/
 export default defineConfig(() => ({
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), sandboxRuntime()],
 
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   //
