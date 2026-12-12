@@ -2,6 +2,9 @@
 
 Closed tickets and releases, newest first. Open work: [TASKS.md](TASKS.md).
 
+- 2026-12-12: [T-061 Unload the background handoff Ollama model after it finishes](tickets/done/T-061-unload-handoff-ollama.md), PR #42
+- 2026-12-12: [T-060 Keep prior chat history visible while a switched model runs](tickets/done/T-060-keep-history-on-switch.md), PR #41
+- 2026-12-12: [T-059 Keep switched chats under their starting sidebar group](tickets/done/T-059-keep-chat-group.md), PR #40
 - 2026-12-12: [T-053 Support Antigravity as a build-job orchestrator](tickets/done/T-053-antigravity-orchestrator.md), PR #34
 - 2026-12-12: [T-058 Claude Code chats on local models listed under Hub](tickets/done/T-058-hub-group-local-chats.md), PR #38
 - 2026-12-12: [T-057 A new chat's messages vanish until reopened](tickets/done/T-057-new-chat-vanish.md), PR #37

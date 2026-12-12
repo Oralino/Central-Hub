@@ -1,8 +1,8 @@
 # T-059: Keep switched chats under their starting sidebar group
 
 - **Type:** bug
-- **Status:** in progress
-- **Opened:** 2026-12-12 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-12 · **Closed:** 2026-12-12
 - **GitHub Issue:** -
 
 ## Summary
@@ -17,7 +17,8 @@ Keep `chat.tool` as the active segment's tool (for opening, replying, archiving,
 ## Changes
 - `src-tauri/src/chats/model.rs`, `threads.rs`, `mod.rs`, `antigravity.rs`, `claude.rs`, `hub.rs`, `runs.rs`, `tests.rs`
 - `src/chats/api.ts`
-- Branch: `fix/T-059-keep-chat-group`
+- Branch: `fix/T-059-keep-chat-group`, PR #40
+- Commit: `f9f3054` fix: keep switched chats in their starting sidebar group (T-059)
 
 ## Verification
 - Unit tests in `threads.rs` and `tests.rs` (`cargo test`).
