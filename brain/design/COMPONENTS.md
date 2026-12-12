@@ -315,7 +315,7 @@ A section of the context panel that shows as one summary row and opens in place 
 
 - The row is a full-width button (`aria-expanded`, `aria-controls`): a 16px icon (or a small `lead` mark), the title, a short summary value at the end, and a 12px `chev-r` that turns down when open. Hover lifts to `--surface-raised`.
 - `status` puts a StatusDot with its word at the end of the title line, such as "Loaded" for the local model in This computer.
-- `stacked` puts the summary on a second line under the title, for longer values such as "qwen38-27b-64k · 11.5 GB · fits". The summary is truncated with an ellipsis.
+- `stacked` puts the summary on a second line under the title, for longer values such as a model name. The summary is truncated with an ellipsis.
 - The open state is kept per `id` in localStorage, so the owner's choice survives a restart. Several rows can be open at once.
 - `attention` opens the row by itself when it turns true (a model that may not fit, context at 75% or more). The owner can still close it. Summaries in a warning state use `text-warning` plus words ("may not fit"), never colour alone.
 - Rows sit 8px apart. The body renders only while open, so keep data that feeds the summary in the parent.

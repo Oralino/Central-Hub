@@ -36,8 +36,8 @@ const gb = (mb: number) => (mb / 1024).toFixed(1);
  * and RAM free right now, and what the picked local model needs. Rendered by App at the top of
  * the context panel. Polls `system_memory` every 2 s, only while the window is visible and the
  * panel is shown (it's hidden below 1200px), so it costs nothing otherwise. Since T-053 it is a
- * Disclosure row: closed, it still names the model, its need and whether it fits; a model that
- * may not fit opens the row by itself.
+ * Disclosure row: closed, it names the model and its load state; a model that may not fit opens
+ * the row by itself, where the need sentence explains.
  */
 export function ThisComputerCard({ local }: { local: LocalModel }) {
   const { memory, failed } = useMemoryWhileShown();
@@ -49,20 +49,13 @@ export function ThisComputerCard({ local }: { local: LocalModel }) {
   const gpuFree = memory?.gpus.reduce((s, g) => s + g.freeMb, 0) ?? 0;
   const gpuNames = memory?.gpus.map((g) => g.name).join(" + ");
   const fit = memory ? fitOf(need, memory.gpus.length > 0 ? gpuFree : null, memory.ramFreeMb) : null;
-  const summary = [
-    local.model,
-    fit && `${gb(fit.needMb)} GB`,
-    fit && (fit.room === null ? "fit unknown" : fit.tight ? "may not fit" : "fits"),
-  ]
-    .filter(Boolean)
-    .join(" · ");
   return (
     <Disclosure
       id="panel.this-computer"
       title="This computer"
       icon="cpu"
       stacked
-      summary={fit?.tight ? <span className="text-warning">{summary}</span> : summary}
+      summary={<span className="font-mono">{local.model}</span>}
       status={<LoadStatus local={local} state={loadState} ollamaPhase={ollamaPhase} />}
       attention={fit?.tight ?? false}
     >
