@@ -2,6 +2,7 @@
 
 Closed tickets and releases, newest first. Open work: [TASKS.md](TASKS.md).
 
+- 2026-12-12: [T-054 Auto-updater via GitHub Releases](tickets/done/T-054-auto-updater.md), PR #33
 - 2026-12-12: [T-053 Collapsible rows in the context panel](tickets/done/T-053-collapsible-context-panel.md), PR #32
 - 2026-12-12: [T-052 Close to system tray option](tickets/done/T-052-close-to-tray.md), PR #31
 - 2026-12-12: [T-051 Custom theme per-panel box opacity, sidebar-locked background, and live preview](tickets/done/T-051-custom-theme-box-opacity-and-preview.md), PR #30

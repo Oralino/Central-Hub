@@ -1,9 +1,10 @@
 # T-054: Auto-updater via GitHub Releases
 
 - **Type:** feature
-- **Status:** in progress
-- **Opened:** 2026-12-12 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-12 · **Closed:** 2026-12-12
 - **GitHub Issue:** -
+- **PR:** #33 (`0374a8a`, merged `30caeb1`)
 
 ## Summary
 Add an automatic updater so Central Hub checks GitHub Releases on startup and periodically, downloads and verifies signed NSIS updates in the background, and lets users restart to install without interrupting running chats or build jobs.
@@ -32,3 +33,4 @@ Owner decisions (2026-12-12):
 - Frontend: `npm run format:check`, `npm run lint`, `npm run typecheck`, `npm run build` (all exit `0`).
 - Release bundles: verified unsigned local `npm run tauri build` (`Central Hub_0.1.0_x64-setup.exe`, 4.33 MiB) and signed release build with `--config src-tauri/tauri.release.conf.json` (`Central Hub_0.1.0_x64-setup.exe` + `Central Hub_0.1.0_x64-setup.exe.sig`, 440 B).
 - Review & QA: `code-reviewer` (5 findings, all verified and fixed) and `qa-checker` (0 secrets, 0 UI-rule violations, 0 debug leftovers; 1 `release.yml` hardening finding fixed).
+- GitHub Actions CI (`check` on PR #33): passed (`4m27s`).
