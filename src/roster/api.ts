@@ -62,7 +62,16 @@ export const PROVIDER_META: Record<ProviderKind, ProviderMeta> = {
     billed: false,
     defaultHarness: "agyCli",
     harnesses: ["agyCli", "native"],
-    fallbackModels: ["gemini-4-neon", "gemini-4-carbon", "gemini-4-hydrogen", "claude-opus-5-5", "claude-sonnet-5-5"],
+    fallbackModels: [
+      "gemini-4-neon",
+      "gemini-4-carbon",
+      "gemini-4-hydrogen",
+      "claude-opus-5-5",
+      "claude-sonnet-5-5",
+      "gemini-pro-orchestrator-neon",
+      "gemini-pro-orchestrator",
+      "gemini-pro-orchestrator-argon",
+    ],
   },
   freeLlmApi: {
     kind: "freeLlmApi",

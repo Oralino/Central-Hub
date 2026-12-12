@@ -225,6 +225,10 @@ impl RealLauncher {
     }
 }
 
+/// Session-only Antigravity settings granting permission only to the ephemeral `central-hub` MCP server.
+const AGY_ORCHESTRATOR_SETTINGS: &str =
+    r#"{"permissions":{"allow":["mcp(central-hub:*)","mcp(central-hub/*)","mcp(central-hub)"]}}"#;
+
 impl OrchestratorLauncher for RealLauncher {
     fn build(&self, ctx: &OrchestratorContext) -> Result<OrchestratorBackend, String> {
         match ctx.provider.trim().to_ascii_lowercase().as_str() {
@@ -247,12 +251,14 @@ impl OrchestratorLauncher for RealLauncher {
                 ]);
                 Ok(OrchestratorBackend::ClaudeCli(cmd))
             }
-            "anthropicapi" | "anthropic" => Ok(OrchestratorBackend::RawModel(self.build_raw_model(
-                &ctx.model,
-                ctx.effort.as_deref(),
-                ctx.cancel.clone(),
-                Backend::AnthropicApi,
-            )?)),
+            "anthropicapi" | "anthropic" => {
+                Ok(OrchestratorBackend::RawModel(self.build_raw_model(
+                    &ctx.model,
+                    ctx.effort.as_deref(),
+                    ctx.cancel.clone(),
+                    Backend::AnthropicApi,
+                )?))
+            }
             "ollama" => Ok(OrchestratorBackend::RawModel(self.build_raw_model(
                 &ctx.model,
                 ctx.effort.as_deref(),
@@ -271,11 +277,30 @@ impl OrchestratorLauncher for RealLauncher {
                 ctx.cancel.clone(),
                 Backend::Strata,
             )?)),
-            "antigravity" | "agy" => Err(
-                "Antigravity is not supported as an orchestrator yet; use Claude Code or an API/local model.".into(),
-            ),
+            "antigravity" | "agy" => {
+                let exe = self.roots.agy_exe();
+                if !exe.is_file() {
+                    return Err(
+                        "The Antigravity CLI isn't installed (~\\.gemini\\bin\\agy.exe).".into(),
+                    );
+                }
+                let model = agy_model(&ctx.model, ctx.effort.as_deref());
+                let mut cmd = antigravity::new_command(
+                    exe,
+                    &model,
+                    ctx.runtime_dir.clone(),
+                    "",
+                    PermissionMode::Ask,
+                );
+                cmd.stdin.clear();
+                cmd.args
+                    .push(format!("--settings={AGY_ORCHESTRATOR_SETTINGS}").into());
+                cmd.args.push("--add-dir".into());
+                cmd.args.push(ctx.repo_path.clone().into_os_string());
+                Ok(OrchestratorBackend::AgyCli(cmd))
+            }
             other => Err(format!(
-                "Provider '{other}' is not supported as an orchestrator; use Claude Code or an API/local model."
+                "Provider '{other}' is not supported as an orchestrator; use Claude Code, Antigravity, or an API/local model."
             )),
         }
     }
@@ -383,18 +408,29 @@ fn parse_effort(raw: Option<&str>) -> Option<Effort> {
     Effort::ALL.into_iter().find(|e| e.word() == raw)
 }
 
-/// Antigravity picks the thinking level through the model id (`gemini-4-neon-high`); a
-/// roster model that already names a level is used as is.
+/// Antigravity picks the thinking level through the model id (`gemini-4-neon-high`).
+/// Built-in orchestrators (`gemini-pro-orchestrator*`) have no level suffixes; legacy Claude
+/// short aliases (`opus`, `sonnet`) normalize to their Antigravity equivalents before suffixing.
 fn agy_model(model: &str, effort: Option<&str>) -> String {
-    match parse_effort(effort) {
+    let model = model.trim();
+    if model.starts_with("gemini-pro-orchestrator") {
+        return model.to_string();
+    }
+    let (normalized, legacy_alias) = match model {
+        "opus" => ("claude-opus-5-5", true),
+        "sonnet" => ("claude-sonnet-5-5", true),
+        other => (other, false),
+    };
+    let chosen_effort = parse_effort(effort).or_else(|| legacy_alias.then_some(Effort::Medium));
+    match chosen_effort {
         Some(e)
             if !Effort::ALL
                 .iter()
-                .any(|x| model.ends_with(&format!("-{}", x.word()))) =>
+                .any(|x| normalized.ends_with(&format!("-{}", x.word()))) =>
         {
-            format!("{model}-{}", e.word())
+            format!("{normalized}-{}", e.word())
         }
-        _ => model.to_string(),
+        _ => normalized.to_string(),
     }
 }
 
@@ -447,5 +483,76 @@ mod tests {
             "gemini-4-neon-low"
         );
         assert_eq!(agy_model("gemini-4-neon", None), "gemini-4-neon");
+        assert_eq!(
+            agy_model("gemini-pro-orchestrator-neon", Some("high")),
+            "gemini-pro-orchestrator-neon"
+        );
+        assert_eq!(
+            agy_model("gemini-pro-orchestrator", Some("medium")),
+            "gemini-pro-orchestrator"
+        );
+        assert_eq!(
+            agy_model("gemini-pro-orchestrator-argon", Some("low")),
+            "gemini-pro-orchestrator-argon"
+        );
+        assert_eq!(agy_model("opus", Some("high")), "claude-opus-5-5-high");
+        assert_eq!(agy_model(" opus ", Some("high")), "claude-opus-5-5-high");
+        assert_eq!(
+            agy_model(" gemini-pro-orchestrator-neon ", Some("high")),
+            "gemini-pro-orchestrator-neon"
+        );
+    }
+
+    #[test]
+    fn antigravity_orchestrator_builds_agy_cli_backend() {
+        let dir = tempfile::tempdir().unwrap();
+        let roots = Roots::new(dir.path().to_path_buf());
+        let agy_exe = roots.agy_exe();
+        std::fs::create_dir_all(agy_exe.parent().unwrap()).unwrap();
+        std::fs::write(&agy_exe, b"").unwrap();
+
+        let launcher = RealLauncher::new(
+            roots,
+            Arc::new(crate::providers::credentials::WindowsCredentialStore),
+            Arc::new(WorkerSettings::default),
+        );
+        let runtime_dir = dir.path().join("runtime");
+        let repo_path = dir.path().join("repo");
+        let ctx = OrchestratorContext {
+            job_id: "j-1".into(),
+            provider: "antigravity".into(),
+            model: "gemini-pro-orchestrator-neon".into(),
+            effort: Some("medium".into()),
+            goal: "Test".into(),
+            repo_path: repo_path.clone(),
+            job_branch: "hub/job-j-1".into(),
+            workers: Vec::new(),
+            runtime_dir: runtime_dir.clone(),
+            cancel: CancelToken::new(),
+        };
+        let backend = launcher.build(&ctx).unwrap();
+        match backend {
+            OrchestratorBackend::AgyCli(cmd) => {
+                assert_eq!(cmd.cwd, runtime_dir);
+                assert!(cmd.stdin.is_empty());
+                assert!(
+                    !cmd.args
+                        .iter()
+                        .any(|a| a == "--dangerously-skip-permissions")
+                );
+                assert!(cmd.args.iter().any(|a| {
+                    let s = a.to_string_lossy();
+                    s.starts_with("--settings=") && s.contains("central-hub")
+                }));
+                assert!(
+                    cmd.args
+                        .iter()
+                        .any(|a| a == "--model=gemini-pro-orchestrator-neon")
+                );
+                assert!(cmd.args.iter().any(|a| a == "--add-dir"));
+                assert!(cmd.args.iter().any(|a| a == repo_path.as_os_str()));
+            }
+            _ => panic!("expected AgyCli backend"),
+        }
     }
 }
