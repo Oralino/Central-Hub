@@ -8,7 +8,7 @@
 use super::credentials::{CredentialStore, load_provider_key};
 use super::process::CliCommand;
 use super::strata::{self, StrataHarness};
-use super::{freellm, ollama};
+use super::{freellm, ollama_relay};
 
 /// Which model service a Claude Code child talks to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,14 +74,19 @@ pub fn apply(
             vec![("ANTHROPIC_API_KEY".into(), key.expose().to_string())]
         }
         Backend::Ollama => {
-            // Marked as Ollama's own launcher does (`ollama launch claude`): Ollama is this
-            // session's provider. Without it, an Ollama-routing Claude Code mod treats the
-            // requests as its own and blocks them or swaps the model (seen in T-034).
-            let mut env = ollama::harness_a_env(None);
-            let base = ollama::normalize_base_url(None);
-            env.push(("CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST".into(), "1".into()));
-            env.push(("OLLAMA_HOST".into(), base));
-            env
+            // Claude Code talks to the hub's shaping relay (T-040), which reshapes each request
+            // for Ollama's chat templates and forwards it; the token is this child's own.
+            let (relay, token) = ollama_relay::endpoint()?;
+            // Marked as Ollama's own launcher does (`ollama launch claude`): the host manages the
+            // provider, and the base URL is the session's Ollama host. Without both, an
+            // Ollama-routing Claude Code mod treats the requests as its own and blocks them or
+            // swaps the model (seen in T-034 and T-040). For this child the relay is its Ollama.
+            vec![
+                ("ANTHROPIC_BASE_URL".into(), relay.clone()),
+                ("ANTHROPIC_AUTH_TOKEN".into(), token),
+                ("CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST".into(), "1".into()),
+                ("OLLAMA_HOST".into(), relay),
+            ]
         }
         Backend::FreeLlm => freellm::harness_a_env_from_store(None, store)?,
         Backend::Strata => {
@@ -160,9 +165,14 @@ mod tests {
         for k in INHERITED {
             assert!(c.env_remove.contains(&k), "{k}");
         }
-        assert_eq!(get(&c, "ANTHROPIC_AUTH_TOKEN"), Some("ollama"));
+        // Through the shaping relay (T-040), with a token of its own; Ollama stays OLLAMA_HOST.
+        let base = get(&c, "ANTHROPIC_BASE_URL").unwrap();
+        assert!(base.starts_with("http://127.0.0.1:"), "{base}");
+        assert!(!base.contains("11434"), "{base}");
+        assert_eq!(get(&c, "ANTHROPIC_AUTH_TOKEN").map(str::len), Some(64));
+        // The launcher marker: host-managed, and OLLAMA_HOST is the same address as the base.
         assert_eq!(get(&c, "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST"), Some("1"));
-        assert_eq!(get(&c, "OLLAMA_HOST"), get(&c, "ANTHROPIC_BASE_URL"));
+        assert_eq!(get(&c, "OLLAMA_HOST"), Some(base));
         assert!(
             c.args
                 .windows(2)
@@ -171,7 +181,11 @@ mod tests {
         for k in MODEL_SLOTS {
             assert_eq!(get(&c, k), Some("qwen:latest"), "{k}");
         }
-        assert!(c.args.iter().all(|a| a != "ollama"), "no secret in args");
+        let token = get(&c, "ANTHROPIC_AUTH_TOKEN").unwrap().to_string();
+        assert!(
+            c.args.iter().all(|a| !a.to_string_lossy().contains(&token)),
+            "no secret in args"
+        );
     }
 
     #[test]

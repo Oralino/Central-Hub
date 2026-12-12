@@ -78,7 +78,7 @@ impl WorkerSpec {
 }
 
 /// Parameters accepted by `start_job`.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StartJobRequest {
     #[serde(default)]
@@ -91,6 +91,8 @@ pub struct StartJobRequest {
     pub orchestrator_provider: Option<String>,
     #[serde(default)]
     pub orchestrator_model: Option<String>,
+    #[serde(default)]
+    pub orchestrator_effort: Option<String>,
     #[serde(default)]
     pub workers: Vec<WorkerSpec>,
     /// When `false`, creates the job workspace and leaves it ready for external tool calls

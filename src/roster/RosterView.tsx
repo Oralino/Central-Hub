@@ -366,24 +366,16 @@ export function RosterView() {
                       </div>
                     </td>
                     <td className="px-3 py-2.5">
-                      {orchestrator ? (
-                        <span className="text-text-muted">Set in chat</span>
-                      ) : (
-                        <span
-                          className={`font-mono text-[12px] ${available ? "text-text-secondary" : "text-text-muted"}`}
-                        >
-                          {agent.model}
-                        </span>
-                      )}
+                      <span
+                        className={`font-mono text-[12px] ${available ? "text-text-secondary" : "text-text-muted"}`}
+                      >
+                        {agent.model}
+                      </span>
                     </td>
                     <td className="px-3 py-2.5">
-                      {orchestrator ? (
-                        <span className="text-text-muted">—</span>
-                      ) : (
-                        <span className={available ? "text-text-secondary" : "text-text-muted"}>
-                          {agent.effort ? EFFORT_LABELS[agent.effort] : "Off"}
-                        </span>
-                      )}
+                      <span className={available ? "text-text-secondary" : "text-text-muted"}>
+                        {agent.effort ? EFFORT_LABELS[agent.effort] : "Off"}
+                      </span>
                     </td>
                     <td className="px-3 py-2.5">
                       <span className={available ? "text-text-secondary" : "text-text-muted"}>

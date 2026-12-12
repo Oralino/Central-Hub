@@ -148,6 +148,7 @@ fn e2e_mock_provider_two_workers_produces_reviewable_job_branch() {
                 roster_name: Some("Default team".into()),
                 orchestrator_provider: Some("mock".into()),
                 orchestrator_model: Some("mock-orch".into()),
+                orchestrator_effort: None,
                 workers: vec![
                     WorkerSpec {
                         id: "worker-a".into(),
@@ -350,6 +351,7 @@ fn e2e_auto_run_with_built_in_mock_provider_completes() {
                 roster_name: None,
                 orchestrator_provider: Some("mock".into()),
                 orchestrator_model: Some("mock-1".into()),
+                orchestrator_effort: None,
                 workers: vec![
                     WorkerSpec {
                         id: "w1".into(),
@@ -416,6 +418,7 @@ fn a_job_running_when_the_hub_closed_comes_back_failed() {
                 roster_name: None,
                 orchestrator_provider: None,
                 orchestrator_model: None,
+                orchestrator_effort: None,
                 workers: vec![WorkerSpec {
                     id: "w1".into(),
                     role: "Builder".into(),
@@ -469,6 +472,7 @@ fn cancel_job_kills_all_running_worker_job_objects_with_no_orphans() {
                 roster_name: None,
                 orchestrator_provider: None,
                 orchestrator_model: None,
+                orchestrator_effort: None,
                 workers: vec![
                     WorkerSpec {
                         id: "p1".into(),
@@ -599,6 +603,7 @@ fn cancel_single_agent_stops_only_that_worker() {
                 roster_name: None,
                 orchestrator_provider: None,
                 orchestrator_model: None,
+                orchestrator_effort: None,
                 workers: vec![
                     WorkerSpec {
                         id: "w1".into(),
@@ -736,6 +741,7 @@ fn worker_mcp_config_is_created_for_shared_server_and_deleted_on_finish() {
                 roster_name: None,
                 orchestrator_provider: None,
                 orchestrator_model: None,
+                orchestrator_effort: None,
                 workers: vec![WorkerSpec {
                     id: "cc-1".into(),
                     role: "Claude Worker".into(),
@@ -822,6 +828,7 @@ fn one_worker_job(state: &OrchestratorState, repo: &std::path::Path, provider: &
                 roster_name: None,
                 orchestrator_provider: None,
                 orchestrator_model: None,
+                orchestrator_effort: None,
                 workers: vec![WorkerSpec {
                     id: "w1".into(),
                     role: "Builder".into(),
@@ -1031,6 +1038,7 @@ fn the_80_percent_warning_is_sent_once() {
                 roster_name: None,
                 orchestrator_provider: None,
                 orchestrator_model: None,
+                orchestrator_effort: None,
                 workers: vec![WorkerSpec {
                     id: "w1".into(),
                     role: "Builder".into(),
@@ -1220,6 +1228,7 @@ fn raw_model_orchestrator_runs_full_hub_tool_flow_and_records_usage() {
                 roster_name: None,
                 orchestrator_provider: Some("anthropicApi".into()),
                 orchestrator_model: Some("scripted-orch".into()),
+                orchestrator_effort: None,
                 workers: vec![WorkerSpec {
                     id: "worker-a".into(),
                     role: "Backend".into(),
@@ -1369,6 +1378,7 @@ fn raw_model_orchestrator_stops_cleanly_on_mid_run_cancel() {
                 roster_name: None,
                 orchestrator_provider: Some("anthropicApi".into()),
                 orchestrator_model: Some("wait-model".into()),
+                orchestrator_effort: None,
                 workers: vec![WorkerSpec {
                     id: "worker-a".into(),
                     role: "Worker".into(),
@@ -1441,8 +1451,9 @@ fn orchestrator_build_failure_emits_failed_log_and_marks_job_failed() {
                 goal: "Fail cleanly".into(),
                 repo_path: repo.to_string_lossy().into_owned(),
                 roster_name: None,
-                orchestrator_provider: Some("antigravity".into()),
-                orchestrator_model: Some("gemini-4-neon".into()),
+                orchestrator_provider: Some("codex".into()),
+                orchestrator_model: Some("gpt-5-codex".into()),
+                orchestrator_effort: None,
                 workers: vec![WorkerSpec {
                     id: "w1".into(),
                     role: "Builder".into(),
@@ -1471,7 +1482,7 @@ fn orchestrator_build_failure_emits_failed_log_and_marks_job_failed() {
             .error
             .as_deref()
             .unwrap_or("")
-            .contains("Antigravity is not supported")
+            .contains("not supported as an orchestrator")
     );
     let emitted = events.lock().unwrap();
     assert!(emitted.iter().any(|e| matches!(
@@ -1480,7 +1491,7 @@ fn orchestrator_build_failure_emits_failed_log_and_marks_job_failed() {
             agent_id,
             event: ProviderEvent::Failed { error },
             ..
-        } if agent_id == "orchestrator" && error.contains("Antigravity is not supported")
+        } if agent_id == "orchestrator" && error.contains("not supported as an orchestrator")
     )));
 }
 
@@ -1520,6 +1531,7 @@ fn raw_model_orchestrator_returning_final_without_finish_job_still_finalizes() {
                 roster_name: None,
                 orchestrator_provider: Some("ollama".into()),
                 orchestrator_model: Some("final-only".into()),
+                orchestrator_effort: None,
                 workers: vec![WorkerSpec {
                     id: "w1".into(),
                     role: "Builder".into(),

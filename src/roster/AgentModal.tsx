@@ -34,6 +34,25 @@ const EFFORT_OPTIONS: Array<{ value: Effort | ""; label: string }> = [
 
 const CUSTOM_MODEL_VALUE = "__custom__";
 
+function choicesForProvider(
+  nextProvider: ProviderKind,
+  providerStatusMap: Partial<Record<ProviderKind, ProviderStatus>>,
+  isOrchestrator: boolean,
+): string[] {
+  const nextMeta = PROVIDER_META[nextProvider];
+  const nextStatus = providerStatusMap[nextProvider];
+  const merged = [
+    ...(nextStatus?.models ?? []),
+    ...nextMeta.fallbackModels.filter((m) => !(nextStatus?.models ?? []).includes(m)),
+  ];
+  if (isOrchestrator && nextProvider === "antigravity") {
+    const orch = merged.filter((m) => m.startsWith("gemini-pro-orchestrator"));
+    const rest = merged.filter((m) => !m.startsWith("gemini-pro-orchestrator"));
+    return [...orch, ...rest];
+  }
+  return merged;
+}
+
 function uniqueId(base: string, existingIds: string[]): string {
   if (!existingIds.includes(base)) return base;
   for (let i = 2; i < 1000; i += 1) {
@@ -59,24 +78,16 @@ export function AgentModal({ open, agent, existingIds, providerStatusMap, onClos
   const status = providerStatusMap[provider];
   const isAvailable = status ? status.available : provider !== "codex";
 
-  const modelChoices = useMemo(() => {
-    const live = status?.models ?? [];
-    const merged = [...live];
-    for (const fallback of meta.fallbackModels) {
-      if (!merged.includes(fallback)) merged.push(fallback);
-    }
-    return merged;
-  }, [meta.fallbackModels, status?.models]);
+  const modelChoices = useMemo(
+    () => choicesForProvider(provider, providerStatusMap, isOrchestrator),
+    [provider, providerStatusMap, isOrchestrator],
+  );
 
   useEffect(() => {
     if (!open) return;
     const nextProvider: ProviderKind = agent ? agent.provider : "claudeCode";
     const nextMeta = PROVIDER_META[nextProvider];
-    const nextStatus = providerStatusMap[nextProvider];
-    const choices = [
-      ...(nextStatus?.models ?? []),
-      ...nextMeta.fallbackModels.filter((m) => !(nextStatus?.models ?? []).includes(m)),
-    ];
+    const choices = choicesForProvider(nextProvider, providerStatusMap, isOrchestrator);
 
     setRole(agent ? agent.role : "");
     setProvider(nextProvider);
@@ -97,34 +108,46 @@ export function AgentModal({ open, agent, existingIds, providerStatusMap, onClos
       setModelSelect(choices[0] ?? CUSTOM_MODEL_VALUE);
       setCustomModel("");
     }
-  }, [open, agent, providerStatusMap]);
+  }, [open, agent, providerStatusMap, isOrchestrator]);
 
   if (!open) return null;
 
   function handleProviderChange(next: ProviderKind) {
     const nextMeta = PROVIDER_META[next];
-    const nextStatus = providerStatusMap[next];
-    const choices = [
-      ...(nextStatus?.models ?? []),
-      ...nextMeta.fallbackModels.filter((m) => !(nextStatus?.models ?? []).includes(m)),
-    ];
+    const choices = choicesForProvider(next, providerStatusMap, isOrchestrator);
+    const firstModel = choices[0] ?? CUSTOM_MODEL_VALUE;
     setProvider(next);
     setHarness(nextMeta.defaultHarness);
-    setModelSelect(choices[0] ?? CUSTOM_MODEL_VALUE);
+    setModelSelect(firstModel);
     setCustomModel("");
+    if (firstModel.startsWith("gemini-pro-orchestrator")) {
+      setEffort("");
+    }
     setError(null);
   }
 
+  function handleModelChange(nextModel: string) {
+    setModelSelect(nextModel);
+    if (nextModel.startsWith("gemini-pro-orchestrator")) {
+      setEffort("");
+    }
+  }
+
+  const effortUnused = modelSelect.startsWith("gemini-pro-orchestrator");
+
   function handleSubmit() {
+    if (isOrchestrator && (provider === "openAi" || provider === "codex")) {
+      setError("Pick Claude Code, Antigravity, or an API/local provider for the orchestrator.");
+      return;
+    }
+
     const trimmedRole = role.trim();
     if (!trimmedRole) {
       setError("Enter a role name for this agent.");
       return;
     }
 
-    const resolvedModel = isOrchestrator
-      ? agent?.model || modelChoices[0] || "opus"
-      : (modelSelect === CUSTOM_MODEL_VALUE ? customModel : modelSelect).trim();
+    const resolvedModel = (modelSelect === CUSTOM_MODEL_VALUE ? customModel : modelSelect).trim();
 
     if (!resolvedModel) {
       setError("Pick or enter a model name.");
@@ -144,7 +167,7 @@ export function AgentModal({ open, agent, existingIds, providerStatusMap, onClos
       role: isOrchestrator ? agent?.role || "Assistant" : trimmedRole,
       provider,
       model: resolvedModel,
-      effort: isOrchestrator ? (agent?.effort ?? "medium") : effort === "" ? null : effort,
+      effort: effortUnused || effort === "" ? null : effort,
       harness,
       count: parsedCount,
     });
@@ -170,7 +193,7 @@ export function AgentModal({ open, agent, existingIds, providerStatusMap, onClos
       <div className="flex flex-col gap-4">
         {isOrchestrator && (
           <Callout tone="info">
-            The Assistant orchestrates jobs. Its model and thinking level are chosen per chat.
+            The Assistant orchestrates build jobs, splitting work across the workers below and reviewing their results.
           </Callout>
         )}
 
@@ -205,39 +228,40 @@ export function AgentModal({ open, agent, existingIds, providerStatusMap, onClos
                 </optgroup>
                 <optgroup label="API · billed">
                   <option value="anthropicApi">Anthropic API · $</option>
-                  <option value="openAi">OpenAI API · $</option>
+                  <option value="openAi" disabled={isOrchestrator}>
+                    OpenAI API · ${isOrchestrator ? " · not supported as orchestrator" : ""}
+                  </option>
                 </optgroup>
                 <optgroup label="Optional CLI">
-                  <option value="codex">Codex CLI{providerStatusMap.codex?.available ? "" : " · not installed"}</option>
+                  <option value="codex" disabled={isOrchestrator}>
+                    Codex CLI{providerStatusMap.codex?.available ? "" : " · not installed"}
+                    {isOrchestrator ? " · not supported as orchestrator" : ""}
+                  </option>
                 </optgroup>
               </select>
             )}
           </FormField>
 
-          {isOrchestrator ? (
-            <Field label="Model" value="Set in chat" disabled />
-          ) : (
-            <FormField label="Model">
-              {(control) => (
-                <select
-                  {...control}
-                  value={modelSelect}
-                  onChange={(e) => setModelSelect(e.target.value)}
-                  className={inputClass()}
-                >
-                  {modelChoices.map((m) => (
-                    <option key={m} value={m}>
-                      {m}
-                    </option>
-                  ))}
-                  <option value={CUSTOM_MODEL_VALUE}>Custom model…</option>
-                </select>
-              )}
-            </FormField>
-          )}
+          <FormField label="Model">
+            {(control) => (
+              <select
+                {...control}
+                value={modelSelect}
+                onChange={(e) => handleModelChange(e.target.value)}
+                className={inputClass()}
+              >
+                {modelChoices.map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
+                ))}
+                <option value={CUSTOM_MODEL_VALUE}>Custom model…</option>
+              </select>
+            )}
+          </FormField>
         </div>
 
-        {!isOrchestrator && modelSelect === CUSTOM_MODEL_VALUE && (
+        {modelSelect === CUSTOM_MODEL_VALUE && (
           <Field
             label="Custom model identifier"
             mono
@@ -261,13 +285,13 @@ export function AgentModal({ open, agent, existingIds, providerStatusMap, onClos
             {(control) => (
               <select
                 {...control}
-                value={isOrchestrator ? "" : effort}
+                value={effortUnused ? "" : effort}
                 onChange={(e) => setEffort(e.target.value as Effort | "")}
-                disabled={isOrchestrator}
+                disabled={effortUnused}
                 className={inputClass()}
               >
-                {isOrchestrator ? (
-                  <option value="">Set in chat</option>
+                {effortUnused ? (
+                  <option value="">Not used</option>
                 ) : (
                   EFFORT_OPTIONS.map((opt) => (
                     <option key={opt.value || "off"} value={opt.value}>

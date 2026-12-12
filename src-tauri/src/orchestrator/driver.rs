@@ -8,8 +8,8 @@ use std::sync::Arc;
 
 use crate::harness::cancel::CancelToken;
 use crate::harness::{HarnessMessage, ModelStep, RawModel, ToolDefinition};
-use crate::providers::process::{self, CliCommand, Limits};
-use crate::providers::{ProviderEvent, Usage, claude_cli, tool_detail};
+use crate::providers::process::{self, CliCommand, Limits, LineParser};
+use crate::providers::{ProviderEvent, Usage, antigravity, claude_cli, tool_detail};
 
 use super::engine::OrchestratorState;
 use super::hub_mcp::HubMcpServer;
@@ -38,9 +38,10 @@ pub struct OrchestratorContext {
 pub enum OrchestratorBackend {
     RawModel(Arc<dyn RawModel>),
     ClaudeCli(CliCommand),
+    AgyCli(CliCommand),
 }
 
-/// Builds the orchestrator backend (`RawModel` or `ClaudeCli`) for a job.
+/// Builds the orchestrator backend (`RawModel`, `ClaudeCli`, or `AgyCli`) for a job.
 pub trait OrchestratorLauncher: Send + Sync {
     fn build(&self, ctx: &OrchestratorContext) -> Result<OrchestratorBackend, String>;
 }
@@ -57,6 +58,9 @@ pub fn run_orchestrator_driver(
         }
         Ok(OrchestratorBackend::ClaudeCli(cmd)) => {
             run_claude_cli_orchestrator(engine, cmd, &ctx);
+        }
+        Ok(OrchestratorBackend::AgyCli(cmd)) => {
+            run_agy_cli_orchestrator(engine, cmd, &ctx);
         }
         Err(err) => {
             engine.emit_agent_log(
@@ -351,13 +355,7 @@ pub fn run_claude_cli_orchestrator(
     ) {
         Ok(s) => s,
         Err(err) => {
-            engine.emit_agent_log(
-                &ctx.job_id,
-                "orchestrator",
-                None,
-                ProviderEvent::Failed { error: err.clone() },
-            );
-            finalize_if_open(engine, &ctx.job_id, Some(&err), None);
+            fail_orchestrator_start(engine, &ctx.job_id, &err);
             return;
         }
     };
@@ -381,23 +379,93 @@ pub fn run_claude_cli_orchestrator(
     }
 
     let mut parser = claude_cli::Parser::default();
+    run_mcp_cli_orchestrator(
+        engine,
+        ctx,
+        cmd,
+        mcp_server,
+        mcp_cancel,
+        "Claude Code",
+        Box::new(move |line| parser.line(line)),
+    );
+}
+
+/// Runs an Antigravity CLI (`agy.exe`) orchestrator connected to an ephemeral `HubMcpServer`
+/// discovered from `.agents/mcp_config.json` inside `ctx.runtime_dir`.
+pub fn run_agy_cli_orchestrator(
+    engine: &OrchestratorState,
+    mut cmd: CliCommand,
+    ctx: &OrchestratorContext,
+) {
+    let mcp_cancel = CancelToken::new();
+    let mut mcp_server = match HubMcpServer::start(
+        engine.clone(),
+        ctx.job_id.clone(),
+        &ctx.runtime_dir,
+        mcp_cancel.clone(),
+    ) {
+        Ok(s) => s,
+        Err(err) => {
+            fail_orchestrator_start(engine, &ctx.job_id, &err);
+            return;
+        }
+    };
+
+    if let Err(err) = mcp_server.write_agy_workspace_config(&ctx.runtime_dir) {
+        drop(mcp_server);
+        fail_orchestrator_start(engine, &ctx.job_id, &err);
+        return;
+    }
+
+    if cmd.stdin.is_empty() {
+        cmd.stdin = antigravity::user_turn_stdin(&build_agy_cli_prompt(ctx));
+    }
+
+    let mut parser = antigravity::Parser::default();
+    run_mcp_cli_orchestrator(
+        engine,
+        ctx,
+        cmd,
+        mcp_server,
+        mcp_cancel,
+        "Antigravity",
+        Box::new(move |line| parser.line(line)),
+    );
+}
+
+fn fail_orchestrator_start(engine: &OrchestratorState, job_id: &str, msg: &str) {
+    engine.emit_agent_log(
+        job_id,
+        "orchestrator",
+        None,
+        ProviderEvent::Failed {
+            error: msg.to_string(),
+        },
+    );
+    finalize_if_open(engine, job_id, Some(msg), None);
+}
+
+/// Shared streaming loop for CLI orchestrators (`ClaudeCli`, `AgyCli`) backed by `HubMcpServer`.
+fn run_mcp_cli_orchestrator(
+    engine: &OrchestratorState,
+    ctx: &OrchestratorContext,
+    cmd: CliCommand,
+    mcp_server: HubMcpServer,
+    mcp_cancel: CancelToken,
+    label: &str,
+    parser: LineParser,
+) {
     let limits = Limits {
-        // Must exceed `wait_for_task`'s 1800s max because Claude emits no stdout while blocked on MCP.
+        // Must exceed `wait_for_task`'s 1800s max because CLIs emit no stdout while blocked on MCP.
         idle: std::time::Duration::from_secs(35 * 60),
         ..Limits::default()
     };
-    let running = match process::start(cmd, Box::new(move |line| parser.line(line)), limits) {
+    let running = match process::start(cmd, parser, limits) {
         Ok(r) => r,
         Err(err) => {
-            let msg = format!("Couldn't start Claude Code orchestrator: {err}.");
-            engine.emit_agent_log(
-                &ctx.job_id,
-                "orchestrator",
-                None,
-                ProviderEvent::Failed { error: msg.clone() },
-            );
+            let msg = format!("Couldn't start {label} orchestrator: {err}.");
             drop(mcp_server);
-            finalize_if_open(engine, &ctx.job_id, Some(&msg), None);
+            fail_orchestrator_start(engine, &ctx.job_id, &msg);
             return;
         }
     };
@@ -408,7 +476,6 @@ pub fn run_claude_cli_orchestrator(
     let _cancel_guard = {
         let engine = engine.clone();
         let job_id = ctx.job_id.clone();
-        let mcp_cancel = mcp_cancel.clone();
         ctx.cancel.register_scoped(Box::new(move || {
             if !engine.is_job_terminal(&job_id) {
                 mcp_cancel.cancel();
@@ -451,6 +518,9 @@ pub fn run_claude_cli_orchestrator(
             final_error.as_deref(),
             final_response.as_deref(),
         );
+    }
+    if engine.is_job_terminal(&ctx.job_id) {
+        let _ = std::fs::remove_dir_all(&ctx.runtime_dir);
     }
 }
 
@@ -512,6 +582,15 @@ fn build_claude_cli_prompt(ctx: &OrchestratorContext) -> String {
         "You are the Central Hub build-job orchestrator. Do not edit files directly; delegate all implementation work to the worker roster via the `central-hub` MCP tools (`mcp__central-hub__assign_task`, `mcp__central-hub__wait_for_task`, `mcp__central-hub__task_status`, `mcp__central-hub__review_result`, `mcp__central-hub__merge_task`, `mcp__central-hub__finish_job`). You may use `Read`, `Glob`, and `Grep` to inspect the repository before delegating or reviewing.\n\n",
     );
     out.push_str(&build_job_brief(ctx, true));
+    out
+}
+
+fn build_agy_cli_prompt(ctx: &OrchestratorContext) -> String {
+    let mut out = format!(
+        "You are the Central Hub build-job orchestrator. Do not edit, write, or run shell commands against repository files directly; inspect the repository at `{}` read-only and delegate all implementation work to the worker roster via the `central-hub` MCP tools (`assign_task`, `wait_for_task`, `task_status`, `review_result`, `merge_task`, `finish_job`).\n\n",
+        ctx.repo_path.display()
+    );
+    out.push_str(&build_job_brief(ctx, false));
     out
 }
 

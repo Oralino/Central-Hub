@@ -15,6 +15,10 @@ use super::model::{ChatSummary, Tool};
 /// One summary database: the Antigravity app's or the `agy` CLI's.
 /// Returns the chats plus how many rows couldn't be read.
 pub fn read_db(path: &Path) -> Result<(Vec<ChatSummary>, usize), String> {
+    read_db_mode(path, false)
+}
+
+fn read_db_mode(path: &Path, archived_only: bool) -> Result<(Vec<ChatSummary>, usize), String> {
     let conn = Connection::open_with_flags(
         path,
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
@@ -24,19 +28,29 @@ pub fn read_db(path: &Path) -> Result<(Vec<ChatSummary>, usize), String> {
     conn.busy_timeout(std::time::Duration::from_secs(2))
         .map_err(|e| e.to_string())?;
     // Older DBs or minimal test fixtures may lack conversations_fts or nesting_depth.
-    let sql_active_nested = "SELECT conversation_id, title, preview, last_modified_time, workspace_uris \
-         FROM conversation_summaries \
-         WHERE nesting_depth = 0 \
-           AND conversation_id NOT IN (SELECT conversation_id FROM conversations_fts WHERE archived IN (1, '1'))";
-    let sql_nested = "SELECT conversation_id, title, preview, last_modified_time, workspace_uris \
-                      FROM conversation_summaries WHERE nesting_depth = 0";
-    let sql_all = "SELECT conversation_id, title, preview, last_modified_time, workspace_uris \
-                   FROM conversation_summaries";
-    let mut stmt = conn
-        .prepare(sql_active_nested)
-        .or_else(|_| conn.prepare(sql_nested))
-        .or_else(|_| conn.prepare(sql_all))
-        .map_err(|e| e.to_string())?;
+    let mut stmt = if archived_only {
+        let sql = "SELECT conversation_id, title, preview, last_modified_time, workspace_uris \
+                   FROM conversation_summaries \
+                   WHERE nesting_depth = 0 \
+                     AND conversation_id IN (SELECT conversation_id FROM conversations_fts WHERE archived IN (1, '1'))";
+        match conn.prepare(sql) {
+            Ok(s) => s,
+            Err(_) => return Ok((Vec::new(), 0)),
+        }
+    } else {
+        let sql_active_nested = "SELECT conversation_id, title, preview, last_modified_time, workspace_uris \
+             FROM conversation_summaries \
+             WHERE nesting_depth = 0 \
+               AND conversation_id NOT IN (SELECT conversation_id FROM conversations_fts WHERE archived IN (1, '1'))";
+        let sql_nested = "SELECT conversation_id, title, preview, last_modified_time, workspace_uris \
+                          FROM conversation_summaries WHERE nesting_depth = 0";
+        let sql_all = "SELECT conversation_id, title, preview, last_modified_time, workspace_uris \
+                       FROM conversation_summaries";
+        conn.prepare(sql_active_nested)
+            .or_else(|_| conn.prepare(sql_nested))
+            .or_else(|_| conn.prepare(sql_all))
+            .map_err(|e| e.to_string())?
+    };
     let rows = stmt
         .query_map([], |r| {
             Ok((text(r, 0), text(r, 1), text(r, 2), text(r, 3), text(r, 4)))
@@ -65,6 +79,8 @@ pub fn read_db(path: &Path) -> Result<(Vec<ChatSummary>, usize), String> {
             title,
             folder: first_workspace(&uris),
             updated_ms: parse_time(&time).unwrap_or(0),
+            thread: None,
+            group_tool: None,
         });
     }
     Ok((out, bad))
@@ -84,12 +100,22 @@ fn text(r: &rusqlite::Row, i: usize) -> String {
 /// Both databases merged by conversation id (the newest row wins). A missing file is
 /// skipped; one that can't be read adds a warning.
 pub fn scan(dbs: &[&Path], warnings: &mut Vec<String>) -> Vec<ChatSummary> {
+    scan_mode(dbs, false, warnings)
+}
+
+/// Archived conversations from both databases (`conversations_fts.archived IN (1, '1')`),
+/// merged by conversation id.
+pub fn scan_archived(dbs: &[&Path], warnings: &mut Vec<String>) -> Vec<ChatSummary> {
+    scan_mode(dbs, true, warnings)
+}
+
+fn scan_mode(dbs: &[&Path], archived_only: bool, warnings: &mut Vec<String>) -> Vec<ChatSummary> {
     let mut by_id: HashMap<String, ChatSummary> = HashMap::new();
     for db in dbs {
         if !db.is_file() {
             continue;
         }
-        match read_db(db) {
+        match read_db_mode(db, archived_only) {
             Ok((chats, bad)) => {
                 if bad > 0 {
                     warnings.push(format!(
@@ -113,6 +139,80 @@ pub fn scan(dbs: &[&Path], warnings: &mut Vec<String>) -> Vec<ChatSummary> {
         }
     }
     by_id.into_values().collect()
+}
+
+/// Updates the archive flag in Antigravity's `conversations_fts` table when writable,
+/// creating a one-time `.bak` snapshot first. Returns `Ok(true)` if any row changed,
+/// `Ok(false)` if no DB had that row in `conversations_fts`, or `Err` if a matching DB
+/// couldn't be updated (e.g. locked by the Antigravity app).
+pub fn set_conversation_archived(dbs: &[&Path], id: &str, archived: bool) -> Result<bool, String> {
+    let val = if archived { 1i64 } else { 0i64 };
+    let mut updated = false;
+    let mut last_err: Option<String> = None;
+    for db in dbs {
+        if !db.is_file() {
+            continue;
+        }
+        // Check read-only first so we never create a backup or take a write lock unless needed.
+        let needs_update = {
+            let Ok(ro) = Connection::open_with_flags(
+                db,
+                OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+            ) else {
+                continue;
+            };
+            let _ = ro.busy_timeout(std::time::Duration::from_secs(2));
+            let cur: Result<i64, _> = ro.query_row(
+                "SELECT CAST(archived AS INTEGER) FROM conversations_fts WHERE conversation_id = ?1 LIMIT 1",
+                [id],
+                |r| r.get(0),
+            );
+            match cur {
+                Ok(v) if v == val => {
+                    updated = true;
+                    false
+                }
+                Ok(_) => true,
+                Err(_) => false,
+            }
+        };
+        if !needs_update {
+            continue;
+        }
+        let conn = match Connection::open_with_flags(
+            db,
+            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        ) {
+            Ok(c) => c,
+            Err(e) => {
+                last_err = Some(e.to_string());
+                continue;
+            }
+        };
+        if let Err(e) = conn.busy_timeout(std::time::Duration::from_secs(2)) {
+            last_err = Some(e.to_string());
+            continue;
+        }
+        // Keep a one-time consistent SQLite backup before modifying an external DB.
+        let bak = db.with_extension("vscdb.bak");
+        if !bak.exists() {
+            let _ = conn.execute("VACUUM INTO ?1", [bak.to_string_lossy()]);
+        }
+        match conn.execute(
+            "UPDATE conversations_fts SET archived = ?1 WHERE conversation_id = ?2",
+            rusqlite::params![val, id],
+        ) {
+            Ok(changes) if changes > 0 => updated = true,
+            Ok(_) => {}
+            Err(e) => last_err = Some(e.to_string()),
+        }
+    }
+    if !updated && let Some(e) = last_err {
+        return Err(format!(
+            "Antigravity's database is busy or read-only ({e})."
+        ));
+    }
+    Ok(updated)
 }
 
 /// First `file:` URI of a JSON list, as a Windows path (`file:///c%3A/x` -> `C:\x`).

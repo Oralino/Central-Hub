@@ -26,8 +26,8 @@ const SOCKET_TIMEOUT: Duration = Duration::from_secs(30);
 /// `orch-mcp-<job_id>.json` config file deleted automatically on drop.
 pub struct HubMcpServer {
     config_path: PathBuf,
+    agy_config_path: Option<PathBuf>,
     port: u16,
-    #[cfg_attr(not(test), allow(dead_code))]
     token: String,
     shutdown: Arc<AtomicBool>,
     _cancel_guard: CancelGuard,
@@ -68,20 +68,7 @@ impl HubMcpServer {
                 }
             }
         });
-        let config_bytes = serde_json::to_vec(&config_json)
-            .map_err(|e| format!("failed to serialize hub MCP config: {e}"))?;
-        let mut opts = std::fs::OpenOptions::new();
-        opts.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            opts.mode(0o600);
-        }
-        let mut file = opts
-            .open(&config_path)
-            .map_err(|e| format!("failed to write hub MCP config: {e}"))?;
-        file.write_all(&config_bytes)
-            .map_err(|e| format!("failed to write hub MCP config: {e}"))?;
+        write_mcp_json(&config_path, &config_json)?;
 
         let shutdown = Arc::new(AtomicBool::new(false));
         let cancel_guard = {
@@ -113,6 +100,7 @@ impl HubMcpServer {
 
         Ok(Self {
             config_path,
+            agy_config_path: None,
             port,
             token,
             shutdown,
@@ -123,6 +111,28 @@ impl HubMcpServer {
 
     pub fn config_path(&self) -> &Path {
         &self.config_path
+    }
+
+    /// Writes an Antigravity workspace `.agents/mcp_config.json` inside `dir` pointing at this
+    /// ephemeral server and tracks it so `Drop` deletes the config when the job finishes.
+    pub fn write_agy_workspace_config(&mut self, dir: &Path) -> Result<PathBuf, String> {
+        let agy_dir = dir.join(".agents");
+        std::fs::create_dir_all(&agy_dir)
+            .map_err(|e| format!("failed to create Antigravity MCP directory: {e}"))?;
+        let path = agy_dir.join("mcp_config.json");
+        let cfg = json!({
+            "mcpServers": {
+                "central-hub": {
+                    "url": format!("http://127.0.0.1:{}/mcp", self.port),
+                    "headers": {
+                        "Authorization": format!("Bearer {}", self.token)
+                    }
+                }
+            }
+        });
+        write_mcp_json(&path, &cfg)?;
+        self.agy_config_path = Some(path.clone());
+        Ok(path)
     }
 
     pub fn port(&self) -> u16 {
@@ -142,7 +152,30 @@ impl Drop for HubMcpServer {
             let _ = handle.join();
         }
         let _ = std::fs::remove_file(&self.config_path);
+        if let Some(agy_cfg) = self.agy_config_path.take() {
+            let _ = std::fs::remove_file(&agy_cfg);
+            if let Some(parent) = agy_cfg.parent() {
+                let _ = std::fs::remove_dir(parent);
+            }
+        }
     }
+}
+
+fn write_mcp_json(path: &Path, value: &Value) -> Result<(), String> {
+    let bytes = serde_json::to_vec(value)
+        .map_err(|e| format!("failed to serialize hub MCP config: {e}"))?;
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut file = opts
+        .open(path)
+        .map_err(|e| format!("failed to write hub MCP config: {e}"))?;
+    file.write_all(&bytes)
+        .map_err(|e| format!("failed to write hub MCP config: {e}"))
 }
 
 fn accept_loop(
@@ -531,7 +564,7 @@ fn read_http_request(
     })
 }
 
-fn find_header_end(buf: &[u8]) -> Option<usize> {
+pub(crate) fn find_header_end(buf: &[u8]) -> Option<usize> {
     buf.windows(4).position(|w| w == b"\r\n\r\n")
 }
 
@@ -548,7 +581,7 @@ fn is_authorized(header: Option<&str>, expected_token: &str) -> bool {
     constant_time_eq(provided.trim().as_bytes(), expected_token.as_bytes())
 }
 
-fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+pub(crate) fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
         return false;
     }
@@ -577,7 +610,7 @@ fn write_http_response(
     stream.flush()
 }
 
-fn generate_hex_token() -> Result<String, String> {
+pub(crate) fn generate_hex_token() -> Result<String, String> {
     let mut bytes = [0u8; 32];
     random_bytes(&mut bytes)?;
     let mut out = String::with_capacity(64);
@@ -663,6 +696,7 @@ mod tests {
                     roster_name: None,
                     orchestrator_provider: None,
                     orchestrator_model: None,
+                    orchestrator_effort: None,
                     workers: vec![WorkerSpec {
                         id: "w1".into(),
                         role: "Builder".into(),
@@ -882,6 +916,33 @@ mod tests {
         }
         assert!(TcpStream::connect(("127.0.0.1", port)).is_err());
         drop(server);
+        let _ = engine.cancel_job(&job_id);
+    }
+
+    #[test]
+    fn agy_workspace_config_is_written_with_bearer_header_and_removed_on_drop() {
+        let (tmp, repo) = init_repo();
+        let (engine, job_id) = make_engine_and_job(&tmp, &repo);
+        let runtime_dir = tmp.path().join("runtime");
+        let cancel = CancelToken::new();
+
+        let mut server =
+            HubMcpServer::start(engine.clone(), job_id.clone(), &runtime_dir, cancel).unwrap();
+        let agy_cfg = server.write_agy_workspace_config(&runtime_dir).unwrap();
+        assert_eq!(agy_cfg, runtime_dir.join(".agents").join("mcp_config.json"));
+        let parsed: Value =
+            serde_json::from_str(&std::fs::read_to_string(&agy_cfg).unwrap()).unwrap();
+        assert_eq!(
+            parsed["mcpServers"]["central-hub"]["url"],
+            format!("http://127.0.0.1:{}/mcp", server.port())
+        );
+        assert_eq!(
+            parsed["mcpServers"]["central-hub"]["headers"]["Authorization"],
+            format!("Bearer {}", server.token())
+        );
+
+        drop(server);
+        assert!(!agy_cfg.exists());
         let _ = engine.cancel_job(&job_id);
     }
 }

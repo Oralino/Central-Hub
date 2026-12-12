@@ -35,6 +35,10 @@ export interface CustomTheme {
   offsetY: number;
   /** Background size, 50 to 200 percent; 100 fills the window. */
   zoom: number;
+  /** Per-panel card/box opacity (0 to 100%) when that panel shows a background (T-051). */
+  sidebarOpacity?: number;
+  chatOpacity?: number;
+  panelOpacity?: number;
 }
 
 /** Pick a media file the background layer can play: the formats the importer accepts. */
@@ -42,6 +46,10 @@ export const BACKGROUND_EXTENSIONS = ["png", "jpg", "jpeg", "webp", "gif", "mp4"
 export type ProviderKind = "cli" | "api" | "local";
 /** What build-job workers may do without asking; `fullAccess` is opt-in. */
 export type WorkerPermissions = "acceptEdits" | "fullAccess";
+/** How an open chat moves to another model by default (T-046). */
+export type SwitchCarrySetting = "handoff" | "full";
+/** Which model keeps the rolling context handoff up to date (T-046). */
+export type HandoffWriter = "local" | "haiku" | "chatModel";
 
 export interface AppSettings {
   theme: ThemePreference;
@@ -58,6 +66,18 @@ export interface AppSettings {
   customThemes: CustomTheme[];
   /** Id of the theme in use when `theme` is "custom". */
   activeCustomTheme: string | null;
+  /** Default carry mode when switching models in an open chat (T-046). */
+  switchCarry: SwitchCarrySetting;
+  /** Writer used for rolling context handoffs (T-046). */
+  handoffWriter: HandoffWriter;
+  /** Chosen Ollama model for handoffs when `handoffWriter` is "local"; null = Auto. */
+  handoffLocalModel: string | null;
+  /** Warn when remaining quota drops to or below this percent (1..=99); null = Off. */
+  quotaWarnPct: number | null;
+  /** Hide the window to the Windows system tray on close instead of quitting (T-052). */
+  closeToTray: boolean;
+  /** Check GitHub Releases automatically and download verified updates in the background (T-054). */
+  autoCheckUpdates: boolean;
 }
 
 export interface ProviderStatus {

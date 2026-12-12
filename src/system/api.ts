@@ -34,3 +34,6 @@ export const modelMemoryNeed = (source: string, model: string) =>
 export const ollamaLoaded = (model: string) => invoke<boolean | null>("ollama_loaded", { model });
 /** T-041: loads or unloads the model in Ollama; resolves once done. */
 export const ollamaSetLoaded = (model: string, loaded: boolean) => invoke<void>("ollama_set_loaded", { model, loaded });
+/** T-046: unloads other loaded local models (Ollama or hub-started Strata runs) before switching or loading. */
+export const unloadOtherLocalModels = (keepSource: string | null, keepModel: string | null) =>
+  invoke<string[]>("unload_other_local_models", { keepSource, keepModel });

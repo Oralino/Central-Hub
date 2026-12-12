@@ -10,6 +10,181 @@ use serde_json::Value;
 use super::process::CliCommand;
 use super::{Effort, PermissionMode, ProviderEvent, Usage, shorten, tool_detail};
 
+/// Tools the hub's chats add to Claude Code's default set (T-048): the task tools, which
+/// headless `claude -p` leaves out, and the MCP resource tools, which the probe can't see
+/// because it starts no MCP servers. Names Claude Code doesn't know are ignored by it.
+const EXTRA_TOOLS: [&str; 6] = [
+    "TaskCreate",
+    "TaskUpdate",
+    "TaskList",
+    "ListMcpResourcesTool",
+    "ReadMcpResourceTool",
+    "ReadMcpResourceDirTool",
+];
+
+/// Claude Code's default built-in tools once read, and when the last failed read was (so a
+/// failure is retried, but at most once a minute).
+static DEFAULT_TOOLS: std::sync::Mutex<(Option<Vec<String>>, Option<std::time::Instant>)> =
+    std::sync::Mutex::new((None, None));
+
+/// Reads Claude Code's default built-in tools from the `system/init` line of a throwaway run,
+/// then ends its whole process tree, and caches them. Isolated: no settings, hooks, plugins or
+/// MCP servers of the owner's are loaded, the run points at a closed local port with a dummy
+/// token and no provider switches, keeps no session file, and is stopped right after `init`,
+/// so no request leaves the PC. Called on a background thread from `lib.rs`, and again by
+/// `chat_tools_arg` if that read failed.
+pub fn probe_default_tools(program: PathBuf) {
+    let tools = read_default_tools(program);
+    let mut cache = DEFAULT_TOOLS.lock().unwrap_or_else(|e| e.into_inner());
+    match tools {
+        Some(t) => *cache = (Some(t), None),
+        None => cache.1 = Some(std::time::Instant::now()),
+    }
+}
+
+fn read_default_tools(program: PathBuf) -> Option<Vec<String>> {
+    use std::sync::mpsc::RecvTimeoutError;
+    use std::time::{Duration, Instant};
+    let cmd = CliCommand {
+        program,
+        args: [
+            "-p",
+            "--no-session-persistence",
+            "--setting-sources",
+            "",
+            "--strict-mcp-config",
+            "--output-format",
+            "stream-json",
+            "--verbose",
+        ]
+        .iter()
+        .map(Into::into)
+        .collect(),
+        cwd: std::env::temp_dir(),
+        stdin: b"hi".to_vec(),
+        env_remove: vec![
+            "CLAUDECODE",
+            "CLAUDE_CODE_ENTRYPOINT",
+            "ANTHROPIC_API_KEY",
+            "ANTHROPIC_MODEL",
+            "CLAUDE_CODE_OAUTH_TOKEN",
+            "CLAUDE_CODE_USE_BEDROCK",
+            "CLAUDE_CODE_USE_VERTEX",
+            "CLAUDE_CODE_USE_FOUNDRY",
+        ],
+        env: vec![
+            ("ANTHROPIC_BASE_URL".into(), "http://127.0.0.1:9".into()),
+            ("ANTHROPIC_AUTH_TOKEN".into(), "hub-tool-probe".into()),
+            (
+                "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC".into(),
+                "1".into(),
+            ),
+        ],
+    };
+    let parser: super::process::LineParser = Box::new(|line: &str| {
+        let Ok(v) = serde_json::from_str::<Value>(line) else {
+            return Vec::new();
+        };
+        if v["type"] != "system" || v["subtype"] != "init" {
+            return Vec::new();
+        }
+        let tools: Vec<String> = v["tools"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|t| t.as_str())
+            .filter(|t| {
+                !t.starts_with("mcp__")
+                    && !t.is_empty()
+                    && t.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+            })
+            .map(str::to_string)
+            .collect();
+        vec![ProviderEvent::TextDelta {
+            text: tools.join(","),
+        }]
+    });
+    let limits = super::process::Limits {
+        idle: Duration::from_secs(30),
+        grace: Duration::from_secs(1),
+        raw_lines: false,
+    };
+    let task = super::process::start(cmd, parser, limits).ok()?;
+    let (events, stop) = task.into_parts();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let found = loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        match events.recv_timeout(left) {
+            Ok(ProviderEvent::TextDelta { text }) => break Some(text),
+            Ok(ev) if ev.is_terminal() => break None,
+            Ok(_) => continue,
+            Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => break None,
+        }
+    };
+    stop();
+    let tools: Vec<String> = found?.split(',').map(str::to_string).collect();
+    // Too short to be the real default set: don't narrow the chats' tools to it.
+    (tools.len() >= 8 && tools.iter().any(|t| t == "Read")).then_some(tools)
+}
+
+/// `--tools` for a hub chat: the default set plus the task tools, when the probe has run and
+/// the default set lacks them; `None` keeps Claude Code's own default. Called by
+/// `chats::runs::plan_run` for new and resumed Claude Code chats.
+pub fn chat_tools_arg(program: &std::path::Path) -> Option<String> {
+    let cached = {
+        let cache = DEFAULT_TOOLS.lock().unwrap_or_else(|e| e.into_inner());
+        let retry_due = cache
+            .1
+            .is_none_or(|at| at.elapsed() >= std::time::Duration::from_secs(60));
+        match &cache.0 {
+            Some(t) => Some(Some(t.clone())),
+            None if retry_due => None,
+            None => Some(None),
+        }
+    };
+    // Not read yet, or the last read failed a minute or more ago: read now (about half a second).
+    let tools = match cached {
+        Some(t) => t,
+        None => {
+            probe_default_tools(program.to_path_buf());
+            DEFAULT_TOOLS
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .0
+                .clone()
+        }
+    }?;
+    let mut all = tools.clone();
+    for t in EXTRA_TOOLS {
+        if !all.iter().any(|x| x == t) {
+            all.push(t.to_string());
+        }
+    }
+    (all.len() > tools.len()).then(|| all.join(","))
+}
+
+/// Appended to a hub chat's system prompt with the task tools (T-048), so models that don't
+/// reach for them on their own (local ones especially) keep the chat's Tasks box filled. It is
+/// part of the instructions, not a message: it shows in no transcript or session file.
+const TASK_NUDGE: &str = "When a request takes three or more steps, start by planning it \
+with TaskCreate (one task per step), then keep each task's status current with TaskUpdate as \
+you work: in_progress when you start it, completed when it is done. Skip this for quick \
+questions and one-step changes.";
+
+/// Adds `chat_tools_arg` and the task nudge to a hub chat's Claude Code command. Called by
+/// `chats::runs` for every chat session it starts or resumes; build-job workers keep Claude
+/// Code's default. Without the task tools (the tool probe failed) neither is added.
+pub fn add_chat_tools(cmd: &mut CliCommand) {
+    if let Some(tools) = chat_tools_arg(&cmd.program) {
+        cmd.args.extend([
+            "--tools".into(),
+            tools.into(),
+            "--append-system-prompt".into(),
+            TASK_NUDGE.into(),
+        ]);
+    }
+}
+
 /// `claude -p --resume <id> ...` with the prompt on stdin, run in the chat's own folder.
 /// The session keeps its own model; `CLAUDECODE` is dropped so a hub started from a
 /// Claude Code terminal doesn't make the child think it is nested.
@@ -84,9 +259,20 @@ pub struct Parser {
     output_current: u64,
     input_done: u64,
     cache_done: u64,
+    /// The session's task list so far (T-048); seeded from the session file on a resume.
+    tasks: super::tasks::TaskBoard,
 }
 
 impl Parser {
+    /// A parser that continues `board`, the task list a resumed session already has, so its
+    /// `TaskUpdate` ids line up. Called by `chats::runs::plan_run`.
+    pub fn with_tasks(board: super::tasks::TaskBoard) -> Self {
+        Self {
+            tasks: board,
+            ..Self::default()
+        }
+    }
+
     /// One stdout line to events. Unknown or malformed lines give none. Lines from
     /// subagents (`parent_tool_use_id` set) are skipped: the chat shows the main agent.
     pub fn line(&mut self, line: &str) -> Vec<ProviderEvent> {
@@ -102,17 +288,41 @@ impl Parser {
                 session_id: v["session_id"].as_str().unwrap_or_default().to_string(),
             }],
             Some("stream_event") => self.stream_event(&v["event"]),
-            Some("assistant") => v["message"]["content"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter(|b| b["type"] == "tool_use")
-                .map(|b| ProviderEvent::ToolUse {
-                    tool: b["name"].as_str().unwrap_or("tool").to_string(),
-                    detail: tool_detail(&b["input"]),
-                })
-                .collect(),
-            Some("result") => result(&v),
+            Some("assistant") => {
+                let mut out = Vec::new();
+                let mut tasks_changed = false;
+                for b in v["message"]["content"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|b| b["type"] == "tool_use")
+                {
+                    let tool = b["name"].as_str().unwrap_or("tool");
+                    tasks_changed |= self.tasks.apply(tool, &b["input"]);
+                    out.push(ProviderEvent::ToolUse {
+                        tool: tool.to_string(),
+                        detail: tool_detail(&b["input"]),
+                    });
+                }
+                if tasks_changed {
+                    out.push(ProviderEvent::Tasks {
+                        tasks: self.tasks.tasks(),
+                    });
+                }
+                out
+            }
+            Some("result") => {
+                let mut out = Vec::new();
+                // A reply that ended normally is done with its team-progress plan (T-048).
+                let ok = v["subtype"] == "success" && v["is_error"] != true;
+                if ok && self.tasks.finish_progress() {
+                    out.push(ProviderEvent::Tasks {
+                        tasks: self.tasks.tasks(),
+                    });
+                }
+                out.extend(result(&v));
+                out
+            }
             Some("rate_limit_event") => {
                 // Records Claude Code's quota for the Usage tab; no chat event.
                 crate::usage::quota::note_claude_rate_limit(&v["rate_limit_info"]);

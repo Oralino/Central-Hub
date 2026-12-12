@@ -96,12 +96,39 @@ impl ClaudeScanner {
         projects: &Path,
         excluded_ids: &HashSet<String>,
     ) -> Vec<ChatSummary> {
+        self.scan_filtered(projects, None, excluded_ids, true)
+    }
+
+    /// Scans only the session IDs in `included_ids` (used for the sidebar's Archived view).
+    /// Reuses `self.cache` without replacing active `by_id` or evicting active cache entries.
+    pub fn scan_archived(
+        &mut self,
+        projects: &Path,
+        included_ids: &HashSet<String>,
+    ) -> Vec<ChatSummary> {
+        if included_ids.is_empty() {
+            return Vec::new();
+        }
+        self.scan_filtered(projects, Some(included_ids), &HashSet::new(), false)
+    }
+
+    fn scan_filtered(
+        &mut self,
+        projects: &Path,
+        included_ids: Option<&HashSet<String>>,
+        excluded_ids: &HashSet<String>,
+        update_index: bool,
+    ) -> Vec<ChatSummary> {
         let mut out = Vec::new();
         let mut seen: HashMap<String, (PathBuf, u64)> = HashMap::new();
-        self.last_reads = 0;
+        if update_index {
+            self.last_reads = 0;
+        }
         let Ok(dirs) = std::fs::read_dir(projects) else {
-            self.cache.clear();
-            self.by_id.clear();
+            if update_index {
+                self.cache.clear();
+                self.by_id.clear();
+            }
             return out;
         };
         for dir in dirs.flatten() {
@@ -116,7 +143,7 @@ impl ClaudeScanner {
                 let Some(id) = path.file_stem().and_then(|s| s.to_str()) else {
                     continue;
                 };
-                if excluded_ids.contains(id) {
+                if excluded_ids.contains(id) || included_ids.is_some_and(|inc| !inc.contains(id)) {
                     continue;
                 }
                 let Ok(meta) = file.metadata() else { continue };
@@ -131,7 +158,9 @@ impl ClaudeScanner {
                         let Ok(entry) = read_entry(&path, len, mtime) else {
                             continue;
                         };
-                        self.last_reads += 1;
+                        if update_index {
+                            self.last_reads += 1;
+                        }
                         self.cache.insert(
                             path.clone(),
                             Cached {
@@ -166,13 +195,28 @@ impl ClaudeScanner {
                         .unwrap_or_else(|| "Untitled chat".into()),
                     folder: entry.cwd.clone(),
                     updated_ms: entry.updated_ms,
+                    thread: None,
+                    group_tool: None,
                 });
             }
         }
-        let live: std::collections::HashSet<&PathBuf> = seen.values().map(|(p, _)| p).collect();
-        self.cache.retain(|p, _| live.contains(p));
-        self.by_id = seen.into_iter().map(|(id, (p, _))| (id, p)).collect();
+        if update_index {
+            let live: std::collections::HashSet<&PathBuf> = seen.values().map(|(p, _)| p).collect();
+            self.cache.retain(|p, _| live.contains(p));
+            self.by_id = seen.into_iter().map(|(id, (p, _))| (id, p)).collect();
+        }
         out
+    }
+
+    /// Drops cached state for a deleted session file.
+    pub fn forget(&mut self, id: &str, path: &Path) {
+        self.by_id.remove(id);
+        self.cache.remove(path);
+    }
+
+    /// Clears the Claude Desktop archived metadata cache so the next scan reads fresh flags.
+    pub fn clear_archived_cache(&mut self) {
+        self.archived_cache.clear();
     }
 
     /// The file for a session id seen in the last scan.
@@ -271,6 +315,146 @@ fn read_archived_meta_ids(path: &Path) -> Vec<String> {
     ids
 }
 
+/// Finds a Claude Code `.jsonl` session file directly under `projects/*/<id>.jsonl`,
+/// including archived sessions omitted from `ClaudeScanner::by_id` (T-050).
+pub fn find_session_path(projects: &Path, id: &str) -> Option<PathBuf> {
+    if !super::runs::valid_id(id) {
+        return None;
+    }
+    let dirs = std::fs::read_dir(projects).ok()?;
+    let target = format!("{id}.jsonl");
+    let mut best: Option<(SystemTime, PathBuf)> = None;
+    for dir in dirs.flatten() {
+        let candidate = dir.path().join(&target);
+        let Ok(meta) = std::fs::metadata(&candidate) else {
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        let mtime = meta.modified().unwrap_or(UNIX_EPOCH);
+        if best.as_ref().is_none_or(|(old, _)| mtime > *old) {
+            best = Some((mtime, candidate));
+        }
+    }
+    best.map(|(_, p)| p)
+}
+
+/// Safely deletes one Claude Code `.jsonl` session file inside `<projects_root>/<enc>/<id>.jsonl`.
+/// Rejects symlinks and refuses anything outside a direct project subfolder.
+pub fn delete_session_file(path: &Path, projects_root: &Path) -> Result<(), String> {
+    let meta = std::fs::symlink_metadata(path)
+        .map_err(|_| "This chat's file is gone. Refresh and try again.".to_string())?;
+    if meta.file_type().is_symlink() {
+        return Err("Refused: session file is a symlink.".into());
+    }
+    if let Some(parent) = path.parent()
+        && std::fs::symlink_metadata(parent).is_ok_and(|m| m.file_type().is_symlink())
+    {
+        return Err("Refused: session folder is a symlink.".into());
+    }
+    let canon_root = std::fs::canonicalize(projects_root)
+        .map_err(|e| format!("Claude projects folder is missing ({e})."))?;
+    let canon_file = std::fs::canonicalize(path)
+        .map_err(|_| "This chat's file is gone. Refresh and try again.".to_string())?;
+    if canon_file.extension().is_none_or(|e| e != "jsonl") {
+        return Err("Refused: target is not a Claude session file.".into());
+    }
+    if !canon_file.starts_with(&canon_root)
+        || canon_file.parent().and_then(|p| p.parent()) != Some(canon_root.as_path())
+    {
+        return Err("Refused: session file is outside the Claude projects folder.".into());
+    }
+    std::fs::remove_file(&canon_file).map_err(|e| format!("Couldn't delete this chat's file: {e}."))
+}
+
+/// Marks matching Claude Desktop `local_*.json` session metadata files as archived or active
+/// with a `.bak` backup and atomic `.tmp` + rename write. Returns `Ok(true)` if any matching
+/// file existed and was updated, or `Ok(false)` for CLI-only sessions with no metadata file.
+pub fn set_session_archived(
+    session_dirs: &[PathBuf],
+    session_id: &str,
+    archived: bool,
+) -> Result<bool, String> {
+    let mut files = Vec::new();
+    for dir in session_dirs {
+        collect_session_meta_files(dir, 0, &mut files);
+    }
+    let mut updated = false;
+    for path in files {
+        let Ok(bytes) = std::fs::read(&path) else {
+            continue;
+        };
+        let Ok(mut val) = serde_json::from_slice::<Value>(&bytes) else {
+            continue;
+        };
+        let matches = val["cliSessionId"].as_str() == Some(session_id)
+            || val["priorCliSessionIds"]
+                .as_array()
+                .is_some_and(|arr| arr.iter().any(|x| x.as_str() == Some(session_id)));
+        if !matches {
+            continue;
+        }
+        if val["isArchived"].as_bool() == Some(archived) {
+            updated = true;
+            continue;
+        }
+        let Some(obj) = val.as_object_mut() else {
+            continue;
+        };
+        obj.insert("isArchived".into(), Value::Bool(archived));
+        let out = serde_json::to_vec_pretty(&val).map_err(|e| e.to_string())?;
+        // Keep the initial pre-hub backup intact across later archive/unarchive toggles.
+        let bak = path.with_extension("json.bak");
+        if !bak.exists() {
+            std::fs::write(&bak, &bytes)
+                .map_err(|e| format!("Couldn't back up Claude metadata: {e}."))?;
+        }
+        let save = || -> Result<(), String> {
+            let tmp = path.with_extension("json.tmp");
+            {
+                use std::io::Write;
+                let mut f = std::fs::File::create(&tmp).map_err(|e| e.to_string())?;
+                f.write_all(&out).map_err(|e| e.to_string())?;
+                f.sync_all().map_err(|e| e.to_string())?;
+            }
+            std::fs::rename(&tmp, &path).map_err(|e| e.to_string())
+        };
+        save()
+            .or_else(|_| {
+                std::thread::sleep(std::time::Duration::from_millis(200));
+                save()
+            })
+            .map_err(|e| format!("Couldn't update Claude Desktop metadata: {e}."))?;
+        updated = true;
+    }
+    Ok(updated)
+}
+
+fn collect_session_meta_files(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
+    if depth > 4 {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
+        let path = entry.path();
+        if ft.is_dir() {
+            collect_session_meta_files(&path, depth + 1, out);
+        } else if ft.is_file()
+            && let Some(name) = path.file_name().and_then(|n| n.to_str())
+            && name.starts_with("local_")
+            && name.ends_with(".json")
+        {
+            out.push(path);
+        }
+    }
+}
+
 fn millis(t: SystemTime) -> u64 {
     t.duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
@@ -308,7 +492,8 @@ fn read_head(file: &mut File, entry: &mut Entry) -> std::io::Result<()> {
             entry.cwd = line.cwd.clone().filter(|c| !c.is_empty());
         }
         if entry.prompt.is_none() {
-            entry.prompt = prompt_text(&line).map(|t| shorten(&t, TITLE_CHARS));
+            entry.prompt = prompt_text(&line)
+                .map(|t| shorten(super::handoff::strip_seeded_prompt(&t), TITLE_CHARS));
         }
         if entry.cwd.is_some() && entry.prompt.is_some() {
             break;
@@ -448,9 +633,33 @@ pub fn shorten(text: &str, max: usize) -> String {
 /// step names, newest `TRANSCRIPT_KEEP` kept. Lines that aren't user or assistant turns are
 /// skipped before parsing. Returns (messages, truncated).
 pub fn read_transcript(path: &Path) -> std::io::Result<(Vec<Message>, bool)> {
+    let (messages, truncated, _) = read_transcript_with_model(path)?;
+    Ok((messages, truncated))
+}
+
+/// Like `read_transcript`, also returning the last `message.model` seen in assistant turns.
+/// Called by `ChatsState::transcript` and `runs::switch_chat_model` (T-046).
+pub fn read_transcript_with_model(
+    path: &Path,
+) -> std::io::Result<(Vec<Message>, bool, Option<String>)> {
+    read_transcript_inner(path, Some(TRANSCRIPT_KEEP))
+}
+
+/// Reads every message in a session file without `TRANSCRIPT_KEEP` truncation, plus the last
+/// `message.model`. Called when stitching segments or computing switch handoffs (T-046).
+pub fn read_transcript_full(path: &Path) -> std::io::Result<(Vec<Message>, Option<String>)> {
+    let (messages, _, model) = read_transcript_inner(path, None)?;
+    Ok((messages, model))
+}
+
+fn read_transcript_inner(
+    path: &Path,
+    keep: Option<usize>,
+) -> std::io::Result<(Vec<Message>, bool, Option<String>)> {
     let mut reader = BufReader::new(File::open(path)?);
     let mut out: VecDeque<Message> = VecDeque::new();
     let mut truncated = false;
+    let mut last_model: Option<String> = None;
     let mut buf = Vec::new();
     let mut push = |out: &mut VecDeque<Message>, msg: Message| {
         // Claude Code logs each assistant content block as its own line: join the text.
@@ -462,7 +671,9 @@ pub fn read_transcript(path: &Path) -> std::io::Result<(Vec<Message>, bool)> {
             return;
         }
         out.push_back(msg);
-        if out.len() > TRANSCRIPT_KEEP {
+        if let Some(limit) = keep
+            && out.len() > limit
+        {
             out.pop_front();
             truncated = true;
         }
@@ -489,16 +700,20 @@ pub fn read_transcript(path: &Path) -> std::io::Result<(Vec<Message>, bool)> {
         match line.kind.as_deref() {
             Some("user") => {
                 if let Some(text) = prompt_text(&line) {
-                    push(
-                        &mut out,
-                        Message {
-                            role: Role::User,
-                            text,
-                        },
-                    );
+                    push(&mut out, Message::new(Role::User, text));
                 }
             }
             Some("assistant") => {
+                if let Some(m) = line
+                    .message
+                    .as_ref()
+                    .and_then(|m| m.get("model"))
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    last_model = Some(m.to_string());
+                }
                 let Some(Value::Array(parts)) =
                     line.message.as_ref().and_then(|m| m.get("content"))
                 else {
@@ -510,24 +725,12 @@ pub fn read_transcript(path: &Path) -> std::io::Result<(Vec<Message>, bool)> {
                             if let Some(t) = part.get("text").and_then(Value::as_str)
                                 && !t.trim().is_empty()
                             {
-                                push(
-                                    &mut out,
-                                    Message {
-                                        role: Role::Assistant,
-                                        text: t.trim().to_string(),
-                                    },
-                                );
+                                push(&mut out, Message::new(Role::Assistant, t.trim()));
                             }
                         }
                         Some("tool_use") => {
                             let name = part.get("name").and_then(Value::as_str).unwrap_or("tool");
-                            push(
-                                &mut out,
-                                Message {
-                                    role: Role::Tool,
-                                    text: name.to_string(),
-                                },
-                            );
+                            push(&mut out, Message::new(Role::Tool, name));
                         }
                         _ => {}
                     }
@@ -536,5 +739,159 @@ pub fn read_transcript(path: &Path) -> std::io::Result<(Vec<Message>, bool)> {
             _ => {}
         }
     }
-    Ok((out.into(), truncated))
+    Ok((out.into(), truncated, last_model))
+}
+
+/// Last assistant turn's token usage read from a Claude Code JSONL file (T-046).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SessionUsage {
+    pub input_tokens: u64,
+    pub cache_creation_tokens: u64,
+    pub cache_read_tokens: u64,
+    pub output_tokens: u64,
+}
+
+impl SessionUsage {
+    /// Total tokens in the model's context window on that turn.
+    pub fn total_context(self) -> u64 {
+        self.input_tokens + self.cache_creation_tokens + self.cache_read_tokens + self.output_tokens
+    }
+}
+
+fn parse_assistant_usage(raw: &[u8]) -> Option<SessionUsage> {
+    if !contains(raw, b"\"type\":\"assistant\"") {
+        return None;
+    }
+    let line: Line = serde_json::from_slice(raw).ok()?;
+    if line.is_meta || line.is_sidechain || line.kind.as_deref() != Some("assistant") {
+        return None;
+    }
+    let u = line.message.as_ref()?.get("usage")?;
+    let usage = SessionUsage {
+        input_tokens: u["input_tokens"].as_u64().unwrap_or(0),
+        cache_creation_tokens: u["cache_creation_input_tokens"].as_u64().unwrap_or(0),
+        cache_read_tokens: u["cache_read_input_tokens"].as_u64().unwrap_or(0),
+        output_tokens: u["output_tokens"].as_u64().unwrap_or(0),
+    };
+    (usage.total_context() > 0).then_some(usage)
+}
+
+/// Reads the last non-sidechain assistant turn's token usage from a Claude Code session JSONL
+/// (tail 256 KB first, falling back to a scan of the last 4 MB that skips lines over 1 MB).
+pub fn read_last_turn_usage(path: &Path) -> Option<SessionUsage> {
+    const USAGE_TAIL_BYTES: u64 = 256 * 1024;
+    let mut file = File::open(path).ok()?;
+    let len = file.metadata().ok()?.len();
+    let start = len.saturating_sub(USAGE_TAIL_BYTES);
+    file.seek(SeekFrom::Start(start)).ok()?;
+    let mut buf = Vec::new();
+    Read::by_ref(&mut file)
+        .take(USAGE_TAIL_BYTES)
+        .read_to_end(&mut buf)
+        .ok()?;
+    let mut lines = buf.split(|b| *b == b'\n');
+    if start > 0 {
+        lines.next();
+    }
+    let mut last = None;
+    for raw in lines {
+        if let Some(u) = parse_assistant_usage(raw) {
+            last = Some(u);
+        }
+    }
+    if last.is_some() || start == 0 {
+        return last;
+    }
+
+    // Fallback: scan only the last 4 MB, skipping any line over 1 MB (huge tool results).
+    const SCAN_BYTES: u64 = 4 * 1024 * 1024;
+    const MAX_LINE: u64 = 1024 * 1024;
+    let scan_start = len.saturating_sub(SCAN_BYTES);
+    file.seek(SeekFrom::Start(scan_start)).ok()?;
+    let mut reader = BufReader::new(file);
+    let mut line_buf = Vec::new();
+    if scan_start > 0 {
+        // Drop the partial first line.
+        let _ = reader.read_until(b'\n', &mut line_buf);
+        line_buf.clear();
+    }
+    loop {
+        line_buf.clear();
+        let Ok(n) = Read::by_ref(&mut reader)
+            .take(MAX_LINE)
+            .read_until(b'\n', &mut line_buf)
+        else {
+            break;
+        };
+        if n == 0 {
+            break;
+        }
+        if line_buf.last() != Some(&b'\n') && n as u64 >= MAX_LINE {
+            // Over-long line: discard the rest of it without buffering.
+            loop {
+                let Ok(buf) = reader.fill_buf() else {
+                    return last;
+                };
+                if buf.is_empty() {
+                    return last;
+                }
+                match buf.iter().position(|b| *b == b'\n') {
+                    Some(i) => {
+                        reader.consume(i + 1);
+                        break;
+                    }
+                    None => {
+                        let l = buf.len();
+                        reader.consume(l);
+                    }
+                }
+            }
+            continue;
+        }
+        if let Some(u) = parse_assistant_usage(&line_buf) {
+            last = Some(u);
+        }
+    }
+    last
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn read_last_turn_usage_prefers_last_non_sidechain_assistant() {
+        let dir = std::env::temp_dir().join(format!(
+            "hub-claude-usage-{}",
+            std::time::SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("sess.jsonl");
+        let content = concat!(
+            r#"{"type":"user","message":{"role":"user","content":"hi"}}"#,
+            "\n",
+            r#"{"type":"assistant","message":{"role":"assistant","usage":{"input_tokens":100,"cache_creation_input_tokens":50,"cache_read_input_tokens":200,"output_tokens":30}}}"#,
+            "\n",
+            r#"{"type":"assistant","message":{"role":"assistant","usage":{"input_tokens":120,"cache_creation_input_tokens":10,"cache_read_input_tokens":500,"output_tokens":40}}}"#,
+            "\n",
+            r#"{"type":"assistant","isSidechain":true,"message":{"role":"assistant","usage":{"input_tokens":999,"output_tokens":999}}}"#,
+            "\n"
+        );
+        std::fs::write(&file, content).unwrap();
+        let u = read_last_turn_usage(&file).unwrap();
+        assert_eq!(
+            u,
+            SessionUsage {
+                input_tokens: 120,
+                cache_creation_tokens: 10,
+                cache_read_tokens: 500,
+                output_tokens: 40,
+            }
+        );
+        assert_eq!(u.total_context(), 670);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
