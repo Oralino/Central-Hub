@@ -148,6 +148,16 @@ fn tracking_the_same_run_again_replaces_it() {
 }
 
 #[test]
+fn two_local_models_are_tracked_apart() {
+    let mut s = State::default();
+    let a = Arc::new(Job::new().unwrap());
+    let b = Arc::new(Job::new().unwrap());
+    track_in(&mut s, Owner::Local, "qwen".into(), "strata".into(), &a);
+    track_in(&mut s, Owner::Local, "llama".into(), "strata".into(), &b);
+    assert_eq!(s.entries.len(), 2);
+}
+
+#[test]
 fn history_keeps_one_hour() {
     let mut s = State::default();
     let t0 = Instant::now();

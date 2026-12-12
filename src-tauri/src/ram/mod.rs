@@ -142,7 +142,10 @@ pub fn track(owner: Owner, label: impl Into<String>, provider: impl Into<String>
 }
 
 fn track_in(s: &mut State, owner: Owner, label: String, provider: String, job: &Arc<Job>) {
-    s.entries.retain(|e| e.owner != owner);
+    // Each loaded local model is its own entry; a chat run or worker replaces its earlier one.
+    let local = owner == Owner::Local;
+    s.entries
+        .retain(|e| e.owner != owner || (local && e.label != label));
     s.entries.push(Entry {
         owner,
         label,
