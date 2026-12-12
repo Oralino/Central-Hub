@@ -98,6 +98,18 @@ fn falls_back_to_first_real_prompt_skipping_meta_commands_and_tool_results() {
 }
 
 #[test]
+fn a_wake_wrapper_is_not_used_as_the_title() {
+    let h = home();
+    let wake = user(
+        CWD,
+        "<wake reason=\"mention\" current-time=\"2026-12-11T10:00:00Z\">\n  <message>hi</message>\n</wake>",
+    );
+    session(h.path(), "p", "a1", &[wake, user(CWD, "Fix the sidebar")]);
+    let chats = ClaudeScanner::default().scan(&h.path().join(".claude/projects"));
+    assert_eq!(chats[0].title, "Fix the sidebar");
+}
+
+#[test]
 fn prompt_from_text_parts_array() {
     let h = home();
     let line = serde_json::json!({"type":"user","cwd":CWD,"message":{"content":[{"type":"text","text":"from parts"}]}}).to_string();
