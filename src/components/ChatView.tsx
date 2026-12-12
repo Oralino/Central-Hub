@@ -63,6 +63,7 @@ import StartJobDialog, { type RosterPresetOption } from "../jobs/StartJobDialog"
 import { api as jobsApi } from "../jobs/client";
 import type { Job } from "../jobs/api";
 import { ChatTasks } from "./ChatTasks";
+import { AgentEdits, ArtifactsMenu } from "../artifacts/ChatArtifacts";
 import { WorkedLine, WorkingIndicator } from "./ActivityTrail";
 import { formatTokens } from "../lib/format";
 import { formatAge, toTimestampMs } from "../lib/time";
@@ -919,6 +920,7 @@ export default function ChatView({
             </span>
           )}
           {live.run && <RunningTimer startedAt={live.run.startedAt} />}
+          {chat?.folder && <ArtifactsMenu folder={chat.folder} />}
           {jobFolder && (
             <Button size="sm" icon="jobs" onClick={() => setJobDialogOpen(true)}>
               Start build job
@@ -986,6 +988,13 @@ export default function ChatView({
                 cancelling={cancellingJobIds.has(job.id)}
               />
             ))}
+            <AgentEdits
+              key={`${chat.tool}:${chat.id}`}
+              folder={chat.folder}
+              items={live.items}
+              running={running}
+              onDraft={(t) => setDraft((d) => (d ? `${d}\n\n${t}` : t))}
+            />
             <div ref={end} />
           </div>
         </div>

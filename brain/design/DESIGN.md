@@ -66,6 +66,9 @@ One colour per provider, used for chart series, share bars and timeline dots, ne
 ### Charts
 `chart-input` (neutral grey) for input tokens, `accent` for output tokens, `chart-grid` for dashed grid lines, `heat-0` to `heat-4` for the one-hue activity ramp.
 
+### Syntax
+Code artifacts (T-064) colour code with six tokens, each at least 4.5:1 on `bg`, `surface-sunk` and `surface-card` in every theme: `syntax-keyword` (violet), `syntax-string` (green), `syntax-number` (amber; numbers, booleans, constants), `syntax-type` (teal), `syntax-function` (blue) and `syntax-comment` (grey, italic). Plain code and punctuation stay `text` / `text-secondary`. Added and removed lines in diffs use `success-tint` / `danger-tint`, never the syntax colours.
+
 ### Migrating from v1 tokens
 | v1 | v2 |
 |---|---|
@@ -111,6 +114,7 @@ Window minimum 1000 x 640.
 - **Sidebar width** (T-022, mockup approved 2026-12-11): a 6px `role="separator"` handle on the right edge; a 1px `accent` line on hover and while dragging (2px when keyboard-focused). 200 to 420px, double-click or Home resets to 240, arrow keys move 16px; remembered in `localStorage`.
 - **Main**: header bar 44px with breadcrumb `project / chat title` (project part in `text-muted`) and a `…` menu for project settings.
 - **Context panel** (`surface-side`, left hairline): only on chat screens. Shows the project's folder path and instruction files found; the job team (agents with status dot, current task) and the latest log lines while a job runs. Collapsible; collapses automatically below 1200px window width.
+- **Artifacts panel** (T-064, mockups approved 2026-12-12): opens on the right when an artifact is opened and replaces the context panel in chat; in Jobs it slides over the job detail as a drawer (`shadow-overlay`). Default width half the window, 420px to window minus 560px, left-edge handle like the sidebar, remembered in `localStorage`. Header: a TabStrip of open artifacts (closable, arrow keys), then ghost icon buttons Copy, Download, Open in the Windows app, Full screen and Close all. Full screen covers the window; Escape leaves it. Each artifact's code loads only when it is first opened, and closing its tab frees it. Phase 1 kinds: code, changes (diff), files, terminal, history (git).
 
 ## Screens
 Screen behaviour is unchanged from v1. Read the v1 token names in this section through the migration table above; visuals follow the v2 tokens and components. The mockups shared for T-021 show every screen in v2.

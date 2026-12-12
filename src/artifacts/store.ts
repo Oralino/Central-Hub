@@ -1,0 +1,302 @@
+// Open artifacts (T-064): which tabs the panel shows, their versions, and what changed on
+// disk. Kept outside React so the chat, Jobs and the panel share it; read with
+// useArtifacts. Nothing here loads an artifact's code or data: the panel and each
+// artifact body are lazy chunks that mount only while their tab is open, and closing a tab
+// drops its versions (owner, 2026-12-12: no RAM for artifacts nobody is looking at).
+import { useSyncExternalStore } from "react";
+
+export type ArtifactKind = "code" | "diff" | "tree" | "terminal" | "git";
+
+export type ArtifactSpec =
+  /** One file in `root`, viewed and edited. */
+  | { kind: "code"; root: string; path: string; line?: number }
+  /** Working-tree changes against `base` (default HEAD), or one commit's patch. */
+  | { kind: "diff"; root: string; base?: string; path?: string; commit?: string; label?: string }
+  | { kind: "tree"; root: string }
+  | { kind: "terminal"; root: string; command?: string }
+  | { kind: "git"; root: string };
+
+export type VersionSource = "opened" | "agent" | "owner" | "refresh";
+
+export interface ArtifactVersion {
+  n: number;
+  source: VersionSource;
+  at: number;
+  /** The content at that version: file text for code, diff text for diffs. */
+  text: string;
+}
+
+export interface Artifact {
+  id: string;
+  spec: ArtifactSpec;
+  title: string;
+  /** Who opened it: the agent's edit card or the owner. */
+  openedBy: "agent" | "owner";
+  versions: ArtifactVersion[];
+  /** Bumped when files under its folder change, so the body reloads. */
+  rev: number;
+}
+
+interface PanelState {
+  open: Artifact[];
+  activeId: string | null;
+  fullscreen: boolean;
+}
+
+/** Old versions kept per artifact. */
+const MAX_VERSIONS = 20;
+
+let state: PanelState = { open: [], activeId: null, fullscreen: false };
+const listeners = new Set<() => void>();
+
+function set(next: PanelState) {
+  state = next;
+  listeners.forEach((l) => l());
+}
+
+function subscribe(l: () => void) {
+  listeners.add(l);
+  return () => listeners.delete(l);
+}
+
+export function useArtifacts(): PanelState {
+  return useSyncExternalStore(subscribe, () => state);
+}
+
+export const baseName = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() ?? p;
+
+export const sameRoot = (a: string, b: string) =>
+  a.replace(/[\\/]+$/, "").toLowerCase() === b.replace(/[\\/]+$/, "").toLowerCase();
+
+export function artifactId(spec: ArtifactSpec): string {
+  const root = spec.root.replace(/[\\/]+$/, "").toLowerCase();
+  switch (spec.kind) {
+    case "code":
+      return `code:${root}:${spec.path}`;
+    case "diff":
+      return `diff:${root}:${spec.commit ?? spec.base ?? "HEAD"}:${spec.path ?? ""}`;
+    default:
+      return `${spec.kind}:${root}`;
+  }
+}
+
+export function artifactTitle(spec: ArtifactSpec): string {
+  switch (spec.kind) {
+    case "code":
+      return baseName(spec.path);
+    case "diff":
+      if (spec.label) return spec.label;
+      if (spec.commit) return `Commit ${spec.commit.slice(0, 7)}`;
+      return spec.path ? `Changes · ${baseName(spec.path)}` : `Changes · ${baseName(spec.root)}`;
+    case "tree":
+      return baseName(spec.root);
+    case "terminal":
+      return "Terminal";
+    case "git":
+      return `Git · ${baseName(spec.root)}`;
+  }
+}
+
+/** Opens (or focuses) an artifact. A code artifact asked for at a line moves to it. */
+export function openArtifact(spec: ArtifactSpec, openedBy: "agent" | "owner" = "owner") {
+  const id = artifactId(spec);
+  const existing = state.open.find((a) => a.id === id);
+  if (existing) {
+    set({
+      ...state,
+      activeId: id,
+      open: state.open.map((a) => (a.id === id ? { ...a, spec: { ...a.spec, ...spec } as ArtifactSpec } : a)),
+    });
+    return id;
+  }
+  const art: Artifact = { id, spec, title: artifactTitle(spec), openedBy, versions: [], rev: 0 };
+  set({ ...state, open: [...state.open, art], activeId: id });
+  return id;
+}
+
+export function closeArtifact(id: string) {
+  const i = state.open.findIndex((a) => a.id === id);
+  if (i < 0) return;
+  const open = state.open.filter((a) => a.id !== id);
+  const activeId = state.activeId === id ? (open[Math.min(i, open.length - 1)]?.id ?? null) : state.activeId;
+  set({ open, activeId, fullscreen: open.length ? state.fullscreen : false });
+}
+
+export function closeAllArtifacts() {
+  set({ open: [], activeId: null, fullscreen: false });
+}
+
+export function setActiveArtifact(id: string) {
+  if (state.activeId !== id) set({ ...state, activeId: id });
+}
+
+export function setFullscreen(fullscreen: boolean) {
+  if (state.fullscreen !== fullscreen) set({ ...state, fullscreen });
+}
+
+/** Records a new version unless the content is the same as the latest one. */
+export function addVersion(id: string, text: string, source: VersionSource) {
+  const art = state.open.find((a) => a.id === id);
+  if (!art) return;
+  const last = art.versions[art.versions.length - 1];
+  if (last && last.text === text) return;
+  const n = (last?.n ?? 0) + 1;
+  const versions = [...art.versions, { n, source, at: Date.now(), text }].slice(-MAX_VERSIONS);
+  set({ ...state, open: state.open.map((a) => (a.id === id ? { ...a, versions } : a)) });
+}
+
+/** Where the next version came from, set by `notifyFilesChanged` until the body reloads. */
+const pendingSource = new Map<string, VersionSource>();
+
+export function takePendingSource(id: string): VersionSource {
+  const s = pendingSource.get(id) ?? "refresh";
+  pendingSource.delete(id);
+  return s;
+}
+
+/**
+ * Files under `root` changed (the agent edited them, a job task finished). Open artifacts on
+ * that folder reload; with `paths`, a code artifact reloads only when its file is listed.
+ */
+export function notifyFilesChanged(root: string, paths: string[] | null, source: VersionSource = "agent") {
+  let touched = false;
+  const open = state.open.map((a) => {
+    if (!sameRoot(a.spec.root, root) && !isInside(a.spec.root, root)) return a;
+    if (a.spec.kind === "terminal") return a;
+    if (
+      a.spec.kind === "code" &&
+      paths &&
+      !paths.some((p) => samePath(p, a.spec.root, (a.spec as { path: string }).path))
+    )
+      return a;
+    if (a.spec.kind === "diff" && a.spec.commit) return a;
+    touched = true;
+    pendingSource.set(a.id, source);
+    return { ...a, rev: a.rev + 1 };
+  });
+  if (touched) set({ ...state, open });
+}
+
+/** Reloads one artifact (its Refresh button). */
+export function refreshArtifact(id: string) {
+  set({ ...state, open: state.open.map((a) => (a.id === id ? { ...a, rev: a.rev + 1 } : a)) });
+}
+
+function isInside(child: string, parent: string) {
+  const c = child.replace(/\\/g, "/").toLowerCase();
+  const p = parent.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+  return c.startsWith(p + "/");
+}
+
+/** Whether `p` (absolute, or relative to `root`) names `rel` inside `root`. */
+function samePath(p: string, root: string, rel: string) {
+  return toRelative(root, p)?.toLowerCase() === rel.toLowerCase();
+}
+
+/** A path as the agent reported it, made relative to `root`; null when it is outside. */
+export function toRelative(root: string, p: string): string | null {
+  const norm = (s: string) => s.replace(/\\/g, "/").replace(/\/+$/, "");
+  const r = norm(root);
+  const full = norm(p.trim());
+  if (!full) return null;
+  if (!/^([a-zA-Z]:)?\//.test(full)) return full.replace(/^\.\//, "");
+  if (full.toLowerCase().startsWith(r.toLowerCase() + "/")) return full.slice(r.length + 1);
+  return null;
+}
+
+// What the active artifact offers to the header's Copy, Download and Open buttons. Bodies
+// register it while mounted; it is not React state, so typing in the editor re-renders nothing.
+export interface ArtifactExport {
+  /** Text for Copy and Download. */
+  text?: () => string;
+  /** Suggested file name for Download. */
+  fileName?: string;
+  /** Root-relative file for "Open in the Windows app". */
+  openPath?: string;
+  /** Opens the artifact's folder in Explorer when no file applies. */
+  openFolder?: boolean;
+}
+
+const exports = new Map<string, ArtifactExport>();
+const exportListeners = new Set<() => void>();
+
+const exportShape = (e: ArtifactExport | undefined) =>
+  e ? `${e.text ? "t" : ""}|${e.fileName ?? ""}|${e.openPath ?? ""}|${e.openFolder ? "f" : ""}` : "";
+
+/** Bodies call this on every render; listeners hear only when what the buttons can do changes. */
+export function registerExport(id: string, e: ArtifactExport | null) {
+  const before = exportShape(exports.get(id));
+  if (e) exports.set(id, e);
+  else exports.delete(id);
+  if (exportShape(e ?? undefined) !== before) exportListeners.forEach((l) => l());
+}
+
+export function getExport(id: string | null): ArtifactExport | undefined {
+  return id ? exports.get(id) : undefined;
+}
+
+/** A string that changes when the active artifact's Copy, Download or Open availability does. */
+export function exportKey(id: string | null): string {
+  return exportShape(getExport(id));
+}
+
+export function subscribeExports(l: () => void) {
+  exportListeners.add(l);
+  return () => exportListeners.delete(l);
+}
+
+/** Line comments the owner wrote on a diff, waiting to go to the chat's composer. */
+type CommentSink = (text: string) => void;
+let commentSink: CommentSink | null = null;
+
+export function setCommentSink(sink: CommentSink | null) {
+  commentSink = sink;
+}
+
+/** Sends review comments to the open chat's composer; false when no chat can take them. */
+export function sendToAgent(text: string): boolean {
+  if (!commentSink) return false;
+  commentSink(text);
+  return true;
+}
+
+export function hasCommentSink() {
+  return commentSink !== null;
+}
+
+/** Shell commands the agent ran, per folder (newest last), for the terminal's "The agent ran". */
+const agentRuns = new Map<string, { command: string; at: number }[]>();
+const agentListeners = new Set<() => void>();
+const EMPTY_RUNS: { command: string; at: number }[] = [];
+
+export function pushAgentCommand(root: string, command: string) {
+  const key = root.replace(/[\\/]+$/, "").toLowerCase();
+  const list = [...(agentRuns.get(key) ?? []), { command, at: Date.now() }].slice(-30);
+  agentRuns.set(key, list);
+  agentListeners.forEach((l) => l());
+}
+
+export function agentCommands(root: string) {
+  return agentRuns.get(root.replace(/[\\/]+$/, "").toLowerCase()) ?? EMPTY_RUNS;
+}
+
+export function subscribeAgentCommands(l: () => void) {
+  agentListeners.add(l);
+  return () => agentListeners.delete(l);
+}
+
+/** Tools that change files, by the names Claude Code, Antigravity and the hub's own harness use. */
+export function isEditTool(tool: string) {
+  const t = tool.toLowerCase();
+  return (
+    /(^|_)(edit|write|multiedit|notebookedit|replace|create_file|write_file|write_to_file|apply_patch|str_replace)/.test(
+      t,
+    ) || ["edit", "write", "multiedit", "notebookedit"].includes(t)
+  );
+}
+
+/** Tools that run a shell command. */
+export function isShellTool(tool: string) {
+  const t = tool.toLowerCase();
+  return t === "bash" || t.includes("command") || t.includes("shell") || t === "powershell";
+}

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type CSSProperties } from "react";
 import Sidebar, { type View } from "./components/Sidebar";
 import { useSidebarWidth } from "./components/SidebarResizer";
 import ChatView from "./components/ChatView";
@@ -24,6 +24,11 @@ import type { AppSettings, CustomTheme } from "./settings/api";
 import type { ChatSummary } from "./chats/api";
 import { useUpdater } from "./updater/useUpdater";
 import { ConfirmDialog } from "./ui";
+import { useArtifacts } from "./artifacts/store";
+import { useArtifactsWidth } from "./artifacts/useArtifactsWidth";
+
+// The artifacts panel (T-064) and everything it shows load only once an artifact opens.
+const ArtifactPanel = lazy(() => import("./artifacts/ArtifactPanel"));
 
 // Turns a saved roster into what the Start job dialog takes: the Assistant row becomes the
 // orchestrator, and a worker row with count N becomes N workers with their own ids.
@@ -156,8 +161,17 @@ export default function App() {
     };
   }, [view]);
 
-  const cols =
-    view === "chat"
+  // Open artifacts take the context panel's place in Chat; in Jobs, whose screen is already
+  // two columns wide, they open as a drawer over the job's right side (T-064).
+  const artifacts = useArtifacts();
+  const [artifactsWidth, setArtifactsWidth] = useArtifactsWidth();
+  const hasArtifacts = artifacts.open.length > 0;
+  const showArtifacts = hasArtifacts && view === "chat";
+  // One panel for every screen, so switching screens never unmounts it (unsaved edits and
+  // running terminal commands live in it); screens without it just hide it.
+  const cols = showArtifacts
+    ? "grid-cols-[var(--sidebar-w)_minmax(0,1fr)_var(--artifacts-w)]"
+    : view === "chat"
       ? "grid-cols-[var(--sidebar-w)_minmax(0,1fr)] min-[1200px]:grid-cols-[var(--sidebar-w)_minmax(0,1fr)_300px]"
       : "grid-cols-[var(--sidebar-w)_minmax(0,1fr)]";
   // The model the "This computer" card is about (T-039, T-046): ChatView reports the active
@@ -169,7 +183,7 @@ export default function App() {
       <div
         data-app-root
         className={`relative z-10 grid h-full grid-rows-1 bg-bg text-text ${cols}`}
-        style={{ "--sidebar-w": `${sidebarWidth}px` } as CSSProperties}
+        style={{ "--sidebar-w": `${sidebarWidth}px`, "--artifacts-w": `${artifactsWidth}px` } as CSSProperties}
       >
         <Sidebar
           view={view}
@@ -208,6 +222,16 @@ export default function App() {
             visible={view === "jobs"}
           />
         </div>
+        {hasArtifacts && (
+          <Suspense fallback={null}>
+            <ArtifactPanel
+              width={artifactsWidth}
+              onWidth={setArtifactsWidth}
+              overlay={view === "jobs"}
+              hidden={view !== "chat" && view !== "jobs"}
+            />
+          </Suspense>
+        )}
         {view === "chat" ? (
           <>
             <ChatView
@@ -227,22 +251,24 @@ export default function App() {
             />
             {/* Strata's Load form, opened by the card's switch or by Send (T-041). */}
             <StrataLoadHost />
-            <ContextPanel>
-              {/* Disclosure rows sit close together (T-053); Home's sections keep the panel's gap. */}
-              <div className="flex flex-col gap-2 empty:hidden">
-                {thisPcModel && <ThisComputerCard local={thisPcModel} />}
-                {chat && chatContext && <ChatContextCard {...chatContext} />}
-                {chat && <ChatContext />}
-              </div>
-              {!chat && (
-                <HomeSidePanel
-                  jobs={jobs}
-                  team={rosters?.[0]}
-                  onOpenJob={openJob}
-                  onEditTeam={() => setView("roster")}
-                />
-              )}
-            </ContextPanel>
+            {!showArtifacts && (
+              <ContextPanel>
+                {/* Disclosure rows sit close together (T-053); Home's sections keep the panel's gap. */}
+                <div className="flex flex-col gap-2 empty:hidden">
+                  {thisPcModel && <ThisComputerCard local={thisPcModel} />}
+                  {chat && chatContext && <ChatContextCard {...chatContext} />}
+                  {chat && <ChatContext />}
+                </div>
+                {!chat && (
+                  <HomeSidePanel
+                    jobs={jobs}
+                    team={rosters?.[0]}
+                    onOpenJob={openJob}
+                    onEditTeam={() => setView("roster")}
+                  />
+                )}
+              </ContextPanel>
+            )}
           </>
         ) : view === "jobs" ? null : view === "roster" ? (
           <RosterView />

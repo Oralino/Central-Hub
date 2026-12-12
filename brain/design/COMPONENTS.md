@@ -326,6 +326,39 @@ A section of the context panel that shows as one summary row and opens in place 
 type DisclosureProps = { id: string; title: string; icon?: IconName; lead?: ReactNode; summary?: ReactNode; status?: ReactNode; stacked?: boolean; attention?: boolean; defaultOpen?: boolean; children: ReactNode }
 ```
 
+### TabStrip
+
+![TabStrip](components/img/TabStrip.png)
+
+The open artifacts at the top of the artifacts panel (T-064): one row of tabs that scrolls sideways when it overflows.
+
+- Tabs fill the header's height, 96 to 220px wide, separated by hairlines: a 13px icon, the label (12px, `text-muted` at rest), an optional 11px mono `meta` (a version such as "v3") and a close `x` that shows on hover, keyboard focus and the active tab.
+- The active tab lifts to `surface-card` with `text` and a 2px `accent` bottom border. A `marker` dot before the label flags unsaved edits or new agent changes.
+- `role="tablist"` with roving focus: Left/Right/Home/End move and select, Delete closes the focused tab, middle-click closes. The active tab scrolls into view.
+- `title` carries the full path for the tooltip; labels truncate.
+
+#### Props
+```ts
+type TabItem = { id: string; label: string; icon?: IconName; meta?: string; title?: string; marker?: ReactNode }
+type TabStripProps = { tabs: TabItem[]; activeId: string | null; onSelect: (id: string) => void; onClose?: (id: string) => void; "aria-label": string }
+```
+
+### ListRow
+
+![ListRow](components/img/ListRow.png)
+
+One selectable row in a dense list: a file in the tree, a changed file, a commit (T-064).
+
+- 28px full-width button: a `lead` slot (status letter, chevron, icon), the label (12px, or Geist Mono with `mono`), muted secondary text in the children, and a `trail` slot pushed right (counts, badges).
+- Hover lifts to `surface-raised`. `selected` keeps `surface-raised` and adds a 2px `accent` left border, so selection never relies on the fill alone.
+- `indent` steps 12px per level for trees; tree folders pass `aria-expanded`.
+- Status letters (A, M, D, R, ?) use `success`, `warning`, `danger` and `text-muted` with the letter itself, never colour alone.
+
+#### Props
+```ts
+type ListRowProps = { selected?: boolean; indent?: number; lead?: ReactNode; trail?: ReactNode; title?: string; mono?: boolean; onClick?: () => void; onDoubleClick?: () => void; "aria-expanded"?: boolean; children: ReactNode }
+```
+
 ## Feedback
 
 ### Dialog

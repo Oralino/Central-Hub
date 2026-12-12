@@ -3,6 +3,7 @@
 //! and `chats` (sidebar import of other tools' chats, T-009, continued from the hub in
 //! T-010 through the Claude Code and Antigravity CLI adapters) have code so far.
 
+pub mod artifacts;
 pub mod chats;
 pub mod extensions;
 pub mod harness;
@@ -40,6 +41,8 @@ pub fn run() {
                 data_dir.clone(),
             ));
             app.manage(store::StoreState::new(data_dir.clone()));
+            app.manage(artifacts::ArtifactsState::new(&data_dir));
+            app.manage(artifacts::terminal::TerminalState::default());
             // Strata models the hub starts (T-038): stop what a crash left running, then
             // watch the idle time.
             app.manage(providers::strata_runtime::StrataRuntime::new(
@@ -114,6 +117,19 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            artifacts::artifact_tree,
+            artifacts::artifact_read_file,
+            artifacts::artifact_write_file,
+            artifacts::artifact_diff,
+            artifacts::artifact_revert_hunk,
+            artifacts::artifact_reapply_hunk,
+            artifacts::artifact_git_log,
+            artifacts::artifact_commit,
+            artifacts::artifact_commit_diff,
+            artifacts::artifact_download,
+            artifacts::artifact_open_external,
+            artifacts::terminal::artifact_terminal_run,
+            artifacts::terminal::artifact_terminal_stop,
             extensions::list_extensions,
             extensions::get_mcp_form,
             extensions::plan_change,

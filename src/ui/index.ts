@@ -7,6 +7,8 @@ export { Field, FormField, inputClass, textareaClass, type FieldControlProps, ty
 export { Callout } from "./Callout";
 export { Checkbox, Switch, Toggle } from "./Switch";
 export { Segmented } from "./Segmented";
+export { TabStrip, type TabItem } from "./TabStrip";
+export { ListRow } from "./ListRow";
 export { Chip } from "./Chip";
 export { Badge, Delta, type Tone } from "./Badge";
 export { StatusDot, STATUS_LABEL, type Status } from "./StatusDot";

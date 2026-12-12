@@ -205,6 +205,8 @@ export default function JobsView({
           <JobMetrics job={activeJob} buckets={buckets} limits={limitConfig} onOpenSettings={onOpenSettings} />
           <JobTimeline job={activeJob} nowMs={now} />
           <TaskBoard
+            repoPath={activeJob.repoPath}
+            jobBranch={activeJob.jobBranch}
             buckets={buckets}
             total={activeJob.tasks.length}
             agentsById={agentsById}

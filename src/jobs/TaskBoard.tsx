@@ -1,18 +1,24 @@
 // The job's task board: Queued, Running, Review and Done columns. Failed tasks sit at the top
-// of Done with a red edge. Clicking a task filters the live log to its agent.
-import { Badge, ProviderMark, SectionHeader, StatusDot, toProvider, type Status } from "../ui";
+// of Done with a red edge. Clicking a task filters the live log to its agent. A task with work
+// on disk offers its changes and files as artifacts (T-064).
+import { Badge, Button, ProviderMark, SectionHeader, StatusDot, toProvider, type Status } from "../ui";
+import { openArtifact } from "../artifacts/store";
 import { providerMeta, type AgentState, type Task } from "./api";
 import type { TaskBuckets } from "./display";
 
 type Column = { title: string; status: Status; tasks: Task[]; empty: string; failed?: Task[] };
 
 export function TaskBoard({
+  repoPath,
+  jobBranch,
   buckets,
   total,
   agentsById,
   filterAgentId,
   onToggleAgent,
 }: {
+  repoPath: string;
+  jobBranch: string;
   buckets: TaskBuckets;
   total: number;
   agentsById: Map<string, AgentState>;
@@ -34,12 +40,22 @@ export function TaskBoard({
       assignee={task.assigneeId ? agentsById.get(task.assigneeId) : undefined}
       highlighted={task.assigneeId !== null && task.assigneeId === filterAgentId}
       onToggleAgent={onToggleAgent}
+      repoPath={repoPath}
+      jobBranch={jobBranch}
     />
   );
 
   return (
     <section className="flex shrink-0 flex-col gap-3" aria-label="Task board">
-      <SectionHeader title="Task board" meta={`${total} tasks`} />
+      <SectionHeader
+        title="Task board"
+        meta={`${total} tasks`}
+        action={
+          <Button size="sm" variant="ghost" icon="branch" onClick={() => openArtifact({ kind: "git", root: repoPath })}>
+            History
+          </Button>
+        }
+      />
       <div className="grid grid-cols-4 gap-3">
         {columns.map((col) => {
           const failed = col.failed ?? [];
@@ -80,45 +96,75 @@ function TaskCard({
   assignee,
   highlighted,
   onToggleAgent,
+  repoPath,
+  jobBranch,
 }: {
   task: Task;
   variant?: "done" | "failed";
   assignee?: AgentState;
   highlighted: boolean;
   onToggleAgent: (agentId: string) => void;
+  repoPath: string;
+  jobBranch: string;
 }) {
   const provider = toProvider(assignee?.provider ?? "");
   const billed = providerMeta(assignee?.provider ?? "").billed;
   const note = task.reviewNote || task.summary;
   const edge = variant === "failed" ? "border-danger" : highlighted ? "border-accent" : "border-line";
 
+  // A merged task's work is its merge commit on the job branch; an unmerged one is in its worktree.
+  const changes = task.mergedCommit
+    ? () => openArtifact({ kind: "diff", root: repoPath, commit: task.mergedCommit!, label: `${task.id} · merged` })
+    : task.worktreePath
+      ? () => openArtifact({ kind: "diff", root: task.worktreePath!, base: jobBranch, label: `Changes · ${task.id}` })
+      : null;
+
   return (
-    <button
-      type="button"
-      onClick={() => task.assigneeId && onToggleAgent(task.assigneeId)}
-      title={note || task.description || task.title}
-      className={`w-full rounded-md border bg-surface-sunk px-3 py-2.5 text-left transition-colors hover:border-line-strong dark:bg-surface-raised ${edge}`}
-    >
-      <div className={`text-[13px] leading-snug ${variant === "done" ? "text-text-tertiary" : "text-text"}`}>
-        <span className="mr-1.5 font-mono text-[11px] text-text-muted">{task.id}</span>
-        {task.title}
-      </div>
-      {variant === "failed" && note && <div className="mt-1 truncate text-[11px] text-danger">{note}</div>}
-      <div className="mt-2 flex items-center justify-between gap-1.5">
-        <span className="flex min-w-0 items-center gap-1.5 text-[12px] text-text-tertiary">
-          {provider && <ProviderMark provider={provider} size="sm" />}
-          <span className="truncate">
-            {task.assigneeRole || assignee?.role || "Unassigned"}
-            {billed ? " · API $" : ""}
+    <div className="flex flex-col gap-1">
+      <button
+        type="button"
+        onClick={() => task.assigneeId && onToggleAgent(task.assigneeId)}
+        title={note || task.description || task.title}
+        className={`w-full rounded-md border bg-surface-sunk px-3 py-2.5 text-left transition-colors hover:border-line-strong dark:bg-surface-raised ${edge}`}
+      >
+        <div className={`text-[13px] leading-snug ${variant === "done" ? "text-text-tertiary" : "text-text"}`}>
+          <span className="mr-1.5 font-mono text-[11px] text-text-muted">{task.id}</span>
+          {task.title}
+        </div>
+        {variant === "failed" && note && <div className="mt-1 truncate text-[11px] text-danger">{note}</div>}
+        <div className="mt-2 flex items-center justify-between gap-1.5">
+          <span className="flex min-w-0 items-center gap-1.5 text-[12px] text-text-tertiary">
+            {provider && <ProviderMark provider={provider} size="sm" />}
+            <span className="truncate">
+              {task.assigneeRole || assignee?.role || "Unassigned"}
+              {billed ? " · API $" : ""}
+            </span>
           </span>
-        </span>
-        {variant === "failed" && <StatusDot status="failed" label />}
-        {variant === "done" && (
-          <span className="shrink-0 font-mono text-[11px] text-text-muted">
-            {task.mergedCommit ? "merged" : "done"}
-          </span>
-        )}
-      </div>
-    </button>
+          {variant === "failed" && <StatusDot status="failed" label />}
+          {variant === "done" && (
+            <span className="shrink-0 font-mono text-[11px] text-text-muted">
+              {task.mergedCommit ? "merged" : "done"}
+            </span>
+          )}
+        </div>
+      </button>
+      {changes && (
+        <div className="flex gap-1">
+          <Button size="sm" variant="ghost" icon="diff" onClick={changes}>
+            Changes
+          </Button>
+          {task.worktreePath && !task.mergedCommit && (
+            <Button
+              size="sm"
+              variant="ghost"
+              icon="folder"
+              onClick={() => openArtifact({ kind: "tree", root: task.worktreePath! })}
+            >
+              Files
+            </Button>
+          )}
+        </div>
+      )}
+    </div>
   );
 }
