@@ -1,8 +1,8 @@
 # T-040: Shaping relay so Claude Code tools work on Ollama models
 
 - **Type:** feature
-- **Status:** in progress
-- **Opened:** 2026-12-11 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-11 · **Closed:** 2026-12-11
 - **GitHub Issue:** -
 
 ## Summary
@@ -32,7 +32,7 @@ Claude Code pointed straight at Ollama (T-034) fails on Qwen models. The chat te
   - Build-job workers on Ollama go through `apply` as well, so they use the relay too.
 
 ## Changes
-- Branch `feat/T-040-ollama-relay`.
+- Branch `feat/T-040-ollama-relay`, PR #27 (https://github.com/Oralino/Central-Hub/pull/27), merged as `b3e491d`. Commits: `68fa704` feat: shaping relay so Claude Code tools work on Ollama models (T-040); `cfa9c59` docs: add the Engine picker screenshot for T-040 (T-040).
 - `src-tauri/src/providers/ollama_relay.rs` (new): `Relay`, `endpoint`, `shape`, and 9 tests:
   - shaping on a body shaped like Claude Code's;
   - refusals, and a bad token refused before the body is read;
