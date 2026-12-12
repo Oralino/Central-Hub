@@ -43,6 +43,19 @@ pub fn new_command(
     build(program, format!("--model={model}"), cwd, prompt, mode)
 }
 
+/// Formats a single user turn as Antigravity stream-json stdin input.
+/// Called by `build` for CLI chat/worker commands and by `orchestrator::driver` for orchestrators.
+pub fn user_turn_stdin(prompt: &str) -> Vec<u8> {
+    let mut stdin = json!({
+        "event": "user",
+        "message": { "role": "user", "content": prompt },
+    })
+    .to_string()
+    .into_bytes();
+    stdin.push(b'\n');
+    stdin
+}
+
 fn build(
     program: PathBuf,
     first: String,
@@ -62,18 +75,11 @@ fn build(
         PermissionMode::FullAccess => args.push("--dangerously-skip-permissions".into()),
     }
     args.push("-p=".into());
-    let mut stdin = json!({
-        "event": "user",
-        "message": { "role": "user", "content": prompt },
-    })
-    .to_string()
-    .into_bytes();
-    stdin.push(b'\n');
     CliCommand {
         program,
         args: args.into_iter().map(Into::into).collect(),
         cwd,
-        stdin,
+        stdin: user_turn_stdin(prompt),
         env_remove: Vec::new(),
         env: Vec::new(),
     }

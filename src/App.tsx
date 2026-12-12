@@ -46,6 +46,7 @@ function rosterToOption(r: RosterPreset): RosterPresetOption {
     name: r.name,
     orchestratorProvider: lead?.provider,
     orchestratorModel: lead?.model,
+    orchestratorEffort: lead?.effort ?? undefined,
     workers,
   };
 }

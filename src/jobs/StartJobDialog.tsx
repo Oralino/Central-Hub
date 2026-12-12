@@ -9,6 +9,7 @@ export interface RosterPresetOption {
   name: string;
   orchestratorProvider?: string;
   orchestratorModel?: string;
+  orchestratorEffort?: string;
   workers: WorkerSpec[];
 }
 
@@ -215,6 +216,7 @@ export default function StartJobDialog({
         rosterName: selectedPreset.name,
         orchestratorProvider: selectedPreset.orchestratorProvider,
         orchestratorModel: selectedPreset.orchestratorModel,
+        orchestratorEffort: selectedPreset.orchestratorEffort,
         workers: selectedPreset.workers,
         chatId: chatId ?? undefined,
         autoRun: true,

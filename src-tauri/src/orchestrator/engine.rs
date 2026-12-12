@@ -468,6 +468,12 @@ impl OrchestratorState {
 
             if let (Some(orch_provider), Some(launcher)) = (custom_provider, orch_launcher) {
                 let orch_model = job.orchestrator_model.clone();
+                let orch_effort = request
+                    .orchestrator_effort
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|e| !e.is_empty())
+                    .map(str::to_string);
                 let repo_root = PathBuf::from(&job.repo_path);
                 let branch = job.job_branch.clone();
                 let rt_dir = handle.runtime_dir.clone();
@@ -476,7 +482,7 @@ impl OrchestratorState {
                         job_id: driver_job_id,
                         provider: orch_provider,
                         model: orch_model,
-                        effort: None,
+                        effort: orch_effort,
                         goal,
                         repo_path: repo_root,
                         job_branch: branch,
