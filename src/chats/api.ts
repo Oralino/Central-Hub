@@ -79,16 +79,28 @@ export interface DeletePreview {
   reason?: string | null;
 }
 
-/** Copies the index's `via` tags onto the Claude Code chats they belong to. */
+/** Copies the index's `via` tags onto the chats they belong to, and files Claude Code chats that run
+ * on a Local · API model under Hub in the sidebar: they are the hub's chats, whatever tools they use.
+ * The chats keep tool "claudeCode", so opening, archiving and deleting still go to Claude Code's files. */
 export function withVia(index: ChatIndex): ChatIndex {
   const tag = (c: ChatSummary): ChatSummary =>
     (c.tool === "claudeCode" || c.tool === "hub") && index.via?.[c.id] ? { ...c, via: index.via[c.id] } : c;
+  const regroup = (groups: ToolGroup[]): ToolGroup[] => {
+    const tagged = groups.map((g) => ({ ...g, chats: g.chats.map(tag) }));
+    const moved = tagged.flatMap((g) => (g.tool === "claudeCode" ? g.chats.filter((c) => c.via) : []));
+    if (moved.length === 0) return tagged;
+    const out = tagged
+      .map((g) => (g.tool === "claudeCode" ? { ...g, chats: g.chats.filter((c) => !c.via) } : g))
+      .filter((g) => g.chats.length > 0 || g.tool === "hub");
+    const hub = out.find((g) => g.tool === "hub");
+    const byNewest = (a: ChatSummary, b: ChatSummary) => b.updatedMs - a.updatedMs;
+    if (hub) hub.chats = [...hub.chats, ...moved].sort(byNewest);
+    else out.push({ tool: "hub", chats: moved.sort(byNewest) });
+    return out;
+  };
   return {
     ...index,
-    folders: index.folders.map((f) => ({
-      ...f,
-      tools: f.tools.map((g) => ({ ...g, chats: g.chats.map(tag) })),
-    })),
+    folders: index.folders.map((f) => ({ ...f, tools: regroup(f.tools) })),
     loose: index.loose.map(tag),
   };
 }
