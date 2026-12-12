@@ -6,13 +6,16 @@ import { useEffect, useRef, useState } from "react";
 import { Button, Icon, Menu, MenuButton, MenuItem } from "../ui";
 import type { LiveItem } from "../chats/liveRuns";
 import {
+  FILE_ICON,
   baseName,
+  fileKind,
   isComponentFile,
   isDevServerCommand,
   isEditTool,
   isShellTool,
   notifyFilesChanged,
   openArtifact,
+  openFile,
   pushAgentCommand,
   setCommentSink,
   toRelative,
@@ -237,10 +240,10 @@ function EditedCard({ folder, files, shown }: { folder: string; files: string[];
             key={p}
             size="sm"
             variant="ghost"
-            icon="code"
+            icon={FILE_ICON[fileKind(p)]}
             title={p}
             className="font-mono"
-            onClick={() => openArtifact({ kind: "code", root: folder, path: p }, "agent")}
+            onClick={() => openFile(folder, p, "agent")}
           >
             {baseName(p)}
           </Button>

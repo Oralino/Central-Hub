@@ -115,6 +115,50 @@ export type TerminalEvent =
   | { kind: "failed"; runId: string; error: string }
   | { kind: "stopped"; runId: string };
 
+// Data artifacts (T-068, data.rs).
+export interface SqliteColumn {
+  name: string;
+  declType: string;
+  pk: boolean;
+  notNull: boolean;
+  references: string | null;
+}
+
+export interface SqliteTable {
+  name: string;
+  kind: "table" | "view";
+  rows: number | null;
+  columns: SqliteColumn[];
+}
+
+export interface SqliteSchema {
+  sqliteVersion: string;
+  size: number;
+  tables: SqliteTable[];
+}
+
+export type Cell = string | number | boolean | null;
+
+export interface QueryResult {
+  columns: string[];
+  rows: Cell[][];
+  truncated: boolean;
+  ms: number;
+}
+
+export interface Sheet {
+  name: string;
+  rows: Cell[][];
+  /** `[row, col, "=SUM(B2:B3)"]`. */
+  formulas: [number, number, string][];
+  truncated: boolean;
+}
+
+export interface Workbook {
+  sheets: Sheet[];
+  size: number;
+}
+
 export const artifactsApi = {
   tree: (root: string) => invoke<TreeListing>("artifact_tree", { root }),
   readFile: (root: string, path: string) => invoke<FileContent>("artifact_read_file", { root, path }),
@@ -160,4 +204,9 @@ export const artifactsApi = {
   /** Dev servers answering on this PC now, as `http://localhost:<port>`. */
   previewPorts: () => invoke<string[]>("artifact_preview_ports"),
   sandboxUrl: () => invoke<string>("artifact_sandbox_url"),
+  // Data artifacts (T-068, data.rs). The database is opened read-only for every call.
+  sqliteSchema: (root: string, path: string) => invoke<SqliteSchema>("artifact_sqlite_schema", { root, path }),
+  sqliteQuery: (root: string, path: string, sql: string) =>
+    invoke<QueryResult>("artifact_sqlite_query", { root, path, sql }),
+  readWorkbook: (root: string, path: string) => invoke<Workbook>("artifact_read_workbook", { root, path }),
 };

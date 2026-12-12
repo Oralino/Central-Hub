@@ -1,8 +1,12 @@
 // Stand-in for the artifact commands so `npm run dev` in a plain browser shows the panel
 // with a small sample repository (sample data only). Chosen by client.ts when
 // __TAURI_INTERNALS__ is absent. Every folder serves the same sample files.
-import { WEB_FILES } from "./devMockWeb";
+import { DATA_BINARY, DATA_FILES } from "./devMockData";
+import { WEB_FILES as WEB_ONLY } from "./devMockWeb";
 import type { CommitDetail, DiffResult, FileContent, GitLog, TerminalEvent, TreeListing } from "./api";
+
+/** Sample files outside the sample repo's history: web (T-066) and data (T-068) artifacts. */
+const WEB_FILES: Record<string, string> = { ...WEB_ONLY, ...DATA_FILES };
 
 const pause = <T>(v: T, ms = 90) => new Promise<T>((r) => setTimeout(() => r(v), ms));
 const now = Date.now();
@@ -179,14 +183,16 @@ delete work["src/old_worker.rs"];
 const mtimes: Record<string, number> = {};
 
 function status(path: string): string | null {
-  if (path in WEB_FILES) return null;
+  if (path in WEB_FILES || DATA_BINARY.includes(path)) return null;
   if (!(path in head)) return "??";
   if (!(path in work)) return " D";
   return head[path] === work[path] ? null : " M";
 }
 
 export const tree = (root: string): Promise<TreeListing> => {
-  const paths = [...new Set([...Object.keys(head), ...Object.keys(work), ...Object.keys(WEB_FILES)])].sort();
+  const paths = [
+    ...new Set([...Object.keys(head), ...Object.keys(work), ...Object.keys(WEB_FILES), ...DATA_BINARY]),
+  ].sort();
   return pause({
     root,
     isRepo: true,
@@ -197,6 +203,8 @@ export const tree = (root: string): Promise<TreeListing> => {
 };
 
 export const readFile = (_root: string, path: string): Promise<FileContent> => {
+  if (DATA_BINARY.includes(path))
+    return pause({ path, text: null, binary: true, tooLarge: false, size: 4_400_000, modifiedMs: now - 4 * min });
   const text = work[path] ?? WEB_FILES[path];
   if (text === undefined) return Promise.reject(`${path} doesn't exist any more.`);
   return pause({
@@ -417,3 +425,4 @@ export const browserAgentPause = () => pause(undefined);
 export const onBrowserAgent = () => Promise.resolve(() => {});
 export const browserCapture = () => pause("");
 export const onBrowserDownload = () => Promise.resolve(() => {});
+export { readWorkbook, sqliteQuery, sqliteSchema } from "./devMockData";

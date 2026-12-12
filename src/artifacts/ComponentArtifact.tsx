@@ -5,12 +5,20 @@
 // Sucrase, bundled by vite.config.ts). It re-renders when the agent edits any of them.
 // Presets come from an exported `previews` object (name -> props) in the file.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { EditorState, RangeSetBuilder, StateEffect, StateField } from "@codemirror/state";
-import { Decoration, EditorView, lineNumbers, type DecorationSet } from "@codemirror/view";
+import { EditorState, StateEffect } from "@codemirror/state";
+import { EditorView, lineNumbers } from "@codemirror/view";
 import runtime from "virtual:sandbox-runtime";
 import { Badge, Button, EmptyState, Icon, Menu, MenuButton, MenuItem, Segmented, Spinner, textareaClass } from "../ui";
 import { api } from "./client";
-import { hubHighlight, hubTheme, languageFor } from "./codemirror";
+import {
+  changedField,
+  changedLines,
+  changedTheme,
+  hubHighlight,
+  hubTheme,
+  languageFor,
+  setChanged,
+} from "./codemirror";
 import { BodyState, SubHeader, VersionPicker, useArtifactExport } from "./parts";
 import { addVersion, baseName, refreshArtifact, takePendingSource, type ArtifactSpec } from "./store";
 import type { BodyProps } from "./ArtifactPanel";
@@ -96,38 +104,6 @@ async function tailwindSetup(root: string): Promise<{ on: boolean; css: [string,
     }
   }
   return { on: true, css: null };
-}
-
-// Lines that changed since the previous version are tinted, as in the mockup.
-const setChanged = StateEffect.define<number[]>();
-const changedField = StateField.define<DecorationSet>({
-  create: () => Decoration.none,
-  update(value, tr) {
-    for (const e of tr.effects)
-      if (e.is(setChanged)) {
-        const b = new RangeSetBuilder<Decoration>();
-        for (const n of e.value)
-          if (n >= 1 && n <= tr.state.doc.lines) b.add(tr.state.doc.line(n).from, tr.state.doc.line(n).from, CHANGED);
-        return b.finish();
-      }
-    return value.map(tr.changes);
-  },
-  provide: (f) => EditorView.decorations.from(f),
-});
-const CHANGED = Decoration.line({ class: "cm-hub-changed" });
-const changedTheme = EditorView.theme({ ".cm-hub-changed": { backgroundColor: "var(--success-tint)" } });
-
-function changedLines(before: string | undefined, after: string): number[] {
-  if (before === undefined) return [];
-  const old = new Map<string, number>();
-  for (const l of before.split("\n")) old.set(l, (old.get(l) ?? 0) + 1);
-  const out: number[] = [];
-  after.split("\n").forEach((l, i) => {
-    const n = old.get(l) ?? 0;
-    if (n > 0) old.set(l, n - 1);
-    else out.push(i + 1);
-  });
-  return out;
 }
 
 export default function ComponentArtifact({ artifact, active }: BodyProps) {

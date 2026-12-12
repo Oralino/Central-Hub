@@ -4,8 +4,18 @@
 // artifact body are lazy chunks that mount only while their tab is open, and closing a tab
 // drops its versions (owner, 2026-12-12: no RAM for artifacts nobody is looking at).
 import { useSyncExternalStore } from "react";
+import type { IconName } from "../ui";
 
-export type ArtifactKind = "code" | "diff" | "tree" | "terminal" | "git" | "component" | "browser";
+/** Data artifacts (T-068): one file each, chosen by its extension (`fileKind`). */
+export type FileArtifactKind = "data" | "sqlite" | "sheet" | "diagram";
+
+export type ArtifactKind = "code" | "diff" | "tree" | "terminal" | "git" | "component" | "browser" | FileArtifactKind;
+
+export interface FileSpec {
+  kind: FileArtifactKind;
+  root: string;
+  path: string;
+}
 
 export type ArtifactSpec =
   /** One file in `root`, viewed and edited. */
@@ -19,7 +29,9 @@ export type ArtifactSpec =
   | { kind: "component"; root: string; path: string; exportName?: string }
   /** The web browser (T-067, T-066): one per app, not tied to a folder (`root` is empty). `startedBy`
    * says who started a dev server it was opened for. */
-  | { kind: "browser"; root: string; url?: string; startedBy?: string };
+  | { kind: "browser"; root: string; url?: string; startedBy?: string }
+  /** JSON/YAML tree, a SQLite database, a spreadsheet or a Mermaid diagram (T-068). */
+  | FileSpec;
 
 export type VersionSource = "opened" | "agent" | "owner" | "refresh";
 
@@ -84,6 +96,11 @@ export function artifactId(spec: ArtifactSpec): string {
       return `component:${root}:${spec.path}`;
     case "browser":
       return "browser";
+    case "data":
+    case "sqlite":
+    case "sheet":
+    case "diagram":
+      return `${spec.kind}:${root}:${spec.path}`;
     default:
       return `${spec.kind}:${root}`;
   }
@@ -104,10 +121,44 @@ export function artifactTitle(spec: ArtifactSpec): string {
     case "git":
       return `Git · ${baseName(spec.root)}`;
     case "component":
+    case "data":
+    case "sqlite":
+    case "sheet":
+    case "diagram":
       return baseName(spec.path);
     case "browser":
       return "Browser";
   }
+}
+
+/**
+ * The artifact that shows a file best (T-068): JSON and YAML as a tree, SQLite databases,
+ * spreadsheets and Mermaid diagrams in their own views; everything else in the code editor.
+ */
+export function fileKind(path: string): "code" | FileArtifactKind {
+  const ext = path.toLowerCase().split(".").pop() ?? "";
+  if (["json", "geojson", "yaml", "yml"].includes(ext)) return "data";
+  if (["db", "sqlite", "sqlite3", "db3"].includes(ext)) return "sqlite";
+  if (["csv", "tsv", "xlsx", "xlsm", "xls", "ods"].includes(ext)) return "sheet";
+  if (["mmd", "mermaid"].includes(ext)) return "diagram";
+  return "code";
+}
+
+/** Icon of the artifact a file opens in (T-068). */
+export const FILE_ICON: Record<"code" | FileArtifactKind, IconName> = {
+  code: "code",
+  data: "braces",
+  sqlite: "database",
+  sheet: "table",
+  diagram: "diagram",
+};
+
+/** Opens a file in the artifact `fileKind` picks for it. */
+export function openFile(root: string, path: string, openedBy: "agent" | "owner" = "owner", line?: number) {
+  const kind = fileKind(path);
+  return kind === "code"
+    ? openArtifact({ kind: "code", root, path, line }, openedBy)
+    : openArtifact({ kind, root, path }, openedBy);
 }
 
 /** `localhost:5173` from a URL. */
@@ -183,7 +234,7 @@ export function notifyFilesChanged(root: string, paths: string[] | null, source:
     // Terminals and the browser don't reload: the page has its own hot reload.
     if (a.spec.kind === "terminal" || a.spec.kind === "browser") return a;
     if (
-      a.spec.kind === "code" &&
+      ["code", "data", "sqlite", "sheet", "diagram"].includes(a.spec.kind) &&
       paths &&
       !paths.some((p) => samePath(p, a.spec.root, (a.spec as { path: string }).path))
     )
