@@ -4,6 +4,7 @@
 
 pub mod driver;
 pub mod engine;
+pub mod history;
 pub mod hub_mcp;
 pub mod launchers;
 pub mod mcp;
