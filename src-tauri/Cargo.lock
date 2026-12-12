@@ -447,6 +447,7 @@ name = "central-hub"
 version = "0.1.3"
 dependencies = [
  "calamine",
+ "quick-xml",
  "rusqlite",
  "rust_xlsxwriter",
  "serde",
@@ -462,6 +463,7 @@ dependencies = [
  "windows",
  "windows-core",
  "windows-sys 0.61.2",
+ "zip",
 ]
 
 [[package]]

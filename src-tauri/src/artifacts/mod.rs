@@ -12,6 +12,9 @@ mod data_tests;
 pub mod preview;
 #[cfg(test)]
 mod preview_tests;
+pub mod slides;
+#[cfg(test)]
+mod slides_tests;
 pub mod terminal;
 #[cfg(test)]
 mod tests;
