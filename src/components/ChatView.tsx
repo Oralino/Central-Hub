@@ -79,6 +79,7 @@ import {
   MenuSeparator,
   ProviderMark,
   Segmented,
+  Spinner,
   useMenuClose,
   type IconName,
 } from "../ui";
@@ -1057,6 +1058,7 @@ export default function ChatView({
             {note}
           </p>
         )}
+        {live.run && <WorkingIndicator startedAt={live.run.startedAt} />}
         {transcript && !transcript.canContinue && transcript.tool === "antigravity" ? (
           <div
             className="flex items-center gap-3 rounded-xl border border-line-strong bg-surface-card px-4 py-3 text-text-tertiary"
@@ -1433,6 +1435,25 @@ function RunningTimer({ startedAt }: { startedAt: number }) {
         Running {Math.floor(s / 60)}:{String(s % 60).padStart(2, "0")}
       </Badge>
     </span>
+  );
+}
+
+/** Spinner, "Working…" and elapsed time above the composer while a reply runs. */
+function WorkingIndicator({ startedAt }: { startedAt: number }) {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
+  const s = Math.max(0, Math.floor((now - startedAt) / 1000));
+  return (
+    <p className="flex items-center gap-2 pb-1.5 text-[12px] text-text-muted" role="status">
+      <Spinner />
+      <span>Working…</span>
+      <span className="font-mono text-[11px] tabular-nums">
+        {Math.floor(s / 60)}:{String(s % 60).padStart(2, "0")}
+      </span>
+    </p>
   );
 }
 
