@@ -21,6 +21,18 @@ pub struct ChatSummary {
     /// Hub thread id when this chat is part of a switched-model thread (T-046).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub thread: Option<String>,
+    /// Sidebar group for a switched thread: the tool its first segment started in, so a chat
+    /// stays where it began after a model switch. Set by `threads::fold_threads`; `None` means
+    /// group by `tool`. Read by `ChatSummary::group` (used by `build_index`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub group_tool: Option<Tool>,
+}
+
+impl ChatSummary {
+    /// The tool row this chat is listed under in the sidebar.
+    pub fn group(&self) -> Tool {
+        self.group_tool.unwrap_or(self.tool)
+    }
 }
 
 /// One tool's chats inside a folder, newest first.

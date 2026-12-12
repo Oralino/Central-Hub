@@ -80,6 +80,7 @@ fn read_db_mode(path: &Path, archived_only: bool) -> Result<(Vec<ChatSummary>, u
             folder: first_workspace(&uris),
             updated_ms: parse_time(&time).unwrap_or(0),
             thread: None,
+            group_tool: None,
         });
     }
     Ok((out, bad))
