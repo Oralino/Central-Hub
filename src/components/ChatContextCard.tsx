@@ -1,6 +1,6 @@
 import type { ChatContextInfo } from "../chats/api";
 import { formatTokens } from "../lib/format";
-import { Badge, Button, Card, Dialog, Meter } from "../ui";
+import { Badge, Button, Dialog, Disclosure, Meter, Menu, MenuItem } from "../ui";
 
 export interface ChatContextPanelState {
   info: ChatContextInfo;
@@ -91,9 +91,66 @@ export function ChatContextBody({ info }: { info: ChatContextInfo }) {
   );
 }
 
+/** The 16px ring on the closed Context row: the share of the window used, in text ink, warning
+ * from 75% and danger from 90% (the same steps as the percentage beside it). */
+function MiniRing({ pct }: { pct: number }) {
+  const r = 6;
+  const c = 2 * Math.PI * r;
+  const tone = pct >= 90 ? "stroke-danger" : pct >= 75 ? "stroke-warning" : "stroke-text-secondary";
+  return (
+    <svg width={16} height={16} viewBox="0 0 16 16" className="-rotate-90" aria-hidden="true">
+      <circle cx={8} cy={8} r={r} fill="none" strokeWidth={2.5} className="stroke-surface-raised" />
+      <circle
+        cx={8}
+        cy={8}
+        r={r}
+        fill="none"
+        strokeWidth={2.5}
+        strokeDasharray={`${(c * Math.min(100, pct)) / 100} ${c}`}
+        className={tone}
+      />
+    </svg>
+  );
+}
+
+/** The open Context row's short body (owner mockup, T-053): tokens used of the window, the
+ * meter and a one-line breakdown. The composer's dialog keeps the full ChatContextBody. */
+function PanelContextBody({ info }: { info: ChatContextInfo }) {
+  const approx = info.exact ? "" : "~";
+  // Mockup order: System, Tools, Messages. The hub reads one figure for everything that isn't a
+  // message (system prompt and tools together), so System and Tools share one entry.
+  const parts = [
+    info.systemTokens > 0 && `System and tools ${formatTokens(info.systemTokens)}`,
+    `Messages ${formatTokens(info.messagesTokens)}`,
+  ].filter(Boolean);
+  return (
+    <>
+      <span className="text-[12px] text-text-muted tabular-nums">
+        {approx}
+        {formatTokens(info.usedTokens)} / {formatTokens(info.windowTokens)} tokens
+      </span>
+      <Meter
+        value={info.usedTokens}
+        max={info.windowTokens}
+        warnAt={75}
+        dangerAt={90}
+        ariaLabel="Context window used"
+      />
+      <span
+        className="text-[12px] text-text-muted tabular-nums"
+        title={`${info.exact ? "Last turn" : "Estimated"} · ${info.modelLabel}`}
+      >
+        {parts.join(" · ")}
+      </span>
+    </>
+  );
+}
+
 /**
- * Right-hand Context panel card for an open chat (T-046): live token meter, breakdown,
- * detected `HANDOFF.md`, and Reset with handoff / Compact chat / View handoff controls.
+ * Right-hand Context panel row for an open chat (T-046, a Disclosure row since T-053): closed it
+ * shows the share of the window used; open, the live meter, breakdown, detected `HANDOFF.md`,
+ * Reset with handoff, and a "more" menu with Compact chat, View handoff and Refresh. Opens by
+ * itself once usage reaches 75%, where Reset turns primary.
  */
 export function ChatContextCard({
   info,
@@ -115,66 +172,50 @@ export function ChatContextCard({
       : "Start a fresh session on this model seeded with the handoff";
 
   return (
-    <Card role="region" aria-label="Context" className="flex flex-col gap-3 p-4">
-      <div className="flex items-center justify-between gap-2">
-        <h2 className="text-title text-text">Context</h2>
-        <Button
-          variant="ghost"
-          size="sm"
-          iconOnly
-          icon="refresh"
-          busy={refreshing}
-          disabled={refreshing}
-          aria-label="Refresh context"
-          title="Refresh context"
-          onClick={onRefresh}
-        />
-      </div>
+    <Disclosure
+      id="panel.context"
+      title="Context"
+      lead={<MiniRing pct={pct} />}
+      summary={<span className={pctToneClass(pct)}>{Math.round(pct)}%</span>}
+      attention={pct >= 75}
+    >
+      <PanelContextBody info={info} />
 
-      <ChatContextBody info={info} />
-
-      <div className="flex flex-col gap-1.5 pt-0.5">
+      <div className="mt-1 flex gap-1.5">
         <Button
           size="sm"
           variant={pct >= 75 ? "primary" : "secondary"}
           icon="refresh"
-          busy={resetting}
+          busy={resetting || compacting}
           disabled={running || busy || !info.canReset}
           title={resetTitle}
-          className="w-full justify-center"
+          className="flex-1 justify-center"
           onClick={onReset}
         >
-          {resetting ? "Resetting…" : "Reset with handoff"}
+          {resetting ? "Resetting…" : compacting ? "Compacting chat…" : "Reset with handoff"}
         </Button>
-        <div className="flex gap-1.5">
-          {info.canCompact && (
-            <Button
-              size="sm"
-              variant="secondary"
-              icon="collapse"
-              busy={compacting}
-              disabled={running || busy}
-              title={running ? "Wait for the reply to finish" : "Run Claude Code /compact"}
-              className="flex-1 justify-center"
-              onClick={onCompact}
-            >
-              {compacting ? "Compacting chat…" : "Compact chat"}
-            </Button>
+        <Menu
+          label="Context actions"
+          placement="bottom-end"
+          width={184}
+          trigger={(props) => (
+            <Button {...props} variant="ghost" size="sm" iconOnly icon="more" aria-label="More context actions" />
           )}
-          <Button
-            size="sm"
-            variant="ghost"
-            icon="file"
-            disabled={!info.handoffText}
-            title={info.handoffFile ? `Preview ${info.handoffFile}` : "Preview handoff brief"}
-            className="flex-1 justify-center"
-            onClick={onViewHandoff}
-          >
+        >
+          {info.canCompact && (
+            <MenuItem icon="collapse" disabled={running || busy} onSelect={onCompact}>
+              Compact chat
+            </MenuItem>
+          )}
+          <MenuItem icon="file" disabled={!info.handoffText} onSelect={onViewHandoff}>
             View handoff
-          </Button>
-        </div>
+          </MenuItem>
+          <MenuItem icon="refresh" disabled={refreshing} onSelect={onRefresh}>
+            {refreshing ? "Refreshing…" : "Refresh"}
+          </MenuItem>
+        </Menu>
       </div>
-    </Card>
+    </Disclosure>
   );
 }
 

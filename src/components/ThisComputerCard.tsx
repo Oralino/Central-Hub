@@ -11,7 +11,7 @@ import {
   unloadOtherLocalModels,
   useOllamaPhase,
 } from "../system/localLoad";
-import { Card, Meter, Toggle, useToast } from "../ui";
+import { Button, Disclosure, Meter, StatusDot, useToast } from "../ui";
 
 /** A model that runs on this PC, picked in the new-chat picker or behind an open chat. */
 export interface LocalModel {
@@ -35,54 +35,55 @@ const gb = (mb: number) => (mb / 1024).toFixed(1);
  * "This computer" (T-039, owner mockup brain/work/tickets/open/T-038-039-shots): graphics memory
  * and RAM free right now, and what the picked local model needs. Rendered by App at the top of
  * the context panel. Polls `system_memory` every 2 s, only while the window is visible and the
- * panel is shown (it's hidden below 1200px), so it costs nothing otherwise.
+ * panel is shown (it's hidden below 1200px), so it costs nothing otherwise. Since T-053 it is a
+ * Disclosure row: closed, it names the model and its load state; a model that may not fit opens
+ * the row by itself, where the need sentence explains.
  */
 export function ThisComputerCard({ local }: { local: LocalModel }) {
   const { memory, failed } = useMemoryWhileShown();
   const need = useModelNeed(local);
+  // Read here, not in LoadSwitch, so the closed row can show it too (T-053).
+  const loadState = useLoadedState(local);
+  const ollamaPhase = useOllamaPhase(local.source === "ollama" ? local.model : "");
   const gpuTotal = memory?.gpus.reduce((s, g) => s + g.totalMb, 0) ?? 0;
   const gpuFree = memory?.gpus.reduce((s, g) => s + g.freeMb, 0) ?? 0;
-  const gpuNames = memory?.gpus.map((g) => g.name).join(" + ");
+  const fit = memory ? fitOf(need, memory.gpus.length > 0 ? gpuFree : null, memory.ramFreeMb) : null;
   return (
-    <Card role="region" className="flex flex-col gap-3 p-4" aria-label="This computer">
-      <div className="flex flex-col gap-1">
-        <div className="flex items-center gap-2">
-          <h2 className="flex-1 text-title whitespace-nowrap text-text">This computer</h2>
-          <LoadSwitch local={local} />
-        </div>
+    <Disclosure
+      id="panel.this-computer"
+      title="This computer"
+      icon="cpu"
+      stacked
+      summary={
+        <span className="font-mono" title={local.model}>
+          {local.model}
+        </span>
+      }
+      status={<LoadStatus local={local} state={loadState} ollamaPhase={ollamaPhase} />}
+      attention={fit?.tight ?? false}
+    >
+      {memory === null ? (
         <p className="text-[12px] text-text-tertiary">
-          {memory === null
-            ? failed
-              ? "Couldn't read this computer's memory. Retrying."
-              : "Reading memory…"
-            : [
-                gpuNames && `${gpuNames} · ${gb(gpuTotal)} GB graphics memory`,
-                memory.ramTotalMb > 0 && `${gb(memory.ramTotalMb)} GB RAM`,
-              ]
-                .filter(Boolean)
-                .join(" · ")}
+          {failed ? "Couldn't read this computer's memory. Retrying." : "Reading memory…"}
         </p>
-      </div>
-      {memory && (
+      ) : (
         <>
-          <p className="text-[12px] text-text-muted">Free right now</p>
-          {memory.gpus.length > 0 ? (
-            <FreeRow label="Graphics memory" freeMb={gpuFree} totalMb={gpuTotal} />
-          ) : (
-            <p className="text-[12px] text-text-secondary">{memory.gpuNote}</p>
-          )}
-          {memory.ramTotalMb > 0 && <FreeRow label="RAM" freeMb={memory.ramFreeMb} totalMb={memory.ramTotalMb} />}
-          <div className="h-px bg-line" aria-hidden="true" />
           <NeedLine
             model={local.model}
             need={need}
             gpuFreeMb={memory.gpus.length > 0 ? gpuFree : null}
             ramFreeMb={memory.ramFreeMb}
           />
-          <p className="text-[11px] text-text-muted">Updates every 2 s while shown</p>
+          {memory.gpus.length > 0 ? (
+            <UsageRow label="Graphics memory" freeMb={gpuFree} totalMb={gpuTotal} />
+          ) : (
+            <p className="text-[12px] text-text-secondary">{memory.gpuNote}</p>
+          )}
+          {memory.ramTotalMb > 0 && <UsageRow label="RAM" freeMb={memory.ramFreeMb} totalMb={memory.ramTotalMb} />}
         </>
       )}
-    </Card>
+      <LoadSwitch local={local} state={loadState} ollamaPhase={ollamaPhase} />
+    </Disclosure>
   );
 }
 
@@ -91,17 +92,45 @@ const clock = (ms: number) => {
   return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`;
 };
 
+type LoadState = ReturnType<typeof useLoadedState>;
+type OllamaPhase = ReturnType<typeof useOllamaPhase>;
+
+/** The load state on the closed row (T-053): a dot before the chevron, green when loaded,
+ * pulsing blue while it changes, hollow when not loaded. Nothing until the first reading. */
+function LoadStatus({ local, state, ollamaPhase }: { local: LocalModel; state: LoadState; ollamaPhase: OllamaPhase }) {
+  const run = state.strataRun;
+  const busy =
+    local.source === "ollama"
+      ? ollamaPhase?.kind
+      : run && ["preparing", "starting", "stopping"].includes(run.state)
+        ? run.state === "stopping"
+          ? "unloading"
+          : "loading"
+        : undefined;
+  if (!busy && state.loaded === null) return null;
+  const [status, word] = busy
+    ? (["running", busy === "loading" ? "Loading" : "Unloading"] as const)
+    : state.loaded
+      ? (["done", "Loaded"] as const)
+      : (["idle", "Not loaded"] as const);
+  // A dot alone on the closed row (owner mockup); the word is its tooltip and screen-reader text,
+  // and the open row's button says it in full.
+  return (
+    <span title={word} className="flex items-center">
+      <StatusDot status={status} />
+      <span className="sr-only">{word}</span>
+    </span>
+  );
+}
+
 /**
- * The picked model's Load switch on the card's title row (T-041, owner mockup 2026-12-11),
- * always with its state in words beside it: grey "Not loaded", accent blue "Loading m:ss" (or
- * "Unloading") while it changes, green "Loaded". Ollama loads and unloads here (`localLoad`, so a load Send started shows too);
- * Strata opens its Load form on and stops on off, and leaves a model started in the Strata app
- * alone. Reads the state every 2 s while shown.
+ * The picked model's Load / Unload button at the bottom of the open row (T-041; a button since
+ * T-053, owner mockup): "Loading m:ss" or "Unloading…" while it changes. Ollama loads and unloads
+ * here (`localLoad`, so a load Send started shows too); Strata opens its Load form and stops on
+ * unload, and leaves a model started in the Strata app alone.
  */
-function LoadSwitch({ local }: { local: LocalModel }) {
+function LoadSwitch({ local, state, ollamaPhase }: { local: LocalModel; state: LoadState; ollamaPhase: OllamaPhase }) {
   const toast = useToast();
-  const state = useLoadedState(local);
-  const ollamaPhase = useOllamaPhase(local.source === "ollama" ? local.model : "");
   const strataRun = state.strataRun;
   const [unloading, setUnloading] = useState<{ key: string; since: number } | null>(null);
   const togglingKeyRef = useRef<string | null>(null);
@@ -188,35 +217,25 @@ function LoadSwitch({ local }: { local: LocalModel }) {
       });
   };
   return (
-    <>
-      {/* Always a word beside the switch, so "Not loaded" says there's a step before chatting.
-        The panel is about 225 px inside: no spinner (the blue switch shows it's busy), and an
-        unload, about a second, shows no timer; truncates rather than wrap the title. */}
-      <span
-        className={`min-w-0 truncate text-[12px] whitespace-nowrap tabular-nums ${
-          busy ? "text-accent" : loaded ? "text-success" : "text-text-muted"
-        }`}
-      >
-        {busy
-          ? busy.kind === "loading"
-            ? `Loading ${clock(now - busy.since)}`
-            : "Unloading…"
-          : external
-            ? "Started in Strata"
-            : loaded
-              ? "Loaded"
-              : "Not loaded"}
-      </span>
-      <Toggle
-        status
-        busy={busy !== null}
-        checked={loaded}
-        disabled={external}
-        onChange={toggle}
-        aria-label={`${loaded ? "Unload" : "Load"} ${local.model}`}
-        title={external ? "Started in Strata. The hub won't stop it." : `${loaded ? "Unload" : "Load"} ${local.model}`}
-      />
-    </>
+    <Button
+      size="sm"
+      variant="secondary"
+      busy={busy !== null}
+      disabled={busy !== null || external}
+      title={external ? "Started in Strata. The hub won't stop it." : `${loaded ? "Unload" : "Load"} ${local.model}`}
+      className="mt-1 w-full justify-center"
+      onClick={() => toggle(!loaded)}
+    >
+      {busy
+        ? busy.kind === "loading"
+          ? `Loading ${clock(now - busy.since)}`
+          : "Unloading…"
+        : external
+          ? "Started in Strata"
+          : loaded
+            ? "Unload model"
+            : "Load model"}
+    </Button>
   );
 }
 
@@ -279,19 +298,30 @@ function useLoadedState({ source, model }: LocalModel): {
   };
 }
 
-function FreeRow({ label, freeMb, totalMb }: { label: string; freeMb: number; totalMb: number }) {
+/** One memory bar in the open row: "Graphics memory 6.1 / 12.0 GB" (in use / total) over a Meter. */
+function UsageRow({ label, freeMb, totalMb }: { label: string; freeMb: number; totalMb: number }) {
+  const usedMb = Math.max(0, totalMb - freeMb);
   return (
-    <div className="flex flex-col gap-1.5">
-      <div className="flex items-baseline justify-between gap-3">
-        <span className="text-[13px] whitespace-nowrap text-text-secondary">{label}</span>
-        <span className="flex items-baseline gap-1.5 whitespace-nowrap">
-          <span className="text-title text-text tabular-nums">{gb(freeMb)} GB</span>
-          <span className="text-[12px] text-text-muted tabular-nums">of {gb(totalMb)}</span>
-        </span>
-      </div>
-      <Meter value={Math.max(0, totalMb - freeMb)} max={totalMb} ariaLabel={`${label} in use`} />
+    <div className="flex flex-col gap-1">
+      <span className="text-[12px] text-text-muted tabular-nums">
+        {label} {gb(usedMb)} / {gb(totalMb)} GB
+      </span>
+      <Meter value={usedMb} max={totalMb} ariaLabel={`${label} in use`} />
     </div>
   );
+}
+
+/** The picked model's need against what's free: `room` is null without a graphics memory
+ * reading. Shared by NeedLine and the closed row's summary. */
+function fitOf(
+  need: ModelNeed | null | "loading",
+  gpuFreeMb: number | null,
+  ramFreeMb: number,
+): { needMb: number; room: number | null; tight: boolean } | null {
+  if (need === "loading" || need === null) return null;
+  const needMb = need.bytes / MB;
+  const room = need.scope === "graphics" ? gpuFreeMb : (gpuFreeMb ?? 0) + ramFreeMb;
+  return { needMb, room, tight: room !== null && needMb > room };
 }
 
 /** The sentence under the bars. Where the need may not fit, the figure turns warning and the
@@ -310,9 +340,7 @@ function NeedLine({
   const name = <span className="font-mono text-[12px] text-text-secondary">{model}</span>;
   if (need === "loading") return <p className="text-[12px] text-text-muted">Checking what {name} needs…</p>;
   if (need === null) return <p className="text-[12px] text-text-muted">Couldn't tell how much memory {name} needs.</p>;
-  const needMb = need.bytes / MB;
-  const room = need.scope === "graphics" ? gpuFreeMb : (gpuFreeMb ?? 0) + ramFreeMb;
-  const tight = room !== null && needMb > room;
+  const { needMb, room, tight } = fitOf(need, gpuFreeMb, ramFreeMb)!;
   const figure = <span className={tight ? "text-warning" : "text-text"}>{gb(needMb)} GB</span>;
   // Ollama's figure is the model file alone; the conversation's memory comes on top.
   return (

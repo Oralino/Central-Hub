@@ -30,6 +30,7 @@ export {
   type MenuTriggerProps,
 } from "./Menu";
 export { Card } from "./Card";
+export { Disclosure } from "./Disclosure";
 export { ToastProvider, useToast, type ToastOptions } from "./Toast";
 export { LogoMark, Wordmark } from "./Logo";
 export { Markdown } from "./Markdown";

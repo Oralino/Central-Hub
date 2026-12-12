@@ -220,11 +220,13 @@ export default function App() {
             {/* Strata's Load form, opened by the card's switch or by Send (T-041). */}
             <StrataLoadHost />
             <ContextPanel>
-              {thisPcModel && <ThisComputerCard local={thisPcModel} />}
-              {chat && chatContext && <ChatContextCard {...chatContext} />}
-              {chat ? (
-                <ChatContext />
-              ) : (
+              {/* Disclosure rows sit close together (T-053); Home's sections keep the panel's gap. */}
+              <div className="flex flex-col gap-2 empty:hidden">
+                {thisPcModel && <ThisComputerCard local={thisPcModel} />}
+                {chat && chatContext && <ChatContextCard {...chatContext} />}
+                {chat && <ChatContext />}
+              </div>
+              {!chat && (
                 <HomeSidePanel
                   jobs={jobs}
                   team={rosters?.[0]}
