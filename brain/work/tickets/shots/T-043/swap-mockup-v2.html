@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html class="dark charcoal"><head><meta charset="utf-8"><title>T-043 model switch mockup v2</title>
+<link rel="stylesheet" href="file:///C:/Documents/Script/Central%20Hub/brain/design/brand/tokens.css">
+<style>
+:root{--font-sans:"Segoe UI Variable Text","Segoe UI",sans-serif;--font-mono:"Cascadia Mono",Consolas,monospace;--font-voice:Georgia,serif}
+body{margin:0;background:#101010;color:var(--text);font-family:var(--font-sans);font-size:14px;padding:24px;display:flex;flex-direction:column;gap:28px}
+h2{font-size:13px;font-weight:600;color:var(--text-secondary);margin:0 0 8px}
+.cap{font-size:12px;color:var(--text-muted);margin:6px 0 0;max-width:900px;line-height:1.5}
+.frame{width:900px;background:var(--bg);border:1px solid var(--line);border-radius:10px;overflow:hidden;position:relative}
+.hdr{display:flex;align-items:center;justify-content:space-between;padding:10px 18px;border-bottom:1px solid var(--line)}
+.hdr b{font-size:14px}.hdr small{display:block;font-size:11px;color:var(--text-muted);font-family:var(--font-mono)}
+.chip{display:inline-flex;align-items:center;gap:6px;font-size:12px;border:1px solid var(--line-strong);background:var(--surface-raised);border-radius:6px;padding:4px 9px;color:var(--text-secondary)}
+.body{padding:18px 18px 8px;min-height:150px}
+.u{margin-left:auto;width:max-content;max-width:60%;background:var(--surface-card);border:1px solid var(--line);border-radius:10px;padding:7px 12px;margin-bottom:14px}
+.a{font-family:var(--font-voice);font-size:15px;line-height:1.55;margin-bottom:14px;max-width:85%}
+.who{font-family:var(--font-sans);font-size:11px;color:var(--text-muted);display:block;margin-bottom:2px}
+.div{display:flex;align-items:center;gap:10px;color:var(--text-muted);font-size:11px;margin:6px 0 16px}
+.div:before,.div:after{content:"";flex:1;height:1px;background:var(--line-strong)}
+.div a{color:var(--accent);text-decoration:none}
+.comp{margin:8px 18px 16px;border:1px solid var(--line-strong);background:var(--surface-sunk);border-radius:10px;padding:10px 12px 8px}
+.ph{color:var(--text-muted);padding:2px 2px 14px}
+.row{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--text-secondary)}
+.pick{display:inline-flex;align-items:center;gap:6px;padding:3px 7px;border-radius:6px}
+.pick.on{background:var(--surface-raised);outline:1px solid var(--line-strong)}
+.mono{font-family:var(--font-mono);font-size:11px;color:var(--text-muted)}
+.send{margin-left:auto;width:28px;height:28px;border-radius:6px;background:var(--text-muted);display:grid;place-items:center;color:#000;font-size:13px}
+.dot{width:7px;height:7px;border-radius:50%;display:inline-block}
+.menu{position:absolute;left:18px;bottom:62px;width:360px;background:var(--surface-overlay);border:1px solid var(--line-strong);border-radius:8px;box-shadow:var(--shadow-overlay);padding:6px;font-size:12.5px}
+.mh{font-size:10.5px;text-transform:uppercase;letter-spacing:.06em;color:var(--text-muted);padding:6px 8px 3px}
+.mi{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:5px}
+.mi.sel{background:var(--accent-tint)}
+.mi .r{margin-left:auto;font-size:11px;color:var(--text-muted)}
+.mi .r.w{color:var(--warning)}
+.sep{height:1px;background:var(--line);margin:6px 4px}
+.seg{display:flex;gap:2px;background:var(--surface-sunk);border:1px solid var(--line);border-radius:6px;padding:2px;margin:2px 8px 6px}
+.seg span{flex:1;text-align:center;padding:4px 6px;border-radius:4px;font-size:11.5px;color:var(--text-secondary)}
+.seg span.on{background:var(--surface-card);color:var(--text);outline:1px solid var(--line-strong)}
+.hint{font-size:11px;color:var(--text-muted);padding:0 8px 4px}
+.note{margin:0 18px 8px;padding:9px 12px;border-radius:8px;font-size:12.5px;line-height:1.45}
+.note.warn{background:var(--warning-tint);border:1px solid rgba(228,156,6,.35)}
+.btn{display:inline-block;font-size:12px;padding:4px 10px;border-radius:6px;border:1px solid var(--line-strong);background:var(--surface-raised);color:var(--text);margin-top:6px;margin-right:6px}
+.btn.p{background:var(--primary);color:var(--on-primary);border-color:var(--primary)}
+/* settings */
+.set{display:flex;min-height:470px;background:var(--surface-card)}
+.nav{width:225px;padding:20px 12px;border-right:1px solid var(--line);background:var(--surface-sunk)}
+.nav b{display:block;font-size:17px;margin:0 10px 16px}
+.nav div{padding:7px 10px;border-radius:7px;color:var(--text-secondary);font-size:14px}
+.nav div.on{background:var(--surface-raised);color:var(--text)}
+.pane{flex:1;padding:22px 28px}
+.sh{font-size:11.5px;letter-spacing:.06em;color:var(--text-secondary);display:flex;align-items:center;gap:10px}
+.sh:after{content:"";flex:1;height:1px;background:var(--line)}
+.sd{font-size:12.5px;color:var(--text-muted);margin:6px 0 14px}
+.card{border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.it{display:flex;align-items:center;gap:16px;padding:13px 16px;border-bottom:1px solid var(--line)}
+.it:last-child{border-bottom:0}
+.it .t{flex:1}.it .t b{display:block;font-weight:500;font-size:14px}.it .t span{font-size:12.5px;color:var(--text-muted)}
+.sel2{font-size:12.5px;border:1px solid var(--line-strong);background:var(--surface-raised);border-radius:6px;padding:5px 10px;white-space:nowrap}
+.num{font-size:12.5px;border:1px solid var(--line-strong);background:var(--surface-sunk);border-radius:6px;padding:5px 8px;width:34px;text-align:right;font-family:var(--font-mono)}
+.sw{width:38px;height:22px;border-radius:11px;background:var(--success);position:relative;display:inline-block}
+.sw:after{content:"";position:absolute;right:3px;top:3px;width:16px;height:16px;border-radius:50%;background:#fff}
+.swl{font-size:12px;color:var(--success);margin-right:6px}
+.foot{padding:10px 16px;font-size:12px;color:var(--text-secondary);display:flex;align-items:center;gap:8px;background:var(--surface-sunk)}
+.gd{width:7px;height:7px;border-radius:50%;background:var(--success)}
+</style></head><body>
+
+<div>
+<h2>A · Picking a model in an open chat</h2>
+<div class="frame">
+ <div class="hdr"><div><b>Refactor the job runner</b><small>Central Hub / C:\Documents\Script\Central Hub</small></div><span class="chip"><span class="dot" style="background:var(--provider-claude)"></span>Claude Code</span></div>
+ <div class="body" style="min-height:330px">
+  <div class="u">Split runner.rs into planner and executor.</div>
+  <div class="a"><span class="who">Opus 5.5</span>Done. I moved planning into <code>planner.rs</code> and kept process handling in <code>executor.rs</code>…</div>
+ </div>
+ <div class="menu">
+  <div class="mh">Claude Code</div>
+  <div class="mi sel"><span class="dot" style="background:var(--provider-claude)"></span>Opus 5.5<span class="r">current · 41% left</span></div>
+  <div class="mi"><span class="dot" style="background:var(--provider-claude)"></span>Sonnet 5.5<span class="r">41% left</span></div>
+  <div class="mi"><span class="dot" style="background:var(--provider-ollama)"></span>qwen38-27b-64k · Ollama<span class="r">local</span></div>
+  <div class="mh">Antigravity</div>
+  <div class="mi"><span class="dot" style="background:var(--provider-antigravity)"></span>Gemini 3.5 Pro<span class="r">68% left</span></div>
+  <div class="mi"><span class="dot" style="background:var(--provider-antigravity)"></span>Gemini 3.5 Flash<span class="r">68% left</span></div>
+  <div class="mi"><span class="dot" style="background:var(--provider-freellm)"></span>Plain chat models…<span class="r">›</span></div>
+  <div class="sep"></div>
+  <div class="mh">Carry this chat over as</div>
+  <div class="seg"><span class="on">Handoff · 2.8k tokens</span><span>Full history · 84k tokens</span></div>
+  <div class="hint">Handoff ready · updated 1 min ago · <span style="color:var(--accent)">View</span></div>
+ </div>
+ <div class="comp">
+  <div class="ph">Reply in this chat</div>
+  <div class="row"><span class="pick on">✦ Opus 5.5 ⌄</span><span class="pick">⛨ Ask first ⌄</span><span class="mono">Runs in C:\Documents\Script\Central Hub</span><span class="send">↑</span></div>
+ </div>
+</div>
+<p class="cap">Every model in the list can be picked, including Claude Code to Claude Code. The switch carries the chat over as a handoff by default (your setting), and the menu shows what each choice sends. The handoff is kept up to date in the background, so it's ready before you need it. Each model shows how much of its quota is left.</p>
+</div>
+
+<div>
+<h2>B · After a switch: one chat, with a marker</h2>
+<div class="frame">
+ <div class="hdr"><div><b>Refactor the job runner</b><small>Central Hub / C:\Documents\Script\Central Hub</small></div><span class="chip"><span class="dot" style="background:var(--provider-antigravity)"></span>Antigravity</span></div>
+ <div class="body">
+  <div class="a"><span class="who">Opus 5.5</span>Done. I moved planning into <code>planner.rs</code>…</div>
+  <div class="div">Switched from Opus 5.5 to Gemini 3.5 Pro · handoff, 2.8k tokens · <a href="#">View handoff</a></div>
+  <div class="u">Now add tests for the executor.</div>
+  <div class="a"><span class="who">Gemini 3.5 Pro</span>I'll add tests in <code>executor.rs</code> covering the kill path and the timeout…</div>
+ </div>
+ <div class="comp">
+  <div class="ph">Reply in this chat</div>
+  <div class="row"><span class="pick">✦ Gemini 3.5 Pro ⌄</span><span class="pick">⛨ Ask first ⌄</span><span class="mono">Runs in C:\Documents\Script\Central Hub</span><span class="send">↑</span></div>
+ </div>
+</div>
+<p class="cap">The sidebar keeps one row for the chat. The full history stays readable here, but only the handoff goes to the new model. Switching back to Opus resumes its own session and gets only what was said since you left it.</p>
+</div>
+
+<div>
+<h2>C · Quota low: warned at 5% (your setting), fallback is the model with the most quota left</h2>
+<div class="frame">
+ <div class="hdr"><div><b>Refactor the job runner</b><small>Central Hub / C:\Documents\Script\Central Hub</small></div><span class="chip"><span class="dot" style="background:var(--provider-claude)"></span>Claude Code</span></div>
+ <div class="body" style="min-height:80px">
+  <div class="a"><span class="who">Opus 5.5</span>The executor now reports exit codes…</div>
+ </div>
+ <div class="note warn">Claude has 5% of its 5-hour limit left (resets at 18:40). A handoff of this chat is ready.<br>
+  <span class="btn p">Continue on Gemini 3.5 Pro · 68% left</span><span class="btn">Pick another model</span><span class="btn">Keep going on Opus</span></div>
+ <div class="comp">
+  <div class="ph">Reply in this chat</div>
+  <div class="row"><span class="pick">✦ Opus 5.5 ⌄</span><span class="pick">⛨ Ask first ⌄</span><span class="mono">Runs in C:\Documents\Script\Central Hub</span><span class="send">↑</span></div>
+ </div>
+</div>
+<p class="cap">If a run does fail on a quota or rate limit, the same callout appears with "Continue on …", and it resends the message that failed.</p>
+</div>
+
+<div>
+<h2>D · Settings › Model switching (new section)</h2>
+<div class="frame">
+ <div class="set">
+  <div class="nav"><b>Settings</b><div>Appearance</div><div>Build-job workers</div><div>Job limits</div><div class="on">Model switching</div><div>Providers</div></div>
+  <div class="pane">
+   <div class="sh">MODEL SWITCHING</div>
+   <div class="sd">How a chat moves to another model or provider.</div>
+   <div class="card">
+    <div class="it"><div class="t"><b>Carry a chat over as</b><span>What the new model gets when you switch. You can still pick the other one each time.</span></div>
+     <div class="seg" style="margin:0;width:230px"><span class="on">Handoff</span><span>Full history</span></div></div>
+    <div class="it"><div class="t"><b>Who writes the handoff</b><span>Kept up to date in the background after replies. A local model costs no plan tokens.</span></div>
+     <span class="sel2">Local model (Ollama), else Haiku ⌄</span></div>
+    <div class="it"><div class="t"><b>Local model for handoffs</b><span>Used when the setting above is a local model.</span></div>
+     <span class="sel2" style="font-family:var(--font-mono);font-size:12px">qwen38-27b-64k ⌄</span></div>
+    <div class="it"><div class="t"><b>Warn when quota is low</b><span>Shows the callout with a handoff and the model with the most quota left.</span></div>
+     <span style="font-size:12.5px;color:var(--text-secondary)">at</span><span class="num">5</span><span style="font-size:12.5px;color:var(--text-secondary)">% left</span><span class="swl">On</span><span class="sw"></span></div>
+    <div class="foot"><span class="gd"></span>Fallback is always the model with the most quota left. Local models have no quota and never warn.</div>
+   </div>
+  </div>
+ </div>
+</div>
+<p class="cap">"Who writes the handoff" offers: Local model (Ollama), else Haiku (the default) · Haiku · The chat's own model. The other controls are the same switches, fields and segmented buttons the app already uses.</p>
+</div>
+</body></html>
