@@ -1,8 +1,12 @@
 // Number formats shared by every screen, so a token count or a cost reads the same everywhere.
 
-/** Token counts: "940", "18.4k", "184k", "1.57M", "48.2M". */
+/** Token counts: "940", "18.4k", "184k", "1.57M", "48.2M", "1.20B". */
 export function formatTokens(count: number): string {
   if (!Number.isFinite(count) || count <= 0) return "0";
+  if (count >= 1_000_000_000) {
+    const b = count / 1_000_000_000;
+    return b >= 10 ? `${b.toFixed(1)}B` : `${b.toFixed(2)}B`;
+  }
   if (count >= 1_000_000) {
     const m = count / 1_000_000;
     return m >= 10 ? `${m.toFixed(1)}M` : `${m.toFixed(2)}M`;

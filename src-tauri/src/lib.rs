@@ -149,6 +149,7 @@ pub fn run() {
             orchestrator::cancel_job,
             orchestrator::cancel_agent,
             usage::get_usage_summary,
+            usage::get_usage_series,
             usage::get_provider_quotas,
             usage::check_claude_quota,
             providers::provider_statuses,

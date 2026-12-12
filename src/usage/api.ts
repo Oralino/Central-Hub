@@ -62,7 +62,23 @@ export interface ProviderQuota {
   asOfMs: number | null;
 }
 
-export const getUsageSummary = (period: UsagePeriod) => invoke<UsageSummary>("get_usage_summary", { period });
+/** One 15-minute bucket of the Usage charts (T-042); `startMs` is UTC. */
+export interface UsageBucket {
+  startMs: number;
+  inputTokens: number;
+  outputTokens: number;
+}
+
+/** Local midnight today, so "Today" follows the PC's clock rather than UTC. */
+export function todayStartMs(now = new Date()): number {
+  return new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+}
+
+export const getUsageSummary = (period: UsagePeriod) =>
+  invoke<UsageSummary>("get_usage_summary", { period, todayStartMs: todayStartMs() });
+
+export const getUsageSeries = (period: UsagePeriod) =>
+  invoke<UsageBucket[]>("get_usage_series", { period, todayStartMs: todayStartMs() });
 
 export const getProviderQuotas = () => invoke<ProviderQuota[]>("get_provider_quotas");
 

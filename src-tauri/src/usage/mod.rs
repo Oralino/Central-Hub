@@ -17,14 +17,17 @@ use tauri::State;
 
 use crate::extensions::roots::Roots;
 
-pub use ledger::{UsageLedger, now_ms};
+pub use ledger::{UsageLedger, now_ms, period_start_ms};
 pub use limits::check_limits;
 pub use model::{
     AgentUsageTotals, ApiBilledTotals, BillingBreakdown, BillingKind, JobUsageTotals, LimitConfig,
     LimitStatus, ProviderQuota, ProviderUsageSummary, QuotaPool, QuotaStatus, TokenTotals,
-    UsageEntry, UsagePeriod, UsageSummary,
+    UsageBucket, UsageEntry, UsagePeriod, UsageSummary,
 };
 pub use quota::{parse_agy_usage, read_agy_quota, read_provider_quotas};
+
+/// Width of one Usage chart bucket: 15 minutes.
+pub const SERIES_BUCKET_MS: u64 = 15 * 60 * 1000;
 
 /// Tauri-managed state for usage tracking and quota queries.
 pub struct UsageState {
@@ -87,14 +90,37 @@ impl UsageState {
     }
 
     pub fn summarize(&self, period: UsagePeriod) -> Result<UsageSummary, String> {
+        self.summarize_local(period, None)
+    }
+
+    /// Like `summarize`, with "Today" starting at the owner's local midnight when given.
+    pub fn summarize_local(
+        &self,
+        period: UsagePeriod,
+        local_day_start_ms: Option<u64>,
+    ) -> Result<UsageSummary, String> {
+        let since = period_start_ms(period, now_ms(), local_day_start_ms);
         self.ledger
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .summarize(period, now_ms())
+            .summarize_since(period, since)
             .map(|mut s| {
                 s.warning = self.degraded.clone();
                 s
             })
+    }
+
+    /// Token totals per `SERIES_BUCKET_MS` bucket for the period, for the Usage charts.
+    pub fn series(
+        &self,
+        period: UsagePeriod,
+        local_day_start_ms: Option<u64>,
+    ) -> Result<Vec<UsageBucket>, String> {
+        let since = period_start_ms(period, now_ms(), local_day_start_ms);
+        self.ledger
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .series(since, SERIES_BUCKET_MS)
     }
 
     pub fn job_totals(&self, job_id: &str) -> Result<JobUsageTotals, String> {
@@ -161,13 +187,26 @@ pub fn record_job_usage(
     }
 }
 
-/// Returns token and API-cost totals for the requested period.
+/// Returns token and API-cost totals for the requested period. `today_start_ms` is the
+/// owner's local midnight, so "Today" follows the PC's clock rather than UTC.
 #[tauri::command(async)]
 pub fn get_usage_summary(
     state: State<'_, UsageState>,
     period: UsagePeriod,
+    today_start_ms: Option<u64>,
 ) -> Result<UsageSummary, String> {
-    state.summarize(period)
+    state.summarize_local(period, today_start_ms)
+}
+
+/// Returns input and output tokens per 15-minute bucket for the period (T-042). The UI groups
+/// them into local hours and days; 15 minutes keeps half- and quarter-hour time zones exact.
+#[tauri::command(async)]
+pub fn get_usage_series(
+    state: State<'_, UsageState>,
+    period: UsagePeriod,
+    today_start_ms: Option<u64>,
+) -> Result<Vec<UsageBucket>, String> {
+    state.series(period, today_start_ms)
 }
 
 /// Reads remaining 5-hour and weekly quotas for installed plan/quota providers.
