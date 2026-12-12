@@ -244,6 +244,12 @@ impl ChatRuns {
             .values()
             .any(|r| r.tool == tool && r.chat_id == chat_id)
     }
+
+    /// Number of chat turns or switches currently in flight.
+    /// Used by `updater::get_active_work_counts` to warn before restarting for an update (T-054).
+    pub fn active_run_count(&self) -> usize {
+        self.runs.lock().unwrap_or_else(|e| e.into_inner()).len()
+    }
 }
 
 /// Payload of the `chat-event` Tauri event.

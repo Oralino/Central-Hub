@@ -16,10 +16,10 @@ use std::sync::Mutex;
 use serde::{Deserialize, Serialize};
 
 pub use model::{
-    AgentSpec, AppSettings, BackgroundKind, CloseToTray, CustomTheme, DEFAULT_ROSTER_ID, Effort,
-    HandoffWriter, HarnessKind, ProviderKind, QuotaWarnPct, RosterPreset, SwitchCarry, ThemeAreas,
-    ThemeBackground, ThemeMode, default_rosters, validate_agent, validate_id, validate_roster,
-    validate_settings,
+    AgentSpec, AppSettings, AutoCheckUpdates, BackgroundKind, CloseToTray, CustomTheme,
+    DEFAULT_ROSTER_ID, Effort, HandoffWriter, HarnessKind, ProviderKind, QuotaWarnPct,
+    RosterPreset, SwitchCarry, ThemeAreas, ThemeBackground, ThemeMode, default_rosters,
+    validate_agent, validate_id, validate_roster, validate_settings,
 };
 
 const ROSTERS_FILE_NAME: &str = "rosters.json";

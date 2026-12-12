@@ -22,6 +22,8 @@ import { applyTheme } from "./theme";
 import ThemeBackground from "./components/ThemeBackground";
 import type { AppSettings, CustomTheme } from "./settings/api";
 import type { ChatSummary } from "./chats/api";
+import { useUpdater } from "./updater/useUpdater";
+import { ConfirmDialog } from "./ui";
 
 // Turns a saved roster into what the Start job dialog takes: the Assistant row becomes the
 // orchestrator, and a worker row with count N becomes N workers with their own ids.
@@ -53,6 +55,7 @@ function rosterToOption(r: RosterPreset): RosterPresetOption {
 export default function App() {
   const [view, setView] = useState<View>("chat");
   const [sidebarWidth, setSidebarWidth] = useSidebarWidth();
+  const updater = useUpdater();
   // Settings is a pop-up over the current view (T-027); null when closed.
   const [settingsSection, setSettingsSection] = useState<SettingsSection | null>(null);
   const [settingsVersion, setSettingsVersion] = useState(0);
@@ -185,6 +188,10 @@ export default function App() {
           onWidth={setSidebarWidth}
           settingsOpen={settingsSection !== null}
           onOpenSettings={() => setSettingsSection("appearance")}
+          readyUpdateVersion={updater.showBanner ? updater.snapshot.availableVersion : null}
+          installingUpdate={updater.installing}
+          onRestartToUpdate={() => void updater.requestInstall()}
+          onDismissUpdate={updater.dismissBanner}
         />
         {/* Jobs stays mounted (hidden) so its logs, live listener and the sidebar's running
           count survive switching tabs; `contents` keeps it a direct grid cell when shown. */}
@@ -249,12 +256,40 @@ export default function App() {
               setAppearance({ theme: s.theme, customThemes: s.customThemes, activeCustomTheme: s.activeCustomTheme })
             }
             initialSection={settingsSection}
+            updater={updater}
             onClose={() => {
               setSettingsSection(null);
               setSettingsVersion((v) => v + 1);
             }}
           />
         )}
+        <ConfirmDialog
+          open={updater.confirmWork !== null}
+          title={`Restart to install Central Hub v${updater.snapshot.availableVersion ?? ""}?`}
+          tone="danger"
+          cancelLabel="Keep working"
+          confirmLabel="Restart to update"
+          busy={updater.installing}
+          onCancel={updater.cancelConfirm}
+          onConfirm={() => void updater.confirmInstall()}
+        >
+          {updater.confirmWork && (
+            <p>
+              {[
+                updater.confirmWork.runningJobs > 0
+                  ? `${updater.confirmWork.runningJobs} build job${updater.confirmWork.runningJobs === 1 ? "" : "s"}`
+                  : null,
+                updater.confirmWork.activeChats > 0
+                  ? `${updater.confirmWork.activeChats} chat${updater.confirmWork.activeChats === 1 ? "" : "s"}`
+                  : null,
+              ]
+                .filter(Boolean)
+                .join(" and ")}{" "}
+              {updater.confirmWork.runningJobs + updater.confirmWork.activeChats === 1 ? "is" : "are"} still running.
+              Restarting now will stop active work and launch the installer.
+            </p>
+          )}
+        </ConfirmDialog>
       </div>
     </>
   );

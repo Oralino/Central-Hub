@@ -130,6 +130,18 @@ impl Default for CloseToTray {
     }
 }
 
+/// Whether Central Hub checks GitHub Releases automatically on startup and every 4 hours (T-054).
+/// Own type so both `AppSettings::default()` and legacy `settings.json` default to `true`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct AutoCheckUpdates(pub bool);
+
+impl Default for AutoCheckUpdates {
+    fn default() -> Self {
+        Self(true)
+    }
+}
+
 /// Application-wide settings persisted in `settings.json`.
 ///
 /// Cost and token limits default to `None` (no limit, matching owner decision).
@@ -182,6 +194,9 @@ pub struct AppSettings {
     /// Hide the main window to the Windows system tray on close instead of quitting (T-052).
     #[serde(default)]
     pub close_to_tray: CloseToTray,
+    /// Check GitHub Releases automatically and download verified updates in the background (T-054).
+    #[serde(default)]
+    pub auto_check_updates: AutoCheckUpdates,
 }
 
 pub const MAX_CUSTOM_THEMES: usize = 20;

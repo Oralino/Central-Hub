@@ -43,6 +43,15 @@ From `src-tauri/`:
 cargo test             # Rust unit tests
 ```
 
+## Releases and auto-updates
+
+Central Hub checks standard GitHub Releases (`releases/latest/download/latest.json`) on startup and every 4 hours, downloads and verifies Ed25519-signed NSIS installers in the background, and prompts to restart when ready (configurable in **Settings > General**).
+
+To publish a new auto-updating release:
+1. Ensure the `TAURI_SIGNING_PRIVATE_KEY` secret is configured in GitHub repository **Settings > Secrets and variables > Actions** (matching `plugins.updater.pubkey` in `src-tauri/tauri.conf.json`).
+2. Bump the version to `X.Y.Z` in `package.json`, `src-tauri/Cargo.toml`, and `src-tauri/tauri.conf.json`, then merge to `main`.
+3. Push a matching tag `vX.Y.Z` (`git tag vX.Y.Z && git push origin vX.Y.Z`). The `.github/workflows/release.yml` workflow builds the signed NSIS installer, generates `latest.json`, and publishes the GitHub Release.
+
 Icons: [Tabler Icons](https://tabler.io/icons) (MIT).
 
 ## License

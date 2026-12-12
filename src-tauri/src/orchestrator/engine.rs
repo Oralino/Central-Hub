@@ -527,6 +527,17 @@ impl OrchestratorState {
             .collect()
     }
 
+    /// Number of build jobs currently in the `Running` state.
+    /// Used by `updater::get_active_work_counts` to warn before restarting for an update (T-054).
+    pub fn active_job_count(&self) -> usize {
+        let map = self.inner.jobs.lock().unwrap_or_else(|e| e.into_inner());
+        map.values()
+            .filter(|h| {
+                h.job.lock().unwrap_or_else(|e| e.into_inner()).status == JobStatus::Running
+            })
+            .count()
+    }
+
     pub fn is_job_terminal(&self, job_id: &str) -> bool {
         self.get_handle(job_id)
             .map(|h| {

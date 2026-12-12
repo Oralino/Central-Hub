@@ -76,6 +76,8 @@ export interface AppSettings {
   quotaWarnPct: number | null;
   /** Hide the window to the Windows system tray on close instead of quitting (T-052). */
   closeToTray: boolean;
+  /** Check GitHub Releases automatically and download verified updates in the background (T-054). */
+  autoCheckUpdates: boolean;
 }
 
 export interface ProviderStatus {
