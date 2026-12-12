@@ -54,7 +54,11 @@ export function ThisComputerCard({ local }: { local: LocalModel }) {
       title="This computer"
       icon="cpu"
       stacked
-      summary={<span className="font-mono">{local.model}</span>}
+      summary={
+        <span className="font-mono" title={local.model}>
+          {local.model}
+        </span>
+      }
       status={<LoadStatus local={local} state={loadState} ollamaPhase={ollamaPhase} />}
       attention={fit?.tight ?? false}
     >
