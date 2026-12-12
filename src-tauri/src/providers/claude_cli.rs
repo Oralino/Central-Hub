@@ -231,6 +231,10 @@ fn build(
     let mut args = vec!["-p"];
     args.extend_from_slice(extra);
     args.extend([
+        // Current models stream their thinking with empty text unless summaries are asked
+        // for (T-062). Applies to this process only; the owner's settings files are untouched.
+        "--settings",
+        r#"{"showThinkingSummaries":true}"#,
         "--output-format",
         "stream-json",
         "--verbose",
@@ -345,6 +349,15 @@ impl Parser {
             Some("content_block_delta") if e["delta"]["type"] == "text_delta" => {
                 match e["delta"]["text"].as_str() {
                     Some(t) if !t.is_empty() => vec![ProviderEvent::TextDelta {
+                        text: t.to_string(),
+                    }],
+                    _ => Vec::new(),
+                }
+            }
+            // Readable only with `showThinkingSummaries` (see `build`); empty text otherwise.
+            Some("content_block_delta") if e["delta"]["type"] == "thinking_delta" => {
+                match e["delta"]["thinking"].as_str() {
+                    Some(t) if !t.is_empty() => vec![ProviderEvent::ThinkingDelta {
                         text: t.to_string(),
                     }],
                     _ => Vec::new(),
@@ -491,6 +504,7 @@ not json at all
                     model: "claude-haiku-5-5".into(),
                     session_id: "s1".into()
                 },
+                ProviderEvent::ThinkingDelta { text: "hmm".into() },
                 ProviderEvent::ToolUse {
                     tool: "Glob".into(),
                     detail: "**/*".into()
@@ -563,7 +577,7 @@ not json at all
         let joined: Vec<_> = c.args.iter().map(|a| a.to_string_lossy()).collect();
         assert_eq!(
             joined.join(" "),
-            "-p --resume s1 --output-format stream-json --verbose --include-partial-messages --permission-mode acceptEdits"
+            "-p --resume s1 --settings {\"showThinkingSummaries\":true} --output-format stream-json --verbose --include-partial-messages --permission-mode acceptEdits"
         );
         let ask = command("c".into(), "s1", "C:\\x".into(), "", PermissionMode::Ask);
         assert_eq!(ask.args.last().unwrap(), "default");
@@ -578,7 +592,7 @@ not json at all
         let joined: Vec<_> = new.args.iter().map(|a| a.to_string_lossy()).collect();
         assert_eq!(
             joined.join(" "),
-            "-p --model opus --effort high --output-format stream-json --verbose --include-partial-messages --permission-mode plan"
+            "-p --model opus --effort high --settings {\"showThinkingSummaries\":true} --output-format stream-json --verbose --include-partial-messages --permission-mode plan"
         );
         assert_eq!(new.stdin, b"hi");
     }

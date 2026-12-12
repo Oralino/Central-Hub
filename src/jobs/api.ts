@@ -93,6 +93,7 @@ export interface Job {
 export type ProviderEvent =
   | { kind: "started"; model: string; session_id: string }
   | { kind: "text_delta"; text: string }
+  | { kind: "thinking_delta"; text: string }
   | { kind: "tool_use"; tool: string; detail: string }
   | { kind: "refused"; tool: string; detail: string }
   | { kind: "usage"; input_tokens: number; output_tokens: number; cache_read_tokens: number }
@@ -150,7 +151,7 @@ export type JobEvent =
 /**
  * Turns a worker's provider event into one live-log line for JobsView. `stream` marks text
  * that arrives in pieces (text_delta) and is joined onto the previous piece. Usage events
- * return null: they update the metric tiles instead.
+ * return null: they update the metric tiles instead. Thinking is shown in chats only (T-062).
  */
 export function describeProviderEvent(ev: ProviderEvent): { text: string; error?: boolean; stream?: boolean } | null {
   switch (ev.kind) {
@@ -169,6 +170,7 @@ export function describeProviderEvent(ev: ProviderEvent): { text: string; error?
     case "cancelled":
       return { text: "cancelled", error: true };
     case "usage":
+    case "thinking_delta":
       return null;
   }
 }

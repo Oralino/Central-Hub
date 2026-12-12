@@ -33,6 +33,47 @@ pub enum StoredRole {
 pub struct StoredMessage {
     pub role: StoredRole,
     pub text: String,
+    /// What the model thought before this reply (T-062). Kept beside the reply, not as a
+    /// message of its own, so it is never sent back to a model.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thinking: Option<String>,
+    #[serde(
+        default,
+        rename = "thoughtSeconds",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub thought_seconds: Option<u64>,
+}
+
+impl StoredMessage {
+    pub fn new(role: StoredRole, text: impl Into<String>) -> Self {
+        Self {
+            role,
+            text: text.into(),
+            thinking: None,
+            thought_seconds: None,
+        }
+    }
+
+    /// The thinking (if any) and then the message itself, as the chat view shows them.
+    fn shown(&self) -> impl Iterator<Item = Message> {
+        let thought = self
+            .thinking
+            .as_deref()
+            .filter(|t| !t.trim().is_empty())
+            .map(|t| {
+                let mut m = Message::new(Role::Thinking, t.trim());
+                m.thought_seconds = self.thought_seconds;
+                m
+            });
+        let role = match self.role {
+            StoredRole::User => Role::User,
+            StoredRole::Assistant => Role::Assistant,
+        };
+        thought
+            .into_iter()
+            .chain(std::iter::once(Message::new(role, self.text.clone())))
+    }
 }
 
 /// One saved chat, exactly as it sits in its file.
@@ -69,13 +110,7 @@ impl HubChat {
     pub fn all_messages(&self) -> Vec<Message> {
         self.messages
             .iter()
-            .map(|m| {
-                let role = match m.role {
-                    StoredRole::User => Role::User,
-                    StoredRole::Assistant => Role::Assistant,
-                };
-                Message::new(role, m.text.clone())
-            })
+            .flat_map(StoredMessage::shown)
             .collect()
     }
 
@@ -84,13 +119,7 @@ impl HubChat {
         let skip = self.messages.len().saturating_sub(TRANSCRIPT_KEEP);
         let messages = self.messages[skip..]
             .iter()
-            .map(|m| {
-                let role = match m.role {
-                    StoredRole::User => Role::User,
-                    StoredRole::Assistant => Role::Assistant,
-                };
-                Message::new(role, m.text.clone())
-            })
+            .flat_map(StoredMessage::shown)
             .collect();
         (messages, skip > 0)
     }
@@ -132,10 +161,7 @@ impl HubStore {
             model: model.to_string(),
             created_ms: now,
             updated_ms: now,
-            messages: vec![StoredMessage {
-                role: StoredRole::User,
-                text: first_message.to_string(),
-            }],
+            messages: vec![StoredMessage::new(StoredRole::User, first_message)],
         };
         let _one = self.write.lock().unwrap_or_else(|e| e.into_inner());
         self.save(&chat)?;
@@ -186,15 +212,18 @@ impl HubStore {
     /// Adds a message to a saved chat and returns the chat as it is now. An empty message is
     /// skipped (a stopped reply with no text), so no blank turn is stored.
     pub fn append(&self, id: &str, role: StoredRole, text: &str) -> Result<HubChat, String> {
+        self.append_message(id, StoredMessage::new(role, text))
+    }
+
+    /// Adds a message as built (a reply with its thinking, T-062). Skipped when it has no
+    /// text, like `append`.
+    pub fn append_message(&self, id: &str, message: StoredMessage) -> Result<HubChat, String> {
         let _one = self.write.lock().unwrap_or_else(|e| e.into_inner());
         let mut chat = self.load(id)?;
-        if text.trim().is_empty() {
+        if message.text.trim().is_empty() {
             return Ok(chat);
         }
-        chat.messages.push(StoredMessage {
-            role,
-            text: text.to_string(),
-        });
+        chat.messages.push(message);
         chat.updated_ms = now_ms();
         self.save(&chat)?;
         Ok(chat)
@@ -320,6 +349,38 @@ mod tests {
     }
 
     #[test]
+    fn a_replys_thinking_is_kept_beside_it_and_shown_before_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = HubStore::new(dir.path());
+        let chat = store.create(None, "ollama", "qwen3", "Why?").unwrap();
+        let mut reply = StoredMessage::new(StoredRole::Assistant, "Because.");
+        reply.thinking = Some("Let me think.".into());
+        reply.thought_seconds = Some(4);
+        let chat = store.append_message(&chat.id, reply).unwrap();
+        // Still two stored messages: segment coordinates and model history are unchanged.
+        assert_eq!(chat.messages.len(), 2);
+        let shown: Vec<(Role, String, Option<u64>)> = chat
+            .all_messages()
+            .into_iter()
+            .map(|m| (m.role, m.text, m.thought_seconds))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                (Role::User, "Why?".into(), None),
+                (Role::Thinking, "Let me think.".into(), Some(4)),
+                (Role::Assistant, "Because.".into(), None),
+            ]
+        );
+        // A file from before T-062 (no thinking fields) still reads.
+        let old: HubChat = serde_json::from_str(
+            r#"{"id":"hub-1","title":"t","folder":null,"source":"ollama","model":"m","createdMs":1,"updatedMs":1,"messages":[{"role":"user","text":"hi"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(old.messages[0].thinking, None);
+    }
+
+    #[test]
     fn writes_are_atomic_and_blank_replies_are_skipped() {
         let dir = tempfile::tempdir().unwrap();
         let store = HubStore::new(dir.path());
@@ -389,10 +450,8 @@ mod tests {
             messages: Vec::new(),
         };
         for i in 0..(TRANSCRIPT_KEEP + 5) {
-            chat.messages.push(StoredMessage {
-                role: StoredRole::User,
-                text: i.to_string(),
-            });
+            chat.messages
+                .push(StoredMessage::new(StoredRole::User, i.to_string()));
         }
         let (messages, truncated) = chat.transcript_messages();
         assert!(truncated);

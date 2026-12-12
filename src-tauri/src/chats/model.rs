@@ -122,6 +122,9 @@ pub enum Role {
     Tool,
     /// A model switch divider inside a multi-segment thread (T-046).
     Switch,
+    /// The model's reasoning before a reply or a step (T-062); `text` is the reasoning,
+    /// shown collapsed. Never sent back to a model or into a handoff.
+    Thinking,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -135,6 +138,9 @@ pub struct Message {
     pub handoff_text: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub handoff_tokens: Option<u64>,
+    /// How long a `Thinking` message took, when the transcript's timestamps tell (T-062).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thought_seconds: Option<u64>,
 }
 
 impl Message {
@@ -146,6 +152,7 @@ impl Message {
             model_label: None,
             handoff_text: None,
             handoff_tokens: None,
+            thought_seconds: None,
         }
     }
 }

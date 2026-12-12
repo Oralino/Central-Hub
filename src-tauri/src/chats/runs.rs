@@ -705,6 +705,10 @@ fn launch_with_reservation(
         let mut created_id: Option<String> = hub.as_ref().map(|h| h.id.clone());
         let mut held_terminal: Option<ProviderEvent> = None;
         let mut reply = String::new();
+        // A Hub run's thinking, saved beside its reply (T-062), and when it began and ended.
+        let mut thinking = String::new();
+        let mut thought_from: Option<std::time::Instant> = None;
+        let mut thought_for = std::time::Duration::ZERO;
         // The running usage totals a Hub run's provider has reported so far.
         let mut seen = crate::providers::Usage {
             input_tokens: 0,
@@ -758,6 +762,12 @@ fn launch_with_reservation(
                 }
             }
             if let Some(h) = &hub {
+                if let ProviderEvent::ThinkingDelta { text } = &event {
+                    thinking.push_str(text);
+                    thought_from.get_or_insert_with(std::time::Instant::now);
+                } else if let Some(from) = thought_from.take() {
+                    thought_for += from.elapsed();
+                }
                 match &event {
                     ProviderEvent::TextDelta { text } => reply.push_str(text),
                     // Providers report running totals: record only what's new since the last.
@@ -790,11 +800,12 @@ fn launch_with_reservation(
                         }
                         _ => reply.as_str(),
                     };
-                    if let Err(e) =
-                        app.state::<ChatsState>()
-                            .hub
-                            .append(&h.id, StoredRole::Assistant, text)
-                    {
+                    let mut message = StoredMessage::new(StoredRole::Assistant, text);
+                    if !thinking.trim().is_empty() {
+                        message.thinking = Some(std::mem::take(&mut thinking));
+                        message.thought_seconds = Some(thought_for.as_secs().max(1));
+                    }
+                    if let Err(e) = app.state::<ChatsState>().hub.append_message(&h.id, message) {
                         eprintln!("central-hub: couldn't save a Hub chat's reply ({e})");
                     }
                     if is_done
@@ -1074,10 +1085,7 @@ fn reply_hub(
             let earlier = &chat.messages[..chat.messages.len().saturating_sub(1)];
             let history = if let Some((start_idx, seed)) = handoff_slice {
                 let mut seeded = Vec::with_capacity(1 + earlier.len().saturating_sub(start_idx));
-                seeded.push(StoredMessage {
-                    role: StoredRole::User,
-                    text: seed,
-                });
+                seeded.push(StoredMessage::new(StoredRole::User, seed));
                 if start_idx < earlier.len() {
                     seeded.extend_from_slice(&earlier[start_idx..]);
                 }
@@ -3111,10 +3119,7 @@ mod tests {
     }
 
     fn stored(role: StoredRole, text: &str) -> StoredMessage {
-        StoredMessage {
-            role,
-            text: text.into(),
-        }
+        StoredMessage::new(role, text)
     }
 
     #[test]

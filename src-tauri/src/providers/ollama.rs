@@ -484,6 +484,12 @@ impl OllamaChatParser {
                 out.push(ProviderEvent::ToolUse { tool, detail });
             }
         }
+        // Thinking models (qwen3, deepseek-r1, gpt-oss) stream their reasoning here (T-062).
+        if let Some(text) = msg["thinking"].as_str().filter(|t| !t.is_empty()) {
+            out.push(ProviderEvent::ThinkingDelta {
+                text: text.to_string(),
+            });
+        }
         if let Some(text) = msg["content"].as_str().filter(|t| !t.is_empty()) {
             self.response.push_str(text);
             out.push(ProviderEvent::TextDelta {
@@ -524,6 +530,20 @@ impl OllamaChatParser {
 mod tests {
     use super::*;
     use std::net::TcpListener;
+
+    #[test]
+    fn thinking_streams_apart_from_the_reply() {
+        let mut p = OllamaChatParser::default();
+        let think = p.line(r#"{"model":"qwen3","message":{"role":"assistant","content":"","thinking":"Let me see"}}"#);
+        assert_eq!(
+            think[1],
+            ProviderEvent::ThinkingDelta {
+                text: "Let me see".into()
+            }
+        );
+        let reply = p.line(r#"{"model":"qwen3","message":{"role":"assistant","content":"Hi"}}"#);
+        assert_eq!(reply, vec![ProviderEvent::TextDelta { text: "Hi".into() }]);
+    }
 
     #[test]
     fn reads_loaded_models_and_matches_latest() {

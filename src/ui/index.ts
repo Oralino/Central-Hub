@@ -34,3 +34,4 @@ export { Disclosure } from "./Disclosure";
 export { ToastProvider, useToast, type ToastOptions } from "./Toast";
 export { LogoMark, Wordmark } from "./Logo";
 export { Markdown } from "./Markdown";
+export { Thought } from "./Thought";

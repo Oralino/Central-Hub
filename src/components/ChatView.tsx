@@ -80,6 +80,7 @@ import {
   MenuSeparator,
   ProviderMark,
   Segmented,
+  Thought,
   useMenuClose,
   type IconName,
 } from "../ui";
@@ -942,7 +943,7 @@ export default function ChatView({
                 {transcript.canContinue && " New replies show here."}
               </p>
             )}
-            {/* Only the conversation's text is shown; tool steps are left out (T-026). */}
+            {/* Only the conversation's text and thinking are shown; tool steps are left out (T-026, T-062). */}
             {transcript?.messages.map((m, i) =>
               m.role === "user" ? (
                 <UserBubble key={i} text={m.text} />
@@ -951,6 +952,8 @@ export default function ChatView({
                   {m.modelLabel && <span className="text-[11px] text-text-muted">{m.modelLabel}</span>}
                   <Reply text={m.text} />
                 </div>
+              ) : m.role === "thinking" ? (
+                <Thought key={i} text={m.text} seconds={m.thoughtSeconds} />
               ) : m.role === "switch" ? (
                 <div key={i} className="my-1 flex items-center gap-2.5 text-[11px] text-text-muted">
                   <span aria-hidden="true" className="h-px flex-1 bg-line-strong" />
@@ -1464,6 +1467,14 @@ function LiveLine({ item, toolName }: { item: LiveItem; toolName: string }) {
       return <UserBubble text={item.text} />;
     case "text":
       return <Reply text={item.text} />;
+    case "thinking":
+      return (
+        <Thought
+          text={item.text}
+          live={item.endedAt === null}
+          seconds={item.endedAt === null ? null : Math.max(1, (item.endedAt - item.startedAt) / 1000)}
+        />
+      );
     case "tool":
       // Tool steps aren't shown (T-026); refusals still are, since the owner must act on them.
       return null;
