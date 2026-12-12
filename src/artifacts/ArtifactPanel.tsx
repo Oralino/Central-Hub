@@ -46,6 +46,9 @@ const BODIES: Record<ArtifactKind, ComponentType<BodyProps>> = {
   sqlite: lazy(() => import("./SqliteArtifact")),
   sheet: lazy(() => import("./SheetArtifact")),
   diagram: lazy(() => import("./DiagramArtifact")),
+  document: lazy(() => import("./DocumentArtifact")),
+  pdf: lazy(() => import("./PdfArtifact")),
+  slides: lazy(() => import("./SlidesArtifact")),
 };
 
 const KIND_ICON: Record<ArtifactKind, IconName> = {
@@ -60,6 +63,9 @@ const KIND_ICON: Record<ArtifactKind, IconName> = {
   sqlite: "database",
   sheet: "table",
   diagram: "diagram",
+  document: "document",
+  pdf: "file",
+  slides: "slides",
 };
 
 export default function ArtifactPanel({

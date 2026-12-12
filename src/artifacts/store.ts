@@ -6,8 +6,8 @@
 import { useSyncExternalStore } from "react";
 import type { IconName } from "../ui";
 
-/** Data artifacts (T-068): one file each, chosen by its extension (`fileKind`). */
-export type FileArtifactKind = "data" | "sqlite" | "sheet" | "diagram";
+/** File artifacts (T-068, T-069): one file each, chosen by its extension (`fileKind`). */
+export type FileArtifactKind = "data" | "sqlite" | "sheet" | "diagram" | "document" | "pdf" | "slides";
 
 export type ArtifactKind = "code" | "diff" | "tree" | "terminal" | "git" | "component" | "browser" | FileArtifactKind;
 
@@ -30,7 +30,7 @@ export type ArtifactSpec =
   /** The web browser (T-067, T-066): one per app, not tied to a folder (`root` is empty). `startedBy`
    * says who started a dev server it was opened for. */
   | { kind: "browser"; root: string; url?: string; startedBy?: string }
-  /** JSON/YAML tree, a SQLite database, a spreadsheet or a Mermaid diagram (T-068). */
+  /** JSON/YAML tree, SQLite, spreadsheet, Mermaid (T-068); Markdown/Word, PDF, PowerPoint (T-069). */
   | FileSpec;
 
 export type VersionSource = "opened" | "agent" | "owner" | "refresh";
@@ -100,6 +100,9 @@ export function artifactId(spec: ArtifactSpec): string {
     case "sqlite":
     case "sheet":
     case "diagram":
+    case "document":
+    case "pdf":
+    case "slides":
       return `${spec.kind}:${root}:${spec.path}`;
     default:
       return `${spec.kind}:${root}`;
@@ -125,6 +128,9 @@ export function artifactTitle(spec: ArtifactSpec): string {
     case "sqlite":
     case "sheet":
     case "diagram":
+    case "document":
+    case "pdf":
+    case "slides":
       return baseName(spec.path);
     case "browser":
       return "Browser";
@@ -132,8 +138,9 @@ export function artifactTitle(spec: ArtifactSpec): string {
 }
 
 /**
- * The artifact that shows a file best (T-068): JSON and YAML as a tree, SQLite databases,
- * spreadsheets and Mermaid diagrams in their own views; everything else in the code editor.
+ * The artifact that shows a file best: JSON and YAML as a tree, SQLite databases,
+ * spreadsheets and Mermaid diagrams (T-068), Markdown and Word documents, PDFs and
+ * PowerPoint decks (T-069) in their own views; everything else in the code editor.
  */
 export function fileKind(path: string): "code" | FileArtifactKind {
   const ext = path.toLowerCase().split(".").pop() ?? "";
@@ -141,6 +148,9 @@ export function fileKind(path: string): "code" | FileArtifactKind {
   if (["db", "sqlite", "sqlite3", "db3"].includes(ext)) return "sqlite";
   if (["csv", "tsv", "xlsx", "xlsm", "xls", "ods"].includes(ext)) return "sheet";
   if (["mmd", "mermaid"].includes(ext)) return "diagram";
+  if (["md", "markdown", "docx"].includes(ext)) return "document";
+  if (ext === "pdf") return "pdf";
+  if (ext === "pptx") return "slides";
   return "code";
 }
 
@@ -151,6 +161,9 @@ export const FILE_ICON: Record<"code" | FileArtifactKind, IconName> = {
   sqlite: "database",
   sheet: "table",
   diagram: "diagram",
+  document: "document",
+  pdf: "file",
+  slides: "slides",
 };
 
 /** Opens a file in the artifact `fileKind` picks for it. */
@@ -234,7 +247,7 @@ export function notifyFilesChanged(root: string, paths: string[] | null, source:
     // Terminals and the browser don't reload: the page has its own hot reload.
     if (a.spec.kind === "terminal" || a.spec.kind === "browser") return a;
     if (
-      ["code", "data", "sqlite", "sheet", "diagram"].includes(a.spec.kind) &&
+      ["code", "data", "sqlite", "sheet", "diagram", "document", "pdf", "slides"].includes(a.spec.kind) &&
       paths &&
       !paths.some((p) => samePath(p, a.spec.root, (a.spec as { path: string }).path))
     )

@@ -159,6 +159,58 @@ export interface Workbook {
   size: number;
 }
 
+// Documents (T-069, slides.rs).
+export interface SlideRun {
+  text: string;
+  size: number | null;
+  bold: boolean;
+  italic: boolean;
+  color: string | null;
+}
+
+export interface SlideParagraph {
+  level: number;
+  align: string | null;
+  bullet: boolean;
+  runs: SlideRun[];
+}
+
+interface Frame {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export type SlideShape =
+  | (Frame & {
+      kind: "text";
+      fill: string | null;
+      placeholder: string | null;
+      paragraphs: SlideParagraph[];
+      anchor: string | null;
+    })
+  | (Frame & { kind: "picture"; media: string })
+  | (Frame & { kind: "table"; rows: string[][] })
+  | (Frame & { kind: "other"; label: string });
+
+export interface Slide {
+  index: number;
+  title: string;
+  background: string | null;
+  shapes: SlideShape[];
+  notes: string;
+  hidden: boolean;
+}
+
+export interface Deck {
+  width: number;
+  height: number;
+  slides: Slide[];
+  textColor: string;
+  size: number;
+}
+
 export const artifactsApi = {
   tree: (root: string) => invoke<TreeListing>("artifact_tree", { root }),
   readFile: (root: string, path: string) => invoke<FileContent>("artifact_read_file", { root, path }),
@@ -209,4 +261,9 @@ export const artifactsApi = {
   sqliteQuery: (root: string, path: string, sql: string) =>
     invoke<QueryResult>("artifact_sqlite_query", { root, path, sql }),
   readWorkbook: (root: string, path: string) => invoke<Workbook>("artifact_read_workbook", { root, path }),
+  // Documents (T-069, slides.rs). Bytes come back as an ArrayBuffer.
+  readBytes: (root: string, path: string) => invoke<ArrayBuffer>("artifact_read_bytes", { root, path }),
+  readDeck: (root: string, path: string) => invoke<Deck>("artifact_read_deck", { root, path }),
+  pptxMedia: (root: string, path: string, name: string) =>
+    invoke<ArrayBuffer>("artifact_pptx_media", { root, path, name }),
 };

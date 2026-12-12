@@ -1,12 +1,14 @@
 // Stand-in for the artifact commands so `npm run dev` in a plain browser shows the panel
 // with a small sample repository (sample data only). Chosen by client.ts when
 // __TAURI_INTERNALS__ is absent. Every folder serves the same sample files.
-import { DATA_BINARY, DATA_FILES } from "./devMockData";
+import { DATA_BINARY as DATA_BIN, DATA_FILES } from "./devMockData";
+import { DOC_BINARY, DOC_FILES, onDocRead } from "./devMockDocs";
 import { WEB_FILES as WEB_ONLY } from "./devMockWeb";
 import type { CommitDetail, DiffResult, FileContent, GitLog, TerminalEvent, TreeListing } from "./api";
 
 /** Sample files outside the sample repo's history: web (T-066) and data (T-068) artifacts. */
-const WEB_FILES: Record<string, string> = { ...WEB_ONLY, ...DATA_FILES };
+const WEB_FILES: Record<string, string> = { ...WEB_ONLY, ...DATA_FILES, ...DOC_FILES };
+const DATA_BINARY = [...DATA_BIN, ...DOC_BINARY];
 
 const pause = <T>(v: T, ms = 90) => new Promise<T>((r) => setTimeout(() => r(v), ms));
 const now = Date.now();
@@ -202,7 +204,8 @@ export const tree = (root: string): Promise<TreeListing> => {
   });
 };
 
-export const readFile = (_root: string, path: string): Promise<FileContent> => {
+export const readFile = (root: string, path: string): Promise<FileContent> => {
+  onDocRead(root, path, work);
   if (DATA_BINARY.includes(path))
     return pause({ path, text: null, binary: true, tooLarge: false, size: 4_400_000, modifiedMs: now - 4 * min });
   const text = work[path] ?? WEB_FILES[path];
@@ -426,3 +429,4 @@ export const onBrowserAgent = () => Promise.resolve(() => {});
 export const browserCapture = () => pause("");
 export const onBrowserDownload = () => Promise.resolve(() => {});
 export { readWorkbook, sqliteQuery, sqliteSchema } from "./devMockData";
+export { pptxMedia, readBytes, readDeck } from "./devMockDocs";
