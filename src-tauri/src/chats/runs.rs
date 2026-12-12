@@ -2566,8 +2566,8 @@ fn collect_switch_back_delta(
         let Ok((raw, _)) = chats.read_raw_messages(seg.tool, &seg.chat_id) else {
             continue;
         };
-        let start = seg.start_index.min(raw.len());
-        let end = seg.left_at_count.unwrap_or(raw.len()).min(raw.len());
+        // Segment positions skip `Thinking` messages (T-062).
+        let (start, end) = super::segment_range(&raw, seg.start_index, seg.left_at_count);
         for m in &raw[start..end] {
             if !matches!(
                 m.role,
@@ -2614,8 +2614,8 @@ fn active_messages_from_raw(
     raw: &[super::model::Message],
     last: &super::threads::Segment,
 ) -> Vec<super::model::Message> {
-    let start = last.start_index.min(raw.len());
-    let end = last.left_at_count.unwrap_or(raw.len()).min(raw.len());
+    // Segment positions skip `Thinking` messages (T-062).
+    let (start, end) = super::segment_range(raw, last.start_index, last.left_at_count);
     if start >= end {
         return Vec::new();
     }
@@ -3511,5 +3511,44 @@ mod tests {
         assert!(rendered.contains("Hub question"));
         assert!(rendered.contains("Hub reply"));
         assert!(!rendered.contains("OLD HANDOFF BRIEF"));
+    }
+
+    #[test]
+    fn active_segment_positions_skip_thinking_messages() {
+        use super::super::model::{Message, Role};
+        // Two turns, each with a thinking block: 4 counted messages, 6 raw.
+        let raw = vec![
+            Message::new(Role::User, "q1"),
+            Message::new(Role::Thinking, "t1"),
+            Message::new(Role::Assistant, "a1"),
+            Message::new(Role::User, "q2"),
+            Message::new(Role::Thinking, "t2"),
+            Message::new(Role::Assistant, "a2"),
+        ];
+        let seg = |start: usize, left_at: Option<usize>| super::super::threads::Segment {
+            tool: Tool::ClaudeCode,
+            chat_id: "c1".into(),
+            model: "opus".into(),
+            model_label: "Opus 5.5".into(),
+            source: None,
+            engine: None,
+            effort: None,
+            carry: None,
+            handoff_text: None,
+            handoff_tokens: None,
+            is_switch_back: false,
+            started_ms: 0,
+            start_index: start,
+            left_at_count: left_at,
+        };
+        let texts = |m: Vec<Message>| m.into_iter().map(|m| m.text).collect::<Vec<_>>();
+        assert_eq!(
+            texts(active_messages_from_raw(&raw, &seg(0, Some(4)))),
+            ["q1", "a1", "q2", "a2"]
+        );
+        assert_eq!(
+            texts(active_messages_from_raw(&raw, &seg(2, None))),
+            ["q2", "a2"]
+        );
     }
 }
