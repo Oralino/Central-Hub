@@ -13,7 +13,7 @@ use std::time::Duration;
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use super::http::{CancelSlot, StreamOutcome, get_json, stream_lines};
+use super::http::{CancelSlot, StreamOutcome, get_json, post_json, stream_lines};
 use super::process::CliCommand;
 use super::{
     Effort, PermissionMode, Provider, ProviderEvent, RunningTask, TaskRequest, Usage, claude_cli,
@@ -154,6 +154,52 @@ pub fn check_status(base_url: &str, timeout: Duration) -> OllamaStatus {
     }
 }
 
+/// Parses Ollama `POST /api/show` JSON for the model's context length (`parameters`
+/// `num_ctx`, else `model_info.*.context_length`). Called by `model_context_length`.
+pub fn parse_show_context_length(body: &str) -> Option<u64> {
+    let v: Value = serde_json::from_str(body).ok()?;
+    if let Some(params) = v["parameters"].as_str() {
+        for line in params.lines() {
+            let mut parts = line.split_whitespace();
+            if parts.next() == Some("num_ctx")
+                && let Some(n) = parts.next().and_then(|s| s.parse::<u64>().ok())
+                && n > 0
+            {
+                return Some(n);
+            }
+        }
+    }
+    if let Some(info) = v["model_info"].as_object() {
+        for (k, val) in info {
+            if (k == "context_length" || k.ends_with(".context_length"))
+                && let Some(n) = val.as_u64()
+                && n > 0
+            {
+                return Some(n);
+            }
+        }
+    }
+    v["context_length"].as_u64().filter(|&n| n > 0)
+}
+
+/// Queries `POST /api/show` with a short timeout to read `model`'s `context_length`.
+/// Called by `chats::handoff::context_window_tokens` (which caches the result).
+pub fn model_context_length(base_url: &str, model: &str, timeout: Duration) -> Option<u64> {
+    let url = format!("{}/api/show", normalize_base_url(Some(base_url)));
+    let body = json!({ "model": model }).to_string().into_bytes();
+    let (status, bytes) = post_json(
+        &url,
+        &[("content-type", "application/json")],
+        &body,
+        timeout,
+    )
+    .ok()?;
+    if !(200..=299).contains(&status) {
+        return None;
+    }
+    parse_show_context_length(&String::from_utf8_lossy(&bytes))
+}
+
 /// Queries `GET /api/tags` against `base_url`.
 pub fn list_models(base_url: &str, timeout: Duration) -> Result<Vec<OllamaModel>, String> {
     let url = format!("{}/api/tags", normalize_base_url(Some(base_url)));
@@ -281,9 +327,12 @@ impl Provider for OllamaProvider {
 }
 
 /// True when `name` from Ollama's lists is `model` as the hub shows it: the sidebar and the
-/// picker drop ":latest" (`ChatBackend::label`), so both forms match.
+/// picker drop ":latest" (`ChatBackend::label`), so both forms match symmetrically.
 pub fn same_model(name: &str, model: &str) -> bool {
-    name == model || name.strip_suffix(":latest") == Some(model)
+    fn norm(s: &str) -> &str {
+        s.strip_suffix(":latest").unwrap_or(s)
+    }
+    norm(name) == norm(model)
 }
 
 /// The names of the models Ollama has in memory, from `GET /api/ps` (T-041).
@@ -300,14 +349,41 @@ pub fn parse_ps(body: &str) -> Result<Vec<String>, String> {
         .unwrap_or_default())
 }
 
-/// Whether Ollama has `model` in memory now. Called by `system::ollama_loaded` every 2 s
-/// while the This computer card shows.
-pub fn is_loaded(base_url: &str, model: &str, timeout: Duration) -> Result<bool, String> {
+/// The names of the models Ollama has in memory now, from `GET /api/ps`.
+pub fn loaded_models(base_url: &str, timeout: Duration) -> Result<Vec<String>, String> {
     let (status, body) = get_json(&format!("{base_url}/api/ps"), &[], timeout)?;
     if !(200..=299).contains(&status) {
         return Err(format!("Ollama answered {status}."));
     }
-    Ok(parse_ps(&String::from_utf8_lossy(&body))?
+    parse_ps(&String::from_utf8_lossy(&body))
+}
+
+/// The context window Ollama is running `model` at now, from `GET /api/ps`
+/// (`context_length`); `None` when it isn't loaded or Ollama doesn't say. Called by
+/// `chats::handoff::context_window_tokens`, which prefers it to the model's declared size.
+pub fn running_context_length(base_url: &str, model: &str, timeout: Duration) -> Option<u64> {
+    let (status, body) = get_json(&format!("{base_url}/api/ps"), &[], timeout).ok()?;
+    if !(200..=299).contains(&status) {
+        return None;
+    }
+    parse_ps_context(&String::from_utf8_lossy(&body), model)
+}
+
+/// `context_length` of `model` in an `/api/ps` body. Called by `running_context_length`.
+pub fn parse_ps_context(body: &str, model: &str) -> Option<u64> {
+    let v: Value = serde_json::from_str(body).ok()?;
+    v["models"]
+        .as_array()?
+        .iter()
+        .find(|m| m["name"].as_str().is_some_and(|n| same_model(n, model)))
+        .and_then(|m| m["context_length"].as_u64())
+        .filter(|&n| n > 0)
+}
+
+/// Whether Ollama has `model` in memory now. Called by `system::ollama_loaded` every 2 s
+/// while the This computer card shows.
+pub fn is_loaded(base_url: &str, model: &str, timeout: Duration) -> Result<bool, String> {
+    Ok(loaded_models(base_url, timeout)?
         .iter()
         .any(|n| same_model(n, model)))
 }
@@ -663,5 +739,31 @@ mod tests {
                 response: "OK".into()
             })
         );
+    }
+
+    #[test]
+    fn reads_the_running_context_from_ps() {
+        let body = r#"{"models":[{"name":"qwen38-27b-64k:latest","context_length":65536},{"name":"llama3.1:8b"}]}"#;
+        assert_eq!(parse_ps_context(body, "qwen38-27b-64k"), Some(65536));
+        assert_eq!(parse_ps_context(body, "llama3.1:8b"), None);
+        assert_eq!(parse_ps_context(body, "other"), None);
+        assert_eq!(parse_ps_context("not json", "x"), None);
+    }
+
+    #[test]
+    fn parses_show_context_length_from_num_ctx_or_model_info() {
+        let from_info = r#"{"model_info":{"qwen2.context_length":131072,"general.arch":"qwen2"}}"#;
+        assert_eq!(parse_show_context_length(from_info), Some(131_072));
+        let with_param = r#"{"parameters":"temperature 0.7\nnum_ctx 65536","model_info":{"llama.context_length":131072}}"#;
+        assert_eq!(parse_show_context_length(with_param), Some(65_536));
+        assert_eq!(parse_show_context_length("{}"), None);
+    }
+
+    #[test]
+    fn same_model_matches_latest_symmetrically() {
+        assert!(same_model("llama3.1:latest", "llama3.1"));
+        assert!(same_model("llama3.1", "llama3.1:latest"));
+        assert!(same_model("llama3.1:latest", "llama3.1:latest"));
+        assert!(!same_model("llama3.1:8b", "llama3.1:latest"));
     }
 }

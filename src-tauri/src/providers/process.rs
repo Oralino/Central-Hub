@@ -270,6 +270,19 @@ pub fn run_collect(
     timeout: Duration,
     what: &str,
 ) -> Result<String, String> {
+    run_collect_cancellable(program, args, timeout, what, &AtomicBool::new(false))
+}
+
+/// `run_collect` that also ends the whole tree as soon as `cancel` is set (checked every
+/// 250 ms) and returns "<what> was stopped". Called by `strata_runtime::load_steps`, so Stop on
+/// a model still loading doesn't wait for Strata's current step (T-046).
+pub fn run_collect_cancellable(
+    program: &std::path::Path,
+    args: Vec<OsString>,
+    timeout: Duration,
+    what: &str,
+    cancel: &AtomicBool,
+) -> Result<String, String> {
     let cmd = CliCommand {
         program: program.to_path_buf(),
         args,
@@ -296,13 +309,34 @@ pub fn run_collect(
     let mut outcome: Option<String> = None;
     loop {
         let left = deadline.saturating_duration_since(Instant::now());
-        let event = match events.recv_timeout(left) {
+        // Checked every pass, so a step that prints often can't hide a Stop or the deadline.
+        let cancelled = cancel.load(Ordering::SeqCst);
+        if cancelled || left.is_zero() {
+            if let Some(stop) = stop.take() {
+                stop();
+            }
+            return Err(if cancelled {
+                format!("{what} was stopped")
+            } else {
+                format!("Timed out waiting for {what}.")
+            });
+        }
+        let event = match events.recv_timeout(left.min(Duration::from_millis(250))) {
             Ok(e) => e,
             Err(mpsc::RecvTimeoutError::Timeout) => {
+                let cancelled = cancel.load(Ordering::SeqCst);
+                let left = deadline.saturating_duration_since(Instant::now());
+                if !cancelled && !left.is_zero() {
+                    continue;
+                }
                 if let Some(stop) = stop.take() {
                     stop();
                 }
-                return Err(format!("Timed out waiting for {what}."));
+                return Err(if cancelled {
+                    format!("{what} was stopped")
+                } else {
+                    format!("Timed out waiting for {what}.")
+                });
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
         };
@@ -335,6 +369,17 @@ pub fn run_keeping_job(
     cmd: CliCommand,
     timeout: Duration,
     what: &str,
+) -> Result<(String, Job), String> {
+    run_keeping_job_cancellable(cmd, timeout, what, &AtomicBool::new(false))
+}
+
+/// `run_keeping_job` that ends the job's whole tree as soon as `cancel` is set (checked every
+/// 200 ms) and returns "<what> was stopped". Called by `strata_runtime::load_steps` (T-046).
+pub fn run_keeping_job_cancellable(
+    cmd: CliCommand,
+    timeout: Duration,
+    what: &str,
+    cancel: &AtomicBool,
 ) -> Result<(String, Job), String> {
     let (job, mut child) = spawn_in_job(&cmd).map_err(|e| format!("Could not run {what}: {e}"))?;
     drop(child.stdin.take());
@@ -377,6 +422,11 @@ pub fn run_keeping_job(
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
+            Ok(None) if cancel.load(Ordering::SeqCst) => {
+                job.terminate();
+                let _ = child.wait();
+                return Err(format!("{what} was stopped"));
+            }
             Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(200)),
             Ok(None) => {
                 job.terminate();
@@ -635,6 +685,41 @@ mod other {
 #[cfg(all(test, windows))]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn cancelling_ends_a_long_step_at_once() {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&cancel);
+        thread::spawn(move || {
+            thread::sleep(Duration::from_millis(300));
+            flag.store(true, Ordering::SeqCst);
+        });
+        let started = Instant::now();
+        let r = run_collect_cancellable(
+            std::path::Path::new("cmd.exe"),
+            vec!["/c".into(), "ping -n 30 127.0.0.1 >nul".into()],
+            Duration::from_secs(60),
+            "a long step",
+            &cancel,
+        );
+        assert_eq!(r.err().as_deref(), Some("a long step was stopped"));
+        assert!(started.elapsed() < Duration::from_secs(5));
+
+        let cancel = AtomicBool::new(true);
+        let cmd = CliCommand {
+            program: "cmd.exe".into(),
+            args: vec!["/c".into(), "ping -n 30 127.0.0.1 >nul".into()],
+            cwd: std::env::temp_dir(),
+            stdin: Vec::new(),
+            env_remove: Vec::new(),
+            env: Vec::new(),
+        };
+        let started = Instant::now();
+        let r = run_keeping_job_cancellable(cmd, Duration::from_secs(60), "a start", &cancel);
+        assert_eq!(r.err().as_deref(), Some("a start was stopped"));
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
 
     #[test]
     fn oversized_lines_are_dropped_and_reading_continues() {

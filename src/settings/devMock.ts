@@ -18,6 +18,10 @@ let mockSettings: AppSettings = {
   strataIdleMinutes: 15,
   customThemes: [],
   activeCustomTheme: null,
+  switchCarry: "handoff",
+  handoffWriter: "local",
+  handoffLocalModel: null,
+  quotaWarnPct: 5,
 };
 
 let mockProviders: ProviderStatus[] = [
@@ -124,6 +128,10 @@ export async function saveSettings(settings: AppSettings): Promise<AppSettings> 
     strataIdleMinutes: settings.strataIdleMinutes,
     customThemes: settings.customThemes.map((t) => ({ ...t, areas: { ...t.areas } })),
     activeCustomTheme: settings.activeCustomTheme,
+    switchCarry: settings.switchCarry,
+    handoffWriter: settings.handoffWriter,
+    handoffLocalModel: settings.handoffLocalModel,
+    quotaWarnPct: settings.quotaWarnPct,
   };
   return { ...mockSettings };
 }

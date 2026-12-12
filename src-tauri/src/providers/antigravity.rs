@@ -152,6 +152,8 @@ pub fn parse_models(text: &str) -> Vec<ModelFamily> {
 pub struct Parser {
     seen_tools: HashSet<u64>,
     output_tokens: u64,
+    /// The conversation's step list from `update_steps` (T-048).
+    tasks: super::tasks::TaskBoard,
 }
 
 impl Parser {
@@ -197,17 +199,31 @@ impl Parser {
             }
             Some("tool") => {
                 let index = s["step_index"].as_u64().unwrap_or(u64::MAX);
-                if !self.seen_tools.insert(index) {
-                    return Vec::new(); // later updates of a step already shown
-                }
                 let tool = s["tool_name"]
                     .as_str()
                     .or(s["tool_info"]["name"].as_str())
                     .unwrap_or("tool");
-                vec![ProviderEvent::ToolUse {
-                    tool: tool.to_string(),
-                    detail: tool_detail(&s["tool_info"]["parameters"]),
-                }]
+                let mut out = Vec::new();
+                // Every update of an update_steps step is read: its parameters may come late.
+                if tool == "update_steps"
+                    && self
+                        .tasks
+                        .apply_steps(&s["tool_info"]["parameters"]["steps"])
+                {
+                    out.push(ProviderEvent::Tasks {
+                        tasks: self.tasks.tasks(),
+                    });
+                }
+                if self.seen_tools.insert(index) {
+                    out.insert(
+                        0,
+                        ProviderEvent::ToolUse {
+                            tool: tool.to_string(),
+                            detail: tool_detail(&s["tool_info"]["parameters"]),
+                        },
+                    );
+                }
+                out
             }
             // user_input, system_message and anything new: not part of the reply.
             _ => Vec::new(),
@@ -261,6 +277,20 @@ mod tests {
 {"event":"step_update","step_update":{"conversation_id":"c1","step_index":9,"state":"ACTIVE","step_type":"agent_response","text_delta":"PO"}}
 {"event":"step_update","step_update":{"conversation_id":"c1","step_index":9,"state":"DONE","step_type":"agent_response","text_delta":"NG","usage":{"input_tokens":2664,"output_tokens":72,"thinking_tokens":69,"cache_read_tokens":20171,"total_tokens":2736}}}
 {"event":"result","result":{"conversation_id":"c1","status":"SUCCESS","response":"PONG","num_turns":1,"usage":{"input_tokens":48660,"output_tokens":115,"thinking_tokens":108,"cache_read_tokens":20171,"total_tokens":48775},"denied_actions":[{"action":"command","display_name":"Get-ChildItem -Force"}]}}"#;
+
+    #[test]
+    fn update_steps_reports_the_task_list_once_per_change() {
+        let mut p = Parser::default();
+        let active = r#"{"event":"step_update","step_update":{"step_index":3,"state":"ACTIVE","step_type":"tool","tool_name":"update_steps","tool_info":{"name":"update_steps","parameters":{"steps":"[{\"status\":\"in_progress\",\"title\":\"Build\"}]"}}}}"#;
+        let done = active.replace("ACTIVE", "DONE");
+        let first = p.line(active);
+        assert!(matches!(&first[0], ProviderEvent::ToolUse { tool, .. } if tool == "update_steps"));
+        assert!(
+            matches!(&first[1], ProviderEvent::Tasks { tasks } if tasks.len() == 1 && tasks[0].status == "in_progress")
+        );
+        // The same step again changes nothing and isn't shown twice.
+        assert!(p.line(&done).is_empty());
+    }
 
     #[test]
     fn maps_a_resumed_run() {

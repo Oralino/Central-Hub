@@ -30,6 +30,16 @@ const TOOL_PREFIX_BYTES: i64 = 8192;
 /// Reads a conversation file into chat messages (the newest `TRANSCRIPT_KEEP`), and
 /// whether older ones were left out. Steps it can't decode are skipped, not fatal.
 pub fn read_transcript(path: &Path) -> Result<(Vec<Message>, bool), String> {
+    read_transcript_inner(path, Some(TRANSCRIPT_KEEP))
+}
+
+/// Reads every decoded message in a conversation file without `TRANSCRIPT_KEEP` truncation.
+/// Called by `ChatsState::transcript` when slicing segments of a multi-segment thread.
+pub fn read_transcript_full(path: &Path) -> Result<Vec<Message>, String> {
+    read_transcript_inner(path, None).map(|(msgs, _)| msgs)
+}
+
+fn read_transcript_inner(path: &Path, keep: Option<usize>) -> Result<(Vec<Message>, bool), String> {
     let conn = Connection::open_with_flags(
         path,
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
@@ -71,7 +81,9 @@ pub fn read_transcript(path: &Path) -> Result<(Vec<Message>, bool), String> {
             continue;
         }
         out.push_back(message);
-        if out.len() > TRANSCRIPT_KEEP {
+        if let Some(limit) = keep
+            && out.len() > limit
+        {
             out.pop_front();
             truncated = true;
         }
@@ -89,10 +101,7 @@ pub fn step_message(kind: i64, payload: &[u8]) -> Option<Message> {
     };
     let text = string_at(payload, path)?;
     let text = text.trim();
-    (!text.is_empty()).then(|| Message {
-        role,
-        text: text.to_string(),
-    })
+    (!text.is_empty()).then(|| Message::new(role, text))
 }
 
 /// The first string at a field path (`[19, 2]` = field 2 inside field 19), or None.

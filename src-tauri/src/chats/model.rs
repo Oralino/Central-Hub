@@ -18,6 +18,9 @@ pub struct ChatSummary {
     pub folder: Option<String>,
     /// Last activity, milliseconds since the Unix epoch.
     pub updated_ms: u64,
+    /// Hub thread id when this chat is part of a switched-model thread (T-046).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thread: Option<String>,
 }
 
 /// One tool's chats inside a folder, newest first.
@@ -72,6 +75,8 @@ pub enum Role {
     Assistant,
     /// A tool step; `text` is the tool name only.
     Tool,
+    /// A model switch divider inside a multi-segment thread (T-046).
+    Switch,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -79,6 +84,25 @@ pub enum Role {
 pub struct Message {
     pub role: Role,
     pub text: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model_label: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub handoff_text: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub handoff_tokens: Option<u64>,
+}
+
+impl Message {
+    /// Builds a plain message without switch/model metadata.
+    pub fn new(role: Role, text: impl Into<String>) -> Self {
+        Self {
+            role,
+            text: text.into(),
+            model_label: None,
+            handoff_text: None,
+            handoff_tokens: None,
+        }
+    }
 }
 
 /// A chat's history, loaded only when the owner opens that chat.
@@ -98,4 +122,25 @@ pub struct Transcript {
     /// False when the hub can't reply in this chat (T-010): Codex, and Antigravity chats
     /// started in the app until the owner copies them for the CLI (T-024).
     pub can_continue: bool,
+    /// Active model id, when known (T-046).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// Human-readable active model label (T-046).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model_label: Option<String>,
+    /// Active Local · API source id, if any (T-046).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    /// Active Local · API engine, if any (T-046).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub engine: Option<crate::chats::runs::Engine>,
+    /// Active thinking effort, if any (T-046).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effort: Option<crate::providers::Effort>,
+    /// Hub thread id when this chat is linked to a thread (T-046).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thread: Option<String>,
+    /// Claude Code's current task list, replayed from the session file (T-048).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub tasks: Vec<crate::providers::tasks::PlanTask>,
 }

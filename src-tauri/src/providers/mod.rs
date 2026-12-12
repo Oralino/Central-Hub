@@ -15,6 +15,7 @@ pub mod openai;
 pub mod process;
 pub mod strata;
 pub mod strata_runtime;
+pub mod tasks;
 
 pub use credentials::{delete_provider_key, set_provider_key};
 
@@ -59,6 +60,10 @@ pub enum ProviderEvent {
         detail: String,
     },
     Usage(Usage),
+    /// Claude Code's task list after a `TaskCreate` or `TaskUpdate` changed it (T-048).
+    Tasks {
+        tasks: Vec<tasks::PlanTask>,
+    },
     Done {
         response: String,
     },
@@ -94,7 +99,7 @@ pub enum PermissionMode {
     Plan,
     /// Edits and runs any command without asking (Claude Code `bypassPermissions`,
     /// Antigravity `--dangerously-skip-permissions`). Opt-in for build-job workers in
-    /// Settings; never the default.
+    /// Settings and per-chat in the permission picker; never the default.
     FullAccess,
 }
 
@@ -770,12 +775,31 @@ pub(crate) mod http {
         headers: &[(&str, &str)],
         timeout: Duration,
     ) -> Result<(u16, Vec<u8>), String> {
+        request_json("GET", url, headers, None, timeout)
+    }
+
+    pub fn post_json(
+        url: &str,
+        headers: &[(&str, &str)],
+        req_body: &[u8],
+        timeout: Duration,
+    ) -> Result<(u16, Vec<u8>), String> {
+        request_json("POST", url, headers, Some(req_body), timeout)
+    }
+
+    fn request_json(
+        method: &str,
+        url: &str,
+        headers: &[(&str, &str)],
+        req_body: Option<&[u8]>,
+        timeout: Duration,
+    ) -> Result<(u16, Vec<u8>), String> {
         let parsed = parse_url(url)?;
         check_headers(headers)?;
         if parsed.https {
-            return win::get(&parsed, headers, timeout);
+            return win::request(method, &parsed, headers, req_body, timeout);
         }
-        tcp_get(&parsed, headers, timeout)
+        tcp_request(method, &parsed, headers, req_body, timeout)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1142,15 +1166,17 @@ pub(crate) mod http {
         }
     }
 
-    fn tcp_get(
+    fn tcp_request(
+        method: &str,
         parsed: &ParsedUrl<'_>,
         headers: &[(&str, &str)],
+        req_body: Option<&[u8]>,
         timeout: Duration,
     ) -> Result<(u16, Vec<u8>), String> {
         let mut stream = connect_tcp(parsed.host, parsed.port, timeout)?;
         let _ = stream.set_read_timeout(Some(Duration::from_millis(150)));
         let _ = stream.set_write_timeout(Some(timeout));
-        write_http_request(&mut stream, "GET", parsed, headers, None)?;
+        write_http_request(&mut stream, method, parsed, headers, req_body)?;
         let cancelled = AtomicBool::new(false);
         let info = match read_headers(&mut stream, &cancelled, timeout)? {
             Ok(i) => i,
@@ -1363,17 +1389,19 @@ pub(crate) mod http {
             s.encode_utf16().collect()
         }
 
-        pub fn get(
+        pub fn request(
+            method: &str,
             parsed: &ParsedUrl<'_>,
             headers: &[(&str, &str)],
+            req_body: Option<&[u8]>,
             timeout: Duration,
         ) -> Result<(u16, Vec<u8>), String> {
             let mut body = Vec::new();
             let status = send_and_read(
-                "GET",
+                method,
                 parsed,
                 headers,
-                None,
+                req_body,
                 &AtomicBool::new(false),
                 None,
                 timeout,

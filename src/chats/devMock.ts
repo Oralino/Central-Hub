@@ -6,9 +6,15 @@ import type {
   ChatSummary,
   ChatTool,
   Effort,
+  HandoffInfo,
+  LocalSourceId,
+  Message,
   ModelCatalog,
   PermissionMode,
   ProviderEvent,
+  SwitchCarry,
+  SwitchChatResult,
+  SwitchTarget,
   Transcript,
 } from "./api";
 import { withVia } from "./api";
@@ -88,10 +94,84 @@ const index: ChatIndex = {
 
 export const listChats = () => pause(withVia(index));
 
+interface MockChatState {
+  messages: Message[];
+  model: string;
+  modelLabel: string;
+  source: LocalSourceId | null;
+  engine: "claudeCode" | "plain" | null;
+  thread: string | null;
+  visitedTargets: string[];
+}
+
+const mockChatStates = new Map<string, MockChatState>();
+
+function defaultStateFor(tool: ChatTool, id: string, title: string): MockChatState {
+  const via = index.via[id];
+  if (via) {
+    return {
+      messages: [
+        { role: "user", text: `Work on ${title}` },
+        { role: "assistant", text: "Ready to continue with local tools.", modelLabel: via },
+      ],
+      model: "qwen38-27b-64k",
+      modelLabel: via,
+      source: "ollama",
+      engine: tool === "hub" ? "plain" : "claudeCode",
+      thread: null,
+      visitedTargets: [],
+    };
+  }
+  return {
+    messages:
+      tool === "claudeCode"
+        ? [
+            { role: "user", text: "Show the real chats in the sidebar." },
+            {
+              role: "assistant",
+              text: "I'll read the session files' heads and tails only, so it stays fast.",
+              modelLabel: "Opus 5.5",
+            },
+            { role: "tool", text: "Read" },
+            {
+              role: "assistant",
+              modelLabel: "Opus 5.5",
+              text: "**Cause:** the CLI writes `Five Hour` spelled out. It returns:\n\n```\nGemini Models   Five Hour Limit Remaining  100%\nClaude and GPT  Weekly Limit Remaining     50%\n```\n\n- Folders, then tools, then chats.\n- Reset times show in [local time](https://example.com).\n\n| Pool | 5-hour |\n|---|---|\n| Gemini | 100% |",
+            },
+          ]
+        : [
+            { role: "user", text: "Run final QA checks on the branch." },
+            { role: "tool", text: "run_command" },
+            {
+              role: "assistant",
+              modelLabel: tool === "antigravity" ? "Gemini 4 Neon" : "Hub",
+              text: "No secrets or debug leftovers found.",
+            },
+          ],
+    model: tool === "claudeCode" ? "opus" : tool === "antigravity" ? "gemini-4-neon" : "auto",
+    modelLabel: tool === "claudeCode" ? "Opus 5.5" : tool === "antigravity" ? "Gemini 4 Neon" : "Hub",
+    source: null,
+    engine: null,
+    thread: null,
+    visitedTargets: [],
+  };
+}
+
+function getOrCreateState(tool: ChatTool, id: string, title: string): MockChatState {
+  const key = `${tool}:${id}`;
+  let state = mockChatStates.get(key);
+  if (!state) {
+    state = defaultStateFor(tool, id, title);
+    mockChatStates.set(key, state);
+  }
+  return state;
+}
+
 export const loadTranscript = (tool: ChatTool, id: string): Promise<Transcript> => {
   const all = [...index.folders.flatMap((f) => f.tools.flatMap((t) => t.chats)), ...index.loose];
   const c = all.find((x) => x.tool === tool && x.id === id);
   if (!c) return Promise.reject("This chat is no longer in the list. Refresh and try again.");
+  const state = getOrCreateState(tool, id, c.title);
   return pause({
     tool,
     id,
@@ -100,22 +180,12 @@ export const loadTranscript = (tool: ChatTool, id: string): Promise<Transcript> 
     historyAvailable: true,
     canContinue: tool !== "antigravity" || id.endsWith("3") || id.includes("-new-") || copied.has(id),
     truncated: false,
-    messages:
-      tool === "claudeCode"
-        ? [
-            { role: "user", text: "Show the real chats in the sidebar." },
-            { role: "assistant", text: "I'll read the session files' heads and tails only, so it stays fast." },
-            { role: "tool", text: "Read" },
-            {
-              role: "assistant",
-              text: "**Cause:** the CLI writes `Five Hour` spelled out. It returns:\n\n```\nGemini Models   Five Hour Limit Remaining  100%\nClaude and GPT  Weekly Limit Remaining     50%\n```\n\n- Folders, then tools, then chats.\n- Reset times show in [local time](https://example.com).\n\n| Pool | 5-hour |\n|---|---|\n| Gemini | 100% |",
-            },
-          ]
-        : [
-            { role: "user", text: "Run final QA checks on the branch." },
-            { role: "tool", text: "run_command" },
-            { role: "assistant", text: "No secrets or debug leftovers found." },
-          ],
+    messages: state.messages.map((m) => ({ ...m })),
+    model: state.model,
+    modelLabel: state.modelLabel,
+    source: state.source,
+    engine: state.engine,
+    thread: state.thread,
   });
 };
 
@@ -133,8 +203,21 @@ const handlers = new Set<(e: ChatEvent) => void>();
 const timers = new Map<string, ReturnType<typeof setTimeout>[]>();
 const emit = (runId: string, event: ProviderEvent) => handlers.forEach((h) => h({ runId, event }));
 
-export const sendChatMessage = (tool: ChatTool, _id: string, prompt: string, mode: PermissionMode): Promise<string> => {
+/** Mock of the real backend: the sent prompt and its reply join the chat's stored messages, so a reload keeps them. */
+export const sendChatMessage = (tool: ChatTool, id: string, prompt: string, mode: PermissionMode): Promise<string> => {
   const runId = `mock-${++nextRun}`;
+  const known = [...index.folders.flatMap((f) => f.tools.flatMap((t) => t.chats)), ...index.loose].find(
+    (x) => x.tool === tool && x.id === id,
+  );
+  const state = getOrCreateState(tool, id, known?.title ?? "Chat");
+  state.messages.push({ role: "user", text: prompt });
+  if (!prompt.toLowerCase().includes("quota fail") && !prompt.includes("fail")) {
+    state.messages.push({
+      role: "assistant",
+      text: `Here's a mock reply to "${prompt.slice(0, 40)}".`,
+      modelLabel: state.modelLabel,
+    });
+  }
   const words =
     `Here's a mock reply to "${prompt.slice(0, 40)}", streamed a few words at a time so the view can be checked.`.split(
       " ",
@@ -146,15 +229,200 @@ export const sendChatMessage = (tool: ChatTool, _id: string, prompt: string, mod
     { kind: "tool_use", tool: "Bash", detail: "npm run typecheck" },
     ...(mode === "ask" ? [{ kind: "refused", tool: "Bash", detail: "npm run typecheck" } as ProviderEvent] : []),
     { kind: "usage", input_tokens: 1200, output_tokens: 340, cache_read_tokens: 9000 },
-    prompt.includes("fail")
-      ? { kind: "failed", error: "Claude Code stopped (exit code 1): No conversation found" }
-      : { kind: "done", response: "" },
+    prompt.toLowerCase().includes("quota fail")
+      ? { kind: "failed", error: "Claude Code usage limit reached (429): 5-hour limit exceeded" }
+      : prompt.includes("fail")
+        ? { kind: "failed", error: "Claude Code stopped (exit code 1): No conversation found" }
+        : { kind: "done", response: "" },
   ];
+  // A prompt with "plan" works through a task list (T-048), one step every few events.
+  if (prompt.toLowerCase().includes("plan")) {
+    const subjects = ["Read the send code", "Add the queued state", "Wire the Strata events", "Run the checks"];
+    const at = (done: number, current: number): ProviderEvent => ({
+      kind: "tasks",
+      tasks: subjects.map((subject, i) => ({
+        id: String(i + 1),
+        subject,
+        status: i < done ? "completed" : i === current ? "in_progress" : "pending",
+      })),
+    });
+    const steps = [at(0, -1), at(0, 0), at(1, 1), at(2, 2), at(3, 3), at(4, -1)];
+    const gap = Math.max(1, Math.floor((script.length - 2) / steps.length));
+    steps.forEach((ev, i) => script.splice(1 + i * (gap + 1), 0, ev));
+  }
   timers.set(
     runId,
     script.map((ev, i) => setTimeout(() => emit(runId, ev), 300 + i * 180)),
   );
   return pause(runId, 80);
+};
+
+function targetLabel(target: SwitchTarget): string {
+  if (target.source) {
+    const names: Record<LocalSourceId, string> = {
+      ollama: "Ollama",
+      strata: "Strata",
+      freellm: "FreeLLMAPI",
+      anthropic: "Anthropic API",
+      openai: "OpenAI API",
+    };
+    return `${target.model} · ${names[target.source]}`;
+  }
+  const labels: Record<string, string> = {
+    fable: "Fable 5.2",
+    opus: "Opus 5.5",
+    sonnet: "Sonnet 5.5",
+    haiku: "Haiku 5.5",
+    "gemini-4-neon": "Gemini 4 Neon",
+    "gemini-4-carbon": "Gemini 4 Carbon",
+    "gemini-pro-orchestrator": "Orchestrator (Carbon)",
+    "claude-opus-5-5": "Claude Opus 5.5 · Antigravity",
+  };
+  return labels[target.model] ?? target.model;
+}
+
+function buildMockHandoff(tool: ChatTool, id: string, target?: SwitchTarget | null): HandoffInfo {
+  const all = [...index.folders.flatMap((f) => f.tools.flatMap((t) => t.chats)), ...index.loose];
+  const c = all.find((x) => x.tool === tool && x.id === id);
+  const state = getOrCreateState(tool, id, c?.title ?? "Chat");
+  const targetKey = target ? `${target.source ?? target.tool}:${target.model}` : "";
+  const isSwitchBack = Boolean(targetKey && state.visitedTargets.includes(targetKey));
+  const text = [
+    `Goal: ${c?.title ?? "Continue active engineering task"}`,
+    "Done: Inspected project layout and summarized earlier replies.",
+    "Next: Continue with the user's latest prompt.",
+  ].join("\n");
+  return {
+    status: "ready",
+    text,
+    tokensEst: 1420,
+    fullHistoryTokensEst: 24500,
+    updatedMs: Date.now() - 60_000,
+    writer: "local · qwen38-27b-64k",
+    isSwitchBack,
+  };
+}
+
+export const getChatHandoff = (tool: ChatTool, id: string, target?: SwitchTarget | null): Promise<HandoffInfo> =>
+  pause(buildMockHandoff(tool, id, target), 60);
+
+export const getChatContext = (tool: ChatTool, id: string) => {
+  const handoff = buildMockHandoff(tool, id, null);
+  return pause(
+    {
+      usedTokens: 48_200,
+      windowTokens: 200_000,
+      exact: tool === "claudeCode",
+      messagesTokens: 28_400,
+      cachedTokens: tool === "claudeCode" ? 14_200 : 0,
+      systemTokens: 19_800,
+      handoffTokens: handoff.tokensEst,
+      handoffFile: null,
+      canCompact: tool === "claudeCode",
+      canReset: true,
+      modelLabel: getOrCreateState(tool, id, "Chat").modelLabel,
+      handoffText: handoff.text,
+    },
+    60,
+  );
+};
+
+export const refreshChatHandoff = (tool: ChatTool, id: string): Promise<HandoffInfo> =>
+  pause(buildMockHandoff(tool, id, null), 120);
+
+export const switchChatModel = (
+  tool: ChatTool,
+  id: string,
+  target: SwitchTarget,
+  carry: SwitchCarry,
+  prompt: string,
+  mode: PermissionMode,
+  _resetContext = false,
+): Promise<SwitchChatResult> => {
+  const all = [...index.folders.flatMap((f) => f.tools.flatMap((t) => t.chats)), ...index.loose];
+  const c = all.find((x) => x.tool === tool && x.id === id);
+  const prevState = getOrCreateState(tool, id, c?.title ?? "Chat");
+  const activeTool: ChatTool = target.source ? (target.engine === "plain" ? "hub" : "claudeCode") : target.tool;
+  const activeVia = target.source
+    ? `${target.model} via ${
+        { ollama: "Ollama", strata: "Strata", freellm: "FreeLLMAPI", anthropic: "Anthropic API", openai: "OpenAI API" }[
+          target.source
+        ]
+      }`
+    : null;
+  const handoff = buildMockHandoff(tool, id, target);
+  const newLabel = targetLabel(target);
+  const carrySummary = carry === "handoff" ? `handoff, ${handoff.tokensEst} tokens` : "full history";
+  const marker: Message = {
+    role: "switch",
+    text: `Switched from ${prevState.modelLabel} to ${newLabel} · ${carrySummary}`,
+    handoffText: carry === "handoff" ? handoff.text : undefined,
+    handoffTokens: carry === "handoff" ? handoff.tokensEst : undefined,
+  };
+  const threadId = prevState.thread ?? `thread-${id}`;
+  const isCrossTool = activeTool !== tool;
+  const newId = isCrossTool ? `${activeTool}-new-${++nextRun}` : id;
+  const replyText = `Switched to ${newLabel}. Continuing with "${prompt.slice(0, 60)}".`;
+  const nextMessages: Message[] = [
+    ...prevState.messages,
+    marker,
+    { role: "user", text: prompt },
+    ...(prompt.toLowerCase().includes("quota fail")
+      ? []
+      : [{ role: "assistant" as const, text: replyText, modelLabel: newLabel }]),
+  ];
+  const visitedTargets = [...new Set([...prevState.visitedTargets, `${prevState.source ?? tool}:${prevState.model}`])];
+  mockChatStates.set(`${activeTool}:${newId}`, {
+    messages: nextMessages,
+    model: target.model,
+    modelLabel: newLabel,
+    source: target.source,
+    engine: target.engine,
+    thread: threadId,
+    visitedTargets,
+  });
+  if (isCrossTool && c) {
+    index.loose.unshift({
+      tool: activeTool,
+      id: newId,
+      title: c.title,
+      folder: c.folder,
+      updatedMs: Date.now(),
+      via: activeVia ?? undefined,
+      thread: threadId,
+    });
+  } else if (c) {
+    c.via = activeVia ?? undefined;
+    c.thread = threadId;
+    c.updatedMs = Date.now();
+  }
+  const runId = `mock-${++nextRun}`;
+  const words = replyText.split(" ");
+  const script: ProviderEvent[] = [
+    { kind: "started", model: target.model, session_id: newId },
+    ...(prompt.toLowerCase().includes("quota fail")
+      ? [{ kind: "failed", error: "Claude Code usage limit reached (429): 5-hour limit exceeded" } as ProviderEvent]
+      : [
+          ...words.map((w): ProviderEvent => ({ kind: "text_delta", text: w + " " })),
+          ...(mode === "ask" ? [{ kind: "refused", tool: "Bash", detail: "npm run typecheck" } as ProviderEvent] : []),
+          { kind: "usage", input_tokens: 900, output_tokens: 180, cache_read_tokens: 1200 } as ProviderEvent,
+          { kind: "done", response: "" } as ProviderEvent,
+        ]),
+  ];
+  timers.set(
+    runId,
+    script.map((ev, i) => setTimeout(() => emit(runId, ev), 250 + i * 140)),
+  );
+  return pause(
+    {
+      runId,
+      threadId,
+      activeTool,
+      activeId: isCrossTool ? null : id,
+      activeVia,
+    },
+    80,
+  );
 };
 
 export const startChat = (
