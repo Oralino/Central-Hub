@@ -1,9 +1,10 @@
 # T-055: Working indicator above the chatbox
 
 - **Type:** feature
-- **Status:** in progress
-- **Opened:** 2026-12-12 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-12 · **Closed:** 2026-12-12
 - **GitHub Issue:** -
+- **PR:** #35 (`23e00a1`, merged `053472c`)
 
 ## Summary
 After sending a message there is no quick way to tell the AI is still thinking. Add a small "Working…" indicator above the chatbox, the way Claude and Antigravity do.
@@ -14,7 +15,7 @@ Owner reviewed the mockup (`brain/design/mockups/11-working-indicator.html`) and
 ## Changes
 - `src/components/ChatView.tsx`: indicator row above the composer card.
 - `brain/design/mockups/11-working-indicator.html`: the mockup the owner approved.
-- Branch: `feat/T-055-working-indicator`. PR and commits to be filled in at close.
+- Branch: `feat/T-055-working-indicator`.
 
 ## Verification
 - `npm run typecheck`: pass
