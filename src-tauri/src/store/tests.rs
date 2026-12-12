@@ -795,3 +795,24 @@ fn model_switching_settings_defaults_wire_and_validation() {
         assert!(validate_settings(&s).is_err(), "bad model {bad_model}");
     }
 }
+
+#[test]
+fn close_to_tray_defaults_true_and_roundtrips() {
+    let def = AppSettings::default();
+    assert!(def.close_to_tray.0);
+    assert!(validate_settings(&def).is_ok());
+
+    // Legacy settings.json files without closeToTray default to enabled.
+    let loaded: AppSettings = serde_json::from_str(r#"{ "theme": "dark" }"#).unwrap();
+    assert!(loaded.close_to_tray.0);
+
+    // Explicit false persists and round-trips through JSON.
+    let off = AppSettings {
+        close_to_tray: CloseToTray(false),
+        ..Default::default()
+    };
+    let wire = serde_json::to_value(&off).unwrap();
+    assert_eq!(wire["closeToTray"], serde_json::json!(false));
+    let roundtrip: AppSettings = serde_json::from_value(wire).unwrap();
+    assert!(!roundtrip.close_to_tray.0);
+}

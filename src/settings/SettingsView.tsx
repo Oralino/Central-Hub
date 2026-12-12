@@ -38,9 +38,10 @@ import {
 import { useFocusTrap } from "../ui/useFocusTrap";
 import { CustomThemes, addTheme, newThemeId, type SettingsUpdate } from "./CustomThemes";
 
-export type SettingsSection = "appearance" | "workers" | "limits" | "switching" | "providers";
+export type SettingsSection = "general" | "appearance" | "workers" | "limits" | "switching" | "providers";
 
 const SECTIONS: { id: SettingsSection; label: string; icon: IconName }[] = [
+  { id: "general", label: "General", icon: "settings" },
   { id: "appearance", label: "Appearance", icon: "eye" },
   { id: "workers", label: "Build-job workers", icon: "tool" },
   { id: "limits", label: "Job limits", icon: "gauge" },
@@ -296,11 +297,7 @@ function CredentialForm({ placeholder, saveLabel, saving, onSave, onCancel }: Cr
   );
 }
 
-export default function SettingsView({
-  onAppearanceChange,
-  onClose,
-  initialSection = "appearance",
-}: SettingsViewProps) {
+export default function SettingsView({ onAppearanceChange, onClose, initialSection = "general" }: SettingsViewProps) {
   const [section, setSection] = useState<SettingsSection>(initialSection);
   const panelRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
@@ -319,6 +316,7 @@ export default function SettingsView({
     handoffWriter: "local",
     handoffLocalModel: null,
     quotaWarnPct: DEFAULT_QUOTA_WARN_PCT,
+    closeToTray: true,
   });
   // The newest settings (also while a save is running), the last saved ones, and a chain that
   // runs saves one at a time, so no edit is built from, or overwritten by, an older state.
@@ -748,6 +746,39 @@ export default function SettingsView({
           <div className="min-h-0 flex-1 overflow-y-auto px-6 pt-5 pb-6">
             <div className="max-w-[640px] space-y-6 pr-8">
               {error && <Callout tone="warning">{error}</Callout>}
+
+              {section === "general" && (
+                <section className="space-y-2.5">
+                  <SectionHeader title="General" />
+                  <div className="flex items-center justify-between gap-4 rounded-lg border border-line bg-surface-card p-3.5">
+                    <div>
+                      <div className="text-[13px] text-text">Close to system tray</div>
+                      <div className="text-[11px] text-text-muted">
+                        When you click X, hide Central Hub to the Windows system tray instead of quitting. Click the
+                        tray icon to reopen, or right-click it to quit.
+                      </div>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-2">
+                      <span className={`text-[12px] ${settings.closeToTray ? "text-success" : "text-text-muted"}`}>
+                        {settings.closeToTray ? "On" : "Off"}
+                      </span>
+                      <Toggle
+                        status
+                        checked={settings.closeToTray}
+                        aria-label="Close to system tray"
+                        onChange={(next) =>
+                          persistSettings(
+                            { ...latestRef.current, closeToTray: next },
+                            next
+                              ? "Closing the window hides to the system tray"
+                              : "Closing the window quits Central Hub",
+                          )
+                        }
+                      />
+                    </div>
+                  </div>
+                </section>
+              )}
 
               {section === "appearance" && (
                 <section className="space-y-2.5">

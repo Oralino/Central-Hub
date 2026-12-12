@@ -74,6 +74,8 @@ export interface AppSettings {
   handoffLocalModel: string | null;
   /** Warn when remaining quota drops to or below this percent (1..=99); null = Off. */
   quotaWarnPct: number | null;
+  /** Hide the window to the Windows system tray on close instead of quitting (T-052). */
+  closeToTray: boolean;
 }
 
 export interface ProviderStatus {

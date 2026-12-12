@@ -19,8 +19,8 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-# protocol-asset: the webview reads theme backgrounds from the hub's backgrounds folder (T-030).
-tauri = { version = "2", features = ["protocol-asset"] }
+# protocol-asset: theme backgrounds folder (T-030); tray-icon: hide window to tray on close (T-052).
+tauri = { version = "2", features = ["protocol-asset", "tray-icon"] }
 tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }
 # preserve_order keeps key order when the hub rewrites another tool's JSON config (T-005).
