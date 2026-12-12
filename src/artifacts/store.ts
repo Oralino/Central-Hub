@@ -7,7 +7,8 @@ import { useSyncExternalStore } from "react";
 import type { IconName } from "../ui";
 
 /** File artifacts (T-068, T-069): one file each, chosen by its extension (`fileKind`). */
-export type FileArtifactKind = "data" | "sqlite" | "sheet" | "diagram" | "document" | "pdf" | "slides";
+export type FileArtifactKind =
+  "data" | "sqlite" | "sheet" | "diagram" | "document" | "pdf" | "slides" | "image" | "tokens" | "canvas";
 
 export type ArtifactKind = "code" | "diff" | "tree" | "terminal" | "git" | "component" | "browser" | FileArtifactKind;
 
@@ -103,6 +104,9 @@ export function artifactId(spec: ArtifactSpec): string {
     case "document":
     case "pdf":
     case "slides":
+    case "image":
+    case "tokens":
+    case "canvas":
       return `${spec.kind}:${root}:${spec.path}`;
     default:
       return `${spec.kind}:${root}`;
@@ -131,19 +135,28 @@ export function artifactTitle(spec: ArtifactSpec): string {
     case "document":
     case "pdf":
     case "slides":
+    case "image":
+    case "tokens":
       return baseName(spec.path);
     case "browser":
       return "Browser";
+    case "canvas":
+      return baseName(spec.path).replace(/\.canvas\.json$/i, "");
   }
 }
 
 /**
  * The artifact that shows a file best: JSON and YAML as a tree, SQLite databases,
  * spreadsheets and Mermaid diagrams (T-068), Markdown and Word documents, PDFs and
- * PowerPoint decks (T-069) in their own views; everything else in the code editor.
+ * PowerPoint decks (T-069), images, design tokens and design canvases (T-070) in their own views; everything else in the code editor.
  */
 export function fileKind(path: string): "code" | FileArtifactKind {
-  const ext = path.toLowerCase().split(".").pop() ?? "";
+  const name = baseName(path).toLowerCase();
+  const ext = name.split(".").pop() ?? "";
+  // Design (T-070): checked by name first, since both are JSON underneath.
+  if (name.endsWith(".canvas.json")) return "canvas";
+  if (/(^|[.-])tokens\.(json|css)$/.test(name) || ext === "tokens") return "tokens";
+  if (["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "avif", "svg"].includes(ext)) return "image";
   if (["json", "geojson", "yaml", "yml"].includes(ext)) return "data";
   if (["db", "sqlite", "sqlite3", "db3"].includes(ext)) return "sqlite";
   if (["csv", "tsv", "xlsx", "xlsm", "xls", "ods"].includes(ext)) return "sheet";
@@ -164,6 +177,9 @@ export const FILE_ICON: Record<"code" | FileArtifactKind, IconName> = {
   document: "document",
   pdf: "file",
   slides: "slides",
+  image: "image",
+  tokens: "palette",
+  canvas: "canvas",
 };
 
 /** Opens a file in the artifact `fileKind` picks for it. */
@@ -247,7 +263,9 @@ export function notifyFilesChanged(root: string, paths: string[] | null, source:
     // Terminals and the browser don't reload: the page has its own hot reload.
     if (a.spec.kind === "terminal" || a.spec.kind === "browser") return a;
     if (
-      ["code", "data", "sqlite", "sheet", "diagram", "document", "pdf", "slides"].includes(a.spec.kind) &&
+      ["code", "data", "sqlite", "sheet", "diagram", "document", "pdf", "slides", "image", "tokens"].includes(
+        a.spec.kind,
+      ) &&
       paths &&
       !paths.some((p) => samePath(p, a.spec.root, (a.spec as { path: string }).path))
     )

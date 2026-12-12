@@ -225,6 +225,9 @@ export const artifactsApi = {
   commitDiff: (root: string, sha: string) => invoke<DiffResult>("artifact_commit_diff", { root, sha }),
   /** Save dialog, then write; false when the owner cancelled. */
   download: (fileName: string, text: string) => invoke<boolean>("artifact_download", { fileName, text }),
+  /** Save dialog for a binary export (PNG, ICO); false when the owner cancelled. */
+  downloadBytes: (fileName: string, bytes: Uint8Array) =>
+    invoke<boolean>("artifact_download_bytes", bytes, { headers: { "x-file-name": encodeURIComponent(fileName) } }),
   openExternal: (root: string, path: string | null) => invoke<void>("artifact_open_external", { root, path }),
   terminalRun: (root: string, command: string) => invoke<string>("artifact_terminal_run", { root, command }),
   terminalStop: (runId: string) => invoke<void>("artifact_terminal_stop", { runId }),

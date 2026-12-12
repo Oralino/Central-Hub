@@ -489,3 +489,22 @@ html[data-bg-panel] [data-area="panel"] .bg-surface-card {
     0 0 0 1px var(--line),
     var(--shadow-overlay);
 }
+
+/* Transparency checker behind images (T-070), in the theme's greys. */
+.bg-checker {
+  background-color: var(--surface-sunk);
+  background-image: conic-gradient(
+    var(--surface-raised) 25%,
+    transparent 0 50%,
+    var(--surface-raised) 0 75%,
+    transparent 0
+  );
+  background-size: 16px 16px;
+}
+
+/* Dotted canvas for design screens (T-070). */
+.bg-dots {
+  background-color: var(--bg);
+  background-image: radial-gradient(var(--line-strong) 1px, transparent 1px);
+  background-size: 20px 20px;
+}

@@ -49,6 +49,9 @@ const BODIES: Record<ArtifactKind, ComponentType<BodyProps>> = {
   document: lazy(() => import("./DocumentArtifact")),
   pdf: lazy(() => import("./PdfArtifact")),
   slides: lazy(() => import("./SlidesArtifact")),
+  image: lazy(() => import("./ImageArtifact")),
+  tokens: lazy(() => import("./TokensArtifact")),
+  canvas: lazy(() => import("./CanvasArtifact")),
 };
 
 const KIND_ICON: Record<ArtifactKind, IconName> = {
@@ -66,6 +69,9 @@ const KIND_ICON: Record<ArtifactKind, IconName> = {
   document: "document",
   pdf: "file",
   slides: "slides",
+  image: "image",
+  tokens: "palette",
+  canvas: "canvas",
 };
 
 export default function ArtifactPanel({

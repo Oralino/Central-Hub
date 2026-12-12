@@ -13,6 +13,7 @@ import { EditorView, keymap, lineNumbers } from "@codemirror/view";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { Button, Icon, Menu, MenuButton, MenuItem, MenuSeparator, Segmented, textareaClass, useToast } from "../ui";
 import { api } from "./client";
+import { DOCUMENT_CSS } from "./exportCss";
 import { hubHighlight, hubTheme, languageFor } from "./codemirror";
 import { blockHunks, diffWords, rejectHunk, slug, splitBlocks, type Hunk } from "./docDiff";
 import { BodyState, SubHeader, VersionPicker, useArtifactExport, versionLabel } from "./parts";
@@ -434,7 +435,7 @@ export default function DocumentArtifact({ artifact, active }: BodyProps) {
 
   const exportHtml = () => {
     const inner = page.current?.innerHTML ?? "";
-    return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${baseName(spec.path)}</title><style>body{font:16px/1.7 Georgia,serif;max-width:46rem;margin:3rem auto;padding:0 1.5rem;color:#1b1b1f}h1,h2,h3,h4{font-family:system-ui,sans-serif;line-height:1.3}table{border-collapse:collapse}td,th{border:1px solid #ccc;padding:.4rem .6rem}pre{background:#f4f4f5;padding:.8rem;overflow:auto}</style></head><body>${inner}</body></html>`;
+    return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${baseName(spec.path)}</title><style>${DOCUMENT_CSS}</style></head><body>${inner}</body></html>`;
   };
   const printPdf = () => {
     const f = document.createElement("iframe");
