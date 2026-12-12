@@ -161,6 +161,7 @@ pub fn run() {
             artifacts::artifact_commit,
             artifacts::artifact_commit_diff,
             artifacts::artifact_download,
+            artifacts::artifact_download_bytes,
             artifacts::artifact_open_external,
             artifacts::terminal::artifact_terminal_run,
             artifacts::terminal::artifact_terminal_stop,

@@ -569,3 +569,13 @@ fn terminal_refuses_empty_commands() {
     let dir = tempfile::tempdir().unwrap();
     assert!(terminal::start("t3", "  ", dir.path(), |_| {}, || {}).is_err());
 }
+
+#[test]
+fn export_names_are_percent_decoded() {
+    use super::percent_decode;
+    assert_eq!(percent_decode("logo%20v2.png"), "logo v2.png");
+    assert_eq!(percent_decode("caf%C3%A9.ico"), "café.ico");
+    // Broken escapes stay as typed.
+    assert_eq!(percent_decode("100%"), "100%");
+    assert_eq!(percent_decode("a%zzb"), "a%zzb");
+}
