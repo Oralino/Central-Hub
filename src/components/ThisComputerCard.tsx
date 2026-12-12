@@ -11,7 +11,7 @@ import {
   unloadOtherLocalModels,
   useOllamaPhase,
 } from "../system/localLoad";
-import { Card, Meter, Toggle, useToast } from "../ui";
+import { Disclosure, Meter, Toggle, useToast } from "../ui";
 
 /** A model that runs on this PC, picked in the new-chat picker or behind an open chat. */
 export interface LocalModel {
@@ -35,7 +35,9 @@ const gb = (mb: number) => (mb / 1024).toFixed(1);
  * "This computer" (T-039, owner mockup brain/work/tickets/open/T-038-039-shots): graphics memory
  * and RAM free right now, and what the picked local model needs. Rendered by App at the top of
  * the context panel. Polls `system_memory` every 2 s, only while the window is visible and the
- * panel is shown (it's hidden below 1200px), so it costs nothing otherwise.
+ * panel is shown (it's hidden below 1200px), so it costs nothing otherwise. Since T-053 it is a
+ * Disclosure row: closed, it still names the model, its need and whether it fits; a model that
+ * may not fit opens the row by itself.
  */
 export function ThisComputerCard({ local }: { local: LocalModel }) {
   const { memory, failed } = useMemoryWhileShown();
@@ -43,26 +45,47 @@ export function ThisComputerCard({ local }: { local: LocalModel }) {
   const gpuTotal = memory?.gpus.reduce((s, g) => s + g.totalMb, 0) ?? 0;
   const gpuFree = memory?.gpus.reduce((s, g) => s + g.freeMb, 0) ?? 0;
   const gpuNames = memory?.gpus.map((g) => g.name).join(" + ");
+  const fit = memory ? fitOf(need, memory.gpus.length > 0 ? gpuFree : null, memory.ramFreeMb) : null;
+  const summary = [
+    local.model,
+    fit && `${gb(fit.needMb)} GB`,
+    fit && (fit.room === null ? "fit unknown" : fit.tight ? "may not fit" : "fits"),
+  ]
+    .filter(Boolean)
+    .join(" · ");
   return (
-    <Card role="region" className="flex flex-col gap-3 p-4" aria-label="This computer">
-      <div className="flex flex-col gap-1">
-        <div className="flex items-center gap-2">
-          <h2 className="flex-1 text-title whitespace-nowrap text-text">This computer</h2>
-          <LoadSwitch local={local} />
-        </div>
-        <p className="text-[12px] text-text-tertiary">
-          {memory === null
-            ? failed
-              ? "Couldn't read this computer's memory. Retrying."
-              : "Reading memory…"
-            : [
-                gpuNames && `${gpuNames} · ${gb(gpuTotal)} GB graphics memory`,
-                memory.ramTotalMb > 0 && `${gb(memory.ramTotalMb)} GB RAM`,
-              ]
-                .filter(Boolean)
-                .join(" · ")}
-        </p>
+    <Disclosure
+      id="panel.this-computer"
+      title="This computer"
+      icon="cpu"
+      stacked
+      summary={fit?.tight ? <span className="text-warning">{summary}</span> : summary}
+      attention={fit?.tight ?? false}
+    >
+      <div className="flex items-center justify-end">
+        <LoadSwitch local={local} />
       </div>
+      {memory && (
+        <NeedLine
+          model={local.model}
+          need={need}
+          gpuFreeMb={memory.gpus.length > 0 ? gpuFree : null}
+          ramFreeMb={memory.ramFreeMb}
+        />
+      )}
+      <div className="h-px bg-line" aria-hidden="true" />
+      <p className="text-[12px] text-text-tertiary">
+        {memory === null
+          ? failed
+            ? "Couldn't read this computer's memory. Retrying."
+            : "Reading memory…"
+          : [
+              gpuNames && `${gpuNames} · ${gb(gpuTotal)} GB graphics memory`,
+              memory.ramTotalMb > 0 && `${gb(memory.ramTotalMb)} GB RAM`,
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+      </p>
       {memory && (
         <>
           <p className="text-[12px] text-text-muted">Free right now</p>
@@ -72,17 +95,10 @@ export function ThisComputerCard({ local }: { local: LocalModel }) {
             <p className="text-[12px] text-text-secondary">{memory.gpuNote}</p>
           )}
           {memory.ramTotalMb > 0 && <FreeRow label="RAM" freeMb={memory.ramFreeMb} totalMb={memory.ramTotalMb} />}
-          <div className="h-px bg-line" aria-hidden="true" />
-          <NeedLine
-            model={local.model}
-            need={need}
-            gpuFreeMb={memory.gpus.length > 0 ? gpuFree : null}
-            ramFreeMb={memory.ramFreeMb}
-          />
           <p className="text-[11px] text-text-muted">Updates every 2 s while shown</p>
         </>
       )}
-    </Card>
+    </Disclosure>
   );
 }
 
@@ -294,6 +310,19 @@ function FreeRow({ label, freeMb, totalMb }: { label: string; freeMb: number; to
   );
 }
 
+/** The picked model's need against what's free: `room` is null without a graphics memory
+ * reading. Shared by NeedLine and the closed row's summary. */
+function fitOf(
+  need: ModelNeed | null | "loading",
+  gpuFreeMb: number | null,
+  ramFreeMb: number,
+): { needMb: number; room: number | null; tight: boolean } | null {
+  if (need === "loading" || need === null) return null;
+  const needMb = need.bytes / MB;
+  const room = need.scope === "graphics" ? gpuFreeMb : (gpuFreeMb ?? 0) + ramFreeMb;
+  return { needMb, room, tight: room !== null && needMb > room };
+}
+
 /** The sentence under the bars. Where the need may not fit, the figure turns warning and the
  * sentence says so in words. */
 function NeedLine({
@@ -310,9 +339,7 @@ function NeedLine({
   const name = <span className="font-mono text-[12px] text-text-secondary">{model}</span>;
   if (need === "loading") return <p className="text-[12px] text-text-muted">Checking what {name} needs…</p>;
   if (need === null) return <p className="text-[12px] text-text-muted">Couldn't tell how much memory {name} needs.</p>;
-  const needMb = need.bytes / MB;
-  const room = need.scope === "graphics" ? gpuFreeMb : (gpuFreeMb ?? 0) + ramFreeMb;
-  const tight = room !== null && needMb > room;
+  const { needMb, room, tight } = fitOf(need, gpuFreeMb, ramFreeMb)!;
   const figure = <span className={tight ? "text-warning" : "text-text"}>{gb(needMb)} GB</span>;
   // Ollama's figure is the model file alone; the conversation's memory comes on top.
   return (
