@@ -2,7 +2,7 @@
 
 Windows desktop app that runs an orchestrator agent (e.g. Opus 5.5) which delegates tasks to other agents (Claude Code, Anthropic API, OpenAI/Codex, Ollama, Strata, Antigravity) to build software together. Goals and scope: [brain/product/REQUIREMENTS.md](brain/product/REQUIREMENTS.md).
 
-Status: app scaffolded (T-001, 2026-12-09): layout shell, the provider event contract with a mock provider, and the Extensions tab (T-005). No real provider or job logic yet.
+Status (2026-12-12): beta `v0.1.2`, with signed auto-updates. Working: chats with Claude Code, Antigravity and local or API models (Ollama, Strata, FreeLLMAPI, Anthropic and OpenAI APIs), with model switching inside a chat; build jobs with an LLM, Claude Code or Antigravity orchestrator and workers in their own git worktrees; rosters, usage and quotas, the Extensions tab, the Telemetry design system and custom themes. Open work: [TASKS.md](brain/work/TASKS.md).
 
 ## Stack
 Tauri 2 (Rust core in `src-tauri/`) + React + TypeScript + Tailwind CSS (UI in `src/`, Vite, rendered by WebView2). Windows only. Details: [ARCHITECTURE.md](brain/engineering/ARCHITECTURE.md).

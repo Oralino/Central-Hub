@@ -1,8 +1,8 @@
 # T-021: Telemetry brand and design system (DESIGN.md v2)
 
 - **Type:** change
-- **Status:** in progress
-- **Opened:** 2026-12-11 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-11 · **Closed:** 2026-12-11
 - **GitHub Issue:** -
 
 ## Summary
@@ -32,6 +32,8 @@ The owner approved the proposal on PR #16 (2026-12-11), and Oscar asked to finis
 - Home: shown by a new chat above its composer, so the chat stays the home screen. Greeting, today's tokens, 7-day API spend, tasks merged this session, recent chats; in the context panel, quota rings, the live job and the default team.
 - Shared helpers in `src/lib/` (number and time formats, `useLoaded`, `useNow`), replacing three copies of the token formatter.
 - Prettier (Tailwind class order plugin) and ESLint, both checked in CI; `scripts/generate-icons.mjs` regenerates the icon component.
+
+- **Merged:** PR [#16](https://github.com/Oralino/Central-Hub/pull/16) (design system and new UI, approved by the owner) and PR [#17](https://github.com/Oralino/Central-Hub/pull/17) (dialogs, menus, toasts, Jobs timeline, Home, lint), both on 2026-12-11. Tooltip, token bars and the heatmap followed in T-042. Plan step 3 (the `<wake` prefix in chat titles) moved to T-045.
 
 ## Verification
 Contrast checked for every text ink on its surface in both themes (WCAG AA). Provider palette run through a colour-vision check (lightness band, chroma floor, protan/deutan/tritan separation) on the dark card surface and on white. Components rendered and looked at in dark.
