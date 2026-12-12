@@ -1,5 +1,6 @@
 // Usage tab (T-015): token totals, API-billed spend, account quota meters, and
 // per-provider horizontal bars. Plan, quota, local, and API-billed usage are never combined.
+// T-042 adds tokens over time (TokenBars) and when the agents work (Heatmap).
 import { useLatestRequest } from "../components/useLatestRequest";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type {
@@ -8,13 +9,26 @@ import type {
   ProviderUsageSummary,
   QuotaPool,
   QuotaStatus,
+  UsageBucket,
   UsagePeriod,
   UsageSummary,
 } from "./api";
+import { buildUsageCharts, WEEKDAY_LABELS, WEEKDAY_NAMES, type UsageCharts } from "./series";
 import { errorText } from "./api";
 import { api } from "./client";
 import { formatTokens, formatUsd } from "../lib/format";
-import { Button, Callout, ProviderChip, SectionHeader, Segmented, StatCard, useToast } from "../ui";
+import {
+  Button,
+  Callout,
+  Heatmap,
+  ProviderChip,
+  SectionHeader,
+  Segmented,
+  StatCard,
+  TokenBars,
+  TokenBarsLegend,
+  useToast,
+} from "../ui";
 
 const PERIODS: { value: UsagePeriod; label: string }[] = [
   { value: "today", label: "Today" },
@@ -258,6 +272,7 @@ function QuotaStatusCard({ quota, check }: { quota: ProviderQuota; check?: Check
 export default function UsageView() {
   const [period, setPeriod] = useState<UsagePeriod>("week");
   const [summary, setSummary] = useState<UsageSummary | null>(null);
+  const [series, setSeries] = useState<{ period: UsagePeriod; buckets: UsageBucket[] } | null>(null);
   const [quotas, setQuotas] = useState<ProviderQuota[]>([]);
   const [loadingSummary, setLoadingSummary] = useState(true);
   const [refreshingQuotas, setRefreshingQuotas] = useState(false);
@@ -281,8 +296,10 @@ export default function UsageView() {
       setLoadingSummary(true);
       setSummaryError(null);
       try {
-        const next = await api.getUsageSummary(target);
-        if (current()) setSummary(next);
+        const [next, buckets] = await Promise.all([api.getUsageSummary(target), api.getUsageSeries(target)]);
+        if (!current()) return;
+        setSummary(next);
+        setSeries({ period: target, buckets });
       } catch (e) {
         if (current()) setSummaryError(errorText(e));
       } finally {
@@ -347,6 +364,9 @@ export default function UsageView() {
     if (!summary) return [];
     return [...summary.byProvider].sort((a, b) => b.totalTokens - a.totalTokens);
   }, [summary]);
+
+  const charts = useMemo(() => (series ? buildUsageCharts(series.buckets, series.period) : null), [series]);
+  const trend = useMemo(() => charts?.bars.map((b) => b.input + b.output), [charts]);
 
   const maxTokens = useMemo(() => {
     return sortedProviders.reduce((max, row) => Math.max(max, row.totalTokens), 0);
@@ -435,6 +455,7 @@ export default function UsageView() {
                 ? `${formatTokens(summary.tokens.inputTokens)} in · ${formatTokens(summary.tokens.outputTokens)} out`
                 : "Input and output tokens"
             }
+            trend={trend}
           />
           <StatCard
             label="API-billed cost"
@@ -454,6 +475,8 @@ export default function UsageView() {
             subTone={agyTile.warn ? "warning" : "muted"}
           />
         </section>
+
+        <ActivityCharts charts={charts} loading={loadingSummary} />
 
         <section className="space-y-2.5">
           <SectionHeader title="Account quotas" meta={formatCheckedAt(checkedAt)} />
@@ -564,5 +587,59 @@ export default function UsageView() {
         </section>
       </div>
     </main>
+  );
+}
+
+const UNIT_TITLE = { hour: "Tokens by hour", day: "Tokens by day", week: "Tokens by week" } as const;
+const UNIT_NOUN = { hour: "hours", day: "days", week: "weeks" } as const;
+
+/** Tokens over time beside when the agents work (DESIGN.md "Usage", mockup 06-usage). */
+function ActivityCharts({ charts, loading }: { charts: UsageCharts | null; loading: boolean }) {
+  if (!charts) {
+    return (
+      <div className="rounded-lg border border-line bg-surface-card px-3.5 py-5 text-[12px] text-text-muted">
+        {loading ? "Loading usage…" : "No usage recorded for this period."}
+      </div>
+    );
+  }
+  const { bars, unit, heat, busiest, activeBars } = charts;
+  const total = bars.reduce((sum, b) => sum + b.input + b.output, 0);
+  const meta =
+    activeBars > 0
+      ? `${activeBars} of ${bars.length} ${UNIT_NOUN[unit]} with agents · ${formatTokens(total / activeBars)} per active ${unit}`
+      : "No usage recorded for this period";
+
+  return (
+    <div className="grid grid-cols-1 gap-x-8 gap-y-5 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+      <section className="flex min-w-0 flex-col gap-3">
+        <SectionHeader title={UNIT_TITLE[unit]} meta={meta} />
+        <TokenBarsLegend />
+        <TokenBars buckets={bars} label={UNIT_TITLE[unit]} />
+      </section>
+      <section className="flex min-w-0 flex-col gap-3">
+        <SectionHeader title="When they work" meta="Input and output tokens by local hour" />
+        <Heatmap
+          values={heat}
+          rowLabels={WEEKDAY_LABELS}
+          rowNames={WEEKDAY_NAMES}
+          formatValue={(v) => `${formatTokens(v)} tokens`}
+          label="Tokens by weekday and hour"
+        />
+        <p className="text-[12px] text-text-muted">
+          {busiest ? (
+            <>
+              Busiest:{" "}
+              <span className="font-mono text-text-secondary">
+                {WEEKDAY_NAMES[busiest.day]} {String(busiest.hour).padStart(2, "0")}:00
+              </span>
+              {" · "}
+              <span className="font-mono text-text-secondary">{formatTokens(busiest.tokens)} tokens</span>
+            </>
+          ) : (
+            "No agent activity in this period."
+          )}
+        </p>
+      </section>
+    </div>
   );
 }
