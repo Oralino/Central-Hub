@@ -91,9 +91,12 @@ pub struct Guard {
 }
 
 /// Adds the browser server to `folder`'s workspace config for one run. None (and nothing
-/// touched) when the server isn't up, the folder isn't a directory, or an existing config
-/// can't be read as JSON text.
+/// touched) when the owner hasn't opened the browser panel this session (their opt-in), the
+/// server isn't up, the folder isn't a directory, or an existing config can't be read as JSON.
 pub fn guard(folder: &Path) -> Option<Guard> {
+    if !super::OPENED.load(std::sync::atomic::Ordering::Relaxed) {
+        return None;
+    }
     let (url, token) = super::mcp::endpoint()?;
     if !folder.is_dir() {
         return None;
@@ -192,6 +195,11 @@ mod tests {
     #[test]
     fn a_guard_adds_the_server_and_the_last_drop_puts_the_file_back() {
         super::super::mcp::set_test_endpoint();
+        // Without the owner's opt-in (a browser panel opened) nothing is written.
+        let t0 = tempfile::tempdir().unwrap();
+        assert!(guard(t0.path()).is_none());
+        assert!(!t0.path().join(".agents").exists());
+        super::super::OPENED.store(true, std::sync::atomic::Ordering::Relaxed);
         let t = tempfile::tempdir().unwrap();
         // No config yet: made for the run, gone after, `.agents` too.
         let g1 = guard(t.path()).unwrap();

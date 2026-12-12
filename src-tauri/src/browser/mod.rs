@@ -31,6 +31,10 @@ fn gate() -> &'static tauri::async_runtime::Mutex<()> {
     GATE.get_or_init(|| tauri::async_runtime::Mutex::new(()))
 }
 
+/// Set once the owner has opened a browser panel this session. It is the owner's opt-in for
+/// the Antigravity config write (`agy::guard`): until then no project folder is touched.
+pub(crate) static OPENED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// How long an agent call waits for the panel to open the browser, and for a page to load.
 const OPEN_WAIT: Duration = Duration::from_secs(25);
 const LOAD_WAIT: Duration = Duration::from_secs(20);
@@ -279,6 +283,7 @@ pub async fn browser_open(
             if !visible {
                 let _ = wv.hide();
             }
+            OPENED.store(true, std::sync::atomic::Ordering::Relaxed);
             Ok(())
         }
         Err(e) => {
