@@ -24,7 +24,7 @@
 - **Rejected / out of scope:** Auto mode and the command guard; OS notifications and taskbar flashing; routing API-loop providers (Anthropic API, Ollama, Strata, FreeLLMAPI tool loop) through the broker (not trivial: the tool loop has no permission step today); saving rules to disk; prefix rules.
 
 ## Changes
-Branch `feat/T-065-approval-dialog`, uncommitted.
+Branch `feat/T-065-approval-dialog`, PR open.
 - New: `src-tauri/src/approvals/{mod.rs,server.rs,session.rs,tests.rs}`, `src/approvals/{api.ts,client.ts,devMock.ts,store.ts,describe.ts,ApprovalDialog.tsx,ApprovalHost.tsx}`.
 - Changed: `providers/claude_cli.rs` (manual mode, `add_approval_tool`), `providers/process.rs` (`start_with_hold`), `orchestrator/hub_mcp.rs` (shared `serve_json_rpc`), `orchestrator/launchers.rs`, `chats/runs.rs` (`cli_start`), `store/model.rs` (`approval_timeout_minutes`), `lib.rs`, `src/App.tsx`, `src/components/ChatView.tsx`, `src/settings/*`, `src/ui/Dialog.tsx`.
 - Dev mocks: `?approvals=a,c` (or `?approval=a`) in the URL, or `window.__hubApprovals.show("a")`, in dev builds (browser or `npm run tauri dev`). States: a, b, c, d, e, g. Open a Claude Code chat first so a, b, d and e belong to the chat in view.
@@ -32,4 +32,5 @@ Branch `feat/T-065-approval-dialog`, uncommitted.
 ## Verification
 - `cargo test`: broker unit tests (allow, deny, reason, timeout, never, rules, unsaveable commands, cancel, shutdown, server token and contract), the CLI arg builder, and the settings default.
 - `cargo test approvals::tests::live_claude_cli -- --ignored --nocapture` against the real `claude` CLI with Haiku in a temp folder: allowed Write creates the file, denied Write leaves none, and the config files are gone afterwards.
-- Still to do: UI review checklist with screenshots, `code-reviewer` and `qa-checker` (always-hard area: process lifecycle and credentials).
+- Updated onto main after T-064: 414 Rust tests pass (6 ignored), the live Haiku test passes, frontend format, lint, typecheck and build pass. QA passed; two minor notes stay open: the path check is textual (a junction inside the work folder counts as inside after "accept edits"), and the per-run token file keeps the default Windows ACL.
+- Screenshots: `brain/work/tickets/shots/T-065/`.
