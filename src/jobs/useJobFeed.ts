@@ -7,6 +7,10 @@ import { api } from "./client";
 import { describeProviderEvent, formatTimeStamp, providerMeta, type Job, type JobEvent, type JobStatus } from "./api";
 import { isJobActive, isOrchestratorAgent, upsertJob } from "./display";
 import type { LogEntry } from "./LiveLog";
+import { isEditTool, notifyFilesChanged } from "../artifacts/store";
+
+/** Task worktree by "jobId:taskId", so an agent's edit can reload artifacts open on it. */
+const taskWorktrees = new Map<string, string>();
 
 const MAX_LOG_LINES = 500;
 
@@ -209,6 +213,11 @@ export function useJobFeed(): JobFeed {
           break;
         }
         case "task_updated": {
+          // Open artifacts on the task's worktree reload (T-064).
+          if (event.task.worktreePath) {
+            taskWorktrees.set(`${event.jobId}:${event.task.id}`, event.task.worktreePath);
+            notifyFilesChanged(event.task.worktreePath, null, "agent");
+          }
           setJobs((prev) =>
             prev.map((j) => {
               if (j.id !== event.jobId) return j;
@@ -235,6 +244,10 @@ export function useJobFeed(): JobFeed {
           break;
         }
         case "agent_log": {
+          if (event.event.kind === "tool_use" && event.taskId && isEditTool(event.event.tool)) {
+            const root = taskWorktrees.get(`${event.jobId}:${event.taskId}`);
+            if (root) notifyFilesChanged(root, null, "agent");
+          }
           const line = describeProviderEvent(event.event);
           if (!line) break;
           const meta = resolveAgentMeta(event.jobId, event.agentId);

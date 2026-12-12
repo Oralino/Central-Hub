@@ -308,6 +308,16 @@ export const sendChatMessage = (tool: ChatTool, id: string, prompt: string, mode
         ? { kind: "failed", error: "Claude Code stopped (exit code 1): No conversation found" }
         : { kind: "done", response: "" },
   ];
+  // A prompt with "edit" changes files, so the artifacts card shows (T-064).
+  if (prompt.toLowerCase().includes("edit"))
+    script.splice(
+      2,
+      0,
+      ...["src\\queue\\retry.rs", "src\\queue\\backoff.rs", "src\\api\\handlers.rs", "tests\\retry_test.rs"].map(
+        (detail): ProviderEvent => ({ kind: "tool_use", tool: "Edit", detail }),
+      ),
+      { kind: "tool_use", tool: "Bash", detail: "cargo test" },
+    );
   // A prompt with "plan" works through a task list (T-048), one step every few events.
   if (prompt.toLowerCase().includes("plan")) {
     const subjects = ["Read the send code", "Add the queued state", "Wire the Strata events", "Run the checks"];
