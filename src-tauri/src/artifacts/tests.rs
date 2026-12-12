@@ -18,6 +18,8 @@ fn repo() -> (tempfile::TempDir, PathBuf) {
     git(&root, &["init", "-q", "-b", "main"]);
     git(&root, &["config", "user.name", "Test"]);
     git(&root, &["config", "user.email", "test@example.com"]);
+    // Byte-exact fixtures, whatever the machine's global setting (Windows runners use true).
+    git(&root, &["config", "core.autocrlf", "false"]);
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(root.join("src/lib.rs"), "one\ntwo\nthree\n").unwrap();
     fs::write(root.join("README.md"), "# Readme\n").unwrap();
@@ -268,6 +270,27 @@ fn reverting_a_new_file_removes_it_and_undo_restores_it() {
     assert_eq!(
         fs::read_to_string(root.join("added.txt")).unwrap(),
         "a\nb\n"
+    );
+}
+
+#[test]
+fn reverting_keeps_crlf_files_crlf_with_autocrlf() {
+    // The usual Windows setup: LF in the repo, CRLF in the working tree.
+    let (_d, root) = repo();
+    git(&root, &["config", "core.autocrlf", "true"]);
+    fs::write(root.join("src/lib.rs"), "one\r\ntwo\r\nthree\r\n").unwrap();
+    let patches = tempfile::tempdir().unwrap();
+    fs::write(root.join("src/lib.rs"), "one\r\nTWO\r\nthree\r\n").unwrap();
+    let d = diff(&root, None, None).unwrap();
+    let r = revert_hunk(&root, patches.path(), &hunk_of(&d.diff, "src/lib.rs")).unwrap();
+    assert_eq!(
+        fs::read_to_string(root.join("src/lib.rs")).unwrap(),
+        "one\r\ntwo\r\nthree\r\n"
+    );
+    reapply_hunk(&root, patches.path(), &r.backup_id).unwrap();
+    assert_eq!(
+        fs::read_to_string(root.join("src/lib.rs")).unwrap(),
+        "one\r\nTWO\r\nthree\r\n"
     );
 }
 
