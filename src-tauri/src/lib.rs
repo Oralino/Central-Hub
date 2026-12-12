@@ -41,6 +41,7 @@ pub fn run() {
                 data_dir.clone(),
             ));
             app.manage(store::StoreState::new(data_dir.clone()));
+            app.manage(artifacts::preview::PreviewState::default());
             app.manage(artifacts::ArtifactsState::new(&data_dir));
             app.manage(artifacts::terminal::TerminalState::default());
             // Strata models the hub starts (T-038): stop what a crash left running, then
@@ -130,6 +131,9 @@ pub fn run() {
             artifacts::artifact_open_external,
             artifacts::terminal::artifact_terminal_run,
             artifacts::terminal::artifact_terminal_stop,
+            artifacts::preview::artifact_preview_open,
+            artifacts::preview::artifact_preview_ports,
+            artifacts::preview::artifact_sandbox_url,
             extensions::list_extensions,
             extensions::get_mcp_form,
             extensions::plan_change,
