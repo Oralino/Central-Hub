@@ -3,6 +3,7 @@
 // useLiveChat; events arrive on the "chat-event" stream from src-tauri/src/chats/runs.rs.
 import { useSyncExternalStore } from "react";
 import { api } from "./client";
+import { summarizeSteps } from "../components/ActivityTrail";
 import {
   chatKey,
   type ChatEvent,
@@ -24,6 +25,7 @@ export type LiveItem =
   | { kind: "text"; text: string }
   | { kind: "tool"; tool: string; detail: string }
   | { kind: "refused"; tool: string; detail: string }
+  | { kind: "worked"; seconds: number; summary: string }
   | { kind: "stopped" }
   | { kind: "failed"; error: string };
 
@@ -113,8 +115,13 @@ function apply(key: string, ev: ProviderEvent) {
       case "usage":
         if (run) run.outputTokens = Math.max(run.outputTokens, ev.output_tokens);
         return { ...c, run };
-      case "done":
-        return { ...c, run: null, doneCount: c.doneCount + 1 };
+      case "done": {
+        // T-056: leave a "Worked for 45s · Ran 2 commands" line when the reply had tool steps or ran a while.
+        const seconds = run ? (Date.now() - run.startedAt) / 1000 : 0;
+        const summary = summarizeSteps(items);
+        if (run && (summary || seconds >= 5)) items.push({ kind: "worked", seconds, summary });
+        return { ...c, items, run: null, doneCount: c.doneCount + 1 };
+      }
       case "failed":
         return { ...c, items: [...items, { kind: "failed", error: ev.error }], run: null };
       case "cancelled":
@@ -405,7 +412,12 @@ export function stopReply(chat: ChatRef | string) {
 /** Drops the live items once the reloaded history shows them (Claude Code only). Does
  * nothing while a reply runs, since the history can't hold that reply yet. */
 export function clearItems(chat: ChatRef) {
-  update(chatKey(chat), (c) => (c.run ? c : { ...c, items: [] }));
+  // T-056: the newest "Worked for" line survives, since history doesn't hold it.
+  update(chatKey(chat), (c) => {
+    if (c.run) return c;
+    const worked = c.items.filter((i) => i.kind === "worked").slice(-1);
+    return { ...c, items: worked };
+  });
 }
 
 const subscribe = (l: () => void) => {
