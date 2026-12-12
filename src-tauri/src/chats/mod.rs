@@ -542,7 +542,7 @@ impl ChatsState {
             Tool::Hub => self.hub.load(id).map(|c| c.messages.len()).unwrap_or(0),
             _ => self
                 .read_raw_messages(tool, id)
-                .map(|(m, _)| m.len())
+                .map(|(m, _)| counted_len(&m))
                 .unwrap_or(0),
         }
     }
@@ -572,8 +572,7 @@ impl ChatsState {
                     cache.insert(key.clone(), raw);
                 }
                 let raw = &cache[&key];
-                let start = seg.start_index.min(raw.len());
-                let end = seg.left_at_count.unwrap_or(raw.len()).min(raw.len());
+                let (start, end) = segment_range(raw, seg.start_index, seg.left_at_count);
                 if start < end {
                     push_clean_user_assistant(&raw[start..end], &mut messages);
                 }
@@ -712,6 +711,7 @@ impl ChatsState {
                     model_label: None,
                     handoff_text: seg.handoff_text.clone(),
                     handoff_tokens: seg.handoff_tokens,
+                    thought_seconds: None,
                 });
             }
 
@@ -727,8 +727,7 @@ impl ChatsState {
                 continue;
             };
             history_available = true;
-            let start = seg.start_index.min(raw.len());
-            let end = seg.left_at_count.unwrap_or(raw.len()).min(raw.len());
+            let (start, end) = segment_range(raw, seg.start_index, seg.left_at_count);
             if start >= end {
                 continue;
             }
@@ -1170,6 +1169,33 @@ pub async fn delete_chat(app: tauri::AppHandle, tool: Tool, id: String) -> Resul
     })
     .await
     .map_err(|e| format!("Deleting the chat stopped unexpectedly: {e}."))?
+}
+
+/// Segment coordinates (`start_index`, `left_at_count`) count messages other than
+/// `Thinking` ones, which came later (T-062), so threads saved before stay put.
+fn counted_len(raw: &[Message]) -> usize {
+    raw.iter().filter(|m| m.role != Role::Thinking).count()
+}
+
+/// The `raw` positions a segment covers. A `Thinking` message goes with the message after it.
+fn segment_range(raw: &[Message], start: usize, left_at: Option<usize>) -> (usize, usize) {
+    let pos = |k: usize| {
+        if k == 0 {
+            return 0;
+        }
+        let mut seen = 0;
+        for (i, m) in raw.iter().enumerate() {
+            if m.role != Role::Thinking {
+                seen += 1;
+                if seen == k {
+                    return i + 1;
+                }
+            }
+        }
+        raw.len()
+    };
+    let end = left_at.map_or(raw.len(), pos);
+    (pos(start).min(end), end)
 }
 
 #[cfg(test)]

@@ -317,6 +317,17 @@ impl ChatCompletionsParser {
 
         if let Some(choice) = v["choices"].as_array().and_then(|c| c.first()) {
             let delta = &choice["delta"];
+            // Reasoning text, named `reasoning_content` (DeepSeek, vLLM, LM Studio) or
+            // `reasoning` (Ollama, OpenRouter) by OpenAI-compatible servers (T-062).
+            if let Some(text) = delta["reasoning_content"]
+                .as_str()
+                .or_else(|| delta["reasoning"].as_str())
+                .filter(|t| !t.is_empty())
+            {
+                out.push(ProviderEvent::ThinkingDelta {
+                    text: text.to_string(),
+                });
+            }
             if let Some(text) = delta["content"].as_str().filter(|t| !t.is_empty()) {
                 self.response.push_str(text);
                 out.push(ProviderEvent::TextDelta {
@@ -865,6 +876,16 @@ data: [DONE]
                 },
             ]
         );
+    }
+
+    #[test]
+    fn chat_completions_reasoning_is_thinking_not_reply() {
+        let mut p = ChatCompletionsParser::default();
+        let a =
+            p.feed(r#"{"id":"c1","model":"m","choices":[{"delta":{"reasoning_content":"hmm"}}]}"#);
+        let b = p.feed(r#"{"id":"c1","model":"m","choices":[{"delta":{"reasoning":"ok"}}]}"#);
+        assert_eq!(a[1], ProviderEvent::ThinkingDelta { text: "hmm".into() });
+        assert_eq!(b, vec![ProviderEvent::ThinkingDelta { text: "ok".into() }]);
     }
 
     #[test]

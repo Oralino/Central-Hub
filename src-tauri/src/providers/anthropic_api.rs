@@ -98,6 +98,9 @@ impl Provider for AnthropicApiProvider {
             if let Some(sys) = config.system.as_deref().filter(|s| !s.trim().is_empty()) {
                 body["system"] = Value::String(sys.to_string());
             }
+            if thinks_by_default(&request.model) {
+                body["thinking"] = json!({"type": "adaptive", "display": "summarized"});
+            }
             let payload = body.to_string().into_bytes();
 
             let mut sse = SseFeed::default();
@@ -291,6 +294,13 @@ impl AnthropicSseParser {
                 }
                 _ => Vec::new(),
             },
+            // Shown as the chat's "Thought for…" block (T-062); never part of the reply.
+            Some("thinking_delta") => match delta["thinking"].as_str() {
+                Some(t) if !t.is_empty() => vec![ProviderEvent::ThinkingDelta {
+                    text: t.to_string(),
+                }],
+                _ => Vec::new(),
+            },
             Some("input_json_delta") => {
                 if let Some(part) = delta["partial_json"].as_str()
                     && let Some(tool) = self.tools.get_mut(&index)
@@ -374,6 +384,21 @@ impl AnthropicSseParser {
     }
 }
 
+/// Models that think on every request with the reasoning text hidden by default. Asking
+/// for a summary changes only what is returned, not what is billed (T-062). Older models,
+/// where thinking is off unless asked for, are left as they are.
+fn thinks_by_default(model: &str) -> bool {
+    [
+        "claude-opus-5",
+        "claude-sonnet-5",
+        "claude-haiku-5",
+        "claude-fable-",
+        "claude-mythos-",
+    ]
+    .iter()
+    .any(|p| model.starts_with(p))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -438,6 +463,15 @@ data: {\"type\":\"message_stop\"}
     }
 
     #[test]
+    fn only_models_that_always_think_ask_for_a_summary() {
+        assert!(thinks_by_default("claude-opus-5-5"));
+        assert!(thinks_by_default("claude-sonnet-5"));
+        assert!(thinks_by_default("claude-fable-5-2"));
+        assert!(!thinks_by_default("claude-opus-4-8"));
+        assert!(!thinks_by_default("claude-haiku-4-5"));
+    }
+
+    #[test]
     fn parses_messages_sse_fixture() {
         let events = parse_sse_fixture(FIXTURE_SSE);
         assert_eq!(
@@ -446,6 +480,9 @@ data: {\"type\":\"message_stop\"}
                 ProviderEvent::Started {
                     model: "claude-sonnet-5-5".into(),
                     session_id: "msg_01".into(),
+                },
+                ProviderEvent::ThinkingDelta {
+                    text: "secret thought".into(),
                 },
                 ProviderEvent::ToolUse {
                     tool: "read_file".into(),
@@ -581,7 +618,7 @@ data: {\"type\":\"message_stop\"}
         });
         let events: Vec<_> = task.events.iter().collect();
         server.join().unwrap();
-        assert_eq!(events.len(), 6);
+        assert_eq!(events.len(), 7);
         assert_eq!(
             events.last(),
             Some(&ProviderEvent::Done {

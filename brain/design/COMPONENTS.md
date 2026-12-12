@@ -11,7 +11,7 @@ The catalogue of Central Hub's base components (v2 "Telemetry", T-021). **Build 
 - **Inputs:** [Field](#field), [Toggle](#toggle), [Menu](#menu), [Composer](#composer)
 - **Status:** [Badge](#badge), [StatusDot](#statusdot), [ProviderMark](#providermark), [Meter](#meter)
 - **Layout:** [SectionHeader](#sectionheader), [StatCard](#statcard), [DataTable](#datatable), [JobCard](#jobcard), [NavItem](#navitem), [Disclosure](#disclosure)
-- **Feedback:** [Dialog](#dialog), [Toast](#toast), [Callout](#callout), [Tooltip](#tooltip), [EmptyState](#emptystate), [Message](#message), [Markdown](#markdown)
+- **Feedback:** [Dialog](#dialog), [Toast](#toast), [Callout](#callout), [Tooltip](#tooltip), [EmptyState](#emptystate), [Message](#message), [Markdown](#markdown), [Thought](#thought)
 - **Charts:** [Sparkline](#sparkline), [TokenBars](#tokenbars), [Heatmap](#heatmap), [Timeline](#timeline), [QuotaRing](#quotaring)
 
 ## Actions
@@ -416,6 +416,20 @@ The chat's turns: the owner's message, the orchestrator's steps and its reply.
 type UserMessageProps = { children: ReactNode }
 type StepLineProps = { icon?: IconName; status?: Status; agent: string; detail: string; time?: string }
 type AssistantMessageProps = { children: ReactNode }  // serif voice
+```
+
+### Thought
+
+![Thought](components/img/Thought.png)
+
+`src/ui/Thought.tsx` (T-062, mockup approved 2026-12-12). The model's reasoning in a chat, above the step or reply it led to.
+
+- Live: sparkle icon, "Thinking…" (12px `text-tertiary`), and the newest lines under it, pinned to the end (`max-h-16`), 13px `text-muted` after a `line-strong` left rule. It can't be closed while it streams.
+- Done: one row, "Thought for 8s" (or "Thought" when the time isn't known) and a 12px `chev-r` that turns down when open. Closed by default; a click opens the whole text in place. The row is a button with `aria-expanded` and `aria-controls`; hover lifts the text to `text-secondary`.
+- Muted and set off by the rule so it never reads as the reply; never the serif voice.
+
+```ts
+type ThoughtProps = { text: string; seconds?: number | null; live?: boolean }
 ```
 
 ### Markdown

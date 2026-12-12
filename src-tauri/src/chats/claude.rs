@@ -660,6 +660,7 @@ fn read_transcript_inner(
     let mut out: VecDeque<Message> = VecDeque::new();
     let mut truncated = false;
     let mut last_model: Option<String> = None;
+    let mut last_time: Option<u64> = None;
     let mut buf = Vec::new();
     let mut push = |out: &mut VecDeque<Message>, msg: Message| {
         // Claude Code logs each assistant content block as its own line: join the text.
@@ -687,6 +688,11 @@ fn read_transcript_inner(
         if !is_user && !contains(&buf, b"\"type\":\"assistant\"") {
             continue;
         }
+        // When the line before this one was written: a thinking block's line lands once it
+        // ends, so the gap is how long the model thought (T-062).
+        let now = line_time(&buf);
+        let since = last_time;
+        last_time = now.or(last_time);
         // Tool results are often huge and never shown: skip them before parsing.
         if is_user && contains(&buf, b"\"tool_result\"") {
             continue;
@@ -732,6 +738,18 @@ fn read_transcript_inner(
                             let name = part.get("name").and_then(Value::as_str).unwrap_or("tool");
                             push(&mut out, Message::new(Role::Tool, name));
                         }
+                        // Empty unless Claude Code ran with thinking summaries on.
+                        Some("thinking") => {
+                            if let Some(t) = part.get("thinking").and_then(Value::as_str)
+                                && !t.trim().is_empty()
+                            {
+                                let mut m = Message::new(Role::Thinking, t.trim());
+                                m.thought_seconds = now
+                                    .zip(since)
+                                    .map(|(a, b)| a.saturating_sub(b).div_ceil(1000));
+                                push(&mut out, m);
+                            }
+                        }
                         _ => {}
                     }
                 }
@@ -740,6 +758,14 @@ fn read_transcript_inner(
         }
     }
     Ok((out.into(), truncated, last_model))
+}
+
+/// The line's `timestamp` in Unix milliseconds, found without parsing the whole line.
+fn line_time(buf: &[u8]) -> Option<u64> {
+    const KEY: &[u8] = b"\"timestamp\":\"";
+    let start = buf.windows(KEY.len()).position(|w| w == KEY)? + KEY.len();
+    let len = buf[start..].iter().position(|&b| b == b'"')?;
+    super::antigravity::parse_time(std::str::from_utf8(&buf[start..start + len]).ok()?)
 }
 
 /// Last assistant turn's token usage read from a Claude Code JSONL file (T-046).

@@ -4,6 +4,7 @@
 // look the same. Tool steps stay hidden in the transcript (T-026); this is the compact view.
 import { useEffect, useState } from "react";
 import type { LiveItem } from "../chats/liveRuns";
+import { formatElapsed } from "../lib/format";
 import { Icon, Spinner, type IconName } from "../ui";
 
 type Kind = "read" | "edit" | "command" | "search" | "web" | "task" | "other";
@@ -86,11 +87,6 @@ export function summarizeSteps(items: LiveItem[]): string {
   if (n.task) parts.push(`Updated tasks`);
   if (n.other) parts.push(`${plural(n.other, "other step", "other steps")}`);
   return parts.join(" · ");
-}
-
-export function formatElapsed(totalSeconds: number): string {
-  const s = Math.max(0, Math.round(totalSeconds));
-  return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, "0")}s`;
 }
 
 /** Spinner, "Working…", elapsed time and the current step, above the composer while a reply runs. */

@@ -108,7 +108,7 @@ export function withVia(index: ChatIndex): ChatIndex {
   };
 }
 
-export type Role = "user" | "assistant" | "tool" | "switch";
+export type Role = "user" | "assistant" | "tool" | "switch" | "thinking";
 
 export interface Message {
   role: Role;
@@ -120,6 +120,8 @@ export interface Message {
   handoffText?: string;
   /** Estimated token count of the attached handoff (T-046). */
   handoffTokens?: number;
+  /** How long a `thinking` message took, when known (T-062). */
+  thoughtSeconds?: number;
 }
 
 export interface Transcript {
@@ -192,6 +194,7 @@ export interface PlanTask {
 export type ProviderEvent =
   | { kind: "started"; model: string; session_id: string }
   | { kind: "text_delta"; text: string }
+  | { kind: "thinking_delta"; text: string }
   | { kind: "tool_use"; tool: string; detail: string }
   | { kind: "refused"; tool: string; detail: string }
   | ({ kind: "usage" } & Usage)

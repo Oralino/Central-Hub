@@ -23,3 +23,9 @@ export function formatUsd(amount: number): string {
   if (!Number.isFinite(amount) || amount <= 0) return "$0.00";
   return `$${amount.toFixed(2)}`;
 }
+
+/** A duration in whole seconds: "45s", "2m 05s". */
+export function formatElapsed(totalSeconds: number): string {
+  const s = Math.max(0, Math.round(totalSeconds));
+  return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, "0")}s`;
+}

@@ -705,6 +705,10 @@ fn launch_with_reservation(
         let mut created_id: Option<String> = hub.as_ref().map(|h| h.id.clone());
         let mut held_terminal: Option<ProviderEvent> = None;
         let mut reply = String::new();
+        // A Hub run's thinking, saved beside its reply (T-062), and when it began and ended.
+        let mut thinking = String::new();
+        let mut thought_from: Option<std::time::Instant> = None;
+        let mut thought_for = std::time::Duration::ZERO;
         // The running usage totals a Hub run's provider has reported so far.
         let mut seen = crate::providers::Usage {
             input_tokens: 0,
@@ -758,6 +762,12 @@ fn launch_with_reservation(
                 }
             }
             if let Some(h) = &hub {
+                if let ProviderEvent::ThinkingDelta { text } = &event {
+                    thinking.push_str(text);
+                    thought_from.get_or_insert_with(std::time::Instant::now);
+                } else if let Some(from) = thought_from.take() {
+                    thought_for += from.elapsed();
+                }
                 match &event {
                     ProviderEvent::TextDelta { text } => reply.push_str(text),
                     // Providers report running totals: record only what's new since the last.
@@ -790,11 +800,12 @@ fn launch_with_reservation(
                         }
                         _ => reply.as_str(),
                     };
-                    if let Err(e) =
-                        app.state::<ChatsState>()
-                            .hub
-                            .append(&h.id, StoredRole::Assistant, text)
-                    {
+                    let mut message = StoredMessage::new(StoredRole::Assistant, text);
+                    if !thinking.trim().is_empty() {
+                        message.thinking = Some(std::mem::take(&mut thinking));
+                        message.thought_seconds = Some(thought_for.as_secs().max(1));
+                    }
+                    if let Err(e) = app.state::<ChatsState>().hub.append_message(&h.id, message) {
                         eprintln!("central-hub: couldn't save a Hub chat's reply ({e})");
                     }
                     if is_done
@@ -1074,10 +1085,7 @@ fn reply_hub(
             let earlier = &chat.messages[..chat.messages.len().saturating_sub(1)];
             let history = if let Some((start_idx, seed)) = handoff_slice {
                 let mut seeded = Vec::with_capacity(1 + earlier.len().saturating_sub(start_idx));
-                seeded.push(StoredMessage {
-                    role: StoredRole::User,
-                    text: seed,
-                });
+                seeded.push(StoredMessage::new(StoredRole::User, seed));
                 if start_idx < earlier.len() {
                     seeded.extend_from_slice(&earlier[start_idx..]);
                 }
@@ -2558,8 +2566,8 @@ fn collect_switch_back_delta(
         let Ok((raw, _)) = chats.read_raw_messages(seg.tool, &seg.chat_id) else {
             continue;
         };
-        let start = seg.start_index.min(raw.len());
-        let end = seg.left_at_count.unwrap_or(raw.len()).min(raw.len());
+        // Segment positions skip `Thinking` messages (T-062).
+        let (start, end) = super::segment_range(&raw, seg.start_index, seg.left_at_count);
         for m in &raw[start..end] {
             if !matches!(
                 m.role,
@@ -2606,8 +2614,8 @@ fn active_messages_from_raw(
     raw: &[super::model::Message],
     last: &super::threads::Segment,
 ) -> Vec<super::model::Message> {
-    let start = last.start_index.min(raw.len());
-    let end = last.left_at_count.unwrap_or(raw.len()).min(raw.len());
+    // Segment positions skip `Thinking` messages (T-062).
+    let (start, end) = super::segment_range(raw, last.start_index, last.left_at_count);
     if start >= end {
         return Vec::new();
     }
@@ -3111,10 +3119,7 @@ mod tests {
     }
 
     fn stored(role: StoredRole, text: &str) -> StoredMessage {
-        StoredMessage {
-            role,
-            text: text.into(),
-        }
+        StoredMessage::new(role, text)
     }
 
     #[test]
@@ -3506,5 +3511,44 @@ mod tests {
         assert!(rendered.contains("Hub question"));
         assert!(rendered.contains("Hub reply"));
         assert!(!rendered.contains("OLD HANDOFF BRIEF"));
+    }
+
+    #[test]
+    fn active_segment_positions_skip_thinking_messages() {
+        use super::super::model::{Message, Role};
+        // Two turns, each with a thinking block: 4 counted messages, 6 raw.
+        let raw = vec![
+            Message::new(Role::User, "q1"),
+            Message::new(Role::Thinking, "t1"),
+            Message::new(Role::Assistant, "a1"),
+            Message::new(Role::User, "q2"),
+            Message::new(Role::Thinking, "t2"),
+            Message::new(Role::Assistant, "a2"),
+        ];
+        let seg = |start: usize, left_at: Option<usize>| super::super::threads::Segment {
+            tool: Tool::ClaudeCode,
+            chat_id: "c1".into(),
+            model: "opus".into(),
+            model_label: "Opus 5.5".into(),
+            source: None,
+            engine: None,
+            effort: None,
+            carry: None,
+            handoff_text: None,
+            handoff_tokens: None,
+            is_switch_back: false,
+            started_ms: 0,
+            start_index: start,
+            left_at_count: left_at,
+        };
+        let texts = |m: Vec<Message>| m.into_iter().map(|m| m.text).collect::<Vec<_>>();
+        assert_eq!(
+            texts(active_messages_from_raw(&raw, &seg(0, Some(4)))),
+            ["q1", "a1", "q2", "a2"]
+        );
+        assert_eq!(
+            texts(active_messages_from_raw(&raw, &seg(2, None))),
+            ["q2", "a2"]
+        );
     }
 }

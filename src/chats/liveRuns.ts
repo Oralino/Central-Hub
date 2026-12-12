@@ -23,6 +23,7 @@ import {
 export type LiveItem =
   | { kind: "user"; text: string }
   | { kind: "text"; text: string }
+  | { kind: "thinking"; text: string; startedAt: number; endedAt: number | null }
   | { kind: "tool"; tool: string; detail: string }
   | { kind: "refused"; tool: string; detail: string }
   | { kind: "worked"; seconds: number; summary: string }
@@ -99,7 +100,19 @@ function apply(key: string, ev: ProviderEvent) {
   update(key, (c) => {
     const items = [...c.items];
     const run = c.run && { ...c.run };
+    // A thinking block ends when anything else arrives.
+    const lastItem = items[items.length - 1];
+    if (ev.kind !== "thinking_delta" && lastItem?.kind === "thinking" && lastItem.endedAt === null) {
+      items[items.length - 1] = { ...lastItem, endedAt: Date.now() };
+    }
     switch (ev.kind) {
+      case "thinking_delta": {
+        const last = items[items.length - 1];
+        if (last?.kind === "thinking" && last.endedAt === null)
+          items[items.length - 1] = { ...last, text: last.text + ev.text };
+        else items.push({ kind: "thinking", text: ev.text, startedAt: Date.now(), endedAt: null });
+        return { ...c, items };
+      }
       case "text_delta": {
         const last = items[items.length - 1];
         if (last?.kind === "text") items[items.length - 1] = { kind: "text", text: last.text + ev.text };

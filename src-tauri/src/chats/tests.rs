@@ -195,6 +195,81 @@ fn missing_projects_folder_gives_no_chats() {
     );
 }
 
+fn at(line: String, time: &str) -> String {
+    let mut v: serde_json::Value = serde_json::from_str(&line).unwrap();
+    v["timestamp"] = time.into();
+    v.to_string()
+}
+
+#[test]
+fn thinking_shows_with_how_long_it_took_and_empty_thinking_is_dropped() {
+    let h = home();
+    let p = session(
+        h.path(),
+        "p",
+        "t1",
+        &[
+            at(user(CWD, "question"), "2026-12-12T10:00:00.000Z"),
+            at(
+                assistant(CWD, serde_json::json!([{"type":"thinking","thinking":"Check the store first."}])),
+                "2026-12-12T10:00:07.400Z",
+            ),
+            at(
+                assistant(CWD, serde_json::json!([{"type":"tool_use","name":"Read","input":{}}])),
+                "2026-12-12T10:00:08.000Z",
+            ),
+            at(
+                serde_json::json!({"type":"user","cwd":CWD,"message":{"content":[{"type":"tool_result","content":"x"}]}}).to_string(),
+                "2026-12-12T10:00:09.000Z",
+            ),
+            at(
+                assistant(CWD, serde_json::json!([{"type":"thinking","thinking":""}])),
+                "2026-12-12T10:00:10.000Z",
+            ),
+            at(
+                assistant(CWD, serde_json::json!([{"type":"thinking","thinking":"Now guard it."}])),
+                "2026-12-12T10:00:12.000Z",
+            ),
+            at(assistant(CWD, serde_json::json!([{"type":"text","text":"Fixed."}])), "2026-12-12T10:00:13.000Z"),
+        ],
+    );
+    let (msgs, _) = read_transcript(&p).unwrap();
+    let got: Vec<(Role, &str, Option<u64>)> = msgs
+        .iter()
+        .map(|m| (m.role, m.text.as_str(), m.thought_seconds))
+        .collect();
+    assert_eq!(
+        got,
+        vec![
+            (Role::User, "question", None),
+            (Role::Thinking, "Check the store first.", Some(8)),
+            (Role::Tool, "Read", None),
+            (Role::Thinking, "Now guard it.", Some(2)),
+            (Role::Assistant, "Fixed.", None),
+        ]
+    );
+}
+
+#[test]
+fn segment_coordinates_skip_thinking_so_saved_threads_keep_their_place() {
+    let m = |r: Role| Message::new(r, "x");
+    let raw = vec![
+        m(Role::User),
+        m(Role::Thinking),
+        m(Role::Assistant),
+        m(Role::User),
+        m(Role::Thinking),
+        m(Role::Assistant),
+    ];
+    assert_eq!(counted_len(&raw), 4);
+    // Messages 2..4 (second exchange) include the thinking before its reply.
+    assert_eq!(segment_range(&raw, 2, Some(4)), (3, 6));
+    // The first exchange stops before the next prompt.
+    assert_eq!(segment_range(&raw, 0, Some(2)), (0, 3));
+    assert_eq!(segment_range(&raw, 0, None), (0, 6));
+    assert_eq!(segment_range(&raw, 9, None), (6, 6));
+}
+
 #[test]
 fn transcript_keeps_prompts_text_and_tool_names_and_joins_assistant_blocks() {
     let h = home();
@@ -221,6 +296,7 @@ fn transcript_keeps_prompts_text_and_tool_names_and_joins_assistant_blocks() {
         got,
         vec![
             (Role::User, "question"),
+            (Role::Thinking, "hidden"),
             (Role::Assistant, "part one\n\npart two"),
             (Role::Tool, "Bash"),
             (Role::Assistant, "done"),

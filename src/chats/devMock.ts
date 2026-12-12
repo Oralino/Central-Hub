@@ -273,6 +273,10 @@ export const copyAntigravityChat = async (id: string): Promise<Transcript> => {
 // T-010: a scripted reply so the continued-chat view can be tried in a browser.
 let nextRun = 0;
 const handlers = new Set<(e: ChatEvent) => void>();
+// T-062: the reply thinks first, so the live "Thinking…" row and the saved "Thought for" row show.
+const THINKING =
+  "The user wants the login error fixed. The stack trace points at useSession, which reads the token before the store has loaded. I should check where the store is created, then guard the read and add a test for the empty state.";
+
 const timers = new Map<string, ReturnType<typeof setTimeout>[]>();
 const emit = (runId: string, event: ProviderEvent) => handlers.forEach((h) => h({ runId, event }));
 
@@ -285,6 +289,7 @@ export const sendChatMessage = (tool: ChatTool, id: string, prompt: string, mode
   const state = getOrCreateState(tool, id, known?.title ?? "Chat");
   state.messages.push({ role: "user", text: prompt });
   if (!prompt.toLowerCase().includes("quota fail") && !prompt.includes("fail")) {
+    state.messages.push({ role: "thinking", text: THINKING, thoughtSeconds: 7 });
     state.messages.push({
       role: "assistant",
       text: `Here's a mock reply to "${prompt.slice(0, 40)}".`,
@@ -297,6 +302,7 @@ export const sendChatMessage = (tool: ChatTool, id: string, prompt: string, mode
     );
   const script: ProviderEvent[] = [
     { kind: "started", model: tool === "claudeCode" ? "claude-opus-5-5" : "", session_id: "" },
+    ...THINKING.split(" ").map((w): ProviderEvent => ({ kind: "thinking_delta", text: w + " " })),
     { kind: "tool_use", tool: "Read", detail: "src\\components\\ChatView.tsx" },
     ...words.map((w): ProviderEvent => ({ kind: "text_delta", text: w + " " })),
     { kind: "tool_use", tool: "Bash", detail: "npm run typecheck" },

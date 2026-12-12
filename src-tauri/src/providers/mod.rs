@@ -51,6 +51,11 @@ pub enum ProviderEvent {
     TextDelta {
         text: String,
     },
+    /// Part of the model's reasoning before or between replies (T-062). Shown in the chat
+    /// as a collapsible "Thought for…" block; never part of the reply text.
+    ThinkingDelta {
+        text: String,
+    },
     ToolUse {
         tool: String,
         detail: String,
