@@ -2,6 +2,7 @@
 
 Closed tickets and releases, newest first. Open work: [TASKS.md](TASKS.md).
 
+- 2026-12-11: [T-040 Shaping relay so Claude Code tools work on Ollama models](tickets/done/T-040-ollama-shaping-relay.md), PR #27
 - 2026-12-11: [T-041 Load and unload local models from the This computer card](tickets/done/T-041-load-switch-this-computer.md), PR #23
 - 2026-12-11: [T-038 Start and stop Strata models from the hub](tickets/done/T-038-start-strata-from-picker.md), PR #21
 - 2026-12-11: [T-039 "This computer" memory card beside the chat](tickets/done/T-039-this-computer-panel.md), PR #21
