@@ -1,6 +1,6 @@
 [package]
 name = "central-hub"
-version = "0.1.1"
+version = "0.1.2"
 description = "Central Hub desktop app"
 authors = ["Oralino"]
 edition = "2024"
