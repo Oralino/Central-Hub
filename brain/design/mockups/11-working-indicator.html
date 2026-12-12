@@ -1,0 +1,331 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Working indicator above the chatbox — mockup</title>
+<style>
+  /* Design tokens copied 1:1 from src/styles.css so the mockup matches the app exactly. */
+  :root, .theme-light {
+    --bg: #ffffff; --surface-sunk: #fafafa; --surface-card: #ffffff; --surface-raised: #f4f4f5;
+    --line: #eaeaea; --line-strong: #d4d4d8;
+    --text: #0a0a0a; --text-secondary: #3f3f46; --text-tertiary: #52525b; --text-muted: #6b6b73;
+    --primary: #0a0a0a; --on-primary: #ffffff;
+    --accent: #0b6bcb; --accent-tint: rgba(11, 107, 203, 0.1);
+    --provider-claude: #b4532a;
+    --shadow-live: 0 0 0 3px rgba(11, 107, 203, 0.15);
+    --mono: "Geist Mono Variable", "Geist Mono", "Cascadia Mono", Consolas, monospace;
+  }
+  .dark {
+    --bg: #000000; --surface-sunk: #0a0a0a; --surface-card: #0e0e0e; --surface-raised: #161616;
+    --line: #1c1c1c; --line-strong: #2a2a2a;
+    --text: #ededed; --text-secondary: #b5b5b5; --text-tertiary: #a1a1a1; --text-muted: #808080;
+    --primary: #ededed; --on-primary: #000000;
+    --accent: #3b9eff; --accent-tint: rgba(59, 158, 255, 0.12);
+    --provider-claude: #d9774e;
+    --shadow-live: 0 0 0 3px rgba(59, 158, 255, 0.18);
+  }
+  .dark.warm {
+    --bg: #262624; --surface-sunk: #1f1e1d; --surface-card: #30302e; --surface-raised: #3a3936;
+    --line: #3a3936; --line-strong: #4a4945;
+    --text: #faf9f5; --text-secondary: #c2c0b6; --text-tertiary: #a6a39a; --text-muted: #9c9a92;
+    --primary: #faf9f5; --on-primary: #1f1e1d;
+    --accent: #d97757; --accent-tint: rgba(217, 119, 87, 0.14);
+    --provider-claude: #c96442;
+    --shadow-live: 0 0 0 3px rgba(217, 119, 87, 0.2);
+  }
+  .dark.charcoal {
+    --bg: #191919; --surface-sunk: #1f1f1f; --surface-card: #303030; --surface-raised: rgba(255, 255, 255, 0.05);
+    --line: rgba(255, 255, 255, 0.1); --line-strong: rgba(255, 255, 255, 0.2);
+    --text: rgba(255, 255, 255, 0.93); --text-secondary: rgba(255, 255, 255, 0.7); --text-tertiary: rgba(255, 255, 255, 0.57); --text-muted: rgba(255, 255, 255, 0.45);
+    --primary: #efefef; --on-primary: #191919;
+    --accent: #6aabf1; --accent-tint: rgba(37, 125, 224, 0.12);
+    --provider-claude: #d97757;
+    --shadow-live: 0 0 0 3px rgba(37, 125, 224, 0.18);
+  }
+
+  /* Mockup page chrome (not part of the app) */
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #ececee; color: #18181b; font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; font-size: 14px; line-height: 1.5; }
+  .page { max-width: 1160px; margin: 0 auto; padding: 32px 24px 64px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  .sub { color: #52525b; margin: 0 0 24px; font-size: 13px; }
+  section.card { background: #fff; border: 1px solid #d4d4d8; border-radius: 12px; padding: 20px 24px; margin-bottom: 20px; }
+  section.card h2 { font-size: 15px; margin: 0 0 2px; }
+  .tag { display: inline-block; font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: #0b6bcb; background: rgba(11, 107, 203, .1); border-radius: 4px; padding: 2px 6px; margin-left: 8px; vertical-align: 1px; }
+  .desc { font-size: 13px; color: #3f3f46; margin: 0 0 16px; max-width: 940px; }
+  .desc ul { margin: 6px 0 0; padding-left: 18px; }
+  .desc li { margin: 2px 0; }
+  .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  figure { margin: 0; }
+  figcaption { font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: #6b6b73; margin-bottom: 6px; font-weight: 600; }
+
+  /* The chat pane replica (tokens only, same classes the app would use) */
+  .pane { border: 1px solid var(--line-strong); border-radius: 12px; overflow: hidden; background: var(--bg); }
+  .pane-header { display: flex; align-items: center; gap: 8px; padding: 10px 16px; border-bottom: 1px solid var(--line); }
+  .pane-title { font-size: 13px; font-weight: 600; color: var(--text); }
+  .provider { width: 14px; height: 14px; border-radius: 4px; background: var(--provider-claude); flex-shrink: 0; }
+  .provider.sm { width: 10px; height: 10px; border-radius: 3px; }
+  .badge { margin-left: auto; display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 6px; border-radius: 6px; border: 1px solid transparent; background: var(--accent-tint); color: var(--accent); font-size: 11px; line-height: 1; }
+  .badge .mono { font-family: var(--mono); }
+  .dot-run { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); box-shadow: var(--shadow-live); animation: run-fade 1.6s ease-in-out infinite; flex-shrink: 0; }
+  @keyframes run-fade { 50% { opacity: .35; } }
+  .transcript { padding: 20px 16px; }
+  .col { max-width: 760px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+  .msg-author { display: flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 600; color: var(--text-tertiary); text-transform: uppercase; letter-spacing: .04em; margin-bottom: 3px; }
+  .msg-body { font-size: 13px; color: var(--text-secondary); }
+  .composer-zone { padding: 0 16px 16px; }
+  .cwrap { max-width: 760px; margin: 0 auto; }
+  .indicator { display: flex; align-items: center; gap: 6px; margin: 0 0 8px 2px; min-height: 17px; }
+  .ind-text { font-size: 12px; color: var(--text-muted); }
+  .ind-text .elapsed { font-family: var(--mono); font-variant-numeric: tabular-nums; margin-left: 6px; }
+  .spinner { width: 12px; height: 12px; border: 2px solid var(--line-strong); border-top-color: var(--text); border-radius: 50%; animation: spin 1s linear infinite; flex-shrink: 0; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .composer { background: var(--surface-card); border: 1px solid var(--line-strong); border-radius: 14px; padding: 12px 12px 10px; }
+  .composer-input { min-height: 40px; font-size: 13px; color: var(--text-muted); }
+  .composer-footer { display: flex; align-items: center; justify-content: space-between; margin-top: 8px; }
+  .tokens { font-size: 11px; color: var(--text-muted); font-family: var(--mono); font-variant-numeric: tabular-nums; margin-right: 10px; }
+  .btn { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 500; color: var(--text-secondary); background: var(--surface-raised); border: 1px solid var(--line-strong); border-radius: 8px; padding: 5px 12px; }
+  .btn-send { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: 8px; background: var(--primary); color: var(--on-primary); }
+  @media (prefers-reduced-motion: reduce) { .spinner, .dot-run { animation: none; } }
+</style>
+</head>
+<body>
+<div class="page">
+  <h1>Working indicator above the chatbox</h1>
+  <p class="sub">Central Hub &middot; design mockup &middot; 2026-12-12 &mdash; proposal only, nothing is implemented yet. Transcript and composer details are simplified; only the indicator row is new.</p>
+
+  <section class="card">
+    <h2>The idea</h2>
+    <div class="desc">
+      Today the only cue that a reply is running is the small <strong>Running 0:12</strong> badge in the chat
+      header at the top of the pane &mdash; easy to miss when your eyes are on the message box. This adds a
+      status line <strong>directly above the composer</strong>, the way Claude Code and Antigravity do it:
+      <ul>
+        <li>It appears only while a reply is running, and disappears when the reply finishes or you stop it.</li>
+        <li>Left-aligned with the message box, inside the 760px chat column: 12px muted text plus a small motion cue.</li>
+        <li>It is a live region (<code>role="status"</code>), so screen readers announce it; all motion stops under reduced-motion settings.</li>
+        <li>Everything else stays: the header badge, the Stop button, the token counter, and the idle state.</li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Variant A &mdash; spinner + &ldquo;Working&hellip;&rdquo;<span class="tag">recommended</span></h2>
+    <p class="desc">The app&rsquo;s existing quiet spinner next to muted 12px text. Matches the Claude Code-style cue you asked for: motion catches the eye, the wording is plain, no extra colour. Built from the existing <code>Spinner</code> component &mdash; no new visuals.</p>
+    <div class="pair">
+      <figure class="theme-light">
+        <figcaption>Light</figcaption>
+        <div class="pane">
+          <div class="pane-header">
+            <span class="pane-title">Refactor the auth module</span>
+            <span class="provider"></span>
+            <span class="badge"><span class="dot-run"></span><span class="mono">Running 0:12</span></span>
+          </div>
+          <div class="transcript"><div class="col">
+            <div class="msg"><div class="msg-author">You</div><div class="msg-body">Can you add a health-check endpoint to the API?</div></div>
+            <div class="msg"><div class="msg-author"><span class="provider sm"></span>Claude</div><div class="msg-body">Sure &mdash; I&rsquo;ll add GET /healthz, wire it into the router and run the tests&hellip;</div></div>
+          </div></div>
+          <div class="composer-zone"><div class="cwrap">
+            <div class="indicator" role="status"><span class="spinner"></span><span class="ind-text">Working&hellip;</span></div>
+            <div class="composer">
+              <div class="composer-input">Reply to your assistant</div>
+              <div class="composer-footer"><span></span><span><span class="tokens">1.2k tokens</span><span class="btn"><svg width="10" height="10" viewBox="0 0 10 10"><rect x="1" y="1" width="8" height="8" rx="1.5" fill="currentColor"/></svg>Stop</span></span></div>
+            </div>
+          </div></div>
+        </div>
+      </figure>
+      <figure class="dark">
+        <figcaption>Dark</figcaption>
+        <div class="pane">
+          <div class="pane-header">
+            <span class="pane-title">Refactor the auth module</span>
+            <span class="provider"></span>
+            <span class="badge"><span class="dot-run"></span><span class="mono">Running 0:12</span></span>
+          </div>
+          <div class="transcript"><div class="col">
+            <div class="msg"><div class="msg-author">You</div><div class="msg-body">Can you add a health-check endpoint to the API?</div></div>
+            <div class="msg"><div class="msg-author"><span class="provider sm"></span>Claude</div><div class="msg-body">Sure &mdash; I&rsquo;ll add GET /healthz, wire it into the router and run the tests&hellip;</div></div>
+          </div></div>
+          <div class="composer-zone"><div class="cwrap">
+            <div class="indicator" role="status"><span class="spinner"></span><span class="ind-text">Working&hellip;</span></div>
+            <div class="composer">
+              <div class="composer-input">Reply to your assistant</div>
+              <div class="composer-footer"><span></span><span><span class="tokens">1.2k tokens</span><span class="btn"><svg width="10" height="10" viewBox="0 0 10 10"><rect x="1" y="1" width="8" height="8" rx="1.5" fill="currentColor"/></svg>Stop</span></span></div>
+            </div>
+          </div></div>
+        </div>
+      </figure>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Variant B &mdash; spinner + &ldquo;Working&hellip; 0:12&rdquo;</h2>
+    <p class="desc">Same as A, plus the elapsed time next to the text. Useful on long replies, but the header badge already counts up, so it repeats information. Pick this if you want the timer where you&rsquo;re looking.</p>
+    <div class="pair">
+      <figure class="theme-light">
+        <figcaption>Light</figcaption>
+        <div class="pane">
+          <div class="pane-header">
+            <span class="pane-title">Refactor the auth module</span>
+            <span class="provider"></span>
+            <span class="badge"><span class="dot-run"></span><span class="mono">Running 0:12</span></span>
+          </div>
+          <div class="transcript"><div class="col">
+            <div class="msg"><div class="msg-author">You</div><div class="msg-body">Can you add a health-check endpoint to the API?</div></div>
+            <div class="msg"><div class="msg-author"><span class="provider sm"></span>Claude</div><div class="msg-body">Sure &mdash; I&rsquo;ll add GET /healthz, wire it into the router and run the tests&hellip;</div></div>
+          </div></div>
+          <div class="composer-zone"><div class="cwrap">
+            <div class="indicator" role="status"><span class="spinner"></span><span class="ind-text">Working&hellip;<span class="elapsed">0:12</span></span></div>
+            <div class="composer">
+              <div class="composer-input">Reply to your assistant</div>
+              <div class="composer-footer"><span></span><span><span class="tokens">1.2k tokens</span><span class="btn"><svg width="10" height="10" viewBox="0 0 10 10"><rect x="1" y="1" width="8" height="8" rx="1.5" fill="currentColor"/></svg>Stop</span></span></div>
+            </div>
+          </div></div>
+        </div>
+      </figure>
+      <figure class="dark">
+        <figcaption>Dark</figcaption>
+        <div class="pane">
+          <div class="pane-header">
+            <span class="pane-title">Refactor the auth module</span>
+            <span class="provider"></span>
+            <span class="badge"><span class="dot-run"></span><span class="mono">Running 0:12</span></span>
+          </div>
+          <div class="transcript"><div class="col">
+            <div class="msg"><div class="msg-author">You</div><div class="msg-body">Can you add a health-check endpoint to the API?</div></div>
+            <div class="msg"><div class="msg-author"><span class="provider sm"></span>Claude</div><div class="msg-body">Sure &mdash; I&rsquo;ll add GET /healthz, wire it into the router and run the tests&hellip;</div></div>
+          </div></div>
+          <div class="composer-zone"><div class="cwrap">
+            <div class="indicator" role="status"><span class="spinner"></span><span class="ind-text">Working&hellip;<span class="elapsed">0:12</span></span></div>
+            <div class="composer">
+              <div class="composer-input">Reply to your assistant</div>
+              <div class="composer-footer"><span></span><span><span class="tokens">1.2k tokens</span><span class="btn"><svg width="10" height="10" viewBox="0 0 10 10"><rect x="1" y="1" width="8" height="8" rx="1.5" fill="currentColor"/></svg>Stop</span></span></div>
+            </div>
+          </div></div>
+        </div>
+      </figure>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Variant C &mdash; running dot + &ldquo;Working&hellip;&rdquo;</h2>
+    <p class="desc">Uses the hub&rsquo;s own running dot (the accent dot that pulses in the header badge) instead of a spinner. More on-brand and a little more colourful; the spinner in A/B is the quieter, more conventional choice.</p>
+    <div class="pair">
+      <figure class="theme-light">
+        <figcaption>Light</figcaption>
+        <div class="pane">
+          <div class="pane-header">
+            <span class="pane-title">Refactor the auth module</span>
+            <span class="provider"></span>
+            <span class="badge"><span class="dot-run"></span><span class="mono">Running 0:12</span></span>
+          </div>
+          <div class="transcript"><div class="col">
+            <div class="msg"><div class="msg-author">You</div><div class="msg-body">Can you add a health-check endpoint to the API?</div></div>
+            <div class="msg"><div class="msg-author"><span class="provider sm"></span>Claude</div><div class="msg-body">Sure &mdash; I&rsquo;ll add GET /healthz, wire it into the router and run the tests&hellip;</div></div>
+          </div></div>
+          <div class="composer-zone"><div class="cwrap">
+            <div class="indicator" role="status"><span class="dot-run"></span><span class="ind-text">Working&hellip;</span></div>
+            <div class="composer">
+              <div class="composer-input">Reply to your assistant</div>
+              <div class="composer-footer"><span></span><span><span class="tokens">1.2k tokens</span><span class="btn"><svg width="10" height="10" viewBox="0 0 10 10"><rect x="1" y="1" width="8" height="8" rx="1.5" fill="currentColor"/></svg>Stop</span></span></div>
+            </div>
+          </div></div>
+        </div>
+      </figure>
+      <figure class="dark">
+        <figcaption>Dark</figcaption>
+        <div class="pane">
+          <div class="pane-header">
+            <span class="pane-title">Refactor the auth module</span>
+            <span class="provider"></span>
+            <span class="badge"><span class="dot-run"></span><span class="mono">Running 0:12</span></span>
+          </div>
+          <div class="transcript"><div class="col">
+            <div class="msg"><div class="msg-author">You</div><div class="msg-body">Can you add a health-check endpoint to the API?</div></div>
+            <div class="msg"><div class="msg-author"><span class="provider sm"></span>Claude</div><div class="msg-body">Sure &mdash; I&rsquo;ll add GET /healthz, wire it into the router and run the tests&hellip;</div></div>
+          </div></div>
+          <div class="composer-zone"><div class="cwrap">
+            <div class="indicator" role="status"><span class="dot-run"></span><span class="ind-text">Working&hellip;</span></div>
+            <div class="composer">
+              <div class="composer-input">Reply to your assistant</div>
+              <div class="composer-footer"><span></span><span><span class="tokens">1.2k tokens</span><span class="btn"><svg width="10" height="10" viewBox="0 0 10 10"><rect x="1" y="1" width="8" height="8" rx="1.5" fill="currentColor"/></svg>Stop</span></span></div>
+            </div>
+          </div></div>
+        </div>
+      </figure>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Other themes &amp; idle state</h2>
+    <p class="desc">The indicator is built only from design tokens, so Warm Dark and Charcoal get it for free (Variant A shown). When nothing is running, the row is not rendered at all &mdash; the composer keeps its Send button, exactly as today.</p>
+    <div class="pair">
+      <figure class="dark warm">
+        <figcaption>Warm Dark</figcaption>
+        <div class="pane">
+          <div class="pane-header">
+            <span class="pane-title">Refactor the auth module</span>
+            <span class="provider"></span>
+            <span class="badge"><span class="dot-run"></span><span class="mono">Running 0:12</span></span>
+          </div>
+          <div class="composer-zone" style="padding-top:16px"><div class="cwrap">
+            <div class="indicator" role="status"><span class="spinner"></span><span class="ind-text">Working&hellip;</span></div>
+            <div class="composer">
+              <div class="composer-input">Reply to your assistant</div>
+              <div class="composer-footer"><span></span><span><span class="tokens">1.2k tokens</span><span class="btn"><svg width="10" height="10" viewBox="0 0 10 10"><rect x="1" y="1" width="8" height="8" rx="1.5" fill="currentColor"/></svg>Stop</span></span></div>
+            </div>
+          </div></div>
+        </div>
+      </figure>
+      <figure class="dark charcoal">
+        <figcaption>Charcoal</figcaption>
+        <div class="pane">
+          <div class="pane-header">
+            <span class="pane-title">Refactor the auth module</span>
+            <span class="provider"></span>
+            <span class="badge"><span class="dot-run"></span><span class="mono">Running 0:12</span></span>
+          </div>
+          <div class="composer-zone" style="padding-top:16px"><div class="cwrap">
+            <div class="indicator" role="status"><span class="spinner"></span><span class="ind-text">Working&hellip;</span></div>
+            <div class="composer">
+              <div class="composer-input">Reply to your assistant</div>
+              <div class="composer-footer"><span></span><span><span class="tokens">1.2k tokens</span><span class="btn"><svg width="10" height="10" viewBox="0 0 10 10"><rect x="1" y="1" width="8" height="8" rx="1.5" fill="currentColor"/></svg>Stop</span></span></div>
+            </div>
+          </div></div>
+        </div>
+      </figure>
+    </div>
+    <div class="pair" style="margin-top:16px">
+      <figure class="theme-light">
+        <figcaption>Idle &mdash; unchanged</figcaption>
+        <div class="pane">
+          <div class="pane-header">
+            <span class="pane-title">Refactor the auth module</span>
+            <span class="provider"></span>
+          </div>
+          <div class="composer-zone" style="padding-top:16px"><div class="cwrap">
+            <div class="composer">
+              <div class="composer-input">Reply to your assistant</div>
+              <div class="composer-footer"><span></span><span class="btn-send" title="Send (Enter)"><svg width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M2 8h9M8 4l4 4-4 4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span></div>
+            </div>
+          </div></div>
+        </div>
+      </figure>
+      <div></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>If you approve one</h2>
+    <div class="desc">
+      <ul>
+        <li>One file changes: <code>src/components/ChatView.tsx</code> &mdash; the row renders above the composer card only while a reply runs, and follows the same pattern as the existing status line under the transcript.</li>
+        <li>It reuses existing pieces (<code>Spinner</code> for A/B, <code>StatusDot</code> for C) and design tokens only &mdash; no new colours, no new components.</li>
+        <li>The header badge, Stop button and token counter stay as they are; a ticket is opened when you pick a variant.</li>
+      </ul>
+    </div>
+  </section>
+</div>
+</body>
+</html>

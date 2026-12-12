@@ -22,8 +22,18 @@ export { Tooltip, TooltipRow, TooltipTitle } from "./Tooltip";
 export { NavItem } from "./NavItem";
 export { ConfirmDialog, Dialog } from "./Dialog";
 export { EmptyState } from "./EmptyState";
-export { Menu, MenuButton, MenuGroup, MenuItem, MenuNote, MenuSeparator, type MenuTriggerProps } from "./Menu";
+export {
+  Menu,
+  MenuButton,
+  MenuGroup,
+  MenuItem,
+  MenuNote,
+  MenuSeparator,
+  useMenuClose,
+  type MenuTriggerProps,
+} from "./Menu";
 export { Card } from "./Card";
+export { Disclosure } from "./Disclosure";
 export { ToastProvider, useToast, type ToastOptions } from "./Toast";
 export { LogoMark, Wordmark } from "./Logo";
 export { Markdown } from "./Markdown";

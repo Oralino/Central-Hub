@@ -2,6 +2,24 @@
 
 Closed tickets and releases, newest first. Open work: [TASKS.md](TASKS.md).
 
+- 2026-12-12: [T-061 Unload the background handoff Ollama model after it finishes](tickets/done/T-061-unload-handoff-ollama.md), PR #42
+- 2026-12-12: [T-060 Keep prior chat history visible while a switched model runs](tickets/done/T-060-keep-history-on-switch.md), PR #41
+- 2026-12-12: [T-059 Keep switched chats under their starting sidebar group](tickets/done/T-059-keep-chat-group.md), PR #40
+- 2026-12-12: [T-053 Support Antigravity as a build-job orchestrator](tickets/done/T-053-antigravity-orchestrator.md), PR #34
+- 2026-12-12: [T-058 Claude Code chats on local models listed under Hub](tickets/done/T-058-hub-group-local-chats.md), PR #38
+- 2026-12-12: [T-057 A new chat's messages vanish until reopened](tickets/done/T-057-new-chat-vanish.md), PR #37
+- 2026-12-12: [T-056 Current step while working, Worked-for line after](tickets/done/T-056-activity-trail.md), PR #36
+- 2026-12-12: [T-055 Working indicator above the chatbox](tickets/done/T-055-working-indicator.md), PR #35
+- 2026-12-12: [T-054 Auto-updater via GitHub Releases](tickets/done/T-054-auto-updater.md), PR #33
+- 2026-12-12: [T-053 Collapsible rows in the context panel](tickets/done/T-053-collapsible-context-panel.md), PR #32
+- 2026-12-12: [T-052 Close to system tray option](tickets/done/T-052-close-to-tray.md), PR #31
+- 2026-12-12: [T-051 Custom theme per-panel box opacity, sidebar-locked background, and live preview](tickets/done/T-051-custom-theme-box-opacity-and-preview.md), PR #30
+- 2026-12-12: [T-050 Archive and delete chats from the sidebar](tickets/done/T-050-archive-delete-sidebar-chats.md), PR #30
+- 2026-12-12: [T-049 Full access permission mode in chats](tickets/done/T-049-full-access-chat-permission.md), PR #29
+- 2026-12-12: [T-048 Task list box in chats](tickets/done/T-048-task-list-in-chats.md), PR #29
+- 2026-12-12: [T-047 Queue a message while its Strata model loads](tickets/done/T-047-queue-message-while-strata-loads.md), PR #29
+- 2026-12-12: [T-046 Switch models in an open chat, with a context handoff](tickets/done/T-046-switch-models-in-a-chat.md), PR #29
+- 2026-12-11: [T-040 Shaping relay so Claude Code tools work on Ollama models](tickets/done/T-040-ollama-shaping-relay.md), PR #27
 - 2026-12-11: [T-041 Load and unload local models from the This computer card](tickets/done/T-041-load-switch-this-computer.md), PR #23
 - 2026-12-11: [T-038 Start and stop Strata models from the hub](tickets/done/T-038-start-strata-from-picker.md), PR #21
 - 2026-12-11: [T-039 "This computer" memory card beside the chat](tickets/done/T-039-this-computer-panel.md), PR #21

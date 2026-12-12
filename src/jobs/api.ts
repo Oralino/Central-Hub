@@ -37,6 +37,7 @@ export interface StartJobRequest {
   rosterName?: string;
   orchestratorProvider?: string;
   orchestratorModel?: string;
+  orchestratorEffort?: string;
   workers: WorkerSpec[];
   autoRun?: boolean;
   chatId?: string | null;

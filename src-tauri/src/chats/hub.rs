@@ -59,7 +59,24 @@ impl HubChat {
             title: self.title.clone(),
             folder: self.folder.clone(),
             updated_ms: self.updated_ms,
+            thread: None,
+            group_tool: None,
         }
+    }
+
+    /// Every stored message mapped to `Message`, without `TRANSCRIPT_KEEP` truncation.
+    /// Used by `ChatsState` when slicing segments of a multi-segment thread (T-046).
+    pub fn all_messages(&self) -> Vec<Message> {
+        self.messages
+            .iter()
+            .map(|m| {
+                let role = match m.role {
+                    StoredRole::User => Role::User,
+                    StoredRole::Assistant => Role::Assistant,
+                };
+                Message::new(role, m.text.clone())
+            })
+            .collect()
     }
 
     /// The newest `TRANSCRIPT_KEEP` messages for the chat view, and whether older ones were cut.
@@ -67,12 +84,12 @@ impl HubChat {
         let skip = self.messages.len().saturating_sub(TRANSCRIPT_KEEP);
         let messages = self.messages[skip..]
             .iter()
-            .map(|m| Message {
-                role: match m.role {
+            .map(|m| {
+                let role = match m.role {
                     StoredRole::User => Role::User,
                     StoredRole::Assistant => Role::Assistant,
-                },
-                text: m.text.clone(),
+                };
+                Message::new(role, m.text.clone())
             })
             .collect();
         (messages, skip > 0)
@@ -125,6 +142,37 @@ impl HubStore {
         Ok(chat)
     }
 
+    /// Removes a newly created Hub chat file when launching its first run fails.
+    pub fn delete_unstarted(&self, id: &str) {
+        if super::runs::valid_id(id) {
+            let _one = self.write.lock().unwrap_or_else(|e| e.into_inner());
+            let _ = std::fs::remove_file(self.path(id));
+        }
+    }
+
+    /// Returns the on-disk path of an existing Hub chat file, or `None` if invalid/missing.
+    pub fn file_path(&self, id: &str) -> Option<PathBuf> {
+        if !super::runs::valid_id(id) {
+            return None;
+        }
+        let p = self.path(id);
+        p.is_file().then_some(p)
+    }
+
+    /// Permanently deletes a saved Hub chat file, returning its path on success (T-050).
+    pub fn delete(&self, id: &str) -> Result<PathBuf, String> {
+        if !super::runs::valid_id(id) {
+            return Err("This chat's id isn't valid.".into());
+        }
+        let _one = self.write.lock().unwrap_or_else(|e| e.into_inner());
+        let p = self.path(id);
+        if !p.is_file() {
+            return Err("This Hub chat's file is gone. Refresh and try again.".into());
+        }
+        std::fs::remove_file(&p).map_err(|e| format!("Couldn't delete this Hub chat: {e}."))?;
+        Ok(p)
+    }
+
     /// Reads one chat. The id is checked, so it can't point outside the folder.
     pub fn load(&self, id: &str) -> Result<HubChat, String> {
         if !super::runs::valid_id(id) {
@@ -150,6 +198,16 @@ impl HubStore {
         chat.updated_ms = now_ms();
         self.save(&chat)?;
         Ok(chat)
+    }
+
+    /// Updates a saved Hub chat's source and model atomically (T-046). Called by `runs::switch_chat_model`.
+    pub fn set_model(&self, id: &str, source: &str, model: &str) -> Result<(), String> {
+        let _one = self.write.lock().unwrap_or_else(|e| e.into_inner());
+        let mut chat = self.load(id)?;
+        chat.source = source.to_string();
+        chat.model = model.to_string();
+        chat.updated_ms = now_ms();
+        self.save(&chat)
     }
 
     /// Every saved chat. A file that can't be read is skipped with a warning naming the
@@ -214,12 +272,11 @@ impl HubStore {
     }
 }
 
-/// A chat's title: the message's first non-empty line, whitespace collapsed, cut to 60 characters.
+/// A chat's title: the message's first non-empty line (stripped of any handoff wrapper),
+/// whitespace collapsed, cut to 60 characters.
 fn title_of(first_message: &str) -> String {
-    let line = first_message
-        .lines()
-        .find(|l| !l.trim().is_empty())
-        .unwrap_or("");
+    let clean = super::handoff::strip_seeded_prompt(first_message);
+    let line = clean.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
     let title = shorten(line, TITLE_CHARS);
     if title.is_empty() {
         "New chat".into()
@@ -244,8 +301,13 @@ mod tests {
             .append(&chat.id, StoredRole::Assistant, "Hi!")
             .unwrap();
         store.append(&chat.id, StoredRole::User, "Again").unwrap();
+        store
+            .set_model(&chat.id, "anthropic", "claude-opus-5-5")
+            .unwrap();
         // Another store on the same folder (an app restart) sees the same chat.
         let again = HubStore::new(dir.path()).load(&chat.id).unwrap();
+        assert_eq!(again.source, "anthropic");
+        assert_eq!(again.model, "claude-opus-5-5");
         assert_eq!(again.title, "Hello there");
         assert_eq!(again.folder.as_deref(), Some("C:\\work"));
         assert_eq!(

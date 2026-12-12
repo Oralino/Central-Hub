@@ -11,6 +11,8 @@ pub mod orchestrator;
 pub mod providers;
 pub mod store;
 pub mod system;
+mod tray;
+pub mod updater;
 pub mod usage;
 pub mod workspace;
 
@@ -20,11 +22,17 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         // Folder picker for new chats (T-011); only `open` is allowed in capabilities.
         .plugin(tauri_plugin_dialog::init())
+        // Signed GitHub Releases auto-updater driven from `updater.rs` (T-054).
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             use tauri::Manager;
             let roots = extensions::roots::Roots::from_env().ok_or("USERPROFILE is not set")?;
             let data_dir = app.path().app_data_dir()?;
             app.manage(chats::ChatsState::new(roots.clone(), &data_dir));
+            // Read Claude Code's default tools once, so chats can add its task tools (T-048).
+            if let Some(exe) = chats::runs::find_claude(&roots.home) {
+                std::thread::spawn(move || providers::claude_cli::probe_default_tools(exe));
+            }
             app.manage(chats::runs::ChatRuns::default());
             app.manage(extensions::ExtensionsState::new(
                 roots.clone(),
@@ -95,6 +103,11 @@ pub fn run() {
                 )
             }));
             app.manage(jobs);
+            app.manage(updater::UpdaterState::new(
+                app.package_info().version.to_string(),
+            ));
+            updater::start_background_loop(app.handle().clone());
+            tray::setup_tray(app)?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -109,10 +122,19 @@ pub fn run() {
             chats::list_chats,
             chats::load_transcript,
             chats::copy_antigravity_chat,
+            chats::list_archived_chats,
+            chats::archive_chat,
+            chats::unarchive_chat,
+            chats::preview_delete_chat,
+            chats::delete_chat,
             chats::runs::send_chat_message,
             chats::runs::cancel_chat_run,
             chats::runs::start_chat,
             chats::runs::list_models,
+            chats::runs::get_chat_handoff,
+            chats::runs::get_chat_context,
+            chats::runs::refresh_chat_handoff,
+            chats::runs::switch_chat_model,
             store::list_rosters,
             store::save_roster,
             store::delete_roster,
@@ -135,14 +157,24 @@ pub fn run() {
             system::model_memory_need,
             system::ollama_loaded,
             system::ollama_set_loaded,
+            system::unload_other_local_models,
             providers::strata_runtime::strata_models,
             providers::strata_runtime::strata_runs,
             providers::strata_runtime::strata_load,
             providers::strata_runtime::strata_stop,
             providers::credentials::set_provider_key,
             providers::credentials::delete_provider_key,
+            updater::get_updater_state,
+            updater::check_for_update,
+            updater::get_active_work_counts,
+            updater::install_update,
         ])
-        .on_window_event(memory::on_window_event)
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                tray::on_close_requested(window, api);
+            }
+            memory::on_window_event(window, event);
+        })
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

@@ -77,7 +77,21 @@ impl Backends {
     pub fn set(&self, id: &str, backend: ChatBackend) -> Result<(), String> {
         let mut map = self.lock();
         map.insert(id.to_string(), backend);
-        let bytes = serde_json::to_vec_pretty(&*map).map_err(|e| e.to_string())?;
+        self.save_map(&map)
+    }
+
+    /// Removes a chat's Local · API backend entry when switching back to the owner's Claude
+    /// plan on the same session id (T-046). Called by `runs::switch_chat_model`.
+    pub fn remove(&self, id: &str) -> Result<(), String> {
+        let mut map = self.lock();
+        if map.remove(id).is_none() {
+            return Ok(());
+        }
+        self.save_map(&map)
+    }
+
+    fn save_map(&self, map: &HashMap<String, ChatBackend>) -> Result<(), String> {
+        let bytes = serde_json::to_vec_pretty(map).map_err(|e| e.to_string())?;
         let save = || -> Result<(), String> {
             if let Some(dir) = self.path.parent() {
                 std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
@@ -114,6 +128,8 @@ mod tests {
         let again = Backends::load(dir.path());
         assert_eq!(again.get("s1"), Some(ollama));
         assert_eq!(again.labels()["s1"], "qwen38-27b-64k via Ollama");
+        again.remove("s1").unwrap();
+        assert!(Backends::load(dir.path()).get("s1").is_none());
         assert!(!dir.path().join("chat-backends.json.tmp").exists());
     }
 

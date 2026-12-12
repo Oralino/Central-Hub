@@ -3,7 +3,8 @@ import Sidebar, { type View } from "./components/Sidebar";
 import { useSidebarWidth } from "./components/SidebarResizer";
 import ChatView from "./components/ChatView";
 import ContextPanel, { ChatContext } from "./components/ContextPanel";
-import { ON_THIS_PC, ThisComputerCard, localModelOf, type LocalModel } from "./components/ThisComputerCard";
+import { ON_THIS_PC, ThisComputerCard, type LocalModel } from "./components/ThisComputerCard";
+import { ChatContextCard, type ChatContextPanelState } from "./components/ChatContextCard";
 import { StrataLoadHost } from "./strata/StrataLoadHost";
 import { HomeSidePanel } from "./home/HomeSidePanel";
 import ExtensionsView from "./extensions/ExtensionsView";
@@ -21,6 +22,8 @@ import { applyTheme } from "./theme";
 import ThemeBackground from "./components/ThemeBackground";
 import type { AppSettings, CustomTheme } from "./settings/api";
 import type { ChatSummary } from "./chats/api";
+import { useUpdater } from "./updater/useUpdater";
+import { ConfirmDialog } from "./ui";
 
 // Turns a saved roster into what the Start job dialog takes: the Assistant row becomes the
 // orchestrator, and a worker row with count N becomes N workers with their own ids.
@@ -43,6 +46,7 @@ function rosterToOption(r: RosterPreset): RosterPresetOption {
     name: r.name,
     orchestratorProvider: lead?.provider,
     orchestratorModel: lead?.model,
+    orchestratorEffort: lead?.effort ?? undefined,
     workers,
   };
 }
@@ -52,12 +56,16 @@ function rosterToOption(r: RosterPreset): RosterPresetOption {
 export default function App() {
   const [view, setView] = useState<View>("chat");
   const [sidebarWidth, setSidebarWidth] = useSidebarWidth();
+  const updater = useUpdater();
   // Settings is a pop-up over the current view (T-027); null when closed.
   const [settingsSection, setSettingsSection] = useState<SettingsSection | null>(null);
+  const [settingsVersion, setSettingsVersion] = useState(0);
   // The imported chat open in the chat view (T-009); null is a new hub chat.
   const [chat, setChat] = useState<ChatSummary | null>(null);
   // T-039: the new-chat picker's Local · API model, reported by ChatView.
   const [pickedLocal, setPickedLocal] = useState<LocalModel | null>(null);
+  // T-046: live chat context card state reported by ChatView.
+  const [chatContext, setChatContext] = useState<ChatContextPanelState | null>(null);
   // A new chat (T-011) starts in the folder of the chat the owner was last in.
   const [lastFolder, setLastFolder] = useState<string | null>(null);
   const [runningJobsCount, setRunningJobsCount] = useState(0);
@@ -152,13 +160,12 @@ export default function App() {
     view === "chat"
       ? "grid-cols-[var(--sidebar-w)_minmax(0,1fr)] min-[1200px]:grid-cols-[var(--sidebar-w)_minmax(0,1fr)_300px]"
       : "grid-cols-[var(--sidebar-w)_minmax(0,1fr)]";
-  // The model the "This computer" card is about (T-039): an open chat's own, else the picker's,
-  // and only when it runs on this PC.
-  const panelModel = chat && !chat.isNew ? localModelOf(chat.via) : pickedLocal;
-  const thisPcModel = panelModel && ON_THIS_PC.includes(panelModel.source) ? panelModel : null;
+  // The model the "This computer" card is about (T-039, T-046): ChatView reports the active
+  // or pending-switch Local · API model for both open chats and new chats.
+  const thisPcModel = pickedLocal && ON_THIS_PC.includes(pickedLocal.source) ? pickedLocal : null;
   return (
     <>
-      <ThemeBackground theme={customTheme} />
+      <ThemeBackground theme={customTheme} sidebarWidth={sidebarWidth} />
       <div
         data-app-root
         className={`relative z-10 grid h-full grid-rows-1 bg-bg text-text ${cols}`}
@@ -169,11 +176,23 @@ export default function App() {
           onView={setView}
           selected={chat}
           onSelect={setChat}
+          onChatRemoved={(removed) => {
+            setChat((cur) => {
+              if (!cur) return cur;
+              if (cur.tool === removed.tool && cur.id === removed.id) return null;
+              if (cur.thread && removed.thread && cur.thread === removed.thread) return null;
+              return cur;
+            });
+          }}
           runningJobsCount={runningJobsCount}
           width={sidebarWidth}
           onWidth={setSidebarWidth}
           settingsOpen={settingsSection !== null}
           onOpenSettings={() => setSettingsSection("appearance")}
+          readyUpdateVersion={updater.showBanner ? updater.snapshot.availableVersion : null}
+          installingUpdate={updater.installing}
+          onRestartToUpdate={() => void updater.requestInstall()}
+          onDismissUpdate={updater.dismissBanner}
         />
         {/* Jobs stays mounted (hidden) so its logs, live listener and the sidebar's running
           count survive switching tabs; `contents` keeps it a direct grid cell when shown. */}
@@ -200,6 +219,8 @@ export default function App() {
               projectFolders={projectFolders}
               onOpenJob={openJob}
               onPickedLocal={setPickedLocal}
+              onChatContextChange={setChatContext}
+              settingsVersion={settingsVersion}
               onJobStarted={(startedJob) => {
                 setJobFocus({ id: startedJob.id, seq: ++jobFocusSeq.current, job: startedJob, focus: false });
               }}
@@ -207,10 +228,13 @@ export default function App() {
             {/* Strata's Load form, opened by the card's switch or by Send (T-041). */}
             <StrataLoadHost />
             <ContextPanel>
-              {thisPcModel && <ThisComputerCard local={thisPcModel} />}
-              {chat ? (
-                <ChatContext />
-              ) : (
+              {/* Disclosure rows sit close together (T-053); Home's sections keep the panel's gap. */}
+              <div className="flex flex-col gap-2 empty:hidden">
+                {thisPcModel && <ThisComputerCard local={thisPcModel} />}
+                {chat && chatContext && <ChatContextCard {...chatContext} />}
+                {chat && <ChatContext />}
+              </div>
+              {!chat && (
                 <HomeSidePanel
                   jobs={jobs}
                   team={rosters?.[0]}
@@ -233,9 +257,40 @@ export default function App() {
               setAppearance({ theme: s.theme, customThemes: s.customThemes, activeCustomTheme: s.activeCustomTheme })
             }
             initialSection={settingsSection}
-            onClose={() => setSettingsSection(null)}
+            updater={updater}
+            onClose={() => {
+              setSettingsSection(null);
+              setSettingsVersion((v) => v + 1);
+            }}
           />
         )}
+        <ConfirmDialog
+          open={updater.confirmWork !== null}
+          title={`Restart to install Central Hub v${updater.snapshot.availableVersion ?? ""}?`}
+          tone="danger"
+          cancelLabel="Keep working"
+          confirmLabel="Restart to update"
+          busy={updater.installing}
+          onCancel={updater.cancelConfirm}
+          onConfirm={() => void updater.confirmInstall()}
+        >
+          {updater.confirmWork && (
+            <p>
+              {[
+                updater.confirmWork.runningJobs > 0
+                  ? `${updater.confirmWork.runningJobs} build job${updater.confirmWork.runningJobs === 1 ? "" : "s"}`
+                  : null,
+                updater.confirmWork.activeChats > 0
+                  ? `${updater.confirmWork.activeChats} chat${updater.confirmWork.activeChats === 1 ? "" : "s"}`
+                  : null,
+              ]
+                .filter(Boolean)
+                .join(" and ")}{" "}
+              {updater.confirmWork.runningJobs + updater.confirmWork.activeChats === 1 ? "is" : "are"} still running.
+              Restarting now will stop active work and launch the installer.
+            </p>
+          )}
+        </ConfirmDialog>
       </div>
     </>
   );

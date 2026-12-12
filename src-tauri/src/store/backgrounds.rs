@@ -368,6 +368,9 @@ mod tests {
             offset_x: 0,
             offset_y: 0,
             zoom: 100,
+            sidebar_opacity: 0,
+            chat_opacity: 100,
+            panel_opacity: 100,
             areas: Default::default(),
         });
         assert!(delete_in(dir.path(), "0000000000000001.png", &s).is_err());

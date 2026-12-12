@@ -300,6 +300,24 @@ html[data-bg-panel] [data-app-root] {
 [data-bg-sidebar] [data-area="sidebar"] {
   background: color-mix(in srgb, var(--surface-sunk) var(--bg-wash), transparent);
 }
+html[data-bg-sidebar-box] [data-area="sidebar"] {
+  gap: 8px;
+}
+html[data-bg-sidebar-box] [data-sidebar-box] {
+  background: color-mix(in srgb, var(--surface-card) var(--bg-sidebar-box, 0%), transparent);
+  border: 1px solid color-mix(in srgb, var(--line-strong) var(--bg-sidebar-box, 0%), transparent);
+  border-radius: 8px;
+  padding: 8px 6px;
+}
+html[data-bg-chat] [data-area="chat"] .bg-surface-card {
+  background: color-mix(in srgb, var(--surface-card) var(--bg-chat-box, 100%), transparent);
+}
+html[data-bg-chat] [data-area="chat"] .bg-surface-sunk {
+  background: color-mix(in srgb, var(--surface-sunk) var(--bg-chat-box, 100%), transparent);
+}
+html[data-bg-panel] [data-area="panel"] .bg-surface-card {
+  background: color-mix(in srgb, var(--surface-card) var(--bg-panel-box, 100%), transparent);
+}
 
 ::selection {
   background: var(--accent-tint);

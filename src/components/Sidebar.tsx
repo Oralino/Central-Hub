@@ -13,22 +13,33 @@ export default function Sidebar({
   onView,
   selected,
   onSelect,
+  onChatRemoved,
   runningJobsCount = 0,
   width,
   onWidth,
   settingsOpen = false,
   onOpenSettings,
+  readyUpdateVersion = null,
+  installingUpdate = false,
+  onRestartToUpdate,
+  onDismissUpdate,
 }: {
   view: View;
   onView: (v: View) => void;
   selected: ChatRef | null;
   onSelect: (c: ChatSummary | null) => void;
+  onChatRemoved?: (c: ChatSummary) => void;
   runningJobsCount?: number;
   width: number;
   onWidth: (w: number) => void;
   /** Settings is a pop-up (T-027), not a view. */
   settingsOpen?: boolean;
   onOpenSettings: () => void;
+  /** Non-null when a verified update is downloaded and ready to install (T-054). */
+  readyUpdateVersion?: string | null;
+  installingUpdate?: boolean;
+  onRestartToUpdate?: () => void;
+  onDismissUpdate?: () => void;
 }) {
   return (
     <nav
@@ -36,53 +47,93 @@ export default function Sidebar({
       className="relative flex min-h-0 flex-col gap-px border-r border-line bg-surface-sunk px-2.5 pt-3.5 pb-2.5"
       aria-label="Main"
     >
-      <div className="flex items-center justify-between px-1.5 pb-3.5">
-        <Wordmark />
-        <Badge mono>beta</Badge>
+      <div data-sidebar-box className="flex shrink-0 flex-col gap-px">
+        <div className="flex items-center justify-between px-1.5 pb-3.5">
+          <Wordmark />
+          <Badge mono>beta</Badge>
+        </div>
+        <Button
+          icon="plus"
+          className="mb-3 w-full justify-start"
+          onClick={() => {
+            onSelect(null);
+            onView("chat");
+          }}
+        >
+          <span className="flex-1 text-left">New chat</span>
+          <Kbd>ctrl n</Kbd>
+        </Button>
+        <NavItem
+          icon="jobs"
+          label="Jobs"
+          current={view === "jobs"}
+          onClick={() => onView("jobs")}
+          title={
+            runningJobsCount > 0 ? `${runningJobsCount} running job${runningJobsCount === 1 ? "" : "s"}` : undefined
+          }
+          badge={
+            runningJobsCount > 0 ? (
+              <span className="inline-flex items-center gap-1.5 font-mono text-[11px] text-accent tabular-nums">
+                <StatusDot status="running" />
+                {runningJobsCount} running
+              </span>
+            ) : undefined
+          }
+        />
+        <NavItem icon="roster" label="Roster" current={view === "roster"} onClick={() => onView("roster")} />
+        <NavItem
+          icon="extensions"
+          label="Extensions"
+          current={view === "extensions"}
+          onClick={() => onView("extensions")}
+        />
+        <NavItem icon="usage" label="Usage" current={view === "usage"} onClick={() => onView("usage")} />
       </div>
-      <Button
-        icon="plus"
-        className="mb-3 w-full justify-start"
-        onClick={() => {
-          onSelect(null);
-          onView("chat");
-        }}
-      >
-        <span className="flex-1 text-left">New chat</span>
-        <Kbd>ctrl n</Kbd>
-      </Button>
-      <NavItem
-        icon="jobs"
-        label="Jobs"
-        current={view === "jobs"}
-        onClick={() => onView("jobs")}
-        title={runningJobsCount > 0 ? `${runningJobsCount} running job${runningJobsCount === 1 ? "" : "s"}` : undefined}
-        badge={
-          runningJobsCount > 0 ? (
-            <span className="inline-flex items-center gap-1.5 font-mono text-[11px] text-accent tabular-nums">
-              <StatusDot status="running" />
-              {runningJobsCount} running
-            </span>
-          ) : undefined
-        }
-      />
-      <NavItem icon="roster" label="Roster" current={view === "roster"} onClick={() => onView("roster")} />
-      <NavItem
-        icon="extensions"
-        label="Extensions"
-        current={view === "extensions"}
-        onClick={() => onView("extensions")}
-      />
-      <NavItem icon="usage" label="Usage" current={view === "usage"} onClick={() => onView("usage")} />
 
-      <ProjectsTree
-        selected={view === "chat" ? selected : null}
-        onSelect={(c) => {
-          onSelect(c);
-          onView("chat");
-        }}
-      />
-      <div className="border-t border-line pt-2">
+      <div data-sidebar-box className="flex min-h-0 flex-1 flex-col">
+        <ProjectsTree
+          selected={view === "chat" ? selected : null}
+          onSelect={(c) => {
+            onSelect(c);
+            onView("chat");
+          }}
+          onChatRemoved={onChatRemoved}
+        />
+      </div>
+      <div data-sidebar-box className="shrink-0 border-t border-line pt-2">
+        {readyUpdateVersion && onRestartToUpdate && (
+          <div className="mb-2 rounded-lg border border-line bg-surface-card p-2.5">
+            <div className="flex items-center justify-between gap-1.5">
+              <div className="flex min-w-0 items-center gap-1.5">
+                <StatusDot status="done" />
+                <span className="truncate text-[12px] font-medium text-text">Update ready</span>
+                <span className="shrink-0 font-mono text-[11px] text-text-muted tabular-nums">
+                  v{readyUpdateVersion}
+                </span>
+              </div>
+              {onDismissUpdate && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  iconOnly
+                  icon="x"
+                  aria-label="Dismiss update notice"
+                  disabled={installingUpdate}
+                  onClick={onDismissUpdate}
+                />
+              )}
+            </div>
+            <Button
+              variant="primary"
+              size="sm"
+              busy={installingUpdate}
+              className="mt-2 w-full"
+              onClick={onRestartToUpdate}
+            >
+              Restart to update
+            </Button>
+          </div>
+        )}
         <NavItem
           icon="settings"
           label="Settings"

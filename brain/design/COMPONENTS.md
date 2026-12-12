@@ -10,7 +10,7 @@ The catalogue of Central Hub's base components (v2 "Telemetry", T-021). **Build 
 - **Actions:** [Button](#button), [Segmented](#segmented), [Chip](#chip)
 - **Inputs:** [Field](#field), [Toggle](#toggle), [Menu](#menu), [Composer](#composer)
 - **Status:** [Badge](#badge), [StatusDot](#statusdot), [ProviderMark](#providermark), [Meter](#meter)
-- **Layout:** [SectionHeader](#sectionheader), [StatCard](#statcard), [DataTable](#datatable), [JobCard](#jobcard), [NavItem](#navitem)
+- **Layout:** [SectionHeader](#sectionheader), [StatCard](#statcard), [DataTable](#datatable), [JobCard](#jobcard), [NavItem](#navitem), [Disclosure](#disclosure)
 - **Feedback:** [Dialog](#dialog), [Toast](#toast), [Callout](#callout), [Tooltip](#tooltip), [EmptyState](#emptystate), [Message](#message), [Markdown](#markdown)
 - **Charts:** [Sparkline](#sparkline), [TokenBars](#tokenbars), [Heatmap](#heatmap), [Timeline](#timeline), [QuotaRing](#quotaring)
 
@@ -223,7 +223,7 @@ A thin bar for a quantity against a limit: budget, context window, quota, steps.
 
 #### Props
 ```ts
-type MeterProps = { value: number; max: number; label?: string; format?: (v: number, max: number) => string; ariaLabel?: string }  // turns warning at 80%, danger at 100%; ariaLabel names a bar whose text sits elsewhere (T-039)
+type MeterProps = { value: number; max: number; label?: string; format?: (v: number, max: number) => string; ariaLabel?: string; warnAt?: number; dangerAt?: number }  // defaults: warnAt 80%, dangerAt 100%; ariaLabel names a bar whose text sits elsewhere (T-039, T-046)
 type StepMeterProps = { steps: ("done" | "current" | "todo")[] }
 ```
 
@@ -306,6 +306,24 @@ The sidebar's rows: the app sections, then recent chats with their live state.
 #### Props
 ```ts
 type NavItemProps = { icon?: IconName; status?: Status; label: string; current?: boolean; badge?: number; href?: string; onClick?: () => void }
+```
+
+### Disclosure
+
+![Disclosure](components/img/Disclosure.jpg)
+
+A section of the context panel that shows as one summary row and opens in place (T-053), so the panel stays short however many sections it gets.
+
+- The row is a full-width button (`aria-expanded`, `aria-controls`): a 16px icon (or a small `lead` mark), the title, a short summary value at the end, and a 12px `chev-r` that turns down when open. Hover lifts to `--surface-raised`. The open body sits on `--surface-sunk` under the row.
+- `status` puts a StatusDot just before the chevron, such as the local model's load state in This computer (its word as tooltip and screen-reader text).
+- `stacked` puts the summary on a second line under the title, for longer values such as a model name. The summary is truncated with an ellipsis.
+- The open state is kept per `id` in localStorage, so the owner's choice survives a restart. Several rows can be open at once.
+- `attention` opens the row by itself when it turns true (a model that may not fit, context at 75% or more). The owner can still close it. Summaries in a warning state use `text-warning` plus words ("may not fit"), never colour alone.
+- Rows sit 8px apart. The body renders only while open, so keep data that feeds the summary in the parent.
+
+#### Props
+```ts
+type DisclosureProps = { id: string; title: string; icon?: IconName; lead?: ReactNode; summary?: ReactNode; status?: ReactNode; stacked?: boolean; attention?: boolean; defaultOpen?: boolean; children: ReactNode }
 ```
 
 ## Feedback

@@ -3,6 +3,7 @@
 // one load in flight per model, so the card shows "Loading m:ss" whichever started it, and
 // lets Send open the form even when the context panel (and the card) is hidden.
 import { useSyncExternalStore } from "react";
+import type { LocalSourceId } from "../chats/api";
 import { api } from "./client";
 
 export type LoadPhase = { kind: "loading" | "unloading"; since: number };
@@ -60,9 +61,24 @@ export function openStrataLoad(id: string) {
   window.dispatchEvent(new CustomEvent<string>(STRATA_LOAD_EVENT, { detail: id }));
 }
 
+/** Sent when the Load form closes (T-047): `started` is the model whose load began, or null
+ * when the form was closed without loading. A chat with a message waiting on `requested` reads it. */
+export const STRATA_LOAD_CLOSED_EVENT = "hub:strata-load-closed";
+export type StrataLoadClosed = { requested: string; started: string | null };
+
 /** Sent when a Strata load starts, so the This computer card reads the run at once instead of
  * at its next 2 s poll, and never shows "Not loaded" right after Load model. */
 export const STRATA_CHANGED_EVENT = "hub:strata-changed";
 export function strataChanged() {
   window.dispatchEvent(new Event(STRATA_CHANGED_EVENT));
+}
+
+/**
+ * Unloads any other loaded local model (Ollama in memory, or hub-started Strata runs) before
+ * switching to a different model or loading a local one, freeing GPU memory and RAM.
+ */
+export async function unloadOtherLocalModels(keep: { source: LocalSourceId; model: string } | null): Promise<string[]> {
+  const stopped = await api.unloadOtherLocalModels(keep?.source ?? null, keep?.model ?? null);
+  if (stopped.length > 0) strataChanged();
+  return stopped;
 }

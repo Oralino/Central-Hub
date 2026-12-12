@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html class="dark"><head><meta charset="utf-8"><title>T-046 model switch mockup</title>
+<link rel="stylesheet" href="file:///C:/Documents/Script/Central%20Hub/brain/design/brand/tokens.css">
+<style>:root{--font-sans:"Segoe UI Variable Text","Segoe UI",sans-serif;--font-mono:"Cascadia Mono",Consolas,monospace;--font-voice:Georgia,serif}
+body{margin:0;background:#050505;color:var(--text);font-family:var(--font-sans);font-size:14px;padding:24px;display:flex;flex-direction:column;gap:28px}
+h2{font-size:13px;font-weight:600;color:var(--text-secondary);margin:0 0 8px;letter-spacing:.02em}
+.cap{font-size:12px;color:var(--text-muted);margin:6px 0 0;max-width:860px;line-height:1.5}
+.frame{width:860px;background:var(--bg);border:1px solid var(--line);border-radius:10px;overflow:hidden;position:relative}
+.hdr{display:flex;align-items:center;justify-content:space-between;padding:10px 18px;border-bottom:1px solid var(--line)}
+.hdr b{font-size:14px}.hdr small{display:block;font-size:11px;color:var(--text-muted);font-family:var(--font-mono)}
+.chip{display:inline-flex;align-items:center;gap:6px;font-size:12px;border:1px solid var(--line-strong);background:var(--surface-raised);border-radius:6px;padding:4px 9px;color:var(--text-secondary)}
+.body{padding:18px 18px 8px;min-height:150px}
+.u{margin-left:auto;width:max-content;max-width:60%;background:var(--surface-raised);border:1px solid var(--line-strong);border-radius:10px;padding:7px 12px;margin-bottom:14px}
+.a{font-family:var(--font-voice);font-size:15px;line-height:1.55;margin-bottom:14px;max-width:85%}
+.who{font-family:var(--font-sans);font-size:11px;color:var(--text-muted);display:block;margin-bottom:2px}
+.div{display:flex;align-items:center;gap:10px;color:var(--text-muted);font-size:11px;margin:6px 0 16px}
+.div:before,.div:after{content:"";flex:1;height:1px;background:var(--line-strong)}
+.div a{color:var(--accent);text-decoration:none}
+.comp{margin:8px 18px 16px;border:1px solid var(--line-strong);background:var(--surface-card);border-radius:10px;padding:10px 12px 8px}
+.ph{color:var(--text-muted);padding:2px 2px 14px}
+.row{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--text-secondary)}
+.pick{display:inline-flex;align-items:center;gap:6px;padding:3px 7px;border-radius:6px}
+.pick.on{background:var(--surface-raised);outline:1px solid var(--line-strong)}
+.mono{font-family:var(--font-mono);font-size:11px;color:var(--text-muted)}
+.send{margin-left:auto;width:28px;height:28px;border-radius:6px;background:var(--text-muted);display:grid;place-items:center;color:#000;font-size:13px}
+.dot{width:7px;height:7px;border-radius:50%;display:inline-block}
+.menu{position:absolute;left:18px;bottom:62px;width:330px;background:var(--surface-overlay);border:1px solid var(--line-strong);border-radius:8px;box-shadow:var(--shadow-overlay);padding:6px;font-size:12.5px}
+.mh{font-size:10.5px;text-transform:uppercase;letter-spacing:.06em;color:var(--text-muted);padding:6px 8px 3px}
+.mi{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:5px}
+.mi.sel{background:var(--accent-tint)}
+.mi .r{margin-left:auto;font-size:11px;color:var(--text-muted)}
+.mi .r.w{color:var(--warning)}
+.note{margin:0 18px 8px;padding:9px 12px;border-radius:8px;font-size:12.5px;line-height:1.45;display:flex;gap:10px;align-items:flex-start}
+.note.info{background:var(--accent-tint);border:1px solid rgba(59,158,255,.3)}
+.note.warn{background:var(--warning-tint);border:1px solid rgba(245,165,36,.35)}
+.btn{display:inline-block;font-size:12px;padding:4px 10px;border-radius:6px;border:1px solid var(--line-strong);background:var(--surface-raised);color:var(--text);margin-top:6px;margin-right:6px}
+.btn.p{background:var(--primary);color:var(--on-primary);border-color:var(--primary)}
+</style></head><body>
+
+<div>
+<h2>A · Switching model in an open chat</h2>
+<div class="frame">
+ <div class="hdr"><div><b>Refactor the job runner</b><small>Central Hub / C:\Documents\Script\Central Hub</small></div><span class="chip"><span class="dot" style="background:var(--provider-claude)"></span>Claude Code</span></div>
+ <div class="body" style="min-height:250px">
+  <div class="u">Split runner.rs into planner and executor.</div>
+  <div class="a"><span class="who">Opus 5.5</span>Done. I moved planning into <code>planner.rs</code> and kept process handling in <code>executor.rs</code>…</div>
+ </div>
+ <div class="menu">
+  <div class="mh">Claude Code · same chat, tools kept</div>
+  <div class="mi sel"><span class="dot" style="background:var(--provider-claude)"></span>Opus 5.5<span class="r">current</span></div>
+  <div class="mi"><span class="dot" style="background:var(--provider-claude)"></span>Sonnet 5.5<span class="r w">5h limit 92% used</span></div>
+  <div class="mi"><span class="dot" style="background:var(--provider-ollama)"></span>qwen38-27b-64k · Ollama<span class="r">local</span></div>
+  <div class="mh">Other tools · continues with a handover</div>
+  <div class="mi"><span class="dot" style="background:var(--provider-antigravity)"></span>Gemini 3.5 Pro · Antigravity<span class="r">68% left</span></div>
+  <div class="mi"><span class="dot" style="background:var(--provider-antigravity)"></span>Gemini 3.5 Flash · Antigravity<span class="r">68% left</span></div>
+  <div class="mi"><span class="dot" style="background:var(--provider-freellm)"></span>Plain chat models…<span class="r">›</span></div>
+ </div>
+ <div class="comp">
+  <div class="ph">Reply in this chat</div>
+  <div class="row"><span class="pick on">✦ Opus 5.5 ⌄</span><span class="pick">⛨ Ask first ⌄</span><span class="mono">Runs in C:\Documents\Script\Central Hub</span><span class="send">↑</span></div>
+ </div>
+</div>
+<p class="cap">The model picker that new chats have today also appears in an open chat's composer. Models are grouped by what happens: in the same tool, the chat just continues on the new model. In another tool, the hub hands over a short summary plus the latest messages. Each row shows how much quota is left, so you can see which models still have room.</p>
+</div>
+
+<div>
+<h2>B · After a switch to another tool: one chat, with a marker</h2>
+<div class="frame">
+ <div class="hdr"><div><b>Refactor the job runner</b><small>Central Hub / C:\Documents\Script\Central Hub</small></div><span class="chip"><span class="dot" style="background:var(--provider-antigravity)"></span>Antigravity</span></div>
+ <div class="body">
+  <div class="a"><span class="who">Opus 5.5</span>Done. I moved planning into <code>planner.rs</code>…</div>
+  <div class="div">Switched from Opus 5.5 to Gemini 3.5 Pro · handed over a summary (1.4k tokens) and the last 6 messages · <a href="#">View handover</a></div>
+  <div class="u">Now add tests for the executor.</div>
+  <div class="a"><span class="who">Gemini 3.5 Pro</span>I'll add tests in <code>executor.rs</code> covering the kill path and the timeout…</div>
+ </div>
+ <div class="comp">
+  <div class="ph">Reply in this chat</div>
+  <div class="row"><span class="pick">✦ Gemini 3.5 Pro ⌄</span><span class="pick">⛨ Ask first ⌄</span><span class="mono">Runs in C:\Documents\Script\Central Hub</span><span class="send">↑</span></div>
+ </div>
+</div>
+<p class="cap">The sidebar keeps a single row for the chat. The full history stays readable in the hub, but only the handover goes to the new model, so the context doesn't bloat. "View handover" shows exactly what was sent. Switching back to Opus continues the original Claude Code chat and passes along only what was said since you left it.</p>
+</div>
+
+<div>
+<h2>C · When a model runs out of tokens</h2>
+<div class="frame">
+ <div class="hdr"><div><b>Refactor the job runner</b><small>Central Hub / C:\Documents\Script\Central Hub</small></div><span class="chip"><span class="dot" style="background:var(--provider-claude)"></span>Claude Code</span></div>
+ <div class="body" style="min-height:90px">
+  <div class="u">Now add tests for the executor.</div>
+ </div>
+ <div class="note warn"><div>Claude's 5-hour limit is used up. It resets at 18:40.<br>
+  <span class="btn p">Continue on Gemini 3.5 Pro</span><span class="btn">Pick another model</span></div></div>
+ <div class="comp">
+  <div class="ph">Reply in this chat</div>
+  <div class="row"><span class="pick">✦ Opus 5.5 ⌄</span><span class="pick">⛨ Ask first ⌄</span><span class="mono">Runs in C:\Documents\Script\Central Hub</span><span class="send">↑</span></div>
+ </div>
+</div>
+<p class="cap">When a run fails on a quota or rate limit, the hub offers the model with the most quota left, in one click, and resends the message that failed.</p>
+</div>
+</body></html>

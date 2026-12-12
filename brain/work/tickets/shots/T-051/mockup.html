@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html class="dark charcoal"><head><meta charset="utf-8"><title>T-051 Custom theme box opacity and live preview mockup</title>
+<link rel="stylesheet" href="file:///C:/Documents/Script/Central%20Hub/brain/design/brand/tokens.css">
+<style>
+:root{--font-sans:"Geist","Segoe UI Variable Text","Segoe UI",sans-serif;--font-mono:"Geist Mono","Cascadia Mono",Consolas,monospace}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font-family:var(--font-sans);font-size:13px;padding:24px;display:grid;grid-template-columns:1.15fr 1fr;gap:24px;align-items:start}
+.col{display:flex;flex-direction:column;gap:10px}
+.h{font-size:13px;font-weight:600;color:var(--text);margin:0}
+.sub{font-size:12px;color:var(--text-muted);margin:0;line-height:1.45}
+
+/* Shared art fixture mimicking detailed dark/purple anime wallpaper for readability contrast demo */
+.art{
+  background:
+    radial-gradient(circle at 62% 28%, rgba(219,93,151,.55) 0%, transparent 24%),
+    radial-gradient(circle at 38% 30%, rgba(144,119,238,.55) 0%, transparent 28%),
+    linear-gradient(145deg, #2b293e 0%, #585c78 28%, #1d1a2c 56%, #4a4564 82%, #181722 100%);
+  position:relative;overflow:hidden;
+}
+.art::before{
+  content:"";position:absolute;inset:-10%;
+  background:
+    repeating-linear-gradient(118deg, rgba(255,255,255,.11) 0 3px, transparent 3px 18px),
+    radial-gradient(circle at 52% 48%, rgba(237,237,237,.18) 0 18%, transparent 45%);
+}
+.art::after{
+  content:"";position:absolute;inset:0;background:rgba(0,0,0,.35);
+}
+
+/* Panel A: Edit theme card */
+.ed{background:var(--surface-card);border:1px solid var(--line-strong);border-radius:10px;padding:14px;display:flex;flex-direction:column;gap:12px}
+.ed-hdr{display:flex;align-items:center;justify-content:space-between}
+.ed-hdr b{font-size:13.5px;font-weight:600}
+.btn{display:inline-flex;align-items:center;gap:5px;padding:5px 10px;border-radius:6px;font-size:12px;font-weight:500;border:1px solid var(--line-strong);background:var(--surface-raised);color:var(--text)}
+.btn.g{background:transparent;border-color:transparent;color:var(--text-secondary)}
+.lbl{font-size:12px;color:var(--text-secondary);margin-bottom:4px}
+.inp{border:1px solid var(--line-strong);background:var(--surface-sunk);border-radius:6px;padding:7px 10px;font-size:13px;color:var(--text)}
+.seg{display:flex;gap:2px;background:var(--surface-sunk);border:1px solid var(--line);border-radius:7px;padding:2px;width:max-content}
+.seg span{padding:4px 10px;border-radius:5px;font-size:12px;color:var(--text-secondary)}
+.seg span.on{background:var(--surface-card);color:var(--text);border:1px solid var(--line-strong)}
+
+/* Mini 3-column live front-page preview */
+.mini-app{height:152px;border-radius:8px;border:1px solid var(--line-strong);overflow:hidden;display:grid;grid-template-columns:112px 1fr 118px;background:var(--bg);position:relative}
+.mini-sb{position:relative;border-right:1px solid var(--line);padding:6px;display:flex;flex-direction:column;gap:4px;overflow:hidden}
+.mini-sb .art{position:absolute;inset:0}
+.mini-sb .z{position:relative;z-index:1;display:flex;flex-direction:column;gap:4px;height:100%}
+.mini-box{background:rgba(31,31,31,.78);border:1px solid rgba(255,255,255,.08);border-radius:5px;padding:4px 5px}
+.mini-line{height:4px;border-radius:2px;background:rgba(237,237,237,.65);margin:3px 0}
+.mini-line.s{width:62%;background:rgba(237,237,237,.35)}
+.mini-line.xs{width:44%;background:rgba(237,237,237,.28)}
+.mini-chat{padding:8px 10px;display:flex;flex-direction:column;justify-content:space-between;background:var(--bg)}
+.mini-hdr{display:flex;justify-content:space-between;align-items:center}
+.mini-pill{height:12px;width:48px;border-radius:4px;background:var(--surface-raised);border:1px solid var(--line-strong)}
+.mini-msg{align-self:flex-end;background:var(--surface-card);border:1px solid var(--line);border-radius:6px;padding:5px 8px;width:54%}
+.mini-comp{background:var(--surface-sunk);border:1px solid var(--line-strong);border-radius:7px;padding:7px 8px;display:flex;justify-content:space-between;align-items:center}
+.mini-send{width:14px;height:14px;border-radius:4px;background:var(--primary)}
+.mini-pnl{border-left:1px solid var(--line);background:var(--surface-sunk);padding:6px;display:flex;flex-direction:column;gap:5px}
+.mini-card{background:var(--surface-card);border:1px solid var(--line);border-radius:6px;padding:6px}
+.mini-bar{height:4px;border-radius:2px;background:var(--warning);width:68%;margin-top:4px}
+.live-tag{position:absolute;top:6px;right:6px;z-index:2;font-size:10px;font-family:var(--font-mono);padding:2px 6px;border-radius:4px;background:rgba(20,20,20,.82);border:1px solid var(--line-strong);color:var(--text-secondary)}
+
+.checks{display:flex;gap:16px;font-size:12.5px}
+.chk{display:inline-flex;align-items:center;gap:6px;color:var(--text)}
+.box-ck{width:14px;height:14px;border-radius:4px;border:1px solid var(--line-strong);background:var(--surface-sunk);display:inline-grid;place-items:center;font-size:10px}
+.box-ck.on{background:var(--primary);color:var(--on-primary);border-color:var(--primary)}
+
+.rng{display:flex;align-items:center;gap:10px;font-size:12.5px}
+.rng .k{width:76px;color:var(--text-secondary)}
+.track{flex:1;height:4px;border-radius:99px;background:var(--line-strong);position:relative}
+.fill{height:100%;border-radius:99px;background:var(--primary)}
+.knob{width:12px;height:12px;border-radius:50%;background:var(--primary);position:absolute;top:50%;transform:translate(-50%,-50%)}
+.val{width:40px;text-align:right;font-family:var(--font-mono);font-size:11.5px;color:var(--text-secondary)}
+.sep{height:1px;background:var(--line)}
+
+/* Panel B: Sidebar before/after comparison */
+.cmp{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.sb-wrap{border:1px solid var(--line-strong);border-radius:10px;overflow:hidden;position:relative;height:520px;display:flex;flex-direction:column}
+.sb-wrap .art{position:absolute;inset:0}
+.sb-in{position:relative;z-index:1;padding:10px 8px;display:flex;flex-direction:column;gap:8px;height:100%}
+.sb-tag{position:relative;z-index:1;background:var(--surface-card);border-bottom:1px solid var(--line);padding:6px 10px;font-size:11.5px;font-family:var(--font-mono);color:var(--text-secondary);display:flex;justify-content:space-between}
+.sb-grp{display:flex;flex-direction:column;gap:2px}
+.sb-grp.boxed{background:rgba(31,31,31,.76);border:1px solid rgba(255,255,255,.08);border-radius:8px;padding:7px 6px}
+.sb-top{display:flex;align-items:center;justify-content:space-between;padding:2px 4px 6px;font-weight:600;font-size:13px}
+.sb-new{border:1px solid var(--line-strong);background:rgba(255,255,255,.06);border-radius:6px;padding:5px 8px;font-size:12px;display:flex;justify-content:space-between;margin-bottom:4px}
+.sb-nav{padding:4px 6px;font-size:12px;color:var(--text-secondary);display:flex;align-items:center;gap:7px}
+.sb-sec{font-size:10px;letter-spacing:.06em;text-transform:uppercase;color:var(--text-muted);padding:2px 6px 4px;display:flex;justify-content:space-between}
+.sb-row{padding:4px 6px;font-size:12px;color:var(--text);display:flex;justify-content:space-between;border-radius:5px}
+.sb-row span:last-child{font-family:var(--font-mono);font-size:10.5px;color:var(--text-muted)}
+.note{background:var(--surface-card);border:1px solid var(--line);border-radius:8px;padding:10px 12px;font-size:12px;color:var(--text-muted);line-height:1.45}
+</style></head><body>
+
+<div class="col">
+  <h2 class="h">A · Edit theme with live mini front-page preview &amp; per-panel box opacity</h2>
+  <p class="sub">The mini preview updates live as you drag Position, Zoom, Dim, Blur, or Box opacity—no longer hidden behind Settings.</p>
+  <div class="ed">
+    <div class="ed-hdr"><b>Edit theme</b><span class="btn">Done</span></div>
+    <div>
+      <div class="lbl">Name</div>
+      <div class="inp">Modernia</div>
+    </div>
+    <div>
+      <div class="lbl">Base colours</div>
+      <div class="seg"><span>Dark</span><span>Warm dark</span><span class="on">Charcoal</span><span>Light</span></div>
+    </div>
+    <div>
+      <div class="lbl">Background</div>
+      <div class="mini-app">
+        <span class="live-tag">Live preview</span>
+        <div class="mini-sb">
+          <div class="art"></div>
+          <div class="z">
+            <div class="mini-box"><div class="mini-line"></div><div class="mini-line s"></div><div class="mini-line xs"></div></div>
+            <div class="mini-box" style="flex:1"><div class="mini-line s"></div><div class="mini-line"></div><div class="mini-line"></div><div class="mini-line s"></div><div class="mini-line"></div></div>
+            <div class="mini-box"><div class="mini-line s"></div></div>
+          </div>
+        </div>
+        <div class="mini-chat">
+          <div class="mini-hdr"><div class="mini-line s" style="width:70px"></div><div class="mini-pill"></div></div>
+          <div class="mini-msg"><div class="mini-line"></div><div class="mini-line s"></div></div>
+          <div class="mini-comp"><div class="mini-line s" style="width:65%"></div><div class="mini-send"></div></div>
+        </div>
+        <div class="mini-pnl">
+          <div class="mini-card"><div class="mini-line"></div><div class="mini-bar"></div><div class="mini-line xs" style="margin-top:5px"></div></div>
+          <div class="mini-card"><div class="mini-line s"></div><div class="mini-line"></div><div class="mini-line xs"></div></div>
+        </div>
+      </div>
+      <div style="display:flex;align-items:center;gap:8px;margin-top:8px">
+        <span class="btn">+ Replace…</span>
+        <span class="btn g">Remove</span>
+        <span style="font-size:11px;color:var(--text-muted)">PNG, JPG, WebP, GIF, MP4 or WebM</span>
+      </div>
+    </div>
+
+    <div>
+      <div class="lbl">Show background in</div>
+      <div class="checks">
+        <span class="chk"><span class="box-ck"></span>Chat area</span>
+        <span class="chk"><span class="box-ck on">✓</span>Sidebar</span>
+        <span class="chk"><span class="box-ck"></span>Side panel</span>
+      </div>
+    </div>
+
+    <div style="display:flex;flex-direction:column;gap:7px">
+      <div class="rng"><span class="k">Dim</span><div class="track"><div class="fill" style="width:44%"></div><div class="knob" style="left:44%"></div></div><span class="val">40%</span></div>
+      <div class="rng"><span class="k">Blur</span><div class="track"><div class="fill" style="width:0%"></div><div class="knob" style="left:0%"></div></div><span class="val">0 px</span></div>
+    </div>
+
+    <div class="sep"></div>
+    <div style="display:flex;flex-direction:column;gap:7px">
+      <div class="lbl" style="margin:0">Box opacity</div>
+      <div class="rng"><span class="k">Sidebar</span><div class="track"><div class="fill" style="width:75%"></div><div class="knob" style="left:75%"></div></div><span class="val">75%</span></div>
+      <div class="rng"><span class="k">Chat area</span><div class="track"><div class="fill" style="width:100%"></div><div class="knob" style="left:100%"></div></div><span class="val">100%</span></div>
+      <div class="rng"><span class="k">Side panel</span><div class="track"><div class="fill" style="width:100%"></div><div class="knob" style="left:100%"></div></div><span class="val">100%</span></div>
+    </div>
+
+    <div class="sep"></div>
+    <div style="display:flex;flex-direction:column;gap:7px">
+      <div style="display:flex;justify-content:space-between;align-items:center"><span class="lbl" style="margin:0">Position</span><span style="font-size:11.5px;color:var(--text-muted)">Reset position</span></div>
+      <div class="rng"><span class="k">Sideways</span><div class="track"><div class="fill" style="width:50%"></div><div class="knob" style="left:50%"></div></div><span class="val">0%</span></div>
+      <div class="rng"><span class="k">Up/down</span><div class="track"><div class="fill" style="width:50%"></div><div class="knob" style="left:50%"></div></div><span class="val">0%</span></div>
+      <div class="rng"><span class="k">Zoom</span><div class="track"><div class="fill" style="width:33%"></div><div class="knob" style="left:33%"></div></div><span class="val">100%</span></div>
+    </div>
+  </div>
+</div>
+
+<div class="col">
+  <h2 class="h">B · Sidebar readability &amp; window-resize stability</h2>
+  <p class="sub">When only Sidebar is checked, the artwork anchors strictly to the sidebar’s width instead of stretching across the whole window.</p>
+  <div class="cmp">
+    <div class="sb-wrap">
+      <div class="art"></div>
+      <div class="sb-tag"><span>Sidebar box opacity</span><span>0%</span></div>
+      <div class="sb-in">
+        <div class="sb-grp">
+          <div class="sb-top"><span>Central Hub</span><span style="font-size:10px;opacity:.7">beta</span></div>
+          <div class="sb-new"><span>+ New chat</span><span style="opacity:.6">ctrl n</span></div>
+          <div class="sb-nav">Jobs</div>
+          <div class="sb-nav">Roster</div>
+          <div class="sb-nav">Extensions</div>
+          <div class="sb-nav">Usage</div>
+        </div>
+        <div class="sb-grp" style="flex:1">
+          <div class="sb-sec"><span>Projects</span><span>76</span></div>
+          <div class="sb-row"><span>› Central Hub</span><span>3</span></div>
+          <div class="sb-row"><span>› noora</span><span>10</span></div>
+          <div class="sb-row"><span>› Cube Finder</span><span>2</span></div>
+          <div class="sb-row"><span>› Main Resume</span><span>27</span></div>
+          <div class="sb-row"><span>› t034-probe</span><span>1</span></div>
+          <div class="sb-row"><span>› StrataWorkspace</span><span>6</span></div>
+        </div>
+        <div class="sb-grp">
+          <div class="sb-nav">Settings</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="sb-wrap">
+      <div class="art"></div>
+      <div class="sb-tag"><span>Sidebar box opacity</span><span>75%</span></div>
+      <div class="sb-in">
+        <div class="sb-grp boxed">
+          <div class="sb-top"><span>Central Hub</span><span style="font-size:10px;opacity:.7">beta</span></div>
+          <div class="sb-new"><span>+ New chat</span><span style="opacity:.6">ctrl n</span></div>
+          <div class="sb-nav">Jobs</div>
+          <div class="sb-nav">Roster</div>
+          <div class="sb-nav">Extensions</div>
+          <div class="sb-nav">Usage</div>
+        </div>
+        <div class="sb-grp boxed" style="flex:1">
+          <div class="sb-sec"><span>Projects</span><span>76</span></div>
+          <div class="sb-row"><span>› Central Hub</span><span>3</span></div>
+          <div class="sb-row"><span>› noora</span><span>10</span></div>
+          <div class="sb-row"><span>› Cube Finder</span><span>2</span></div>
+          <div class="sb-row"><span>› Main Resume</span><span>27</span></div>
+          <div class="sb-row"><span>› t034-probe</span><span>1</span></div>
+          <div class="sb-row"><span>› StrataWorkspace</span><span>6</span></div>
+        </div>
+        <div class="sb-grp boxed">
+          <div class="sb-nav">Settings</div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="note">
+    <strong style="color:var(--text)">How window resize stays locked:</strong> When only <b>Sidebar</b> is enabled, the background container renders at <code style="font-family:var(--font-mono)">width: var(--sidebar-w)</code> instead of the full window width, so widening the app window no longer scales or shifts the sidebar artwork.
+  </div>
+</div>
+
+</body></html>
