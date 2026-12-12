@@ -54,17 +54,7 @@ export function ThisComputerCard({ local }: { local: LocalModel }) {
       title="This computer"
       icon="cpu"
       stacked
-      summary={
-        <span className={fit?.tight ? "text-warning" : undefined}>
-          {[
-            local.model.replace(/:latest$/, ""),
-            fit && `${gb(fit.needMb)} GB`,
-            fit && (fit.room === null ? "fit unknown" : fit.tight ? "may not fit" : "fits"),
-          ]
-            .filter(Boolean)
-            .join(" · ")}
-        </span>
-      }
+      summary={<span className="font-mono">{local.model}</span>}
       status={<LoadStatus local={local} state={loadState} ollamaPhase={ollamaPhase} />}
       attention={fit?.tight ?? false}
     >

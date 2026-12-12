@@ -117,11 +117,11 @@ function MiniRing({ pct }: { pct: number }) {
  * meter and a one-line breakdown. The composer's dialog keeps the full ChatContextBody. */
 function PanelContextBody({ info }: { info: ChatContextInfo }) {
   const approx = info.exact ? "" : "~";
+  // Mockup order: System, Tools, Messages. The hub reads one figure for everything that isn't a
+  // message (system prompt and tools together), so System and Tools share one entry.
   const parts = [
+    info.systemTokens > 0 && `System and tools ${formatTokens(info.systemTokens)}`,
     `Messages ${formatTokens(info.messagesTokens)}`,
-    info.systemTokens > 0 && `Tools and system ${formatTokens(info.systemTokens)}`,
-    info.cachedTokens > 0 && `Cache ${formatTokens(info.cachedTokens)}`,
-    info.handoffTokens > 0 && `Handoff ${formatTokens(info.handoffTokens)}`,
   ].filter(Boolean);
   return (
     <>
