@@ -816,3 +816,24 @@ fn close_to_tray_defaults_true_and_roundtrips() {
     let roundtrip: AppSettings = serde_json::from_value(wire).unwrap();
     assert!(!roundtrip.close_to_tray.0);
 }
+
+#[test]
+fn auto_check_updates_defaults_true_and_roundtrips() {
+    let def = AppSettings::default();
+    assert!(def.auto_check_updates.0);
+    assert!(validate_settings(&def).is_ok());
+
+    // Legacy settings.json files without autoCheckUpdates default to enabled.
+    let loaded: AppSettings = serde_json::from_str(r#"{ "theme": "dark" }"#).unwrap();
+    assert!(loaded.auto_check_updates.0);
+
+    // Explicit false persists and round-trips through JSON.
+    let off = AppSettings {
+        auto_check_updates: AutoCheckUpdates(false),
+        ..Default::default()
+    };
+    let wire = serde_json::to_value(&off).unwrap();
+    assert_eq!(wire["autoCheckUpdates"], serde_json::json!(false));
+    let roundtrip: AppSettings = serde_json::from_value(wire).unwrap();
+    assert!(!roundtrip.auto_check_updates.0);
+}

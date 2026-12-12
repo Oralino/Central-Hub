@@ -21,14 +21,17 @@ import { api } from "./client";
 import {
   Button,
   Callout,
+  Markdown,
   Menu,
   MenuButton,
   MenuItem,
   MenuNote,
+  Meter,
   NavItem,
   ProviderChip,
   SectionHeader,
   Segmented,
+  Spinner,
   StatusDot,
   Toggle,
   inputClass,
@@ -36,6 +39,9 @@ import {
   type IconName,
 } from "../ui";
 import { useFocusTrap } from "../ui/useFocusTrap";
+import { formatAge } from "../lib/time";
+import { formatBytes } from "../updater/api";
+import type { UpdaterController } from "../updater/useUpdater";
 import { CustomThemes, addTheme, newThemeId, type SettingsUpdate } from "./CustomThemes";
 
 export type SettingsSection = "general" | "appearance" | "workers" | "limits" | "switching" | "providers";
@@ -55,6 +61,8 @@ export interface SettingsViewProps {
   onClose: () => void;
   /** The section shown first, e.g. "limits" when opened from Jobs. */
   initialSection?: SettingsSection;
+  /** Live auto-updater controller for the Updates card in General (T-054). */
+  updater?: UpdaterController;
 }
 
 const DEFAULT_COST_LIMIT_USD = 5.0;
@@ -297,7 +305,12 @@ function CredentialForm({ placeholder, saveLabel, saving, onSave, onCancel }: Cr
   );
 }
 
-export default function SettingsView({ onAppearanceChange, onClose, initialSection = "general" }: SettingsViewProps) {
+export default function SettingsView({
+  onAppearanceChange,
+  onClose,
+  initialSection = "general",
+  updater,
+}: SettingsViewProps) {
   const [section, setSection] = useState<SettingsSection>(initialSection);
   const panelRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
@@ -317,6 +330,7 @@ export default function SettingsView({ onAppearanceChange, onClose, initialSecti
     handoffLocalModel: null,
     quotaWarnPct: DEFAULT_QUOTA_WARN_PCT,
     closeToTray: true,
+    autoCheckUpdates: true,
   });
   // The newest settings (also while a save is running), the last saved ones, and a chain that
   // runs saves one at a time, so no edit is built from, or overwritten by, an older state.
@@ -777,6 +791,161 @@ export default function SettingsView({ onAppearanceChange, onClose, initialSecti
                       />
                     </div>
                   </div>
+
+                  {updater && (
+                    <div className="space-y-3 rounded-lg border border-line bg-surface-card p-3.5">
+                      <div className="flex items-center justify-between gap-4">
+                        <div>
+                          <div className="text-[13px] text-text">Automatic updates</div>
+                          <div className="text-[11px] text-text-muted">
+                            Check GitHub Releases on startup and every 4 hours, and download verified updates in the
+                            background.
+                          </div>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-2">
+                          <span
+                            className={`text-[12px] ${settings.autoCheckUpdates ? "text-success" : "text-text-muted"}`}
+                          >
+                            {settings.autoCheckUpdates ? "On" : "Off"}
+                          </span>
+                          <Toggle
+                            status
+                            checked={settings.autoCheckUpdates}
+                            aria-label="Automatic updates"
+                            onChange={(next) =>
+                              persistSettings(
+                                { ...latestRef.current, autoCheckUpdates: next },
+                                next
+                                  ? "Central Hub will check for updates automatically."
+                                  : "Automatic update checks turned off.",
+                              )
+                            }
+                          />
+                        </div>
+                      </div>
+
+                      <div className="space-y-2.5 border-t border-line pt-3">
+                        <div className="flex items-center justify-between gap-4">
+                          <div className="min-w-0 space-y-0.5">
+                            <div className="flex items-center gap-2 text-[13px] text-text">
+                              <span>Version</span>
+                              <span className="font-mono text-[12px] text-text-secondary tabular-nums">
+                                v{updater.snapshot.currentVersion}
+                              </span>
+                            </div>
+                            <div
+                              aria-live="polite"
+                              className="flex flex-wrap items-center gap-1.5 text-[11px] text-text-muted"
+                            >
+                              {updater.snapshot.status === "checking" && (
+                                <>
+                                  <Spinner size={11} />
+                                  <span>Checking GitHub Releases…</span>
+                                </>
+                              )}
+                              {updater.snapshot.status === "downloading" && (
+                                <>
+                                  <Spinner size={11} />
+                                  <span>
+                                    Downloading{" "}
+                                    <span className="font-mono tabular-nums">
+                                      v{updater.snapshot.availableVersion ?? ""}
+                                    </span>
+                                    {updater.snapshot.downloadedBytes > 0 && !updater.snapshot.totalBytes
+                                      ? ` (${formatBytes(updater.snapshot.downloadedBytes)})`
+                                      : "…"}
+                                  </span>
+                                </>
+                              )}
+                              {updater.snapshot.status === "ready" && (
+                                <>
+                                  <StatusDot status="done" />
+                                  <span className="text-text-secondary">
+                                    Update{" "}
+                                    <span className="font-mono tabular-nums">
+                                      v{updater.snapshot.availableVersion ?? ""}
+                                    </span>{" "}
+                                    is ready to install
+                                  </span>
+                                </>
+                              )}
+                              {updater.snapshot.status === "installing" && (
+                                <>
+                                  <Spinner size={11} />
+                                  <span>
+                                    Installing{" "}
+                                    <span className="font-mono tabular-nums">
+                                      v{updater.snapshot.availableVersion ?? ""}
+                                    </span>
+                                    …
+                                  </span>
+                                </>
+                              )}
+                              {updater.snapshot.status === "upToDate" && (
+                                <span>
+                                  Up to date
+                                  {updater.snapshot.lastCheckedMs
+                                    ? ` · Last checked ${formatAge(updater.snapshot.lastCheckedMs)}`
+                                    : ""}
+                                </span>
+                              )}
+                              {(updater.snapshot.status === "idle" || updater.snapshot.status === "error") && (
+                                <span>
+                                  Checks GitHub Releases for signed Windows installers.
+                                  {updater.snapshot.lastCheckedMs
+                                    ? ` Last checked ${formatAge(updater.snapshot.lastCheckedMs)}.`
+                                    : ""}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+
+                          {updater.snapshot.status === "ready" || updater.snapshot.status === "installing" ? (
+                            <Button
+                              variant="primary"
+                              size="sm"
+                              busy={updater.snapshot.status === "installing" || updater.installing}
+                              onClick={() => void updater.requestInstall()}
+                            >
+                              Restart to update
+                            </Button>
+                          ) : (
+                            <Button
+                              size="sm"
+                              icon="refresh"
+                              busy={updater.snapshot.status === "checking" || updater.snapshot.status === "downloading"}
+                              onClick={() => void updater.checkNow()}
+                            >
+                              Check for updates
+                            </Button>
+                          )}
+                        </div>
+
+                        {updater.snapshot.status === "downloading" &&
+                          updater.snapshot.totalBytes !== null &&
+                          updater.snapshot.totalBytes > 0 && (
+                            <Meter
+                              value={updater.snapshot.downloadedBytes}
+                              max={updater.snapshot.totalBytes}
+                              warnAt={101}
+                              dangerAt={101}
+                              label={`Downloading v${updater.snapshot.availableVersion ?? ""}`}
+                              format={(v, m) => `${formatBytes(v)} / ${formatBytes(m)}`}
+                            />
+                          )}
+
+                        {updater.snapshot.status === "error" && updater.snapshot.error && (
+                          <Callout tone="warning">{updater.snapshot.error}</Callout>
+                        )}
+
+                        {updater.snapshot.status === "ready" && updater.snapshot.releaseNotes && (
+                          <div className="max-h-40 overflow-y-auto rounded-md border border-line bg-surface-sunk px-3 py-2 text-[12px] text-text-secondary">
+                            <Markdown text={updater.snapshot.releaseNotes} />
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
                 </section>
               )}
 

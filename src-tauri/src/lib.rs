@@ -12,6 +12,7 @@ pub mod providers;
 pub mod store;
 pub mod system;
 mod tray;
+pub mod updater;
 pub mod usage;
 pub mod workspace;
 
@@ -21,6 +22,8 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         // Folder picker for new chats (T-011); only `open` is allowed in capabilities.
         .plugin(tauri_plugin_dialog::init())
+        // Signed GitHub Releases auto-updater driven from `updater.rs` (T-054).
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             use tauri::Manager;
             let roots = extensions::roots::Roots::from_env().ok_or("USERPROFILE is not set")?;
@@ -100,6 +103,10 @@ pub fn run() {
                 )
             }));
             app.manage(jobs);
+            app.manage(updater::UpdaterState::new(
+                app.package_info().version.to_string(),
+            ));
+            updater::start_background_loop(app.handle().clone());
             tray::setup_tray(app)?;
             Ok(())
         })
@@ -156,6 +163,10 @@ pub fn run() {
             providers::strata_runtime::strata_stop,
             providers::credentials::set_provider_key,
             providers::credentials::delete_provider_key,
+            updater::get_updater_state,
+            updater::check_for_update,
+            updater::get_active_work_counts,
+            updater::install_update,
         ])
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {

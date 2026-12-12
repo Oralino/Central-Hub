@@ -29,6 +29,7 @@
   },
   "bundle": {
     "active": true,
+    "createUpdaterArtifacts": false,
     "targets": [
       "nsis"
     ],
@@ -39,5 +40,16 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ]
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEFCRjRFM0I1N0JDMENCNTAKUldSUXk4Qjd0ZVAwcTVxTm1kYU1PaHkyRmtvbytaMHVQcnZLcE9IUTY3SEhOUVhvS0ZDSHh4MDQK",
+      "endpoints": [
+        "https://github.com/Oralino/Central-Hub/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
+    }
   }
 }

@@ -23,6 +23,7 @@ let mockSettings: AppSettings = {
   handoffLocalModel: null,
   quotaWarnPct: 5,
   closeToTray: true,
+  autoCheckUpdates: true,
 };
 
 let mockProviders: ProviderStatus[] = [
@@ -134,6 +135,7 @@ export async function saveSettings(settings: AppSettings): Promise<AppSettings> 
     handoffLocalModel: settings.handoffLocalModel,
     quotaWarnPct: settings.quotaWarnPct,
     closeToTray: settings.closeToTray,
+    autoCheckUpdates: settings.autoCheckUpdates,
   };
   return { ...mockSettings };
 }
