@@ -2,6 +2,7 @@
 
 Closed tickets and releases, newest first. Open work: [TASKS.md](TASKS.md).
 
+- 2026-12-12: [T-052 Close to system tray option](tickets/done/T-052-close-to-tray.md), PR #31
 - 2026-12-12: [T-051 Custom theme per-panel box opacity, sidebar-locked background, and live preview](tickets/done/T-051-custom-theme-box-opacity-and-preview.md), PR #30
 - 2026-12-12: [T-050 Archive and delete chats from the sidebar](tickets/done/T-050-archive-delete-sidebar-chats.md), PR #30
 - 2026-12-12: [T-049 Full access permission mode in chats](tickets/done/T-049-full-access-chat-permission.md), PR #29

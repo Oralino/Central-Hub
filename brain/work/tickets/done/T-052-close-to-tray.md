@@ -1,9 +1,10 @@
 # T-052: Close to system tray option
 
 - **Type:** feature
-- **Status:** in progress
-- **Opened:** 2026-12-12 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-12 · **Closed:** 2026-12-12
 - **GitHub Issue:** -
+- **PR:** #31 (`44b0627`, merged `7c05b9f`)
 
 ## Summary
 Add an option to hide Central Hub to the Windows system tray (near the clock) instead of quitting when clicking the window close button (`X`).
