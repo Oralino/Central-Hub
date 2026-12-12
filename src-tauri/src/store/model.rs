@@ -118,6 +118,18 @@ impl Default for QuotaWarnPct {
     }
 }
 
+/// Whether clicking the window close button (X) hides Central Hub to the system tray (T-052).
+/// Own type so both `AppSettings::default()` and legacy `settings.json` default to `true`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct CloseToTray(pub bool);
+
+impl Default for CloseToTray {
+    fn default() -> Self {
+        Self(true)
+    }
+}
+
 /// Application-wide settings persisted in `settings.json`.
 ///
 /// Cost and token limits default to `None` (no limit, matching owner decision).
@@ -167,6 +179,9 @@ pub struct AppSettings {
     /// Remaining quota percentage that triggers the low-quota warning callout (T-046).
     #[serde(default)]
     pub quota_warn_pct: QuotaWarnPct,
+    /// Hide the main window to the Windows system tray on close instead of quitting (T-052).
+    #[serde(default)]
+    pub close_to_tray: CloseToTray,
 }
 
 pub const MAX_CUSTOM_THEMES: usize = 20;

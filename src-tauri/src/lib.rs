@@ -11,6 +11,7 @@ pub mod orchestrator;
 pub mod providers;
 pub mod store;
 pub mod system;
+mod tray;
 pub mod usage;
 pub mod workspace;
 
@@ -99,6 +100,7 @@ pub fn run() {
                 )
             }));
             app.manage(jobs);
+            tray::setup_tray(app)?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -155,7 +157,12 @@ pub fn run() {
             providers::credentials::set_provider_key,
             providers::credentials::delete_provider_key,
         ])
-        .on_window_event(memory::on_window_event)
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                tray::on_close_requested(window, api);
+            }
+            memory::on_window_event(window, event);
+        })
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }
