@@ -11,7 +11,7 @@ import {
   unloadOtherLocalModels,
   useOllamaPhase,
 } from "../system/localLoad";
-import { Disclosure, Meter, Toggle, useToast } from "../ui";
+import { Disclosure, Meter, StatusDot, Toggle, useToast } from "../ui";
 
 /** A model that runs on this PC, picked in the new-chat picker or behind an open chat. */
 export interface LocalModel {
@@ -42,6 +42,9 @@ const gb = (mb: number) => (mb / 1024).toFixed(1);
 export function ThisComputerCard({ local }: { local: LocalModel }) {
   const { memory, failed } = useMemoryWhileShown();
   const need = useModelNeed(local);
+  // Read here, not in LoadSwitch, so the closed row can show it too (T-053).
+  const loadState = useLoadedState(local);
+  const ollamaPhase = useOllamaPhase(local.source === "ollama" ? local.model : "");
   const gpuTotal = memory?.gpus.reduce((s, g) => s + g.totalMb, 0) ?? 0;
   const gpuFree = memory?.gpus.reduce((s, g) => s + g.freeMb, 0) ?? 0;
   const gpuNames = memory?.gpus.map((g) => g.name).join(" + ");
@@ -60,10 +63,11 @@ export function ThisComputerCard({ local }: { local: LocalModel }) {
       icon="cpu"
       stacked
       summary={fit?.tight ? <span className="text-warning">{summary}</span> : summary}
+      status={<LoadStatus local={local} state={loadState} ollamaPhase={ollamaPhase} />}
       attention={fit?.tight ?? false}
     >
       <div className="flex items-center justify-end">
-        <LoadSwitch local={local} />
+        <LoadSwitch local={local} state={loadState} ollamaPhase={ollamaPhase} />
       </div>
       {memory && (
         <NeedLine
@@ -114,10 +118,28 @@ const clock = (ms: number) => {
  * Strata opens its Load form on and stops on off, and leaves a model started in the Strata app
  * alone. Reads the state every 2 s while shown.
  */
-function LoadSwitch({ local }: { local: LocalModel }) {
+type LoadState = ReturnType<typeof useLoadedState>;
+type OllamaPhase = ReturnType<typeof useOllamaPhase>;
+
+/** The load state on the closed row's title line (T-053): a dot and a word, matching the
+ * switch's words. Nothing until the first reading. */
+function LoadStatus({ local, state, ollamaPhase }: { local: LocalModel; state: LoadState; ollamaPhase: OllamaPhase }) {
+  const run = state.strataRun;
+  const busy =
+    local.source === "ollama"
+      ? ollamaPhase?.kind
+      : run && ["preparing", "starting", "stopping"].includes(run.state)
+        ? run.state === "stopping"
+          ? "unloading"
+          : "loading"
+        : undefined;
+  if (busy) return <StatusDot status="running" label={busy === "loading" ? "Loading" : "Unloading"} />;
+  if (state.loaded === null) return null;
+  return state.loaded ? <StatusDot status="done" label="Loaded" /> : <StatusDot status="idle" label="Not loaded" />;
+}
+
+function LoadSwitch({ local, state, ollamaPhase }: { local: LocalModel; state: LoadState; ollamaPhase: OllamaPhase }) {
   const toast = useToast();
-  const state = useLoadedState(local);
-  const ollamaPhase = useOllamaPhase(local.source === "ollama" ? local.model : "");
   const strataRun = state.strataRun;
   const [unloading, setUnloading] = useState<{ key: string; since: number } | null>(null);
   const togglingKeyRef = useRef<string | null>(null);
