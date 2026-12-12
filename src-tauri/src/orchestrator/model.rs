@@ -104,7 +104,7 @@ pub struct StartJobRequest {
 }
 
 /// One unit of work delegated by the orchestrator to a worker in an isolated worktree.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Task {
     pub id: String,
@@ -124,7 +124,7 @@ pub struct Task {
 }
 
 /// Live state of one worker agent participating in a job.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentState {
     pub id: String,
@@ -137,7 +137,7 @@ pub struct AgentState {
 }
 
 /// Full snapshot of a build job returned by `start_job`, `get_job`, `list_jobs`, and cancel commands.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Job {
     pub id: String,

@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use super::driver::{OrchestratorContext, OrchestratorLauncher, run_orchestrator_driver};
+use super::history::JobHistory;
 use super::mcp::WorkerMcpGuard;
 use super::model::{
     AgentState, AgentStatus, Job, JobEvent, JobStatus, StartJobRequest, Task, TaskStatus,
@@ -136,11 +137,32 @@ struct JobHandle {
     /// Set once the 80% warning was sent for this job.
     limit_warned: std::sync::atomic::AtomicBool,
     sink: EventSink,
+    history: Arc<JobHistory>,
+    /// Held while a snapshot is taken and written, so saves land in order (T-043).
+    save_lock: Mutex<()>,
 }
 
 impl JobHandle {
     fn emit(&self, event: JobEvent) {
+        let changed = matches!(
+            event,
+            JobEvent::JobUpdated { .. }
+                | JobEvent::TaskUpdated { .. }
+                | JobEvent::AgentUpdated { .. }
+        );
         (self.sink)(event);
+        if changed {
+            self.save();
+        }
+    }
+
+    /// Writes the job's current snapshot to the job history. Never fails the job.
+    fn save(&self) {
+        let _order = self.save_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let snapshot = self.job.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if let Err(e) = self.history.save(&snapshot) {
+            eprintln!("[jobs] couldn't save job {}: {e}", snapshot.id);
+        }
     }
 
     fn inc_active(&self) {
@@ -181,6 +203,10 @@ struct OrchestratorInner {
     worktrees_root: PathBuf,
     jobs: Mutex<HashMap<String, Arc<JobHandle>>>,
     order: Mutex<Vec<String>>,
+    history: Arc<JobHistory>,
+    /// Jobs from earlier sessions, newest first, read from the history at startup (T-043).
+    saved: Mutex<Vec<Job>>,
+
     providers: Mutex<ProviderRegistry>,
     orchestrator_launcher: Mutex<Option<Arc<dyn OrchestratorLauncher>>>,
     next_job: AtomicU64,
@@ -217,6 +243,11 @@ impl OrchestratorState {
 
     /// Creates an `OrchestratorState` with an explicit worktrees directory (handy for tests).
     pub fn with_worktrees_root(roots: Roots, data_dir: PathBuf, worktrees_root: PathBuf) -> Self {
+        let history = Arc::new(JobHistory::new(data_dir.join("jobs")));
+        let loaded = history.load();
+        for warning in &loaded.warnings {
+            eprintln!("[jobs] {warning}");
+        }
         Self {
             inner: Arc::new(OrchestratorInner {
                 roots,
@@ -224,6 +255,8 @@ impl OrchestratorState {
                 worktrees_root,
                 jobs: Mutex::new(HashMap::new()),
                 order: Mutex::new(Vec::new()),
+                history,
+                saved: Mutex::new(loaded.jobs),
                 providers: Mutex::new(ProviderRegistry::default()),
                 orchestrator_launcher: Mutex::new(None),
                 next_job: AtomicU64::new(1),
@@ -415,6 +448,8 @@ impl OrchestratorState {
             limit_tripped: std::sync::atomic::AtomicBool::new(false),
             limit_warned: std::sync::atomic::AtomicBool::new(false),
             sink,
+            history: Arc::clone(&self.inner.history),
+            save_lock: Mutex::new(()),
         });
         {
             let weak_handle = Arc::downgrade(&handle);
@@ -511,9 +546,18 @@ impl OrchestratorState {
     }
 
     pub fn get_job(&self, job_id: &str) -> Result<Job, String> {
-        let handle = self.get_handle(job_id)?;
-        let snapshot = handle.job.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        Ok(snapshot)
+        match self.get_handle(job_id) {
+            Ok(handle) => Ok(handle.job.lock().unwrap_or_else(|e| e.into_inner()).clone()),
+            Err(not_live) => self
+                .inner
+                .saved
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .iter()
+                .find(|j| j.id == job_id)
+                .cloned()
+                .ok_or(not_live),
+        }
     }
 
     pub fn list_jobs(&self) -> Vec<Job> {
@@ -526,11 +570,23 @@ impl OrchestratorState {
             .rev()
             .cloned()
             .collect();
-        let map = self.inner.jobs.lock().unwrap_or_else(|e| e.into_inner());
-        ids.iter()
-            .filter_map(|id| map.get(id))
-            .map(|h| h.job.lock().unwrap_or_else(|e| e.into_inner()).clone())
-            .collect()
+        let mut jobs: Vec<Job> = {
+            let map = self.inner.jobs.lock().unwrap_or_else(|e| e.into_inner());
+            ids.iter()
+                .filter_map(|id| map.get(id))
+                .map(|h| h.job.lock().unwrap_or_else(|e| e.into_inner()).clone())
+                .collect()
+        };
+        // Then this PC's earlier jobs, already newest first.
+        jobs.extend(
+            self.inner
+                .saved
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .iter()
+                .cloned(),
+        );
+        jobs
     }
 
     /// Number of build jobs currently in the `Running` state.
