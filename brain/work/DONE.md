@@ -3,6 +3,10 @@
 Closed tickets and releases, newest first. Open work: [TASKS.md](TASKS.md).
 
 - 2026-12-12: [T-053 Support Antigravity as a build-job orchestrator](tickets/done/T-053-antigravity-orchestrator.md), PR #34
+- 2026-12-12: [T-058 Claude Code chats on local models listed under Hub](tickets/done/T-058-hub-group-local-chats.md), PR #38
+- 2026-12-12: [T-057 A new chat's messages vanish until reopened](tickets/done/T-057-new-chat-vanish.md), PR #37
+- 2026-12-12: [T-056 Current step while working, Worked-for line after](tickets/done/T-056-activity-trail.md), PR #36
+- 2026-12-12: [T-055 Working indicator above the chatbox](tickets/done/T-055-working-indicator.md), PR #35
 - 2026-12-12: [T-054 Auto-updater via GitHub Releases](tickets/done/T-054-auto-updater.md), PR #33
 - 2026-12-12: [T-053 Collapsible rows in the context panel](tickets/done/T-053-collapsible-context-panel.md), PR #32
 - 2026-12-12: [T-052 Close to system tray option](tickets/done/T-052-close-to-tray.md), PR #31
