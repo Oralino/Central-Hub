@@ -18,7 +18,7 @@ function readOpen(id: string, fallback: boolean): boolean {
 /**
  * `summary` is the short value shown at the end of the row (or under the title when `stacked`);
  * `lead` replaces the icon with a small mark such as a ring; `status` (a StatusDot with its word)
- * sits at the end of the title line. When `attention` turns true the
+ * sits just before the chevron. When `attention` turns true the
  * section opens by itself (for example context over 75%), and the owner can still close it.
  */
 export function Disclosure({
@@ -71,33 +71,30 @@ export function Disclosure({
         aria-expanded={open}
         aria-controls={bodyId}
         onClick={toggle}
-        className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-left transition-colors duration-[120ms] hover:bg-surface-raised"
+        className={`flex w-full items-center gap-2.5 px-3 py-2.5 text-left transition-colors duration-[120ms] hover:bg-surface-raised ${open ? "rounded-t-lg" : "rounded-lg"}`}
       >
         <span className="flex w-4 shrink-0 justify-center text-text-tertiary">
           {lead ?? (icon && <Icon name={icon} size={16} />)}
         </span>
         {stacked ? (
           <span className="flex min-w-0 flex-1 flex-col">
-            <span className="flex min-w-0 items-center gap-2">
-              <span className="min-w-0 flex-1 truncate text-text">{title}</span>
-              {status && <span className="shrink-0">{status}</span>}
-            </span>
+            <span className="truncate text-text">{title}</span>
             {summary && <span className="truncate text-[12px] text-text-muted">{summary}</span>}
           </span>
         ) : (
           <>
             <span className="min-w-0 flex-1 truncate text-text">{title}</span>
-            {status && <span className="shrink-0">{status}</span>}
             {summary && <span className="shrink-0 text-[12px] text-text-muted tabular-nums">{summary}</span>}
           </>
         )}
+        {status && <span className="flex shrink-0 items-center">{status}</span>}
         <Icon
           name="chev-r"
           size={12}
           className={`shrink-0 text-text-muted transition-transform duration-[120ms] motion-reduce:transition-none ${open ? "rotate-90" : ""}`}
         />
       </button>
-      <div id={bodyId} hidden={!open} className="flex flex-col gap-3 px-3 pt-1 pb-3">
+      <div id={bodyId} hidden={!open} className="flex flex-col gap-2 rounded-b-lg bg-surface-sunk px-3 pt-2 pb-3">
         {open && children}
       </div>
     </section>

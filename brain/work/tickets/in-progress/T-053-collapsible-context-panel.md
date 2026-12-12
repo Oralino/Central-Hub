@@ -11,8 +11,8 @@ The right-hand context panel stacked the full "This computer" card, the full "Co
 ## Decision
 Owner approved a mockup on 2026-12-12: each section becomes a summary row that opens in place, like Claude's side panels.
 - New `Disclosure` component in `src/ui/` (COMPONENTS.md "Disclosure"). Open state is kept per section in localStorage; several rows can be open at once.
-- **This computer:** the closed row shows the model name and its load state (dot and word: Loaded, Loading, Not loaded), owner request; the size and fit stay in the open row. Open, the fit sentence comes first, then the Load switch, hardware line and the free memory bars. A model that may not fit opens the row by itself.
-- **Context:** the closed row shows the share of the window used. It opens by itself at 75%, where Reset with handoff turns primary. Reset stays the one button; Compact chat, View handoff and Refresh move into a "more" menu.
+- **This computer:** built to match the owner mockup exactly (owner, 2026-12-12). Closed: "model · size · fits" and a load-state dot (green loaded, pulsing blue changing, hollow not loaded; the word is its tooltip). Open: the fit sentence, Graphics memory and RAM bars as in use / total, and a Load model / Unload model button in place of the toggle. A model that may not fit opens the row by itself.
+- **Context:** the closed row shows a small ring and the share of the window used. Open: tokens used of the window, the meter and a one-line breakdown (the composer dialog keeps the full breakdown). It opens by itself at 75%, where Reset with handoff turns primary. Reset stays the one button; Compact chat, View handoff and Refresh move into a "more" menu.
 - **Project and Team:** rows with "None" and "Idle" until the context work lands.
 - Rejected: tabs (hide each other's numbers), one-open-at-a-time accordion (owner may want Context and This computer side by side), and a hide-the-whole-panel button (not asked for; can come later).
 
