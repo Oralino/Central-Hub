@@ -286,12 +286,9 @@ export default function ChatView({
         // A failed or stopped run keeps its live item: the error and quota callout stay visible.
         const keepLive = lastLiveKindRef.current === "failed" || lastLiveKindRef.current === "stopped";
         if (keepLive) return;
-        if (
-          chatTool === "claudeCode" ||
-          chatTool === "hub" ||
-          (t.historyAvailable && t.messages[t.messages.length - 1]?.role === "assistant")
-        )
-          clearItems({ tool: chatTool, id: chatId });
+        // Only once the history holds the reply: a brand-new chat's file may not have it yet, and
+        // clearing then would leave the chat blank until it is reopened.
+        if (t.messages[t.messages.length - 1]?.role === "assistant") clearItems({ tool: chatTool, id: chatId });
       })
       .catch((e) => alive && setError(typeof e === "string" ? e : "Couldn't load this chat."));
     return () => {
