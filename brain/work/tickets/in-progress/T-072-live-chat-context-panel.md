@@ -10,7 +10,7 @@ The right-hand panel of an open chat had a live Context row and two static rows.
 
 ## Decision
 - **Builds on #64 (T-080), #65 (T-083) and #67 (T-084)**: their commits are merged in; this ticket adds only the combination. PR #55 is closed in favour of this.
-- **Lines, in order** (all `LedgerRow`, T-080 look): Steps, Plan, Changes, Outputs, This chat, Environment, Team.
+- **Lines, in order** (all `LedgerRow`, T-080 look): Steps, Background tasks (T-073), Plan, Changes, Outputs, This chat, Environment, Connectors (T-074), Team. Background tasks and Connectors move from `Disclosure` to `LedgerRow` too.
   - **Steps:** T-083's list of tool calls plus T-072's live line: "Working 0:42" on the closed line while a reply runs, the current step on top, "Last reply took 13s" when idle, each call with its age. Opens by itself while a reply runs (replaces T-072's Working/Idle row).
   - **Plan:** T-083's row, falling back to the transcript's last unfinished task list (T-072) when no run is live.
   - **This chat (T-072):** cost, tokens and agent-busy time, tokens per turn, input/output/cache-read, RAM now and peak (T-063), one row per model used.

@@ -13,6 +13,7 @@ pub mod hub;
 pub mod model;
 pub mod runs;
 pub mod stats;
+pub mod task_output;
 pub mod threads;
 pub mod workspace_info;
 
