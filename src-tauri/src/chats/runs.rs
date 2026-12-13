@@ -943,14 +943,17 @@ fn maybe_enqueue_handoff(app: &AppHandle, tool: Tool, chat_id: &str) {
 }
 
 /// Records one usage delta of a Hub run in the ledger so Usage shows chat spend (T-035). The
-/// cost is set only for API-billed sources, as for workers; there's no job id.
+/// cost is set only for API-billed sources, as for workers; there's no job id, and the chat id
+/// is the Hub chat's.
 fn record_chat_usage(app: &AppHandle, hub: &HubRun, delta: crate::providers::Usage) {
     use crate::usage::{UsageEntry, now_ms, pricing};
     let billing = pricing::billing_for(&hub.source);
     let cost = (billing == crate::usage::model::BillingKind::ApiBilled)
         .then(|| pricing::api_cost_usd(&hub.model, delta));
-    let entry =
+    let mut entry =
         UsageEntry::from_provider_usage(now_ms(), &hub.source, &hub.model, billing, delta, cost);
+    // So the chat's own panel can total it (T-072).
+    entry.chat_id = Some(hub.id.clone());
     if let Err(e) = app.state::<crate::usage::UsageState>().record(&entry) {
         eprintln!("central-hub: couldn't record a chat's usage ({e})");
     }
@@ -2433,7 +2436,7 @@ fn resolve_target_preview(
     Ok((target.tool, None, target.model.clone(), target.effort))
 }
 
-fn current_model_tuple(
+pub(crate) fn current_model_tuple(
     chats: &ChatsState,
     summary: &ChatSummary,
     thread: Option<&super::threads::Thread>,

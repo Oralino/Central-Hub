@@ -12,6 +12,7 @@ pub mod handoff;
 pub mod hub;
 pub mod model;
 pub mod runs;
+pub mod stats;
 pub mod threads;
 
 use std::collections::{HashMap, HashSet};

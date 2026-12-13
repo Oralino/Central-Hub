@@ -196,6 +196,7 @@ pub fn run() {
             chats::runs::list_models,
             chats::runs::get_chat_handoff,
             chats::runs::get_chat_context,
+            chats::stats::get_chat_stats,
             chats::runs::refresh_chat_handoff,
             chats::runs::switch_chat_model,
             ram::ram_overview,
