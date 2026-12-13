@@ -5,7 +5,7 @@ import { openArtifact } from "../artifacts/store";
 import { useLiveChat } from "../chats/liveRuns";
 import { formatDuration } from "../lib/time";
 import { useNow } from "../lib/useNow";
-import { Button, Disclosure, Icon, StatusDot } from "../ui";
+import { Button, Icon, LedgerRow, StatusDot } from "../ui";
 
 /**
  * Background tasks of the open chat (T-055): the commands and subagents Claude Code left
@@ -48,18 +48,26 @@ export function BackgroundTasksRow({ chat }: { chat: ChatRef }) {
     });
 
   return (
-    <Disclosure
-      id="panel.background"
-      title="Background tasks"
+    <LedgerRow
       icon="layers"
-      summary={tasks.length > 0 ? `${tasks.length} running` : "None"}
-      status={tasks.length > 0 ? <StatusDot status="running" /> : undefined}
-      defaultOpen
+      label="Background tasks"
+      value={
+        tasks.length > 0 ? (
+          <span className="inline-flex items-center gap-1.5">
+            <StatusDot status="running" />
+            {tasks.length} running
+          </span>
+        ) : (
+          "None"
+        )
+      }
+      autoOpen={tasks.length > 0}
+      storageKey="hub.ledger.panel.background"
     >
       {tasks.length === 0 ? (
-        <p className="text-[12px] text-text-tertiary">Nothing is running in the background.</p>
+        <p>Nothing is running in the background.</p>
       ) : (
-        <>
+        <div className="flex flex-col gap-2">
           <ul className="flex flex-col gap-1.5">
             {tasks.map((task) => (
               <li key={task.id} className="flex items-center gap-2 text-[12px]">
@@ -90,8 +98,8 @@ export function BackgroundTasksRow({ chat }: { chat: ChatRef }) {
           </ul>
           {error && <p className="text-[12px] text-danger">{error}</p>}
           <p className="text-[11px] text-text-muted">Sending the next message in this chat ends them.</p>
-        </>
+        </div>
       )}
-    </Disclosure>
+    </LedgerRow>
   );
 }

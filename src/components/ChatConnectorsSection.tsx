@@ -4,7 +4,7 @@ import { api as chatApi } from "../chats/client";
 import { useLiveChat } from "../chats/liveRuns";
 import { api } from "../extensions/client";
 import { useLoaded } from "../lib/useLoaded";
-import { Button, Disclosure, StatusDot, type Status } from "../ui";
+import { Button, LedgerRow, StatusDot, type Status } from "../ui";
 
 /** How a Claude Code connector state reads in the panel: a dot and a word. */
 function describe(status: string): { dot: Status; word: string; broken: boolean } {
@@ -74,7 +74,13 @@ export function ChatConnectorsSection({ chat }: { chat: ChatRef }) {
   const summary = isLive ? summarize(servers) : `${inventoryRows.filter((e) => e.enabled).length} on`;
   const attention = isLive && servers.some((s) => describe(s.status).broken);
   return (
-    <Disclosure id="panel.connectors" title="Connectors" icon="plug" summary={summary} attention={attention}>
+    <LedgerRow
+      icon="plug"
+      label="Connectors"
+      value={summary}
+      autoOpen={attention}
+      storageKey="hub.ledger.panel.connectors"
+    >
       {isLive &&
         servers.map((s) => {
           const d = describe(s.status);
@@ -115,6 +121,6 @@ export function ChatConnectorsSection({ chat }: { chat: ChatRef }) {
           {error}
         </p>
       )}
-    </Disclosure>
+    </LedgerRow>
   );
 }
