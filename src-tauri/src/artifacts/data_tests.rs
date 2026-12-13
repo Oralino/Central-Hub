@@ -174,3 +174,43 @@ fn workbooks_give_values_dates_and_formulas() {
     assert_eq!(book.sheets[1].rows[2][3], json!(true));
     assert_eq!(book.sheets[1].rows.len(), 3);
 }
+
+#[test]
+fn sqlite_cells_are_capped_before_they_are_built_or_copied() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = sample_db(dir.path());
+    // SQLITE_LIMIT_LENGTH: a gigabyte value fails instead of being allocated.
+    for sql in [
+        "SELECT zeroblob(1000000000)",
+        "SELECT printf('%.*c', 100000000, 'x')",
+    ] {
+        let err = sqlite_query(&db, sql).unwrap_err();
+        assert!(err.to_lowercase().contains("too big"), "{sql}: {err}");
+    }
+    // A long text cell under the limit comes back clipped, with an ellipsis.
+    let out = sqlite_query(&db, "SELECT printf('%.*c', 1500000, 'é')").unwrap();
+    let text = out.rows[0][0].as_str().unwrap();
+    assert_eq!(text.chars().count(), 2001);
+    assert!(text.ends_with('…') && text.starts_with("éé"));
+}
+
+#[test]
+fn a_far_away_cell_does_not_make_a_dense_sheet() {
+    use rust_xlsxwriter::Workbook as Xlsx;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("far.xlsx");
+    let mut wb = Xlsx::new();
+    let ws = wb.add_worksheet();
+    ws.write(0, 0, "007").unwrap();
+    ws.write(1, 1, 2).unwrap();
+    // XFD1048576: calamine's dense range would hold 17 billion cells.
+    ws.write(1_048_575, 16_383, "far").unwrap();
+    wb.save(&path).unwrap();
+
+    let book = read_workbook(&path).unwrap();
+    let sheet = &book.sheets[0];
+    assert!(sheet.truncated);
+    assert_eq!(sheet.rows.len(), 2);
+    assert_eq!(sheet.rows[0], [json!("007"), json!(null)]);
+    assert_eq!(sheet.rows[1][1].as_f64(), Some(2.0));
+}

@@ -159,7 +159,7 @@ export function fileKind(path: string): "code" | FileArtifactKind {
   if (["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "avif", "svg"].includes(ext)) return "image";
   if (["json", "geojson", "yaml", "yml"].includes(ext)) return "data";
   if (["db", "sqlite", "sqlite3", "db3"].includes(ext)) return "sqlite";
-  if (["csv", "tsv", "xlsx", "xlsm", "xls", "ods"].includes(ext)) return "sheet";
+  if (["csv", "tsv", "xlsx", "xlsm"].includes(ext)) return "sheet";
   if (["mmd", "mermaid"].includes(ext)) return "diagram";
   if (["md", "markdown", "docx"].includes(ext)) return "document";
   if (ext === "pdf") return "pdf";
@@ -261,6 +261,8 @@ export function notifyFilesChanged(root: string, paths: string[] | null, source:
   const open = state.open.map((a) => {
     if (!sameRoot(a.spec.root, root) && !isInside(a.spec.root, root)) return a;
     // Terminals and the browser don't reload: the page has its own hot reload.
+    // A canvas is left out of the per-file check on purpose: its screens are other files, so
+    // it reloads on any change under its folder.
     if (a.spec.kind === "terminal" || a.spec.kind === "browser") return a;
     if (
       ["code", "data", "sqlite", "sheet", "diagram", "document", "pdf", "slides", "image", "tokens"].includes(

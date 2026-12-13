@@ -20,11 +20,21 @@ export function guessSeparator(text: string, path = ""): string {
   return best;
 }
 
-export function parseCsv(text: string, sep = ","): string[][] {
-  const rows: string[][] = [];
+/** One parsed record and where it sits in the text (`end` is where its line break starts). */
+export interface CsvRow {
+  fields: string[];
+  start: number;
+  end: number;
+}
+
+export function parseCsvRows(text: string, sep = ","): CsvRow[] {
+  const rows: CsvRow[] = [];
   let row: string[] = [];
   let field = "";
+  // A field that was quoted counts even when empty, so a last line of `""` is kept.
+  let touched = false;
   let quoted = false;
+  let start = 0;
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
     if (quoted) {
@@ -34,23 +44,54 @@ export function parseCsv(text: string, sep = ","): string[][] {
           i++;
         } else quoted = false;
       } else field += ch;
-    } else if (ch === '"' && field === "") quoted = true;
-    else if (ch === sep) {
+    } else if (ch === '"' && field === "") {
+      quoted = true;
+      touched = true;
+    } else if (ch === sep) {
       row.push(field);
       field = "";
+      touched = false;
     } else if (ch === "\n" || ch === "\r") {
+      const end = i;
       if (ch === "\r" && text[i + 1] === "\n") i++;
       row.push(field);
-      rows.push(row);
+      rows.push({ fields: row, start, end });
       row = [];
       field = "";
+      touched = false;
+      start = i + 1;
     } else field += ch;
   }
-  if (field !== "" || row.length) {
+  if (field !== "" || touched || row.length) {
     row.push(field);
-    rows.push(row);
+    rows.push({ fields: row, start, end: text.length });
   }
   return rows;
+}
+
+export function parseCsv(text: string, sep = ","): string[][] {
+  return parseCsvRows(text, sep).map((r) => r.fields);
+}
+
+/** One record written back, quoting only the fields that need it. */
+export function csvLine(fields: string[], sep: string): string {
+  return fields.map((f) => quote(f, sep)).join(sep);
+}
+
+/**
+ * The file with only the edited records rewritten (`edits`: record index → its fields).
+ * Every other byte, quoting and line endings included, stays as it was.
+ */
+export function spliceCsv(text: string, rows: CsvRow[], edits: Map<number, string[]>, sep: string): string {
+  let out = "";
+  let at = 0;
+  for (const i of [...edits.keys()].sort((a, b) => a - b)) {
+    const row = rows[i];
+    if (!row) continue;
+    out += text.slice(at, row.start) + csvLine(edits.get(i) ?? row.fields, sep);
+    at = row.end;
+  }
+  return out + text.slice(at);
 }
 
 function quote(v: Cell, sep: string): string {

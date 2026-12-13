@@ -3,14 +3,15 @@
 //!
 //! SQLite files open read-only (`SQLITE_OPEN_READ_ONLY`, `query_only`, no ATTACH, no
 //! extensions), queries that would write are refused before they run, and every query is
-//! interrupted after `QUERY_TIMEOUT`. Spreadsheets (.xlsx, .xlsm, .xls, .ods) are read with
-//! calamine: values plus formulas, capped so a huge sheet can't flood the UI.
+//! interrupted after `QUERY_TIMEOUT`. Spreadsheets (.xlsx, .xlsm) are read with
+//! calamine: values plus formulas, streamed cell by cell and capped so a
+//! huge or hostile sheet can't flood memory or the UI.
 
 use std::path::Path;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use calamine::{Data, Reader};
+use calamine::{Data, Reader, Xlsx};
 use rusqlite::limits::Limit;
 use rusqlite::types::ValueRef;
 use rusqlite::{Connection, OpenFlags};
@@ -29,6 +30,14 @@ pub const MAX_SHEET_ROWS: usize = 5000;
 pub const MAX_SHEET_COLS: usize = 200;
 /// Largest spreadsheet file read (bytes).
 const MAX_SHEET_FILE: u64 = 64 * 1024 * 1024;
+/// Uncompressed bytes a workbook's zip may declare for one part and for all parts.
+const MAX_SHEET_PART: u64 = 256 * 1024 * 1024;
+const MAX_SHEET_UNPACKED: u64 = 512 * 1024 * 1024;
+/// Cells looked at per sheet before the rest is left out (cells past the caps included).
+const MAX_SHEET_SCAN: usize = 2_000_000;
+/// Bytes SQLite may build for one string or blob (`SQLITE_LIMIT_LENGTH`). A query like
+/// `SELECT zeroblob(1e9)` fails instead of allocating a gigabyte.
+const MAX_SQL_VALUE: i32 = 4 * 1024 * 1024;
 
 #[derive(Debug, Serialize, Clone, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -79,6 +88,7 @@ fn open_read_only(path: &Path) -> Result<Connection, String> {
     .map_err(|e| format!("The database couldn't be opened: {e}"))?;
     // No other database files can be reached through this connection.
     let _ = conn.set_limit(Limit::SQLITE_LIMIT_ATTACHED, 0);
+    let _ = conn.set_limit(Limit::SQLITE_LIMIT_LENGTH, MAX_SQL_VALUE);
     conn.pragma_update(None, "query_only", true)
         .map_err(|e| format!("The database couldn't be opened read-only: {e}"))?;
     // Fail fast instead of waiting when the app that owns the file holds a write lock.
@@ -213,9 +223,26 @@ fn cell(v: ValueRef<'_>) -> Value {
         ValueRef::Real(f) => serde_json::Number::from_f64(f)
             .map(Value::Number)
             .unwrap_or_else(|| Value::String(f.to_string())),
-        ValueRef::Text(t) => Value::String(clip(&String::from_utf8_lossy(t))),
+        ValueRef::Text(t) => Value::String(clip_bytes(t)),
         ValueRef::Blob(b) => Value::String(format!("<blob {} bytes>", b.len())),
     }
+}
+
+/// `clip` for raw text bytes, cut before converting: a cell can be megabytes, and only
+/// the first `MAX_CELL_CHARS` characters (at most 4 bytes each) are ever shown.
+fn clip_bytes(t: &[u8]) -> String {
+    let cap = MAX_CELL_CHARS * 4;
+    if t.len() <= cap {
+        return clip(&String::from_utf8_lossy(t));
+    }
+    let head = String::from_utf8_lossy(&t[..cap]);
+    let mut out: String = head
+        .trim_end_matches('\u{fffd}')
+        .chars()
+        .take(MAX_CELL_CHARS)
+        .collect();
+    out.push('…');
+    out
 }
 
 fn clip(s: &str) -> String {
@@ -336,6 +363,29 @@ fn sheet_value(d: &Data) -> Value {
     }
 }
 
+/// Refuses a workbook whose zip parts declare more than `MAX_SHEET_PART` uncompressed
+/// bytes alone or `MAX_SHEET_UNPACKED` together: a small file can expand to gigabytes.
+fn check_unpacked(path: &Path) -> Result<(), String> {
+    let too_big =
+        || "This workbook expands to too much data to show here; open it in Excel.".to_string();
+    let file = std::fs::File::open(path).map_err(|e| format!("The file can't be read: {e}"))?;
+    let mut zip = zip::ZipArchive::new(std::io::BufReader::new(file))
+        .map_err(|_| "This isn't an Excel workbook (.xlsx).".to_string())?;
+    let mut total = 0u64;
+    for i in 0..zip.len() {
+        let size = zip.by_index_raw(i).map_err(|e| e.to_string())?.size();
+        total = total.saturating_add(size);
+        if size > MAX_SHEET_PART || total > MAX_SHEET_UNPACKED {
+            return Err(too_big());
+        }
+    }
+    Ok(())
+}
+
+/// Reads an .xlsx/.xlsm workbook. Cells are streamed one by one and only those inside
+/// `MAX_SHEET_ROWS` × `MAX_SHEET_COLS` are kept, so a sheet that declares (or holds) a cell
+/// at XFD1048576 never makes a dense range: calamine's `worksheet_range` would allocate
+/// every cell between A1 and the last one (up to 100 million).
 pub fn read_workbook(path: &Path) -> Result<Workbook, String> {
     let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
     if size > MAX_SHEET_FILE {
@@ -345,29 +395,60 @@ pub fn read_workbook(path: &Path) -> Result<Workbook, String> {
             MAX_SHEET_FILE / (1024 * 1024)
         ));
     }
-    let mut wb = calamine::open_workbook_auto(path)
+    check_unpacked(path)?;
+    let mut wb: Xlsx<_> = calamine::open_workbook(path)
         .map_err(|e| format!("The spreadsheet couldn't be read: {e}"))?;
     let mut sheets = Vec::new();
     for name in wb.sheet_names() {
-        let Ok(range) = wb.worksheet_range(&name) else {
+        let Ok(mut cells) = wb.worksheet_cells_reader(&name) else {
             continue;
         };
-        let (r0, c0) = range
-            .start()
-            .map(|(r, c)| (r as usize, c as usize))
-            .unwrap_or((0, 0));
-        let (h, w) = range.get_size();
-        let mut truncated = r0 + h > MAX_SHEET_ROWS || c0 + w > MAX_SHEET_COLS;
-        let rows_n = (r0 + h).min(MAX_SHEET_ROWS);
-        let cols_n = (c0 + w).min(MAX_SHEET_COLS);
-        let mut rows = vec![vec![Value::Null; cols_n]; rows_n];
-        for (r, c, d) in range.used_cells() {
-            let (r, c) = (r0 + r, c0 + c);
-            if r < rows_n && c < cols_n {
-                rows[r][c] = sheet_value(d);
+        let mut rows: Vec<Vec<Value>> = Vec::new();
+        let mut found: Vec<(usize, usize, String)> = Vec::new();
+        let mut truncated = false;
+        let mut scanned = 0usize;
+        loop {
+            let cell = match cells.next_cell_with_formula() {
+                Ok(Some(cell)) => cell,
+                Ok(None) => break,
+                // Keep what was read; the rest of a damaged sheet is left out.
+                Err(_) => {
+                    truncated = true;
+                    break;
+                }
+            };
+            scanned += 1;
+            if scanned > MAX_SHEET_SCAN {
+                truncated = true;
+                break;
             }
+            let (r, c) = (cell.pos.0 as usize, cell.pos.1 as usize);
+            if r >= MAX_SHEET_ROWS || c >= MAX_SHEET_COLS {
+                truncated = true;
+                continue;
+            }
+            let value = sheet_value(&Data::from(cell.value));
+            let formula = cell.formula.filter(|f| !f.is_empty());
+            if let Some(f) = formula {
+                let f = if f.starts_with('=') {
+                    f
+                } else {
+                    format!("={f}")
+                };
+                found.push((r, c, clip(&f)));
+            }
+            if value.is_null() {
+                continue;
+            }
+            if rows.len() <= r {
+                rows.resize_with(r + 1, Vec::new);
+            }
+            if rows[r].len() <= c {
+                rows[r].resize(c + 1, Value::Null);
+            }
+            rows[r][c] = value;
         }
-        // Trailing empty columns and rows (styled but blank) aren't worth showing.
+        // Trailing empty rows and columns (styled but blank) aren't worth showing.
         while rows.last().is_some_and(|r| r.iter().all(Value::is_null)) {
             rows.pop();
         }
@@ -377,29 +458,14 @@ pub fn read_workbook(path: &Path) -> Result<Workbook, String> {
             .max()
             .unwrap_or(0);
         for r in rows.iter_mut() {
-            r.truncate(width);
+            r.resize(width, Value::Null);
         }
         let mut formulas = Vec::new();
-        if let Ok(f) = wb.worksheet_formula(&name) {
-            let (fr0, fc0) = f
-                .start()
-                .map(|(r, c)| (r as usize, c as usize))
-                .unwrap_or((0, 0));
-            for (r, c, text) in f.used_cells() {
-                let (r, c) = (fr0 + r, fc0 + c);
-                if text.is_empty() {
-                    continue;
-                }
-                if r < rows.len() && c < width {
-                    let text = if text.starts_with('=') {
-                        text.clone()
-                    } else {
-                        format!("={text}")
-                    };
-                    formulas.push((r, c, clip(&text)));
-                } else {
-                    truncated = true;
-                }
+        for (r, c, f) in found {
+            if r < rows.len() && c < width {
+                formulas.push((r, c, f));
+            } else {
+                truncated = true;
             }
         }
         sheets.push(Sheet {

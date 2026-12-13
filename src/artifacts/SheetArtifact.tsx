@@ -1,13 +1,17 @@
-// Spreadsheet artifact (T-068): .csv/.tsv read and parsed here, .xlsx/.xls/.ods read by the
+// Spreadsheet artifact (T-068): .csv/.tsv read and parsed here, .xlsx/.xlsm read by the
 // core (calamine). A grid with column letters and row numbers, a formula bar for the
 // selected cell, sort and filter, sheet tabs, Sum/Avg/Count of the selection, a bar chart of
 // a numeric column, and cells the last change touched tinted. CSV cells can be edited and
 // saved (Ctrl+S), with the same "changed on disk" check as the code editor; workbooks are
 // read-only here and open in Excel from the header.
+//
+// CSV cells keep their text as written ("007", "1,234", "1.50", long ids): numbers are
+// derived only to sort, sum and chart, the grid shows the original text, and saving
+// rewrites only the edited records, so every other byte and the line endings stay.
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { Button, Callout, Icon, TabStrip, inputClass, useToast } from "../ui";
 import { api } from "./client";
-import { guessSeparator, parseCsv, toCsv } from "./csv";
+import { csvLine, guessSeparator, parseCsv, parseCsvRows, spliceCsv, toCsv, type CsvRow } from "./csv";
 import { BodyState, SubHeader, VersionPicker, useArtifactExport } from "./parts";
 import { CellText, formatBytes } from "./SqliteArtifact";
 import type { BodyProps } from "./ArtifactPanel";
@@ -23,17 +27,27 @@ export function colName(i: number): string {
   return s;
 }
 
-/** CSV text cells that look like numbers become numbers, so they sort, sum and chart. */
+/** The value used to sort, sum and chart a CSV cell; the cell still shows its text. */
 function csvCell(s: string): Cell {
   const t = s.trim();
   if (t !== "" && /^-?(\d{1,3}(,\d{3})+|\d+)(\.\d+)?$/.test(t)) return Number(t.replace(/,/g, ""));
   return s === "" ? null : s;
 }
 
-function csvSheets(text: string, path: string): { sheets: Sheet[]; sep: string } {
+function csvSheets(text: string, path: string): { sheets: Sheet[]; sep: string; records: CsvRow[] } {
   const sep = guessSeparator(text, path);
-  const rows = parseCsv(text, sep).map((r) => r.map(csvCell));
-  return { sheets: [{ name: baseName(path), rows, formulas: [], truncated: false }], sep };
+  const records = parseCsvRows(text, sep);
+  const rows = records.map((r) => r.fields.map(csvCell));
+  return { sheets: [{ name: baseName(path), rows, formulas: [], truncated: false }], sep, records };
+}
+
+/** The CSV file as loaded, plus the owner's unsaved edits (record index → its fields). */
+interface CsvSource {
+  modifiedMs: number;
+  sep: string;
+  text: string;
+  records: CsvRow[];
+  edits: Map<number, string[]>;
 }
 
 /** A version's sheets: CSV text as is, workbooks as their JSON. */
@@ -67,14 +81,14 @@ export default function SheetArtifact({ artifact }: BodyProps) {
   const [viewing, setViewing] = useState<number | null>(null);
   const [editing, setEditing] = useState<{ pos: Pos; text: string } | null>(null);
   const [dirty, setDirty] = useState(false);
-  const loaded = useRef<{ modifiedMs: number; sep: string } | null>(null);
+  const [source, setSource] = useState<CsvSource | null>(null);
   const grid = useRef<HTMLDivElement>(null);
 
   const firstRev = useRef(true);
   useEffect(() => {
     if (dirty) return; // the owner's unsaved edits win until saved or discarded
     let alive = true;
-    const source = firstRev.current ? "opened" : takePendingSource(artifact.id);
+    const origin = firstRev.current ? "opened" : takePendingSource(artifact.id);
     firstRev.current = false;
     (async () => {
       try {
@@ -82,18 +96,18 @@ export default function SheetArtifact({ artifact }: BodyProps) {
           const f = await api.readFile(spec.root, spec.path);
           if (f.binary || f.tooLarge || f.text === null)
             throw new Error(f.tooLarge ? "This file is too large to show here." : "This file isn't text.");
-          const { sheets: s, sep } = csvSheets(f.text, spec.path);
+          const { sheets: s, sep, records } = csvSheets(f.text, spec.path);
           if (!alive) return;
-          loaded.current = { modifiedMs: f.modifiedMs, sep };
+          setSource({ modifiedMs: f.modifiedMs, sep, text: f.text, records, edits: new Map() });
           setSize(f.size);
           setSheets(s);
-          addVersion(artifact.id, f.text, source);
+          addVersion(artifact.id, f.text, origin);
         } else {
           const wb = await api.readWorkbook(spec.root, spec.path);
           if (!alive) return;
           setSize(wb.size);
           setSheets(wb.sheets);
-          addVersion(artifact.id, JSON.stringify(wb.sheets), source);
+          addVersion(artifact.id, JSON.stringify(wb.sheets), origin);
         }
         setError(null);
       } catch (e) {
@@ -115,6 +129,14 @@ export default function SheetArtifact({ artifact }: BodyProps) {
     const t = versions.find((v) => v.n === shownN - 1)?.text;
     return t === undefined ? null : sheetsOf(t, spec.path);
   }, [versions, shownN, spec.path]);
+
+  // The text of each CSV cell in the version shown, as written in the file.
+  const viewedText = useMemo((): string[][] | null => {
+    if (!csv) return null;
+    if (viewing === null) return source ? source.records.map((r, i) => source.edits.get(i) ?? r.fields) : null;
+    const t = versions.find((v) => v.n === viewing)?.text;
+    return t === undefined ? null : parseCsv(t, guessSeparator(t, spec.path));
+  }, [csv, viewing, source, versions, spec.path]);
 
   const sheet = viewed?.[Math.min(sheetIx, (viewed?.length ?? 1) - 1)];
   const prevSheet = previous?.find((s) => s.name === sheet?.name) ?? null;
@@ -178,14 +200,23 @@ export default function SheetArtifact({ artifact }: BodyProps) {
     return { sum, count, filled };
   }, [rows, order, r0, r1, c0, c1]);
 
-  const cellAt = (p: Pos): Cell => rows[order[p.r]]?.[p.c] ?? null;
+  /** What a cell says: its CSV text as written, or the workbook value. */
+  const textAt = (ri: number, j: number): string => {
+    const t = viewedText?.[ri]?.[j];
+    if (t !== undefined) return t;
+    const v = rows[ri]?.[j] ?? null;
+    return v === null ? "" : String(v);
+  };
   const ref = `${colName(sel.b.c)}${(order[sel.b.r] ?? 0) + 1}`;
   const formula = formulas.get(`${order[sel.b.r]}:${sel.b.c}`);
-  const current = cellAt(sel.b);
 
   const commitEdit = useCallback(() => {
-    if (!editing || !sheets) return;
+    if (!editing || !sheets || !source) return;
     const real = order[editing.pos.r];
+    const fields = [...(source.edits.get(real) ?? source.records[real]?.fields ?? [])];
+    while (fields.length <= editing.pos.c) fields.push("");
+    fields[editing.pos.c] = editing.text;
+    setSource({ ...source, edits: new Map(source.edits).set(real, fields) });
     const next = sheets.map((s, i) => {
       if (i !== 0) return s;
       const rs = s.rows.map((r) => [...r]);
@@ -198,21 +229,27 @@ export default function SheetArtifact({ artifact }: BodyProps) {
     setDirty(true);
     setEditing(null);
     grid.current?.focus();
-  }, [editing, sheets, order]);
+  }, [editing, sheets, order, source]);
 
   const save = useCallback(async () => {
-    if (!sheets || !dirty || !loaded.current) return;
-    const text = toCsv(sheets[0].rows, loaded.current.sep);
+    if (!sheets || !dirty || !source) return;
+    const text = spliceCsv(source.text, source.records, source.edits, source.sep);
     try {
-      const ms = await api.writeFile(spec.root, spec.path, text, loaded.current.modifiedMs);
-      loaded.current = { ...loaded.current, modifiedMs: ms };
+      const ms = await api.writeFile(spec.root, spec.path, text, source.modifiedMs);
+      setSource({
+        modifiedMs: ms,
+        sep: source.sep,
+        text,
+        records: parseCsvRows(text, source.sep),
+        edits: new Map(),
+      });
       setDirty(false);
       addVersion(artifact.id, text, "owner");
       toast.show({ tone: "success", message: `Saved ${baseName(spec.path)}` });
     } catch (e) {
       toast.show({ tone: "danger", message: String(e) });
     }
-  }, [sheets, dirty, spec.root, spec.path, artifact.id, toast]);
+  }, [sheets, dirty, source, spec.root, spec.path, artifact.id, toast]);
 
   const move = (dr: number, dc: number, extend: boolean) => {
     const b = {
@@ -236,23 +273,30 @@ export default function SheetArtifact({ artifact }: BodyProps) {
       move(k[e.key][0], k[e.key][1], e.shiftKey && e.key !== "Tab");
     } else if ((e.key === "Enter" || e.key === "F2") && csv && viewing === null) {
       e.preventDefault();
-      setEditing({ pos: sel.b, text: current === null ? "" : String(current) });
+      setEditing({ pos: sel.b, text: textAt(order[sel.b.r], sel.b.c) });
     } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
       e.preventDefault();
       void save();
     } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "c") {
-      const text = toCsv(
-        Array.from({ length: r1 - r0 + 1 }, (_, i) =>
-          Array.from({ length: c1 - c0 + 1 }, (_, j) => cellAt({ r: r0 + i, c: c0 + j })),
+      const text = Array.from({ length: r1 - r0 + 1 }, (_, i) =>
+        csvLine(
+          Array.from({ length: c1 - c0 + 1 }, (_, j) => textAt(order[r0 + i], c0 + j)),
+          "\t",
         ),
-        "\t",
-      ).trimEnd();
+      ).join("\r\n");
       void navigator.clipboard.writeText(text);
     }
   };
 
   useArtifactExport(artifact.id, {
-    text: sheet ? () => toCsv(sheet.rows, csv ? (loaded.current?.sep ?? ",") : ",") : undefined,
+    text: sheet
+      ? () =>
+          csv && source && viewing === null
+            ? spliceCsv(source.text, source.records, source.edits, source.sep)
+            : csv && viewedText
+              ? viewedText.map((r) => csvLine(r, ",")).join("\r\n") + "\r\n"
+              : toCsv(sheet.rows, ",")
+      : undefined,
     fileName: csv
       ? baseName(spec.path)
       : `${baseName(spec.path).replace(/\.[^.]+$/, "")}-${sheet?.name ?? "sheet"}.csv`,
@@ -334,7 +378,7 @@ export default function SheetArtifact({ artifact }: BodyProps) {
         </span>
         <span className="text-syntax-comment italic">fx</span>
         <span className="min-w-0 truncate text-text-secondary">
-          {formula ? <span className="text-syntax-function">{formula}</span> : current === null ? "" : String(current)}
+          {formula ? <span className="text-syntax-function">{formula}</span> : textAt(order[sel.b.r] ?? -1, sel.b.c)}
         </span>
       </div>
       {sheet?.truncated && (
@@ -394,9 +438,7 @@ export default function SheetArtifact({ artifact }: BodyProps) {
                           setSel((s) => (e.shiftKey ? { a: s.a, b: p } : { a: p, b: p }));
                         }}
                         onDoubleClick={() =>
-                          csv &&
-                          viewing === null &&
-                          setEditing({ pos: { r: vi, c: j }, text: v === null ? "" : String(v) })
+                          csv && viewing === null && setEditing({ pos: { r: vi, c: j }, text: textAt(ri, j) })
                         }
                         className={`h-7 max-w-72 truncate border-r border-b border-line px-2 ${typeof v === "number" ? "text-right tabular-nums" : ""} ${
                           isHead ? "font-sans font-medium text-text" : "text-text-secondary"
@@ -418,6 +460,8 @@ export default function SheetArtifact({ artifact }: BodyProps) {
                               }
                             }}
                           />
+                        ) : csv ? (
+                          textAt(ri, j)
                         ) : typeof v === "number" && !isHead ? (
                           fmt(v)
                         ) : v === null ? null : (
