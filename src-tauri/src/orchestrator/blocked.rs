@@ -318,6 +318,8 @@ mod tests {
             usage: Usage::default(),
             blocked: None,
             routed_by: None,
+            held: false,
+            takeoverable: false,
             created_at: 1,
             updated_at: 1,
         }

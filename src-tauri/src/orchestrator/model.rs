@@ -170,6 +170,14 @@ pub struct Task {
     /// How the task got its agent (T-093); old snapshots don't have it.
     #[serde(default)]
     pub routed_by: Option<RouteInfo>,
+    /// The owner holds this task's agent (T-094): its processes are suspended and the owner has
+    /// a shell in its worktree. Clears when the owner hands back or the task ends.
+    #[serde(default)]
+    pub held: bool,
+    /// The agent runs as a process the hub can hold (T-094). False for agents that run inside the
+    /// app (tool loop, API, mock), whose output is read-only.
+    #[serde(default)]
+    pub takeoverable: bool,
     pub created_at: u64,
     pub updated_at: u64,
 }
