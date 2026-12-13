@@ -370,22 +370,10 @@ fn scan(dir: &Path) -> Option<Scan> {
     .map(|o| parse_numstat(&o.stdout))
     .unwrap_or_default();
     let prints = fingerprints(&root, &found);
-    let mut counted = 0usize;
-    let mut budget = MAX_COUNTED_TOTAL;
-    let entries = found
+    let mut entries: Vec<Entry> = found
         .into_iter()
         .map(|(path, status)| {
-            let (mut added, mut removed) = counts.get(&path).copied().unwrap_or((None, None));
-            if status == "?" && added.is_none() {
-                // A new file is all added lines.
-                if counted < MAX_COUNTED_FILES {
-                    counted += 1;
-                    if let Some(n) = count_lines_within(&root.join(&path), &mut budget) {
-                        added = Some(n);
-                        removed = Some(0);
-                    }
-                }
-            }
+            let (added, removed) = counts.get(&path).copied().unwrap_or((None, None));
             let modified = if status == "D" {
                 None
             } else {
@@ -404,6 +392,19 @@ fn scan(dir: &Path) -> Option<Scan> {
             }
         })
         .collect();
+    // A new file is all added lines. Only the newest ones are read (the panel lists the newest
+    // first), within a total byte budget, so a huge untracked folder stays cheap.
+    let mut fresh: Vec<usize> = (0..entries.len())
+        .filter(|&i| entries[i].file.status == "?" && entries[i].file.added.is_none())
+        .collect();
+    fresh.sort_by_key(|&i| std::cmp::Reverse(entries[i].file.modified_ms));
+    let mut budget = MAX_COUNTED_TOTAL;
+    for &i in fresh.iter().take(MAX_COUNTED_FILES) {
+        if let Some(n) = count_lines_within(&root.join(&entries[i].file.path), &mut budget) {
+            entries[i].file.added = Some(n);
+            entries[i].file.removed = Some(0);
+        }
+    }
     Some(Scan { entries })
 }
 
@@ -705,6 +706,15 @@ y
             .filter(|e| e.file.added == Some(2))
             .count();
         assert_eq!(counted, MAX_COUNTED_FILES);
+        // The ones counted are the newest: the panel lists the newest files first.
+        let mut newest: Vec<_> = scanned.entries.iter().collect();
+        newest.sort_by_key(|e| std::cmp::Reverse(e.file.modified_ms));
+        assert!(
+            newest
+                .iter()
+                .take(MAX_COUNTED_FILES)
+                .all(|e| e.file.added == Some(2))
+        );
         let _ = fs::remove_dir_all(dir);
     }
 
