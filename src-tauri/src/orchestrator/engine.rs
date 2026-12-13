@@ -17,12 +17,17 @@ use super::model::{
     AgentState, AgentStatus, BlockKind, Delivery, Job, JobEvent, JobStatus, PrStatus,
     StartJobRequest, Task, TaskStatus, WorkerSpec, now_secs,
 };
+use super::review::{
+    CommandQaRunner, LauncherReviewer, QaRunner, Reviewer, finish_blocker, initial_state,
+    is_gate_refusal, review_gate,
+};
 use super::tools::{AssignTaskInput, FinishJobInput, MergeTaskInput, ReviewResultInput};
 use crate::chats::claude::shorten;
 use crate::extensions::roots::Roots;
 use crate::harness::cancel::CancelToken;
 use crate::providers::mock::MockProvider;
 use crate::providers::{Provider, ProviderEvent, RunningTask, TaskRequest, Usage};
+use crate::store::RoleKind;
 use crate::usage::LimitStatus;
 use crate::workspace::{DEFAULT_MAX_DIFF_BYTES, JobWorkspace, MergeOutcome};
 
@@ -128,15 +133,15 @@ struct ActiveWorker {
     cancel: CancelToken,
 }
 
-struct JobHandle {
-    job: Mutex<Job>,
-    specs: HashMap<String, WorkerSpec>,
-    workspace: Mutex<Option<JobWorkspace>>,
+pub(super) struct JobHandle {
+    pub(super) job: Mutex<Job>,
+    pub(super) specs: HashMap<String, WorkerSpec>,
+    pub(super) workspace: Mutex<Option<JobWorkspace>>,
     runtime_dir: PathBuf,
     active_agents: Mutex<HashMap<String, ActiveWorker>>,
     active_count: Mutex<usize>,
     active_cv: Condvar,
-    job_cancel: CancelToken,
+    pub(super) job_cancel: CancelToken,
     next_task: AtomicU64,
     /// Set once a usage limit has stopped this job, so the stop runs only once.
     limit_tripped: std::sync::atomic::AtomicBool,
@@ -153,12 +158,13 @@ struct JobHandle {
 }
 
 impl JobHandle {
-    fn emit(&self, event: JobEvent) {
+    pub(super) fn emit(&self, event: JobEvent) {
         let changed = matches!(
             event,
             JobEvent::JobUpdated { .. }
                 | JobEvent::TaskUpdated { .. }
                 | JobEvent::AgentUpdated { .. }
+                | JobEvent::ReviewUpdated { .. }
         );
         let status = match &event {
             JobEvent::JobUpdated { status, .. } => Some(*status),
@@ -212,12 +218,12 @@ impl JobHandle {
         }
     }
 
-    fn inc_active(&self) {
+    pub(super) fn inc_active(&self) {
         let mut count = self.active_count.lock().unwrap_or_else(|e| e.into_inner());
         *count += 1;
     }
 
-    fn dec_active(&self) {
+    pub(super) fn dec_active(&self) {
         let mut count = self.active_count.lock().unwrap_or_else(|e| e.into_inner());
         *count = count.saturating_sub(1);
         self.active_cv.notify_all();
@@ -259,6 +265,9 @@ struct OrchestratorInner {
     next_job: AtomicU64,
     usage_hook: Mutex<Option<UsageHook>>,
     status_hook: Mutex<Option<StatusHook>>,
+    /// Runs reviews and QA (T-092); fakes in tests.
+    reviewer: Mutex<Arc<dyn Reviewer>>,
+    qa_runner: Mutex<Arc<dyn QaRunner>>,
 }
 
 /// The `JobUpdated` event for the job's current state.
@@ -322,8 +331,44 @@ impl OrchestratorState {
                 next_job: AtomicU64::new(1),
                 usage_hook: Mutex::new(None),
                 status_hook: Mutex::new(None),
+                reviewer: Mutex::new(Arc::new(LauncherReviewer)),
+                qa_runner: Mutex::new(Arc::new(CommandQaRunner)),
             }),
         }
+    }
+
+    /// Replaces the reviewer (tests).
+    pub fn set_reviewer(&self, reviewer: Arc<dyn Reviewer>) {
+        *self
+            .inner
+            .reviewer
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = reviewer;
+    }
+
+    /// Replaces the QA runner (tests).
+    pub fn set_qa_runner(&self, runner: Arc<dyn QaRunner>) {
+        *self
+            .inner
+            .qa_runner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = runner;
+    }
+
+    pub(super) fn reviewer(&self) -> Arc<dyn Reviewer> {
+        self.inner
+            .reviewer
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    pub(super) fn qa_runner(&self) -> Arc<dyn QaRunner> {
+        self.inner
+            .qa_runner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     /// Installs the hook told about every job status event (lib.rs setup, T-090).
@@ -372,7 +417,7 @@ impl OrchestratorState {
         self.inner.data_dir.join("extensions.json")
     }
 
-    fn get_handle(&self, job_id: &str) -> Result<Arc<JobHandle>, String> {
+    pub(super) fn get_handle(&self, job_id: &str) -> Result<Arc<JobHandle>, String> {
         self.inner
             .jobs
             .lock()
@@ -382,7 +427,10 @@ impl OrchestratorState {
             .ok_or_else(|| format!("job '{job_id}' not found"))
     }
 
-    fn lookup_launcher(&self, provider: &str) -> Result<Arc<dyn WorkerLauncher>, String> {
+    pub(super) fn lookup_launcher(
+        &self,
+        provider: &str,
+    ) -> Result<Arc<dyn WorkerLauncher>, String> {
         self.inner
             .providers
             .lock()
@@ -421,6 +469,7 @@ impl OrchestratorState {
                 effort: None,
                 harness: None,
                 tool: None,
+                role_kind: None,
             }]
         } else {
             request.workers.clone()
@@ -486,7 +535,7 @@ impl OrchestratorState {
             })
             .collect();
 
-        let job = Job {
+        let mut job = Job {
             id: job_id.clone(),
             title,
             goal: goal.clone(),
@@ -504,9 +553,11 @@ impl OrchestratorState {
             blocked: None,
             pr: None,
             ci: None,
+            review: None,
             created_at: now,
             updated_at: now,
         };
+        initial_state(request.review, request.qa, &mut job, &specs);
 
         let handle = Arc::new(JobHandle {
             job: Mutex::new(job.clone()),
@@ -1002,6 +1053,7 @@ impl OrchestratorState {
             }
             let selected_agent_id = select_worker(
                 &job.agents,
+                &handle.specs,
                 input.agent_id.as_deref(),
                 input.role.as_deref(),
             )?;
@@ -1478,7 +1530,8 @@ impl OrchestratorState {
                 .find(|t| t.id == input.task_id)
                 .ok_or_else(|| format!("task '{}' not found", input.task_id))?;
             match task.status {
-                TaskStatus::Review => {}
+                // The reviewer and QA gate (T-092), checked before anything is merged.
+                TaskStatus::Review => review_gate(&job)?,
                 TaskStatus::Done => return Ok(MergeOutcome::NothingToMerge),
                 other => {
                     return Err(format!(
@@ -1572,6 +1625,13 @@ impl OrchestratorState {
             }
             if handle.job_cancel.is_cancelled() {
                 return Err("job is being cancelled".into());
+            }
+            // Keep the job live while review or QA still has to pass (T-092): a finished job
+            // cannot take the worker's fixes. See `review.rs` for the approach.
+            if final_status == JobStatus::Completed
+                && let Some(why) = finish_blocker(&job)
+            {
+                return Err(why);
             }
             job.status = final_status;
             job.blocked = None;
@@ -1796,8 +1856,16 @@ enum WorkerOutcome {
     Cancelled,
 }
 
+/// Reviewer and QA agents never take ordinary tasks unless named by id (T-092).
+fn takes_tasks(specs: &HashMap<String, WorkerSpec>, agent: &AgentState) -> bool {
+    !specs
+        .get(&agent.id)
+        .is_some_and(|s| s.kind() != RoleKind::Writer)
+}
+
 fn select_worker(
     agents: &[AgentState],
+    specs: &HashMap<String, WorkerSpec>,
     agent_id: Option<&str>,
     role: Option<&str>,
 ) -> Result<String, String> {
@@ -1815,10 +1883,9 @@ fn select_worker(
         };
     }
     if let Some(r) = role {
-        if let Some(agent) = agents
-            .iter()
-            .find(|a| a.role.eq_ignore_ascii_case(r) && a.status == AgentStatus::Idle)
-        {
+        if let Some(agent) = agents.iter().find(|a| {
+            a.role.eq_ignore_ascii_case(r) && a.status == AgentStatus::Idle && takes_tasks(specs, a)
+        }) {
             return Ok(agent.id.clone());
         }
         return Err(format!(
@@ -1827,7 +1894,7 @@ fn select_worker(
     }
     agents
         .iter()
-        .find(|a| a.status == AgentStatus::Idle)
+        .find(|a| a.status == AgentStatus::Idle && takes_tasks(specs, a))
         .map(|a| a.id.clone())
         .ok_or_else(|| {
             "no idle worker available (a failed worker can be retried by agentId)".into()
@@ -2030,6 +2097,7 @@ fn run_default_driver(
 
     let mut merged_count = 0usize;
     let mut failed_count = 0usize;
+    let mut pending_count = 0usize;
 
     for task_id in assigned {
         if cancel.is_cancelled() {
@@ -2058,6 +2126,10 @@ fn run_default_driver(
                     Ok(MergeOutcome::Merged { .. } | MergeOutcome::NothingToMerge) => {
                         merged_count += 1;
                     }
+                    // Waiting for review or QA: the task stays in Review and the job stays live.
+                    Err(e) if is_gate_refusal(&e) => {
+                        pending_count += 1;
+                    }
                     _ => {
                         failed_count += 1;
                     }
@@ -2070,6 +2142,10 @@ fn run_default_driver(
     }
 
     if cancel.is_cancelled() {
+        return;
+    }
+    // Work is waiting for review or QA: leave the job live for the owner (T-092).
+    if pending_count > 0 {
         return;
     }
 

@@ -105,6 +105,7 @@ fn job(id: &str, status: JobStatus, tasks: Vec<Task>) -> Job {
         blocked: None,
         pr: None,
         ci: None,
+        review: None,
         created_at: 1,
         updated_at: 1,
     }

@@ -29,7 +29,7 @@ use crate::chats::handoff::redact_secrets;
 use crate::orchestrator::model::now_secs;
 use crate::orchestrator::{
     CheckState, CiCheck, CiOverall, CiSummary, Delivery, EventSink, Job, JobEvent, JobStatus,
-    OrchestratorState, PrState, PrStatus, TaskStatus,
+    OrchestratorState, PrState, PrStatus, TaskStatus, review_gate,
 };
 use crate::store::StoreState;
 use crate::workspace::git::{run_command, run_git};
@@ -554,6 +554,7 @@ impl GitHub {
         if job.status != JobStatus::Completed {
             return Err("The job has to be finished before a pull request is made.".into());
         }
+        review_gate(&job)?;
         if job.pr.as_ref().is_some_and(|p| p.state == PrStatus::Open) {
             return Err("This job already has an open pull request.".into());
         }
@@ -695,6 +696,7 @@ impl GitHub {
     /// Merges the pull request. Refuses unless it is open and the checks, read again now,
     /// are all green. Only the owner's confirmed click calls this.
     pub fn merge(&self, job_id: &str) -> Result<Job, String> {
+        review_gate(&self.jobs.get_job(job_id)?)?;
         let job = self.refresh(job_id)?;
         let _turn = self.lock();
         let pr = job.pr.clone().ok_or("This job has no pull request.")?;
