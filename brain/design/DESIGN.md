@@ -191,6 +191,9 @@ RAM of the hub app, its agents and local models, sampled every 5 s by the core (
 - **Chat**: while a reply runs, the working line ends with a cpu icon and the reply's RAM ("252 MB", mono, right-aligned). The "Worked for" line adds "peak 321 MB RAM". Only replies that run a process (Claude Code, Antigravity, Codex) show it.
 - **Jobs**: each agent row shows its worker's RAM (mono, `text-tertiary`) beside the task, or its peak once it ends; the Agents header meta reads "Team 484 MB RAM".
 
+### Live chat context (T-072, mockup approved by the owner 2026-12-12)
+The context panel of an open chat holds one Disclosure row per subject, each showing a one-line summary when closed: Context (window used); Working or Idle (current step, last three steps, plan with a progress Meter that never turns warning); Files changed (the folder's uncommitted files with A/M/D badges and +/− counts, the file being edited marked with a live dot, Review changes); This chat (cost, tokens and agent-busy time as small stat tiles, tokens per turn as bars with the running turn in accent, input/output/cache and RAM rows, one row per model used); Project (folder, branch, uncommitted count, instruction files found); Team (the job started from the chat, its agents with status dots, Open job). This replaces the static Project and Team rows.
+
 ## Components
 Reference CSS: [brand/components.css](brand/components.css). Each has a live preview and guidelines in the design system shared with the owner for T-021. In `src/` they become shared React components in `src/ui/` (follow-up), replacing the per-file class strings.
 - **Button**: primary (one per region: Run job, Send, Merge), secondary (default), ghost (rows, toolbars), danger (Stop job, Delete worktree); 32px, 28px small; icon-only buttons are square with an `aria-label`. Busy state swaps the icon for a spinner and the label for "Merging…". Never a blue fill: blue means running.

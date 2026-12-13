@@ -11,6 +11,7 @@ import {
   type LocalSourceId,
   type ModelFamily,
   type PermissionMode,
+  type PlanTask,
   type SwitchCarry,
   type SwitchTarget,
   type Transcript,
@@ -112,6 +113,7 @@ export default function ChatView({
   onJobStarted,
   onPickedLocal,
   onChatContextChange,
+  onTasksChange,
   settingsVersion = 0,
   onChangeApprovalTimeout,
 }: {
@@ -128,6 +130,8 @@ export default function ChatView({
   onPickedLocal?: (local: { source: LocalSourceId; model: string } | null) => void;
   /** Live context window breakdown & actions for the active chat, shown in ContextPanel (T-046). */
   onChatContextChange?: (state: ChatContextPanelState | null) => void;
+  /** The task list the chat shows, for the context panel's Plan (T-072). */
+  onTasksChange?: (tasks: PlanTask[] | null) => void;
   /** Incremented by App when Settings closes so ChatView reloads switching/quota settings. */
   settingsVersion?: number;
   /** Opens Settings on the approval timeout (the timed-out line's "Change timeout", T-065). */
@@ -846,6 +850,12 @@ export default function ChatView({
   const transcriptTasks = transcript?.tasks?.some((t) => t.status !== "completed") ? transcript.tasks : undefined;
   const taskSource = live.tasks === undefined ? transcriptTasks : live.tasks;
   const shownTasks = taskSource && taskSource.length > 0 ? taskSource : null;
+  const onTasksRef = useRef(onTasksChange);
+  onTasksRef.current = onTasksChange;
+  useEffect(() => {
+    onTasksRef.current?.(shownTasks);
+  }, [shownTasks]);
+  useEffect(() => () => onTasksRef.current?.(null), []);
   const quotaErrorText = lastLive?.kind === "failed" && isQuotaError(lastLive.error) ? lastLive.error : null;
   const inferredModelForQuota = activeModel || (activeModelLabel.toLowerCase().includes("claude") ? "claude" : "");
   const activeQuota = chat && !activeSource ? quotaForTarget(quotas, chat.tool, inferredModelForQuota, null) : null;

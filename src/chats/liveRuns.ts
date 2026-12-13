@@ -25,9 +25,9 @@ export type LiveItem =
   | { kind: "user"; text: string }
   | { kind: "text"; text: string }
   | { kind: "thinking"; text: string; startedAt: number; endedAt: number | null }
-  | { kind: "tool"; tool: string; detail: string }
+  | { kind: "tool"; tool: string; detail: string; at?: number }
   | { kind: "refused"; tool: string; detail: string }
-  | { kind: "worked"; seconds: number; summary: string; peakMb?: number }
+  | { kind: "worked"; seconds: number; summary: string; peakMb?: number; at?: number }
   | { kind: "stopped" }
   | { kind: "failed"; error: string };
 
@@ -121,7 +121,7 @@ function apply(key: string, ev: ProviderEvent) {
         return { ...c, items };
       }
       case "tool_use":
-        return { ...c, items: [...items, { kind: "tool", tool: ev.tool, detail: ev.detail }] };
+        return { ...c, items: [...items, { kind: "tool", tool: ev.tool, detail: ev.detail, at: Date.now() }] };
       case "refused":
         return { ...c, items: [...items, { kind: "refused", tool: ev.tool, detail: ev.detail }] };
       case "tasks":
@@ -135,7 +135,7 @@ function apply(key: string, ev: ProviderEvent) {
         const summary = summarizeSteps(items);
         // T-063: with the highest RAM its processes used, when it had any.
         const peakMb = run?.id ? (chatPeakMb(run.id) ?? undefined) : undefined;
-        if (run && (summary || seconds >= 5)) items.push({ kind: "worked", seconds, summary, peakMb });
+        if (run && (summary || seconds >= 5)) items.push({ kind: "worked", seconds, summary, peakMb, at: Date.now() });
         return { ...c, items, run: null, doneCount: c.doneCount + 1 };
       }
       case "failed":

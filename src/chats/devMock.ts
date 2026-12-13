@@ -427,6 +427,45 @@ export const getChatContext = (tool: ChatTool, id: string) => {
   );
 };
 
+/** Sample totals for the context panel (T-072): nine turns, a model switch to a local model. */
+export const getChatStats = (tool: ChatTool, _id: string) => {
+  const tokens = [18_400, 22_100, 41_000, 36_300, 52_800, 47_200, 63_900, 58_100, 71_400];
+  const start = Date.now() - 40 * 60_000;
+  return pause(
+    {
+      turns: tokens.map((t, i) => ({ tokens: t, startedMs: start + i * 240_000, busyMs: 60_000 + i * 15_000 })),
+      turnCount: tokens.length,
+      inputTokens: 380_400,
+      outputTokens: 32_100,
+      cacheReadTokens: 290_700,
+      costUsd: tool === "hub" ? null : 0.84,
+      busyMs: 18 * 60_000,
+      models: [
+        {
+          tool: "claudeCode" as const,
+          source: "anthropicApi",
+          model: "claude-opus-5-5",
+          turns: 7,
+          tokens: 352_000,
+          costUsd: 0.84,
+          billing: "api" as const,
+        },
+        {
+          tool: "claudeCode" as const,
+          source: "ollama",
+          model: "qwen4-coder:30b",
+          turns: 2,
+          tokens: 60_500,
+          costUsd: null,
+          billing: "local" as const,
+        },
+      ],
+      complete: true,
+    },
+    80,
+  );
+};
+
 export const refreshChatHandoff = (tool: ChatTool, id: string): Promise<HandoffInfo> =>
   pause(buildMockHandoff(tool, id, null), 120);
 

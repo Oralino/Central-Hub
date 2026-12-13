@@ -2,7 +2,8 @@ import { lazy, Suspense, useEffect, useRef, useState, type CSSProperties } from 
 import Sidebar, { type View } from "./components/Sidebar";
 import { useSidebarWidth } from "./components/SidebarResizer";
 import ChatView from "./components/ChatView";
-import ContextPanel, { ChatContext } from "./components/ContextPanel";
+import ContextPanel from "./components/ContextPanel";
+import { ChatLivePanel } from "./components/ChatLivePanel";
 import { ON_THIS_PC, ThisComputerCard, type LocalModel } from "./components/ThisComputerCard";
 import { ChatContextCard, type ChatContextPanelState } from "./components/ChatContextCard";
 import { StrataLoadHost } from "./strata/StrataLoadHost";
@@ -21,7 +22,7 @@ import { api as settingsApi } from "./settings/client";
 import { applyTheme } from "./theme";
 import ThemeBackground from "./components/ThemeBackground";
 import type { AppSettings, CustomTheme } from "./settings/api";
-import type { ChatSummary } from "./chats/api";
+import type { ChatSummary, PlanTask } from "./chats/api";
 import { useUpdater } from "./updater/useUpdater";
 import { ConfirmDialog } from "./ui";
 import { useBrowserOpenRequests } from "./artifacts/browserEvents";
@@ -75,6 +76,7 @@ export default function App() {
   const [pickedLocal, setPickedLocal] = useState<LocalModel | null>(null);
   // T-046: live chat context card state reported by ChatView.
   const [chatContext, setChatContext] = useState<ChatContextPanelState | null>(null);
+  const [chatTasks, setChatTasks] = useState<PlanTask[] | null>(null);
   // A new chat (T-011) starts in the folder of the chat the owner was last in.
   const [lastFolder, setLastFolder] = useState<string | null>(null);
   const [runningJobsCount, setRunningJobsCount] = useState(0);
@@ -249,6 +251,7 @@ export default function App() {
               onOpenJob={openJob}
               onPickedLocal={setPickedLocal}
               onChatContextChange={setChatContext}
+              onTasksChange={setChatTasks}
               settingsVersion={settingsVersion}
               onChangeApprovalTimeout={() => {
                 setSettingsFocus("approvalTimeout");
@@ -266,7 +269,7 @@ export default function App() {
                 <div className="flex flex-col gap-2 empty:hidden">
                   {thisPcModel && <ThisComputerCard local={thisPcModel} />}
                   {chat && chatContext && <ChatContextCard {...chatContext} />}
-                  {chat && <ChatContext />}
+                  {chat && <ChatLivePanel chat={chat} jobs={jobs} tasks={chatTasks} onOpenJob={openJob} />}
                 </div>
                 {!chat && (
                   <HomeSidePanel
