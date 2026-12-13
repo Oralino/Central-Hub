@@ -16,6 +16,8 @@ pub enum TaskStatus {
     Review,
     Done,
     Failed,
+    /// Waiting for the owner (T-090); see `Task::blocked` for why.
+    Blocked,
 }
 
 /// Lifecycle state of a build job.
@@ -24,6 +26,8 @@ pub enum TaskStatus {
 pub enum JobStatus {
     Pending,
     Running,
+    /// Waiting for the owner (T-090); not terminal. See `Job::blocked` for why.
+    Blocked,
     Completed,
     Failed,
     Cancelled,
@@ -33,6 +37,30 @@ impl JobStatus {
     pub fn is_terminal(self) -> bool {
         matches!(self, Self::Completed | Self::Failed | Self::Cancelled)
     }
+}
+
+/// Why a job or task needs the owner (T-090).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum BlockKind {
+    /// An "Ask every time" request waits for an answer (T-065).
+    Approval,
+    /// The orchestrator reported a failure it cannot get past (`report_blocked`).
+    Stuck,
+    /// A task used up its review rounds and the owner has to decide.
+    ReviewCap,
+    Other,
+}
+
+/// What a blocked job or task waits for, shown with the Blocked badge and in "Needs you".
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Blocked {
+    pub kind: BlockKind,
+    /// One short line for the owner; never holds a secret.
+    pub reason: String,
+    /// UNIX seconds when it became blocked.
+    pub since: u64,
 }
 
 /// Runtime state of one worker agent inside a build job.
@@ -119,6 +147,9 @@ pub struct Task {
     pub review_note: Option<String>,
     pub merged_commit: Option<String>,
     pub usage: Usage,
+    /// Set while `status` is `Blocked`; old snapshots don't have it.
+    #[serde(default)]
+    pub blocked: Option<Blocked>,
     pub created_at: u64,
     pub updated_at: u64,
 }
@@ -154,6 +185,10 @@ pub struct Job {
     pub summary: Option<String>,
     pub error: Option<String>,
     pub chat_id: Option<String>,
+    /// Set while `status` is `Blocked`: the oldest thing the job waits for. Old snapshots
+    /// don't have it.
+    #[serde(default)]
+    pub blocked: Option<Blocked>,
     pub created_at: u64,
     pub updated_at: u64,
 }
@@ -170,6 +205,7 @@ pub enum JobEvent {
         job_branch: String,
         summary: Option<String>,
         error: Option<String>,
+        blocked: Option<Blocked>,
     },
     TaskUpdated {
         #[serde(rename = "jobId")]

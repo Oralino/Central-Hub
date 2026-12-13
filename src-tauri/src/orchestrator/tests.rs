@@ -7,7 +7,9 @@ use tempfile::TempDir;
 
 use super::driver::{OrchestratorBackend, OrchestratorContext, OrchestratorLauncher};
 use super::engine::{EventSink, OrchestratorState, WorkerContext, WorkerLauncher};
-use super::model::{AgentStatus, JobEvent, JobStatus, StartJobRequest, TaskStatus, WorkerSpec};
+use super::model::{
+    AgentStatus, BlockKind, JobEvent, JobStatus, StartJobRequest, TaskStatus, WorkerSpec,
+};
 use super::tools::{execute_hub_tool, hub_tool_definitions};
 use crate::extensions::model::Tool;
 use crate::extensions::roots::Roots;
@@ -803,6 +805,7 @@ fn hub_tool_definitions_and_event_serialization_contract() {
             "task_status",
             "review_result",
             "merge_task",
+            "report_blocked",
             "finish_job"
         ]
     );
@@ -1103,7 +1106,7 @@ impl RawModel for ScriptedOrchestratorModel {
         messages: &[HarnessMessage],
         tools: &[ToolDefinition],
     ) -> Result<ModelStep, String> {
-        assert_eq!(tools.len(), 6);
+        assert_eq!(tools.len(), 7);
         let step = self.turns.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let step_usage = Some(Usage {
             input_tokens: 100,
@@ -1560,4 +1563,438 @@ fn raw_model_orchestrator_returning_final_without_finish_job_still_finalizes() {
         done.summary.as_deref(),
         Some("Done without calling finish_job.")
     );
+}
+
+// ---- Blocked state (T-090) ----
+
+/// A worker that stays alive until the test lets it finish or the job cancels it.
+struct HoldLauncher {
+    held: Arc<Mutex<Option<std::sync::mpsc::Sender<ProviderEvent>>>>,
+}
+
+impl WorkerLauncher for HoldLauncher {
+    fn launch(&self, _ctx: WorkerContext) -> Result<RunningTask, String> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        *self.held.lock().unwrap() = Some(tx);
+        let held = Arc::clone(&self.held);
+        Ok(RunningTask::new(
+            rx,
+            Box::new(move || {
+                held.lock().unwrap().take();
+            }),
+        ))
+    }
+}
+
+struct HeldJob {
+    state: OrchestratorState,
+    job_id: String,
+    task_id: String,
+    events: Arc<Mutex<Vec<JobEvent>>>,
+    held: Arc<Mutex<Option<std::sync::mpsc::Sender<ProviderEvent>>>>,
+}
+
+impl HeldJob {
+    fn job(&self) -> super::model::Job {
+        self.state.get_job(&self.job_id).unwrap()
+    }
+
+    fn task_status(&self) -> TaskStatus {
+        self.job().tasks[0].status
+    }
+
+    /// How many `JobUpdated` and `TaskUpdated` events were sent so far.
+    fn update_events(&self) -> usize {
+        self.events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|e| {
+                matches!(
+                    e,
+                    JobEvent::JobUpdated { .. } | JobEvent::TaskUpdated { .. }
+                )
+            })
+            .count()
+    }
+
+    /// The saved snapshot of the job, as the next start would read it.
+    fn saved(&self, tmp: &TempDir) -> super::model::Job {
+        let path = tmp
+            .path()
+            .join("data")
+            .join("jobs")
+            .join(format!("{}.json", self.job_id));
+        serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+    }
+}
+
+/// A job with one worker whose task is running and stays running.
+fn held_job(tmp: &TempDir, repo: &std::path::Path) -> HeldJob {
+    let state = make_state(tmp);
+    let held = Arc::new(Mutex::new(None));
+    state.register_launcher(
+        "hold",
+        Arc::new(HoldLauncher {
+            held: Arc::clone(&held),
+        }),
+    );
+    let (sink, events) = collect_sink();
+    let job = state
+        .create_job(
+            StartJobRequest {
+                title: Some("Held".into()),
+                goal: "Hold a worker".into(),
+                repo_path: repo.to_string_lossy().into_owned(),
+                roster_name: None,
+                orchestrator_provider: None,
+                orchestrator_model: None,
+                orchestrator_effort: None,
+                workers: vec![WorkerSpec {
+                    id: "w1".into(),
+                    role: "Builder".into(),
+                    provider: "hold".into(),
+                    model: "m1".into(),
+                    effort: None,
+                    harness: None,
+                    tool: None,
+                }],
+                auto_run: Some(false),
+                chat_id: None,
+            },
+            sink,
+        )
+        .unwrap();
+    let task = execute_hub_tool(
+        &state,
+        &job.id,
+        "assign_task",
+        json!({ "title": "Task", "description": "Do it", "agentId": "w1" }),
+    )
+    .unwrap();
+    HeldJob {
+        state,
+        job_id: job.id,
+        task_id: task["id"].as_str().unwrap().to_string(),
+        events,
+        held,
+    }
+}
+
+#[test]
+fn set_and_clear_blocked_move_the_task_and_job_send_events_and_persist() {
+    let (tmp, repo) = init_temp_repo();
+    let h = held_job(&tmp, &repo);
+    assert_eq!(h.task_status(), TaskStatus::Running);
+
+    h.state
+        .set_blocked(
+            &h.job_id,
+            Some(&h.task_id),
+            BlockKind::Stuck,
+            "Needs a decision",
+        )
+        .unwrap();
+    let job = h.job();
+    assert_eq!(job.status, JobStatus::Blocked);
+    assert_eq!(job.tasks[0].status, TaskStatus::Blocked);
+    let why = job.blocked.as_ref().unwrap();
+    assert_eq!(
+        (why.kind, why.reason.as_str()),
+        (BlockKind::Stuck, "Needs a decision")
+    );
+    assert_eq!(job.tasks[0].blocked.as_ref(), Some(why));
+    // The events carry the new state, and the snapshot on disk has it.
+    let events = h.events.lock().unwrap().clone();
+    assert!(events.iter().any(|e| matches!(e,
+        JobEvent::TaskUpdated { task, .. } if task.status == TaskStatus::Blocked && task.blocked.is_some())));
+    assert!(events.iter().any(|e| matches!(e,
+        JobEvent::JobUpdated { status: JobStatus::Blocked, blocked: Some(b), .. } if b.reason == "Needs a decision")));
+    assert_eq!(h.saved(&tmp), job);
+    assert_eq!(h.state.active_job_count(), 1);
+
+    // Setting the same block again changes nothing and sends nothing.
+    let sent = h.update_events();
+    h.state
+        .set_blocked(
+            &h.job_id,
+            Some(&h.task_id),
+            BlockKind::Stuck,
+            "Needs a decision",
+        )
+        .unwrap();
+    assert_eq!(h.update_events(), sent);
+    assert_eq!(h.job(), job);
+
+    // Clearing goes back to running, also twice.
+    h.state.clear_blocked(&h.job_id, Some(&h.task_id)).unwrap();
+    let job = h.job();
+    assert_eq!(job.status, JobStatus::Running);
+    assert_eq!(job.tasks[0].status, TaskStatus::Running);
+    assert!(job.blocked.is_none() && job.tasks[0].blocked.is_none());
+    assert_eq!(h.saved(&tmp), job);
+    let sent = h.update_events();
+    h.state.clear_blocked(&h.job_id, Some(&h.task_id)).unwrap();
+    assert_eq!(h.update_events(), sent);
+
+    // A block on the job itself works too, and a task that does not exist is an error.
+    h.state
+        .set_blocked(
+            &h.job_id,
+            None,
+            BlockKind::ReviewCap,
+            "3 review rounds used",
+        )
+        .unwrap();
+    assert_eq!(h.job().status, JobStatus::Blocked);
+    assert_eq!(h.task_status(), TaskStatus::Running);
+    h.state.clear_blocked(&h.job_id, None).unwrap();
+    assert_eq!(h.job().status, JobStatus::Running);
+    assert!(
+        h.state
+            .set_blocked(&h.job_id, Some("task-99"), BlockKind::Other, "x")
+            .is_err()
+    );
+
+    h.state.cancel_job(&h.job_id).unwrap();
+}
+
+#[test]
+fn a_finished_job_is_never_blocked_and_cancelling_lifts_a_block() {
+    let (tmp, repo) = init_temp_repo();
+    let h = held_job(&tmp, &repo);
+    h.state
+        .set_blocked(&h.job_id, Some(&h.task_id), BlockKind::Other, "Waiting")
+        .unwrap();
+    let cancelled = h.state.cancel_job(&h.job_id).unwrap();
+    assert_eq!(cancelled.status, JobStatus::Cancelled);
+    assert!(cancelled.blocked.is_none());
+    assert!(
+        cancelled
+            .tasks
+            .iter()
+            .all(|t| t.blocked.is_none() && t.status == TaskStatus::Failed)
+    );
+
+    let sent = h.update_events();
+    h.state
+        .set_blocked(&h.job_id, Some(&h.task_id), BlockKind::Other, "Too late")
+        .unwrap();
+    h.state
+        .set_blocked(&h.job_id, None, BlockKind::Other, "Too late")
+        .unwrap();
+    assert_eq!(h.job().status, JobStatus::Cancelled);
+    assert!(h.job().blocked.is_none());
+    assert_eq!(h.update_events(), sent);
+}
+
+#[test]
+fn a_worker_that_finishes_while_blocked_ends_the_block() {
+    let (tmp, repo) = init_temp_repo();
+    let h = held_job(&tmp, &repo);
+    h.state
+        .set_blocked(&h.job_id, Some(&h.task_id), BlockKind::Stuck, "Stuck")
+        .unwrap();
+    let tx = h.held.lock().unwrap().take().unwrap();
+    tx.send(ProviderEvent::Done {
+        response: "done".into(),
+    })
+    .unwrap();
+    drop(tx);
+    assert!(
+        h.state
+            .wait_for_job_idle(&h.job_id, Duration::from_secs(5))
+            .unwrap()
+    );
+    let job = h.job();
+    assert_eq!(job.tasks[0].status, TaskStatus::Review);
+    assert!(job.tasks[0].blocked.is_none());
+    assert_eq!(job.status, JobStatus::Running);
+    assert!(job.blocked.is_none());
+    h.state.cancel_job(&h.job_id).unwrap();
+}
+
+#[test]
+fn report_blocked_blocks_the_task_as_stuck_and_needs_a_known_task() {
+    let (tmp, repo) = init_temp_repo();
+    let h = held_job(&tmp, &repo);
+    let out = execute_hub_tool(
+        &h.state,
+        &h.job_id,
+        "report_blocked",
+        json!({ "taskId": h.task_id, "reason": "The build fails\non a missing key sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789" }),
+    )
+    .unwrap();
+    assert_eq!(out["blocked"], json!(true));
+    let job = h.job();
+    assert_eq!(job.status, JobStatus::Blocked);
+    let why = job.tasks[0].blocked.as_ref().unwrap();
+    assert_eq!(why.kind, BlockKind::Stuck);
+    assert!(why.reason.starts_with("The build fails on a missing key"));
+    assert!(!why.reason.contains("abcdefghijklmnop"));
+    assert!(h.events.lock().unwrap().iter().any(|e| matches!(e,
+        JobEvent::HubToolCalled { tool, .. } if tool == "report_blocked")));
+
+    for bad in [
+        json!({ "taskId": "task-99", "reason": "x" }),
+        json!({ "taskId": h.task_id, "reason": "  " }),
+        json!({ "taskId": h.task_id }),
+    ] {
+        assert!(execute_hub_tool(&h.state, &h.job_id, "report_blocked", bad).is_err());
+    }
+    h.state.cancel_job(&h.job_id).unwrap();
+}
+
+#[test]
+fn a_pending_worker_approval_blocks_the_job_until_it_is_answered() {
+    use crate::approvals::{Answer, ApprovalSource, Broker, Timeouts};
+    let (tmp, repo) = init_temp_repo();
+    let h = held_job(&tmp, &repo);
+
+    let state = h.state.clone();
+    let broker = Broker::new(
+        Arc::new(move |event| super::blocked::sync_with_approval(&state, &event)),
+        Arc::new(|| Timeouts::from_minutes(Some(10))),
+    );
+    let session = broker
+        .open_session(
+            ApprovalSource::Job {
+                job_id: h.job_id.clone(),
+                task_id: h.task_id.clone(),
+                agent_id: "w1".into(),
+                role: "Builder".into(),
+                provider: "claudeCode".into(),
+                model: "sonnet".into(),
+            },
+            repo.clone(),
+        )
+        .unwrap();
+
+    let first = broker.request(
+        &session.id,
+        "Bash",
+        json!({ "command": "git push origin main" }),
+    );
+    let second = broker.request(
+        &session.id,
+        "Write",
+        json!({ "file_path": "src/a.rs", "content": "x" }),
+    );
+    let job = h.job();
+    assert_eq!(job.status, JobStatus::Blocked);
+    assert_eq!(job.tasks[0].status, TaskStatus::Blocked);
+    let why = job.tasks[0].blocked.as_ref().unwrap();
+    assert_eq!(why.kind, BlockKind::Approval);
+    assert!(
+        why.reason.contains("Wants to change a file"),
+        "{}",
+        why.reason
+    );
+    assert_eq!(h.saved(&tmp).status, JobStatus::Blocked);
+    // `wait_for_task` keeps waiting for a task held by an approval.
+    assert!(
+        h.state
+            .wait_for_task(&h.job_id, &h.task_id, Duration::from_millis(150))
+            .is_err()
+    );
+
+    // One answer is not enough while the other request waits.
+    let pending = broker.pending();
+    assert_eq!(pending.len(), 2);
+    broker.answer(&pending[1].id, Answer::AllowOnce).unwrap();
+    let job = h.job();
+    assert_eq!(job.status, JobStatus::Blocked);
+    assert!(
+        job.tasks[0]
+            .blocked
+            .as_ref()
+            .unwrap()
+            .reason
+            .contains("run a command")
+    );
+    broker
+        .answer(&pending[0].id, Answer::Deny { reason: None })
+        .unwrap();
+    let job = h.job();
+    assert_eq!(job.status, JobStatus::Running);
+    assert_eq!(job.tasks[0].status, TaskStatus::Running);
+    assert!(job.blocked.is_none());
+
+    // A request the run drops (Stop, end of run) lifts the block as well.
+    let third = broker.request(&session.id, "Bash", json!({ "command": "ls" }));
+    assert_eq!(h.job().status, JobStatus::Blocked);
+    broker.cancel_session(&session.id);
+    assert_eq!(h.job().status, JobStatus::Running);
+    drop((first, second, third));
+    h.state.cancel_job(&h.job_id).unwrap();
+}
+
+#[test]
+fn a_chat_approval_blocks_no_job() {
+    use crate::approvals::{ApprovalSource, Broker, Timeouts};
+    let (tmp, repo) = init_temp_repo();
+    let h = held_job(&tmp, &repo);
+    let state = h.state.clone();
+    let broker = Broker::new(
+        Arc::new(move |event| super::blocked::sync_with_approval(&state, &event)),
+        Arc::new(|| Timeouts::from_minutes(Some(10))),
+    );
+    let session = broker
+        .open_session(
+            ApprovalSource::Chat {
+                chat_id: Some("c1".into()),
+                model: None,
+            },
+            repo.clone(),
+        )
+        .unwrap();
+    let waiter = broker.request(&session.id, "Bash", json!({ "command": "ls" }));
+    assert_eq!(broker.pending().len(), 1);
+    assert_eq!(h.job().status, JobStatus::Running);
+    drop(waiter);
+    h.state.cancel_job(&h.job_id).unwrap();
+}
+
+#[test]
+fn a_blocked_job_comes_back_blocked_after_a_restart_and_can_be_cancelled() {
+    let (tmp, repo) = init_temp_repo();
+    let h = held_job(&tmp, &repo);
+    h.state
+        .set_blocked(
+            &h.job_id,
+            Some(&h.task_id),
+            BlockKind::Stuck,
+            "Needs a decision",
+        )
+        .unwrap();
+    let job_id = h.job_id.clone();
+    // The hub closes: nothing is cancelled. The test keeps the worker's channel open so the
+    // old session's worker thread does not rewrite the snapshot behind the new one's back.
+    let HeldJob { state, held, .. } = h;
+    drop(state);
+
+    let reopened = make_state(&tmp);
+    let back = reopened.get_job(&job_id).unwrap();
+    assert_eq!(back.status, JobStatus::Blocked);
+    let why = back.blocked.as_ref().unwrap();
+    assert!(why.reason.starts_with("Needs a decision"));
+    assert!(why.reason.ends_with(super::history::BLOCKED_RESTART_NOTE));
+    assert_eq!(back.tasks[0].status, TaskStatus::Blocked);
+    assert!(
+        back.agents
+            .iter()
+            .all(|a| a.status == AgentStatus::Cancelled)
+    );
+    assert_eq!(reopened.list_jobs().len(), 1);
+
+    // The owner cancels it: it ends, keeps nothing blocked, and stays that way next start.
+    let cancelled = reopened.cancel_job(&job_id).unwrap();
+    assert_eq!(cancelled.status, JobStatus::Cancelled);
+    assert!(cancelled.blocked.is_none());
+    assert_eq!(cancelled.tasks[0].status, TaskStatus::Failed);
+    drop(reopened);
+    let again = make_state(&tmp).get_job(&job_id).unwrap();
+    assert_eq!(again.status, JobStatus::Cancelled);
+    assert!(again.blocked.is_none());
+    drop(held);
 }
