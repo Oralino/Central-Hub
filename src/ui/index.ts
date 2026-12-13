@@ -45,6 +45,7 @@ export { Card } from "./Card";
 export { Disclosure } from "./Disclosure";
 export { FileCard } from "./FileCard";
 export { TableFrame, Td, Th } from "./TableFrame";
+export { Chart } from "./Chart";
 export { LedgerRow } from "./Inspector";
 export { ToastProvider, useToast, type ToastOptions } from "./Toast";
 export { LogoMark, Wordmark } from "./Logo";

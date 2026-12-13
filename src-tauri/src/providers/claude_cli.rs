@@ -179,7 +179,10 @@ questions and one-step changes.";
 const FILES_NUDGE: &str = "When you mention a file you made, changed or want the user to open, \
 write its path relative to the working folder in backticks on its own, for example \
 `src/billing/webhooks.ts`, or `src/billing/webhooks.ts:12` for a line. Do not wrap paths in \
-links, and do not use paths outside the working folder.";
+links, and do not use paths outside the working folder. To show numbers as a chart, write a \
+fenced code block whose language is `chart` holding one line of JSON, for example \
+{\"type\":\"bar\",\"title\":\"Failures\",\"labels\":[\"Mon\",\"Tue\"],\"series\":[{\"name\":\"Failed\",\"values\":[3,5]}]} \
+(type is bar, line or pie).";
 
 /// Fast mode for Claude Code runs (T-089): the owner's switch in the model menu, kept here so
 /// every run the hub starts reads it. Sent as the `fastMode` setting in the run's own

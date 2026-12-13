@@ -6,11 +6,12 @@
 - **GitHub Issue:** -
 
 ## Summary
-The chat upgrade is sent in five parts, in this order, each its own pull request on this ticket: 1 settings and controls, 2 reading and approvals, 3 files, 4 composer, 5 charts. This is part 4 of 5 and holds parts 1 to 4. What each part is: 
+The chat upgrade is sent in five parts, in this order, each its own pull request on this ticket: 1 settings and controls, 2 reading and approvals, 3 files, 4 composer, 5 charts. This is part 5 of 5 and holds parts 1 to 5. What each part is: 
 1. Settings and controls: Appearance (Themes with the Background under a custom theme, and Text: size, fonts, colour, brightness, spacing, width), the model menu with Claude and Local tabs, the usage chip, the folder menu, and Copy and Run on code blocks.
 2. Reading and approvals: find in chat, chat search, the Quote bar and the image viewer, and permission, plan and question requests as cards in the chat (Accept edits asks about what the CLI would ask).
 3. Files: file cards, file name chips with a menu, a viewer for each file type, wrapping tables, and the back end that decides what may be opened.
 4. Composer: attachments, slash commands including /clear, @ files, drafts and voice.
+5. Charts: bar, line and pie charts from a chart block, in six colours.
 Each section below is the record of one piece of work: what was decided, what changed, what was checked against the real tools, and screenshots in `shots/T-089/`. Mockups (approved) are in `brain/design/mockups/`.
 
 ## Composer: attachments, working slash commands, @ files, drafts and voice
@@ -121,6 +122,9 @@ Screenshots in `brain/work/tickets/shots/T-089/` (dev mock, port 5203).
 
 #### 3. Tables
 `c-tables.png`: long words, a Windows path, an empty cell, right-aligned counts, and a 12-column table scrolling inside its frame. Copy table and Download CSV buttons. `tests/files/tables.test.ts`: quoting, CRLF, BOM, empty cells, ragged rows, 60 columns, long words and paths, numeric column detection.
+
+#### 4. Charts
+`d-chart-bar.png`, `d-chart-line.png`, `d-chart-pie.png`, `d-chart-invalid.png`, `d-chart-copied.png` (what Copy image puts on the clipboard, read back in the browser). `tests/files/charts.test.ts`: parsing and every fallback, axis scales, label thinning, pie geometry.
 
 #### Checks
 See the report: typecheck, lint, format:check, build, `npm test`, cargo fmt, clippy, test.
@@ -234,3 +238,6 @@ Dark theme, from the browser preview with sample data.
 - Part 3: `shots/T-089/chip-menu-missing.png`, A file name that is not in the folder
 - Part 4: `shots/T-089/chat-cleared.png`, The chat after /clear
 - Part 4: `shots/T-089/clear-dialog.png`, /clear asks first
+- Part 5: `shots/T-089/chart-bar.png`, Bar chart
+- Part 5: `shots/T-089/chart-line.png`, Line chart
+- Part 5: `shots/T-089/chart-pie.png`, Pie chart in the six colours

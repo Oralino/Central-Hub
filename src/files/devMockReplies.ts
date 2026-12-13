@@ -1,5 +1,6 @@
-// Sample replies for the dev mock chats (T-089): file cards in every shape, and an awkward table.
-// Sample data only (invoice-api).
+// Sample replies for the dev mock chats (T-089): file cards in every shape, an awkward table and
+// charts. Sample data only (invoice-api).
+const FENCE = "```";
 
 export const FILES_DEMO_MESSAGES = [
   { role: "user" as const, text: "Fix the signature check and show me the result." },
@@ -47,6 +48,26 @@ export const FILES_DEMO_MESSAGES = [
       `| ${Array.from({ length: 12 }, (_, i) => `col ${i + 1}`).join(" | ")} |`,
       `|${Array.from({ length: 12 }, () => "---").join("|")}|`,
       `| ${Array.from({ length: 12 }, (_, i) => `value ${i + 1} with some words`).join(" | ")} |`,
+      "",
+      "Failures per day this week:",
+      "",
+      FENCE + "chart",
+      '{"type":"bar","title":"Failed webhooks per day","subtitle":"Last 7 days","labels":["Mon","Tue","Wed","Thu","Fri","Sat","Sun"],"series":[{"name":"Failed","values":[312,230,460,511,180,104,61]}]}',
+      FENCE,
+      "",
+      FENCE + "chart",
+      '{"type":"line","title":"Delivered and failed per hour","labels":["00","03","06","09","12","15","18","21"],"series":[{"name":"Delivered","values":[820,610,540,1400,2200,2100,1700,1100]},{"name":"Failed","values":[12,9,30,88,140,120,64,22]}]}',
+      FENCE,
+      "",
+      FENCE + "chart",
+      '{"type":"pie","title":"Failures by cause","data":[{"label":"Bad signature","value":1204},{"label":"Timeout","value":318},{"label":"Unknown event","value":41},{"label":"Other","value":17}]}',
+      FENCE,
+      "",
+      "And one with broken data:",
+      "",
+      FENCE + "chart",
+      '{"type":"bar","labels":["Mon","Tue","Wed"],"series":[{"name":"Failed","values":[312,"lots",460]}]}',
+      FENCE,
       "",
       "Names in a sentence: the fix is in `src/billing/webhooks.ts:12`, the old `ChatView.tsx` is gone, and the report is `out/report.pdf`.",
     ].join("\n"),

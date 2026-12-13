@@ -653,6 +653,19 @@ Not a `src/ui` primitive: `src/components/ThemeBackground.tsx`, rendered once in
 
 ## Charts
 
+### Chart
+
+`src/ui/Chart.tsx` (T-089, scene 4, `d.png`). Bar, line and pie charts from a fenced ```chart block, drawn as SVG in six soft chart colours (`--chart-1` to `--chart-6`: teal, violet, sand, rose, moss, slate; a deeper set in light themes), used in order for series and pie slices. They keep clear of blue (running) and green, amber and red (status). Mockup: `brain/design/mockups/chart-colours-proposal.html`.
+
+- Block format (`src/files/charts.ts`): JSON with `type` (`bar`, `line`, `pie`), optional `title`, `subtitle`, `unit`, and either `labels` plus `series: [{name, values}]` or `data: [{label, value}]`. Up to 60 points and 6 series (a pie takes one).
+- Single-series bars show their value above each bar when it fits and no y-axis; otherwise one y-axis with 3 to 6 round ticks. Category labels are thinned and cut with an ellipsis so none overlap; the full label is in the tooltip. A pie lists its slices with value and percent beside it, so no label sits on the ring.
+- "Copy image" puts a 2x PNG on the clipboard; "Show data" opens the numbers in a TableFrame.
+- Invalid data (bad JSON, a non-number, mismatched lengths, a negative pie slice) draws no chart: a one-line note says why and the table it could read follows (or the block's text when it is not JSON).
+
+```ts
+type ChartProps = { spec: ChartSpec }
+```
+
 ### Sparkline
 
 ![Sparkline](components/img/Sparkline.png)

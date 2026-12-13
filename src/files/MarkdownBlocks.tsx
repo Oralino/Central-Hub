@@ -1,6 +1,7 @@
-// The table and code blocks of a Markdown reply (T-089), plugged into ui/Markdown.tsx. A table
+// The table and chart blocks of a Markdown reply (T-089), plugged into ui/Markdown.tsx. A table
 // is drawn in a TableFrame (wrapping cells, right-aligned numbers, sticky header, sideways scroll
-// inside its frame, Copy table and Download CSV).
+// inside its frame, Copy table and Download CSV). A ```chart fence becomes a Chart, or, when its
+// data is invalid, the table it could read and a short note.
 import {
   Children,
   cloneElement,
@@ -16,12 +17,15 @@ import {
   type ReactNode,
 } from "react";
 import { Button } from "../ui/Button";
+import { Callout } from "../ui/Callout";
 import { Menu, useMenuClose } from "../ui/Menu";
 import { useChatFolder } from "./folderContext";
 import { hasHiddenChars, SHELL_LANGS } from "./runnable";
+import { Chart } from "../ui/Chart";
 import { TableFrame, Td as UiTd, Th as UiTh } from "../ui/TableFrame";
 import { useToast } from "../ui/Toast";
 import { api } from "../artifacts/client";
+import { parseChart } from "./charts";
 import { columnCount, csvFileName, numericColumns, toCsv, toTsv } from "./tables";
 
 interface HastNode {
@@ -120,11 +124,13 @@ export function MdTd({ colIndex, style, children }: CellProps<"td">) {
 /** True while a reply is still arriving: its code may be half written, so Run stays hidden. */
 export const StreamingReply = createContext(false);
 
-/** A fenced block: a code box with Copy and (for shell code) Run. */
+/** A fenced block: a chart for ```chart, otherwise a code box with Copy and (for shell code) Run. */
 export function PreBlock({ children, plain }: { children?: ReactNode; plain: (children: ReactNode) => ReactNode }) {
   const only = Children.toArray(children)[0];
   if (isValidElement(only)) {
     const props = only.props as { className?: string; children?: ReactNode };
+    if (props.className === "language-chart")
+      return <ChartBlock source={String(props.children ?? "").trim()} plain={plain(children)} />;
     const lang = /^language-(.+)$/.exec(props.className ?? "")?.[1]?.toLowerCase() ?? "";
     const code = String(props.children ?? "").replace(/\n$/, "");
     if (code.trim())
@@ -228,6 +234,42 @@ function RunConfirm({ onRun }: { onRun: () => void }) {
           Run
         </Button>
       </div>
+    </div>
+  );
+}
+
+function ChartBlock({ source, plain }: { source: string; plain: ReactNode }) {
+  const parsed = useMemo(() => parseChart(source), [source]);
+  if (parsed.ok) return <Chart spec={parsed.spec} />;
+  return (
+    <div className="my-3 min-w-0 space-y-2 font-sans">
+      <Callout tone="info">{parsed.reason}</Callout>
+      {parsed.table ? (
+        <TableFrame>
+          <thead>
+            <tr>
+              {parsed.table[0].map((h, i) => (
+                <UiTh key={i} numeric={i > 0}>
+                  {h}
+                </UiTh>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {parsed.table.slice(1).map((r, ri) => (
+              <tr key={ri}>
+                {r.map((c, ci) => (
+                  <UiTd key={ci} numeric={ci > 0}>
+                    {c}
+                  </UiTd>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </TableFrame>
+      ) : (
+        plain
+      )}
     </div>
   );
 }
