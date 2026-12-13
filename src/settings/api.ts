@@ -81,6 +81,18 @@ export interface AppSettings {
   autoCheckUpdates: boolean;
   /** Minutes before an unanswered "Ask every time" request is denied (2, 10 or 30); null = never (T-065). */
   approvalTimeoutMinutes: number | null;
+  /** Which Windows notifications to show while the window is not focused (T-090). */
+  notifications: NotificationSettings;
+}
+
+/** Mirrors `NotificationSettings` in store/model.rs. All on by default. */
+export interface NotificationSettings {
+  /** A job or chat needs you (blocked, or waiting for an approval). */
+  blocked: boolean;
+  /** A job finished. */
+  finished: boolean;
+  /** A job failed. */
+  failed: boolean;
 }
 
 export interface ProviderStatus {

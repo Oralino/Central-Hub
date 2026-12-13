@@ -33,6 +33,7 @@ export function JobMetrics({
         sub={
           <>
             {buckets.running.length} running · {buckets.review.length} review · {buckets.queued.length} queued
+            {buckets.blocked.length > 0 && <span className="text-warning"> · {buckets.blocked.length} blocked</span>}
             {buckets.failed.length > 0 && <span className="text-danger"> · {buckets.failed.length} failed</span>}
           </>
         }

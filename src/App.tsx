@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import Sidebar, { type View } from "./components/Sidebar";
 import { useSidebarWidth } from "./components/SidebarResizer";
 import ChatView from "./components/ChatView";
@@ -26,6 +26,11 @@ import type { RosterPresetOption } from "./jobs/StartJobDialog";
 import { api as rosterApi } from "./roster/client";
 import { isOrchestratorAgent, type RosterPreset } from "./roster/api";
 import { api as chatsApi } from "./chats/client";
+import NeedsYouView from "./needsyou/NeedsYouView";
+import { api as needsYouApi } from "./needsyou/client";
+import type { NotifyTarget } from "./needsyou/api";
+import { blockedChatIds } from "./needsyou/display";
+import { useNeedsYou } from "./needsyou/useNeedsYou";
 import RosterView from "./roster/RosterView";
 import UsageView from "./usage/UsageView";
 import SettingsView, { type SettingsFocus, type SettingsSection } from "./settings/SettingsView";
@@ -45,6 +50,7 @@ import { KIND_ICON } from "./artifacts/kinds";
 const ArtifactPanel = lazy(() => import("./artifacts/ArtifactPanel"));
 const ArtifactHost = lazy(() => import("./artifacts/ArtifactPanel").then((m) => ({ default: m.ArtifactHost })));
 import { ApprovalHost } from "./approvals/ApprovalHost";
+import { useApprovals } from "./approvals/store";
 
 // Turns a saved roster into what the Start job dialog takes: the Assistant row becomes the
 // orchestrator, and a worker row with count N becomes N workers with their own ids.
@@ -124,10 +130,56 @@ export default function App() {
   }, [chat]);
 
   // Shows a job on the Jobs screen; `startedJob` lets it appear before the core lists it.
-  function openJob(jobId: string, startedJob?: Job) {
-    setJobFocus({ id: jobId, seq: ++jobFocusSeq.current, job: startedJob, focus: true });
+  function openJob(jobId: string, startedJob?: Job, taskId?: string) {
+    setJobFocus({ id: jobId, seq: ++jobFocusSeq.current, job: startedJob, focus: true, taskId });
     setView("jobs");
   }
+
+  // What waits for the owner (T-090): the "Needs you" screen, the sidebar count and the chats marked Blocked.
+  const needsYou = useNeedsYou();
+  const approvals = useApprovals();
+  const blockedChats = useMemo(
+    () => blockedChatIds(jobs, approvals.pending, needsYou.items),
+    [jobs, approvals.pending, needsYou.items],
+  );
+
+  // Jumps to the chat, job or task a "Needs you" row or a clicked toast is about.
+  function openTarget(target: NotifyTarget) {
+    if (target.kind === "job") openJob(target.jobId);
+    else if (target.kind === "task") openJob(target.jobId, undefined, target.taskId);
+    else {
+      setView("chat");
+      const wanted = target.chatId;
+      if (!wanted) return;
+      chatsApi
+        .listChats()
+        .then((index) => {
+          const all = [...index.loose, ...index.folders.flatMap((f) => f.tools.flatMap((t) => t.chats))];
+          const found = all.find((c) => c.id === wanted);
+          if (found) setChat(found);
+        })
+        .catch(() => {});
+    }
+  }
+  const openTargetRef = useRef(openTarget);
+  openTargetRef.current = openTarget;
+
+  // A clicked toast brings the window up (the core does that) and names what to open.
+  useEffect(() => {
+    let unlisten: (() => void) | null = null;
+    let disposed = false;
+    needsYouApi
+      .onNotifyOpen((target) => openTargetRef.current(target))
+      .then((fn) => {
+        if (disposed) fn();
+        else unlisten = fn;
+      })
+      .catch(() => {});
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, []);
 
   // The newest job started from the open chat, for the panel's Team row (T-084).
   const chatJob = chat
@@ -316,6 +368,8 @@ export default function App() {
             });
           }}
           runningJobsCount={runningJobsCount}
+          needsYouCount={needsYou.items.length}
+          blockedChatIds={blockedChats}
           width={sidebarWidth}
           onWidth={setSidebarWidth}
           settingsOpen={settingsSection !== null}
@@ -439,7 +493,9 @@ export default function App() {
               </ContextPanel>
             )}{" "}
           </>
-        ) : view === "jobs" ? null : view === "roster" ? (
+        ) : view === "jobs" ? null : view === "needsyou" ? (
+          <NeedsYouView items={needsYou.items} loading={needsYou.loading} error={needsYou.error} onOpen={openTarget} />
+        ) : view === "roster" ? (
           <RosterView />
         ) : view === "extensions" ? (
           <ExtensionsView />

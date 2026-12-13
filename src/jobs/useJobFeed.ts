@@ -199,6 +199,7 @@ export function useJobFeed(): JobFeed {
                         jobBranch: event.jobBranch,
                         summary: event.summary,
                         error: event.error,
+                        blocked: event.blocked ?? null,
                       }
                     : j,
                 ),

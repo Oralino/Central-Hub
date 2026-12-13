@@ -184,12 +184,15 @@ A 6px dot that tells an agent's or job's state at a glance; always next to its w
 | Failed | `ch-dot--failed` | `--danger` |
 | Idle | `ch-dot--idle` | hollow, `--text-muted` ring |
 | Queued | `ch-dot` | `--text-muted` |
+| Blocked (T-090) | the `pause` icon, 12px | `--warning` |
+
+Blocked means "needs the owner" (an approval waits, the orchestrator is stuck, a review cap was hit). It is the one state drawn as an icon rather than a dot, so it never reads as a plain warning dot, and it always comes with the word "Blocked" (Badge `tone="warning" dot="blocked"`, or `label`). It is never blue.
 
 These state colours are reserved: never use them for a provider, a chart series or decoration.
 
 #### Props
 ```ts
-type Status = "running" | "review" | "done" | "failed" | "idle" | "queued"
+type Status = "running" | "review" | "done" | "failed" | "idle" | "queued" | "blocked"
 type StatusDotProps = { status: Status; label?: string }  // label shown next to the dot unless the row already says it
 ```
 
