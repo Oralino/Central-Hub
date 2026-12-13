@@ -85,6 +85,95 @@ export interface AppSettings {
   notifications: NotificationSettings;
   /** GitHub account name per repository folder (a normalised path), for pull requests (T-091). Names only, no tokens. */
   githubAccounts: Record<string, string>;
+  /** Ordered rules that pick the agent, reviewer and QA agent for a task (T-093). */
+  routing: RoutingConfig;
+}
+
+/** Kind of work a task is; rules can match on it. Mirrors `TaskKind` in orchestrator/routing.rs. */
+export type TaskKind = "feature" | "bugfix" | "docs" | "test" | "refactor" | "chore";
+export const TASK_KINDS: TaskKind[] = ["feature", "bugfix", "docs", "test", "refactor", "chore"];
+
+/** What a rule looks at: every non-empty list must match, any entry inside a list is enough. */
+export interface RuleMatch {
+  kinds: TaskKind[];
+  roles: string[];
+  /** Case-insensitive substrings of the task title and description. */
+  keywords: string[];
+  /** Globs (`*`, `**`, `?`) against the paths a task touches. */
+  paths: string[];
+}
+
+export interface RoutingRule {
+  id: string;
+  name: string;
+  enabled: boolean;
+  when: RuleMatch;
+  /** Agent id or role that writes the task; null leaves the choice to the default. */
+  agent: string | null;
+  /** Agent id or role that reviews it, instead of the job's reviewer. */
+  reviewer: string | null;
+  /** Agent id or role named for QA of the task. */
+  qa: string | null;
+}
+
+export interface RoutingConfig {
+  rules: RoutingRule[];
+  /** Agent id or role used when no rule matches; null is the first idle writer. */
+  defaultAgent: string | null;
+}
+
+/** How a task got its agent. Mirrors `RouteInfo` in orchestrator/routing.rs. */
+export type RouteSource = "explicit" | "rule" | "default";
+export interface RouteInfo {
+  source: RouteSource;
+  ruleId?: string | null;
+  ruleName?: string | null;
+  /** One short sentence, for example "matched keyword 'login'". */
+  reason: string;
+  reviewer?: string | null;
+  qa?: string | null;
+}
+
+/** What "Test routing" sends to `routing_preview`. */
+export interface RoutingPreviewInput {
+  title: string;
+  description: string;
+  kind?: TaskKind | null;
+  role?: string | null;
+  files?: string[];
+  /** A live job: its agents are used and a busy target is reported as a warning. */
+  jobId?: string | null;
+  /** The roster of a new job, when no jobId is given. */
+  workers?: RoutingWorker[];
+}
+
+export interface RoutingWorker {
+  id: string;
+  role: string;
+  provider: string;
+  model: string;
+  roleKind?: "writer" | "reviewer" | "qa" | null;
+}
+
+export interface RoutingAgentRef {
+  id: string;
+  name: string;
+  provider: string;
+  model: string;
+}
+
+export interface RoutingPreview {
+  agentId: string;
+  agentName: string;
+  provider: string;
+  model: string;
+  source: RouteSource;
+  ruleId: string | null;
+  ruleName: string | null;
+  reason: string;
+  reviewer: RoutingAgentRef | null;
+  qa: RoutingAgentRef | null;
+  warnings: string[];
 }
 
 /** Mirrors `NotificationSettings` in store/model.rs. All on by default. */
@@ -119,6 +208,9 @@ export interface KeyStatus {
 export const getSettings = () => invoke<AppSettings>("get_settings");
 
 export const saveSettings = (settings: AppSettings) => invoke<AppSettings>("save_settings", { settings });
+
+/** Where a sample task would go under the saved routing rules (the engine's own resolver). */
+export const routingPreview = (input: RoutingPreviewInput) => invoke<RoutingPreview>("routing_preview", { input });
 
 /** Opens the file dialog and copies the chosen file into the hub's backgrounds folder; null when cancelled. */
 export async function pickThemeBackground(): Promise<ThemeBackground | null> {

@@ -2,6 +2,7 @@
 // reviewed, and the list of rounds. A verdict is never colour alone: each has an icon and a word.
 import { Badge, Button, Card, Icon, Meter, ProviderMark, SectionHeader, StatusDot, toProvider } from "../ui";
 import type { Job } from "../jobs/api";
+import { RoutedBadge } from "../jobs/RoutedBadge";
 import type { ReviewState } from "./api";
 import {
   agentName,
@@ -144,6 +145,12 @@ export function WriterCard({ job }: { job: Job }) {
       </div>
       <StatusDot status={live ? "running" : "idle"} label={live ? "Working" : "Idle"} />
       {task && <p className="truncate text-[12px] text-text-secondary">{task.title}</p>}
+      {task?.routedBy && (
+        <div className="flex min-w-0 items-center gap-1.5">
+          <RoutedBadge info={task.routedBy} />
+          <span className="min-w-0 truncate text-[11px] text-text-muted">{task.routedBy.reason}</span>
+        </div>
+      )}
       {fixing > 0 && (
         <p className="flex items-center gap-1.5 text-[12px] text-text-secondary">
           <Icon name="comment" size={12} className="shrink-0 text-text-muted" />

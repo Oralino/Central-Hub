@@ -3,6 +3,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type { ReviewState } from "../review/api";
+import type { RouteInfo } from "../settings/api";
 
 export type TaskStatus = "queued" | "running" | "review" | "done" | "failed" | "blocked";
 export type JobStatus = "pending" | "running" | "blocked" | "completed" | "failed" | "cancelled";
@@ -67,6 +68,8 @@ export interface Task {
   usage: JobUsage;
   /** Set while the task is blocked. */
   blocked?: Blocked | null;
+  /** How the task got its agent (T-093). Absent on tasks saved before it. */
+  routedBy?: RouteInfo | null;
   createdAt: string | number;
   updatedAt: string | number;
 }

@@ -45,6 +45,7 @@ import { formatBytes } from "../updater/api";
 import type { UpdaterController } from "../updater/useUpdater";
 import { CustomThemes, addTheme, newThemeId, type SettingsUpdate } from "./CustomThemes";
 import { GithubAccountsCard } from "./GithubAccountsCard";
+import { RoutingRules } from "./RoutingRules";
 
 export type SettingsSection = "general" | "appearance" | "workers" | "limits" | "switching" | "providers";
 
@@ -369,6 +370,7 @@ export default function SettingsView({
     approvalTimeoutMinutes: 10,
     notifications: { blocked: true, finished: true, failed: true, prReady: true },
     githubAccounts: {},
+    routing: { rules: [], defaultAgent: null },
   });
   // The newest settings (also while a save is running), the last saved ones, and a chain that
   // runs saves one at a time, so no edit is built from, or overwritten by, an older state.
@@ -1166,6 +1168,10 @@ export default function SettingsView({
                       )}
                     </div>
                   </div>
+                  <RoutingRules
+                    routing={settings.routing}
+                    onChange={(next, message) => persistSettings({ ...latestRef.current, routing: next }, message)}
+                  />
                 </section>
               )}
 
