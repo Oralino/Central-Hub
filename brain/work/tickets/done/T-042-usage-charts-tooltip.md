@@ -1,8 +1,8 @@
 # T-042: Usage charts (token bars, heatmap) and the Tooltip component
 
 - **Type:** feature
-- **Status:** in progress
-- **Opened:** 2026-12-11 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-11 · **Closed:** 2026-12-12
 - **GitHub Issue:** -
 
 ## Summary

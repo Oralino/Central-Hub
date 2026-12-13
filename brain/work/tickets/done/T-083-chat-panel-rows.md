@@ -1,8 +1,8 @@
 # T-083: Chat panel rows: Environment, Plan, Outputs, Changes and Steps
 
 - **Type:** feature
-- **Status:** in progress
-- **Opened:** 2026-12-12 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-12 · **Closed:** 2026-12-13
 - **GitHub Issue:** -
 - **Relates to:** T-072 (live chat context panel, branch `feat/T-072-chat-context-panel`, not merged). T-072 covers the working state, the folder's changed files, totals, the project and the team. This ticket adds the rows it does not, and overlaps it on two points (plan, changed files), so the owner can take whichever suits. The two use different file names (`ChatLivePanel` and `stats.rs` are T-072's) and can coexist.
 

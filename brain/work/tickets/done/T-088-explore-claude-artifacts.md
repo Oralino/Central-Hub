@@ -1,8 +1,8 @@
 # T-088: Explore and Claude artifacts in the sidebar
 
 - **Type:** feature
-- **Status:** in progress
-- **Opened:** 2026-12-13 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-13 · **Closed:** 2026-12-13
 - **GitHub Issue:** -
 
 ## Summary

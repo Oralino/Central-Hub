@@ -1,8 +1,8 @@
 # T-078: Several browser tabs, each belonging to a chat
 
 - **Type:** feature
-- **Status:** in progress
-- **Opened:** 2026-12-12 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-12 · **Closed:** 2026-12-13
 - **GitHub Issue:** -
 - **PR:** feat/T-078-browser-tabs (draft, builds on T-077)
 - **Depends on:** T-077 and T-067 (the browser)

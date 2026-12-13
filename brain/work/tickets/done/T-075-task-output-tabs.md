@@ -1,8 +1,8 @@
 # T-075: Open a background command's output or a subagent's work in the panel
 
 - **Type:** feature
-- **Status:** in progress
-- **Opened:** 2026-12-12 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-12 · **Closed:** 2026-12-13
 - **GitHub Issue:** -
 - **Depends on:** T-073 (PR #59; this branch is cut from it)
 

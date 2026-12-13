@@ -1,8 +1,8 @@
 # T-064: Artifacts panel and code artifacts (phase 1)
 
 - **Type:** feature
-- **Status:** in progress
-- **Opened:** 2026-12-12 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-12 · **Closed:** 2026-12-12
 - **GitHub Issue:** -
 
 ## Summary
