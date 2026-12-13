@@ -62,6 +62,7 @@ import ChatJobCard from "../jobs/ChatJobCard";
 import StartJobDialog, { type RosterPresetOption } from "../jobs/StartJobDialog";
 import { api as jobsApi } from "../jobs/client";
 import type { Job } from "../jobs/api";
+import type { ChatSeed } from "../claudeweb/seed";
 import { ChatTasks } from "./ChatTasks";
 import { AgentEdits, ArtifactsMenu } from "../artifacts/ChatArtifacts";
 import { WorkedLine, WorkingIndicator } from "./ActivityTrail";
@@ -116,6 +117,8 @@ export default function ChatView({
   reserveRight = false,
   settingsVersion = 0,
   onChangeApprovalTimeout,
+  seed = null,
+  onSeedUsed,
 }: {
   chat: ChatSummary | null;
   defaultFolder: string | null;
@@ -138,6 +141,10 @@ export default function ChatView({
   settingsVersion?: number;
   /** Opens Settings on the approval timeout (the timed-out line's "Change timeout", T-065). */
   onChangeApprovalTimeout?: () => void;
+  /** A prepared first message from Explore or Claude artifacts (T-088); used on the new-chat screen. */
+  seed?: ChatSeed | null;
+  /** Called once the seed is in the composer, so App can drop it. */
+  onSeedUsed?: () => void;
 }) {
   const [transcript, setTranscript] = useState<Transcript | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -343,6 +350,16 @@ export default function ChatView({
     // Only reset per-chat UI state when switching to a different chat key.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentChatKey]);
+
+  // T-088: put a prepared first message from Explore or Claude artifacts in the new-chat composer,
+  // once per hand-off. Declared after the effect above, which clears the draft on a chat change.
+  // Applied again if React runs the effects twice on mount (dev); App clears the seed once used.
+  useEffect(() => {
+    if (!seed || chat) return;
+    setDraft(seed.text);
+    if (seed.mode) setMode(seed.mode);
+    onSeedUsed?.();
+  }, [seed, chat, onSeedUsed]);
 
   useEffect(() => {
     if (!chatTool || !chatId) {

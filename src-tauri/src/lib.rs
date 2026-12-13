@@ -7,6 +7,7 @@ pub mod approvals;
 pub mod artifacts;
 pub mod browser;
 pub mod chats;
+pub mod claude_web;
 pub mod extensions;
 pub mod harness;
 mod memory;
@@ -51,6 +52,8 @@ pub fn run() {
             app.manage(terminal::TerminalState::default());
             // Browser artifact and its MCP server for the chat agents (T-067).
             app.manage(browser::BrowserState::default());
+            // Claude's own Explore and Artifacts pages (T-088), kept out of BrowserState.
+            app.manage(claude_web::ClaudeWebState::default());
             if let Err(e) = browser::mcp::start(app.handle().clone(), &data_dir.join("runtime")) {
                 eprintln!("central-hub: browser tools unavailable: {e}");
             }
@@ -183,6 +186,14 @@ pub fn run() {
             browser::browser_dev_drain,
             browser::browser_dev_cmd,
             browser::browser_agent_pause,
+            claude_web::claude_web_open,
+            claude_web::claude_web_bounds,
+            claude_web::claude_web_go,
+            claude_web::claude_web_open_external,
+            claude_web::claude_web_close,
+            claude_web::data::claude_explore_read,
+            claude_web::data::claude_artifacts_read,
+            claude_web::data::claude_artifact_source,
             extensions::list_extensions,
             extensions::get_mcp_form,
             extensions::plan_change,
