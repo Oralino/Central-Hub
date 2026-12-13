@@ -4,7 +4,7 @@
 import { formatMb } from "../lib/format";
 import type { Tracked } from "../ram/api";
 import { agentRam, useRamNow } from "../ram/useRam";
-import { Button, ProviderMark, SectionHeader, StatusDot, toProvider } from "../ui";
+import { Button, MascotAvatar, SectionHeader, StatusDot, creatureFor } from "../ui";
 import { providerMeta, type AgentState, type Task } from "./api";
 import { agentStatusDot, isOrchestratorAgent } from "./display";
 
@@ -81,7 +81,6 @@ function AgentRow({
   onStop: () => void;
 }) {
   const dot = agentStatusDot(agent.status);
-  const provider = toProvider(agent.provider);
   const canStop = agent.status === "running" && !isOrchestratorAgent(agent);
 
   return (
@@ -93,7 +92,12 @@ function AgentRow({
         selected ? "bg-surface-raised" : "hover:bg-surface-raised"
       }`}
     >
-      {provider ? <ProviderMark provider={provider} /> : <span className="size-6 shrink-0" />}
+      <MascotAvatar
+        creature={creatureFor(agent.provider, agent.model)}
+        provider={agent.provider}
+        status={dot.status}
+        label={`${providerMeta(agent.provider).label}, ${dot.label}`}
+      />
       <button
         type="button"
         onClick={(e) => {
