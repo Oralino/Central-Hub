@@ -12,6 +12,7 @@ Index of open and in-progress tickets. Closed ones: [DONE.md](DONE.md). Template
 - [T-079 Memory rules for browser pages](tickets/in-progress/T-079-browser-memory-rules.md): suspend after 30 s hidden, discard after 10 min, at most three live pages
 - [T-076 Terminal: a real shell, keeping the agent's command list](tickets/in-progress/T-076-terminal-real-shell.md): ConPTY shell with xterm.js in the terminal artifact; branch feat/T-076-terminal
 - [T-080 Chat panel as one Context card and a list of lines](tickets/in-progress/T-080-activity-panel-card-and-lines.md): `LedgerRow` in the kit, the Context card closed to the share and one bar, Project and Team as lines; branch feat/T-080-activity-lines
+- [T-081 Provider mascots for agents](tickets/in-progress/T-081-provider-mascots.md): round animated creature per provider in the Jobs agent list and Home team; branch feat/T-081-mascots
 
 ## Open
 - [T-073 Claude Code background tasks with a Stop button per task](tickets/open/T-073-interactive-runs-background-tasks.md): interactive runs, list, per-task Stop

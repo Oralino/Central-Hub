@@ -41,4 +41,5 @@ export { LedgerRow } from "./Inspector";
 export { ToastProvider, useToast, type ToastOptions } from "./Toast";
 export { LogoMark, Wordmark } from "./Logo";
 export { Markdown } from "./Markdown";
+export { MascotAvatar, creatureFor, type Creature } from "./Mascot";
 export { Thought } from "./Thought";
