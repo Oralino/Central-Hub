@@ -17,9 +17,10 @@ Index of open and in-progress tickets. Closed ones: [DONE.md](DONE.md). Template
 - [T-077 Side panel: artifacts as tabs, Activity as its own panel, one panel per chat](tickets/open/T-077-side-panel-shell.md): design proposal, waiting for the owner
 - [T-078 Several browser tabs, each belonging to a chat](tickets/open/T-078-browser-tabs-per-chat.md): after T-077 and T-067
 - [T-079 Memory rules for browser pages](tickets/open/T-079-browser-memory-rules.md): after T-067
-- [T-080 Activity panel as one Context card and a list of lines](tickets/open/T-080-activity-panel-card-and-lines.md): design proposal, builds on T-072
-- [T-081 Provider mascots for agents and tasks](tickets/open/T-081-provider-mascots.md): design proposal
-- [T-082 Activity and side panel details](tickets/open/T-082-panel-details.md): collapsed Context card, plan colours and hints, Team agent log tab, hand cursor
+- [T-080 Activity panel as one Context card and a list of lines](tickets/open/T-080-activity-panel-card-and-lines.md): restyles today's rows; works without T-072
+- [T-081 Provider mascots for agents and tasks](tickets/open/T-081-provider-mascots.md): in the Jobs and Home agent lists
+- [T-082 Activity and side panel details](tickets/open/T-082-panel-details.md): folded into T-073, T-077, T-080, T-083 and T-084
 - [T-083 Chat panel rows: Environment, Plan, Outputs, Changes and Steps](tickets/open/T-083-chat-panel-rows.md): read-only rows, overlaps T-072 on plan and changed files
+- [T-084 Team row with the chat's job, and a tab with each agent's live log](tickets/open/T-084-team-row-agent-logs.md): works without T-072; shares the Team row with it
 - [T-045 Chat titles can start with a `<wake` system prefix](tickets/open/T-045-wake-prefix-in-chat-titles.md): small fix in the title scan
 
