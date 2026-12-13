@@ -15,6 +15,7 @@ pub mod providers;
 pub mod ram;
 pub mod store;
 pub mod system;
+pub mod terminal;
 mod tray;
 pub mod updater;
 pub mod usage;
@@ -45,7 +46,8 @@ pub fn run() {
             app.manage(store::StoreState::new(data_dir.clone()));
             app.manage(artifacts::preview::PreviewState::default());
             app.manage(artifacts::ArtifactsState::new(&data_dir));
-            app.manage(artifacts::terminal::TerminalState::default());
+            // Shells for terminal artifacts (T-076): none exist until the owner opens one.
+            app.manage(terminal::TerminalState::default());
             // Browser artifact and its MCP server for the chat agents (T-067).
             app.manage(browser::BrowserState::default());
             if let Err(e) = browser::mcp::start(app.handle().clone(), &data_dir.join("runtime")) {
@@ -164,8 +166,12 @@ pub fn run() {
             artifacts::artifact_commit_diff,
             artifacts::artifact_download,
             artifacts::artifact_open_external,
-            artifacts::terminal::artifact_terminal_run,
-            artifacts::terminal::artifact_terminal_stop,
+            terminal::terminal_open,
+            terminal::terminal_write,
+            terminal::terminal_resize,
+            terminal::terminal_close,
+            terminal::terminal_is_busy,
+            terminal::terminal_info,
             artifacts::preview::artifact_preview_ports,
             artifacts::preview::artifact_sandbox_url,
             browser::browser_open,
@@ -246,9 +252,11 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while running tauri application")
         .run(|app, event| {
-            // Quitting denies every pending approval, so no CLI is left waiting (T-065).
+            // Quitting kills every terminal shell and what it started (T-076), and denies every
+            // pending approval, so no CLI is left waiting (T-065).
             if let tauri::RunEvent::Exit = event {
                 use tauri::Manager;
+                app.state::<terminal::TerminalState>().kill_all();
                 if let Some(a) = app.try_state::<approvals::Approvals>() {
                     a.shutdown();
                 }

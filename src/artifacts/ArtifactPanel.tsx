@@ -14,10 +14,9 @@ import {
   type KeyboardEvent,
   type PointerEvent,
 } from "react";
-import { Button, TabStrip, useToast, type IconName } from "../ui";
+import { Button, ConfirmDialog, TabStrip, useToast, type IconName } from "../ui";
 import { api } from "./client";
 import {
-  closeAllArtifacts,
   closeArtifact,
   exportKey,
   getExport,
@@ -74,6 +73,18 @@ export default function ArtifactPanel({
   // Re-render only when what the header buttons can do changes; read the export at click time.
   useSyncExternalStore(subscribeExports, () => exportKey(activeId));
   const exp = getExport(activeId);
+  // Closing a terminal whose command is still running asks first (T-076).
+  const [confirmClose, setConfirmClose] = useState<string[] | null>(null);
+  const closeTabs = useCallback(async (ids: string[]) => {
+    const terminals = ids.filter((id) => id.startsWith("terminal:"));
+    if (terminals.length) {
+      // Loaded only now, so the terminal's code stays out of the panel's own chunk.
+      const { terminalBusy } = await import("../terminal/sessions");
+      const busy = await Promise.all(terminals.map((id) => terminalBusy(id)));
+      if (busy.some(Boolean)) return setConfirmClose(ids);
+    }
+    ids.forEach(closeArtifact);
+  }, []);
 
   useEffect(() => {
     if (!fullscreen || hidden) return;
@@ -150,7 +161,7 @@ export default function ArtifactPanel({
           }))}
           activeId={activeId}
           onSelect={setActiveArtifact}
-          onClose={closeArtifact}
+          onClose={(id) => void closeTabs([id])}
         />
         <div className="flex shrink-0 items-center gap-0.5 border-l border-line px-2">
           <Button
@@ -199,7 +210,7 @@ export default function ArtifactPanel({
             icon="x"
             aria-label="Close all artifacts"
             title="Close all artifacts"
-            onClick={closeAllArtifacts}
+            onClick={() => void closeTabs(open.map((a) => a.id))}
           />
         </div>
       </div>
@@ -218,6 +229,20 @@ export default function ArtifactPanel({
           </div>
         );
       })}
+      <ConfirmDialog
+        open={confirmClose !== null}
+        title="Close the terminal?"
+        tone="danger"
+        confirmLabel="Close terminal"
+        cancelLabel="Keep it open"
+        onCancel={() => setConfirmClose(null)}
+        onConfirm={() => {
+          confirmClose?.forEach(closeArtifact);
+          setConfirmClose(null);
+        }}
+      >
+        A command is still running in it. Closing the terminal ends the shell and the command, and the output is lost.
+      </ConfirmDialog>
     </aside>
   );
 }
