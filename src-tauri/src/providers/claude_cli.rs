@@ -8,7 +8,10 @@ use std::path::PathBuf;
 use serde_json::Value;
 
 use super::process::CliCommand;
-use super::{Effort, PermissionMode, ProviderEvent, Usage, shorten, tool_detail};
+use super::{
+    BackgroundTask, ContextCategory, Effort, McpServerStatus, PermissionMode, ProviderEvent, Usage,
+    shorten, tool_detail,
+};
 
 /// Tools the hub's chats add to Claude Code's default set (T-048): the task tools, which
 /// headless `claude -p` leaves out, and the MCP resource tools, which the probe can't see
@@ -198,7 +201,105 @@ pub fn command(
     prompt: &str,
     mode: PermissionMode,
 ) -> CliCommand {
-    build(program, cwd, prompt, mode, &["--resume", session_id])
+    build(program, cwd, prompt, mode, &["--resume", session_id], false)
+}
+
+/// Like `command`, for `process::start_interactive` (T-055): the CLI reads stream-json on
+/// stdin, which stays open, so the hub can send `stop_task` while background tasks run.
+/// The first stdin lines are the `initialize` request and the prompt.
+pub fn command_interactive(
+    program: PathBuf,
+    session_id: &str,
+    cwd: PathBuf,
+    prompt: &str,
+    mode: PermissionMode,
+) -> CliCommand {
+    build(program, cwd, prompt, mode, &["--resume", session_id], true)
+}
+
+/// The stdin of an interactive run: an `initialize` request that declares the hub renders a
+/// per-task stop control (so Stop on the turn spares background tasks), then the prompt as a
+/// user message. One JSON object per line.
+fn interactive_input(prompt: &str) -> Vec<u8> {
+    let init = serde_json::json!({
+        "type": "control_request",
+        "request_id": "hub-init",
+        "request": { "subtype": "initialize", "perTaskStopAffordance": true },
+    });
+    let message = serde_json::json!({
+        "type": "user",
+        "message": { "role": "user", "content": prompt },
+    });
+    format!("{init}\n{message}\n").into_bytes()
+}
+
+/// Turns a finished one-shot Claude Code command (`command`, `new_command`, plus whatever a
+/// caller added, such as `--model` or provider settings) into its streaming-input form, for
+/// `process::start_interactive` (T-055). The prompt on stdin becomes the `initialize` request
+/// and a user message, and `--input-format stream-json` goes in front of `--output-format`.
+/// A command that already is interactive is left alone.
+pub fn make_interactive(cmd: &mut CliCommand) {
+    if cmd.args.iter().any(|a| a == "--input-format") {
+        return;
+    }
+    // In front of the `--settings` pair when there is one (the direct form builds it that way).
+    let before = cmd
+        .args
+        .iter()
+        .position(|a| a == "--settings")
+        .or_else(|| cmd.args.iter().position(|a| a == "--output-format"));
+    if let Some(at) = before {
+        cmd.args.insert(at, "stream-json".into());
+        cmd.args.insert(at, "--input-format".into());
+        let prompt = String::from_utf8_lossy(&cmd.stdin).into_owned();
+        cmd.stdin = interactive_input(&prompt);
+    }
+}
+
+/// The line that stops one background task, for `Control::send_line` (T-055). The CLI answers
+/// with a `task_notification` of status "stopped" and a new, shorter task list.
+pub fn stop_request(task_id: &str) -> String {
+    serde_json::json!({
+        "type": "control_request",
+        "request_id": format!("hub-stop-{task_id}"),
+        "request": { "subtype": "stop_task", "task_id": task_id },
+    })
+    .to_string()
+}
+
+/// Request id of the `get_context_usage` line the hub sends as a reply ends (T-074).
+const CONTEXT_REQUEST_ID: &str = "hub-context";
+/// Request id of the `mcp_status` line sent after a reconnect (T-074).
+const MCP_STATUS_REQUEST_ID: &str = "hub-mcp-status";
+
+/// Asks the CLI what fills the context window (T-074). The answer is a `control_response`
+/// the parser turns into `ContextUsage`. Sent by `process::start_interactive` as the reply ends.
+pub fn context_request() -> String {
+    serde_json::json!({
+        "type": "control_request",
+        "request_id": CONTEXT_REQUEST_ID,
+        "request": { "subtype": "get_context_usage" },
+    })
+    .to_string()
+}
+
+/// The two lines that reconnect one MCP server (T-074): `mcp_reconnect`, then `mcp_status`,
+/// whose answer (a `McpServers` event) carries the new state. The CLI handles them in order.
+pub fn reconnect_requests(server: &str) -> [String; 2] {
+    [
+        serde_json::json!({
+            "type": "control_request",
+            "request_id": format!("hub-mcp-reconnect-{server}"),
+            "request": { "subtype": "mcp_reconnect", "serverName": server },
+        })
+        .to_string(),
+        serde_json::json!({
+            "type": "control_request",
+            "request_id": MCP_STATUS_REQUEST_ID,
+            "request": { "subtype": "mcp_status" },
+        })
+        .to_string(),
+    ]
 }
 
 /// A new session (T-011): `claude -p --model <alias> [--effort <level>] ...`. The new
@@ -215,7 +316,23 @@ pub fn new_command(
     if let Some(e) = effort {
         extra.extend(["--effort", e.word()]);
     }
-    build(program, cwd, prompt, mode, &extra)
+    build(program, cwd, prompt, mode, &extra, false)
+}
+
+/// `new_command` for `process::start_interactive` (T-055); see `command_interactive`.
+pub fn new_command_interactive(
+    program: PathBuf,
+    cwd: PathBuf,
+    prompt: &str,
+    mode: PermissionMode,
+    model: &str,
+    effort: Option<Effort>,
+) -> CliCommand {
+    let mut extra = vec!["--model", model];
+    if let Some(e) = effort {
+        extra.extend(["--effort", e.word()]);
+    }
+    build(program, cwd, prompt, mode, &extra, true)
 }
 
 /// Name of the hub's approval MCP server in a run's `--mcp-config` (T-065).
@@ -257,6 +374,7 @@ fn build(
     prompt: &str,
     mode: PermissionMode,
     extra: &[&str],
+    interactive: bool,
 ) -> CliCommand {
     let mode = match mode {
         // This CLI has no `default` mode: `manual` asks for every edit and risky command,
@@ -268,6 +386,9 @@ fn build(
     };
     let mut args = vec!["-p"];
     args.extend_from_slice(extra);
+    if interactive {
+        args.extend(["--input-format", "stream-json"]);
+    }
     args.extend([
         // Current models stream their thinking with empty text unless summaries are asked
         // for (T-062). Applies to this process only; the owner's settings files are untouched.
@@ -284,7 +405,11 @@ fn build(
         program,
         args: args.iter().map(Into::into).collect(),
         cwd,
-        stdin: prompt.as_bytes().to_vec(),
+        stdin: if interactive {
+            interactive_input(prompt)
+        } else {
+            prompt.as_bytes().to_vec()
+        },
         env_remove: vec!["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"],
         env: Vec::new(),
     }
@@ -303,6 +428,13 @@ pub struct Parser {
     cache_done: u64,
     /// The session's task list so far (T-048); seeded from the session file on a resume.
     tasks: super::tasks::TaskBoard,
+    /// The background tasks last reported (T-055), so an unchanged list isn't sent again.
+    background: Vec<BackgroundTask>,
+    /// A resumed session told us a task from the earlier session never finished
+    /// (`task_notification` with reason `unfinished_at_resume`). The CLI answers that notice with
+    /// an empty `result` (no turns, no usage) before it starts the prompt's own turn, so that
+    /// one result is not the end of the reply (T-055).
+    skip_empty_result: bool,
 }
 
 impl Parser {
@@ -325,10 +457,30 @@ impl Parser {
             return Vec::new();
         }
         match v["type"].as_str() {
-            Some("system") if v["subtype"] == "init" => vec![ProviderEvent::Started {
-                model: v["model"].as_str().unwrap_or_default().to_string(),
-                session_id: v["session_id"].as_str().unwrap_or_default().to_string(),
-            }],
+            Some("system") if v["subtype"] == "init" => {
+                let mut out = vec![ProviderEvent::Started {
+                    model: v["model"].as_str().unwrap_or_default().to_string(),
+                    session_id: v["session_id"].as_str().unwrap_or_default().to_string(),
+                }];
+                out.extend(mcp_servers(&v["mcp_servers"]));
+                out
+            }
+            Some("control_response") => match v["response"]["request_id"].as_str() {
+                Some(CONTEXT_REQUEST_ID) => context_usage(&v["response"]["response"]),
+                Some(MCP_STATUS_REQUEST_ID) => {
+                    mcp_servers(&v["response"]["response"]["mcpServers"])
+                }
+                _ => Vec::new(),
+            },
+            Some("system") if v["subtype"] == "background_tasks_changed" => {
+                self.background_tasks(&v)
+            }
+            Some("system")
+                if v["subtype"] == "task_notification" && v["reason"] == "unfinished_at_resume" =>
+            {
+                self.skip_empty_result = true;
+                Vec::new()
+            }
             Some("stream_event") => self.stream_event(&v["event"]),
             Some("assistant") => {
                 let mut out = Vec::new();
@@ -354,6 +506,15 @@ impl Parser {
                 out
             }
             Some("result") => {
+                // The empty result that answers a resume notice isn't the reply (T-055).
+                if self.skip_empty_result
+                    && v["subtype"] == "success"
+                    && v["is_error"] != true
+                    && v["num_turns"] == 0
+                {
+                    self.skip_empty_result = false;
+                    return Vec::new();
+                }
                 let mut out = Vec::new();
                 // A reply that ended normally is done with its team-progress plan (T-048).
                 let ok = v["subtype"] == "success" && v["is_error"] != true;
@@ -372,6 +533,33 @@ impl Parser {
             }
             _ => Vec::new(),
         }
+    }
+
+    /// `system/background_tasks_changed` lists every live background task (a shell command or
+    /// a subagent) and replaces the previous list. Entries the CLI marks `ambient` (watchers
+    /// that are not activity) are left out. Only a changed list is reported (T-055).
+    fn background_tasks(&mut self, v: &Value) -> Vec<ProviderEvent> {
+        let list: Vec<BackgroundTask> = v["tasks"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|t| t["ambient"] != true)
+            .filter_map(|t| {
+                Some(BackgroundTask {
+                    id: t["task_id"].as_str()?.to_string(),
+                    kind: t["task_type"].as_str().unwrap_or_default().to_string(),
+                    description: t["description"].as_str().unwrap_or_default().to_string(),
+                    status: "running".to_string(),
+                    started_ms: t["start_time"].as_u64().unwrap_or(0),
+                    output_file: None,
+                })
+            })
+            .collect();
+        if list == self.background {
+            return Vec::new();
+        }
+        self.background = list.clone();
+        vec![ProviderEvent::BackgroundTasks { tasks: list }]
     }
 
     fn running_usage(&self) -> ProviderEvent {
@@ -428,6 +616,53 @@ impl Parser {
             }
             _ => Vec::new(),
         }
+    }
+}
+
+/// `[{name, status}, ...]` (the `mcp_servers` of `system/init`, or `mcpServers` of an
+/// `mcp_status` answer) as one `McpServers` event; none when the list is missing or empty.
+fn mcp_servers(list: &Value) -> Vec<ProviderEvent> {
+    let servers: Vec<McpServerStatus> = list
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|s| {
+            Some(McpServerStatus {
+                name: s["name"].as_str()?.to_string(),
+                status: s["status"].as_str().unwrap_or("pending").to_string(),
+            })
+        })
+        .collect();
+    if servers.is_empty() {
+        Vec::new()
+    } else {
+        vec![ProviderEvent::McpServers { servers }]
+    }
+}
+
+/// The answer to `get_context_usage`: the categories of kind "used" (what the next request
+/// carries; the deferred, buffer and free entries are not in the window now), empty ones left out.
+fn context_usage(answer: &Value) -> Vec<ProviderEvent> {
+    let categories: Vec<ContextCategory> = answer["categories"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|c| c["kind"] == "used")
+        .filter_map(|c| {
+            Some(ContextCategory {
+                name: c["name"].as_str()?.to_string(),
+                tokens: c["tokens"].as_u64().filter(|t| *t > 0)?,
+            })
+        })
+        .collect();
+    let window_tokens = answer["maxTokens"].as_u64().filter(|w| *w > 0);
+    if categories.is_empty() && window_tokens.is_none() {
+        Vec::new()
+    } else {
+        vec![ProviderEvent::ContextUsage {
+            categories,
+            window_tokens,
+        }]
     }
 }
 
@@ -633,6 +868,696 @@ not json at all
             "-p --model opus --effort high --settings {\"showThinkingSummaries\":true} --output-format stream-json --verbose --include-partial-messages --permission-mode plan"
         );
         assert_eq!(new.stdin, b"hi");
+    }
+
+    // ---- background tasks and interactive runs (T-055)
+
+    /// Shapes copied from a real streaming-input run (2026-12-12, Claude Code 2.1.341): a
+    /// background `sleep`, then the task stopped with `stop_task`.
+    const TASK_RUN: &str = r#"{"type":"system","subtype":"init","model":"claude-haiku-5-5","session_id":"s1","tools":["Bash"]}
+{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"b5f2gw7ol","run_id":"0mxk7velq-df818adf","task_type":"local_bash","description":"Run sleep 120 in background","start_time":1797067973294}]}
+{"type":"system","subtype":"task_started","task_id":"b5f2gw7ol","task_type":"local_bash","is_backgrounded":true}
+{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"b5f2gw7ol","run_id":"0mxk7velq-df818adf","task_type":"local_bash","description":"Run sleep 120 in background","start_time":1797067973294}]}
+{"type":"result","subtype":"success","is_error":false,"result":"started","usage":{"input_tokens":4,"output_tokens":9},"permission_denials":[]}
+{"type":"system","subtype":"task_updated","task_id":"b5f2gw7ol","patch":{"status":"killed"}}
+{"type":"system","subtype":"task_notification","task_id":"b5f2gw7ol","status":"stopped"}
+{"type":"system","subtype":"background_tasks_changed","tasks":[]}
+{"type":"control_response","response":{"subtype":"success","request_id":"hub-stop-b5f2gw7ol","response":{}}}"#;
+
+    #[test]
+    fn a_background_task_is_reported_once_and_cleared_when_it_ends() {
+        let events = parse_all(TASK_RUN);
+        let lists: Vec<&Vec<BackgroundTask>> = events
+            .iter()
+            .filter_map(|e| match e {
+                ProviderEvent::BackgroundTasks { tasks } => Some(tasks),
+                _ => None,
+            })
+            .collect();
+        // The repeated list is dropped; the empty one after the stop is kept.
+        assert_eq!(lists.len(), 2, "{events:?}");
+        assert_eq!(
+            lists[0],
+            &vec![BackgroundTask {
+                id: "b5f2gw7ol".into(),
+                kind: "local_bash".into(),
+                description: "Run sleep 120 in background".into(),
+                status: "running".into(),
+                started_ms: 1797067973294,
+                output_file: None,
+            }]
+        );
+        assert!(lists[1].is_empty());
+        // The reply still ends normally, and the lines around the tasks add nothing else.
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, ProviderEvent::Done { response } if response == "started"))
+        );
+    }
+
+    #[test]
+    fn ambient_tasks_and_an_empty_start_are_not_reported() {
+        let mut p = Parser::default();
+        assert!(
+            p.line(r#"{"type":"system","subtype":"background_tasks_changed","tasks":[]}"#)
+                .is_empty()
+        );
+        assert!(p
+            .line(r#"{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"w1","task_type":"monitor","description":"watch","ambient":true}]}"#)
+            .is_empty());
+        let events = p.line(r#"{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"w1","task_type":"monitor","description":"watch","ambient":true},{"task_id":"a1","task_type":"local_agent","description":"research","subagent_type":"general-purpose"}]}"#);
+        match events.as_slice() {
+            [ProviderEvent::BackgroundTasks { tasks }] => {
+                assert_eq!(tasks.len(), 1);
+                assert_eq!(tasks[0].id, "a1");
+                assert_eq!(tasks[0].kind, "local_agent");
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn an_interactive_command_streams_json_in_and_keeps_the_prompt_as_a_message() {
+        let cmd = command_interactive(
+            "c".into(),
+            "s1",
+            "C:\\x".into(),
+            "say \"hi\"\nplease",
+            PermissionMode::AcceptEdits,
+        );
+        let joined: Vec<_> = cmd.args.iter().map(|a| a.to_string_lossy()).collect();
+        assert_eq!(
+            joined.join(" "),
+            "-p --resume s1 --input-format stream-json --settings {\"showThinkingSummaries\":true} --output-format stream-json --verbose --include-partial-messages --permission-mode acceptEdits"
+        );
+        let text = String::from_utf8(cmd.stdin).unwrap();
+        let lines: Vec<Value> = text
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        assert_eq!(lines.len(), 2, "{text}");
+        assert_eq!(lines[0]["request"]["subtype"], "initialize");
+        assert_eq!(lines[0]["request"]["perTaskStopAffordance"], true);
+        assert_eq!(lines[1]["type"], "user");
+        assert_eq!(lines[1]["message"]["content"], "say \"hi\"\nplease");
+
+        let new = new_command_interactive(
+            "c".into(),
+            "C:\\x".into(),
+            "hi",
+            PermissionMode::Plan,
+            "opus",
+            Some(Effort::High),
+        );
+        let joined: Vec<_> = new.args.iter().map(|a| a.to_string_lossy()).collect();
+        assert_eq!(
+            joined.join(" "),
+            "-p --model opus --effort high --input-format stream-json --settings {\"showThinkingSummaries\":true} --output-format stream-json --verbose --include-partial-messages --permission-mode plan"
+        );
+    }
+
+    #[test]
+    fn a_one_shot_command_converts_to_the_same_interactive_command() {
+        let mut cmd = command(
+            "c".into(),
+            "s1",
+            "C:\\x".into(),
+            "line one\nline \"two\"",
+            PermissionMode::AcceptEdits,
+        );
+        // What a caller adds after building, such as a model for a Local · API chat.
+        cmd.args.extend(["--model".into(), "qwen3".into()]);
+        make_interactive(&mut cmd);
+        let mut direct = command_interactive(
+            "c".into(),
+            "s1",
+            "C:\\x".into(),
+            "line one\nline \"two\"",
+            PermissionMode::AcceptEdits,
+        );
+        direct.args.extend(["--model".into(), "qwen3".into()]);
+        assert_eq!(cmd.args, direct.args);
+        assert_eq!(cmd.stdin, direct.stdin);
+        // Converting again changes nothing.
+        let before = (cmd.args.clone(), cmd.stdin.clone());
+        make_interactive(&mut cmd);
+        assert_eq!((cmd.args, cmd.stdin), before);
+    }
+
+    /// Shapes copied from a real resume (2026-12-12): the CLI reports the earlier session's
+    /// unfinished task, answers it with an empty result, then runs the prompt's own turn.
+    const RESUME_RUN: &str = r#"{"type":"system","subtype":"task_notification","task_id":"b7kqij6o6","status":"stopped","reason":"unfinished_at_resume","summary":"Background shell command didn't finish before the previous session ended"}
+{"type":"system","subtype":"init","model":"claude-haiku-5-5","session_id":"s1","tools":["Bash"]}
+{"type":"result","subtype":"success","is_error":false,"duration_api_ms":0,"num_turns":0,"stop_reason":null,"result":"","usage":{"input_tokens":0,"output_tokens":0},"permission_denials":[]}
+{"type":"system","subtype":"init","model":"claude-haiku-5-5","session_id":"s1","tools":["Bash"]}
+{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"two"}},"parent_tool_use_id":null}
+{"type":"assistant","message":{"content":[{"type":"text","text":"two"}]},"parent_tool_use_id":null}
+{"type":"result","subtype":"success","is_error":false,"duration_api_ms":5332,"num_turns":2,"stop_reason":"end_turn","result":"two","usage":{"input_tokens":2,"cache_creation_input_tokens":437,"cache_read_input_tokens":44419,"output_tokens":159},"permission_denials":[]}"#;
+
+    #[test]
+    fn the_empty_result_that_answers_a_resume_notice_is_not_the_reply() {
+        let events = parse_all(RESUME_RUN);
+        let dones: Vec<&ProviderEvent> = events
+            .iter()
+            .filter(|e| matches!(e, ProviderEvent::Done { .. }))
+            .collect();
+        // One Done, and it is the real reply, not the empty answer to the notice.
+        assert_eq!(
+            dones,
+            vec![&ProviderEvent::Done {
+                response: "two".into()
+            }],
+            "{events:?}"
+        );
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, ProviderEvent::TextDelta { text } if text == "two"))
+        );
+    }
+
+    #[test]
+    fn a_zero_turn_result_still_ends_a_run_that_had_no_resume_notice() {
+        // For example a local slash command: success, no turns, and nothing else is coming.
+        let events = parse_all(
+            r#"{"type":"result","subtype":"success","is_error":false,"num_turns":0,"result":"ok","usage":{},"permission_denials":[]}"#,
+        );
+        assert!(
+            matches!(events.last(), Some(ProviderEvent::Done { response }) if response == "ok"),
+            "{events:?}"
+        );
+    }
+
+    #[test]
+    fn the_stop_request_names_the_task() {
+        let v: Value = serde_json::from_str(&stop_request("b5f2gw7ol")).unwrap();
+        assert_eq!(v["type"], "control_request");
+        assert_eq!(v["request"]["subtype"], "stop_task");
+        assert_eq!(v["request"]["task_id"], "b5f2gw7ol");
+        assert!(v["request_id"].as_str().unwrap().contains("b5f2gw7ol"));
+    }
+
+    /// Shapes recorded from the real CLI (2026-12-12): the `mcp_servers` of `system/init`.
+    const INIT_WITH_MCP: &str = r#"{"type":"system","subtype":"init","model":"claude-haiku-5-5","session_id":"s1","mcp_servers":[{"name":"files","status":"connected","source":"user"},{"name":"badone","status":"failed","source":"dynamic"},{"name":"mail","status":"needs-auth","source":"claudeai"},{"name":"slow","status":"pending","source":"user"}]}"#;
+
+    #[test]
+    fn init_lists_the_mcp_servers_with_their_state() {
+        let events = parse_all(INIT_WITH_MCP);
+        let status = |n: &str, s: &str| McpServerStatus {
+            name: n.into(),
+            status: s.into(),
+        };
+        assert_eq!(
+            events,
+            vec![
+                ProviderEvent::Started {
+                    model: "claude-haiku-5-5".into(),
+                    session_id: "s1".into()
+                },
+                ProviderEvent::McpServers {
+                    servers: vec![
+                        status("files", "connected"),
+                        status("badone", "failed"),
+                        status("mail", "needs-auth"),
+                        status("slow", "pending"),
+                    ]
+                }
+            ]
+        );
+    }
+
+    #[test]
+    fn an_empty_or_missing_server_list_gives_no_event() {
+        for init in [
+            r#"{"type":"system","subtype":"init","model":"m","session_id":"s1","mcp_servers":[]}"#,
+            r#"{"type":"system","subtype":"init","model":"m","session_id":"s1"}"#,
+        ] {
+            let events = parse_all(init);
+            assert!(
+                events
+                    .iter()
+                    .all(|e| !matches!(e, ProviderEvent::McpServers { .. })),
+                "{events:?}"
+            );
+        }
+    }
+
+    /// An `mcp_status` answer recorded from the real CLI, trimmed to the fields the hub reads
+    /// plus the ones it must ignore (a config can hold a header with a token).
+    const MCP_STATUS_ANSWER: &str = r#"{"type":"control_response","response":{"subtype":"success","request_id":"hub-mcp-status","response":{"mcpServers":[{"name":"flaky","status":"connected","serverInfo":{"name":"flaky","version":"1"},"config":{"type":"http","url":"http://127.0.0.1:1/x","headers":{"Authorization":"Bearer secret"}},"scope":"dynamic","source":"user","tools":[]}]}}}"#;
+
+    #[test]
+    fn a_reconnect_is_followed_by_the_status_that_answers_it() {
+        let [reconnect, status] = reconnect_requests("flaky");
+        let r: Value = serde_json::from_str(&reconnect).unwrap();
+        assert_eq!(r["request"]["subtype"], "mcp_reconnect");
+        assert_eq!(r["request"]["serverName"], "flaky");
+        let s: Value = serde_json::from_str(&status).unwrap();
+        assert_eq!(s["request"]["subtype"], "mcp_status");
+        let events = parse_all(MCP_STATUS_ANSWER);
+        assert_eq!(
+            events,
+            vec![ProviderEvent::McpServers {
+                servers: vec![McpServerStatus {
+                    name: "flaky".into(),
+                    status: "connected".into()
+                }]
+            }]
+        );
+        // The status event carries names and states only, never the config.
+        assert!(!format!("{events:?}").contains("secret"));
+        // The reconnect's own answer (success or error) says nothing the hub shows.
+        assert!(
+            parse_all(r#"{"type":"control_response","response":{"subtype":"error","request_id":"hub-mcp-reconnect-flaky","error":"Connection closed"}}"#)
+                .is_empty()
+        );
+    }
+
+    /// A `get_context_usage` answer recorded from the real CLI (2026-12-12), trimmed to the
+    /// fields the hub reads; the numbers are from a one-word "say hi" chat, nothing personal.
+    const CONTEXT_ANSWER: &str = r#"{"type":"control_response","response":{"subtype":"success","request_id":"hub-context","response":{"categories":[{"id":"system_prompt","name":"System prompt","tokens":3489,"color":"promptBorder","kind":"used"},{"id":"system_tools","name":"System tools","tokens":7966,"color":"inactive","kind":"used"},{"id":"mcp_tools","name":"MCP tools","tokens":264,"color":"cyan_FOR_SUBAGENTS_ONLY","kind":"used"},{"id":"mcp_instructions","name":"MCP server instructions","tokens":2623,"color":"green_FOR_SUBAGENTS_ONLY","kind":"used"},{"id":"mcp_tools_deferred","name":"MCP tools (deferred)","tokens":72151,"color":"inactive","isDeferred":true,"kind":"deferred"},{"id":"system_tools_deferred","name":"System tools (deferred)","tokens":15315,"color":"inactive","isDeferred":true,"kind":"deferred"},{"id":"memory_files","name":"Memory files","tokens":3061,"color":"claude","kind":"used"},{"id":"skills","name":"Skills","tokens":9210,"color":"warning","kind":"used"},{"id":"messages","name":"Messages","tokens":17464,"color":"purple_FOR_SUBAGENTS_ONLY","kind":"used"},{"id":"autocompact_buffer","name":"Autocompact buffer","tokens":33000,"color":"inactive","kind":"buffer"},{"id":"free_space","name":"Free space","tokens":922923,"color":"promptBorder","kind":"free"}],"totalTokens":44077,"maxTokens":1000000,"rawMaxTokens":1000000,"percentage":4}}}"#;
+
+    #[test]
+    fn the_context_answer_gives_the_parts_in_the_window() {
+        let events = parse_all(CONTEXT_ANSWER);
+        let [
+            ProviderEvent::ContextUsage {
+                categories,
+                window_tokens,
+            },
+        ] = events.as_slice()
+        else {
+            panic!("{events:?}");
+        };
+        // The window the CLI runs the model at, as it reports it.
+        assert_eq!(*window_tokens, Some(1_000_000));
+        let names: Vec<&str> = categories.iter().map(|c| c.name.as_str()).collect();
+        // Deferred tools, the autocompact buffer and free space are not in the window.
+        assert_eq!(
+            names,
+            [
+                "System prompt",
+                "System tools",
+                "MCP tools",
+                "MCP server instructions",
+                "Memory files",
+                "Skills",
+                "Messages"
+            ]
+        );
+        assert_eq!(categories.iter().map(|c| c.tokens).sum::<u64>(), 44077);
+        assert!(context_request().contains("get_context_usage"));
+        // An error answer (an older CLI) gives nothing.
+        assert!(
+            parse_all(r#"{"type":"control_response","response":{"subtype":"error","request_id":"hub-context","error":"Unsupported"}}"#)
+                .is_empty()
+        );
+    }
+
+    // ---- real CLI checks (T-055). They call the installed `claude` with a small Haiku prompt,
+    // so they are ignored by default: `cargo test real_cli -- --ignored --nocapture`.
+
+    mod real_cli {
+        use super::super::*;
+        use crate::providers::RunningTask;
+        use crate::providers::process::{self, Limits};
+        use std::sync::mpsc::RecvTimeoutError;
+        use std::time::{Duration, Instant};
+
+        fn program() -> PathBuf {
+            std::env::var_os("CLAUDE_CLI")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| "claude".into())
+        }
+
+        fn work_dir(name: &str) -> PathBuf {
+            let dir = std::env::temp_dir().join(format!("central-hub-real-cli-{name}"));
+            std::fs::create_dir_all(&dir).unwrap();
+            dir
+        }
+
+        fn capped(mut cmd: CliCommand) -> CliCommand {
+            cmd.args.push("--max-budget-usd".into());
+            cmd.args.push("0.30".into());
+            cmd
+        }
+
+        /// Reads events until `pred` is true for one, printing each. Panics on timeout.
+        fn until(
+            task: &RunningTask,
+            secs: u64,
+            what: &str,
+            pred: impl Fn(&ProviderEvent) -> bool,
+        ) -> ProviderEvent {
+            let end = Instant::now() + Duration::from_secs(secs);
+            loop {
+                let left = end.saturating_duration_since(Instant::now());
+                match task.events.recv_timeout(left) {
+                    Ok(e) => {
+                        let brief = format!("{e:?}");
+                        eprintln!("  event: {}", &brief[..brief.len().min(220)]);
+                        if pred(&e) {
+                            return e;
+                        }
+                    }
+                    Err(RecvTimeoutError::Timeout) => panic!("timed out waiting for {what}"),
+                    Err(RecvTimeoutError::Disconnected) => panic!("stream ended before {what}"),
+                }
+            }
+        }
+
+        fn has_tasks(e: &ProviderEvent) -> bool {
+            matches!(e, ProviderEvent::BackgroundTasks { tasks } if !tasks.is_empty())
+        }
+
+        fn no_tasks(e: &ProviderEvent) -> bool {
+            matches!(e, ProviderEvent::BackgroundTasks { tasks } if tasks.is_empty())
+        }
+
+        fn ends(task: &RunningTask) {
+            match task.events.recv_timeout(Duration::from_secs(20)) {
+                Err(RecvTimeoutError::Disconnected) => {}
+                other => panic!("the run should have ended, got {other:?}"),
+            }
+        }
+
+        fn task_ids(e: &ProviderEvent) -> Vec<String> {
+            match e {
+                ProviderEvent::BackgroundTasks { tasks } => {
+                    tasks.iter().map(|t| t.id.clone()).collect()
+                }
+                _ => Vec::new(),
+            }
+        }
+
+        #[test]
+        #[ignore = "calls the real Claude Code (about $0.01)"]
+        fn real_cli_stops_one_background_shell_task() {
+            let cmd = capped(new_command_interactive(
+                program(),
+                work_dir("shell"),
+                "Use the Bash tool with run_in_background set to true to run exactly: sleep 120\nThen reply with the single word started. Do not wait for the command.",
+                PermissionMode::FullAccess,
+                "haiku",
+                None,
+            ));
+            let task = process::start_interactive(
+                cmd,
+                Box::new({
+                    let mut p = Parser::default();
+                    move |l| p.line(l)
+                }),
+                Limits::default(),
+            )
+            .unwrap();
+            let control = task.control().unwrap();
+            let listed = until(&task, 90, "a background task", has_tasks);
+            until(&task, 90, "the reply", |e| {
+                matches!(e, ProviderEvent::Done { .. })
+            });
+            std::thread::sleep(Duration::from_secs(3));
+            assert!(
+                control.is_open(),
+                "the run must outlive its reply while a task runs"
+            );
+            let id = task_ids(&listed).remove(0);
+            control.send_line(&stop_request(&id)).unwrap();
+            until(&task, 30, "the task list to clear", no_tasks);
+            ends(&task);
+        }
+
+        #[test]
+        #[ignore = "calls the real Claude Code (about $0.02)"]
+        fn real_cli_shows_a_background_subagent() {
+            let cmd = capped(new_command_interactive(
+                program(),
+                work_dir("agent"),
+                "Use the Agent tool with run_in_background set to true to start one subagent. Its whole job: run the shell command `sleep 90` with Bash, then report done. After starting it, reply with the single word started and do not wait for it.",
+                PermissionMode::FullAccess,
+                "haiku",
+                None,
+            ));
+            let task = process::start_interactive(
+                cmd,
+                Box::new({
+                    let mut p = Parser::default();
+                    move |l| p.line(l)
+                }),
+                Limits::default(),
+            )
+            .unwrap();
+            let control = task.control().unwrap();
+            let listed = until(&task, 120, "a background task", has_tasks);
+            if let ProviderEvent::BackgroundTasks { tasks } = &listed {
+                eprintln!("  TASKS: {tasks:?}");
+            }
+            let id = task_ids(&listed).remove(0);
+            std::thread::sleep(Duration::from_secs(3));
+            control.send_line(&stop_request(&id)).unwrap();
+            until(&task, 60, "the task list to clear", no_tasks);
+            // A stopped subagent may let the model write one more turn; the run still ends.
+            control.close_stdin();
+            ends(&task);
+        }
+
+        /// The app's own command: `new_command` / `command`, then the chat tools, then
+        /// `make_interactive`, in Accept edits, two replies in a row like a user would send.
+        #[test]
+        #[ignore = "calls the real Claude Code twice (about $0.03)"]
+        fn real_cli_two_task_runs_in_a_row_like_the_app_does_them() {
+            let dir = work_dir("two-runs");
+            probe_default_tools(program());
+            let prompt = "Use the Bash tool with run_in_background set to true to run exactly: sleep 120\nThen reply with the single word started.";
+            let run = |cmd: CliCommand| {
+                let mut cmd = capped(cmd);
+                add_chat_tools(&mut cmd);
+                make_interactive(&mut cmd);
+                eprintln!("  ARGS: {:?}", cmd.args);
+                process::start_interactive(
+                    cmd,
+                    Box::new({
+                        let mut p = Parser::default();
+                        move |l| p.line(l)
+                    }),
+                    Limits::default(),
+                )
+                .unwrap()
+            };
+            let task = run(new_command(
+                program(),
+                dir.clone(),
+                prompt,
+                PermissionMode::AcceptEdits,
+                "haiku",
+                None,
+            ));
+            let control = task.control().unwrap();
+            let started = until(
+                &task,
+                90,
+                "the session id",
+                |e| matches!(e, ProviderEvent::Started { session_id, .. } if !session_id.is_empty()),
+            );
+            let session = match started {
+                ProviderEvent::Started { session_id, .. } => session_id,
+                _ => unreachable!(),
+            };
+            let listed = until(&task, 90, "run 1: a background task", has_tasks);
+            until(&task, 90, "run 1: the reply", |e| {
+                matches!(e, ProviderEvent::Done { .. })
+            });
+            control
+                .send_line(&stop_request(&task_ids(&listed).remove(0)))
+                .unwrap();
+            until(&task, 30, "run 1: the list to clear", no_tasks);
+            ends(&task);
+            eprintln!("  ---- run 2 (resume) ----");
+            let task = run(command(
+                program(),
+                &session,
+                dir,
+                prompt,
+                PermissionMode::AcceptEdits,
+            ));
+            let control = task.control().unwrap();
+            let listed = until(&task, 90, "run 2: a background task", has_tasks);
+            until(&task, 90, "run 2: the reply", |e| {
+                matches!(e, ProviderEvent::Done { .. })
+            });
+            control
+                .send_line(&stop_request(&task_ids(&listed).remove(0)))
+                .unwrap();
+            until(&task, 30, "run 2: the list to clear", no_tasks);
+            ends(&task);
+        }
+
+        #[test]
+        #[ignore = "calls the real Claude Code twice (about $0.02)"]
+        fn real_cli_resumes_a_session_and_runs_a_task_again() {
+            let dir = work_dir("resume");
+            // First run: a plain reply, which ends on its own like a one-shot run.
+            let first = capped(new_command_interactive(
+                program(),
+                dir.clone(),
+                "Reply with the single word one.",
+                PermissionMode::FullAccess,
+                "haiku",
+                None,
+            ));
+            let task = process::start_interactive(
+                first,
+                Box::new({
+                    let mut p = Parser::default();
+                    move |l| p.line(l)
+                }),
+                Limits::default(),
+            )
+            .unwrap();
+            let started = until(
+                &task,
+                90,
+                "the session id",
+                |e| matches!(e, ProviderEvent::Started { session_id, .. } if !session_id.is_empty()),
+            );
+            let session = match started {
+                ProviderEvent::Started { session_id, .. } => session_id,
+                _ => unreachable!(),
+            };
+            until(&task, 90, "the first reply", |e| {
+                matches!(e, ProviderEvent::Done { .. })
+            });
+            ends(&task);
+
+            // Second run: resume that session and start a background task.
+            let second = capped(command_interactive(
+                program(),
+                &session,
+                dir,
+                "Use the Bash tool with run_in_background set to true to run exactly: sleep 120\nThen reply with the single word started.",
+                PermissionMode::FullAccess,
+            ));
+            let task = process::start_interactive(
+                second,
+                Box::new({
+                    let mut p = Parser::default();
+                    move |l| p.line(l)
+                }),
+                Limits::default(),
+            )
+            .unwrap();
+            let control = task.control().unwrap();
+            let resumed = until(&task, 90, "the resumed session", |e| {
+                matches!(e, ProviderEvent::Started { .. })
+            });
+            assert!(
+                matches!(&resumed, ProviderEvent::Started { session_id, .. } if *session_id == session),
+                "{resumed:?}"
+            );
+            let listed = until(&task, 90, "a background task", has_tasks);
+            until(&task, 90, "the reply", |e| {
+                matches!(e, ProviderEvent::Done { .. })
+            });
+            let id = task_ids(&listed).remove(0);
+            control.send_line(&stop_request(&id)).unwrap();
+            until(&task, 30, "the task list to clear", no_tasks);
+            ends(&task);
+        }
+        /// Both T-074 features against the installed CLI: the connector list of a run, the
+        /// context usage asked for as the reply ends (the process must then exit by itself).
+        #[test]
+        #[ignore = "calls the real Claude Code (about $0.01)"]
+        fn real_cli_reports_connectors_and_context_usage() {
+            let cmd = capped(new_command_interactive(
+                program(),
+                work_dir("ctx"),
+                "Reply with the single word hi.",
+                PermissionMode::Plan,
+                "haiku",
+                None,
+            ));
+            let task = process::start_interactive(
+                cmd,
+                Box::new({
+                    let mut p = Parser::default();
+                    move |l| p.line(l)
+                }),
+                Limits::default(),
+            )
+            .unwrap();
+            let servers = until(&task, 90, "the connector list", |e| {
+                matches!(e, ProviderEvent::McpServers { .. })
+            });
+            eprintln!("  SERVERS: {servers:?}");
+            until(&task, 90, "the reply", |e| {
+                matches!(e, ProviderEvent::Done { .. })
+            });
+            let usage = until(&task, 30, "the context usage", |e| {
+                matches!(e, ProviderEvent::ContextUsage { .. })
+            });
+            eprintln!("  CONTEXT: {usage:?}");
+            ends(&task);
+        }
+        /// A connector that fails at start comes back after `mcp_reconnect`: a tiny stdio MCP
+        /// server that exits while a `block` file exists, then the file is removed.
+        #[test]
+        #[ignore = "calls the real Claude Code (about $0.01)"]
+        fn real_cli_reconnects_a_failed_connector() {
+            const SERVER: &str = r#"const fs=require('fs');
+if(fs.existsSync(__dirname+'/block'))process.exit(1);
+let b='';process.stdin.on('data',d=>{b+=d;let i;while((i=b.indexOf('\n'))>=0){const l=b.slice(0,i);b=b.slice(i+1);let m;try{m=JSON.parse(l)}catch{continue}
+const r=x=>process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result:x})+'\n');
+if(m.method==='initialize')r({protocolVersion:m.params.protocolVersion,capabilities:{tools:{}},serverInfo:{name:'flaky',version:'1'}});
+else if(m.method==='tools/list')r({tools:[]});else if(m.id!==undefined)r({});}});"#;
+            let dir = work_dir("reconnect");
+            std::fs::write(dir.join("srv.js"), SERVER).unwrap();
+            std::fs::write(dir.join("block"), "").unwrap();
+            std::fs::write(
+                dir.join("mcp.json"),
+                r#"{"mcpServers":{"flaky":{"command":"node","args":["srv.js"]}}}"#,
+            )
+            .unwrap();
+            let mut cmd = new_command_interactive(
+                program(),
+                dir.clone(),
+                "Reply with the single word hi.",
+                PermissionMode::Plan,
+                "haiku",
+                None,
+            );
+            cmd.args.extend([
+                "--strict-mcp-config".into(),
+                "--mcp-config".into(),
+                "mcp.json".into(),
+            ]);
+            let task = process::start_interactive(
+                capped(cmd),
+                Box::new({
+                    let mut p = Parser::default();
+                    move |l| p.line(l)
+                }),
+                Limits::default(),
+            )
+            .unwrap();
+            let state = |e: &ProviderEvent, want: &str| {
+                matches!(e, ProviderEvent::McpServers { servers }
+                    if servers.iter().any(|s| s.name == "flaky" && s.status == want))
+            };
+            until(&task, 90, "flaky to start failed", |e| state(e, "failed"));
+            std::fs::remove_file(dir.join("block")).unwrap();
+            let control = task.control().unwrap();
+            for line in reconnect_requests("flaky") {
+                control.send_line(&line).unwrap();
+            }
+            until(&task, 60, "flaky to connect", |e| state(e, "connected"));
+            until(&task, 90, "the reply", |e| {
+                matches!(e, ProviderEvent::Done { .. })
+            });
+            until(&task, 30, "the context usage", |e| {
+                matches!(e, ProviderEvent::ContextUsage { .. })
+            });
+            ends(&task);
+        }
     }
 
     #[test]

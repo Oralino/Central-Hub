@@ -41,6 +41,7 @@ const BODIES: Record<ArtifactKind, ComponentType<BodyProps>> = {
   git: lazy(() => import("./GitArtifact")),
   component: lazy(() => import("./ComponentArtifact")),
   browser: lazy(() => import("./BrowserArtifact")),
+  task: lazy(() => import("./TaskArtifact")),
 };
 
 const KIND_ICON: Record<ArtifactKind, IconName> = {
@@ -51,6 +52,7 @@ const KIND_ICON: Record<ArtifactKind, IconName> = {
   git: "branch",
   component: "eye",
   browser: "globe",
+  task: "terminal",
 };
 
 export default function ArtifactPanel({
@@ -155,8 +157,8 @@ export default function ArtifactPanel({
           tabs={open.map((a) => ({
             id: a.id,
             label: a.title,
-            icon: KIND_ICON[a.spec.kind],
-            title: "path" in a.spec && a.spec.path ? a.spec.path : a.spec.root,
+            icon: a.spec.kind === "task" && a.spec.agent ? "robot" : KIND_ICON[a.spec.kind],
+            title: a.spec.kind === "task" ? a.spec.title : "path" in a.spec && a.spec.path ? a.spec.path : a.spec.root,
             meta: a.versions.length > 1 ? `v${a.versions[a.versions.length - 1].n}` : undefined,
           }))}
           activeId={activeId}
