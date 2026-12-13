@@ -29,28 +29,67 @@ function pctToneClass(pct: number): string {
   return "text-text";
 }
 
-function BreakdownRow({ label, tokens }: { label: string; tokens: number }) {
+/** A share of the window as text: "<1%" for a part too small to round to a whole percent. */
+function formatShare(tokens: number, of: number): string {
+  if (of <= 0 || tokens <= 0) return "";
+  const pct = (tokens / of) * 100;
+  return pct < 0.5 ? "<1%" : `${Math.round(pct)}%`;
+}
+
+function BreakdownRow({ label, tokens, share }: { label: string; tokens: number; share?: string }) {
   return (
     <div className="flex items-baseline justify-between gap-2 text-[12px]">
       <span className="text-text-secondary">{label}</span>
-      <span className="font-mono text-[11px] text-text-muted tabular-nums">{formatTokens(tokens)} tok</span>
+      <span className="font-mono text-[11px] text-text-muted tabular-nums">
+        {formatTokens(tokens)} tok{share ? ` · ${share}` : ""}
+      </span>
+    </div>
+  );
+}
+
+/**
+ * The parts of the window as Claude Code itself reported them (T-074): each with its tokens and
+ * its share of the window, then the free space. Without a known window the shares are of what is
+ * used, and there is no free space to show.
+ */
+function CategoryRows({ info }: { info: ChatContextInfo }) {
+  const categories = info.categories ?? [];
+  const known = info.windowTokens > 0;
+  const used = categories.reduce((sum, c) => sum + c.tokens, 0);
+  const free = Math.max(0, info.windowTokens - Math.max(info.usedTokens, used));
+  return (
+    <div className="flex flex-col gap-1.5">
+      {categories.map((c) => (
+        <BreakdownRow
+          key={c.name}
+          label={c.name}
+          tokens={c.tokens}
+          share={formatShare(c.tokens, known ? info.windowTokens : used)}
+        />
+      ))}
+      {known && <BreakdownRow label="Free space" tokens={free} share={formatShare(free, info.windowTokens)} />}
     </div>
   );
 }
 
 /** Shared meter + token breakdown used in both the right-hand Context card and composer dialog. */
 export function ChatContextBody({ info }: { info: ChatContextInfo }) {
+  const known = info.windowTokens > 0;
   const pct = usagePct(info.usedTokens, info.windowTokens);
-  const pctLabel = `${info.exact ? "" : "~"}${Math.round(pct)}%`;
-  const usageLabel = `${info.exact ? "" : "~"}${formatTokens(info.usedTokens)}/${formatTokens(info.windowTokens)} tok`;
+  const approx = info.exact ? "" : "~";
+  // Until Claude Code reports its window there is no percentage: only the tokens used.
+  const pctLabel = known ? `${approx}${Math.round(pct)}%` : `${approx}${formatTokens(info.usedTokens)}`;
+  const usageLabel = known
+    ? `${approx}${formatTokens(info.usedTokens)}/${formatTokens(info.windowTokens)} tok`
+    : "tokens used";
 
   return (
     <div className="flex flex-col gap-2.5">
       <div className="flex flex-col gap-1">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5">
-            <span className={`text-title tabular-nums ${pctToneClass(pct)}`}>{pctLabel}</span>
-            {pct >= 90 ? (
+            <span className={`text-title tabular-nums ${known ? pctToneClass(pct) : "text-text"}`}>{pctLabel}</span>
+            {!known ? null : pct >= 90 ? (
               <Badge tone="danger" icon="alert">
                 Nearly full
               </Badge>
@@ -67,22 +106,30 @@ export function ChatContextBody({ info }: { info: ChatContextInfo }) {
         </span>
       </div>
 
-      <Meter
-        value={info.usedTokens}
-        max={info.windowTokens}
-        warnAt={75}
-        dangerAt={90}
-        ariaLabel="Context window used"
-      />
+      {known ? (
+        <Meter
+          value={info.usedTokens}
+          max={info.windowTokens}
+          warnAt={75}
+          dangerAt={90}
+          ariaLabel="Context window used"
+        />
+      ) : (
+        <span className="text-[11px] text-text-muted">The window size is known after the first reply.</span>
+      )}
 
       <div className="h-px bg-line" aria-hidden="true" />
 
-      <div className="flex flex-col gap-1.5">
-        <BreakdownRow label="Messages" tokens={info.messagesTokens} />
-        {info.systemTokens > 0 && <BreakdownRow label="Tools & system" tokens={info.systemTokens} />}
-        {info.cachedTokens > 0 && <BreakdownRow label="Prompt cache hit" tokens={info.cachedTokens} />}
-        <BreakdownRow label="Handoff brief" tokens={info.handoffTokens} />
-      </div>
+      {info.categories && info.categories.length > 0 ? (
+        <CategoryRows info={info} />
+      ) : (
+        <div className="flex flex-col gap-1.5">
+          <BreakdownRow label="Messages" tokens={info.messagesTokens} />
+          {info.systemTokens > 0 && <BreakdownRow label="Tools & system" tokens={info.systemTokens} />}
+          {info.cachedTokens > 0 && <BreakdownRow label="Prompt cache hit" tokens={info.cachedTokens} />}
+        </div>
+      )}
+      <BreakdownRow label="Handoff brief" tokens={info.handoffTokens} />
 
       {info.handoffFile && (
         <div className="flex min-w-0 items-center justify-between gap-2 pt-0.5">
@@ -178,11 +225,18 @@ export function ChatContextCard({
   // 0 until the window is known: then there is no share to show, only the tokens used.
   const known = info.windowTokens > 0;
   const window = Math.max(1, info.windowTokens);
-  const slices: Slice[] = [
-    { key: "sys", label: "System and tools", tokens: info.systemTokens, ink: "bg-text-muted" },
-    { key: "msg", label: "Messages", tokens: info.messagesTokens, ink: "bg-text-secondary" },
-  ].filter((s) => s.tokens > 0);
-  const free = Math.max(0, info.windowTokens - info.usedTokens);
+  // The parts Claude Code reported (T-074) when it did, else the hub's own two-part split.
+  const inks = ["bg-text-muted", "bg-text-secondary", "bg-text-tertiary", "bg-line-strong", "bg-text"];
+  const slices: Slice[] = (
+    info.categories && info.categories.length > 0
+      ? info.categories.map((c, i) => ({ key: c.name, label: c.name, tokens: c.tokens, ink: inks[i % inks.length] }))
+      : [
+          { key: "sys", label: "System and tools", tokens: info.systemTokens, ink: "bg-text-muted" },
+          { key: "msg", label: "Messages", tokens: info.messagesTokens, ink: "bg-text-secondary" },
+        ]
+  ).filter((s) => s.tokens > 0);
+  const sliceTotal = slices.reduce((sum, s) => sum + s.tokens, 0);
+  const free = Math.max(0, info.windowTokens - Math.max(info.usedTokens, sliceTotal));
   const share = (t: number) => (known ? ` · ${((t / window) * 100).toFixed(1)}%` : "");
   const bodyId = useId();
   const resetTitle = running

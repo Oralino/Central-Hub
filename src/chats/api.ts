@@ -205,6 +205,19 @@ export interface BackgroundTask {
   outputFile: string | null;
 }
 
+/** One MCP server (connector) of a Claude Code session (T-074). */
+export interface McpServerStatus {
+  name: string;
+  /** The CLI's own word: "connected", "failed", "needs-auth", "pending" or "disabled". */
+  status: string;
+}
+
+/** One part of the context window and its size in tokens (T-074). */
+export interface ContextCategory {
+  name: string;
+  tokens: number;
+}
+
 export type ProviderEvent =
   | { kind: "started"; model: string; session_id: string }
   | { kind: "text_delta"; text: string }
@@ -215,6 +228,10 @@ export type ProviderEvent =
   | { kind: "tasks"; tasks: PlanTask[] }
   // The live background tasks, the whole list each time; may arrive after "done" (T-055).
   | { kind: "background_tasks"; tasks: BackgroundTask[] }
+  // The session's connectors and their state: at the start of a run, and again after a reconnect (T-074).
+  | { kind: "mcp_servers"; servers: McpServerStatus[] }
+  // What fills the context window; arrives after "done" (T-074).
+  | { kind: "context_usage"; categories: ContextCategory[] }
   | { kind: "done"; response: string }
   | { kind: "failed"; error: string }
   | { kind: "cancelled" };
@@ -332,6 +349,11 @@ export interface ChatChanges {
 export const getChatEnvironment = (tool: ChatTool, id: string) =>
   invoke<ChatEnvironment>("get_chat_environment", { tool, id });
 export const getChatChanges = (tool: ChatTool, id: string) => invoke<ChatChanges>("get_chat_changes", { tool, id });
+/** Reconnects one MCP server of a live run (T-074); the new state arrives as an "mcp_servers"
+ * event. Fails once the run's process has ended. */
+export const reconnectMcpServer = (runId: string, server: string) =>
+  invoke<void>("reconnect_mcp_server", { runId, server });
+
 /** Stops one background task of a run (T-055); the list updates when the CLI confirms. */
 export const stopBackgroundTask = (runId: string, taskId: string) =>
   invoke<void>("stop_background_task", { runId, taskId });
@@ -377,6 +399,7 @@ export interface HandoffInfo {
 
 export interface ChatContextInfo {
   usedTokens: number;
+  /** The model's window; 0 when not known yet (Claude Code reports it after a reply). */
   windowTokens: number;
   exact: boolean;
   messagesTokens: number;
@@ -388,6 +411,9 @@ export interface ChatContextInfo {
   canReset: boolean;
   modelLabel: string;
   handoffText: string;
+  /** The parts of the window as Claude Code last reported them (T-074); absent for other
+   * providers and until a reply has run in this app session. */
+  categories?: ContextCategory[];
 }
 
 export interface SwitchChatResult {

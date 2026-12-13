@@ -23,8 +23,8 @@ use crate::providers::claude_backend::{self, Backend};
 use crate::providers::credentials::{CredentialStore, WindowsCredentialStore};
 use crate::providers::process::{self, CliCommand, Control, Limits, LineParser};
 use crate::providers::{
-    ChatTurn, Effort, PermissionMode, Provider, ProviderEvent, RunningTask, TaskRequest, TurnRole,
-    antigravity, claude_cli,
+    ChatTurn, ContextCategory, Effort, PermissionMode, Provider, ProviderEvent, RunningTask,
+    TaskRequest, TurnRole, antigravity, claude_cli,
 };
 
 /// Longest prompt the hub sends (characters); far above anything typed by hand.
@@ -123,6 +123,11 @@ pub struct ChatContextInfo {
     pub can_reset: bool,
     pub model_label: String,
     pub handoff_text: String,
+    /// What fills the window, part by part, as Claude Code last reported it (T-074). Only for a
+    /// Claude Code chat that has had a reply in this app session; the view then falls back to
+    /// the two-part split above.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub categories: Option<Vec<ContextCategory>>,
 }
 
 /// Outcome returned immediately by `switch_chat_model` (T-046).
@@ -207,6 +212,10 @@ pub struct ChatRuns {
     /// run id (T-055). Kept apart from `runs`: a run is freed the moment its reply ends, but
     /// the Stop button for a task still needs the run's input.
     background: Mutex<HashMap<String, BackgroundRun>>,
+    /// The last context usage Claude Code reported per chat (session id) (T-074).
+    context_categories: Mutex<HashMap<String, Vec<ContextCategory>>>,
+    /// The window Claude Code said it runs each chat's model at, per chat (session id).
+    context_windows: Mutex<HashMap<String, u64>>,
 }
 
 /// A run that can take control lines while it works (T-055).
@@ -217,6 +226,8 @@ struct BackgroundRun {
     control: Arc<Control>,
     /// Ids of the tasks the run last listed; only these can be stopped.
     tasks: Vec<String>,
+    /// Names of the MCP servers the run last listed; only these can be reconnected (T-074).
+    mcp_servers: Vec<String>,
 }
 
 /// What the new-chat model picker offers (T-011). Mirrors `ModelCatalog` in `api.ts`.
@@ -294,8 +305,81 @@ impl ChatRuns {
                     chat_id: chat_id.to_string(),
                     control,
                     tasks: Vec::new(),
+                    mcp_servers: Vec::new(),
                 },
             );
+    }
+
+    /// Records which MCP servers a run last listed (T-074).
+    fn set_background_mcp(&self, run_id: &str, names: Vec<String>) {
+        if let Some(b) = self
+            .background
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get_mut(run_id)
+        {
+            b.mcp_servers = names;
+        }
+    }
+
+    /// Reconnects one MCP server of a run whose process is still up (T-074). The refreshed
+    /// state arrives as an `McpServers` event.
+    fn reconnect_mcp(&self, run_id: &str, server: &str) -> Result<(), String> {
+        let control = {
+            let map = self.background.lock().unwrap_or_else(|e| e.into_inner());
+            let run = map
+                .get(run_id)
+                .ok_or("This chat isn't running, so its connectors can't be reconnected now.")?;
+            if !run.mcp_servers.iter().any(|n| n == server) {
+                return Err("That connector isn't in this chat any more.".into());
+            }
+            Arc::clone(&run.control)
+        };
+        let [reconnect, status] = claude_cli::reconnect_requests(server);
+        for line in [reconnect, status] {
+            control.send_line(&line).map_err(|e| {
+                format!("Couldn't reach the chat to reconnect the connector ({e}).")
+            })?;
+        }
+        Ok(())
+    }
+
+    /// Keeps what Claude Code last reported about a chat's context (T-074): its parts and the
+    /// window it runs the model at. An empty list or a missing window keeps the earlier value.
+    fn record_context(&self, chat_id: &str, categories: &[ContextCategory], window: Option<u64>) {
+        if chat_id.is_empty() {
+            return;
+        }
+        if !categories.is_empty() {
+            self.context_categories
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(chat_id.to_string(), categories.to_vec());
+        }
+        if let Some(w) = window {
+            self.context_windows
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(chat_id.to_string(), w);
+        }
+    }
+
+    /// The window Claude Code reported for a chat, if it has said.
+    fn reported_window(&self, chat_id: &str) -> Option<u64> {
+        self.context_windows
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(chat_id)
+            .copied()
+    }
+
+    /// The parts of the window Claude Code last reported for a chat.
+    fn reported_categories(&self, chat_id: &str) -> Option<Vec<ContextCategory>> {
+        self.context_categories
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(chat_id)
+            .cloned()
     }
 
     /// A new chat learned its id from the CLI's `Started` event.
@@ -971,6 +1055,21 @@ fn launch_with_reservation(
                     &forward_id,
                     tasks.iter().map(|t| t.id.clone()).collect(),
                 );
+            }
+            if let ProviderEvent::McpServers { servers } = &event {
+                app.state::<ChatRuns>().set_background_mcp(
+                    &forward_id,
+                    servers.iter().map(|s| s.name.clone()).collect(),
+                );
+            }
+            if let ProviderEvent::ContextUsage {
+                categories,
+                window_tokens,
+            } = &event
+            {
+                let active = created_id.as_deref().unwrap_or(&initial_chat_id);
+                app.state::<ChatRuns>()
+                    .record_context(active, categories, *window_tokens);
             }
             if let Some(h) = &hub {
                 if let ProviderEvent::ThinkingDelta { text } = &event {
@@ -1817,6 +1916,17 @@ pub fn stop_background_task(
     runs.stop_background_task(&run_id, &task_id)
 }
 
+/// Reconnects one MCP server (connector) of a chat's live run (T-074). Works only while the
+/// run's process is up; the new state arrives as a `mcp_servers` event.
+#[tauri::command(async)]
+pub fn reconnect_mcp_server(
+    runs: State<'_, ChatRuns>,
+    run_id: String,
+    server: String,
+) -> Result<(), String> {
+    runs.reconnect_mcp(&run_id, &server)
+}
+
 /// Preview of the handoff or switch-back context that would be sent when switching to `target` (T-046).
 #[tauri::command(async)]
 pub fn get_chat_handoff(
@@ -1945,7 +2055,8 @@ pub fn get_chat_context(
     let thread = chats.threads.find_by_chat(tool, &id);
     let (t_tool, t_source, t_model, _t_effort, model_label) =
         current_model_tuple(&chats, &summary, thread.as_ref());
-    let mut window_tokens = super::handoff::context_window_tokens(
+    let plain_claude = t_tool == Tool::ClaudeCode && t_source.is_none();
+    let window_tokens = super::handoff::context_window_tokens(
         t_tool,
         t_source.as_deref(),
         &t_model,
@@ -1956,6 +2067,11 @@ pub fn get_chat_context(
         .as_ref()
         .and_then(|t| t.segments.last())
         .map_or(id.as_str(), |s| s.chat_id.as_str());
+    // What Claude Code itself reported for this chat beats any size the hub could guess.
+    let reported_window = plain_claude
+        .then(|| runs.reported_window(active_id))
+        .flatten();
+    let window_tokens = reported_window.unwrap_or(window_tokens);
     // One parse of the live session serves the messages, the collected history (single
     // segment) and the active segment slice; only multi-segment threads re-read for stitching.
     let active_raw = chats
@@ -2016,9 +2132,6 @@ pub fn get_chat_context(
                 .and_then(|p| super::claude::read_last_turn_usage(&p))
             {
                 let total = u.total_context();
-                if total > window_tokens && window_tokens == 200_000 {
-                    window_tokens = 1_000_000;
-                }
                 (
                     total,
                     true,
@@ -2057,6 +2170,7 @@ pub fn get_chat_context(
         _ => (messages_tokens, false, 0, 0),
     };
 
+    let shown_window_unknown = plain_claude && reported_window.is_none();
     let (handoff_text, detected_file) = resolve_handoff_preview(
         &summary,
         thread.as_ref(),
@@ -2071,7 +2185,13 @@ pub fn get_chat_context(
 
     Ok(ChatContextInfo {
         used_tokens,
-        window_tokens,
+        // 0 when unknown: only the CLI knows what window it runs a Claude model at, and it says
+        // so after a reply; the meter shows the tokens used until then.
+        window_tokens: if shown_window_unknown {
+            0
+        } else {
+            window_tokens
+        },
         exact,
         messages_tokens,
         cached_tokens,
@@ -2082,6 +2202,9 @@ pub fn get_chat_context(
         can_reset,
         model_label,
         handoff_text,
+        categories: (t_tool == Tool::ClaudeCode)
+            .then(|| runs.reported_categories(active_id))
+            .flatten(),
     })
 }
 
@@ -3810,6 +3933,63 @@ mod tests {
         // Once the list is empty again (the task ended), the old id is refused.
         runs.set_background_tasks("run-1", Vec::new());
         assert!(runs.stop_background_task("run-1", "t1").is_err());
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+
+    #[test]
+    fn the_reported_window_and_parts_are_kept_per_chat() {
+        let runs = ChatRuns::default();
+        let part = |name: &str, tokens| ContextCategory {
+            name: name.into(),
+            tokens,
+        };
+        // Nothing is known before the first answer: no window to guess.
+        assert_eq!(runs.reported_window("chat-a"), None);
+        assert_eq!(runs.reported_categories("chat-a"), None);
+
+        runs.record_context("chat-a", &[part("Messages", 900)], Some(1_000_000));
+        runs.record_context("chat-b", &[part("Messages", 5)], Some(200_000));
+        assert_eq!(runs.reported_window("chat-a"), Some(1_000_000));
+        assert_eq!(runs.reported_window("chat-b"), Some(200_000));
+        assert_eq!(
+            runs.reported_categories("chat-a"),
+            Some(vec![part("Messages", 900)])
+        );
+
+        // A later answer without a window or without parts keeps what was known.
+        runs.record_context("chat-a", &[], None);
+        assert_eq!(runs.reported_window("chat-a"), Some(1_000_000));
+        assert_eq!(runs.reported_categories("chat-a").unwrap().len(), 1);
+        runs.record_context("chat-a", &[part("Messages", 1_200)], None);
+        assert_eq!(runs.reported_window("chat-a"), Some(1_000_000));
+        assert_eq!(
+            runs.reported_categories("chat-a"),
+            Some(vec![part("Messages", 1_200)])
+        );
+
+        // A chat with no id yet stores nothing.
+        runs.record_context("", &[part("Messages", 1)], Some(1));
+        assert_eq!(runs.reported_window(""), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn only_a_listed_connector_can_be_reconnected() {
+        let runs = Arc::new(ChatRuns::default());
+        let (control, mut child) = live_control(&runs, "run-1");
+        runs.track_background("run-1", Tool::ClaudeCode, "chat-a", control);
+
+        assert!(runs.reconnect_mcp("run-9", "mail").is_err());
+        // Nothing listed yet: a made-up name never reaches the CLI.
+        assert!(
+            runs.reconnect_mcp("run-1", "mail")
+                .unwrap_err()
+                .contains("isn't in this chat")
+        );
+        runs.set_background_mcp("run-1", vec!["mail".into()]);
+        assert!(runs.reconnect_mcp("run-1", "mail").is_ok());
+        assert!(runs.reconnect_mcp("run-1", "other").is_err());
         let _ = child.kill();
         let _ = child.wait();
     }

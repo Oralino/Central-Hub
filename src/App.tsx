@@ -3,6 +3,7 @@ import Sidebar, { type View } from "./components/Sidebar";
 import { useSidebarWidth } from "./components/SidebarResizer";
 import ChatView from "./components/ChatView";
 import { BackgroundTasksRow } from "./components/BackgroundTasksRow";
+import { ChatConnectorsSection } from "./components/ChatConnectorsSection";
 import ContextPanel, { ChatContext } from "./components/ContextPanel";
 import { NEW_CHAT_KEY, usePanel } from "./components/usePanel";
 import { ActivitySwitch, SideSwitch } from "./components/PanelSwitches";
@@ -31,13 +32,7 @@ import { chatKey, type ChatSummary } from "./chats/api";
 import { useUpdater } from "./updater/useUpdater";
 import { ConfirmDialog, type ChromeTab } from "./ui";
 import { useBrowserOpenRequests } from "./artifacts/browserEvents";
-import {
-  openArtifact,
-  openBrowserTab,
-  sameRoot,
-  setActiveArtifact,
-  useArtifacts,
-} from "./artifacts/store";
+import { openArtifact, openBrowserTab, sameRoot, setActiveArtifact, useArtifacts } from "./artifacts/store";
 import { useCloseArtifacts } from "./artifacts/useCloseArtifacts";
 import { KIND_ICON } from "./artifacts/kinds";
 
@@ -393,6 +388,7 @@ export default function App() {
                   {chat && <ChatPanelRows chat={{ tool: chat.tool, id: chat.id }} />}
                   {chat && <ChatContext />}
                   {chat && <BackgroundTasksRow chat={chat} />}
+                  {chat && <ChatConnectorsSection chat={chat} />}
                 </div>
                 {!chat && (
                   <HomeSidePanel

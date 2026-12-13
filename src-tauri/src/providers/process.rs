@@ -54,6 +54,9 @@ impl Default for Limits {
     }
 }
 
+/// How long a finished interactive reply waits for its context usage answer (T-074).
+const CONTEXT_WAIT: Duration = Duration::from_secs(4);
+
 /// Keep this much of stderr for the failure message.
 const STDERR_CAP: usize = 4096;
 
@@ -63,6 +66,9 @@ const STDERR_CAP: usize = 4096;
 pub struct Control {
     stdin: Mutex<Option<ChildStdin>>,
     tasks_active: AtomicBool,
+    /// A `get_context_usage` request is out and its answer is the last thing the run waits
+    /// for before closing its input (T-074).
+    context_pending: AtomicBool,
     /// Ends the whole process tree, as `RunningTask::cancel` does; set once the run is up.
     kill: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>>,
 }
@@ -72,6 +78,7 @@ impl Control {
         Self {
             stdin: Mutex::new(stdin),
             tasks_active: AtomicBool::new(false),
+            context_pending: AtomicBool::new(false),
             kill: std::sync::OnceLock::new(),
         }
     }
@@ -118,6 +125,14 @@ impl Control {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .is_some()
+    }
+
+    /// Ends the wait for the context usage answer, closing the input unless a task still runs
+    /// (T-074). Called when the answer arrives, or when it has not come in time.
+    fn finish_context_wait(&self) {
+        if self.context_pending.swap(false, Ordering::SeqCst) && !self.tasks_active() {
+            self.close_stdin();
+        }
     }
 
     /// True while the last `BackgroundTasks` event listed a task.
@@ -285,8 +300,19 @@ fn start_inner(
                         }]
                     });
                 for event in events {
-                    if ended && !matches!(event, ProviderEvent::BackgroundTasks { .. }) {
-                        continue; // after the reply, an interactive run only reports its tasks
+                    if ended
+                        && !matches!(
+                            event,
+                            ProviderEvent::BackgroundTasks { .. }
+                                | ProviderEvent::McpServers { .. }
+                                | ProviderEvent::ContextUsage { .. }
+                        )
+                    {
+                        continue; // after the reply, an interactive run only reports its tasks,
+                        // its connectors and the context usage it was asked for
+                    }
+                    if let (Some(ctl), ProviderEvent::ContextUsage { .. }) = (&ctl, &event) {
+                        ctl.finish_context_wait();
                     }
                     let terminal = event.is_terminal();
                     let done = matches!(event, ProviderEvent::Done { .. });
@@ -313,9 +339,22 @@ fn start_inner(
                             // A reply that finished with tasks still listed keeps the process
                             // up for them. Any other end closes its input so the CLI exits,
                             // as a one-shot run's does.
+                            // Before the input closes, a finished reply asks for its context
+                            // usage (T-074) and waits a moment for the answer.
+                            let asked = done
+                                && ctl.send_line(&super::claude_cli::context_request()).is_ok();
                             if !(done && ctl.tasks_active()) {
                                 ctl.tasks_active.store(false, Ordering::SeqCst);
-                                ctl.close_stdin();
+                                if asked {
+                                    ctl.context_pending.store(true, Ordering::SeqCst);
+                                    let waiter = Arc::clone(ctl);
+                                    thread::spawn(move || {
+                                        thread::sleep(CONTEXT_WAIT);
+                                        waiter.finish_context_wait();
+                                    });
+                                } else {
+                                    ctl.close_stdin();
+                                }
                             }
                         }
                         break;

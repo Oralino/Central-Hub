@@ -56,6 +56,23 @@ pub struct BackgroundTask {
     pub output_file: Option<String>,
 }
 
+/// One MCP server (connector) of a Claude Code session and its connection state, from the
+/// `mcp_servers` list of the CLI's `system/init` line or an `mcp_status` answer (T-074).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct McpServerStatus {
+    pub name: String,
+    /// The CLI's own word: "connected", "failed", "needs-auth", "pending" or "disabled".
+    pub status: String,
+}
+
+/// One part of a Claude Code session's context window and its size, from a
+/// `get_context_usage` answer (T-074).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ContextCategory {
+    pub name: String,
+    pub tokens: u64,
+}
+
 /// One event in an agent's run. Adapters translate their CLI or API output into these.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -93,6 +110,18 @@ pub enum ProviderEvent {
     /// the process stays up while the list is not empty.
     BackgroundTasks {
         tasks: Vec<BackgroundTask>,
+    },
+    /// The session's MCP servers and their state (T-074): at the start of a Claude Code run,
+    /// and again after a reconnect. On an interactive run it may follow `Done`.
+    McpServers {
+        servers: Vec<McpServerStatus>,
+    },
+    /// What fills the context window, asked for as the reply ends (T-074). Only on an
+    /// interactive run, where it follows `Done`.
+    ContextUsage {
+        categories: Vec<ContextCategory>,
+        /// The window the CLI is running this model at (`maxTokens`), when it said.
+        window_tokens: Option<u64>,
     },
     Done {
         response: String,
