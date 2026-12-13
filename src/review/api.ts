@@ -40,6 +40,8 @@ export interface ReviewConfig {
   maxRounds: number;
   /** A roster agent (id or role) the owner wants as reviewer; null means "pick one". */
   reviewerRole: string | null;
+  /** Minutes a review round may run before the reviewer is stopped and the job is blocked; 0 = no limit. */
+  timeoutMinutes: number;
 }
 
 export type ReviewVerdict = "approved" | "changesRequested";
@@ -136,6 +138,8 @@ export const setReviewConfig = (jobId: string, review: boolean, qa: boolean) =>
   invoke<ReviewState>("set_review_config", { jobId, review, qa });
 /** Starts the next review round; the answer arrives as `review_updated` events. */
 export const startReview = (jobId: string) => invoke<ReviewState>("start_review", { jobId });
+/** Owner only: stops the running review round with no verdict; the job stays reviewable. */
+export const stopReview = (jobId: string) => invoke<ReviewState>("stop_review", { jobId });
 export const addReviewComment = (jobId: string, comment: NewComment) =>
   invoke<ReviewComment>("add_review_comment", { jobId, comment });
 export const dismissReviewComment = (jobId: string, commentId: string) =>

@@ -299,6 +299,7 @@ pub fn run() {
             orchestrator::review::get_review_state,
             orchestrator::review::set_review_config,
             orchestrator::review::start_review,
+            orchestrator::review::stop_review,
             orchestrator::review::add_review_comment,
             orchestrator::review::dismiss_review_comment,
             orchestrator::review::override_review_verdict,

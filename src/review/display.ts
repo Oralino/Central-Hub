@@ -161,7 +161,7 @@ export function stripCells(job: Job): { cells: StripCell[]; current: StripCell["
 // ---- Reviewer and QA gates (T-092) ----------------------------------------------------------
 
 const EMPTY_REVIEW: ReviewState = {
-  config: { review: false, qa: false, maxRounds: 3, reviewerRole: null },
+  config: { review: false, qa: false, maxRounds: 3, reviewerRole: null, timeoutMinutes: 20 },
   rounds: [],
   comments: [],
   qaRuns: [],
@@ -179,6 +179,10 @@ export const reviewOf = (job: Job): ReviewState => job.review ?? EMPTY_REVIEW;
 
 export const latestRound = (r: ReviewState): ReviewRound | null => r.rounds[r.rounds.length - 1] ?? null;
 export const latestVerdict = (r: ReviewState): ReviewVerdict | null => latestRound(r)?.verdict ?? null;
+
+/** The review time limit as shown next to "round N of M". */
+export const timeoutText = (r: ReviewState): string =>
+  r.config.timeoutMinutes > 0 ? `${r.config.timeoutMinutes} min` : "no limit";
 
 /** The latest QA run, whether or not a later review round made it out of date. */
 export const latestQa = (r: ReviewState): QaRun | null => r.qaRuns[r.qaRuns.length - 1] ?? null;

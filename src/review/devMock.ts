@@ -237,6 +237,13 @@ export const startReview = async (jobId: string): Promise<ReviewState> => {
   return pause(save(jobId, { ...state, reviewing: true, error: null }));
 };
 
+export const stopReview = async (jobId: string): Promise<ReviewState> => {
+  const state = await stateOf(jobId);
+  if (!state.reviewing) return Promise.reject("No review is running.");
+  startedAt.delete(jobId);
+  return pause(save(jobId, { ...state, reviewing: false, error: "Review stopped." }));
+};
+
 export const addReviewComment = async (jobId: string, comment: NewComment): Promise<ReviewComment> => {
   const state = await stateOf(jobId);
   if (!comment.text.trim()) return Promise.reject("A comment needs some text.");

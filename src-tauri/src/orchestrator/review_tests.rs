@@ -13,7 +13,7 @@ use super::model::{
     AgentState, AgentStatus, BlockKind, CheckState, Delivery, Job, JobStatus, StartJobRequest,
     TaskStatus, WorkerSpec,
 };
-use super::review::fakes::{FakeQaRunner, FakeReviewer, approved, changes};
+use super::review::fakes::{BlockingReviewer, FakeQaRunner, FakeReviewer, approved, changes};
 use super::review::{
     CommentSide, CommentStatus, NewComment, QA_PENDING, REVIEW_PENDING, ReviewConfig, ReviewState,
     ReviewVerdict, Severity, derive_plan, fix_message, is_gate_refusal, parse_review_output,
@@ -922,4 +922,146 @@ fn the_fix_message_lists_the_comments_and_the_way_back_to_the_work() {
     let message = fix_message(1, "Bad.", Some("hub/job-1-task-1"), &open);
     assert!(message.contains("a.rs:2") && message.contains("wrong"));
     assert!(message.contains("git merge hub/job-1-task-1"));
+}
+
+// ---- Review timeout and stop ---------------------------------------------------------------
+
+impl Rig {
+    /// Swaps in a reviewer that never answers, with `limit` as the review time limit.
+    fn hang(&self, limit: Option<Duration>) -> Arc<BlockingReviewer> {
+        let blocking = Arc::new(BlockingReviewer::default());
+        self.state.set_reviewer(blocking.clone());
+        self.state.set_review_timeout_override(limit);
+        blocking
+    }
+
+    fn wait_until(&self, what: &str, done: impl Fn(&Rig) -> bool) {
+        let start = std::time::Instant::now();
+        while !done(self) {
+            assert!(
+                start.elapsed() < Duration::from_secs(10),
+                "timed out: {what}"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn worker_cancelled(&self) -> bool {
+        self.state
+            .get_handle(&self.job_id)
+            .unwrap()
+            .job_cancel
+            .is_cancelled()
+    }
+}
+
+#[test]
+fn a_reviewer_that_does_not_answer_in_time_blocks_the_job() {
+    let rig = Rig::new(vec![]);
+    rig.work();
+    rig.hang(Some(Duration::from_millis(100)));
+    rig.state.request_review(&rig.job_id).unwrap();
+    rig.wait_until("the review ends", |r| !r.review_state().reviewing);
+    rig.idle();
+
+    let state = rig.review_state();
+    assert_eq!(state.error.as_deref(), Some("Reviewer did not answer"));
+    assert!(state.rounds.is_empty());
+    let job = rig.job();
+    assert_eq!(job.status, JobStatus::Blocked);
+    let blocked = job.blocked.unwrap();
+    assert!(
+        blocked.reason.contains("Reviewer did not answer"),
+        "{}",
+        blocked.reason
+    );
+    assert!(!rig.worker_cancelled());
+}
+
+#[test]
+fn stopping_a_review_ends_the_round_without_a_verdict_and_it_can_be_run_again() {
+    let rig = Rig::new(vec![]);
+    rig.work();
+    let blocking = rig.hang(None);
+    rig.state.request_review(&rig.job_id).unwrap();
+    rig.wait_until("the reviewer starts", |_| {
+        blocking.started.load(std::sync::atomic::Ordering::SeqCst) == 1
+    });
+    assert!(rig.review_state().reviewing);
+
+    rig.state.stop_review(&rig.job_id).unwrap();
+    rig.wait_until("the review ends", |r| !r.review_state().reviewing);
+    rig.idle();
+
+    let state = rig.review_state();
+    assert_eq!(state.error.as_deref(), Some("Review stopped."));
+    assert!(state.rounds.is_empty());
+    let job = rig.job();
+    assert_eq!(job.status, JobStatus::Running);
+    assert!(job.blocked.is_none());
+    assert!(!rig.worker_cancelled());
+    // No approval, no override: the merge gate stays closed.
+    assert!(review_gate(&job).is_err());
+
+    // The stopped round did not count; a normal review works and is round 1.
+    rig.state
+        .set_reviewer(Arc::new(FakeReviewer::new(vec![Ok(approved())])));
+    let state = rig.review();
+    assert_eq!(state.rounds.len(), 1);
+    assert_eq!(state.rounds[0].n, 1);
+    assert_eq!(state.rounds[0].verdict, ReviewVerdict::Approved);
+    assert!(state.error.is_none());
+}
+
+#[test]
+fn stopping_without_a_running_review_is_an_error() {
+    let rig = Rig::new(vec![]);
+    rig.work();
+    let err = rig.state.stop_review(&rig.job_id).unwrap_err();
+    assert_eq!(err, "No review is running.");
+}
+
+#[test]
+fn a_timeout_of_zero_means_no_limit() {
+    let rig = Rig::new(vec![]);
+    rig.work();
+    let blocking = rig.hang(None);
+    // No override: the job's own setting decides, and 0 minutes means no limit.
+    rig.state
+        .get_handle(&rig.job_id)
+        .unwrap()
+        .job
+        .lock()
+        .unwrap()
+        .review
+        .as_mut()
+        .unwrap()
+        .config
+        .timeout_minutes = 0;
+    rig.state.request_review(&rig.job_id).unwrap();
+    rig.wait_until("the reviewer starts", |_| {
+        blocking.started.load(std::sync::atomic::Ordering::SeqCst) == 1
+    });
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(rig.review_state().reviewing);
+    assert!(rig.review_state().error.is_none());
+    assert_eq!(rig.job().status, JobStatus::Running);
+
+    rig.state.stop_review(&rig.job_id).unwrap();
+    rig.wait_until("the review ends", |r| !r.review_state().reviewing);
+    rig.idle();
+    assert_eq!(rig.review_state().error.as_deref(), Some("Review stopped."));
+}
+
+#[test]
+fn an_old_review_config_without_a_timeout_gets_the_default() {
+    let config: ReviewConfig =
+        serde_json::from_str(r#"{"review":true,"qa":false,"maxRounds":2}"#).unwrap();
+    assert_eq!(config.timeout_minutes, 20);
+    assert_eq!(config.max_rounds, 2);
+    assert!(!config.qa);
+    let state: ReviewState = serde_json::from_str("{}").unwrap();
+    assert_eq!(state.config.timeout_minutes, 20);
+    let camel = serde_json::to_value(ReviewConfig::default()).unwrap();
+    assert_eq!(camel["timeoutMinutes"], 20);
 }

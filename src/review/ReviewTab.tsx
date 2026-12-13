@@ -119,6 +119,17 @@ export function ReviewTab({
       setStarting(false);
     }
   };
+  const [stopping, setStopping] = useState(false);
+  const stopReview = async () => {
+    setStopping(true);
+    try {
+      pushReview(await reviewApi.stopReview(job.id));
+    } catch (e) {
+      toast.show({ tone: "danger", message: errorText(e) });
+    } finally {
+      setStopping(false);
+    }
+  };
   const canRunReview = phase === "review" && !r.reviewing && !r.reviewBlocker && !r.override;
   const dismiss = async (commentId: string) => pushReview(await reviewApi.dismissReviewComment(job.id, commentId));
 
@@ -166,6 +177,8 @@ export function ReviewTab({
             job={job}
             running={starting || r.reviewing}
             onRunReview={canRunReview ? () => void runReview() : undefined}
+            onStopReview={() => void stopReview()}
+            stopping={stopping}
           />
           <WriterCard job={job} />
           <RoundsList review={r} />
@@ -181,7 +194,7 @@ export function ReviewTab({
           <AllComments job={job} onDismiss={dismiss} />
         </div>
         <aside className="flex min-w-0 flex-col gap-5">
-          {r.config.review && <VerdictCard job={job} />}
+          {r.config.review && <VerdictCard job={job} onStopReview={() => void stopReview()} stopping={stopping} />}
           <RoundsList review={r} />
           <GateCard job={job} />
         </aside>
