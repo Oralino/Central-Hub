@@ -8,6 +8,7 @@ Index of open and in-progress tickets. Closed ones: [DONE.md](DONE.md). Template
 - [T-044 Bring the status docs up to date](tickets/in-progress/T-044-docs-cleanup.md): PR #26
 - [T-065 "Ask every time" approvals for Claude CLI runs](tickets/in-progress/T-065-approval-dialog.md): broker, dialog, docked card, timeout setting; PR open on feat/T-065-approval-dialog
 - [T-067 One browser tab: dev servers and agent-driven pages](tickets/in-progress/T-067-browser-artifact.md): merges the browser artifact with T-066 web artifacts; PR #51
+- [T-079 Memory rules for browser pages](tickets/in-progress/T-079-browser-memory-rules.md): suspend after 30 s hidden, discard after 10 min, at most three live pages
 
 ## Open
 - [T-073 Claude Code background tasks with a Stop button per task](tickets/open/T-073-interactive-runs-background-tasks.md): interactive runs, list, per-task Stop
