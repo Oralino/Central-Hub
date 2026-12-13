@@ -46,12 +46,14 @@ interface PanelState {
   open: Artifact[];
   activeId: string | null;
   fullscreen: boolean;
+  /** Bumped whenever something asks for an artifact to be shown, so the side panel comes to the front. */
+  focus: number;
 }
 
 /** Old versions kept per artifact. */
 const MAX_VERSIONS = 20;
 
-let state: PanelState = { open: [], activeId: null, fullscreen: false };
+let state: PanelState = { open: [], activeId: null, fullscreen: false, focus: 0 };
 const listeners = new Set<() => void>();
 
 function set(next: PanelState) {
@@ -123,12 +125,13 @@ export function openArtifact(spec: ArtifactSpec, openedBy: "agent" | "owner" = "
     set({
       ...state,
       activeId: id,
+      focus: state.focus + 1,
       open: state.open.map((a) => (a.id === id ? { ...a, spec: { ...a.spec, ...spec } as ArtifactSpec } : a)),
     });
     return id;
   }
   const art: Artifact = { id, spec, title: artifactTitle(spec), openedBy, versions: [], rev: 0 };
-  set({ ...state, open: [...state.open, art], activeId: id });
+  set({ ...state, open: [...state.open, art], activeId: id, focus: state.focus + 1 });
   return id;
 }
 
@@ -137,15 +140,15 @@ export function closeArtifact(id: string) {
   if (i < 0) return;
   const open = state.open.filter((a) => a.id !== id);
   const activeId = state.activeId === id ? (open[Math.min(i, open.length - 1)]?.id ?? null) : state.activeId;
-  set({ open, activeId, fullscreen: open.length ? state.fullscreen : false });
+  set({ ...state, open, activeId, fullscreen: open.length ? state.fullscreen : false });
 }
 
 export function closeAllArtifacts() {
-  set({ open: [], activeId: null, fullscreen: false });
+  set({ ...state, open: [], activeId: null, fullscreen: false });
 }
 
 export function setActiveArtifact(id: string) {
-  if (state.activeId !== id) set({ ...state, activeId: id });
+  if (state.activeId !== id) set({ ...state, activeId: id, focus: state.focus + 1 });
 }
 
 export function setFullscreen(fullscreen: boolean) {
