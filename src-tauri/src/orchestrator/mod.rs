@@ -89,3 +89,24 @@ pub fn cancel_agent(
 ) -> Result<Job, String> {
     state.cancel_agent(&job_id, &agent_id)
 }
+
+/// Holds a running worker's processes and returns its task, so the owner can work in the
+/// task's folder (T-094).
+#[tauri::command(async)]
+pub fn job_take_over(
+    state: State<'_, OrchestratorState>,
+    job_id: String,
+    task_id: String,
+) -> Result<Task, String> {
+    state.take_over(&job_id, &task_id)
+}
+
+/// Lets a held worker run again (T-094). Does nothing when it is not held.
+#[tauri::command(async)]
+pub fn job_hand_back(
+    state: State<'_, OrchestratorState>,
+    job_id: String,
+    task_id: String,
+) -> Result<Task, String> {
+    state.hand_back(&job_id, &task_id)
+}

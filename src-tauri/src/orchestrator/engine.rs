@@ -140,6 +140,10 @@ pub(super) struct JobHandle {
     pub(super) workspace: Mutex<Option<JobWorkspace>>,
     runtime_dir: PathBuf,
     active_agents: Mutex<HashMap<String, ActiveWorker>>,
+    /// The process group of each running worker that runs as a process, by task id (T-094):
+    /// what `take_over` holds. Filled after launch, removed when the worker's collector ends.
+    /// Locked after `job`, never the other way round.
+    task_procs: Mutex<HashMap<String, Arc<crate::providers::process::Job>>>,
     active_count: Mutex<usize>,
     active_cv: Condvar,
     pub(super) job_cancel: CancelToken,
@@ -616,6 +620,7 @@ impl OrchestratorState {
             workspace: Mutex::new(Some(workspace)),
             runtime_dir,
             active_agents: Mutex::new(HashMap::new()),
+            task_procs: Mutex::new(HashMap::new()),
             active_count: Mutex::new(0),
             active_cv: Condvar::new(),
             job_cancel: CancelToken::new(),
@@ -1169,6 +1174,8 @@ impl OrchestratorState {
                 usage: Usage::default(),
                 blocked: None,
                 routed_by: Some(route.info),
+                held: false,
+                takeoverable: false,
                 created_at: now,
                 updated_at: now,
             };
@@ -1299,6 +1306,7 @@ impl OrchestratorState {
         };
 
         let running = launcher.launch(ctx).map_err(|e| fail(e, true))?;
+        let mut running_task_snapshot = running_task_snapshot;
         // The worker's processes' RAM shows on its agent card (T-063).
         if let Some(job) = running.job() {
             crate::ram::track(
@@ -1310,6 +1318,29 @@ impl OrchestratorState {
                 worker_spec.provider.clone(),
                 &job,
             );
+            // The owner can hold this worker (T-094): keep its processes and say so on the task.
+            handle
+                .task_procs
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(task_id.clone(), job);
+            let marked = {
+                let mut job = handle.job.lock().unwrap_or_else(|e| e.into_inner());
+                job.tasks
+                    .iter_mut()
+                    .find(|t| t.id == task_id && t.status == TaskStatus::Running)
+                    .map(|t| {
+                        t.takeoverable = true;
+                        t.clone()
+                    })
+            };
+            if let Some(task) = marked {
+                running_task_snapshot = task.clone();
+                handle.emit(JobEvent::TaskUpdated {
+                    job_id: job_id.to_string(),
+                    task,
+                });
+            }
         }
 
         let (events_rx, provider_cancel) = running.into_parts();
@@ -1384,6 +1415,13 @@ impl OrchestratorState {
                     _ => {}
                 }
             }
+
+            // The processes are gone: nothing is left to hold (T-094).
+            thread_handle
+                .task_procs
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&thread_task_id);
 
             let outcome = match final_outcome {
                 Some(o) => o,
@@ -1774,6 +1812,90 @@ impl OrchestratorState {
         Ok(job_snap)
     }
 
+    /// Holds a running worker so the owner can work in its worktree (T-094): suspends every
+    /// process of its tree and marks the task `held`. The run stays alive; `hand_back` lets it
+    /// go on, and cancelling still ends it. Known gap: the optional max-runtime watchdog keeps
+    /// counting while the worker is held.
+    pub fn take_over(&self, job_id: &str, task_id: &str) -> Result<Task, String> {
+        let handle = self.get_handle(job_id)?;
+        let task = {
+            let mut job = handle.job.lock().unwrap_or_else(|e| e.into_inner());
+            let task = job
+                .tasks
+                .iter_mut()
+                .find(|t| t.id == task_id)
+                .ok_or_else(|| format!("Task '{task_id}' was not found."))?;
+            if task.status != TaskStatus::Running {
+                return Err("This task is not running, so there is nothing to hold.".into());
+            }
+            let procs = handle
+                .task_procs
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(task_id)
+                .cloned()
+                .ok_or_else(|| {
+                    "This agent runs inside the app, so there is no separate process to hold. \
+                     Its output is shown read-only."
+                        .to_string()
+                })?;
+            if task.held {
+                return Err("You already hold this agent.".into());
+            }
+            procs
+                .suspend()
+                .map_err(|e| format!("Could not hold the agent: {e}"))?;
+            task.held = true;
+            task.updated_at = now_secs();
+            let snap = task.clone();
+            job.updated_at = snap.updated_at;
+            snap
+        };
+        handle.emit(JobEvent::TaskUpdated {
+            job_id: job_id.to_string(),
+            task: task.clone(),
+        });
+        Ok(task)
+    }
+
+    /// Lets a held worker run again. Does nothing when the task is not held, including when it
+    /// has already ended.
+    pub fn hand_back(&self, job_id: &str, task_id: &str) -> Result<Task, String> {
+        let handle = self.get_handle(job_id)?;
+        let task = {
+            let mut job = handle.job.lock().unwrap_or_else(|e| e.into_inner());
+            let task = job
+                .tasks
+                .iter_mut()
+                .find(|t| t.id == task_id)
+                .ok_or_else(|| format!("Task '{task_id}' was not found."))?;
+            if !task.held {
+                return Ok(task.clone());
+            }
+            let procs = handle
+                .task_procs
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(task_id)
+                .cloned();
+            if let Some(procs) = procs {
+                procs
+                    .resume_all()
+                    .map_err(|e| format!("Could not hand the agent back: {e}"))?;
+            }
+            task.held = false;
+            task.updated_at = now_secs();
+            let snap = task.clone();
+            job.updated_at = snap.updated_at;
+            snap
+        };
+        handle.emit(JobEvent::TaskUpdated {
+            job_id: job_id.to_string(),
+            task: task.clone(),
+        });
+        Ok(task)
+    }
+
     /// Cancels a single running worker agent, immediately terminating its Windows Job Object.
     pub fn cancel_agent(&self, job_id: &str, agent_id: &str) -> Result<Job, String> {
         let handle = self.get_handle(job_id)?;
@@ -1884,6 +2006,8 @@ impl OrchestratorState {
                     task.status = TaskStatus::Failed;
                     task.summary = Some("Cancelled".into());
                     task.blocked = None;
+                    task.held = false;
+                    task.takeoverable = false;
                     task.updated_at = now;
                     tasks_out.push(task.clone());
                 }
@@ -2025,6 +2149,8 @@ fn mark_task_review(
         let task_snap = job.tasks.iter_mut().find(|t| t.id == task_id).map(|t| {
             t.status = TaskStatus::Review;
             t.blocked = None;
+            t.held = false;
+            t.takeoverable = false;
             t.summary = Some(response);
             t.updated_at = now;
             t.clone()
@@ -2070,6 +2196,8 @@ fn mark_task_failed(
         let task_snap = job.tasks.iter_mut().find(|t| t.id == task_id).map(|t| {
             t.status = TaskStatus::Failed;
             t.blocked = None;
+            t.held = false;
+            t.takeoverable = false;
             t.summary = Some(reason);
             t.updated_at = now;
             t.clone()

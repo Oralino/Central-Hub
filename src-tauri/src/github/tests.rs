@@ -207,6 +207,8 @@ fn the_draft_comes_from_the_job_and_its_task_summaries() {
         usage: Usage::default(),
         blocked: None,
         routed_by: None,
+        held: false,
+        takeoverable: false,
         created_at: 1,
         updated_at: 1,
     };
