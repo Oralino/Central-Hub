@@ -113,7 +113,7 @@ export function SidePanel({
           <SideSwitch on onClick={onHide} />
         </div>
       </div>
-      <div className="flex min-h-0 flex-1 flex-col">
+      <div className="hub-side-text flex min-h-0 flex-1 flex-col">
         {children}
         {showEmpty && (
           <div className="flex flex-1 flex-col items-center justify-center gap-1 px-4">

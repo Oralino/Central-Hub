@@ -163,6 +163,30 @@ export const listArchivedChats = () =>
       (c.tool === "claudeCode" || c.tool === "hub") && res.via?.[c.id] ? { ...c, via: res.via[c.id] } : c,
     ),
   }));
+/** One chat the Ctrl+K search found (T-089). Mirrors `ChatHit` in chats/search.rs. */
+export interface ChatHit {
+  chat: ChatSummary;
+  /** Every word is in the title. */
+  titleMatch: boolean;
+  /** Text around the first message that holds every word; absent for a title-only hit. */
+  snippet?: string;
+}
+
+export interface ChatSearch {
+  /** Newest chat first, at most 30. */
+  hits: ChatHit[];
+  /** A cap stopped the scan early, so older chats may hold more matches. */
+  partial: boolean;
+}
+
+/** Titles and message text across every chat; read-only. */
+export const searchChats = (query: string) =>
+  invoke<{ hits: (ChatHit & { via?: string })[]; partial: boolean }>("search_chats", { query }).then(
+    (res): ChatSearch => ({
+      partial: res.partial,
+      hits: res.hits.map((hit) => (hit.via ? { ...hit, chat: { ...hit.chat, via: hit.via } } : hit)),
+    }),
+  );
 export const archiveChat = (tool: ChatTool, id: string) => invoke<ArchiveResult>("archive_chat", { tool, id });
 export const unarchiveChat = (tool: ChatTool, id: string) => invoke<ArchiveResult>("unarchive_chat", { tool, id });
 export const previewDeleteChat = (tool: ChatTool, id: string) =>
@@ -300,6 +324,8 @@ export interface LocalSource {
   engines: Engine[];
   /** Why "Claude Code tools" isn't offered (OpenAI's API) */
   toolsNote: string | null;
+  /** A short fact per model id, such as Ollama's download size "6 GB" (T-089). */
+  modelDetails?: Record<string, string>;
 }
 
 /** Starts a new chat in a tool's CLI (T-011); the chat id arrives in the "started" event. */
@@ -315,6 +341,13 @@ export const startChat = (
   engine: Engine | null = null,
 ) => invoke<string>("start_chat", { tool, model, effort, folder, prompt, mode, source, engine });
 export const listModels = () => invoke<ModelCatalog>("list_models");
+/** The model menu's options that reach a run (T-089): Claude Code's Fast mode, and for Ollama the
+ * context window in tokens and how long an idle model stays in memory ("5m", "30m", "1h" or "-1"). */
+export const setModelOptions = (fast: boolean, numCtx: number | null, keepAlive: string | null) =>
+  invoke<void>("set_model_options", { fast, numCtx, keepAlive });
+/** After a reply on an Ollama model: sets how long it stays loaded. False when a run still uses it. */
+export const ollamaApplyKeepAlive = (model: string, keepAlive: string) =>
+  invoke<boolean>("ollama_apply_keep_alive", { model, keepAlive });
 /** Fires after the core rescanned chats because the hub created one. */
 export const onChatsChanged = (handler: () => void) => listen("chats-changed", () => handler());
 /** The system folder picker; null when the owner cancels. */

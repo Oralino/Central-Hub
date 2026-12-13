@@ -1,7 +1,9 @@
 // Menu (COMPONENTS.md "Menu"): a floating list for picking one item or for row actions.
 // Opens beside its trigger in a portal (so table and scroll containers never clip it) and
 // flips above or below to stay on screen. Keyboard: arrows, Home and End move, Enter or Space
-// picks, Esc closes and returns focus to the trigger, Tab closes.
+// picks, Esc closes and returns focus to the trigger, Tab closes (or, with `trapTab`, moves through
+// every control in the menu and its flyout, wrapping round, for menus that hold chips, switches
+// and a search box as well as items).
 import {
   createContext,
   useCallback,
@@ -48,6 +50,8 @@ export function Menu({
   width = 200,
   label,
   onOpen,
+  reserveRight = 0,
+  trapTab = false,
   children,
 }: {
   trigger: (props: MenuTriggerProps) => ReactNode;
@@ -57,6 +61,10 @@ export function Menu({
   /** Accessible name of the menu. */
   label: string;
   onOpen?: () => void;
+  /** Pixels to keep free on the right of the menu, for a `MenuFlyout` beside it: the menu shifts left. */
+  reserveRight?: number;
+  /** Tab and Shift+Tab move through all the controls in the menu instead of closing it. */
+  trapTab?: boolean;
   children: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
@@ -95,13 +103,13 @@ export function Menu({
     const top = wantsTop ? above >= height || above > below : !(below >= height || below >= above);
     const maxHeight = Math.max(120, top ? above : below);
     const shown = Math.min(height, maxHeight);
-    const left = placement.endsWith("end") ? anchor.right - width : anchor.left;
+    const left = (placement.endsWith("end") ? anchor.right - width : anchor.left) - reserveRight;
     setPosition({
       top: top ? anchor.top - GAP - shown : anchor.bottom + GAP,
-      left: Math.min(Math.max(EDGE, left), window.innerWidth - width - EDGE),
+      left: Math.min(Math.max(EDGE, left), window.innerWidth - width - reserveRight - EDGE),
       maxHeight,
     });
-  }, [open, placement, width, layout]);
+  }, [open, placement, width, layout, reserveRight]);
 
   // Re-place the menu whenever its height changes: a group folded, or its items loaded late.
   useEffect(() => {
@@ -169,9 +177,29 @@ export function Menu({
         e.stopPropagation();
         close();
         break;
-      case "Tab":
-        close(false);
+      case "Tab": {
+        if (!trapTab) {
+          close(false);
+          break;
+        }
+        const all = Array.from(
+          menuRef.current?.querySelectorAll<HTMLElement>(
+            'button:not([disabled]), input:not([disabled]), [role^="menuitem"]:not([aria-disabled="true"]), [role="switch"]',
+          ) ?? [],
+        ).filter(
+          (el, i, list) =>
+            list.indexOf(el) === i &&
+            el.offsetParent !== null &&
+            !el.hasAttribute("disabled") &&
+            el.getAttribute("aria-disabled") !== "true",
+        );
+        if (all.length === 0) break;
+        e.preventDefault();
+        const at = all.indexOf(document.activeElement as HTMLElement);
+        const next = at < 0 ? (e.shiftKey ? all.length - 1 : 0) : e.shiftKey ? at - 1 : at + 1;
+        all[(next + all.length) % all.length].focus();
         break;
+      }
     }
   }
 
@@ -348,21 +376,27 @@ export function MenuButton({
   icon,
   children,
   title,
+  tooltip,
+  size = "sm",
   "aria-label": ariaLabel,
 }: {
   trigger: MenuTriggerProps;
   icon: IconName;
   children: ReactNode;
   title?: string;
+  /** A floating label that wraps inside its box (a long path); wins over `title`. */
+  tooltip?: ReactNode;
+  size?: "sm" | "md" | "lg";
   "aria-label"?: string;
 }) {
   return (
     <Button
       {...trigger}
       variant="ghost"
-      size="sm"
+      size={size}
       icon={icon}
-      title={title}
+      title={tooltip ? undefined : title}
+      tooltip={tooltip}
       aria-label={ariaLabel}
       className="min-w-0 shrink!"
     >

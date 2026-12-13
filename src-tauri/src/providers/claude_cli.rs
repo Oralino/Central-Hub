@@ -174,21 +174,57 @@ with TaskCreate (one task per step), then keep each task's status current with T
 you work: in_progress when you start it, completed when it is done. Skip this for quick \
 questions and one-step changes.";
 
-/// Adds `chat_tools_arg` and the task nudge to a hub chat's Claude Code command. Called by
-/// `chats::runs` for every chat session it starts or resumes; build-job workers keep Claude
-/// Code's default. Without the task tools (the tool probe failed) neither is added.
+/// Appended to every hub chat's system prompt (T-089), so any model writes file names the way
+/// the chat's file cards can find them. Part of the instructions, not a message.
+const FILES_NUDGE: &str = "When you mention a file you made, changed or want the user to open, \
+write its path relative to the working folder in backticks on its own, for example \
+`src/billing/webhooks.ts`, or `src/billing/webhooks.ts:12` for a line. Do not wrap paths in \
+links, and do not use paths outside the working folder. To show numbers as a chart, write a \
+fenced code block whose language is `chart` holding one line of JSON, for example \
+{\"type\":\"bar\",\"title\":\"Failures\",\"labels\":[\"Mon\",\"Tue\"],\"series\":[{\"name\":\"Failed\",\"values\":[3,5]}]} \
+(type is bar, line or pie).";
+
+/// Fast mode for Claude Code runs (T-089): the owner's switch in the model menu, kept here so
+/// every run the hub starts reads it. Sent as the `fastMode` setting in the run's own
+/// `--settings` JSON; the CLI decides whether the model and account allow it.
+static FAST_MODE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_fast_mode(on: bool) {
+    FAST_MODE.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Turns on `fastMode` in the command's `--settings` JSON when the owner switched it on.
+/// Called for Claude plan models only: a Local · API model has no fast mode.
+pub fn apply_fast_mode(cmd: &mut CliCommand) {
+    if !FAST_MODE.load(std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
+    if let Some(i) = cmd.args.iter().position(|a| a == "--settings")
+        && let Some(json) = cmd.args.get_mut(i + 1)
+        && let Some(text) = json.to_str()
+        && let Ok(mut v) = serde_json::from_str::<serde_json::Value>(text)
+        && let Some(obj) = v.as_object_mut()
+    {
+        obj.insert("fastMode".into(), serde_json::Value::Bool(true));
+        *json = v.to_string().into();
+    }
+}
+
+/// Adds `chat_tools_arg`, the task nudge and the file-path nudge to a hub chat's Claude Code
+/// command. Called by `chats::runs` for every chat session it starts or resumes; build-job
+/// workers keep Claude Code's default. Without the task tools (the tool probe failed) only
+/// the file-path nudge is added.
 pub fn add_chat_tools(cmd: &mut CliCommand) {
     // The browser panel's tools (T-067); empty when its MCP server isn't running.
     cmd.args
         .extend(crate::browser::claude_args().into_iter().map(Into::into));
+    let mut prompt = FILES_NUDGE.to_string();
     if let Some(tools) = chat_tools_arg(&cmd.program) {
-        cmd.args.extend([
-            "--tools".into(),
-            tools.into(),
-            "--append-system-prompt".into(),
-            TASK_NUDGE.into(),
-        ]);
+        cmd.args.extend(["--tools".into(), tools.into()]);
+        prompt = format!("{TASK_NUDGE}\n\n{FILES_NUDGE}");
     }
+    cmd.args
+        .extend(["--append-system-prompt".into(), prompt.into()]);
 }
 
 /// `claude -p --resume <id> ...` with the prompt on stdin, run in the chat's own folder.
@@ -359,13 +395,46 @@ pub fn add_approval_tool(
     if !asks_owner(mode) {
         return false;
     }
+    add_question_tool(cmd, mcp_config, true);
+    true
+}
+
+/// Points a run at the approval server whatever its mode, and lets the agent use the question
+/// tool (see `allow_question_tool`). In a mode that never asks the owner the broker refuses
+/// everything but questions.
+pub fn add_question_tool(cmd: &mut CliCommand, mcp_config: &std::path::Path, with_plan: bool) {
     cmd.args.extend([
         "--mcp-config".into(),
         mcp_config.as_os_str().to_owned(),
         "--permission-prompt-tool".into(),
         format!("mcp__{APPROVAL_SERVER}__{APPROVAL_TOOL}").into(),
     ]);
-    true
+    allow_question_tool(cmd, with_plan);
+}
+
+/// The default tool list the hub narrows a chat to has neither `AskUserQuestion` nor
+/// `ExitPlanMode`: the CLI offers them only when a permission prompt tool is set. With the approval
+/// tool armed, add both to `--tools` so the agent can ask the owner with a question card (T-089)
+/// and submit its plan for approval with the plan card (T-065) instead of in plain text.
+fn allow_question_tool(cmd: &mut CliCommand, with_plan: bool) {
+    let Some(i) = cmd.args.iter().position(|a| a == "--tools") else {
+        return;
+    };
+    let Some(list) = cmd.args.get(i + 1).and_then(|a| a.to_str()) else {
+        return;
+    };
+    let mut list = list.to_string();
+    let wanted: &[&str] = if with_plan {
+        &["AskUserQuestion", "ExitPlanMode"]
+    } else {
+        &["AskUserQuestion"]
+    };
+    for tool in wanted {
+        if !list.split(',').any(|t| t == *tool) {
+            list = format!("{list},{tool}");
+        }
+    }
+    cmd.args[i + 1] = list.into();
 }
 
 fn build(
@@ -1834,5 +1903,79 @@ else if(m.method==='tools/list')r({tools:[]});else if(m.id!==undefined)r({});}})
             };
             assert_eq!(after("--permission-mode").as_deref(), Some(expected));
         }
+    }
+
+    #[test]
+    fn question_and_plan_tools_join_the_narrowed_tool_list_by_how_the_run_is_armed() {
+        let tools = |arm: &dyn Fn(&mut CliCommand)| {
+            let mut cmd = new_command(
+                PathBuf::from("claude"),
+                PathBuf::from(r"C:\p"),
+                "hi",
+                PermissionMode::AcceptEdits,
+                "sonnet",
+                None,
+            );
+            cmd.args.extend(["--tools".into(), "Read,Bash".into()]);
+            arm(&mut cmd);
+            let i = cmd.args.iter().position(|a| a == "--tools").unwrap();
+            cmd.args[i + 1].to_string_lossy().into_owned()
+        };
+        let cfg = std::path::Path::new("C:\\rt\\a.json");
+        // Ask and Plan (add_approval_tool) and Accept edits (arm_asking): questions and plans.
+        for mode in [PermissionMode::Ask, PermissionMode::Plan] {
+            assert_eq!(
+                tools(&|c| {
+                    add_approval_tool(c, mode, cfg);
+                }),
+                "Read,Bash,AskUserQuestion,ExitPlanMode"
+            );
+        }
+        assert_eq!(
+            tools(&|c| add_question_tool(c, cfg, true)),
+            "Read,Bash,AskUserQuestion,ExitPlanMode"
+        );
+        // Full access (questions only): no plan tool, nothing could approve a plan.
+        assert_eq!(
+            tools(&|c| add_question_tool(c, cfg, false)),
+            "Read,Bash,AskUserQuestion"
+        );
+        // Without the approval tool the list is left alone.
+        assert_eq!(
+            tools(&|c| {
+                add_approval_tool(c, PermissionMode::FullAccess, cfg);
+            }),
+            "Read,Bash"
+        );
+    }
+
+    #[test]
+    fn fast_mode_is_added_to_the_run_settings_only_when_switched_on() {
+        let make = || {
+            new_command(
+                PathBuf::from("claude"),
+                PathBuf::from("."),
+                "hi",
+                PermissionMode::AcceptEdits,
+                "opusplan",
+                None,
+            )
+        };
+        let settings = |c: &CliCommand| {
+            let i = c.args.iter().position(|a| a == "--settings").unwrap();
+            c.args[i + 1].to_str().unwrap().to_string()
+        };
+        set_fast_mode(false);
+        let mut off = make();
+        apply_fast_mode(&mut off);
+        assert!(!settings(&off).contains("fastMode"));
+        set_fast_mode(true);
+        let mut on = make();
+        apply_fast_mode(&mut on);
+        set_fast_mode(false);
+        let v: serde_json::Value = serde_json::from_str(&settings(&on)).unwrap();
+        assert_eq!(v["fastMode"], true);
+        assert_eq!(v["showThinkingSummaries"], true);
+        assert!(on.args.iter().any(|a| a == "opusplan"));
     }
 }

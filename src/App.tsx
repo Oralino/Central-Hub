@@ -1,5 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import Sidebar, { type View } from "./components/Sidebar";
+import { syncModelOptions } from "./chats/modelOptions";
 import { useSidebarWidth } from "./components/SidebarResizer";
 import ChatView from "./components/ChatView";
 import { BackgroundTasksRow } from "./components/BackgroundTasksRow";
@@ -31,6 +32,8 @@ import UsageView from "./usage/UsageView";
 import SettingsView, { type SettingsFocus, type SettingsSection } from "./settings/SettingsView";
 import { api as settingsApi } from "./settings/client";
 import { applyTheme } from "./theme";
+import { applyTextSettings } from "./settings/textStyle";
+import { DEFAULT_TEXT } from "./settings/api";
 import ThemeBackground from "./components/ThemeBackground";
 import type { AppSettings, CustomTheme } from "./settings/api";
 import { chatKey, type ChatSummary } from "./chats/api";
@@ -45,6 +48,7 @@ import { KIND_ICON } from "./artifacts/kinds";
 const ArtifactPanel = lazy(() => import("./artifacts/ArtifactPanel"));
 const ArtifactHost = lazy(() => import("./artifacts/ArtifactPanel").then((m) => ({ default: m.ArtifactHost })));
 import { ApprovalHost } from "./approvals/ApprovalHost";
+import { ChatSearchHost } from "./components/ChatSearch";
 
 // Turns a saved roster into what the Start job dialog takes: the Assistant row becomes the
 // orchestrator, and a worker row with count N becomes N workers with their own ids.
@@ -101,6 +105,11 @@ export default function App() {
   const [chatContext, setChatContext] = useState<ChatContextPanelState | null>(null);
   // A new chat (T-011) starts in the folder of the chat the owner was last in.
   const [lastFolder, setLastFolder] = useState<string | null>(null);
+  // /clear emptied the open chat: show an empty chat instead of the home overview (T-089).
+  const [cleared, setCleared] = useState(false);
+  useEffect(() => {
+    if (chat || view !== "chat") setCleared(false);
+  }, [chat, view]);
   const [runningJobsCount, setRunningJobsCount] = useState(0);
   const [jobs, setJobs] = useState<Job[]>([]);
   const [jobFocus, setJobFocus] = useState<JobFocusRequest | null>(null);
@@ -109,15 +118,51 @@ export default function App() {
   const [rosters, setRosters] = useState<RosterPresetOption[] | undefined>(undefined);
   const [projectFolders, setProjectFolders] = useState<string[]>([]);
   // The saved theme choice (T-030): applied to <html> and, for a custom theme, its background.
-  const [appearance, setAppearance] = useState<Pick<AppSettings, "theme" | "customThemes" | "activeCustomTheme">>({
+  const [appearance, setAppearance] = useState<
+    Pick<AppSettings, "theme" | "customThemes" | "activeCustomTheme" | "text">
+  >({
     theme: "dark",
     customThemes: [],
     activeCustomTheme: null,
+    text: DEFAULT_TEXT,
   });
   const [limitConfig, setLimitConfig] = useState<JobLimitConfig>({
     costLimitUsd: null,
     tokenLimit: null,
   });
+
+  // A file dropped anywhere but the message box must not load in place of the app: with the
+  // window's own drop handling off (the message box takes drops itself), the webview would open it.
+  // The core starts with its own model options: hand it the saved ones once, whatever is on screen.
+  useEffect(() => {
+    syncModelOptions();
+  }, []);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    const hasFiles = (e: DragEvent) => !!e.dataTransfer && Array.from(e.dataTransfer.types).includes("Files");
+    // While a file is dragged, frames (the PDF viewer, the HTML preview) let the drag through to the
+    // page: a window listener never sees an event that happens over a frame.
+    const enter = (e: DragEvent) => hasFiles(e) && root.classList.add("hub-file-drag");
+    const over = (e: DragEvent) => hasFiles(e) && e.preventDefault();
+    const end = () => root.classList.remove("hub-file-drag");
+    const drop = (e: DragEvent) => {
+      if (hasFiles(e)) e.preventDefault();
+      end();
+    };
+    window.addEventListener("dragenter", enter);
+    window.addEventListener("dragover", over);
+    window.addEventListener("drop", drop);
+    window.addEventListener("dragend", end);
+    window.addEventListener("dragleave", (e) => !e.relatedTarget && end());
+    return () => {
+      window.removeEventListener("dragenter", enter);
+      window.removeEventListener("dragover", over);
+      window.removeEventListener("drop", drop);
+      window.removeEventListener("dragend", end);
+      end();
+    };
+  }, []);
 
   useEffect(() => {
     if (chat?.folder) setLastFolder(chat.folder);
@@ -143,12 +188,31 @@ export default function App() {
     openArtifact({ kind: "agentlog", root: job.repoPath, jobId: job.id, agentId: agent.id, title: agent.model });
   }
 
+  // The model menu's "Add key" and the usage dial's "Open Usage page" (T-089) ask App to navigate.
+  useEffect(() => {
+    const onSettings = (e: Event) => {
+      const section = (e as CustomEvent<string>).detail as SettingsSection;
+      if (typeof section === "string") setSettingsSection(section);
+    };
+    const onView = (e: Event) => {
+      const v = (e as CustomEvent<string>).detail;
+      if (v === "usage") setView("usage");
+    };
+    window.addEventListener("hub:open-settings", onSettings);
+    window.addEventListener("hub:open-view", onView);
+    return () => {
+      window.removeEventListener("hub:open-settings", onSettings);
+      window.removeEventListener("hub:open-view", onView);
+    };
+  }, []);
+
   // Shortcuts shown in the sidebar: Ctrl+N new chat, Ctrl+, settings.
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
       if (!e.ctrlKey || e.altKey || e.shiftKey || e.metaKey) return;
       if (e.key === "n" || e.key === "N") {
         e.preventDefault();
+        setCleared(false);
         setChat(null);
         setView("chat");
       } else if (e.key === ",") {
@@ -168,7 +232,12 @@ export default function App() {
       .getSettings()
       .then((s) => {
         if (!alive) return;
-        setAppearance({ theme: s.theme, customThemes: s.customThemes, activeCustomTheme: s.activeCustomTheme });
+        setAppearance({
+          theme: s.theme,
+          customThemes: s.customThemes,
+          activeCustomTheme: s.activeCustomTheme,
+          text: s.text,
+        });
         setLimitConfig({ costLimitUsd: s.costLimitUsd, tokenLimit: s.tokenLimit });
       })
       .catch(() => {
@@ -186,6 +255,10 @@ export default function App() {
   useEffect(() => {
     applyTheme(appearance.theme, customTheme?.base);
   }, [appearance.theme, customTheme?.base]);
+  // Text size, fonts, line spacing and chat width (T-089), as CSS variables on <html>.
+  useEffect(() => {
+    applyTextSettings(appearance.text);
+  }, [appearance.text]);
 
   useEffect(() => {
     if (view !== "jobs" && view !== "chat") return;
@@ -306,7 +379,10 @@ export default function App() {
           view={view}
           onView={setView}
           selected={chat}
-          onSelect={setChat}
+          onSelect={(c) => {
+            if (!c) setCleared(false);
+            setChat(c);
+          }}
           onChatRemoved={(removed) => {
             setChat((cur) => {
               if (!cur) return cur;
@@ -351,7 +427,12 @@ export default function App() {
               seed={seed}
               onSeedUsed={clearSeed}
               defaultFolder={lastFolder}
-              onOpenChat={setChat}
+              onOpenChat={(c) => {
+                if (c) setCleared(false);
+                setChat(c);
+              }}
+              blank={cleared}
+              onCleared={() => setCleared(true)}
               jobs={jobs}
               rosters={rosters}
               projectFolders={projectFolders}
@@ -453,7 +534,12 @@ export default function App() {
         {settingsSection && (
           <SettingsView
             onAppearanceChange={(s) =>
-              setAppearance({ theme: s.theme, customThemes: s.customThemes, activeCustomTheme: s.activeCustomTheme })
+              setAppearance({
+                theme: s.theme,
+                customThemes: s.customThemes,
+                activeCustomTheme: s.activeCustomTheme,
+                text: s.text,
+              })
             }
             initialSection={settingsSection}
             initialFocus={settingsFocus}
@@ -468,7 +554,15 @@ export default function App() {
         {/* "Ask every time" requests (T-065): a modal for the chat in view, else a docked card. */}
         <ApprovalHost
           chatInView={view === "chat" && chat?.tool === "claudeCode" && settingsSection === null ? chat.id : null}
+          newChatShowing={view === "chat" && !chat && settingsSection === null}
           jobs={jobs}
+        />
+        {/* Ctrl+K: search chat titles and messages (T-089). */}
+        <ChatSearchHost
+          onOpenChat={(c) => {
+            setChat(c);
+            setView("chat");
+          }}
         />
         {closeDialog}
         <ConfirmDialog

@@ -138,7 +138,7 @@ export function Tooltip({
             ref={tipRef}
             id={id}
             role="tooltip"
-            className="pointer-events-none fixed z-50 max-w-72 rounded-md border border-line-strong bg-surface-overlay px-2.5 py-1.5 text-[12px] text-text shadow-overlay"
+            className="pointer-events-none fixed z-50 max-w-72 rounded-md border border-line-strong bg-surface-overlay px-2.5 py-1.5 text-[12px] wrap-anywhere text-text shadow-overlay"
             style={pos ? { top: pos.top, left: pos.left } : { top: 0, left: 0, visibility: "hidden" }}
           >
             {content}

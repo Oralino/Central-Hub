@@ -7,7 +7,7 @@ import type { ApprovalAnswer, ApprovalRequest, ApprovalResolved } from "./api";
 
 /** The mockup's states: a file edit, b command, c job worker with a queue, d plan, e timed out
  * (the chat can take a retry), e2 timed out with the retry unavailable, g another chat. */
-export const MOCK_STATES = ["a", "b", "c", "d", "e", "e2", "g"] as const;
+export const MOCK_STATES = ["a", "b", "c", "d", "e", "e2", "g", "q"] as const;
 export type MockState = (typeof MOCK_STATES)[number];
 
 const CWD = "C:\\work\\acme-app";
@@ -92,6 +92,32 @@ function plan(now: number, chatId: string | null): ApprovalRequest {
   };
 }
 
+function question(now: number, chatId: string | null): ApprovalRequest {
+  return {
+    ...base(now, 29.7),
+    source: chatSource(chatId),
+    cwd: CWD,
+    toolName: "AskUserQuestion",
+    input: {
+      questions: [
+        {
+          question: "How should failed deliveries be retried?",
+          header: "Retries",
+          multiSelect: false,
+          options: [
+            { label: "Exponential backoff", description: "5 tries over about 1 hour. Recommended." },
+            { label: "Fixed interval", description: "Every 5 minutes until it works." },
+          ],
+        },
+      ],
+    },
+    kind: "question",
+    target: "",
+    rule: null,
+    ruleBlocked: "A question is answered once.",
+  };
+}
+
 function jobQueue(now: number): ApprovalRequest[] {
   const cmd = "npm test -- --run csv";
   const wt = "C:\\hub\\worktrees\\job-142\\T3";
@@ -163,6 +189,8 @@ export function mockState(
         },
       };
     }
+    case "q":
+      return { requests: [question(now, chatId)] };
     case "g":
       return { requests: [fileEdit(now, "mock-other-chat")] };
   }
