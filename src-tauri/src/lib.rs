@@ -134,6 +134,7 @@ pub fn run() {
                     u.job_id,
                     u.agent_id,
                     u.delta,
+                    u.job_api_cost_usd,
                 )
             }));
             app.manage(jobs);

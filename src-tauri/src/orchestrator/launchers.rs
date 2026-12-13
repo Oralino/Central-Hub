@@ -74,7 +74,7 @@ pub fn plan_launch(provider: &str, harness: Option<&str>) -> Result<LaunchPlan, 
 }
 
 /// What is left of the job's cost limit for one more Claude Code worker, as its
-/// `--max-budget-usd` (T-073); `None` without a limit. Claude Code counts only its own run,
+/// `--max-budget-usd` (T-085); `None` without a limit. Claude Code counts only its own run,
 /// so it gets the rest of the job's cap, not the whole cap. Never below a cent: a job at its
 /// limit is stopped by the hub, and a zero budget would read as no budget.
 pub fn remaining_budget(limit: Option<f64>, spent: f64) -> Option<String> {

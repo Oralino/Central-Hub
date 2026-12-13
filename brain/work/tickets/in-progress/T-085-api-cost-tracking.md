@@ -1,8 +1,8 @@
-# T-073: Count real API spend everywhere and enforce the cost limit per job and per chat
+# T-085: Count real API spend everywhere and enforce the cost limit per job and per chat
 
 - **Type:** bug
 - **Status:** in progress
-- **Opened:** 2026-12-13
+- **Opened:** 2026-12-13 (first numbered T-073, which another contributor's tickets also use)
 - **GitHub Issue:** -
 
 ## Summary
@@ -21,14 +21,16 @@ A user chatting on an Anthropic API key saw "API-billed cost $0.00" in Usage whi
 - Since Claude Code 2.1.277 a resumed session's total includes its earlier spend; the last total per session is kept (`session_costs` table) and subtracted. A resumed session the hub never saw keeps the estimate for that run.
 - The cost limit applies per job and per chat: 80% notice, stop at 100%, a chat at its cap refuses another reply. Claude Code gets what is left (`limit - spent`, at least $0.01) as `--max-budget-usd`.
 - Pricing: Anthropic cache writes at 1.25x input; OpenAI table (gpt-6.x, gpt-5.5, gpt-5.4(-mini), gpt-5.2, gpt-5(-mini), o4-mini) with cached input, from OpenAI's pricing and model pages on 2026-12-13.
+- Review fixes (owner, PR #56): a job's cap is checked against the live job cost, which holds every parallel worker's pending estimate; a Claude Code report after estimates already in the ledger adds only the difference; a chat at its cap may still reply on the plan or a local model; the cap counts every session of a conversation across model switches, and a switch gets the remainder as its budget.
+- `--max-budget-usd` counts only the run's own spend, not a resumed session's restored total (Claude Code cost-tracking docs), so passing the remainder is right on resumed sessions too.
 - Plan, quota and local chats are now recorded as tokens too, so Usage shows more than before for them (no dollars).
 
 ## Changes
 - Rust: `usage/meter.rs` (new), `usage/{mod,ledger,pricing}.rs`, `providers/{mod,claude_cli,anthropic_api}.rs` (`Usage.cache_write_tokens`, `ProviderEvent::{Billing,Cost,Notice}`), `orchestrator/{engine,driver,launchers,model}.rs`, `chats/{runs,handoff}.rs`, `lib.rs`.
 - UI: job cost from `Job.apiCostUsd`; chat shows cost limit notices; Settings > Job limits copy.
-- Branch: `fix/T-073-api-cost-tracking`
+- Branch: `fix/T-073-api-cost-tracking` (kept its first name), PR #56
 
 ## Verification
-- Unit tests: meter (billing switch, pending estimate replaced by the report, resumed baseline, unknown baseline, old Claude Code, zeroed report, stopped run), `apiKeySource` mapping, version cutoff, cache-write and OpenAI prices, remaining budget.
+- Unit tests: parallel workers against one cap; meter (report without a billing line, billing switch, pending estimate replaced by the report, resumed baseline, unknown baseline, old Claude Code, zeroed report, stopped run), `apiKeySource` mapping, version cutoff, cache-write and OpenAI prices, remaining budget.
 - Claude Code 2.1.346 checked by hand: `apiKeySource` is `none` on no sign-in and `ANTHROPIC_API_KEY` with a key in the environment; `claude_code_version` is in `system/init`.
 - Not yet run on Windows with a real API key.

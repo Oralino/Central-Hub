@@ -132,12 +132,14 @@ impl UsageState {
             .job_totals(job_id)
     }
 
-    /// USD this chat has spent through API keys so far (T-073).
-    pub fn chat_api_cost(&self, chat_id: &str) -> Result<f64, String> {
-        self.ledger
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .chat_api_cost(chat_id)
+    /// USD a chat has spent through API keys so far, over all its `chat_ids` (the sessions of
+    /// one conversation across model switches, T-085).
+    pub fn chat_api_cost(&self, chat_ids: &[String]) -> Result<f64, String> {
+        let ledger = self.ledger.lock().unwrap_or_else(|e| e.into_inner());
+        chat_ids
+            .iter()
+            .filter(|id| !id.is_empty())
+            .try_fold(0.0, |sum, id| Ok(sum + ledger.chat_api_cost(id)?))
     }
 
     /// What a resumed session had cost when the hub last saw it, for its run's meter.
@@ -149,7 +151,12 @@ impl UsageState {
             .session_cost(session_id);
         match found {
             Ok(Some(total)) => SessionBaseline::Known(total),
-            _ => SessionBaseline::Unknown,
+            Ok(None) => SessionBaseline::Unknown,
+            Err(e) => {
+                // The run then records its own estimate, which is safe for a limit.
+                eprintln!("central-hub: couldn't read a session's cost ({e}); using the estimate");
+                SessionBaseline::Unknown
+            }
         }
     }
 
@@ -157,8 +164,12 @@ impl UsageState {
     /// session's reported total for the next run. The one place every run's usage is recorded.
     pub fn record_delta(&self, delta: &MeterDelta, tags: UsageTags<'_>) -> Result<(), String> {
         let ledger = self.ledger.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((session, total)) = &delta.session_total {
-            ledger.set_session_cost(session, *total)?;
+        // A baseline that can't be saved only makes the session's next run use its estimate;
+        // it never costs this step's usage row.
+        if let Some((session, total)) = &delta.session_total
+            && let Err(e) = ledger.set_session_cost(session, *total)
+        {
+            eprintln!("central-hub: couldn't save a session's cost ({e})");
         }
         if delta.tokens.is_zero() && delta.ledger_cost.is_none() {
             return Ok(());
@@ -188,9 +199,11 @@ pub struct UsageTags<'a> {
 
 /// Records one step of a build-job run and checks the job's totals against the owner's
 /// limits from Settings. Returns the reason when a limit is exceeded (`Exceeded`, the
-/// orchestrator stops the job) or 80% is reached (`NearLimit`, shown as a warning). The
-/// run's pending estimate (a Claude Code cost still to be reported) counts toward the cost
-/// limit. Called from the usage hook that lib.rs installs on the orchestrator. Fails closed:
+/// orchestrator stops the job) or 80% is reached (`NearLimit`, shown as a warning). The cost
+/// checked is the larger of the ledger's total plus this run's pending estimate and
+/// `live_job_cost_usd`, the job's live figure that holds every parallel run's estimate (a
+/// Claude Code cost still to be reported), so workers running side by side can't each stay
+/// under the cap. Called from the usage hook that lib.rs installs on the orchestrator. Fails closed:
 /// if recording or reading the totals fails while a limit is set, the job is stopped, since
 /// spend can no longer be tracked.
 pub fn record_job_usage(
@@ -199,6 +212,7 @@ pub fn record_job_usage(
     job_id: &str,
     agent_id: &str,
     delta: &MeterDelta,
+    live_job_cost_usd: f64,
 ) -> LimitStatus {
     let stop = |reason: String| LimitStatus::Exceeded {
         reason,
@@ -222,7 +236,12 @@ pub fn record_job_usage(
     }
     match usage.job_totals(job_id) {
         Ok(mut totals) => {
-            totals.api_cost_usd += delta.pending_usd;
+            let live = if live_job_cost_usd.is_finite() {
+                live_job_cost_usd
+            } else {
+                f64::INFINITY
+            };
+            totals.api_cost_usd = (totals.api_cost_usd + delta.pending_usd).max(live);
             check_limits(&totals, limits)
         }
         Err(e) => stop(format!(
@@ -231,13 +250,15 @@ pub fn record_job_usage(
     }
 }
 
-/// Records one step of a chat reply and checks the chat's API spend against the cost limit
-/// (T-073): the same cap as a job, counted per chat. Plan, quota and local usage cost
-/// nothing, so only API-key chats ever reach it. Fails closed like `record_job_usage`.
+/// Records one step of a chat reply, tagged with `chat_id`, and checks the chat's API spend
+/// against the cost limit (T-085): the same cap as a job, counted over `cap_ids`, every
+/// session of the conversation. Plan, quota and local usage cost nothing, so only API-key
+/// replies are checked. Fails closed like `record_job_usage`.
 pub fn record_chat_usage(
     usage: &UsageState,
     max_cost_usd: Option<f64>,
     chat_id: &str,
+    cap_ids: &[String],
     delta: &MeterDelta,
 ) -> LimitStatus {
     let tags = UsageTags {
@@ -259,20 +280,21 @@ pub fn record_chat_usage(
             percent_used: 100.0,
         };
     }
-    chat_limit_status(usage, max, chat_id, delta.pending_usd)
+    chat_limit_status(usage, max, cap_ids, delta.pending_usd)
 }
 
-/// Where a chat stands against the cost limit, counting `pending_usd` not yet recorded.
+/// Where a chat stands against the cost limit over `cap_ids`, counting `pending_usd` not yet
+/// recorded.
 pub fn chat_limit_status(
     usage: &UsageState,
     max_cost_usd: f64,
-    chat_id: &str,
+    cap_ids: &[String],
     pending_usd: f64,
 ) -> LimitStatus {
-    if chat_id.is_empty() {
+    if cap_ids.iter().all(|id| id.is_empty()) {
         return LimitStatus::Ok;
     }
-    match usage.chat_api_cost(chat_id) {
+    match usage.chat_api_cost(cap_ids) {
         Ok(spent) => {
             let totals = JobUsageTotals {
                 api_cost_usd: spent + pending_usd,

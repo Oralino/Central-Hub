@@ -4,7 +4,7 @@
 use super::model::BillingKind;
 use crate::providers::Usage;
 
-/// How a roster provider or chat source is paid for, as a run's first guess (T-073: the
+/// How a roster provider or chat source is paid for, as a run's first guess (T-085: the
 /// run's meter may correct it). Only `ApiBilled` usage ever carries a USD cost: Claude Code
 /// runs on the owner's plan, Antigravity and FreeLLMAPI on free quotas, and Ollama and
 /// Strata locally.
@@ -59,7 +59,7 @@ const OPENAI_PRICES: &[(&str, f64, f64, f64)] = &[
     ("gpt-6.3", 8.0, 0.40, 40.0),
     ("gpt-6.2", 2.0, 0.10, 10.0),
     ("gpt-6.1", 1.0, 0.05, 5.0),
-    ("gpt-6", 0.10, 0.01, 0.50),
+    ("gpt-6-luna", 0.10, 0.01, 0.50),
     ("gpt-5.5", 5.0, 0.50, 30.0),
     ("gpt-5.4-mini", 0.75, 0.075, 4.50),
     ("gpt-5.4", 2.50, 0.25, 15.0),
@@ -88,7 +88,7 @@ fn is_openai_model(m: &str) -> bool {
 /// Estimated USD cost of `usage` on `model` when billed through an API key. Anthropic's
 /// `input_tokens` leave cache reads out and count cache writes (which get their premium
 /// here); OpenAI's include the cached tokens, which are billed at the cached rate instead.
-/// Used for every API-billed run whose tool doesn't report its own cost (T-073).
+/// Used for every API-billed run whose tool doesn't report its own cost (T-085).
 pub fn api_cost_usd(model: &str, usage: Usage) -> f64 {
     let m = model.trim().to_ascii_lowercase();
     let per = |tokens: u64, rate: f64| tokens as f64 / 1_000_000.0 * rate;
@@ -163,10 +163,11 @@ mod tests {
         let mini = 0.6 * 0.75 + 0.4 * 0.075 + 0.1 * 4.5;
         assert!((api_cost_usd("gpt-5.4-mini", u) - mini).abs() < 1e-9);
         assert!((api_cost_usd("o4-mini", u) - (0.6 * 1.1 + 0.4 * 0.275 + 0.1 * 4.4)).abs() < 1e-9);
-        // An unknown OpenAI model takes the dearest OpenAI rate, not Anthropic's.
-        assert!(
-            (api_cost_usd("gpt-9-preview", u) - (0.6 * 8.0 + 0.4 * 0.4 + 0.1 * 40.0)).abs() < 1e-9
-        );
+        // An unknown OpenAI model takes the dearest OpenAI rate, not Anthropic's, and an
+        // unlisted gpt-6 model isn't priced as the cheapest of its family.
+        let dearest = 0.6 * 8.0 + 0.4 * 0.4 + 0.1 * 40.0;
+        assert!((api_cost_usd("gpt-9-preview", u) - dearest).abs() < 1e-9);
+        assert!((api_cost_usd("gpt-6-pro", u) - dearest).abs() < 1e-9);
     }
 
     #[test]

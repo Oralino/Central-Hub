@@ -127,7 +127,7 @@ function apply(key: string, ev: ProviderEvent) {
         return { ...c, items: [...items, { kind: "refused", tool: ev.tool, detail: ev.detail }] };
       case "tasks":
         return { ...c, tasks: ev.tasks };
-      // A cost limit warning or stop (T-073).
+      // A cost limit warning or stop (T-085).
       case "notice":
         return { ...c, items: [...items, { kind: "notice", text: ev.text }] };
       case "usage":

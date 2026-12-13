@@ -202,7 +202,7 @@ impl UsageLedger {
         })
     }
 
-    /// USD spent by one chat (`ApiBilled` rows tagged with its id), for its cost limit (T-073).
+    /// USD spent by one chat (`ApiBilled` rows tagged with its id), for its cost limit (T-085).
     pub fn chat_api_cost(&self, chat_id: &str) -> Result<f64, String> {
         self.conn
             .query_row(
@@ -215,7 +215,7 @@ impl UsageLedger {
     }
 
     /// The last cost total a tool reported for `session_id` (Claude Code's resumed-session
-    /// figure), so the next run on that session records only what it adds (T-073).
+    /// figure), so the next run on that session records only what it adds (T-085).
     pub fn session_cost(&self, session_id: &str) -> Result<Option<f64>, String> {
         let mut stmt = self
             .conn

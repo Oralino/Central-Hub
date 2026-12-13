@@ -608,7 +608,7 @@ fn build_job_brief(ctx: &OrchestratorContext, mcp_prefixed: bool) -> String {
     out
 }
 
-/// The orchestrator run's usage meter: billed like a worker on the same provider (T-073).
+/// The orchestrator run's usage meter: billed like a worker on the same provider (T-085).
 fn orchestrator_meter(ctx: &OrchestratorContext) -> crate::usage::RunMeter {
     use crate::usage::pricing;
     crate::usage::RunMeter::new(

@@ -419,7 +419,7 @@ pub fn send_chat_message(
         &WindowsCredentialStore,
     )?;
     if backend.as_ref().is_some_and(|b| b.source == "anthropic") {
-        add_budget(&app, &mut cmd, &id);
+        add_budget(&app, &mut cmd, tool, &id);
     }
     let start = cli_start(&app, tool, cmd, parser, mode, Some(id.clone()));
     launch(&app, &runs, tool, id, Launch::Reply, start)
@@ -506,9 +506,10 @@ fn cli_start(
 }
 
 /// Real API spend in a chat stops at Settings > Job limits' cost limit, counted per chat
-/// (T-034, T-073): Claude Code gets what is left of it for this chat (`chat_id`, empty for a
-/// new one) as its own budget, and the hub's meter stops the reply at the cap as well.
-fn add_budget(app: &AppHandle, cmd: &mut CliCommand, chat_id: &str) {
+/// (T-034, T-085): Claude Code gets what is left of it for the conversation `chat_id` belongs
+/// to (empty for a new one) as its own budget, and the hub's meter stops the reply at the cap
+/// as well. Claude Code counts only the run's own spend against it, not a resumed session's.
+fn add_budget(app: &AppHandle, cmd: &mut CliCommand, tool: Tool, chat_id: &str) {
     let limit = app
         .state::<crate::store::StoreState>()
         .get_settings()
@@ -517,7 +518,7 @@ fn add_budget(app: &AppHandle, cmd: &mut CliCommand, chat_id: &str) {
         0.0
     } else {
         app.state::<crate::usage::UsageState>()
-            .chat_api_cost(chat_id)
+            .chat_api_cost(&cost_cap_ids(app, tool, chat_id))
             .unwrap_or(f64::NAN)
     };
     if let Some(budget) = crate::orchestrator::launchers::remaining_budget(limit, spent) {
@@ -645,7 +646,7 @@ fn launch_with_reservation(
             })
             .flatten()
         });
-    // Who pays for this reply, for its usage meter and the chat's cost limit (T-073).
+    // Who pays for this reply, for its usage meter and the chat's cost limit (T-085).
     let source = if let Some(h) = &hub {
         Some(h.source.clone())
     } else if let Some(b) = &backend {
@@ -679,13 +680,15 @@ fn launch_with_reservation(
         .get_settings()
         .cost_limit_usd
         .filter(|l| l.is_finite() && *l > 0.0);
-    // A chat at its cost limit doesn't start another reply.
+    // A chat at its cost limit doesn't start another reply that would be API-billed; one on
+    // the plan or a local model costs nothing and may go on.
     if let Some(max) = cost_limit
         && !new_chat
+        && meter.billing() == crate::usage::BillingKind::ApiBilled
         && let crate::usage::LimitStatus::Exceeded { reason, .. } = crate::usage::chat_limit_status(
             &app.state::<crate::usage::UsageState>(),
             max,
-            &chat_id,
+            &cost_cap_ids(app, tool, &chat_id),
             0.0,
         )
     {
@@ -882,6 +885,7 @@ fn launch_with_reservation(
                     &app.state::<crate::usage::UsageState>(),
                     cost_limit,
                     active,
+                    &cost_cap_ids(&app, tool, active),
                     &delta,
                 );
                 enforce_chat_limit(
@@ -957,6 +961,7 @@ fn launch_with_reservation(
                 &app.state::<crate::usage::UsageState>(),
                 None,
                 active,
+                &[],
                 &delta,
             );
         }
@@ -1006,7 +1011,7 @@ fn maybe_enqueue_handoff(app: &AppHandle, tool: Tool, chat_id: &str) {
     }
 }
 
-/// The usage meter for one chat reply (T-035, T-073). `source` is the chat's Local · API
+/// The usage meter for one chat reply (T-035, T-085). `source` is the chat's Local · API
 /// source when it has one. Claude Code on the owner's sign-in or the saved Anthropic key lets
 /// Claude Code's own report settle who pays, so a key in Windows' environment is billed.
 fn chat_meter(tool: Tool, source: Option<&str>, model: String) -> crate::usage::RunMeter {
@@ -1026,7 +1031,27 @@ fn chat_meter(tool: Tool, source: Option<&str>, model: String) -> crate::usage::
     }
 }
 
-/// Acts on where a reply stands against the chat's cost limit (T-073): one notice at 80%, and
+/// Every session id of the conversation `chat_id` belongs to (its segments across model
+/// switches), so the cost limit counts the whole chat (T-085); just `chat_id` outside a thread.
+fn cost_cap_ids(app: &AppHandle, tool: Tool, chat_id: &str) -> Vec<String> {
+    if chat_id.is_empty() {
+        return Vec::new();
+    }
+    let mut ids: Vec<String> = app
+        .state::<ChatsState>()
+        .threads
+        .find_by_chat(tool, chat_id)
+        .map(|t| t.segments.into_iter().map(|s| s.chat_id).collect())
+        .unwrap_or_default();
+    if !ids.iter().any(|id| id == chat_id) {
+        ids.push(chat_id.to_string());
+    }
+    ids.sort();
+    ids.dedup();
+    ids
+}
+
+/// Acts on where a reply stands against the chat's cost limit (T-085): one notice at 80%, and
 /// at the cap a notice and a stop of the run and everything it started.
 fn enforce_chat_limit(
     app: &AppHandle,
@@ -1655,7 +1680,7 @@ pub fn start_chat(
             &WindowsCredentialStore,
         )?;
         if backend.source == "anthropic" {
-            add_budget(&app, &mut cmd, "");
+            add_budget(&app, &mut cmd, Tool::ClaudeCode, "");
         }
         return launch(
             &app,
@@ -2453,8 +2478,9 @@ pub fn switch_chat_model(
             mode,
             &WindowsCredentialStore,
         )?;
+        // The new session continues this conversation, so it gets what is left of its cap.
         if backend.source == "anthropic" {
-            add_budget(&app, &mut cmd, "");
+            add_budget(&app, &mut cmd, tool, &id);
         }
         (cmd, parser, Some(backend))
     } else {
@@ -2940,7 +2966,7 @@ fn build_resume_switch_cmd(
                     .ok_or("This chat's model settings can't be read.")?;
                 claude_backend::apply(&mut cmd, b_enum, &WindowsCredentialStore, Some(model))?;
                 if src == "anthropic" {
-                    add_budget(app, &mut cmd, session_id);
+                    add_budget(app, &mut cmd, tool, session_id);
                 }
                 BackendUpdate::Set(ChatBackend {
                     source: src.to_string(),

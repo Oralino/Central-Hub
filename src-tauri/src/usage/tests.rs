@@ -409,7 +409,7 @@ fn job_usage_is_recorded_with_cost_only_for_api_workers_and_limits_stop_it() {
         max_cost_usd: None,
     };
     assert!(matches!(
-        super::record_job_usage(&state, &none, "job-1", "a", &report("claudeCode")),
+        super::record_job_usage(&state, &none, "job-1", "a", &report("claudeCode"), 0.0),
         LimitStatus::Ok
     ));
     let totals = state.job_totals("job-1").unwrap();
@@ -422,7 +422,7 @@ fn job_usage_is_recorded_with_cost_only_for_api_workers_and_limits_stop_it() {
         max_tokens: None,
         max_cost_usd: Some(3.0),
     };
-    let stop = super::record_job_usage(&state, &cap, "job-1", "b", &report("anthropicApi"));
+    let stop = super::record_job_usage(&state, &cap, "job-1", "b", &report("anthropicApi"), 0.0);
     assert!(
         matches!(stop, LimitStatus::Exceeded { .. }),
         "$4 of Opus 5.5 input passes a $3 cap"
@@ -631,4 +631,42 @@ fn today_starts_at_local_midnight_when_the_ui_sends_it() {
             .total_tokens,
         0
     );
+}
+
+#[test]
+fn parallel_workers_are_checked_against_the_cap_together() {
+    let dir = tempdir().unwrap();
+    let state = super::UsageState::new(
+        Roots::new(dir.path().to_path_buf()),
+        dir.path().to_path_buf(),
+    );
+    // A Claude Code worker on the key: its estimate is pending, the ledger holds no cost yet.
+    let mut meter = super::RunMeter::new(
+        "claudeCode",
+        "claude-opus-5-5",
+        BillingKind::ApiBilled,
+        true,
+    );
+    meter.observe(&crate::providers::ProviderEvent::Billing { api_key: true });
+    let delta = meter
+        .observe(&crate::providers::ProviderEvent::Usage(Usage {
+            input_tokens: 225_000,
+            ..Usage::default()
+        }))
+        .unwrap();
+    assert!((delta.pending_usd - 0.9).abs() < 1e-9);
+    let cap = super::LimitConfig {
+        max_tokens: None,
+        max_cost_usd: Some(1.0),
+    };
+    // Alone, $0.90 of $1.00 only warns.
+    assert!(matches!(
+        super::record_job_usage(&state, &cap, "job-p", "w1", &delta, 0.9),
+        LimitStatus::NearLimit { .. }
+    ));
+    // Four such workers at once put the live job cost at $3.60: the cap trips.
+    assert!(matches!(
+        super::record_job_usage(&state, &cap, "job-p", "w4", &delta, 3.6),
+        LimitStatus::Exceeded { .. }
+    ));
 }

@@ -1,4 +1,4 @@
-//! One meter per agent run (T-073): turns the run's `ProviderEvent`s into what the usage
+//! One meter per agent run (T-085): turns the run's `ProviderEvent`s into what the usage
 //! ledger records and what a cost limit checks. Every run goes through one: chat replies,
 //! build-job workers and the job orchestrator.
 //!
@@ -25,7 +25,7 @@ pub enum SessionBaseline {
     Fresh,
     /// The session's last reported total, as the ledger kept it.
     Known(f64),
-    /// A resumed session the hub never saw a total for (started before T-073 or outside the
+    /// A resumed session the hub never saw a total for (started before T-085 or outside the
     /// hub): its reported total can't be split, so the run's estimate is used instead.
     Unknown,
 }
@@ -69,6 +69,10 @@ pub struct RunMeter {
     reports_cost: bool,
     seen: Usage,
     pending: f64,
+    /// Estimates already written to the ledger since the tool's last report: a tool that
+    /// reports its cost without first saying who pays (no `apiKeySource`) had its estimates
+    /// recorded as they came, so its report only adds what they missed.
+    recorded: f64,
     /// The last total the tool reported in this process.
     last_reported: Option<f64>,
     baseline: SessionBaseline,
@@ -92,6 +96,7 @@ impl RunMeter {
             reports_cost: false,
             seen: Usage::default(),
             pending: 0.0,
+            recorded: 0.0,
             last_reported: None,
             baseline: SessionBaseline::Fresh,
             session_id: String::new(),
@@ -156,6 +161,7 @@ impl RunMeter {
                     if self.reports_cost {
                         self.pending += est;
                     } else {
+                        self.recorded += est;
                         ledger_cost = Some(est);
                     }
                 }
@@ -196,10 +202,14 @@ impl RunMeter {
         };
         self.last_reported = Some(total);
         let pending = std::mem::take(&mut self.pending);
+        let recorded = std::mem::take(&mut self.recorded);
         let run_cost = before.map(|b| (total - b).max(0.0));
         let (ledger, change) = match run_cost {
             // A zeroed report after spend (a crashed run reports zeros) can't be right.
-            Some(c) if c > 0.0 || pending == 0.0 => (c, c - pending),
+            Some(c) if c > 0.0 || pending + recorded == 0.0 => {
+                // The ledger already holds `recorded`; a report under it adds nothing there.
+                ((c - recorded).max(0.0), c - pending - recorded)
+            }
             _ => (pending, 0.0),
         };
         let ledger_cost = (ledger > 0.0).then_some(ledger);
@@ -379,6 +389,34 @@ mod tests {
         m.observe(&usage(100_000, 0));
         let d = m.observe(&cost(0.0, true)).unwrap();
         assert!((d.ledger_cost.unwrap() - 0.4).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_report_without_a_billing_line_is_not_counted_twice() {
+        // An init line without `apiKeySource`: estimates go to the ledger as they come.
+        let mut m = RunMeter::new(
+            "claudeCode",
+            "claude-opus-5-5",
+            BillingKind::ApiBilled,
+            true,
+        );
+        let d = m.observe(&usage(1_000_000, 0)).unwrap();
+        assert_eq!(d.ledger_cost, Some(4.0));
+        // The report adds only what the estimate missed...
+        let d = m.observe(&cost(4.5, false)).unwrap();
+        assert!((d.ledger_cost.unwrap() - 0.5).abs() < 1e-9);
+        assert!((d.cost_change - 0.5).abs() < 1e-9);
+        // ...and a report under it adds nothing to the ledger, only lowers the live figure.
+        let mut m = RunMeter::new(
+            "claudeCode",
+            "claude-opus-5-5",
+            BillingKind::ApiBilled,
+            true,
+        );
+        m.observe(&usage(1_000_000, 0));
+        let d = m.observe(&cost(3.0, false)).unwrap();
+        assert_eq!(d.ledger_cost, None);
+        assert!((d.cost_change + 1.0).abs() < 1e-9);
     }
 
     #[test]

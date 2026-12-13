@@ -48,7 +48,7 @@ pub struct WorkerContext {
     /// Per-worker cancellation token linked to the parent job's cancellation token.
     pub cancel: CancelToken,
     /// What the job has spent through API keys when this worker starts, so a Claude Code
-    /// worker gets only the rest of the cost limit as its own budget (T-073).
+    /// worker gets only the rest of the cost limit as its own budget (T-085).
     pub job_api_cost_usd: f64,
 }
 
@@ -221,6 +221,9 @@ pub struct WorkerUsage<'a> {
     pub job_id: &'a str,
     pub agent_id: &'a str,
     pub delta: &'a MeterDelta,
+    /// The job's live API cost after this step, every running worker's estimate included,
+    /// so parallel workers are checked against the cap together.
+    pub job_api_cost_usd: f64,
 }
 
 /// Records worker usage and reports where the job stands against its limits: `Exceeded`
@@ -632,7 +635,7 @@ impl OrchestratorState {
         }
     }
 
-    /// Feeds one orchestrator event to its run's `meter` (T-073), adds what it counted to the
+    /// Feeds one orchestrator event to its run's `meter` (T-085), adds what it counted to the
     /// job's totals and records it through the usage hook. Called by the drivers for every
     /// event of the orchestrator's run, and with `None` once its stream ends.
     pub fn observe_orchestrator(
@@ -671,7 +674,14 @@ impl OrchestratorState {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone();
-        self.apply_usage_hook(&handle, usage_hook.as_ref(), job_id, "orchestrator", &delta);
+        self.apply_usage_hook(
+            &handle,
+            usage_hook.as_ref(),
+            job_id,
+            "orchestrator",
+            &delta,
+            job_cost,
+        );
     }
 
     fn apply_usage_hook(
@@ -681,12 +691,14 @@ impl OrchestratorState {
         job_id: &str,
         agent_id: &str,
         delta: &MeterDelta,
+        job_api_cost_usd: f64,
     ) {
         let status = usage_hook.map(|hook| {
             hook(&WorkerUsage {
                 job_id,
                 agent_id,
                 delta,
+                job_api_cost_usd,
             })
         });
         if let Some(LimitStatus::NearLimit { reason, .. }) = &status
@@ -971,6 +983,7 @@ impl OrchestratorState {
                     &thread_job_id,
                     &thread_agent_id,
                     &delta,
+                    job_cost,
                 );
             };
 
