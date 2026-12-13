@@ -219,7 +219,8 @@ export function notifyFilesChanged(root: string, paths: string[] | null, source:
   const open = state.open.map((a) => {
     if (!sameRoot(a.spec.root, root) && !isInside(a.spec.root, root)) return a;
     // Terminals and the browser don't reload: the page has its own hot reload.
-    if (a.spec.kind === "terminal" || a.spec.kind === "browser" || a.spec.kind === "task") return a;
+    if (a.spec.kind === "terminal" || a.spec.kind === "browser" || a.spec.kind === "task" || a.spec.kind === "agentlog")
+      return a;
     if (
       a.spec.kind === "code" &&
       paths &&

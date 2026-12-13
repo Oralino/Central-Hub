@@ -204,8 +204,11 @@ export default function App() {
   useBrowserOpenRequests();
   const chatFolder = chat?.folder ?? null;
   const [browserOwner, setBrowserOwner] = useState<Record<string, string>>({});
+  // A browser, a background task's output and an agent's log belong to the chat that opened them
+  // (a task has no folder, an agent log's is the job's repository); the rest belong to the chat's folder.
+  const ownedByChat = (kind: string) => kind === "browser" || kind === "task" || kind === "agentlog";
   const belongsHere = (a: (typeof artifacts.open)[number]) =>
-    a.spec.kind === "browser" ? browserOwner[a.id] === panelKey : !!chatFolder && sameRoot(a.spec.root, chatFolder);
+    ownedByChat(a.spec.kind) ? browserOwner[a.id] === panelKey : !!chatFolder && sameRoot(a.spec.root, chatFolder);
   const mine = artifacts.open.filter(belongsHere);
   const hostIds = artifacts.open.filter((a) => belongsHere(a) || a.spec.kind === "browser").map((a) => a.id);
   // A new chat that becomes a real one keeps its browsers.
@@ -223,7 +226,11 @@ export default function App() {
     label: a.title,
     icon: a.spec.kind === "task" && a.spec.agent ? "robot" : KIND_ICON[a.spec.kind],
     title:
-      a.spec.kind === "task" ? a.spec.title : "path" in a.spec && a.spec.path ? a.spec.path : a.spec.root || undefined,
+      a.spec.kind === "task" || a.spec.kind === "agentlog"
+        ? a.spec.title
+        : "path" in a.spec && a.spec.path
+          ? a.spec.path
+          : a.spec.root || undefined,
   }));
   const frontArtifact = artifactTabs.some((t) => t.id === front) ? front : null;
   const [drawerWidth, setDrawerWidth] = useState(560);
@@ -238,7 +245,7 @@ export default function App() {
     lastFocus.current = artifacts.focus;
     const wanted = artifacts.open.find((a) => a.id === artifacts.activeId);
     if (!wanted || view !== "chat") return;
-    if (wanted.spec.kind === "browser")
+    if (ownedByChat(wanted.spec.kind))
       setBrowserOwner((m) => (m[wanted.id] === panelKey ? m : { ...m, [wanted.id]: panelKey }));
     else if (!(chatFolder && sameRoot(wanted.spec.root, chatFolder))) return;
     setFront(wanted.id);

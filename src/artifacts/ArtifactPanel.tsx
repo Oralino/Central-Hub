@@ -211,7 +211,12 @@ export default function ArtifactPanel({ width, onWidth }: { width: number; onWid
             id: a.id,
             label: a.title,
             icon: a.spec.kind === "task" && a.spec.agent ? "robot" : KIND_ICON[a.spec.kind],
-            title: a.spec.kind === "task" ? a.spec.title : "path" in a.spec && a.spec.path ? a.spec.path : a.spec.root,
+            title:
+              a.spec.kind === "task" || a.spec.kind === "agentlog"
+                ? a.spec.title
+                : "path" in a.spec && a.spec.path
+                  ? a.spec.path
+                  : a.spec.root,
             meta: a.versions.length > 1 ? `v${a.versions[a.versions.length - 1].n}` : undefined,
           }))}
           activeId={activeId}
