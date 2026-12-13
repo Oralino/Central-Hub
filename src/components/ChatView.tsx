@@ -37,6 +37,7 @@ import {
 import { FolderPicker, fitEffort, sameModelId, useNewChatPicks } from "./NewChatControls";
 import { ChatFolderMenu } from "./ChatFolderMenu";
 import { ModelControl } from "./ModelControl";
+import { splitAttached } from "./composer/attachedText";
 import { buildModelControlProps } from "./modelControlProps";
 import { UsageDialButton } from "./UsageDialButton";
 import { useApplyKeepAlive } from "../chats/useApplyKeepAlive";
@@ -1658,10 +1659,27 @@ function trimInFlightTranscript(t: Transcript, liveItems: LiveItem[]): Transcrip
   return t;
 }
 
+/** A sent message. The file list the hub adds for Claude Code (`withAttachments`) is shown as file
+ * chips, not as the instruction text the agent reads. */
 function UserBubble({ text }: { text: string }) {
+  const { text: typed, files } = splitAttached(text);
   return (
-    <div className="max-w-[80%] self-end rounded-xl border border-line-strong bg-surface-raised px-4 py-2.5 text-[14px] whitespace-pre-wrap text-text">
-      {text}
+    <div className="max-w-[80%] self-end rounded-xl border border-line-strong bg-surface-raised px-4 py-2.5 text-[14px] text-text">
+      {typed && <div className="whitespace-pre-wrap">{typed}</div>}
+      {files.length > 0 && (
+        <div className={`flex flex-wrap gap-1.5 ${typed ? "mt-2" : ""}`}>
+          {files.map((f) => (
+            <span
+              key={f.path}
+              title={f.path}
+              className="inline-flex h-7 max-w-full items-center gap-1.5 rounded-md border border-line bg-surface-card px-2 text-[12px] text-text-secondary"
+            >
+              <Icon name={/\.(png|jpe?g|webp|gif)$/i.test(f.name) ? "image" : "file"} size={12} className="shrink-0" />
+              <span className="truncate">{f.name}</span>
+            </span>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

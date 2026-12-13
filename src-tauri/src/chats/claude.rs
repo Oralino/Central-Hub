@@ -496,8 +496,17 @@ fn read_head(file: &mut File, entry: &mut Entry) -> std::io::Result<()> {
             entry.cwd = line.cwd.clone().filter(|c| !c.is_empty());
         }
         if entry.prompt.is_none() {
+            // A message of only files has nothing left once the file list is cut: no prompt then.
             entry.prompt = prompt_text(&line)
-                .map(|t| shorten(super::handoff::strip_seeded_prompt(&t), TITLE_CHARS));
+                .map(|t| {
+                    shorten(
+                        super::composer::strip_attachment_list(
+                            super::handoff::strip_seeded_prompt(&t),
+                        ),
+                        TITLE_CHARS,
+                    )
+                })
+                .filter(|t| !t.is_empty());
         }
         if entry.cwd.is_some() && entry.prompt.is_some() {
             break;

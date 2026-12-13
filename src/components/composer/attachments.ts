@@ -107,9 +107,4 @@ export async function prepareAttachment(file: File, folder: string): Promise<Par
   };
 }
 
-/** The message with the saved files listed under it. */
-export function withAttachments(text: string, list: Attachment[]): string {
-  const paths = list.filter((a) => a.state === "ready" && a.path).map((a) => `- ${a.path}`);
-  if (paths.length === 0) return text;
-  return `${text}\n\nAttached files (saved in this chat's folder, open them with your file tools):\n${paths.join("\n")}`;
-}
+export { attachmentDisplayName, splitAttached, withAttachments } from "./attachedText";

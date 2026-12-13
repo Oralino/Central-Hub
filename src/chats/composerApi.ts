@@ -35,6 +35,8 @@ const real = {
     invoke<SavedAttachment>("save_chat_attachment", data, {
       headers: { "x-folder": encodeURIComponent(folder), "x-name": encodeURIComponent(name) },
     }),
+  /** Deletes a file `saveAttachment` saved (the chip's remove button). */
+  deleteAttachment: (folder: string, path: string) => invoke<void>("delete_chat_attachment", { folder, path }),
 };
 
 const ago = (minutes: number) => Date.now() - minutes * 60_000;
@@ -60,6 +62,7 @@ const mock: typeof real = {
     }),
   saveAttachment: (_folder, name, data) =>
     Promise.resolve({ path: `.hub-attachments/${Date.now()}-${name}`, bytes: data.length }),
+  deleteAttachment: () => Promise.resolve(),
 };
 
 export const composerApi: typeof real = "__TAURI_INTERNALS__" in window ? real : mock;

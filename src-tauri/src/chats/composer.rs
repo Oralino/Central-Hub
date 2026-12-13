@@ -226,6 +226,48 @@ fn scan_commands_dir(root: &Path, dir: &Path, scope: &'static str, out: &mut Vec
     }
 }
 
+/// Skills and commands of the plugins listed in `<claude>/plugins/installed_plugins.json`, named
+/// `plugin:name` the way Claude Code calls them. A plugin folder that is a link is skipped.
+fn scan_plugins(claude: &Path, out: &mut Vec<ComposerCommand>) {
+    let Ok(text) = fs::read_to_string(claude.join("plugins").join("installed_plugins.json")) else {
+        return;
+    };
+    let Ok(json) = serde_json::from_str::<serde_json::Value>(&text) else {
+        return;
+    };
+    let Some(plugins) = json.get("plugins").and_then(|p| p.as_object()) else {
+        return;
+    };
+    for (key, installs) in plugins {
+        let plugin = key.split('@').next().unwrap_or(key);
+        let Some(path) = installs
+            .as_array()
+            .and_then(|a| a.first())
+            .and_then(|i| i.get("installPath"))
+            .and_then(|p| p.as_str())
+        else {
+            continue;
+        };
+        let root = Path::new(path);
+        // Only folders under `<claude>/plugins` (never a link), as the plugin manager wrote them.
+        if !root.starts_with(claude.join("plugins")) || is_link(root) {
+            continue;
+        }
+        let mut found = Vec::new();
+        scan_skills(&root.join("skills"), "user", &mut found);
+        scan_commands_dir(
+            &root.join("commands"),
+            &root.join("commands"),
+            "user",
+            &mut found,
+        );
+        for mut c in found {
+            c.name = format!("{plugin}:{}", c.name);
+            out.push(c);
+        }
+    }
+}
+
 /// Skills and commands the owner has in `<home>/.claude` and in the chat folder's `.claude`.
 /// A project entry replaces a user one of the same name. Sorted by name.
 pub fn scan_commands(home: &Path, folder: Option<&Path>) -> Vec<ComposerCommand> {
@@ -238,6 +280,7 @@ pub fn scan_commands(home: &Path, folder: Option<&Path>) -> Vec<ComposerCommand>
         "user",
         &mut found,
     );
+    scan_plugins(&user, &mut found);
     if let Some(folder) = folder {
         let project = folder.join(".claude");
         // The home folder's own `.claude` is the user scope, not a project.
@@ -420,13 +463,15 @@ fn percent_decode(text: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// A file name that is safe inside the attachments folder.
+/// A file name that is safe inside the attachments folder. Letters and digits of any script are kept
+/// (a Cyrillic or accented name stays readable); everything else, spaces and path characters
+/// included, becomes `_`.
 fn safe_name(name: &str) -> String {
     let base = name.rsplit(['/', '\\']).next().unwrap_or(name);
     let cleaned: String = base
         .chars()
         .map(|c| {
-            if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') {
+            if c.is_alphanumeric() || matches!(c, '.' | '-' | '_') {
                 c
             } else {
                 '_'
@@ -446,6 +491,25 @@ fn safe_name(name: &str) -> String {
         "attachment".into()
     } else {
         cleaned
+    }
+}
+
+/// The line the page puts above the file list it adds under a message (`withAttachments` in
+/// `src/components/composer/attachedText.ts`). Keep the two in step.
+const ATTACHED_LIST_HEADER: &str =
+    "Attached files (saved in this chat's folder, open them with your file tools):";
+
+/// The message without the file list the hub added under it, for a chat's title: the list is
+/// instructions for the agent, not something the owner wrote.
+pub fn strip_attachment_list(text: &str) -> &str {
+    match text.find(&format!(
+        "
+
+{ATTACHED_LIST_HEADER}
+"
+    )) {
+        Some(at) => &text[..at],
+        None => text,
     }
 }
 
@@ -543,6 +607,42 @@ pub fn save_attachment(folder: &Path, name: &str, data: &[u8]) -> Result<SavedAt
         path: format!("{ATTACHMENT_DIR}/{file_name}"),
         bytes: data.len(),
     })
+}
+
+/// Removes one attachment the hub saved: the chip's remove button (T-089). The page is trusted no
+/// further than `validate_folder` and the shape of a name the hub itself wrote, so this can only
+/// ever delete a regular file `<folder>/.hub-attachments/<13 digit stamp>-<name>`: never a path
+/// with separators or `..`, never a link, never a file the hub did not name.
+pub fn delete_attachment(folder: &Path, rel_path: &str) -> Result<(), String> {
+    let folder = validate_folder(&folder.to_string_lossy())?;
+    let name = rel_path
+        .strip_prefix(&format!("{ATTACHMENT_DIR}/"))
+        .ok_or("That isn't an attachment the hub saved.")?;
+    if name.is_empty() || name.contains(['/', '\\', ':']) || name == ".." || !is_hub_name(name) {
+        return Err("That isn't an attachment the hub saved.".into());
+    }
+    let dir = folder.join(ATTACHMENT_DIR);
+    if is_link(&dir) {
+        return Err("The attachments folder is a link, so the hub won't use it.".into());
+    }
+    let file = dir.join(name);
+    let meta = match fs::symlink_metadata(&file) {
+        Ok(m) => m,
+        // Already gone: the chip is going away either way.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(format!("Couldn't remove the file: {e}")),
+    };
+    if !meta.is_file() || meta.file_type().is_symlink() {
+        return Err("That isn't an attachment the hub saved.".into());
+    }
+    fs::remove_file(&file).map_err(|e| format!("Couldn't remove the file: {e}"))
+}
+
+/// Removes an attached file that was saved in the chat's folder. `folder` and `path` are the values
+/// `save_chat_attachment` returned.
+#[tauri::command(async)]
+pub fn delete_chat_attachment(folder: String, path: String) -> Result<(), String> {
+    delete_attachment(Path::new(&folder), &path)
 }
 
 /// Saves an attached file into the chat's folder. The body is the raw file; the folder and
@@ -647,6 +747,18 @@ mod tests {
     }
 
     #[test]
+    fn a_title_never_includes_the_attachment_list() {
+        let sent = format!(
+            "Read this
+
+{ATTACHED_LIST_HEADER}
+- .hub-attachments/1797199404538-a.txt"
+        );
+        assert_eq!(strip_attachment_list(&sent), "Read this");
+        assert_eq!(strip_attachment_list("plain"), "plain");
+    }
+
+    #[test]
     fn names_and_headers_decode() {
         assert_eq!(
             percent_decode("C%3A%5CProjects%5Cinvoice-api"),
@@ -654,6 +766,73 @@ mod tests {
         );
         assert_eq!(percent_decode("100%"), "100%");
         assert_eq!(safe_name("my file (1).png"), "my_file__1_.png");
+    }
+
+    #[test]
+    fn names_keep_letters_of_any_script_but_never_path_characters() {
+        assert_eq!(safe_name("документ.pdf"), "документ.pdf");
+        assert_eq!(safe_name("résumé ünï.txt"), "résumé_ünï.txt");
+        // A right-to-left override and path separators never survive.
+        assert_eq!(safe_name("..\\..\\evil\u{202e}name"), "evil_name");
+    }
+
+    #[test]
+    fn removing_a_chip_deletes_only_a_file_the_hub_saved() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let saved = save_attachment(dir.path(), "note.txt", b"hello").unwrap();
+        let outside = dir.path().join("keep.txt");
+        fs::write(&outside, "mine").unwrap();
+        // Shapes that are not a name the hub wrote are refused, and nothing is deleted.
+        for bad in [
+            "keep.txt",
+            "../keep.txt",
+            ".hub-attachments/../keep.txt",
+            ".hub-attachments/..\\keep.txt",
+            ".hub-attachments/.gitignore",
+            ".hub-attachments/sub/1797199284885-x",
+            ".hub-attachments/C:/1797199284885-x",
+            ".hub-attachments/",
+        ] {
+            assert!(delete_attachment(dir.path(), bad).is_err(), "{bad}");
+        }
+        assert!(outside.is_file());
+        assert!(dir.path().join(".hub-attachments/.gitignore").is_file());
+        assert!(dir.path().join(&saved.path).is_file());
+        // The saved file goes; asking again is not an error.
+        delete_attachment(dir.path(), &saved.path).unwrap();
+        assert!(!dir.path().join(&saved.path).exists());
+        delete_attachment(dir.path(), &saved.path).unwrap();
+        // A folder the hub may not use is refused.
+        assert!(delete_attachment(&dir.path().join("missing"), &saved.path).is_err());
+    }
+
+    #[test]
+    fn plugin_skills_and_commands_are_listed_as_plugin_colon_name() {
+        let home = tempfile::TempDir::new().unwrap();
+        let claude = home.path().join(".claude");
+        let plug = claude.join("plugins").join("cache").join("m").join("tools");
+        write(
+            &plug.join("skills").join("deploy").join("SKILL.md"),
+            "---\nname: deploy\ndescription: Ship it\n---\n",
+        );
+        write(
+            &plug.join("commands").join("lint.md"),
+            "---\ndescription: Lint\n---\nbody",
+        );
+        let json = format!(
+            r#"{{"version":2,"plugins":{{"tools@m":[{{"installPath":{}}}]}}}}"#,
+            serde_json::to_string(&plug.to_string_lossy()).unwrap()
+        );
+        write(
+            &claude.join("plugins").join("installed_plugins.json"),
+            &json,
+        );
+        let names: Vec<String> = scan_commands(home.path(), None)
+            .into_iter()
+            .map(|c| c.name)
+            .collect();
+        assert!(names.contains(&"tools:deploy".to_string()), "{names:?}");
+        assert!(names.contains(&"tools:lint".to_string()), "{names:?}");
     }
 
     // ---- review fixes (T-089) ----

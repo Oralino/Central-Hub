@@ -17,6 +17,7 @@ import { composerApi, type ChatFile } from "../../chats/composerApi";
 import { AttachChip, Button, Icon, Suggest, type SuggestGroup } from "../../ui";
 import {
   MAX_ATTACHMENTS,
+  MAX_FILE_BYTES,
   formatBytes,
   newAttachmentId,
   prepareAttachment,
@@ -48,7 +49,7 @@ export interface ComposerOptions {
   /** Hub commands by name; a chat that can't run them leaves this empty. */
   hub: Record<string, HubAction>;
   /** Shows a short line near the box (used where there is no chat feed to hold a card). */
-  onNote: (text: string) => void;
+  onNote: (text: string | null) => void;
 }
 
 const FILE_TTL_MS = 30_000;
@@ -109,8 +110,10 @@ export function useComposer(o: ComposerOptions) {
       attachScopeRef.current = attachScope;
       sentRef.current = null;
       setAttachments([]);
+      // A note about attachments ("Pick a folder first") is stale once the folder or chat changed.
+      onNote(null);
     }
-  }, [attachScope]);
+  }, [attachScope, onNote]);
   // What the last send took, so a failed model switch right after it can give the chips back. It
   // belongs to one chat and one moment: another chat, or a failure long after, never gets them.
   const sentRef = useRef<{ scope: string; at: number; list: Attachment[] } | null>(null);
@@ -133,16 +136,15 @@ export function useComposer(o: ComposerOptions) {
         onNote("Attachments need a project folder. Pick one first.");
         return;
       }
-      let room = MAX_ATTACHMENTS - attachments.length;
+      // A chip that failed (empty file, too large) is not an attachment, so it takes no slot.
+      let room = MAX_ATTACHMENTS - attachments.filter((a) => a.state !== "error").length;
       if (room <= 0) {
         onNote(`You can attach up to ${MAX_ATTACHMENTS} files to one message.`);
         return;
       }
+      onNote(null);
+      let failedRoom = MAX_ATTACHMENTS - attachments.filter((a) => a.state === "error").length;
       for (const file of files) {
-        if (room-- <= 0) {
-          onNote(`Only the first ${MAX_ATTACHMENTS} files were attached.`);
-          break;
-        }
         const id = newAttachmentId();
         const pasted = /^image\.(png|jpe?g|webp|gif)$/i.test(file.name);
         const named = pasted
@@ -151,9 +153,28 @@ export function useComposer(o: ComposerOptions) {
             })
           : file;
         const isImg = file.type.startsWith("image/");
+        // A file that cannot be taken is shown with its reason at once and uses up no slot.
+        const refused = file.size > MAX_FILE_BYTES ? "Larger than 25 MB" : file.size === 0 ? "Empty file" : null;
+        if (refused) {
+          // Failed files get a chip with the reason, but not without end.
+          if (failedRoom-- <= 0) continue;
+          const kind = isImg ? "image" : "file";
+          setAttachments((list) => [...list, { id, name: named.name, kind, state: "error", error: refused }]);
+          continue;
+        }
+        if (room-- <= 0) {
+          onNote(`Only the first ${MAX_ATTACHMENTS} files were attached.`);
+          break;
+        }
         setAttachments((list) => [...list, { id, name: named.name, kind: isImg ? "image" : "file", state: "busy" }]);
         prepareAttachment(named, folder)
-          .then((patch) => setAttachments((list) => list.map((a) => (a.id === id ? { ...a, ...patch } : a))))
+          .then((patch) => {
+            if (removedWhileBusy.current.delete(id)) {
+              if (patch.path) void composerApi.deleteAttachment(folder, patch.path).catch(() => {});
+              return;
+            }
+            setAttachments((list) => list.map((a) => (a.id === id ? { ...a, ...patch } : a)));
+          })
           .catch((e: unknown) =>
             setAttachments((list) =>
               list.map((a) =>
@@ -163,8 +184,18 @@ export function useComposer(o: ComposerOptions) {
           );
       }
     },
-    [attachments.length, folder, attachBlocked, onNote],
+    [attachments, folder, attachBlocked, onNote],
   );
+
+  /** The chip's remove button: drops the chip and deletes the copy saved in the chat's folder, so
+   * unsent files do not pile up there. A file that was sent is never removed this way. */
+  const removeAttachment = (a: Attachment) => {
+    setAttachments((list) => list.filter((x) => x.id !== a.id));
+    if (a.path && folder) void composerApi.deleteAttachment(folder, a.path).catch(() => {});
+    // Still being saved: there is no path yet, so the copy is deleted when the save finishes.
+    else if (a.state === "busy") removedWhileBusy.current.add(a.id);
+  };
+  const removedWhileBusy = useRef(new Set<string>());
 
   const onPaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
     const files = Array.from(e.clipboardData.files);
@@ -367,6 +398,8 @@ export function useComposer(o: ComposerOptions) {
   };
 
   // ---- sending ------------------------------------------------------------------------
+  /** The draft the owner was last warned about, so the same draft goes out on the second Enter. */
+  const unknownWarned = useRef<string | null>(null);
   /** Handles a `/command` draft before it is sent. True when the draft was dealt with here
    * (a Hub command ran, or an unknown command was refused) and nothing should be sent. */
   const interceptSend = (): boolean => {
@@ -405,6 +438,15 @@ export function useComposer(o: ComposerOptions) {
       else onNote(text);
       return true;
     }
+    // A name the hub cannot see may still be Claude Code's own command, so it is not refused, but a
+    // typo such as `/sec` should not go out unnoticed either: the first Enter warns, the second sends.
+    if (entriesReady && !allEntries.some((e) => e.name === cmd.name)) {
+      if (unknownWarned.current !== draft) {
+        unknownWarned.current = draft;
+        onNote(`${named} isn't a command the hub can see. Press Enter again to send it to Claude Code as it is.`);
+        return true;
+      }
+    }
     return false;
   };
 
@@ -420,6 +462,7 @@ export function useComposer(o: ComposerOptions) {
         text: `Sent to Claude Code as the ${skill.scope === "project" ? "project " : ""}${skill.group} /${cmd.name}.`,
       });
     }
+    unknownWarned.current = null;
     const out = withAttachments(text, attachments);
     sentRef.current =
       attachments.length > 0 ? { scope: attachScopeRef.current, at: Date.now(), list: attachments } : null;
@@ -435,7 +478,7 @@ export function useComposer(o: ComposerOptions) {
   // ---- pieces for the view ---------------------------------------------------------------
   const chips: ReactNode =
     attachments.length > 0 || dragging ? (
-      <div className="mb-2 flex flex-wrap gap-2">
+      <div className="mb-2 flex max-h-[7.5rem] flex-wrap gap-2 overflow-y-auto">
         {attachments.map((a) => (
           <AttachChip
             key={a.id}
@@ -450,7 +493,7 @@ export function useComposer(o: ComposerOptions) {
                   : formatBytes(a.bytes)
                 : undefined
             }
-            onRemove={() => setAttachments((list) => list.filter((x) => x.id !== a.id))}
+            onRemove={() => removeAttachment(a)}
           />
         ))}
         {dragging && (

@@ -4,6 +4,7 @@
 import { useSyncExternalStore } from "react";
 import { api } from "./client";
 import { summarizeSteps } from "../components/ActivityTrail";
+import { splitAttached } from "../components/composer/attachedText";
 import { chatPeakMb } from "../ram/useRam";
 import {
   chatKey,
@@ -122,6 +123,12 @@ let nextNew = 0;
 /** Chats whose Stop was pressed before their run id came back */
 const stopWhenStarted = new Set<string>();
 let listening: Promise<unknown> | null = null;
+
+/** A new chat's title from its first message: one line, 60 characters, without the file list the
+ * composer adds under a message that has attachments. */
+function promptTitle(prompt: string): string {
+  return splitAttached(prompt).text.trim().split(/\s+/).join(" ").slice(0, 60);
+}
 
 function update(key: string, f: (c: LiveChat) => LiveChat) {
   chats.set(key, f(chats.get(key) ?? EMPTY));
@@ -339,7 +346,7 @@ export function startNewChat(
   local: { source: LocalSourceId; engine: Engine } | null = null,
 ): string {
   const key = `new:${++nextNew}`;
-  const title = prompt.trim().split(/\s+/).join(" ").slice(0, 60);
+  const title = promptTitle(prompt);
   if (local) tool = local.engine === "plain" ? "hub" : "claudeCode";
   pending.set(key, { tool, model, source: local?.source ?? null, folder, title, mode });
   update(key, () => ({
@@ -446,7 +453,7 @@ export function switchChat(
   onFailed?: () => void,
 ): string {
   const oldKey = chatKey(chat);
-  const title = chat.title ?? prompt.trim().split(/\s+/).join(" ").slice(0, 60);
+  const title = chat.title ?? promptTitle(prompt);
   const folder = chat.folder ?? null;
   update(oldKey, (c) => ({
     ...c,

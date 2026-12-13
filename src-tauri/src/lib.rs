@@ -226,6 +226,7 @@ pub fn run() {
             chats::composer::list_composer_commands,
             chats::composer::list_chat_files,
             chats::composer::save_chat_attachment,
+            chats::composer::delete_chat_attachment,
             chats::runs::cancel_chat_run,
             chats::workspace_info::get_chat_changes,
             chats::workspace_info::get_chat_environment,
