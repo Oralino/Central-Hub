@@ -1,5 +1,8 @@
 # Done
 
+
+- 2026-12-12: [T-086 A sent message vanishes until the chat is reopened](tickets/done/T-086-sent-message-vanishes-until-reopen.md), PR combined with T-085
+- 2026-12-12: [T-085 Compaction summary shown as a message the owner sent](tickets/done/T-085-compaction-summary-shown-as-user-message.md), PR combined with T-086
 Closed tickets and releases, newest first. Open work: [TASKS.md](TASKS.md).
 
 - 2026-12-12: [T-061 Unload the background handoff Ollama model after it finishes](tickets/done/T-061-unload-handoff-ollama.md), PR #42

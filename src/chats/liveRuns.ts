@@ -355,9 +355,22 @@ export function onNewChat(l: (oldKey: string, c: ChatSummary) => void) {
   return () => void newChatListeners.delete(l);
 }
 
+/** Stops earlier runs of this chat from steering its live state. A finished run still listing
+ * background tasks stays mapped, and the CLI's own next turn can end later with a `done`; that
+ * event must not clear the `run` of the message being sent now (which would reload the history
+ * and wipe the new message from view). Called by `sendMessage` before it adds the new run. */
+function detachOldRuns(key: string) {
+  for (const [runId, k] of [...runToChat]) {
+    if (k !== key) continue;
+    runToChat.delete(runId);
+    finishedRuns.delete(runId);
+  }
+}
+
 /** Sends a message; the reply streams into this chat's live items. */
 export async function sendMessage(chat: ChatRef, prompt: string, mode: PermissionMode) {
   const key = chatKey(chat);
+  detachOldRuns(key);
   update(key, (c) => ({
     ...c,
     items: [...c.items, { kind: "user", text: prompt }],
