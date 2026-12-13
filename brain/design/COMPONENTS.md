@@ -8,7 +8,7 @@ The catalogue of Central Hub's base components (v2 "Telemetry", T-021). **Build 
 
 ## Index
 - **Actions:** [Button](#button), [Segmented](#segmented), [Chip](#chip)
-- **Inputs:** [Field](#field), [Toggle](#toggle), [Slider](#slider), [Menu](#menu), [MenuFlyout](#menuflyout), [Composer](#composer)
+- **Inputs:** [Field](#field), [Toggle](#toggle), [Slider](#slider), [Menu](#menu), [MenuFlyout](#menuflyout), [Suggest](#suggest), [AttachChip](#attachchip), [Composer](#composer)
 - **Layout:** [SectionHeader](#sectionheader), [StatCard](#statcard), [DataTable](#datatable), [JobCard](#jobcard), [NavItem](#navitem), [Disclosure](#disclosure), [LedgerRow](#ledgerrow), [FileCard](#filecard), [TableFrame](#tableframe)
 - **Status:** [Badge](#badge), [StatusDot](#statusdot), [ProviderMark](#providermark), [MascotAvatar](#mascotavatar), [Meter](#meter)
 - **Feedback:** [Dialog](#dialog), [Toast](#toast), [Callout](#callout), [Tooltip](#tooltip), [EmptyState](#emptystate), [Message](#message), [Markdown](#markdown), [Thought](#thought), [FindBar](#findbar), [Palette](#palette), [QuestionCard](#questioncard), [SelectionBar](#selectionbar), [ImageViewer](#imageviewer)
@@ -138,6 +138,31 @@ type MenuGroupProps = { label: string; note?: ReactNode; collapsed?: boolean; on
 // It shrinks and truncates its label when its row runs out of room (T-036). `size="md"` is the message box's size (T-089); `tooltip` shows a long value (a path) in a box that wraps.
 ```
 
+### Suggest
+
+![Suggest](components/img/Suggest.png)
+
+The pop-up list above the composer for `/` commands and `@` files (T-089). Unlike Menu it never takes focus: the owner keeps typing, and the parent moves the active row with the arrow keys and picks it with Enter or Tab.
+
+Opens upward from the top edge of its (relatively positioned) parent, on `--surface-overlay` with `--line-strong` border and `--shadow-overlay`, 420px wide, at most 300px tall and scrolling. Rows are 30px: an optional 14px icon, the label (mono for paths), and a muted hint at the end. The active row sits on `--line-strong` (`--surface-raised` equals the overlay in the dark theme). Group headings in `--text-muted`. Clicking a row does not blur the text box.
+
+#### Props
+```ts
+type SuggestProps = { label: string; groups: { label: string; items: { id: string; label: string; hint?: ReactNode; icon?: IconName; mono?: boolean }[] }[]; activeId: string | null; onPick: (id: string) => void; onActive?: (id: string) => void; note?: ReactNode }
+// role="listbox" with role="option" rows and aria-selected; the text box keeps focus.
+```
+
+### AttachChip
+
+![AttachChip](components/img/AttachChip.png)
+
+One attached file above the composer's text box (T-089): an icon tile (image or file), the name, its size, and a remove button.
+
+36px high on `--surface-raised` with a `--line` border, radius `--radius-lg`; the name truncates, the size stays whole. An image that was made smaller shows "221 KB (shrunk from 6.0 MB)". While the file is being prepared the tile shows a Spinner; if it failed the border turns `--danger` and the reason replaces the size. The remove button is an icon-only ghost Button named "Remove <file>".
+
+#### Props
+```ts
+type AttachChipProps = { name: string; kind: "image" | "file"; meta?: ReactNode; state?: "ready" | "busy" | "error"; error?: string; onRemove: () => void }
 ### Slider
 
 One number in a range. A native range input: a 4px track filled to the value in `--text` over `--line-strong`, a 16px round thumb in `--text`, the focus ring on the thumb. Arrow keys, Home, End and Page keys move it. `onChange` fires while dragging (to show the change at once); `onCommit` fires once with the final value on release or key up (to save it). Used for the text size in Settings > Appearance > Text (T-089).

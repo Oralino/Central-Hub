@@ -6,11 +6,60 @@
 - **GitHub Issue:** -
 
 ## Summary
-The chat upgrade is sent in five parts, in this order, each its own pull request on this ticket: 1 settings and controls, 2 reading and approvals, 3 files, 4 composer, 5 charts. This is part 3 of 5 and holds parts 1 to 3. What each part is: 
+The chat upgrade is sent in five parts, in this order, each its own pull request on this ticket: 1 settings and controls, 2 reading and approvals, 3 files, 4 composer, 5 charts. This is part 4 of 5 and holds parts 1 to 4. What each part is: 
 1. Settings and controls: Appearance (Themes with the Background under a custom theme, and Text: size, fonts, colour, brightness, spacing, width), the model menu with Claude and Local tabs, the usage chip, the folder menu, and Copy and Run on code blocks.
 2. Reading and approvals: find in chat, chat search, the Quote bar and the image viewer, and permission, plan and question requests as cards in the chat (Accept edits asks about what the CLI would ask).
 3. Files: file cards, file name chips with a menu, a viewer for each file type, wrapping tables, and the back end that decides what may be opened.
+4. Composer: attachments, slash commands including /clear, @ files, drafts and voice.
 Each section below is the record of one piece of work: what was decided, what changed, what was checked against the real tools, and screenshots in `shots/T-089/`. Mockups (approved) are in `brain/design/mockups/`.
+
+## Composer: attachments, working slash commands, @ files, drafts and voice
+Mockups: `brain/design/mockups/chat-features-proposal.html`, scenes 1 to 4.
+
+### Summary
+Four additions to the chat composer in `ChatView.tsx`, each its own section below: attachments, slash commands that really run, `@` file mentions, and per-chat drafts with a mic. The model button, dials and Send button belong to T-089 and are untouched.
+
+### 1. Attachments
+Paperclip, paste and drag-drop (the window's `dragDropEnabled` is off in `tauri.conf.json` so the page receives dropped files) put chips above the text box (`AttachChip`, with remove). Images are shrunk in the page to at most 1600 px on the long side (JPEG, or PNG when transparent; small images and GIFs are kept), then every file is saved by `save_chat_attachment` into `<chat folder>/.hub-attachments/` (a `.gitignore` of `*` is written there; files older than 30 days are pruned on the next save). The message names the saved paths, which Claude Code opens with its own file tools. Up to 8 files, 25 MB each. Plain Hub chats and chats without a folder have the paperclip disabled with the reason.
+
+Screenshot: `shots/T-089/1-attachments.png`.
+
+### 2. Slash commands
+Typing `/` opens `Suggest` with two groups. Hub: `/compact`, `/handoff`, `/context` run the same actions as the context panel and leave a result card in the chat (`CommandCards`, session only). Your skills and commands: read-only `list_composer_commands` (`~/.claude/skills`, `~/.claude/commands`, `<folder>/.claude/...`; a project entry wins over a user one). A skill or project command is sent unchanged and a card notes "Sent to Claude Code as the skill /x". A command that is neither is not sent: card "No command called /x. Did you mean /y? Nothing was sent." Skills only exist for Claude Code chats. A path such as `/tmp/log.txt` is not treated as a command.
+
+Screenshots: `shots/T-089/2-slash-menu.png`, `shots/T-089/2-command-cards.png`.
+
+### 3. @ mentions
+`@` opens a file picker for the chat folder (`list_chat_files`, read-only, skips `node_modules`, `.git`, `target`, `dist`, `build`, `.venv`, `.next` and the attachments folder, no symlinks, capped at 4000 files and 9 levels, newest first; cached 30 s). Fuzzy order: name prefix, name part, path part, letters in order. Picking inserts `@relative/path` (the path in backticks when it holds a space).
+
+Screenshot: `shots/T-089/3-at-files.png`.
+
+### 4. Drafts and voice
+Each chat keeps its draft in `localStorage` (`hub.chatDrafts`, newest 60): saved 0.5 s after typing and at once when the chat changes, restored on open, cleared on send; the header shows "Draft saved". The mic uses the Web Speech API and is hidden when the webview has none; while listening the button is accent (live) and a "Listening" line shows the words so far; final phrases are typed into the draft; errors (blocked microphone, no network) show as a note.
+
+Screenshots: `shots/T-089/4-draft-saved.png`, `shots/T-089/4-mic-listening.png`.
+
+### Decision
+- Attachments travel as files in the chat folder, referenced by path, not as image blocks. The Hub hands every provider a text prompt (`claude_cli.rs` writes it to stdin; the interactive form wraps it as one `user` message), so inline blocks would need a new path through all providers. Checked against the installed Claude Code: a PNG referenced by path in the Hub's own `-p` form is read correctly, and a base64 `image` block in `--input-format stream-json` also works. If inline blocks are wanted later, only the interactive Claude Code path would need it.
+- Checked in the same way: a project `.claude/commands/x.md` runs when sent as `/x` in `-p` mode; an unknown `/nope` is NOT refused by the CLI (the model answers about it), which is why the Hub refuses it first; `@file` in the prompt is expanded in `-p` mode.
+- The Hub's own commands are limited to ones with a real Hub action behind them (`/compact`, `/handoff`, `/context`).
+- Rejected: a separate Tauri drag-drop listener (paths only, second code path); native `title` tooltips; a new menu inside `Menu` (it takes focus, which breaks typing).
+
+### Changes
+- Rust: `src-tauri/src/chats/composer.rs` (3 commands, 4 tests), `tauri.conf.json` (`dragDropEnabled: false`).
+- UI kit: `src/ui/Suggest.tsx`, `src/ui/AttachChip.tsx`, icons `paperclip`, `mic`, `image`; docs in `COMPONENTS.md`.
+- Composer: `src/components/composer/` (`useComposer`, `attachments`, `slash`, `mention`, `drafts`, `useVoice`, `cards`, `CommandCards`), `src/chats/composerApi.ts` (real commands plus browser mock).
+- `ChatView.tsx`: one `useComposer` call, the pieces placed around the text box, `interceptSend`/`outgoing` in the send paths, `CommandCards` in the feed, draft note in the header.
+
+### Verification
+- `npm run typecheck`, `lint`, `format:check`, `build`; in `src-tauri`: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`.
+- Browser (`npm run dev`, dev mock): every flow in the screenshots, including a 6 MB image shrunk to 221 KB, `/compact` and `/handoff` cards, an unknown command, `@` picking, draft restore after switching chats and after a reload.
+- Real Claude Code (Haiku, small prompts): image by path, project command by `/name`, unknown command, `@file`, image block in stream-json. 
+- Not verified in the installed app: the speech recognition service in WebView2 (the mic was tested with a stub for the listening state), the Tauri drop of files from Explorer, saving through the real `save_chat_attachment` IPC call with a raw body, the skill listing against the owner's real `~/.claude`.
+
+
+### /clear (added after use)
+`/clear` is a Hub command: it asks first, then deletes the chat's saved messages for good (the same delete as the sidebar) and leaves an empty chat window open ("Chat cleared") in the same folder with the same model, so the whole context window is free and the next message starts a new conversation there. It will not run while a reply is running.
 
 ## Reading and finding
 ### Summary
@@ -183,3 +232,5 @@ Dark theme, from the browser preview with sample data.
 - Part 2: `shots/T-089/approval-plan.png`, A plan
 - Part 3: `shots/T-089/chip-menu-existing.png`, A file name that exists
 - Part 3: `shots/T-089/chip-menu-missing.png`, A file name that is not in the folder
+- Part 4: `shots/T-089/chat-cleared.png`, The chat after /clear
+- Part 4: `shots/T-089/clear-dialog.png`, /clear asks first

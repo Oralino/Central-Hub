@@ -12,6 +12,8 @@ export { TabStrip, type TabItem } from "./TabStrip";
 export { ChromeTabs, type ChromeTab } from "./ChromeTabs";
 export { ListRow } from "./ListRow";
 export { Chip } from "./Chip";
+export { AttachChip } from "./AttachChip";
+export { Suggest, type SuggestGroup, type SuggestItem } from "./Suggest";
 export { Badge, Delta, type Tone } from "./Badge";
 export { StatusDot, STATUS_LABEL, type Status } from "./StatusDot";
 export { ProviderChip, ProviderMark, providerName, toProvider, type Provider } from "./ProviderMark";

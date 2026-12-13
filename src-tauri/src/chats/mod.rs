@@ -8,6 +8,7 @@ pub mod antigravity;
 pub mod archives;
 pub mod backends;
 pub mod claude;
+pub mod composer;
 pub mod handoff;
 pub mod hub;
 pub mod model;

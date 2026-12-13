@@ -555,3 +555,9 @@ html[data-chat-fg] .hub-chat-text {
   background-color: var(--text);
   color: var(--bg);
 }
+
+/* While a file is dragged over the window, frames ignore the pointer so the drop reaches the page
+   (App.tsx cancels it there) instead of loading the file in place of the app. */
+html.hub-file-drag iframe {
+  pointer-events: none;
+}

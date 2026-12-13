@@ -105,6 +105,11 @@ export default function App() {
   const [chatContext, setChatContext] = useState<ChatContextPanelState | null>(null);
   // A new chat (T-011) starts in the folder of the chat the owner was last in.
   const [lastFolder, setLastFolder] = useState<string | null>(null);
+  // /clear emptied the open chat: show an empty chat instead of the home overview (T-089).
+  const [cleared, setCleared] = useState(false);
+  useEffect(() => {
+    if (chat || view !== "chat") setCleared(false);
+  }, [chat, view]);
   const [runningJobsCount, setRunningJobsCount] = useState(0);
   const [jobs, setJobs] = useState<Job[]>([]);
   const [jobFocus, setJobFocus] = useState<JobFocusRequest | null>(null);
@@ -126,9 +131,37 @@ export default function App() {
     tokenLimit: null,
   });
 
+  // A file dropped anywhere but the message box must not load in place of the app: with the
+  // window's own drop handling off (the message box takes drops itself), the webview would open it.
   // The core starts with its own model options: hand it the saved ones once, whatever is on screen.
   useEffect(() => {
     syncModelOptions();
+  }, []);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    const hasFiles = (e: DragEvent) => !!e.dataTransfer && Array.from(e.dataTransfer.types).includes("Files");
+    // While a file is dragged, frames (the PDF viewer, the HTML preview) let the drag through to the
+    // page: a window listener never sees an event that happens over a frame.
+    const enter = (e: DragEvent) => hasFiles(e) && root.classList.add("hub-file-drag");
+    const over = (e: DragEvent) => hasFiles(e) && e.preventDefault();
+    const end = () => root.classList.remove("hub-file-drag");
+    const drop = (e: DragEvent) => {
+      if (hasFiles(e)) e.preventDefault();
+      end();
+    };
+    window.addEventListener("dragenter", enter);
+    window.addEventListener("dragover", over);
+    window.addEventListener("drop", drop);
+    window.addEventListener("dragend", end);
+    window.addEventListener("dragleave", (e) => !e.relatedTarget && end());
+    return () => {
+      window.removeEventListener("dragenter", enter);
+      window.removeEventListener("dragover", over);
+      window.removeEventListener("drop", drop);
+      window.removeEventListener("dragend", end);
+      end();
+    };
   }, []);
 
   useEffect(() => {
@@ -179,6 +212,7 @@ export default function App() {
       if (!e.ctrlKey || e.altKey || e.shiftKey || e.metaKey) return;
       if (e.key === "n" || e.key === "N") {
         e.preventDefault();
+        setCleared(false);
         setChat(null);
         setView("chat");
       } else if (e.key === ",") {
@@ -345,7 +379,10 @@ export default function App() {
           view={view}
           onView={setView}
           selected={chat}
-          onSelect={setChat}
+          onSelect={(c) => {
+            if (!c) setCleared(false);
+            setChat(c);
+          }}
           onChatRemoved={(removed) => {
             setChat((cur) => {
               if (!cur) return cur;
@@ -390,7 +427,12 @@ export default function App() {
               seed={seed}
               onSeedUsed={clearSeed}
               defaultFolder={lastFolder}
-              onOpenChat={setChat}
+              onOpenChat={(c) => {
+                if (c) setCleared(false);
+                setChat(c);
+              }}
+              blank={cleared}
+              onCleared={() => setCleared(true)}
               jobs={jobs}
               rosters={rosters}
               projectFolders={projectFolders}
