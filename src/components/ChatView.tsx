@@ -29,17 +29,12 @@ import {
   useLiveChat,
   type LiveItem,
 } from "../chats/liveRuns";
-import {
-  EngineMenu,
-  FolderPicker,
-  ModelMenu,
-  NewChatControls,
-  ThinkingMenu,
-  fitEffort,
-  localStale,
-  sameModelId,
-  useNewChatPicks,
-} from "./NewChatControls";
+import { FolderPicker, fitEffort, sameModelId, useNewChatPicks } from "./NewChatControls";
+import { ChatFolderMenu } from "./ChatFolderMenu";
+import { ModelControl } from "./ModelControl";
+import { buildModelControlProps } from "./modelControlProps";
+import { UsageDialButton } from "./UsageDialButton";
+import { useApplyKeepAlive } from "../chats/useApplyKeepAlive";
 import { ON_THIS_PC, localModelOf, type LocalModel } from "./ThisComputerCard";
 import { ChatContextDialog, type ChatContextPanelState } from "./ChatContextCard";
 import { api as settingsApi } from "../settings/client";
@@ -68,6 +63,8 @@ import { AgentEdits, ArtifactsMenu } from "../artifacts/ChatArtifacts";
 import { WorkedLine, WorkingIndicator } from "./ActivityTrail";
 import { dismissTimedOut, useApprovals } from "../approvals/store";
 import { actionNoun, clock, shortAction } from "../approvals/describe";
+import { FolderColumn } from "../files/folderContext";
+import { StreamingReply } from "../files/MarkdownBlocks";
 import { formatTokens } from "../lib/format";
 import { formatAge, toTimestampMs } from "../lib/time";
 import {
@@ -91,7 +88,7 @@ import {
 
 const MODES: { mode: PermissionMode; label: string; hint: string }[] = [
   { mode: "ask", label: "Ask every time", hint: "Asks you before each edit and risky command" },
-  { mode: "acceptEdits", label: "Accept edits", hint: "File edits yes, risky commands refused" },
+  { mode: "acceptEdits", label: "Accept edits", hint: "File edits yes, risky commands ask you" },
   { mode: "plan", label: "Plan only", hint: "Reads and plans, changes nothing" },
   { mode: "fullAccess", label: "Full access", hint: "Edits and runs any command without asking" },
 ];
@@ -401,7 +398,9 @@ export default function ChatView({
   useEffect(
     () =>
       onNewChat((oldKey, created) => {
-        if (pendingKeyRef.current === oldKey) onOpenChat(created);
+        if (pendingKeyRef.current === oldKey) {
+          onOpenChat(created);
+        }
       }),
     [onOpenChat],
   );
@@ -562,7 +561,8 @@ export default function ChatView({
   };
 
   const send = async () => {
-    if (!chat || running || !draft.trim()) return;
+    if (!chat || !draft.trim()) return;
+    if (running) return;
     if (waitingHere) return setNote("A message is already waiting for the model to load.");
     if (pendingSwitch) {
       const target = pendingSwitch;
@@ -620,7 +620,8 @@ export default function ChatView({
   };
 
   const start = async () => {
-    if (running || !draft.trim()) return;
+    if (!draft.trim()) return;
+    if (running) return;
     if (waitingHere) return setNote("A message is already waiting for the model to load.");
     const { picks, family, effort } = newChat;
     if (!family) return setNote("Pick a model first.");
@@ -777,10 +778,6 @@ export default function ChatView({
 
   useEffect(() => () => onChatContextRef.current?.(null), []);
 
-  const contextPct =
-    contextInfo && contextInfo.windowTokens > 0
-      ? Math.min(100, (contextInfo.usedTokens / contextInfo.windowTokens) * 100)
-      : 0;
   const contextPanelState: ChatContextPanelState | null =
     chat && contextInfo
       ? {
@@ -801,19 +798,6 @@ export default function ChatView({
   const currentTarget = chat ? { tool: chat.tool, model: activeModel, source: activeSource } : null;
   const pendingSource =
     (pendingSwitch?.source && newChat.catalog?.local.find((s) => s.id === pendingSwitch.source)) || null;
-  const pendingFamily =
-    pendingSwitch && newChat.catalog
-      ? ((pendingSwitch.source
-          ? (pendingSource?.models ?? [])
-          : pendingSwitch.tool === "claudeCode"
-            ? newChat.catalog.claudeInstalled
-              ? newChat.catalog.claude
-              : []
-            : pendingSwitch.tool === "antigravity"
-              ? newChat.catalog.antigravity
-              : []
-        ).find((f) => sameModelId(f.id, pendingSwitch.model)) ?? null)
-      : null;
   const pendingEngine =
     pendingSource && pendingSwitch
       ? pendingSwitch.engine && pendingSource.engines.includes(pendingSwitch.engine)
@@ -950,8 +934,40 @@ export default function ChatView({
     </div>
   );
 
+  const modelControlProps = buildModelControlProps({
+    chat,
+    newChat,
+    transcript,
+    pendingSwitch,
+    setPendingSwitch,
+    activeModel,
+    activeSource,
+    activeModelLabel,
+    pendingEngine,
+    pickOpenModel,
+    pickOpenLocal,
+    footer: switchFooter,
+    triggerRef: modelButtonRef,
+  });
+  // The message box grows with what is typed, up to its maximum height, then scrolls inside.
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    const ta = textareaRef.current;
+    if (!ta) return;
+    ta.style.height = "auto";
+    ta.style.height = `${ta.scrollHeight}px`;
+  }, [draft]);
+  useApplyKeepAlive({
+    chatKey: currentChatKey,
+    source: chat ? activeSource : newChat.picks.source,
+    model: chat ? activeModel : newChat.picks.model,
+    claudeCodeEngine: chat ? chat.tool === "claudeCode" : newChat.engine === "claudeCode",
+    running,
+    doneCount: live.doneCount,
+  });
+
   return (
-    <main data-area="chat" className="flex min-h-0 flex-col bg-bg">
+    <main data-area="chat" className="relative flex min-h-0 flex-col bg-bg">
       <header
         className={`flex h-14 shrink-0 items-center gap-3 border-b border-line ${reserveRight ? "pr-24 pl-6" : "px-6"}`}
       >
@@ -983,8 +999,12 @@ export default function ChatView({
       </header>
 
       {chat ? (
-        <div className="min-h-0 flex-1 overflow-y-auto px-6 py-6">
-          <div className="mx-auto flex max-w-[760px] flex-col gap-4" aria-live="polite">
+        <div className="hub-chat-text min-h-0 flex-1 overflow-y-auto px-6 py-6">
+          <FolderColumn
+            folder={chat.folder ?? null}
+            className="hub-chat-column mx-auto flex flex-col gap-4"
+            ariaLive="polite"
+          >
             {error && <p className="text-danger">{error}</p>}
             {!transcript && !error && !waitingForNew && live.items.length === 0 && (
               <p className="text-text-muted">Loading this chat…</p>
@@ -1055,11 +1075,11 @@ export default function ChatView({
               onDraft={(t) => setDraft((d) => (d ? `${d}\n\n${t}` : t))}
             />
             <div ref={end} />
-          </div>
+          </FolderColumn>
         </div>
       ) : pendingKey || queuedHere ? (
-        <div className="min-h-0 flex-1 overflow-y-auto px-6 py-6">
-          <div className="mx-auto flex max-w-[760px] flex-col gap-4" aria-live="polite">
+        <div className="hub-chat-text min-h-0 flex-1 overflow-y-auto px-6 py-6">
+          <div className="hub-chat-column mx-auto flex flex-col gap-4" aria-live="polite">
             {live.items.map((item, i) => (
               <LiveLine key={`new-${i}`} item={item} toolName={TOOL_NAME[newChat.picks.tool]} />
             ))}
@@ -1206,9 +1226,10 @@ export default function ChatView({
             {`Replying in ${toolName} chats from the hub isn't available yet. Continue it in ${toolName}.`}
           </p>
         ) : (
-          <div className="rounded-xl border border-line-strong bg-surface-card px-3 pt-3 pb-2.5 transition-[border-color,box-shadow] duration-[120ms] focus-within:border-accent focus-within:shadow-focus">
+          <div className="relative rounded-xl border border-line-strong bg-surface-card px-3 pt-3 pb-2.5 transition-[border-color,box-shadow] duration-[120ms] focus-within:border-accent focus-within:shadow-focus">
             <textarea
-              rows={2}
+              ref={textareaRef}
+              rows={1}
               value={draft}
               onChange={(e) => {
                 setDraft(e.target.value);
@@ -1222,52 +1243,11 @@ export default function ChatView({
               }}
               placeholder={chat ? `Reply in this ${toolName} chat` : "Reply to your assistant"}
               aria-label={chat ? `Reply in this ${toolName} chat` : "Reply to your assistant"}
-              className="w-full resize-none bg-transparent px-1 text-[14px] text-text outline-none placeholder:text-text-muted focus-visible:shadow-none"
+              className="max-h-60 min-h-8 w-full resize-none overflow-y-auto bg-transparent px-1 py-1 text-[14px] text-text outline-none placeholder:text-text-muted focus-visible:shadow-none!"
             />
             <div className="mt-1.5 flex items-center gap-1">
               {chat ? (
                 <>
-                  <ModelMenu
-                    catalog={newChat.catalog}
-                    catalogError={newChat.catalogError}
-                    onOpen={() => {
-                      if (!newChat.catalog || newChat.catalog.antigravityError || localStale(newChat.catalog)) {
-                        newChat.reloadCatalog();
-                      }
-                      newChat.reloadStrata(true);
-                    }}
-                    value={
-                      pendingSwitch
-                        ? { tool: pendingSwitch.tool, model: pendingSwitch.model, source: pendingSwitch.source }
-                        : currentTarget
-                    }
-                    currentTarget={currentTarget}
-                    triggerLabel={pendingSwitch ? undefined : activeModelLabel}
-                    onPickModel={pickOpenModel}
-                    onPickLocal={pickOpenLocal}
-                    quotas={quotas}
-                    quotaWarnPct={warnThreshold}
-                    footer={switchFooter}
-                    triggerRef={modelButtonRef}
-                  />
-                  {pendingSwitch && pendingSource && pendingEngine && (
-                    <EngineMenu
-                      source={pendingSource}
-                      engine={pendingEngine}
-                      onChange={(eng) =>
-                        setPendingSwitch((p) =>
-                          p ? { ...p, engine: eng, tool: eng === "plain" ? "hub" : "claudeCode" } : p,
-                        )
-                      }
-                    />
-                  )}
-                  {pendingSwitch && !pendingSwitch.source && pendingFamily && pendingFamily.efforts.length > 0 && (
-                    <ThinkingMenu
-                      efforts={pendingFamily.efforts}
-                      effort={pendingSwitch.effort}
-                      onChange={(eff) => setPendingSwitch((p) => (p ? { ...p, effort: eff } : p))}
-                    />
-                  )}
                   {/* A Hub chat is plain text, so there is nothing to permit (T-035). */}
                   {(pendingSwitch ? pendingEngine !== "plain" : chat.tool !== "hub") && (
                     <PermissionPicker
@@ -1280,15 +1260,14 @@ export default function ChatView({
                     />
                   )}
                   {chat.folder && (
-                    <span className="min-w-0 truncate px-1 text-[11px] text-text-muted" title={chat.folder}>
-                      {chat.tool === "hub" && !pendingSwitch ? "Filed under" : "Runs in"}{" "}
-                      <span className="font-mono">{chat.folder}</span>
-                    </span>
+                    <ChatFolderMenu
+                      folder={chat.folder}
+                      label={chat.tool === "hub" && !pendingSwitch ? "Filed under" : "Runs in"}
+                    />
                   )}
                 </>
               ) : (
                 <>
-                  <NewChatControls {...newChat} />
                   {/* Plain chat has no tools, so nothing to permit (T-033). */}
                   {newChat.engine !== "plain" && (
                     <PermissionPicker mode={mode} tool={newChat.picks.tool} onChange={setMode} />
@@ -1300,43 +1279,21 @@ export default function ChatView({
                 </>
               )}
               <div className="flex-1" />
-              {chat && contextInfo && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  icon={contextPct >= 75 ? "alert" : "gauge"}
-                  aria-label={
-                    contextInfo.windowTokens > 0
-                      ? `Chat context: ${contextInfo.exact ? "" : "~"}${Math.round(contextPct)}% used`
-                      : `Chat context: ${contextInfo.exact ? "" : "~"}${formatTokens(contextInfo.usedTokens)} tokens used`
-                  }
-                  title="View context breakdown, Reset with handoff, or Compact chat"
-                  onClick={() => setContextDialogOpen(true)}
-                >
-                  <span
-                    className={`font-mono tabular-nums ${
-                      contextPct >= 90 ? "text-danger" : contextPct >= 75 ? "text-warning" : "text-text-secondary"
-                    }`}
-                  >
-                    {contextInfo.exact ? "" : "~"}
-                    {contextInfo.windowTokens > 0
-                      ? `${Math.round(contextPct)}%`
-                      : `${formatTokens(contextInfo.usedTokens)} tok`}
-                  </span>
-                </Button>
-              )}
+              <UsageDialButton quotas={quotas} />
+              <ModelControl {...modelControlProps} />
               {stopKey && live.run ? (
                 <>
                   <span className="px-1.5 font-mono text-[11px] text-text-muted tabular-nums">
                     {formatTokens(live.run.outputTokens)} tokens
                   </span>
-                  <Button size="sm" icon="stop" onClick={() => stopReply(stopKey)}>
+                  <Button size="lg" icon="stop" onClick={() => stopReply(stopKey)}>
                     Stop
                   </Button>
                 </>
               ) : (
                 <Button
                   variant="primary"
+                  size="lg"
                   iconOnly
                   icon="send"
                   aria-label="Send"
@@ -1455,8 +1412,12 @@ function UserBubble({ text }: { text: string }) {
 }
 
 /** An agent's reply, rendered as Markdown (T-026) in the serif voice. */
-function Reply({ text }: { text: string }) {
-  return <Markdown text={text} className="font-voice text-[16px] leading-[1.65] text-text" />;
+function Reply({ text, live = false }: { text: string; live?: boolean }) {
+  return (
+    <StreamingReply.Provider value={live}>
+      <Markdown text={text} className="hub-leading font-voice text-[16px] text-text" />
+    </StreamingReply.Provider>
+  );
 }
 
 function ToolLine({ tool, detail, refused }: { tool: string; detail?: string; refused?: boolean }) {
@@ -1623,7 +1584,7 @@ function LiveLine({ item, toolName }: { item: LiveItem; toolName: string }) {
     case "user":
       return <UserBubble text={item.text} />;
     case "text":
-      return <Reply text={item.text} />;
+      return <Reply text={item.text} live />;
     case "thinking":
       return (
         <Thought
@@ -1734,7 +1695,7 @@ function PermissionPicker({
       placement="top-start"
       width={288}
       trigger={(trigger) => (
-        <MenuButton trigger={trigger} icon="shield" aria-label={`Permissions: ${current.label}`}>
+        <MenuButton trigger={trigger} icon="shield" size="lg" aria-label={`Permissions: ${current.label}`}>
           {current.label}
         </MenuButton>
       )}

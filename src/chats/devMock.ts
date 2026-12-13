@@ -635,6 +635,7 @@ export const listModels = (): Promise<ModelCatalog> =>
         { id: "opus", label: "Opus 5.5", efforts: ["low", "medium", "high", "xhigh", "max"] },
         { id: "sonnet", label: "Sonnet 5.5", efforts: ["low", "medium", "high", "xhigh", "max"] },
         { id: "haiku", label: "Haiku 5.5", efforts: ["low", "medium", "high", "xhigh", "max"] },
+        { id: "opusplan", label: "Opus Plan", efforts: ["low", "medium", "high", "xhigh", "max"] },
       ],
       claudeInstalled: true,
       antigravity: [
@@ -650,12 +651,20 @@ export const listModels = (): Promise<ModelCatalog> =>
           label: "Ollama",
           hint: "local",
           models: [
-            { id: "qwen38-27b-64k", label: "qwen38-27b-64k", efforts: [] },
-            { id: "llama3.1:8b", label: "llama3.1:8b", efforts: [] },
+            { id: "qwen3-coder:30b", label: "qwen3-coder:30b", efforts: [] },
+            { id: "qwen2.5vl:7b", label: "qwen2.5vl:7b", efforts: [] },
+            { id: "gpt-oss:20b", label: "gpt-oss:20b", efforts: [] },
+            { id: "llama3.2:3b", label: "llama3.2:3b", efforts: [] },
           ],
           note: null,
           engines: ["claudeCode", "plain"],
           toolsNote: null,
+          modelDetails: {
+            "qwen3-coder:30b": "18 GB",
+            "qwen2.5vl:7b": "6 GB",
+            "gpt-oss:20b": "13 GB",
+            "llama3.2:3b": "2 GB",
+          },
         },
         {
           id: "strata",
@@ -670,7 +679,10 @@ export const listModels = (): Promise<ModelCatalog> =>
           id: "freellm",
           label: "FreeLLMAPI",
           hint: "free",
-          models: [{ id: "auto", label: "auto", efforts: [] }],
+          models: [
+            { id: "auto", label: "auto", efforts: [] },
+            { id: "fast", label: "fast", efforts: [] },
+          ],
           note: null,
           engines: ["claudeCode", "plain"],
           toolsNote: null,
@@ -679,7 +691,11 @@ export const listModels = (): Promise<ModelCatalog> =>
           id: "anthropic",
           label: "Anthropic API",
           hint: "per token",
-          models: [{ id: "claude-sonnet-5-5", label: "claude-sonnet-5-5", efforts: [] }],
+          models: [
+            { id: "claude-opus-5-5", label: "claude-opus-5-5", efforts: [] },
+            { id: "claude-sonnet-5-5", label: "claude-sonnet-5-5", efforts: [] },
+            { id: "claude-haiku-5-5", label: "claude-haiku-5-5", efforts: [] },
+          ],
           note: null,
           engines: ["claudeCode", "plain"],
           toolsNote: null,
@@ -697,6 +713,9 @@ export const listModels = (): Promise<ModelCatalog> =>
     },
     400,
   );
+
+export const setModelOptions = (_fast: boolean, _numCtx: number | null, _keepAlive: string | null) => Promise.resolve();
+export const ollamaApplyKeepAlive = (_model: string, _keepAlive: string) => Promise.resolve(true);
 
 export const onChatsChanged = (handler: () => void) => {
   mockListeners.add(handler);

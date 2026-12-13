@@ -7,6 +7,7 @@ export { Field, FormField, inputClass, textareaClass, type FieldControlProps, ty
 export { Callout } from "./Callout";
 export { Checkbox, Switch, Toggle } from "./Switch";
 export { Segmented } from "./Segmented";
+export { Slider } from "./Slider";
 export { TabStrip, type TabItem } from "./TabStrip";
 export { ChromeTabs, type ChromeTab } from "./ChromeTabs";
 export { ListRow } from "./ListRow";
@@ -17,6 +18,7 @@ export { ProviderChip, ProviderMark, providerName, toProvider, type Provider } f
 export { Meter } from "./Meter";
 export { StackedArea, type AreaSeries, type AreaTone } from "./StackedArea";
 export { QuotaRing } from "./QuotaRing";
+export { UsageDial } from "./UsageDial";
 export { SectionHeader } from "./SectionHeader";
 export { StatCard } from "./StatCard";
 export { Sparkline, SparkBars } from "./Sparkline";
@@ -26,6 +28,7 @@ export { Tooltip, TooltipRow, TooltipTitle } from "./Tooltip";
 export { NavItem } from "./NavItem";
 export { ConfirmDialog, Dialog } from "./Dialog";
 export { EmptyState } from "./EmptyState";
+export { MenuFlyout } from "./MenuFlyout";
 export {
   Menu,
   MenuButton,

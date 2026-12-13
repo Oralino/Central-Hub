@@ -2,6 +2,7 @@
 // and API keys live in Windows Credential Manager via Rust.
 import {
   BACKGROUND_EXTENSIONS,
+  DEFAULT_TEXT,
   type AppSettings,
   type KeyStatus,
   type ProviderStatus,
@@ -25,6 +26,7 @@ let mockSettings: AppSettings = {
   closeToTray: true,
   autoCheckUpdates: true,
   approvalTimeoutMinutes: 10,
+  text: { ...DEFAULT_TEXT },
 };
 
 let mockProviders: ProviderStatus[] = [
@@ -138,8 +140,30 @@ export async function saveSettings(settings: AppSettings): Promise<AppSettings> 
     closeToTray: settings.closeToTray,
     autoCheckUpdates: settings.autoCheckUpdates,
     approvalTimeoutMinutes: settings.approvalTimeoutMinutes,
+    text: { ...settings.text },
   };
   return { ...mockSettings };
+}
+
+export async function listSystemFonts(): Promise<string[]> {
+  return [
+    "Arial",
+    "Bahnschrift",
+    "Calibri",
+    "Cambria",
+    "Cascadia Code",
+    "Cascadia Mono",
+    "Comic Sans MS",
+    "Consolas",
+    "Courier New",
+    "Georgia",
+    "Lucida Console",
+    "Segoe UI",
+    "Segoe UI Variable",
+    "Tahoma",
+    "Times New Roman",
+    "Verdana",
+  ];
 }
 
 export async function providerStatuses(): Promise<ProviderStatus[]> {

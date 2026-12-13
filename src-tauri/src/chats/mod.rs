@@ -11,6 +11,7 @@ pub mod claude;
 pub mod handoff;
 pub mod hub;
 pub mod model;
+pub mod model_options;
 pub mod runs;
 pub mod task_output;
 pub mod threads;

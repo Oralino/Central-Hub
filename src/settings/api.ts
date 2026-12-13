@@ -52,6 +52,34 @@ export type SwitchCarrySetting = "handoff" | "full";
 /** Which model keeps the rolling context handoff up to date (T-046). */
 export type HandoffWriter = "local" | "haiku" | "chatModel";
 
+export type LineSpacing = "tight" | "normal" | "roomy";
+export type ChatWidth = "narrow" | "comfortable" | "wide" | "full";
+
+/** Reading settings from Appearance > Text (T-089). Fonts are a keyword ("default", "geist", "geist-mono",
+ * "serif", "dyslexia") or "system:" and an installed family. Mirrors `TextSettings` in store/model.rs. */
+export interface TextSettings {
+  /** Chat text size in px, 12 to 20; 15 is the design size. */
+  size: number;
+  chatFont: string;
+  codeFont: string;
+  lineSpacing: LineSpacing;
+  chatWidth: ChatWidth;
+  /** "default", a tint ("warm", "cool", "green", "rose") or "#rrggbb". */
+  chatColor: string;
+  /** Chat text brightness in percent, 60 to 120; 100 is the theme's own. */
+  chatBrightness: number;
+}
+
+export const DEFAULT_TEXT: TextSettings = {
+  size: 15,
+  chatFont: "default",
+  codeFont: "geist-mono",
+  lineSpacing: "normal",
+  chatWidth: "comfortable",
+  chatColor: "default",
+  chatBrightness: 100,
+};
+
 export interface AppSettings {
   theme: ThemePreference;
   costLimitUsd: number | null;
@@ -81,6 +109,8 @@ export interface AppSettings {
   autoCheckUpdates: boolean;
   /** Minutes before an unanswered "Ask every time" request is denied (2, 10 or 30); null = never (T-065). */
   approvalTimeoutMinutes: number | null;
+  /** Text size, fonts, line spacing and chat width (T-089). */
+  text: TextSettings;
 }
 
 export interface ProviderStatus {
@@ -123,6 +153,9 @@ export const deleteThemeBackground = (file: string) => invoke<void>("delete_them
 export async function themeBackgroundUrl(file: string): Promise<string> {
   return convertFileSrc(await invoke<string>("theme_background_path", { file }));
 }
+
+/** The font families installed on this PC, for Appearance > Text (T-089). */
+export const listSystemFonts = () => invoke<string[]>("list_system_fonts");
 
 export const providerStatuses = () => invoke<ProviderStatus[]>("provider_statuses");
 

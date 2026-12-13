@@ -5,6 +5,7 @@
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { openUrl } from "@tauri-apps/plugin-opener";
+import { PreBlock } from "../files/MarkdownBlocks";
 
 /** Opens http(s) and mailto links outside the app; anything else is ignored. */
 function openLink(href: string | undefined) {
@@ -41,9 +42,15 @@ const components: Components = {
   ),
   hr: () => <hr className="my-5 border-line" />,
   pre: ({ children }) => (
-    <pre className="my-3 overflow-x-auto rounded-lg border border-line bg-surface-sunk px-3.5 py-3 font-mono text-[12.5px] leading-[1.55] text-text">
+    <PreBlock
+      plain={(c) => (
+        <pre className="my-3 overflow-x-auto rounded-lg border border-line bg-surface-sunk px-3.5 py-3 font-mono text-[12.5px] leading-[1.55] text-text">
+          {c}
+        </pre>
+      )}
+    >
       {children}
-    </pre>
+    </PreBlock>
   ),
   // Fenced code gets a language class or ends in a newline; everything else is inline code.
   code: ({ className, children }) => {

@@ -8,11 +8,11 @@ The catalogue of Central Hub's base components (v2 "Telemetry", T-021). **Build 
 
 ## Index
 - **Actions:** [Button](#button), [Segmented](#segmented), [Chip](#chip)
-- **Inputs:** [Field](#field), [Toggle](#toggle), [Menu](#menu), [Composer](#composer)
+- **Inputs:** [Field](#field), [Toggle](#toggle), [Slider](#slider), [Menu](#menu), [MenuFlyout](#menuflyout), [Composer](#composer)
 - **Layout:** [SectionHeader](#sectionheader), [StatCard](#statcard), [DataTable](#datatable), [JobCard](#jobcard), [NavItem](#navitem), [Disclosure](#disclosure), [LedgerRow](#ledgerrow)
 - **Status:** [Badge](#badge), [StatusDot](#statusdot), [ProviderMark](#providermark), [MascotAvatar](#mascotavatar), [Meter](#meter)
 - **Feedback:** [Dialog](#dialog), [Toast](#toast), [Callout](#callout), [Tooltip](#tooltip), [EmptyState](#emptystate), [Message](#message), [Markdown](#markdown), [Thought](#thought)
-- **Charts:** [Sparkline](#sparkline), [TokenBars](#tokenbars), [Heatmap](#heatmap), [Timeline](#timeline), [QuotaRing](#quotaring)
+- **Charts:** [Sparkline](#sparkline), [TokenBars](#tokenbars), [Heatmap](#heatmap), [Timeline](#timeline), [QuotaRing](#quotaring), [UsageDial](#usagedial)
 
 ## Actions
 
@@ -57,7 +57,8 @@ Use it for time ranges (24h, 7d, 30d, All) above charts and for view modes (Time
 
 #### Props
 ```ts
-type SegmentedProps<T extends string> = { options: { value: T; label: string }[]; value: T; onChange: (v: T) => void; "aria-label": string }
+type SegmentedProps<T extends string> = { options: { value: T; label: string }[]; value: T; onChange: (v: T) => void; size?: "md" | "sm"; fill?: boolean; "aria-label": string }
+// fill stretches it to its container, the options sharing the width equally: the model menu's Claude and Local tabs (T-089).
 ```
 
 ### Chip
@@ -126,14 +127,33 @@ Opens below its trigger on `--surface-overlay` with `--line-strong` border and `
 #### Props
 ```ts
 // Renders in a portal and flips to stay on screen. The trigger spreads the props it is given.
-type MenuProps = { trigger: (props: MenuTriggerProps) => ReactNode; label: string; placement?: "bottom-start" | "bottom-end" | "top-start" | "top-end"; width?: number; onOpen?: () => void; children: ReactNode }
+type MenuProps = { trigger: (props: MenuTriggerProps) => ReactNode; label: string; placement?: "bottom-start" | "bottom-end" | "top-start" | "top-end"; width?: number; onOpen?: () => void; reserveRight?: number; children: ReactNode }
+// reserveRight keeps that many pixels free on the right of the menu, so a MenuFlyout fits beside it: the menu shifts left (T-089).
 // Children: MenuItem (checked makes it a radio item), MenuGroup, MenuSeparator, MenuNote.
 type MenuItemProps = { onSelect: () => void; icon?: IconName; provider?: Provider; checked?: boolean; hint?: ReactNode; description?: ReactNode; shortcut?: string; tone?: "default" | "danger"; disabled?: boolean; children: ReactNode }
 // A heading over related items. With onToggle the heading is a menu item (in the arrow-key order) that folds
 // the group without closing the menu; a folded group shows `summary` beside its label (T-033).
 type MenuGroupProps = { label: string; note?: ReactNode; collapsed?: boolean; onToggle?: () => void; summary?: ReactNode; children?: ReactNode }
 // A picker's trigger: <MenuButton trigger={props} icon="folder">acme-shop</MenuButton>
-// It shrinks and truncates its label when its row runs out of room (T-036).
+// It shrinks and truncates its label when its row runs out of room (T-036). `size="md"` is the message box's size (T-089); `tooltip` shows a long value (a path) in a box that wraps.
+```
+
+### Slider
+
+One number in a range. A native range input: a 4px track filled to the value in `--text` over `--line-strong`, a 16px round thumb in `--text`, the focus ring on the thumb. Arrow keys, Home, End and Page keys move it. `onChange` fires while dragging (to show the change at once); `onCommit` fires once with the final value on release or key up (to save it). Used for the text size in Settings > Appearance > Text (T-089).
+
+#### Props
+```ts
+type SliderProps = { value: number; min: number; max: number; step?: number; onChange: (v: number) => void; onCommit?: (v: number) => void; "aria-label": string }
+```
+
+### MenuFlyout
+
+A second list beside an open Menu, opened from one of its rows: the model menu's provider rows (T-089). Same surface as the Menu (`--surface-overlay`, `--line-strong` border, `--shadow-overlay`). It is rendered inside the menu's element, so a click in it is a click in the menu, but placed against the window: 6px right of the menu, level with the row (clamped to the window). Give the Menu `reserveRight={width + 6}` while it is open so the menu shifts left to make room. A row that opens a flyout shows a right chevron; rows that are off open nothing. Open it on hover and on Right arrow.
+
+#### Props
+```ts
+type MenuFlyoutProps = { anchor: HTMLElement | null; width: number; label: string; children: ReactNode }
 ```
 
 ### Composer
@@ -143,6 +163,7 @@ type MenuGroupProps = { label: string; note?: ReactNode; collapsed?: boolean; on
 The message box at the bottom of a chat, with the project, orchestrator and worker pickers in its bar.
 
 - Radius `--radius-xl`, `--surface-card`, `--line-strong` border. Input text 14px.
+- Above the box: AttachChips for attached files. Typing `/` or `@` opens a Suggest list. The bar starts with the attach (paperclip) and mic buttons; the mic turns accent while dictating (accent means live).
 - The bar holds, left to right: project folder, orchestrator model, worker count, then the job's spend against its limit in mono, attach, and Send (primary icon button).
 - Enter sends, Shift+Enter adds a line. While a job runs, Send becomes a danger Stop button.
 - Keep the composer pinned to the bottom of the chat column; its width matches the message column (max 720px).
@@ -523,11 +544,14 @@ type ThoughtProps = { text: string; seconds?: number | null; live?: boolean }
 
 ### Markdown
 
+_Code blocks (T-089):_ a header with the language, Copy, and Run for shell blocks inside a chat folder (hidden while the reply streams or when the code holds hidden characters). Run asks "Run in the terminal?" in a small popover next to the button; confirming sends the code to the folder's terminal tab in one write.
+
 `src/ui/Markdown.tsx` (T-026, mockup approved 2026-12-11). Renders an agent's reply like Claude does, with `react-markdown` and `remark-gfm`.
 
 - Inherits the font from its parent (the serif voice in a reply). Paragraphs 12px apart; **bold** in `font-semibold`; headings in sans 18/16/15/14px semibold.
 - Inline code: mono 0.82em on `--surface-raised`, `rounded-sm`. Code blocks: mono 12.5px on `--surface-sunk` with a `--line` border, `rounded-lg`, scroll sideways rather than wrap.
 - Lists with muted markers, quotes with a `--line-strong` left rule, tables in sans 13px with hairline rows.
+- Tables use TableFrame (T-089); a ```chart fence draws a Chart; both are in `src/files/MarkdownBlocks.tsx`.
 - Links in `--accent`, underlined; they open in the system browser (opener plugin) and never navigate the app. Raw HTML in the text is never rendered.
 
 #### Props
@@ -612,6 +636,15 @@ A ring for a subscription quota or rate-limit window, with the percentage inside
 #### Props
 ```ts
 type QuotaRingProps = { percentLeft: number; label: string; detail?: string; size?: number }
+```
+
+### UsageDial
+
+Two thin rings and no text, 20px: the outer ring is the 5-hour limit, the inner ring the weekly limit, each filled to the share used, over a `--line-strong` track. Neutral (`--text-secondary`) normally, `--warning` from 70% used, `--danger` from 90%. Colour is never the only signal: the button around it carries an `aria-label` with the words ("5-hour limit 78% used, weekly limit 94% used"), and pressing it opens a window with each limit, a Meter, the share used and when it resets. Sits right of the message box between the model button and Send (T-089).
+
+#### Props
+```ts
+type UsageDialProps = { fiveHourUsedPct: number | null; weeklyUsedPct: number | null; warnAt?: number; dangerAt?: number; label: string }
 ```
 
 ### StackedArea

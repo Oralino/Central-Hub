@@ -124,6 +124,9 @@ export const artifactsApi = {
   /** Save dialog, then write; false when the owner cancelled. */
   download: (fileName: string, text: string) => invoke<boolean>("artifact_download", { fileName, text }),
   openExternal: (root: string, path: string | null) => invoke<void>("artifact_open_external", { root, path }),
+  /** The folder's github.com page, or null when it has none. */
+  repoUrl: (root: string) => invoke<string | null>("artifact_repo_url", { root }),
+  openRepo: (root: string) => invoke<void>("artifact_open_repo", { root }),
   browserOpen: (id: string, url: string, r: BrowserRect, visible: boolean) =>
     invoke<void>("browser_open", { id, url, x: r.x, y: r.y, w: r.w, h: r.h, visible }),
   browserBounds: (id: string, r: BrowserRect, visible: boolean) =>

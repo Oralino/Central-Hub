@@ -9,6 +9,7 @@
 pub mod preview;
 #[cfg(test)]
 mod preview_tests;
+pub mod repo;
 #[cfg(test)]
 mod tests;
 

@@ -20,6 +20,7 @@
   --text-tertiary: #52525b;
   --text-muted: #6b6b73;
   --primary: #0a0a0a;
+  --contrast-pole: #000000;
   --on-primary: #ffffff;
   --accent: #0b6bcb;
   --accent-tint: rgba(11, 107, 203, 0.1);
@@ -67,6 +68,7 @@
   --text-tertiary: #a1a1a1;
   --text-muted: #808080;
   --primary: #ededed;
+  --contrast-pole: #ffffff;
   --on-primary: #000000;
   --accent: #3b9eff;
   --accent-tint: rgba(59, 158, 255, 0.12);
@@ -114,6 +116,7 @@
   --text-tertiary: #a6a39a;
   --text-muted: #9c9a92;
   --primary: #faf9f5;
+  --contrast-pole: #ffffff;
   --on-primary: #1f1e1d;
   --accent: #d97757;
   --accent-tint: rgba(217, 119, 87, 0.14);
@@ -162,6 +165,7 @@
   --text-tertiary: rgba(255, 255, 255, 0.57);
   --text-muted: rgba(255, 255, 255, 0.45);
   --primary: #efefef;
+  --contrast-pole: #ffffff;
   --on-primary: #191919;
   --accent: #6aabf1;
   --accent-tint: rgba(37, 125, 224, 0.12);
@@ -266,9 +270,9 @@
   --shadow-overlay: var(--shadow-overlay);
   --shadow-focus: var(--shadow-focus);
   --shadow-live: var(--shadow-live);
-  --font-sans: "Geist Variable", Geist, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
-  --font-mono: "Geist Mono Variable", "Geist Mono", "Cascadia Mono", Consolas, monospace;
-  --font-voice: Newsreader, Georgia, serif;
+  --font-sans: var(--hub-ui-font, "Geist Variable", Geist, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif);
+  --font-mono: var(--hub-code-font, "Geist Mono Variable", "Geist Mono", "Cascadia Mono", Consolas, monospace);
+  --font-voice: var(--hub-voice-font, Newsreader, Georgia, serif);
 }
 
 /* Type styles from DESIGN.md v2 "Type". Components use these instead of one-off sizes. */
@@ -477,4 +481,67 @@ html[data-bg-panel] [data-area="panel"] .bg-surface-card {
 .sp-tab[data-on="true"]::after {
   right: -10px;
   background: radial-gradient(circle at 100% 0, transparent 9.5px, var(--surface-raised) 10px);
+}
+
+/* Slider (src/ui/Slider.tsx): a thin track filled to the value, a round thumb. */
+.ui-slider {
+  appearance: none;
+  background: transparent;
+  outline: none;
+}
+.ui-slider::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(to right, var(--text) var(--slider-fill), var(--line-strong) var(--slider-fill));
+}
+.ui-slider::-webkit-slider-thumb {
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  margin-top: -6px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--text);
+}
+.ui-slider:focus-visible::-webkit-slider-thumb {
+  box-shadow: var(--shadow-focus);
+}
+
+/* Chat text colour and brightness (Appearance > Text, T-089): inside the chat the text tokens are
+   derived from one colour, so every message, tool line and label follows. */
+html[data-chat-fg] .hub-chat-text {
+  color: var(--hub-chat-fg);
+  --text: var(--hub-chat-fg);
+  --text-secondary: var(--hub-chat-fg-2);
+  --text-tertiary: var(--hub-chat-fg-3);
+  --text-muted: var(--hub-chat-fg-4);
+}
+
+/* Reading settings (Settings > Appearance > Text, T-089). The page sets --hub-text-scale (size / 15),
+   --hub-leading, --hub-chat-width, and, only when the owner picked one, --hub-ui-font and
+   --hub-code-font on <html>. The chat column and the side panel scale together with `zoom`;
+   the chat column also takes the chat font. */
+
+.hub-chat-text {
+  zoom: var(--hub-text-scale, 1);
+  font-family: var(--hub-ui-font);
+  --hub-ui-font: var(
+    --hub-chat-font,
+    "Geist Variable",
+    Geist,
+    "Segoe UI Variable Text",
+    "Segoe UI",
+    system-ui,
+    sans-serif
+  );
+  --hub-voice-font: var(--hub-chat-font, Newsreader, Georgia, serif);
+}
+.hub-side-text {
+  zoom: var(--hub-text-scale, 1);
+}
+.hub-leading {
+  line-height: var(--hub-leading, 1.65);
+}
+.hub-chat-column {
+  max-width: var(--hub-chat-width, 760px);
 }

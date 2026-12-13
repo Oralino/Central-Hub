@@ -871,3 +871,81 @@ fn approval_timeout_defaults_to_ten_minutes_and_allows_never() {
         crate::providers::PermissionMode::Ask
     );
 }
+
+#[test]
+fn text_settings_default_for_old_files_and_reject_unsafe_fonts() {
+    let old: AppSettings = serde_json::from_str(r#"{"theme":"dark"}"#).unwrap();
+    assert_eq!(old.text, crate::store::model::TextSettings::default());
+    let partial: AppSettings = serde_json::from_str(r#"{"text":{"size":17}}"#).unwrap();
+    assert_eq!(partial.text.size, 17);
+    assert_eq!(partial.text.chat_font, "default");
+    assert!(validate_settings(&partial).is_ok());
+    let mut bad = AppSettings::default();
+    bad.text.size = 30;
+    assert!(validate_settings(&bad).is_err());
+    bad.text.size = 15;
+    for font in ["system:Ev\"il", "system:a;b", "system:", "system:a\\b"] {
+        bad.text.chat_font = font.into();
+        assert!(validate_settings(&bad).is_err(), "{font}");
+    }
+    bad.text.chat_font = "system:Segoe UI Variable".into();
+    assert!(validate_settings(&bad).is_ok());
+}
+
+#[test]
+fn a_bad_text_value_never_resets_the_rest_of_the_settings() {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("settings.json");
+    std::fs::write(
+        &path,
+        br#"{"theme":"dark","costLimitUsd":12.5,"text":{"size":21,"lineSpacing":"compact","chatFont":"system:Segoe UI","codeFont":"system:a;b","chatWidth":"wide"}}"#,
+    )
+    .unwrap();
+    let store = StoreState::new(dir.path().to_path_buf());
+    let s = store.get_settings();
+    // The limits and theme survive; every bad text value is its default, the good ones are kept.
+    assert_eq!(s.theme, ThemeMode::Dark);
+    assert_eq!(s.cost_limit_usd, Some(12.5));
+    assert_eq!(s.text.size, 15);
+    assert_eq!(
+        s.text.line_spacing,
+        crate::store::model::LineSpacing::Normal
+    );
+    assert_eq!(s.text.chat_font, "system:Segoe UI");
+    assert_eq!(s.text.code_font, "geist-mono");
+    assert_eq!(s.text.chat_width, crate::store::model::ChatWidth::Wide);
+    assert_eq!(bad_copies(dir.path(), "settings.json").len(), 0);
+    // A text block that is not an object at all is the defaults too.
+    std::fs::write(&path, br#"{"theme":"light","text":"big"}"#).unwrap();
+    let store = StoreState::new(dir.path().to_path_buf());
+    assert_eq!(
+        store.get_settings().text,
+        crate::store::model::TextSettings::default()
+    );
+    assert_eq!(store.get_settings().theme, ThemeMode::Light);
+}
+
+#[test]
+fn chat_text_colour_and_brightness_are_checked_one_by_one() {
+    use crate::store::model::{TextSettings, text_settings_from_value, validate_text_settings};
+    let ok =
+        text_settings_from_value(&serde_json::json!({"chatColor":"#a1B2c3","chatBrightness":80}));
+    assert_eq!(ok.chat_color, "#a1B2c3");
+    assert_eq!(ok.chat_brightness, 80);
+    // Anything else keeps the default and leaves the rest alone.
+    for bad in ["red", "#12345", "#12345g", "url(x)", "#abc", "default;"] {
+        let t = text_settings_from_value(
+            &serde_json::json!({"chatColor":bad,"chatBrightness":150,"size":16}),
+        );
+        assert_eq!(t.chat_color, "default", "{bad}");
+        assert_eq!(t.chat_brightness, 100);
+        assert_eq!(t.size, 16);
+    }
+    let mut t = TextSettings::default();
+    assert!(validate_text_settings(&t).is_ok());
+    t.chat_color = "x".into();
+    assert!(validate_text_settings(&t).is_err());
+    t.chat_color = "warm".into();
+    t.chat_brightness = 130;
+    assert!(validate_text_settings(&t).is_err());
+}

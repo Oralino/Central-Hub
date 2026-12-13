@@ -300,6 +300,8 @@ export interface LocalSource {
   engines: Engine[];
   /** Why "Claude Code tools" isn't offered (OpenAI's API) */
   toolsNote: string | null;
+  /** A short fact per model id, such as Ollama's download size "6 GB" (T-089). */
+  modelDetails?: Record<string, string>;
 }
 
 /** Starts a new chat in a tool's CLI (T-011); the chat id arrives in the "started" event. */
@@ -315,6 +317,13 @@ export const startChat = (
   engine: Engine | null = null,
 ) => invoke<string>("start_chat", { tool, model, effort, folder, prompt, mode, source, engine });
 export const listModels = () => invoke<ModelCatalog>("list_models");
+/** The model menu's options that reach a run (T-089): Claude Code's Fast mode, and for Ollama the
+ * context window in tokens and how long an idle model stays in memory ("5m", "30m", "1h" or "-1"). */
+export const setModelOptions = (fast: boolean, numCtx: number | null, keepAlive: string | null) =>
+  invoke<void>("set_model_options", { fast, numCtx, keepAlive });
+/** After a reply on an Ollama model: sets how long it stays loaded. False when a run still uses it. */
+export const ollamaApplyKeepAlive = (model: string, keepAlive: string) =>
+  invoke<boolean>("ollama_apply_keep_alive", { model, keepAlive });
 /** Fires after the core rescanned chats because the hub created one. */
 export const onChatsChanged = (handler: () => void) => listen("chats-changed", () => handler());
 /** The system folder picker; null when the owner cancels. */

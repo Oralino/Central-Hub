@@ -1,0 +1,225 @@
+<!doctype html><html lang="en" class="dark"><head><meta charset="utf-8"><title>Central Hub: chat rendering and text settings (mockup, proposal)</title><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="../brand/tokens.css"><style>
+@font-face{font-family:"Geist Variable";src:url("../../../node_modules/@fontsource-variable/geist/files/geist-latin-wght-normal.woff2") format("woff2");font-weight:100 900}
+@font-face{font-family:"Geist Mono Variable";src:url("../../../node_modules/@fontsource-variable/geist-mono/files/geist-mono-latin-wght-normal.woff2") format("woff2");font-weight:100 900}
+:root{--font-sans:"Geist Variable",Geist,"Segoe UI",system-ui,sans-serif;--font-mono:"Geist Mono Variable","Cascadia Mono",Consolas,monospace;--r-sheet:20px;--r-group:16px;--r-row:10px}
+*{box-sizing:border-box;margin:0}
+body{background:#050505;color:var(--text);font:400 13px/20px var(--font-sans);-webkit-font-smoothing:antialiased;padding:16px 16px 60px}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+svg.i{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0}
+.mono{font-family:var(--font-mono)} .dim{color:var(--text-muted)}
+.bar{max-width:900px;margin:0 auto 12px;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.bar h1{font:600 15px var(--font-sans);width:100%;margin-bottom:4px}
+.bar button{height:28px;padding:0 12px;border-radius:999px;background:var(--surface-sunk);border:1px solid var(--line);color:var(--text-tertiary);font-size:12px}
+.bar button[aria-pressed=true]{background:var(--surface-raised);color:var(--text);box-shadow:inset 0 0 0 1px var(--line-strong)}
+.note{max-width:900px;margin:0 auto 12px;color:var(--text-secondary);font-size:12px;border:1px solid var(--line);background:var(--surface-card);border-radius:var(--r-group);padding:10px 14px}
+.note b{color:var(--text);font-weight:500}
+.scene{display:none}.scene.on{display:block}
+.app{position:relative;max-width:900px;height:640px;margin:0 auto;background:var(--bg);border:1px solid var(--line);border-radius:14px;overflow:hidden;display:flex;flex-direction:column}
+.head{height:48px;padding:0 18px;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between}
+.head h2{font:600 14px var(--font-sans)}
+.feed{flex:1;padding:18px 28px;display:flex;flex-direction:column;gap:12px;overflow:hidden}
+.u{align-self:flex-end;max-width:75%;background:var(--surface-raised);border:1px solid var(--line);border-radius:18px 18px 6px 18px;padding:9px 13px;font-size:14px}
+.a{font:400 15px/25px Georgia,serif;max-width:640px}
+.a mark{background:var(--warning-tint);color:var(--text);border-radius:3px;padding:0 1px}
+.a mark.cur{background:var(--warning);color:#000}
+.img{width:220px;height:130px;border-radius:12px;border:1px solid var(--line);background:linear-gradient(135deg,var(--surface-raised),var(--surface-sunk));display:flex;align-items:center;justify-content:center;color:var(--text-muted);font-size:12px}
+.comp{margin:0 28px 18px;background:var(--surface-card);border:1px solid var(--line-strong);border-radius:18px;padding:10px 12px;position:relative}
+.comp .row{display:flex;align-items:center;gap:8px}
+.comp .in{flex:1;color:var(--text);font-size:14px;min-height:24px;padding:2px 4px}
+.comp .in i{color:var(--text-muted);font-style:normal}
+.tools{display:flex;align-items:center;gap:6px;margin-top:8px}
+.ib{width:30px;height:30px;border-radius:999px;display:inline-flex;align-items:center;justify-content:center;color:var(--text-tertiary);border:1px solid transparent}
+.ib:hover{background:var(--surface-raised);color:var(--text)}
+.ib.live{color:var(--accent);background:var(--accent-tint)}
+.pill{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 11px;border-radius:999px;background:var(--surface-raised);color:var(--text-secondary);font-size:12px}
+.send{margin-left:auto;width:32px;height:32px;border-radius:999px;background:var(--text);color:var(--bg);display:inline-flex;align-items:center;justify-content:center}
+.chips{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px}
+.chip{display:inline-flex;align-items:center;gap:8px;height:34px;padding:0 6px 0 6px;border-radius:10px;background:var(--surface-raised);border:1px solid var(--line);font-size:12px;color:var(--text-secondary)}
+.chip .th{width:24px;height:24px;border-radius:6px;background:var(--surface-sunk);border:1px solid var(--line);display:flex;align-items:center;justify-content:center;color:var(--text-muted)}
+.chip .x{width:18px;height:18px;border-radius:999px;color:var(--text-muted);display:flex;align-items:center;justify-content:center}
+.menu{position:absolute;left:12px;bottom:calc(100% + 6px);width:420px;background:var(--surface-overlay);border:1px solid var(--line-strong);border-radius:14px;padding:6px;box-shadow:0 12px 40px rgba(0,0,0,.5)}
+.menu .h{font-size:11px;color:var(--text-muted);padding:6px 10px 4px}
+.mi{display:flex;align-items:center;gap:10px;height:34px;padding:0 10px;border-radius:9px;color:var(--text-secondary)}
+.mi.sel{background:var(--surface-raised);color:var(--text)}
+.mi b{font-weight:500;color:var(--text)} .mi span{color:var(--text-muted);font-size:12px;margin-left:auto}
+.draft{display:inline-flex;align-items:center;gap:6px;font-size:11px;color:var(--text-muted)}
+.find{position:absolute;top:56px;right:20px;display:flex;align-items:center;gap:6px;background:var(--surface-overlay);border:1px solid var(--line-strong);border-radius:12px;padding:6px 8px;box-shadow:0 8px 30px rgba(0,0,0,.45)}
+.find .q{width:170px;padding:0 6px;font-size:13px}
+.find .c{font:400 11px var(--font-mono);color:var(--text-muted)}
+.card{background:var(--surface-card);border:1px solid var(--line-strong);border-radius:16px;padding:14px;max-width:560px}
+.card h4{font:600 13px var(--font-sans);margin-bottom:2px}
+.card p{color:var(--text-muted);font-size:12px;margin-bottom:10px}
+.opt{display:flex;gap:10px;align-items:flex-start;padding:9px 12px;border-radius:11px;border:1px solid var(--line);margin-bottom:6px;background:var(--surface-sunk)}
+.opt.sel{border-color:var(--line-strong);background:var(--surface-raised)}
+.opt .r{width:14px;height:14px;border-radius:999px;border:1.5px solid var(--text-muted);margin-top:3px;flex-shrink:0}
+.opt.sel .r{border-color:var(--text);box-shadow:inset 0 0 0 3px var(--surface-raised);background:var(--text)}
+.opt b{font-weight:500;color:var(--text)} .opt small{display:block;color:var(--text-muted);font-size:12px}
+.btnp{height:30px;padding:0 14px;border-radius:999px;background:var(--text);color:var(--bg);font-weight:500;font-size:12px}
+.btng{height:30px;padding:0 14px;border-radius:999px;background:var(--surface-raised);color:var(--text-secondary);font-size:12px}
+.scrim{position:absolute;inset:0;background:rgba(0,0,0,.55);display:flex;justify-content:center;padding-top:70px}
+.pal{width:560px;height:max-content;background:var(--surface-overlay);border:1px solid var(--line-strong);border-radius:16px;box-shadow:0 20px 60px rgba(0,0,0,.6);overflow:hidden}
+.pal .s{padding:14px 16px;border-bottom:1px solid var(--line);display:flex;gap:10px;align-items:center;font-size:14px}
+.pal .g{font-size:11px;color:var(--text-muted);padding:10px 16px 4px}
+.pr{padding:8px 16px;display:flex;gap:10px;align-items:flex-start}
+.pr.sel{background:var(--surface-raised)}
+.pr b{font-weight:500} .pr small{display:block;color:var(--text-muted);font-size:12px}
+.pr mark{background:var(--warning-tint);color:var(--text);border-radius:3px}
+.sel-pop{position:absolute;display:flex;gap:2px;background:var(--surface-overlay);border:1px solid var(--line-strong);border-radius:10px;padding:3px;box-shadow:0 8px 24px rgba(0,0,0,.5)}
+.sel-pop button{height:26px;padding:0 10px;border-radius:7px;font-size:12px;color:var(--text-secondary);display:flex;gap:6px;align-items:center}
+.sel-pop button:hover{background:var(--surface-raised);color:var(--text)}
+.quote{border-left:2px solid var(--line-strong);padding:2px 0 2px 10px;color:var(--text-muted);font-size:13px;margin-bottom:6px}
+.mm{position:absolute;right:12px;bottom:calc(100% + 6px);width:340px;background:var(--surface-overlay);border:1px solid var(--line-strong);border-radius:14px;padding:6px;box-shadow:0 12px 40px rgba(0,0,0,.5)}
+.tabs{display:flex;gap:2px;padding:3px;background:var(--surface-sunk);border-radius:10px;margin:0 0 8px}
+.tabs button{flex:1;height:28px;border-radius:8px;font-size:12px;color:var(--text-tertiary)}
+.tabs button.on{background:var(--surface-raised);color:var(--text)}
+.mm .mi{height:auto;padding:8px 10px;align-items:flex-start}
+.mm .mi small{display:block;color:var(--text-muted);font-size:12px;font-weight:400}
+.eff{display:flex;gap:4px;padding:6px 10px 8px}
+.eff span{white-space:nowrap;height:24px;padding:0 10px;border-radius:999px;background:var(--surface-sunk);font-size:11px;display:flex;align-items:center;color:var(--text-tertiary)}
+.eff span.on{background:var(--surface-raised);color:var(--text);box-shadow:inset 0 0 0 1px var(--line-strong)}
+.rings{display:flex;gap:14px}
+.rg{display:flex;align-items:center;gap:10px}
+.rg svg{width:34px;height:34px;transform:rotate(-90deg)}
+.rg b{display:block;font-weight:500}.rg small{display:block;color:var(--text-muted);font-size:11px}
+.tg{margin-left:auto;width:30px;height:18px;border-radius:999px;background:var(--line-strong);position:relative}.tg:after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:999px;background:var(--text-muted)}.tg.on{background:var(--text)}.tg.on:after{left:14px;background:var(--bg)}
+.spacer{flex:1}.tools .send{margin-left:0}
+.dials{display:inline-flex;gap:3px;align-items:center;height:30px;padding:0 6px;border-radius:999px;position:relative}
+.dials:hover{background:var(--surface-raised)}
+.dials{width:30px;padding:0;justify-content:center}.dials svg{width:18px;height:18px;transform:rotate(-90deg)}
+.pop{position:absolute;right:12px;bottom:calc(100% + 6px);width:330px;background:var(--surface-overlay);border:1px solid var(--line-strong);border-radius:14px;padding:14px;box-shadow:0 12px 40px rgba(0,0,0,.5)}
+.pop h5{font:600 12px var(--font-sans);margin-bottom:10px}
+.ul{display:flex;align-items:center;gap:10px;margin-bottom:12px}
+.ul svg{width:34px;height:34px;transform:rotate(-90deg)}
+.ul b{font-weight:500;display:block}.ul small{display:block;color:var(--text-muted);font-size:11px}
+.ul .pct{margin-left:auto;font:500 13px var(--font-mono)}
+.numbox{width:88px;height:24px;border-radius:8px;background:var(--surface-sunk);border:1px solid var(--line);padding:0 8px;font:12px var(--font-mono);color:var(--text);display:inline-flex;align-items:center;justify-content:space-between}
+.br{margin-bottom:12px}.brh{display:flex;justify-content:space-between;font-size:13px}.brh b{font-weight:500}.brh span{color:var(--text-muted);font-size:11px}.bar2{height:4px;border-radius:2px;background:var(--line-strong);margin:6px 0 4px;overflow:hidden}.bar2 i{display:block;height:100%;background:var(--text-muted)}.br small{color:var(--text-muted);font-size:11px}
+.gh{display:flex;align-items:baseline;gap:8px;padding:10px 10px 4px;font-size:12px;color:var(--text)}.gh span{font-weight:600}.gh small{color:var(--text-muted);font-size:11px}.gh .lk{margin-left:auto;font-size:11px;color:var(--text-secondary);text-decoration:underline}
+.lk{color:var(--text-secondary)}
+.banner{margin:0 28px 10px;display:flex;align-items:center;gap:10px;padding:10px 14px;border-radius:14px;background:var(--warning-tint);color:var(--text);font-size:12px}
+.banner .btng{margin-left:auto}
+
+.a{font-family:var(--font-sans);font-size:14px;line-height:23px;max-width:none}
+.a p{margin-bottom:8px}
+.fc{display:flex;align-items:center;gap:10px;height:44px;padding:0 12px;border-radius:12px;background:var(--surface-card);border:1px solid var(--line);margin:6px 0;max-width:520px}
+.fc .ic{width:28px;height:28px;border-radius:8px;background:var(--surface-raised);display:flex;align-items:center;justify-content:center;color:var(--text-tertiary);font:600 9px var(--font-mono);flex-shrink:0}
+.fc b{font-weight:500;display:block;line-height:16px}.fc small{display:block;color:var(--text-muted);font-size:11px;line-height:14px}
+.fc .go{margin-left:auto;color:var(--text-muted);font-size:12px}
+.fc.bad{border-style:dashed}.fc.bad .ic{color:var(--warning)}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:16px 28px;overflow:hidden}
+.vw{border:1px solid var(--line);border-radius:14px;background:var(--surface-card);overflow:hidden;height:200px;display:flex;flex-direction:column}
+.vw .vh{height:32px;padding:0 12px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:8px;font-size:12px;color:var(--text-secondary)}
+.vw .vb{flex:1;padding:10px 12px;font:12px/18px var(--font-mono);color:var(--text-secondary);overflow:hidden}
+.vw .vb.pad{font-family:var(--font-sans)}
+.tw{border:1px solid var(--line);border-radius:12px;overflow-x:auto;margin:6px 0 10px;background:var(--surface-card)}
+.tw table{border-collapse:collapse;width:100%;table-layout:auto;font-size:13px}
+.tw th{position:sticky;top:0;text-align:left;font-weight:500;color:var(--text-muted);font-size:11px;padding:8px 12px;background:var(--surface-sunk);border-bottom:1px solid var(--line);white-space:nowrap}
+.tw td{padding:9px 12px;border-bottom:1px solid var(--line);vertical-align:top;overflow-wrap:anywhere;min-width:90px}
+.tw tr:last-child td{border-bottom:0}
+.tw td.n,.tw th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.tact{display:flex;gap:6px;justify-content:flex-end;margin:-2px 0 4px}
+.tact button{height:24px;padding:0 10px;border-radius:999px;background:var(--surface-raised);font-size:11px;color:var(--text-secondary)}
+.chart{border:1px solid var(--line);border-radius:14px;background:var(--surface-card);padding:14px 16px;max-width:560px}
+.chart h6{font:500 13px var(--font-sans);margin-bottom:2px}.chart small{color:var(--text-muted);font-size:11px}
+.bars{display:flex;align-items:flex-end;gap:12px;height:120px;margin:14px 0 6px;border-bottom:1px solid var(--line)}
+.bars div{flex:1;background:var(--text-muted);border-radius:6px 6px 0 0;position:relative}
+.bars div span{position:absolute;top:-16px;left:0;right:0;text-align:center;font:11px var(--font-mono);color:var(--text-secondary)}
+.bars+.lab{display:flex;gap:12px;font-size:11px;color:var(--text-muted)}.lab span{flex:1;text-align:center}
+.res{border:1px solid var(--line);border-radius:12px;padding:10px 14px;max-width:520px;background:var(--surface-card);margin:6px 0}
+.res b{font-weight:500}.res small{display:block;color:var(--text-muted);font-size:12px}
+.set{display:grid;grid-template-columns:180px 1fr;height:100%}
+.set nav{border-right:1px solid var(--line);padding:16px 10px}
+.set nav div{height:30px;display:flex;align-items:center;padding:0 10px;border-radius:9px;color:var(--text-tertiary)}
+.set nav div.subn{padding-left:26px;font-size:12px}.set nav div.on2{background:var(--surface-raised);color:var(--text)}.set nav div.on{background:var(--surface-raised);color:var(--text)}
+.set main{padding:20px 26px;overflow:hidden}
+.set h3{font:600 16px var(--font-sans);margin-bottom:14px}
+.sr{display:flex;align-items:center;gap:14px;padding:11px 0;border-bottom:1px solid var(--line)}
+.sr .l{flex:1}.sr .l b{font-weight:500;display:block}.sr .l small{color:var(--text-muted);font-size:12px}
+.sl{width:200px;height:4px;border-radius:2px;background:var(--line-strong);position:relative}.sl i{position:absolute;left:0;top:0;bottom:0;border-radius:2px;background:var(--text)}.sl u{position:absolute;top:-6px;width:16px;height:16px;border-radius:999px;background:var(--text);margin-left:-8px}
+.sel2{height:30px;padding:0 12px;border-radius:9px;background:var(--surface-sunk);border:1px solid var(--line-strong);display:inline-flex;align-items:center;gap:10px;min-width:180px;justify-content:space-between}
+.pv{margin-top:14px;border:1px solid var(--line);border-radius:14px;background:var(--surface-card);padding:14px 16px}
+.pv .cap{font-size:11px;color:var(--text-muted);margin-bottom:8px}
+.opt3{display:inline-flex;gap:2px;padding:3px;background:var(--surface-sunk);border-radius:10px}.opt3 span{height:26px;padding:0 12px;border-radius:8px;font-size:12px;color:var(--text-tertiary);display:flex;align-items:center}.opt3 span.on{background:var(--surface-raised);color:var(--text)}
+.code{font:12px/18px var(--font-mono);background:var(--surface-sunk);border:1px solid var(--line);border-radius:10px;padding:8px 10px;margin-top:8px;color:var(--text-secondary)}
+</style></head><body>
+<div class="bar"><h1>Chat rendering and text settings <span class="dim" style="font-weight:400">(mockup, nothing is built yet)</span></h1>
+ <button data-s="a" aria-pressed="true">1 Files in a reply</button>
+ <button data-s="b" aria-pressed="false">2 File viewer, every type</button>
+ <button data-s="c" aria-pressed="false">3 Tables</button>
+ <button data-s="d" aria-pressed="false">4 Charts</button>
+ <button data-s="e" aria-pressed="false">5 Slash commands</button>
+ <button data-s="f" aria-pressed="false">6 Settings: text</button></div>
+
+<div class="scene on" id="s-a">
+<div class="note"><b>Files in a reply.</b> Whenever a reply names a file, in any format and from any model, it becomes a small file card: name, type, size, and what it does when pressed. The raw path is not left lying in the text. If the file is missing or can't be opened, the card says so in plain words instead of failing silently.</div>
+<div class="app" style="height:560px"><div class="head"><h2>invoice-api · fix the webhook</h2></div>
+<div class="feed"><div class="u">Fix the signature check and show me the result.</div>
+<div class="a"><p>I changed the check to read the raw body first. Here are the files:</p>
+ <div class="fc"><span class="ic">TS</span><div><b>webhooks.ts</b><small>src/billing · edited just now · +12 −4</small></div><span class="go">Open ›</span></div>
+ <div class="fc"><span class="ic">PNG</span><div><b>checkout-after.png</b><small>docs/shots · 212 KB · 1280×800</small></div><span class="go">View ›</span></div>
+ <div class="fc"><span class="ic">PDF</span><div><b>report.pdf</b><small>out · 3 pages · 84 KB</small></div><span class="go">View ›</span></div>
+ <div class="fc"><span class="ic">CSV</span><div><b>failed-deliveries.csv</b><small>out · 240 rows · 18 KB</small></div><span class="go">View ›</span></div>
+ <div class="fc bad"><span class="ic">?</span><div><b>old-notes.txt</b><small>This file isn't on disk any more. It may have been moved or deleted.</small></div><span class="go">Find ›</span></div></div></div>
+<div class="comp"><div class="row"><div class="in"><i>Reply in this Claude Code chat</i></div></div><div class="tools"><span class="spacer"></span><span class="pill">Sonnet 5.5 · Medium ▾</span><button class="send">↑</button></div></div></div></div>
+
+<div class="scene" id="s-b">
+<div class="note"><b>One viewer, every file type.</b> Pressing a card opens it as a tab in the side panel. Each type has its own view; anything without one falls back to a safe info view with Open, Reveal in folder and Copy path. A viewer that fails never shows a blank panel: it shows the reason and the fallback. Large files load in part, and say so.</div>
+<div class="app" style="height:760px"><div class="grid2" style="padding-top:14px;gap:12px;grid-auto-rows:min-content">
+ <div class="vw"><div class="vh">Code · webhooks.ts</div><div class="vb">export function verify(raw: Buffer) {<br>&nbsp;&nbsp;const sig = header("stripe-signature");<br>&nbsp;&nbsp;return timingSafeEqual(<br>&nbsp;&nbsp;&nbsp;&nbsp;compute(raw), sig);<br>}<br><span class="dim">Highlighted, line numbers, search, copy</span></div></div>
+ <div class="vw"><div class="vh">Markdown · README.md</div><div class="vb pad"><b style="font-size:15px">Webhooks</b><br>Rendered with headings, tables and code, with a Raw switch.<br><span class="dim">Links open in your browser.</span></div></div>
+ <div class="vw"><div class="vh">Image · checkout-after.png</div><div class="vb pad" style="display:flex;align-items:center;justify-content:center;background:var(--surface-sunk);color:var(--text-muted)">Zoom, fit, pan · png jpg gif webp svg</div></div>
+ <div class="vw"><div class="vh">PDF · report.pdf</div><div class="vb pad" style="display:flex;align-items:center;justify-content:center;background:var(--surface-sunk);color:var(--text-muted)">Pages, zoom, search, text copy</div></div>
+ <div class="vw"><div class="vh">Table · failed-deliveries.csv</div><div class="vb pad"><div class="tw" style="margin:0"><table><tr><th>id</th><th>status</th><th class="n">tries</th></tr><tr><td>evt_1</td><td>timeout</td><td class="n">5</td></tr><tr><td>evt_2</td><td>bad signature</td><td class="n">1</td></tr></table></div><span class="dim">csv tsv xlsx: sort, filter, wide cells wrap</span></div></div>
+ <div class="vw"><div class="vh">Data · config.json</div><div class="vb">{<br>&nbsp;&nbsp;"retries": 5,<br>&nbsp;&nbsp;"backoff": "exponential"<br>}<br><span class="dim">Collapsible tree, search · json yaml toml</span></div></div>
+ <div class="vw"><div class="vh">Audio / video · demo.mp4</div><div class="vb pad" style="display:flex;align-items:center;justify-content:center;background:var(--surface-sunk);color:var(--text-muted)">Player with speed and a transcript when there is one</div></div>
+ <div class="vw"><div class="vh">Web page · preview.html</div><div class="vb pad" style="display:flex;align-items:center;justify-content:center;background:var(--surface-sunk);color:var(--text-muted)">Sandboxed preview + Source switch</div></div>
+ <div class="vw"><div class="vh">Documents · notes.docx, slides.pptx</div><div class="vb pad">Text and layout preview where possible; otherwise the info view with Open in the app that owns it.</div></div>
+ <div class="vw"><div class="vh">Anything else · build.zip</div><div class="vb pad"><b>build.zip</b><br>Archive · 41 MB · modified today<br><br>[Open] [Reveal in folder] [Copy path]<br><span class="dim">Archives list their contents. Never blank.</span></div></div>
+</div></div></div>
+
+<div class="scene" id="s-c">
+<div class="note"><b>Tables.</b> Cells always wrap long text inside the cell (long words and paths break), columns share the width sensibly, numbers are right-aligned, the header stays visible while you scroll, and a table wider than the chat scrolls sideways inside its own frame instead of squeezing or cutting text. Each table has Copy and CSV buttons.</div>
+<div class="app" style="height:640px"><div class="feed"><div class="a"><p>Here are the webhook failures by cause:</p>
+<div class="tact"><button>Copy table</button><button>Download CSV</button></div>
+<div class="tw"><table><tr><th>Cause</th><th>What we saw</th><th>Fix</th><th class="n">Count</th></tr>
+<tr><td>Bad signature</td><td>The comparison used the parsed JSON body, but Stripe signs the raw request bytes, so any re-serialised body fails.</td><td>Read the raw body before parsing, then compare in constant time.</td><td class="n">1,204</td></tr>
+<tr><td>Timeout</td><td>C:\Projects\invoice-api\src\billing\handlers\processCheckoutSessionCompleted.ts takes over 10 s under load.</td><td>Queue the work and answer 200 right away.</td><td class="n">318</td></tr>
+<tr><td>Unknown event</td><td>customer.subscription.trial_will_end_with_a_very_long_event_name</td><td>Ignore events we do not handle.</td><td class="n">41</td></tr></table></div>
+<p class="dim" style="font-size:12px">The same table on a narrow chat: it scrolls inside its frame, and nothing is cut off.</p></div></div></div></div>
+
+<div class="scene" id="s-d">
+<div class="note"><b>Charts.</b> When a reply holds data (a table, or a chart block) the model can ask for a chart and the Hub draws it: bars, lines, pie, with labels that never overlap, the same colours as the app theme, and "Copy image" and "Show data". If the chart data is invalid, the reply shows the table and a short note instead of an empty box.</div>
+<div class="app" style="height:520px"><div class="feed"><div class="a"><p>Failures per day this week:</p>
+<div class="chart"><h6>Failed webhooks per day</h6><small>Last 7 days</small>
+<div class="bars"><div style="height:60%"><span>312</span></div><div style="height:45%"><span>230</span></div><div style="height:90%"><span>460</span></div><div style="height:100%"><span>511</span></div><div style="height:35%"><span>180</span></div><div style="height:20%"><span>104</span></div><div style="height:12%"><span>61</span></div></div>
+<div class="lab"><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span><span>Sun</span></div>
+<div class="tact" style="margin:10px 0 0;justify-content:flex-start"><button>Copy image</button><button>Show data</button></div></div></div></div></div></div>
+
+<div class="scene" id="s-e">
+<div class="note"><b>Slash commands work.</b> Every command in the menu does something visible. Hub commands run inside the Hub and leave a result card in the chat. A skill or project command is sent to Claude Code as a command, and the reply says which one ran. A command that does not exist says so and offers the closest match, instead of being sent as plain text.</div>
+<div class="app" style="height:640px"><div class="feed">
+<div class="u">/compact</div>
+<div class="res"><b>Compacted this chat</b><small>Context went from 142k to 18k tokens. Your messages are kept.</small></div>
+<div class="u">/review</div>
+<div class="res"><b>Ran skill: review</b><small>Claude Code is reviewing the current diff…</small></div>
+<div class="u">/depoly</div>
+<div class="res" style="border-style:dashed"><b>No command called /depoly</b><small>Did you mean <span class="mono">/deploy</span>? Nothing was sent.</small></div>
+</div>
+<div class="comp"><div class="row"><div class="in"><i>Reply in this Claude Code chat</i></div></div><div class="tools"><span class="spacer"></span><span class="pill">Sonnet 5.5 · Medium ▾</span><button class="send">↑</button></div></div></div></div>
+
+<div class="scene" id="s-f">
+<div class="note"><b>Settings, Appearance, Text.</b> Appearance now has sub menus (Themes, Background, Text), so more can be added later without crowding one page. Size, fonts, line spacing and chat width, with a live preview that shows a paragraph, a table and code exactly as the chat will. Reset puts everything back.</div>
+<div class="app" style="height:760px"><div class="set"><nav><div>General</div><div class="on">Appearance <span class="dim" style="margin-left:auto">▾</span></div><div class="subn">Themes</div><div class="subn">Background</div><div class="subn on2">Text</div><div>Workers</div><div>Limits</div><div>Providers</div></nav>
+<main><h3>Appearance · Text</h3>
+ <div class="sr"><div class="l"><b>Text size</b><small>Chat, side panel and code scale together</small></div><div class="sl"><i style="width:45%"></i><u style="left:45%"></u></div><span class="mono">15 px</span></div>
+ <div class="sr"><div class="l"><b>Chat font</b><small>Messages and tables</small></div><span class="sel2">Geist <span class="dim">▾</span></span></div>
+ <div class="sr"><div class="l"><b>Code font</b><small>Code, terminal and diffs</small></div><span class="sel2">Geist Mono <span class="dim">▾</span></span></div>
+ <div class="sr"><div class="l"><b>Line spacing</b></div><span class="opt3"><span>Tight</span><span class="on">Normal</span><span>Roomy</span></span></div>
+ <div class="sr"><div class="l"><b>Chat width</b><small>How wide the message column grows</small></div><span class="opt3"><span>Narrow</span><span class="on">Comfortable</span><span>Wide</span><span>Full</span></span></div>
+ <div class="sr" style="border-bottom:0"><div class="l"><small>Fonts offered: the app's own (Geist, Geist Mono) plus every font installed on this PC, with a search box. Reading-friendly options: Serif and Dyslexia-friendly.</small></div><button class="btng">Reset to default</button></div>
+ <div class="pv"><div class="cap">Preview</div><div class="a" style="font-size:15px;line-height:24px"><p>The signature check now reads the raw body first.</p>
+ <div class="tw"><table><tr><th>File</th><th class="n">Lines</th></tr><tr><td>webhooks.ts</td><td class="n">212</td></tr></table></div>
+ <div class="code">const raw = await req.arrayBuffer();</div></div></div>
+</main></div></div></div>
+<script>document.querySelectorAll('.bar button').forEach(b=>b.onclick=()=>{document.querySelectorAll('.bar button').forEach(x=>x.setAttribute('aria-pressed',x===b));document.querySelectorAll('.scene').forEach(s=>s.classList.toggle('on',s.id==='s-'+b.dataset.s));});</script>
+</body></html>

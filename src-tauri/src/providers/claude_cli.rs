@@ -174,6 +174,32 @@ with TaskCreate (one task per step), then keep each task's status current with T
 you work: in_progress when you start it, completed when it is done. Skip this for quick \
 questions and one-step changes.";
 
+/// Fast mode for Claude Code runs (T-089): the owner's switch in the model menu, kept here so
+/// every run the hub starts reads it. Sent as the `fastMode` setting in the run's own
+/// `--settings` JSON; the CLI decides whether the model and account allow it.
+static FAST_MODE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_fast_mode(on: bool) {
+    FAST_MODE.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Turns on `fastMode` in the command's `--settings` JSON when the owner switched it on.
+/// Called for Claude plan models only: a Local · API model has no fast mode.
+pub fn apply_fast_mode(cmd: &mut CliCommand) {
+    if !FAST_MODE.load(std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
+    if let Some(i) = cmd.args.iter().position(|a| a == "--settings")
+        && let Some(json) = cmd.args.get_mut(i + 1)
+        && let Some(text) = json.to_str()
+        && let Ok(mut v) = serde_json::from_str::<serde_json::Value>(text)
+        && let Some(obj) = v.as_object_mut()
+    {
+        obj.insert("fastMode".into(), serde_json::Value::Bool(true));
+        *json = v.to_string().into();
+    }
+}
+
 /// Adds `chat_tools_arg` and the task nudge to a hub chat's Claude Code command. Called by
 /// `chats::runs` for every chat session it starts or resumes; build-job workers keep Claude
 /// Code's default. Without the task tools (the tool probe failed) neither is added.
@@ -1834,5 +1860,35 @@ else if(m.method==='tools/list')r({tools:[]});else if(m.id!==undefined)r({});}})
             };
             assert_eq!(after("--permission-mode").as_deref(), Some(expected));
         }
+    }
+
+    #[test]
+    fn fast_mode_is_added_to_the_run_settings_only_when_switched_on() {
+        let make = || {
+            new_command(
+                PathBuf::from("claude"),
+                PathBuf::from("."),
+                "hi",
+                PermissionMode::AcceptEdits,
+                "opusplan",
+                None,
+            )
+        };
+        let settings = |c: &CliCommand| {
+            let i = c.args.iter().position(|a| a == "--settings").unwrap();
+            c.args[i + 1].to_str().unwrap().to_string()
+        };
+        set_fast_mode(false);
+        let mut off = make();
+        apply_fast_mode(&mut off);
+        assert!(!settings(&off).contains("fastMode"));
+        set_fast_mode(true);
+        let mut on = make();
+        apply_fast_mode(&mut on);
+        set_fast_mode(false);
+        let v: serde_json::Value = serde_json::from_str(&settings(&on)).unwrap();
+        assert_eq!(v["fastMode"], true);
+        assert_eq!(v["showThinkingSummaries"], true);
+        assert!(on.args.iter().any(|a| a == "opusplan"));
     }
 }

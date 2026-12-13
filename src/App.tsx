@@ -1,5 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import Sidebar, { type View } from "./components/Sidebar";
+import { syncModelOptions } from "./chats/modelOptions";
 import { useSidebarWidth } from "./components/SidebarResizer";
 import ChatView from "./components/ChatView";
 import { BackgroundTasksRow } from "./components/BackgroundTasksRow";
@@ -31,6 +32,8 @@ import UsageView from "./usage/UsageView";
 import SettingsView, { type SettingsFocus, type SettingsSection } from "./settings/SettingsView";
 import { api as settingsApi } from "./settings/client";
 import { applyTheme } from "./theme";
+import { applyTextSettings } from "./settings/textStyle";
+import { DEFAULT_TEXT } from "./settings/api";
 import ThemeBackground from "./components/ThemeBackground";
 import type { AppSettings, CustomTheme } from "./settings/api";
 import { chatKey, type ChatSummary } from "./chats/api";
@@ -109,15 +112,23 @@ export default function App() {
   const [rosters, setRosters] = useState<RosterPresetOption[] | undefined>(undefined);
   const [projectFolders, setProjectFolders] = useState<string[]>([]);
   // The saved theme choice (T-030): applied to <html> and, for a custom theme, its background.
-  const [appearance, setAppearance] = useState<Pick<AppSettings, "theme" | "customThemes" | "activeCustomTheme">>({
+  const [appearance, setAppearance] = useState<
+    Pick<AppSettings, "theme" | "customThemes" | "activeCustomTheme" | "text">
+  >({
     theme: "dark",
     customThemes: [],
     activeCustomTheme: null,
+    text: DEFAULT_TEXT,
   });
   const [limitConfig, setLimitConfig] = useState<JobLimitConfig>({
     costLimitUsd: null,
     tokenLimit: null,
   });
+
+  // The core starts with its own model options: hand it the saved ones once, whatever is on screen.
+  useEffect(() => {
+    syncModelOptions();
+  }, []);
 
   useEffect(() => {
     if (chat?.folder) setLastFolder(chat.folder);
@@ -142,6 +153,24 @@ export default function App() {
   function openAgentLog(job: Job, agent: Job["agents"][number]) {
     openArtifact({ kind: "agentlog", root: job.repoPath, jobId: job.id, agentId: agent.id, title: agent.model });
   }
+
+  // The model menu's "Add key" and the usage dial's "Open Usage page" (T-089) ask App to navigate.
+  useEffect(() => {
+    const onSettings = (e: Event) => {
+      const section = (e as CustomEvent<string>).detail as SettingsSection;
+      if (typeof section === "string") setSettingsSection(section);
+    };
+    const onView = (e: Event) => {
+      const v = (e as CustomEvent<string>).detail;
+      if (v === "usage") setView("usage");
+    };
+    window.addEventListener("hub:open-settings", onSettings);
+    window.addEventListener("hub:open-view", onView);
+    return () => {
+      window.removeEventListener("hub:open-settings", onSettings);
+      window.removeEventListener("hub:open-view", onView);
+    };
+  }, []);
 
   // Shortcuts shown in the sidebar: Ctrl+N new chat, Ctrl+, settings.
   useEffect(() => {
@@ -168,7 +197,12 @@ export default function App() {
       .getSettings()
       .then((s) => {
         if (!alive) return;
-        setAppearance({ theme: s.theme, customThemes: s.customThemes, activeCustomTheme: s.activeCustomTheme });
+        setAppearance({
+          theme: s.theme,
+          customThemes: s.customThemes,
+          activeCustomTheme: s.activeCustomTheme,
+          text: s.text,
+        });
         setLimitConfig({ costLimitUsd: s.costLimitUsd, tokenLimit: s.tokenLimit });
       })
       .catch(() => {
@@ -186,6 +220,10 @@ export default function App() {
   useEffect(() => {
     applyTheme(appearance.theme, customTheme?.base);
   }, [appearance.theme, customTheme?.base]);
+  // Text size, fonts, line spacing and chat width (T-089), as CSS variables on <html>.
+  useEffect(() => {
+    applyTextSettings(appearance.text);
+  }, [appearance.text]);
 
   useEffect(() => {
     if (view !== "jobs" && view !== "chat") return;
@@ -453,7 +491,12 @@ export default function App() {
         {settingsSection && (
           <SettingsView
             onAppearanceChange={(s) =>
-              setAppearance({ theme: s.theme, customThemes: s.customThemes, activeCustomTheme: s.activeCustomTheme })
+              setAppearance({
+                theme: s.theme,
+                customThemes: s.customThemes,
+                activeCustomTheme: s.activeCustomTheme,
+                text: s.text,
+              })
             }
             initialSection={settingsSection}
             initialFocus={settingsFocus}
