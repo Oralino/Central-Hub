@@ -18,6 +18,7 @@ Index of open and in-progress tickets. Closed ones: [DONE.md](DONE.md). Template
 - [T-073 Claude Code background tasks with a Stop button per task](tickets/in-progress/T-073-background-tasks.md): interactive runs, a task list per chat, Stop per task
 - [T-075 Open a background command's output or a subagent's work in the panel](tickets/in-progress/T-075-task-output-tabs.md): a `task` artifact tab; builds on T-073 (PR #59)
 - [T-074 Context meter uses the window Claude Code reports, with its breakdown and connector states](tickets/in-progress/T-074-context-window-and-breakdown.md): builds on T-073 (PR #59); `get_context_usage` after each reply, live connector states with Reconnect
+- [T-084 Team row with the chat's job, and a tab with each agent's live log](tickets/in-progress/T-084-team-row-agent-logs.md): Disclosure Team row, `agentlog` artifact, log store; overlaps T-072
 
 ## Open
 - [T-073 Claude Code background tasks with a Stop button per task](tickets/open/T-073-interactive-runs-background-tasks.md): interactive runs, list, per-task Stop

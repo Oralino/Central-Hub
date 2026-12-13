@@ -1,5 +1,7 @@
 import { useEffect, type ReactNode } from "react";
+import type { Job } from "../jobs/api";
 import { LedgerRow } from "../ui";
+import { ChatTeamSection } from "./ChatTeamSection";
 import { PanelResizer } from "./PanelResizer";
 import { ACTIVITY_DEFAULT, ACTIVITY_MAX, ACTIVITY_MIN, type ActivityMode } from "./usePanel";
 
@@ -101,15 +103,21 @@ export default function ContextPanel({
   );
 }
 
-/** An open chat's context: project folder and job team, as lines of the panel's list (T-080).
- * A static shell until the context work lands (see ARCHITECTURE). */
-export function ChatContext() {
+/** An open chat's context: project folder and the team of the chat's job, as lines of the panel's
+ * list (T-080, T-084). `job` is the newest job started from this chat. */
+export function ChatContext({
+  job,
+  onOpenJob,
+  onOpenAgent,
+}: {
+  job: Job | undefined;
+  onOpenJob: (jobId: string) => void;
+  onOpenAgent: (job: Job, agent: Job["agents"][number]) => void;
+}) {
   return (
     <div className="flex flex-col">
       <LedgerRow icon="folder" label="Project" value="None" />
-      <LedgerRow icon="roster" label="Team" value="Idle" storageKey="hub.ledger.panel.team">
-        <p>No job running. Ask the assistant to build something and its team shows up here.</p>
-      </LedgerRow>
+      <ChatTeamSection job={job} onOpenJob={onOpenJob} onOpenAgent={onOpenAgent} />
     </div>
   );
 }

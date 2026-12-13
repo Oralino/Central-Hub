@@ -5,7 +5,8 @@
 // drops its versions (owner, 2026-12-12: no RAM for artifacts nobody is looking at).
 import { useSyncExternalStore } from "react";
 
-export type ArtifactKind = "code" | "diff" | "tree" | "terminal" | "git" | "component" | "browser" | "task";
+export type ArtifactKind =
+  "code" | "diff" | "tree" | "terminal" | "git" | "component" | "browser" | "task" | "agentlog";
 
 export type ArtifactSpec =
   /** One file in `root`, viewed and edited. */
@@ -21,7 +22,9 @@ export type ArtifactSpec =
    * says who started a dev server it was opened for. `tab` marks a browser the owner opened as an extra one (T-078). */
   | { kind: "browser"; root: string; url?: string; startedBy?: string; tab?: string }
   /** A background command's output or a subagent's transcript (T-075): read only, refreshed while it runs. */
-  | { kind: "task"; root: string; taskId: string; chatId: string; title: string; agent: boolean };
+  | { kind: "task"; root: string; taskId: string; chatId: string; title: string; agent: boolean }
+  /** One build-job agent's live log (T-084), read only. `root` is the job's repository. */
+  | { kind: "agentlog"; root: string; jobId: string; agentId: string; title: string };
 
 export type VersionSource = "opened" | "agent" | "owner" | "refresh";
 
@@ -91,6 +94,8 @@ export function artifactId(spec: ArtifactSpec): string {
       return spec.tab ? `browser:${spec.tab}` : "browser";
     case "task":
       return `task:${spec.chatId}:${spec.taskId}`;
+    case "agentlog":
+      return `agentlog:${spec.jobId}:${spec.agentId}`;
     default:
       return `${spec.kind}:${root}`;
   }
@@ -115,6 +120,7 @@ export function artifactTitle(spec: ArtifactSpec): string {
     case "browser":
       return "Browser";
     case "task":
+    case "agentlog":
       return spec.title;
   }
 }

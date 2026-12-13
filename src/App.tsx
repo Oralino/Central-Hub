@@ -17,6 +17,7 @@ import { HomeSidePanel } from "./home/HomeSidePanel";
 import ExtensionsView from "./extensions/ExtensionsView";
 import JobsView, { type JobFocusRequest, type JobLimitConfig } from "./jobs/JobsView";
 import type { Job } from "./jobs/api";
+import { toTimestampMs } from "./lib/time";
 import type { RosterPresetOption } from "./jobs/StartJobDialog";
 import { api as rosterApi } from "./roster/client";
 import { isOrchestratorAgent, type RosterPreset } from "./roster/api";
@@ -113,6 +114,20 @@ export default function App() {
   function openJob(jobId: string, startedJob?: Job) {
     setJobFocus({ id: jobId, seq: ++jobFocusSeq.current, job: startedJob, focus: true });
     setView("jobs");
+  }
+
+  // The newest job started from the open chat, for the panel's Team row (T-084).
+  const chatJob = chat
+    ? jobs.reduce<Job | undefined>(
+        (best, j) =>
+          j.chatId === chat.id && (!best || toTimestampMs(j.createdAt) >= toTimestampMs(best.createdAt)) ? j : best,
+        undefined,
+      )
+    : undefined;
+
+  // Shows an agent's live log as a tab of the artifacts panel (T-084).
+  function openAgentLog(job: Job, agent: Job["agents"][number]) {
+    openArtifact({ kind: "agentlog", root: job.repoPath, jobId: job.id, agentId: agent.id, title: agent.model });
   }
 
   // Shortcuts shown in the sidebar: Ctrl+N new chat, Ctrl+, settings.
@@ -386,7 +401,7 @@ export default function App() {
                   {thisPcModel && <ThisComputerCard local={thisPcModel} />}
                   {chat && chatContext && <ChatContextCard {...chatContext} />}
                   {chat && <ChatPanelRows chat={{ tool: chat.tool, id: chat.id }} />}
-                  {chat && <ChatContext />}
+                  {chat && <ChatContext job={chatJob} onOpenJob={openJob} onOpenAgent={openAgentLog} />}
                   {chat && <BackgroundTasksRow chat={chat} />}
                   {chat && <ChatConnectorsSection chat={chat} />}
                 </div>

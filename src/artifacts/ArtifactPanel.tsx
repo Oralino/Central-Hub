@@ -43,6 +43,7 @@ const BODIES: Record<ArtifactKind, ComponentType<BodyProps>> = {
   component: lazy(() => import("./ComponentArtifact")),
   browser: lazy(() => import("./BrowserArtifact")),
   task: lazy(() => import("./TaskArtifact")),
+  agentlog: lazy(() => import("./AgentLogArtifact")),
 };
 
 /**

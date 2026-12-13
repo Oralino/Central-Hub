@@ -11,4 +11,5 @@ export const KIND_ICON: Record<ArtifactKind, IconName> = {
   component: "eye",
   browser: "globe",
   task: "terminal",
+  agentlog: "jobs",
 };
