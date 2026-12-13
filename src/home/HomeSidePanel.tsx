@@ -9,7 +9,16 @@ import { useLoaded } from "../lib/useLoaded";
 import { useNow } from "../lib/useNow";
 import { api as usageApi } from "../usage/client";
 import type { ProviderQuota } from "../usage/api";
-import { Button, ProviderMark, QuotaRing, SectionHeader, StatusDot, providerName, toProvider } from "../ui";
+import {
+  Button,
+  MascotAvatar,
+  QuotaRing,
+  SectionHeader,
+  StatusDot,
+  creatureFor,
+  providerName,
+  toProvider,
+} from "../ui";
 
 const MAX_RINGS = 3;
 
@@ -123,7 +132,12 @@ function TeamSection({ team, onEdit }: { team: RosterPresetOption; onEdit: () =>
           const provider = toProvider(row.provider);
           return (
             <li key={`${row.role}:${row.provider}:${row.model}`} className="flex items-center gap-2.5">
-              {provider ? <ProviderMark provider={provider} /> : <span className="size-6 shrink-0" />}
+              <MascotAvatar
+                creature={creatureFor(row.provider, row.model)}
+                provider={row.provider}
+                status="idle"
+                label={provider ? providerName(provider) : row.model}
+              />
               <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-text">
                 {row.model}
                 {row.count > 1 && <span className="text-text-muted"> ×{row.count}</span>}
