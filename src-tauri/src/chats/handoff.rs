@@ -378,6 +378,8 @@ pub fn context_window_tokens(
             .or_else(|| parse_context_tag(&lower))
             .unwrap_or(32_000),
         _ => match tool {
+            // Only a budget for sizing handoffs: the context meter shows the window Claude Code
+            // reports (`ChatRuns::context_windows`), never this.
             Tool::ClaudeCode => 200_000,
             Tool::Antigravity => {
                 if lower.starts_with("claude-") {

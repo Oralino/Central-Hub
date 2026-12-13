@@ -8,7 +8,10 @@ use std::path::PathBuf;
 use serde_json::Value;
 
 use super::process::CliCommand;
-use super::{BackgroundTask, Effort, PermissionMode, ProviderEvent, Usage, shorten, tool_detail};
+use super::{
+    BackgroundTask, ContextCategory, Effort, McpServerStatus, PermissionMode, ProviderEvent, Usage,
+    shorten, tool_detail,
+};
 
 /// Tools the hub's chats add to Claude Code's default set (T-048): the task tools, which
 /// headless `claude -p` leaves out, and the MCP resource tools, which the probe can't see
@@ -264,6 +267,41 @@ pub fn stop_request(task_id: &str) -> String {
     .to_string()
 }
 
+/// Request id of the `get_context_usage` line the hub sends as a reply ends (T-074).
+const CONTEXT_REQUEST_ID: &str = "hub-context";
+/// Request id of the `mcp_status` line sent after a reconnect (T-074).
+const MCP_STATUS_REQUEST_ID: &str = "hub-mcp-status";
+
+/// Asks the CLI what fills the context window (T-074). The answer is a `control_response`
+/// the parser turns into `ContextUsage`. Sent by `process::start_interactive` as the reply ends.
+pub fn context_request() -> String {
+    serde_json::json!({
+        "type": "control_request",
+        "request_id": CONTEXT_REQUEST_ID,
+        "request": { "subtype": "get_context_usage" },
+    })
+    .to_string()
+}
+
+/// The two lines that reconnect one MCP server (T-074): `mcp_reconnect`, then `mcp_status`,
+/// whose answer (a `McpServers` event) carries the new state. The CLI handles them in order.
+pub fn reconnect_requests(server: &str) -> [String; 2] {
+    [
+        serde_json::json!({
+            "type": "control_request",
+            "request_id": format!("hub-mcp-reconnect-{server}"),
+            "request": { "subtype": "mcp_reconnect", "serverName": server },
+        })
+        .to_string(),
+        serde_json::json!({
+            "type": "control_request",
+            "request_id": MCP_STATUS_REQUEST_ID,
+            "request": { "subtype": "mcp_status" },
+        })
+        .to_string(),
+    ]
+}
+
 /// A new session (T-011): `claude -p --model <alias> [--effort <level>] ...`. The new
 /// session id arrives in the first `system/init` line.
 pub fn new_command(
@@ -419,10 +457,21 @@ impl Parser {
             return Vec::new();
         }
         match v["type"].as_str() {
-            Some("system") if v["subtype"] == "init" => vec![ProviderEvent::Started {
-                model: v["model"].as_str().unwrap_or_default().to_string(),
-                session_id: v["session_id"].as_str().unwrap_or_default().to_string(),
-            }],
+            Some("system") if v["subtype"] == "init" => {
+                let mut out = vec![ProviderEvent::Started {
+                    model: v["model"].as_str().unwrap_or_default().to_string(),
+                    session_id: v["session_id"].as_str().unwrap_or_default().to_string(),
+                }];
+                out.extend(mcp_servers(&v["mcp_servers"]));
+                out
+            }
+            Some("control_response") => match v["response"]["request_id"].as_str() {
+                Some(CONTEXT_REQUEST_ID) => context_usage(&v["response"]["response"]),
+                Some(MCP_STATUS_REQUEST_ID) => {
+                    mcp_servers(&v["response"]["response"]["mcpServers"])
+                }
+                _ => Vec::new(),
+            },
             Some("system") if v["subtype"] == "background_tasks_changed" => {
                 self.background_tasks(&v)
             }
@@ -567,6 +616,53 @@ impl Parser {
             }
             _ => Vec::new(),
         }
+    }
+}
+
+/// `[{name, status}, ...]` (the `mcp_servers` of `system/init`, or `mcpServers` of an
+/// `mcp_status` answer) as one `McpServers` event; none when the list is missing or empty.
+fn mcp_servers(list: &Value) -> Vec<ProviderEvent> {
+    let servers: Vec<McpServerStatus> = list
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|s| {
+            Some(McpServerStatus {
+                name: s["name"].as_str()?.to_string(),
+                status: s["status"].as_str().unwrap_or("pending").to_string(),
+            })
+        })
+        .collect();
+    if servers.is_empty() {
+        Vec::new()
+    } else {
+        vec![ProviderEvent::McpServers { servers }]
+    }
+}
+
+/// The answer to `get_context_usage`: the categories of kind "used" (what the next request
+/// carries; the deferred, buffer and free entries are not in the window now), empty ones left out.
+fn context_usage(answer: &Value) -> Vec<ProviderEvent> {
+    let categories: Vec<ContextCategory> = answer["categories"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|c| c["kind"] == "used")
+        .filter_map(|c| {
+            Some(ContextCategory {
+                name: c["name"].as_str()?.to_string(),
+                tokens: c["tokens"].as_u64().filter(|t| *t > 0)?,
+            })
+        })
+        .collect();
+    let window_tokens = answer["maxTokens"].as_u64().filter(|w| *w > 0);
+    if categories.is_empty() && window_tokens.is_none() {
+        Vec::new()
+    } else {
+        vec![ProviderEvent::ContextUsage {
+            categories,
+            window_tokens,
+        }]
     }
 }
 
@@ -962,6 +1058,123 @@ not json at all
         assert!(v["request_id"].as_str().unwrap().contains("b5f2gw7ol"));
     }
 
+    /// Shapes recorded from the real CLI (2026-12-12): the `mcp_servers` of `system/init`.
+    const INIT_WITH_MCP: &str = r#"{"type":"system","subtype":"init","model":"claude-haiku-5-5","session_id":"s1","mcp_servers":[{"name":"files","status":"connected","source":"user"},{"name":"badone","status":"failed","source":"dynamic"},{"name":"mail","status":"needs-auth","source":"claudeai"},{"name":"slow","status":"pending","source":"user"}]}"#;
+
+    #[test]
+    fn init_lists_the_mcp_servers_with_their_state() {
+        let events = parse_all(INIT_WITH_MCP);
+        let status = |n: &str, s: &str| McpServerStatus {
+            name: n.into(),
+            status: s.into(),
+        };
+        assert_eq!(
+            events,
+            vec![
+                ProviderEvent::Started {
+                    model: "claude-haiku-5-5".into(),
+                    session_id: "s1".into()
+                },
+                ProviderEvent::McpServers {
+                    servers: vec![
+                        status("files", "connected"),
+                        status("badone", "failed"),
+                        status("mail", "needs-auth"),
+                        status("slow", "pending"),
+                    ]
+                }
+            ]
+        );
+    }
+
+    #[test]
+    fn an_empty_or_missing_server_list_gives_no_event() {
+        for init in [
+            r#"{"type":"system","subtype":"init","model":"m","session_id":"s1","mcp_servers":[]}"#,
+            r#"{"type":"system","subtype":"init","model":"m","session_id":"s1"}"#,
+        ] {
+            let events = parse_all(init);
+            assert!(
+                events
+                    .iter()
+                    .all(|e| !matches!(e, ProviderEvent::McpServers { .. })),
+                "{events:?}"
+            );
+        }
+    }
+
+    /// An `mcp_status` answer recorded from the real CLI, trimmed to the fields the hub reads
+    /// plus the ones it must ignore (a config can hold a header with a token).
+    const MCP_STATUS_ANSWER: &str = r#"{"type":"control_response","response":{"subtype":"success","request_id":"hub-mcp-status","response":{"mcpServers":[{"name":"flaky","status":"connected","serverInfo":{"name":"flaky","version":"1"},"config":{"type":"http","url":"http://127.0.0.1:1/x","headers":{"Authorization":"Bearer secret"}},"scope":"dynamic","source":"user","tools":[]}]}}}"#;
+
+    #[test]
+    fn a_reconnect_is_followed_by_the_status_that_answers_it() {
+        let [reconnect, status] = reconnect_requests("flaky");
+        let r: Value = serde_json::from_str(&reconnect).unwrap();
+        assert_eq!(r["request"]["subtype"], "mcp_reconnect");
+        assert_eq!(r["request"]["serverName"], "flaky");
+        let s: Value = serde_json::from_str(&status).unwrap();
+        assert_eq!(s["request"]["subtype"], "mcp_status");
+        let events = parse_all(MCP_STATUS_ANSWER);
+        assert_eq!(
+            events,
+            vec![ProviderEvent::McpServers {
+                servers: vec![McpServerStatus {
+                    name: "flaky".into(),
+                    status: "connected".into()
+                }]
+            }]
+        );
+        // The status event carries names and states only, never the config.
+        assert!(!format!("{events:?}").contains("secret"));
+        // The reconnect's own answer (success or error) says nothing the hub shows.
+        assert!(
+            parse_all(r#"{"type":"control_response","response":{"subtype":"error","request_id":"hub-mcp-reconnect-flaky","error":"Connection closed"}}"#)
+                .is_empty()
+        );
+    }
+
+    /// A `get_context_usage` answer recorded from the real CLI (2026-12-12), trimmed to the
+    /// fields the hub reads; the numbers are from a one-word "say hi" chat, nothing personal.
+    const CONTEXT_ANSWER: &str = r#"{"type":"control_response","response":{"subtype":"success","request_id":"hub-context","response":{"categories":[{"id":"system_prompt","name":"System prompt","tokens":3489,"color":"promptBorder","kind":"used"},{"id":"system_tools","name":"System tools","tokens":7966,"color":"inactive","kind":"used"},{"id":"mcp_tools","name":"MCP tools","tokens":264,"color":"cyan_FOR_SUBAGENTS_ONLY","kind":"used"},{"id":"mcp_instructions","name":"MCP server instructions","tokens":2623,"color":"green_FOR_SUBAGENTS_ONLY","kind":"used"},{"id":"mcp_tools_deferred","name":"MCP tools (deferred)","tokens":72151,"color":"inactive","isDeferred":true,"kind":"deferred"},{"id":"system_tools_deferred","name":"System tools (deferred)","tokens":15315,"color":"inactive","isDeferred":true,"kind":"deferred"},{"id":"memory_files","name":"Memory files","tokens":3061,"color":"claude","kind":"used"},{"id":"skills","name":"Skills","tokens":9210,"color":"warning","kind":"used"},{"id":"messages","name":"Messages","tokens":17464,"color":"purple_FOR_SUBAGENTS_ONLY","kind":"used"},{"id":"autocompact_buffer","name":"Autocompact buffer","tokens":33000,"color":"inactive","kind":"buffer"},{"id":"free_space","name":"Free space","tokens":922923,"color":"promptBorder","kind":"free"}],"totalTokens":44077,"maxTokens":1000000,"rawMaxTokens":1000000,"percentage":4}}}"#;
+
+    #[test]
+    fn the_context_answer_gives_the_parts_in_the_window() {
+        let events = parse_all(CONTEXT_ANSWER);
+        let [
+            ProviderEvent::ContextUsage {
+                categories,
+                window_tokens,
+            },
+        ] = events.as_slice()
+        else {
+            panic!("{events:?}");
+        };
+        // The window the CLI runs the model at, as it reports it.
+        assert_eq!(*window_tokens, Some(1_000_000));
+        let names: Vec<&str> = categories.iter().map(|c| c.name.as_str()).collect();
+        // Deferred tools, the autocompact buffer and free space are not in the window.
+        assert_eq!(
+            names,
+            [
+                "System prompt",
+                "System tools",
+                "MCP tools",
+                "MCP server instructions",
+                "Memory files",
+                "Skills",
+                "Messages"
+            ]
+        );
+        assert_eq!(categories.iter().map(|c| c.tokens).sum::<u64>(), 44077);
+        assert!(context_request().contains("get_context_usage"));
+        // An error answer (an older CLI) gives nothing.
+        assert!(
+            parse_all(r#"{"type":"control_response","response":{"subtype":"error","request_id":"hub-context","error":"Unsupported"}}"#)
+                .is_empty()
+        );
+    }
+
     // ---- real CLI checks (T-055). They call the installed `claude` with a small Haiku prompt,
     // so they are ignored by default: `cargo test real_cli -- --ignored --nocapture`.
 
@@ -1248,6 +1461,101 @@ not json at all
             let id = task_ids(&listed).remove(0);
             control.send_line(&stop_request(&id)).unwrap();
             until(&task, 30, "the task list to clear", no_tasks);
+            ends(&task);
+        }
+        /// Both T-074 features against the installed CLI: the connector list of a run, the
+        /// context usage asked for as the reply ends (the process must then exit by itself).
+        #[test]
+        #[ignore = "calls the real Claude Code (about $0.01)"]
+        fn real_cli_reports_connectors_and_context_usage() {
+            let cmd = capped(new_command_interactive(
+                program(),
+                work_dir("ctx"),
+                "Reply with the single word hi.",
+                PermissionMode::Plan,
+                "haiku",
+                None,
+            ));
+            let task = process::start_interactive(
+                cmd,
+                Box::new({
+                    let mut p = Parser::default();
+                    move |l| p.line(l)
+                }),
+                Limits::default(),
+            )
+            .unwrap();
+            let servers = until(&task, 90, "the connector list", |e| {
+                matches!(e, ProviderEvent::McpServers { .. })
+            });
+            eprintln!("  SERVERS: {servers:?}");
+            until(&task, 90, "the reply", |e| {
+                matches!(e, ProviderEvent::Done { .. })
+            });
+            let usage = until(&task, 30, "the context usage", |e| {
+                matches!(e, ProviderEvent::ContextUsage { .. })
+            });
+            eprintln!("  CONTEXT: {usage:?}");
+            ends(&task);
+        }
+        /// A connector that fails at start comes back after `mcp_reconnect`: a tiny stdio MCP
+        /// server that exits while a `block` file exists, then the file is removed.
+        #[test]
+        #[ignore = "calls the real Claude Code (about $0.01)"]
+        fn real_cli_reconnects_a_failed_connector() {
+            const SERVER: &str = r#"const fs=require('fs');
+if(fs.existsSync(__dirname+'/block'))process.exit(1);
+let b='';process.stdin.on('data',d=>{b+=d;let i;while((i=b.indexOf('\n'))>=0){const l=b.slice(0,i);b=b.slice(i+1);let m;try{m=JSON.parse(l)}catch{continue}
+const r=x=>process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result:x})+'\n');
+if(m.method==='initialize')r({protocolVersion:m.params.protocolVersion,capabilities:{tools:{}},serverInfo:{name:'flaky',version:'1'}});
+else if(m.method==='tools/list')r({tools:[]});else if(m.id!==undefined)r({});}});"#;
+            let dir = work_dir("reconnect");
+            std::fs::write(dir.join("srv.js"), SERVER).unwrap();
+            std::fs::write(dir.join("block"), "").unwrap();
+            std::fs::write(
+                dir.join("mcp.json"),
+                r#"{"mcpServers":{"flaky":{"command":"node","args":["srv.js"]}}}"#,
+            )
+            .unwrap();
+            let mut cmd = new_command_interactive(
+                program(),
+                dir.clone(),
+                "Reply with the single word hi.",
+                PermissionMode::Plan,
+                "haiku",
+                None,
+            );
+            cmd.args.extend([
+                "--strict-mcp-config".into(),
+                "--mcp-config".into(),
+                "mcp.json".into(),
+            ]);
+            let task = process::start_interactive(
+                capped(cmd),
+                Box::new({
+                    let mut p = Parser::default();
+                    move |l| p.line(l)
+                }),
+                Limits::default(),
+            )
+            .unwrap();
+            let state = |e: &ProviderEvent, want: &str| {
+                matches!(e, ProviderEvent::McpServers { servers }
+                    if servers.iter().any(|s| s.name == "flaky" && s.status == want))
+            };
+            until(&task, 90, "flaky to start failed", |e| state(e, "failed"));
+            std::fs::remove_file(dir.join("block")).unwrap();
+            let control = task.control().unwrap();
+            for line in reconnect_requests("flaky") {
+                control.send_line(&line).unwrap();
+            }
+            until(&task, 60, "flaky to connect", |e| state(e, "connected"));
+            until(&task, 90, "the reply", |e| {
+                matches!(e, ProviderEvent::Done { .. })
+            });
+            until(&task, 30, "the context usage", |e| {
+                matches!(e, ProviderEvent::ContextUsage { .. })
+            });
             ends(&task);
         }
     }

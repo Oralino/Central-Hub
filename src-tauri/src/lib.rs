@@ -193,6 +193,7 @@ pub fn run() {
             chats::runs::send_chat_message,
             chats::runs::cancel_chat_run,
             chats::runs::stop_background_task,
+            chats::runs::reconnect_mcp_server,
             chats::runs::start_chat,
             chats::runs::list_models,
             chats::runs::get_chat_handoff,
