@@ -97,6 +97,8 @@ export default function SlidesArtifact({ artifact }: BodyProps) {
           names.map(async (name) => {
             try {
               const bytes = await api.pptxMedia(spec.root, spec.path, name);
+              // After cleanup nothing would revoke a new URL, so none is made.
+              if (!alive) return;
               const ext = name.split(".").pop()?.toLowerCase() ?? "";
               const url = URL.createObjectURL(new Blob([bytes], { type: MIME[ext] ?? "application/octet-stream" }));
               urls.push(url);

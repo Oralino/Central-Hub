@@ -20,6 +20,14 @@ use super::{resolve_in_root, resolve_root};
 const MAX_DECK: u64 = 200 * 1024 * 1024;
 const MAX_PART: u64 = 32 * 1024 * 1024;
 const MAX_SLIDES: usize = 500;
+/// Most XML read from one deck in total, so many parts at `MAX_PART` can't add up.
+const MAX_DECK_XML: u64 = 128 * 1024 * 1024;
+/// Deepest element nesting parsed. `Node::find`, the shape walk and `Node`'s drop are
+/// recursive, so a deeper document would overflow the stack; real slides nest a few
+/// dozen levels at most.
+pub const MAX_DEPTH: usize = 100;
+/// Most elements parsed from one part: each costs far more memory than its bytes.
+pub const MAX_NODES: usize = 400_000;
 
 // ---------------------------------------------------------------------------------------
 // A tiny DOM over quick-xml: enough to walk DrawingML by local names.
@@ -97,10 +105,26 @@ fn element(e: &quick_xml::events::BytesStart<'_>) -> Node {
 pub fn parse_xml(xml: &str) -> Result<Node, String> {
     let mut reader = Reader::from_str(xml);
     let mut stack: Vec<Node> = vec![Node::default()];
+    let mut nodes = 0usize;
+    let mut count = || {
+        nodes += 1;
+        if nodes > MAX_NODES {
+            Err("The slide XML has too many elements to show.".to_string())
+        } else {
+            Ok(())
+        }
+    };
     loop {
         match reader.read_event() {
-            Ok(Event::Start(e)) => stack.push(element(&e)),
+            Ok(Event::Start(e)) => {
+                count()?;
+                if stack.len() > MAX_DEPTH {
+                    return Err("The slide XML is nested too deeply to show.".into());
+                }
+                stack.push(element(&e));
+            }
             Ok(Event::Empty(e)) => {
+                count()?;
                 let n = element(&e);
                 if let Some(top) = stack.last_mut() {
                     top.children.push(n);
@@ -246,17 +270,25 @@ pub struct Deck {
 
 struct Pkg<R: Read + Seek> {
     zip: zip::ZipArchive<R>,
+    /// XML bytes read so far, against `MAX_DECK_XML`.
+    read: u64,
 }
 
 impl<R: Read + Seek> Pkg<R> {
     fn text(&mut self, name: &str) -> Option<String> {
-        let mut f = self.zip.by_name(name).ok()?;
-        if f.size() > MAX_PART {
+        let f = self.zip.by_name(name).ok()?;
+        // The size in the zip header can lie, so the read itself is capped too.
+        let left = MAX_PART.min(MAX_DECK_XML.saturating_sub(self.read));
+        if f.size() > left {
             return None;
         }
-        let mut s = String::new();
-        f.read_to_string(&mut s).ok()?;
-        Some(s)
+        let mut buf = Vec::new();
+        f.take(left + 1).read_to_end(&mut buf).ok()?;
+        if buf.len() as u64 > left {
+            return None;
+        }
+        self.read += buf.len() as u64;
+        String::from_utf8(buf).ok()
     }
     fn xml(&mut self, name: &str) -> Option<Node> {
         parse_xml(&self.text(name)?).ok()
@@ -630,7 +662,7 @@ fn background(doc: &Node, theme: &Theme) -> Option<String> {
 pub fn read_deck<R: Read + Seek>(reader: R, size: u64) -> Result<Deck, String> {
     let zip = zip::ZipArchive::new(reader)
         .map_err(|_| "This isn't a PowerPoint (.pptx) file.".to_string())?;
-    let mut pkg = Pkg { zip };
+    let mut pkg = Pkg { zip, read: 0 };
     let pres = pkg
         .xml("ppt/presentation.xml")
         .ok_or("This .pptx has no presentation part.")?;
@@ -659,7 +691,7 @@ pub fn read_deck<R: Read + Seek>(reader: R, size: u64) -> Result<Deck, String> {
     let mut layouts: HashMap<String, Inherit> = HashMap::new();
     let mut master_bg: HashMap<String, Option<String>> = HashMap::new();
     let mut slides = Vec::new();
-    for (index, part) in order.into_iter().take(MAX_SLIDES).enumerate() {
+    for part in order.into_iter().take(MAX_SLIDES) {
         let Some(doc) = pkg.xml(&part) else { continue };
         let rels = pkg.rels(&part);
         let layout_part = rels.values().find(|t| t.contains("slideLayouts/")).cloned();
@@ -741,7 +773,8 @@ pub fn read_deck<R: Read + Seek>(reader: R, size: u64) -> Result<Deck, String> {
             })
             .unwrap_or_default();
         slides.push(Slide {
-            index,
+            // Counted after skipped parts, so numbering has no gaps.
+            index: slides.len(),
             title: title.trim().to_string(),
             background: bg,
             shapes: out,
@@ -766,14 +799,20 @@ pub fn read_media<R: Read + Seek>(reader: R, name: &str) -> Result<Vec<u8>, Stri
         return Err("Only pictures inside the deck can be read.".into());
     }
     let mut zip = zip::ZipArchive::new(reader).map_err(|e| e.to_string())?;
-    let mut f = zip
+    let f = zip
         .by_name(name)
         .map_err(|_| format!("{name} isn't in the deck."))?;
+    let too_large = || "That picture is too large to show.".to_string();
     if f.size() > MAX_PART {
-        return Err("That picture is too large to show.".into());
+        return Err(too_large());
     }
-    let mut buf = Vec::with_capacity(f.size() as usize);
-    f.read_to_end(&mut buf).map_err(|e| e.to_string())?;
+    let mut buf = Vec::new();
+    f.take(MAX_PART + 1)
+        .read_to_end(&mut buf)
+        .map_err(|e| e.to_string())?;
+    if buf.len() as u64 > MAX_PART {
+        return Err(too_large());
+    }
     Ok(buf)
 }
 

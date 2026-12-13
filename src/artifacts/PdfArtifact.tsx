@@ -29,6 +29,8 @@ type Zoom = "width" | "page" | number;
 const STEPS = [0.5, 0.67, 0.8, 1, 1.25, 1.5, 2, 3];
 const GAP = 16;
 const THUMB_W = 96;
+/** Pages measured after opening; later ones keep the first page's size. */
+const MEASURED_PAGES = 1000;
 
 interface Hit {
   page: number;
@@ -62,20 +64,32 @@ export default function PdfArtifact({ artifact, active }: BodyProps) {
         setBytes(data.byteLength);
         task = lib.getDocument({ data: new Uint8Array(data), enableXfa: false });
         doc = await task.promise;
-        const all = await Promise.all(
-          Array.from({ length: doc.numPages }, (_, i) =>
-            doc!.getPage(i + 1).then((p) => {
-              const v = p.getViewport({ scale: 1 });
-              return { w: v.width, h: v.height };
-            }),
-          ),
-        );
+        const sizeOf = async (n: number) => {
+          const v = (await doc!.getPage(n)).getViewport({ scale: 1 });
+          return { w: v.width, h: v.height };
+        };
+        // Only the first page is measured before showing: every page starts at its size,
+        // and the rest are measured afterwards in small batches (a 5,000-page PDF would
+        // otherwise load every page up front).
+        const first = await sizeOf(1);
         const meta = await doc.getMetadata().catch(() => null);
         if (!alive) return;
         const t = (meta?.info as { Title?: string } | undefined)?.Title?.trim();
         setTitle(t && !/^untitled$/i.test(t) ? t : null);
-        setSizes(all);
+        setSizes(Array.from({ length: doc.numPages }, () => first));
         setPdf({ lib, doc });
+        const last = Math.min(doc.numPages, MEASURED_PAGES);
+        for (let from = 2; from <= last && alive; from += 25) {
+          const batch = await Promise.all(
+            Array.from({ length: Math.min(25, last - from + 1) }, (_, i) => sizeOf(from + i).catch(() => first)),
+          );
+          if (!alive) return;
+          setSizes((old) => {
+            const next = [...old];
+            batch.forEach((sz, i) => (next[from - 1 + i] = sz));
+            return next;
+          });
+        }
       } catch (e) {
         if (alive) setError(e instanceof Error ? e.message : String(e));
       }

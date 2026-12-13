@@ -183,3 +183,17 @@ fn relative_targets_resolve_against_the_part() {
         "ppt/media/b.png"
     );
 }
+
+#[test]
+fn deep_or_huge_xml_is_refused_instead_of_overflowing_the_stack() {
+    let nested = |depth: usize| format!("{}{}", "<a>".repeat(depth), "</a>".repeat(depth));
+    // Real slides nest a few dozen levels; that still parses.
+    let ok = parse_xml(&nested(MAX_DEPTH)).unwrap();
+    assert_eq!(ok.find("a").map(|n| n.name.as_str()), Some("a"));
+    // A hostile part nested far deeper is refused (it would otherwise overflow the stack
+    // in `find` and in the tree's drop).
+    let err = parse_xml(&nested(200_000)).unwrap_err();
+    assert!(err.contains("nested too deeply"), "{err}");
+    let flat = format!("<r>{}</r>", "<a/>".repeat(MAX_NODES + 1));
+    assert!(parse_xml(&flat).unwrap_err().contains("too many elements"));
+}
