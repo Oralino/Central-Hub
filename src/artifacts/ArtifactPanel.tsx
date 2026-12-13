@@ -1,4 +1,4 @@
-// Artifacts panel (T-064): the right-hand column that shows what the agent made or changed.
+﻿// Artifacts panel (T-064): the right-hand column that shows what the agent made or changed.
 // Tabs along the top, the active tab's tools on the right (copy, download, open in the
 // Windows app, full screen, close). This file and each body are lazy chunks: App loads the
 // panel only once something is opened, and a body's code (CodeMirror for files) loads only
@@ -14,8 +14,9 @@ import {
   type KeyboardEvent,
   type PointerEvent,
 } from "react";
-import { Button, TabStrip, useToast, type IconName } from "../ui";
+import { Button, TabStrip, useToast } from "../ui";
 import { api } from "./client";
+import { KIND_ICON } from "./kinds";
 import {
   closeAllArtifacts,
   closeArtifact,
@@ -44,45 +45,40 @@ const BODIES: Record<ArtifactKind, ComponentType<BodyProps>> = {
   browser: lazy(() => import("./BrowserArtifact")),
 };
 
-const KIND_ICON: Record<ArtifactKind, IconName> = {
-  code: "code",
-  diff: "diff",
-  tree: "folder",
-  terminal: "terminal",
-  git: "branch",
-  component: "eye",
-  browser: "globe",
-};
-
-export default function ArtifactPanel({
-  width,
-  onWidth,
-  overlay = false,
-  hidden = false,
+/**
+ * The toolbar (copy, download, open, full screen, close) and the bodies of the artifacts in `ids`.
+ * Every body stays mounted, only the front one shown, so unsaved edits survive switching tabs.
+ * Used inside the side panel (one tab per artifact) and inside the Jobs drawer below.
+ */
+export function ArtifactHost({
+  ids,
+  activeId,
+  visible = true,
+  onClose,
 }: {
-  width: number;
-  onWidth: (w: number) => void;
-  /** A drawer over the screen's right side (Jobs) instead of a grid column (Chat). */
-  overlay?: boolean;
-  /** Kept mounted but out of sight on screens without the panel, so unsaved edits and
-   * running terminal commands survive switching screens. */
-  hidden?: boolean;
+  ids: string[];
+  activeId: string | null;
+  visible?: boolean;
+  /** Close button of the toolbar: the whole panel in the drawer, the one tab in the side panel. */
+  onClose: () => void;
 }) {
-  const { open, activeId, fullscreen } = useArtifacts();
+  const { open, fullscreen } = useArtifacts();
   const toast = useToast();
-  const active = open.find((a) => a.id === activeId) ?? null;
+  const mine = open.filter((a) => ids.includes(a.id));
+  const active = mine.find((a) => a.id === activeId) ?? null;
   // Re-render only when what the header buttons can do changes; read the export at click time.
   useSyncExternalStore(subscribeExports, () => exportKey(activeId));
   const exp = getExport(activeId);
+  const full = fullscreen && visible && !!active;
 
   useEffect(() => {
-    if (!fullscreen || hidden) return;
+    if (!full) return;
     const onKey = (e: globalThis.KeyboardEvent) => {
       if (e.key === "Escape" && !e.defaultPrevented) setFullscreen(false);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [fullscreen, hidden]);
+  }, [full]);
 
   const copy = useCallback(async () => {
     const text = getExport(activeId)?.text?.();
@@ -117,27 +113,95 @@ export default function ArtifactPanel({
     }
   }, [active, activeId, toast]);
 
-  if (!open.length) return null;
+  if (!mine.length) return null;
   const canText = !!exp?.text;
   const canOpen = !!exp?.openPath || !!exp?.openFolder;
 
   return (
+    <div
+      hidden={!visible}
+      className={`min-h-0 min-w-0 flex-1 flex-col bg-bg ${visible ? (full ? "fixed inset-0 z-40 flex" : "flex") : "hidden"}`}
+    >
+      {/* The browser has its own toolbar. */}
+      <div
+        hidden={active?.spec.kind === "browser"}
+        className="flex h-11 shrink-0 items-center justify-end gap-0.5 border-b border-line px-2"
+      >
+        <span className="mr-auto truncate pl-2 text-[12px] text-text-muted" title={active?.spec.root}>
+          {active?.spec.root}
+        </span>
+        <Button
+          variant="ghost"
+          size="sm"
+          iconOnly
+          icon="copy"
+          aria-label="Copy"
+          title="Copy"
+          disabled={!canText}
+          onClick={copy}
+        />
+        <Button
+          variant="ghost"
+          size="sm"
+          iconOnly
+          icon="download"
+          aria-label="Download"
+          title="Download"
+          disabled={!canText}
+          onClick={download}
+        />
+        <Button
+          variant="ghost"
+          size="sm"
+          iconOnly
+          icon="external"
+          aria-label="Open in the Windows app"
+          title="Open in the Windows app"
+          disabled={!canOpen}
+          onClick={openExternal}
+        />
+        <Button
+          variant="ghost"
+          size="sm"
+          iconOnly
+          icon={fullscreen ? "minimize" : "maximize"}
+          aria-label={fullscreen ? "Exit full screen" : "Full screen"}
+          title={fullscreen ? "Exit full screen (Esc)" : "Full screen"}
+          onClick={() => setFullscreen(!fullscreen)}
+        />
+        <Button variant="ghost" size="sm" iconOnly icon="x" aria-label="Close" title="Close" onClick={onClose} />
+      </div>
+      {mine.map((a) => {
+        const Body = BODIES[a.spec.kind];
+        const on = a.id === activeId;
+        return (
+          <div key={a.id} role="tabpanel" aria-label={a.title} hidden={!on} className="flex min-h-0 flex-1 flex-col">
+            <Suspense
+              fallback={
+                <div className="flex flex-1 items-center justify-center text-[12px] text-text-muted">Loading…</div>
+              }
+            >
+              <Body artifact={a} active={on && visible} />
+            </Suspense>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/** The drawer over the Jobs screen's right side, where there is no side panel (T-064). */
+export default function ArtifactPanel({ width, onWidth }: { width: number; onWidth: (w: number) => void }) {
+  const { open, activeId, fullscreen } = useArtifacts();
+  if (!open.length) return null;
+  return (
     <aside
       data-area="artifacts"
       aria-label="Artifacts"
-      style={overlay && !fullscreen ? { width } : undefined}
-      hidden={hidden}
-      className={`min-h-0 min-w-0 flex-col border-l border-line bg-bg ${
-        hidden
-          ? "hidden"
-          : fullscreen
-            ? "fixed inset-0 z-40 flex border-l-0"
-            : overlay
-              ? "fixed inset-y-0 right-0 z-30 flex shadow-overlay"
-              : "relative col-start-3 row-start-1 flex"
-      }`}
+      style={fullscreen ? undefined : { width }}
+      className="fixed inset-y-0 right-0 z-30 flex min-h-0 min-w-0 flex-col border-l border-line bg-bg shadow-overlay"
     >
-      {!fullscreen && <PanelResizer width={width} onWidth={onWidth} />}
+      <PanelResizer width={width} onWidth={onWidth} />
       <div className="flex h-11 shrink-0 items-stretch border-b border-line">
         <TabStrip
           aria-label="Open artifacts"
@@ -152,72 +216,8 @@ export default function ArtifactPanel({
           onSelect={setActiveArtifact}
           onClose={closeArtifact}
         />
-        <div className="flex shrink-0 items-center gap-0.5 border-l border-line px-2">
-          <Button
-            variant="ghost"
-            size="sm"
-            iconOnly
-            icon="copy"
-            aria-label="Copy"
-            title="Copy"
-            disabled={!canText}
-            onClick={copy}
-          />
-          <Button
-            variant="ghost"
-            size="sm"
-            iconOnly
-            icon="download"
-            aria-label="Download"
-            title="Download"
-            disabled={!canText}
-            onClick={download}
-          />
-          <Button
-            variant="ghost"
-            size="sm"
-            iconOnly
-            icon="external"
-            aria-label="Open in the Windows app"
-            title="Open in the Windows app"
-            disabled={!canOpen}
-            onClick={openExternal}
-          />
-          <Button
-            variant="ghost"
-            size="sm"
-            iconOnly
-            icon={fullscreen ? "minimize" : "maximize"}
-            aria-label={fullscreen ? "Exit full screen" : "Full screen"}
-            title={fullscreen ? "Exit full screen (Esc)" : "Full screen"}
-            onClick={() => setFullscreen(!fullscreen)}
-          />
-          <Button
-            variant="ghost"
-            size="sm"
-            iconOnly
-            icon="x"
-            aria-label="Close all artifacts"
-            title="Close all artifacts"
-            onClick={closeAllArtifacts}
-          />
-        </div>
       </div>
-      {open.map((a) => {
-        const Body = BODIES[a.spec.kind];
-        const on = a.id === activeId;
-        return (
-          <div key={a.id} role="tabpanel" aria-label={a.title} hidden={!on} className="flex min-h-0 flex-1 flex-col">
-            <Suspense
-              fallback={
-                <div className="flex flex-1 items-center justify-center text-[12px] text-text-muted">Loading…</div>
-              }
-            >
-              <Body artifact={a} active={on && !hidden} />
-            </Suspense>
-          </div>
-        );
-      })}
+      <ArtifactHost ids={open.map((a) => a.id)} activeId={activeId} onClose={closeAllArtifacts} />
     </aside>
   );
 }
