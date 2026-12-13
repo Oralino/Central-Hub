@@ -39,6 +39,7 @@ tempfile = "3"
 
 # Same versions Tauri already uses (see Cargo.lock); for the WebView2 memory target (T-006).
 [target.'cfg(windows)'.dependencies]
+tauri-winrt-notification = "0.8.1"
 webview2-com = "0.39"
 # IStream for page screenshots (T-065); same version as webview2-com uses.
 windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Com", "Win32_System_Com_StructuredStorage"] }

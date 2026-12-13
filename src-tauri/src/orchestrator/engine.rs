@@ -9,12 +9,13 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+use super::blocked::{BlockBook, Changes};
 use super::driver::{OrchestratorContext, OrchestratorLauncher, run_orchestrator_driver};
 use super::history::JobHistory;
 use super::mcp::WorkerMcpGuard;
 use super::model::{
-    AgentState, AgentStatus, Job, JobEvent, JobStatus, StartJobRequest, Task, TaskStatus,
-    WorkerSpec, now_secs,
+    AgentState, AgentStatus, BlockKind, Job, JobEvent, JobStatus, StartJobRequest, Task,
+    TaskStatus, WorkerSpec, now_secs,
 };
 use super::tools::{AssignTaskInput, FinishJobInput, MergeTaskInput, ReviewResultInput};
 use crate::chats::claude::shorten;
@@ -27,6 +28,11 @@ use crate::workspace::{DEFAULT_MAX_DIFF_BYTES, JobWorkspace, MergeOutcome};
 
 /// Event callback used to stream `JobEvent`s to the Tauri frontend or test collectors.
 pub type EventSink = Arc<dyn Fn(JobEvent) + Send + Sync>;
+
+/// Called with the job's snapshot and its new status each time a `JobUpdated` event is sent,
+/// so the notification layer can tell the owner (T-090). Installed by lib.rs; none in tests
+/// by default.
+pub type StatusHook = Arc<dyn Fn(&Job, JobStatus) + Send + Sync>;
 
 /// Context provided when dispatching one worker run inside an isolated worktree.
 #[derive(Clone)]
@@ -140,6 +146,10 @@ struct JobHandle {
     history: Arc<JobHistory>,
     /// Held while a snapshot is taken and written, so saves land in order (T-043).
     save_lock: Mutex<()>,
+    /// What the job needs from the owner and where it goes back to (T-090). Locked only while
+    /// `job` is held.
+    block: Mutex<BlockBook>,
+    status_hook: Option<StatusHook>,
 }
 
 impl JobHandle {
@@ -150,10 +160,47 @@ impl JobHandle {
                 | JobEvent::TaskUpdated { .. }
                 | JobEvent::AgentUpdated { .. }
         );
+        let status = match &event {
+            JobEvent::JobUpdated { status, .. } => Some(*status),
+            _ => None,
+        };
         (self.sink)(event);
         if changed {
             self.save();
         }
+        if let (Some(status), Some(hook)) = (status, &self.status_hook) {
+            let snapshot = self.job.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            hook(&snapshot, status);
+        }
+    }
+
+    /// Runs one change of the job's blocked state under the job lock, then sends what
+    /// changed: the task, then the job.
+    fn change_block(
+        &self,
+        change: impl FnOnce(&mut Job, &mut BlockBook, u64) -> Result<Changes, String>,
+    ) -> Result<(), String> {
+        let (job_id, changes, job_event) = {
+            let mut job = self.job.lock().unwrap_or_else(|e| e.into_inner());
+            let mut book = self.block.lock().unwrap_or_else(|e| e.into_inner());
+            let changes = change(&mut job, &mut book, now_secs())?;
+            let event = changes.job.then(|| job_updated(&job));
+            (job.id.clone(), changes, event)
+        };
+        if let Some(task) = changes.task {
+            self.emit(JobEvent::TaskUpdated { job_id, task });
+        }
+        if let Some(event) = job_event {
+            self.emit(event);
+        }
+        Ok(())
+    }
+
+    /// After a task's status was set directly: drops a stale block and re-evaluates the job.
+    /// Returns the `JobUpdated` event to send once the job lock is released, if it changed.
+    fn settle_job(&self, job: &mut Job) -> Option<JobEvent> {
+        let mut book = self.block.lock().unwrap_or_else(|e| e.into_inner());
+        book.settle(job, now_secs()).then(|| job_updated(job))
     }
 
     /// Writes the job's current snapshot to the job history. Never fails the job.
@@ -211,6 +258,19 @@ struct OrchestratorInner {
     orchestrator_launcher: Mutex<Option<Arc<dyn OrchestratorLauncher>>>,
     next_job: AtomicU64,
     usage_hook: Mutex<Option<UsageHook>>,
+    status_hook: Mutex<Option<StatusHook>>,
+}
+
+/// The `JobUpdated` event for the job's current state.
+fn job_updated(job: &Job) -> JobEvent {
+    JobEvent::JobUpdated {
+        job_id: job.id.clone(),
+        status: job.status,
+        job_branch: job.job_branch.clone(),
+        summary: job.summary.clone(),
+        error: job.error.clone(),
+        blocked: job.blocked.clone(),
+    }
 }
 
 /// One usage delta from a worker, handed to the `UsageHook`.
@@ -261,8 +321,18 @@ impl OrchestratorState {
                 orchestrator_launcher: Mutex::new(None),
                 next_job: AtomicU64::new(1),
                 usage_hook: Mutex::new(None),
+                status_hook: Mutex::new(None),
             }),
         }
+    }
+
+    /// Installs the hook told about every job status event (lib.rs setup, T-090).
+    pub fn set_status_hook(&self, hook: StatusHook) {
+        *self
+            .inner
+            .status_hook
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(hook);
     }
 
     pub fn set_orchestrator_launcher(&self, launcher: Arc<dyn OrchestratorLauncher>) {
@@ -431,6 +501,7 @@ impl OrchestratorState {
             summary: None,
             error: None,
             chat_id: request.chat_id,
+            blocked: None,
             created_at: now,
             updated_at: now,
         };
@@ -450,6 +521,13 @@ impl OrchestratorState {
             sink,
             history: Arc::clone(&self.inner.history),
             save_lock: Mutex::new(()),
+            block: Mutex::new(BlockBook::default()),
+            status_hook: self
+                .inner
+                .status_hook
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone(),
         });
         {
             let weak_handle = Arc::downgrade(&handle);
@@ -478,6 +556,7 @@ impl OrchestratorState {
             job_branch,
             summary: None,
             error: None,
+            blocked: None,
         });
 
         if request.auto_run.unwrap_or(true) {
@@ -589,15 +668,128 @@ impl OrchestratorState {
         jobs
     }
 
-    /// Number of build jobs currently in the `Running` state.
-    /// Used by `updater::get_active_work_counts` to warn before restarting for an update (T-054).
+    /// Number of build jobs currently `Running` or `Blocked` (a blocked job's workers are
+    /// still alive). Used by `updater::get_active_work_counts` to warn before restarting for
+    /// an update (T-054).
     pub fn active_job_count(&self) -> usize {
         let map = self.inner.jobs.lock().unwrap_or_else(|e| e.into_inner());
         map.values()
             .filter(|h| {
-                h.job.lock().unwrap_or_else(|e| e.into_inner()).status == JobStatus::Running
+                matches!(
+                    h.job.lock().unwrap_or_else(|e| e.into_inner()).status,
+                    JobStatus::Running | JobStatus::Blocked
+                )
             })
             .count()
+    }
+
+    /// Marks a task (or the job itself, with `task_id: None`) as waiting for the owner.
+    /// The job is blocked too, with the oldest reason of everything it waits for. Setting
+    /// the same block again changes nothing; a finished job or task is never blocked.
+    /// Used by the approval broker, `report_blocked` and the review-round cap.
+    pub fn set_blocked(
+        &self,
+        job_id: &str,
+        task_id: Option<&str>,
+        kind: BlockKind,
+        reason: &str,
+    ) -> Result<(), String> {
+        self.get_handle(job_id)?
+            .change_block(|job, book, now| book.set(job, task_id, kind, reason, now))
+    }
+
+    /// Lifts the block set by `set_blocked` and puts the task and job back to where they were
+    /// (a job that was pending or running goes back to running). Does nothing when nothing is
+    /// blocked or the job is not live.
+    pub fn clear_blocked(&self, job_id: &str, task_id: Option<&str>) -> Result<(), String> {
+        let Ok(handle) = self.get_handle(job_id) else {
+            return Ok(());
+        };
+        handle.change_block(|job, book, now| Ok(book.clear(job, task_id, now)))
+    }
+
+    /// Hub tool `report_blocked`: the orchestrator cannot get past a failure and the owner has
+    /// to decide. Blocks the task (kind `Stuck`) and with it the job; the block ends when the
+    /// task changes status, the job finishes or the owner cancels it.
+    pub fn report_blocked(
+        &self,
+        job_id: &str,
+        task_id: &str,
+        reason: &str,
+    ) -> Result<Value, String> {
+        let reason = reason.trim();
+        if reason.is_empty() {
+            return Err("report_blocked requires a reason".into());
+        }
+        let handle = self.get_handle(job_id)?;
+        handle.change_block(|job, book, now| {
+            book.set(job, Some(task_id), BlockKind::Stuck, reason, now)
+        })?;
+        handle.emit(JobEvent::HubToolCalled {
+            job_id: job_id.to_string(),
+            tool: "report_blocked".into(),
+            summary: format!("Blocked {task_id}: {}", shorten(reason, 100)),
+        });
+        let job = handle.job.lock().unwrap_or_else(|e| e.into_inner());
+        let blocked = job
+            .tasks
+            .iter()
+            .find(|t| t.id == task_id)
+            .is_some_and(|t| t.status == TaskStatus::Blocked);
+        Ok(json!({
+            "taskId": task_id,
+            "blocked": blocked,
+            "note": "The owner has been told and the task is blocked. Do not retry it or work around the failure; leave it and stop, or carry on with tasks that do not depend on it.",
+        }))
+    }
+
+    /// A build-job worker's approval request waits: its task and the job are blocked (T-090).
+    pub fn approval_requested(
+        &self,
+        job_id: &str,
+        task_id: &str,
+        request_id: &str,
+        reason: &str,
+    ) -> Result<(), String> {
+        self.get_handle(job_id)?.change_block(|job, book, now| {
+            book.approval_requested(job, task_id, request_id, reason, now)
+        })
+    }
+
+    /// A worker's approval request ended (answered, timed out or cancelled).
+    pub fn approval_resolved(&self, job_id: &str, task_id: &str, request_id: &str) {
+        if let Ok(handle) = self.get_handle(job_id) {
+            let _ = handle.change_block(|job, book, now| {
+                Ok(book.approval_resolved(job, task_id, request_id, now))
+            });
+        }
+    }
+
+    /// Cancels a job that was blocked when the hub closed (T-090): its agents are gone, so
+    /// there is nothing to stop; the record just becomes `Cancelled` and its block is lifted.
+    fn cancel_saved_blocked(&self, job_id: &str) -> Option<Job> {
+        let mut saved = self.inner.saved.lock().unwrap_or_else(|e| e.into_inner());
+        let job = saved.iter_mut().find(|j| j.id == job_id)?;
+        if job.status != JobStatus::Blocked {
+            return None;
+        }
+        let now = now_secs();
+        for task in &mut job.tasks {
+            if task.status == TaskStatus::Blocked {
+                task.status = TaskStatus::Failed;
+                task.summary = Some("Cancelled".into());
+                task.blocked = None;
+                task.updated_at = now;
+            }
+        }
+        job.status = JobStatus::Cancelled;
+        job.error = Some("Cancelled by user".into());
+        job.blocked = None;
+        job.updated_at = now;
+        if let Err(e) = self.inner.history.save(job) {
+            eprintln!("[jobs] couldn't save job {}: {e}", job.id);
+        }
+        Some(job.clone())
     }
 
     pub fn is_job_terminal(&self, job_id: &str) -> bool {
@@ -777,6 +969,7 @@ impl OrchestratorState {
                 review_note: None,
                 merged_commit: None,
                 usage: Usage::default(),
+                blocked: None,
                 created_at: now,
                 updated_at: now,
             };
@@ -1072,11 +1265,16 @@ impl OrchestratorState {
                     .iter()
                     .find(|t| t.id == task_id)
                     .ok_or_else(|| format!("task '{task_id}' not found"))?;
-                if !matches!(task.status, TaskStatus::Queued | TaskStatus::Running) {
-                    Some(task.clone())
-                } else {
-                    None
-                }
+                // A task held by an approval is still working: the owner's answer lets it go on.
+                let waiting = match task.status {
+                    TaskStatus::Queued | TaskStatus::Running => true,
+                    TaskStatus::Blocked => task
+                        .blocked
+                        .as_ref()
+                        .is_some_and(|b| b.kind == BlockKind::Approval),
+                    _ => false,
+                };
+                if !waiting { Some(task.clone()) } else { None }
             };
             if let Some(task) = done_task {
                 handle.emit(JobEvent::HubToolCalled {
@@ -1148,7 +1346,7 @@ impl OrchestratorState {
                 .map_err(|e| e.to_string())?
         };
 
-        let updated_task = {
+        let (updated_task, job_event) = {
             let mut job = handle.job.lock().unwrap_or_else(|e| e.into_inner());
             let task = job
                 .tasks
@@ -1164,7 +1362,15 @@ impl OrchestratorState {
             task.updated_at = now_secs();
             let snap = task.clone();
             job.updated_at = snap.updated_at;
-            snap
+            // Rejecting a task that was blocked ends its block.
+            let job_event = handle.settle_job(&mut job);
+            let snap = job
+                .tasks
+                .iter()
+                .find(|t| t.id == input.task_id)
+                .cloned()
+                .unwrap_or(snap);
+            (snap, job_event)
         };
 
         handle.emit(JobEvent::HubToolCalled {
@@ -1180,6 +1386,9 @@ impl OrchestratorState {
             job_id: job_id.to_string(),
             task: updated_task.clone(),
         });
+        if let Some(event) = job_event {
+            handle.emit(event);
+        }
 
         Ok(json!({
             "task": updated_task,
@@ -1296,6 +1505,7 @@ impl OrchestratorState {
                 return Err("job is being cancelled".into());
             }
             job.status = final_status;
+            job.blocked = None;
             job.summary = Some(input.summary.clone());
             if final_status == JobStatus::Failed && job.error.is_none() {
                 job.error = Some(input.summary.clone());
@@ -1351,6 +1561,7 @@ impl OrchestratorState {
             job_branch: job_snap.job_branch.clone(),
             summary: job_snap.summary.clone(),
             error: job_snap.error.clone(),
+            blocked: None,
         });
 
         Ok(job_snap)
@@ -1419,7 +1630,11 @@ impl OrchestratorState {
     /// Cancels the job like `cancel_job`, recording `reason` as its error (used when a cost
     /// or token limit stops it).
     pub fn stop_job(&self, job_id: &str, reason: &str) -> Result<Job, String> {
-        let handle = self.get_handle(job_id)?;
+        let handle = match self.get_handle(job_id) {
+            Ok(handle) => handle,
+            // A job that was blocked when the hub closed has no live workers (T-090).
+            Err(not_live) => return self.cancel_saved_blocked(job_id).ok_or(not_live),
+        };
         {
             let job = handle.job.lock().unwrap_or_else(|e| e.into_inner());
             if job.status.is_terminal() {
@@ -1455,9 +1670,13 @@ impl OrchestratorState {
             let now = now_secs();
             let mut tasks_out = Vec::new();
             for task in &mut job.tasks {
-                if matches!(task.status, TaskStatus::Queued | TaskStatus::Running) {
+                if matches!(
+                    task.status,
+                    TaskStatus::Queued | TaskStatus::Running | TaskStatus::Blocked
+                ) {
                     task.status = TaskStatus::Failed;
                     task.summary = Some("Cancelled".into());
+                    task.blocked = None;
                     task.updated_at = now;
                     tasks_out.push(task.clone());
                 }
@@ -1471,6 +1690,7 @@ impl OrchestratorState {
                 }
             }
             job.status = JobStatus::Cancelled;
+            job.blocked = None;
             job.error = Some(reason.to_string());
             job.updated_at = now;
             (job.clone(), tasks_out, agents_out)
@@ -1494,6 +1714,7 @@ impl OrchestratorState {
             job_branch: job_snap.job_branch.clone(),
             summary: job_snap.summary.clone(),
             error: job_snap.error.clone(),
+            blocked: None,
         });
 
         Ok(job_snap)
@@ -1583,11 +1804,12 @@ fn mark_task_review(
     agent_id: &str,
     response: String,
 ) {
-    let (task_snap, agent_snap) = {
+    let (task_snap, agent_snap, job_event) = {
         let mut job = handle.job.lock().unwrap_or_else(|e| e.into_inner());
         let now = now_secs();
         let task_snap = job.tasks.iter_mut().find(|t| t.id == task_id).map(|t| {
             t.status = TaskStatus::Review;
+            t.blocked = None;
             t.summary = Some(response);
             t.updated_at = now;
             t.clone()
@@ -1598,7 +1820,9 @@ fn mark_task_review(
             a.clone()
         });
         job.updated_at = now;
-        (task_snap, agent_snap)
+        // The worker is done, so whatever blocked its task is over.
+        let job_event = handle.settle_job(&mut job);
+        (task_snap, agent_snap, job_event)
     };
     if let Some(task) = task_snap {
         handle.emit(JobEvent::TaskUpdated {
@@ -1611,6 +1835,9 @@ fn mark_task_review(
             job_id: job_id.to_string(),
             agent,
         });
+    }
+    if let Some(event) = job_event {
+        handle.emit(event);
     }
 }
 
@@ -1622,11 +1849,12 @@ fn mark_task_failed(
     reason: String,
     agent_status: AgentStatus,
 ) {
-    let (task_snap, agent_snap) = {
+    let (task_snap, agent_snap, job_event) = {
         let mut job = handle.job.lock().unwrap_or_else(|e| e.into_inner());
         let now = now_secs();
         let task_snap = job.tasks.iter_mut().find(|t| t.id == task_id).map(|t| {
             t.status = TaskStatus::Failed;
+            t.blocked = None;
             t.summary = Some(reason);
             t.updated_at = now;
             t.clone()
@@ -1637,7 +1865,8 @@ fn mark_task_failed(
             a.clone()
         });
         job.updated_at = now;
-        (task_snap, agent_snap)
+        let job_event = handle.settle_job(&mut job);
+        (task_snap, agent_snap, job_event)
     };
     if let Some(task) = task_snap {
         handle.emit(JobEvent::TaskUpdated {
@@ -1650,6 +1879,9 @@ fn mark_task_failed(
             job_id: job_id.to_string(),
             agent,
         });
+    }
+    if let Some(event) = job_event {
+        handle.emit(event);
     }
 }
 

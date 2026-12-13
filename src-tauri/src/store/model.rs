@@ -142,6 +142,29 @@ impl Default for AutoCheckUpdates {
     }
 }
 
+/// Which Windows notifications the hub shows while its window is not focused (T-090).
+/// All on by default, also for a `settings.json` without the field or with only some of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct NotificationSettings {
+    /// A job or chat needs the owner (blocked, or waiting for an approval).
+    pub blocked: bool,
+    /// A job finished.
+    pub finished: bool,
+    /// A job failed.
+    pub failed: bool,
+}
+
+impl Default for NotificationSettings {
+    fn default() -> Self {
+        Self {
+            blocked: true,
+            finished: true,
+            failed: true,
+        }
+    }
+}
+
 /// Application-wide settings persisted in `settings.json`.
 ///
 /// Cost and token limits default to `None` (no limit, matching owner decision).
@@ -201,6 +224,9 @@ pub struct AppSettings {
     /// Minutes before an unanswered "Ask every time" request is denied; `null` is never (T-065).
     #[serde(default)]
     pub approval_timeout_minutes: ApprovalTimeoutMinutes,
+    /// Which toasts to show while the window is not focused (T-090).
+    #[serde(default)]
+    pub notifications: NotificationSettings,
 }
 
 pub const MAX_CUSTOM_THEMES: usize = 20;

@@ -11,6 +11,7 @@ pub mod claude_web;
 pub mod extensions;
 pub mod harness;
 mod memory;
+pub mod notify;
 pub mod orchestrator;
 pub mod providers;
 pub mod ram;
@@ -59,14 +60,38 @@ pub fn run() {
             }
             // Hidden pages are suspended, then discarded, so they stop costing memory (T-079).
             browser::start_memory_rules(app.handle().clone());
+            // Windows toasts (T-090): shown only for what needs the owner, finished or failed
+            // jobs, while the hub window is not the focused one.
+            let notifier = std::sync::Arc::new(notify::Notifier::new(
+                std::sync::Arc::new(notify::WindowsToasts::new(app.handle().clone())),
+                {
+                    let handle = app.handle().clone();
+                    std::sync::Arc::new(move || {
+                        handle
+                            .state::<store::StoreState>()
+                            .get_settings()
+                            .notifications
+                    })
+                },
+                {
+                    let handle = app.handle().clone();
+                    std::sync::Arc::new(move || notify::window_focused(&handle))
+                },
+            ));
             // "Ask every time" approvals (T-065): requests go to the UI as events; the
-            // timeout is read from Settings for each request.
+            // timeout is read from Settings for each request. A build-job worker's request
+            // also blocks its task and job while it waits (T-090).
             let approvals = {
                 use tauri::Emitter;
                 let emitter = app.handle().clone();
                 let settings = app.handle().clone();
+                let broker_notifier = std::sync::Arc::clone(&notifier);
                 let broker = approvals::Broker::new(
                     std::sync::Arc::new(move |event| {
+                        if let Some(jobs) = emitter.try_state::<orchestrator::OrchestratorState>() {
+                            orchestrator::blocked::sync_with_approval(&jobs, &event);
+                        }
+                        broker_notifier.broker_event(&event);
                         let _ = match event {
                             approvals::BrokerEvent::Requested(request) => {
                                 emitter.emit("approval-requested", request)
@@ -147,6 +172,10 @@ pub fn run() {
                         delta: u.delta,
                     },
                 )
+            }));
+            // A job turning blocked, finished or failed may deserve a toast (T-090).
+            jobs.set_status_hook(std::sync::Arc::new(move |job, status| {
+                notifier.job_status(job, status);
             }));
             app.manage(jobs);
             app.manage(updater::UpdaterState::new(
@@ -259,6 +288,7 @@ pub fn run() {
             updater::install_update,
             approvals::list_approvals,
             approvals::answer_approval,
+            notify::needs_you_list,
         ])
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {

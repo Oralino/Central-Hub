@@ -1,5 +1,6 @@
 //! Hub tool definitions and handlers exposed to the orchestrator agent:
-//! `assign_task`, `wait_for_task`, `task_status`, `review_result`, `merge_task`, `finish_job`.
+//! `assign_task`, `wait_for_task`, `task_status`, `review_result`, `merge_task`,
+//! `report_blocked`, `finish_job`.
 
 use std::time::Duration;
 
@@ -18,7 +19,7 @@ pub struct HubToolDefinition {
     pub input_schema: Value,
 }
 
-/// Returns the six hub tool definitions offered to both MCP-backed and API-backed orchestrators.
+/// Returns the seven hub tool definitions offered to both MCP-backed and API-backed orchestrators.
 pub fn hub_tool_definitions() -> Vec<HubToolDefinition> {
     vec![
         HubToolDefinition {
@@ -93,6 +94,19 @@ pub fn hub_tool_definitions() -> Vec<HubToolDefinition> {
             }),
         },
         HubToolDefinition {
+            name: "report_blocked".into(),
+            description: "Tell the owner a task is stuck on a failure you cannot get past and they must decide. Marks the task and the job Blocked and notifies the owner. Use it instead of retrying the same thing again and again."
+                .into(),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "taskId": { "type": "string", "description": "The task that is stuck." },
+                    "reason": { "type": "string", "description": "One or two sentences for the owner: what failed and what decision is needed. No secrets." }
+                },
+                "required": ["taskId", "reason"]
+            }),
+        },
+        HubToolDefinition {
             name: "finish_job".into(),
             description: "Clean up all worker worktrees while keeping the reviewable job branch and finalize the job."
                 .into(),
@@ -161,6 +175,14 @@ pub struct MergeTaskInput {
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct ReportBlockedInput {
+    #[serde(alias = "task_id")]
+    pub task_id: String,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct FinishJobInput {
     pub summary: String,
     #[serde(default)]
@@ -203,6 +225,11 @@ pub fn execute_hub_tool(
                 .map_err(|e| format!("invalid merge_task args: {e}"))?;
             let outcome = state.merge_task(job_id, input)?;
             serde_json::to_value(outcome).map_err(|e| e.to_string())
+        }
+        "report_blocked" => {
+            let input: ReportBlockedInput = serde_json::from_value(args)
+                .map_err(|e| format!("invalid report_blocked args: {e}"))?;
+            state.report_blocked(job_id, &input.task_id, &input.reason)
         }
         "finish_job" => {
             let input: FinishJobInput = serde_json::from_value(args)
