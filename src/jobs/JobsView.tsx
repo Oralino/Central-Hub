@@ -1,7 +1,7 @@
 // Jobs screen (T-013 / T-014, redesigned in T-021 after mockups/03-jobs.png): the job list on
 // the left; on the right the chosen job's metrics, timeline, task board, agents and live log.
 // Live state comes from useJobFeed; this file owns selection, filters and the job actions.
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { Badge, Button, Callout, EmptyState, Icon, Segmented } from "../ui";
 import { ReviewTab } from "../review/ReviewTab";
 import { useNow } from "../lib/useNow";
@@ -17,6 +17,9 @@ import StartJobDialog, { type RosterPresetOption } from "./StartJobDialog";
 import { TaskBoard } from "./TaskBoard";
 import { publishJobLogs, publishJobs } from "./logStore";
 import { useJobFeed } from "./useJobFeed";
+
+// Loaded on first use, so xterm stays out of the main bundle (T-094).
+const TerminalsDock = lazy(() => import("./TerminalsDock").then((m) => ({ default: m.TerminalsDock })));
 
 export type { JobLimitConfig };
 
@@ -135,6 +138,12 @@ export default function JobsView({
       return next;
     });
   }
+
+  // A task returned by take over or hand back (T-094); the task_updated event says the same.
+  const replaceTask = (jobId: string, task: Task) =>
+    setJobs((prev) =>
+      prev.map((j) => (j.id === jobId ? { ...j, tasks: j.tasks.map((t) => (t.id === task.id ? task : t)) } : j)),
+    );
 
   const toggleAgentFilter = (agentId: string) => setFilterAgentId((prev) => (prev === agentId ? null : agentId));
 
@@ -284,6 +293,10 @@ export default function JobsView({
             />
           </section>
         </div>
+
+        <Suspense fallback={null}>
+          <TerminalsDock job={activeJob} logs={logs} onTaskChange={replaceTask} />
+        </Suspense>
       </div>
 
       {startJobDialog}

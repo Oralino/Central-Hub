@@ -165,13 +165,18 @@ export function shellId(artifactId: string): string {
   return `term-${h.toString(16).padStart(8, "0")}`;
 }
 
-function createEntry(id: string, cwd: string | null): Entry {
+/** An xterm with the hub's theme, font and addons (fit, web links). Shared with the Jobs Terminals dock (T-094). */
+export function newXterm(options: { cursorBlink?: boolean; disableStdin?: boolean } = {}): {
+  term: Terminal;
+  fit: FitAddon;
+} {
   const term = new Terminal({
     scrollback: SCROLLBACK_LINES,
     fontFamily: monoFont(),
     fontSize: 12,
     lineHeight: 1.55,
-    cursorBlink: true,
+    cursorBlink: options.cursorBlink ?? true,
+    disableStdin: options.disableStdin ?? false,
     allowProposedApi: false,
     theme: buildTheme(),
   });
@@ -183,6 +188,14 @@ function createEntry(id: string, cwd: string | null): Entry {
       void api.openExternal(uri);
     }),
   );
+  return { term, fit };
+}
+
+/** The mono font stack, for a terminal that measures its own cells. */
+export const terminalFont = monoFont;
+
+function createEntry(id: string, cwd: string | null): Entry {
+  const { term, fit } = newXterm();
   const el = document.createElement("div");
   el.style.width = "100%";
   el.style.height = "100%";

@@ -38,6 +38,9 @@ function run(id: string, sh: MockShell, command: string) {
       shells.delete(id);
       for (const l of exitListeners) l(id, 0);
       return;
+    case "ls":
+      emit(id, `${BLUE}src${RESET}  ${BLUE}tests${RESET}  Cargo.toml  README.md\r\n`);
+      break;
     case "colors":
       emit(
         id,
@@ -78,14 +81,12 @@ export async function terminalOpen(
   if (shells.has(id)) throw new Error("That terminal is already open.");
   const shell: MockShell = { line: "", cwd: cwd ?? "C:\\Users\\you", busy: false };
   shells.set(id, shell);
-  window.setTimeout(
-    () =>
-      emit(
-        id,
-        `${DIM}Mock shell for browser preview. Try: colors, flood, wide, unicode, busy, exit${RESET}\r\n${prompt(shell)}`,
-      ),
-    30,
-  );
+  // A Terminals dock shell (T-094) is the owner's shell in a held worker's worktree (the shell id
+  // is hashed by then, so the folder tells them apart).
+  const banner = shell.cwd.includes("\\hub\\job-")
+    ? `${DIM}Mock shell in a held worker's worktree. The worker is paused until you hand it back. Try: ls, colors, exit${RESET}`
+    : `${DIM}Mock shell for browser preview. Try: colors, flood, wide, unicode, busy, exit${RESET}`;
+  window.setTimeout(() => emit(id, `${banner}\r\n${prompt(shell)}`), 30);
   return { shell: "PowerShell", cwd: shell.cwd };
 }
 
