@@ -39,6 +39,7 @@ pub fn run() {
                 std::thread::spawn(move || providers::claude_cli::probe_default_tools(exe));
             }
             app.manage(chats::runs::ChatRuns::default());
+            app.manage(chats::workspace_info::WorkspaceBaselines::default());
             app.manage(extensions::ExtensionsState::new(
                 roots.clone(),
                 data_dir.clone(),
@@ -200,6 +201,8 @@ pub fn run() {
             chats::delete_chat,
             chats::runs::send_chat_message,
             chats::runs::cancel_chat_run,
+            chats::workspace_info::get_chat_changes,
+            chats::workspace_info::get_chat_environment,
             chats::runs::start_chat,
             chats::runs::list_models,
             chats::runs::get_chat_handoff,

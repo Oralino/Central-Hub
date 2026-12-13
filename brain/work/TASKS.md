@@ -7,6 +7,7 @@ Index of open and in-progress tickets. Closed ones: [DONE.md](DONE.md). Template
 - [T-043 Keep build jobs across restarts](tickets/in-progress/T-043-persist-jobs.md): PR #25
 - [T-044 Bring the status docs up to date](tickets/in-progress/T-044-docs-cleanup.md): PR #26
 - [T-065 "Ask every time" approvals for Claude CLI runs](tickets/in-progress/T-065-approval-dialog.md): broker, dialog, docked card, timeout setting; PR open on feat/T-065-approval-dialog
+- [T-083 Chat panel rows: Environment, Plan, Outputs, Changes and Steps](tickets/in-progress/T-083-chat-panel-rows.md): five read-only Disclosure rows below Context; overlaps T-072; PR open on feat/T-083-chat-panel-rows
 - [T-067 One browser tab: dev servers and agent-driven pages](tickets/in-progress/T-067-browser-artifact.md): merges the browser artifact with T-066 web artifacts; PR #51
 - [T-079 Memory rules for browser pages](tickets/in-progress/T-079-browser-memory-rules.md): suspend after 30 s hidden, discard after 10 min, at most three live pages
 - [T-076 Terminal: a real shell, keeping the agent's command list](tickets/in-progress/T-076-terminal-real-shell.md): ConPTY shell with xterm.js in the terminal artifact; branch feat/T-076-terminal
