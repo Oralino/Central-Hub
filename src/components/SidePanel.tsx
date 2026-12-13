@@ -63,8 +63,7 @@ export function SidePanel({
       data-area="side"
       hidden={closed}
       aria-label="Side panel"
-      style={mode === "overlay" ? { width: `min(${width}px, 100%)` } : undefined}
-      className={`relative flex min-h-0 min-w-0 flex-col border-l border-line-strong bg-bg ${mode === "overlay" ? "h-full shadow-overlay" : ""}`}
+      className={`relative flex min-h-0 min-w-0 flex-col border-l border-line-strong bg-bg ${mode === "overlay" ? "h-full w-full shadow-overlay" : ""}`}
     >
       {mode === "docked" && (
         <PanelResizer
@@ -151,7 +150,9 @@ export function SidePanel({
         onClick={onHide}
         className="absolute inset-0 bg-bg/60"
       />
-      <div className="relative flex h-full max-w-full">{panel}</div>
+      <div className="relative flex h-full max-w-full" style={{ width }}>
+        {panel}
+      </div>
     </div>
   );
 }
