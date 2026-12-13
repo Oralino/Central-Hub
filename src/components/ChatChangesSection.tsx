@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { ChangedFile, ChatRef } from "../chats/api";
 import { api } from "../chats/client";
-import { Disclosure } from "../ui";
+import { LedgerRow } from "../ui";
 import { ago, ItemsDialog, splitPath, type PanelItem } from "./chatPanelParts";
 import { useChatPanelData } from "./useChatPanelData";
 
@@ -63,19 +63,17 @@ export function ChatChangesSection({ chat }: { chat: ChatRef }) {
     );
   return (
     <>
-      <Disclosure
-        id="panel.changes"
-        title="Changes"
-        icon="diff"
-        summary={summary}
-        onActivate={total > 0 ? () => setOpen(true) : undefined}
-      >
-        <p className="text-[12px] text-text-muted">
-          {changes?.isRepo === false
-            ? "This folder is not a git repository, so there is nothing to compare."
-            : "Nothing has changed since the last commit in this chat."}
-        </p>
-      </Disclosure>
+      {total > 0 ? (
+        <LedgerRow icon="diff" label="Changes" value={summary} onClick={() => setOpen(true)} />
+      ) : (
+        <LedgerRow icon="diff" label="Changes" value={summary} storageKey="hub.ledger.panel.changes">
+          <p className="text-[12px] text-text-muted">
+            {changes?.isRepo === false
+              ? "This folder is not a git repository, so there is nothing to compare."
+              : "Nothing has changed since the last commit in this chat."}
+          </p>
+        </LedgerRow>
+      )}
       <ItemsDialog
         open={open}
         onClose={() => setOpen(false)}

@@ -1,6 +1,6 @@
 import type { ChatRef } from "../chats/api";
 import { api } from "../chats/client";
-import { Disclosure, Icon } from "../ui";
+import { Icon, LedgerRow } from "../ui";
 import { useChatPanelData } from "./useChatPanelData";
 
 /**
@@ -12,7 +12,7 @@ export function ChatEnvironmentRow({ chat }: { chat: ChatRef }) {
   if (!env || !env.folder) return null;
   const name = env.folder.split(/[\\/]/).filter(Boolean).pop() ?? env.folder;
   return (
-    <Disclosure id="panel.environment" title="Environment" icon="folder" summary={name}>
+    <LedgerRow icon="folder" label="Environment" value={name} storageKey="hub.ledger.panel.environment">
       <p className="truncate font-mono text-[12px] text-text-secondary" title={env.folder}>
         {env.folder}
       </p>
@@ -49,6 +49,6 @@ export function ChatEnvironmentRow({ chat }: { chat: ChatRef }) {
           ))}
         </ul>
       )}
-    </Disclosure>
+    </LedgerRow>
   );
 }

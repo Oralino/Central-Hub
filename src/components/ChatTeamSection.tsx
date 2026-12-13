@@ -2,7 +2,7 @@
 // line per agent. An agent line opens that agent's live log as a tab of the artifacts panel.
 import type { Job } from "../jobs/api";
 import { agentStatusDot, isOrchestratorAgent } from "../jobs/display";
-import { Button, Disclosure, Icon, ListRow, Meter, StatusDot } from "../ui";
+import { Button, Icon, LedgerRow, ListRow, Meter, StatusDot } from "../ui";
 
 export function ChatTeamSection({
   job,
@@ -16,18 +16,24 @@ export function ChatTeamSection({
 }) {
   if (!job) {
     return (
-      <Disclosure id="panel.team" title="Team" icon="roster" summary="Idle">
+      <LedgerRow icon="roster" label="Team" value="Idle" storageKey="hub.ledger.panel.team">
         <p className="text-[12px] text-text-tertiary">
           No job from this chat yet. Press Start build job and its team shows up here.
         </p>
-      </Disclosure>
+      </LedgerRow>
     );
   }
   const done = job.tasks.filter((t) => t.status === "done").length;
   // The lead first, then the workers in the order the job lists them.
   const agents = [...job.agents].sort((a, b) => Number(isOrchestratorAgent(b)) - Number(isOrchestratorAgent(a)));
   return (
-    <Disclosure id="panel.team" title="Team" icon="roster" summary={`${done} of ${job.tasks.length} tasks`} defaultOpen>
+    <LedgerRow
+      icon="roster"
+      label="Team"
+      value={`${done} of ${job.tasks.length} tasks`}
+      autoOpen
+      storageKey="hub.ledger.panel.team"
+    >
       <div className="flex flex-col gap-3">
         <div className="flex flex-col gap-2">
           <div className="flex items-baseline justify-between gap-2">
@@ -67,6 +73,6 @@ export function ChatTeamSection({
           </Button>
         </div>
       </div>
-    </Disclosure>
+    </LedgerRow>
   );
 }

@@ -1,6 +1,6 @@
-import type { ChatRef } from "../chats/api";
+import type { ChatRef, PlanTask } from "../chats/api";
 import { useLiveChat } from "../chats/liveRuns";
-import { Disclosure, Icon, Meter, Spinner, Tooltip } from "../ui";
+import { Icon, LedgerRow, Meter, Spinner, Tooltip } from "../ui";
 
 /** What a step's marker means, for its hover hint. */
 function hintFor(status: string, running: boolean): string {
@@ -15,23 +15,23 @@ function hintFor(status: string, running: boolean): string {
 
 /**
  * The chat's plan (T-083): the task list Claude Code keeps while it works, with each step ticked
- * off, from the live run. A chat opened from history starts without one. The row opens by itself
- * when a plan starts being worked on.
+ * off, from the live run, or the transcript's last list while it is unfinished (T-072). The row
+ * opens by itself when a plan starts being worked on.
  */
-export function ChatPlanSection({ chat }: { chat: ChatRef }) {
+export function ChatPlanSection({ chat, saved }: { chat: ChatRef; saved?: PlanTask[] | null }) {
   const live = useLiveChat(chat);
-  const tasks = live.tasks ?? [];
+  const tasks = live.tasks ?? saved ?? [];
   // A step still marked "in progress" while no reply is running was left that way by the agent,
   // and must not keep spinning.
   const running = !!live.run;
   const done = tasks.filter((t) => t.status === "completed").length;
   return (
-    <Disclosure
-      id="panel.plan"
-      title="Plan"
+    <LedgerRow
       icon="layers"
-      summary={tasks.length === 0 ? "None" : `${done} of ${tasks.length}`}
-      attention={tasks.length > 0 && done < tasks.length}
+      label="Plan"
+      value={tasks.length === 0 ? "None" : `${done} of ${tasks.length}`}
+      autoOpen={tasks.length > 0 && done < tasks.length}
+      storageKey="hub.ledger.panel.plan"
     >
       {tasks.length === 0 ? (
         <p className="text-[12px] text-text-muted">No plan yet. Claude Code's task list shows here while it works.</p>
@@ -77,6 +77,6 @@ export function ChatPlanSection({ chat }: { chat: ChatRef }) {
           </ul>
         </>
       )}
-    </Disclosure>
+    </LedgerRow>
   );
 }

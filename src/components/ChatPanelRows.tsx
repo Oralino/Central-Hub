@@ -1,23 +1,43 @@
-import type { ChatRef } from "../chats/api";
+import type { ChatSummary, PlanTask } from "../chats/api";
+import type { Job } from "../jobs/api";
 import { ChatChangesSection } from "./ChatChangesSection";
 import { ChatEnvironmentRow } from "./ChatEnvironmentRow";
+import { ChatTotals } from "./ChatTotalsSection";
 import { ChatOutputsSection } from "./ChatOutputsSection";
 import { ChatPlanSection } from "./ChatPlanSection";
 import { ChatStepsSection } from "./ChatStepsSection";
+import { ChatTeamSection } from "./ChatTeamSection";
 
 /**
- * The open chat's read-only rows (T-083), below Context in the right-hand panel: where it runs,
- * its plan, the files it wrote, what changed in the folder, and the tool calls it made. Each is a
- * Disclosure row that remembers whether it was open.
+ * The open chat's rows below the Context card, as lines of one list (T-080): what it is doing
+ * (Steps, T-083 with T-072's live line), its plan, the files it wrote and what changed (T-083),
+ * what it cost (This chat, T-072), where it runs (Environment, T-083) and the job it started
+ * (Team, T-084). Each line remembers whether the owner opened it.
  */
-export function ChatPanelRows({ chat }: { chat: ChatRef }) {
+export function ChatPanelRows({
+  chat,
+  tasks,
+  job,
+  onOpenJob,
+  onOpenAgent,
+}: {
+  chat: ChatSummary;
+  /** The chat's task list as the chat shows it (live, or the transcript's while unfinished). */
+  tasks: PlanTask[] | null;
+  job: Job | undefined;
+  onOpenJob: (jobId: string) => void;
+  onOpenAgent: (job: Job, agent: Job["agents"][number]) => void;
+}) {
+  const ref = { tool: chat.tool, id: chat.id };
   return (
-    <>
-      <ChatEnvironmentRow chat={chat} />
-      <ChatPlanSection chat={chat} />
-      <ChatOutputsSection chat={chat} />
-      <ChatChangesSection chat={chat} />
-      <ChatStepsSection chat={chat} />
-    </>
+    <div className="flex flex-col">
+      <ChatStepsSection chat={ref} />
+      <ChatPlanSection chat={ref} saved={tasks} />
+      <ChatChangesSection chat={ref} />
+      <ChatOutputsSection chat={ref} />
+      <ChatTotals chat={chat} />
+      <ChatEnvironmentRow chat={ref} />
+      <ChatTeamSection job={job} onOpenJob={onOpenJob} onOpenAgent={onOpenAgent} />
+    </div>
   );
 }
