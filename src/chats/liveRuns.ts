@@ -16,6 +16,7 @@ import {
   type LocalSourceId,
   type PermissionMode,
   type BackgroundTask,
+  type McpServerStatus,
   type PlanTask,
   type ProviderEvent,
   type SwitchCarry,
@@ -54,6 +55,14 @@ export interface LiveChat {
   backgroundTasks?: BackgroundTask[];
   /** The run that listed `backgroundTasks`; Stop needs it. */
   backgroundRunId?: string;
+  /** The chat's connectors and their state, as its latest run reported them (T-074). Stays
+   * after the run ends, so the panel shows the last known state. */
+  mcpServers?: McpServerStatus[];
+  /** The run that listed `mcpServers`; Reconnect needs it (T-074). */
+  mcpRunId?: string;
+  /** Counts context usage reports (they arrive after "done"), so the view reloads the context
+   * breakdown (T-074). */
+  contextTick?: number;
 }
 
 const EMPTY: LiveChat = { items: [], run: null, doneCount: 0 };
@@ -139,6 +148,8 @@ function apply(key: string, ev: ProviderEvent) {
         return { ...c, items: [...items, { kind: "refused", tool: ev.tool, detail: ev.detail }] };
       case "tasks":
         return { ...c, tasks: ev.tasks };
+      case "context_usage":
+        return { ...c, contextTick: (c.contextTick ?? 0) + 1 };
       case "usage":
         if (run) run.outputTokens = Math.max(run.outputTokens, ev.output_tokens);
         return { ...c, run };
@@ -189,7 +200,9 @@ function adopt(runId: string, oldKey: string, sessionId: string): string {
 
 function onEvent({ runId, event }: ChatEvent) {
   let key = runToChat.get(runId);
-  if (!key && event.kind === "background_tasks") key = endedRuns.get(runId);
+  // These can arrive after the reply, once the run is no longer mapped to its chat.
+  if (!key && (event.kind === "background_tasks" || event.kind === "mcp_servers" || event.kind === "context_usage"))
+    key = endedRuns.get(runId);
   if (key && event.kind === "started" && key.startsWith("new:")) key = adopt(runId, key, event.session_id);
   if (event.kind === "started" && pendingSwitches.has(runId)) {
     const ps = pendingSwitches.get(runId)!;
@@ -242,6 +255,10 @@ function onEvent({ runId, event }: ChatEvent) {
       endedRuns.delete(runId);
       if (finishedRuns.delete(runId)) runToChat.delete(runId);
     }
+    return;
+  }
+  if (key && event.kind === "mcp_servers") {
+    update(key, (c) => ({ ...c, mcpServers: event.servers, mcpRunId: runId }));
     return;
   }
   if (key) apply(key, event);

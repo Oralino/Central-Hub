@@ -246,7 +246,7 @@ export default function ChatView({
     return () => {
       alive = false;
     };
-  }, [chat, waitingForNew, live.doneCount, running, contextRefreshTick]);
+  }, [chat, waitingForNew, live.doneCount, live.contextTick, running, contextRefreshTick]);
 
   useEffect(() => {
     if (!chat || waitingForNew) {
@@ -1279,7 +1279,11 @@ export default function ChatView({
                   variant="ghost"
                   size="sm"
                   icon={contextPct >= 75 ? "alert" : "gauge"}
-                  aria-label={`Chat context: ${contextInfo.exact ? "" : "~"}${Math.round(contextPct)}% used`}
+                  aria-label={
+                    contextInfo.windowTokens > 0
+                      ? `Chat context: ${contextInfo.exact ? "" : "~"}${Math.round(contextPct)}% used`
+                      : `Chat context: ${contextInfo.exact ? "" : "~"}${formatTokens(contextInfo.usedTokens)} tokens used`
+                  }
                   title="View context breakdown, Reset with handoff, or Compact chat"
                   onClick={() => setContextDialogOpen(true)}
                 >
@@ -1289,7 +1293,9 @@ export default function ChatView({
                     }`}
                   >
                     {contextInfo.exact ? "" : "~"}
-                    {Math.round(contextPct)}%
+                    {contextInfo.windowTokens > 0
+                      ? `${Math.round(contextPct)}%`
+                      : `${formatTokens(contextInfo.usedTokens)} tok`}
                   </span>
                 </Button>
               )}
