@@ -10,7 +10,7 @@ The catalogue of Central Hub's base components (v2 "Telemetry", T-021). **Build 
 - **Actions:** [Button](#button), [Segmented](#segmented), [Chip](#chip)
 - **Inputs:** [Field](#field), [Toggle](#toggle), [Menu](#menu), [Composer](#composer)
 - **Status:** [Badge](#badge), [StatusDot](#statusdot), [ProviderMark](#providermark), [Meter](#meter)
-- **Layout:** [SectionHeader](#sectionheader), [StatCard](#statcard), [DataTable](#datatable), [JobCard](#jobcard), [NavItem](#navitem), [Disclosure](#disclosure)
+- **Layout:** [SectionHeader](#sectionheader), [StatCard](#statcard), [DataTable](#datatable), [JobCard](#jobcard), [NavItem](#navitem), [Disclosure](#disclosure), [LedgerRow](#ledgerrow)
 - **Feedback:** [Dialog](#dialog), [Toast](#toast), [Callout](#callout), [Tooltip](#tooltip), [EmptyState](#emptystate), [Message](#message), [Markdown](#markdown), [Thought](#thought)
 - **Charts:** [Sparkline](#sparkline), [TokenBars](#tokenbars), [Heatmap](#heatmap), [Timeline](#timeline), [QuotaRing](#quotaring)
 
@@ -324,6 +324,23 @@ A section of the context panel that shows as one summary row and opens in place 
 #### Props
 ```ts
 type DisclosureProps = { id: string; title: string; icon?: IconName; lead?: ReactNode; summary?: ReactNode; status?: ReactNode; stacked?: boolean; attention?: boolean; defaultOpen?: boolean; children: ReactNode }
+```
+
+### LedgerRow
+
+![LedgerRow](components/img/LedgerRow.png)
+
+One line of the chat's side panel (T-080): icon, label, a short value, a hairline above and a chevron. It replaces the box-per-section look for rows, so an empty section no longer weighs as much as the Context card. Boxes stay for the few things that earn one (the Context card, a row with live controls such as This computer).
+
+- With `children` it opens in place under itself behind a thin `line-strong` rule at the left, with no card. With `onClick` it is a plain line for what opens in a dialog. With neither it is just a line.
+- A pressable line shows a pointer cursor and a `surface-raised` hover background that reaches 8px past the text on each side. The chevron turns down when open (`aria-expanded`, `aria-controls`).
+- `autoOpen` opens it while there is something to watch, until the owner opens or closes it. `storageKey` (a localStorage key) remembers that choice.
+- Keep the value short ("None", "2 of 5", "1 running"); it is `text-muted` with tabular figures. Put detail in the open body.
+- Use a Disclosure instead when the row sits in a box of its own.
+
+#### Props
+```ts
+type LedgerRowProps = { icon: IconName; label: string; value?: ReactNode; onClick?: () => void; autoOpen?: boolean; storageKey?: string; children?: ReactNode }
 ```
 
 ### TabStrip
