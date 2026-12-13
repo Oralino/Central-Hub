@@ -698,14 +698,17 @@ fn cli_start(
 ) -> impl FnOnce() -> Result<RunningTask, String> {
     let all_approvals =
         (tool == Tool::ClaudeCode).then(|| app.state::<Approvals>().inner().clone());
-    // A chat sent in a mode other than "Ask every time" has left it: its saved "Allow for this
-    // chat" rules go, so choosing Ask again later starts from nothing (T-065).
-    if mode != PermissionMode::Ask
+    // A chat sent in Plan or Full access has left the modes that ask: its saved "Allow for this
+    // chat" rules go, so choosing Ask again later starts from nothing (T-065). Accept edits also
+    // asks (T-089), so it keeps them.
+    if !matches!(mode, PermissionMode::Ask | PermissionMode::AcceptEdits)
         && let (Some(a), Some(id)) = (&all_approvals, &chat_id)
     {
         a.broker().forget_chat_rules(id);
     }
-    let approvals = all_approvals.filter(|_| claude_cli::asks_owner(mode));
+    // Every Claude Code chat gets the approval server: in Accept edits it carries what the CLI
+    // would ask about, in Full access only the agent's questions (cards).
+    let approvals = all_approvals;
     move || {
         let failed = |e: std::io::Error| format!("Couldn't start {}: {e}.", tool.label());
         // A Claude Code chat runs with its input open, so a background task can be listed and
@@ -726,7 +729,14 @@ fn cli_start(
                     &cwd,
                     None,
                 )?;
-                session.arm(&mut cmd, mode);
+                if claude_cli::asks_owner(mode) {
+                    session.arm(&mut cmd, mode);
+                } else if mode == PermissionMode::AcceptEdits {
+                    // Edits go through; anything else the CLI would ask about asks the owner (T-089).
+                    session.arm_asking(&mut cmd);
+                } else {
+                    session.arm_questions_only(&mut cmd);
+                }
                 if interactive {
                     session.start_interactive(cmd, parser, Limits::default())
                 } else {

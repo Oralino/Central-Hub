@@ -208,6 +208,7 @@ pub fn run() {
             chats::load_transcript,
             chats::copy_antigravity_chat,
             chats::list_archived_chats,
+            chats::search::search_chats,
             chats::archive_chat,
             chats::unarchive_chat,
             chats::preview_delete_chat,

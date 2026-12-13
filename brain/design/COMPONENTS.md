@@ -11,7 +11,7 @@ The catalogue of Central Hub's base components (v2 "Telemetry", T-021). **Build 
 - **Inputs:** [Field](#field), [Toggle](#toggle), [Slider](#slider), [Menu](#menu), [MenuFlyout](#menuflyout), [Composer](#composer)
 - **Layout:** [SectionHeader](#sectionheader), [StatCard](#statcard), [DataTable](#datatable), [JobCard](#jobcard), [NavItem](#navitem), [Disclosure](#disclosure), [LedgerRow](#ledgerrow)
 - **Status:** [Badge](#badge), [StatusDot](#statusdot), [ProviderMark](#providermark), [MascotAvatar](#mascotavatar), [Meter](#meter)
-- **Feedback:** [Dialog](#dialog), [Toast](#toast), [Callout](#callout), [Tooltip](#tooltip), [EmptyState](#emptystate), [Message](#message), [Markdown](#markdown), [Thought](#thought)
+- **Feedback:** [Dialog](#dialog), [Toast](#toast), [Callout](#callout), [Tooltip](#tooltip), [EmptyState](#emptystate), [Message](#message), [Markdown](#markdown), [Thought](#thought), [FindBar](#findbar), [Palette](#palette), [QuestionCard](#questioncard), [SelectionBar](#selectionbar), [ImageViewer](#imageviewer)
 - **Charts:** [Sparkline](#sparkline), [TokenBars](#tokenbars), [Heatmap](#heatmap), [Timeline](#timeline), [QuotaRing](#quotaring), [UsageDial](#usagedial)
 
 ## Actions
@@ -455,6 +455,46 @@ A modal that asks the owner to confirm a step that cannot be undone, or to fill 
 type DialogProps = { open: boolean; onClose: () => void; title: string; description?: ReactNode; size?: "sm" | "md" | "lg"; footer?: ReactNode; onSubmit?: () => void; closeDisabled?: boolean; children?: ReactNode }
 // Confirming one step that cannot be undone.
 type ConfirmDialogProps = { open: boolean; title: string; tone?: "default" | "danger"; children?: ReactNode; confirmLabel: string; cancelLabel: string; onConfirm: () => void; onCancel: () => void; busy?: boolean }
+```
+
+### FindBar
+
+Small floating bar for finding text on a page (Ctrl+F in a chat, T-089). `--surface-overlay`, `--line-strong`, `--shadow-overlay`, `--radius-xl`, placed top right of its area by the parent. A field, the count in Geist Mono ("2 of 5", "No matches" in `--danger`), previous, next and close as ghost icon buttons. Enter is next, Shift+Enter previous, Esc closes. The match marks are not part of the component: the chat uses the browser's CSS Custom Highlight API (`::highlight(hub-find)` on `--warning-tint`, the current one `::highlight(hub-find-current)` on `--warning`), so the chat's markup is untouched.
+
+```ts
+type FindBarProps = { value: string; onChange: (v: string) => void; current: number; total: number; onStep: (dir: 1 | -1) => void; onClose: () => void; label?: string; className?: string }
+```
+
+### Palette
+
+A search box over a grouped list, opened from the keyboard (Ctrl+K chat search, T-089). 560px, `--radius-xl`, `--surface-overlay`, on a dimmed scrim, 12vh from the top. Group labels in `--text-muted` 11px; a row is a title and one muted line (a path, a snippet with `<mark>` on `--warning-tint`, an age). Up and Down move the highlight (`--surface-raised`), Enter picks, Esc and a click outside close. A status line under the list says "Searching…", "No chats match." and similar. `role="dialog"` with a combobox input and a listbox.
+
+```ts
+type PaletteProps = { open: boolean; onClose: () => void; query: string; onQuery: (q: string) => void; placeholder: string; label: string; groups: { label: string; items: { id: string; title: string; detail?: ReactNode }[] }[]; onPick: (id: string) => void; status?: ReactNode }
+```
+
+### QuestionCard
+
+The agent asked something with options (Claude Code's AskUserQuestion, T-089). A card (`--surface-card`, `--line-strong`, `--radius-xl`, 560px max) with the question in 13px semibold, a muted hint, then one row per option: a radio (or checkbox for several answers) in `--text` when chosen, the label and a muted description. A last "Other" row opens a text field. Primary "Answer" (disabled until each question has an answer) and ghost "Skip". Several questions stack inside one card. The composer placeholder reads "Waiting for your answer…" meanwhile. Not blue: the card is a decision, not a running state.
+
+```ts
+type QuestionCardProps = { questions: { question: string; header?: string; multiSelect?: boolean; options: { label: string; description?: string }[] }[]; onAnswer: (answers: Record<string, string>) => void; onSkip: () => void; busy?: boolean; error?: string | null }
+```
+
+### SelectionBar
+
+A tiny floating bar over selected text with text actions (Quote and Copy under a chat reply, T-089). `--surface-overlay`, `--line-strong`, `--radius-lg`, 26px text buttons in `--text-secondary`. The caller gives the viewport position; the bar ignores mouse-down so the selection survives the click. `SelectionAction` is its button.
+
+```ts
+type SelectionBarProps = { top: number; left: number; children: ReactNode; label?: string }
+```
+
+### ImageViewer
+
+A picture from a reply shown large (T-089): a Dialog (`size="lg"`) titled with the alt text, the image contained within 65vh, one Close button. Esc, the close button and a click outside close it.
+
+```ts
+type ImageViewerProps = { src: string | null; alt: string; onClose: () => void }
 ```
 
 ### Toast

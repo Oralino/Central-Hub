@@ -10,15 +10,39 @@ import { MOCK_STATES, mockState, type MockState } from "./devMock";
  * chat's "Retry" button as unavailable with that reason. */
 export type TimedOutItem = ApprovalResolved & { devRetryBlocked?: string };
 
+/** A question card that is done (T-089): kept so the chat still shows what was asked and answered. */
+export interface QuestionRecord {
+  request: ApprovalRequest;
+  /** Question text to the answer given; null when it was skipped or nobody answered in time. */
+  answers: Record<string, string> | null;
+  outcome: "answered" | "skipped" | "timedOut";
+}
+
+/** A permission request the owner answered from its card in the chat: kept as a quiet line. */
+export interface DecisionRecord {
+  request: ApprovalRequest;
+  outcome: "allowedOnce" | "allowedRule" | "denied" | "planApproved" | "planKept";
+  /** The note sent with a denial or a "keep planning". */
+  note: string | null;
+  /** When it was answered (ms), so a later run does not show it again. */
+  at: number;
+}
+
 export interface ApprovalsSnapshot {
   pending: ApprovalRequest[];
   /** Requests nobody answered in time, newest last (kept for the chat's "Denied (no answer)" line). */
   timedOut: TimedOutItem[];
+  /** Questions the owner answered or skipped, oldest first. */
+  questions: QuestionRecord[];
+  /** Permission requests answered from their chat card, oldest first. */
+  decisions: DecisionRecord[];
 }
 
 const MAX_TIMED_OUT = 20;
+const MAX_QUESTIONS = 20;
+const MAX_DECISIONS = 30;
 
-let snapshot: ApprovalsSnapshot = { pending: [], timedOut: [] };
+let snapshot: ApprovalsSnapshot = { pending: [], timedOut: [], questions: [], decisions: [] };
 const listeners = new Set<() => void>();
 let started = false;
 /** The Claude Code chat in view, for dev mocks that should open as the modal. */
@@ -36,8 +60,22 @@ function add(r: ApprovalRequest) {
 
 function resolve(r: TimedOutItem) {
   const pending = snapshot.pending.filter((p) => p.id !== r.request.id);
+  // A question that ends without an answer from its card (timeout) is recorded as a question
+  // line, not as a denied tool request.
+  if (r.request.kind === "question") {
+    const done = snapshot.questions.some((q) => q.request.id === r.request.id);
+    const questions =
+      done || r.outcome === "cancelled" || r.outcome === "allowed"
+        ? snapshot.questions
+        : [
+            ...snapshot.questions,
+            { request: r.request, answers: null, outcome: r.outcome === "timedOut" ? "timedOut" : "skipped" } as const,
+          ].slice(-MAX_QUESTIONS);
+    set({ ...snapshot, pending, questions });
+    return;
+  }
   const timedOut = r.outcome === "timedOut" ? [...snapshot.timedOut, r].slice(-MAX_TIMED_OUT) : snapshot.timedOut;
-  set({ pending, timedOut });
+  set({ ...snapshot, pending, timedOut });
 }
 
 function start() {
@@ -65,11 +103,72 @@ export function useApprovals(): ApprovalsSnapshot {
 
 /** Sends the owner's answer. Dev mocks are answered here and never reach the core. */
 export async function answer(request: ApprovalRequest, a: ApprovalAnswer): Promise<void> {
-  if (request.id.startsWith("mock-")) {
-    resolve({ request, outcome: a.kind === "deny" ? "denied" : "allowed" });
+  if (!request.id.startsWith("mock-")) await api.answerApproval(request.id, a);
+  if (request.kind === "question") {
+    // Recorded before the core's `resolved` event arrives, which then finds it done.
+    const record: QuestionRecord =
+      a.kind === "question"
+        ? { request, answers: a.answers, outcome: "answered" }
+        : { request, answers: null, outcome: "skipped" };
+    set({
+      ...snapshot,
+      pending: snapshot.pending.filter((p) => p.id !== request.id),
+      questions: [...snapshot.questions.filter((q) => q.request.id !== request.id), record].slice(-MAX_QUESTIONS),
+    });
     return;
   }
-  await api.answerApproval(request.id, a);
+  if (request.source.kind === "chat") {
+    const plan = request.kind === "plan";
+    const outcome: DecisionRecord["outcome"] =
+      a.kind === "deny"
+        ? plan
+          ? "planKept"
+          : "denied"
+        : plan
+          ? "planApproved"
+          : a.kind === "allowAlways"
+            ? "allowedRule"
+            : "allowedOnce";
+    const record: DecisionRecord = {
+      request,
+      outcome,
+      note: a.kind === "deny" ? (a.reason ?? null) : null,
+      at: Date.now(),
+    };
+    set({
+      ...snapshot,
+      decisions: [...snapshot.decisions.filter((d) => d.request.id !== request.id), record].slice(-MAX_DECISIONS),
+    });
+  }
+  if (request.id.startsWith("mock-")) resolve({ request, outcome: a.kind === "deny" ? "denied" : "allowed" });
+}
+
+/** A new chat just got its id: the question lines it was asked belong to it now. */
+export function adoptQuestions(chatId: string) {
+  const adopt = (r: ApprovalRequest): ApprovalRequest =>
+    r.source.kind === "chat" && r.source.chatId === null ? { ...r, source: { ...r.source, chatId } } : r;
+  set({
+    ...snapshot,
+    pending: snapshot.pending.map(adopt),
+    decisions: snapshot.decisions.map((d) => ({ ...d, request: adopt(d.request) })),
+    questions: snapshot.questions.map((q) =>
+      q.request.source.kind === "chat" && q.request.source.chatId === null
+        ? { ...q, request: { ...q.request, source: { ...q.request.source, chatId } } }
+        : q,
+    ),
+  });
+}
+
+/** Drops the question lines of a chat that never got an id (a new-chat screen with nothing started). */
+export function forgetUnscopedQuestions() {
+  const questions = snapshot.questions.filter(
+    (q) => !(q.request.source.kind === "chat" && q.request.source.chatId === null),
+  );
+  const decisions = snapshot.decisions.filter(
+    (d) => !(d.request.source.kind === "chat" && d.request.source.chatId === null),
+  );
+  if (questions.length !== snapshot.questions.length || decisions.length !== snapshot.decisions.length)
+    set({ ...snapshot, questions, decisions });
 }
 
 /** Tells dev mocks which chat is in view. Called by ApprovalHost. */
@@ -97,6 +196,8 @@ function installDevHook() {
       set({
         pending: snapshot.pending.filter((p) => !p.id.startsWith("mock-")),
         timedOut: snapshot.timedOut.filter((t) => !t.request.id.startsWith("mock-")),
+        questions: snapshot.questions.filter((q) => !q.request.id.startsWith("mock-")),
+        decisions: snapshot.decisions.filter((d) => !d.request.id.startsWith("mock-")),
       }),
   };
   (window as unknown as { __hubApprovals?: typeof hook }).__hubApprovals = hook;

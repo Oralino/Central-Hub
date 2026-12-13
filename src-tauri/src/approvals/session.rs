@@ -59,6 +59,31 @@ impl ApprovalSession {
         armed
     }
 
+    /// Arms the prompt tool for a run whose every permission request goes to the owner, whatever
+    /// the mode (used for Accept edits chats: the CLI itself waves edits through and asks only
+    /// about what it would not allow on its own, such as an install or a network call).
+    pub fn arm_asking(&self, cmd: &mut CliCommand) {
+        claude_cli::add_question_tool(cmd, &self.config_path, true);
+        cmd.env.retain(|(k, _)| k != MCP_TOOL_TIMEOUT_ENV);
+        cmd.env.push((
+            MCP_TOOL_TIMEOUT_ENV.into(),
+            self.broker.mcp_tool_timeout_ms().to_string(),
+        ));
+    }
+
+    /// For a mode that never asks the owner: arms the same prompt tool, but only so the agent can
+    /// ask a question card; every other request is refused (see `Session::questions_only`).
+    pub fn arm_questions_only(&self, cmd: &mut CliCommand) {
+        // No plan tool here: nothing in this mode can approve a plan, so the agent is not offered one.
+        claude_cli::add_question_tool(cmd, &self.config_path, false);
+        self.broker.set_questions_only(&self.id);
+        cmd.env.retain(|(k, _)| k != MCP_TOOL_TIMEOUT_ENV);
+        cmd.env.push((
+            MCP_TOOL_TIMEOUT_ENV.into(),
+            self.broker.mcp_tool_timeout_ms().to_string(),
+        ));
+    }
+
     /// Starts `cmd` and ties this session to the run: the idle limit pauses while a request
     /// waits, a run chat's id is recorded from its `Started` line, Stop denies pending requests
     /// before the process tree is ended, and the session closes when the run's stream does.

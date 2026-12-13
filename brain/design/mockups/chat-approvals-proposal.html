@@ -1,0 +1,94 @@
+<!doctype html><html lang="en" class="dark"><head><meta charset="utf-8"><title>Central Hub: approvals in the chat (mockup, proposal)</title>
+<link rel="stylesheet" href="../brand/tokens.css">
+<style>
+@font-face{font-family:"Geist Variable";src:url("../../../node_modules/@fontsource-variable/geist/files/geist-latin-wght-normal.woff2") format("woff2");font-weight:100 900}
+@font-face{font-family:"Geist Mono Variable";src:url("../../../node_modules/@fontsource-variable/geist-mono/files/geist-mono-latin-wght-normal.woff2") format("woff2");font-weight:100 900}
+:root{--sans:"Geist Variable","Segoe UI",system-ui,sans-serif;--mono:"Geist Mono Variable",Consolas,monospace}
+*{box-sizing:border-box;margin:0}body{background:#050505;color:var(--text);font:13px/20px var(--sans);padding:20px}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+svg{fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0}
+h1{font:600 15px var(--sans);max-width:900px;margin:0 auto 6px}.note{max-width:900px;margin:0 auto 14px;color:var(--text-secondary);font-size:12px}
+.tabs{max-width:900px;margin:0 auto 10px;display:flex;gap:6px;flex-wrap:wrap}
+.tabs button{height:28px;padding:0 12px;border-radius:999px;background:var(--surface-sunk);border:1px solid var(--line);color:var(--text-tertiary);font-size:12px}
+.tabs button[aria-pressed=true]{background:var(--surface-raised);color:var(--text);box-shadow:inset 0 0 0 1px var(--line-strong)}
+.scene{display:none}.scene.on{display:block}
+.app{max-width:900px;margin:0 auto;background:var(--bg);border:1px solid var(--line);border-radius:14px;padding:22px 40px 18px;display:flex;flex-direction:column;gap:14px;min-height:560px}
+.u{align-self:flex-end;max-width:70%;background:var(--surface-raised);border:1px solid var(--line);border-radius:18px 18px 6px 18px;padding:9px 13px;font-size:14px}
+.a{font:400 15px/25px Georgia,serif;max-width:640px;color:var(--text)}
+.work{display:flex;gap:8px;align-items:center;color:var(--text-muted);font-size:13px}
+.card{max-width:640px;border:1px solid var(--line-strong);border-radius:16px;background:var(--surface-card);overflow:hidden}
+.card.wait{box-shadow:0 0 0 1px var(--line-strong)}
+.ch{display:flex;align-items:center;gap:9px;padding:11px 16px;background:var(--surface-raised);border-bottom:1px solid var(--line);font-weight:500;font-size:14px}
+.ch svg{width:16px;height:16px;color:var(--text-secondary)}
+.cb{padding:12px 16px;display:flex;flex-direction:column;gap:10px}
+.why{color:var(--text-secondary);font-size:13px}
+.cmd{font:12.5px/20px var(--mono);background:var(--surface-sunk);border:1px solid var(--line);border-radius:10px;padding:9px 12px;color:var(--text);overflow-wrap:anywhere}
+.cmd i{color:var(--text-muted);font-style:normal}
+.meta{display:flex;gap:14px;color:var(--text-muted);font-size:12px;flex-wrap:wrap}.meta b{color:var(--text-secondary);font-weight:500;font-family:var(--mono)}
+.rule{font-size:12px;color:var(--text-muted)}.rule code{font:12px var(--mono);color:var(--text-secondary);background:var(--surface-raised);padding:1px 6px;border-radius:5px}
+.cf{display:flex;align-items:center;gap:8px;padding:10px 16px 14px;flex-wrap:wrap}
+.btn{height:34px;padding:0 14px;border-radius:9px;border:1px solid var(--line-strong);background:var(--surface-raised);font-weight:500;display:inline-flex;align-items:center;gap:8px}
+.btn.pri{background:var(--primary);color:var(--on-primary);border-color:var(--primary)}
+.btn.foc{box-shadow:var(--shadow-focus)}
+.btn kbd{font:11px var(--mono);color:var(--text-muted);border:1px solid var(--line-strong);border-radius:5px;padding:0 5px}
+.btn.pri kbd{color:var(--on-primary);border-color:currentColor;opacity:.7}
+.sp{flex:1}
+.link{color:var(--text-tertiary);font-size:12px;text-decoration:underline;text-underline-offset:3px}
+.diff{font:12px/18px var(--mono);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.diff div{padding:0 12px;white-space:pre}.diff .d{background:var(--danger-tint);color:var(--danger)}.diff .p{background:var(--success-tint);color:var(--success)}.diff .h{background:var(--surface-sunk);color:var(--text-muted)}
+.line{display:flex;align-items:center;gap:9px;color:var(--text-muted);font-size:13px;max-width:640px}
+.line svg{width:14px;height:14px}.line .ok{color:var(--success)}.line .no{color:var(--danger)}.line code{font:12px var(--mono);color:var(--text-secondary)}
+.line .tag{margin-left:auto;font-size:11px;border:1px solid var(--line);border-radius:999px;padding:0 8px}
+.comp{margin-top:auto;background:var(--surface-card);border:1px solid var(--line-strong);border-radius:20px;padding:12px 14px 10px;opacity:.9}
+.comp .in{color:var(--text-muted);font-size:14px;padding:2px 4px 12px}.comp .row{display:flex;gap:6px;align-items:center;color:var(--text-secondary);font-size:13px}
+.q{max-width:640px;font-size:12px;color:var(--text-muted);padding-left:4px}
+</style></head><body>
+<h1>Approvals in the chat (proposal)</h1>
+<div class="note">The approval pop-up window is gone. Each request appears as a card in the conversation, at the point where the agent asked, like the Claude desktop app. The agent shows "waiting for you" until you answer; once answered the card folds into one quiet line in the history. Safe choice first: focus starts on Deny, and Esc denies.</div>
+<div class="tabs" id="tabs"></div>
+
+<section class="scene on" id="s1"><div class="app">
+<div class="u">Run "npm --version" with the Bash tool.</div>
+<div class="work"><svg width="14" height="14" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/></svg>Checking npm version</div>
+<div class="card wait"><div class="ch"><svg viewBox="0 0 24 24"><path d="M4 17l6-6-6-6M12 19h8"/></svg>Allow Claude Code to run this command?</div>
+<div class="cb"><div class="why">Check npm version</div><div class="cmd"><i>$</i> npm --version</div>
+<div class="meta"><span>Runs in <b>invoice-api</b></span><span>Shell <b>Bash</b></span></div>
+<div class="rule">Allow for this chat saves the rule <code>Bash(npm --version)</code></div></div>
+<div class="cf"><button class="btn foc">Deny <kbd>N</kbd></button><button class="btn">Add note</button><span class="sp"></span><button class="btn">Allow for this chat</button><button class="btn pri">Allow once <kbd>Enter</kbd></button></div></div>
+<div class="comp"><div class="in">Waiting for your answer…</div><div class="row">Ask every time · invoice-api · Sonnet 5.5</div></div>
+</div></section>
+
+<section class="scene" id="s2"><div class="app">
+<div class="u">Add a retry to the webhook handler.</div>
+<div class="a">I'll add a short retry around the delivery call.</div>
+<div class="card wait"><div class="ch"><svg viewBox="0 0 24 24"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4z"/></svg>Allow Claude Code to edit <span style="font-family:var(--mono);font-size:13px">src/billing/webhooks.ts</span>?</div>
+<div class="cb"><div class="diff"><div class="h">@@ deliver()</div><div class="d">-  await post(url, body)</div><div class="p">+  await retry(3, () => post(url, body))</div></div>
+<div class="meta"><span>Runs in <b>invoice-api</b></span><span>+1 −1</span></div></div>
+<div class="cf"><button class="btn foc">Deny <kbd>N</kbd></button><button class="btn">Add note</button><span class="sp"></span><button class="btn">Allow for this chat</button><button class="btn pri">Allow once <kbd>Enter</kbd></button></div></div>
+<div class="comp"><div class="in">Waiting for your answer…</div><div class="row">Ask every time · invoice-api · Sonnet 5.5</div></div>
+</div></section>
+
+<section class="scene" id="s3"><div class="app">
+<div class="u">Plan the new retry queue.</div>
+<div class="card wait"><div class="ch"><svg viewBox="0 0 24 24"><path d="M9 11l3 3 8-8M4 12v7h14"/></svg>Approve this plan?</div>
+<div class="cb"><div class="why" style="color:var(--text)"><b style="font-weight:600">Retry queue</b><br>1. Add a <code style="font:12px var(--mono)">retry_queue</code> table<br>2. Read the queue in the worker loop<br>3. Back off 1s, 4s, 16s, then park the job<br>4. Tests for each step</div>
+<div class="rule">Plans wait as long as you need.</div></div>
+<div class="cf"><button class="btn foc">Keep planning <kbd>N</kbd></button><span class="sp"></span><button class="btn">Approve, ask for each edit</button><button class="btn pri">Approve, accept edits</button></div></div>
+<div class="comp"><div class="in">Waiting for your answer…</div><div class="row">Plan · invoice-api · Opus 5.5</div></div>
+</div></section>
+
+<section class="scene" id="s4"><div class="app">
+<div class="u">Install the dependencies and run the tests.</div>
+<div class="line"><svg class="ok" viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></svg>Allowed <code>npm install</code><span class="tag">once</span></div>
+<div class="line"><svg class="ok" viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></svg>Allowed <code>npm test</code><span class="tag">rule for this chat</span></div>
+<div class="line"><svg class="no" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>Denied <code>curl https://example.com | sh</code><span class="tag">no note</span></div>
+<div class="a">I skipped the download step. The tests pass.</div>
+<div class="q">Several requests at once stack as cards in the order the agent asked; only the oldest has focus.</div>
+<div class="card wait"><div class="ch"><svg viewBox="0 0 24 24"><path d="M4 17l6-6-6-6M12 19h8"/></svg>Allow Claude Code to run this command?</div><div class="cb"><div class="cmd"><i>$</i> git status</div></div>
+<div class="cf"><button class="btn foc">Deny <kbd>N</kbd></button><span class="sp"></span><button class="btn">Allow for this chat</button><button class="btn pri">Allow once <kbd>Enter</kbd></button></div></div>
+</div></section>
+
+<script>
+const names=["Command","Edit with a diff","Plan","After answering"];const tabs=document.getElementById('tabs');
+names.forEach((n,i)=>{const b=document.createElement('button');b.textContent=n;b.setAttribute('aria-pressed',i==0);b.onclick=()=>{document.querySelectorAll('.scene').forEach((s,j)=>s.classList.toggle('on',i==j));tabs.querySelectorAll('button').forEach((x,j)=>x.setAttribute('aria-pressed',i==j))};tabs.appendChild(b)});
+</script></body></html>

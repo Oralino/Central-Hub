@@ -4,6 +4,8 @@ import type {
   ArchiveResult,
   ArchivedChats,
   ChatChanges,
+  ChatHit,
+  ChatSearch,
   ChatEnvironment,
   BackgroundTask,
   Subagent,
@@ -26,6 +28,7 @@ import type {
   Transcript,
 } from "./api";
 import { chatKey, withVia } from "./api";
+import { readingFolders, readingMessages } from "./devMockReading";
 
 const pause = <T>(v: T, ms = 120) => new Promise<T>((r) => setTimeout(() => r(v), ms));
 const now = Date.now();
@@ -46,6 +49,7 @@ const game = "C:\\Code\\pixel-garden";
 
 const index: ChatIndex = {
   folders: [
+    ...readingFolders,
     {
       key: hub.toLowerCase(),
       path: hub,
@@ -126,6 +130,31 @@ export const listChats = () => {
   return pause(withVia(filtered));
 };
 
+/** Browser stand-in for the Ctrl+K search (T-089): every word in the title or a message. */
+export const searchChats = (query: string): Promise<ChatSearch> => {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  if (query.trim().length < 2) return pause({ hits: [], partial: false }, 60);
+  const has = (text: string) => words.every((w) => text.toLowerCase().includes(w));
+  const hits: ChatHit[] = [];
+  for (const chat of allMockChats()) {
+    if (mockArchived.has(chatKey(chat)) || mockDeleted.has(chatKey(chat))) continue;
+    const titleMatch = has(chat.title);
+    const message = getOrCreateState(chat.tool, chat.id, chat.title).messages.find(
+      (m) => (m.role === "user" || m.role === "assistant") && has(m.text),
+    );
+    if (!titleMatch && !message) continue;
+    let snippet: string | undefined;
+    if (message) {
+      const at = Math.max(0, message.text.toLowerCase().indexOf(words[0]));
+      const from = Math.max(0, at - 40);
+      snippet = `${from > 0 ? "…" : ""}${message.text.slice(from, at + 80).replace(/\s+/g, " ")}…`;
+    }
+    hits.push({ chat: { ...chat, via: index.via[chat.id] }, titleMatch, snippet });
+  }
+  hits.sort((a, b) => b.chat.updatedMs - a.chat.updatedMs);
+  return pause({ hits: hits.slice(0, 30), partial: false }, 120);
+};
+
 export const listArchivedChats = (): Promise<ArchivedChats> => {
   const chats = allMockChats()
     .filter((c) => mockArchived.has(chatKey(c)) && !mockDeleted.has(chatKey(c)))
@@ -185,6 +214,18 @@ interface MockChatState {
 const mockChatStates = new Map<string, MockChatState>();
 
 function defaultStateFor(tool: ChatTool, id: string, title: string): MockChatState {
+  const reading = readingMessages(id);
+  if (reading) {
+    return {
+      messages: reading,
+      model: "sonnet",
+      modelLabel: "Sonnet 5.5",
+      source: null,
+      engine: null,
+      thread: null,
+      visitedTargets: [],
+    };
+  }
   const via = index.via[id];
   if (via) {
     return {

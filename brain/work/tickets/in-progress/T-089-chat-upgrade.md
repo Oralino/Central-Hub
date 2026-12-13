@@ -6,9 +6,36 @@
 - **GitHub Issue:** -
 
 ## Summary
-The chat upgrade is sent in five parts, in this order, each its own pull request on this ticket: 1 settings and controls, 2 reading and approvals, 3 files, 4 composer, 5 charts. This is part 1 of 5 and holds part 1. What each part is: 
+The chat upgrade is sent in five parts, in this order, each its own pull request on this ticket: 1 settings and controls, 2 reading and approvals, 3 files, 4 composer, 5 charts. This is part 2 of 5 and holds parts 1 to 2. What each part is: 
 1. Settings and controls: Appearance (Themes with the Background under a custom theme, and Text: size, fonts, colour, brightness, spacing, width), the model menu with Claude and Local tabs, the usage chip, the folder menu, and Copy and Run on code blocks.
+2. Reading and approvals: find in chat, chat search, the Quote bar and the image viewer, and permission, plan and question requests as cards in the chat (Accept edits asks about what the CLI would ask).
 Each section below is the record of one piece of work: what was decided, what changed, what was checked against the real tools, and screenshots in `shots/T-089/`. Mockups (approved) are in `brain/design/mockups/`.
+
+## Reading and finding
+### Summary
+Part of the chat upgrade: find in chat, question cards, chat search, quote and image viewer. Mockups: `brain/design/mockups/chat-features-proposal.html` scenes 5 to 8.
+
+### Decision
+- **Find in chat (Ctrl+F).** `FindBar` plus `src/chats/findInChat.ts`. Marks use the CSS Custom Highlight API, so React's markup is not touched; the count follows streaming text through a MutationObserver. Capped at 500 marks.
+- **Question cards.** Checked against the real Claude CLI (2.1.341, haiku, `-p` stream-json) before building:
+  - In Ask or Plan mode, where the Hub passes `--permission-prompt-tool mcp__hub_approval__approve`, the agent's `AskUserQuestion` reaches the approval tool as `tool_name: "AskUserQuestion"` with `input.questions[{question, header, multiSelect, options[{label, description}]}]`.
+  - Replying `{"behavior":"allow","updatedInput":{...input, "answers":{"<question text>":"<label>"}}}` makes the CLI return the tool result "Your questions have been answered: ..." and the run continues. Tested with a stand-in MCP approval server and also with `--permission-prompt-tool stdio`.
+  - With no permission prompt tool the CLI does not offer `AskUserQuestion` at all (ToolSearch finds nothing) and the agent asks in plain text. So every Claude Code chat now gets the approval server: in Ask and Plan it carries every permission request as before; in Accept edits and Full access it is armed for questions only (`Session::questions_only`: the broker refuses every other request at once, as a headless run with no prompt tool did). Checked with the real CLI in manual, plan, acceptEdits and bypassPermissions.
+  - Fix found in the installed app: the hub narrows chats to the CLI default tool list with `--tools`, and that list has no `AskUserQuestion`, so even in Ask or Plan mode the agent never saw it. `add_approval_tool` now appends it to `--tools` when the approval tool is armed (checked with the real CLI: without it the agent says it has no such tool, with it the tool call comes through).
+  - Built on the approval broker: new `RequestKind::Question`, `Answer::Question { answers }`; AllowOnce on a question is refused (it would give no answer); Skip denies with a message saying the owner skipped. Questions wait as long as plans.
+- **Chat search (Ctrl+K).** `search_chats` command (`src-tauri/src/chats/search.rs`), read-only over the same history readers as transcripts. Every word must match, in any order, case-insensitive. Newest chats first, at most 30 hits, 250 chats read, files over 20 MB skipped, 2.5 s budget; `partial` is shown to the owner.
+- **Quote and image viewer.** `ReadingLayer` listens on the messages; Quote sends `hub:insert-into-composer` (`src/chats/composerEvents.ts`). Replies show inline `data:image` pictures (png, jpeg, gif, webp). A picture from a web address is blocked by the app's content policy, so it shows as a named link that opens in the browser instead; a local path cannot load in the webview (Job C's file cards cover files).
+- New `src/ui/` components: FindBar, Palette, QuestionCard, SelectionBar, ImageViewer (docs in COMPONENTS.md); new icon `chev-u`.
+
+### Changes
+
+### Verification
+- Rust tests for the question answer path (answer in tool input, AllowOnce refused, Skip message) and the search matching and snippets.
+- Real CLI probe of the question round trip (above).
+- Browser dev mock screenshots in `brain/work/tickets/shots/T-089/`: `find.png`, `question.png`, `question-answered.png`, `search.png`, `quote-bar.png`, `quote-inserted.png`, `image-viewer.png`.
+- Not tested: the card inside the packaged app against a live Hub run, and Ctrl+K over a real chat history (only unit tests and the mock).
+
+- QA find (installed app, Plan mode): the plan approval card never appeared because the narrowed `--tools` list also lacked `ExitPlanMode` (the CLI offers it only with a permission prompt tool). `allow_question_tool` now adds `ExitPlanMode` as well as `AskUserQuestion` whenever the approval tool is armed (checked with the real CLI: without it the agent says the tool is not available, with it the call is made).
 
 ## Controls and settings (model menu, usage chip, text settings)
 ### Summary
@@ -69,6 +96,23 @@ Shots: `shots/T-089/folder-hover.png`, `folder-menu.png`, `code-run.png`.
 ### Verification
 `npm run typecheck`, `lint`, `format:check`, `build`, `npm test`; in `src-tauri`: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`. UI shots are from the dev mock.
 
+## Permission requests as cards in the chat
+### Summary
+Mockup (approved): `brain/design/mockups/chat-approvals-proposal.html`.
+1. A permission request (command, file edit, plan, other tool) of the chat in view is a card in the conversation, where the agent asked, instead of a pop-up window. Same choices as the dialog: Deny (focus starts there, Esc inside the card denies), Add note (a reason sent with Deny, or what to change when keeping planning), Allow for this chat (shows the exact rule it saves), Allow once; plans have Keep planning, Approve with asks, Approve and accept edits. N, Y, A, S still answer when no text box has focus.
+2. Answered requests fold into one quiet line while the reply runs ("Allowed `npm test` · rule for this chat", "Denied `curl ...` · "note"").
+3. Job workers' requests and requests of chats not in view keep the docked "Waiting for you" card and the review dialog.
+4. Accept edits chats now ask the owner for what the CLI would ask about (an install, a network call) instead of refusing it. Edits and the CLI's own safe commands still pass without a prompt. Full access still never asks; its approval server carries questions only.
+
+5. The usage dial is replaced by a text chip left of the model button, "5h 32% · wk 19%" (amber from 70, red from 90), with the same small window (a bar and a readable reset time for each limit). Mockup: `brain/design/mockups/chat-usage-indicator-proposal.html`, option D.
+
+### Changes
+New: `src/approvals/ApprovalCards.tsx`. Changed: `ApprovalDialog.tsx` (exports its body pieces), `ApprovalHost.tsx`, `store.ts` (`decisions`), `ChatView.tsx`, Rust `approvals/session.rs` (`arm_asking`), `chats/runs.rs` (Accept edits arms the full approval tool and keeps its chat rules).
+
+### Verification
+Frontend checks and `npm test`; `cargo fmt --check`, `clippy`, `cargo test` (557 passed). Card shots from the dev mock.
+
+
 ### Background under the custom theme (after use)
 Appearance has two pages, Themes and Text. A custom theme's picture, GIF or video settings sit under its name and colours when the theme is edited, instead of a page of their own.
 
@@ -81,3 +125,7 @@ Dark theme, from the browser preview with sample data.
 - Part 1: `shots/T-089/text-colour-brightness.png`, Appearance > Text with colour and brightness
 - Part 1: `shots/T-089/theme-edit-background.png`, A custom theme with its Background
 - Part 1: `shots/T-089/usage-chip-window.png`, The usage chip and its window
+- Part 2: `shots/T-089/approval-command.png`, A command asks for permission
+- Part 2: `shots/T-089/approval-file.png`, A file edit with its changes
+- Part 2: `shots/T-089/approval-note-and-queue.png`, The note box, with a second request waiting
+- Part 2: `shots/T-089/approval-plan.png`, A plan

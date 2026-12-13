@@ -545,3 +545,13 @@ html[data-chat-fg] .hub-chat-text {
 .hub-chat-column {
   max-width: var(--hub-chat-width, 760px);
 }
+
+/* Find in chat (T-089): the browser's custom highlights, so the chat's markup stays untouched. */
+::highlight(hub-find) {
+  background-color: var(--line-strong);
+  color: var(--text);
+}
+::highlight(hub-find-current) {
+  background-color: var(--text);
+  color: var(--bg);
+}

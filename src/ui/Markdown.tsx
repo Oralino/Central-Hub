@@ -2,7 +2,7 @@
 // paragraphs, bold, lists, headings, inline code, code boxes, tables, quotes and links.
 // Used by ChatView's Reply. Raw HTML in a reply is never rendered (react-markdown's default),
 // and links open in the system browser through the opener plugin, never inside the app.
-import ReactMarkdown, { type Components } from "react-markdown";
+import ReactMarkdown, { defaultUrlTransform, type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { PreBlock } from "../files/MarkdownBlocks";
@@ -40,6 +40,29 @@ const components: Components = {
   blockquote: ({ children }) => (
     <blockquote className="my-3 border-l-2 border-line-strong pl-4 text-text-secondary">{children}</blockquote>
   ),
+  img: ({ src, alt }) =>
+    // The app's content policy blocks pictures from the web, so one would show as a broken image.
+    // A named link in its place says what it is and opens in the browser.
+    src && /^https?:/i.test(src) ? (
+      <a
+        href={src}
+        title={src}
+        onClick={(e) => {
+          e.preventDefault();
+          openLink(src);
+        }}
+        className="my-3 block w-fit max-w-full truncate rounded-lg border border-line px-3 py-2 text-[13px] text-text-secondary underline underline-offset-2 hover:text-text"
+      >
+        {alt?.trim() || "Picture"} · image from the web, opens in your browser
+      </a>
+    ) : (
+      <img
+        src={src}
+        alt={alt ?? ""}
+        loading="lazy"
+        className="my-3 max-h-80 max-w-full cursor-zoom-in rounded-lg border border-line object-contain"
+      />
+    ),
   hr: () => <hr className="my-5 border-line" />,
   pre: ({ children }) => (
     <PreBlock
@@ -73,10 +96,15 @@ const components: Components = {
   td: ({ children }) => <td className="border-b border-line px-2.5 py-1.5 align-top">{children}</td>,
 };
 
+/** Pictures in a reply: inline images only load; a web address shows as a link and a local path cannot load here. */
+function imageUrl(url: string): string {
+  return /^data:image\/(png|jpe?g|gif|webp);/i.test(url) ? url : defaultUrlTransform(url);
+}
+
 export function Markdown({ text, className = "" }: { text: string; className?: string }) {
   return (
-    <div className={`min-w-0 break-words ${className}`}>
-      <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
+    <div data-markdown="" className={`min-w-0 break-words ${className}`}>
+      <ReactMarkdown remarkPlugins={[remarkGfm]} components={components} urlTransform={imageUrl}>
         {text}
       </ReactMarkdown>
     </div>

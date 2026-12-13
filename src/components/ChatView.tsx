@@ -1,5 +1,10 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api } from "../chats/client";
+import { INSERT_INTO_COMPOSER, type InsertIntoComposer } from "../chats/composerEvents";
+import { useFindInChat } from "../chats/findInChat";
+import { ApprovalCards } from "../approvals/ApprovalCards";
+import { QuestionCards } from "./QuestionCards";
+import { ReadingLayer } from "./ReadingLayer";
 import {
   chatKey,
   type ChatContextInfo,
@@ -61,7 +66,7 @@ import type { ChatSeed } from "../claudeweb/seed";
 import { ChatTasks } from "./ChatTasks";
 import { AgentEdits, ArtifactsMenu } from "../artifacts/ChatArtifacts";
 import { WorkedLine, WorkingIndicator } from "./ActivityTrail";
-import { dismissTimedOut, useApprovals } from "../approvals/store";
+import { adoptQuestions, dismissTimedOut, forgetUnscopedQuestions, useApprovals } from "../approvals/store";
 import { actionNoun, clock, shortAction } from "../approvals/describe";
 import { FolderColumn } from "../files/folderContext";
 import { StreamingReply } from "../files/MarkdownBlocks";
@@ -72,6 +77,7 @@ import {
   Button,
   Callout,
   Dialog,
+  FindBar,
   Icon,
   Markdown,
   Menu,
@@ -187,6 +193,18 @@ export default function ChatView({
   // A chat the hub just started isn't in the index until its first reply finishes.
   const waitingForNew = !!chat?.isNew && live.doneCount === 0;
   const end = useRef<HTMLDivElement>(null);
+  // T-089: Ctrl+F finds in the messages; the Quote button puts text in the message box.
+  const feedRef = useRef<HTMLDivElement>(null);
+  const find = useFindInChat(feedRef, currentChatKey);
+  const asked = useApprovals().pending.some((r) => r.source.kind === "chat" && r.source.chatId === (chat?.id ?? null));
+  useEffect(() => {
+    const onInsert = (e: Event) => {
+      const { text } = (e as CustomEvent<InsertIntoComposer>).detail;
+      setDraft((d) => (d.trim() ? `${d.replace(/\s+$/, "")}\n\n${text}` : text));
+    };
+    window.addEventListener(INSERT_INTO_COMPOSER, onInsert);
+    return () => window.removeEventListener(INSERT_INTO_COMPOSER, onInsert);
+  }, []);
   const jobFolder = chat ? chat.folder : newChat.picks.folder;
   const chatJobs = chat
     ? jobs.filter((j) => j.chatId === chat.id).sort((a, b) => toTimestampMs(a.createdAt) - toTimestampMs(b.createdAt))
@@ -399,6 +417,8 @@ export default function ChatView({
     () =>
       onNewChat((oldKey, created) => {
         if (pendingKeyRef.current === oldKey) {
+          // The question lines a new chat was asked now belong to its real id.
+          adoptQuestions(created.id);
           onOpenChat(created);
         }
       }),
@@ -473,6 +493,10 @@ export default function ChatView({
   // (null for a new chat); `go` is the send it runs once the model is ready.
   const queued = useQueuedSend();
   const queuedHere = queued !== null && queued.key === currentChatKey;
+  // A new-chat screen with nothing started forgets the question lines of an earlier new chat.
+  useEffect(() => {
+    if (!chat && !pendingKey && !queuedHere) forgetUnscopedQuestions();
+  }, [chat, pendingKey, queuedHere]);
   // Only a message still waiting blocks another send; a "Not sent" one doesn't.
   const waitingHere = queuedHere && !queued.failed;
   /** Sends `text` once the model is ready; optionally clears the draft only if unchanged. */
@@ -968,6 +992,18 @@ export default function ChatView({
 
   return (
     <main data-area="chat" className="relative flex min-h-0 flex-col bg-bg">
+      {find.open && (
+        <FindBar
+          className="absolute top-16 right-5 z-20"
+          value={find.query}
+          onChange={find.setQuery}
+          current={find.current}
+          total={find.total}
+          onStep={find.step}
+          onClose={find.close}
+        />
+      )}
+      <ReadingLayer rootRef={feedRef} resetKey={currentChatKey} />
       <header
         className={`flex h-14 shrink-0 items-center gap-3 border-b border-line ${reserveRight ? "pr-24 pl-6" : "px-6"}`}
       >
@@ -1001,6 +1037,7 @@ export default function ChatView({
       {chat ? (
         <div className="hub-chat-text min-h-0 flex-1 overflow-y-auto px-6 py-6">
           <FolderColumn
+            columnRef={feedRef}
             folder={chat.folder ?? null}
             className="hub-chat-column mx-auto flex flex-col gap-4"
             ariaLive="polite"
@@ -1049,6 +1086,8 @@ export default function ChatView({
             {live.items.map((item, i) => (
               <LiveLine key={`live-${i}`} item={item} toolName={toolName} />
             ))}
+            <QuestionCards chatId={chat.id} running={live.run !== null} />
+            <ApprovalCards chatId={chat.id} runStartedAt={live.run?.startedAt ?? null} />
             {live.run && <WorkingIndicator startedAt={live.run.startedAt} items={live.items} runId={live.run.id} />}
             <TimedOutLines
               chatId={chat.id}
@@ -1083,6 +1122,8 @@ export default function ChatView({
             {live.items.map((item, i) => (
               <LiveLine key={`new-${i}`} item={item} toolName={TOOL_NAME[newChat.picks.tool]} />
             ))}
+            <QuestionCards chatId={null} running={live.run !== null} />
+            <ApprovalCards chatId={null} runStartedAt={live.run?.startedAt ?? null} />
             {live.run && <WorkingIndicator startedAt={live.run.startedAt} items={live.items} runId={live.run.id} />}
             <TimedOutLines
               chatId={null}
@@ -1241,7 +1282,9 @@ export default function ChatView({
                   void (chat ? send() : start());
                 }
               }}
-              placeholder={chat ? `Reply in this ${toolName} chat` : "Reply to your assistant"}
+              placeholder={
+                asked ? "Waiting for your answer…" : chat ? `Reply in this ${toolName} chat` : "Reply to your assistant"
+              }
               aria-label={chat ? `Reply in this ${toolName} chat` : "Reply to your assistant"}
               className="max-h-60 min-h-8 w-full resize-none overflow-y-auto bg-transparent px-1 py-1 text-[14px] text-text outline-none placeholder:text-text-muted focus-visible:shadow-none!"
             />

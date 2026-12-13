@@ -48,6 +48,7 @@ import { KIND_ICON } from "./artifacts/kinds";
 const ArtifactPanel = lazy(() => import("./artifacts/ArtifactPanel"));
 const ArtifactHost = lazy(() => import("./artifacts/ArtifactPanel").then((m) => ({ default: m.ArtifactHost })));
 import { ApprovalHost } from "./approvals/ApprovalHost";
+import { ChatSearchHost } from "./components/ChatSearch";
 
 // Turns a saved roster into what the Start job dialog takes: the Assistant row becomes the
 // orchestrator, and a worker row with count N becomes N workers with their own ids.
@@ -511,7 +512,15 @@ export default function App() {
         {/* "Ask every time" requests (T-065): a modal for the chat in view, else a docked card. */}
         <ApprovalHost
           chatInView={view === "chat" && chat?.tool === "claudeCode" && settingsSection === null ? chat.id : null}
+          newChatShowing={view === "chat" && !chat && settingsSection === null}
           jobs={jobs}
+        />
+        {/* Ctrl+K: search chat titles and messages (T-089). */}
+        <ChatSearchHost
+          onOpenChat={(c) => {
+            setChat(c);
+            setView("chat");
+          }}
         />
         {closeDialog}
         <ConfirmDialog

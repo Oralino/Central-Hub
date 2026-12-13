@@ -8,7 +8,15 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Job } from "../jobs/api";
 import { Badge, Button, Callout, Dialog, Icon, Markdown, textareaClass, type IconName } from "../ui";
 import type { ApprovalAnswer, ApprovalRequest } from "./api";
-import { actionNoun, inputText, outsideFolder, relativePath, shortAction, useCountdown } from "./describe";
+import {
+  actionNoun,
+  answerKeyAllowed,
+  inputText,
+  outsideFolder,
+  relativePath,
+  shortAction,
+  useCountdown,
+} from "./describe";
 
 /** Keys typed this soon after opening are ignored, so a stray keystroke can't answer. */
 const KEY_GUARD_MS = 600;
@@ -67,8 +75,7 @@ export function ApprovalDialog({
     function onKey(e: KeyboardEvent) {
       if (e.ctrlKey || e.altKey || e.metaKey || e.repeat) return;
       if (Date.now() - openedAt.current < KEY_GUARD_MS) return;
-      const el = document.activeElement;
-      if (el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement) return;
+      if (!answerKeyAllowed(e, null, true)) return;
       const key = e.key.toLowerCase();
       if (key === "n") denyRef.current();
       else if (key === "y") void sendRef.current(plan ? { kind: "approvePlanAcceptEdits" } : { kind: "allowOnce" });
@@ -233,7 +240,7 @@ export function ApprovalDialog({
   );
 }
 
-function short(text: string, max: number): string {
+export function short(text: string, max: number): string {
   return text.length > max ? `${text.slice(0, max - 1)}…` : text;
 }
 
@@ -290,7 +297,7 @@ function Meta({ request, job }: { request: ApprovalRequest; job?: Job }) {
   );
 }
 
-function CommandBody({ request }: { request: ApprovalRequest }) {
+export function CommandBody({ request }: { request: ApprovalRequest }) {
   const said = inputText(request, "description");
   return (
     <>
@@ -349,7 +356,7 @@ function changeLines(request: ApprovalRequest): { lines: DiffLine[]; newContent:
   return { lines: [], newContent: false, cut: 0 };
 }
 
-function FileChanges({ request }: { request: ApprovalRequest }) {
+export function FileChanges({ request }: { request: ApprovalRequest }) {
   const { lines, newContent, cut } = changeLines(request);
   if (lines.length === 0) return null;
   const added = lines.filter((l) => l.kind === "add").length + cut;
@@ -382,7 +389,7 @@ function FileChanges({ request }: { request: ApprovalRequest }) {
   );
 }
 
-function PlanBody({ request }: { request: ApprovalRequest }) {
+export function PlanBody({ request }: { request: ApprovalRequest }) {
   const plan = inputText(request, "plan");
   return (
     <div className="max-h-[40vh] overflow-y-auto rounded-lg border border-line bg-surface-card px-3.5 py-3 text-[13px] text-text-secondary">
