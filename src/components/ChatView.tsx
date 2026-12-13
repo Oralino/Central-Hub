@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api } from "../chats/client";
 import {
   chatKey,
@@ -112,6 +112,8 @@ export default function ChatView({
   onJobStarted,
   onPickedLocal,
   onChatContextChange,
+  headerExtra,
+  reserveRight = false,
   settingsVersion = 0,
   onChangeApprovalTimeout,
 }: {
@@ -128,6 +130,10 @@ export default function ChatView({
   onPickedLocal?: (local: { source: LocalSourceId; model: string } | null) => void;
   /** Live context window breakdown & actions for the active chat, shown in ContextPanel (T-046). */
   onChatContextChange?: (state: ChatContextPanelState | null) => void;
+  /** The Activity switch (T-077), drawn at the end of the header while the side panel is docked. */
+  headerExtra?: ReactNode;
+  /** The panel switches float over the end of this header (nothing docked beside the chat). */
+  reserveRight?: boolean;
   /** Incremented by App when Settings closes so ChatView reloads switching/quota settings. */
   settingsVersion?: number;
   /** Opens Settings on the approval timeout (the timed-out line's "Change timeout", T-065). */
@@ -246,7 +252,7 @@ export default function ChatView({
     return () => {
       alive = false;
     };
-  }, [chat, waitingForNew, live.doneCount, running, contextRefreshTick]);
+  }, [chat, waitingForNew, live.doneCount, live.contextTick, running, contextRefreshTick]);
 
   useEffect(() => {
     if (!chat || waitingForNew) {
@@ -929,7 +935,9 @@ export default function ChatView({
 
   return (
     <main data-area="chat" className="flex min-h-0 flex-col bg-bg">
-      <header className="flex h-14 shrink-0 items-center gap-3 border-b border-line px-6">
+      <header
+        className={`flex h-14 shrink-0 items-center gap-3 border-b border-line ${reserveRight ? "pr-24 pl-6" : "px-6"}`}
+      >
         <div className="flex min-w-0 flex-col">
           <span className="truncate text-title text-text">{chat ? chat.title : "New chat"}</span>
           {chat && (folderName || chat.folder) && (
@@ -953,6 +961,7 @@ export default function ChatView({
               Start build job
             </Button>
           )}
+          {headerExtra}
         </div>
       </header>
 
@@ -1279,7 +1288,11 @@ export default function ChatView({
                   variant="ghost"
                   size="sm"
                   icon={contextPct >= 75 ? "alert" : "gauge"}
-                  aria-label={`Chat context: ${contextInfo.exact ? "" : "~"}${Math.round(contextPct)}% used`}
+                  aria-label={
+                    contextInfo.windowTokens > 0
+                      ? `Chat context: ${contextInfo.exact ? "" : "~"}${Math.round(contextPct)}% used`
+                      : `Chat context: ${contextInfo.exact ? "" : "~"}${formatTokens(contextInfo.usedTokens)} tokens used`
+                  }
                   title="View context breakdown, Reset with handoff, or Compact chat"
                   onClick={() => setContextDialogOpen(true)}
                 >
@@ -1289,7 +1302,9 @@ export default function ChatView({
                     }`}
                   >
                     {contextInfo.exact ? "" : "~"}
-                    {Math.round(contextPct)}%
+                    {contextInfo.windowTokens > 0
+                      ? `${Math.round(contextPct)}%`
+                      : `${formatTokens(contextInfo.usedTokens)} tok`}
                   </span>
                 </Button>
               )}

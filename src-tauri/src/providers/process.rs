@@ -6,7 +6,7 @@
 use std::ffi::OsString;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
@@ -54,13 +54,114 @@ impl Default for Limits {
     }
 }
 
+/// How long a finished interactive reply waits for its context usage answer (T-074).
+const CONTEXT_WAIT: Duration = Duration::from_secs(4);
+
 /// Keep this much of stderr for the failure message.
 const STDERR_CAP: usize = 4096;
+
+/// A live channel into a run started with `start_interactive` (T-055): the process's stdin,
+/// kept open after the first input so the hub can send it control lines later (a `stop_task`
+/// request), and whether the run still has background tasks.
+pub struct Control {
+    stdin: Mutex<Option<ChildStdin>>,
+    tasks_active: AtomicBool,
+    /// A `get_context_usage` request is out and its answer is the last thing the run waits
+    /// for before closing its input (T-074).
+    context_pending: AtomicBool,
+    /// Ends the whole process tree, as `RunningTask::cancel` does; set once the run is up.
+    kill: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>>,
+}
+
+impl Control {
+    pub(crate) fn new(stdin: Option<ChildStdin>) -> Self {
+        Self {
+            stdin: Mutex::new(stdin),
+            tasks_active: AtomicBool::new(false),
+            context_pending: AtomicBool::new(false),
+            kill: std::sync::OnceLock::new(),
+        }
+    }
+
+    /// Sets what `kill` does. Only the first call counts.
+    pub(crate) fn set_kill(&self, kill: Box<dyn Fn() + Send + Sync>) {
+        let _ = self.kill.set(kill);
+    }
+
+    /// Ends the process and everything it started. The stream then ends (with an empty
+    /// `BackgroundTasks` first if tasks were listed). Used when the chat's next message
+    /// replaces a run that is only waiting on background tasks.
+    pub fn kill(&self) {
+        if let Some(kill) = self.kill.get() {
+            kill();
+        }
+    }
+
+    fn write_all(&self, bytes: &[u8]) -> io::Result<()> {
+        let mut guard = self.stdin.lock().unwrap_or_else(|e| e.into_inner());
+        let pipe = guard.as_mut().ok_or_else(|| {
+            io::Error::new(io::ErrorKind::BrokenPipe, "the process's input is closed")
+        })?;
+        pipe.write_all(bytes)?;
+        pipe.flush()
+    }
+
+    /// Writes one line (a newline is added) to the process. Fails once input is closed.
+    pub fn send_line(&self, line: &str) -> io::Result<()> {
+        let mut bytes = Vec::with_capacity(line.len() + 1);
+        bytes.extend_from_slice(line.as_bytes());
+        bytes.push(b'\n');
+        self.write_all(&bytes)
+    }
+
+    /// Ends the process's input (EOF), which lets the CLI exit once its work is done.
+    pub fn close_stdin(&self) {
+        self.stdin.lock().unwrap_or_else(|e| e.into_inner()).take();
+    }
+
+    /// True while the input is still open.
+    pub fn is_open(&self) -> bool {
+        self.stdin
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_some()
+    }
+
+    /// Ends the wait for the context usage answer, closing the input unless a task still runs
+    /// (T-074). Called when the answer arrives, or when it has not come in time.
+    fn finish_context_wait(&self) {
+        if self.context_pending.swap(false, Ordering::SeqCst) && !self.tasks_active() {
+            self.close_stdin();
+        }
+    }
+
+    /// True while the last `BackgroundTasks` event listed a task.
+    pub fn tasks_active(&self) -> bool {
+        self.tasks_active.load(Ordering::SeqCst)
+    }
+}
 
 /// Starts `cmd` in a fresh job and streams parsed events. The stream always ends with
 /// exactly one of `Done`, `Failed` or `Cancelled`. `cancel` terminates the whole job.
 pub fn start(cmd: CliCommand, parse: LineParser, limits: Limits) -> io::Result<RunningTask> {
-    start_with_hold(cmd, parse, limits, None)
+    start_inner(cmd, parse, limits, false, None)
+}
+
+/// Like `start`, for a CLI that takes control lines on stdin while it runs (T-055). `cmd.stdin`
+/// is written first and the input then stays open, reachable through `RunningTask::control`.
+/// Differences from `start`:
+/// - A `BackgroundTasks` event with a task keeps the process alive after `Done`: the grace
+///   timer is paused, the event stream stays open, and later `BackgroundTasks` events still
+///   arrive (they are the only events forwarded after `Done`).
+/// - When the reply is done and no task is left, the input is closed so the CLI exits, which
+///   is what a one-shot run does at its start.
+/// - If the process ends while tasks were listed, an empty `BackgroundTasks` is sent last.
+pub fn start_interactive(
+    cmd: CliCommand,
+    parse: LineParser,
+    limits: Limits,
+) -> io::Result<RunningTask> {
+    start_inner(cmd, parse, limits, true, None)
 }
 
 /// `start`, where the idle limit doesn't count while `hold` is above zero: the CLI is waiting
@@ -72,17 +173,48 @@ pub fn start_with_hold(
     limits: Limits,
     hold: Option<Arc<std::sync::atomic::AtomicUsize>>,
 ) -> io::Result<RunningTask> {
+    start_inner(cmd, parse, limits, false, hold)
+}
+
+/// `start_interactive` with the same `hold` as `start_with_hold`.
+pub fn start_interactive_with_hold(
+    cmd: CliCommand,
+    parse: LineParser,
+    limits: Limits,
+    hold: Option<Arc<std::sync::atomic::AtomicUsize>>,
+) -> io::Result<RunningTask> {
+    start_inner(cmd, parse, limits, true, hold)
+}
+
+fn start_inner(
+    cmd: CliCommand,
+    parse: LineParser,
+    limits: Limits,
+    interactive: bool,
+    hold: Option<Arc<std::sync::atomic::AtomicUsize>>,
+) -> io::Result<RunningTask> {
     let (job, mut child) = spawn_in_job(&cmd)?;
     let job = Arc::new(job);
 
-    let mut stdin = child.stdin.take();
+    let stdin = child.stdin.take();
     let input = cmd.stdin;
-    thread::spawn(move || {
-        if let Some(pipe) = stdin.as_mut() {
-            let _ = pipe.write_all(&input);
-        }
-        drop(stdin); // EOF: the CLI reads the whole prompt, then starts
-    });
+    let control = if interactive {
+        let control = Arc::new(Control::new(stdin));
+        let writer = Arc::clone(&control);
+        thread::spawn(move || {
+            let _ = writer.write_all(&input); // the input stays open
+        });
+        Some(control)
+    } else {
+        let mut stdin = stdin;
+        thread::spawn(move || {
+            if let Some(pipe) = stdin.as_mut() {
+                let _ = pipe.write_all(&input);
+            }
+            drop(stdin); // EOF: the CLI reads the whole prompt, then starts
+        });
+        None
+    };
 
     let stderr_tail = Arc::new(Mutex::new(Vec::new()));
     let stderr_thread = child.stderr.take().map(|mut pipe| {
@@ -111,7 +243,19 @@ pub fn start_with_hold(
         finished_at: Mutex::new(None),
         hold,
     });
-    spawn_watchdog(Arc::clone(&watch), Arc::clone(&job), limits);
+    if let Some(control) = &control {
+        let (kill_watch, kill_job) = (Arc::clone(&watch), Arc::clone(&job));
+        control.set_kill(Box::new(move || {
+            kill_watch.cancelled.store(true, Ordering::SeqCst);
+            kill_job.terminate();
+        }));
+    }
+    spawn_watchdog(
+        Arc::clone(&watch),
+        Arc::clone(&job),
+        control.clone(),
+        limits,
+    );
 
     let (tx, rx) = mpsc::channel();
     let stdout = child.stdout.take();
@@ -122,16 +266,19 @@ pub fn start_with_hold(
         .unwrap_or_else(|| "The tool".into());
     let run_job = Arc::clone(&job);
     let run_watch = Arc::clone(&watch);
+    let run_control = control.clone();
     let mut parse = parse;
     thread::spawn(move || {
         let job = run_job;
         let watch = run_watch;
+        let ctl = run_control;
         let mut ended = false;
+        let mut had_tasks = false;
         if let Some(out) = stdout {
             let mut reader = BufReader::new(out);
             while let Ok(Some(bytes)) = read_capped_line(&mut reader, MAX_LINE) {
                 *watch.last_output.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
-                if ended {
+                if ended && ctl.is_none() {
                     continue; // keep draining so the CLI never blocks on a full pipe
                 }
                 let text = String::from_utf8_lossy(&bytes);
@@ -153,7 +300,34 @@ pub fn start_with_hold(
                         }]
                     });
                 for event in events {
+                    if ended
+                        && !matches!(
+                            event,
+                            ProviderEvent::BackgroundTasks { .. }
+                                | ProviderEvent::McpServers { .. }
+                                | ProviderEvent::ContextUsage { .. }
+                        )
+                    {
+                        continue; // after the reply, an interactive run only reports its tasks,
+                        // its connectors and the context usage it was asked for
+                    }
+                    if let (Some(ctl), ProviderEvent::ContextUsage { .. }) = (&ctl, &event) {
+                        ctl.finish_context_wait();
+                    }
                     let terminal = event.is_terminal();
+                    let done = matches!(event, ProviderEvent::Done { .. });
+                    if let (Some(ctl), ProviderEvent::BackgroundTasks { tasks }) = (&ctl, &event) {
+                        let active = !tasks.is_empty();
+                        had_tasks = active;
+                        ctl.tasks_active.store(active, Ordering::SeqCst);
+                        if ended && !active {
+                            // The last task ended after the reply: let the CLI exit, and
+                            // start its grace period now.
+                            ctl.close_stdin();
+                            *watch.finished_at.lock().unwrap_or_else(|e| e.into_inner()) =
+                                Some(Instant::now());
+                        }
+                    }
                     if tx.send(event).is_err() {
                         job.terminate(); // nobody is listening any more
                     }
@@ -161,6 +335,28 @@ pub fn start_with_hold(
                         ended = true;
                         *watch.finished_at.lock().unwrap_or_else(|e| e.into_inner()) =
                             Some(Instant::now());
+                        if let Some(ctl) = &ctl {
+                            // A reply that finished with tasks still listed keeps the process
+                            // up for them. Any other end closes its input so the CLI exits,
+                            // as a one-shot run's does.
+                            // Before the input closes, a finished reply asks for its context
+                            // usage (T-074) and waits a moment for the answer.
+                            let asked = done
+                                && ctl.send_line(&super::claude_cli::context_request()).is_ok();
+                            if !(done && ctl.tasks_active()) {
+                                ctl.tasks_active.store(false, Ordering::SeqCst);
+                                if asked {
+                                    ctl.context_pending.store(true, Ordering::SeqCst);
+                                    let waiter = Arc::clone(ctl);
+                                    thread::spawn(move || {
+                                        thread::sleep(CONTEXT_WAIT);
+                                        waiter.finish_context_wait();
+                                    });
+                                } else {
+                                    ctl.close_stdin();
+                                }
+                            }
+                        }
                         break;
                     }
                 }
@@ -169,6 +365,14 @@ pub fn start_with_hold(
         let status = child.wait();
         watch.exited.store(true, Ordering::SeqCst);
         job.terminate(); // anything the run started and left behind
+        if let Some(ctl) = &ctl {
+            ctl.tasks_active.store(false, Ordering::SeqCst);
+            ctl.close_stdin();
+            if had_tasks {
+                // The process is gone, and so are its tasks: clear them from the screen.
+                let _ = tx.send(ProviderEvent::BackgroundTasks { tasks: Vec::new() });
+            }
+        }
         if let Some(t) = stderr_thread {
             let _ = t.join();
         }
@@ -193,14 +397,15 @@ pub fn start_with_hold(
     });
 
     let held = Arc::clone(&job);
-    Ok(RunningTask::new(
-        rx,
-        Box::new(move || {
-            watch.cancelled.store(true, Ordering::SeqCst);
-            job.terminate();
-        }),
-    )
-    .with_job(held))
+    let cancel: Box<dyn Fn() + Send> = Box::new(move || {
+        watch.cancelled.store(true, Ordering::SeqCst);
+        job.terminate();
+    });
+    let task = match control {
+        Some(control) => RunningTask::with_control(rx, cancel, control),
+        None => RunningTask::new(rx, cancel),
+    };
+    Ok(task.with_job(held))
 }
 
 struct Watch {
@@ -251,14 +456,17 @@ fn read_capped_line<R: BufRead>(r: &mut R, max: usize) -> io::Result<Option<Vec<
     }
     Ok(any.then_some(line))
 }
-fn spawn_watchdog(watch: Arc<Watch>, job: Arc<Job>, limits: Limits) {
+fn spawn_watchdog(watch: Arc<Watch>, job: Arc<Job>, control: Option<Arc<Control>>, limits: Limits) {
     let tick = (limits.idle.min(limits.grace) / 4)
         .clamp(Duration::from_millis(20), Duration::from_secs(1));
     thread::spawn(move || {
         while !watch.exited.load(Ordering::SeqCst) {
             thread::sleep(tick);
             let finished = *watch.finished_at.lock().unwrap_or_else(|e| e.into_inner());
-            if finished.is_some_and(|t| t.elapsed() >= limits.grace) {
+            // The grace period is paused while background tasks run (T-055); it starts again
+            // when the last one ends.
+            let tasks_running = control.as_ref().is_some_and(|c| c.tasks_active());
+            if !tasks_running && finished.is_some_and(|t| t.elapsed() >= limits.grace) {
                 job.terminate();
                 return;
             }
@@ -585,7 +793,10 @@ mod win {
         JobObjectBasicProcessIdList, JobObjectExtendedLimitInformation, QueryInformationJobObject,
         SetInformationJobObject, TerminateJobObject,
     };
-    use windows_sys::Win32::System::Threading::{OpenThread, ResumeThread, THREAD_SUSPEND_RESUME};
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, OpenThread, PROCESS_SET_QUOTA, PROCESS_TERMINATE, ResumeThread,
+        THREAD_SUSPEND_RESUME,
+    };
 
     /// A Windows Job Object with kill-on-close: closing the last handle kills every
     /// process in it, including when the hub itself dies.
@@ -628,6 +839,26 @@ mod win {
                 return Err(io::Error::last_os_error());
             }
             Ok(())
+        }
+
+        /// Puts a running process, by id, in the job (a terminal's shell, T-076: the pseudo console
+        /// starts it, so there is no `Child` to give). Its later children join the job too.
+        pub fn assign_pid(&self, pid: u32) -> io::Result<()> {
+            // SAFETY: the handle is only used for this call and closed right after.
+            let process = unsafe { OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, 0, pid) };
+            if process.is_null() {
+                return Err(io::Error::last_os_error());
+            }
+            // SAFETY: both handles are open for the duration of the call.
+            let ok = unsafe { AssignProcessToJobObject(self.0, process) };
+            let result = if ok == 0 {
+                Err(io::Error::last_os_error())
+            } else {
+                Ok(())
+            };
+            // SAFETY: opened above and not used after this.
+            unsafe { CloseHandle(process) };
+            result
         }
 
         /// Kills every process in the job. Harmless when the job is already empty.
@@ -991,5 +1222,231 @@ mod tests {
                 response: "done".into()
             }]
         );
+    }
+
+    // ---- interactive runs (T-055): a fake CLI written in Node that speaks the part of the
+    // stream-json protocol the hub uses, so no model is called.
+
+    /// Modes: "tasks" lists one task, replies, then waits; a line containing `stop_task`
+    /// clears the list. "plain" replies and nothing else. "late" lists a task, replies, then
+    /// clears the list at once. The script exits when its stdin closes.
+    const FAKE_CLI: &str = r#"
+const mode = process.argv[2];
+const out = (o) => process.stdout.write(JSON.stringify(o) + "\n");
+const tasks = (list) => out({ type: "system", subtype: "background_tasks_changed", tasks: list });
+let buf = "", first = true;
+process.stdin.on("data", (d) => {
+  buf += d;
+  let i;
+  while ((i = buf.indexOf("\n")) >= 0) {
+    const line = buf.slice(0, i);
+    buf = buf.slice(i + 1);
+    if (first) {
+      first = false;
+      if (mode !== "plain") tasks([{ task_id: "t1", task_type: "local_bash", description: "sleep" }]);
+      out({ type: "result", subtype: "success" });
+      if (mode === "late") tasks([]);
+    } else if (line.includes("stop_task")) {
+      tasks([]);
+    }
+  }
+});
+"#;
+
+    fn fake_cli(name: &str, mode: &str) -> (CliCommand, PathBuf) {
+        let script = std::env::temp_dir().join(format!(
+            "central-hub-fake-cli-{}-{name}.cjs",
+            std::process::id()
+        ));
+        std::fs::write(&script, FAKE_CLI).unwrap();
+        let cmd = CliCommand {
+            program: "node".into(),
+            args: vec![script.clone().into_os_string(), mode.into()],
+            cwd: std::env::temp_dir(),
+            stdin: b"go\n".to_vec(),
+            env_remove: Vec::new(),
+            env: Vec::new(),
+        };
+        (cmd, script)
+    }
+
+    fn fake_parser() -> LineParser {
+        Box::new(|line| {
+            let v: serde_json::Value = serde_json::from_str(line).unwrap();
+            if v["subtype"] == "background_tasks_changed" {
+                let tasks = v["tasks"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|t| crate::providers::BackgroundTask {
+                        id: t["task_id"].as_str().unwrap().into(),
+                        kind: t["task_type"].as_str().unwrap_or_default().into(),
+                        description: t["description"].as_str().unwrap_or_default().into(),
+                        status: "running".into(),
+                        started_ms: 0,
+                        output_file: None,
+                    })
+                    .collect();
+                vec![ProviderEvent::BackgroundTasks { tasks }]
+            } else if v["type"] == "result" {
+                vec![ProviderEvent::Done {
+                    response: "ok".into(),
+                }]
+            } else {
+                Vec::new()
+            }
+        })
+    }
+
+    fn fast() -> Limits {
+        Limits {
+            idle: Duration::from_secs(60),
+            grace: Duration::from_millis(400),
+            raw_lines: false,
+        }
+    }
+
+    fn recv(task: &RunningTask) -> Result<ProviderEvent, mpsc::RecvTimeoutError> {
+        task.events.recv_timeout(Duration::from_secs(15))
+    }
+
+    fn one_task() -> ProviderEvent {
+        ProviderEvent::BackgroundTasks {
+            tasks: vec![crate::providers::BackgroundTask {
+                id: "t1".into(),
+                kind: "local_bash".into(),
+                description: "sleep".into(),
+                status: "running".into(),
+                started_ms: 0,
+                output_file: None,
+            }],
+        }
+    }
+
+    fn no_tasks() -> ProviderEvent {
+        ProviderEvent::BackgroundTasks { tasks: Vec::new() }
+    }
+
+    fn done() -> ProviderEvent {
+        ProviderEvent::Done {
+            response: "ok".into(),
+        }
+    }
+
+    const STOP_T1: &str = r#"{"type":"control_request","request_id":"s1","request":{"subtype":"stop_task","task_id":"t1"}}"#;
+
+    #[cfg(windows)]
+    #[test]
+    fn an_interactive_run_outlives_its_reply_while_a_task_runs_and_stops_on_request() {
+        let (cmd, script) = fake_cli("stop", "tasks");
+        let task = start_interactive(cmd, fake_parser(), fast()).unwrap();
+        let control = task.control().expect("an interactive run has a control");
+
+        assert_eq!(recv(&task).unwrap(), one_task());
+        assert_eq!(recv(&task).unwrap(), done());
+
+        // Well past the 400 ms grace: the run is still there because a task is running.
+        thread::sleep(Duration::from_millis(1500));
+        assert!(matches!(
+            task.events.try_recv(),
+            Err(mpsc::TryRecvError::Empty)
+        ));
+        assert!(control.is_open());
+        assert!(control.tasks_active());
+
+        control.send_line(STOP_T1).unwrap();
+        assert_eq!(recv(&task).unwrap(), no_tasks());
+        // The last task is gone, so the input closes, the CLI exits and the stream ends.
+        assert!(matches!(
+            task.events.recv_timeout(Duration::from_secs(10)),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        ));
+        assert!(!control.is_open());
+        assert!(control.send_line(STOP_T1).is_err());
+        let _ = std::fs::remove_file(script);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn an_interactive_run_without_tasks_ends_like_a_one_shot_run() {
+        let (cmd, script) = fake_cli("plain", "plain");
+        let task = start_interactive(cmd, fake_parser(), fast()).unwrap();
+        let control = task.control().unwrap();
+        assert_eq!(recv(&task).unwrap(), done());
+        assert!(matches!(
+            task.events.recv_timeout(Duration::from_secs(10)),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        ));
+        assert!(!control.is_open());
+        let _ = std::fs::remove_file(script);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn cancelling_while_a_task_runs_ends_the_process_and_clears_the_list() {
+        let (cmd, script) = fake_cli("cancel", "tasks");
+        let task = start_interactive(cmd, fake_parser(), fast()).unwrap();
+        let control = task.control().unwrap();
+        assert_eq!(recv(&task).unwrap(), one_task());
+        assert_eq!(recv(&task).unwrap(), done());
+
+        task.cancel();
+        // The tasks died with the process, so the list is cleared before the stream ends.
+        assert_eq!(recv(&task).unwrap(), no_tasks());
+        assert!(matches!(
+            task.events.recv_timeout(Duration::from_secs(10)),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        ));
+        assert!(!control.is_open());
+        assert!(!control.tasks_active());
+        let _ = std::fs::remove_file(script);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_one_shot_run_still_ignores_everything_after_its_reply() {
+        let (cmd, script) = fake_cli("oneshot", "late");
+        let task = start(cmd, fake_parser(), fast()).unwrap();
+        assert!(task.control().is_none());
+        let events = collect(&task, Duration::from_secs(10));
+        // The list that came before the reply is kept; the one after it is dropped.
+        assert_eq!(events, vec![one_task(), done()]);
+        let _ = std::fs::remove_file(script);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn killing_through_the_control_ends_a_run_that_waits_on_tasks() {
+        let (cmd, script) = fake_cli("kill", "tasks");
+        let task = start_interactive(cmd, fake_parser(), fast()).unwrap();
+        let control = task.control().unwrap();
+        assert_eq!(recv(&task).unwrap(), one_task());
+        assert_eq!(recv(&task).unwrap(), done());
+
+        // The registry keeps only the control, not the task, once the reply is done.
+        control.kill();
+        assert_eq!(recv(&task).unwrap(), no_tasks());
+        assert!(matches!(
+            task.events.recv_timeout(Duration::from_secs(10)),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        ));
+        assert!(!control.is_open());
+        let _ = std::fs::remove_file(script);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn grace_starts_when_the_last_task_ends_after_the_reply() {
+        let (cmd, script) = fake_cli("late", "late");
+        let task = start_interactive(cmd, fake_parser(), fast()).unwrap();
+        assert_eq!(recv(&task).unwrap(), one_task());
+        assert_eq!(recv(&task).unwrap(), done());
+        // The CLI clears its own list right after replying: the run closes its input and ends.
+        assert_eq!(recv(&task).unwrap(), no_tasks());
+        assert!(matches!(
+            task.events.recv_timeout(Duration::from_secs(10)),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        ));
+        let _ = std::fs::remove_file(script);
     }
 }

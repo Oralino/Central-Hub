@@ -387,3 +387,94 @@ html[data-bg-panel] [data-area="panel"] .bg-surface-card {
     color-mix(in srgb, var(--bg) 35%, transparent) 5px 9px
   );
 }
+
+/* Mascots (T-081): twelve-frame pixel sprites played with steps(); the avatar is a round,
+ * provider-tinted frame the creature stands in (hat and hammer may leave it past the top).
+ * The circle is 36px (size-9); the sprite is centred in it. */
+@keyframes mascot-play {
+  to {
+    background-position-x: calc(var(--w) * -12px);
+  }
+}
+.mascot-sprite {
+  position: absolute;
+  left: 50%;
+  bottom: calc((36px - var(--h) * var(--s, 0.5) * 1px) / 2);
+  width: calc(var(--w) * 1px);
+  height: calc(var(--h) * 1px);
+  margin-left: calc(var(--w) * -0.5px);
+  background-size: calc(var(--w) * 12px) 100%;
+  background-repeat: no-repeat;
+  image-rendering: pixelated;
+  transform: scale(var(--s, 0.5));
+  transform-origin: 50% 100%;
+  animation: mascot-play 1.2s steps(12) infinite;
+}
+.mascot-avatar {
+  background: radial-gradient(
+    circle at 50% 82%,
+    color-mix(in srgb, var(--tint) 42%, transparent),
+    color-mix(in srgb, var(--tint) 10%, var(--surface-raised)) 72%
+  );
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tint) 38%, var(--line));
+}
+.mascot-top {
+  clip-path: inset(-40px -40px 46% -40px);
+}
+@media (prefers-reduced-motion: reduce) {
+  .mascot-sprite {
+    animation: none;
+  }
+}
+/* Side panel tabs (T-077): Chrome-style. The selected tab is lighter, has curved shoulders and
+ * flows into the row under it; the others are flat on the strip with a thin divider. */
+.sp-tab {
+  position: relative;
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  height: 38px;
+  margin-bottom: -1px;
+  padding: 0 6px 0 12px;
+  border-radius: 10px 10px 0 0;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+.sp-tab:not([data-on="true"]):not(:first-child) {
+  background-image: linear-gradient(var(--line-strong), var(--line-strong));
+  background-repeat: no-repeat;
+  background-position: left center;
+  background-size: 1px 16px;
+}
+.sp-tab:hover:not([data-on="true"]) {
+  background-color: color-mix(in srgb, var(--surface-raised) 70%, transparent);
+  background-image: none;
+  color: var(--text);
+}
+.sp-tab[data-on="true"] + .sp-tab,
+.sp-tab:hover + .sp-tab {
+  background-image: none;
+}
+.sp-tab[data-on="true"] {
+  z-index: 2;
+  background: var(--surface-raised);
+  color: var(--text);
+}
+.sp-tab[data-on="true"]::before,
+.sp-tab[data-on="true"]::after {
+  content: "";
+  position: absolute;
+  bottom: 0;
+  width: 10px;
+  height: 10px;
+  pointer-events: none;
+}
+.sp-tab[data-on="true"]::before {
+  left: -10px;
+  background: radial-gradient(circle at 0 0, transparent 9.5px, var(--surface-raised) 10px);
+}
+.sp-tab[data-on="true"]::after {
+  right: -10px;
+  background: radial-gradient(circle at 100% 0, transparent 9.5px, var(--surface-raised) 10px);
+}

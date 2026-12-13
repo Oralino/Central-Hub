@@ -192,6 +192,32 @@ export interface PlanTask {
   status: "pending" | "in_progress" | "completed";
 }
 
+/** A shell command or subagent a Claude Code chat left running after its reply (T-055). */
+export interface BackgroundTask {
+  /** The CLI's id for the task; what Stop takes. */
+  id: string;
+  /** "local_bash" (a command) or "local_agent" (a subagent); other kinds are shown plainly. */
+  kind: string;
+  description: string;
+  status: string;
+  /** Start time, milliseconds since the Unix epoch. */
+  startedMs: number;
+  outputFile: string | null;
+}
+
+/** One MCP server (connector) of a Claude Code session (T-074). */
+export interface McpServerStatus {
+  name: string;
+  /** The CLI's own word: "connected", "failed", "needs-auth", "pending" or "disabled". */
+  status: string;
+}
+
+/** One part of the context window and its size in tokens (T-074). */
+export interface ContextCategory {
+  name: string;
+  tokens: number;
+}
+
 export type ProviderEvent =
   | { kind: "started"; model: string; session_id: string }
   | { kind: "text_delta"; text: string }
@@ -200,6 +226,12 @@ export type ProviderEvent =
   | { kind: "refused"; tool: string; detail: string }
   | ({ kind: "usage" } & Usage)
   | { kind: "tasks"; tasks: PlanTask[] }
+  // The live background tasks, the whole list each time; may arrive after "done" (T-055).
+  | { kind: "background_tasks"; tasks: BackgroundTask[] }
+  // The session's connectors and their state: at the start of a run, and again after a reconnect (T-074).
+  | { kind: "mcp_servers"; servers: McpServerStatus[] }
+  // What fills the context window; arrives after "done" (T-074).
+  | { kind: "context_usage"; categories: ContextCategory[] }
   | { kind: "done"; response: string }
   | { kind: "failed"; error: string }
   | { kind: "cancelled" };
@@ -276,6 +308,69 @@ export const pickFolder = async () => {
 
 /** Stops a run and everything it started. */
 export const cancelChatRun = (runId: string) => invoke<void>("cancel_chat_run", { runId });
+
+/** Where a chat runs (T-083). Mirrors src-tauri/src/chats/workspace_info.rs. */
+export interface ChatEnvironment {
+  /** The chat's folder; null for a chat with none. */
+  folder: string | null;
+  /** False when the folder is gone from disk. */
+  folderExists: boolean;
+  isRepo: boolean;
+  /** The checked-out branch, or "detached <short id>". */
+  branch: string | null;
+  instructions: { name: string; found: boolean }[];
+}
+
+export interface ChangedFile {
+  path: string;
+  /** "M" changed, "A" added, "D" deleted, "R" renamed, "?" new and not tracked yet. */
+  status: string;
+  /** Lines added and removed against the last commit; a new text file counts all its lines as added; null for binary or very large files. */
+  added: number | null;
+  removed: number | null;
+  /** When the file was last written (ms since the Unix epoch); null for a deleted file. */
+  modifiedMs: number | null;
+}
+
+/** What changed in the chat's folder since the chat was opened in this app session, newest first (T-083). */
+export interface ChatChanges {
+  isRepo: boolean;
+  files: ChangedFile[];
+  added: number;
+  removed: number;
+  /** Changed files beyond the listed ones. */
+  more: number;
+  /** Files that were already uncommitted when the chat was opened, and are not listed. */
+  already: number;
+  /** When the chat was opened here (ms since the Unix epoch). */
+  sinceMs: number;
+}
+
+export const getChatEnvironment = (tool: ChatTool, id: string) =>
+  invoke<ChatEnvironment>("get_chat_environment", { tool, id });
+export const getChatChanges = (tool: ChatTool, id: string) => invoke<ChatChanges>("get_chat_changes", { tool, id });
+/** Reconnects one MCP server of a live run (T-074); the new state arrives as an "mcp_servers"
+ * event. Fails once the run's process has ended. */
+export const reconnectMcpServer = (runId: string, server: string) =>
+  invoke<void>("reconnect_mcp_server", { runId, server });
+
+/** Stops one background task of a run (T-055); the list updates when the CLI confirms. */
+export const stopBackgroundTask = (runId: string, taskId: string) =>
+  invoke<void>("stop_background_task", { runId, taskId });
+/** What a background command has printed so far (the end of its output file), or a subagent's transcript. */
+export interface TaskOutput {
+  /** False until the CLI has created the file (a task that has printed nothing yet). */
+  found: boolean;
+  text: string;
+  /** True when the start was cut off to keep the answer small. */
+  truncated: boolean;
+}
+/**
+ * The end of a background command's output, or a subagent's transcript as plain text (`agent`),
+ * read only (T-075).
+ */
+export const readBackgroundOutput = (chatId: string, taskId: string, agent: boolean) =>
+  invoke<TaskOutput>("read_background_output", { chatId, taskId, agent });
 /** Subscribes to every run's events; resolves with the unsubscribe function. */
 export const onChatEvent = (handler: (e: ChatEvent) => void) =>
   listen<ChatEvent>("chat-event", (e) => handler(e.payload));
@@ -304,6 +399,7 @@ export interface HandoffInfo {
 
 export interface ChatContextInfo {
   usedTokens: number;
+  /** The model's window; 0 when not known yet (Claude Code reports it after a reply). */
   windowTokens: number;
   exact: boolean;
   messagesTokens: number;
@@ -315,6 +411,9 @@ export interface ChatContextInfo {
   canReset: boolean;
   modelLabel: string;
   handoffText: string;
+  /** The parts of the window as Claude Code last reported them (T-074); absent for other
+   * providers and until a reply has run in this app session. */
+  categories?: ContextCategory[];
 }
 
 export interface SwitchChatResult {

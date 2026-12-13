@@ -21,10 +21,10 @@ use crate::extensions::roots::Roots;
 use crate::providers::antigravity::ModelFamily;
 use crate::providers::claude_backend::{self, Backend};
 use crate::providers::credentials::{CredentialStore, WindowsCredentialStore};
-use crate::providers::process::{self, CliCommand, Limits, LineParser};
+use crate::providers::process::{self, CliCommand, Control, Limits, LineParser};
 use crate::providers::{
-    ChatTurn, Effort, PermissionMode, Provider, ProviderEvent, RunningTask, TaskRequest, TurnRole,
-    antigravity, claude_cli,
+    ChatTurn, ContextCategory, Effort, PermissionMode, Provider, ProviderEvent, RunningTask,
+    TaskRequest, TurnRole, antigravity, claude_cli,
 };
 
 /// Longest prompt the hub sends (characters); far above anything typed by hand.
@@ -123,6 +123,11 @@ pub struct ChatContextInfo {
     pub can_reset: bool,
     pub model_label: String,
     pub handoff_text: String,
+    /// What fills the window, part by part, as Claude Code last reported it (T-074). Only for a
+    /// Claude Code chat that has had a reply in this app session; the view then falls back to
+    /// the two-part split above.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub categories: Option<Vec<ContextCategory>>,
 }
 
 /// Outcome returned immediately by `switch_chat_model` (T-046).
@@ -203,6 +208,26 @@ pub struct ChatRuns {
     agy_models: Mutex<Option<Vec<ModelFamily>>>,
     /// Last finished turn's reported usage and source id for Hub (Plain) chats (T-046).
     last_usage: Mutex<HashMap<(Tool, String), (crate::providers::Usage, String)>>,
+    /// Claude Code runs whose process may outlive its reply because of background tasks, by
+    /// run id (T-055). Kept apart from `runs`: a run is freed the moment its reply ends, but
+    /// the Stop button for a task still needs the run's input.
+    background: Mutex<HashMap<String, BackgroundRun>>,
+    /// The last context usage Claude Code reported per chat (session id) (T-074).
+    context_categories: Mutex<HashMap<String, Vec<ContextCategory>>>,
+    /// The window Claude Code said it runs each chat's model at, per chat (session id).
+    context_windows: Mutex<HashMap<String, u64>>,
+}
+
+/// A run that can take control lines while it works (T-055).
+struct BackgroundRun {
+    tool: Tool,
+    /// Empty for a new chat until its `Started` event names it.
+    chat_id: String,
+    control: Arc<Control>,
+    /// Ids of the tasks the run last listed; only these can be stopped.
+    tasks: Vec<String>,
+    /// Names of the MCP servers the run last listed; only these can be reconnected (T-074).
+    mcp_servers: Vec<String>,
 }
 
 /// What the new-chat model picker offers (T-011). Mirrors `ModelCatalog` in `api.ts`.
@@ -249,7 +274,199 @@ impl ChatRuns {
     /// Number of chat turns or switches currently in flight.
     /// Used by `updater::get_active_work_counts` to warn before restarting for an update (T-054).
     pub fn active_run_count(&self) -> usize {
-        self.runs.lock().unwrap_or_else(|e| e.into_inner()).len()
+        let replying = self.runs.lock().unwrap_or_else(|e| e.into_inner()).len();
+        // A run that finished its reply but still has background tasks counts too (T-055).
+        let waiting = self
+            .background
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .filter(|(id, b)| {
+                !b.tasks.is_empty()
+                    && !self
+                        .runs
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .contains_key(*id)
+            })
+            .count();
+        replying + waiting
+    }
+
+    /// Starts tracking a run's control channel (T-055).
+    fn track_background(&self, run_id: &str, tool: Tool, chat_id: &str, control: Arc<Control>) {
+        self.background
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(
+                run_id.to_string(),
+                BackgroundRun {
+                    tool,
+                    chat_id: chat_id.to_string(),
+                    control,
+                    tasks: Vec::new(),
+                    mcp_servers: Vec::new(),
+                },
+            );
+    }
+
+    /// Records which MCP servers a run last listed (T-074).
+    fn set_background_mcp(&self, run_id: &str, names: Vec<String>) {
+        if let Some(b) = self
+            .background
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get_mut(run_id)
+        {
+            b.mcp_servers = names;
+        }
+    }
+
+    /// Reconnects one MCP server of a run whose process is still up (T-074). The refreshed
+    /// state arrives as an `McpServers` event.
+    fn reconnect_mcp(&self, run_id: &str, server: &str) -> Result<(), String> {
+        let control = {
+            let map = self.background.lock().unwrap_or_else(|e| e.into_inner());
+            let run = map
+                .get(run_id)
+                .ok_or("This chat isn't running, so its connectors can't be reconnected now.")?;
+            if !run.mcp_servers.iter().any(|n| n == server) {
+                return Err("That connector isn't in this chat any more.".into());
+            }
+            Arc::clone(&run.control)
+        };
+        let [reconnect, status] = claude_cli::reconnect_requests(server);
+        for line in [reconnect, status] {
+            control.send_line(&line).map_err(|e| {
+                format!("Couldn't reach the chat to reconnect the connector ({e}).")
+            })?;
+        }
+        Ok(())
+    }
+
+    /// Keeps what Claude Code last reported about a chat's context (T-074): its parts and the
+    /// window it runs the model at. An empty list or a missing window keeps the earlier value.
+    fn record_context(&self, chat_id: &str, categories: &[ContextCategory], window: Option<u64>) {
+        if chat_id.is_empty() {
+            return;
+        }
+        if !categories.is_empty() {
+            self.context_categories
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(chat_id.to_string(), categories.to_vec());
+        }
+        if let Some(w) = window {
+            self.context_windows
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(chat_id.to_string(), w);
+        }
+    }
+
+    /// The window Claude Code reported for a chat, if it has said.
+    fn reported_window(&self, chat_id: &str) -> Option<u64> {
+        self.context_windows
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(chat_id)
+            .copied()
+    }
+
+    /// The parts of the window Claude Code last reported for a chat.
+    fn reported_categories(&self, chat_id: &str) -> Option<Vec<ContextCategory>> {
+        self.context_categories
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(chat_id)
+            .cloned()
+    }
+
+    /// A new chat learned its id from the CLI's `Started` event.
+    fn set_background_chat(&self, run_id: &str, chat_id: &str) {
+        if let Some(b) = self
+            .background
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get_mut(run_id)
+        {
+            b.chat_id = chat_id.to_string();
+        }
+    }
+
+    /// Records which tasks a run last listed.
+    fn set_background_tasks(&self, run_id: &str, ids: Vec<String>) {
+        if let Some(b) = self
+            .background
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get_mut(run_id)
+        {
+            b.tasks = ids;
+        }
+    }
+
+    /// Forgets a run once its event stream has closed (its process is gone).
+    fn untrack_background(&self, run_id: &str) {
+        self.background
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(run_id);
+    }
+
+    /// Ends the processes of this chat's earlier replies that are only waiting on background
+    /// tasks, so the next reply doesn't run beside them on the same session (T-055 v1: a new
+    /// message ends the old tasks, as it always did; also called before a chat is archived or
+    /// deleted, so no CLI outlives it). Waits briefly for them to go.
+    pub(crate) fn stop_background_of(&self, tool: Tool, chat_id: &str) {
+        if chat_id.is_empty() {
+            return;
+        }
+        let controls: Vec<Arc<Control>> = self
+            .background
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .values()
+            .filter(|b| b.tool == tool && b.chat_id == chat_id)
+            .map(|b| Arc::clone(&b.control))
+            .collect();
+        if controls.is_empty() {
+            return;
+        }
+        for c in &controls {
+            c.kill();
+        }
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        while std::time::Instant::now() < end {
+            let left = self
+                .background
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .values()
+                .any(|b| b.tool == tool && b.chat_id == chat_id);
+            if !left {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+    }
+
+    /// Stops one background task of a run, by id. Only a task the run last listed can be
+    /// stopped, so a stale button can't send a made-up id to the CLI.
+    fn stop_background_task(&self, run_id: &str, task_id: &str) -> Result<(), String> {
+        let control = {
+            let map = self.background.lock().unwrap_or_else(|e| e.into_inner());
+            let run = map
+                .get(run_id)
+                .ok_or("That chat has no background tasks running.")?;
+            if !run.tasks.iter().any(|t| t == task_id) {
+                return Err("That task isn't running any more.".into());
+            }
+            Arc::clone(&run.control)
+        };
+        control
+            .send_line(&claude_cli::stop_request(task_id))
+            .map_err(|e| format!("Couldn't reach the chat to stop the task ({e})."))
     }
 }
 
@@ -484,6 +701,13 @@ fn cli_start(
     let approvals = all_approvals.filter(|_| claude_cli::asks_owner(mode));
     move || {
         let failed = |e: std::io::Error| format!("Couldn't start {}: {e}.", tool.label());
+        // A Claude Code chat runs with its input open, so a background task can be listed and
+        // stopped on its own while the process outlives the reply (T-055). Everything else is
+        // a one-shot run.
+        let interactive = tool == Tool::ClaudeCode;
+        if interactive {
+            claude_cli::make_interactive(&mut cmd);
+        }
         match approvals {
             Some(a) => {
                 let cwd = cmd.cwd.clone();
@@ -496,9 +720,15 @@ fn cli_start(
                     None,
                 )?;
                 session.arm(&mut cmd, mode);
-                session
-                    .start(cmd, parser, Limits::default())
-                    .map_err(failed)
+                if interactive {
+                    session.start_interactive(cmd, parser, Limits::default())
+                } else {
+                    session.start(cmd, parser, Limits::default())
+                }
+                .map_err(failed)
+            }
+            None if interactive => {
+                process::start_interactive(cmd, parser, Limits::default()).map_err(failed)
             }
             None => process::start(cmd, parser, Limits::default()).map_err(failed),
         }
@@ -657,6 +887,11 @@ fn launch_with_reservation(
         );
         run_id
     };
+    // The previous reply's process may still be waiting on background tasks (T-055). A new
+    // reply ends it first, so two processes never share one session.
+    if !new_chat {
+        runs.stop_background_of(tool, &chat_id);
+    }
 
     // Held from before `start()` through the forwarded run thread so an idle stop or
     // auto-unload can never terminate Strata mid-launch or mid-reply (T-038, T-046).
@@ -727,6 +962,9 @@ fn launch_with_reservation(
             &job,
         );
     }
+    if let Some(control) = task.control() {
+        runs.track_background(&run_id, tool, &chat_id, control);
+    }
     let (events, cancel) = task.into_parts();
     {
         let mut map = runs.runs.lock().unwrap_or_else(|e| e.into_inner());
@@ -771,12 +1009,69 @@ fn launch_with_reservation(
             model: h.model.clone(),
             session_id: h.id.clone(),
         });
-        let events = announce.into_iter().chain(
-            events
-                .into_iter()
-                .filter(|e| hub.is_none() || !matches!(e, ProviderEvent::Started { .. })),
-        );
-        for event in events {
+        // A new chat's final event waits for the chat to be listed (below), but not for the stream
+        // to close: with input open and background tasks the CLI can stay alive long after its reply,
+        // so the hold is released once the chat is listed or after this long (T-073).
+        const HOLD_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
+        let mut pending_announce = announce;
+        let mut held_since = std::time::Instant::now();
+        // Emits a held final event, the list change and the handoff check (once per run).
+        let release = |event: ProviderEvent, active: &str| {
+            let is_done = matches!(event, ProviderEvent::Done { .. });
+            app.state::<ChatsState>().list();
+            let _ = app.emit(
+                "chat-event",
+                ChatEvent {
+                    run_id: forward_id.clone(),
+                    event,
+                },
+            );
+            let _ = app.emit("chats-changed", ());
+            if is_done && !active.is_empty() {
+                maybe_enqueue_handoff(&app, tool, active);
+            }
+        };
+        loop {
+            let mut from_provider = true;
+            let event = if let Some(first) = pending_announce.take() {
+                from_provider = false;
+                first
+            } else if held_terminal.is_some() {
+                match events.recv_timeout(std::time::Duration::from_millis(500)) {
+                    Ok(e) => e,
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                        let chats = app.state::<ChatsState>();
+                        chats.list();
+                        let listed = created_id
+                            .as_deref()
+                            .is_none_or(|id| chats.summary(tool, id).is_some());
+                        if (listed || held_since.elapsed() >= HOLD_LIMIT)
+                            && let Some(held) = held_terminal.take()
+                        {
+                            let active = created_id.as_deref().unwrap_or(&initial_chat_id);
+                            release(held, active);
+                        }
+                        continue;
+                    }
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                }
+            } else {
+                match events.recv() {
+                    Ok(e) => e,
+                    Err(_) => break,
+                }
+            };
+            // The provider's own `Started` is dropped for a Hub run; the announced one is not.
+            if from_provider && hub.is_some() && matches!(event, ProviderEvent::Started { .. }) {
+                continue;
+            }
+            // A second final event never overwrites or doubles a held one: that one goes out first.
+            if event.is_terminal()
+                && let Some(held) = held_terminal.take()
+            {
+                let active = created_id.as_deref().unwrap_or(&initial_chat_id);
+                release(held, active);
+            }
             if let ProviderEvent::Started { session_id, .. } = &event
                 && new_chat
                 && !session_id.is_empty()
@@ -810,6 +1105,29 @@ fn launch_with_reservation(
                 {
                     r.chat_id = session_id.clone();
                 }
+                app.state::<ChatRuns>()
+                    .set_background_chat(&forward_id, session_id);
+            }
+            if let ProviderEvent::BackgroundTasks { tasks } = &event {
+                app.state::<ChatRuns>().set_background_tasks(
+                    &forward_id,
+                    tasks.iter().map(|t| t.id.clone()).collect(),
+                );
+            }
+            if let ProviderEvent::McpServers { servers } = &event {
+                app.state::<ChatRuns>().set_background_mcp(
+                    &forward_id,
+                    servers.iter().map(|s| s.name.clone()).collect(),
+                );
+            }
+            if let ProviderEvent::ContextUsage {
+                categories,
+                window_tokens,
+            } = &event
+            {
+                let active = created_id.as_deref().unwrap_or(&initial_chat_id);
+                app.state::<ChatRuns>()
+                    .record_context(active, categories, *window_tokens);
             }
             if let Some(h) = &hub {
                 if let ProviderEvent::ThinkingDelta { text } = &event {
@@ -874,6 +1192,7 @@ fn launch_with_reservation(
                     chats.list();
                     if is_done && chats.summary(tool, id).is_none() {
                         held_terminal = Some(event);
+                        held_since = std::time::Instant::now();
                         continue;
                     }
                 }
@@ -897,23 +1216,10 @@ fn launch_with_reservation(
         }
         // The stream closed: the process tree is gone (process::start ends the job).
         free();
+        app.state::<ChatRuns>().untrack_background(&forward_id);
         if let Some(event) = held_terminal {
-            let is_done = matches!(event, ProviderEvent::Done { .. });
-            app.state::<ChatsState>().list();
-            let _ = app.emit(
-                "chat-event",
-                ChatEvent {
-                    run_id: forward_id.clone(),
-                    event,
-                },
-            );
-            let _ = app.emit("chats-changed", ());
-            if is_done {
-                let active = created_id.as_deref().unwrap_or(&initial_chat_id);
-                if !active.is_empty() {
-                    maybe_enqueue_handoff(&app, tool, active);
-                }
-            }
+            let active = created_id.as_deref().unwrap_or(&initial_chat_id);
+            release(event, active);
         }
     });
     Ok(run_id)
@@ -1622,14 +1928,48 @@ fn start_plain_chat(
 /// Stops a run and everything it started. A run that already ended is not an error.
 #[tauri::command(async)]
 pub fn cancel_chat_run(runs: State<'_, ChatRuns>, run_id: String) {
-    let mut map = runs.runs.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(run) = map.get_mut(&run_id) {
-        if let Some(cancel) = &run.cancel {
-            cancel();
-        } else {
-            run.cancel_requested = true;
+    {
+        let mut map = runs.runs.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(run) = map.get_mut(&run_id) {
+            if let Some(cancel) = &run.cancel {
+                cancel();
+            } else {
+                run.cancel_requested = true;
+            }
         }
     }
+    // A run whose reply is done but that still waits on background tasks (T-055).
+    let control = runs
+        .background
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&run_id)
+        .map(|b| Arc::clone(&b.control));
+    if let Some(control) = control {
+        control.kill();
+    }
+}
+
+/// Stops one background task of a chat's run, such as a long command or a subagent (T-055).
+/// The run's process keeps going; the task list updates when the CLI confirms.
+#[tauri::command(async)]
+pub fn stop_background_task(
+    runs: State<'_, ChatRuns>,
+    run_id: String,
+    task_id: String,
+) -> Result<(), String> {
+    runs.stop_background_task(&run_id, &task_id)
+}
+
+/// Reconnects one MCP server (connector) of a chat's live run (T-074). Works only while the
+/// run's process is up; the new state arrives as a `mcp_servers` event.
+#[tauri::command(async)]
+pub fn reconnect_mcp_server(
+    runs: State<'_, ChatRuns>,
+    run_id: String,
+    server: String,
+) -> Result<(), String> {
+    runs.reconnect_mcp(&run_id, &server)
 }
 
 /// Preview of the handoff or switch-back context that would be sent when switching to `target` (T-046).
@@ -1760,7 +2100,8 @@ pub fn get_chat_context(
     let thread = chats.threads.find_by_chat(tool, &id);
     let (t_tool, t_source, t_model, _t_effort, model_label) =
         current_model_tuple(&chats, &summary, thread.as_ref());
-    let mut window_tokens = super::handoff::context_window_tokens(
+    let plain_claude = t_tool == Tool::ClaudeCode && t_source.is_none();
+    let window_tokens = super::handoff::context_window_tokens(
         t_tool,
         t_source.as_deref(),
         &t_model,
@@ -1771,6 +2112,11 @@ pub fn get_chat_context(
         .as_ref()
         .and_then(|t| t.segments.last())
         .map_or(id.as_str(), |s| s.chat_id.as_str());
+    // What Claude Code itself reported for this chat beats any size the hub could guess.
+    let reported_window = plain_claude
+        .then(|| runs.reported_window(active_id))
+        .flatten();
+    let window_tokens = reported_window.unwrap_or(window_tokens);
     // One parse of the live session serves the messages, the collected history (single
     // segment) and the active segment slice; only multi-segment threads re-read for stitching.
     let active_raw = chats
@@ -1831,9 +2177,6 @@ pub fn get_chat_context(
                 .and_then(|p| super::claude::read_last_turn_usage(&p))
             {
                 let total = u.total_context();
-                if total > window_tokens && window_tokens == 200_000 {
-                    window_tokens = 1_000_000;
-                }
                 (
                     total,
                     true,
@@ -1872,6 +2215,7 @@ pub fn get_chat_context(
         _ => (messages_tokens, false, 0, 0),
     };
 
+    let shown_window_unknown = plain_claude && reported_window.is_none();
     let (handoff_text, detected_file) = resolve_handoff_preview(
         &summary,
         thread.as_ref(),
@@ -1886,7 +2230,13 @@ pub fn get_chat_context(
 
     Ok(ChatContextInfo {
         used_tokens,
-        window_tokens,
+        // 0 when unknown: only the CLI knows what window it runs a Claude model at, and it says
+        // so after a reply; the meter shows the tokens used until then.
+        window_tokens: if shown_window_unknown {
+            0
+        } else {
+            window_tokens
+        },
         exact,
         messages_tokens,
         cached_tokens,
@@ -1897,6 +2247,9 @@ pub fn get_chat_context(
         can_reset,
         model_label,
         handoff_text,
+        categories: (t_tool == Tool::ClaudeCode)
+            .then(|| runs.reported_categories(active_id))
+            .flatten(),
     })
 }
 
@@ -3578,6 +3931,162 @@ mod tests {
         assert!(rendered.contains("Hub question"));
         assert!(rendered.contains("Hub reply"));
         assert!(!rendered.contains("OLD HANDOFF BRIEF"));
+    }
+
+    // ---- background tasks of a run (T-055)
+
+    /// A control over a real child that reads stdin, so `send_line` has somewhere to write.
+    /// `kill` stands in for the process dying: it removes the run, as the forwarding thread
+    /// does when the event stream closes.
+    fn live_control(runs: &Arc<ChatRuns>, run_id: &str) -> (Arc<Control>, std::process::Child) {
+        use std::process::{Command, Stdio};
+        let mut child = Command::new("cmd")
+            .args(["/c", "more"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        let control = Arc::new(Control::new(child.stdin.take()));
+        let (runs, run_id) = (Arc::clone(runs), run_id.to_string());
+        control.set_kill(Box::new(move || runs.untrack_background(&run_id)));
+        (control, child)
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn only_a_task_the_run_listed_can_be_stopped() {
+        let runs = Arc::new(ChatRuns::default());
+        let (control, mut child) = live_control(&runs, "run-1");
+        runs.track_background("run-1", Tool::ClaudeCode, "chat-a", control);
+
+        assert!(
+            runs.stop_background_task("run-9", "t1")
+                .unwrap_err()
+                .contains("no background")
+        );
+        // Nothing listed yet: a made-up id is refused before anything reaches the CLI.
+        assert!(
+            runs.stop_background_task("run-1", "t1")
+                .unwrap_err()
+                .contains("isn't running")
+        );
+
+        runs.set_background_tasks("run-1", vec!["t1".into()]);
+        assert!(runs.stop_background_task("run-1", "t1").is_ok());
+        assert!(runs.stop_background_task("run-1", "t2").is_err());
+
+        // Once the list is empty again (the task ended), the old id is refused.
+        runs.set_background_tasks("run-1", Vec::new());
+        assert!(runs.stop_background_task("run-1", "t1").is_err());
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+
+    #[test]
+    fn the_reported_window_and_parts_are_kept_per_chat() {
+        let runs = ChatRuns::default();
+        let part = |name: &str, tokens| ContextCategory {
+            name: name.into(),
+            tokens,
+        };
+        // Nothing is known before the first answer: no window to guess.
+        assert_eq!(runs.reported_window("chat-a"), None);
+        assert_eq!(runs.reported_categories("chat-a"), None);
+
+        runs.record_context("chat-a", &[part("Messages", 900)], Some(1_000_000));
+        runs.record_context("chat-b", &[part("Messages", 5)], Some(200_000));
+        assert_eq!(runs.reported_window("chat-a"), Some(1_000_000));
+        assert_eq!(runs.reported_window("chat-b"), Some(200_000));
+        assert_eq!(
+            runs.reported_categories("chat-a"),
+            Some(vec![part("Messages", 900)])
+        );
+
+        // A later answer without a window or without parts keeps what was known.
+        runs.record_context("chat-a", &[], None);
+        assert_eq!(runs.reported_window("chat-a"), Some(1_000_000));
+        assert_eq!(runs.reported_categories("chat-a").unwrap().len(), 1);
+        runs.record_context("chat-a", &[part("Messages", 1_200)], None);
+        assert_eq!(runs.reported_window("chat-a"), Some(1_000_000));
+        assert_eq!(
+            runs.reported_categories("chat-a"),
+            Some(vec![part("Messages", 1_200)])
+        );
+
+        // A chat with no id yet stores nothing.
+        runs.record_context("", &[part("Messages", 1)], Some(1));
+        assert_eq!(runs.reported_window(""), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn only_a_listed_connector_can_be_reconnected() {
+        let runs = Arc::new(ChatRuns::default());
+        let (control, mut child) = live_control(&runs, "run-1");
+        runs.track_background("run-1", Tool::ClaudeCode, "chat-a", control);
+
+        assert!(runs.reconnect_mcp("run-9", "mail").is_err());
+        // Nothing listed yet: a made-up name never reaches the CLI.
+        assert!(
+            runs.reconnect_mcp("run-1", "mail")
+                .unwrap_err()
+                .contains("isn't in this chat")
+        );
+        runs.set_background_mcp("run-1", vec!["mail".into()]);
+        assert!(runs.reconnect_mcp("run-1", "mail").is_ok());
+        assert!(runs.reconnect_mcp("run-1", "other").is_err());
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_new_reply_ends_only_its_own_chats_waiting_runs() {
+        let runs = Arc::new(ChatRuns::default());
+        let (a, mut child_a) = live_control(&runs, "run-a");
+        let (b, mut child_b) = live_control(&runs, "run-b");
+        let (c, mut child_c) = live_control(&runs, "run-c");
+        runs.track_background("run-a", Tool::ClaudeCode, "chat-a", a);
+        runs.track_background("run-b", Tool::ClaudeCode, "chat-b", b);
+        runs.track_background("run-c", Tool::Antigravity, "chat-a", c);
+
+        runs.stop_background_of(Tool::ClaudeCode, "chat-a");
+        let left: Vec<String> = {
+            let map = runs.background.lock().unwrap();
+            let mut ids: Vec<String> = map.keys().cloned().collect();
+            ids.sort();
+            ids
+        };
+        // Same id on another tool, and another chat, are untouched.
+        assert_eq!(left, vec!["run-b".to_string(), "run-c".to_string()]);
+
+        // A chat that is not known yet (a new chat before `Started`) is never matched.
+        runs.track_background("run-d", Tool::ClaudeCode, "", Arc::new(Control::new(None)));
+        runs.stop_background_of(Tool::ClaudeCode, "");
+        assert!(runs.background.lock().unwrap().contains_key("run-d"));
+
+        for child in [&mut child_a, &mut child_b, &mut child_c] {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+
+    #[test]
+    fn a_run_waiting_on_tasks_counts_as_active_work_until_it_has_none() {
+        let runs = ChatRuns::default();
+        assert_eq!(runs.active_run_count(), 0);
+        runs.track_background(
+            "run-1",
+            Tool::ClaudeCode,
+            "chat-a",
+            Arc::new(Control::new(None)),
+        );
+        // Tracked, but nothing to wait for: not counted.
+        assert_eq!(runs.active_run_count(), 0);
+        runs.set_background_tasks("run-1", vec!["t1".into()]);
+        assert_eq!(runs.active_run_count(), 1);
+        runs.untrack_background("run-1");
+        assert_eq!(runs.active_run_count(), 0);
     }
 
     #[test]

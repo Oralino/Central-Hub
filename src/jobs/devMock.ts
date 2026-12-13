@@ -20,6 +20,8 @@ const initialJob: Job = {
   status: "running",
   rosterName: "Default team",
   orchestratorModel: "claude-opus-5-5",
+  // Started from the first chat of the mock project, so that chat's Team row shows it (T-084).
+  chatId: "claudeCode-0",
   totalUsage: {
     inputTokens: 142_000,
     outputTokens: 42_200,

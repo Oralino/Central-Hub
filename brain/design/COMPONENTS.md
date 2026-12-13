@@ -9,8 +9,8 @@ The catalogue of Central Hub's base components (v2 "Telemetry", T-021). **Build 
 ## Index
 - **Actions:** [Button](#button), [Segmented](#segmented), [Chip](#chip)
 - **Inputs:** [Field](#field), [Toggle](#toggle), [Menu](#menu), [Composer](#composer)
-- **Status:** [Badge](#badge), [StatusDot](#statusdot), [ProviderMark](#providermark), [Meter](#meter)
-- **Layout:** [SectionHeader](#sectionheader), [StatCard](#statcard), [DataTable](#datatable), [JobCard](#jobcard), [NavItem](#navitem), [Disclosure](#disclosure)
+- **Layout:** [SectionHeader](#sectionheader), [StatCard](#statcard), [DataTable](#datatable), [JobCard](#jobcard), [NavItem](#navitem), [Disclosure](#disclosure), [LedgerRow](#ledgerrow)
+- **Status:** [Badge](#badge), [StatusDot](#statusdot), [ProviderMark](#providermark), [MascotAvatar](#mascotavatar), [Meter](#meter)
 - **Feedback:** [Dialog](#dialog), [Toast](#toast), [Callout](#callout), [Tooltip](#tooltip), [EmptyState](#emptystate), [Message](#message), [Markdown](#markdown), [Thought](#thought)
 - **Charts:** [Sparkline](#sparkline), [TokenBars](#tokenbars), [Heatmap](#heatmap), [Timeline](#timeline), [QuotaRing](#quotaring)
 
@@ -211,6 +211,28 @@ type Provider = "claudeCode" | "claude" | "anthropicApi" | "antigravity" | "olla
 type ProviderMarkProps = { provider: Provider; size?: "md" | "lg"; showName?: boolean }
 ```
 
+### MascotAvatar
+
+![MascotAvatar](components/img/MascotAvatar.png)
+
+A small round, animated pixel creature that stands for an agent, so the owner sees who is working and in what state at a glance (T-081). It sits at the left of an agent row, where the `StatusDot` keeps saying the state in words; the mascot never replaces it.
+
+- **Creatures:** Claude Code (a crab-like creature; the outfit says the model tier: Opus a wizard hat, Sonnet a beret, Haiku a straw hat), Gemini and Antigravity (a star), Ollama (a llama), Codex (a cloud), Strata (a stack), FreeLLM (a sprout). `creatureFor(provider, model)` picks one from the agent's provider and model; it returns `null` for anything else, and the avatar then shows the `ProviderMark` on a neutral circle. The `terminal` creature is a plain `>_` mark for a shell command (asset only, not picked by `creatureFor`).
+- **Moods follow the `Status`:** `running` works (swings a hammer), `review` and `failed` wait (a question mark), `done` is happy, `idle` and `queued` sleep. A list that has no live state (a saved team) passes `idle`.
+- **Look:** 36px (`size-9`) circle tinted with the provider colour (`--provider-*`) at low strength over `--surface-raised`, with a thin ring. The sprite is centred; the hat and hammer may leave the circle past the top. The mascot adds no blue: running is shown by the hammer and by the row's `StatusDot`.
+- **Motion:** a twelve-frame CSS sprite animation (`steps(12)`, 1.2s, looping). With `prefers-reduced-motion` it shows one still frame. No runtime drawing and no dependency.
+- **Exception to the provider-logo rule:** the creature is original artwork made for this project, not a provider logo, and it is never used where the logo itself is the point (headers, chips, menus, sidebars keep `ProviderMark`).
+- `role="img"` with an `aria-label` that names the provider and the state, e.g. "Claude Code, Running".
+- Assets: `src/assets/mascots/<creature>-<mood>.png` (a horizontal strip of twelve frames; 37 files, about 170 KB), built in `src/ui/Mascot.tsx`, animation CSS in `src/styles.css` (`.mascot-*`).
+- Used in: the agent list of a job (Jobs) and the team list on Home.
+
+#### Props
+```ts
+type Creature = "claude" | "claude-opus" | "claude-sonnet" | "claude-haiku" | "gemini" | "ollama" | "codex" | "strata" | "freellm" | "terminal"
+type MascotAvatarProps = { creature: Creature | null; provider?: string /* logo fallback */; status: Status; label: string /* aria */ }
+function creatureFor(provider: string, model?: string): Creature | null
+```
+
 ### Meter
 
 ![Meter](components/img/Meter.png)
@@ -218,12 +240,13 @@ type ProviderMarkProps = { provider: Provider; size?: "md" | "lg"; showName?: bo
 A thin bar for a quantity against a limit: budget, context window, quota, steps.
 
 - 6px track on `--surface-raised`, fill in `--text` by default. Turns `--warning` past 80% and `--danger` at 100%, and the number turns with it.
+- `progress` is for work getting done rather than a limit filling up (T-083, the chat's Plan): `--warning` while under way, `--success` when full, `--text` at zero. It never turns danger.
 - Label left, the value as "used / limit" in mono right, above the bar.
 - `ch-steps` shows discrete progress through a job's phases: done in `--success`, the current one in `--accent`.
 
 #### Props
 ```ts
-type MeterProps = { value: number; max: number; label?: string; format?: (v: number, max: number) => string; ariaLabel?: string; warnAt?: number; dangerAt?: number }  // defaults: warnAt 80%, dangerAt 100%; ariaLabel names a bar whose text sits elsewhere (T-039, T-046)
+type MeterProps = { value: number; max: number; label?: string; format?: (v: number, max: number) => string; ariaLabel?: string; warnAt?: number; dangerAt?: number; progress?: boolean }  // defaults: warnAt 80%, dangerAt 100%; ariaLabel names a bar whose text sits elsewhere (T-039, T-046); progress colours work done, not a limit (T-083)
 type StepMeterProps = { steps: ("done" | "current" | "todo")[] }
 ```
 
@@ -320,10 +343,28 @@ A section of the context panel that shows as one summary row and opens in place 
 - The open state is kept per `id` in localStorage, so the owner's choice survives a restart. Several rows can be open at once.
 - `attention` opens the row by itself when it turns true (a model that may not fit, context at 75% or more). The owner can still close it. Summaries in a warning state use `text-warning` plus words ("may not fit"), never colour alone.
 - Rows sit 8px apart. The body renders only while open, so keep data that feeds the summary in the parent.
+- `onActivate` turns the row into a plain button that opens something else, such as a dialog (the chat's Changes row, T-083): no body, the chevron stays pointing right, `aria-haspopup="dialog"` instead of `aria-expanded`. The row shows a pointer cursor.
 
 #### Props
 ```ts
-type DisclosureProps = { id: string; title: string; icon?: IconName; lead?: ReactNode; summary?: ReactNode; status?: ReactNode; stacked?: boolean; attention?: boolean; defaultOpen?: boolean; children: ReactNode }
+type DisclosureProps = { id: string; title: string; icon?: IconName; lead?: ReactNode; summary?: ReactNode; status?: ReactNode; stacked?: boolean; attention?: boolean; defaultOpen?: boolean; onActivate?: () => void; children?: ReactNode }
+```
+
+### LedgerRow
+
+![LedgerRow](components/img/LedgerRow.png)
+
+One line of the chat's side panel (T-080): icon, label, a short value, a hairline above and a chevron. It replaces the box-per-section look for rows, so an empty section no longer weighs as much as the Context card. Boxes stay for the few things that earn one (the Context card, a row with live controls such as This computer).
+
+- With `children` it opens in place under itself behind a thin `line-strong` rule at the left, with no card. With `onClick` it is a plain line for what opens in a dialog. With neither it is just a line.
+- A pressable line shows a pointer cursor and a `surface-raised` hover background that reaches 8px past the text on each side. The chevron turns down when open (`aria-expanded`, `aria-controls`).
+- `autoOpen` opens it while there is something to watch, until the owner opens or closes it. `storageKey` (a localStorage key) remembers that choice.
+- Keep the value short ("None", "2 of 5", "1 running"); it is `text-muted` with tabular figures. Put detail in the open body.
+- Use a Disclosure instead when the row sits in a box of its own.
+
+#### Props
+```ts
+type LedgerRowProps = { icon: IconName; label: string; value?: ReactNode; onClick?: () => void; autoOpen?: boolean; storageKey?: string; children?: ReactNode }
 ```
 
 ### TabStrip
@@ -343,6 +384,20 @@ type TabItem = { id: string; label: string; icon?: IconName; meta?: string; titl
 type TabStripProps = { tabs: TabItem[]; activeId: string | null; onSelect: (id: string) => void; onClose?: (id: string) => void; "aria-label": string }
 ```
 
+### ChromeTabs
+
+The side panel's tab strip (T-077; screenshots in `work/tickets/shots/T-077/`, no reference image in `components/img/` yet): the tabs of the open artifacts drawn like a browser's. Use it only for the side panel; the artifacts drawer in Jobs keeps [TabStrip](#tabstrip).
+
+- A 38px row on a `surface-sunk` strip. The selected tab is `surface-raised` with `text`, 10px curved shoulders and flows into the row below; the other tabs are flat, `text-muted`, with a thin `line-strong` divider between them and a `surface-raised` wash on hover. Each tab has a 14px icon, a 12px title and a 20px round close button (shown on the selected tab and on any tab at least 100px wide).
+- Tabs share the room the strip leaves them: up to 190px each, shrinking together to 30px (icon only) as more open; the selected one never goes below 96px. The room is the strip's width minus the `+` button and the panel switch.
+- `role="tablist"`, roving tabindex: Left/Right move and select, Delete closes the focused tab, middle-click closes. The full path goes in `title`.
+- The styles are the `.sp-tab` rules in `src/styles.css`; they use tokens only.
+
+#### Props
+```ts
+type ChromeTab = { id: string; label: string; icon: IconName; title?: string }
+type ChromeTabsProps = { tabs: ChromeTab[]; activeId: string | null; onSelect: (id: string) => void; onClose: (id: string) => void; room: number; "aria-label": string }
+```
 ### ListRow
 
 ![ListRow](components/img/ListRow.png)
@@ -352,11 +407,12 @@ One selectable row in a dense list: a file in the tree, a changed file, a commit
 - 28px full-width button: a `lead` slot (status letter, chevron, icon), the label (12px, or Geist Mono with `mono`), muted secondary text in the children, and a `trail` slot pushed right (counts, badges).
 - Hover lifts to `surface-raised`. `selected` keeps `surface-raised` and adds a 2px `accent` left border, so selection never relies on the fill alone.
 - `indent` steps 12px per level for trees; tree folders pass `aria-expanded`.
+- `detail` adds a muted 11px second line and lets the row grow to 40px (an agent in the chat panel's Team row, T-084). `pointer` shows the pointer cursor for rows that open something.
 - Status letters (A, M, D, R, ?) use `success`, `warning`, `danger` and `text-muted` with the letter itself, never colour alone.
 
 #### Props
 ```ts
-type ListRowProps = { selected?: boolean; indent?: number; lead?: ReactNode; trail?: ReactNode; title?: string; mono?: boolean; onClick?: () => void; onDoubleClick?: () => void; "aria-expanded"?: boolean; children: ReactNode }
+type ListRowProps = { selected?: boolean; indent?: number; lead?: ReactNode; trail?: ReactNode; title?: string; mono?: boolean; detail?: ReactNode; pointer?: boolean; onClick?: () => void; onDoubleClick?: () => void; "aria-expanded"?: boolean; children: ReactNode }
 ```
 
 ## Feedback

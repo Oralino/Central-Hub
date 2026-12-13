@@ -72,7 +72,26 @@ impl ApprovalSession {
         Ok(self.watch(task))
     }
 
+    /// `start` for a run whose input stays open (T-055): background tasks keep it alive.
+    pub fn start_interactive(
+        self,
+        cmd: CliCommand,
+        parser: LineParser,
+        limits: Limits,
+    ) -> std::io::Result<RunningTask> {
+        let task = process::start_interactive_with_hold(
+            cmd,
+            parser,
+            limits,
+            Some(Arc::clone(&self.waiting)),
+        )?;
+        Ok(self.watch(task))
+    }
+
     fn watch(self, task: RunningTask) -> RunningTask {
+        // What the plain task carries besides its events: the live input channel (T-055) and the
+        // job its processes run in, for the RAM tracker.
+        let (control, job) = (task.control(), task.job());
         let (events, cancel) = task.into_parts();
         let (tx, rx) = mpsc::channel();
         let broker = self.broker.clone();
@@ -98,7 +117,14 @@ impl ApprovalSession {
             }
             drop(session);
         });
-        RunningTask::new(rx, stop)
+        let mut out = match control {
+            Some(c) => RunningTask::with_control(rx, stop, c),
+            None => RunningTask::new(rx, stop),
+        };
+        if let Some(job) = job {
+            out = out.with_job(job);
+        }
+        out
     }
 }
 

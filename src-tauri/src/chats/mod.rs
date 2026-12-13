@@ -12,7 +12,9 @@ pub mod handoff;
 pub mod hub;
 pub mod model;
 pub mod runs;
+pub mod task_output;
 pub mod threads;
+pub mod workspace_info;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
@@ -1111,7 +1113,17 @@ pub async fn archive_chat(
         }
     }
     let app_for_emit = app.clone();
+    let segments = state.threads.thread_segments(tool, &id);
     tauri::async_runtime::spawn_blocking(move || {
+        // A reply that ended but left background tasks going keeps its CLI alive: end it first.
+        let runs = app.state::<runs::ChatRuns>();
+        for (seg_tool, seg_id) in &segments {
+            // Checked again here: a message sent since the check above is a live reply, not a leftover.
+            if runs.is_chat_running(*seg_tool, seg_id) {
+                return Err("Stop this chat before archiving it.".into());
+            }
+            runs.stop_background_of(*seg_tool, seg_id);
+        }
         let res = app.state::<ChatsState>().set_archived(tool, &id, true)?;
         let _ = app_for_emit.emit("chats-changed", ());
         Ok(res)
@@ -1164,6 +1176,16 @@ pub async fn delete_chat(app: tauri::AppHandle, tool: Tool, id: String) -> Resul
     }
     let app_for_emit = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
+        // A reply that ended but left background tasks going keeps its CLI alive, and its files
+        // open: end it before the chat's files are removed.
+        let runs = app.state::<runs::ChatRuns>();
+        for (seg_tool, seg_id) in &segments {
+            // Checked again here: a message sent since the check above is a live reply, not a leftover.
+            if runs.is_chat_running(*seg_tool, seg_id) {
+                return Err("Stop this chat before deleting it.".into());
+            }
+            runs.stop_background_of(*seg_tool, seg_id);
+        }
         app.state::<ChatsState>().delete_chat(tool, &id)?;
         // The chat is gone, so are the "Allow for this chat" rules saved for it (T-065).
         let approvals = app.state::<crate::approvals::Approvals>();
