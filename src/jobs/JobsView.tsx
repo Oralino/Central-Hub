@@ -14,7 +14,7 @@ import { JobTimeline } from "./JobTimeline";
 import { LiveLog } from "./LiveLog";
 import StartJobDialog, { type RosterPresetOption } from "./StartJobDialog";
 import { TaskBoard } from "./TaskBoard";
-import { publishJobLogs } from "./logStore";
+import { publishJobLogs, publishJobs } from "./logStore";
 import { useJobFeed } from "./useJobFeed";
 
 export type { JobLimitConfig };
@@ -64,8 +64,9 @@ export default function JobsView({
     if (jobRequest.focus !== false) selectJob(jobRequest.id);
   }, [jobRequest, setJobs]);
 
-  // The artifacts panel's agent log tabs read the logs from here (T-084).
+  // The artifacts panel's agent log tabs read the logs and jobs from here (T-084).
   useEffect(() => publishJobLogs(logsByJob), [logsByJob]);
+  useEffect(() => publishJobs(jobs), [jobs]);
 
   useEffect(() => {
     onJobsChange?.(jobs);
