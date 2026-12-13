@@ -192,6 +192,19 @@ export interface PlanTask {
   status: "pending" | "in_progress" | "completed";
 }
 
+/** A shell command or subagent a Claude Code chat left running after its reply (T-055). */
+export interface BackgroundTask {
+  /** The CLI's id for the task; what Stop takes. */
+  id: string;
+  /** "local_bash" (a command) or "local_agent" (a subagent); other kinds are shown plainly. */
+  kind: string;
+  description: string;
+  status: string;
+  /** Start time, milliseconds since the Unix epoch. */
+  startedMs: number;
+  outputFile: string | null;
+}
+
 export type ProviderEvent =
   | { kind: "started"; model: string; session_id: string }
   | { kind: "text_delta"; text: string }
@@ -200,6 +213,8 @@ export type ProviderEvent =
   | { kind: "refused"; tool: string; detail: string }
   | ({ kind: "usage" } & Usage)
   | { kind: "tasks"; tasks: PlanTask[] }
+  // The live background tasks, the whole list each time; may arrive after "done" (T-055).
+  | { kind: "background_tasks"; tasks: BackgroundTask[] }
   | { kind: "done"; response: string }
   | { kind: "failed"; error: string }
   | { kind: "cancelled" };
@@ -317,6 +332,23 @@ export interface ChatChanges {
 export const getChatEnvironment = (tool: ChatTool, id: string) =>
   invoke<ChatEnvironment>("get_chat_environment", { tool, id });
 export const getChatChanges = (tool: ChatTool, id: string) => invoke<ChatChanges>("get_chat_changes", { tool, id });
+/** Stops one background task of a run (T-055); the list updates when the CLI confirms. */
+export const stopBackgroundTask = (runId: string, taskId: string) =>
+  invoke<void>("stop_background_task", { runId, taskId });
+/** What a background command has printed so far (the end of its output file), or a subagent's transcript. */
+export interface TaskOutput {
+  /** False until the CLI has created the file (a task that has printed nothing yet). */
+  found: boolean;
+  text: string;
+  /** True when the start was cut off to keep the answer small. */
+  truncated: boolean;
+}
+/**
+ * The end of a background command's output, or a subagent's transcript as plain text (`agent`),
+ * read only (T-075).
+ */
+export const readBackgroundOutput = (chatId: string, taskId: string, agent: boolean) =>
+  invoke<TaskOutput>("read_background_output", { chatId, taskId, agent });
 /** Subscribes to every run's events; resolves with the unsubscribe function. */
 export const onChatEvent = (handler: (e: ChatEvent) => void) =>
   listen<ChatEvent>("chat-event", (e) => handler(e.payload));

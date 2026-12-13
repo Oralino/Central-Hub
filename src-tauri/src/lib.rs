@@ -203,6 +203,8 @@ pub fn run() {
             chats::runs::cancel_chat_run,
             chats::workspace_info::get_chat_changes,
             chats::workspace_info::get_chat_environment,
+            chats::runs::stop_background_task,
+            chats::task_output::read_background_output,
             chats::runs::start_chat,
             chats::runs::list_models,
             chats::runs::get_chat_handoff,

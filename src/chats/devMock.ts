@@ -5,6 +5,7 @@ import type {
   ArchivedChats,
   ChatChanges,
   ChatEnvironment,
+  BackgroundTask,
   ChatEvent,
   ChatIndex,
   ChatSummary,
@@ -284,6 +285,32 @@ const emit = (runId: string, event: ProviderEvent) => handlers.forEach((h) => h(
 /** Mock replies still running, for the RAM mock's per-chat figures (T-063). */
 export const devRunningReplies = new Map<string, { chatId: string; tool: ChatTool }>();
 
+/** The background tasks a "background" prompt leaves running, by run id (T-055). */
+const mockBackground = new Map<string, BackgroundTask[]>();
+function backgroundScript(runId: string): ProviderEvent {
+  const startedMs = Date.now();
+  const tasks: BackgroundTask[] = [
+    {
+      id: "bg-1",
+      kind: "local_bash",
+      description: "Run sleep 120 in background",
+      status: "running",
+      startedMs,
+      outputFile: null,
+    },
+    {
+      id: "bg-2",
+      kind: "local_agent",
+      description: "Research the webhook retry limits",
+      status: "running",
+      startedMs,
+      outputFile: null,
+    },
+  ];
+  mockBackground.set(runId, tasks);
+  return { kind: "background_tasks", tasks };
+}
+
 /** Mock of the real backend: the sent prompt and its reply join the chat's stored messages, so a reload keeps them. */
 export const sendChatMessage = (tool: ChatTool, id: string, prompt: string, mode: PermissionMode): Promise<string> => {
   const runId = `mock-${++nextRun}`;
@@ -311,6 +338,8 @@ export const sendChatMessage = (tool: ChatTool, id: string, prompt: string, mode
     ...words.map((w): ProviderEvent => ({ kind: "text_delta", text: w + " " })),
     { kind: "tool_use", tool: "Bash", detail: "npm run typecheck" },
     ...(mode === "ask" ? [{ kind: "refused", tool: "Bash", detail: "npm run typecheck" } as ProviderEvent] : []),
+    // A prompt with "background" leaves a command and a subagent running (T-055).
+    ...(prompt.toLowerCase().includes("background") ? [backgroundScript(runId)] : []),
     { kind: "usage", input_tokens: 1200, output_tokens: 340, cache_read_tokens: 9000 },
     prompt.toLowerCase().includes("quota fail")
       ? { kind: "failed", error: "Claude Code usage limit reached (429): 5-hour limit exceeded" }
@@ -676,6 +705,39 @@ export const cancelChatRun = (runId: string) => {
   devRunningReplies.delete(runId);
   setTimeout(() => emit(runId, { kind: "cancelled" }), 150);
   return Promise.resolve();
+};
+
+export const stopBackgroundTask = (runId: string, taskId: string) => {
+  const left = (mockBackground.get(runId) ?? []).filter((t) => t.id !== taskId);
+  mockBackground.set(runId, left);
+  setTimeout(() => emit(runId, { kind: "background_tasks", tasks: left }), 400);
+  return Promise.resolve();
+};
+
+let mockTicks = 0;
+/** Sample output that grows by one line per call, so the task tab shows live refreshing (T-075). */
+export const readBackgroundOutput = (_chatId: string, _taskId: string, agent: boolean) => {
+  mockTicks += 1;
+  if (agent) {
+    const steps = [
+      "Task: Research the webhook retry limits",
+      "Looking in the billing queue first.",
+      "→ Grep retry",
+      "   ↳ src/billing/queue.ts:41",
+      "→ Read src/billing/queue.ts",
+      "The delay doubles per attempt and is capped at 30 seconds.",
+    ];
+    return Promise.resolve({
+      found: true,
+      text: steps.slice(0, Math.min(mockTicks, steps.length)).join("\n") + "\n",
+      truncated: false,
+    });
+  }
+  const lines = Array.from(
+    { length: Math.min(mockTicks, 12) },
+    (_, i) => `Reply from 127.0.0.1: bytes=32 time<1ms TTL=128 (${i + 1})`,
+  );
+  return Promise.resolve({ found: true, text: lines.join("\n") + "\n", truncated: false });
 };
 
 export const onChatEvent = (handler: (e: ChatEvent) => void) => {

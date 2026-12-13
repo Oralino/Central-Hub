@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useRef, useState, type CSSProperties } from 
 import Sidebar, { type View } from "./components/Sidebar";
 import { useSidebarWidth } from "./components/SidebarResizer";
 import ChatView from "./components/ChatView";
+import { BackgroundTasksRow } from "./components/BackgroundTasksRow";
 import ContextPanel, { ChatContext } from "./components/ContextPanel";
 import { NEW_CHAT_KEY, usePanel } from "./components/usePanel";
 import { ActivitySwitch, SideSwitch } from "./components/PanelSwitches";
@@ -210,8 +211,9 @@ export default function App() {
   const artifactTabs: ChromeTab[] = mine.map((a) => ({
     id: a.id,
     label: a.title,
-    icon: KIND_ICON[a.spec.kind],
-    title: "path" in a.spec && a.spec.path ? a.spec.path : a.spec.root || undefined,
+    icon: a.spec.kind === "task" && a.spec.agent ? "robot" : KIND_ICON[a.spec.kind],
+    title:
+      a.spec.kind === "task" ? a.spec.title : "path" in a.spec && a.spec.path ? a.spec.path : a.spec.root || undefined,
   }));
   const frontArtifact = artifactTabs.some((t) => t.id === front) ? front : null;
   const [drawerWidth, setDrawerWidth] = useState(560);
@@ -390,6 +392,7 @@ export default function App() {
                   {chat && chatContext && <ChatContextCard {...chatContext} />}
                   {chat && <ChatPanelRows chat={{ tool: chat.tool, id: chat.id }} />}
                   {chat && <ChatContext />}
+                  {chat && <BackgroundTasksRow chat={chat} />}
                 </div>
                 {!chat && (
                   <HomeSidePanel

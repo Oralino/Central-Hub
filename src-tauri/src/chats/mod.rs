@@ -12,6 +12,7 @@ pub mod handoff;
 pub mod hub;
 pub mod model;
 pub mod runs;
+pub mod task_output;
 pub mod threads;
 pub mod workspace_info;
 

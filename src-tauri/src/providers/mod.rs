@@ -38,6 +38,24 @@ impl Usage {
     }
 }
 
+/// One background task of a Claude Code run: a shell command or a subagent that keeps working
+/// after the reply (T-055). Built from the CLI's `task_*` and `background_tasks_changed` lines.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackgroundTask {
+    /// The CLI's id for the task; what `stop_task` takes.
+    pub id: String,
+    /// The CLI's `task_type`, such as "local_bash" or "local_agent".
+    pub kind: String,
+    pub description: String,
+    /// "running", or the last status the CLI reported for it.
+    pub status: String,
+    /// Start time, milliseconds since the Unix epoch.
+    pub started_ms: u64,
+    /// File the task's output goes to, when the CLI names one.
+    pub output_file: Option<String>,
+}
+
 /// One event in an agent's run. Adapters translate their CLI or API output into these.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -70,6 +88,12 @@ pub enum ProviderEvent {
     Tasks {
         tasks: Vec<tasks::PlanTask>,
     },
+    /// The full list of live background tasks, sent whenever it changes (T-055). The only
+    /// event that may follow `Done`, and only on a run started with `process::start_interactive`:
+    /// the process stays up while the list is not empty.
+    BackgroundTasks {
+        tasks: Vec<BackgroundTask>,
+    },
     Done {
         response: String,
     },
@@ -80,7 +104,8 @@ pub enum ProviderEvent {
 }
 
 impl ProviderEvent {
-    /// `Done`, `Failed` and `Cancelled` end a run; nothing follows them.
+    /// `Done`, `Failed` and `Cancelled` end a run; nothing follows them, except
+    /// `BackgroundTasks` on an interactive run (T-055).
     pub fn is_terminal(&self) -> bool {
         matches!(
             self,
@@ -238,6 +263,8 @@ pub fn history_messages(history: &[ChatTurn], prompt: &str) -> Vec<serde_json::V
 pub struct RunningTask {
     pub events: Receiver<ProviderEvent>,
     cancel: Box<dyn Fn() + Send>,
+    /// A live channel into the process, for runs started with `process::start_interactive`.
+    control: Option<std::sync::Arc<process::Control>>,
     /// The Job Object the task's processes run in, when it runs a CLI (T-063: its RAM).
     job: Option<std::sync::Arc<process::Job>>,
 }
@@ -247,8 +274,29 @@ impl RunningTask {
         Self {
             events,
             cancel,
+            control: None,
             job: None,
         }
+    }
+
+    /// Like `new`, with a channel into the running process (T-055).
+    pub fn with_control(
+        events: Receiver<ProviderEvent>,
+        cancel: Box<dyn Fn() + Send>,
+        control: std::sync::Arc<process::Control>,
+    ) -> Self {
+        Self {
+            events,
+            cancel,
+            control: Some(control),
+            job: None,
+        }
+    }
+
+    /// The channel into the process, if this run was started interactive. Take it before
+    /// `into_parts`.
+    pub fn control(&self) -> Option<std::sync::Arc<process::Control>> {
+        self.control.clone()
     }
 
     /// The same task, with the Job Object its processes run in. Called by `process::start`.

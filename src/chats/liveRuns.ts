@@ -15,6 +15,7 @@ import {
   type Engine,
   type LocalSourceId,
   type PermissionMode,
+  type BackgroundTask,
   type PlanTask,
   type ProviderEvent,
   type SwitchCarry,
@@ -51,6 +52,11 @@ export interface LiveChat {
   /** Every tool step the chat's runs reported since the app opened it, oldest first (T-083).
    * Kept apart from `items`, which is cleared once a reply is saved to history. */
   steps?: { tool: string; detail: string; at: number }[];
+  /** Background tasks (commands, subagents) the chat's last run left going (T-055). Empty or
+   * undefined when none. */
+  backgroundTasks?: BackgroundTask[];
+  /** The run that listed `backgroundTasks`; Stop needs it. */
+  backgroundRunId?: string;
 }
 
 /** Most steps kept per chat. */
@@ -59,6 +65,13 @@ const MAX_STEPS = 500;
 const EMPTY: LiveChat = { items: [], run: null, doneCount: 0 };
 const chats = new Map<string, LiveChat>();
 const runToChat = new Map<string, string>();
+/** Runs whose reply has ended but that are still listing background tasks (T-055): they stay
+ * mapped to their chat until their list empties, so the later updates reach the chat. */
+const finishedRuns = new Set<string>();
+/** The chat of a run that already ended (the most recent few), so a background task list that
+ * arrives after the reply still finds its chat (T-055). Entries leave when the list empties. */
+const endedRuns = new Map<string, string>();
+const ENDED_RUNS_KEPT = 20;
 /** Events that arrived before their run id was known */
 const early = new Map<string, ProviderEvent[]>();
 const listeners = new Set<() => void>();
@@ -186,6 +199,7 @@ function adopt(runId: string, oldKey: string, sessionId: string): string {
 
 function onEvent({ runId, event }: ChatEvent) {
   let key = runToChat.get(runId);
+  if (!key && event.kind === "background_tasks") key = endedRuns.get(runId);
   if (key && event.kind === "started" && key.startsWith("new:")) key = adopt(runId, key, event.session_id);
   if (event.kind === "started" && pendingSwitches.has(runId)) {
     const ps = pendingSwitches.get(runId)!;
@@ -223,6 +237,23 @@ function onEvent({ runId, event }: ChatEvent) {
       });
     }
   }
+  if (key && event.kind === "background_tasks") {
+    const target = key;
+    update(target, (c) => {
+      // An older run's empty list can arrive after a newer run listed its own tasks.
+      if (event.tasks.length === 0 && c.backgroundRunId && c.backgroundRunId !== runId) return c;
+      return {
+        ...c,
+        backgroundTasks: event.tasks,
+        backgroundRunId: event.tasks.length > 0 ? runId : undefined,
+      };
+    });
+    if (event.tasks.length === 0) {
+      endedRuns.delete(runId);
+      if (finishedRuns.delete(runId)) runToChat.delete(runId);
+    }
+    return;
+  }
   if (key) apply(key, event);
   else early.set(runId, [...(early.get(runId) ?? []), event]);
   if (event.kind === "done" || event.kind === "failed" || event.kind === "cancelled") {
@@ -233,7 +264,15 @@ function onEvent({ runId, event }: ChatEvent) {
       update(from, (c) => ({ ...c, run: null, doneCount: event.kind === "done" ? c.doneCount + 1 : c.doneCount }));
     }
     if (key) {
-      runToChat.delete(runId);
+      // A run still listing background tasks stays mapped until its list empties (T-055).
+      const live = chats.get(key);
+      if (live?.backgroundRunId === runId && (live.backgroundTasks?.length ?? 0) > 0) finishedRuns.add(runId);
+      else {
+        runToChat.delete(runId);
+        // A list can still arrive after the reply, such as one started by the CLI's own next turn.
+        endedRuns.set(runId, key);
+        if (endedRuns.size > ENDED_RUNS_KEPT) endedRuns.delete(endedRuns.keys().next().value as string);
+      }
       if (key.startsWith("new:")) pending.delete(key);
     }
   }
@@ -307,6 +346,9 @@ export async function sendMessage(chat: ChatRef, prompt: string, mode: Permissio
     items: [...c.items, { kind: "user", text: prompt }],
     run: { id: "", startedAt: Date.now(), outputTokens: 0 },
     tasks: null,
+    // A new message ends the chat's old background tasks (T-055).
+    backgroundTasks: undefined,
+    backgroundRunId: undefined,
     lastPrompt: prompt,
   }));
   try {

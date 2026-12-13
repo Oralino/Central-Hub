@@ -15,6 +15,8 @@ Index of open and in-progress tickets. Closed ones: [DONE.md](DONE.md). Template
 - [T-081 Provider mascots for agents](tickets/in-progress/T-081-provider-mascots.md): round animated creature per provider in the Jobs agent list and Home team; branch feat/T-081-mascots
 - [T-077 Side panel: artifacts as tabs, Activity as its own panel, one panel per chat](tickets/in-progress/T-077-side-panel-shell.md): feat/T-077-side-panel
 - [T-078 Several browser tabs, each belonging to a chat](tickets/in-progress/T-078-browser-tabs-per-chat.md): feat/T-078-browser-tabs, builds on T-077
+- [T-073 Claude Code background tasks with a Stop button per task](tickets/in-progress/T-073-background-tasks.md): interactive runs, a task list per chat, Stop per task
+- [T-075 Open a background command's output or a subagent's work in the panel](tickets/in-progress/T-075-task-output-tabs.md): a `task` artifact tab; builds on T-073 (PR #59)
 
 ## Open
 - [T-073 Claude Code background tasks with a Stop button per task](tickets/open/T-073-interactive-runs-background-tasks.md): interactive runs, list, per-task Stop
