@@ -27,6 +27,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -49,6 +50,12 @@ use crate::workspace::git::{GIT_TIMEOUT, normalize_git_path, run_command, run_gi
 
 /// How many review rounds a job gets before it is blocked for the owner.
 pub const DEFAULT_MAX_ROUNDS: u8 = 3;
+/// How long a review round may run by default (0 = no limit).
+pub const DEFAULT_TIMEOUT_MINUTES: u32 = 20;
+/// `state.error` of a round whose reviewer did not answer in time.
+pub const REVIEW_TIMEOUT_ERROR: &str = "Reviewer did not answer";
+/// `state.error` of a round the owner stopped.
+pub const REVIEW_STOPPED_ERROR: &str = "Review stopped.";
 /// Longest text kept for a summary or comment (agents can be chatty).
 const MAX_TEXT: usize = 2_000;
 const MAX_PATH: usize = 300;
@@ -72,6 +79,9 @@ pub struct ReviewConfig {
     pub max_rounds: u8,
     /// A roster agent (by id or role) the owner wants as reviewer; empty means "pick one".
     pub reviewer_role: Option<String>,
+    /// Minutes a review round may run before the reviewer is stopped and the job is blocked;
+    /// 0 means no limit.
+    pub timeout_minutes: u32,
 }
 
 impl Default for ReviewConfig {
@@ -81,8 +91,18 @@ impl Default for ReviewConfig {
             qa: true,
             max_rounds: DEFAULT_MAX_ROUNDS,
             reviewer_role: None,
+            timeout_minutes: DEFAULT_TIMEOUT_MINUTES,
         }
     }
+}
+
+/// Per-job handle on the running review round: the reviewer's own cancel token and why it
+/// was cancelled. Kept on the `JobHandle`; cancelling it never touches the job's token.
+#[derive(Default)]
+pub(super) struct ReviewControl {
+    cancel: Option<CancelToken>,
+    stopped: bool,
+    timed_out: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -935,6 +955,10 @@ enum Followup {
     Cap {
         reason: String,
     },
+    /// The reviewer did not answer in time.
+    TimedOut {
+        reason: String,
+    },
 }
 
 /// What the owner types into a diff comment.
@@ -1148,6 +1172,7 @@ impl OrchestratorState {
             state.review_blocker = None;
             state.error = None;
             state.reviewing = true;
+            *handle.review_ctl.lock().unwrap_or_else(|e| e.into_inner()) = ReviewControl::default();
             if let Some((p, m)) = writer {
                 state.writer_provider = Some(p);
                 state.writer_model = Some(m);
@@ -1189,6 +1214,15 @@ impl OrchestratorState {
             state.reviewing = false;
             let output = match outcome {
                 Ok(output) => output,
+                Err(e) if e == REVIEW_TIMEOUT_ERROR => {
+                    state.error = Some(e);
+                    return Ok(Followup::TimedOut {
+                        reason: format!(
+                            "Reviewer did not answer within {} min; the review round was stopped",
+                            state.config.timeout_minutes
+                        ),
+                    });
+                }
                 Err(e) => {
                     state.error = Some(e);
                     return Ok(Followup::None);
@@ -1260,10 +1294,50 @@ impl OrchestratorState {
                     eprintln!("[review] couldn't block job {job_id}: {e}");
                 }
             }
+            Ok(Followup::TimedOut { reason }) => {
+                if let Err(e) = self.set_blocked(job_id, None, BlockKind::Other, &reason) {
+                    eprintln!("[review] couldn't block job {job_id}: {e}");
+                }
+            }
             Ok(Followup::Deliver { round, summary }) => {
                 self.deliver_fixes(job_id, round, &summary, plan.task_branch.as_deref());
             }
         }
+    }
+
+    /// How long a round may run: the job's setting in minutes, or the test override. `None`
+    /// means no limit.
+    fn review_limit(&self, handle: &Arc<JobHandle>) -> Option<Duration> {
+        if let Some(limit) = self.review_timeout_override() {
+            return Some(limit);
+        }
+        let minutes = handle
+            .job
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .review
+            .as_ref()
+            .map_or(DEFAULT_TIMEOUT_MINUTES, |r| r.config.timeout_minutes);
+        (minutes > 0).then(|| Duration::from_secs(u64::from(minutes) * 60))
+    }
+
+    /// Owner action: cancels the reviewer of the running round. The round ends without a
+    /// verdict and with `error` "Review stopped."; the job stays live and reviewable.
+    pub fn stop_review(&self, job_id: &str) -> Result<ReviewState, String> {
+        let handle = self.get_handle(job_id)?;
+        if !self.get_review_state(job_id)?.reviewing {
+            return Err("No review is running.".into());
+        }
+        let token = {
+            let mut ctl = handle.review_ctl.lock().unwrap_or_else(|e| e.into_inner());
+            // Set even when the reviewer has no token yet; `review_once` honours it.
+            ctl.stopped = true;
+            ctl.cancel.clone()
+        };
+        if let Some(token) = token {
+            token.cancel();
+        }
+        self.get_review_state(job_id)
     }
 
     /// Runs the reviewer once and makes sure it left the worktree as it found it.
@@ -1293,6 +1367,16 @@ impl OrchestratorState {
                 .unwrap_or_default();
             (job, previous)
         };
+        // The reviewer's own token: stopping or timing out cancels only this child.
+        let cancel = handle.job_cancel.child();
+        let already_stopped = {
+            let mut ctl = handle.review_ctl.lock().unwrap_or_else(|e| e.into_inner());
+            ctl.cancel = Some(cancel.clone());
+            ctl.stopped
+        };
+        if already_stopped {
+            cancel.cancel();
+        }
         let request = ReviewRequest {
             job_id: job_id.to_string(),
             round: plan.round,
@@ -1301,10 +1385,43 @@ impl OrchestratorState {
             agent: plan.reviewer.clone(),
             prompt: review_prompt(&job, plan, &previous),
             launcher,
-            cancel: handle.job_cancel.child(),
+            cancel: cancel.clone(),
         };
+        // The watchdog sleeps on a channel; dropping `done` ends it as soon as the round does.
+        let (done, wake) = mpsc::channel::<()>();
+        let watchdog = self.review_limit(handle).map(|limit| {
+            let handle = Arc::clone(handle);
+            let cancel = cancel.clone();
+            std::thread::spawn(move || {
+                if wake.recv_timeout(limit) == Err(RecvTimeoutError::Timeout) {
+                    handle
+                        .review_ctl
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .timed_out = true;
+                    cancel.cancel();
+                }
+            })
+        });
         let result = self.reviewer().review(&request);
-        if let Some(changed) = undo_changes(&plan.dir, &before) {
+        drop(done);
+        if let Some(watchdog) = watchdog {
+            let _ = watchdog.join();
+        }
+        let (stopped, timed_out) = {
+            let ctl = handle.review_ctl.lock().unwrap_or_else(|e| e.into_inner());
+            (ctl.stopped, ctl.timed_out)
+        };
+        let changed = undo_changes(&plan.dir, &before);
+        if result.is_err() {
+            if timed_out {
+                return Err(REVIEW_TIMEOUT_ERROR.into());
+            }
+            if stopped {
+                return Err(REVIEW_STOPPED_ERROR.into());
+            }
+        }
+        if let Some(changed) = changed {
             eprintln!("[review] reviewer changed the worktree of job {job_id}: {changed}");
             return Err("reviewer modified files".into());
         }
@@ -1419,7 +1536,7 @@ impl OrchestratorState {
             Ok((added, followup))
         })?;
         match followup {
-            Followup::None => {}
+            Followup::None | Followup::TimedOut { .. } => {}
             Followup::Cap { reason } => {
                 let _ = self.set_blocked(job_id, None, BlockKind::ReviewCap, &reason);
             }
@@ -1694,6 +1811,15 @@ pub fn start_review(
     state.request_review(&job_id)
 }
 
+/// Owner only: stops the running review round without a verdict. Not a hub tool.
+#[tauri::command(async)]
+pub fn stop_review(
+    state: State<'_, OrchestratorState>,
+    job_id: String,
+) -> Result<ReviewState, String> {
+    state.stop_review(&job_id)
+}
+
 #[tauri::command(async)]
 pub fn add_review_comment(
     state: State<'_, OrchestratorState>,
@@ -1822,6 +1948,28 @@ pub mod fakes {
                 .unwrap()
                 .pop_front()
                 .unwrap_or_else(|| Err("no scripted answer".into()))
+        }
+    }
+
+    /// Never answers: blocks until its request is cancelled (safety cap 10 s) and then fails
+    /// like the real reviewer does.
+    #[derive(Default)]
+    pub struct BlockingReviewer {
+        /// Runs started.
+        pub started: std::sync::atomic::AtomicUsize,
+    }
+
+    impl Reviewer for BlockingReviewer {
+        fn review(&self, request: &ReviewRequest) -> Result<ReviewOutput, String> {
+            self.started.fetch_add(1, Ordering::SeqCst);
+            let start = Instant::now();
+            while !request.cancel.is_cancelled() {
+                if start.elapsed() > Duration::from_secs(10) {
+                    return Err("The blocking reviewer was never cancelled.".into());
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Err("The review was cancelled.".into())
         }
     }
 

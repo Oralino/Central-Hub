@@ -18,8 +18,8 @@ use super::model::{
     StartJobRequest, Task, TaskStatus, WorkerSpec, now_secs,
 };
 use super::review::{
-    CommandQaRunner, LauncherReviewer, QaRunner, Reviewer, finish_blocker, initial_state,
-    is_gate_refusal, review_gate,
+    CommandQaRunner, LauncherReviewer, QaRunner, ReviewControl, Reviewer, finish_blocker,
+    initial_state, is_gate_refusal, review_gate,
 };
 use super::tools::{AssignTaskInput, FinishJobInput, MergeTaskInput, ReviewResultInput};
 use crate::chats::claude::shorten;
@@ -154,6 +154,8 @@ pub(super) struct JobHandle {
     /// What the job needs from the owner and where it goes back to (T-090). Locked only while
     /// `job` is held.
     block: Mutex<BlockBook>,
+    /// The running review round's cancel token and why it was cancelled (T-092).
+    pub(super) review_ctl: Mutex<ReviewControl>,
     status_hook: Option<StatusHook>,
 }
 
@@ -268,6 +270,8 @@ struct OrchestratorInner {
     /// Runs reviews and QA (T-092); fakes in tests.
     reviewer: Mutex<Arc<dyn Reviewer>>,
     qa_runner: Mutex<Arc<dyn QaRunner>>,
+    /// Replaces the jobs' review time limit; set by tests only.
+    review_timeout_override: Mutex<Option<Duration>>,
 }
 
 /// The `JobUpdated` event for the job's current state.
@@ -332,6 +336,7 @@ impl OrchestratorState {
                 usage_hook: Mutex::new(None),
                 status_hook: Mutex::new(None),
                 reviewer: Mutex::new(Arc::new(LauncherReviewer)),
+                review_timeout_override: Mutex::new(None),
                 qa_runner: Mutex::new(Arc::new(CommandQaRunner)),
             }),
         }
@@ -344,6 +349,24 @@ impl OrchestratorState {
             .reviewer
             .lock()
             .unwrap_or_else(|e| e.into_inner()) = reviewer;
+    }
+
+    /// Replaces the review time limit of every job, so a test can use milliseconds (tests).
+    #[cfg(test)]
+    pub(crate) fn set_review_timeout_override(&self, limit: Option<Duration>) {
+        *self
+            .inner
+            .review_timeout_override
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = limit;
+    }
+
+    pub(super) fn review_timeout_override(&self) -> Option<Duration> {
+        *self
+            .inner
+            .review_timeout_override
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
     }
 
     /// Replaces the QA runner (tests).
@@ -575,6 +598,7 @@ impl OrchestratorState {
             history: Arc::clone(&self.inner.history),
             save_lock: Mutex::new(()),
             block: Mutex::new(BlockBook::default()),
+            review_ctl: Mutex::new(ReviewControl::default()),
             status_hook: self
                 .inner
                 .status_hook

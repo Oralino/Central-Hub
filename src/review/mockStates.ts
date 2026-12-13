@@ -52,7 +52,7 @@ const comment = (
 });
 
 const base = (patch: Partial<ReviewState>): ReviewState => ({
-  config: { review: true, qa: true, maxRounds: 3, reviewerRole: null },
+  config: { review: true, qa: true, maxRounds: 3, reviewerRole: null, timeoutMinutes: 20 },
   rounds: [],
   comments: [],
   qaRuns: [],
@@ -218,6 +218,12 @@ export function seedReviews(): Record<string, ReviewState> {
       ],
     }),
     // 7. Review and QA off for the job.
-    "job-035": base({ config: { review: false, qa: false, maxRounds: 3, reviewerRole: null } }),
+    "job-035": base({ config: { review: false, qa: false, maxRounds: 3, reviewerRole: null, timeoutMinutes: 20 } }),
+    // 8. A reviewer is reading round 2 now: the Stop review button shows.
+    "job-047": base({
+      rounds: [round(1, "changesRequested", "One must fix: the page size is not capped.", 6)],
+      comments: [comment("c1", 1, RL, 18, "agent", "must", "fixing", "Cap the page size at 100 rows.")],
+      reviewing: true,
+    }),
   };
 }

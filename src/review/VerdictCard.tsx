@@ -13,6 +13,7 @@ import {
   reviewOf,
   roundSummary,
   spanText,
+  timeoutText,
   verdictMark,
 } from "./display";
 import { MarkIcon } from "./MarkIcon";
@@ -33,12 +34,17 @@ function AgentLine({ provider, model, role }: { provider: string; model: string;
 export function VerdictCard({
   job,
   onRunReview,
+  onStopReview,
   running,
+  stopping,
 }: {
   job: Job;
   /** Starts the next round; omitted when no round can start. */
   onRunReview?: () => void;
+  /** Stops the running round; the button shows only while a reviewer is running. */
+  onStopReview?: () => void;
   running?: boolean;
+  stopping?: boolean;
 }) {
   const r = reviewOf(job);
   const mark = verdictMark(r);
@@ -66,6 +72,10 @@ export function VerdictCard({
         dangerAt={isCapped(r) ? 100 : 101}
         warnAt={101}
       />
+      <p className="flex items-center gap-1.5 text-[12px] text-text-secondary">
+        <Icon name="clock" size={12} className="shrink-0 text-text-muted" />
+        Review timeout: <span className="font-mono text-text">{timeoutText(r)}</span>
+      </p>
       {r.override ? (
         <p className="text-[12px] text-text-secondary">
           You accepted this without an approval. Reason: <span className="text-text">{r.override.reason}</span>
@@ -102,6 +112,11 @@ export function VerdictCard({
       {onRunReview && (
         <Button size="sm" icon="play" busy={running} onClick={onRunReview}>
           {r.rounds.length === 0 ? "Start review" : `Run review round ${r.rounds.length + 1}`}
+        </Button>
+      )}
+      {r.reviewing && onStopReview && (
+        <Button size="sm" variant="danger" icon="stop" busy={stopping} onClick={onStopReview}>
+          Stop review
         </Button>
       )}
     </Card>
