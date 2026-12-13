@@ -1,8 +1,8 @@
 # T-080: Chat panel as one Context card and a list of lines
 
 - **Type:** change
-- **Status:** in progress
-- **Opened:** 2026-12-12 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-12 · **Closed:** 2026-12-13
 - **GitHub Issue:** -
 - **Relates to:** T-072 (the live chat context panel). This change restyles the rows the chat panel has on `main` today (This computer, Context, Project, Team); it does not depend on T-072 or on any other open pull request. If other rows merge first (they use `Disclosure`), converting them is a one-line follow-up each.
 

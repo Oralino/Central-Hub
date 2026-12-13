@@ -1,8 +1,8 @@
 # T-084: Team row with the chat's job, and a tab with each agent's live log
 
 - **Type:** feature
-- **Status:** in progress
-- **Opened:** 2026-12-12 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-12 · **Closed:** 2026-12-13
 - **GitHub Issue:** -
 - **Relates to:** T-072 also fills the chat panel's Team row (the newest job started from the chat, its agents with status dots, Open job). This ticket adds the click-through to an agent's log. Whichever merges second adjusts the Team row; this change uses its own file names (`ChatTeamSection.tsx`, `logStore.ts`, `AgentLogArtifact.tsx`).
 

@@ -1,8 +1,8 @@
 # T-044: Bring the status docs up to date
 
 - **Type:** change
-- **Status:** in progress
-- **Opened:** 2026-12-11 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-11 · **Closed:** 2026-12-12
 - **GitHub Issue:** -
 
 ## Summary

@@ -1,8 +1,8 @@
 # T-074: Context meter uses the window Claude Code reports, with its breakdown and connector states
 
 - **Type:** change
-- **Status:** in progress
-- **Opened:** 2026-12-12 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-12 · **Closed:** 2026-12-13
 - **GitHub Issue:** -
 - **Depends on:** T-073 (the control channel of an interactive run; built on top of PR #59)
 

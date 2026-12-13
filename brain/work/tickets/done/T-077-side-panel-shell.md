@@ -1,8 +1,8 @@
 # T-077: Side panel: artifacts as tabs, Activity as its own panel, one panel per chat
 
 - **Type:** change
-- **Status:** in progress
-- **Opened:** 2026-12-12 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-12 · **Closed:** 2026-12-13
 - **GitHub Issue:** -
 - **PR:** feat/T-077-side-panel (draft)
 

@@ -1,8 +1,8 @@
 # T-065: "Ask every time" approvals for Claude CLI runs
 
 - **Type:** feature
-- **Status:** in progress
-- **Opened:** 2026-12-12 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-12 · **Closed:** 2026-12-12
 - **GitHub Issue:** -
 
 ## Summary
@@ -24,7 +24,7 @@
 - **Rejected / out of scope:** Auto mode and the command guard; OS notifications and taskbar flashing; routing API-loop providers (Anthropic API, Ollama, Strata, FreeLLMAPI tool loop) through the broker (not trivial: the tool loop has no permission step today); saving rules to disk; prefix rules.
 
 ## Changes
-Branch `feat/T-065-approval-dialog`, PR open.
+Branch `feat/T-065-approval-dialog`, PR #48 (merged 2026-12-12).
 - New: `src-tauri/src/approvals/{mod.rs,server.rs,session.rs,tests.rs}`, `src/approvals/{api.ts,client.ts,devMock.ts,store.ts,describe.ts,ApprovalDialog.tsx,ApprovalHost.tsx}`.
 - Changed: `providers/claude_cli.rs` (manual mode, `add_approval_tool`), `providers/process.rs` (`start_with_hold`), `orchestrator/hub_mcp.rs` (shared `serve_json_rpc`), `orchestrator/launchers.rs`, `chats/runs.rs` (`cli_start`), `store/model.rs` (`approval_timeout_minutes`), `lib.rs`, `src/App.tsx`, `src/components/ChatView.tsx`, `src/settings/*`, `src/ui/Dialog.tsx`.
 - Dev mocks: `?approvals=a,c` (or `?approval=a`) in the URL, or `window.__hubApprovals.show("a")`, in dev builds (browser or `npm run tauri dev`). States: a, b, c, d, e, g. Open a Claude Code chat first so a, b, d and e belong to the chat in view.

@@ -2,7 +2,27 @@
 
 Closed tickets and releases, newest first. Open work: [TASKS.md](TASKS.md).
 
-- 2026-12-13: [T-087 Subagents card in the Activity panel](tickets/done/T-087-subagents-card.md), PR pending
+- 2026-12-13: [T-088 Explore and Claude artifacts in the sidebar](tickets/done/T-088-explore-claude-artifacts.md), PR #73
+- 2026-12-13: [T-084 Team row with the chat's job, and a tab with each agent's live log](tickets/done/T-084-team-row-agent-logs.md), PR #67
+- 2026-12-13: [T-083 Chat panel rows: Environment, Plan, Outputs, Changes and Steps](tickets/done/T-083-chat-panel-rows.md), PR #65
+- 2026-12-13: [T-081 Provider mascots for agents](tickets/done/T-081-provider-mascots.md), PR #68
+- 2026-12-13: [T-080 Chat panel as one Context card and a list of lines](tickets/done/T-080-activity-panel-card-and-lines.md), PR #64
+- 2026-12-13: [T-079 Memory rules for browser pages](tickets/done/T-079-browser-memory-rules.md), PR #58
+- 2026-12-13: [T-078 Several browser tabs, each belonging to a chat](tickets/done/T-078-browser-tabs-per-chat.md), PR #62
+- 2026-12-13: [T-077 Side panel: artifacts as tabs, Activity as its own panel, one panel per chat](tickets/done/T-077-side-panel-shell.md), PR #61
+- 2026-12-13: [T-076 Terminal: a real shell, keeping the agent's command list](tickets/done/T-076-terminal-real-shell.md), PR #60
+- 2026-12-13: [T-075 Open a background command's output or a subagent's work in the panel](tickets/done/T-075-task-output-tabs.md), PR #63
+- 2026-12-13: [T-074 Context meter uses the window Claude Code reports, with its breakdown and connector states](tickets/done/T-074-context-window-and-breakdown.md), PR #66
+- 2026-12-12: [T-067 One browser tab: dev servers and agent-driven pages](tickets/done/T-067-browser-artifact.md), PR #51 (with T-066; see T-065 entry for the ID clash)
+- 2026-12-12: [T-066 Web artifacts: browser preview and live component](tickets/done/T-066-artifacts-web.md), merged through PR #51 (PR #50 closed)
+- 2026-12-12: [T-065 "Ask every time" approvals for Claude CLI runs](tickets/done/T-065-approval-dialog.md), PR #48
+- 2026-12-12: [T-064 Artifacts panel with code, changes, files, terminal and history](tickets/done/T-064-artifacts-code.md), PR #46, version bump in PR #47
+- 2026-12-12: [T-063 RAM of the hub, its agents and local models](tickets/done/T-063-ram-usage.md), PR #45
+- 2026-12-12: [T-062 Agent thinking in chats](tickets/done/T-062-agent-thinking.md), PR #44
+- 2026-12-12: [T-044 Bring the status docs up to date](tickets/done/T-044-docs-cleanup.md), PR #26
+- 2026-12-12: [T-043 Keep build jobs across restarts](tickets/done/T-043-persist-jobs.md), PR #25
+- 2026-12-12: [T-042 Usage charts (token bars, heatmap) and the Tooltip component](tickets/done/T-042-usage-charts-tooltip.md), PR #22
+- 2026-12-13: [T-087 Subagents card in the Activity panel](tickets/done/T-087-subagents-card.md), PR #72
 - 2026-12-12: [T-086 A sent message vanishes until the chat is reopened](tickets/done/T-086-sent-message-vanishes-until-reopen.md), PR combined with T-085
 - 2026-12-12: [T-085 Compaction summary shown as a message the owner sent](tickets/done/T-085-compaction-summary-shown-as-user-message.md), PR combined with T-086
 - 2026-12-12: [T-061 Unload the background handoff Ollama model after it finishes](tickets/done/T-061-unload-handoff-ollama.md), PR #42

@@ -1,8 +1,8 @@
 # T-076: Terminal: a real shell, keeping the agent's command list
 
 - **Type:** change
-- **Status:** in progress
-- **Opened:** 2026-12-12 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-12 · **Closed:** 2026-12-13
 - **GitHub Issue:** -
 
 ## Summary
