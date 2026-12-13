@@ -846,7 +846,8 @@ fn notifications_default_on_and_old_settings_files_load() {
         NotificationSettings {
             blocked: true,
             finished: true,
-            failed: true
+            failed: true,
+            pr_ready: true
         }
     );
     assert!(validate_settings(&def).is_ok());
@@ -867,13 +868,14 @@ fn notifications_default_on_and_old_settings_files_load() {
             blocked: false,
             finished: true,
             failed: false,
+            pr_ready: false,
         },
         ..Default::default()
     };
     let wire = serde_json::to_value(&off).unwrap();
     assert_eq!(
         wire["notifications"],
-        serde_json::json!({ "blocked": false, "finished": true, "failed": false })
+        serde_json::json!({ "blocked": false, "finished": true, "failed": false, "prReady": false })
     );
     let roundtrip: AppSettings = serde_json::from_value(wire).unwrap();
     assert_eq!(roundtrip.notifications, off.notifications);
@@ -911,4 +913,28 @@ fn approval_timeout_defaults_to_ten_minutes_and_allows_never() {
         ask.worker_permissions,
         crate::providers::PermissionMode::Ask
     );
+}
+
+#[test]
+fn github_accounts_are_names_only_and_old_settings_files_load() {
+    // A settings.json from before T-091 has no field.
+    let old: AppSettings = serde_json::from_str(r#"{ "theme": "dark" }"#).unwrap();
+    assert!(old.github_accounts.is_empty());
+
+    let mut settings = AppSettings::default();
+    settings
+        .github_accounts
+        .insert("c:/repos/app".into(), "octo-cat".into());
+    assert!(validate_settings(&settings).is_ok());
+    let wire = serde_json::to_value(&settings).unwrap();
+    assert_eq!(
+        wire["githubAccounts"],
+        serde_json::json!({ "c:/repos/app": "octo-cat" })
+    );
+
+    for bad in ["", "--hostname", "a b", "x/y"] {
+        let mut s = AppSettings::default();
+        s.github_accounts.insert("c:/repos/app".into(), bad.into());
+        assert!(validate_settings(&s).is_err(), "{bad:?}");
+    }
 }

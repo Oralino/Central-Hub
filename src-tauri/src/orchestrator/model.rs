@@ -167,6 +167,77 @@ pub struct AgentState {
     pub usage: Usage,
 }
 
+/// Where a job's pull request stands on GitHub (T-091).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PrStatus {
+    Open,
+    Merged,
+    Closed,
+}
+
+/// The pull request opened from a job's `hub/job-<id>` branch (T-091).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PrState {
+    pub number: u64,
+    pub url: String,
+    pub head_sha: String,
+    pub base: String,
+    pub title: String,
+    pub body: String,
+    pub state: PrStatus,
+}
+
+/// One CI check of a pull request as the UI shows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CheckState {
+    Pass,
+    Fail,
+    Running,
+    Pending,
+    NotRun,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CiCheck {
+    pub name: String,
+    pub state: CheckState,
+    /// Seconds the check ran, when GitHub says.
+    #[serde(default)]
+    pub duration_secs: Option<u64>,
+}
+
+/// All checks of a pull request together.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CiOverall {
+    /// No check reported yet.
+    None,
+    /// Something is queued or running and nothing failed yet.
+    Running,
+    Failing,
+    Passing,
+}
+
+/// The latest CI result of a job's pull request (T-091).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CiSummary {
+    pub checks: Vec<CiCheck>,
+    pub overall: CiOverall,
+    /// UNIX seconds of the last refresh.
+    pub updated_at: u64,
+    /// The result the owner was last told about, so each change is announced once.
+    #[serde(default)]
+    pub notified: Option<CiOverall>,
+    /// The owner sent the failure to the agent; it is no longer waiting on the owner.
+    #[serde(default)]
+    pub sent_to_agent: bool,
+}
+
 /// Full snapshot of a build job returned by `start_job`, `get_job`, `list_jobs`, and cancel commands.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -189,8 +260,25 @@ pub struct Job {
     /// don't have it.
     #[serde(default)]
     pub blocked: Option<Blocked>,
+    /// The pull request opened from the job branch (T-091); old snapshots don't have it.
+    #[serde(default)]
+    pub pr: Option<PrState>,
+    /// The pull request's latest CI result (T-091).
+    #[serde(default)]
+    pub ci: Option<CiSummary>,
     pub created_at: u64,
     pub updated_at: u64,
+}
+
+/// What happened to a message for a job's agent (T-091).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Delivery {
+    /// A worker took it as a new task.
+    #[serde(rename_all = "camelCase")]
+    Assigned { task_id: String },
+    /// No worker could take it; `reason` says why.
+    NotDelivered { reason: String },
 }
 
 /// Stream of live events emitted as `job-event` to the UI while a job runs.
@@ -248,6 +336,13 @@ pub enum JobEvent {
         usage: Usage,
         #[serde(rename = "jobTotal")]
         job_total: Usage,
+    },
+    /// The job's pull request or its CI result changed (T-091).
+    PrUpdated {
+        #[serde(rename = "jobId")]
+        job_id: String,
+        pr: Option<PrState>,
+        ci: Option<CiSummary>,
     },
 }
 

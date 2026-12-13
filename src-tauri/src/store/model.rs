@@ -153,6 +153,8 @@ pub struct NotificationSettings {
     pub finished: bool,
     /// A job failed.
     pub failed: bool,
+    /// A pull request's checks are all green and it can be merged (T-091).
+    pub pr_ready: bool,
 }
 
 impl Default for NotificationSettings {
@@ -161,6 +163,7 @@ impl Default for NotificationSettings {
             blocked: true,
             finished: true,
             failed: true,
+            pr_ready: true,
         }
     }
 }
@@ -227,6 +230,10 @@ pub struct AppSettings {
     /// Which toasts to show while the window is not focused (T-090).
     #[serde(default)]
     pub notifications: NotificationSettings,
+    /// The GitHub account (a name, never a token) each repository's pull requests are made
+    /// with, keyed by the repository folder (T-091). The token comes from `gh` at call time.
+    #[serde(default)]
+    pub github_accounts: std::collections::BTreeMap<String, String>,
 }
 
 pub const MAX_CUSTOM_THEMES: usize = 20;
@@ -690,6 +697,14 @@ pub fn validate_settings(settings: &AppSettings) -> Result<(), String> {
         && !(1..=99).contains(&pct)
     {
         return Err("Quota warning threshold must be between 1% and 99%, or off.".into());
+    }
+    for (repo, account) in &settings.github_accounts {
+        if repo.trim().is_empty() || !crate::github::valid_account(account) {
+            return Err(
+                "A GitHub account name has letters, digits and hyphens only, up to 39 characters."
+                    .into(),
+            );
+        }
     }
     if let Some(raw_model) = settings.handoff_local_model.as_deref() {
         let model = raw_model.trim();

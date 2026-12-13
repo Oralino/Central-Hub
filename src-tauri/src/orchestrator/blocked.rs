@@ -339,6 +339,8 @@ mod tests {
             error: None,
             chat_id: None,
             blocked: None,
+            pr: None,
+            ci: None,
             created_at: 1,
             updated_at: 1,
         }
