@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Disclosure, EmptyState } from "../ui";
+import { LedgerRow } from "../ui";
 
 // Right-hand context panel (DESIGN.md "Layout"), hidden below 1200px window width. With no
 // chat open it holds Home's quota, live job and team (src/home/HomeSidePanel.tsx).
@@ -15,19 +15,15 @@ export default function ContextPanel({ children }: { children: ReactNode }) {
   );
 }
 
-/** An open chat's context: project folder and job team, as Disclosure rows (T-053). A static
- * shell until the context work lands (see ARCHITECTURE). */
+/** An open chat's context: project folder and job team, as lines of the panel's list (T-080).
+ * A static shell until the context work lands (see ARCHITECTURE). */
 export function ChatContext() {
   return (
-    <>
-      <Disclosure id="panel.project" title="Project" icon="folder" summary="None">
-        <p className="text-[12px] text-text-tertiary">This chat isn't in a project.</p>
-      </Disclosure>
-      <Disclosure id="panel.team" title="Team" icon="roster" summary="Idle">
-        <EmptyState icon="roster" title="No job running">
-          Ask the assistant to build something and its team shows up here.
-        </EmptyState>
-      </Disclosure>
-    </>
+    <div className="flex flex-col">
+      <LedgerRow icon="folder" label="Project" value="None" />
+      <LedgerRow icon="roster" label="Team" value="Idle" storageKey="hub.ledger.panel.team">
+        <p>No job running. Ask the assistant to build something and its team shows up here.</p>
+      </LedgerRow>
+    </div>
   );
 }
