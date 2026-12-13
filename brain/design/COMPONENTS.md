@@ -218,12 +218,13 @@ type ProviderMarkProps = { provider: Provider; size?: "md" | "lg"; showName?: bo
 A thin bar for a quantity against a limit: budget, context window, quota, steps.
 
 - 6px track on `--surface-raised`, fill in `--text` by default. Turns `--warning` past 80% and `--danger` at 100%, and the number turns with it.
+- `progress` is for work getting done rather than a limit filling up (T-083, the chat's Plan): `--warning` while under way, `--success` when full, `--text` at zero. It never turns danger.
 - Label left, the value as "used / limit" in mono right, above the bar.
 - `ch-steps` shows discrete progress through a job's phases: done in `--success`, the current one in `--accent`.
 
 #### Props
 ```ts
-type MeterProps = { value: number; max: number; label?: string; format?: (v: number, max: number) => string; ariaLabel?: string; warnAt?: number; dangerAt?: number }  // defaults: warnAt 80%, dangerAt 100%; ariaLabel names a bar whose text sits elsewhere (T-039, T-046)
+type MeterProps = { value: number; max: number; label?: string; format?: (v: number, max: number) => string; ariaLabel?: string; warnAt?: number; dangerAt?: number; progress?: boolean }  // defaults: warnAt 80%, dangerAt 100%; ariaLabel names a bar whose text sits elsewhere (T-039, T-046); progress colours work done, not a limit (T-083)
 type StepMeterProps = { steps: ("done" | "current" | "todo")[] }
 ```
 
@@ -320,10 +321,11 @@ A section of the context panel that shows as one summary row and opens in place 
 - The open state is kept per `id` in localStorage, so the owner's choice survives a restart. Several rows can be open at once.
 - `attention` opens the row by itself when it turns true (a model that may not fit, context at 75% or more). The owner can still close it. Summaries in a warning state use `text-warning` plus words ("may not fit"), never colour alone.
 - Rows sit 8px apart. The body renders only while open, so keep data that feeds the summary in the parent.
+- `onActivate` turns the row into a plain button that opens something else, such as a dialog (the chat's Changes row, T-083): no body, the chevron stays pointing right, `aria-haspopup="dialog"` instead of `aria-expanded`. The row shows a pointer cursor.
 
 #### Props
 ```ts
-type DisclosureProps = { id: string; title: string; icon?: IconName; lead?: ReactNode; summary?: ReactNode; status?: ReactNode; stacked?: boolean; attention?: boolean; defaultOpen?: boolean; children: ReactNode }
+type DisclosureProps = { id: string; title: string; icon?: IconName; lead?: ReactNode; summary?: ReactNode; status?: ReactNode; stacked?: boolean; attention?: boolean; defaultOpen?: boolean; onActivate?: () => void; children?: ReactNode }
 ```
 
 ### LedgerRow

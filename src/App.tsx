@@ -4,6 +4,7 @@ import { useSidebarWidth } from "./components/SidebarResizer";
 import ChatView from "./components/ChatView";
 import ContextPanel, { ChatContext } from "./components/ContextPanel";
 import { ON_THIS_PC, ThisComputerCard, type LocalModel } from "./components/ThisComputerCard";
+import { ChatPanelRows } from "./components/ChatPanelRows";
 import { ChatContextCard, type ChatContextPanelState } from "./components/ChatContextCard";
 import { StrataLoadHost } from "./strata/StrataLoadHost";
 import { HomeSidePanel } from "./home/HomeSidePanel";
@@ -266,6 +267,7 @@ export default function App() {
                 <div className="flex flex-col gap-2 empty:hidden">
                   {thisPcModel && <ThisComputerCard local={thisPcModel} />}
                   {chat && chatContext && <ChatContextCard {...chatContext} />}
+                  {chat && <ChatPanelRows chat={{ tool: chat.tool, id: chat.id }} />}
                   {chat && <ChatContext />}
                 </div>
                 {!chat && (

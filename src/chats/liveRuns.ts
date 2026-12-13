@@ -48,7 +48,13 @@ export interface LiveChat {
   /** Claude Code's task list from this session's runs (T-048): null once a new message was
    * sent (hide the old list), undefined when no run here reported one (use the transcript's). */
   tasks?: PlanTask[] | null;
+  /** Every tool step the chat's runs reported since the app opened it, oldest first (T-083).
+   * Kept apart from `items`, which is cleared once a reply is saved to history. */
+  steps?: { tool: string; detail: string; at: number }[];
 }
+
+/** Most steps kept per chat. */
+const MAX_STEPS = 500;
 
 const EMPTY: LiveChat = { items: [], run: null, doneCount: 0 };
 const chats = new Map<string, LiveChat>();
@@ -121,7 +127,11 @@ function apply(key: string, ev: ProviderEvent) {
         return { ...c, items };
       }
       case "tool_use":
-        return { ...c, items: [...items, { kind: "tool", tool: ev.tool, detail: ev.detail }] };
+        return {
+          ...c,
+          items: [...items, { kind: "tool", tool: ev.tool, detail: ev.detail }],
+          steps: [...(c.steps ?? []), { tool: ev.tool, detail: ev.detail, at: Date.now() }].slice(-MAX_STEPS),
+        };
       case "refused":
         return { ...c, items: [...items, { kind: "refused", tool: ev.tool, detail: ev.detail }] };
       case "tasks":

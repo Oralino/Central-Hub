@@ -276,6 +276,47 @@ export const pickFolder = async () => {
 
 /** Stops a run and everything it started. */
 export const cancelChatRun = (runId: string) => invoke<void>("cancel_chat_run", { runId });
+
+/** Where a chat runs (T-083). Mirrors src-tauri/src/chats/workspace_info.rs. */
+export interface ChatEnvironment {
+  /** The chat's folder; null for a chat with none. */
+  folder: string | null;
+  /** False when the folder is gone from disk. */
+  folderExists: boolean;
+  isRepo: boolean;
+  /** The checked-out branch, or "detached <short id>". */
+  branch: string | null;
+  instructions: { name: string; found: boolean }[];
+}
+
+export interface ChangedFile {
+  path: string;
+  /** "M" changed, "A" added, "D" deleted, "R" renamed, "?" new and not tracked yet. */
+  status: string;
+  /** Lines added and removed against the last commit; a new text file counts all its lines as added; null for binary or very large files. */
+  added: number | null;
+  removed: number | null;
+  /** When the file was last written (ms since the Unix epoch); null for a deleted file. */
+  modifiedMs: number | null;
+}
+
+/** What changed in the chat's folder since the chat was opened in this app session, newest first (T-083). */
+export interface ChatChanges {
+  isRepo: boolean;
+  files: ChangedFile[];
+  added: number;
+  removed: number;
+  /** Changed files beyond the listed ones. */
+  more: number;
+  /** Files that were already uncommitted when the chat was opened, and are not listed. */
+  already: number;
+  /** When the chat was opened here (ms since the Unix epoch). */
+  sinceMs: number;
+}
+
+export const getChatEnvironment = (tool: ChatTool, id: string) =>
+  invoke<ChatEnvironment>("get_chat_environment", { tool, id });
+export const getChatChanges = (tool: ChatTool, id: string) => invoke<ChatChanges>("get_chat_changes", { tool, id });
 /** Subscribes to every run's events; resolves with the unsubscribe function. */
 export const onChatEvent = (handler: (e: ChatEvent) => void) =>
   listen<ChatEvent>("chat-event", (e) => handler(e.payload));
