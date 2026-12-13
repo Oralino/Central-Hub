@@ -29,7 +29,7 @@ const TITLE_CHARS: usize = 60;
 /// never holds a big line (pasted files, snapshots) in memory.
 pub const LINE_CAP: usize = 256 * 1024;
 /// Text a Claude Code wrapper line starts with; such user lines are not typed prompts.
-const WRAPPERS: [&str; 8] = [
+const WRAPPERS: [&str; 9] = [
     "<command-",
     "<local-command",
     "<system-reminder",
@@ -38,6 +38,7 @@ const WRAPPERS: [&str; 8] = [
     "<task-notification",
     "<side-sessions-event",
     "<ci-monitor-event",
+    "<wake ",
 ];
 
 /// The few fields the scanner looks at; serde skips everything else.
