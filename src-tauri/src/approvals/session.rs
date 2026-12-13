@@ -1,0 +1,110 @@
+//! One run's approvals (T-065): its MCP config file and token, and the wrapper that keeps them
+//! exactly as long as the run. Stop denies what the run waits on at once; the end of the run
+//! (its event stream closing, so its process tree is gone) closes the session, which denies
+//! anything left, forgets the token and deletes the config file.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::AtomicUsize;
+use std::sync::mpsc;
+
+use super::Broker;
+use crate::providers::process::{self, CliCommand, Limits, LineParser};
+use crate::providers::{PermissionMode, ProviderEvent, RunningTask, claude_cli};
+
+/// The variable Claude Code reads for how long an MCP tool call may take, in milliseconds.
+pub const MCP_TOOL_TIMEOUT_ENV: &str = "MCP_TOOL_TIMEOUT";
+
+/// Approvals for one Claude Code run, opened by `Approvals::open`.
+pub struct ApprovalSession {
+    broker: Broker,
+    id: String,
+    config_path: PathBuf,
+    waiting: Arc<AtomicUsize>,
+}
+
+impl ApprovalSession {
+    pub(super) fn new(
+        broker: Broker,
+        id: String,
+        config_path: PathBuf,
+        waiting: Arc<AtomicUsize>,
+    ) -> Self {
+        Self {
+            broker,
+            id,
+            config_path,
+            waiting,
+        }
+    }
+
+    /// The run's `--mcp-config` file (holds the token; deleted when the session ends).
+    pub fn config_path(&self) -> &Path {
+        &self.config_path
+    }
+
+    /// Adds `--mcp-config` and `--permission-prompt-tool` to `cmd` when `mode` asks the owner,
+    /// and sets `MCP_TOOL_TIMEOUT` for the run: Claude Code gives up on an MCP tool call after
+    /// about 60 s by default, far shorter than the owner's approval timeout, so it is set to
+    /// that timeout (read now, at spawn) plus a minute, and a day when it is "never".
+    pub fn arm(&self, cmd: &mut CliCommand, mode: PermissionMode) -> bool {
+        let armed = claude_cli::add_approval_tool(cmd, mode, &self.config_path);
+        if armed {
+            cmd.env.retain(|(k, _)| k != MCP_TOOL_TIMEOUT_ENV);
+            cmd.env.push((
+                MCP_TOOL_TIMEOUT_ENV.into(),
+                self.broker.mcp_tool_timeout_ms().to_string(),
+            ));
+        }
+        armed
+    }
+
+    /// Starts `cmd` and ties this session to the run: the idle limit pauses while a request
+    /// waits, a run chat's id is recorded from its `Started` line, Stop denies pending requests
+    /// before the process tree is ended, and the session closes when the run's stream does.
+    pub fn start(
+        self,
+        cmd: CliCommand,
+        parser: LineParser,
+        limits: Limits,
+    ) -> std::io::Result<RunningTask> {
+        let task = process::start_with_hold(cmd, parser, limits, Some(Arc::clone(&self.waiting)))?;
+        Ok(self.watch(task))
+    }
+
+    fn watch(self, task: RunningTask) -> RunningTask {
+        let (events, cancel) = task.into_parts();
+        let (tx, rx) = mpsc::channel();
+        let broker = self.broker.clone();
+        let id = self.id.clone();
+        let stop: Box<dyn Fn() + Send> = Box::new(move || {
+            broker.cancel_session(&id);
+            cancel();
+        });
+        std::thread::spawn(move || {
+            let session = self;
+            for event in events {
+                if let ProviderEvent::Started { model, session_id } = &event {
+                    session.broker.set_chat(&session.id, session_id, model);
+                }
+                let terminal = event.is_terminal();
+                if tx.send(event).is_err() {
+                    // Nobody reads the run any more: dropping `events` ends its process tree.
+                    break;
+                }
+                if terminal {
+                    session.broker.cancel_session(&session.id);
+                }
+            }
+            drop(session);
+        });
+        RunningTask::new(rx, stop)
+    }
+}
+
+impl Drop for ApprovalSession {
+    fn drop(&mut self) {
+        self.broker.close_session(&self.id);
+        let _ = std::fs::remove_file(&self.config_path);
+    }
+}

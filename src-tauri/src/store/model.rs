@@ -156,7 +156,8 @@ pub struct AppSettings {
     pub token_limit: Option<u64>,
     /// What build-job workers may do without asking. Default `acceptEdits` (file edits
     /// only); the owner can opt in to `fullAccess` (edits and any command) in Settings
-    /// (owner decision 2026-12-10).
+    /// (owner decision 2026-12-10), or pick `ask` so Claude Code workers ask for each edit
+    /// and command (T-065).
     #[serde(default)]
     pub worker_permissions: crate::providers::PermissionMode,
     /// Optional longest a single worker may run, in minutes; `None` (default) means no
@@ -197,6 +198,9 @@ pub struct AppSettings {
     /// Check GitHub Releases automatically and download verified updates in the background (T-054).
     #[serde(default)]
     pub auto_check_updates: AutoCheckUpdates,
+    /// Minutes before an unanswered "Ask every time" request is denied; `null` is never (T-065).
+    #[serde(default)]
+    pub approval_timeout_minutes: ApprovalTimeoutMinutes,
 }
 
 pub const MAX_CUSTOM_THEMES: usize = 20;
@@ -353,6 +357,22 @@ impl Default for StrataIdleMinutes {
 
 /// The idle times Settings offers for Strata models the hub started.
 pub const STRATA_IDLE_CHOICES: [u32; 4] = [5, 15, 30, 60];
+
+/// `AppSettings::approval_timeout_minutes` (T-065): minutes before an unanswered "Ask every
+/// time" request is denied, one of `APPROVAL_TIMEOUT_CHOICES`, or `None` for never auto-deny.
+/// Its own type so a settings file without the field gets 10, not never.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct ApprovalTimeoutMinutes(pub Option<u64>);
+
+impl Default for ApprovalTimeoutMinutes {
+    fn default() -> Self {
+        Self(Some(crate::approvals::DEFAULT_TIMEOUT_MINUTES))
+    }
+}
+
+/// The approval timeouts Settings offers.
+pub const APPROVAL_TIMEOUT_CHOICES: [u64; 3] = [2, 10, 30];
 
 /// Bounds for `AppSettings::ollama_context_tokens`.
 pub const MIN_OLLAMA_CONTEXT: u32 = 2_048;
@@ -634,6 +654,11 @@ pub fn validate_settings(settings: &AppSettings) -> Result<(), String> {
         && !STRATA_IDLE_CHOICES.contains(&m)
     {
         return Err("Strata idle stop must be 5, 15, 30 or 60 minutes, or Never.".into());
+    }
+    if let Some(m) = settings.approval_timeout_minutes.0
+        && !APPROVAL_TIMEOUT_CHOICES.contains(&m)
+    {
+        return Err("Approval timeout must be 2, 10 or 30 minutes, or never.".into());
     }
     if let Some(pct) = settings.quota_warn_pct.0
         && !(1..=99).contains(&pct)

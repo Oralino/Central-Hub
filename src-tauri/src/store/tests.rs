@@ -837,3 +837,37 @@ fn auto_check_updates_defaults_true_and_roundtrips() {
     let roundtrip: AppSettings = serde_json::from_value(wire).unwrap();
     assert!(!roundtrip.auto_check_updates.0);
 }
+
+#[test]
+fn approval_timeout_defaults_to_ten_minutes_and_allows_never() {
+    use crate::store::model::ApprovalTimeoutMinutes;
+    let def = AppSettings::default();
+    assert_eq!(
+        def.approval_timeout_minutes,
+        ApprovalTimeoutMinutes(Some(10))
+    );
+
+    // Legacy settings.json files without approvalTimeoutMinutes get 10, not never.
+    let loaded: AppSettings = serde_json::from_str(r#"{ "theme": "dark" }"#).unwrap();
+    assert_eq!(loaded.approval_timeout_minutes.0, Some(10));
+
+    // null is "never auto-deny" and round-trips.
+    let never: AppSettings = serde_json::from_str(r#"{ "approvalTimeoutMinutes": null }"#).unwrap();
+    assert_eq!(never.approval_timeout_minutes.0, None);
+    assert!(validate_settings(&never).is_ok());
+    let wire = serde_json::to_value(&never).unwrap();
+    assert_eq!(wire["approvalTimeoutMinutes"], serde_json::Value::Null);
+
+    let odd = AppSettings {
+        approval_timeout_minutes: ApprovalTimeoutMinutes(Some(7)),
+        ..Default::default()
+    };
+    assert!(validate_settings(&odd).is_err());
+
+    // Ask is a valid worker permission (stored enum value unchanged).
+    let ask: AppSettings = serde_json::from_str(r#"{ "workerPermissions": "ask" }"#).unwrap();
+    assert_eq!(
+        ask.worker_permissions,
+        crate::providers::PermissionMode::Ask
+    );
+}

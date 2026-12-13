@@ -5,7 +5,7 @@
 // drops its versions (owner, 2026-12-12: no RAM for artifacts nobody is looking at).
 import { useSyncExternalStore } from "react";
 
-export type ArtifactKind = "code" | "diff" | "tree" | "terminal" | "git";
+export type ArtifactKind = "code" | "diff" | "tree" | "terminal" | "git" | "component" | "browser";
 
 export type ArtifactSpec =
   /** One file in `root`, viewed and edited. */
@@ -14,7 +14,12 @@ export type ArtifactSpec =
   | { kind: "diff"; root: string; base?: string; path?: string; commit?: string; label?: string }
   | { kind: "tree"; root: string }
   | { kind: "terminal"; root: string; command?: string }
-  | { kind: "git"; root: string };
+  | { kind: "git"; root: string }
+  /** One React component file rendered in the sandbox (T-066). */
+  | { kind: "component"; root: string; path: string; exportName?: string }
+  /** The web browser (T-067, T-066): one per app, not tied to a folder (`root` is empty). `startedBy`
+   * says who started a dev server it was opened for. */
+  | { kind: "browser"; root: string; url?: string; startedBy?: string };
 
 export type VersionSource = "opened" | "agent" | "owner" | "refresh";
 
@@ -75,6 +80,10 @@ export function artifactId(spec: ArtifactSpec): string {
       return `code:${root}:${spec.path}`;
     case "diff":
       return `diff:${root}:${spec.commit ?? spec.base ?? "HEAD"}:${spec.path ?? ""}`;
+    case "component":
+      return `component:${root}:${spec.path}`;
+    case "browser":
+      return "browser";
     default:
       return `${spec.kind}:${root}`;
   }
@@ -94,7 +103,16 @@ export function artifactTitle(spec: ArtifactSpec): string {
       return "Terminal";
     case "git":
       return `Git · ${baseName(spec.root)}`;
+    case "component":
+      return baseName(spec.path);
+    case "browser":
+      return "Browser";
   }
+}
+
+/** `localhost:5173` from a URL. */
+export function previewHost(url: string): string {
+  return url.replace(/^https?:\/\//, "").split(/[/?#]/)[0] || url;
 }
 
 /** Opens (or focuses) an artifact. A code artifact asked for at a line moves to it. */
@@ -162,7 +180,8 @@ export function notifyFilesChanged(root: string, paths: string[] | null, source:
   let touched = false;
   const open = state.open.map((a) => {
     if (!sameRoot(a.spec.root, root) && !isInside(a.spec.root, root)) return a;
-    if (a.spec.kind === "terminal") return a;
+    // Terminals and the browser don't reload: the page has its own hot reload.
+    if (a.spec.kind === "terminal" || a.spec.kind === "browser") return a;
     if (
       a.spec.kind === "code" &&
       paths &&
@@ -299,4 +318,16 @@ export function isEditTool(tool: string) {
 export function isShellTool(tool: string) {
   const t = tool.toLowerCase();
   return t === "bash" || t.includes("command") || t.includes("shell") || t === "powershell";
+}
+
+/** A command that starts a dev server the browser preview can show (T-066). */
+export function isDevServerCommand(command: string) {
+  return /\b(npm|pnpm|yarn|bun)\s+(run\s+)?(dev|start|serve|preview|storybook)\b|\b(vite|next\s+dev|astro\s+dev|ng\s+serve|webpack\s+serve|nuxt\s+dev|remix\s+dev)\b/i.test(
+    command,
+  );
+}
+
+/** Files the live component artifact can render (T-066). */
+export function isComponentFile(path: string) {
+  return /\.(tsx|jsx)$/i.test(path) && !/\.(test|spec|stories)\.[jt]sx$/i.test(path);
 }

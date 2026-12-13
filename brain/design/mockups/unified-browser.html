@@ -1,0 +1,383 @@
+<!doctype html>
+<html lang="en" class="dark">
+<head>
+<meta charset="utf-8">
+<title>Unified browser artifact (T-065 + T-066), mockup</title>
+<style>
+/* Token values copied from brain/design/brand/tokens.css (light on :root, dark on .dark). */
+:root{color-scheme:light;--bg:#ffffff;--surface-sunk:#fafafa;--surface-card:#ffffff;--surface-raised:#f4f4f5;--surface-overlay:#ffffff;--line:#eaeaea;--line-strong:#d4d4d8;--text:#0a0a0a;--text-secondary:#3f3f46;--text-tertiary:#52525b;--text-muted:#6b6b73;--primary:#0a0a0a;--on-primary:#ffffff;--accent:#0b6bcb;--accent-tint:rgba(11,107,203,0.10);--success:#15803d;--success-tint:rgba(21,128,61,0.10);--warning:#a16207;--warning-tint:rgba(161,98,7,0.10);--danger:#dc2626;--danger-tint:rgba(220,38,38,0.08);--provider-claude:#b4532a;--shadow-overlay:0 12px 32px rgba(10,10,10,0.12);--shadow-focus:0 0 0 3px rgba(11,107,203,0.25);--shadow-live:0 0 0 3px rgba(11,107,203,0.15)}
+.dark{color-scheme:dark;--bg:#000000;--surface-sunk:#0a0a0a;--surface-card:#0e0e0e;--surface-raised:#161616;--surface-overlay:#161616;--line:#1c1c1c;--line-strong:#2a2a2a;--text:#ededed;--text-secondary:#b5b5b5;--text-tertiary:#a1a1a1;--text-muted:#808080;--primary:#ededed;--on-primary:#000000;--accent:#3b9eff;--accent-tint:rgba(59,158,255,0.12);--success:#3fcf6e;--success-tint:rgba(63,207,110,0.12);--warning:#f5a524;--warning-tint:rgba(245,165,36,0.12);--danger:#ff6b6b;--danger-tint:rgba(255,107,107,0.10);--provider-claude:#d9774e;--shadow-overlay:0 12px 32px rgba(0,0,0,0.6);--shadow-focus:0 0 0 3px rgba(59,158,255,0.25);--shadow-live:0 0 0 3px rgba(59,158,255,0.18)}
+:root{--space-1:4px;--space-2:8px;--space-3:12px;--space-4:16px;--space-5:20px;--space-6:24px;--space-7:28px;--space-10:40px;--radius-xs:3px;--radius-sm:6px;--radius-md:8px;--radius-lg:12px;--radius-xl:14px;--radius-full:999px;--duration-fast:120ms;--duration-base:200ms;
+  --font-sans:"Geist Variable",Geist,"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;--font-mono:"Geist Mono Variable","Geist Mono","Cascadia Mono",Consolas,monospace}
+
+/* The previewed page keeps its own colours (DESIGN.md, Artifacts panel). Here it borrows the light token values. */
+.site{--bg:#ffffff;--surface-sunk:#fafafa;--line:#eaeaea;--text:#0a0a0a;--text-secondary:#3f3f46;--text-muted:#6b6b73;--success:#15803d;--success-tint:rgba(21,128,61,0.10);--danger:#dc2626;--danger-tint:rgba(220,38,38,0.08);--accent:#0b6bcb;--accent-tint:rgba(11,107,203,0.10);color-scheme:light}
+
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:13px/20px var(--font-sans);padding:var(--space-10) var(--space-7)}
+.mono{font-family:var(--font-mono);font-size:12px}
+.num{font-variant-numeric:tabular-nums}
+.muted{color:var(--text-muted)} .ter{color:var(--text-tertiary)} .sec{color:var(--text-secondary)}
+svg.i{width:14px;height:14px;flex:none;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+svg.i12{width:12px;height:12px}
+
+.doc{max-width:900px;margin:0 auto}
+.doc h1{font-size:18px;line-height:24px;font-weight:600;margin:0 0 4px}
+.doc>p{color:var(--text-muted);margin:0 0 var(--space-6)}
+.label{font-size:11px;line-height:14px;font-weight:500;letter-spacing:.04em;text-transform:uppercase;color:var(--text-tertiary)}
+.frame-title{display:flex;align-items:baseline;gap:var(--space-3);margin:var(--space-10) 0 var(--space-3)}
+.frame-title b{font-size:15px;line-height:22px;font-weight:600}
+.frame-title span{color:var(--text-muted)}
+.notes{margin:var(--space-3) 0 0;padding-left:18px;color:var(--text-secondary)}
+.notes li{margin:2px 0}
+.themebtn{float:right}
+
+/* Panel = artifact panel, surface-sunk chrome */
+.panel{width:900px;border:1px solid var(--line-strong);border-radius:var(--radius-lg);overflow:hidden;background:var(--surface-sunk);display:flex;flex-direction:column;position:relative}
+
+/* Panel header: TabStrip + header actions */
+.ph{height:40px;display:flex;align-items:stretch;border-bottom:1px solid var(--line)}
+.tab{display:flex;align-items:center;gap:var(--space-2);padding:0 var(--space-3);color:var(--text-tertiary);border-right:1px solid var(--line);position:relative}
+.tab.on{color:var(--text);background:var(--bg)}
+.tab.on::after{content:"";position:absolute;left:0;right:0;bottom:-1px;height:2px;background:var(--text)}
+.tab .x{color:var(--text-muted)}
+.ph .sp{flex:1}
+.ph .acts{display:flex;align-items:center;gap:2px;padding:0 var(--space-2)}
+
+/* Buttons (ch- Button: ghost / secondary / primary) */
+.btn{height:28px;display:inline-flex;align-items:center;gap:6px;padding:0 10px;border-radius:var(--radius-md);border:1px solid transparent;background:transparent;color:var(--text-secondary);font:500 12px/16px var(--font-sans);white-space:nowrap;cursor:default}
+.btn.icon{width:28px;padding:0;justify-content:center}
+.btn.ghost:hover{background:var(--surface-raised);color:var(--text)}
+.btn.sec{border-color:var(--line-strong);background:var(--surface-card);color:var(--text)}
+.btn.pri{background:var(--primary);color:var(--on-primary)}
+.btn[disabled]{color:var(--text-muted);opacity:.6}
+.btn.pressed{background:var(--surface-raised);color:var(--text)}
+.btn:focus-visible{outline:none;box-shadow:var(--shadow-focus)}
+
+/* Toolbar */
+.tb{height:44px;display:flex;align-items:center;gap:var(--space-1);padding:0 var(--space-2);border-bottom:1px solid var(--line)}
+.addr{flex:1;min-width:0;height:28px;display:flex;align-items:center;gap:var(--space-2);padding:0 var(--space-2) 0 10px;background:var(--bg);border:1px solid var(--line-strong);border-radius:var(--radius-md);color:var(--text-secondary)}
+.addr .url{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text)}
+.addr .url .host{color:var(--text-muted)}
+.addr.empty .url{color:var(--text-muted);font-family:var(--font-sans);font-size:13px}
+.badge{display:inline-flex;align-items:center;gap:4px;height:18px;padding:0 6px;border-radius:var(--radius-sm);font:500 11px/14px var(--font-sans);background:var(--surface-raised);color:var(--text-tertiary);white-space:nowrap}
+.badge.ok{background:var(--success-tint);color:var(--success)}
+.badge.bad{background:var(--danger-tint);color:var(--danger)}
+.badge.live{background:var(--accent-tint);color:var(--accent)}
+.seg{display:inline-flex;height:28px;padding:2px;gap:2px;border:1px solid var(--line-strong);border-radius:var(--radius-md);background:var(--bg)}
+.seg .btn{height:22px;width:24px;padding:0;justify-content:center;border-radius:var(--radius-sm)}
+.seg .btn.on{background:var(--surface-raised);color:var(--text)}
+.dims{padding:0 var(--space-2);color:var(--text-muted);font-size:11px}
+.vr{width:1px;height:18px;background:var(--line);margin:0 var(--space-1)}
+
+/* Agent strip (frame B) */
+.agent{height:36px;display:flex;align-items:center;gap:var(--space-2);padding:0 var(--space-2) 0 var(--space-3);border-bottom:1px solid var(--line);background:var(--surface-card)}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--accent);flex:none;box-shadow:var(--shadow-live)}
+.dot.idle{background:var(--text-muted);box-shadow:none}
+.dot.ok{background:var(--success);box-shadow:none}
+@media (prefers-reduced-motion:no-preference){.dot.run{animation:fade 1.6s ease-in-out infinite}}
+@keyframes fade{50%{opacity:.35}}
+.mark{width:20px;height:20px;border-radius:var(--radius-sm);background:var(--surface-raised);border:1px solid var(--line-strong);display:inline-flex;align-items:center;justify-content:center;flex:none}
+.mark i{width:9px;height:9px;border-radius:2px;background:var(--provider-claude)} /* stand-in for the official logo in a ProviderMark */
+.agent .what{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-secondary)}
+.agent .what b{color:var(--text);font-weight:500}
+
+/* Stage: where the native webview sits */
+.stage{position:relative;background:var(--bg);overflow:hidden}
+.stage.live{box-shadow:inset 0 0 0 1px var(--accent)}
+
+/* The previewed site */
+.site{background:var(--bg);color:var(--text);height:100%;font-family:var(--font-sans)}
+.site nav{height:44px;display:flex;align-items:center;gap:var(--space-6);padding:0 var(--space-6);border-bottom:1px solid var(--line);font-size:14px}
+.site nav b{font-weight:600}
+.site nav span{color:var(--text-muted)} .site nav span.on{color:var(--text)}
+.site main{padding:var(--space-5) var(--space-6)}
+.site h2{font-size:20px;line-height:26px;margin:0 0 var(--space-4);font-weight:600}
+.site table{width:100%;border-collapse:collapse;border:1px solid var(--line);font-size:13px}
+.site td{padding:9px 12px;border-bottom:1px solid var(--line);color:var(--text)}
+.site td.id{font-family:var(--font-mono);font-size:12px;color:var(--text-secondary)}
+.site td.amt{text-align:right;font-variant-numeric:tabular-nums}
+.site .pill{display:inline-block;font-size:11px;line-height:16px;padding:0 6px;border-radius:var(--radius-sm);background:var(--surface-sunk);color:var(--text-secondary)}
+.site .pill.p{background:var(--success-tint);color:var(--success)} .site .pill.o{background:var(--danger-tint);color:var(--danger)}
+.site .act{font-size:12px;padding:3px 8px;border:1px solid var(--line);border-radius:var(--radius-sm);color:var(--text)}
+
+/* In-page highlight drawn by the webview (CDP Overlay), not by React */
+.hl{position:relative;outline:2px solid var(--accent);outline-offset:2px;border-radius:var(--radius-sm)}
+.hl-tag{position:absolute;right:-2px;top:-28px;white-space:nowrap;font:500 11px/14px var(--font-mono);padding:3px 6px;border-radius:var(--radius-xs);background:var(--accent);color:var(--bg)}
+.cursor{position:absolute;width:14px;height:14px;color:var(--accent)}
+
+/* Dev tools */
+.dt{border-top:1px solid var(--line-strong);background:var(--surface-sunk);display:flex;flex-direction:column}
+.dt-h{height:36px;display:flex;align-items:stretch;border-bottom:1px solid var(--line);padding-right:var(--space-2)}
+.dt-h .t{display:flex;align-items:center;gap:6px;padding:0 var(--space-3);color:var(--text-tertiary);font-size:12px;position:relative}
+.dt-h .t .n{font-family:var(--font-mono);font-size:11px;color:var(--text-muted)}
+.dt-h .t .n.err{color:var(--danger)}
+.dt-h .t.on{color:var(--text)}
+.dt-h .t.on::after{content:"";position:absolute;left:8px;right:8px;bottom:-1px;height:2px;background:var(--text)}
+.dt-h .sp{flex:1}
+.dt-h .r{display:flex;align-items:center;gap:var(--space-1)}
+.row{display:grid;grid-template-columns:44px 1fr auto;gap:var(--space-3);padding:5px var(--space-3);border-bottom:1px solid var(--line);font:12px/18px var(--font-mono);color:var(--text-secondary)}
+.row .src{color:var(--text-muted);text-decoration:underline;text-decoration-color:var(--line-strong);text-underline-offset:2px}
+.row.warn{background:var(--warning-tint)} .row.warn .lv,.row.warn .msg{color:var(--warning)}
+.row.err{background:var(--danger-tint)} .row.err .lv,.row.err .msg{color:var(--danger)}
+.row.agent-row .lv{color:var(--accent)}
+
+/* Toast */
+.toast{position:absolute;left:50%;bottom:var(--space-4);transform:translateX(-50%);display:flex;align-items:center;gap:var(--space-3);padding:8px 8px 8px 12px;background:var(--surface-overlay);border:1px solid var(--line-strong);border-radius:var(--radius-md);box-shadow:var(--shadow-overlay);font-size:13px;white-space:nowrap}
+
+/* Start page (frame C) */
+.start{padding:var(--space-7) var(--space-7) var(--space-6);max-width:620px}
+.start h3{font-size:15px;line-height:22px;font-weight:600;margin:0 0 2px}
+.sh{display:flex;align-items:center;gap:var(--space-3);margin:var(--space-6) 0 var(--space-1)}
+.sh::after{content:"";flex:1;height:1px;background:var(--line)}
+.srv{display:grid;grid-template-columns:72px 1fr auto;align-items:center;gap:var(--space-3);height:44px;padding:0 var(--space-2);border-bottom:1px solid var(--line)}
+.srv:hover{background:var(--surface-raised)}
+.srv .port{font:500 13px/20px var(--font-mono);color:var(--text)}
+.srv .meta{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.srv .meta b{font-weight:500;color:var(--text)}
+.quiet{margin-top:var(--space-2);color:var(--text-muted);font-size:12px}
+.tools{display:flex;flex-wrap:wrap;gap:6px;margin-top:var(--space-2)}
+.kbd{font:11px/16px var(--font-mono);padding:0 5px;border:1px solid var(--line-strong);border-radius:var(--radius-xs);color:var(--text-tertiary)}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <!-- Hub icon set paths, copied from brain/design/brand/icons/ -->
+  <symbol id="arrow-left" viewBox="0 0 24 24"><path d="M19 12H5M11 6l-6 6 6 6"/></symbol>
+  <symbol id="arrow-right" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
+  <symbol id="refresh" viewBox="0 0 24 24"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.5v4.5H15"/></symbol>
+  <symbol id="globe" viewBox="0 0 24 24"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3z"/></symbol>
+  <symbol id="monitor" viewBox="0 0 24 24"><path d="M4 5h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zM9 21h6M12 17v4"/></symbol>
+  <symbol id="tablet" viewBox="0 0 24 24"><path d="M6.5 3h11a1.5 1.5 0 0 1 1.5 1.5v15a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 5 19.5v-15A1.5 1.5 0 0 1 6.5 3zM11 18h2"/></symbol>
+  <symbol id="phone" viewBox="0 0 24 24"><path d="M8.5 3h7A1.5 1.5 0 0 1 17 4.5v15a1.5 1.5 0 0 1-1.5 1.5h-7A1.5 1.5 0 0 1 7 19.5v-15A1.5 1.5 0 0 1 8.5 3zM11 18h2"/></symbol>
+  <symbol id="pointer" viewBox="0 0 24 24"><path d="M5 4l5.5 15 2.2-6.3L19 10.5 5 4zM13 13l5 5"/></symbol>
+  <symbol id="terminal" viewBox="0 0 24 24"><path d="M4 5h16v14H4zM8 10l2.5 2L8 14M13 14.5h3"/></symbol>
+  <symbol id="sparkle" viewBox="0 0 24 24"><path d="M12 3.5c.6 4.3 2.2 6.7 6.5 7.5-4.3.8-5.9 3.2-6.5 7.5-.6-4.3-2.2-6.7-6.5-7.5 4.3-.8 5.9-3.2 6.5-7.5z"/></symbol>
+  <symbol id="pause" viewBox="0 0 24 24"><path d="M8.5 5.5v13M15.5 5.5v13"/></symbol>
+  <symbol id="play" viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z"/></symbol>
+  <symbol id="comment" viewBox="0 0 24 24"><path d="M4 5h16v11h-9.5L6 19.5V16H4z"/></symbol>
+  <symbol id="x" viewBox="0 0 24 24"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></symbol>
+  <symbol id="chev-d" viewBox="0 0 24 24"><path d="M6 9.5l6 6 6-6"/></symbol>
+  <symbol id="trash" viewBox="0 0 24 24"><path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l.9 13h9.2l.9-13M10 11v5.5M14 11v5.5"/></symbol>
+  <symbol id="external" viewBox="0 0 24 24"><path d="M14 4.5h5.5V10M19.5 4.5l-8.5 8.5M17.5 14v5.5h-13v-13H10"/></symbol>
+  <symbol id="maximize" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></symbol>
+  <symbol id="download" viewBox="0 0 24 24"><path d="M12 4v11M7.5 10.5 12 15l4.5-4.5M5 19.5h14"/></symbol>
+  <symbol id="search" viewBox="0 0 24 24"><path d="M10.5 17.5a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4.5-4.5"/></symbol>
+</svg>
+
+<div class="doc">
+  <button class="btn sec themebtn" onclick="document.documentElement.classList.toggle('dark')">Toggle light / dark</button>
+  <h1>Browser: one artifact for dev servers and the web</h1>
+  <p>Merges the T-066 preview (dev tools, sizes, picker, port list) with the T-065 native browser (any http(s) page, driven by the chat's agent over MCP). One tab kind, "Browser". Mockup for owner review; 900px wide = the artifact panel at half of a 1800px window.</p>
+
+  <!-- ============ A ============ -->
+  <div class="frame-title"><span class="label">A</span><b>Dev-server page, dev tools open</b><span>owner browsing, no agent</span></div>
+  <div class="panel" style="height:640px">
+    <div class="ph">
+      <div class="tab on"><svg class="i"><use href="#globe"/></svg><span>Ledgerly</span><svg class="i i12 x"><use href="#x"/></svg></div>
+      <div class="sp"></div>
+      <div class="acts">
+        <button class="btn ghost icon" aria-label="Download"><svg class="i"><use href="#download"/></svg></button>
+        <button class="btn ghost icon" aria-label="Open in your browser"><svg class="i"><use href="#external"/></svg></button>
+        <button class="btn ghost icon" aria-label="Full screen"><svg class="i"><use href="#maximize"/></svg></button>
+        <button class="btn ghost icon" aria-label="Close all"><svg class="i"><use href="#x"/></svg></button>
+      </div>
+    </div>
+    <div class="tb">
+      <button class="btn ghost icon" aria-label="Back"><svg class="i"><use href="#arrow-left"/></svg></button>
+      <button class="btn ghost icon" aria-label="Forward" disabled><svg class="i"><use href="#arrow-right"/></svg></button>
+      <button class="btn ghost icon" aria-label="Reload"><svg class="i"><use href="#refresh"/></svg></button>
+      <div class="addr" style="margin-left:4px">
+        <span class="badge" title="A dev server on this PC: vite, folder Central Hub">dev · vite</span>
+        <span class="url mono"><span class="host">localhost:5173</span>/invoices</span>
+      </div>
+      <div class="vr"></div>
+      <div class="seg" role="radiogroup" aria-label="Page size">
+        <button class="btn ghost on" aria-label="Desktop"><svg class="i"><use href="#monitor"/></svg></button>
+        <button class="btn ghost" aria-label="Tablet"><svg class="i"><use href="#tablet"/></svg></button>
+        <button class="btn ghost" aria-label="Phone"><svg class="i"><use href="#phone"/></svg></button>
+      </div>
+      <span class="dims mono num">898 × 384 · 100%</span>
+      <button class="btn ghost icon" aria-label="Pick an element"><svg class="i"><use href="#pointer"/></svg></button>
+      <button class="btn ghost icon pressed" aria-label="Dev tools" aria-pressed="true"><svg class="i"><use href="#terminal"/></svg></button>
+    </div>
+    <div class="stage" style="flex:1">
+      <div class="site">
+        <nav><b>Ledgerly</b><span class="on">Invoices</span><span>Clients</span><span>Reports</span></nav>
+        <main>
+          <h2>Invoices</h2>
+          <table>
+            <tr><td class="id">INV-1042</td><td>Acme Corp</td><td class="amt">$4,200.00</td><td><span class="pill p">Paid</span></td></tr>
+            <tr><td class="id">INV-1043</td><td>Globex</td><td class="amt">$1,180.50</td><td><span class="pill o">Overdue</span></td></tr>
+            <tr><td class="id">INV-1044</td><td>Initech</td><td class="amt">$860.00</td><td><span class="pill">Draft</span></td></tr>
+            <tr><td class="id">INV-1045</td><td>Umbrella</td><td class="amt">$12,400.00</td><td><span class="pill p">Paid</span></td></tr>
+          </table>
+        </main>
+      </div>
+    </div>
+    <div class="dt" style="height:206px">
+      <div class="dt-h">
+        <div class="t on"><svg class="i"><use href="#terminal"/></svg>Console <span class="n err num">1</span></div>
+        <div class="t"><svg class="i"><use href="#globe"/></svg>Network <span class="n num">24</span></div>
+        <div class="t"><svg class="i"><use href="#pointer"/></svg>Elements</div>
+        <div class="sp"></div>
+        <div class="r">
+          <button class="btn sec"><svg class="i"><use href="#sparkle"/></svg>Ask the agent to fix 1 error</button>
+          <button class="btn ghost icon" aria-label="Clear console"><svg class="i"><use href="#trash"/></svg></button>
+          <button class="btn ghost icon" aria-label="Hide dev tools"><svg class="i"><use href="#chev-d"/></svg></button>
+        </div>
+      </div>
+      <div class="row warn"><span class="lv">warn</span><span class="msg">React Router: v7_startTransition future flag</span><span class="src">router.tsx:41</span></div>
+      <div class="row"><span class="lv">log</span><span class="msg">[vite] hot updated: /src/InvoiceRow.tsx</span><span class="src">client:223</span></div>
+      <div class="row err"><span class="lv">error</span><span class="msg">TypeError: Cannot read properties of undefined (reading 'total')</span><span class="src">InvoiceRow.tsx:27</span></div>
+      <div class="toast" role="status"><span class="dot ok"></span>Downloaded invoices-2026-12.csv to your Downloads folder.<button class="btn ghost">Show in folder</button></div>
+    </div>
+  </div>
+  <ul class="notes">
+    <li>One toolbar for both: history, address, size Segmented with size readout, picker, dev tools toggle. Dev tools work on any page, not only dev servers.</li>
+    <li>The neutral "dev · vite" badge marks a detected dev server; an outside site shows the globe and its host only. Not green: being a dev server is not a state.</li>
+    <li>Source links show file:line (source maps), not the blob UUID seen in the T-066 shots.</li>
+    <li>The download toast is the app Toast; over the native page it uses the existing still-frame swap.</li>
+  </ul>
+
+  <!-- ============ B ============ -->
+  <div class="frame-title"><span class="label">B</span><b>The agent is using the browser</b><span>Claude in this chat clicked "Mark paid"</span></div>
+  <div class="panel" style="height:640px">
+    <div class="ph">
+      <div class="tab on"><span class="dot run" aria-hidden="true"></span><span>Ledgerly</span><svg class="i i12 x"><use href="#x"/></svg></div>
+      <div class="sp"></div>
+      <div class="acts">
+        <button class="btn ghost icon" aria-label="Download"><svg class="i"><use href="#download"/></svg></button>
+        <button class="btn ghost icon" aria-label="Open in your browser"><svg class="i"><use href="#external"/></svg></button>
+        <button class="btn ghost icon" aria-label="Full screen"><svg class="i"><use href="#maximize"/></svg></button>
+        <button class="btn ghost icon" aria-label="Close all"><svg class="i"><use href="#x"/></svg></button>
+      </div>
+    </div>
+    <div class="tb">
+      <button class="btn ghost icon" aria-label="Back"><svg class="i"><use href="#arrow-left"/></svg></button>
+      <button class="btn ghost icon" aria-label="Forward" disabled><svg class="i"><use href="#arrow-right"/></svg></button>
+      <button class="btn ghost icon" aria-label="Reload"><svg class="i"><use href="#refresh"/></svg></button>
+      <div class="addr" style="margin-left:4px">
+        <span class="badge">dev · vite</span>
+        <span class="url mono"><span class="host">localhost:5173</span>/invoices?status=open</span>
+      </div>
+      <div class="vr"></div>
+      <div class="seg" role="radiogroup" aria-label="Page size">
+        <button class="btn ghost on" aria-label="Desktop"><svg class="i"><use href="#monitor"/></svg></button>
+        <button class="btn ghost" aria-label="Tablet"><svg class="i"><use href="#tablet"/></svg></button>
+        <button class="btn ghost" aria-label="Phone"><svg class="i"><use href="#phone"/></svg></button>
+      </div>
+      <span class="dims mono num">898 × 428 · 100%</span>
+      <button class="btn ghost icon" aria-label="Pick an element"><svg class="i"><use href="#pointer"/></svg></button>
+      <button class="btn ghost icon pressed" aria-label="Dev tools" aria-pressed="true"><svg class="i"><use href="#terminal"/></svg></button>
+    </div>
+    <div class="agent" role="status" aria-live="polite">
+      <span class="dot run" aria-hidden="true"></span>
+      <span class="mark" title="Claude Code"><i></i></span>
+      <span class="what"><b>Claude is using this page</b> · clicked <span class="mono">button "Mark paid"</span> in row INV-1043</span>
+      <span class="mono num muted" style="font-size:11px">step 6 · 0:42</span>
+      <button class="btn sec"><svg class="i"><use href="#pause"/></svg>Pause agent</button>
+      <button class="btn ghost">Take over</button>
+    </div>
+    <div class="stage live" style="flex:1">
+      <div class="site">
+        <nav><b>Ledgerly</b><span class="on">Invoices</span><span>Clients</span><span>Reports</span></nav>
+        <main>
+          <h2>Open invoices</h2>
+          <table>
+            <tr><td class="id">INV-1043</td><td>Globex</td><td class="amt">$1,180.50</td><td><span class="pill o">Overdue</span></td>
+              <td style="text-align:right;width:120px"><span class="act hl">Mark paid<span class="hl-tag">clicked · button.mark-paid</span></span></td></tr>
+            <tr><td class="id">INV-1044</td><td>Initech</td><td class="amt">$860.00</td><td><span class="pill">Draft</span></td><td style="text-align:right"><span class="act">Send</span></td></tr>
+            <tr><td class="id">INV-1046</td><td>Hooli</td><td class="amt">$3,075.25</td><td><span class="pill">Sent</span></td><td style="text-align:right"><span class="act">Mark paid</span></td></tr>
+          </table>
+        </main>
+      </div>
+    </div>
+    <div class="dt" style="height:150px">
+      <div class="dt-h">
+        <div class="t on"><svg class="i"><use href="#terminal"/></svg>Console <span class="n num">0</span></div>
+        <div class="t"><svg class="i"><use href="#globe"/></svg>Network <span class="n num">31</span></div>
+        <div class="t"><svg class="i"><use href="#pointer"/></svg>Elements</div>
+        <div class="sp"></div>
+        <div class="r"><button class="btn ghost icon" aria-label="Hide dev tools"><svg class="i"><use href="#chev-d"/></svg></button></div>
+      </div>
+      <div class="row agent-row"><span class="lv">agent</span><span class="msg">navigate /invoices?status=open</span><span class="muted">0:31</span></div>
+      <div class="row agent-row"><span class="lv">agent</span><span class="msg">read  table "Open invoices" · 3 rows</span><span class="muted">0:36</span></div>
+      <div class="row agent-row"><span class="lv">agent</span><span class="msg">click button "Mark paid" (INV-1043)</span><span class="muted">0:42</span></div>
+    </div>
+  </div>
+  <ul class="notes">
+    <li>Accent is earned here: it means running. Running dot on the tab and the strip, a 1px accent inset on the page, the accent outline on the last element touched. Nothing else turns blue.</li>
+    <li>Strip copy is one line in the UI voice: provider mark, verb plus target in mono, step and time. It replaces itself per step; the dev-tools Console logs each step as an "agent" row.</li>
+    <li>Pause agent: the agent's next browser tool call waits; the strip reads "Paused · Claude waits for you" with <b>Resume agent</b>. Take over = pause plus focus the page. Typing in the address bar or clicking the page while the agent runs also pauses (no fighting over the cursor).</li>
+    <li>The strip is chrome above the page, never a badge floating on it: React can't draw over the native webview.</li>
+  </ul>
+
+  <!-- ============ C ============ -->
+  <div class="frame-title"><span class="label">C</span><b>Start page</b><span>new Browser tab, nothing loaded</span></div>
+  <div class="panel" style="height:560px">
+    <div class="ph">
+      <div class="tab on"><svg class="i"><use href="#globe"/></svg><span>New page</span><svg class="i i12 x"><use href="#x"/></svg></div>
+      <div class="sp"></div>
+      <div class="acts">
+        <button class="btn ghost icon" aria-label="Full screen"><svg class="i"><use href="#maximize"/></svg></button>
+        <button class="btn ghost icon" aria-label="Close all"><svg class="i"><use href="#x"/></svg></button>
+      </div>
+    </div>
+    <div class="tb">
+      <button class="btn ghost icon" aria-label="Back" disabled><svg class="i"><use href="#arrow-left"/></svg></button>
+      <button class="btn ghost icon" aria-label="Forward" disabled><svg class="i"><use href="#arrow-right"/></svg></button>
+      <button class="btn ghost icon" aria-label="Reload" disabled><svg class="i"><use href="#refresh"/></svg></button>
+      <div class="addr empty" style="margin-left:4px;box-shadow:var(--shadow-focus);border-color:var(--accent)">
+        <svg class="i muted"><use href="#search"/></svg>
+        <span class="url">Type an address or a port, like 5173</span>
+      </div>
+      <div class="vr"></div>
+      <div class="seg" aria-label="Page size">
+        <button class="btn ghost on" aria-label="Desktop"><svg class="i"><use href="#monitor"/></svg></button>
+        <button class="btn ghost" aria-label="Tablet"><svg class="i"><use href="#tablet"/></svg></button>
+        <button class="btn ghost" aria-label="Phone"><svg class="i"><use href="#phone"/></svg></button>
+      </div>
+      <button class="btn ghost icon" aria-label="Pick an element" disabled><svg class="i"><use href="#pointer"/></svg></button>
+      <button class="btn ghost icon" aria-label="Dev tools" disabled><svg class="i"><use href="#terminal"/></svg></button>
+    </div>
+    <div class="stage" style="flex:1;background:var(--surface-sunk)">
+      <div class="start">
+        <h3>Open a page</h3>
+        <div class="muted">Dev servers on this PC, or any http(s) address. The agent in this chat can use the same page.</div>
+
+        <div class="sh"><span class="label">Dev servers on this PC</span><button class="btn ghost icon" aria-label="Scan again"><svg class="i"><use href="#refresh"/></svg></button></div>
+        <div class="srv">
+          <span class="port num">:5173</span>
+          <span class="meta"><b>Ledgerly</b> <span class="muted">· vite ·</span> <span class="mono muted">C:\Documents\Script\ledgerly</span></span>
+          <button class="btn sec">Open</button>
+        </div>
+        <div class="srv">
+          <span class="port num">:3000</span>
+          <span class="meta"><b>pixel-garden</b> <span class="muted">· next ·</span> <span class="mono muted">C:\Documents\Script\pixel-garden</span></span>
+          <button class="btn ghost">Open</button>
+        </div>
+        <div class="srv">
+          <span class="port num">:8000</span>
+          <span class="meta"><span class="sec">Directory listing for /</span> <span class="muted">· python http.server</span></span>
+          <button class="btn ghost">Open</button>
+        </div>
+        <div class="quiet mono">Nothing on 1420, 4200, 4321, 5000, 8080, 8888. Checked 12 s ago.</div>
+
+        <div class="sh"><span class="label">What the agent can do here</span></div>
+        <div class="sec">Ask in the chat, for example "check the invoices page on phone size". The agent sees and acts on this tab, and you see every step.</div>
+        <div class="tools">
+          <span class="badge">navigate</span><span class="badge">click</span><span class="badge">type</span><span class="badge">read</span><span class="badge">screenshot</span>
+        </div>
+        <div class="quiet">Downloads go to your Downloads folder. <span class="kbd">Ctrl L</span> focuses the address.</div>
+      </div>
+    </div>
+  </div>
+  <ul class="notes">
+    <li>Ports are a plain list with hairlines, not cards. Port in mono, page title, framework and folder from the server's process. The first row gets the one secondary Open; the rest are ghost.</li>
+    <li>Ports with nothing listening collapse into one muted line instead of empty rows.</li>
+    <li>A bare number in the address bar opens localhost on that port.</li>
+  </ul>
+</div>
+</body>
+</html>

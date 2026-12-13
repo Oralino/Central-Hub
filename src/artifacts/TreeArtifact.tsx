@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Badge, Button, Callout, EmptyState, Icon, ListRow, Segmented, inputClass } from "../ui";
 import { api } from "./client";
 import { BodyState, StatusLetter, SubHeader, TONE_TEXT, statusMark, useArtifactExport } from "./parts";
-import { baseName, openArtifact, type ArtifactSpec } from "./store";
+import { baseName, isComponentFile, openArtifact, type ArtifactSpec } from "./store";
 import type { BodyProps } from "./ArtifactPanel";
 import type { FileContent, TreeFile, TreeListing } from "./api";
 
@@ -291,6 +291,16 @@ export default function TreeArtifact({ artifact }: BodyProps) {
                         onClick={() => openArtifact({ kind: "diff", root: spec.root, path: selectedFile.path })}
                       >
                         Show changes
+                      </Button>
+                    )}
+                    {isComponentFile(selectedFile.path) && selMark.tone !== "del" && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        icon="eye"
+                        onClick={() => openArtifact({ kind: "component", root: spec.root, path: selectedFile.path })}
+                      >
+                        Live preview
                       </Button>
                     )}
                     <Button

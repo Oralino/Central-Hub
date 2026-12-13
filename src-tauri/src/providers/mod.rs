@@ -96,7 +96,8 @@ pub use crate::chats::claude::shorten;
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum PermissionMode {
-    /// Edits and commands are refused and listed.
+    /// "Ask every time": Claude Code asks the owner for each edit and risky command through
+    /// the approval broker (T-065); Antigravity can't ask, so it refuses and lists them.
     Ask,
     /// File edits yes, risky commands refused.
     #[default]

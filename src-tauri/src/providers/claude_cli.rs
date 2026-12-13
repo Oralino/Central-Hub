@@ -175,6 +175,9 @@ questions and one-step changes.";
 /// `chats::runs` for every chat session it starts or resumes; build-job workers keep Claude
 /// Code's default. Without the task tools (the tool probe failed) neither is added.
 pub fn add_chat_tools(cmd: &mut CliCommand) {
+    // The browser panel's tools (T-067); empty when its MCP server isn't running.
+    cmd.args
+        .extend(crate::browser::claude_args().into_iter().map(Into::into));
     if let Some(tools) = chat_tools_arg(&cmd.program) {
         cmd.args.extend([
             "--tools".into(),
@@ -215,6 +218,39 @@ pub fn new_command(
     build(program, cwd, prompt, mode, &extra)
 }
 
+/// Name of the hub's approval MCP server in a run's `--mcp-config` (T-065).
+pub const APPROVAL_SERVER: &str = "hub_approval";
+/// Its one tool, which Claude Code calls for every permission request.
+pub const APPROVAL_TOOL: &str = "approve";
+
+/// True for the modes whose permission requests go to the owner: Ask (every edit and risky
+/// command) and Plan (the `ExitPlanMode` plan approval). Other modes never ask.
+pub fn asks_owner(mode: PermissionMode) -> bool {
+    matches!(mode, PermissionMode::Ask | PermissionMode::Plan)
+}
+
+/// Points a run's permission requests at the hub's approval server (T-065): adds
+/// `--mcp-config <mcp_config>` and `--permission-prompt-tool mcp__hub_approval__approve` when
+/// `mode` asks the owner, and returns whether it did. The config file must already hold the
+/// `hub_approval` entry plus any servers the run had (`approvals::Approvals::open` merges
+/// them), so the run passes only this one `--mcp-config`.
+pub fn add_approval_tool(
+    cmd: &mut CliCommand,
+    mode: PermissionMode,
+    mcp_config: &std::path::Path,
+) -> bool {
+    if !asks_owner(mode) {
+        return false;
+    }
+    cmd.args.extend([
+        "--mcp-config".into(),
+        mcp_config.as_os_str().to_owned(),
+        "--permission-prompt-tool".into(),
+        format!("mcp__{APPROVAL_SERVER}__{APPROVAL_TOOL}").into(),
+    ]);
+    true
+}
+
 fn build(
     program: PathBuf,
     cwd: PathBuf,
@@ -223,7 +259,9 @@ fn build(
     extra: &[&str],
 ) -> CliCommand {
     let mode = match mode {
-        PermissionMode::Ask => "default",
+        // This CLI has no `default` mode: `manual` asks for every edit and risky command,
+        // through the permission prompt tool in headless runs (T-065).
+        PermissionMode::Ask => "manual",
         PermissionMode::AcceptEdits => "acceptEdits",
         PermissionMode::Plan => "plan",
         PermissionMode::FullAccess => "bypassPermissions",
@@ -580,7 +618,7 @@ not json at all
             "-p --resume s1 --settings {\"showThinkingSummaries\":true} --output-format stream-json --verbose --include-partial-messages --permission-mode acceptEdits"
         );
         let ask = command("c".into(), "s1", "C:\\x".into(), "", PermissionMode::Ask);
-        assert_eq!(ask.args.last().unwrap(), "default");
+        assert_eq!(ask.args.last().unwrap(), "manual");
         let new = new_command(
             "c".into(),
             "C:\\x".into(),
@@ -595,5 +633,53 @@ not json at all
             "-p --model opus --effort high --settings {\"showThinkingSummaries\":true} --output-format stream-json --verbose --include-partial-messages --permission-mode plan"
         );
         assert_eq!(new.stdin, b"hi");
+    }
+
+    #[test]
+    fn ask_and_plan_route_permission_requests_to_the_hub() {
+        let cfg = std::path::Path::new("C:\\rt\\approve-s1.json");
+        for mode in [
+            PermissionMode::Ask,
+            PermissionMode::AcceptEdits,
+            PermissionMode::Plan,
+            PermissionMode::FullAccess,
+        ] {
+            let mut cmd = new_command("c".into(), "C:\\x".into(), "hi", mode, "haiku", None);
+            let added = add_approval_tool(&mut cmd, mode, cfg);
+            let args: Vec<String> = cmd
+                .args
+                .iter()
+                .map(|a| a.to_string_lossy().into_owned())
+                .collect();
+            let after = |flag: &str| {
+                args.iter()
+                    .position(|a| a == flag)
+                    .and_then(|i| args.get(i + 1))
+                    .cloned()
+            };
+            let asks = matches!(mode, PermissionMode::Ask | PermissionMode::Plan);
+            assert_eq!(added, asks, "{mode:?}");
+            assert_eq!(asks_owner(mode), asks);
+            if asks {
+                assert_eq!(
+                    after("--mcp-config").as_deref(),
+                    Some("C:\\rt\\approve-s1.json")
+                );
+                assert_eq!(
+                    after("--permission-prompt-tool").as_deref(),
+                    Some("mcp__hub_approval__approve")
+                );
+            } else {
+                assert!(!args.iter().any(|a| a == "--mcp-config"), "{mode:?}");
+                assert!(!args.iter().any(|a| a == "--permission-prompt-tool"));
+            }
+            let expected = match mode {
+                PermissionMode::Ask => "manual",
+                PermissionMode::AcceptEdits => "acceptEdits",
+                PermissionMode::Plan => "plan",
+                PermissionMode::FullAccess => "bypassPermissions",
+            };
+            assert_eq!(after("--permission-mode").as_deref(), Some(expected));
+        }
     }
 }

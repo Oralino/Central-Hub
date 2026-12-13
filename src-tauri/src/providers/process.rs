@@ -60,6 +60,18 @@ const STDERR_CAP: usize = 4096;
 /// Starts `cmd` in a fresh job and streams parsed events. The stream always ends with
 /// exactly one of `Done`, `Failed` or `Cancelled`. `cancel` terminates the whole job.
 pub fn start(cmd: CliCommand, parse: LineParser, limits: Limits) -> io::Result<RunningTask> {
+    start_with_hold(cmd, parse, limits, None)
+}
+
+/// `start`, where the idle limit doesn't count while `hold` is above zero: the CLI is waiting
+/// on the owner's answer to an approval request (T-065), not stuck. Used by
+/// `approvals::ApprovalSession::start`.
+pub fn start_with_hold(
+    cmd: CliCommand,
+    parse: LineParser,
+    limits: Limits,
+    hold: Option<Arc<std::sync::atomic::AtomicUsize>>,
+) -> io::Result<RunningTask> {
     let (job, mut child) = spawn_in_job(&cmd)?;
     let job = Arc::new(job);
 
@@ -97,6 +109,7 @@ pub fn start(cmd: CliCommand, parse: LineParser, limits: Limits) -> io::Result<R
         exited: AtomicBool::new(false),
         last_output: Mutex::new(Instant::now()),
         finished_at: Mutex::new(None),
+        hold,
     });
     spawn_watchdog(Arc::clone(&watch), Arc::clone(&job), limits);
 
@@ -197,6 +210,8 @@ struct Watch {
     last_output: Mutex<Instant>,
     /// When the parser reported the reply done or failed.
     finished_at: Mutex<Option<Instant>>,
+    /// Approval requests the run is waiting on; while above zero the run isn't idle.
+    hold: Option<Arc<std::sync::atomic::AtomicUsize>>,
 }
 
 /// Enforces `Limits` until the process exits: no output for `idle`, or still running
@@ -246,6 +261,15 @@ fn spawn_watchdog(watch: Arc<Watch>, job: Arc<Job>, limits: Limits) {
             if finished.is_some_and(|t| t.elapsed() >= limits.grace) {
                 job.terminate();
                 return;
+            }
+            if watch
+                .hold
+                .as_ref()
+                .is_some_and(|h| h.load(Ordering::SeqCst) > 0)
+            {
+                // Waiting on the owner counts as activity: the idle clock starts again after.
+                *watch.last_output.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
+                continue;
             }
             let idle = watch
                 .last_output
