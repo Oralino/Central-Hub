@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useRef, useState, type CSSProperties } from 
 import Sidebar, { type View } from "./components/Sidebar";
 import { useSidebarWidth } from "./components/SidebarResizer";
 import ChatView from "./components/ChatView";
+import { BackgroundTasksRow } from "./components/BackgroundTasksRow";
 import ContextPanel, { ChatContext } from "./components/ContextPanel";
 import { ON_THIS_PC, ThisComputerCard, type LocalModel } from "./components/ThisComputerCard";
 import { ChatContextCard, type ChatContextPanelState } from "./components/ChatContextCard";
@@ -267,6 +268,7 @@ export default function App() {
                   {thisPcModel && <ThisComputerCard local={thisPcModel} />}
                   {chat && chatContext && <ChatContextCard {...chatContext} />}
                   {chat && <ChatContext />}
+                  {chat && <BackgroundTasksRow chat={chat} />}
                 </div>
                 {!chat && (
                   <HomeSidePanel
