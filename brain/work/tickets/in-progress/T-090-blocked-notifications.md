@@ -20,7 +20,9 @@ Phase 1 of 5 of the roadmap prototype (T-090 to T-094, stacked local branches).
 - **Out of scope:** security hardening (set aside by the owner), a JS notification plugin, inline approve in the inbox.
 
 ## Changes
-(filled in at the end)
+Branch `feat/T-090-blocked-notifications` (local, from main at 1d6f48a). Two feature commits: backend (`orchestrator/blocked.rs`, `notify/`, history, settings, `report_blocked` tool) and frontend (`src/needsyou/`, Blocked in jobs/chats/StatusDot, Settings > Notifications). Screenshots: `brain/work/tickets/shots/T-090/`.
 
 ## Verification
-(filled in at the end)
+- Local CI: format check, lint, typecheck, build, `cargo fmt --check`, clippy with `-D warnings` and `cargo test` (513 passed, 12 ignored) all pass.
+- Rendered in the browser dev mock (needs-you, jobs, settings screenshots).
+- Not checked on a real desktop: a real Windows toast and its click (needs a running Tauri app).
