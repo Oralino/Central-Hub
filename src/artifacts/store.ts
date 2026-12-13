@@ -18,8 +18,8 @@ export type ArtifactSpec =
   /** One React component file rendered in the sandbox (T-066). */
   | { kind: "component"; root: string; path: string; exportName?: string }
   /** The web browser (T-067, T-066): one per app, not tied to a folder (`root` is empty). `startedBy`
-   * says who started a dev server it was opened for. */
-  | { kind: "browser"; root: string; url?: string; startedBy?: string };
+   * says who started a dev server it was opened for. `tab` marks a browser the owner opened as an extra one (T-078). */
+  | { kind: "browser"; root: string; url?: string; startedBy?: string; tab?: string };
 
 export type VersionSource = "opened" | "agent" | "owner" | "refresh";
 
@@ -85,7 +85,8 @@ export function artifactId(spec: ArtifactSpec): string {
     case "component":
       return `component:${root}:${spec.path}`;
     case "browser":
-      return "browser";
+      // The agent's browser is the one without a `tab`; the owner can open more (T-078).
+      return spec.tab ? `browser:${spec.tab}` : "browser";
     default:
       return `${spec.kind}:${root}`;
   }
@@ -117,6 +118,14 @@ export function previewHost(url: string): string {
   return url.replace(/^https?:\/\//, "").split(/[/?#]/)[0] || url;
 }
 
+let browserSeq = 0;
+
+/** Opens one more browser tab, however many are open (T-078). */
+export function openBrowserTab(url?: string): string {
+  browserSeq += 1;
+  return openArtifact({ kind: "browser", root: "", tab: `t${browserSeq}`, ...(url ? { url } : {}) }, "owner");
+}
+
 /** Opens (or focuses) an artifact. A code artifact asked for at a line moves to it. */
 export function openArtifact(spec: ArtifactSpec, openedBy: "agent" | "owner" = "owner") {
   const id = artifactId(spec);
@@ -130,7 +139,11 @@ export function openArtifact(spec: ArtifactSpec, openedBy: "agent" | "owner" = "
     });
     return id;
   }
-  const art: Artifact = { id, spec, title: artifactTitle(spec), openedBy, versions: [], rev: 0 };
+  // Browsers after the first are numbered, so their tabs can be told apart.
+  const browsers = state.open.filter((a) => a.spec.kind === "browser").length;
+  const base = artifactTitle(spec);
+  const title = spec.kind === "browser" && browsers > 0 ? `${base} ${browsers + 1}` : base;
+  const art: Artifact = { id, spec, title, openedBy, versions: [], rev: 0 };
   set({ ...state, open: [...state.open, art], activeId: id, focus: state.focus + 1 });
   return id;
 }
