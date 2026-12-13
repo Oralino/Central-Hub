@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState, type CSSProperties } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import Sidebar, { type View } from "./components/Sidebar";
 import { useSidebarWidth } from "./components/SidebarResizer";
 import ChatView from "./components/ChatView";
@@ -15,6 +15,9 @@ import { ChatPanelRows } from "./components/ChatPanelRows";
 import { ChatContextCard, type ChatContextPanelState } from "./components/ChatContextCard";
 import { StrataLoadHost } from "./strata/StrataLoadHost";
 import { HomeSidePanel } from "./home/HomeSidePanel";
+import ClaudeArtifactsView from "./claudeweb/ClaudeArtifactsView";
+import ExploreView from "./claudeweb/ExploreView";
+import type { ChatSeed } from "./claudeweb/seed";
 import ExtensionsView from "./extensions/ExtensionsView";
 import JobsView, { type JobFocusRequest, type JobLimitConfig } from "./jobs/JobsView";
 import type { Job } from "./jobs/api";
@@ -83,6 +86,15 @@ export default function App() {
   const [settingsVersion, setSettingsVersion] = useState(0);
   // The imported chat open in the chat view (T-009); null is a new hub chat.
   const [chat, setChat] = useState<ChatSummary | null>(null);
+  // T-088: Explore and Claude artifacts hand over a prepared first message for a new chat.
+  const [seed, setSeed] = useState<ChatSeed | null>(null);
+  const seedCount = useRef(0);
+  const clearSeed = useCallback(() => setSeed(null), []);
+  const startFromArtifact = useCallback((s: Omit<ChatSeed, "n">) => {
+    setChat(null);
+    setSeed({ ...s, n: ++seedCount.current });
+    setView("chat");
+  }, []);
   // T-039: the new-chat picker's Local · API model, reported by ChatView.
   const [pickedLocal, setPickedLocal] = useState<LocalModel | null>(null);
   // T-046: live chat context card state reported by ChatView.
@@ -336,6 +348,8 @@ export default function App() {
           <>
             <ChatView
               chat={chat}
+              seed={seed}
+              onSeedUsed={clearSeed}
               defaultFolder={lastFolder}
               onOpenChat={setChat}
               jobs={jobs}
@@ -429,6 +443,10 @@ export default function App() {
           <RosterView />
         ) : view === "extensions" ? (
           <ExtensionsView />
+        ) : view === "explore" ? (
+          <ExploreView onStart={startFromArtifact} />
+        ) : view === "claude-artifacts" ? (
+          <ClaudeArtifactsView onStart={startFromArtifact} />
         ) : (
           <UsageView />
         )}

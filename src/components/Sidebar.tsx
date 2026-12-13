@@ -6,7 +6,7 @@ import { Badge, Button, Kbd, NavItem, StatusDot, Wordmark } from "../ui";
 // Left sidebar (DESIGN.md v2 "Layout", mockups/02-chat.png): logo, new chat, nav, projects with
 // their chats, loose chats, settings. Projects and chats come from other tools' history
 // (ProjectsTree, T-009). Its width is set by dragging the right edge (SidebarResizer, T-022).
-export type View = "chat" | "jobs" | "roster" | "extensions" | "usage";
+export type View = "chat" | "jobs" | "roster" | "extensions" | "usage" | "explore" | "claude-artifacts";
 
 export default function Sidebar({
   view,
@@ -88,6 +88,14 @@ export default function Sidebar({
           onClick={() => onView("extensions")}
         />
         <NavItem icon="usage" label="Usage" current={view === "usage"} onClick={() => onView("usage")} />
+        {/* T-088: Claude's own claude.ai pages, shown in a web view (not the side-panel artifacts). */}
+        <NavItem icon="globe" label="Explore" current={view === "explore"} onClick={() => onView("explore")} />
+        <NavItem
+          icon="layers"
+          label="Claude artifacts"
+          current={view === "claude-artifacts"}
+          onClick={() => onView("claude-artifacts")}
+        />
       </div>
 
       <div data-sidebar-box className="flex min-h-0 flex-1 flex-col">
