@@ -4,12 +4,11 @@
 //! the editor and reverting one diff hunk. Every path is resolved inside the folder the
 //! artifact was opened on; `..`, absolute paths, symlinks that leave the folder and `.git/`
 //! are refused. A reverted hunk is saved as a patch in the hub's data folder first, so the
-//! owner can put it back (`artifact_reapply_hunk`). The terminal lives in `terminal.rs`.
+//! owner can put it back (`artifact_reapply_hunk`).
 
 pub mod preview;
 #[cfg(test)]
 mod preview_tests;
-pub mod terminal;
 #[cfg(test)]
 mod tests;
 
