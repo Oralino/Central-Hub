@@ -70,6 +70,10 @@ export interface Task {
   blocked?: Blocked | null;
   /** How the task got its agent (T-093). Absent on tasks saved before it. */
   routedBy?: RouteInfo | null;
+  /** The owner holds this task's agent: its processes are suspended (T-094). */
+  held?: boolean;
+  /** The agent is a process the hub can hold; false for agents that run inside the app (T-094). */
+  takeoverable?: boolean;
   createdAt: string | number;
   updatedAt: string | number;
 }
@@ -350,6 +354,11 @@ export const getJob = (jobId: string) => invoke<Job>("get_job", { jobId });
 export const listJobs = () => invoke<Job[]>("list_jobs");
 export const cancelJob = (jobId: string) => invoke<Job>("cancel_job", { jobId });
 export const cancelAgent = (jobId: string, agentId: string) => invoke<Job>("cancel_agent", { jobId, agentId });
+
+/** Holds a running worker's processes so the owner can work in its folder (T-094). */
+export const jobTakeOver = (jobId: string, taskId: string) => invoke<Task>("job_take_over", { jobId, taskId });
+/** Lets a held worker run again (T-094). */
+export const jobHandBack = (jobId: string, taskId: string) => invoke<Task>("job_hand_back", { jobId, taskId });
 
 export const onJobEvent = (handler: (event: JobEvent) => void): Promise<UnlistenFn> =>
   listen<JobEvent>("job-event", (e) => handler(e.payload));

@@ -1,7 +1,7 @@
 // Stand-in for the orchestrator Tauri commands so `npm run dev` in a plain browser shows
 // a live job, task board, agent list, and streaming log. Chosen by client.ts only when
 // __TAURI_INTERNALS__ is absent.
-import type { Job, JobEvent, StartJobRequest } from "./api";
+import type { Job, JobEvent, StartJobRequest, Task } from "./api";
 
 const pause = <T>(v: T, ms = 100) => new Promise<T>((r) => setTimeout(() => r(v), ms));
 
@@ -147,6 +147,8 @@ const initialJob: Job = {
       status: "running",
       branch: "hub/job-042-t-05",
       worktreePath: "C:\\Temp\\hub\\job-042\\t-05",
+      held: false,
+      takeoverable: true,
       summary: null,
       reviewNote: null,
       mergedCommit: null,
@@ -164,6 +166,9 @@ const initialJob: Job = {
       status: "running",
       branch: "hub/job-042-t-06",
       worktreePath: "C:\\Temp\\hub\\job-042\\t-06",
+      // An API agent runs inside the app: nothing to hold.
+      held: false,
+      takeoverable: false,
       summary: null,
       reviewNote: null,
       mergedCommit: null,
@@ -181,6 +186,8 @@ const initialJob: Job = {
       status: "review",
       branch: "hub/job-042-t-04",
       worktreePath: "C:\\Temp\\hub\\job-042\\t-04",
+      held: false,
+      takeoverable: true,
       summary: "Added TokenExpiryBanner component and unit tests.",
       reviewNote: null,
       mergedCommit: null,
@@ -308,7 +315,17 @@ function blockedJob(
   const startedAt = Date.now() - minutes(22);
   const base = pastJob(id, title, "running", 0, 22, taskStatuses, 0.4);
   const tasks = base.tasks.map((t, i) =>
-    i === blockedTaskIndex ? { ...t, status: "blocked" as const, blocked, updatedAt: blocked.since * 1000 } : t,
+    i === blockedTaskIndex
+      ? {
+          ...t,
+          status: "blocked" as const,
+          blocked,
+          held: false,
+          takeoverable: true,
+          worktreePath: `C:\\Temp\\hub\\${id}\\${t.id}`,
+          updatedAt: blocked.since * 1000,
+        }
+      : t,
   );
   return {
     ...base,
@@ -572,6 +589,30 @@ export const cancelAgent = (jobId: string, agentId: string): Promise<Job> => {
   }, 50);
   return pause(snap, 80);
 };
+
+/** Holds or releases a mock worker, and says so the way the core does: a `task_updated` event. */
+function setHeld(jobId: string, taskId: string, held: boolean): Promise<Task> {
+  const job = jobs.find((j) => j.id === jobId);
+  const task = job?.tasks.find((t) => t.id === taskId);
+  if (!job || !task) return Promise.reject(`Task "${taskId}" not found.`);
+  if (held) {
+    if (task.takeoverable === false) {
+      return Promise.reject("This agent runs inside the app, so there is no separate process to hold.");
+    }
+    if (task.status !== "running" && task.status !== "blocked") {
+      return Promise.reject("That worker is not running, so there is nothing to hold.");
+    }
+    if (!task.worktreePath) return Promise.reject("That task has no folder yet.");
+  }
+  task.held = held;
+  task.updatedAt = Date.now();
+  const snap = structuredClone(task);
+  setTimeout(() => emit({ kind: "task_updated", jobId, task: snap }), 40);
+  return pause(structuredClone(task), 80);
+}
+
+export const jobTakeOver = (jobId: string, taskId: string) => setHeld(jobId, taskId, true);
+export const jobHandBack = (jobId: string, taskId: string) => setHeld(jobId, taskId, false);
 
 export const onJobEvent = (handler: (event: JobEvent) => void): Promise<() => void> => {
   handlers.add(handler);
