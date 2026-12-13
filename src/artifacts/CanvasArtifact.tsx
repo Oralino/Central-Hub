@@ -83,6 +83,16 @@ function joinPath(canvasPath: string, rel: string): string | null {
   return parts.join("/");
 }
 
+/** Text or attribute value made safe to place in HTML. */
+export function escapeHtml(v: unknown): string {
+  return String(v)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 /** A frame's HTML as a full page: base styles so a bare fragment still looks like a screen. */
 function page(html: string): string {
   if (/<html[\s>]/i.test(html)) return html;
@@ -293,15 +303,13 @@ export default function CanvasArtifact({ artifact }: BodyProps) {
       (ok) => ok && toast.show({ tone: "success", message: `Saved ${name}` }),
       (e) => toast.show({ tone: "danger", message: String(e) }),
     );
+  // Every interpolated value is escaped: the exported file is opened from disk, where a
+  // canvas name like `</title><script>` would otherwise run.
   const sheet = () =>
-    `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${canvas?.name ?? "Canvas"}</title><style>${CANVAS_SHEET_CSS}</style></head><body>${frames
+    `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${escapeHtml(canvas?.name ?? "Canvas")}</title><style>${CANVAS_SHEET_CSS}</style></head><body>${frames
       .map(
         (f) =>
-          `<div class="f"><p>${f.name.replace(/</g, "&lt;")}</p><iframe sandbox="" width="${f.w}" height="${f.h}" srcdoc="${page(
-            f.html ?? "",
-          )
-            .replace(/&/g, "&amp;")
-            .replace(/"/g, "&quot;")}"></iframe></div>`,
+          `<div class="f"><p>${escapeHtml(f.name)}</p><iframe sandbox="" width="${escapeHtml(f.w)}" height="${escapeHtml(f.h)}" srcdoc="${escapeHtml(page(f.html ?? ""))}"></iframe></div>`,
       )
       .join("")}</body></html>`;
 
