@@ -16,6 +16,9 @@ use super::runs::valid_id;
 
 /// The most of a task's output the panel gets: its last 64 KB.
 const TAIL: u64 = 64 * 1024;
+/// How much of a subagent's transcript is read before it is turned into text. A transcript line is
+/// JSON and one tool result can fill hundreds of KB, so a 64 KB cut would often hold no whole line.
+const AGENT_TAIL: u64 = 1024 * 1024;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -56,15 +59,16 @@ fn find_output(root: &Path, chat_id: &str, task_id: &str) -> Option<PathBuf> {
     find_file(root, chat_id, "tasks", &format!("{task_id}.output"))
 }
 
-fn read_tail(path: &Path) -> std::io::Result<(String, bool)> {
+/// The last `tail` bytes of a file as text, from a whole line (called by `read_in` and `read_agent`).
+fn read_tail(path: &Path, tail: u64) -> std::io::Result<(String, bool)> {
     let mut file = File::open(path)?;
     let len = file.metadata()?.len();
-    let truncated = len > TAIL;
+    let truncated = len > tail;
     if truncated {
-        file.seek(SeekFrom::Start(len - TAIL))?;
+        file.seek(SeekFrom::Start(len - tail))?;
     }
     let mut bytes = Vec::new();
-    file.take(TAIL).read_to_end(&mut bytes)?;
+    file.take(tail).read_to_end(&mut bytes)?;
     let mut text = String::from_utf8_lossy(&bytes).into_owned();
     if truncated {
         // A cut can land inside a line; drop the broken first one.
@@ -179,7 +183,7 @@ fn render_line(v: &Value, first_user: &mut bool) -> String {
 
 /// A subagent's transcript tail as plain text.
 fn read_agent(path: &Path) -> std::io::Result<(String, bool)> {
-    let (raw, truncated) = read_tail(path)?;
+    let (raw, truncated) = read_tail(path, AGENT_TAIL)?;
     let mut first_user = !truncated;
     let text: String = raw
         .lines()
@@ -201,7 +205,7 @@ fn read_in(root: &Path, chat_id: &str, task_id: &str) -> Result<TaskOutput, Stri
         });
     };
     let (text, truncated) =
-        read_tail(&path).map_err(|e| format!("Couldn't read the task's output: {e}"))?;
+        read_tail(&path, TAIL).map_err(|e| format!("Couldn't read the task's output: {e}"))?;
     Ok(TaskOutput {
         found: true,
         text,
@@ -301,6 +305,36 @@ mod tests {
         // Starts on a whole line.
         assert!(out.text.starts_with("0123456789abcdef"));
         assert!(out.text.ends_with('\n'));
+    }
+
+    #[test]
+    fn a_transcript_line_bigger_than_the_output_tail_still_shows() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("proj").join("chat-1").join("subagents");
+        std::fs::create_dir_all(&dir).unwrap();
+        let big = "x".repeat(200 * 1024);
+        let lines = [
+            r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Reading it."}]}}"#.to_string(),
+            format!(
+                r#"{{"type":"user","message":{{"role":"user","content":[{{"type":"tool_result","content":"{big}"}}]}}}}"#
+            ),
+            r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Done reading."}]}}"#.to_string(),
+        ];
+        std::fs::write(
+            dir.join("agent-big.jsonl"),
+            lines.join(
+                "
+",
+            ),
+        )
+        .unwrap();
+        let out = read_agent_in(tmp.path(), "chat-1", "big").unwrap();
+        assert!(out.found);
+        assert!(
+            out.text.contains("Done reading."),
+            "text was: {}",
+            out.text.len()
+        );
     }
 
     #[test]
