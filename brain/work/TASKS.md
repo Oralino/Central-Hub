@@ -10,6 +10,7 @@ Index of open and in-progress tickets. Closed ones: [DONE.md](DONE.md). Template
 - [T-083 Chat panel rows: Environment, Plan, Outputs, Changes and Steps](tickets/in-progress/T-083-chat-panel-rows.md): five read-only Disclosure rows below Context; overlaps T-072; PR open on feat/T-083-chat-panel-rows
 - [T-067 One browser tab: dev servers and agent-driven pages](tickets/in-progress/T-067-browser-artifact.md): merges the browser artifact with T-066 web artifacts; PR #51
 - [T-080 Chat panel as one Context card and a list of lines](tickets/in-progress/T-080-activity-panel-card-and-lines.md): `LedgerRow` in the kit, the Context card closed to the share and one bar, Project and Team as lines; branch feat/T-080-activity-lines
+- [T-084 Team row with the chat's job, and a tab with each agent's live log](tickets/in-progress/T-084-team-row-agent-logs.md): Disclosure Team row, `agentlog` artifact, log store; overlaps T-072
 
 ## Open
 - [T-045 Chat titles can start with a `<wake` system prefix](tickets/open/T-045-wake-prefix-in-chat-titles.md): small fix in the title scan
