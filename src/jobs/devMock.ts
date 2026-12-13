@@ -270,8 +270,63 @@ function pastJob(
   };
 }
 
+// Jobs waiting for the owner (T-090): one with a blocked task (a worker's approval), one blocked
+// on itself (the review-round cap). The "Needs you" mock lists the same two.
+function blockedJob(
+  id: string,
+  title: string,
+  chatId: string | null,
+  taskStatuses: Job["tasks"][number]["status"][],
+  blocked: NonNullable<Job["blocked"]>,
+  blockedTaskIndex: number | null,
+): Job {
+  const startedAt = Date.now() - minutes(22);
+  const base = pastJob(id, title, "running", 0, 22, taskStatuses, 0.4);
+  const tasks = base.tasks.map((t, i) =>
+    i === blockedTaskIndex ? { ...t, status: "blocked" as const, blocked, updatedAt: blocked.since * 1000 } : t,
+  );
+  return {
+    ...base,
+    status: "blocked",
+    blocked,
+    chatId,
+    summary: null,
+    error: null,
+    createdAt: startedAt,
+    updatedAt: blocked.since * 1000,
+    agents: initialJob.agents.map((a) => ({
+      ...a,
+      status: a.id === "orchestrator" || a.id === "a1" ? "running" : "idle",
+      currentTaskId: null,
+    })),
+    tasks,
+  };
+}
+
+const nowSecs = () => Math.floor(Date.now() / 1000);
+
 let jobs: Job[] = [
   structuredClone(initialJob),
+  blockedJob(
+    "job-044",
+    "Harden the webhook receiver",
+    "claudeCode-1",
+    ["done", "blocked", "running"],
+    { kind: "approval", reason: "Wants to run a command: git push origin hub/job-044", since: nowSecs() - 7 * 60 },
+    1,
+  ),
+  blockedJob(
+    "job-045",
+    "Migrate invoice totals to cents",
+    null,
+    ["done", "review"],
+    {
+      kind: "reviewCap",
+      reason: "3 review rounds used on t-01; decide whether to accept it or try another approach.",
+      since: nowSecs() - 3 * 60,
+    },
+    null,
+  ),
   pastJob("job-041", "Webhook retry tests", "completed", 120, 18, ["done", "done", "done"], 0.32),
   pastJob(
     "job-039",

@@ -7,6 +7,7 @@ Index of open and in-progress tickets. Closed ones: [DONE.md](DONE.md). Template
 - [T-089 Chat upgrade: composer, reading, files, controls, approvals in the chat](tickets/in-progress/T-089-chat-upgrade.md): attachments, slash commands, @ files, drafts and voice; find in chat, question cards, chat search, quotes; file cards, viewer, tables, charts; model menu, usage chip, text settings; permission cards in the chat
 - [T-096 Model menu gets an API tab](tickets/in-progress/T-096-model-menu-api-tab.md): Anthropic API, OpenAI API and FreeLLM move out of Local into their own tab
 - [T-073 Claude Code background tasks with a Stop button per task](tickets/in-progress/T-073-background-tasks.md): interactive runs, a task list per chat, Stop per task; feature merged in PR #59, follow-up API spend cap in PR #56 (open)
+- [T-090 Blocked status and Windows notifications](tickets/in-progress/T-090-blocked-notifications.md): Blocked state, "Needs you" inbox, native toasts; roadmap phase 1; branch feat/T-090-blocked-notifications
 
 ## Open
 - [T-082 Activity and side panel details](tickets/open/T-082-panel-details.md): folded into T-073, T-077, T-080, T-083 and T-084

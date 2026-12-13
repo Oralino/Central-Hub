@@ -3,8 +3,16 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
-export type TaskStatus = "queued" | "running" | "review" | "done" | "failed";
-export type JobStatus = "pending" | "running" | "completed" | "failed" | "cancelled";
+export type TaskStatus = "queued" | "running" | "review" | "done" | "failed" | "blocked";
+export type JobStatus = "pending" | "running" | "blocked" | "completed" | "failed" | "cancelled";
+/** Why a job or task needs the owner (T-090). Mirrors `BlockKind` in orchestrator/model.rs. */
+export type BlockKind = "approval" | "stuck" | "reviewCap" | "other";
+/** What a blocked job or task waits for. `since` is Unix seconds. */
+export interface Blocked {
+  kind: BlockKind;
+  reason: string;
+  since: number;
+}
 export type AgentStatus = "idle" | "running" | "done" | "failed" | "cancelled";
 
 export interface JobUsage {
@@ -56,6 +64,8 @@ export interface Task {
   reviewNote: string | null;
   mergedCommit: string | null;
   usage: JobUsage;
+  /** Set while the task is blocked. */
+  blocked?: Blocked | null;
   createdAt: string | number;
   updatedAt: string | number;
 }
@@ -85,6 +95,8 @@ export interface Job {
   summary: string | null;
   error: string | null;
   chatId?: string | null;
+  /** Set while the job is blocked: the oldest thing it waits for. */
+  blocked?: Blocked | null;
   createdAt: string | number;
   updatedAt: string | number;
 }
@@ -110,6 +122,7 @@ export type JobEvent =
       jobBranch: string;
       summary: string | null;
       error: string | null;
+      blocked?: Blocked | null;
     }
   | {
       kind: "task_updated";
