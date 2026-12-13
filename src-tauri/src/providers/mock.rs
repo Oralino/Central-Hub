@@ -56,6 +56,7 @@ impl Provider for MockProvider {
                 input_tokens: request.prompt.len() as u64,
                 output_tokens: response.len() as u64,
                 cache_read_tokens: 0,
+                cache_write_tokens: 0,
             }));
             script.push(ProviderEvent::Done { response });
 

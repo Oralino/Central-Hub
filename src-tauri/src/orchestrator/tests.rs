@@ -985,7 +985,7 @@ fn a_reached_usage_limit_stops_the_whole_job() {
         seen_ref
             .lock()
             .unwrap()
-            .push((u.provider.to_string(), u.model.to_string()));
+            .push((u.delta.provider.clone(), u.delta.model.clone()));
         crate::usage::LimitStatus::Exceeded {
             reason: "Token limit reached (10 / 5 tokens)".into(),
             percent_used: 200.0,
@@ -1109,6 +1109,7 @@ impl RawModel for ScriptedOrchestratorModel {
             input_tokens: 100,
             output_tokens: 40,
             cache_read_tokens: 10,
+            cache_write_tokens: 0,
         });
         match step {
             0 => Ok(ModelStep::ToolCalls {

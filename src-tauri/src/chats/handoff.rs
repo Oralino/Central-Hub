@@ -1448,21 +1448,13 @@ fn run_chat_model_writer(
                 model: model.clone(),
                 history: Vec::new(),
             });
-            let (text, usage) = drain_task_text_and_usage(task)?;
-            if let Some(u) = usage {
-                let billing = crate::usage::pricing::billing_for(src);
-                let cost = (billing == crate::usage::model::BillingKind::ApiBilled)
-                    .then(|| crate::usage::pricing::api_cost_usd(model, u));
-                let entry = crate::usage::UsageEntry::from_provider_usage(
-                    now_ms(),
-                    src,
-                    model,
-                    billing,
-                    u,
-                    cost,
-                );
-                let _ = app.state::<crate::usage::UsageState>().record(&entry);
-            }
+            let meter = crate::usage::RunMeter::new(
+                src,
+                model.clone(),
+                crate::usage::pricing::billing_for(src),
+                false,
+            );
+            let text = drain_metered(app, task, meter)?;
             let label = ChatBackend {
                 source: src.to_string(),
                 model: model.clone(),
@@ -1541,7 +1533,28 @@ fn run_chat_model_writer(
             };
             let task = process::start(cmd, parse, limits)
                 .map_err(|e| format!("Couldn't start Claude Code: {e}."))?;
-            let text = drain_task_text(task)?;
+            // On the saved key the summary is API spend too (T-073), so it is recorded.
+            let meter = match ctx.active_source.as_deref() {
+                Some("anthropic") => crate::usage::RunMeter::new(
+                    "claudeCode",
+                    model_arg.clone(),
+                    crate::usage::BillingKind::ApiBilled,
+                    true,
+                ),
+                Some(src) => crate::usage::RunMeter::new(
+                    src,
+                    model_arg.clone(),
+                    crate::usage::pricing::billing_for(src),
+                    false,
+                ),
+                None => crate::usage::RunMeter::new(
+                    "claudeCode",
+                    model_arg.clone(),
+                    crate::usage::BillingKind::Plan,
+                    true,
+                ),
+            };
+            let text = drain_metered(app, task, meter)?;
             Ok((text, label))
         }
         Tool::Antigravity => {
@@ -1578,11 +1591,31 @@ fn run_chat_model_writer(
 }
 
 fn drain_task_text(task: crate::providers::RunningTask) -> Result<String, String> {
-    drain_task_text_and_usage(task).map(|(t, _)| t)
+    drain_task_text_and_usage(task, |_| {}).map(|(t, _)| t)
+}
+
+/// Like `drain_task_text`, recording the writer's usage in the ledger through `meter` (T-073).
+fn drain_metered(
+    app: &AppHandle,
+    task: crate::providers::RunningTask,
+    mut meter: crate::usage::RunMeter,
+) -> Result<String, String> {
+    let usage = app.state::<crate::usage::UsageState>();
+    let tags = crate::usage::UsageTags::default();
+    let out = drain_task_text_and_usage(task, |e| {
+        if let Some(d) = meter.observe(e) {
+            let _ = usage.record_delta(&d, tags);
+        }
+    });
+    if let Some(d) = meter.finish() {
+        let _ = usage.record_delta(&d, tags);
+    }
+    out.map(|(t, _)| t)
 }
 
 fn drain_task_text_and_usage(
     task: crate::providers::RunningTask,
+    mut on_event: impl FnMut(&ProviderEvent),
 ) -> Result<(String, Option<Usage>), String> {
     let mut streamed = String::new();
     let mut final_usage = None;
@@ -1593,7 +1626,11 @@ fn drain_task_text_and_usage(
             task.cancel();
             return Err("Handoff writer timed out.".into());
         }
-        match task.events.recv_timeout(left) {
+        let next = task.events.recv_timeout(left);
+        if let Ok(e) = &next {
+            on_event(e);
+        }
+        match next {
             Ok(ProviderEvent::TextDelta { text }) => streamed.push_str(&text),
             Ok(ProviderEvent::Usage(u)) => final_usage = Some(u),
             Ok(ProviderEvent::Done { response }) => {

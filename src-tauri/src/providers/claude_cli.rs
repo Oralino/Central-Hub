@@ -301,6 +301,10 @@ pub struct Parser {
     output_current: u64,
     input_done: u64,
     cache_done: u64,
+    cache_write_done: u64,
+    /// The `system/init` line said this Claude Code's `total_cost_usd` counts a resumed
+    /// session's earlier spend too (2.1.277 and later, T-073).
+    session_cost: bool,
     /// The session's task list so far (T-048); seeded from the session file on a resume.
     tasks: super::tasks::TaskBoard,
 }
@@ -325,10 +329,21 @@ impl Parser {
             return Vec::new();
         }
         match v["type"].as_str() {
-            Some("system") if v["subtype"] == "init" => vec![ProviderEvent::Started {
-                model: v["model"].as_str().unwrap_or_default().to_string(),
-                session_id: v["session_id"].as_str().unwrap_or_default().to_string(),
-            }],
+            Some("system") if v["subtype"] == "init" => {
+                self.session_cost = v["claude_code_version"]
+                    .as_str()
+                    .is_some_and(counts_session_cost);
+                let mut out = vec![ProviderEvent::Started {
+                    model: v["model"].as_str().unwrap_or_default().to_string(),
+                    session_id: v["session_id"].as_str().unwrap_or_default().to_string(),
+                }];
+                if let Some(source) = v["apiKeySource"].as_str() {
+                    out.push(ProviderEvent::Billing {
+                        api_key: api_key_billed(source),
+                    });
+                }
+                out
+            }
             Some("stream_event") => self.stream_event(&v["event"]),
             Some("assistant") => {
                 let mut out = Vec::new();
@@ -362,7 +377,7 @@ impl Parser {
                         tasks: self.tasks.tasks(),
                     });
                 }
-                out.extend(result(&v));
+                out.extend(result(&v, self.session_cost));
                 out
             }
             Some("rate_limit_event") => {
@@ -379,6 +394,7 @@ impl Parser {
             input_tokens: self.input_done,
             output_tokens: self.output_done + self.output_current,
             cache_read_tokens: self.cache_done,
+            cache_write_tokens: self.cache_write_done,
         })
     }
 
@@ -405,13 +421,15 @@ impl Parser {
                 self.output_current = 0;
                 let u = &e["message"]["usage"];
                 let n = |k: &str| u[k].as_u64().unwrap_or(0);
-                let input = n("input_tokens") + n("cache_creation_input_tokens");
+                let write = n("cache_creation_input_tokens");
+                let input = n("input_tokens") + write;
                 let cache = n("cache_read_input_tokens");
                 if input + cache == 0 {
                     return Vec::new();
                 }
                 self.input_done += input;
                 self.cache_done += cache;
+                self.cache_write_done += write;
                 vec![self.running_usage()]
             }
             Some("message_delta") => match e["usage"]["output_tokens"].as_u64() {
@@ -431,15 +449,51 @@ impl Parser {
     }
 }
 
-/// The final `result` line: usage, refused steps, then exactly one Done or Failed.
-fn result(v: &Value) -> Vec<ProviderEvent> {
+/// True when an `apiKeySource` means a per-token API key pays (T-073). `none` and
+/// `claude.ai` are the owner's subscription sign-in; every other source (`ANTHROPIC_API_KEY`,
+/// `apiKeyHelper`, a Console login's managed key, ...) is a key billed per token.
+fn api_key_billed(source: &str) -> bool {
+    !matches!(
+        source.trim().to_ascii_lowercase().as_str(),
+        "" | "none" | "claude.ai" | "claude_ai" | "oauth"
+    )
+}
+
+/// True for Claude Code versions whose `total_cost_usd` includes a resumed session's earlier
+/// spend: 2.1.277 and later (before that, each run counted only itself).
+fn counts_session_cost(version: &str) -> bool {
+    let mut parts = version
+        .trim()
+        .split(|c: char| !c.is_ascii_digit())
+        .map(|p| p.parse::<u64>().unwrap_or(0));
+    let v = (
+        parts.next().unwrap_or(0),
+        parts.next().unwrap_or(0),
+        parts.next().unwrap_or(0),
+    );
+    v >= (2, 1, 277)
+}
+
+/// The final `result` line: usage, the run's reported cost, refused steps, then exactly one
+/// Done or Failed.
+fn result(v: &Value, session_cost: bool) -> Vec<ProviderEvent> {
     let u = &v["usage"];
     let n = |k: &str| u[k].as_u64().unwrap_or(0);
     let mut out = vec![ProviderEvent::Usage(Usage {
         input_tokens: n("input_tokens") + n("cache_creation_input_tokens"),
         output_tokens: n("output_tokens"),
         cache_read_tokens: n("cache_read_input_tokens"),
+        cache_write_tokens: n("cache_creation_input_tokens"),
     })];
+    if let Some(total) = v["total_cost_usd"]
+        .as_f64()
+        .filter(|c| c.is_finite() && *c >= 0.0)
+    {
+        out.push(ProviderEvent::Cost {
+            total_usd: total,
+            session_total: session_cost,
+        });
+    }
     for d in v["permission_denials"].as_array().into_iter().flatten() {
         out.push(ProviderEvent::Refused {
             tool: d["tool_name"].as_str().unwrap_or("tool").to_string(),
@@ -485,7 +539,8 @@ mod tests {
             vec![ProviderEvent::Usage(Usage {
                 input_tokens: 105,
                 output_tokens: 0,
-                cache_read_tokens: 1000
+                cache_read_tokens: 1000,
+                cache_write_tokens: 5,
             })]
         );
         p.line(r#"{"type":"stream_event","event":{"type":"message_delta","usage":{"output_tokens":40}},"parent_tool_use_id":null}"#);
@@ -498,14 +553,15 @@ mod tests {
             vec![ProviderEvent::Usage(Usage {
                 input_tokens: 130,
                 output_tokens: 40,
-                cache_read_tokens: 2100
+                cache_read_tokens: 2100,
+                cache_write_tokens: 10,
             })]
         );
     }
 
     /// Shapes copied from a real resumed run (2026-12-10), content replaced.
     const RUN: &str = r#"{"type":"system","subtype":"hook_started","hook_name":"SessionStart"}
-{"type":"system","subtype":"init","model":"claude-haiku-5-5","session_id":"s1","cwd":"C:\\x","permissionMode":"acceptEdits","tools":["Read"]}
+{"type":"system","subtype":"init","model":"claude-haiku-5-5","session_id":"s1","cwd":"C:\\x","permissionMode":"acceptEdits","tools":["Read"],"apiKeySource":"ANTHROPIC_API_KEY","claude_code_version":"2.1.346"}
 {"type":"stream_event","event":{"type":"message_start","message":{"id":"m1"}},"parent_tool_use_id":null}
 {"type":"stream_event","event":{"type":"content_block_start","index":0,"content_block":{"type":"thinking"}},"parent_tool_use_id":null}
 {"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"hmm"}},"parent_tool_use_id":null}
@@ -525,7 +581,7 @@ mod tests {
 {"type":"stream_event","event":{"type":"message_stop"},"parent_tool_use_id":null}
 {"type":"rate_limit_event","rate_limit_info":{}}
 not json at all
-{"type":"result","subtype":"success","is_error":false,"result":"DONE","usage":{"input_tokens":4,"cache_creation_input_tokens":100,"cache_read_input_tokens":7000,"output_tokens":305},"permission_denials":[]}"#;
+{"type":"result","subtype":"success","is_error":false,"result":"DONE","usage":{"input_tokens":4,"cache_creation_input_tokens":100,"cache_read_input_tokens":7000,"output_tokens":305},"total_cost_usd":0.0123,"permission_denials":[]}"#;
 
     fn parse_all(text: &str) -> Vec<ProviderEvent> {
         let mut p = Parser::default();
@@ -542,6 +598,7 @@ not json at all
                     model: "claude-haiku-5-5".into(),
                     session_id: "s1".into()
                 },
+                ProviderEvent::Billing { api_key: true },
                 ProviderEvent::ThinkingDelta { text: "hmm".into() },
                 ProviderEvent::ToolUse {
                     tool: "Glob".into(),
@@ -560,13 +617,52 @@ not json at all
                 ProviderEvent::Usage(Usage {
                     input_tokens: 104,
                     output_tokens: 305,
-                    cache_read_tokens: 7000
+                    cache_read_tokens: 7000,
+                    cache_write_tokens: 100,
                 }),
+                ProviderEvent::Cost {
+                    total_usd: 0.0123,
+                    session_total: true,
+                },
                 ProviderEvent::Done {
                     response: "DONE".into()
                 },
             ]
         );
+    }
+
+    #[test]
+    fn who_pays_comes_from_the_api_key_source() {
+        // Values seen from Claude Code 2.1.346 (2026-12-13) and in its docs.
+        for (source, key) in [
+            ("none", false),
+            ("claude.ai", false),
+            ("ANTHROPIC_API_KEY", true),
+            ("apiKeyHelper", true),
+            ("/login managed key", true),
+            ("env", true),
+        ] {
+            assert_eq!(api_key_billed(source), key, "{source}");
+        }
+        // No `apiKeySource` at all: nothing is claimed.
+        let init = r#"{"type":"system","subtype":"init","model":"m","session_id":"s"}"#;
+        assert_eq!(Parser::default().line(init).len(), 1);
+    }
+
+    #[test]
+    fn session_cost_totals_start_at_2_1_277() {
+        assert!(counts_session_cost("2.1.277"));
+        assert!(counts_session_cost("2.1.346"));
+        assert!(counts_session_cost("3.0.0"));
+        assert!(!counts_session_cost("2.1.276"));
+        assert!(!counts_session_cost("2.0.99"));
+        assert!(!counts_session_cost(""));
+        // Without a version line, a run's cost counts that run alone.
+        let line = r#"{"type":"result","subtype":"success","is_error":false,"result":"ok","usage":{},"total_cost_usd":0.5}"#;
+        assert!(Parser::default().line(line).contains(&ProviderEvent::Cost {
+            total_usd: 0.5,
+            session_total: false
+        }));
     }
 
     #[test]

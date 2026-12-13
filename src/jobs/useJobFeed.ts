@@ -303,7 +303,13 @@ export function useJobFeed(): JobFeed {
               const nextTasks = event.taskId
                 ? j.tasks.map((t) => (t.id === event.taskId ? { ...t, usage: event.usage } : t))
                 : j.tasks;
-              return { ...j, agents: nextAgents, tasks: nextTasks, totalUsage: event.jobTotal };
+              return {
+                ...j,
+                agents: nextAgents,
+                tasks: nextTasks,
+                totalUsage: event.jobTotal,
+                apiCostUsd: event.jobApiCostUsd,
+              };
             }),
           );
           break;

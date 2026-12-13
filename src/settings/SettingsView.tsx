@@ -537,13 +537,16 @@ export default function SettingsView({
 
   function handleToggleCostLimit() {
     if (settings.costLimitUsd !== null) {
-      persistSettings({ ...settings, costLimitUsd: null }, "Per-job API cost limit turned off.");
+      persistSettings({ ...settings, costLimitUsd: null }, "API cost limit turned off.");
       return;
     }
     const parsed = Number.parseFloat(costDraft);
     const nextVal = Number.isFinite(parsed) && parsed >= 0.5 ? parsed : DEFAULT_COST_LIMIT_USD;
     setCostDraft(nextVal.toFixed(2));
-    persistSettings({ ...settings, costLimitUsd: nextVal }, `Per-job API cost limit set to $${nextVal.toFixed(2)}.`);
+    persistSettings(
+      { ...settings, costLimitUsd: nextVal },
+      `API cost limit set to $${nextVal.toFixed(2)} per job and per chat.`,
+    );
   }
 
   function commitCostDraft() {
@@ -1137,22 +1140,24 @@ export default function SettingsView({
                     <div className="space-y-2.5 p-3.5">
                       <div className="flex items-center justify-between gap-4">
                         <div>
-                          <div className="text-[13px] text-text">Per-job API cost limit</div>
+                          <div className="text-[13px] text-text">API cost limit per job and chat</div>
                           <div className="text-[11px] text-text-muted">
-                            Optional cap in USD. Warns in the job log at 80% and stops the job when reached. Maps to{" "}
-                            <span className="font-mono">--max-budget-usd</span> for Claude Code workers on your API key.
+                            Optional cap in USD on what each job, and each chat, spends through an API key. Warns at 80%
+                            and stops the job or reply when reached; Claude Code also gets what is left as{" "}
+                            <span className="font-mono">--max-budget-usd</span>. Usage on your plan costs nothing and
+                            never counts.
                           </div>
                         </div>
                         <Toggle
                           checked={costEnabled}
-                          aria-label="Enable per-job API cost limit"
+                          aria-label="Enable API cost limit"
                           onChange={handleToggleCostLimit}
                         />
                       </div>
                       {costEnabled && (
                         <div className="flex items-center gap-2 pt-1">
                           <label htmlFor="costLimitInput" className="text-[11px] text-text-muted">
-                            Maximum per job (USD)
+                            Maximum per job or chat (USD)
                           </label>
                           <div className="relative w-32">
                             <span className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-[12px] text-text-muted">

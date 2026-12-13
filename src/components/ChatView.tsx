@@ -1607,6 +1607,8 @@ function LiveLine({ item, toolName }: { item: LiveItem; toolName: string }) {
       return <ToolLine tool={item.tool} detail={item.detail} refused />;
     case "worked":
       return <WorkedLine seconds={item.seconds} summary={item.summary} peakMb={item.peakMb} />;
+    case "notice":
+      return <p className="text-[13px] text-warning">{item.text}</p>;
     case "stopped":
       return (
         <p className="text-[13px] text-text-tertiary">

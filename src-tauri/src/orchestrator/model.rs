@@ -104,7 +104,7 @@ pub struct StartJobRequest {
 }
 
 /// One unit of work delegated by the orchestrator to a worker in an isolated worktree.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Task {
     pub id: String,
@@ -119,12 +119,15 @@ pub struct Task {
     pub review_note: Option<String>,
     pub merged_commit: Option<String>,
     pub usage: Usage,
+    /// USD this task cost through API keys (T-073); 0 on a plan, quota or local model.
+    #[serde(default)]
+    pub api_cost_usd: f64,
     pub created_at: u64,
     pub updated_at: u64,
 }
 
 /// Live state of one worker agent participating in a job.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentState {
     pub id: String,
@@ -134,10 +137,12 @@ pub struct AgentState {
     pub status: AgentStatus,
     pub current_task_id: Option<String>,
     pub usage: Usage,
+    #[serde(default)]
+    pub api_cost_usd: f64,
 }
 
 /// Full snapshot of a build job returned by `start_job`, `get_job`, `list_jobs`, and cancel commands.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Job {
     pub id: String,
@@ -151,6 +156,9 @@ pub struct Job {
     pub tasks: Vec<Task>,
     pub agents: Vec<AgentState>,
     pub total_usage: Usage,
+    /// USD the job spent through API keys, live (estimates until a tool reports its cost).
+    #[serde(default)]
+    pub api_cost_usd: f64,
     pub summary: Option<String>,
     pub error: Option<String>,
     pub chat_id: Option<String>,
@@ -212,6 +220,8 @@ pub enum JobEvent {
         usage: Usage,
         #[serde(rename = "jobTotal")]
         job_total: Usage,
+        #[serde(rename = "jobApiCostUsd")]
+        job_api_cost_usd: f64,
     },
 }
 
