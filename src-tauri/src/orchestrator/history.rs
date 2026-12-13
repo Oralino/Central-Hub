@@ -210,6 +210,7 @@ mod tests {
                 merged_commit: None,
                 usage: Usage::default(),
                 blocked: None,
+                routed_by: None,
                 created_at,
                 updated_at: created_at,
             }],

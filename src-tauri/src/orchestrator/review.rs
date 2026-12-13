@@ -38,6 +38,7 @@ use super::model::{
     AgentState, BlockKind, CheckState, Delivery, Job, JobEvent, JobStatus, TaskStatus, WorkerSpec,
     now_secs,
 };
+use super::routing::RouteInfo;
 use super::tools::{FinishJobInput, MergeTaskInput};
 use crate::chats::claude::shorten;
 use crate::chats::handoff::redact_secrets;
@@ -406,6 +407,35 @@ pub(super) fn pick_reviewer(
         })
 }
 
+/// `pick_reviewer` for one task: when the routing rule that routed it names a reviewer (T-093),
+/// that agent (id or role) takes the place of the job's `reviewer_role`. The different-provider
+/// rule still applies, so a rule can never bypass it; a failure names the rule.
+pub(super) fn pick_reviewer_for(
+    agents: &[AgentState],
+    specs: &HashMap<String, WorkerSpec>,
+    config: &ReviewConfig,
+    route: Option<&RouteInfo>,
+    writer: Option<(&str, &str)>,
+) -> Result<WorkerSpec, String> {
+    let over = route
+        .and_then(|r| r.reviewer.as_deref())
+        .map(str::trim)
+        .filter(|r| !r.is_empty());
+    let Some(over) = over else {
+        return pick_reviewer(agents, specs, config, writer);
+    };
+    let config = ReviewConfig {
+        reviewer_role: Some(over.to_string()),
+        ..config.clone()
+    };
+    pick_reviewer(agents, specs, &config, writer).map_err(|why| {
+        match route.and_then(|r| r.rule_name.as_deref()) {
+            Some(rule) => format!("Routing rule '{rule}' asks for reviewer '{over}'. {why}"),
+            None => why,
+        }
+    })
+}
+
 /// The provider and model of whoever wrote the latest task.
 fn latest_writer(job: &Job, specs: &HashMap<String, WorkerSpec>) -> Option<(String, String)> {
     let task = job.tasks.last()?;
@@ -420,10 +450,11 @@ pub(super) fn refresh_blocker(job: &mut Job, specs: &HashMap<String, WorkerSpec>
         return;
     };
     state.review_blocker = if state.config.review {
-        pick_reviewer(
+        pick_reviewer_for(
             &job.agents,
             specs,
             &state.config,
+            job.tasks.last().and_then(|t| t.routed_by.as_ref()),
             writer.as_ref().map(|(p, m)| (p.as_str(), m.as_str())),
         )
         .err()
@@ -1156,10 +1187,11 @@ impl OrchestratorState {
             let writer = specs
                 .get(&task.assignee_id)
                 .map(|w| (w.provider.clone(), w.model.clone()));
-            let picked = pick_reviewer(
+            let picked = pick_reviewer_for(
                 &job.agents,
                 specs,
                 &state.config,
+                task.routed_by.as_ref(),
                 writer.as_ref().map(|(p, m)| (p.as_str(), m.as_str())),
             );
             let reviewer = match picked {

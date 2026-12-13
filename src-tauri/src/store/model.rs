@@ -264,6 +264,9 @@ pub struct AppSettings {
     /// with, keyed by the repository folder (T-091). The token comes from `gh` at call time.
     #[serde(default)]
     pub github_accounts: std::collections::BTreeMap<String, String>,
+    /// Ordered rules that pick the agent, reviewer and QA agent for a task (T-093).
+    #[serde(default)]
+    pub routing: crate::orchestrator::routing::RoutingConfig,
 }
 
 pub const MAX_CUSTOM_THEMES: usize = 20;
@@ -749,5 +752,6 @@ pub fn validate_settings(settings: &AppSettings) -> Result<(), String> {
             return Err("Handoff local model has an invalid model name.".into());
         }
     }
+    settings.routing.validate()?;
     validate_custom_themes(settings)
 }

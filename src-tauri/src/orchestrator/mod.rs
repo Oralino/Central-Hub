@@ -11,10 +11,13 @@ pub mod launchers;
 pub mod mcp;
 pub mod model;
 pub mod review;
+pub mod routing;
 pub mod tools;
 
 #[cfg(test)]
 mod review_tests;
+#[cfg(test)]
+mod routing_tests;
 #[cfg(test)]
 mod tests;
 
@@ -36,6 +39,7 @@ pub use model::{
 pub use review::{
     QaRunner, ReviewComment, ReviewConfig, ReviewState, ReviewVerdict, Reviewer, review_gate,
 };
+pub use routing::{RouteInfo, RouteSource, RoutingConfig, RoutingRule, TaskKind};
 pub use tools::{
     AssignTaskInput, FinishJobInput, HubToolDefinition, MergeTaskInput, ReportBlockedInput,
     ReviewResultInput, TaskStatusInput, WaitForTaskInput, execute_hub_tool, hub_tool_definitions,

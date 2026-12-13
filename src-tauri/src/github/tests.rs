@@ -206,6 +206,7 @@ fn the_draft_comes_from_the_job_and_its_task_summaries() {
         merged_commit: None,
         usage: Usage::default(),
         blocked: None,
+        routed_by: None,
         created_at: 1,
         updated_at: 1,
     };

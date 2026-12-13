@@ -21,6 +21,7 @@ use super::review::{
     CommandQaRunner, LauncherReviewer, QaRunner, ReviewControl, Reviewer, finish_blocker,
     initial_state, is_gate_refusal, review_gate,
 };
+use super::routing::{RouteRequest, RoutingConfig, resolve_route};
 use super::tools::{AssignTaskInput, FinishJobInput, MergeTaskInput, ReviewResultInput};
 use crate::chats::claude::shorten;
 use crate::extensions::roots::Roots;
@@ -272,7 +273,13 @@ struct OrchestratorInner {
     qa_runner: Mutex<Arc<dyn QaRunner>>,
     /// Replaces the jobs' review time limit; set by tests only.
     review_timeout_override: Mutex<Option<Duration>>,
+    /// The owner's routing rules, read live at each `assign_task` (T-093). None in tests by
+    /// default, which means no rules.
+    routing_source: Mutex<Option<RoutingSource>>,
 }
+
+/// Returns the owner's current routing rules; installed by lib.rs from the settings.
+pub type RoutingSource = Arc<dyn Fn() -> RoutingConfig + Send + Sync>;
 
 /// The `JobUpdated` event for the job's current state.
 fn job_updated(job: &Job) -> JobEvent {
@@ -338,8 +345,29 @@ impl OrchestratorState {
                 reviewer: Mutex::new(Arc::new(LauncherReviewer)),
                 review_timeout_override: Mutex::new(None),
                 qa_runner: Mutex::new(Arc::new(CommandQaRunner)),
+                routing_source: Mutex::new(None),
             }),
         }
+    }
+
+    /// Installs where the routing rules come from (lib.rs setup; tests).
+    pub fn set_routing_source(&self, source: RoutingSource) {
+        *self
+            .inner
+            .routing_source
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(source);
+    }
+
+    /// The rules in force right now. Called without any job lock held.
+    pub(super) fn routing_config(&self) -> RoutingConfig {
+        let source = self
+            .inner
+            .routing_source
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        source.map(|s| s()).unwrap_or_default()
     }
 
     /// Replaces the reviewer (tests).
@@ -927,10 +955,10 @@ impl OrchestratorState {
         let input = AssignTaskInput {
             title: title.to_string(),
             description: message.to_string(),
-            agent_id: None,
-            role: None,
+            ..AssignTaskInput::default()
         };
-        match self.assign_task(job_id, input) {
+        // A message for "the" writer is not the orchestrator's delegation: no rules.
+        match self.assign_task_with(job_id, input, false) {
             Ok(task) => Delivery::Assigned { task_id: task.id },
             Err(reason) => Delivery::NotDelivered { reason },
         }
@@ -1055,6 +1083,17 @@ impl OrchestratorState {
     /// Hub tool `assign_task`: allocates a task, creates an isolated git worktree, builds
     /// the ephemeral worker MCP config, and dispatches the worker on a background thread.
     pub fn assign_task(&self, job_id: &str, input: AssignTaskInput) -> Result<Task, String> {
+        self.assign_task_with(job_id, input, true)
+    }
+
+    /// `assign_task`; `use_rules` is `false` for hub messages that must go to the first idle
+    /// writer whatever the owner's routing rules say.
+    pub(super) fn assign_task_with(
+        &self,
+        job_id: &str,
+        input: AssignTaskInput,
+        use_rules: bool,
+    ) -> Result<Task, String> {
         let title = input.title.trim().to_string();
         let description = input.description.trim().to_string();
         if title.is_empty() || description.is_empty() {
@@ -1062,7 +1101,12 @@ impl OrchestratorState {
         }
 
         let handle = self.get_handle(job_id)?;
-
+        // Read before the job lock is taken: the rules live behind the settings lock.
+        let routing = if use_rules {
+            self.routing_config()
+        } else {
+            RoutingConfig::default()
+        };
         // Reserve the worker and create the Queued task in one critical section, so two
         // concurrent calls can never pick the same worker. The reservation (agent Running,
         // `active_agents` entry, active count) is what `cancel_job`, `finish_job` and
@@ -1075,12 +1119,21 @@ impl OrchestratorState {
             if job.status.is_terminal() {
                 return Err(format!("job '{job_id}' is already {:?}", job.status));
             }
-            let selected_agent_id = select_worker(
+            let route = resolve_route(
+                &routing,
                 &job.agents,
                 &handle.specs,
-                input.agent_id.as_deref(),
-                input.role.as_deref(),
+                &RouteRequest {
+                    title: &title,
+                    description: &description,
+                    kind: input.kind,
+                    role: input.role.as_deref(),
+                    agent_id: input.agent_id.as_deref(),
+                    files: &input.files,
+                    use_rules,
+                },
             )?;
+            let selected_agent_id = route.agent_id;
             let spec = handle
                 .specs
                 .get(&selected_agent_id)
@@ -1115,6 +1168,7 @@ impl OrchestratorState {
                 merged_commit: None,
                 usage: Usage::default(),
                 blocked: None,
+                routed_by: Some(route.info),
                 created_at: now,
                 updated_at: now,
             };
@@ -1887,7 +1941,8 @@ fn takes_tasks(specs: &HashMap<String, WorkerSpec>, agent: &AgentState) -> bool 
         .is_some_and(|s| s.kind() != RoleKind::Writer)
 }
 
-fn select_worker(
+/// The idle worker for an explicit id, an explicit role, or (neither) the first idle writer.
+pub(super) fn select_worker(
     agents: &[AgentState],
     specs: &HashMap<String, WorkerSpec>,
     agent_id: Option<&str>,
@@ -2112,6 +2167,7 @@ fn run_default_driver(
                 description: format!("Goal: {goal}\nRole: {}", worker.role),
                 agent_id: Some(worker.id.clone()),
                 role: Some(worker.role.clone()),
+                ..AssignTaskInput::default()
             },
         );
         if let Ok(task) = res {
