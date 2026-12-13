@@ -29,7 +29,14 @@ import { chatKey, type ChatSummary } from "./chats/api";
 import { useUpdater } from "./updater/useUpdater";
 import { ConfirmDialog, type ChromeTab } from "./ui";
 import { useBrowserOpenRequests } from "./artifacts/browserEvents";
-import { closeArtifact, openArtifact, sameRoot, setActiveArtifact, useArtifacts } from "./artifacts/store";
+import {
+  closeArtifact,
+  openArtifact,
+  openBrowserTab,
+  sameRoot,
+  setActiveArtifact,
+  useArtifacts,
+} from "./artifacts/store";
 import { KIND_ICON } from "./artifacts/kinds";
 
 // The artifact bodies (T-064) load only once an artifact opens: the Jobs drawer and the side panel's host.
@@ -176,14 +183,28 @@ export default function App() {
   const panel = usePanel(panelKey);
   const [front, setFront] = useFrontTab(panelKey);
   // Code, changes, files, history, terminal and component artifacts of the chat's folder open as
-  // tabs of the side panel, the browser (one per app) in whichever chat is in front. Artifacts
-  // live in their own store; in Jobs they open as a drawer instead.
+  // tabs of the side panel. A browser belongs to the chat that opened it (the agent's browser tools
+  // and the + menu both open one in the chat in front) and shows only there; the other chats'
+  // browsers stay mounted, hidden, so their pages keep running. Artifacts live in their own
+  // store; in Jobs they open as a drawer instead.
   const artifacts = useArtifacts();
   useBrowserOpenRequests();
   const chatFolder = chat?.folder ?? null;
+  const [browserOwner, setBrowserOwner] = useState<Record<string, string>>({});
   const belongsHere = (a: (typeof artifacts.open)[number]) =>
-    a.spec.kind === "browser" || (!!chatFolder && sameRoot(a.spec.root, chatFolder));
+    a.spec.kind === "browser" ? browserOwner[a.id] === panelKey : !!chatFolder && sameRoot(a.spec.root, chatFolder);
   const mine = artifacts.open.filter(belongsHere);
+  const hostIds = artifacts.open.filter((a) => belongsHere(a) || a.spec.kind === "browser").map((a) => a.id);
+  // A new chat that becomes a real one keeps its browsers.
+  const previousPanelKey = useRef(panelKey);
+  useEffect(() => {
+    const was = previousPanelKey.current;
+    previousPanelKey.current = panelKey;
+    if (was === panelKey || was !== NEW_CHAT_KEY) return;
+    setBrowserOwner((m) =>
+      Object.fromEntries(Object.entries(m).map(([id, key]) => [id, key === was ? panelKey : key])),
+    );
+  }, [panelKey]);
   const artifactTabs: ChromeTab[] = mine.map((a) => ({
     id: a.id,
     label: a.title,
@@ -193,7 +214,7 @@ export default function App() {
   const frontArtifact = artifactTabs.some((t) => t.id === front) ? front : null;
   const [drawerWidth, setDrawerWidth] = useState(560);
   const openLauncher = (kind: LauncherKind) => {
-    if (kind === "browser") openArtifact({ kind: "browser", root: "" });
+    if (kind === "browser") openBrowserTab();
     else if (chatFolder) openArtifact({ kind, root: chatFolder });
   };
   // Something asked for an artifact (the Artifacts menu, an edit card, a diff comment): show it.
@@ -203,10 +224,12 @@ export default function App() {
     lastFocus.current = artifacts.focus;
     const wanted = artifacts.open.find((a) => a.id === artifacts.activeId);
     if (!wanted || view !== "chat") return;
-    if (wanted.spec.kind !== "browser" && !(chatFolder && sameRoot(wanted.spec.root, chatFolder))) return;
+    if (wanted.spec.kind === "browser")
+      setBrowserOwner((m) => (m[wanted.id] === panelKey ? m : { ...m, [wanted.id]: panelKey }));
+    else if (!(chatFolder && sameRoot(wanted.spec.root, chatFolder))) return;
     setFront(wanted.id);
     panel.showSide();
-  }, [artifacts.focus, artifacts.open, artifacts.activeId, view, chatFolder, panel, setFront]);
+  }, [artifacts.focus, artifacts.open, artifacts.activeId, view, chatFolder, panelKey, panel, setFront]);
   // Ctrl+Shift+B opens the browser and Ctrl+` a terminal in the side panel.
   const openLauncherRef = useRef(openLauncher);
   openLauncherRef.current = openLauncher;
@@ -339,10 +362,10 @@ export default function App() {
               canOpenFolder={!!chatFolder}
               onHide={panel.hideSide}
             >
-              {mine.length > 0 && (
+              {hostIds.length > 0 && (
                 <Suspense fallback={null}>
                   <ArtifactHost
-                    ids={mine.map((a) => a.id)}
+                    ids={hostIds}
                     activeId={frontArtifact}
                     visible={frontArtifact !== null && panel.side !== null}
                     onClose={() => frontArtifact && closeArtifact(frontArtifact)}
