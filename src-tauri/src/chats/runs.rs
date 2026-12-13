@@ -416,8 +416,9 @@ impl ChatRuns {
 
     /// Ends the processes of this chat's earlier replies that are only waiting on background
     /// tasks, so the next reply doesn't run beside them on the same session (T-055 v1: a new
-    /// message ends the old tasks, as it always did). Waits briefly for them to go.
-    fn stop_background_of(&self, tool: Tool, chat_id: &str) {
+    /// message ends the old tasks, as it always did; also called before a chat is archived or
+    /// deleted, so no CLI outlives it). Waits briefly for them to go.
+    pub(crate) fn stop_background_of(&self, tool: Tool, chat_id: &str) {
         if chat_id.is_empty() {
             return;
         }
