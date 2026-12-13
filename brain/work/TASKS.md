@@ -5,6 +5,7 @@ Index of open and in-progress tickets. Closed ones: [DONE.md](DONE.md). Template
 ## In progress
 - [T-073 Claude Code background tasks with a Stop button per task](tickets/in-progress/T-073-background-tasks.md): interactive runs, a task list per chat, Stop per task; feature merged in PR #59, follow-up API spend cap in PR #56 (open)
 - [T-090 Blocked status and Windows notifications](tickets/in-progress/T-090-blocked-notifications.md): Blocked state, "Needs you" inbox, native toasts; roadmap phase 1; branch feat/T-090-blocked-notifications
+- [T-091 PR and CI loop](tickets/in-progress/T-091-pr-ci-loop.md): Review tab, PR from task summaries, CI checks in app, user-only Merge; roadmap phase 2; branch feat/T-091-pr-ci-loop
 
 ## Open
 - [T-082 Activity and side panel details](tickets/open/T-082-panel-details.md): folded into T-073, T-077, T-080, T-083 and T-084
