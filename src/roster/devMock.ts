@@ -46,6 +46,7 @@ let presets: RosterPreset[] = [
       {
         id: "code-reviewer",
         role: "Code reviewer",
+        roleKind: "reviewer",
         provider: "anthropicApi",
         model: "claude-opus-5-5",
         effort: "high",
@@ -107,6 +108,7 @@ let presets: RosterPreset[] = [
       {
         id: "qa-checker",
         role: "QA checker",
+        roleKind: "qa",
         provider: "antigravity",
         model: "gemini-4-carbon",
         effort: "high",

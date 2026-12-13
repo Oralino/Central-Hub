@@ -2,6 +2,7 @@
 // Mirrors src-tauri/src/orchestrator/model.rs and src-tauri/src/orchestrator/mod.rs.
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import type { ReviewState } from "../review/api";
 
 export type TaskStatus = "queued" | "running" | "review" | "done" | "failed" | "blocked";
 export type JobStatus = "pending" | "running" | "blocked" | "completed" | "failed" | "cancelled";
@@ -127,6 +128,8 @@ export interface Job {
   /** The pull request opened from the job branch, and its CI result (T-091). */
   pr?: PrState | null;
   ci?: CiSummary | null;
+  /** Reviewer and QA gates: rounds, comments, QA runs (T-092). Absent on jobs saved before it. */
+  review?: ReviewState | null;
   createdAt: string | number;
   updatedAt: string | number;
 }
@@ -195,6 +198,11 @@ export type JobEvent =
       jobId: string;
       pr: PrState | null;
       ci: CiSummary | null;
+    }
+  | {
+      kind: "review_updated";
+      jobId: string;
+      review: ReviewState;
     };
 
 /**

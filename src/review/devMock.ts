@@ -4,7 +4,9 @@
 import type { DiffResult } from "../artifacts/api";
 import type { CiCheck, Job } from "../jobs/api";
 import { getJob, patchMockJob } from "../jobs/devMock";
-import type { DiffComment, PrDraft, Sent } from "./api";
+import type { DiffComment, NewComment, PrDraft, QaRun, ReviewComment, ReviewRound, ReviewState, Sent } from "./api";
+import { gateReasons, latestQa, latestVerdict, qaFailureText } from "./display";
+import { QA_COMMANDS, passedRun, seedReviews } from "./mockStates";
 
 const pause = <T>(v: T, ms = 120) => new Promise<T>((r) => setTimeout(() => r(v), ms));
 
@@ -132,7 +134,211 @@ index 1a2b3c4..5d6e7f8 100644
 +        .ok_or(AuthError::Malformed)?;
 +    decode(token).map_err(AuthError::from)
  }
+diff --git a/src/auth/refresh_lock.rs b/src/auth/refresh_lock.rs
+index 2b3c4d5..6e7f8a9 100644
+--- a/src/auth/refresh_lock.rs
++++ b/src/auth/refresh_lock.rs
+@@ -38,5 +38,7 @@ impl RefreshLock {
+     pub fn acquire(&self, token: &Token) -> Guard {
+-        let key = token.to_string();
+-        self.locks.entry(key).or_default().lock()
++        let key = token.to_string();
++        // One refresh per token at a time.
++        let slot = self.locks.entry(key).or_default();
++        slot.lock()
+     }
+ }
 `;
 
 export const jobDiff = (): Promise<DiffResult> =>
   pause({ isRepo: true, baseLabel: "main", baseCommit: "a84f2c1", diff: SAMPLE_DIFF, truncated: false });
+
+// ---- Reviewer and QA gates (T-092) ----------------------------------------------------------
+// One job per screen state is seeded (mockStates.ts). A review or QA run started here finishes
+// a few seconds later, the next time the tab asks for the state; QA always passes on a re-run.
+
+const RUN_MS = 3500;
+const startedAt = new Map<string, number>();
+const nowSecs = () => Math.floor(Date.now() / 1000);
+
+const seeds = seedReviews();
+for (const [jobId, review] of Object.entries(seeds)) {
+  try {
+    patchMockJob(jobId, { review });
+  } catch {
+    // The job is not in the mock list; nothing to seed.
+  }
+}
+if (seeds["job-044"]?.qaRunning) startedAt.set("job-044", Date.now());
+
+async function stateOf(jobId: string): Promise<ReviewState> {
+  const job = await getJob(jobId);
+  if (!job.review) return Promise.reject("This job has no review state.");
+  return job.review;
+}
+
+const save = (jobId: string, review: ReviewState): ReviewState => patchMockJob(jobId, { review }).review!;
+
+/** Finishes a running review or QA run once its time is up. */
+function advance(jobId: string, review: ReviewState): ReviewState {
+  const t = startedAt.get(jobId);
+  if (t === undefined || Date.now() - t < RUN_MS) return review;
+  startedAt.delete(jobId);
+  if (review.reviewing) {
+    const n = review.rounds.length + 1;
+    const round: ReviewRound = {
+      n,
+      reviewerId: "code-reviewer",
+      provider: "codex",
+      model: "gpt-5.5-codex",
+      verdict: "approved",
+      summary: "The fixes are in and the change reads well. Approved.",
+      startedAt: nowSecs() - 4,
+      endedAt: nowSecs(),
+      baseCommit: "c41d0e7",
+    };
+    return save(jobId, {
+      ...review,
+      reviewing: false,
+      rounds: [...review.rounds, round],
+      comments: review.comments.map((c) => (c.status === "fixing" ? { ...c, status: "fixed" as const } : c)),
+    });
+  }
+  if (review.qaRunning) {
+    const run: QaRun = { ...passedRun(latestQa(review)?.n ?? 1, review.rounds.length), startedAt: nowSecs() - 4 };
+    return save(jobId, {
+      ...review,
+      qaRunning: false,
+      qaRuns: [...review.qaRuns.slice(0, -1), { ...run, endedAt: nowSecs() }],
+    });
+  }
+  return review;
+}
+
+export const getReviewState = async (jobId: string): Promise<ReviewState> =>
+  pause(advance(jobId, await stateOf(jobId)), 40);
+
+export const setReviewConfig = async (jobId: string, review: boolean, qa: boolean): Promise<ReviewState> => {
+  const job = await getJob(jobId);
+  const state = await stateOf(jobId);
+  if (job.status === "completed" || job.status === "failed" || job.status === "cancelled")
+    return Promise.reject("The job has finished; review and QA can no longer be changed.");
+  if (state.reviewing || state.qaRunning) return Promise.reject("Wait for the running review or QA to finish first.");
+  return pause(save(jobId, { ...state, config: { ...state.config, review, qa } }));
+};
+
+export const startReview = async (jobId: string): Promise<ReviewState> => {
+  const state = await stateOf(jobId);
+  if (!state.config.review) return Promise.reject("Review is off for this job.");
+  if (state.reviewing) return Promise.reject("A review is already running.");
+  if (state.rounds.length >= state.config.maxRounds)
+    return Promise.reject(`The review used its ${state.config.maxRounds} rounds. Override the verdict or take over.`);
+  startedAt.set(jobId, Date.now());
+  return pause(save(jobId, { ...state, reviewing: true, error: null }));
+};
+
+export const addReviewComment = async (jobId: string, comment: NewComment): Promise<ReviewComment> => {
+  const state = await stateOf(jobId);
+  if (!comment.text.trim()) return Promise.reject("A comment needs some text.");
+  const added: ReviewComment = {
+    id: `c${state.comments.length + 1}`,
+    round: state.rounds.length,
+    path: comment.path,
+    line: comment.line,
+    side: comment.side,
+    author: { kind: "user" },
+    severity: comment.severity,
+    text: comment.text.trim(),
+    status: "open",
+    replyTo: comment.replyTo ?? null,
+  };
+  // A comment on an approved review opens it again as a new round (it counts against the cap).
+  const reopens = !state.override && latestVerdict(state) === "approved";
+  const rounds: ReviewRound[] = reopens
+    ? [
+        ...state.rounds,
+        {
+          n: state.rounds.length + 1,
+          reviewerId: "user",
+          provider: "user",
+          model: "",
+          verdict: "changesRequested",
+          summary: "The owner commented on an approved review, which opens it again.",
+          startedAt: nowSecs(),
+          endedAt: nowSecs(),
+          baseCommit: "",
+        },
+      ]
+    : state.rounds;
+  save(jobId, { ...state, rounds, comments: [...state.comments, added] });
+  return pause(added);
+};
+
+export const dismissReviewComment = async (jobId: string, commentId: string): Promise<ReviewState> => {
+  const state = await stateOf(jobId);
+  if (!state.comments.some((c) => c.id === commentId))
+    return Promise.reject(`The comment '${commentId}' does not exist.`);
+  return pause(
+    save(jobId, {
+      ...state,
+      comments: state.comments.map((c) => (c.id === commentId ? { ...c, status: "dismissed" as const } : c)),
+    }),
+    60,
+  );
+};
+
+export const overrideReviewVerdict = async (jobId: string, reason: string): Promise<ReviewState> => {
+  const state = await stateOf(jobId);
+  if (!reason.trim()) return Promise.reject("Overriding the verdict needs a reason.");
+  const job = await getJob(jobId);
+  if (job.status === "blocked" && job.blocked?.kind === "reviewCap")
+    patchMockJob(jobId, { status: "running", blocked: null });
+  return pause(save(jobId, { ...state, override: { by: "user", reason: reason.trim(), at: nowSecs() } }));
+};
+
+export const startQa = async (jobId: string): Promise<ReviewState> => {
+  const state = await stateOf(jobId);
+  if (!state.config.qa) return Promise.reject("QA is off for this job.");
+  if (state.reviewing || state.qaRunning) return Promise.reject("A review or QA run is already going.");
+  const run: QaRun = {
+    n: state.qaRuns.length + 1,
+    afterRound: state.rounds.length,
+    startedAt: nowSecs(),
+    endedAt: null,
+    passed: false,
+    checks: QA_COMMANDS.map(([name, command], i) => ({
+      name,
+      command,
+      state: i === 0 ? ("running" as const) : ("pending" as const),
+      exitCode: null,
+      durationMs: 0,
+      logTail: i === 0 ? "> central-hub@0.1.3 format:check\n> prettier --check src" : "",
+    })),
+  };
+  startedAt.set(jobId, Date.now());
+  return pause(save(jobId, { ...state, qaRunning: true, qaRuns: [...state.qaRuns, run], error: null }));
+};
+
+export const sendQaFailureToWorker = async (jobId: string): Promise<Sent> => {
+  const state = await stateOf(jobId);
+  const check = latestQa(state)?.checks.find((c) => c.state === "fail");
+  if (!check) return Promise.reject("The latest QA run has no failing check.");
+  const job = await getJob(jobId);
+  return pause({
+    message: qaFailureText(job.tasks[job.tasks.length - 1]?.branch ?? null, check),
+    delivery: { kind: "assigned", taskId: "t-03" },
+  });
+};
+
+export const completeJobAfterReview = async (jobId: string): Promise<Job> => {
+  const job = await getJob(jobId);
+  const reasons = gateReasons(job);
+  if (reasons.length) return Promise.reject(`review pending: ${reasons.join(" ")}`);
+  return pause(
+    patchMockJob(jobId, {
+      status: "completed",
+      summary: job.summary ?? "Reviewed and checked; finished by the owner.",
+    }),
+    300,
+  );
+};

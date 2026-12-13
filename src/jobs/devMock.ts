@@ -327,6 +327,8 @@ let jobs: Job[] = [
     },
     null,
   ),
+  // Running with its review approved and one QA check failing (Review tab, T-092).
+  pastJob("job-046", "Cache the rate-card lookups", "running", 0, 15, ["done", "review"], 0.2),
   pastJob("job-041", "Webhook retry tests", "completed", 120, 18, ["done", "done", "done"], 0.32),
   pastJob(
     "job-039",
