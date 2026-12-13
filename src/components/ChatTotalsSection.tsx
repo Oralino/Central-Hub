@@ -1,6 +1,6 @@
 // The open chat's own totals (T-072, combined with T-080/T-083 rows): tokens, cost, time, tokens
 // per turn, memory and the models it ran, as one LedgerRow of the right-hand panel.
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import { api } from "../chats/client";
 import { useLiveChat, type LiveItem } from "../chats/liveRuns";
 import { chatKey, type ChatStats, type ChatSummary } from "../chats/api";
@@ -9,15 +9,33 @@ import { formatDuration } from "../lib/time";
 import { chatRam, useRamNow } from "../ram/useRam";
 import { LedgerRow, ProviderMark, toProvider } from "../ui";
 
+/** The peak RAM the chat's last finished reply reported, scanning back without copying. */
+function lastPeakMb(items: LiveItem[]): number | undefined {
+  for (let i = items.length - 1; i >= 0; i--) {
+    const it = items[i];
+    if (it.kind === "worked") return it.peakMb;
+  }
+  return undefined;
+}
+
+/**
+ * Subscribes to the live chat (which changes on every streamed delta) and hands the row only
+ * what it shows, so the row itself re-renders when a reply starts or ends, not per token. Keyed
+ * by chat, so switching chats never shows the previous chat's totals.
+ */
 export function ChatTotals({ chat }: { chat: ChatSummary }) {
   const live = useLiveChat(chat);
+  const { doneCount } = live;
+  // A "worked" line is added when a reply ends, so the scan only reruns then.
+  const peak = useMemo(() => lastPeakMb(live.items), [doneCount]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <ChatTotalsRow
+      key={chatKey(chat)}
       chat={chat}
       running={live.run !== null}
       runId={live.run?.id ?? ""}
-      items={live.items}
-      tick={live.doneCount}
+      lastPeakMb={peak}
+      tick={doneCount}
     />
   );
 }
@@ -26,24 +44,21 @@ export function ChatTotals({ chat }: { chat: ChatSummary }) {
 
 const BILLING_LABEL = { plan: "plan", api: "API", quota: "quota", local: "local" } as const;
 
-function ChatTotalsRow({
+const ChatTotalsRow = memo(function ChatTotalsRow({
   chat,
   running,
   runId,
-  items,
+  lastPeakMb,
   tick,
 }: {
   chat: ChatSummary;
   running: boolean;
   runId: string;
-  items: LiveItem[];
+  lastPeakMb: number | undefined;
   tick: number;
 }) {
   const [stats, setStats] = useState<ChatStats | null>(null);
   const [poll, setPoll] = useState(0);
-  const key = chatKey(chat);
-  const keyRef = useRef(key);
-  keyRef.current = key;
   // A Claude Code session file grows while the reply runs: re-read it every 10 s.
   useEffect(() => {
     if (!running) return;
@@ -58,16 +73,15 @@ function ChatTotalsRow({
     let alive = true;
     api
       .getChatStats(chat.tool, chat.id)
-      .then((s) => alive && keyRef.current === key && setStats(s))
+      .then((s) => alive && setStats(s))
       .catch(() => alive && setStats(null));
     return () => {
       alive = false;
     };
-  }, [key, chat.isNew, chat.tool, chat.id, tick, running, poll]);
+  }, [chat.isNew, chat.tool, chat.id, tick, running, poll]);
   const ramNow = useRamNow();
   const ram = running ? chatRam(ramNow, runId) : undefined;
-  const lastWorked = [...items].reverse().find((it) => it.kind === "worked");
-  const peakMb = ram?.peakMb ?? (lastWorked?.kind === "worked" ? lastWorked.peakMb : undefined);
+  const peakMb = ram?.peakMb ?? lastPeakMb;
 
   if (!stats) {
     return (
@@ -85,8 +99,11 @@ function ChatTotalsRow({
     );
   }
   const tokens = stats.inputTokens + stats.outputTokens;
-  const billing = stats.models[0]?.billing ?? "local";
-  const costLabel = stats.costUsd !== null ? formatUsd(stats.costUsd) : BILLING_LABEL[billing];
+  // How the chat was paid for, from every model row: a chat that moved from the plan to the API
+  // says both, not just how it started.
+  const billings = [...new Set(stats.models.map((m) => m.billing))];
+  const billingLabel = billings.length ? billings.map((b) => BILLING_LABEL[b]).join(" + ") : BILLING_LABEL.local;
+  const costLabel = stats.costUsd !== null ? formatUsd(stats.costUsd) : billingLabel;
   const max = Math.max(1, ...stats.turns.map((t) => t.tokens));
   return (
     <LedgerRow
@@ -96,18 +113,16 @@ function ChatTotalsRow({
       autoOpen
       storageKey="hub.ledger.panel.chat"
     >
-      <div className="grid grid-cols-3 gap-2">
-        <Stat
+      <div className="flex flex-col gap-1.5">
+        <Row
           label="Cost"
-          value={stats.costUsd !== null ? formatUsd(stats.costUsd) : "—"}
-          hint={stats.costUsd !== null ? "API" : `on ${BILLING_LABEL[billing]}`}
+          value={stats.costUsd !== null ? `${formatUsd(stats.costUsd)} · ${billingLabel}` : `on ${billingLabel}`}
         />
-        <Stat
+        <Row
           label="Tokens"
-          value={formatTokens(tokens)}
-          hint={`${stats.turnCount} turn${stats.turnCount === 1 ? "" : "s"}`}
+          value={`${formatTokens(tokens)} · ${stats.turnCount} turn${stats.turnCount === 1 ? "" : "s"}`}
         />
-        <Stat label="Time" value={stats.busyMs > 0 ? formatDuration(stats.busyMs) : "—"} hint="agent busy" />
+        <Row label="Agent busy" value={stats.busyMs > 0 ? formatDuration(stats.busyMs) : "—"} />
       </div>
       {stats.turns.length > 1 && (
         <div className="flex flex-col gap-1">
@@ -121,7 +136,7 @@ function ChatTotalsRow({
               <span
                 key={`${t.startedMs}-${i}`}
                 title={`${formatTokens(t.tokens)} tokens`}
-                className={`min-h-[2px] flex-1 rounded-[2px] ${
+                className={`min-h-0.5 flex-1 rounded-xs ${
                   running && i === stats.turns.length - 1 ? "bg-accent" : "bg-line-strong"
                 }`}
                 style={{ height: `${(t.tokens / max) * 100}%` }}
@@ -160,23 +175,19 @@ function ChatTotalsRow({
           </ul>
         </>
       )}
-      {!stats.complete && (
+      {!stats.complete && stats.unreported.length > 0 && (
         <span className="text-[11px] text-text-muted">
-          Antigravity doesn't report usage, so its turns aren't counted.
+          {listNames(stats.unreported)} {stats.unreported.length === 1 ? "doesn't" : "don't"} report usage here, so
+          those turns aren't counted.
         </span>
       )}
     </LedgerRow>
   );
-}
+});
 
-function Stat({ label, value, hint }: { label: string; value: string; hint: string }) {
-  return (
-    <div className="flex min-w-0 flex-col gap-0.5 rounded-md border border-line bg-bg px-2 py-1.5">
-      <span className="text-[10px] tracking-wide text-text-muted uppercase">{label}</span>
-      <span className="truncate text-[16px] font-light text-text tabular-nums">{value}</span>
-      <span className="truncate text-[10px] text-text-muted">{hint}</span>
-    </div>
-  );
+/** "A", "A and B", "A, B and C". */
+function listNames(names: string[]): string {
+  return names.length < 2 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 }
 
 function Row({ label, value, title, mono = false }: { label: string; value: string; title?: string; mono?: boolean }) {

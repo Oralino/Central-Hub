@@ -6,8 +6,9 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
-use std::io::{BufRead, BufReader};
-use std::path::Path;
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
+use std::sync::{LazyLock, Mutex};
 
 use serde::Serialize;
 use serde_json::Value;
@@ -63,72 +64,124 @@ pub struct ChatStats {
     pub cost_usd: Option<f64>,
     pub busy_ms: u64,
     pub models: Vec<ModelStat>,
-    /// False when part of the chat ran on a tool that reports no usage (Antigravity).
+    /// False when part of the chat ran on a tool that reports no usage (Antigravity, Codex,
+    /// Claude) or its session file couldn't be read.
     pub complete: bool,
+    /// The tools behind `complete: false`, by display name, for the panel's note.
+    pub unreported: Vec<String>,
 }
 
-/// A Claude Code session's usage, per turn and per model, read from its JSONL file.
-#[derive(Debug, Default, PartialEq)]
+/// One assistant API message of a Claude Code session: its model, when it arrived, its usage,
+/// and whether it was that model's first message in its turn (for the per-model turn count).
+#[derive(Debug, Clone, PartialEq)]
+pub struct MessageUsage {
+    pub model: String,
+    pub ms: u64,
+    pub usage: Usage,
+    pub first_in_turn: bool,
+}
+
+/// A Claude Code session's usage, per turn and per message, read from its JSONL file.
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct SessionTotals {
     pub turns: Vec<TurnStat>,
-    /// model -> (turns that used it, usage)
-    pub models: Vec<(String, u32, Usage)>,
+    pub messages: Vec<MessageUsage>,
     pub usage: Usage,
 }
 
-/// Reads a Claude Code session: a typed user prompt starts a turn; each assistant API message
-/// (one id, possibly spread over several lines) adds its usage once. Sidechain (subagent)
-/// lines count toward the turn that started them.
-pub fn read_claude_session(path: &Path) -> Option<SessionTotals> {
-    let file = File::open(path).ok()?;
-    let mut reader = BufReader::new(file);
-    let mut out = SessionTotals::default();
-    let mut seen: HashSet<String> = HashSet::new();
-    let mut models: Vec<(String, u32, Usage)> = Vec::new();
-    let mut turn_models: HashSet<String> = HashSet::new();
-    let mut last_ms = 0u64;
-    let mut buf = Vec::new();
-    loop {
-        buf.clear();
-        match reader.read_until(b'\n', &mut buf) {
-            Ok(0) | Err(_) => break,
-            Ok(_) => {}
+/// Reading state of one session file, kept between calls so a growing file is read only from
+/// where the last call stopped (the panel asks every 10 s while a reply runs).
+#[derive(Debug, Clone, Default)]
+struct SessionParser {
+    out: SessionTotals,
+    seen: HashSet<String>,
+    turn_models: HashSet<String>,
+    last_ms: u64,
+    /// Bytes read so far: always the end of a complete line.
+    offset: u64,
+}
+
+/// Parsers of the session files read lately, by path. Small: one per chat opened this session.
+static PARSERS: LazyLock<Mutex<HashMap<PathBuf, SessionParser>>> = LazyLock::new(Mutex::default);
+/// Past this many cached files the cache starts over.
+const MAX_CACHED: usize = 32;
+
+/// Reads one line of at most `MAX_LINE` bytes into `buf`. Returns the bytes consumed and whether
+/// the line is usable: a longer line is skipped to its end without being kept in memory, and a
+/// last line without its newline (still being written) is left for the next call (0 consumed).
+fn read_line_capped<R: BufRead>(reader: &mut R, buf: &mut Vec<u8>) -> (u64, bool) {
+    buf.clear();
+    let limit = (MAX_LINE + 1) as u64;
+    let n = match Read::take(&mut *reader, limit).read_until(b'\n', buf) {
+        Ok(n) => n as u64,
+        Err(_) => return (0, false),
+    };
+    if n == 0 {
+        return (0, false);
+    }
+    if buf.last() == Some(&b'\n') {
+        return (n, true);
+    }
+    if buf.len() > MAX_LINE {
+        // Too long to parse: skip the rest of it.
+        let rest = reader.skip_until(b'\n').unwrap_or(0) as u64;
+        return (n + rest, false);
+    }
+    (0, false)
+}
+
+impl SessionParser {
+    /// Reads every complete line from the reader's position on.
+    fn feed(&mut self, reader: &mut impl BufRead) {
+        let mut buf = Vec::new();
+        loop {
+            let (consumed, usable) = read_line_capped(reader, &mut buf);
+            if consumed == 0 {
+                break;
+            }
+            self.offset += consumed;
+            if usable {
+                self.line(&buf);
+            }
         }
-        if buf.len() > MAX_LINE {
-            continue;
-        }
-        let is_user = contains(&buf, b"\"type\":\"user\"");
-        let is_assistant = contains(&buf, b"\"type\":\"assistant\"");
+    }
+
+    fn line(&mut self, buf: &[u8]) {
+        let is_user = contains(buf, b"\"type\":\"user\"");
+        let is_assistant = contains(buf, b"\"type\":\"assistant\"");
         if !is_user && !is_assistant {
-            continue;
+            return;
         }
-        let Ok(line) = serde_json::from_slice::<Value>(&buf) else {
-            continue;
+        let Ok(line) = serde_json::from_slice::<Value>(buf) else {
+            return;
         };
         let ms = line["timestamp"]
             .as_str()
             .and_then(super::antigravity::parse_time)
-            .unwrap_or(last_ms);
+            .unwrap_or(self.last_ms);
         match line["type"].as_str() {
             Some("user") => {
-                if line["isMeta"] == true || line["isSidechain"] == true {
-                    continue;
+                if line["isMeta"] == true
+                    || line["isSidechain"] == true
+                    || line["isCompactSummary"] == true
+                {
+                    return;
                 }
                 if typed_prompt(&line["message"]["content"]) {
-                    close_turn(&mut out.turns, last_ms);
-                    out.turns.push(TurnStat {
+                    close_turn(&mut self.out.turns, self.last_ms);
+                    self.out.turns.push(TurnStat {
                         started_ms: ms,
                         ..TurnStat::default()
                     });
-                    turn_models.clear();
+                    self.turn_models.clear();
                 }
             }
             Some("assistant") => {
                 let msg = &line["message"];
                 let id = msg["id"].as_str().unwrap_or_default();
-                if !id.is_empty() && !seen.insert(id.to_string()) {
-                    last_ms = last_ms.max(ms);
-                    continue;
+                if !id.is_empty() && !self.seen.insert(id.to_string()) {
+                    self.last_ms = self.last_ms.max(ms);
+                    return;
                 }
                 let u = &msg["usage"];
                 let n = |k: &str| u[k].as_u64().unwrap_or(0);
@@ -138,39 +191,68 @@ pub fn read_claude_session(path: &Path) -> Option<SessionTotals> {
                     cache_read_tokens: n("cache_read_input_tokens"),
                 };
                 if usage.input_tokens + usage.output_tokens + usage.cache_read_tokens == 0 {
-                    continue;
+                    return;
                 }
-                last_ms = last_ms.max(ms);
-                if out.turns.is_empty() {
-                    out.turns.push(TurnStat {
+                self.last_ms = self.last_ms.max(ms);
+                if self.out.turns.is_empty() {
+                    self.out.turns.push(TurnStat {
                         started_ms: ms,
                         ..TurnStat::default()
                     });
                 }
-                if let Some(t) = out.turns.last_mut() {
+                if let Some(t) = self.out.turns.last_mut() {
                     t.tokens += usage.input_tokens + usage.output_tokens;
                 }
-                add(&mut out.usage, usage);
+                add(&mut self.out.usage, usage);
                 let model = msg["model"].as_str().unwrap_or("unknown").to_string();
-                let first_in_turn = turn_models.insert(model.clone());
-                match models.iter_mut().find(|(m, ..)| *m == model) {
-                    Some((_, turns, u)) => {
-                        *turns += u32::from(first_in_turn);
-                        add(u, usage);
-                    }
-                    None => models.push((model, 1, usage)),
+                // `<synthetic>` marks Claude Code's own placeholder replies, not a model.
+                if model == "<synthetic>" {
+                    return;
                 }
+                let first_in_turn = self.turn_models.insert(model.clone());
+                self.out.messages.push(MessageUsage {
+                    model,
+                    ms,
+                    usage,
+                    first_in_turn,
+                });
             }
             _ => {}
         }
     }
-    close_turn(&mut out.turns, last_ms);
-    // `<synthetic>` marks Claude Code's own placeholder replies, not a model.
-    out.models = models
-        .into_iter()
-        .filter(|(m, ..)| m != "<synthetic>")
-        .collect();
-    Some(out)
+
+    fn totals(&self) -> SessionTotals {
+        let mut out = self.out.clone();
+        close_turn(&mut out.turns, self.last_ms);
+        out
+    }
+}
+
+/// Reads a Claude Code session: a typed user prompt starts a turn; each assistant API message
+/// (one id, possibly spread over several lines) adds its usage once. Sidechain (subagent)
+/// lines count toward the turn that started them. Only the bytes added since the last call for
+/// the same file are parsed.
+pub fn read_claude_session(path: &Path) -> Option<SessionTotals> {
+    let file = File::open(path).ok()?;
+    let len = file.metadata().ok()?.len();
+    let mut cache = PARSERS.lock().unwrap_or_else(|e| e.into_inner());
+    let mut parser = match cache.remove(path) {
+        // A file that shrank was rewritten: start over.
+        Some(p) if p.offset <= len => p,
+        _ => SessionParser::default(),
+    };
+    let mut reader = BufReader::new(file);
+    if reader.seek(SeekFrom::Start(parser.offset)).is_err() {
+        parser = SessionParser::default();
+        reader.seek(SeekFrom::Start(0)).ok()?;
+    }
+    parser.feed(&mut reader);
+    let totals = parser.totals();
+    if cache.len() >= MAX_CACHED {
+        cache.clear();
+    }
+    cache.insert(path.to_path_buf(), parser);
+    Some(totals)
 }
 
 fn close_turn(turns: &mut [TurnStat], last_ms: u64) {
@@ -198,6 +280,10 @@ fn typed_prompt(content: &Value) -> bool {
         _ => return false,
     };
     let t = text.trim_start();
+    // The summary Claude Code writes when a session is compacted or continued is not a prompt.
+    if t.starts_with("This session is being continued from a previous conversation") {
+        return false;
+    }
     !t.is_empty() && !(t.starts_with('<') && t[1..].starts_with(|c: char| c.is_ascii_lowercase()))
 }
 
@@ -235,6 +321,9 @@ pub struct Part {
     pub chat_id: String,
     pub source: Option<String>,
     pub model: String,
+    /// When this segment started; a Claude Code session used by several segments (a switch back
+    /// with another source) bills each message by the segment it arrived in.
+    pub started_ms: u64,
 }
 
 /// Adds up a chat's parts. `claude` reads a Claude Code session by id; `hub` returns a Hub
@@ -259,18 +348,41 @@ pub fn combine(
         match part.tool {
             Tool::ClaudeCode => {
                 let Some(s) = claude(&part.chat_id) else {
-                    stats.complete = false;
+                    unreported(&mut stats, "Claude Code");
                     continue;
                 };
                 add(&mut total, s.usage);
                 stats.turns.extend(s.turns);
-                for (model, turns, u) in s.models {
+                // Every segment that ran in this session, oldest first: each message is billed
+                // by the one it arrived in.
+                let mut segments: Vec<&Part> = parts
+                    .iter()
+                    .filter(|p| p.tool == Tool::ClaudeCode && p.chat_id == part.chat_id)
+                    .collect();
+                segments.sort_by_key(|p| p.started_ms);
+                let mut rows: Vec<(usize, String, u32, Usage)> = Vec::new();
+                for m in s.messages {
+                    let seg = segments
+                        .iter()
+                        .rposition(|p| p.started_ms <= m.ms)
+                        .unwrap_or(0);
+                    match rows.iter_mut().find(|r| r.0 == seg && r.1 == m.model) {
+                        Some(r) => {
+                            r.2 += u32::from(m.first_in_turn);
+                            add(&mut r.3, m.usage);
+                        }
+                        None => rows.push((seg, m.model, u32::from(m.first_in_turn), m.usage)),
+                    }
+                }
+                for (seg, model, turns, u) in rows {
+                    let seg = segments[seg];
+                    let bill = billing(seg.tool, seg.source.as_deref());
                     // Claude Code bills per token only when routed to the Anthropic API.
                     let c = (bill == "api").then(|| pricing::api_cost_usd(&model, u));
                     if let Some(c) = c {
                         *cost.get_or_insert(0.0) += c;
                     }
-                    push_model(&mut stats.models, part, model, turns, u, c, bill);
+                    push_model(&mut stats.models, seg, model, turns, u, c, bill);
                 }
             }
             Tool::Hub => {
@@ -315,7 +427,14 @@ pub fn combine(
                 }
             }
             Tool::Antigravity | Tool::Codex | Tool::ClaudeAi => {
-                stats.complete = false;
+                unreported(
+                    &mut stats,
+                    match part.tool {
+                        Tool::Antigravity => "Antigravity",
+                        Tool::Codex => "Codex",
+                        _ => "Claude",
+                    },
+                );
                 push_model(
                     &mut stats.models,
                     part,
@@ -339,6 +458,13 @@ pub fn combine(
     stats.cache_read_tokens = total.cache_read_tokens;
     stats.cost_usd = cost;
     stats
+}
+
+fn unreported(stats: &mut ChatStats, tool: &str) {
+    stats.complete = false;
+    if !stats.unreported.iter().any(|t| t == tool) {
+        stats.unreported.push(tool.to_string());
+    }
 }
 
 fn push_model(
@@ -399,6 +525,7 @@ pub fn get_chat_stats(
                 chat_id: s.chat_id.clone(),
                 source: s.source.clone(),
                 model: s.model.clone(),
+                started_ms: s.started_ms,
             })
             .collect(),
         _ => {
@@ -409,6 +536,7 @@ pub fn get_chat_stats(
                 chat_id: id.clone(),
                 source,
                 model,
+                started_ms: 0,
             }]
         }
     };
@@ -455,15 +583,64 @@ mod tests {
                 cache_read_tokens: 2200
             }
         );
-        assert_eq!(s.models.len(), 2);
+        let models: Vec<(&str, bool)> = s
+            .messages
+            .iter()
+            .map(|m| (m.model.as_str(), m.first_in_turn))
+            .collect();
         assert_eq!(
-            (s.models[0].0.as_str(), s.models[0].1),
-            ("claude-opus-5-5", 1)
+            models,
+            [
+                ("claude-opus-5-5", true),
+                ("claude-opus-5-5", false),
+                ("claude-sonnet-5-5", true)
+            ]
         );
-        assert_eq!(
-            (s.models[1].0.as_str(), s.models[1].1),
-            ("claude-sonnet-5-5", 1)
+    }
+
+    #[test]
+    fn a_growing_session_is_read_from_where_it_stopped() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("grow.jsonl");
+        let prompt =
+            r#"{"type":"user","timestamp":"2026-12-12T10:00:00Z","message":{"content":"Go"}}"#;
+        let reply = |id: &str| {
+            format!(
+                r#"{{"type":"assistant","timestamp":"2026-12-12T10:00:05Z","message":{{"id":"{id}","model":"claude-opus-5-5","usage":{{"input_tokens":10,"output_tokens":1}}}}}}"#
+            )
+        };
+        // The last line has no newline yet: it is still being written and waits.
+        std::fs::write(&path, format!("{prompt}\n{}\n{}", reply("a"), reply("b"))).unwrap();
+        let first = read_claude_session(&path).unwrap();
+        assert_eq!(first.messages.len(), 1);
+        // A pasted image: a line over the limit is skipped without being parsed.
+        let huge = format!(
+            "{{\"type\":\"user\",\"x\":\"{}\"}}",
+            "a".repeat(MAX_LINE + 10)
         );
+        std::fs::write(
+            &path,
+            format!(
+                "{prompt}\n{}\n{}\n{huge}\n{}\n",
+                reply("a"),
+                reply("b"),
+                reply("c")
+            ),
+        )
+        .unwrap();
+        let second = read_claude_session(&path).unwrap();
+        assert_eq!(second.messages.len(), 3);
+        assert_eq!(second.usage.input_tokens, 30);
+        assert_eq!(second.turns.len(), 1);
+    }
+
+    #[test]
+    fn a_continued_session_summary_is_not_a_turn() {
+        assert!(!typed_prompt(&Value::String(
+            "This session is being continued from a previous conversation that ran out of context."
+                .into()
+        )));
+        assert!(typed_prompt(&Value::String("Continue the work".into())));
     }
 
     #[test]
@@ -475,15 +652,16 @@ mod tests {
                     started_ms: 1,
                     busy_ms: 5,
                 }],
-                models: vec![(
-                    "claude-opus-5-5".into(),
-                    1,
-                    Usage {
+                messages: vec![MessageUsage {
+                    model: "claude-opus-5-5".into(),
+                    ms: 1,
+                    usage: Usage {
                         input_tokens: 1_000_000,
                         output_tokens: 0,
                         cache_read_tokens: 0,
                     },
-                )],
+                    first_in_turn: true,
+                }],
                 usage: Usage {
                     input_tokens: 1_000_000,
                     output_tokens: 0,
@@ -511,6 +689,7 @@ mod tests {
             chat_id: chat_id.into(),
             source: source.map(str::to_string),
             model: model.into(),
+            started_ms: 0,
         };
         // Signed-in Claude Code: plan, no cost.
         let plan = combine(&[part(Tool::ClaudeCode, "c1", None, "opus")], claude, hub);
@@ -534,6 +713,52 @@ mod tests {
         assert_eq!(mixed.models[1].billing, "local");
         assert_eq!(mixed.models[1].turns, 1);
         assert!(!mixed.complete);
+        assert_eq!(mixed.unreported, ["Antigravity"]);
         assert_eq!(mixed.busy_ms, 5);
+    }
+
+    #[test]
+    fn a_switch_back_bills_each_message_by_its_segment() {
+        let usage = Usage {
+            input_tokens: 1_000_000,
+            output_tokens: 0,
+            cache_read_tokens: 0,
+        };
+        let msg = |ms| MessageUsage {
+            model: "claude-opus-5-5".into(),
+            ms,
+            usage,
+            first_in_turn: true,
+        };
+        let claude = |_: &str| {
+            Some(SessionTotals {
+                turns: Vec::new(),
+                messages: vec![msg(10), msg(30)],
+                usage: Usage {
+                    input_tokens: 2_000_000,
+                    ..Usage::default()
+                },
+            })
+        };
+        let part = |source: Option<&str>, started_ms| Part {
+            tool: Tool::ClaudeCode,
+            chat_id: "c1".into(),
+            source: source.map(str::to_string),
+            model: "opus".into(),
+            started_ms,
+        };
+        // Started on the plan, continued on the Anthropic API from ms 20.
+        let s = combine(
+            &[part(None, 0), part(Some("anthropicApi"), 20)],
+            claude,
+            |_| Vec::new(),
+        );
+        assert_eq!(s.models.len(), 2);
+        assert_eq!(s.models[0].billing, "plan");
+        assert_eq!(s.models[0].cost_usd, None);
+        assert_eq!(s.models[1].billing, "api");
+        let api = s.models[1].cost_usd.unwrap();
+        assert!(api > 0.0);
+        assert_eq!(s.cost_usd, Some(api));
     }
 }

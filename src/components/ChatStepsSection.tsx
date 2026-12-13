@@ -1,10 +1,10 @@
-import { useEffect, useRef } from "react";
+import { memo, useEffect, useRef } from "react";
 import type { ChatRef } from "../chats/api";
-import { useLiveChat } from "../chats/liveRuns";
+import { useLiveChat, type LiveItem } from "../chats/liveRuns";
 import { formatElapsed } from "../lib/format";
 import { formatDuration } from "../lib/time";
 import { useNow } from "../lib/useNow";
-import { Icon, LedgerRow, StatusDot } from "../ui";
+import { Icon, LedgerRow, StatusDot, type IconName } from "../ui";
 import { currentActivity, stepLine } from "./ActivityTrail";
 
 /**
@@ -15,10 +15,52 @@ import { currentActivity, stepLine } from "./ActivityTrail";
  * reply runs, until the owner opens or closes it.
  */
 export function ChatStepsSection({ chat }: { chat: ChatRef }) {
+  // The live chat changes on every streamed delta; the row gets only what it shows, as values
+  // that stay equal between deltas, so it re-renders on a new step or when a reply starts or ends.
   const live = useLiveChat(chat);
-  const steps = live.steps ?? [];
   const running = !!live.run;
-  const startedAt = live.run?.startedAt ?? null;
+  const activity = running ? currentActivity(live.items) : null;
+  const worked = running ? null : lastWorked(live.items);
+  return (
+    <StepsRow
+      steps={live.steps}
+      running={running}
+      startedAt={live.run?.startedAt ?? null}
+      activityIcon={activity?.icon ?? null}
+      activityText={activity?.text ?? null}
+      workedSeconds={worked?.seconds ?? null}
+      workedAt={worked?.at ?? null}
+    />
+  );
+}
+
+/** The last "worked" line, scanning back without copying the list. */
+function lastWorked(items: LiveItem[]): { seconds: number; at?: number } | null {
+  for (let i = items.length - 1; i >= 0; i--) {
+    const it = items[i];
+    if (it.kind === "worked") return it;
+  }
+  return null;
+}
+
+const StepsRow = memo(function StepsRow({
+  steps: liveSteps,
+  running,
+  startedAt,
+  activityIcon,
+  activityText,
+  workedSeconds,
+  workedAt,
+}: {
+  steps: { tool: string; detail: string; at: number }[] | undefined;
+  running: boolean;
+  startedAt: number | null;
+  activityIcon: IconName | null;
+  activityText: string | null;
+  workedSeconds: number | null;
+  workedAt: number | null;
+}) {
+  const steps = liveSteps ?? [];
   const now = useNow(running ? 1000 : 30_000);
   const box = useRef<HTMLUListElement>(null);
   useEffect(() => {
@@ -26,9 +68,6 @@ export function ChatStepsSection({ chat }: { chat: ChatRef }) {
     if (el) el.scrollTop = el.scrollHeight;
   }, [steps.length]);
 
-  const activity = running ? currentActivity(live.items) : null;
-  const worked = [...live.items].reverse().find((it) => it.kind === "worked");
-  const lastWorked = worked?.kind === "worked" ? worked : null;
   const calls = steps.length === 0 ? "None yet" : `${steps.length} ${steps.length === 1 ? "call" : "calls"}`;
   const value = running ? (
     <>
@@ -43,16 +82,14 @@ export function ChatStepsSection({ chat }: { chat: ChatRef }) {
     <LedgerRow icon="tool" label="Steps" value={value} autoOpen={running} storageKey="hub.ledger.panel.steps">
       {running ? (
         <div className="flex min-w-0 items-center gap-2 text-[13px] text-text">
-          <Icon name={activity?.icon ?? "sparkle"} size={14} className="shrink-0 text-text-tertiary" />
-          <span className="min-w-0 flex-1 truncate">{activity?.text ?? "Thinking…"}</span>
+          <Icon name={activityIcon ?? "sparkle"} size={14} className="shrink-0 text-text-tertiary" />
+          <span className="min-w-0 flex-1 truncate">{activityText ?? "Thinking…"}</span>
         </div>
       ) : (
         <span className="text-[12px] text-text-secondary">
-          {lastWorked
-            ? `Last reply took ${formatElapsed(lastWorked.seconds)}${
-                lastWorked.at
-                  ? `, ${now - lastWorked.at < 60_000 ? "just now" : `${formatDuration(now - lastWorked.at)} ago`}`
-                  : ""
+          {workedSeconds !== null
+            ? `Last reply took ${formatElapsed(workedSeconds)}${
+                workedAt ? `, ${now - workedAt < 60_000 ? "just now" : `${formatDuration(now - workedAt)} ago`}` : ""
               }.`
             : "Waiting for your next message."}
         </span>
@@ -87,4 +124,4 @@ export function ChatStepsSection({ chat }: { chat: ChatRef }) {
       )}
     </LedgerRow>
   );
-}
+});

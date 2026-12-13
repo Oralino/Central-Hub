@@ -16,7 +16,15 @@ The right-hand panel of an open chat had a live Context row and two static rows.
   - **This chat (T-072):** cost, tokens and agent-busy time, tokens per turn, input/output/cache-read, RAM now and peak (T-063), one row per model used.
   - **Changes, Outputs, Environment (T-083), Team (T-084):** unchanged apart from the `LedgerRow` look.
   - **Dropped as duplicates:** T-072's Files changed, Project and Team rows, and T-080's placeholder Project line (Environment covers the folder).
-- **Totals (`chats/stats.rs`, `get_chat_stats`):** adds up the chat's segments (model switches included). Claude Code sessions are read from their JSONL: each API message's usage is counted once by message id, and a typed prompt starts a turn. Hub chats come from the usage ledger: their runs now record the chat id. Antigravity reports no usage, so it shows as a model row and a note. Cost is set only for per-token billing; signed-in Claude Code shows "plan". Re-read every 10 s while a reply runs.
+- **Totals (`chats/stats.rs`, `get_chat_stats`):** adds up the chat's segments (model switches included). Claude Code sessions are read from their JSONL: each API message's usage is counted once by message id, and a typed prompt starts a turn. Hub chats come from the usage ledger: their runs now record the chat id. Engines that report no usage here (Antigravity, Codex, Claude Code without a session file) show as a model row and a note that names them. Cost is set only for per-token billing; signed-in Claude Code shows "plan", and a chat that mixed both shows "plan + API". Re-read every 10 s while a reply runs.
+
+### Owner review fixes (carried over from #55)
+- **Chat switch:** the This chat row is keyed by the chat, so its totals, timers and RAM peak reset when another chat opens.
+- **Streaming:** the Steps and This chat rows take only plain values from the live chat and are memoised, so they re-render on a new step or when a reply starts or ends, not on every streamed delta. The last "worked" line and RAM peak are found by scanning back, without copying the list.
+- **Session reading:** each Claude Code JSONL is read incrementally from where the last read stopped (cache of 32 files), lines are capped while being read (oversized lines are skipped, a half-written last line waits for the next read), and the "continued from a previous conversation" summary is not counted as a typed turn.
+- **Model switches:** each Claude Code message is billed to the segment it arrived in, so switching back to an earlier engine doesn't move its cost.
+- **Look:** the hand-rolled stat tiles are plain rows; no arbitrary radius or height values.
+- **Older chats:** Hub chats that ran before this change recorded no chat id, so their totals start at zero; only new runs count.
 
 ## Changes
 - Core: `src-tauri/src/chats/stats.rs` (new), `chats/runs.rs` (Hub usage gets the chat id), `usage/ledger.rs` + `model.rs` + `mod.rs` (`chat_events`), `lib.rs`.

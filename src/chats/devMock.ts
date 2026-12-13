@@ -519,6 +519,7 @@ export const getChatStats = (tool: ChatTool, _id: string) => {
         },
       ],
       complete: true,
+      unreported: [],
     },
     80,
   );

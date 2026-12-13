@@ -449,8 +449,10 @@ export interface ChatStats {
     costUsd: number | null;
     billing: "plan" | "api" | "quota" | "local";
   }[];
-  /** False when part of the chat ran on a tool that reports no usage (Antigravity). */
+  /** False when part of the chat ran on a tool that reports no usage, or its session file couldn't be read. */
   complete: boolean;
+  /** The tools behind `complete: false`, by display name ("Antigravity", "Codex", "Claude", "Claude Code"). */
+  unreported: string[];
 }
 
 export const getChatStats = (tool: ChatTool, id: string) => invoke<ChatStats>("get_chat_stats", { tool, id });
