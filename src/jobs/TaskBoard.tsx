@@ -6,6 +6,7 @@ import { Badge, Button, Callout, ProviderMark, SectionHeader, StatusDot, toProvi
 import { openArtifact } from "../artifacts/store";
 import { providerMeta, type AgentState, type Task } from "./api";
 import type { TaskBuckets } from "./display";
+import { RoutedBadge } from "./RoutedBadge";
 
 type Column = { title: string; status: Status; tasks: Task[]; empty: string; failed?: Task[] };
 
@@ -145,6 +146,12 @@ function TaskCard({
           {task.title}
         </div>
         {variant === "failed" && note && <div className="mt-1 truncate text-[11px] text-danger">{note}</div>}
+        {task.routedBy && (
+          <div className="mt-1.5 space-y-1">
+            <RoutedBadge info={task.routedBy} />
+            <div className="line-clamp-2 text-[11px] leading-snug text-text-muted">{task.routedBy.reason}</div>
+          </div>
+        )}
         <div className="mt-2 flex items-center justify-between gap-1.5">
           <span className="flex min-w-0 items-center gap-1.5 text-[12px] text-text-tertiary">
             {provider && <ProviderMark provider={provider} size="sm" />}
