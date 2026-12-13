@@ -720,9 +720,12 @@ mod tests {
                         effort: None,
                         harness: None,
                         tool: None,
+                        role_kind: None,
                     }],
                     auto_run: Some(false),
                     chat_id: None,
+                    review: None,
+                    qa: None,
                 },
                 sink,
             )

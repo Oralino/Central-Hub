@@ -45,6 +45,15 @@ impl Rig {
     }
 
     fn with_status(finished: bool) -> Self {
+        Self::build(finished, false)
+    }
+
+    /// A finished job whose review and QA are on and have not happened (T-092).
+    fn gated() -> Self {
+        Self::build(true, true)
+    }
+
+    fn build(finished: bool, gated: bool) -> Self {
         let tmp = TempDir::new().unwrap();
         let repo = tmp.path().join("repo");
         std::fs::create_dir_all(&repo).unwrap();
@@ -71,6 +80,8 @@ impl Rig {
                     goal: "Build a login page".into(),
                     repo_path: repo.to_string_lossy().into_owned(),
                     auto_run: Some(false),
+                    review: Some(gated),
+                    qa: Some(gated),
                     ..Default::default()
                 },
                 Arc::new(|_| {}),
@@ -144,6 +155,29 @@ impl Rig {
     fn notices(&self) -> Vec<PrNotice> {
         self.notices.lock().unwrap().clone()
     }
+}
+
+#[test]
+fn create_pr_and_merge_refuse_until_review_and_qa_are_done() {
+    let rig = Rig::gated();
+    rig.set_account("octo");
+    let err = rig
+        .github
+        .create_pr(&rig.job_id, "Add login page", "Body")
+        .unwrap_err();
+    assert!(err.starts_with("review pending"), "{err}");
+    let err = rig.github.merge(&rig.job_id).unwrap_err();
+    assert!(err.starts_with("review pending"), "{err}");
+    assert!(rig.fake.calls().is_empty(), "nothing was pushed or merged");
+
+    // An owner override opens the gate, and only then is the PR made.
+    rig.state
+        .override_verdict(&rig.job_id, "Checked by hand")
+        .unwrap();
+    rig.github
+        .create_pr(&rig.job_id, "Add login page", "Body")
+        .unwrap();
+    assert!(!rig.fake.calls().is_empty());
 }
 
 #[test]
@@ -605,6 +639,17 @@ fn no_agent_tool_can_open_or_merge_a_pull_request() {
             "finish_job"
         ]
     );
+    // Nor can one override a review verdict or approve (T-092).
+    for tool in &tools {
+        let all = format!("{} {}", tool.name, tool.description).to_lowercase();
+        for banned in ["override", "verdict", "approve_review", "start_review"] {
+            assert!(
+                !all.contains(banned),
+                "tool '{}' mentions '{banned}'",
+                tool.name
+            );
+        }
+    }
     for tool in &tools {
         let all = format!("{} {}", tool.name, tool.description).to_lowercase();
         for banned in [
@@ -624,7 +669,15 @@ fn no_agent_tool_can_open_or_merge_a_pull_request() {
     }
     // The MCP server lists the same definitions and executes only these names.
     let rig = Rig::with_status(false);
-    for name in ["merge_pr", "create_pr", "push_branch", "build_pr_draft"] {
+    for name in [
+        "merge_pr",
+        "create_pr",
+        "push_branch",
+        "build_pr_draft",
+        "override_review_verdict",
+        "start_review",
+        "start_qa",
+    ] {
         let err = crate::orchestrator::execute_hub_tool(
             &rig.state,
             &rig.job_id,

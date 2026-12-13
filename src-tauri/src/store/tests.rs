@@ -6,6 +6,7 @@ fn sample_agent(id: &str) -> AgentSpec {
     AgentSpec {
         id: id.to_string(),
         role: "Coder".to_string(),
+        role_kind: None,
         provider: ProviderKind::Ollama,
         model: "qwen38-27b-64k".to_string(),
         effort: Some(Effort::High),
@@ -22,6 +23,7 @@ fn sample_preset(id: &str, name: &str) -> RosterPreset {
             AgentSpec {
                 id: "lead".to_string(),
                 role: "Orchestrator".to_string(),
+                role_kind: None,
                 provider: ProviderKind::AnthropicApi,
                 model: "claude-opus-4-6".to_string(),
                 effort: Some(Effort::Medium),
@@ -129,6 +131,7 @@ fn roster_crud_and_round_trip_persistence() {
     updated.agents.push(AgentSpec {
         id: "agy-reviewer".to_string(),
         role: "Reviewer".to_string(),
+        role_kind: Some(RoleKind::Reviewer),
         provider: ProviderKind::Antigravity,
         model: "gemini-4-neon".to_string(),
         effort: None,
@@ -138,6 +141,7 @@ fn roster_crud_and_round_trip_persistence() {
     updated.agents.push(AgentSpec {
         id: "freellm-drafter".to_string(),
         role: "Drafter".to_string(),
+        role_kind: None,
         provider: ProviderKind::FreeLlmApi,
         model: "auto".to_string(),
         effort: Some(Effort::Medium),

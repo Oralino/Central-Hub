@@ -341,6 +341,7 @@ mod tests {
             blocked: None,
             pr: None,
             ci: None,
+            review: None,
             created_at: 1,
             updated_at: 1,
         }
