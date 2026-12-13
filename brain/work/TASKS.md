@@ -14,5 +14,6 @@ Index of open and in-progress tickets. Closed ones: [DONE.md](DONE.md). Template
 - [T-077 Side panel: artifacts as tabs, Activity as its own panel, one panel per chat](tickets/open/T-077-side-panel-shell.md): design proposal, waiting for the owner
 - [T-080 Activity panel as one Context card and a list of lines](tickets/open/T-080-activity-panel-card-and-lines.md): design proposal, builds on T-072
 - [T-081 Provider mascots for agents and tasks](tickets/open/T-081-provider-mascots.md): design proposal
+- [T-082 Activity and side panel details](tickets/open/T-082-panel-details.md): collapsed Context card, plan colours and hints, Team agent log tab, hand cursor
 - [T-045 Chat titles can start with a `<wake` system prefix](tickets/open/T-045-wake-prefix-in-chat-titles.md): small fix in the title scan
 
