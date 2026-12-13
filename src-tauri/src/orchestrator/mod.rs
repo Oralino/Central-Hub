@@ -26,8 +26,9 @@ pub use engine::{
 pub use hub_mcp::HubMcpServer;
 pub use mcp::WorkerMcpGuard;
 pub use model::{
-    AgentState, AgentStatus, BlockKind, Blocked, Job, JobEvent, JobStatus, StartJobRequest, Task,
-    TaskStatus, WorkerSpec,
+    AgentState, AgentStatus, BlockKind, Blocked, CheckState, CiCheck, CiOverall, CiSummary,
+    Delivery, Job, JobEvent, JobStatus, PrState, PrStatus, StartJobRequest, Task, TaskStatus,
+    WorkerSpec,
 };
 pub use tools::{
     AssignTaskInput, FinishJobInput, HubToolDefinition, MergeTaskInput, ReportBlockedInput,

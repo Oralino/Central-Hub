@@ -14,8 +14,8 @@ use super::driver::{OrchestratorContext, OrchestratorLauncher, run_orchestrator_
 use super::history::JobHistory;
 use super::mcp::WorkerMcpGuard;
 use super::model::{
-    AgentState, AgentStatus, BlockKind, Job, JobEvent, JobStatus, StartJobRequest, Task,
-    TaskStatus, WorkerSpec, now_secs,
+    AgentState, AgentStatus, BlockKind, Delivery, Job, JobEvent, JobStatus, PrStatus,
+    StartJobRequest, Task, TaskStatus, WorkerSpec, now_secs,
 };
 use super::tools::{AssignTaskInput, FinishJobInput, MergeTaskInput, ReviewResultInput};
 use crate::chats::claude::shorten;
@@ -502,6 +502,8 @@ impl OrchestratorState {
             error: None,
             chat_id: request.chat_id,
             blocked: None,
+            pr: None,
+            ci: None,
             created_at: now,
             updated_at: now,
         };
@@ -790,6 +792,73 @@ impl OrchestratorState {
             eprintln!("[jobs] couldn't save job {}: {e}", job.id);
         }
         Some(job.clone())
+    }
+
+    /// Changes a job's pull request or CI fields (T-091) and saves the job. Works on live jobs
+    /// and on jobs from earlier sessions, since a PR outlives the session that opened it.
+    /// Sends no event; the caller sends `PrUpdated`.
+    pub fn update_pr<R>(
+        &self,
+        job_id: &str,
+        change: impl FnOnce(&mut Job) -> R,
+    ) -> Result<(Job, R), String> {
+        if let Ok(handle) = self.get_handle(job_id) {
+            let (snapshot, out) = {
+                let mut job = handle.job.lock().unwrap_or_else(|e| e.into_inner());
+                let out = change(&mut job);
+                job.updated_at = now_secs();
+                (job.clone(), out)
+            };
+            handle.save();
+            return Ok((snapshot, out));
+        }
+        let mut saved = self.inner.saved.lock().unwrap_or_else(|e| e.into_inner());
+        let job = saved
+            .iter_mut()
+            .find(|j| j.id == job_id)
+            .ok_or_else(|| format!("job '{job_id}' not found"))?;
+        let out = change(job);
+        job.updated_at = now_secs();
+        if let Err(e) = self.inner.history.save(job) {
+            eprintln!("[jobs] couldn't save job {}: {e}", job.id);
+        }
+        Ok((job.clone(), out))
+    }
+
+    /// Jobs whose pull request is open, so the CI poller knows what to watch (T-091).
+    pub fn jobs_with_open_pr(&self) -> Vec<Job> {
+        self.list_jobs()
+            .into_iter()
+            .filter(|j| j.pr.as_ref().is_some_and(|p| p.state == PrStatus::Open))
+            .collect()
+    }
+
+    /// Gives a worker a follow-up message as a new task (T-091: CI failures, diff comments).
+    /// Workers take one prompt per run and nothing can be typed into a running one, so this
+    /// only works while the job is live and a worker is free. A finished job has no worktrees
+    /// and takes no tasks (`assign_task` refuses it), so the message is not delivered and the
+    /// reason says why; the caller shows the text to the owner instead. Known gap.
+    pub fn deliver_to_worker(&self, job_id: &str, title: &str, message: &str) -> Delivery {
+        let job = match self.get_job(job_id) {
+            Ok(job) => job,
+            Err(e) => return Delivery::NotDelivered { reason: e },
+        };
+        if job.status.is_terminal() || self.get_handle(job_id).is_err() {
+            return Delivery::NotDelivered {
+                reason: "The job has finished, so no agent is running that can take a message."
+                    .into(),
+            };
+        }
+        let input = AssignTaskInput {
+            title: title.to_string(),
+            description: message.to_string(),
+            agent_id: None,
+            role: None,
+        };
+        match self.assign_task(job_id, input) {
+            Ok(task) => Delivery::Assigned { task_id: task.id },
+            Err(reason) => Delivery::NotDelivered { reason },
+        }
     }
 
     pub fn is_job_terminal(&self, job_id: &str) -> bool {

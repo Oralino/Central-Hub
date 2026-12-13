@@ -227,6 +227,8 @@ mod tests {
             error: None,
             chat_id: None,
             blocked: None,
+            pr: None,
+            ci: None,
             created_at,
             updated_at: created_at,
         }

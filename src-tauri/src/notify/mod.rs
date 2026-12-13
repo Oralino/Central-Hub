@@ -19,8 +19,9 @@ use tauri::{AppHandle, Manager, State};
 
 use crate::approvals::{ApprovalRequest, ApprovalSource, Approvals, BrokerEvent};
 use crate::chats::claude::shorten;
+use crate::github::{PrNotice, ci_failed_reason, first_failing};
 use crate::orchestrator::blocked::clean_reason;
-use crate::orchestrator::{Job, JobStatus, OrchestratorState, TaskStatus};
+use crate::orchestrator::{CiOverall, Job, JobStatus, OrchestratorState, PrStatus, TaskStatus};
 use crate::store::NotificationSettings;
 
 #[cfg(test)]
@@ -54,6 +55,8 @@ pub enum ToastKind {
     Blocked,
     Finished,
     Failed,
+    /// A pull request's checks are all green (T-091).
+    PrReady,
 }
 
 /// One notification, ready to show.
@@ -130,6 +133,39 @@ impl Notifier {
         self.send(job_toast(kind, job));
     }
 
+    /// A pull request's CI result changed (T-091). Each change arrives once (the caller keeps
+    /// track), so this only applies the settings and the focus rule. A failing check counts as
+    /// "needs you" and uses the Blocked switch; all green has its own switch.
+    pub fn pr_notice(&self, job: &Job, notice: &PrNotice) {
+        if (self.focused)() {
+            return;
+        }
+        let settings = (self.settings)();
+        let name = shorten(job.title.trim(), MAX_TITLE);
+        let target = Target::Job {
+            job_id: job.id.clone(),
+        };
+        let toast = match notice {
+            PrNotice::CiFailed { check } if settings.blocked => Toast {
+                kind: ToastKind::Blocked,
+                title: format!("CI failed on '{name}'"),
+                body: line(&ci_failed_reason(check), MAX_BODY),
+                target,
+            },
+            PrNotice::ReadyToMerge if settings.pr_ready => Toast {
+                kind: ToastKind::PrReady,
+                title: format!("PR ready to merge: '{name}'"),
+                body: match &job.pr {
+                    Some(pr) => line(&format!("#{}: {}", pr.number, pr.title), MAX_BODY),
+                    None => "All checks passed.".to_string(),
+                },
+                target,
+            },
+            _ => return,
+        };
+        self.send(toast);
+    }
+
     /// An approval broker event. A chat that starts waiting counts as blocked; a build-job
     /// worker's request already blocks its job, which toasts through `job_status`.
     pub fn broker_event(&self, event: &BrokerEvent) {
@@ -196,6 +232,15 @@ fn job_toast(kind: ToastKind, job: &Job) -> Toast {
                 },
             }
         }
+        // Sent by `Notifier::pr_notice`, never for a status change.
+        ToastKind::PrReady => Toast {
+            kind,
+            title: format!("PR ready to merge: '{name}'"),
+            body: "All checks passed.".to_string(),
+            target: Target::Job {
+                job_id: job.id.clone(),
+            },
+        },
         ToastKind::Finished => Toast {
             kind,
             title: format!("Job '{name}' finished"),
@@ -369,6 +414,31 @@ pub fn needs_you_items(jobs: &[Job], approvals: &[ApprovalRequest]) -> Vec<Needs
                 },
             });
         }
+    }
+    // A failing pull request waits for the owner until the failure goes to the agent, the
+    // checks turn green or the PR is closed (T-091). The job itself stays finished.
+    for job in jobs {
+        let open = job.pr.as_ref().is_some_and(|p| p.state == PrStatus::Open);
+        let Some(ci) = job.ci.as_ref().filter(|c| c.overall == CiOverall::Failing) else {
+            continue;
+        };
+        if !open || ci.sent_to_agent {
+            continue;
+        }
+        let number = job.pr.as_ref().map_or(0, |p| p.number);
+        items.push(NeedsYouItem {
+            id: format!("ci:{}", job.id),
+            kind: ItemKind::Blocked,
+            title: format!(
+                "PR #{number} of job '{}'",
+                shorten(job.title.trim(), MAX_TITLE)
+            ),
+            reason: ci_failed_reason(first_failing(ci).map_or("a check", |c| c.name.as_str())),
+            since: ci.updated_at,
+            target: Target::Job {
+                job_id: job.id.clone(),
+            },
+        });
     }
     for request in approvals {
         let item = match &request.source {
