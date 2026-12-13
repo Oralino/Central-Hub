@@ -20,4 +20,4 @@ Agents and background tasks are rows of text and a status dot. Proposal: a small
 `src/ui/Mascot.tsx` (`MascotAvatar`, `creatureFor`), `src/assets/mascots/*.png`, `ui/index.ts`, the Team and Background rows.
 
 ## Verification
-- Used in the owner's private build; checked in the browser dev build with each creature in each mood.
+- Used in a private build; checked in the browser dev build with each creature in each mood.

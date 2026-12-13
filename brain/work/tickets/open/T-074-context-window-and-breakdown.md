@@ -16,7 +16,7 @@ The context meter assumed 200,000 tokens for every Claude Code chat and jumped t
 - **Connectors:** `mcp_status` at the start of a run and `mcp_reconnect` for a failed or signed-out server, shown with their live state; the machine's list is the fallback.
 
 ## Changes
-Branch `feat/T-074-context-window`, ported from the private branch (P-005, T-063).
+Branch `feat/T-074-context-window`, ported from a fork.
 - Core: `providers/claude_cli.rs` (`context_usage`, `mcp_servers`, control lines), `providers/mod.rs` (`ContextUsage`, `McpServers`), `chats/runs.rs` (`context_windows`, `context_categories`, `reconnect_mcp_server`, `get_chat_context`), `chats/handoff.rs` (comment).
 - UI: `ChatContextCard.tsx`, `ChatContextRow.tsx`, `ChatConnectorsSection.tsx`, `chats/api.ts`.
 

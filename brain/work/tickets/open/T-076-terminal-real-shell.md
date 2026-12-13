@@ -17,11 +17,11 @@ The terminal artifact (T-064) runs one command at a time, each in a fresh PowerS
 - New dependencies: `portable-pty`, `@xterm/xterm`, `@xterm/addon-fit`, `@xterm/addon-web-links`.
 
 ## Changes
-Branch `feat/T-076-terminal`, ported from the private branches (P-004 terminal, P-010).
+Branch `feat/T-076-terminal`, ported from a fork.
 - Core: `src-tauri/src/terminal/` (sessions, `terminal_open/write/resize/close/is_busy/info`, `terminal-output` and `terminal-exit` events, kill-all on exit), `lib.rs`.
 - UI: `terminal/{api,client,devMock,sessions}.ts`, `TerminalTab.tsx` (or the artifact body), icons.
 
 ## Verification
 - Rust tests; a real `cmd.exe` on ConPTY; the UI against a mock shell.
-- The owner tried it in the built app on 2026-12-12, including Stop on `ping`.
+- Tried in a built Windows app on 2026-12-12, including Stop on `ping`.
 - To add: screenshots of the drawer open, the Stop button, and send-to-chat.

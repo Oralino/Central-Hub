@@ -21,4 +21,4 @@ When every section of the panel sits in its own rounded box, an empty "No plan i
 `LedgerRow` in `ui/Inspector.tsx`, and the rows of the panel rewritten to use it. No data or Rust changes.
 
 ## Verification
-- Built and used in the owner's private build; checked in the browser dev build (empty chat, working chat, narrow panel, a plan that never finishes).
+- Built and used in a private build; checked in the browser dev build (empty chat, working chat, narrow panel, a plan that never finishes).

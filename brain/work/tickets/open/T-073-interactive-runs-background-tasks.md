@@ -18,7 +18,7 @@ Claude Code can leave a command or a subagent running after its reply ends. The 
 - **Panel:** one row in the live chat context panel (T-072) with the tasks, their run time and Stop. The row is written after T-072 lands.
 
 ## Changes
-Branch `feat/T-073-background-tasks`, ported from the private branch (P-001).
+Branch `feat/T-073-background-tasks`, ported from a fork.
 - Core: `providers/process.rs` (`start_interactive`, `Control`), `providers/claude_cli.rs` (`make_interactive`, stop line, parser), `providers/mod.rs` (`BackgroundTask`, `BackgroundTasks`), `chats/runs.rs` (`track_background`, `stop_background_task`, active run count), `lib.rs`.
 - UI: `chats/liveRuns.ts`, `chats/api.ts`, `devMock.ts`, `BackgroundTasksRow.tsx`.
 

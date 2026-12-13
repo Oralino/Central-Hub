@@ -17,11 +17,11 @@ The background-task row says a command or subagent is running but not what it is
 - **Rejected:** parsing task state from the output; a new Rust watcher (polling a small tail is enough).
 
 ## Changes
-Branch `feat/T-075-task-output`, ported from the private branch (P-009).
+Branch `feat/T-075-task-output`, ported from a fork.
 - Core: `chats/task_output.rs` (`read_background_output`), `lib.rs`.
 - UI: `TaskOutputTab.tsx`, the click on a task row, `chats/api.ts`, `devMock.ts`.
 
 ## Verification
 - 7 Rust tests: found under any project folder, resumed session fallback, empty task, 64 KB tail starting on a whole line, subagent transcript to text, missing transcript, ids that could leave the folder.
-- The transcript layout was checked against a saved subagent run on the owner's PC.
+- The transcript layout was checked against a saved subagent run on a Windows PC.
 - To add: screenshots of a command tab and a subagent tab.

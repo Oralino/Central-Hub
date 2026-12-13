@@ -20,5 +20,5 @@ Open artifacts replace the context panel, so reading what the agent is doing and
 Two PRs. First: `ArtifactPanel` split into a reusable `ArtifactHost`, no change for users. Second: `SidePanel`, `sideTabs`, `usePanel`, `PanelSwitches`, `App.tsx` wiring, `store.focus`, `kinds.ts`.
 
 ## Verification
-- Built and tried in the owner's private build since 2026-12-12; checked in the browser dev build (tabs, per chat, narrow window).
+- Built and tried in a private build since 2026-12-12; checked in the browser dev build (tabs, per chat, narrow window).
 - Screenshots of the mockup states: `shots/T-077/`.
