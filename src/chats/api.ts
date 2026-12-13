@@ -205,6 +205,22 @@ export interface BackgroundTask {
   outputFile: string | null;
 }
 
+/** One subagent the main agent spawned (T-087): Claude Code's Agent tool or Antigravity's invoke_subagent. */
+export interface Subagent {
+  /** Stable for the subagent's life; events for the same id update one row. */
+  id: string;
+  /** Its type (Claude Code) or model (Antigravity); may be empty. */
+  agentType: string;
+  description: string;
+  status: "spawning" | "running" | "done" | "failed";
+  /** When the hub first saw it, ms since the Unix epoch; 0 on an update that doesn't know. */
+  startedMs: number;
+  /** Its latest tool step; empty until it reports one. */
+  activity: string;
+  /** Left running after the main reply. */
+  background: boolean;
+}
+
 /** One MCP server (connector) of a Claude Code session (T-074). */
 export interface McpServerStatus {
   name: string;
@@ -228,6 +244,8 @@ export type ProviderEvent =
   | { kind: "tasks"; tasks: PlanTask[] }
   // The live background tasks, the whole list each time; may arrive after "done" (T-055).
   | { kind: "background_tasks"; tasks: BackgroundTask[] }
+  // A subagent spawned, progressed or ended; upserted by id; may arrive after "done" (T-087).
+  | ({ kind: "subagent" } & Subagent)
   // The session's connectors and their state: at the start of a run, and again after a reconnect (T-074).
   | { kind: "mcp_servers"; servers: McpServerStatus[] }
   // What fills the context window; arrives after "done" (T-074).

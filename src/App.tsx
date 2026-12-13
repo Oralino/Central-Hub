@@ -3,6 +3,7 @@ import Sidebar, { type View } from "./components/Sidebar";
 import { useSidebarWidth } from "./components/SidebarResizer";
 import ChatView from "./components/ChatView";
 import { BackgroundTasksRow } from "./components/BackgroundTasksRow";
+import { SubagentsRow } from "./components/SubagentsRow";
 import { ChatConnectorsSection } from "./components/ChatConnectorsSection";
 import ContextPanel, { ChatContext } from "./components/ContextPanel";
 import { NEW_CHAT_KEY, usePanel } from "./components/usePanel";
@@ -409,6 +410,7 @@ export default function App() {
                   {chat && chatContext && <ChatContextCard {...chatContext} />}
                   {chat && <ChatPanelRows chat={{ tool: chat.tool, id: chat.id }} />}
                   {chat && <ChatContext job={chatJob} onOpenJob={openJob} onOpenAgent={openAgentLog} />}
+                  {chat && <SubagentsRow chat={chat} />}
                   {chat && <BackgroundTasksRow chat={chat} />}
                   {chat && <ChatConnectorsSection chat={chat} />}
                 </div>

@@ -9,8 +9,8 @@ use serde_json::Value;
 
 use super::process::CliCommand;
 use super::{
-    BackgroundTask, ContextCategory, Effort, McpServerStatus, PermissionMode, ProviderEvent, Usage,
-    shorten, tool_detail,
+    BackgroundTask, ContextCategory, Effort, McpServerStatus, PermissionMode, ProviderEvent,
+    Subagent, Usage, now_ms, shorten, tool_detail,
 };
 
 /// Tools the hub's chats add to Claude Code's default set (T-048): the task tools, which
@@ -435,6 +435,11 @@ pub struct Parser {
     /// an empty `result` (no turns, no usage) before it starts the prompt's own turn, so that
     /// one result is not the end of the reply (T-055).
     skip_empty_result: bool,
+    /// Subagents spawned through the `Agent` tool, by tool-call id (T-087).
+    subagents: std::collections::HashMap<String, Subagent>,
+    /// Background subagents seen in a `background_tasks_changed` list; one that later leaves
+    /// the list has finished (T-087).
+    bg_listed: std::collections::HashSet<String>,
 }
 
 impl Parser {
@@ -454,7 +459,11 @@ impl Parser {
             return Vec::new();
         };
         if !v["parent_tool_use_id"].is_null() {
-            return Vec::new();
+            // A subagent's own line: it only moves that subagent's progress (T-087).
+            return match v["parent_tool_use_id"].as_str() {
+                Some(parent) => self.subagent_line(parent, &v),
+                None => Vec::new(),
+            };
         }
         match v["type"].as_str() {
             Some("system") if v["subtype"] == "init" => {
@@ -492,6 +501,11 @@ impl Parser {
                     .filter(|b| b["type"] == "tool_use")
                 {
                     let tool = b["name"].as_str().unwrap_or("tool");
+                    if matches!(tool, "Agent" | "Task")
+                        && let Some(id) = b["id"].as_str()
+                    {
+                        out.extend(self.spawn_subagent(id, &b["input"]));
+                    }
                     tasks_changed |= self.tasks.apply(tool, &b["input"]);
                     out.push(ProviderEvent::ToolUse {
                         tool: tool.to_string(),
@@ -505,6 +519,7 @@ impl Parser {
                 }
                 out
             }
+            Some("user") => self.subagent_results(&v),
             Some("result") => {
                 // The empty result that answers a resume notice isn't the reply (T-055).
                 if self.skip_empty_result
@@ -515,7 +530,8 @@ impl Parser {
                     self.skip_empty_result = false;
                     return Vec::new();
                 }
-                let mut out = Vec::new();
+                // A foreground subagent still open when the reply ends was cut off (T-087).
+                let mut out = self.sweep_subagents();
                 // A reply that ended normally is done with its team-progress plan (T-048).
                 let ok = v["subtype"] == "success" && v["is_error"] != true;
                 if ok && self.tasks.finish_progress() {
@@ -559,7 +575,154 @@ impl Parser {
             return Vec::new();
         }
         self.background = list.clone();
-        vec![ProviderEvent::BackgroundTasks { tasks: list }]
+        let mut out = self.background_subagents(&list);
+        out.push(ProviderEvent::BackgroundTasks { tasks: list });
+        out
+    }
+
+    /// Records a new subagent from an `Agent` tool call and reports it as "spawning" (T-087).
+    /// Called by `line` for the main agent's `assistant` lines.
+    fn spawn_subagent(&mut self, id: &str, input: &Value) -> Vec<ProviderEvent> {
+        let text = input["description"]
+            .as_str()
+            .filter(|d| !d.trim().is_empty())
+            .or_else(|| input["prompt"].as_str())
+            .unwrap_or("Subagent");
+        let sub = Subagent {
+            id: id.to_string(),
+            agent_type: input["subagent_type"]
+                .as_str()
+                .unwrap_or("general-purpose")
+                .to_string(),
+            description: shorten(text.lines().next().unwrap_or(text).trim(), 80),
+            status: "spawning".to_string(),
+            started_ms: now_ms(),
+            activity: String::new(),
+            background: input["run_in_background"] == true,
+        };
+        self.subagents.insert(id.to_string(), sub.clone());
+        vec![ProviderEvent::Subagent(sub)]
+    }
+
+    /// Applies `change` to the tracked subagent `id` and reports it if it differs afterwards.
+    fn change_subagent(
+        &mut self,
+        id: &str,
+        change: impl FnOnce(&mut Subagent),
+    ) -> Vec<ProviderEvent> {
+        let Some(sub) = self.subagents.get_mut(id) else {
+            return Vec::new();
+        };
+        let before = sub.clone();
+        // A subagent that ended stays ended: a repeated result must not reopen or flip it.
+        if matches!(sub.status.as_str(), "done" | "failed") {
+            return Vec::new();
+        }
+        change(sub);
+        if *sub == before {
+            Vec::new()
+        } else {
+            vec![ProviderEvent::Subagent(sub.clone())]
+        }
+    }
+
+    /// A line the subagent `parent` wrote: its newest tool call becomes its activity and it is
+    /// "running" (T-087). Text and other lines change nothing.
+    fn subagent_line(&mut self, parent: &str, v: &Value) -> Vec<ProviderEvent> {
+        if v["type"] != "assistant" {
+            return Vec::new();
+        }
+        let last = v["message"]["content"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .rfind(|b| b["type"] == "tool_use")
+            .map(|b| {
+                let d = tool_detail(&b["input"]);
+                format!("{} {d}", b["name"].as_str().unwrap_or("tool"))
+                    .trim()
+                    .to_string()
+            });
+        self.change_subagent(parent, |s| {
+            if s.status == "spawning" {
+                s.status = "running".into();
+            }
+            if let Some(a) = last {
+                s.activity = shorten(&a, 80);
+            }
+        })
+    }
+
+    /// A `user` line of the main agent carries tool results: an `Agent` call's result ends its
+    /// subagent (done, or failed on an error). A background subagent's result only says it
+    /// started, so it stays running until it leaves the background list (T-087).
+    fn subagent_results(&mut self, v: &Value) -> Vec<ProviderEvent> {
+        let mut out = Vec::new();
+        for b in v["message"]["content"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|b| b["type"] == "tool_result")
+        {
+            let Some(id) = b["tool_use_id"].as_str() else {
+                continue;
+            };
+            let failed = b["is_error"] == true;
+            out.extend(self.change_subagent(id, |s| {
+                s.status = if failed {
+                    "failed"
+                } else if s.background {
+                    "running"
+                } else {
+                    "done"
+                }
+                .into();
+            }));
+        }
+        out
+    }
+
+    /// A reply that ended without a result for a foreground subagent (a cut-off run) leaves it
+    /// unfinished: mark it failed so the card doesn't keep counting it as live (T-087).
+    fn sweep_subagents(&mut self) -> Vec<ProviderEvent> {
+        let ids: Vec<String> = self
+            .subagents
+            .values()
+            .filter(|s| !s.background && matches!(s.status.as_str(), "spawning" | "running"))
+            .map(|s| s.id.clone())
+            .collect();
+        ids.iter()
+            .flat_map(|id| self.change_subagent(id, |s| s.status = "failed".into()))
+            .collect()
+    }
+
+    /// Background subagents leave the list when they end: one that was listed and now is not
+    /// has finished (T-087). Matched by description, the only thing both lists share.
+    fn background_subagents(&mut self, list: &[BackgroundTask]) -> Vec<ProviderEvent> {
+        let ids: Vec<(String, String)> = self
+            .subagents
+            .values()
+            .filter(|s| s.background)
+            .map(|s| (s.id.clone(), s.description.clone()))
+            .collect();
+        let mut out = Vec::new();
+        for (id, description) in ids {
+            let listed = list.iter().any(|t| {
+                t.kind == "local_agent"
+                    && shorten(t.description.lines().next().unwrap_or_default().trim(), 80)
+                        == description
+            });
+            if listed {
+                self.bg_listed.insert(id);
+            } else if self.bg_listed.remove(&id) {
+                out.extend(self.change_subagent(&id, |s| {
+                    if s.status == "running" || s.status == "spawning" {
+                        s.status = "done".into();
+                    }
+                }));
+            }
+        }
+        out
     }
 
     fn running_usage(&self) -> ProviderEvent {
@@ -868,6 +1031,71 @@ not json at all
             "-p --model opus --effort high --settings {\"showThinkingSummaries\":true} --output-format stream-json --verbose --include-partial-messages --permission-mode plan"
         );
         assert_eq!(new.stdin, b"hi");
+    }
+
+    // ---- subagents (T-087)
+
+    fn subagents(events: Vec<ProviderEvent>) -> Vec<Subagent> {
+        events
+            .into_iter()
+            .filter_map(|e| match e {
+                ProviderEvent::Subagent(s) => Some(s),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_foreground_subagent_goes_spawning_running_done() {
+        let mut p = Parser::default();
+        let spawn = subagents(p.line(r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"tu1","name":"Agent","input":{"description":"Map the auth flow","subagent_type":"Explore","prompt":"x"}}]},"parent_tool_use_id":null}"#));
+        assert_eq!(spawn.len(), 1);
+        assert_eq!(
+            (
+                spawn[0].status.as_str(),
+                spawn[0].agent_type.as_str(),
+                spawn[0].description.as_str()
+            ),
+            ("spawning", "Explore", "Map the auth flow")
+        );
+        let run = subagents(p.line(r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t2","name":"Grep","input":{"pattern":"auth"}}]},"parent_tool_use_id":"tu1"}"#));
+        assert_eq!(run[0].status, "running");
+        assert!(run[0].activity.starts_with("Grep"));
+        // The subagent's own lines never reach the chat.
+        assert!(p.line(r#"{"type":"assistant","message":{"content":[{"type":"text","text":"hi"}]},"parent_tool_use_id":"tu1"}"#).is_empty());
+        let done = subagents(p.line(r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tu1","content":"ok"}]},"parent_tool_use_id":null}"#));
+        assert_eq!(done[0].status, "done");
+    }
+
+    #[test]
+    fn a_failed_subagent_and_a_background_one() {
+        let mut p = Parser::default();
+        p.line(r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"a","name":"Agent","input":{"description":"Breaks"}},{"type":"tool_use","id":"b","name":"Agent","input":{"description":"Long job","run_in_background":true}}]},"parent_tool_use_id":null}"#);
+        let r = subagents(p.line(r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"a","is_error":true},{"type":"tool_result","tool_use_id":"b","content":"started"}]},"parent_tool_use_id":null}"#));
+        let by = |id: &str| r.iter().find(|s| s.id == id).map(|s| s.status.clone());
+        assert_eq!(by("a").as_deref(), Some("failed"));
+        assert_eq!(by("b").as_deref(), Some("running"));
+        // Listed, then gone from the list: finished.
+        p.line(r#"{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"x","task_type":"local_agent","description":"Long job"}]}"#);
+        let end = subagents(
+            p.line(r#"{"type":"system","subtype":"background_tasks_changed","tasks":[]}"#),
+        );
+        assert_eq!((end[0].id.as_str(), end[0].status.as_str()), ("b", "done"));
+    }
+
+    #[test]
+    fn a_subagent_event_serialises_with_its_own_type_field() {
+        let mut p = Parser::default();
+        let e = p.line(r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"tu1","name":"Agent","input":{"description":"d","subagent_type":"Explore"}}]},"parent_tool_use_id":null}"#);
+        let v = serde_json::to_value(
+            e.iter()
+                .find(|e| matches!(e, ProviderEvent::Subagent(_)))
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(v["kind"], "subagent");
+        assert_eq!(v["agentType"], "Explore");
+        assert_eq!(v["status"], "spawning");
     }
 
     // ---- background tasks and interactive runs (T-055)

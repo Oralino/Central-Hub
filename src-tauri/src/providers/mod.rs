@@ -56,6 +56,35 @@ pub struct BackgroundTask {
     pub output_file: Option<String>,
 }
 
+/// One subagent the main agent spawned (T-087), from Claude Code's `Agent` tool or Antigravity's
+/// `invoke_subagent` step. Sent as an upsert by `id` each time its status or activity changes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Subagent {
+    /// The tool call's id (Claude Code) or step id (Antigravity); stable for the subagent's life.
+    pub id: String,
+    /// What kind: Claude Code's `subagent_type`, Antigravity's model; empty when unknown.
+    /// Not `kind`: the event's own tag uses that name.
+    pub agent_type: String,
+    pub description: String,
+    /// "spawning", "running", "done" or "failed".
+    pub status: String,
+    /// When the hub first saw it, milliseconds since the Unix epoch.
+    pub started_ms: u64,
+    /// The subagent's latest tool step (`Read src\a.ts`), empty until it reports one.
+    pub activity: String,
+    /// Left running after the main reply (Claude Code `run_in_background`).
+    pub background: bool,
+}
+
+/// Milliseconds since the Unix epoch, for `Subagent::started_ms`.
+pub fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
 /// One MCP server (connector) of a Claude Code session and its connection state, from the
 /// `mcp_servers` list of the CLI's `system/init` line or an `mcp_status` answer (T-074).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -111,6 +140,9 @@ pub enum ProviderEvent {
     BackgroundTasks {
         tasks: Vec<BackgroundTask>,
     },
+    /// A subagent spawned, progressed or ended (T-087); the frontend upserts it by id. May follow
+    /// `Done` on an interactive run, when a background subagent ends.
+    Subagent(Subagent),
     /// The session's MCP servers and their state (T-074): at the start of a Claude Code run,
     /// and again after a reconnect. On an interactive run it may follow `Done`.
     McpServers {

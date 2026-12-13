@@ -6,6 +6,7 @@ import type {
   ChatChanges,
   ChatEnvironment,
   BackgroundTask,
+  Subagent,
   McpServerStatus,
   ChatEvent,
   ChatIndex,
@@ -312,6 +313,32 @@ function backgroundScript(runId: string): ProviderEvent {
   return { kind: "background_tasks", tasks };
 }
 
+/** A prompt with "subagent" spawns three mock subagents that spawn, work and end in turn (T-087). */
+function startSubagents(runId: string) {
+  const mk = (id: string, agentType: string, description: string): Subagent => ({
+    id,
+    agentType,
+    description,
+    status: "spawning",
+    startedMs: Date.now(),
+    activity: "",
+    background: false,
+  });
+  const subs = [
+    mk("sa-1", "Explore", "Find all Tauri commands"),
+    mk("sa-2", "engineer", "Add the Subagents card"),
+    mk("sa-3", "code-reviewer", "Review the diff"),
+  ];
+  const send = (s: Subagent, patch: Partial<Subagent>, at: number) =>
+    setTimeout(() => emit(runId, { kind: "subagent", ...s, ...patch }), at);
+  subs.forEach((s, i) => {
+    send(s, {}, 300 + i * 400);
+    send(s, { status: "running", activity: "Grep invoke_handler" }, 900 + i * 400);
+    send(s, { status: "running", activity: "Read src/App.tsx" }, 2200 + i * 400);
+    send(s, { status: i === 2 ? "failed" : "done", activity: "" }, 3600 + i * 900);
+  });
+}
+
 /** The parts a mock Claude Code chat reports for its window (T-074). */
 const MOCK_CONTEXT_PARTS = [
   { name: "System prompt", tokens: 3_500 },
@@ -398,6 +425,7 @@ export const sendChatMessage = (tool: ChatTool, id: string, prompt: string, mode
     steps.forEach((ev, i) => script.splice(1 + i * (gap + 1), 0, ev));
   }
   devRunningReplies.set(runId, { chatId: id, tool });
+  if (prompt.toLowerCase().includes("subagent")) startSubagents(runId);
   timers.set(
     runId,
     script.map((ev, i) =>
