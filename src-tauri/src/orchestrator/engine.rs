@@ -1814,8 +1814,8 @@ impl OrchestratorState {
 
     /// Holds a running worker so the owner can work in its worktree (T-094): suspends every
     /// process of its tree and marks the task `held`. The run stays alive; `hand_back` lets it
-    /// go on, and cancelling still ends it. Known gap: the optional max-runtime watchdog keeps
-    /// counting while the worker is held.
+    /// go on, and cancelling still ends it. The optional max-runtime clock stops while the
+    /// worker is held and goes on at Hand back (`launchers::stop_after`).
     pub fn take_over(&self, job_id: &str, task_id: &str) -> Result<Task, String> {
         let handle = self.get_handle(job_id)?;
         let task = {
