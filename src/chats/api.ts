@@ -316,6 +316,20 @@ export const reconnectMcpServer = (runId: string, server: string) =>
 /** Stops one background task of a run (T-055); the list updates when the CLI confirms. */
 export const stopBackgroundTask = (runId: string, taskId: string) =>
   invoke<void>("stop_background_task", { runId, taskId });
+/** What a background command has printed so far (the end of its output file), or a subagent's transcript. */
+export interface TaskOutput {
+  /** False until the CLI has created the file (a task that has printed nothing yet). */
+  found: boolean;
+  text: string;
+  /** True when the start was cut off to keep the answer small. */
+  truncated: boolean;
+}
+/**
+ * The end of a background command's output, or a subagent's transcript as plain text (`agent`),
+ * read only (T-075).
+ */
+export const readBackgroundOutput = (chatId: string, taskId: string, agent: boolean) =>
+  invoke<TaskOutput>("read_background_output", { chatId, taskId, agent });
 /** Subscribes to every run's events; resolves with the unsubscribe function. */
 export const onChatEvent = (handler: (e: ChatEvent) => void) =>
   listen<ChatEvent>("chat-event", (e) => handler(e.payload));

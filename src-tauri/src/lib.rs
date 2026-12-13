@@ -51,6 +51,8 @@ pub fn run() {
             if let Err(e) = browser::mcp::start(app.handle().clone(), &data_dir.join("runtime")) {
                 eprintln!("central-hub: browser tools unavailable: {e}");
             }
+            // Hidden pages are suspended, then discarded, so they stop costing memory (T-079).
+            browser::start_memory_rules(app.handle().clone());
             // "Ask every time" approvals (T-065): requests go to the UI as events; the
             // timeout is read from Settings for each request.
             let approvals = {
@@ -194,6 +196,7 @@ pub fn run() {
             chats::runs::cancel_chat_run,
             chats::runs::stop_background_task,
             chats::runs::reconnect_mcp_server,
+            chats::task_output::read_background_output,
             chats::runs::start_chat,
             chats::runs::list_models,
             chats::runs::get_chat_handoff,

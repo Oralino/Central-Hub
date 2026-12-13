@@ -694,6 +694,32 @@ export const reconnectMcpServer = (runId: string, _server: string) => {
   return Promise.resolve();
 };
 
+let mockTicks = 0;
+/** Sample output that grows by one line per call, so the task tab shows live refreshing (T-075). */
+export const readBackgroundOutput = (_chatId: string, _taskId: string, agent: boolean) => {
+  mockTicks += 1;
+  if (agent) {
+    const steps = [
+      "Task: Research the webhook retry limits",
+      "Looking in the billing queue first.",
+      "→ Grep retry",
+      "   ↳ src/billing/queue.ts:41",
+      "→ Read src/billing/queue.ts",
+      "The delay doubles per attempt and is capped at 30 seconds.",
+    ];
+    return Promise.resolve({
+      found: true,
+      text: steps.slice(0, Math.min(mockTicks, steps.length)).join("\n") + "\n",
+      truncated: false,
+    });
+  }
+  const lines = Array.from(
+    { length: Math.min(mockTicks, 12) },
+    (_, i) => `Reply from 127.0.0.1: bytes=32 time<1ms TTL=128 (${i + 1})`,
+  );
+  return Promise.resolve({ found: true, text: lines.join("\n") + "\n", truncated: false });
+};
+
 export const onChatEvent = (handler: (e: ChatEvent) => void) => {
   handlers.add(handler);
   return Promise.resolve(() => void handlers.delete(handler));

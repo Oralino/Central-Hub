@@ -5,7 +5,7 @@
 // drops its versions (owner, 2026-12-12: no RAM for artifacts nobody is looking at).
 import { useSyncExternalStore } from "react";
 
-export type ArtifactKind = "code" | "diff" | "tree" | "terminal" | "git" | "component" | "browser";
+export type ArtifactKind = "code" | "diff" | "tree" | "terminal" | "git" | "component" | "browser" | "task";
 
 export type ArtifactSpec =
   /** One file in `root`, viewed and edited. */
@@ -19,7 +19,9 @@ export type ArtifactSpec =
   | { kind: "component"; root: string; path: string; exportName?: string }
   /** The web browser (T-067, T-066): one per app, not tied to a folder (`root` is empty). `startedBy`
    * says who started a dev server it was opened for. */
-  | { kind: "browser"; root: string; url?: string; startedBy?: string };
+  | { kind: "browser"; root: string; url?: string; startedBy?: string }
+  /** A background command's output or a subagent's transcript (T-075): read only, refreshed while it runs. */
+  | { kind: "task"; root: string; taskId: string; chatId: string; title: string; agent: boolean };
 
 export type VersionSource = "opened" | "agent" | "owner" | "refresh";
 
@@ -84,6 +86,8 @@ export function artifactId(spec: ArtifactSpec): string {
       return `component:${root}:${spec.path}`;
     case "browser":
       return "browser";
+    case "task":
+      return `task:${spec.chatId}:${spec.taskId}`;
     default:
       return `${spec.kind}:${root}`;
   }
@@ -107,6 +111,8 @@ export function artifactTitle(spec: ArtifactSpec): string {
       return baseName(spec.path);
     case "browser":
       return "Browser";
+    case "task":
+      return spec.title;
   }
 }
 
@@ -181,7 +187,7 @@ export function notifyFilesChanged(root: string, paths: string[] | null, source:
   const open = state.open.map((a) => {
     if (!sameRoot(a.spec.root, root) && !isInside(a.spec.root, root)) return a;
     // Terminals and the browser don't reload: the page has its own hot reload.
-    if (a.spec.kind === "terminal" || a.spec.kind === "browser") return a;
+    if (a.spec.kind === "terminal" || a.spec.kind === "browser" || a.spec.kind === "task") return a;
     if (
       a.spec.kind === "code" &&
       paths &&

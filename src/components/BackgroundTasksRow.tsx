@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { BackgroundTask, ChatRef } from "../chats/api";
 import { api } from "../chats/client";
+import { openArtifact } from "../artifacts/store";
 import { useLiveChat } from "../chats/liveRuns";
 import { formatDuration } from "../lib/time";
 import { useNow } from "../lib/useNow";
@@ -35,6 +36,17 @@ export function BackgroundTasksRow({ chat }: { chat: ChatRef }) {
     });
   };
 
+  // Opens the task's live output (a command) or transcript (a subagent) as a tab of the artifacts panel (T-075).
+  const open = (task: BackgroundTask) =>
+    openArtifact({
+      kind: "task",
+      root: "",
+      taskId: task.id,
+      chatId: chat.id,
+      title: task.description,
+      agent: task.kind === "local_agent",
+    });
+
   return (
     <Disclosure
       id="panel.background"
@@ -57,9 +69,16 @@ export function BackgroundTasksRow({ chat }: { chat: ChatRef }) {
                   className="shrink-0 text-text-tertiary"
                   label={task.kind === "local_agent" ? "Subagent" : "Command"}
                 />
-                <span className="min-w-0 flex-1 truncate text-text-secondary" title={task.description}>
+                <button
+                  type="button"
+                  onClick={() => open(task)}
+                  title={
+                    task.kind === "local_agent" ? "Show what it is doing in the panel" : "Show its output in the panel"
+                  }
+                  className="min-w-0 flex-1 cursor-pointer truncate rounded-xs text-left text-text-secondary outline-none hover:text-text focus-visible:shadow-focus"
+                >
                   {task.description}
-                </span>
+                </button>
                 {task.startedMs > 0 && (
                   <span className="shrink-0 text-text-muted tabular-nums">{formatDuration(now - task.startedMs)}</span>
                 )}
