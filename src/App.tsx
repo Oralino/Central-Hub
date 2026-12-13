@@ -2,6 +2,8 @@ import { lazy, Suspense, useEffect, useRef, useState, type CSSProperties } from 
 import Sidebar, { type View } from "./components/Sidebar";
 import { useSidebarWidth } from "./components/SidebarResizer";
 import ChatView from "./components/ChatView";
+import { BackgroundTasksRow } from "./components/BackgroundTasksRow";
+import { ChatConnectorsSection } from "./components/ChatConnectorsSection";
 import ContextPanel, { ChatContext } from "./components/ContextPanel";
 import { NEW_CHAT_KEY, usePanel } from "./components/usePanel";
 import { ActivitySwitch, SideSwitch } from "./components/PanelSwitches";
@@ -29,15 +31,9 @@ import { chatKey, type ChatSummary } from "./chats/api";
 import { useUpdater } from "./updater/useUpdater";
 import { ConfirmDialog, type ChromeTab } from "./ui";
 import { useBrowserOpenRequests } from "./artifacts/browserEvents";
-import {
-  closeArtifact,
-  openArtifact,
-  openBrowserTab,
-  sameRoot,
-  setActiveArtifact,
-  useArtifacts,
-} from "./artifacts/store";
+import { openArtifact, openBrowserTab, sameRoot, setActiveArtifact, useArtifacts } from "./artifacts/store";
 import { KIND_ICON } from "./artifacts/kinds";
+import { CloseGuardDialog, closeArtifactsGuarded } from "./artifacts/closeGuard";
 
 // The artifact bodies (T-064) load only once an artifact opens: the Jobs drawer and the side panel's host.
 const ArtifactPanel = lazy(() => import("./artifacts/ArtifactPanel"));
@@ -192,7 +188,12 @@ export default function App() {
   const chatFolder = chat?.folder ?? null;
   const [browserOwner, setBrowserOwner] = useState<Record<string, string>>({});
   const belongsHere = (a: (typeof artifacts.open)[number]) =>
-    a.spec.kind === "browser" ? browserOwner[a.id] === panelKey : !!chatFolder && sameRoot(a.spec.root, chatFolder);
+    a.spec.kind === "browser"
+      ? browserOwner[a.id] === panelKey
+      : // A background task's output belongs to the chat that started it (T-075); it has no folder.
+        a.spec.kind === "task"
+        ? a.spec.chatId === chat?.id
+        : !!chatFolder && sameRoot(a.spec.root, chatFolder);
   const mine = artifacts.open.filter(belongsHere);
   const hostIds = artifacts.open.filter((a) => belongsHere(a) || a.spec.kind === "browser").map((a) => a.id);
   // A new chat that becomes a real one keeps its browsers.
@@ -208,8 +209,9 @@ export default function App() {
   const artifactTabs: ChromeTab[] = mine.map((a) => ({
     id: a.id,
     label: a.title,
-    icon: KIND_ICON[a.spec.kind],
-    title: "path" in a.spec && a.spec.path ? a.spec.path : a.spec.root || undefined,
+    icon: a.spec.kind === "task" && a.spec.agent ? "robot" : KIND_ICON[a.spec.kind],
+    title:
+      a.spec.kind === "task" ? a.spec.title : "path" in a.spec && a.spec.path ? a.spec.path : a.spec.root || undefined,
   }));
   const frontArtifact = artifactTabs.some((t) => t.id === front) ? front : null;
   const [drawerWidth, setDrawerWidth] = useState(560);
@@ -337,6 +339,7 @@ export default function App() {
             />
             {/* Strata's Load form, opened by the card's switch or by Send (T-041). */}
             <StrataLoadHost />
+            <CloseGuardDialog />
             {/* The two switches sit at the window's top right. With the side panel open, its own switch is
                 at the end of its tab strip and Activity's stays in the chat header. */}
             {panel.side !== "docked" && (
@@ -357,7 +360,7 @@ export default function App() {
                 setFront(id);
                 setActiveArtifact(id);
               }}
-              onClose={closeArtifact}
+              onClose={(id) => void closeArtifactsGuarded([id])}
               onOpen={openLauncher}
               canOpenFolder={!!chatFolder}
               onHide={panel.hideSide}
@@ -368,7 +371,7 @@ export default function App() {
                     ids={hostIds}
                     activeId={frontArtifact}
                     visible={frontArtifact !== null && panel.side !== null}
-                    onClose={() => frontArtifact && closeArtifact(frontArtifact)}
+                    onClose={() => frontArtifact && void closeArtifactsGuarded([frontArtifact])}
                   />
                 </Suspense>
               )}
@@ -387,6 +390,8 @@ export default function App() {
                   {thisPcModel && <ThisComputerCard local={thisPcModel} />}
                   {chat && chatContext && <ChatContextCard {...chatContext} />}
                   {chat && <ChatContext />}
+                  {chat && <BackgroundTasksRow chat={chat} />}
+                  {chat && <ChatConnectorsSection chat={chat} />}
                 </div>
                 {!chat && (
                   <HomeSidePanel

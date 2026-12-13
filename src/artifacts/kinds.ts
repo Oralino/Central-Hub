@@ -10,4 +10,5 @@ export const KIND_ICON: Record<ArtifactKind, IconName> = {
   git: "branch",
   component: "eye",
   browser: "globe",
+  task: "terminal",
 };

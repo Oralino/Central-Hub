@@ -9,7 +9,7 @@ The catalogue of Central Hub's base components (v2 "Telemetry", T-021). **Build 
 ## Index
 - **Actions:** [Button](#button), [Segmented](#segmented), [Chip](#chip)
 - **Inputs:** [Field](#field), [Toggle](#toggle), [Menu](#menu), [Composer](#composer)
-- **Status:** [Badge](#badge), [StatusDot](#statusdot), [ProviderMark](#providermark), [Meter](#meter)
+- **Status:** [Badge](#badge), [StatusDot](#statusdot), [ProviderMark](#providermark), [MascotAvatar](#mascotavatar), [Meter](#meter)
 - **Layout:** [SectionHeader](#sectionheader), [StatCard](#statcard), [DataTable](#datatable), [JobCard](#jobcard), [NavItem](#navitem), [Disclosure](#disclosure)
 - **Feedback:** [Dialog](#dialog), [Toast](#toast), [Callout](#callout), [Tooltip](#tooltip), [EmptyState](#emptystate), [Message](#message), [Markdown](#markdown), [Thought](#thought)
 - **Charts:** [Sparkline](#sparkline), [TokenBars](#tokenbars), [Heatmap](#heatmap), [Timeline](#timeline), [QuotaRing](#quotaring)
@@ -209,6 +209,28 @@ The provider's official logo on a neutral tile, so the owner sees at a glance wh
 ```ts
 type Provider = "claudeCode" | "claude" | "anthropicApi" | "antigravity" | "ollama" | "codex" | "strata" | "freellm"
 type ProviderMarkProps = { provider: Provider; size?: "md" | "lg"; showName?: boolean }
+```
+
+### MascotAvatar
+
+![MascotAvatar](components/img/MascotAvatar.png)
+
+A small round, animated pixel creature that stands for an agent, so the owner sees who is working and in what state at a glance (T-081). It sits at the left of an agent row, where the `StatusDot` keeps saying the state in words; the mascot never replaces it.
+
+- **Creatures:** Claude Code (a crab-like creature; the outfit says the model tier: Opus a wizard hat, Sonnet a beret, Haiku a straw hat), Gemini and Antigravity (a star), Ollama (a llama), Codex (a cloud), Strata (a stack), FreeLLM (a sprout). `creatureFor(provider, model)` picks one from the agent's provider and model; it returns `null` for anything else, and the avatar then shows the `ProviderMark` on a neutral circle. The `terminal` creature is a plain `>_` mark for a shell command (asset only, not picked by `creatureFor`).
+- **Moods follow the `Status`:** `running` works (swings a hammer), `review` and `failed` wait (a question mark), `done` is happy, `idle` and `queued` sleep. A list that has no live state (a saved team) passes `idle`.
+- **Look:** 36px (`size-9`) circle tinted with the provider colour (`--provider-*`) at low strength over `--surface-raised`, with a thin ring. The sprite is centred; the hat and hammer may leave the circle past the top. The mascot adds no blue: running is shown by the hammer and by the row's `StatusDot`.
+- **Motion:** a twelve-frame CSS sprite animation (`steps(12)`, 1.2s, looping). With `prefers-reduced-motion` it shows one still frame. No runtime drawing and no dependency.
+- **Exception to the provider-logo rule:** the creature is original artwork made for this project, not a provider logo, and it is never used where the logo itself is the point (headers, chips, menus, sidebars keep `ProviderMark`).
+- `role="img"` with an `aria-label` that names the provider and the state, e.g. "Claude Code, Running".
+- Assets: `src/assets/mascots/<creature>-<mood>.png` (a horizontal strip of twelve frames; 37 files, about 170 KB), built in `src/ui/Mascot.tsx`, animation CSS in `src/styles.css` (`.mascot-*`).
+- Used in: the agent list of a job (Jobs) and the team list on Home.
+
+#### Props
+```ts
+type Creature = "claude" | "claude-opus" | "claude-sonnet" | "claude-haiku" | "gemini" | "ollama" | "codex" | "strata" | "freellm" | "terminal"
+type MascotAvatarProps = { creature: Creature | null; provider?: string /* logo fallback */; status: Status; label: string /* aria */ }
+function creatureFor(provider: string, model?: string): Creature | null
 ```
 
 ### Meter

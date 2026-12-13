@@ -5,7 +5,7 @@
 // drops its versions (owner, 2026-12-12: no RAM for artifacts nobody is looking at).
 import { useSyncExternalStore } from "react";
 
-export type ArtifactKind = "code" | "diff" | "tree" | "terminal" | "git" | "component" | "browser";
+export type ArtifactKind = "code" | "diff" | "tree" | "terminal" | "git" | "component" | "browser" | "task";
 
 export type ArtifactSpec =
   /** One file in `root`, viewed and edited. */
@@ -13,13 +13,15 @@ export type ArtifactSpec =
   /** Working-tree changes against `base` (default HEAD), or one commit's patch. */
   | { kind: "diff"; root: string; base?: string; path?: string; commit?: string; label?: string }
   | { kind: "tree"; root: string }
-  | { kind: "terminal"; root: string; command?: string }
+  | { kind: "terminal"; root: string }
   | { kind: "git"; root: string }
   /** One React component file rendered in the sandbox (T-066). */
   | { kind: "component"; root: string; path: string; exportName?: string }
   /** The web browser (T-067, T-066): one per app, not tied to a folder (`root` is empty). `startedBy`
    * says who started a dev server it was opened for. `tab` marks a browser the owner opened as an extra one (T-078). */
-  | { kind: "browser"; root: string; url?: string; startedBy?: string; tab?: string };
+  | { kind: "browser"; root: string; url?: string; startedBy?: string; tab?: string }
+  /** A background command's output or a subagent's transcript (T-075): read only, refreshed while it runs. */
+  | { kind: "task"; root: string; taskId: string; chatId: string; title: string; agent: boolean };
 
 export type VersionSource = "opened" | "agent" | "owner" | "refresh";
 
@@ -87,6 +89,8 @@ export function artifactId(spec: ArtifactSpec): string {
     case "browser":
       // The agent's browser is the one without a `tab`; the owner can open more (T-078).
       return spec.tab ? `browser:${spec.tab}` : "browser";
+    case "task":
+      return `task:${spec.chatId}:${spec.taskId}`;
     default:
       return `${spec.kind}:${root}`;
   }
@@ -110,6 +114,8 @@ export function artifactTitle(spec: ArtifactSpec): string {
       return baseName(spec.path);
     case "browser":
       return "Browser";
+    case "task":
+      return spec.title;
   }
 }
 
@@ -148,15 +154,25 @@ export function openArtifact(spec: ArtifactSpec, openedBy: "agent" | "owner" = "
   return id;
 }
 
+const closeHooks = new Set<(id: string) => void>();
+
+/** Calls `fn` with the id of every artifact whose tab is closed (the terminal ends its shell). */
+export function onArtifactClosed(fn: (id: string) => void) {
+  closeHooks.add(fn);
+  return () => closeHooks.delete(fn);
+}
+
 export function closeArtifact(id: string) {
   const i = state.open.findIndex((a) => a.id === id);
   if (i < 0) return;
+  closeHooks.forEach((h) => h(id));
   const open = state.open.filter((a) => a.id !== id);
   const activeId = state.activeId === id ? (open[Math.min(i, open.length - 1)]?.id ?? null) : state.activeId;
   set({ ...state, open, activeId, fullscreen: open.length ? state.fullscreen : false });
 }
 
 export function closeAllArtifacts() {
+  state.open.forEach((a) => closeHooks.forEach((h) => h(a.id)));
   set({ ...state, open: [], activeId: null, fullscreen: false });
 }
 
@@ -197,7 +213,7 @@ export function notifyFilesChanged(root: string, paths: string[] | null, source:
   const open = state.open.map((a) => {
     if (!sameRoot(a.spec.root, root) && !isInside(a.spec.root, root)) return a;
     // Terminals and the browser don't reload: the page has its own hot reload.
-    if (a.spec.kind === "terminal" || a.spec.kind === "browser") return a;
+    if (a.spec.kind === "terminal" || a.spec.kind === "browser" || a.spec.kind === "task") return a;
     if (
       a.spec.kind === "code" &&
       paths &&
@@ -308,6 +324,12 @@ export function pushAgentCommand(root: string, command: string) {
   const key = root.replace(/[\\/]+$/, "").toLowerCase();
   const list = [...(agentRuns.get(key) ?? []), { command, at: Date.now() }].slice(-30);
   agentRuns.set(key, list);
+  agentListeners.forEach((l) => l());
+}
+
+/** Empties the list of commands the agent ran in a folder (the terminal's "The agent ran"). */
+export function clearAgentCommands(root: string) {
+  agentRuns.delete(root.replace(/[\\/]+$/, "").toLowerCase());
   agentListeners.forEach((l) => l());
 }
 
