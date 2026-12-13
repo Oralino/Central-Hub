@@ -6,9 +6,10 @@
 - **GitHub Issue:** -
 
 ## Summary
-The chat upgrade is sent in five parts, in this order, each its own pull request on this ticket: 1 settings and controls, 2 reading and approvals, 3 files, 4 composer, 5 charts. This is part 2 of 5 and holds parts 1 to 2. What each part is: 
+The chat upgrade is sent in five parts, in this order, each its own pull request on this ticket: 1 settings and controls, 2 reading and approvals, 3 files, 4 composer, 5 charts. This is part 3 of 5 and holds parts 1 to 3. What each part is: 
 1. Settings and controls: Appearance (Themes with the Background under a custom theme, and Text: size, fonts, colour, brightness, spacing, width), the model menu with Claude and Local tabs, the usage chip, the folder menu, and Copy and Run on code blocks.
 2. Reading and approvals: find in chat, chat search, the Quote bar and the image viewer, and permission, plan and question requests as cards in the chat (Accept edits asks about what the CLI would ask).
+3. Files: file cards, file name chips with a menu, a viewer for each file type, wrapping tables, and the back end that decides what may be opened.
 Each section below is the record of one piece of work: what was decided, what changed, what was checked against the real tools, and screenshots in `shots/T-089/`. Mockups (approved) are in `brain/design/mockups/`.
 
 ## Reading and finding
@@ -36,6 +37,48 @@ Part of the chat upgrade: find in chat, question cards, chat search, quote and i
 - Not tested: the card inside the packaged app against a live Hub run, and Ctrl+K over a real chat history (only unit tests and the mock).
 
 - QA find (installed app, Plan mode): the plan approval card never appeared because the narrowed `--tools` list also lacked `ExitPlanMode` (the CLI offers it only with a permission prompt tool). `allow_question_tool` now adds `ExitPlanMode` as well as `AskUserQuestion` whenever the approval tool is armed (checked with the real CLI: without it the agent says the tool is not available, with it the call is made).
+
+## Files and formatting (file cards, file viewer, tables, charts)
+### Summary
+Part of the chat upgrade. A reply from any model that names a file shows a card instead of a raw path; the card opens a viewer in the side panel for the file's type; tables in replies wrap, align and scroll inside their own frame; a fenced chart block draws a bar, line or pie chart. Mockup: `brain/design/mockups/chat-rendering-proposal.html` scenes 1 to 4 (shots in `mockups/shots-chat-rendering/`).
+
+### Decision
+- **Paths are found in the reply text, not in the model's output format**, so every provider works. `src/files/paths.ts` handles backticks, links, bare paths, Windows and POSIX, `file://`, `file.ts:12`, `:12:5`, `#L12`; URLs, versions and fenced code are not paths. A line that is only a path becomes a card in place; other paths in a sentence are listed as cards after the text (existing files, plus dashed cards for backticked or linked ones that are gone), at most 8.
+- **The back end decides what may be opened** (`src-tauri/src/files/`): only files inside the chat's folder; `..`, symlinks out, `.git`, `.env*`, keys, credentials, `.ssh` refused with a plain reason. Files outside the folder get a dashed card, no viewer (the existing artifact commands are folder-bound too). Read-only: no write command was added.
+- **Media streams through the asset protocol**: `file_serve` adds exactly one checked file to the asset scope at runtime; the page never receives base64 of a big file. The CSP got `frame-src http://asset.localhost asset:` for the PDF viewer.
+- **New `file` artifact kind** (tab in the existing panel). Text and code keep opening in the existing code (editor) artifact unless the file is over 1.5 MB, which the editor refuses; those open in the file viewer, which reads the first 2 MB and says so.
+- **One added Rust dependency: `zip`** (deflate only), already in `Cargo.lock` through the updater, so no new crate is built. It lists archives and reads docx, pptx and xlsx. **One added npm dependency: `yaml`** (no dependencies, loaded only when a YAML file opens) because there is no YAML parser in the app; TOML goes through the `toml` crate already in the app; JSON uses the browser.
+- **Charts are hand-drawn SVG** (about 250 lines), no chart library. Marks are greys from tokens (colour only means state); a pie is listed beside the ring so no label can overlap.
+- **Tests run with Node's built-in runner** (`npm test`, `tests/files/`, added to CI): there was no JS test runner and none was added. They cover the pure code (paths, tables, charts). Rust tests cover the commands.
+- **Hub-started models get a file-path hint**: `FILES_NUDGE` is appended to every hub chat's Claude Code system prompt with the task nudge (`providers/claude_cli.rs`, `add_chat_tools`), also when the task tools are unavailable. It asks for relative paths in backticks, `path:line` for lines, no links. Antigravity (`agy`) chats are not started with a system prompt by the hub, so they get the cards but not the hint.
+- Rejected: parsing structured tool results for files (only Claude Code has them); a chart library (size); table-to-chart toggle on ordinary tables (not built, see Verification).
+
+### Changes
+- Rust: `src-tauri/src/files/{mod,docs,tests}.rs`, `lib.rs` (8 commands), `Cargo.toml` (zip), `providers/claude_cli.rs` (path hint), `tauri.conf.json` (frame-src).
+- Pure TS: `src/files/{paths,tables,charts,svgImage}.ts`, tests in `tests/files/`.
+- UI kit: `src/ui/{FileCard,TableFrame,Chart}.tsx` (documented in COMPONENTS.md).
+- Chat: `src/files/{ReplyFiles,MarkdownBlocks,folderContext,open}.tsx`, small edits in `ChatView.tsx` (Reply, message column wrapper) and `ui/Markdown.tsx` (table, tr, th, td, pre).
+- Viewer: `src/artifacts/FileArtifact.tsx`, `src/files/viewers/{common,media,data}.tsx`, `store.ts`, `kinds.ts`, `ArtifactPanel.tsx`.
+- Dev mock: `src/files/{devMock,devMockReplies}.ts`, 2 lines in `src/chats/devMock.ts`.
+
+### Verification
+Screenshots in `brain/work/tickets/shots/T-089/` (dev mock, port 5203).
+
+#### 1. File cards
+`a-file-cards.png`, `a-file-cards-2.png`: cards for ts, png, pdf, csv, xlsx, json, toml, yaml, html, wav, docx, zip, log, bin; dashed cards for a missing file and for `.env` (secret). Windows path and README link in the text list their cards after it.
+
+#### 2. File viewer
+`e-image`, `e-csv`, `e-json`, `e-markdown`, `f-html`, `f-pdf`, `f-audio`, `f-xlsx`, `f-docx`, `f-zip`, `f-binary`, `f-toml`, `f-yaml`. The browser mock serves sample data; see the report for which types were tried with real files by `cargo test` (zip, docx, pptx, xlsx built in the tests; text cut at a multi-byte character; binary flag).
+
+#### 3. Tables
+`c-tables.png`: long words, a Windows path, an empty cell, right-aligned counts, and a 12-column table scrolling inside its frame. Copy table and Download CSV buttons. `tests/files/tables.test.ts`: quoting, CRLF, BOM, empty cells, ragged rows, 60 columns, long words and paths, numeric column detection.
+
+#### Checks
+See the report: typecheck, lint, format:check, build, `npm test`, cargo fmt, clippy, test.
+
+#### Not built / not verified
+- Table-to-chart on ordinary Markdown tables is not built (only fenced chart blocks).
+- Not run in the packaged app: the viewers were exercised in the browser with a mock back end; the Rust commands were exercised by unit tests only. PDF display in WebView2, asset-protocol streaming of audio and video, Reveal in folder and Open need a try in the installed app.
 
 ## Controls and settings (model menu, usage chip, text settings)
 ### Summary
@@ -113,6 +156,15 @@ New: `src/approvals/ApprovalCards.tsx`. Changed: `ApprovalDialog.tsx` (exports i
 Frontend checks and `npm test`; `cargo fmt --check`, `clippy`, `cargo test` (557 passed). Card shots from the dev mock.
 
 
+### Missing files get no card (after use)
+A path in a reply whose file is not on disk (moved, deleted, or a name used in passing) stays plain text. Cards remain for files that exist, folders, and files the hub refuses to open (secrets, unreadable), so the owner sees why.
+
+### Only the files people open get a card in prose (after use)
+A file named in the middle of a sentence becomes a card only when it is a kind people open to look at (PDF, picture, spreadsheet or table, Office document, audio, video, HTML, archive, Markdown). A source or config file named in an explanation stays text. A path alone on a line, as in a list of what changed, is a card for any file that exists.
+
+### File names in a sentence are chips with a menu (after use)
+A file name in inline code stays the shaded code chip but is a button: its menu has Open (when the file exists), Show in folder and Copy path. Whether the file exists is asked only when the menu opens.
+
 ### Background under the custom theme (after use)
 Appearance has two pages, Themes and Text. A custom theme's picture, GIF or video settings sit under its name and colours when the theme is edited, instead of a page of their own.
 
@@ -129,3 +181,5 @@ Dark theme, from the browser preview with sample data.
 - Part 2: `shots/T-089/approval-file.png`, A file edit with its changes
 - Part 2: `shots/T-089/approval-note-and-queue.png`, The note box, with a second request waiting
 - Part 2: `shots/T-089/approval-plan.png`, A plan
+- Part 3: `shots/T-089/chip-menu-existing.png`, A file name that exists
+- Part 3: `shots/T-089/chip-menu-missing.png`, A file name that is not in the folder

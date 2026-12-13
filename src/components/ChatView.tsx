@@ -68,8 +68,9 @@ import { AgentEdits, ArtifactsMenu } from "../artifacts/ChatArtifacts";
 import { WorkedLine, WorkingIndicator } from "./ActivityTrail";
 import { adoptQuestions, dismissTimedOut, forgetUnscopedQuestions, useApprovals } from "../approvals/store";
 import { actionNoun, clock, shortAction } from "../approvals/describe";
-import { FolderColumn } from "../files/folderContext";
+import { FolderColumn, useChatFolder } from "../files/folderContext";
 import { StreamingReply } from "../files/MarkdownBlocks";
+import { ReplyWithFiles } from "../files/ReplyFiles";
 import { formatTokens } from "../lib/format";
 import { formatAge, toTimestampMs } from "../lib/time";
 import {
@@ -79,7 +80,6 @@ import {
   Dialog,
   FindBar,
   Icon,
-  Markdown,
   Menu,
   MenuButton,
   MenuItem,
@@ -1456,9 +1456,10 @@ function UserBubble({ text }: { text: string }) {
 
 /** An agent's reply, rendered as Markdown (T-026) in the serif voice. */
 function Reply({ text, live = false }: { text: string; live?: boolean }) {
+  const root = useChatFolder();
   return (
     <StreamingReply.Provider value={live}>
-      <Markdown text={text} className="hub-leading font-voice text-[16px] text-text" />
+      <ReplyWithFiles text={text} root={root} className="hub-leading font-voice text-[16px] text-text" />
     </StreamingReply.Provider>
   );
 }

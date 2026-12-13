@@ -6,11 +6,13 @@
 import { useSyncExternalStore } from "react";
 
 export type ArtifactKind =
-  "code" | "diff" | "tree" | "terminal" | "git" | "component" | "browser" | "task" | "agentlog";
+  "code" | "file" | "diff" | "tree" | "terminal" | "git" | "component" | "browser" | "task" | "agentlog";
 
 export type ArtifactSpec =
   /** One file in `root`, viewed and edited. */
   | { kind: "code"; root: string; path: string; line?: number }
+  /** One file of any type in `root`, in the read-only file viewer (T-089). */
+  | { kind: "file"; root: string; path: string }
   /** Working-tree changes against `base` (default HEAD), or one commit's patch. */
   | { kind: "diff"; root: string; base?: string; path?: string; commit?: string; label?: string }
   | { kind: "tree"; root: string }
@@ -89,6 +91,8 @@ export function artifactId(spec: ArtifactSpec): string {
       return `diff:${root}:${spec.commit ?? spec.base ?? "HEAD"}:${spec.path ?? ""}`;
     case "component":
       return `component:${root}:${spec.path}`;
+    case "file":
+      return `file:${root}:${spec.path.toLowerCase()}`;
     case "browser":
       // The agent's browser is the one without a `tab`; the owner can open more (T-078).
       return spec.tab ? `browser:${spec.tab}` : "browser";
@@ -104,6 +108,7 @@ export function artifactId(spec: ArtifactSpec): string {
 export function artifactTitle(spec: ArtifactSpec): string {
   switch (spec.kind) {
     case "code":
+    case "file":
       return baseName(spec.path);
     case "diff":
       if (spec.label) return spec.label;
@@ -222,7 +227,7 @@ export function notifyFilesChanged(root: string, paths: string[] | null, source:
     if (a.spec.kind === "terminal" || a.spec.kind === "browser" || a.spec.kind === "task" || a.spec.kind === "agentlog")
       return a;
     if (
-      a.spec.kind === "code" &&
+      (a.spec.kind === "code" || a.spec.kind === "file") &&
       paths &&
       !paths.some((p) => samePath(p, a.spec.root, (a.spec as { path: string }).path))
     )

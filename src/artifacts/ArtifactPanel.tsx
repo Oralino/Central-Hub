@@ -36,6 +36,7 @@ export interface BodyProps {
 
 const BODIES: Record<ArtifactKind, ComponentType<BodyProps>> = {
   code: lazy(() => import("./CodeArtifact")),
+  file: lazy(() => import("./FileArtifact")),
   diff: lazy(() => import("./DiffArtifact")),
   tree: lazy(() => import("./TreeArtifact")),
   terminal: lazy(() => import("./TerminalArtifact")),

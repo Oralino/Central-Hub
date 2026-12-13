@@ -1,20 +1,121 @@
-// The fenced code blocks of a Markdown reply (T-089), plugged into ui/Markdown.tsx: a code box with
-// the language, Copy, and Run for shell code inside a chat folder.
+// The table and code blocks of a Markdown reply (T-089), plugged into ui/Markdown.tsx. A table
+// is drawn in a TableFrame (wrapping cells, right-aligned numbers, sticky header, sideways scroll
+// inside its frame, Copy table and Download CSV).
 import {
   Children,
+  cloneElement,
   createContext,
   isValidElement,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
+  type ComponentPropsWithoutRef,
+  type ReactElement,
   type ReactNode,
 } from "react";
 import { Button } from "../ui/Button";
 import { Menu, useMenuClose } from "../ui/Menu";
-import { useToast } from "../ui/Toast";
 import { useChatFolder } from "./folderContext";
 import { hasHiddenChars, SHELL_LANGS } from "./runnable";
+import { TableFrame, Td as UiTd, Th as UiTh } from "../ui/TableFrame";
+import { useToast } from "../ui/Toast";
+import { api } from "../artifacts/client";
+import { columnCount, csvFileName, numericColumns, toCsv, toTsv } from "./tables";
+
+interface HastNode {
+  type: string;
+  tagName?: string;
+  value?: string;
+  children?: HastNode[];
+}
+
+const hastText = (n: HastNode): string =>
+  n.type === "text" ? (n.value ?? "") : (n.children ?? []).map(hastText).join("");
+
+/** Header row and body rows of a react-markdown table node, as plain text. */
+export function tableRows(node: HastNode | undefined): { header: string[]; body: string[][] } {
+  const header: string[] = [];
+  const body: string[][] = [];
+  const rowsOf = (section: HastNode) =>
+    (section.children ?? [])
+      .filter((r) => r.tagName === "tr")
+      .map((r) =>
+        (r.children ?? []).filter((c) => c.tagName === "th" || c.tagName === "td").map((c) => hastText(c).trim()),
+      );
+  for (const section of node?.children ?? []) {
+    if (section.tagName === "thead") rowsOf(section).forEach((r, i) => (i === 0 ? header.push(...r) : body.push(r)));
+    else if (section.tagName === "tbody") body.push(...rowsOf(section));
+  }
+  return { header, body };
+}
+
+const NumericCols = createContext<boolean[]>([]);
+
+export function TableBlock({ node, children }: { node?: HastNode; children?: ReactNode }) {
+  const toast = useToast();
+  const { header, body } = useMemo(() => tableRows(node), [node]);
+  const cols = Math.max(header.length, columnCount(body));
+  const numeric = useMemo(() => numericColumns(body, cols), [body, cols]);
+  const all = [header, ...body];
+  return (
+    <NumericCols.Provider value={numeric}>
+      <TableFrame
+        onCopy={async () => {
+          try {
+            await navigator.clipboard.writeText(toTsv(all));
+            toast.show({ tone: "success", message: "Table copied" });
+          } catch {
+            toast.show({ tone: "danger", message: "Couldn't copy: Windows didn't allow the clipboard write." });
+          }
+        }}
+        onDownload={async () => {
+          try {
+            const saved = await api.download(
+              csvFileName(header[0] ? `table-${header.join("-")}` : undefined),
+              toCsv(all),
+            );
+            if (saved) toast.show({ tone: "success", message: "Saved the table as CSV" });
+          } catch (e) {
+            toast.show({ tone: "danger", message: `Couldn't save the file: ${String(e)}` });
+          }
+        }}
+      >
+        {children}
+      </TableFrame>
+    </NumericCols.Provider>
+  );
+}
+
+/** Tells each cell of the row which column it is in, for right-aligning numbers. */
+export function TableRow({ children }: { children?: ReactNode }) {
+  let i = 0;
+  return (
+    <tr>
+      {Children.map(children, (c) =>
+        isValidElement(c) ? cloneElement(c as ReactElement<{ colIndex?: number }>, { colIndex: i++ }) : c,
+      )}
+    </tr>
+  );
+}
+
+type CellProps<T extends "th" | "td"> = ComponentPropsWithoutRef<T> & { colIndex?: number; node?: unknown };
+
+function useNumeric(colIndex: number | undefined, style: React.CSSProperties | undefined) {
+  const cols = useContext(NumericCols);
+  return style?.textAlign === "right" || (colIndex !== undefined && cols[colIndex] === true);
+}
+
+export function MdTh({ colIndex, style, children }: CellProps<"th">) {
+  const numeric = useNumeric(colIndex, style);
+  return <UiTh numeric={numeric}>{children}</UiTh>;
+}
+
+export function MdTd({ colIndex, style, children }: CellProps<"td">) {
+  const numeric = useNumeric(colIndex, style);
+  return <UiTd numeric={numeric}>{children}</UiTd>;
+}
 
 /** True while a reply is still arriving: its code may be half written, so Run stays hidden. */
 export const StreamingReply = createContext(false);

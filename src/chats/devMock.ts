@@ -28,6 +28,7 @@ import type {
   Transcript,
 } from "./api";
 import { chatKey, withVia } from "./api";
+import { FILES_DEMO_MESSAGES } from "../files/devMockReplies";
 import { readingFolders, readingMessages } from "./devMockReading";
 
 const pause = <T>(v: T, ms = 120) => new Promise<T>((r) => setTimeout(() => r(v), ms));
@@ -257,6 +258,7 @@ function defaultStateFor(tool: ChatTool, id: string, title: string): MockChatSta
               modelLabel: "Opus 5.5",
               text: "**Cause:** the CLI writes `Five Hour` spelled out. It returns:\n\n```\nGemini Models   Five Hour Limit Remaining  100%\nClaude and GPT  Weekly Limit Remaining     50%\n```\n\n- Folders, then tools, then chats.\n- Reset times show in [local time](https://example.com).\n\n| Pool | 5-hour |\n|---|---|\n| Gemini | 100% |",
             },
+            ...FILES_DEMO_MESSAGES,
           ]
         : [
             { role: "user", text: "Run final QA checks on the branch." },

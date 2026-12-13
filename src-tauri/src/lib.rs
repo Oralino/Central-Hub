@@ -9,6 +9,7 @@ pub mod browser;
 pub mod chats;
 pub mod claude_web;
 pub mod extensions;
+pub mod files;
 pub mod harness;
 mod memory;
 pub mod orchestrator;
@@ -172,6 +173,14 @@ pub fn run() {
             artifacts::artifact_open_external,
             artifacts::repo::artifact_repo_url,
             artifacts::repo::artifact_open_repo,
+            files::file_probe,
+            files::file_read_text,
+            files::file_serve,
+            files::file_archive_list,
+            files::file_doc_text,
+            files::file_sheet,
+            files::file_toml_json,
+            files::file_reveal,
             terminal::terminal_open,
             terminal::terminal_write,
             terminal::terminal_resize,

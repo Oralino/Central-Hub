@@ -9,7 +9,7 @@ The catalogue of Central Hub's base components (v2 "Telemetry", T-021). **Build 
 ## Index
 - **Actions:** [Button](#button), [Segmented](#segmented), [Chip](#chip)
 - **Inputs:** [Field](#field), [Toggle](#toggle), [Slider](#slider), [Menu](#menu), [MenuFlyout](#menuflyout), [Composer](#composer)
-- **Layout:** [SectionHeader](#sectionheader), [StatCard](#statcard), [DataTable](#datatable), [JobCard](#jobcard), [NavItem](#navitem), [Disclosure](#disclosure), [LedgerRow](#ledgerrow)
+- **Layout:** [SectionHeader](#sectionheader), [StatCard](#statcard), [DataTable](#datatable), [JobCard](#jobcard), [NavItem](#navitem), [Disclosure](#disclosure), [LedgerRow](#ledgerrow), [FileCard](#filecard), [TableFrame](#tableframe)
 - **Status:** [Badge](#badge), [StatusDot](#statusdot), [ProviderMark](#providermark), [MascotAvatar](#mascotavatar), [Meter](#meter)
 - **Feedback:** [Dialog](#dialog), [Toast](#toast), [Callout](#callout), [Tooltip](#tooltip), [EmptyState](#emptystate), [Message](#message), [Markdown](#markdown), [Thought](#thought), [FindBar](#findbar), [Palette](#palette), [QuestionCard](#questioncard), [SelectionBar](#selectionbar), [ImageViewer](#imageviewer)
 - **Charts:** [Sparkline](#sparkline), [TokenBars](#tokenbars), [Heatmap](#heatmap), [Timeline](#timeline), [QuotaRing](#quotaring), [UsageDial](#usagedial)
@@ -300,6 +300,30 @@ One headline number with its label, change and trend; the home screen's top row 
 #### Props
 ```ts
 type StatCardProps = { label: string; icon?: IconName; value: string; delta?: DeltaProps; sub?: string; trend?: number[] }
+```
+
+### FileCard
+
+`src/ui/FileCard.tsx` (T-089, mockup `mockups/chat-rendering-proposal.html` scene 1, shot `mockups/shots-chat-rendering/a.png`). One file a reply mentions: a 32px tile with the type in two to four mono letters, the name in `--text` 14px, one muted 12px line (folder, size, line number) and the action on the right ("Open" for code and text, "View" for the rest, "Find" for a missing file).
+
+- Full-width up to 36rem, 1px `--line` border, `--surface-card`; hover lifts to `--surface-raised`. The whole card is the button.
+- A file the hub refuses to open (a secret file, or one it can't read) is a dashed card with a `?` tile in `--warning` and the reason in plain words where the detail line goes. It has no action unless the file is only missing ("Find" opens the folder's file list).
+- Cards are made by `src/files/ReplyFiles.tsx`: lines that hold only a path become cards in place; other paths in the text are listed after it.
+
+```ts
+type FileCardProps = { name: string; detail: ReactNode; tile: string; action?: string; missing?: boolean; onClick?: () => void; title?: string }
+```
+
+### TableFrame
+
+`src/ui/TableFrame.tsx` (T-089, scene 3, `c.png`). The one look of a data table in a reply or in the file viewer: `TableFrame` with `Th` and `Td` cells.
+
+- Cells wrap long text, long words and Windows paths inside the cell (`overflow-wrap: anywhere`), 96px minimum and 320px maximum column width; numbers right-aligned with tabular figures; the header row sticks while the rows scroll (frame stops at 24rem unless `tall`); a table wider than the chat scrolls sideways inside its own frame.
+- Optional "Copy table" (tab-separated, pastes into a spreadsheet) and "Download CSV" buttons above the frame.
+- `src/files/MarkdownBlocks.tsx` plugs it into `Markdown` and decides numeric columns (every filled body cell is a number).
+
+```ts
+type TableFrameProps = { children: ReactNode; onCopy?: () => void; onDownload?: () => void; className?: string; tall?: boolean }
 ```
 
 ### DataTable
