@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en" class="dark"><head><meta charset="utf-8"><title>Central Hub: model menu (mockup, proposal)</title>
+<link rel="stylesheet" href="../brand/tokens.css">
+<style>
+@font-face{font-family:"Geist Variable";src:url("../../../node_modules/@fontsource-variable/geist/files/geist-latin-wght-normal.woff2") format("woff2");font-weight:100 900}
+:root{--font-sans:"Geist Variable",Geist,"Segoe UI",system-ui,sans-serif;--font-mono:"Geist Mono",Consolas,monospace}
+*{box-sizing:border-box;margin:0}
+body{background:#050505;color:var(--text);font:400 13px/20px var(--font-sans);padding:24px}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;text-align:left}
+svg{fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0}
+h1{font:600 15px var(--font-sans);max-width:1320px;margin:0 auto 4px}
+.lede{max-width:1320px;margin:0 auto 18px;color:var(--text-secondary);font-size:12px}
+.scenes{display:grid;grid-template-columns:repeat(3,424px);gap:28px;justify-content:center;align-items:start}
+.cap{color:var(--text-secondary);font-size:12px;margin-bottom:8px;min-height:36px}.cap b{color:var(--text);font-weight:500}
+.stage{background:var(--bg);border:1px solid var(--line);border-radius:14px;padding:12px}
+.trig{display:flex;justify-content:flex-end;margin-bottom:6px}
+.trig span{height:34px;padding:0 10px;border-radius:10px;display:inline-flex;align-items:center;gap:7px;color:var(--text-secondary);font-size:13px;font-weight:500;background:var(--surface-raised)}
+.menu{width:400px;background:var(--surface-overlay);border:1px solid var(--line-strong);border-radius:16px;padding:6px;box-shadow:var(--shadow-overlay)}
+/* segmented */
+.seg{display:flex;background:var(--surface-sunk);border:1px solid var(--line);border-radius:999px;padding:2px;margin:0 0 6px}
+.seg button{flex:1;text-align:center;height:28px;border-radius:999px;font-weight:500;color:var(--text-secondary)}
+.seg button.on{background:var(--surface-raised);color:var(--text);box-shadow:inset 0 0 0 1px var(--line-strong)}
+/* provider group (accordion) */
+.grp{border-radius:10px}
+.gh{display:flex;align-items:center;gap:10px;width:100%;padding:8px;border-radius:10px}
+.gh:hover{background:var(--surface-raised)}
+.gh .mk{width:22px;height:22px;border-radius:6px;display:grid;place-items:center;font:600 11px var(--font-sans);color:#000;flex-shrink:0}
+.gh .t{flex:1;min-width:0}.gh .t b{display:block;font-weight:500;font-size:13px}.gh .t i{display:block;font-style:normal;font-size:12px;color:var(--text-muted)}
+.gh .n{font-size:12px;color:var(--text-muted)}
+.gh .ch{width:12px;height:12px;color:var(--text-muted);transition:transform .15s}
+.grp.open .ch{transform:rotate(90deg)}
+.grp.open>.gh{background:var(--surface-raised)}
+.gh.off{opacity:.55;cursor:default}.gh.off:hover{background:none}
+.gh .act{font-size:12px;color:var(--text-secondary);text-decoration:underline;text-underline-offset:2px}
+.body{margin:2px 0 4px 21px;padding-left:10px;border-left:1px solid var(--line)}
+.mi{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:8px}
+.mi:hover{background:var(--surface-raised)}
+.mi .t{flex:1;min-width:0}.mi b{display:block;font-weight:500;font-size:13px}.mi i{display:block;font-style:normal;font-size:12px;color:var(--text-muted)}
+.mi .ck{width:14px;height:14px;color:var(--text-secondary)}
+.mi .h{font-size:12px;color:var(--text-muted)}
+.mi.hov{background:var(--surface-raised)}
+/* options */
+.opts{border-top:1px solid var(--line);margin-top:4px;padding-top:2px}
+.ot{padding:8px 8px 4px;font-size:11px;color:var(--text-muted)}
+.or{display:flex;align-items:center;gap:8px;padding:5px 8px}
+.or .l{width:120px;font-weight:500;flex-shrink:0}.or .c{flex:1;display:flex;flex-wrap:wrap;gap:4px;justify-content:flex-end}
+.chip{height:24px;padding:0 9px;border-radius:999px;border:1px solid var(--line-strong);font-size:12px;color:var(--text-secondary);display:inline-flex;align-items:center}
+.chip.on{background:var(--surface-raised);color:var(--text);border-color:var(--text-muted)}
+.tog{width:30px;height:18px;border-radius:999px;background:var(--line-strong);position:relative;flex-shrink:0}.tog::after{content:"";position:absolute;left:2px;top:2px;width:14px;height:14px;border-radius:50%;background:var(--text-muted)}
+.note{padding:2px 8px 8px;font-size:11px;color:var(--text-muted)}
+.search{position:relative;margin:0 0 6px}.search svg{position:absolute;left:11px;top:8px;width:14px;height:14px;color:var(--text-muted)}
+.search div{height:30px;border:1px solid var(--line-strong);border-radius:8px;padding:4px 10px 0 32px;color:var(--text-muted);background:var(--surface-sunk)}
+.scroll{max-height:none}
+.rules{max-width:1320px;margin:22px auto 0;display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+.rules div{border:1px solid var(--line);border-radius:12px;padding:12px 14px;background:var(--surface-card);color:var(--text-secondary);font-size:12px}
+.rules b{display:block;color:var(--text);font-weight:600;font-size:13px;margin-bottom:4px}
+.rules code{font:12px var(--font-mono);color:var(--text)}
+</style></head><body>
+<svg width="0" height="0" style="position:absolute"><defs>
+<symbol id="chev" viewBox="0 0 16 16"><path d="M6 3l5 5-5 5"/></symbol>
+<symbol id="chd" viewBox="0 0 16 16"><path d="M3 6l5 5 5-5"/></symbol>
+<symbol id="ck" viewBox="0 0 16 16"><path d="M3 8.5l3.2 3.2L13 4.8"/></symbol>
+<symbol id="se" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></symbol>
+</defs></svg>
+
+<h1>Model menu: one card, no side panels (proposal)</h1>
+<p class="lede">Two tabs, <b>Model</b> and <b>Local</b>. Providers stack inside the card and open in place, one at a time. Hover only highlights; a click, Enter or the arrow keys open a provider. The card never changes width or position.</p>
+
+<div class="scenes">
+
+<!-- Scene 1: Model tab, Claude open -->
+<section>
+<p class="cap"><b>1. Model tab.</b> The provider holding the current model starts open. Options for that model sit under it.</p>
+<div class="stage"><div class="trig"><span>Opus 4.5 · High <svg width="12" height="12"><use href="#chd"/></svg></span></div>
+<div class="menu">
+  <div class="seg"><button class="on">Model</button><button>Local</button></div>
+
+  <div class="grp open">
+    <button class="gh"><span class="mk" style="background:var(--provider-claude)">C</span><span class="t"><b>Claude Code</b><i>5 models · your Claude plan</i></span><svg class="ch"><use href="#chev"/></svg></button>
+    <div class="body">
+      <button class="mi" style="width:100%"><span class="t"><b>Fable</b><i>Most capable. Deep research and the hardest problems.</i></span></button>
+      <button class="mi" style="width:100%"><span class="t"><b>Opus</b><i>Hard problems and big refactors.</i></span><svg class="ck"><use href="#ck"/></svg></button>
+      <button class="mi" style="width:100%"><span class="t"><b>Sonnet</b><i>Everyday work. Fast and capable.</i></span></button>
+      <button class="mi" style="width:100%"><span class="t"><b>Haiku</b><i>Quick and cheap. Simple jobs.</i></span></button>
+      <button class="mi" style="width:100%"><span class="t"><b>Opus Plan</b><i>Opus plans in Plan mode, Sonnet writes the code.</i></span></button>
+    </div>
+  </div>
+  <div class="grp"><button class="gh"><span class="mk" style="background:var(--provider-antigravity)">A</span><span class="t"><b>Antigravity</b><i>Gemini and others · Google plan</i></span><span class="n">5 models</span><svg class="ch"><use href="#chev"/></svg></button></div>
+  <div class="grp"><button class="gh off"><span class="mk" style="background:var(--provider-codex)">X</span><span class="t"><b>Codex</b><i>Not installed</i></span><span class="act">Set up</span></button></div>
+
+  <div class="opts">
+    <p class="ot">Options for Opus</p>
+    <div class="or"><span class="l" style="width:auto;flex:1">Fast mode <span style="color:var(--text-muted);font-weight:400">· faster, higher cost</span></span><span class="tog"></span></div>
+    <div class="or"><span class="l">Effort</span><span class="c"><span class="chip">Low</span><span class="chip">Medium</span><span class="chip on">High</span><span class="chip">Max</span></span></div>
+  </div>
+</div></div></section>
+
+<!-- Scene 2: Model tab, Antigravity open (Claude closed) -->
+<section>
+<p class="cap"><b>2. Opening another provider</b> closes the first. Models never move sideways, the list just grows or shrinks downward.</p>
+<div class="stage"><div class="trig"><span>Opus 4.5 · High <svg width="12" height="12"><use href="#chd"/></svg></span></div>
+<div class="menu">
+  <div class="seg"><button class="on">Model</button><button>Local</button></div>
+
+  <div class="grp"><button class="gh"><span class="mk" style="background:var(--provider-claude)">C</span><span class="t"><b>Claude Code</b><i>5 models · your Claude plan</i></span><span class="n">current</span><svg class="ch"><use href="#chev"/></svg></button></div>
+  <div class="grp open">
+    <button class="gh"><span class="mk" style="background:var(--provider-antigravity)">A</span><span class="t"><b>Antigravity</b><i>Gemini and others · Google plan</i></span><svg class="ch"><use href="#chev"/></svg></button>
+    <div class="body">
+      <button class="mi hov" style="width:100%"><span class="t"><b>Gemini 3 Pro (High)</b></span></button>
+      <button class="mi" style="width:100%"><span class="t"><b>Gemini 3 Pro (Low)</b></span></button>
+      <button class="mi" style="width:100%"><span class="t"><b>Gemini 3 Flash</b></span></button>
+      <button class="mi" style="width:100%"><span class="t"><b>Claude Sonnet 4.5</b></span></button>
+      <button class="mi" style="width:100%"><span class="t"><b>GPT-OSS 120B</b></span></button>
+    </div>
+  </div>
+  <div class="grp"><button class="gh off"><span class="mk" style="background:var(--provider-codex)">X</span><span class="t"><b>Codex</b><i>Not installed</i></span><span class="act">Set up</span></button></div>
+</div></div></section>
+
+<!-- Scene 3: Local tab, Ollama open -->
+<section>
+<p class="cap"><b>3. Local tab.</b> Same pattern: Ollama opens in place instead of a second card. Providers that are off keep their action.</p>
+<div class="stage"><div class="trig"><span>qwen3 27b · Ollama <svg width="12" height="12"><use href="#chd"/></svg></span></div>
+<div class="menu">
+  <div class="seg"><button>Model</button><button class="on">Local</button></div>
+  <div class="search"><svg><use href="#se"/></svg><div>Search all models</div></div>
+
+  <div class="grp open">
+    <button class="gh"><span class="mk" style="background:var(--provider-ollama)">O</span><span class="t"><b>Ollama</b><i>running · free, on this PC</i></span><span class="n">4 models</span><svg class="ch"><use href="#chev"/></svg></button>
+    <div class="body">
+      <button class="mi" style="width:100%"><span class="t"><b>llama3.1:8b</b><i>8B · 4.9 GB</i></span></button>
+      <button class="mi" style="width:100%"><span class="t"><b>qwen3 27b</b><i>27B · 11 GB</i></span><svg class="ck"><use href="#ck"/></svg></button>
+      <button class="mi" style="width:100%"><span class="t"><b>gpt-oss:20b</b><i>20B · 13 GB</i></span></button>
+      <button class="mi" style="width:100%"><span class="t"><b>gemma3:12b</b><i>12B · 8.1 GB</i></span></button>
+    </div>
+  </div>
+  <div class="grp"><button class="gh"><span class="mk" style="background:var(--provider-freellm)">F</span><span class="t"><b>FreeLLM</b><i>free · hosted</i></span><span class="n">12 models</span><svg class="ch"><use href="#chev"/></svg></button></div>
+  <div class="grp"><button class="gh off"><span class="mk" style="background:var(--provider-claude)">A</span><span class="t"><b>Anthropic API</b><i>no key saved</i></span><span class="act">Add key</span></button></div>
+  <div class="grp"><button class="gh off"><span class="mk" style="background:var(--provider-codex)">O</span><span class="t"><b>OpenAI API</b><i>no key saved</i></span><span class="act">Add key</span></button></div>
+  <div class="grp"><button class="gh off"><span class="mk" style="background:var(--provider-strata)">S</span><span class="t"><b>Strata</b><i>not available</i></span><span class="act">Check again</span></button></div>
+
+  <div class="opts">
+    <p class="ot">Options for qwen3 27b · Ollama</p>
+    <div class="or"><span class="l">Context window</span><span class="c"><span class="chip on">Model default</span><span class="chip">32k</span><span class="chip">64k</span><span class="chip">96k</span></span></div>
+    <div class="or"><span class="l">Free memory when idle</span><span class="c"><span class="chip on">Model default</span><span class="chip">5 min</span><span class="chip">Now</span></span></div>
+    <p class="note">Needs about 11.0 GB; 14.2 GB free.</p>
+  </div>
+</div></div></section>
+</div>
+
+<div class="rules">
+  <div><b>What changes</b>The top switch is <code>Model | Local</code>. Model holds every hosted coding agent (Claude Code, Antigravity, Codex later), each a collapsible group. Adding a provider is one more group, not a new tab.</div>
+  <div><b>Why it stops the jumping</b>No flyout. Sub-lists open inline, on click, Enter or →, never on hover, so moving the mouse cannot resize or shift the card. Width stays 400 px.</div>
+  <div><b>Long lists and keys</b>Only one group is open at a time. If the card gets taller than the window, the groups scroll while the switch and the options stay pinned. ↑ ↓ move, → opens, ← closes, Esc closes the menu.</div>
+</div>
+</body></html>

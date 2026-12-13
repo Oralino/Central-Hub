@@ -11,13 +11,27 @@ import {
 } from "../chats/modelOptions";
 import { api as systemApi } from "../system/client";
 import type { MemorySnapshot, ModelNeed } from "../system/api";
-import { Button, Chip, Icon, Menu, MenuFlyout, MenuNote, Segmented, Toggle, inputClass, useMenuClose } from "../ui";
+import {
+  Button,
+  Chip,
+  Icon,
+  Menu,
+  MenuNote,
+  ProviderMark,
+  Segmented,
+  Toggle,
+  inputClass,
+  useMenuClose,
+  type Provider,
+} from "../ui";
 import { EFFORT_LABEL, ENGINE_LABEL, fitEffort, sameModelId, type ModelPick } from "./NewChatControls";
 
-// The model button and its menu (T-089, mockup scenes 9 and 9b): a Claude tab and a Local tab on a
-// rounded switch, options for the chosen model under the list. It sits right of the message box, next
-// to Send. Picking a model keeps the menu open so the options under it can be set; Esc or a click
-// outside closes it.
+// The model button and its menu (T-089, brain/design/mockups/model-menu-proposal.html): a Model tab
+// (the hosted coding agents: Claude Code, Antigravity, more later) and a Local tab (Ollama, FreeLLM,
+// API keys, Strata) on a rounded switch. Each provider is a group that opens in place, one at a time,
+// so the card never grows a side panel or changes width. Options for the chosen model sit under the
+// list. It sits right of the message box, next to Send. Picking a model keeps the menu open so the
+// options can be set; Esc or a click outside closes it.
 
 const CLAUDE_BLURB: Record<string, string> = {
   fable: "Most capable. Deep research and the hardest problems.",
@@ -30,8 +44,16 @@ const CLAUDE_BLURB: Record<string, string> = {
 /** The order the Local tab lists providers in. */
 const LOCAL_ORDER: LocalSourceId[] = ["ollama", "freellm", "anthropic", "openai", "strata"];
 const PAID: LocalSourceId[] = ["anthropic", "openai"];
-const FLYOUT_WIDTH = 288;
 const MENU_WIDTH = 400;
+
+/** The logo each local provider shows. */
+const SOURCE_MARK: Record<LocalSourceId, Provider> = {
+  ollama: "ollama",
+  freellm: "freellm",
+  anthropic: "anthropicApi",
+  openai: "openAi",
+  strata: "strata",
+};
 
 export const OPEN_SETTINGS_EVENT = "hub:open-settings";
 
@@ -39,7 +61,8 @@ export const OPEN_SETTINGS_EVENT = "hub:open-settings";
 export const openSettings = (section: string) =>
   window.dispatchEvent(new CustomEvent<string>(OPEN_SETTINGS_EVENT, { detail: section }));
 
-type Flyout = { kind: "source"; id: LocalSourceId } | { kind: "more" };
+/** The group that is open: a hosted agent ("claudeCode", "antigravity") or a local provider id. */
+type GroupId = "claudeCode" | "antigravity" | LocalSourceId;
 
 /** One line of a provider's status, and whether it is usable. */
 function sourceStatus(s: LocalSource): { on: boolean; text: string } {
@@ -91,13 +114,18 @@ function familyOf(catalog: ModelCatalog | null, pick: ModelPick | null): ModelFa
   return list.find((f) => sameModelId(f.id, pick.model)) ?? null;
 }
 
+/** The group that holds the picked model, so the menu opens with it showing. */
+function groupOf(pick: ModelPick | null): GroupId {
+  if (pick?.source) return pick.source;
+  return pick?.tool === "antigravity" ? "antigravity" : "claudeCode";
+}
+
 export function ModelControl(props: ModelControlProps) {
   const { catalog, catalogError, value, triggerLabel, effort, footer, triggerRef } = props;
   const family = familyOf(catalog, value);
   const source = value?.source ? (catalog?.local.find((s) => s.id === value.source) ?? null) : null;
-  const [tab, setTab] = useState<"claude" | "local">(value?.source ? "local" : "claude");
-  const [flyout, setFlyout] = useState<Flyout | null>(null);
-  const [flyAnchor, setFlyAnchor] = useState<HTMLElement | null>(null);
+  const [tab, setTab] = useState<"model" | "local">(value?.source ? "local" : "model");
+  const [open, setOpen] = useState<GroupId | null>(groupOf(value));
   const [query, setQuery] = useState("");
 
   const baseLabel = triggerLabel ?? (family ? family.label : catalog ? "Pick a model" : "Models…");
@@ -107,18 +135,8 @@ export function ModelControl(props: ModelControlProps) {
       ? `${baseLabel} · ${EFFORT_LABEL[effort]}`
       : baseLabel;
 
-  const openFlyout = (f: Flyout | null, el?: HTMLElement) => {
-    // Closing the list while the keyboard is inside it: focus goes back to its row, or Esc and the
-    // arrows would stop reaching the menu.
-    if (!f && flyAnchor) {
-      const active = document.activeElement;
-      if (active instanceof HTMLElement && active.closest('[role="group"]')) {
-        flyAnchor.querySelector<HTMLElement>("button")?.focus();
-      }
-    }
-    setFlyout(f);
-    setFlyAnchor(f ? (el ?? null) : null);
-  };
+  /** Opens a group (closing the one that was open), or closes it when it is the open one. */
+  const toggle = (id: GroupId) => setOpen((cur) => (cur === id ? null : id));
 
   return (
     <Menu
@@ -126,11 +144,9 @@ export function ModelControl(props: ModelControlProps) {
       placement="top-end"
       trapTab
       width={MENU_WIDTH}
-      reserveRight={flyout ? FLYOUT_WIDTH + 6 : 0}
       onOpen={() => {
-        setTab(value?.source ? "local" : "claude");
-        setFlyout(null);
-        setFlyAnchor(null);
+        setTab(value?.source ? "local" : "model");
+        setOpen(groupOf(value));
         setQuery("");
         props.onOpen?.();
       }}
@@ -151,41 +167,29 @@ export function ModelControl(props: ModelControlProps) {
         </Button>
       )}
     >
-      <div className="p-1 pb-1.5">
+      <div className="sticky top-0 z-10 bg-surface-overlay p-1 pb-1.5">
         <Segmented
           fill
           aria-label="Model source"
           value={tab}
-          onChange={(t) => {
-            setTab(t);
-            openFlyout(null);
-          }}
+          onChange={setTab}
           options={[
-            { value: "claude", label: "Claude" },
+            { value: "model", label: "Model" },
             { value: "local", label: "Local" },
           ]}
         />
       </div>
       {!catalog ? (
         <MenuNote>{catalogError ?? "Reading the model list…"}</MenuNote>
-      ) : tab === "claude" ? (
-        <ClaudeTab
-          {...props}
-          catalog={catalog}
-          family={family}
-          flyout={flyout}
-          flyAnchor={flyAnchor}
-          openFlyout={openFlyout}
-        />
+      ) : tab === "model" ? (
+        <ModelTab {...props} catalog={catalog} family={family} open={open} toggle={toggle} />
       ) : (
         <LocalTab
           {...props}
           catalog={catalog}
-          family={family}
           source={source}
-          flyout={flyout}
-          flyAnchor={flyAnchor}
-          openFlyout={openFlyout}
+          open={open}
+          toggle={toggle}
           query={query}
           setQuery={setQuery}
         />
@@ -195,15 +199,93 @@ export function ModelControl(props: ModelControlProps) {
   );
 }
 
-/** Puts the keyboard focus on the first item of the flyout a row just opened. */
-function focusFlyout(row: HTMLElement) {
-  requestAnimationFrame(() =>
-    requestAnimationFrame(() =>
-      row
-        .closest<HTMLElement>('[role="menu"]')
-        ?.querySelector<HTMLElement>('[role="group"] [role^="menuitem"]')
-        ?.focus(),
-    ),
+/**
+ * A provider as a group that opens in place (the mockup's accordion): a header row with the logo, a
+ * line of status and a chevron, and its models indented under it. Hover only highlights; a click,
+ * Enter or ArrowRight opens it, ArrowLeft closes it. Used by both tabs; replaces the old side flyout
+ * that shifted the whole card.
+ */
+function ProviderGroup({
+  provider,
+  title,
+  subtitle,
+  hint,
+  open,
+  disabled,
+  action,
+  onToggle,
+  children,
+}: {
+  provider: Provider;
+  title: string;
+  subtitle?: string;
+  /** Short text before the chevron: a model count, or "current". */
+  hint?: ReactNode;
+  open: boolean;
+  /** A provider that is off: no chevron, no list, the action (Add key) instead. */
+  disabled?: boolean;
+  action?: ReactNode;
+  onToggle: () => void;
+  children?: ReactNode;
+}) {
+  return (
+    <div
+      role="group"
+      aria-label={title}
+      onKeyDown={(e) => {
+        const head = e.currentTarget.querySelector<HTMLElement>("[data-group-head]");
+        const onHead = e.target === head;
+        if (e.key === "ArrowRight" && onHead && !disabled) {
+          e.preventDefault();
+          if (!open) onToggle();
+          else e.currentTarget.querySelector<HTMLElement>('[data-group-body] [role^="menuitem"]')?.focus();
+        } else if (e.key === "ArrowLeft" && open && !disabled) {
+          e.preventDefault();
+          e.stopPropagation();
+          head?.focus();
+          onToggle();
+        }
+      }}
+    >
+      <div
+        className={`flex items-center gap-2.5 rounded-md px-2 py-1.5 ${
+          disabled ? "" : open ? "bg-surface-raised" : "hover:bg-surface-raised"
+        }`}
+      >
+        <button
+          type="button"
+          role="menuitem"
+          data-group-head
+          aria-expanded={disabled ? undefined : open}
+          aria-disabled={disabled || undefined}
+          tabIndex={-1}
+          onClick={() => !disabled && onToggle()}
+          className={`flex min-w-0 flex-1 items-center gap-2.5 rounded-sm text-left outline-none focus-visible:shadow-focus ${
+            disabled ? "cursor-default opacity-60" : ""
+          }`}
+        >
+          <ProviderMark provider={provider} />
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-[13px] font-medium text-text">{title}</span>
+            {subtitle && <span className="block text-[12px] text-text-muted">{subtitle}</span>}
+          </span>
+          {!disabled && hint && <span className="shrink-0 text-[12px] text-text-muted">{hint}</span>}
+          {!disabled && (
+            <Icon
+              name="chev-r"
+              size={12}
+              className={`shrink-0 text-text-muted transition-transform ${open ? "rotate-90" : ""}`}
+            />
+          )}
+        </button>
+        {action}
+      </div>
+      {open && !disabled && (
+        <div data-group-body className="mt-0.5 mb-1 ml-5.5 border-l border-line pl-2.5">
+          {children}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -213,69 +295,30 @@ function ModelRow({
   description,
   hint,
   checked,
-  disabled,
-  chevron,
-  action,
   onSelect,
-  onHover,
-  rowRef,
 }: {
   title: string;
   description?: string;
   hint?: ReactNode;
   checked?: boolean;
-  disabled?: boolean;
-  chevron?: boolean;
-  action?: ReactNode;
-  onSelect?: () => void;
-  onHover?: (el: HTMLElement) => void;
-  rowRef?: (el: HTMLElement | null) => void;
+  onSelect: () => void;
 }) {
   return (
-    <div
-      ref={rowRef}
-      onMouseEnter={(e) => onHover?.(e.currentTarget)}
-      className={`flex items-center gap-2 rounded-md px-2 py-1.5 ${disabled ? "" : "hover:bg-surface-raised"}`}
+    <button
+      type="button"
+      role="menuitemradio"
+      aria-checked={!!checked}
+      tabIndex={-1}
+      onClick={onSelect}
+      className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-text outline-none hover:bg-surface-raised focus-visible:shadow-focus"
     >
-      <button
-        type="button"
-        role={checked === undefined ? "menuitem" : "menuitemradio"}
-        aria-checked={checked}
-        aria-disabled={disabled || undefined}
-        tabIndex={-1}
-        onClick={(e) => {
-          if (disabled) return;
-          // A row that opens a list (a provider, "More models") opens it on click and Enter too, and
-          // moves focus into it: hovering is not the only way in.
-          if (chevron && onHover) {
-            const row = e.currentTarget.parentElement as HTMLElement;
-            onHover(row);
-            focusFlyout(row);
-          } else onSelect?.();
-        }}
-        onKeyDown={(e) => {
-          if (e.key === "ArrowRight" && onHover && chevron) {
-            e.preventDefault();
-            e.stopPropagation();
-            const row = e.currentTarget.parentElement as HTMLElement;
-            onHover(row);
-            focusFlyout(row);
-          }
-        }}
-        className={`flex min-w-0 flex-1 items-center gap-2 rounded-sm text-left outline-none focus-visible:shadow-focus ${
-          disabled ? "cursor-default text-text-muted" : "text-text"
-        }`}
-      >
-        <span className="min-w-0 flex-1">
-          <span className="block truncate text-[13px] font-medium">{title}</span>
-          {description && <span className="block text-[12px] text-text-muted">{description}</span>}
-        </span>
-        {hint && <span className="shrink-0 text-[12px] text-text-muted">{hint}</span>}
-        {checked && <Icon name="check" size={14} className="shrink-0 text-text-secondary" />}
-        {chevron && <Icon name="chev-r" size={12} className="shrink-0 text-text-muted" />}
-      </button>
-      {action}
-    </div>
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-[13px] font-medium">{title}</span>
+        {description && <span className="block text-[12px] text-text-muted">{description}</span>}
+      </span>
+      {hint && <span className="shrink-0 text-[12px] text-text-muted">{hint}</span>}
+      {checked && <Icon name="check" size={14} className="shrink-0 text-text-secondary" />}
+    </button>
   );
 }
 
@@ -283,7 +326,11 @@ function OptionsTitle({ children }: { children: ReactNode }) {
   return <p className="px-2 pt-2 pb-1 text-[11px] text-text-muted">{children}</p>;
 }
 
-function ClaudeTab({
+/** "N models", or "1 model". */
+const countLabel = (n: number) => `${n} ${n === 1 ? "model" : "models"}`;
+
+/** The Model tab: Claude Code and Antigravity groups, then options for the picked model. */
+function ModelTab({
   catalog,
   family,
   value,
@@ -291,44 +338,65 @@ function ClaudeTab({
   effort,
   onEffort,
   onPickModel,
-  flyout,
-  flyAnchor,
-  openFlyout,
+  open,
+  toggle,
 }: ModelControlProps & {
   catalog: ModelCatalog;
   family: ModelFamily | null;
-  flyout: Flyout | null;
-  flyAnchor: HTMLElement | null;
-  openFlyout: (f: Flyout | null, el?: HTMLElement) => void;
+  open: GroupId | null;
+  toggle: (id: GroupId) => void;
 }) {
   const opts = useModelOptions();
   const inClaude = !!value && !value.source && value.tool === "claudeCode";
   const inAgy = !!value && !value.source && value.tool === "antigravity";
   const effortValue = family ? fitEffort(family, effort) : null;
-  if (!catalog.claudeInstalled) return <MenuNote>Claude Code isn't installed.</MenuNote>;
+  const claudeCurrent =
+    !!currentTarget &&
+    !currentTarget.source &&
+    currentTarget.tool === "claudeCode" &&
+    !(inClaude && sameModelId(value.model, currentTarget.model));
   return (
     <>
-      {catalog.claude.map((f) => (
-        <ModelRow
-          key={f.id}
-          title={f.label}
-          description={CLAUDE_BLURB[f.id]}
-          checked={inClaude && sameModelId(value.model, f.id)}
-          hint={
-            currentTarget &&
-            !currentTarget.source &&
-            currentTarget.tool === "claudeCode" &&
-            sameModelId(currentTarget.model, f.id) &&
-            !(inClaude && sameModelId(value?.model ?? "", f.id))
-              ? "current"
-              : undefined
-          }
-          onSelect={() => onPickModel("claudeCode", f)}
-          onHover={() => openFlyout(null)}
-        />
-      ))}
+      <ProviderGroup
+        provider="claudeCode"
+        title="Claude Code"
+        subtitle={catalog.claudeInstalled ? countLabel(catalog.claude.length) : "Claude Code isn't installed."}
+        hint={open !== "claudeCode" && inClaude ? "current" : undefined}
+        open={open === "claudeCode"}
+        disabled={!catalog.claudeInstalled}
+        onToggle={() => toggle("claudeCode")}
+      >
+        {catalog.claude.map((f) => (
+          <ModelRow
+            key={f.id}
+            title={f.label}
+            description={CLAUDE_BLURB[f.id]}
+            checked={inClaude && sameModelId(value.model, f.id)}
+            hint={claudeCurrent && sameModelId(currentTarget.model, f.id) ? "current" : undefined}
+            onSelect={() => onPickModel("claudeCode", f)}
+          />
+        ))}
+      </ProviderGroup>
+      <ProviderGroup
+        provider="antigravity"
+        title="Antigravity"
+        subtitle={catalog.antigravityError ?? countLabel(catalog.antigravity.length)}
+        hint={open !== "antigravity" && inAgy ? "current" : undefined}
+        open={open === "antigravity"}
+        disabled={catalog.antigravity.length === 0}
+        onToggle={() => toggle("antigravity")}
+      >
+        {catalog.antigravity.map((f) => (
+          <ModelRow
+            key={f.id}
+            title={f.label}
+            checked={inAgy && sameModelId(value.model, f.id)}
+            onSelect={() => onPickModel("antigravity", f)}
+          />
+        ))}
+      </ProviderGroup>
       {family && (inClaude || inAgy) && (
-        <>
+        <div className="sticky bottom-0 mt-1 border-t border-line bg-surface-overlay">
           <OptionsTitle>Options for {family.label}</OptionsTitle>
           {inClaude && (
             <div className="flex items-center gap-2 px-2 py-1.5 text-[13px]">
@@ -356,39 +424,13 @@ function ClaudeTab({
               </div>
             </div>
           )}
-        </>
-      )}
-      <div className="mt-1 border-t border-line pt-1">
-        <ModelRow
-          title="More models"
-          description={
-            catalog.antigravityError ? catalog.antigravityError : `${catalog.antigravity.length} through Antigravity`
-          }
-          chevron
-          disabled={catalog.antigravity.length === 0}
-          onSelect={() => {}}
-          onHover={(el) => catalog.antigravity.length > 0 && openFlyout({ kind: "more" }, el)}
-        />
-      </div>
-      {flyout?.kind === "more" && flyAnchor && (
-        <MenuFlyout anchor={flyAnchor} width={FLYOUT_WIDTH} label="More models">
-          <p className="px-2 pt-1.5 pb-1 text-[11px] text-text-muted">
-            Antigravity · {catalog.antigravity.length} models
-          </p>
-          {catalog.antigravity.map((f) => (
-            <ModelRow
-              key={f.id}
-              title={f.label}
-              checked={inAgy && sameModelId(value.model, f.id)}
-              onSelect={() => onPickModel("antigravity", f)}
-            />
-          ))}
-        </MenuFlyout>
+        </div>
       )}
     </>
   );
 }
 
+/** The Local tab: a search box, one group per provider, then options for the picked local model. */
 function LocalTab({
   catalog,
   source,
@@ -398,18 +440,15 @@ function LocalTab({
   onEngine,
   onPickLocal,
   onRecheck,
-  flyout,
-  flyAnchor,
-  openFlyout,
+  open,
+  toggle,
   query,
   setQuery,
 }: ModelControlProps & {
   catalog: ModelCatalog;
-  family: ModelFamily | null;
   source: LocalSource | null;
-  flyout: Flyout | null;
-  flyAnchor: HTMLElement | null;
-  openFlyout: (f: Flyout | null, el?: HTMLElement) => void;
+  open: GroupId | null;
+  toggle: (id: GroupId) => void;
   query: string;
   setQuery: (q: string) => void;
 }) {
@@ -423,7 +462,6 @@ function LocalTab({
   const hits = q
     ? sources.flatMap((s) => s.models.filter((m) => m.label.toLowerCase().includes(q)).map((m) => ({ s, m })))
     : [];
-  const flySource = flyout?.kind === "source" ? (sources.find((s) => s.id === flyout.id) ?? null) : null;
   const isSelected = (s: LocalSource, m: ModelFamily) => value?.source === s.id && sameModelId(value.model, m.id);
   const isCurrent = (s: LocalSource, m: ModelFamily) =>
     currentTarget?.source === s.id && sameModelId(currentTarget.model, m.id);
@@ -434,10 +472,7 @@ function LocalTab({
         <Icon name="search" size={14} className="pointer-events-none absolute top-[9px] left-3.5 text-text-muted" />
         <input
           value={query}
-          onChange={(e) => {
-            setQuery(e.target.value);
-            openFlyout(null);
-          }}
+          onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => e.key === "Escape" && query && (e.stopPropagation(), setQuery(""))}
           placeholder="Search all models"
           aria-label="Search all models"
@@ -462,36 +497,30 @@ function LocalTab({
         sources.map((s) => {
           const st = sourceStatus(s);
           return (
-            <ModelRow
+            <ProviderGroup
               key={s.id}
+              provider={SOURCE_MARK[s.id]}
               title={s.label.replace("FreeLLMAPI", "FreeLLM")}
-              description={st.text}
+              subtitle={st.text}
+              hint={countLabel(s.models.length)}
+              open={open === s.id}
               disabled={!st.on}
-              chevron={st.on}
-              hint={st.on ? `${s.models.length} ${s.models.length === 1 ? "model" : "models"}` : undefined}
-              onSelect={() => {}}
-              onHover={(el) => openFlyout(st.on ? { kind: "source", id: s.id } : null, el)}
+              onToggle={() => toggle(s.id)}
               action={!st.on ? <ProviderAction source={s} close={close} onRecheck={onRecheck} /> : undefined}
-            />
+            >
+              {s.models.map((m) => (
+                <ModelRow
+                  key={m.id}
+                  title={m.label}
+                  description={s.modelDetails?.[m.id]}
+                  checked={isSelected(s, m)}
+                  hint={isCurrent(s, m) && !isSelected(s, m) ? "current" : undefined}
+                  onSelect={() => onPickLocal(s.id, m)}
+                />
+              ))}
+            </ProviderGroup>
           );
         })
-      )}
-      {flySource && flyAnchor && (
-        <MenuFlyout anchor={flyAnchor} width={FLYOUT_WIDTH} label={`${flySource.label} models`}>
-          <p className="px-2 pt-1.5 pb-1 text-[11px] text-text-muted">
-            {flySource.label} · {flySource.models.length} {flySource.models.length === 1 ? "model" : "models"}
-          </p>
-          {flySource.models.map((m) => (
-            <ModelRow
-              key={m.id}
-              title={m.label}
-              description={flySource.modelDetails?.[m.id]}
-              checked={isSelected(flySource, m)}
-              hint={isCurrent(flySource, m) && !isSelected(flySource, m) ? "current" : undefined}
-              onSelect={() => onPickLocal(flySource.id, m)}
-            />
-          ))}
-        </MenuFlyout>
       )}
       {source && value?.source && (
         <LocalOptions source={source} model={value.model} engine={engine} onEngine={onEngine} />
