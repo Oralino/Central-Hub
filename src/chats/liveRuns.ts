@@ -16,6 +16,7 @@ import {
   type LocalSourceId,
   type PermissionMode,
   type BackgroundTask,
+  type Subagent,
   type McpServerStatus,
   type PlanTask,
   type ProviderEvent,
@@ -56,6 +57,8 @@ export interface LiveChat {
   /** Background tasks (commands, subagents) the chat's last run left going (T-055). Empty or
    * undefined when none. */
   backgroundTasks?: BackgroundTask[];
+  /** Subagents the chat's last message spawned, in spawn order, with their progress (T-087). */
+  subagents?: Subagent[];
   /** The run that listed `backgroundTasks`; Stop needs it. */
   backgroundRunId?: string;
   /** The chat's connectors and their state, as its latest run reported them (T-074). Stays
@@ -211,7 +214,13 @@ function adopt(runId: string, oldKey: string, sessionId: string): string {
 function onEvent({ runId, event }: ChatEvent) {
   let key = runToChat.get(runId);
   // These can arrive after the reply, once the run is no longer mapped to its chat.
-  if (!key && (event.kind === "background_tasks" || event.kind === "mcp_servers" || event.kind === "context_usage"))
+  if (
+    !key &&
+    (event.kind === "background_tasks" ||
+      event.kind === "subagent" ||
+      event.kind === "mcp_servers" ||
+      event.kind === "context_usage")
+  )
     key = endedRuns.get(runId);
   if (key && event.kind === "started" && key.startsWith("new:")) key = adopt(runId, key, event.session_id);
   if (event.kind === "started" && pendingSwitches.has(runId)) {
@@ -265,6 +274,28 @@ function onEvent({ runId, event }: ChatEvent) {
       endedRuns.delete(runId);
       if (finishedRuns.delete(runId)) runToChat.delete(runId);
     }
+    return;
+  }
+  if (key && event.kind === "subagent") {
+    const { kind: _kind, ...sub } = event;
+    update(key, (c) => {
+      const list = c.subagents ?? [];
+      const at = list.findIndex((s) => s.id === sub.id);
+      if (at < 0) {
+        // A late "done" for a subagent a newer message already cleared must not come back as a row.
+        if (sub.status !== "spawning" && sub.status !== "running") return c;
+        return { ...c, subagents: [...list, { ...sub, startedMs: sub.startedMs || Date.now() }] };
+      }
+      // An update may not know the start time or the details the first report had.
+      const old = list[at];
+      const merged: Subagent = {
+        ...sub,
+        startedMs: old.startedMs,
+        description: sub.description || old.description,
+        agentType: sub.agentType || old.agentType,
+      };
+      return { ...c, subagents: list.map((s, i) => (i === at ? merged : s)) };
+    });
     return;
   }
   if (key && event.kind === "mcp_servers") {
@@ -379,6 +410,7 @@ export async function sendMessage(chat: ChatRef, prompt: string, mode: Permissio
     // A new message ends the chat's old background tasks (T-055).
     backgroundTasks: undefined,
     backgroundRunId: undefined,
+    subagents: undefined,
     lastPrompt: prompt,
   }));
   try {

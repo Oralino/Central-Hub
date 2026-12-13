@@ -304,6 +304,7 @@ fn start_inner(
                         && !matches!(
                             event,
                             ProviderEvent::BackgroundTasks { .. }
+                                | ProviderEvent::Subagent(_)
                                 | ProviderEvent::McpServers { .. }
                                 | ProviderEvent::ContextUsage { .. }
                         )
