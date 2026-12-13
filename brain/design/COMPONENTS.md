@@ -352,11 +352,12 @@ One selectable row in a dense list: a file in the tree, a changed file, a commit
 - 28px full-width button: a `lead` slot (status letter, chevron, icon), the label (12px, or Geist Mono with `mono`), muted secondary text in the children, and a `trail` slot pushed right (counts, badges).
 - Hover lifts to `surface-raised`. `selected` keeps `surface-raised` and adds a 2px `accent` left border, so selection never relies on the fill alone.
 - `indent` steps 12px per level for trees; tree folders pass `aria-expanded`.
+- `detail` adds a muted 11px second line and lets the row grow to 40px (an agent in the chat panel's Team row, T-084). `pointer` shows the pointer cursor for rows that open something.
 - Status letters (A, M, D, R, ?) use `success`, `warning`, `danger` and `text-muted` with the letter itself, never colour alone.
 
 #### Props
 ```ts
-type ListRowProps = { selected?: boolean; indent?: number; lead?: ReactNode; trail?: ReactNode; title?: string; mono?: boolean; onClick?: () => void; onDoubleClick?: () => void; "aria-expanded"?: boolean; children: ReactNode }
+type ListRowProps = { selected?: boolean; indent?: number; lead?: ReactNode; trail?: ReactNode; title?: string; mono?: boolean; detail?: ReactNode; pointer?: boolean; onClick?: () => void; onDoubleClick?: () => void; "aria-expanded"?: boolean; children: ReactNode }
 ```
 
 ## Feedback
