@@ -10,5 +10,9 @@ Index of open and in-progress tickets. Closed ones: [DONE.md](DONE.md). Template
 - [T-067 One browser tab: dev servers and agent-driven pages](tickets/in-progress/T-067-browser-artifact.md): merges the browser artifact with T-066 web artifacts; PR #51
 
 ## Open
+- [T-076 Terminal: a real shell, keeping the agent's command list](tickets/open/T-076-terminal-real-shell.md): replaces the T-064 command box
+- [T-077 Side panel: artifacts as tabs, Activity as its own panel, one panel per chat](tickets/open/T-077-side-panel-shell.md): design proposal, waiting for the owner
+- [T-080 Activity panel as one Context card and a list of lines](tickets/open/T-080-activity-panel-card-and-lines.md): design proposal, builds on T-072
+- [T-081 Provider mascots for agents and tasks](tickets/open/T-081-provider-mascots.md): design proposal
 - [T-045 Chat titles can start with a `<wake` system prefix](tickets/open/T-045-wake-prefix-in-chat-titles.md): small fix in the title scan
 
