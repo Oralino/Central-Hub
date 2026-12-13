@@ -26,5 +26,5 @@ Small changes to the Activity and side panels that were made while using them, c
 
 ## Verification
 - Typecheck, lint, format and build; checked in the browser dev build: the Context card closed and open, a Team agent's log, a plan with a step left in progress.
-- Used in the owner's private build. The plan bar's colours and the hover hints were checked on a real chat by the owner.
+- Used in the owner's private build; the orange plan bar was seen on a real chat. The hover hints and the unfinished-step marker are checked in the dev build only so far.
 - To add: screenshots of the Context card closed and open, a plan in progress and complete, and a Team agent tab.
