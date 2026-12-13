@@ -8,6 +8,7 @@ Index of open and in-progress tickets. Closed ones: [DONE.md](DONE.md). Template
 - [T-091 PR and CI loop](tickets/in-progress/T-091-pr-ci-loop.md): Review tab, PR from task summaries, CI checks in app, user-only Merge; roadmap phase 2; branch feat/T-091-pr-ci-loop
 - [T-092 Reviewer and QA gates](tickets/in-progress/T-092-review-qa-gates.md): reviewer verdict, QA run, gate in merge and PR; roadmap phase 3; branch feat/T-092-review-qa-gates
 - [T-093 Rule-based routing](tickets/in-progress/T-093-routing-rules.md): ordered rules pick the agent, reviewer and QA agent for a task; Settings card, test panel, "Routed by" badge; roadmap phase 4; branch feat/T-093-routing-rules
+- [T-094 Terminals dock](tickets/in-progress/T-094-terminal-dock.md): live pane per worker on the Jobs screen, Take over holds the agent and opens a shell in its worktree, Hand back resumes it; roadmap phase 5; branch feat/T-094-terminal-dock
 
 ## Open
 - [T-082 Activity and side panel details](tickets/open/T-082-panel-details.md): folded into T-073, T-077, T-080, T-083 and T-084
