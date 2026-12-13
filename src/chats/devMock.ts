@@ -3,6 +3,8 @@
 import type {
   ArchiveResult,
   ArchivedChats,
+  ChatChanges,
+  ChatEnvironment,
   ChatEvent,
   ChatIndex,
   ChatSummary,
@@ -322,7 +324,7 @@ export const sendChatMessage = (tool: ChatTool, id: string, prompt: string, mode
       2,
       0,
       ...["src\\queue\\retry.rs", "src\\queue\\backoff.rs", "src\\api\\handlers.rs", "tests\\retry_test.rs"].map(
-        (detail): ProviderEvent => ({ kind: "tool_use", tool: "Edit", detail }),
+        (detail): ProviderEvent => ({ kind: "tool_use", tool: detail.startsWith("tests") ? "Write" : "Edit", detail }),
       ),
       { kind: "tool_use", tool: "Bash", detail: "cargo test" },
     );
@@ -617,6 +619,56 @@ export const onChatsChanged = (handler: () => void) => {
   return Promise.resolve(() => void mockListeners.delete(handler));
 };
 export const pickFolder = () => pause<string | null>("C:\\Code\\new-project");
+
+/** A Claude Code chat sits in a repository, an Antigravity one in a plain folder, a hub chat in a clean repository (T-083). */
+export const getChatEnvironment = (tool: ChatTool, _id: string): Promise<ChatEnvironment> =>
+  pause(
+    tool === "antigravity"
+      ? {
+          folder: "C:\\Code\\notes",
+          folderExists: true,
+          isRepo: false,
+          branch: null,
+          instructions: [
+            { name: "CLAUDE.md", found: false },
+            { name: "AGENTS.md", found: false },
+            { name: "GEMINI.md", found: true },
+          ],
+        }
+      : {
+          folder: "C:\\Code\\acme-shop",
+          folderExists: true,
+          isRepo: true,
+          branch: "hub/job-7f3a",
+          instructions: [
+            { name: "CLAUDE.md", found: true },
+            { name: "AGENTS.md", found: true },
+            { name: "GEMINI.md", found: false },
+          ],
+        },
+  );
+
+export const getChatChanges = (tool: ChatTool, _id: string): Promise<ChatChanges> => {
+  const none = { files: [], added: 0, removed: 0, more: 0, already: 0, sinceMs: Date.now() - 600_000 };
+  if (tool === "antigravity") return pause({ ...none, isRepo: false });
+  if (tool === "hub") return pause({ ...none, isRepo: true });
+  return pause({
+    isRepo: true,
+    files: [
+      { path: "src/billing/webhooks.ts", status: "M", added: 42, removed: 11, modifiedMs: Date.now() - 20_000 },
+      { path: "src/billing/queue.ts", status: "M", added: 9, removed: 0, modifiedMs: Date.now() - 95_000 },
+      { path: "src/billing/backoff.test.ts", status: "?", added: 31, removed: 0, modifiedMs: Date.now() - 400_000 },
+      { path: "src/billing/config.ts", status: "M", added: 3, removed: 3, modifiedMs: Date.now() - 540_000 },
+      { path: "docs/old-notes.md", status: "D", added: 0, removed: 14, modifiedMs: null },
+      { path: "README.md", status: "M", added: 6, removed: 0, modifiedMs: Date.now() - 1_080_000 },
+    ],
+    added: 91,
+    removed: 28,
+    more: 0,
+    already: 42,
+    sinceMs: Date.now() - 600_000,
+  });
+};
 
 export const cancelChatRun = (runId: string) => {
   (timers.get(runId) ?? []).forEach(clearTimeout);
