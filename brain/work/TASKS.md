@@ -10,5 +10,12 @@ Index of open and in-progress tickets. Closed ones: [DONE.md](DONE.md). Template
 - [T-067 One browser tab: dev servers and agent-driven pages](tickets/in-progress/T-067-browser-artifact.md): merges the browser artifact with T-066 web artifacts; PR #51
 
 ## Open
+- [T-073 Claude Code background tasks with a Stop button per task](tickets/open/T-073-interactive-runs-background-tasks.md): interactive runs, list, per-task Stop
+- [T-074 Context meter uses the window Claude Code reports, with its breakdown and connector states](tickets/open/T-074-context-window-and-breakdown.md): after T-073
+- [T-075 Open a background command's output or a subagent's work in the panel](tickets/open/T-075-task-output-tabs.md): after T-073
+- [T-076 Terminal: a real shell, keeping the agent's command list](tickets/open/T-076-terminal-real-shell.md): replaces the T-064 command box
+- [T-077 Side panel: artifacts as tabs, Activity as its own panel, one panel per chat](tickets/open/T-077-side-panel-shell.md): design proposal, waiting for the owner
+- [T-078 Several browser tabs, each belonging to a chat](tickets/open/T-078-browser-tabs-per-chat.md): after T-077 and T-067
+- [T-079 Memory rules for browser pages](tickets/open/T-079-browser-memory-rules.md): after T-067
 - [T-045 Chat titles can start with a `<wake` system prefix](tickets/open/T-045-wake-prefix-in-chat-titles.md): small fix in the title scan
 
