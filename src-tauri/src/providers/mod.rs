@@ -323,7 +323,7 @@ pub fn provider_statuses_with(
     let freellm_key = credentials::provider_key_status(store, "freellm").ok();
     // Workers run the codex program, so only a found program counts as installed (T-071).
     let codex_installed = openai::find_codex().is_some();
-    let codex_signed_in = roots.is_some_and(|r| r.codex_dir().join("auth.json").is_file())
+    let codex_signed_in = roots.is_some_and(|r| openai::codex_logged_in(&r.codex_dir()))
         || openai_key.as_ref().is_some_and(|k| k.configured);
 
     let ollama_status = ollama::check_status(ollama_url, probe_timeout);

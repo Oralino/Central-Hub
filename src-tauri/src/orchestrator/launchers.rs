@@ -190,25 +190,27 @@ impl RealLauncher {
     /// when there is one; otherwise with the saved OpenAI API key, set only in this
     /// worker's environment (`CODEX_API_KEY`).
     fn codex_command(&self, ctx: &WorkerContext) -> Result<CliCommand, String> {
-        let program = openai::find_codex()
+        let codex = openai::find_codex_program()
             .ok_or_else(|| "The Codex CLI (codex) was not found on PATH.".to_string())?;
         let model = ctx.model.trim();
         let mut cmd = openai::codex_command(
-            program,
+            codex.program,
             ctx.worktree_path.clone(),
             &ctx.prompt,
             (!model.is_empty() && model != "default").then_some(model),
             parse_effort(ctx.effort.as_deref()),
             self.permission(),
         );
+        // `node codex.js` when the npm shim was bypassed.
+        cmd.args.splice(0..0, codex.prefix);
         if let Some(path) = &ctx.mcp_config_path {
             let text = std::fs::read_to_string(path)
                 .map_err(|e| format!("Couldn't read the job's MCP servers: {e}."))?;
             let config: serde_json::Value = serde_json::from_str(&text)
                 .map_err(|e| format!("The job's MCP server list is not valid JSON: {e}."))?;
-            openai::codex_mcp_overrides(&mut cmd, &config);
+            openai::codex_mcp_overrides(&mut cmd, &config)?;
         }
-        if !codex_signed_in(&self.roots) {
+        if !openai::codex_logged_in(&self.roots.codex_dir()) {
             let key = load_provider_key(self.store.as_ref(), "openai")?.ok_or_else(|| {
                 "Codex isn't signed in. Run `codex login`, or add an OpenAI API key in Settings > Providers."
                     .to_string()
@@ -459,9 +461,23 @@ impl RealLauncher {
             }
             LaunchPlan::CodexCli => {
                 let cmd = self.codex_command(&ctx)?;
+                let shim = cmd
+                    .program
+                    .extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("cmd"));
                 let mut parser = openai::CodexParser::with_model(ctx.model.trim());
                 process::start(cmd, Box::new(move |l| parser.line(l)), Limits::default())
-                    .map_err(|e| format!("Couldn't start Codex: {e}."))
+                    .map_err(|e| {
+                        if shim {
+                            // Rust won't pass some characters (`%`, line breaks) through
+                            // a .cmd shim, and Node.js wasn't found to run Codex directly.
+                            format!(
+                                "Couldn't start Codex through codex.cmd: {e}. Install Node.js on PATH or the native codex.exe so the hub can run Codex without the shim."
+                            )
+                        } else {
+                            format!("Couldn't start Codex: {e}.")
+                        }
+                    })
             }
             LaunchPlan::ToolLoop(backend) => {
                 let model = self.raw_model(&ctx, backend)?;
@@ -506,16 +522,6 @@ pub fn register_real_providers(
         state.register_launcher(name, Arc::clone(&launcher));
     }
     state.set_orchestrator_launcher(real);
-}
-
-/// Whether the owner signed in to the Codex CLI itself (`codex login` writes
-/// `auth.json` in the Codex home, `CODEX_HOME` or `~/.codex`).
-fn codex_signed_in(roots: &Roots) -> bool {
-    let home = std::env::var_os("CODEX_HOME")
-        .filter(|h| !h.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| roots.codex_dir());
-    home.join("auth.json").is_file()
 }
 
 fn parse_effort(raw: Option<&str>) -> Option<Effort> {
