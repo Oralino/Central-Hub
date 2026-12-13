@@ -296,6 +296,10 @@ export function useJobFeed(): JobFeed {
           });
           break;
         }
+        case "pr_updated": {
+          setJobs((prev) => prev.map((j) => (j.id === event.jobId ? { ...j, pr: event.pr, ci: event.ci } : j)));
+          break;
+        }
         case "usage_updated": {
           setJobs((prev) =>
             prev.map((j) => {

@@ -25,7 +25,8 @@ let mockSettings: AppSettings = {
   closeToTray: true,
   autoCheckUpdates: true,
   approvalTimeoutMinutes: 10,
-  notifications: { blocked: true, finished: true, failed: true },
+  notifications: { blocked: true, finished: true, failed: true, prReady: true },
+  githubAccounts: {},
 };
 
 let mockProviders: ProviderStatus[] = [
@@ -118,7 +119,11 @@ function maskSecret(raw: string): string {
 }
 
 export async function getSettings(): Promise<AppSettings> {
-  return { ...mockSettings, notifications: { ...mockSettings.notifications } };
+  return {
+    ...mockSettings,
+    notifications: { ...mockSettings.notifications },
+    githubAccounts: { ...mockSettings.githubAccounts },
+  };
 }
 
 export async function saveSettings(settings: AppSettings): Promise<AppSettings> {
@@ -140,6 +145,7 @@ export async function saveSettings(settings: AppSettings): Promise<AppSettings> 
     autoCheckUpdates: settings.autoCheckUpdates,
     approvalTimeoutMinutes: settings.approvalTimeoutMinutes,
     notifications: { ...settings.notifications },
+    githubAccounts: { ...settings.githubAccounts },
   };
   return { ...mockSettings };
 }

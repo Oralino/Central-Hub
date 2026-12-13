@@ -17,6 +17,7 @@ import {
   useToast,
 } from "../ui";
 import { api } from "./client";
+import { reviewApi } from "../review/client";
 import { filePatch, hunkKey, hunkPatch, parseDiff, splitRows, type DiffFile, type DiffLine, type Hunk } from "./diff";
 import { BodyState, SubHeader, VersionPicker, useArtifactExport } from "./parts";
 import {
@@ -58,7 +59,8 @@ const STATUS_LETTER: Record<DiffFile["status"], { letter: string; tone: string; 
 export default function DiffArtifact({ artifact }: BodyProps) {
   const spec = artifact.spec as DiffSpec;
   const toast = useToast();
-  const readOnly = !!spec.commit;
+  // A commit's patch and a job's branch diff (T-091) are read only: nothing is reverted here.
+  const readOnly = !!spec.commit || !!spec.jobId;
   const [result, setResult] = useState<DiffResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -71,6 +73,7 @@ export default function DiffArtifact({ artifact }: BodyProps) {
   const [draft, setDraft] = useState<{ path: string; line: number; side: "new" | "old"; code: string } | null>(null);
   const [viewing, setViewing] = useState<number | null>(null);
   const [confirmRejectAll, setConfirmRejectAll] = useState(false);
+  const [confirmSend, setConfirmSend] = useState(false);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [showList, setShowList] = useState(true);
   const commentSeq = useRef(0);
@@ -80,9 +83,11 @@ export default function DiffArtifact({ artifact }: BodyProps) {
     async (source: "opened" | "agent" | "owner" | "refresh") => {
       setLoading(true);
       try {
-        const r = spec.commit
-          ? await api.commitDiff(spec.root, spec.commit)
-          : await api.diff(spec.root, spec.base ?? null, spec.path ?? null);
+        const r = spec.jobId
+          ? await reviewApi.jobDiff(spec.jobId)
+          : spec.commit
+            ? await api.commitDiff(spec.root, spec.commit)
+            : await api.diff(spec.root, spec.base ?? null, spec.path ?? null);
         setResult(r);
         setError(null);
         if (r.isRepo) addVersion(artifact.id, r.diff, source);
@@ -92,7 +97,7 @@ export default function DiffArtifact({ artifact }: BodyProps) {
         setLoading(false);
       }
     },
-    [spec.root, spec.base, spec.path, spec.commit, artifact.id],
+    [spec.root, spec.base, spec.path, spec.commit, spec.jobId, artifact.id],
   );
 
   const firstRev = useRef(true);
@@ -177,14 +182,43 @@ export default function DiffArtifact({ artifact }: BodyProps) {
     setDraft(null);
   };
 
-  const sendComments = async () => {
-    const body = [
+  const commentsText = () =>
+    [
       "Review comments on your changes:",
       "",
       ...comments.map(
         (c) => `- ${c.path}:${c.line}${c.side === "old" ? " (removed line)" : ""}: ${c.text}\n  > ${c.code.trim()}`,
       ),
     ].join("\n");
+
+  // A job's diff (T-091): the comments go to the job's agent. When no agent can take them (the job
+  // is over), the exact text goes to the open chat's message box or the clipboard instead.
+  const sendJobComments = async (jobId: string) => {
+    setConfirmSend(false);
+    try {
+      const sent = await reviewApi.sendDiffComments(
+        jobId,
+        comments.map(({ path, line, side, code, text }) => ({ path, line, side, code, text })),
+      );
+      if (sent.delivery.kind === "assigned") {
+        toast.show({ tone: "success", message: "Comments sent to the agent as a new task" });
+        setComments([]);
+        return;
+      }
+      if (sendToAgent(sent.message)) {
+        toast.show({ tone: "info", message: `${sent.delivery.reason} The comments are in the chat's message box.` });
+        setComments([]);
+        return;
+      }
+      await navigator.clipboard.writeText(sent.message);
+      toast.show({ tone: "info", message: `${sent.delivery.reason} The comments were copied to the clipboard.` });
+    } catch (e) {
+      toast.show({ tone: "danger", message: String(e) });
+    }
+  };
+
+  const sendComments = async () => {
+    const body = commentsText();
     if (sendToAgent(body)) {
       toast.show({ tone: "success", message: "Comments added to the chat's message box" });
       setComments([]);
@@ -455,12 +489,30 @@ export default function DiffArtifact({ artifact }: BodyProps) {
             <Button size="sm" variant="ghost" onClick={() => setComments([])}>
               Discard
             </Button>
-            <Button size="sm" variant="primary" icon="send" onClick={() => void sendComments()}>
-              {hasCommentSink() ? "Send to agent" : "Copy comments"}
+            <Button
+              size="sm"
+              variant="primary"
+              icon="send"
+              onClick={() => (spec.jobId ? setConfirmSend(true) : void sendComments())}
+            >
+              {spec.jobId || hasCommentSink() ? "Send to agent" : "Copy comments"}
             </Button>
           </span>
         </div>
       )}
+
+      <ConfirmDialog
+        open={confirmSend}
+        title="Send these comments to the agent?"
+        confirmLabel="Send to agent"
+        cancelLabel="Cancel"
+        onConfirm={() => spec.jobId && void sendJobComments(spec.jobId)}
+        onCancel={() => setConfirmSend(false)}
+      >
+        <pre className="max-h-64 overflow-auto rounded-md bg-surface-sunk p-3 font-mono text-[12px] whitespace-pre-wrap text-text-secondary">
+          {commentsText()}
+        </pre>
+      </ConfirmDialog>
 
       <ConfirmDialog
         open={confirmRejectAll}

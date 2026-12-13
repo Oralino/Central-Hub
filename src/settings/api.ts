@@ -83,6 +83,8 @@ export interface AppSettings {
   approvalTimeoutMinutes: number | null;
   /** Which Windows notifications to show while the window is not focused (T-090). */
   notifications: NotificationSettings;
+  /** GitHub account name per repository folder (a normalised path), for pull requests (T-091). Names only, no tokens. */
+  githubAccounts: Record<string, string>;
 }
 
 /** Mirrors `NotificationSettings` in store/model.rs. All on by default. */
@@ -93,6 +95,8 @@ export interface NotificationSettings {
   finished: boolean;
   /** A job failed. */
   failed: boolean;
+  /** A pull request's checks are all green and it can be merged (T-091). */
+  prReady: boolean;
 }
 
 export interface ProviderStatus {

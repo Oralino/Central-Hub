@@ -12,7 +12,7 @@ export type ArtifactSpec =
   /** One file in `root`, viewed and edited. */
   | { kind: "code"; root: string; path: string; line?: number }
   /** Working-tree changes against `base` (default HEAD), or one commit's patch. */
-  | { kind: "diff"; root: string; base?: string; path?: string; commit?: string; label?: string }
+  | { kind: "diff"; root: string; base?: string; path?: string; commit?: string; label?: string; jobId?: string }
   | { kind: "tree"; root: string }
   | { kind: "terminal"; root: string }
   | { kind: "git"; root: string }
