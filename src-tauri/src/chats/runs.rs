@@ -1008,12 +1008,69 @@ fn launch_with_reservation(
             model: h.model.clone(),
             session_id: h.id.clone(),
         });
-        let events = announce.into_iter().chain(
-            events
-                .into_iter()
-                .filter(|e| hub.is_none() || !matches!(e, ProviderEvent::Started { .. })),
-        );
-        for event in events {
+        // A new chat's final event waits for the chat to be listed (below), but not for the stream
+        // to close: with input open and background tasks the CLI can stay alive long after its reply,
+        // so the hold is released once the chat is listed or after this long (T-073).
+        const HOLD_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
+        let mut pending_announce = announce;
+        let mut held_since = std::time::Instant::now();
+        // Emits a held final event, the list change and the handoff check (once per run).
+        let release = |event: ProviderEvent, active: &str| {
+            let is_done = matches!(event, ProviderEvent::Done { .. });
+            app.state::<ChatsState>().list();
+            let _ = app.emit(
+                "chat-event",
+                ChatEvent {
+                    run_id: forward_id.clone(),
+                    event,
+                },
+            );
+            let _ = app.emit("chats-changed", ());
+            if is_done && !active.is_empty() {
+                maybe_enqueue_handoff(&app, tool, active);
+            }
+        };
+        loop {
+            let mut from_provider = true;
+            let event = if let Some(first) = pending_announce.take() {
+                from_provider = false;
+                first
+            } else if held_terminal.is_some() {
+                match events.recv_timeout(std::time::Duration::from_millis(500)) {
+                    Ok(e) => e,
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                        let chats = app.state::<ChatsState>();
+                        chats.list();
+                        let listed = created_id
+                            .as_deref()
+                            .is_none_or(|id| chats.summary(tool, id).is_some());
+                        if (listed || held_since.elapsed() >= HOLD_LIMIT)
+                            && let Some(held) = held_terminal.take()
+                        {
+                            let active = created_id.as_deref().unwrap_or(&initial_chat_id);
+                            release(held, active);
+                        }
+                        continue;
+                    }
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                }
+            } else {
+                match events.recv() {
+                    Ok(e) => e,
+                    Err(_) => break,
+                }
+            };
+            // The provider's own `Started` is dropped for a Hub run; the announced one is not.
+            if from_provider && hub.is_some() && matches!(event, ProviderEvent::Started { .. }) {
+                continue;
+            }
+            // A second final event never overwrites or doubles a held one: that one goes out first.
+            if event.is_terminal()
+                && let Some(held) = held_terminal.take()
+            {
+                let active = created_id.as_deref().unwrap_or(&initial_chat_id);
+                release(held, active);
+            }
             if let ProviderEvent::Started { session_id, .. } = &event
                 && new_chat
                 && !session_id.is_empty()
@@ -1134,6 +1191,7 @@ fn launch_with_reservation(
                     chats.list();
                     if is_done && chats.summary(tool, id).is_none() {
                         held_terminal = Some(event);
+                        held_since = std::time::Instant::now();
                         continue;
                     }
                 }
@@ -1159,22 +1217,8 @@ fn launch_with_reservation(
         free();
         app.state::<ChatRuns>().untrack_background(&forward_id);
         if let Some(event) = held_terminal {
-            let is_done = matches!(event, ProviderEvent::Done { .. });
-            app.state::<ChatsState>().list();
-            let _ = app.emit(
-                "chat-event",
-                ChatEvent {
-                    run_id: forward_id.clone(),
-                    event,
-                },
-            );
-            let _ = app.emit("chats-changed", ());
-            if is_done {
-                let active = created_id.as_deref().unwrap_or(&initial_chat_id);
-                if !active.is_empty() {
-                    maybe_enqueue_handoff(&app, tool, active);
-                }
-            }
+            let active = created_id.as_deref().unwrap_or(&initial_chat_id);
+            release(event, active);
         }
     });
     Ok(run_id)
