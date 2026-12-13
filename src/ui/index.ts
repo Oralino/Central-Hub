@@ -8,6 +8,7 @@ export { Callout } from "./Callout";
 export { Checkbox, Switch, Toggle } from "./Switch";
 export { Segmented } from "./Segmented";
 export { TabStrip, type TabItem } from "./TabStrip";
+export { ChromeTabs, type ChromeTab } from "./ChromeTabs";
 export { ListRow } from "./ListRow";
 export { Chip } from "./Chip";
 export { Badge, Delta, type Tone } from "./Badge";
@@ -37,7 +38,9 @@ export {
 } from "./Menu";
 export { Card } from "./Card";
 export { Disclosure } from "./Disclosure";
+export { LedgerRow } from "./Inspector";
 export { ToastProvider, useToast, type ToastOptions } from "./Toast";
 export { LogoMark, Wordmark } from "./Logo";
 export { Markdown } from "./Markdown";
+export { MascotAvatar, creatureFor, type Creature } from "./Mascot";
 export { Thought } from "./Thought";
