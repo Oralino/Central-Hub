@@ -98,6 +98,24 @@ fn falls_back_to_first_real_prompt_skipping_meta_commands_and_tool_results() {
 }
 
 #[test]
+fn a_compaction_summary_is_not_used_as_the_title() {
+    let h = home();
+    let flagged = serde_json::json!({"type":"user","isCompactSummary":true,"cwd":CWD,"message":{"content":"This session is being continued from a previous conversation that ran out of context."}}).to_string();
+    let unflagged = user(
+        CWD,
+        "This session is being continued from a previous conversation that ran out of context.",
+    );
+    session(
+        h.path(),
+        "p",
+        "a1",
+        &[flagged, unflagged, user(CWD, "Real prompt")],
+    );
+    let chats = ClaudeScanner::default().scan(&h.path().join(".claude/projects"));
+    assert_eq!(chats[0].title, "Real prompt");
+}
+
+#[test]
 fn a_wake_wrapper_is_not_used_as_the_title() {
     let h = home();
     let wake = user(

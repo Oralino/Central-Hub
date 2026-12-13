@@ -51,6 +51,9 @@ struct Line {
     is_meta: bool,
     #[serde(rename = "isSidechain", default)]
     is_sidechain: bool,
+    /// Set on the CLI's own "This session is being continued..." summary after a compaction.
+    #[serde(rename = "isCompactSummary", default)]
+    is_compact_summary: bool,
     message: Option<Value>,
     #[serde(rename = "customTitle")]
     custom_title: Option<String>,
@@ -588,12 +591,18 @@ fn contains(hay: &[u8], needle: &[u8]) -> bool {
 /// Text of a real user prompt: not meta, not a subagent line, not a tool result, and not
 /// a command or system wrapper (`WRAPPERS`).
 fn prompt_text(line: &Line) -> Option<String> {
-    if line.kind.as_deref() != Some("user") || line.is_meta || line.is_sidechain {
+    if line.kind.as_deref() != Some("user")
+        || line.is_meta
+        || line.is_sidechain
+        || line.is_compact_summary
+    {
         return None;
     }
     let text = user_text(line.message.as_ref()?)?;
     let trimmed = text.trim();
-    let wrapper = WRAPPERS.iter().any(|w| trimmed.starts_with(w));
+    // Fallback for transcripts (local-model runs) that lack the isCompactSummary flag.
+    let wrapper = WRAPPERS.iter().any(|w| trimmed.starts_with(w))
+        || trimmed.starts_with("This session is being continued from a previous conversation");
     (!trimmed.is_empty() && !wrapper).then(|| trimmed.to_string())
 }
 
