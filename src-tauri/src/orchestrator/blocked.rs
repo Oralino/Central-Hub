@@ -36,6 +36,36 @@ pub(super) struct BlockBook {
     approvals: HashMap<String, Vec<(String, String)>>,
 }
 
+/// Start of the text `finish_job` refuses with while the job or one of its tasks is blocked.
+pub const BLOCKED_PENDING: &str = "job blocked";
+
+/// Why `finish_job` must not end the job, if so: the job or one of its tasks waits for the
+/// owner. Whatever the orchestrator wanted (Completed or Failed), the job stays live until the
+/// owner resumes, dismisses or cancels; only cancelling ends it.
+pub(super) fn finish_refusal(job: &Job) -> Option<String> {
+    let task = job.tasks.iter().find(|t| t.status == TaskStatus::Blocked);
+    if task.is_none() && job.status != JobStatus::Blocked {
+        return None;
+    }
+    let what = match task {
+        Some(t) => format!("task {}", t.id),
+        None => "the job".to_string(),
+    };
+    let reason = task
+        .and_then(|t| t.blocked.as_ref())
+        .or(job.blocked.as_ref())
+        .map(|b| b.reason.as_str())
+        .unwrap_or("no reason given");
+    Some(format!(
+        "{BLOCKED_PENDING}: {what} is blocked and waits for the owner ({reason}). The owner has to resume or dismiss the block in Central Hub, or cancel the job; the job stays open. Stop now and do not call finish_job again."
+    ))
+}
+
+/// Whether `message` is the refusal of `finish_job` for a blocked job.
+pub fn is_blocked_refusal(message: &str) -> bool {
+    message.starts_with(BLOCKED_PENDING)
+}
+
 /// One short line without secrets: whitespace collapsed, credentials redacted, length capped.
 pub fn clean_reason(reason: &str) -> String {
     let flat = reason.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -103,6 +133,31 @@ impl BlockBook {
         reason: &str,
         now: u64,
     ) -> Result<Changes, String> {
+        self.set_with(job, task_id, kind, reason, now, false)
+    }
+
+    /// Like `set`, for a worker run that just ended: a task that `Failed` can be blocked too,
+    /// and goes back to `Failed` when the block is dismissed. A `Done` task is still left alone.
+    pub(super) fn set_after_run(
+        &mut self,
+        job: &mut Job,
+        task_id: &str,
+        kind: BlockKind,
+        reason: &str,
+        now: u64,
+    ) -> Result<Changes, String> {
+        self.set_with(job, Some(task_id), kind, reason, now, true)
+    }
+
+    fn set_with(
+        &mut self,
+        job: &mut Job,
+        task_id: Option<&str>,
+        kind: BlockKind,
+        reason: &str,
+        now: u64,
+        ended_run: bool,
+    ) -> Result<Changes, String> {
         let reason = clean_reason(reason);
         if job.status.is_terminal() {
             return Ok(Changes::default());
@@ -115,7 +170,12 @@ impl BlockBook {
                     .iter_mut()
                     .find(|t| t.id == id)
                     .ok_or_else(|| format!("task '{id}' not found"))?;
-                if matches!(task.status, TaskStatus::Done | TaskStatus::Failed) {
+                let finished = match task.status {
+                    TaskStatus::Done => true,
+                    TaskStatus::Failed => !ended_run,
+                    _ => false,
+                };
+                if finished {
                     return Ok(changes);
                 }
                 let was_blocked = task.status == TaskStatus::Blocked;
@@ -469,6 +529,57 @@ mod tests {
         // An end that arrives twice is harmless.
         let c = book.approval_resolved(&mut j, "task-1", "ap-1", 9);
         assert!(c.task.is_none() && !c.job);
+    }
+
+    #[test]
+    fn an_ended_run_can_be_blocked_and_dismissed_back_to_failed_and_nothing_finishes_over_it() {
+        let mut book = BlockBook::default();
+        let mut j = job(
+            JobStatus::Running,
+            vec![
+                task("task-1", TaskStatus::Failed),
+                task("task-2", TaskStatus::Done),
+            ],
+        );
+        assert!(finish_refusal(&j).is_none());
+        // A plain `set` leaves a failed task alone; `set_after_run` blocks it, but never a done one.
+        let c = book
+            .set(&mut j, Some("task-1"), BlockKind::Permission, "x", 5)
+            .unwrap();
+        assert!(c.task.is_none() && !c.job);
+        let c = book
+            .set_after_run(&mut j, "task-2", BlockKind::Permission, "x", 5)
+            .unwrap();
+        assert!(c.task.is_none() && !c.job);
+        let c = book
+            .set_after_run(
+                &mut j,
+                "task-1",
+                BlockKind::Permission,
+                "2 steps refused",
+                6,
+            )
+            .unwrap();
+        assert!(c.job);
+        assert_eq!(j.tasks[0].status, TaskStatus::Blocked);
+        assert_eq!(j.status, JobStatus::Blocked);
+
+        // Whatever the orchestrator wanted, the job is not finished over it.
+        let why = finish_refusal(&j).unwrap();
+        assert!(
+            is_blocked_refusal(&why) && why.contains("2 steps refused"),
+            "{why}"
+        );
+        let mut job_level = job(JobStatus::Running, Vec::new());
+        BlockBook::default()
+            .set(&mut job_level, None, BlockKind::Other, "Choose a repo", 5)
+            .unwrap();
+        assert!(finish_refusal(&job_level).unwrap().contains("the job"));
+
+        let c = book.clear(&mut j, Some("task-1"), 7);
+        assert_eq!(c.task.unwrap().status, TaskStatus::Failed);
+        assert_eq!(j.status, JobStatus::Running);
+        assert!(finish_refusal(&j).is_none());
     }
 
     #[test]

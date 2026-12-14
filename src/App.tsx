@@ -462,6 +462,7 @@ export default function App() {
             projectFolders={projectFolders}
             limitConfig={limitConfig}
             onOpenSettings={() => setSettingsSection("limits")}
+            onOpenWorkerSettings={() => setSettingsSection("workers")}
             onRunningCountChange={setRunningJobsCount}
             onJobsChange={setJobs}
             visible={view === "jobs"}
@@ -578,7 +579,13 @@ export default function App() {
             )}{" "}
           </>
         ) : view === "jobs" ? null : view === "needsyou" ? (
-          <NeedsYouView items={needsYou.items} loading={needsYou.loading} error={needsYou.error} onOpen={openTarget} />
+          <NeedsYouView
+            items={needsYou.items}
+            loading={needsYou.loading}
+            error={needsYou.error}
+            onOpen={openTarget}
+            onOpenWorkerSettings={() => setSettingsSection("workers")}
+          />
         ) : view === "roster" ? (
           <RosterView />
         ) : view === "extensions" ? (

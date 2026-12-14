@@ -52,6 +52,9 @@ pub enum BlockKind {
     Stuck,
     /// A task used up its review rounds and the owner has to decide.
     ReviewCap,
+    /// A worker's run had steps refused by the worker permission mode, so the work may be
+    /// incomplete; the owner retries the task, allows full access once, or changes the setting.
+    Permission,
     Other,
 }
 

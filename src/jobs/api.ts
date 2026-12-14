@@ -8,7 +8,7 @@ import type { RouteInfo } from "../settings/api";
 export type TaskStatus = "queued" | "running" | "review" | "done" | "failed" | "blocked";
 export type JobStatus = "pending" | "running" | "blocked" | "completed" | "failed" | "cancelled";
 /** Why a job or task needs the owner (T-090). Mirrors `BlockKind` in orchestrator/model.rs. */
-export type BlockKind = "approval" | "stuck" | "reviewCap" | "other";
+export type BlockKind = "approval" | "stuck" | "reviewCap" | "permission" | "other";
 /** What a blocked job or task waits for. `since` is Unix seconds. */
 export interface Blocked {
   kind: BlockKind;
@@ -372,6 +372,17 @@ export const getJob = (jobId: string) => invoke<Job>("get_job", { jobId });
 export const listJobs = () => invoke<Job[]>("list_jobs");
 export const cancelJob = (jobId: string) => invoke<Job>("cancel_job", { jobId });
 export const cancelAgent = (jobId: string, agentId: string) => invoke<Job>("cancel_agent", { jobId, agentId });
+
+/**
+ * Owner action: runs a blocked task again with the current settings; the old task ends as failed and
+ * a new task takes its place. `allowFullAccess` gives that one run full access (permission blocks only)
+ * and never changes the saved setting. Not reachable from any hub tool.
+ */
+export const retryBlockedTask = (jobId: string, taskId: string, allowFullAccess: boolean) =>
+  invoke<Task>("retry_blocked_task", { jobId, taskId, allowFullAccess });
+/** Owner action: lifts the block on a task (not an approval) and puts the task back. */
+export const dismissBlockedTask = (jobId: string, taskId: string) =>
+  invoke<Task>("dismiss_blocked_task", { jobId, taskId });
 
 /** Holds a running worker's processes so the owner can work in its folder (T-094). */
 export const jobTakeOver = (jobId: string, taskId: string) => invoke<Task>("job_take_over", { jobId, taskId });

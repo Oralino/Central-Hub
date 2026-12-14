@@ -108,6 +108,30 @@ pub struct WorkerSettings {
 /// Reads the current `WorkerSettings` (installed by lib.rs from the settings store).
 pub type WorkerMode = Arc<dyn Fn() -> WorkerSettings + Send + Sync>;
 
+/// The mode a worker runs in: the saved one, except that `full_access_once` ("Allow and
+/// retry" on a permission block) grants full access for that one run and never touches the
+/// saved setting. Anything that is not full access runs as accept edits.
+fn effective_permission(saved: PermissionMode, full_access_once: bool) -> PermissionMode {
+    if full_access_once || saved == PermissionMode::FullAccess {
+        PermissionMode::FullAccess
+    } else {
+        PermissionMode::AcceptEdits
+    }
+}
+
+/// `effective_permission` for Claude Code, which can ask the owner when the saved mode is
+/// "Ask every time" and an approval broker exists. A one-shot full access skips the asking.
+fn claude_effective_permission(
+    saved: PermissionMode,
+    full_access_once: bool,
+    can_ask: bool,
+) -> PermissionMode {
+    match saved {
+        PermissionMode::Ask if can_ask && !full_access_once => PermissionMode::Ask,
+        _ => effective_permission(saved, full_access_once),
+    }
+}
+
 /// One launcher shared by every real provider; dispatches on `plan_launch`.
 pub struct RealLauncher {
     roots: Roots,
@@ -132,22 +156,21 @@ impl RealLauncher {
         }
     }
 
-    /// File edits only unless the owner opted in to full access in Settings. Antigravity and
-    /// the hub's tool loop can't ask, so "Ask every time" keeps them on file edits.
-    fn permission(&self) -> PermissionMode {
-        match (self.mode)().permissions {
-            PermissionMode::FullAccess => PermissionMode::FullAccess,
-            _ => PermissionMode::AcceptEdits,
-        }
+    /// File edits only unless the owner opted in to full access in Settings, or allowed it for
+    /// this one run (`full_access_once`). Antigravity and the hub's tool loop can't ask, so
+    /// "Ask every time" keeps them on file edits.
+    fn permission(&self, full_access_once: bool) -> PermissionMode {
+        effective_permission((self.mode)().permissions, full_access_once)
     }
 
     /// `permission`, except that Claude Code workers in "Ask every time" ask the owner
     /// through the approval broker (T-065).
-    fn claude_permission(&self) -> PermissionMode {
-        match (self.mode)().permissions {
-            PermissionMode::Ask if self.approvals.is_some() => PermissionMode::Ask,
-            _ => self.permission(),
-        }
+    fn claude_permission(&self, full_access_once: bool) -> PermissionMode {
+        claude_effective_permission(
+            (self.mode)().permissions,
+            full_access_once,
+            self.approvals.is_some(),
+        )
     }
 
     fn claude_command(
@@ -216,7 +239,7 @@ impl RealLauncher {
             &ctx.prompt,
             (!model.is_empty() && model != "default").then_some(model),
             parse_effort(ctx.effort.as_deref()),
-            self.permission(),
+            self.permission(ctx.full_access),
         );
         // `node codex.js` when the npm shim was bypassed.
         cmd.args.splice(0..0, codex.prefix);
@@ -452,7 +475,7 @@ impl RealLauncher {
     fn start(&self, ctx: WorkerContext) -> Result<RunningTask, String> {
         match plan_launch(&ctx.provider, ctx.harness.as_deref())? {
             LaunchPlan::ClaudeCli(backend) => {
-                let mode = self.claude_permission();
+                let mode = self.claude_permission(ctx.full_access);
                 let approval = match &self.approvals {
                     Some(a) if claude_cli::asks_owner(mode) => Some(a.open(
                         ApprovalSource::Job {
@@ -490,7 +513,7 @@ impl RealLauncher {
                     &agy_model(&ctx.model, ctx.effort.as_deref()),
                     ctx.worktree_path.clone(),
                     &ctx.prompt,
-                    self.permission(),
+                    self.permission(ctx.full_access),
                 );
                 let mut parser = antigravity::Parser::default();
                 process::start(cmd, Box::new(move |l| parser.line(l)), Limits::default())
@@ -519,7 +542,7 @@ impl RealLauncher {
             LaunchPlan::ToolLoop(backend) => {
                 let model = self.raw_model(&ctx, backend)?;
                 let mut config = HarnessConfig::default();
-                if self.permission() == PermissionMode::FullAccess {
+                if self.permission(ctx.full_access) == PermissionMode::FullAccess {
                     // Opt-in: any program, not only the build/test allowlist. File tools
                     // stay confined to the worktree.
                     config.sandbox.allowlist = CommandAllowlist::unrestricted();
@@ -761,6 +784,46 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         assert!(cancel.is_cancelled(), "after Hand back the limit applies");
+    }
+
+    #[test]
+    fn the_one_shot_flag_grants_full_access_without_changing_the_saved_mode() {
+        use PermissionMode::{AcceptEdits, Ask, FullAccess, Plan};
+        // Without the flag the saved setting decides, as before.
+        assert_eq!(effective_permission(AcceptEdits, false), AcceptEdits);
+        assert_eq!(effective_permission(Plan, false), AcceptEdits);
+        assert_eq!(effective_permission(Ask, false), AcceptEdits);
+        assert_eq!(effective_permission(FullAccess, false), FullAccess);
+        // With it, the run is full access whatever the saved mode says.
+        for saved in [AcceptEdits, Plan, Ask, FullAccess] {
+            assert_eq!(effective_permission(saved, true), FullAccess);
+            assert_eq!(claude_effective_permission(saved, true, true), FullAccess);
+        }
+        // Claude Code still asks in "Ask every time" when nothing was allowed.
+        assert_eq!(claude_effective_permission(Ask, false, true), Ask);
+        assert_eq!(claude_effective_permission(Ask, false, false), AcceptEdits);
+        assert_eq!(
+            claude_effective_permission(AcceptEdits, false, true),
+            AcceptEdits
+        );
+
+        // The launcher reads the saved mode live: AcceptEdits stays what `mode()` says while
+        // the one-shot run is full access.
+        let dir = tempfile::tempdir().unwrap();
+        let launcher = RealLauncher::new(
+            Roots::new(dir.path().to_path_buf()),
+            Arc::new(crate::providers::credentials::WindowsCredentialStore),
+            Arc::new(|| WorkerSettings {
+                permissions: AcceptEdits,
+                ..WorkerSettings::default()
+            }),
+            None,
+        );
+        assert_eq!(launcher.permission(false), AcceptEdits);
+        assert_eq!(launcher.permission(true), FullAccess);
+        assert_eq!(launcher.claude_permission(false), AcceptEdits);
+        assert_eq!(launcher.claude_permission(true), FullAccess);
+        assert_eq!((launcher.mode)().permissions, AcceptEdits);
     }
 
     #[test]

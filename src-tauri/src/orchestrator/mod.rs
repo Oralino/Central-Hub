@@ -80,6 +80,29 @@ pub fn cancel_job(state: State<'_, OrchestratorState>, job_id: String) -> Result
     state.cancel_job(&job_id)
 }
 
+/// Owner action: runs a blocked task again with the current settings. `allow_full_access`
+/// ("Allow and retry") gives the new worker full access for this one run; it is valid only
+/// for a permission block and never changes the saved setting. Not a hub tool.
+#[tauri::command(async)]
+pub fn retry_blocked_task(
+    state: State<'_, OrchestratorState>,
+    job_id: String,
+    task_id: String,
+    allow_full_access: bool,
+) -> Result<Task, String> {
+    state.retry_blocked_task(&job_id, &task_id, allow_full_access)
+}
+
+/// Owner action: lifts a task's block (not an approval) and puts the task back. Not a hub tool.
+#[tauri::command(async)]
+pub fn dismiss_blocked_task(
+    state: State<'_, OrchestratorState>,
+    job_id: String,
+    task_id: String,
+) -> Result<Task, String> {
+    state.dismiss_blocked_task(&job_id, &task_id)
+}
+
 /// Cancels a single running worker agent inside a job without cancelling the entire job.
 #[tauri::command(async)]
 pub fn cancel_agent(

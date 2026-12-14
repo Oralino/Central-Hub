@@ -11,6 +11,7 @@ use crate::harness::{HarnessMessage, ModelStep, RawModel, ToolDefinition};
 use crate::providers::process::{self, CliCommand, Limits, LineParser};
 use crate::providers::{ProviderEvent, Usage, antigravity, claude_cli, tool_detail};
 
+use super::blocked::finish_refusal;
 use super::engine::OrchestratorState;
 use super::hub_mcp::HubMcpServer;
 use super::model::{JobStatus, TaskStatus, WorkerSpec};
@@ -69,6 +70,7 @@ pub fn run_orchestrator_driver(
                 None,
                 ProviderEvent::Failed { error: err.clone() },
             );
+            // `finish_job` refuses while the job or a task is blocked, leaving it live.
             if !ctx.cancel.is_cancelled() && !engine.is_job_terminal(&ctx.job_id) {
                 let _ = engine.finish_job(
                     &ctx.job_id,
@@ -521,6 +523,11 @@ fn finalize_if_open(
         return;
     };
     if job.status.is_terminal() {
+        return;
+    }
+    // The orchestrator ended its turn while the job or a task waits for the owner: the job
+    // stays blocked and live for the owner to resume, and this is no failure.
+    if finish_refusal(&job).is_some() {
         return;
     }
     let any_merged = job.tasks.iter().any(|t| t.status == TaskStatus::Done);

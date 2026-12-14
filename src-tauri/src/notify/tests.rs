@@ -468,7 +468,48 @@ fn needs_you_wire_format() {
             "title": "Task 'Build task-1' in job 'Add login'",
             "reason": "Bash: git push",
             "since": 100,
-            "target": { "kind": "task", "jobId": "1-1", "taskId": "task-1" }
+            "target": { "kind": "task", "jobId": "1-1", "taskId": "task-1" },
+            "blockKind": "approval"
         })
     );
+}
+
+#[test]
+fn needs_you_rows_carry_the_block_kind_for_the_right_actions() {
+    let why = blocked(
+        BlockKind::Permission,
+        "2 steps refused in \"Accept edits\" mode.",
+        10,
+    );
+    let mut permission = job(
+        "1-1",
+        JobStatus::Blocked,
+        vec![task("task-1", TaskStatus::Blocked, Some(why.clone()))],
+    );
+    permission.blocked = Some(why);
+    let mut capped = job(
+        "1-2",
+        JobStatus::Blocked,
+        vec![task("task-1", TaskStatus::Review, None)],
+    );
+    capped.blocked = Some(blocked(BlockKind::ReviewCap, "3 review rounds used", 20));
+    let running = job(
+        "1-3",
+        JobStatus::Running,
+        vec![task("task-1", TaskStatus::Running, None)],
+    );
+    let approvals = vec![
+        request("ap-1", chat_source(Some("c1"))),
+        request("ap-3", job_source("1-3", "task-1")),
+    ];
+    let items = needs_you_items(&[permission, capped, running], &approvals);
+    let kind_of = |id: &str| items.iter().find(|i| i.id == id).unwrap().block_kind;
+    assert_eq!(kind_of("task:1-1:task-1"), Some(BlockKind::Permission));
+    assert_eq!(kind_of("job:1-2"), Some(BlockKind::ReviewCap));
+    // Approval requests carry none: they are answered through the approval broker.
+    assert_eq!(kind_of("approval:ap-1"), None);
+    assert_eq!(kind_of("approval:ap-3"), None);
+    let wire =
+        serde_json::to_value(items.iter().find(|i| i.id == "task:1-1:task-1").unwrap()).unwrap();
+    assert_eq!(wire["blockKind"], json!("permission"));
 }
