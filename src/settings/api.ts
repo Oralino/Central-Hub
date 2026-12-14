@@ -117,6 +117,8 @@ export interface AppSettings {
   githubAccounts: Record<string, string>;
   /** Ordered rules that pick the agent, reviewer and QA agent for a task (T-093). */
   routing: RoutingConfig;
+  /** Roster preset ("team") new jobs start from; null or a deleted id means the first preset. Set in the Roster tab. */
+  defaultRosterId: string | null;
 }
 
 /** Kind of work a task is; rules can match on it. Mirrors `TaskKind` in orchestrator/routing.rs. */

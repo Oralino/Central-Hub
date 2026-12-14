@@ -382,6 +382,7 @@ export default function SettingsView({
     notifications: { blocked: true, finished: true, failed: true, prReady: true },
     githubAccounts: {},
     routing: { rules: [], defaultAgent: null },
+    defaultRosterId: null,
   });
   // The newest settings (also while a save is running), the last saved ones, and a chain that
   // runs saves one at a time, so no edit is built from, or overwritten by, an older state.

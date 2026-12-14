@@ -316,9 +316,20 @@ export default function App() {
   useEffect(() => {
     if (view !== "jobs" && view !== "chat") return;
     let alive = true;
-    rosterApi
-      .listRosters()
-      .then((list) => alive && setRosters(list.map(rosterToOption)))
+    // The default team (set in the Roster tab) goes first: StartJobDialog and the Home panel
+    // both start from the first entry. A missing or deleted id leaves the order unchanged.
+    Promise.all([
+      rosterApi.listRosters(),
+      settingsApi.getSettings().then(
+        (s) => s.defaultRosterId,
+        () => null,
+      ),
+    ])
+      .then(([list, defaultId]) => {
+        if (!alive) return;
+        const def = list.find((r) => r.id === defaultId);
+        setRosters((def ? [def, ...list.filter((r) => r !== def)] : list).map(rosterToOption));
+      })
       .catch(() => alive && setRosters(undefined));
     chatsApi
       .listChats()
