@@ -1,3 +1,4 @@
+import { TOP_ROW } from "./composer/fitRow";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../chats/client";
 import type { ChatTool, Effort, Engine, LocalSourceId, ModelCatalog, ModelFamily } from "../chats/api";
@@ -221,9 +222,10 @@ export function FolderPicker({ folder, onChange }: { folder: string | null; onCh
         <MenuButton
           trigger={trigger}
           icon="folder"
-          size="lg"
-          tooltip={folder ?? undefined}
+          size="sm"
+          tooltip={folder ?? "No folder"}
           aria-label={`Folder: ${name}`}
+          fit={{ iconAt: TOP_ROW.folderIcon, name: true }}
         >
           {name}
         </MenuButton>

@@ -7,6 +7,7 @@ pub mod agy_history;
 pub mod antigravity;
 pub mod archives;
 pub mod backends;
+pub mod branches;
 pub mod claude;
 pub mod composer;
 pub mod handoff;

@@ -1,0 +1,249 @@
+<!doctype html>
+<html lang="en" class="dark"><head><meta charset="utf-8"><title>Central Hub: chat box, layout A, shorten first then icons (interactive mockup, proposal)</title>
+<link rel="stylesheet" href="../brand/tokens.css">
+<style>
+@font-face{font-family:"Geist Variable";src:url("../../../node_modules/@fontsource-variable/geist/files/geist-latin-wght-normal.woff2") format("woff2");font-weight:100 900}
+:root{--font-sans:"Geist Variable",Geist,"Segoe UI",system-ui,sans-serif;--font-mono:"Geist Mono",Consolas,monospace;--fl:80px}
+*{box-sizing:border-box;margin:0}
+body{background:#050505;color:var(--text);font:400 13px/20px var(--font-sans);padding:18px 18px 90px}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;text-align:left}
+svg{fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0}
+:focus-visible{outline:none;box-shadow:var(--shadow-focus)}
+h1{font:600 15px var(--font-sans);margin-bottom:4px}
+.lede{color:var(--text-secondary);font-size:12px;max-width:1000px;margin-bottom:12px}
+.bar{position:sticky;top:0;z-index:30;background:#050505ee;backdrop-filter:blur(6px);border:1px solid var(--line);border-radius:12px;padding:10px 12px;display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;margin-bottom:18px;font-size:12px;color:var(--text-secondary)}
+.bar label{display:inline-flex;align-items:center;gap:6px}
+.bar input[type=range]{width:200px;accent-color:var(--text-secondary)}
+.pill{height:26px;padding:0 10px;border-radius:999px;border:1px solid var(--line-strong);color:var(--text-secondary);font-size:12px}
+.pill:hover,.pill.on{background:var(--surface-raised);color:var(--text)}
+.bar select{background:var(--surface-sunk);color:var(--text);border:1px solid var(--line-strong);border-radius:8px;height:26px;padding:0 6px;font:inherit}
+.wv{font:12px var(--font-mono);color:var(--text);min-width:52px}
+section{max-width:1100px;margin:0 auto 26px}
+section h2{font:600 13px var(--font-sans);margin-bottom:2px}
+section>p{color:var(--text-muted);font-size:12px;margin-bottom:8px;max-width:920px}
+.stage{background:var(--bg);border:1px solid var(--line);border-radius:14px;padding:46px 20px 18px;position:relative;overflow-x:auto}
+.tag{position:absolute;top:12px;left:16px;font-size:11px;color:var(--text-muted);border:1px solid var(--line);border-radius:999px;padding:0 8px}
+.ladder{display:flex;flex-direction:column;gap:22px;padding-top:6px}
+.lw{font:11px var(--font-mono);color:var(--text-muted);margin-bottom:4px}
+.box{width:var(--w,790px)}
+.ph{font:11px/16px var(--font-mono);color:var(--text-muted);margin:6px 4px 0;max-width:var(--w,790px)}
+.ph b{color:var(--text-secondary);font-weight:500}
+/* composer */
+.comp{background:var(--surface-card);border:1px solid var(--line-strong);border-radius:20px;padding:12px 14px 10px}
+.comp:focus-within{box-shadow:var(--shadow-focus)}
+.in{color:var(--text-muted);font-size:14px;padding:2px 4px 12px}
+.row{display:flex;align-items:center;gap:6px;min-width:0}
+.sp{flex:1;min-width:0}
+.b{position:relative;height:34px;min-width:34px;padding:0 9px;border-radius:10px;display:inline-flex;align-items:center;gap:7px;color:var(--text-secondary);font-size:13px;font-weight:500;white-space:nowrap;flex-shrink:0}
+.b:hover,.b.open{background:var(--surface-raised);color:var(--text)}
+.b svg{width:18px;height:18px}
+.b .chev{width:12px;height:12px;opacity:.7}
+.mono{font-family:var(--font-mono);font-size:12px}
+.b.dis{opacity:.45;cursor:default}
+.dot{width:6px;height:6px;border-radius:50%;background:var(--warning);flex-shrink:0}
+.send{width:36px;height:36px;border-radius:10px;background:var(--surface-raised);color:var(--text);display:grid;place-items:center;flex-shrink:0}
+.send svg{width:18px;height:18px}.send:hover{background:var(--line-strong)}
+.stop{background:var(--surface-raised);color:var(--text);border:1px solid var(--line-strong);height:36px}
+.tok{font:11px var(--font-mono);color:var(--text-muted);padding:0 4px;white-space:nowrap;flex-shrink:0}
+.ring{width:18px;height:18px}
+.u-ok{color:var(--text-secondary)}.u-warn{color:var(--warning)}.u-bad{color:var(--danger)}
+.spark{display:none}
+/* top row (layout A) */
+.ctx{margin-bottom:8px;padding-bottom:8px;border-bottom:1px solid var(--line)}
+.ctx .b{height:28px;min-width:28px;padding:0 7px;font-size:12px;gap:6px}
+.ctx .b svg{width:15px;height:15px}
+.ctx .b .chev{width:11px;height:11px}
+.ctx .b.chip{background:var(--surface-sunk);color:var(--text)}
+/* PHASE 1, pure CSS: folder and branch names shorten with "…" but never below the floor (--fl).
+   Branch can keep its ending instead (middle mode): head shrinks, the last characters stay. */
+/* A flex item can't shrink below its text's full width unless it is given its own floor: the label floor
+   plus the button's icon, chevron, dot and padding. */
+.ctx .b.fold,.ctx .b.branch{flex:0 1 auto}
+.ctx .b.fold{min-width:calc(var(--fl) + 52px)}
+.ctx .b.branch{min-width:calc(var(--fl) + 64px)}
+.ctx[data-lv="5"] .b.branch,.ctx[data-lv="6"] .b.branch,.ctx[data-lv="6"] .b.fold{min-width:28px}
+.ctx .b.fold .lbl,.ctx .b.branch .lbl{flex:0 1 auto;min-width:var(--fl);overflow:hidden;text-overflow:ellipsis}
+/* Once the row needs any step, names stay at the floor: space freed by an icon is not handed back to a name,
+   so a name is always seen shortened before it becomes an icon. */
+.ctx:not([data-lv="0"]) .fold .lbl,.ctx:not([data-lv="0"]) .branch .lbl{max-width:var(--fl)}
+.lbl.mid{display:flex;text-overflow:clip}
+.lbl.mid .mh{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.lbl.mid .mt{flex:0 0 auto}
+.ps{display:none}
+/* PHASE 2, fit(): when every name is at its floor and the row is still too wide, take the next step.
+   top row:    1 usage loses "wk 19%"   2 permission becomes one word   3 usage is the ring only
+               4 permission is its icon   5 branch is its icon   6 folder is its icon
+   bottom row: 1 effort goes   2 model is its icon (token count hides) */
+.ctx[data-lv="1"] .ux,.ctx[data-lv="2"] .ux,.ctx[data-lv="3"] .ux,.ctx[data-lv="4"] .ux,.ctx[data-lv="5"] .ux,.ctx[data-lv="6"] .ux{display:none}
+.ctx[data-lv="2"] .perm .lbl,.ctx[data-lv="3"] .perm .lbl{display:none}
+.ctx[data-lv="2"] .perm .ps,.ctx[data-lv="3"] .perm .ps{display:inline}
+.ctx[data-lv="3"] .ul,.ctx[data-lv="4"] .ul,.ctx[data-lv="5"] .ul,.ctx[data-lv="6"] .ul{display:none}
+.ctx[data-lv="4"] .perm .lbl,.ctx[data-lv="5"] .perm .lbl,.ctx[data-lv="6"] .perm .lbl,
+.ctx[data-lv="4"] .perm .chev,.ctx[data-lv="5"] .perm .chev,.ctx[data-lv="6"] .perm .chev{display:none}
+.ctx[data-lv="5"] .branch .lbl,.ctx[data-lv="6"] .branch .lbl,
+.ctx[data-lv="5"] .branch .chev,.ctx[data-lv="6"] .branch .chev{display:none}
+.ctx[data-lv="6"] .fold .lbl,.ctx[data-lv="6"] .fold .chev{display:none}
+.act[data-lv="1"] .eff,.act[data-lv="2"] .eff{display:none}
+.act[data-lv="2"] .mname,.act[data-lv="2"] .model .chev,.act[data-lv="2"] .tok{display:none}
+.act[data-lv="2"] .spark{display:block}
+/* hover label for every button (the real Button already has a Tooltip) */
+.b[data-tip]:hover::after{content:attr(data-tip);position:absolute;left:50%;bottom:calc(100% + 6px);transform:translateX(-50%);background:var(--surface-raised);border:1px solid var(--line-strong);border-radius:8px;padding:3px 8px;font:12px/18px var(--font-sans);font-weight:400;color:var(--text);white-space:nowrap;box-shadow:var(--shadow-overlay);z-index:60;pointer-events:none}
+/* popover */
+.pop{position:fixed;z-index:50;width:290px;background:var(--surface-overlay);border:1px solid var(--line-strong);border-radius:14px;padding:6px;box-shadow:var(--shadow-overlay);font-size:13px}
+.pop[hidden]{display:none}
+.pop h4{font:500 12px var(--font-sans);color:var(--text-muted);padding:6px 8px 2px}
+.pi{display:flex;align-items:center;gap:8px;min-height:30px;padding:4px 8px;border-radius:8px;width:100%;color:var(--text-secondary)}
+.pi:hover{background:var(--surface-raised);color:var(--text)}
+.pi svg{width:14px;height:14px}
+.pi .t{flex:1;min-width:0;overflow-wrap:anywhere}.pi i{display:block;font-style:normal;font-size:11px;color:var(--text-muted)}
+.pi .ck{color:var(--text)}
+.pi.off{opacity:.5;cursor:default}
+.sep{height:1px;background:var(--line);margin:5px 6px}
+.lim{padding:4px 8px 6px}.lim .tt{display:flex;justify-content:space-between;font-size:12px;color:var(--text-secondary);margin-bottom:4px}
+.meter{height:5px;border-radius:3px;background:var(--line-strong);overflow:hidden}.meter i{display:block;height:100%;border-radius:3px;background:currentColor}
+.lim .rs{font-size:11px;color:var(--text-muted);margin-top:3px}
+.chips{display:flex;gap:4px;flex-wrap:wrap;padding:4px 8px 6px}
+.ch{height:24px;padding:0 9px;border-radius:999px;border:1px solid var(--line-strong);font-size:12px;color:var(--text-secondary);display:inline-flex;align-items:center}
+.ch:hover{color:var(--text)}.ch.on{background:var(--surface-raised);color:var(--text)}
+.notes{max-width:1100px;margin:0 auto;display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.notes div{border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:var(--surface-card);color:var(--text-secondary);font-size:12px}
+.notes b{display:block;color:var(--text);font-weight:600;margin-bottom:3px}
+@media(max-width:800px){.notes{grid-template-columns:1fr}}
+</style></head><body>
+<svg width="0" height="0" style="position:absolute"><defs>
+<symbol id="clip" viewBox="0 0 24 24"><path d="M21 12l-8.5 8.5a5 5 0 01-7-7L14 5a3.3 3.3 0 014.7 4.7l-8.5 8.5a1.7 1.7 0 01-2.4-2.4L15 8"/></symbol>
+<symbol id="mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/></symbol>
+<symbol id="shield" viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/></symbol>
+<symbol id="folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z"/></symbol>
+<symbol id="branch" viewBox="0 0 24 24"><path d="M7 4.5v10M7 19.5a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM17 8.5a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM17 8.5c0 4.5-10 3.5-10 7"/></symbol>
+<symbol id="spark" viewBox="0 0 24 24"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/></symbol>
+<symbol id="chd" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
+<symbol id="up" viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></symbol>
+<symbol id="stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></symbol>
+<symbol id="ck" viewBox="0 0 16 16"><path d="M3 8.5l3.2 3.2L13 4.8"/></symbol>
+</defs></svg>
+
+<h1>Chat box, layout A: shorten the text first, then turn into icons (interactive proposal)</h1>
+<p class="lede">Two rows: where and how on top (folder, branch, permission, usage), actions below (attach, voice, model, send). As the box narrows, labels first get shorter: long names cut with "…" down to a floor you can set, "5h 32% · wk 19%" drops to "5h 32%", "Accept edits" becomes "Edits". Only when the shortest text no longer fits does a label become its icon, one at a time. Under each box a line says which step it is on. Every icon keeps its name in a hover label.</p>
+
+<div class="bar">
+  <label>Box width <input type="range" id="w" min="300" max="1000" step="5" value="790"> <span class="wv" id="wv"></span></label>
+  <span><button class="pill" data-w="420">420</button> <button class="pill" data-w="540">540</button> <button class="pill" data-w="680">680</button> <button class="pill on" data-w="790">App today 790</button> <button class="pill" data-w="960">960</button></span>
+  <label>Shortest name <input type="range" id="fl" min="40" max="140" step="2" value="80" style="width:110px"> <span class="wv" id="flv"></span></label>
+  <label>Branch cut <select id="mid"><option value="end">at the end (fix/T-095-wra…)</option><option value="mid">in the middle (fix/T-095…-lines)</option></select></label>
+  <label><input type="checkbox" id="run"> Reply running</label>
+  <label><input type="checkbox" id="long"> Long names</label>
+  <label>Usage <select id="use"><option value="32">32% used</option><option value="78">78% (amber)</option><option value="94">94% (red)</option></select></label>
+</div>
+
+<section><h2>Try it: drag the width</h2><p>Turn on Long names to see the cuts. Click any control for its menu; picking a folder, branch, permission or model changes the box.</p>
+<div class="stage"><span class="tag">live</span><div class="box" id="live"></div></div></section>
+
+<section><h2>The ladder: same box at fixed widths</h2><p>Each box measures itself, so you can see every step side by side. Toggles in the bar apply to all of them.</p>
+<div class="stage"><span class="tag">ladder</span><div class="ladder" id="ladder"></div></div></section>
+
+<div class="notes">
+  <div><b>Shorten, then icon</b>Names cut with "…" until they reach the shortest-name floor (80 px by default, about 8 characters). Fixed words get a shorter form instead of being cut mid-word. Only after that do icons take over, and the folder name is the last to go.</div>
+  <div><b>Nothing important is lost</b>The usage ring keeps its colour (amber from 70%, red from 90%) and the branch icon keeps its dot for uncommitted changes. Exact numbers and full names are in the hover label and the menu.</div>
+  <div><b>How it would be built</b>CSS handles the "…" cuts and the floor. A small hook with a ResizeObserver per row then applies the later steps while the row is still too wide: about 30 lines, no fixed pixel breakpoints.</div>
+</div>
+
+<div class="pop" id="pop" hidden></div>
+
+<script>
+const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
+const ic=(n,c="")=>`<svg class="${c}"><use href="#${n}"/></svg>`;
+const FOLDERS=["invoice-api","acme-shop","pixel-garden","invoice-api-backend-service"];
+const BRANCHES=[["main","Default branch"],["feat/T-096-branch-picker","1 commit ahead of main"],["fix/T-095-wrap-long-message-lines","2 commits ahead of main · 3 uncommitted changes"],["hub/job-142","Checked out in job-142"]];
+const PERMS=[["Ask every time","Ask","Asks before each edit or command"],["Accept edits","Edits","Edits go through, commands ask"],["Plan mode","Plan","Read-only, writes a plan"],["Bypass permissions","Bypass","No prompts. Careful."]];
+const MODELS=[["Fable 5.2","Most capable"],["Opus 5.5","Hard problems and big refactors"],["Sonnet 5.5","Everyday work"],["Haiku 5.5","Quick and cheap"]];
+const EFFORTS=["Low","Medium","High","Max"];
+const S={w:790,fl:80,mid:"end",run:false,long:false,use:32,folder:"invoice-api",branch:"main",perm:"Accept edits",model:"Opus 5.5",effort:"Medium"};
+const cls=p=>p>=90?"u-bad":p>=70?"u-warn":"u-ok";
+const ring=p=>{const c=2*Math.PI*8;return `<svg class="ring ${cls(p)}" viewBox="0 0 20 20" style="transform:rotate(-90deg)"><circle cx="10" cy="10" r="8" stroke="var(--line-strong)" stroke-width="2.4"/><circle cx="10" cy="10" r="8" stroke="currentColor" stroke-width="2.4" stroke-dasharray="${c}" stroke-dashoffset="${c*(1-p/100)}"/></svg>`};
+const dirty=()=>S.branch==="fix/T-095-wrap-long-message-lines"||S.branch==="main";
+const usageTip=()=>`Plan usage: 5h ${S.use}% · wk 19%`;
+const shortPerm=()=>PERMS.find(p=>p[0]===S.perm)[1];
+const branchLabel=()=>{
+  if(S.mid==="mid"&&S.branch.length>16){const n=S.branch.length-8;return `<span class="lbl mono mid"><span class="mh">${S.branch.slice(0,n)}</span><span class="mt">${S.branch.slice(n)}</span></span>`}
+  return `<span class="lbl mono">${S.branch}</span>`;
+};
+const B={
+  attach:()=>`<button class="b" data-pop="attach" data-tip="Attach" aria-label="Attach">${ic("clip")}</button>`,
+  mic:()=>`<button class="b" data-pop="mic" data-tip="Dictate" aria-label="Dictate">${ic("mic")}</button>`,
+  perm:()=>`<button class="b perm" data-pop="perm" data-tip="Permissions: ${S.perm}" aria-label="Permissions: ${S.perm}">${ic("shield")}<span class="lbl">${S.perm}</span><span class="ps">${shortPerm()}</span>${ic("chd","chev")}</button>`,
+  folder:()=>`<button class="b chip fold" data-pop="folder" data-tip="Folder: ${S.folder}" aria-label="Folder: ${S.folder}">${ic("folder")}<span class="lbl">${S.folder}</span>${ic("chd","chev")}</button>`,
+  branch:()=>S.run
+    ?`<button class="b chip branch dis" data-tip="Branch: ${S.branch}. Wait for the reply to finish." aria-label="Branch: ${S.branch}, unavailable while a reply runs">${ic("branch")}${branchLabel()}${ic("chd","chev")}</button>`
+    :`<button class="b chip branch" data-pop="branch" data-tip="Branch: ${S.branch}${dirty()?", uncommitted changes":""}" aria-label="Branch: ${S.branch}">${ic("branch")}${branchLabel()}${dirty()?'<span class="dot"></span>':""}${ic("chd","chev")}</button>`,
+  usage:()=>`<button class="b usage" data-pop="usage" data-tip="${usageTip()}" aria-label="${usageTip()}">${ring(S.use)}<span class="mono ul ${cls(S.use)}"><span class="uw">5h ${S.use}%</span><span class="ux"> · wk 19%</span></span></button>`,
+  model:()=>`<button class="b model" data-pop="model" data-tip="Model: ${S.model} · ${S.effort}" aria-label="Model: ${S.model}, ${S.effort} effort">${ic("spark","spark")}<span class="mname">${S.model}<span class="eff"> · ${S.effort}</span></span>${ic("chd","chev")}</button>`,
+  send:()=>S.run
+    ?`<span class="tok">412 tokens</span><button class="b stop" data-tip="Stop" aria-label="Stop">${ic("stop")}Stop</button>`
+    :`<button class="send" aria-label="Send">${ic("up")}</button>`,
+};
+const comp=w=>`<div class="box" style="--w:${w}px"><div class="comp"><div class="row ctx">${B.folder()}${B.branch()}${B.perm()}<span class="sp"></span>${B.usage()}</div><div class="in">Reply in this Claude Code chat</div><div class="row act">${B.attach()}${B.mic()}<span class="sp"></span>${B.model()}${B.send()}</div></div><div class="ph"></div></div>`;
+
+/* While the row is wider than its box, take the next step. */
+function fit(row,max){
+  let lv=0;row.dataset.lv=0;
+  while(lv<max && row.scrollWidth>row.clientWidth+0.5){lv++;row.dataset.lv=lv}
+}
+const CTX=["all text shown","usage shortened","permission shortened to one word","usage is the ring only","permission is an icon","branch is an icon","folder is an icon"];
+const ACT=["all text shown","effort dropped","model is an icon"];
+function report(box){
+  const c=box.querySelector(".ctx"),a=box.querySelector(".act");
+  const cut=[...c.querySelectorAll(".fold .lbl,.branch .lbl:not(.mid),.branch .mh")].filter(l=>l.offsetParent!==null&&l.scrollWidth>l.clientWidth+0.5).length;
+  const cl=+c.dataset.lv,al=+a.dataset.lv;
+  box.querySelector(".ph").innerHTML=`<b>Top row</b> step ${cl}/6: ${CTX[cl]}${cut&&cl<6?`; ${cut} name${cut>1?"s":""} cut with …`:""}<br><b>Bottom row</b> step ${al}/2: ${ACT[al]}`;
+}
+function fitAll(){$$(".ctx").forEach(r=>fit(r,6));$$(".act").forEach(r=>fit(r,2));$$(".box").forEach(report)}
+
+function render(){
+  if(S.long){S.folder="invoice-api-backend-service";if(S.branch==="main")S.branch="fix/T-095-wrap-long-message-lines"}
+  $("#live").innerHTML=comp(S.w);$("#live").firstChild.style.setProperty("--w",S.w+"px");
+  $("#live").style.setProperty("--w",S.w+"px");
+  $("#ladder").innerHTML=[900,720,600,500,420,340].map(w=>`<div><div class="lw">${w} px</div>${comp(w)}</div>`).join("");
+  document.documentElement.style.setProperty("--fl",S.fl+"px");
+  $("#wv").textContent=S.w+" px";$("#w").value=S.w;$("#flv").textContent=S.fl+" px";
+  $$(".pill[data-w]").forEach(p=>p.classList.toggle("on",+p.dataset.w===S.w));
+  closePop();fitAll();
+}
+const item=(t,o={})=>`<button class="pi ${o.off?"off":""}" ${o.set?`data-set="${o.set}"`:""}><span class="t">${t}${o.note?`<i>${o.note}</i>`:""}</span>${o.ck?ic("ck","ck"):""}</button>`;
+const meter=(label,p,rs)=>`<div class="lim"><div class="tt"><span>${label}</span><span class="mono ${cls(p)}">${p}% used</span></div><div class="meter ${cls(p)}"><i style="width:${p}%"></i></div><div class="rs">${rs}</div></div>`;
+const POP={
+  attach:()=>`<h4>Add to the message</h4>${item("Attach a file")}${item("Attach an image")}${item("Paste from clipboard")}`,
+  mic:()=>`<h4>Voice</h4>${item("Start dictating",{note:"Speech is typed into the box"})}`,
+  perm:()=>`<h4>Permissions</h4>${PERMS.map(([n,s,d])=>item(n,{ck:n===S.perm,note:d,set:"perm|"+n})).join("")}`,
+  folder:()=>`<h4>Folder</h4>${item("No folder",{note:"General chat"})}${FOLDERS.map(f=>item(f,{ck:f===S.folder,set:"folder|"+f})).join("")}<div class="sep"></div>${item("Choose folder…")}`,
+  branch:()=>`<h4>Branches in ${S.folder}</h4>${BRANCHES.map(([n,d])=>item(`<span class="mono">${n}</span>`,{ck:n===S.branch,note:d,off:n==="hub/job-142",set:n==="hub/job-142"?"":"branch|"+n})).join("")}<div class="sep"></div>${item("Create new branch…")}`,
+  usage:()=>`<h4>Plan usage</h4>${meter("5-hour limit",S.use,"Resets in 2 h 14 min")}${meter("Weekly limit",19,"Resets Thursday 9:00")}<div class="sep"></div>${item("Open usage view")}`,
+  model:()=>`<h4>Model</h4>${MODELS.map(([n,d])=>item(n,{ck:n===S.model,note:d,set:"model|"+n})).join("")}<div class="sep"></div><h4>Effort</h4><div class="chips">${EFFORTS.map(e=>`<button class="ch ${e===S.effort?"on":""}" data-set="effort|${e}">${e}</button>`).join("")}</div>`,
+};
+let openBtn=null;
+function closePop(){$("#pop").hidden=true;openBtn=null}
+document.addEventListener("click",e=>{
+  const set=e.target.closest("[data-set]");
+  if(set&&set.dataset.set){const [k,v]=set.dataset.set.split("|");S[k]=v;if(k==="folder"&&v!=="invoice-api-backend-service")$("#long").checked=S.long=false;render();return}
+  const b=e.target.closest("[data-pop]");
+  if(!b){if(!e.target.closest("#pop"))closePop();return}
+  if(openBtn===b){closePop();return}
+  closePop();openBtn=b;
+  const p=$("#pop");p.innerHTML=POP[b.dataset.pop]();p.hidden=false;
+  const r=b.getBoundingClientRect(),h=p.offsetHeight;
+  p.style.left=Math.max(8,Math.min(innerWidth-298,r.left))+"px";
+  p.style.top=Math.max(8,r.top-h-8)+"px";
+});
+document.addEventListener("keydown",e=>{if(e.key==="Escape")closePop()});
+addEventListener("scroll",closePop,true);
+addEventListener("resize",fitAll);
+$("#w").addEventListener("input",e=>{S.w=+e.target.value;render()});
+$("#fl").addEventListener("input",e=>{S.fl=+e.target.value;render()});
+$("#mid").addEventListener("change",e=>{S.mid=e.target.value;render()});
+$$(".pill[data-w]").forEach(p=>p.addEventListener("click",()=>{S.w=+p.dataset.w;render()}));
+$("#run").addEventListener("change",e=>{S.run=e.target.checked;render()});
+$("#long").addEventListener("change",e=>{S.long=e.target.checked;if(!S.long){S.folder="invoice-api";S.branch="main"}render()});
+$("#use").addEventListener("change",e=>{S.use=+e.target.value;render()});
+(document.fonts&&document.fonts.ready||Promise.resolve()).then(render);
+</script>
+</body></html>

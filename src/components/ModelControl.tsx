@@ -1,3 +1,4 @@
+import { BOTTOM_ROW } from "./composer/fitRow";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { ChatTool, Effort, Engine, LocalSource, LocalSourceId, ModelCatalog, ModelFamily } from "../chats/api";
 import {
@@ -129,11 +130,15 @@ export function ModelControl(props: ModelControlProps) {
   const [query, setQuery] = useState("");
 
   const baseLabel = triggerLabel ?? (family ? family.label : catalog ? "Pick a model" : "Models…");
-  const label = source
-    ? `${baseLabel.replace(/ via .*$/, "")} · ${source.label.replace("FreeLLMAPI", "FreeLLM")}`
+  // The label is the model, then what qualifies it (a local source, or the effort). The chat box's
+  // bottom row (composer/fitRow.ts) drops the second part first, then shows only an icon.
+  const main = source ? baseLabel.replace(/ via .*$/, "") : baseLabel;
+  const qualifier = source
+    ? source.label.replace("FreeLLMAPI", "FreeLLM")
     : family && family.efforts.length > 0 && effort
-      ? `${baseLabel} · ${EFFORT_LABEL[effort]}`
-      : baseLabel;
+      ? EFFORT_LABEL[effort]
+      : null;
+  const label = qualifier ? `${main} · ${qualifier}` : main;
 
   /** Opens a group (closing the one that was open), or closes it when it is the open one. */
   const toggle = (id: GroupId) => setOpen((cur) => (cur === id ? null : id));
@@ -160,10 +165,21 @@ export function ModelControl(props: ModelControlProps) {
           variant="ghost"
           size="lg"
           aria-label={`Model: ${label}`}
+          tooltip={`Model: ${label}`}
           className="max-w-64 min-w-0"
         >
-          <span className="truncate">{label}</span>
-          <Icon name="chev-d" size={12} className="shrink-0 text-text-muted" />
+          <span data-fit-only={`${BOTTOM_ROW.modelIcon}-${BOTTOM_ROW.modelIcon}`} style={{ display: "none" }}>
+            <Icon name="sparkle" size={17} />
+          </span>
+          <span className="flex min-w-0 items-baseline" data-fit-hide={BOTTOM_ROW.modelIcon}>
+            <span className="truncate">{main}</span>
+            {qualifier && (
+              <span className="shrink-0 whitespace-pre" data-fit-hide={BOTTOM_ROW.effort}>{` · ${qualifier}`}</span>
+            )}
+          </span>
+          <span className="inline-flex shrink-0" data-fit-hide={BOTTOM_ROW.modelIcon}>
+            <Icon name="chev-d" size={12} className="text-text-muted" />
+          </span>
         </Button>
       )}
     >

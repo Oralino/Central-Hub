@@ -397,6 +397,45 @@ export interface ChatChanges {
   sinceMs: number;
 }
 
+/** A local branch of a chat's folder (T-096). Mirrors src-tauri/src/chats/branches.rs. */
+export interface BranchInfo {
+  name: string;
+  current: boolean;
+  /** How it relates to the default branch. */
+  relation: "base" | "ahead" | "merged" | "same" | "unknown";
+  /** Commits ahead of the default branch (for "ahead"). */
+  ahead: number;
+  /** The other worktree it is checked out in (a job's); it can't be picked here. */
+  lockedBy: string | null;
+}
+
+export interface BranchList {
+  /** False for a folder that is gone or isn't a git work tree: the branch button stays hidden. */
+  isRepo: boolean;
+  /** The checked-out branch; null when HEAD is detached. */
+  current: string | null;
+  /** The default branch the notes compare against. */
+  base: string | null;
+  branches: BranchInfo[];
+  /** Uncommitted files, untracked ones included. */
+  dirtyCount: number;
+  /** The first few, as "M path" lines. */
+  dirtyFiles: string[];
+}
+
+export interface SwitchResult {
+  list: BranchList;
+  /** True when the uncommitted changes were stashed first (they stay in `git stash`). */
+  stashed: boolean;
+}
+
+export const listBranches = (folder: string) => invoke<BranchList>("list_branches", { folder });
+/** Switches the folder to a local branch; `stash` stashes uncommitted changes first. Never forces. */
+export const switchBranch = (folder: string, branch: string, stash: boolean) =>
+  invoke<SwitchResult>("switch_branch", { folder, branch, stash });
+/** Creates a branch at the current commit and switches to it; uncommitted changes come along. */
+export const createBranch = (folder: string, name: string) => invoke<BranchList>("create_branch", { folder, name });
+
 export const getChatEnvironment = (tool: ChatTool, id: string) =>
   invoke<ChatEnvironment>("get_chat_environment", { tool, id });
 export const getChatChanges = (tool: ChatTool, id: string) => invoke<ChatChanges>("get_chat_changes", { tool, id });

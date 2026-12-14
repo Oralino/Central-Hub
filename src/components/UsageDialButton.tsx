@@ -1,6 +1,7 @@
+import { TOP_ROW } from "./composer/fitRow";
 import { formatResetTime } from "../lib/format";
 import type { ProviderQuota, QuotaPool } from "../usage/api";
-import { Button, Menu, Meter, MenuItem, MenuSeparator } from "../ui";
+import { Button, Menu, Meter, MenuItem, MenuSeparator, UsageDial } from "../ui";
 
 // The usage chip next to the model button (T-089, mockup option D): "5h 32% · wk 19%", the share of
 // each limit used, amber from 70 and red from 90. Press it for each limit with a bar and when it
@@ -42,14 +43,28 @@ export function UsageDialButton({ quotas }: { quotas: ProviderQuota[] }) {
         <Button
           {...trigger}
           variant="ghost"
-          size="lg"
+          size="sm"
           aria-label={`Plan usage: ${words}`}
-          tooltip="Plan usage"
+          tooltip={`Plan usage: ${words}`}
           className="gap-1.5 font-mono tabular-nums"
         >
-          {five !== null && <Share label="5h" pct={five} />}
-          {five !== null && week !== null && <span className="text-text-muted">·</span>}
-          {week !== null && <Share label="wk" pct={week} />}
+          {/* In the chat box's top row (composer/fitRow.ts) the weekly share goes first, then the
+              words, and the dial alone is what is left. */}
+          <UsageDial fiveHourUsedPct={five} weeklyUsedPct={week} label={words} size={16} />
+          {five !== null && (
+            <span className="inline-flex" data-fit-hide={TOP_ROW.usageText}>
+              <Share label="5h" pct={five} />
+            </span>
+          )}
+          {week !== null && (
+            <span
+              className="inline-flex items-baseline gap-1.5"
+              data-fit-hide={five !== null ? TOP_ROW.usageWeek : TOP_ROW.usageText}
+            >
+              {five !== null && <span className="text-text-muted">·</span>}
+              <Share label="wk" pct={week} />
+            </span>
+          )}
         </Button>
       )}
     >
