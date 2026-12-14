@@ -10,6 +10,7 @@ pub mod chats;
 pub mod claude_web;
 pub mod extensions;
 pub mod files;
+pub mod github;
 pub mod harness;
 mod memory;
 pub mod notify;
@@ -175,9 +176,17 @@ pub fn run() {
                 )
             }));
             // A job turning blocked, finished or failed may deserve a toast (T-090).
+            let pr_notifier = std::sync::Arc::clone(&notifier);
             jobs.set_status_hook(std::sync::Arc::new(move |job, status| {
                 notifier.job_status(job, status);
             }));
+            // The pull request loop (T-091): push, open the PR, watch its checks, merge.
+            let github = github::setup(
+                app.handle(),
+                jobs.clone(),
+                std::sync::Arc::new(move |job, notice| pr_notifier.pr_notice(job, notice)),
+            );
+            app.manage(github);
             app.manage(jobs);
             app.manage(updater::UpdaterState::new(
                 app.package_info().version.to_string(),
@@ -287,6 +296,16 @@ pub fn run() {
             orchestrator::list_jobs,
             orchestrator::cancel_job,
             orchestrator::cancel_agent,
+            github::get_github_account,
+            github::set_github_account,
+            github::build_pr_draft,
+            github::create_pr,
+            github::refresh_pr_checks,
+            github::pr_check_log,
+            github::send_ci_failure_to_worker,
+            github::send_diff_comments_to_worker,
+            github::merge_pr,
+            github::job_diff,
             usage::get_usage_summary,
             usage::get_usage_series,
             usage::get_provider_quotas,

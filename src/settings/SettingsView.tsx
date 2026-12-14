@@ -46,6 +46,7 @@ import { formatBytes } from "../updater/api";
 import type { UpdaterController } from "../updater/useUpdater";
 import { CustomThemes, addTheme, newThemeId, type SettingsUpdate } from "./CustomThemes";
 import { TextSettingsPage } from "./TextSettings";
+import { GithubAccountsCard } from "./GithubAccountsCard";
 
 export type SettingsSection = "general" | "appearance" | "workers" | "limits" | "switching" | "providers";
 
@@ -88,6 +89,7 @@ const NOTIFICATION_ROWS: { key: keyof AppSettings["notifications"]; label: strin
   { key: "blocked", label: "Blocked", hint: "A job or chat needs you, or waits for an approval." },
   { key: "finished", label: "Finished", hint: "A build job finished." },
   { key: "failed", label: "Failed", hint: "A build job failed." },
+  { key: "prReady", label: "PR ready to merge", hint: "Every check of a pull request passed." },
 ];
 
 const DEFAULT_COST_LIMIT_USD = 5.0;
@@ -376,7 +378,8 @@ export default function SettingsView({
     autoCheckUpdates: true,
     approvalTimeoutMinutes: 10,
     text: DEFAULT_TEXT,
-    notifications: { blocked: true, finished: true, failed: true },
+    notifications: { blocked: true, finished: true, failed: true, prReady: true },
+    githubAccounts: {},
   });
   // The newest settings (also while a save is running), the last saved ones, and a chain that
   // runs saves one at a time, so no edit is built from, or overwritten by, an older state.
@@ -893,6 +896,13 @@ export default function SettingsView({
                       />
                     ))}
                   </div>
+
+                  <GithubAccountsCard
+                    accounts={settings.githubAccounts}
+                    onChange={(next, message) =>
+                      persistSettings({ ...latestRef.current, githubAccounts: next }, message)
+                    }
+                  />
 
                   {updater && (
                     <div className="space-y-3 rounded-lg border border-line bg-surface-card p-3.5">

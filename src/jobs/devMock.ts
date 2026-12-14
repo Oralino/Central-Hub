@@ -349,6 +349,47 @@ let jobs: Job[] = [
   ),
 ];
 
+// Pull request loop (T-091): job-039 has an open PR whose CI fails on one check; job-041 is
+// finished with no PR yet, so the Review tab shows both screens.
+jobs = jobs.map((j) =>
+  j.id === "job-039"
+    ? {
+        ...j,
+        pr: {
+          number: 71,
+          url: "https://github.com/acme/invoice-api/pull/71",
+          headSha: "9f3c2ab",
+          base: "main",
+          title: j.title,
+          body: "## Summary\n\nRefactor auth middleware.\n",
+          state: "open",
+        },
+        ci: {
+          overall: "failing",
+          updatedAt: nowSecs() - 40,
+          sentToAgent: false,
+          checks: [
+            { name: "Install npm packages", state: "pass", durationSecs: 22 },
+            { name: "Frontend format", state: "pass", durationSecs: 8 },
+            { name: "Frontend lint", state: "pass", durationSecs: 31 },
+            { name: "Typecheck and build frontend", state: "pass", durationSecs: 64 },
+            { name: "Rust format", state: "pass", durationSecs: 5 },
+            { name: "Rust lint", state: "fail", durationSecs: 118 },
+            { name: "Rust tests", state: "notRun" },
+          ],
+        },
+      }
+    : j,
+);
+
+/** Changes one mock job and returns it (the Review tab's mock uses this to open and merge the PR). */
+export function patchMockJob(jobId: string, patch: Partial<Job>): Job {
+  const found = jobs.find((j) => j.id === jobId);
+  if (!found) throw `Job "${jobId}" not found.`;
+  Object.assign(found, patch);
+  return structuredClone(found);
+}
+
 function cloneJob(job: Job): Job {
   return structuredClone(job);
 }

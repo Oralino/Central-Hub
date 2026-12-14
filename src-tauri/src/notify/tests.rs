@@ -11,6 +11,7 @@ const ALL_ON: NotificationSettings = NotificationSettings {
     blocked: true,
     finished: true,
     failed: true,
+    pr_ready: true,
 };
 
 #[derive(Default)]
@@ -102,6 +103,8 @@ fn job(id: &str, status: JobStatus, tasks: Vec<Task>) -> Job {
         error: None,
         chat_id: None,
         blocked: None,
+        pr: None,
+        ci: None,
         created_at: 1,
         updated_at: 1,
     }
@@ -200,6 +203,7 @@ fn decide_truth_table() {
         blocked,
         finished,
         failed,
+        pr_ready: true,
     };
     assert_eq!(
         decide(Some(Running), Blocked, off(false, true, true), false),

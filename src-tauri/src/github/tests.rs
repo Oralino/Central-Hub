@@ -1,0 +1,781 @@
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+use tempfile::TempDir;
+
+use super::*;
+use crate::extensions::roots::Roots;
+use crate::notify::needs_you_items;
+use crate::orchestrator::{FinishJobInput, StartJobRequest, Task, hub_tool_definitions};
+use crate::providers::Usage;
+use crate::workspace::git::run_git_ok;
+
+fn check(name: &str, state: CheckState) -> CiCheck {
+    CiCheck {
+        name: name.into(),
+        state,
+        duration_secs: Some(3),
+    }
+}
+
+fn green() -> Vec<CiCheck> {
+    vec![
+        check("Frontend lint", CheckState::Pass),
+        check("Rust tests", CheckState::Pass),
+    ]
+}
+
+struct Rig {
+    _tmp: TempDir,
+    repo: PathBuf,
+    state: OrchestratorState,
+    fake: Arc<FakeGitHub>,
+    github: GitHub,
+    notices: Arc<Mutex<Vec<PrNotice>>>,
+    events: Arc<Mutex<Vec<JobEvent>>>,
+    accounts: Arc<Mutex<BTreeMap<String, String>>>,
+    job_id: String,
+}
+
+impl Rig {
+    /// A repository with one job that has finished (so its branch is ready to review).
+    fn new() -> Self {
+        Self::with_status(true)
+    }
+
+    fn with_status(finished: bool) -> Self {
+        let tmp = TempDir::new().unwrap();
+        let repo = tmp.path().join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        run_git_ok(&repo, ["init", "-b", "main"]).unwrap();
+        run_git_ok(&repo, ["config", "user.name", "Test Owner"]).unwrap();
+        run_git_ok(&repo, ["config", "user.email", "owner@example.com"]).unwrap();
+        std::fs::write(repo.join("README.md"), "# Sample\n").unwrap();
+        run_git_ok(&repo, ["add", "README.md"]).unwrap();
+        run_git_ok(&repo, ["commit", "-m", "initial commit"]).unwrap();
+
+        let home = tmp.path().join("home");
+        let data = tmp.path().join("data");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(&data).unwrap();
+        let state = OrchestratorState::with_worktrees_root(
+            Roots::new(home),
+            data,
+            tmp.path().join("worktrees"),
+        );
+        let job = state
+            .create_job(
+                StartJobRequest {
+                    title: Some("Add login page".into()),
+                    goal: "Build a login page".into(),
+                    repo_path: repo.to_string_lossy().into_owned(),
+                    auto_run: Some(false),
+                    ..Default::default()
+                },
+                Arc::new(|_| {}),
+            )
+            .unwrap();
+        if finished {
+            state
+                .finish_job(
+                    &job.id,
+                    FinishJobInput {
+                        summary: "Login page with tests.".into(),
+                        status: None,
+                    },
+                )
+                .unwrap();
+        }
+
+        let fake = FakeGitHub::new();
+        let notices = Arc::new(Mutex::new(Vec::new()));
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let accounts = Arc::new(Mutex::new(BTreeMap::new()));
+        let github = GitHub::new(
+            fake.clone(),
+            state.clone(),
+            {
+                let accounts = Arc::clone(&accounts);
+                Arc::new(move |repo: &str| accounts.lock().unwrap().get(&repo_key(repo)).cloned())
+            },
+            {
+                let events = Arc::clone(&events);
+                Arc::new(move |e| events.lock().unwrap().push(e))
+            },
+            {
+                let notices = Arc::clone(&notices);
+                Arc::new(move |_job, n| notices.lock().unwrap().push(n.clone()))
+            },
+        );
+        Self {
+            _tmp: tmp,
+            repo,
+            state,
+            fake,
+            github,
+            notices,
+            events,
+            accounts,
+            job_id: job.id,
+        }
+    }
+
+    fn set_account(&self, account: &str) {
+        let job = self.state.get_job(&self.job_id).unwrap();
+        self.accounts
+            .lock()
+            .unwrap()
+            .insert(repo_key(&job.repo_path), account.into());
+    }
+
+    fn job(&self) -> Job {
+        self.state.get_job(&self.job_id).unwrap()
+    }
+
+    /// Opens the PR as the owner would.
+    fn open_pr(&self) {
+        self.set_account("octo");
+        self.github
+            .create_pr(&self.job_id, "Add login page", "Body")
+            .unwrap();
+    }
+
+    fn notices(&self) -> Vec<PrNotice> {
+        self.notices.lock().unwrap().clone()
+    }
+}
+
+#[test]
+fn the_draft_comes_from_the_job_and_its_task_summaries() {
+    let rig = Rig::new();
+    rig.set_account("octo");
+    let draft = rig.github.draft(&rig.job_id).unwrap();
+    assert_eq!(draft.title, "Add login page");
+    assert!(draft.body.contains("Login page with tests."));
+    assert_eq!(draft.head, rig.job().job_branch);
+    assert_eq!(draft.base, "main");
+    assert_eq!(draft.account.as_deref(), Some("octo"));
+
+    let mut job = rig.job();
+    let task = |id: &str, title: &str, status, summary: Option<&str>| Task {
+        id: id.into(),
+        title: title.into(),
+        description: String::new(),
+        assignee_id: "w1".into(),
+        assignee_role: "Builder".into(),
+        status,
+        branch: None,
+        worktree_path: None,
+        summary: summary.map(str::to_string),
+        review_note: None,
+        merged_commit: None,
+        usage: Usage::default(),
+        blocked: None,
+        created_at: 1,
+        updated_at: 1,
+    };
+    job.tasks = vec![
+        task(
+            "t1",
+            "Login form",
+            TaskStatus::Done,
+            Some("Added the form.\nMore."),
+        ),
+        task("t2", "Dropped idea", TaskStatus::Failed, Some("Gave up")),
+        task("t3", "Styles", TaskStatus::Done, None),
+    ];
+    let body = build_body(&job);
+    assert!(body.contains("- **Login form**: Added the form."), "{body}");
+    assert!(
+        body.contains("- **Styles**\n") || body.ends_with("- **Styles**"),
+        "{body}"
+    );
+    assert!(
+        !body.contains("Dropped idea"),
+        "failed tasks stay out: {body}"
+    );
+
+    // Without a summary the goal stands in.
+    job.summary = None;
+    assert!(build_body(&job).contains("Build a login page"));
+}
+
+#[test]
+fn create_pr_pushes_once_opens_the_pr_and_records_it() {
+    let rig = Rig::new();
+    rig.open_pr();
+    let branch = rig.job().job_branch;
+    assert_eq!(
+        rig.fake.calls(),
+        vec![
+            format!("push {branch} as octo"),
+            format!("create_pr {branch} -> main 'Add login page' as octo"),
+        ]
+    );
+    let job = rig.job();
+    let pr = job.pr.expect("pr recorded");
+    assert_eq!(pr.number, 7);
+    assert_eq!(pr.state, PrStatus::Open);
+    assert_eq!(pr.title, "Add login page");
+    assert_eq!(pr.body, "Body");
+    assert_eq!(pr.base, "main");
+    assert_eq!(pr.head_sha, "sha-1");
+    assert!(job.ci.is_none());
+    assert!(matches!(
+        rig.events.lock().unwrap().last(),
+        Some(JobEvent::PrUpdated { pr: Some(_), .. })
+    ));
+
+    // A second PR for the same job is refused and pushes nothing more.
+    let err = rig.github.create_pr(&rig.job_id, "Again", "").unwrap_err();
+    assert!(err.contains("already has an open pull request"), "{err}");
+    assert_eq!(rig.fake.calls().len(), 2);
+}
+
+#[test]
+fn create_pr_is_saved_with_the_job_and_old_snapshots_still_load() {
+    let rig = Rig::new();
+    rig.open_pr();
+    let saved: Job = serde_json::from_slice(
+        &std::fs::read(
+            rig._tmp
+                .path()
+                .join("data")
+                .join("jobs")
+                .join(format!("{}.json", rig.job_id)),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(saved.pr.as_ref().map(|p| p.number), Some(7));
+
+    // A snapshot from before T-091 has neither field.
+    let mut value = serde_json::to_value(&saved).unwrap();
+    value.as_object_mut().unwrap().remove("pr");
+    value.as_object_mut().unwrap().remove("ci");
+    let old: Job = serde_json::from_value(value).unwrap();
+    assert!(old.pr.is_none() && old.ci.is_none());
+}
+
+#[test]
+fn create_pr_refuses_without_an_account_a_finished_job_or_a_title() {
+    let rig = Rig::new();
+    let err = rig.github.create_pr(&rig.job_id, "T", "B").unwrap_err();
+    assert!(err.contains("GitHub account"), "{err}");
+
+    rig.set_account("octo");
+    let err = rig.github.create_pr(&rig.job_id, "   ", "B").unwrap_err();
+    assert!(err.contains("title"), "{err}");
+
+    // A name that could pass for an option is not an account.
+    rig.accounts
+        .lock()
+        .unwrap()
+        .insert(repo_key(&rig.job().repo_path), "--hostname".into());
+    assert!(rig.github.create_pr(&rig.job_id, "T", "B").is_err());
+    assert!(rig.fake.calls().is_empty(), "nothing was pushed");
+
+    let running = Rig::with_status(false);
+    running.set_account("octo");
+    let err = running
+        .github
+        .create_pr(&running.job_id, "T", "B")
+        .unwrap_err();
+    assert!(err.contains("finished"), "{err}");
+    assert!(running.fake.calls().is_empty());
+    running.state.cancel_job(&running.job_id).unwrap();
+}
+
+#[test]
+fn a_failed_push_opens_no_pr() {
+    let rig = Rig::new();
+    rig.set_account("octo");
+    rig.fake.fail_push.store(true, Ordering::SeqCst);
+    let err = rig.github.create_pr(&rig.job_id, "T", "B").unwrap_err();
+    assert!(err.contains("push rejected"));
+    assert!(rig.job().pr.is_none());
+    assert_eq!(
+        rig.fake.calls().len(),
+        1,
+        "no PR was attempted after the push failed"
+    );
+}
+
+#[test]
+fn ci_turning_red_or_green_is_announced_once_per_change() {
+    let rig = Rig::new();
+    rig.open_pr();
+    let failing = vec![
+        check("Frontend lint", CheckState::Pass),
+        check("Rust tests", CheckState::Fail),
+        check("Deploy", CheckState::NotRun),
+    ];
+
+    rig.fake
+        .set_checks(vec![check("Frontend lint", CheckState::Running)]);
+    rig.github.refresh(&rig.job_id).unwrap();
+    assert_eq!(rig.job().ci.unwrap().overall, CiOverall::Running);
+    assert!(rig.notices().is_empty());
+
+    rig.fake.set_checks(failing.clone());
+    rig.github.refresh(&rig.job_id).unwrap();
+    rig.github.refresh(&rig.job_id).unwrap();
+    rig.github.refresh(&rig.job_id).unwrap();
+    assert_eq!(
+        rig.notices(),
+        vec![PrNotice::CiFailed {
+            check: "Rust tests".into()
+        }],
+        "three polls of the same failure announce it once"
+    );
+    let ci = rig.job().ci.unwrap();
+    assert_eq!(ci.overall, CiOverall::Failing);
+    assert_eq!(ci.checks.len(), 3);
+
+    // Needs you shows it with the reason, and the job itself stays finished.
+    let jobs = [rig.job()];
+    let items = needs_you_items(&jobs, &[]);
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].reason, "CI failed: Rust tests");
+    assert_eq!(rig.job().status, JobStatus::Completed);
+
+    // A re-run and a second failure is a new change and speaks again.
+    rig.fake
+        .set_checks(vec![check("Rust tests", CheckState::Pending)]);
+    rig.github.refresh(&rig.job_id).unwrap();
+    rig.fake.set_checks(failing);
+    rig.github.refresh(&rig.job_id).unwrap();
+    assert_eq!(rig.notices().len(), 2);
+
+    // All green: "ready to merge" once, and the Needs you row is gone.
+    rig.fake.set_checks(green());
+    rig.github.refresh(&rig.job_id).unwrap();
+    rig.github.refresh(&rig.job_id).unwrap();
+    assert_eq!(rig.notices().len(), 3);
+    assert_eq!(rig.notices()[2], PrNotice::ReadyToMerge);
+    assert!(needs_you_items(&[rig.job()], &[]).is_empty());
+}
+
+#[test]
+fn a_new_push_forgets_the_old_checks() {
+    let rig = Rig::new();
+    rig.open_pr();
+    rig.fake
+        .set_checks(vec![check("Rust tests", CheckState::Fail)]);
+    rig.github.refresh(&rig.job_id).unwrap();
+    *rig.fake.head_sha.lock().unwrap() = "sha-2".into();
+    rig.fake.set_checks(Vec::new());
+    let job = rig.github.refresh(&rig.job_id).unwrap();
+    assert_eq!(job.pr.unwrap().head_sha, "sha-2");
+    assert_eq!(job.ci.unwrap().overall, CiOverall::None);
+}
+
+#[test]
+fn apply_checks_decides_the_overall_result() {
+    let overall = |checks| apply_checks(None, checks, 1).0.overall;
+    assert_eq!(overall(Vec::new()), CiOverall::None);
+    assert_eq!(overall(green()), CiOverall::Passing);
+    assert_eq!(
+        overall(vec![
+            check("a", CheckState::Pass),
+            check("b", CheckState::Pending)
+        ]),
+        CiOverall::Running
+    );
+    assert_eq!(
+        overall(vec![
+            check("a", CheckState::Running),
+            check("b", CheckState::Fail)
+        ]),
+        CiOverall::Failing
+    );
+    // A skipped check is not a pass, so it keeps Merge locked.
+    assert_eq!(
+        overall(vec![
+            check("a", CheckState::Pass),
+            check("b", CheckState::NotRun)
+        ]),
+        CiOverall::Running
+    );
+}
+
+#[test]
+fn sending_a_ci_failure_builds_the_message_and_reports_a_finished_job() {
+    let rig = Rig::new();
+    rig.open_pr();
+    *rig.fake.log.lock().unwrap() = "error[E0425]: cannot find value `x`".into();
+    rig.fake
+        .set_checks(vec![check("Rust tests", CheckState::Fail)]);
+    rig.github.refresh(&rig.job_id).unwrap();
+
+    let sent = rig
+        .github
+        .send_ci_failure(&rig.job_id, "Rust tests")
+        .unwrap();
+    let branch = rig.job().job_branch;
+    assert!(
+        sent.message.contains("\"Rust tests\" failed"),
+        "{}",
+        sent.message
+    );
+    assert!(sent.message.contains("cannot find value `x`"));
+    assert!(
+        sent.message
+            .contains(&format!("Fix it on the job branch `{branch}`"))
+    );
+    assert!(sent.message.contains("run the same checks"));
+    assert!(sent.message.contains("push again"));
+    // The job is over, so nothing can take it; the text goes back for the owner to use.
+    assert!(matches!(sent.delivery, Delivery::NotDelivered { .. }));
+    assert!(!rig.job().ci.unwrap().sent_to_agent);
+    assert_eq!(needs_you_items(&[rig.job()], &[]).len(), 1);
+
+    // Only a failing check can be sent.
+    assert!(rig.github.send_ci_failure(&rig.job_id, "Nope").is_err());
+}
+
+#[test]
+fn a_ci_failure_goes_to_a_free_worker_of_a_live_job_and_ends_the_wait() {
+    let rig = Rig::with_status(false);
+    rig.set_account("octo");
+    // A running job cannot open a PR; put one on it the way an earlier session would have.
+    rig.state
+        .update_pr(&rig.job_id, |j| {
+            j.pr = Some(PrState {
+                number: 7,
+                url: "u".into(),
+                head_sha: "sha-1".into(),
+                base: "main".into(),
+                title: "t".into(),
+                body: String::new(),
+                state: PrStatus::Open,
+            });
+        })
+        .unwrap();
+    rig.fake
+        .set_checks(vec![check("Rust tests", CheckState::Fail)]);
+    rig.github.refresh(&rig.job_id).unwrap();
+    assert_eq!(needs_you_items(&[rig.job()], &[]).len(), 1);
+
+    let sent = rig
+        .github
+        .send_ci_failure(&rig.job_id, "Rust tests")
+        .unwrap();
+    assert!(
+        matches!(sent.delivery, Delivery::Assigned { .. }),
+        "{:?}",
+        sent.delivery
+    );
+    assert!(rig.job().ci.unwrap().sent_to_agent);
+    assert!(needs_you_items(&[rig.job()], &[]).is_empty());
+    let task = rig.job().tasks.last().cloned().unwrap();
+    assert!(task.description.contains("\"Rust tests\" failed"));
+
+    // The same failure seen again stays handled; a new result starts afresh.
+    rig.github.refresh(&rig.job_id).unwrap();
+    assert!(rig.job().ci.unwrap().sent_to_agent);
+    rig.fake
+        .set_checks(vec![check("Rust tests", CheckState::Running)]);
+    rig.github.refresh(&rig.job_id).unwrap();
+    rig.fake
+        .set_checks(vec![check("Rust tests", CheckState::Fail)]);
+    rig.github.refresh(&rig.job_id).unwrap();
+    assert!(!rig.job().ci.unwrap().sent_to_agent);
+
+    rig.state.cancel_job(&rig.job_id).unwrap();
+}
+
+#[test]
+fn diff_comments_become_one_message_for_the_agent() {
+    let rig = Rig::new();
+    let comments = vec![
+        DiffComment {
+            path: "src/a.rs".into(),
+            line: 12,
+            side: "new".into(),
+            code: "let x = 1;".into(),
+            text: "Use a constant".into(),
+        },
+        DiffComment {
+            path: "src/b.rs".into(),
+            line: 3,
+            side: "old".into(),
+            code: String::new(),
+            text: "Why was this removed?".into(),
+        },
+        DiffComment {
+            path: "src/c.rs".into(),
+            line: 1,
+            side: "new".into(),
+            code: String::new(),
+            text: "  ".into(),
+        },
+    ];
+    let sent = rig
+        .github
+        .send_diff_comments(&rig.job_id, &comments)
+        .unwrap();
+    assert!(
+        sent.message
+            .contains("- src/a.rs:12: Use a constant\n  > let x = 1;")
+    );
+    assert!(
+        sent.message
+            .contains("- src/b.rs:3 (removed line): Why was this removed?")
+    );
+    assert!(!sent.message.contains("src/c.rs"));
+    assert!(sent.message.contains("push again"));
+    assert!(matches!(sent.delivery, Delivery::NotDelivered { .. }));
+    assert!(rig.github.send_diff_comments(&rig.job_id, &[]).is_err());
+}
+
+#[test]
+fn merge_is_refused_unless_every_check_is_green_and_the_pr_is_open() {
+    let rig = Rig::new();
+    // No PR yet.
+    assert!(rig.github.merge(&rig.job_id).is_err());
+    rig.open_pr();
+
+    for (checks, wants) in [
+        (Vec::new(), "No checks"),
+        (
+            vec![check("Rust tests", CheckState::Running)],
+            "still running",
+        ),
+        (
+            vec![check("Rust tests", CheckState::Pending)],
+            "still running",
+        ),
+        (
+            vec![
+                check("Lint", CheckState::Pass),
+                check("Rust tests", CheckState::Fail),
+            ],
+            "Rust tests",
+        ),
+    ] {
+        rig.fake.set_checks(checks);
+        let err = rig.github.merge(&rig.job_id).unwrap_err();
+        assert!(err.contains(wants), "{err}");
+    }
+    assert!(
+        !rig.fake.calls().iter().any(|c| c.starts_with("merge")),
+        "gh was never asked to merge: {:?}",
+        rig.fake.calls()
+    );
+
+    rig.fake.set_checks(green());
+    let job = rig.github.merge(&rig.job_id).unwrap();
+    assert_eq!(job.pr.unwrap().state, PrStatus::Merged);
+    assert!(rig.fake.calls().contains(&"merge 7 as octo".to_string()));
+
+    // Merged is final: no second merge, and the poller no longer watches it.
+    assert!(rig.github.merge(&rig.job_id).is_err());
+    assert!(rig.state.jobs_with_open_pr().is_empty());
+}
+
+#[test]
+fn merge_reads_the_checks_again_instead_of_trusting_what_the_ui_showed() {
+    let rig = Rig::new();
+    rig.open_pr();
+    rig.fake.set_checks(green());
+    rig.github.refresh(&rig.job_id).unwrap();
+    assert_eq!(rig.job().ci.unwrap().overall, CiOverall::Passing);
+    // A check went red after the screen was drawn.
+    rig.fake
+        .set_checks(vec![check("Rust tests", CheckState::Fail)]);
+    assert!(rig.github.merge(&rig.job_id).is_err());
+    assert!(!rig.fake.calls().iter().any(|c| c.starts_with("merge")));
+}
+
+#[test]
+fn no_agent_tool_can_open_or_merge_a_pull_request() {
+    let tools = hub_tool_definitions();
+    let names: Vec<&str> = tools.iter().map(|t| t.name.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "assign_task",
+            "wait_for_task",
+            "task_status",
+            "review_result",
+            "merge_task",
+            "report_blocked",
+            "finish_job"
+        ]
+    );
+    for tool in &tools {
+        let all = format!("{} {}", tool.name, tool.description).to_lowercase();
+        for banned in [
+            "github",
+            "pull request",
+            "merge_pr",
+            "create_pr",
+            "push",
+            "gh ",
+        ] {
+            assert!(
+                !all.contains(banned),
+                "tool '{}' mentions '{banned}'",
+                tool.name
+            );
+        }
+    }
+    // The MCP server lists the same definitions and executes only these names.
+    let rig = Rig::with_status(false);
+    for name in ["merge_pr", "create_pr", "push_branch", "build_pr_draft"] {
+        let err = crate::orchestrator::execute_hub_tool(
+            &rig.state,
+            &rig.job_id,
+            name,
+            serde_json::json!({ "jobId": rig.job_id }),
+        )
+        .unwrap_err();
+        assert!(err.contains("unknown hub tool"), "{name}: {err}");
+    }
+    rig.state.cancel_job(&rig.job_id).unwrap();
+}
+
+#[test]
+fn the_job_diff_is_the_branch_against_the_base() {
+    let rig = Rig::new();
+    let empty = rig.github.job_diff(&rig.job_id).unwrap();
+    assert!(empty.diff.is_empty());
+    assert_eq!(empty.base_label, "main");
+
+    let branch = rig.job().job_branch;
+    let wt = rig._tmp.path().join("review-wt");
+    run_git_ok(
+        &rig.repo,
+        ["worktree", "add", wt.to_str().unwrap(), &branch],
+    )
+    .unwrap();
+    std::fs::write(wt.join("login.txt"), "hello\n").unwrap();
+    run_git_ok(&wt, ["add", "login.txt"]).unwrap();
+    run_git_ok(&wt, ["commit", "-m", "add login"]).unwrap();
+    run_git_ok(
+        &rig.repo,
+        ["worktree", "remove", "--force", wt.to_str().unwrap()],
+    )
+    .unwrap();
+
+    let diff = rig.github.job_diff(&rig.job_id).unwrap();
+    assert!(diff.diff.contains("+++ b/login.txt"), "{}", diff.diff);
+    assert!(diff.base_commit.is_some());
+}
+
+#[test]
+fn log_excerpts_are_the_last_lines_capped_and_redacted() {
+    let log: String = (1..=200).map(|n| format!("line {n}\n")).collect();
+    let excerpt = tail_excerpt(&log, 60, 8 * 1024);
+    assert_eq!(excerpt.lines().count(), 60);
+    assert!(excerpt.starts_with("line 141") && excerpt.ends_with("line 200"));
+
+    let long = "é".repeat(5000);
+    let cut = tail_excerpt(&long, 60, 100);
+    assert!(cut.len() <= 100 + '…'.len_utf8());
+    assert!(cut.starts_with('…'));
+
+    let secret = tail_excerpt(
+        "token ghp_abcdefghijklmnopqrstuvwxyz0123456789 end",
+        5,
+        1000,
+    );
+    assert!(
+        !secret.contains("ghp_abcdefghijklmnopqrstuvwxyz0123456789"),
+        "{secret}"
+    );
+}
+
+#[test]
+fn accounts_are_plain_login_names() {
+    for ok in ["octo", "Octo-Cat", "a1", "x"] {
+        assert!(valid_account(ok), "{ok}");
+    }
+    for bad in ["", "-x", "a b", "a/b", "--hostname", "a_b", &"a".repeat(40)] {
+        assert!(!valid_account(bad), "{bad}");
+    }
+    assert_eq!(repo_key("C:\\Repos\\App\\"), "c:/repos/app");
+    assert_eq!(repo_key("c:/repos/app"), "c:/repos/app");
+}
+
+#[test]
+fn gh_output_maps_to_the_five_check_states() {
+    assert_eq!(check_state("pass", "SUCCESS"), CheckState::Pass);
+    assert_eq!(check_state("fail", "FAILURE"), CheckState::Fail);
+    assert_eq!(check_state("cancel", "CANCELLED"), CheckState::Fail);
+    assert_eq!(check_state("skipping", "SKIPPED"), CheckState::NotRun);
+    assert_eq!(check_state("pending", "IN_PROGRESS"), CheckState::Running);
+    assert_eq!(check_state("pending", "QUEUED"), CheckState::Pending);
+    assert_eq!(
+        secs_between("2026-12-12T10:00:05Z", "2026-12-12T10:02:10Z"),
+        Some(125)
+    );
+    assert_eq!(
+        secs_between("2026-12-31T23:59:59Z", "2027-01-01T00:00:01Z"),
+        Some(2)
+    );
+    let pr = parse_pr(
+        r#"{"number":4,"url":"u","headRefOid":"abc","baseRefName":"main","state":"MERGED"}"#,
+    )
+    .unwrap();
+    assert_eq!((pr.number, pr.state), (4, PrStatus::Merged));
+}
+
+#[test]
+fn the_notice_hook_uses_the_blocked_and_pr_ready_switches() {
+    use crate::notify::{Notifier, Toast, ToastKind, ToastSender};
+    use crate::store::NotificationSettings;
+    use std::sync::atomic::AtomicBool;
+
+    #[derive(Default)]
+    struct Rec(Mutex<Vec<Toast>>);
+    impl ToastSender for Rec {
+        fn show(&self, toast: &Toast) -> Result<(), String> {
+            self.0.lock().unwrap().push(toast.clone());
+            Ok(())
+        }
+    }
+    let rig = Rig::new();
+    rig.open_pr();
+    let job = rig.job();
+    let sender = Arc::new(Rec::default());
+    let settings = Arc::new(Mutex::new(NotificationSettings::default()));
+    let focused = Arc::new(AtomicBool::new(false));
+    let notifier = Notifier::new(
+        sender.clone(),
+        {
+            let s = Arc::clone(&settings);
+            Arc::new(move || *s.lock().unwrap())
+        },
+        {
+            let f = Arc::clone(&focused);
+            Arc::new(move || f.load(Ordering::SeqCst))
+        },
+    );
+    let failed = PrNotice::CiFailed {
+        check: "Rust tests".into(),
+    };
+    notifier.pr_notice(&job, &failed);
+    notifier.pr_notice(&job, &PrNotice::ReadyToMerge);
+    let sent = sender.0.lock().unwrap().clone();
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[0].kind, ToastKind::Blocked);
+    assert_eq!(sent[0].body, "CI failed: Rust tests");
+    assert_eq!(sent[1].kind, ToastKind::PrReady);
+    assert!(sent[1].title.contains("ready to merge"));
+
+    // Switched off, or while the window is in front: nothing.
+    *settings.lock().unwrap() = NotificationSettings {
+        pr_ready: false,
+        blocked: false,
+        ..Default::default()
+    };
+    notifier.pr_notice(&job, &failed);
+    notifier.pr_notice(&job, &PrNotice::ReadyToMerge);
+    *settings.lock().unwrap() = NotificationSettings::default();
+    focused.store(true, Ordering::SeqCst);
+    notifier.pr_notice(&job, &failed);
+    assert_eq!(sender.0.lock().unwrap().len(), 2);
+}

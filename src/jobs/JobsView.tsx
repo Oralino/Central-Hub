@@ -2,7 +2,8 @@
 // the left; on the right the chosen job's metrics, timeline, task board, agents and live log.
 // Live state comes from useJobFeed; this file owns selection, filters and the job actions.
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Badge, Button, Callout, EmptyState, Icon } from "../ui";
+import { Badge, Button, Callout, EmptyState, Icon, Segmented } from "../ui";
+import { ReviewTab } from "../review/ReviewTab";
 import { useNow } from "../lib/useNow";
 import { api } from "./client";
 import type { AgentState, Job, Task } from "./api";
@@ -56,6 +57,7 @@ export default function JobsView({
   const [filterAgentId, setFilterAgentId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [startDialog, setStartDialog] = useState<{ goal: string; folder: string | null } | null>(null);
+  const [jobTab, setJobTab] = useState<"overview" | "review">("overview");
   const [cancellingJob, setCancellingJob] = useState(false);
   const [stoppingAgents, setStoppingAgents] = useState<Set<string>>(() => new Set());
   const jobsRef = useRef(jobs);
@@ -204,7 +206,36 @@ export default function JobsView({
           onRestart={() => openStartDialog(activeJob.goal, activeJob.repoPath)}
         />
 
-        <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto px-6 py-5">
+        <div className="flex shrink-0 items-center px-6 pt-3">
+          <Segmented
+            aria-label="Job view"
+            value={jobTab}
+            onChange={setJobTab}
+            options={[
+              { value: "overview", label: "Overview" },
+              { value: "review", label: "Review" },
+            ]}
+          />
+        </div>
+
+        {jobTab === "review" && (
+          <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-6 py-5">
+            {errorText && (
+              <Callout tone="danger" className="shrink-0">
+                {errorText}
+              </Callout>
+            )}
+            <ReviewTab
+              job={activeJob}
+              visible={visible}
+              onJobChange={(updated) => setJobs((prev) => upsertJob(prev, updated))}
+            />
+          </div>
+        )}
+
+        <div
+          className={`${jobTab === "review" ? "hidden" : "flex"} min-h-0 flex-1 flex-col gap-6 overflow-y-auto px-6 py-5`}
+        >
           {activeJob.status === "blocked" && (
             <Callout tone="warning" icon="pause" className="shrink-0">
               <span className="font-medium">Blocked: </span>
