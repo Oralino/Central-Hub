@@ -1,9 +1,11 @@
 // The chat's side of the artifacts panel (T-064), kept small because it loads with the chat:
-// the header's Artifacts menu, and the card that lists the files the agent edited in this
-// session with Review changes. It also forwards the agent's edits and shell commands to open
-// artifacts, and lets diff comments land in this chat's message box.
-import { useEffect, useRef, useState } from "react";
-import { Button, Icon, Menu, MenuButton, MenuItem } from "../ui";
+// the header's Artifacts menu, and the changed-files bar docked on the message box (T-097) that
+// lists the files the agent edited in this session, its previews and Review. It also forwards the
+// agent's edits and shell commands to open artifacts, and lets diff comments land in this chat's
+// message box.
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Button, Menu, MenuButton, MenuItem } from "../ui";
+import { parseDiff } from "./diff";
 import type { LiveItem } from "../chats/liveRuns";
 import {
   baseName,
@@ -70,23 +72,30 @@ export function ArtifactsMenu({ folder }: { folder: string }) {
   );
 }
 
+/** What the agent edited or started in this chat, as `useAgentEdits` finds it. */
+export interface AgentEditsState {
+  /** Paths relative to the chat folder, in the order first edited. */
+  files: string[];
+  /** Dev servers the agent started. */
+  servers: { url: string; startedBy: string }[];
+  /** Edited files that can be shown live (at most three). */
+  components: string[];
+  /** Lines added and removed in the edited files, from the folder's git diff; null when unknown. */
+  lines: { added: number; removed: number } | null;
+}
+
 /**
- * Files the agent edited since this chat was opened, as a card with Review changes. Also
- * reloads open artifacts after each edit, records shell commands for the terminal, and sends
- * diff comments to `onDraft` (the composer) while this chat is open.
+ * Follows the agent's tool steps in this chat: remembers the files it edited and the dev servers it
+ * started, reloads open artifacts after each edit, records shell commands for the terminal, and
+ * sends diff comments to `onDraft` (the composer) while this chat is open.
  */
-export function AgentEdits({
-  folder,
-  items,
-  running,
-  onDraft,
-}: {
-  folder: string | null;
-  items: LiveItem[];
+export function useAgentEdits(
+  folder: string | null,
+  items: LiveItem[],
   /** Whether a reply is running; its end lands the last edit. */
-  running: boolean;
-  onDraft: (text: string) => void;
-}) {
+  running: boolean,
+  onDraft: (text: string) => void,
+): AgentEditsState {
   const seen = useRef(0);
   // A tool step arrives when the agent asks for the edit, before the file is written, so
   // open artifacts reload once the next step arrives or the reply ends.
@@ -95,6 +104,7 @@ export function AgentEdits({
   const [files, setFiles] = useState<string[]>([]);
   // Dev servers the agent started, found by checking the usual ports after its command.
   const [servers, setServers] = useState<{ url: string; startedBy: string }[]>([]);
+  const [lines, setLines] = useState<AgentEditsState["lines"]>(null);
   const draftRef = useRef(onDraft);
   draftRef.current = onDraft;
 
@@ -156,99 +166,262 @@ export function AgentEdits({
     notifyFilesChanged(folder, null, "agent");
   }, [running, folder]);
 
-  if (!folder || (!files.length && !servers.length)) return null;
-  const shown = files.slice(0, 6);
-  const components = files.filter(isComponentFile).slice(0, 3);
+  // Line counts: one git diff of the folder once a reply has ended, kept to the files the agent edited.
+  useEffect(() => {
+    if (running || !folder || files.length === 0) return;
+    let stale = false;
+    void import("./client").then(({ api }) =>
+      api
+        .diff(folder, null, null)
+        .then((r) => {
+          if (stale || !r.isRepo) return;
+          const edited = new Set(files.map((f) => f.replace(/\\/g, "/")));
+          const mine = parseDiff(r.diff).filter((d) => {
+            const p = d.path.replace(/\\/g, "/");
+            return [...edited].some((e) => p === e || p.endsWith(`/${e}`) || e.endsWith(`/${p}`));
+          });
+          setLines({ added: mine.reduce((n, d) => n + d.added, 0), removed: mine.reduce((n, d) => n + d.removed, 0) });
+        })
+        .catch(() => {}),
+    );
+    return () => {
+      stale = true;
+    };
+  }, [running, folder, files]);
+
+  return { files, servers, components: files.filter(isComponentFile).slice(0, 3), lines };
+}
+
+const BAR_KEY = "hub.changedBar";
+/** State key of a chat that has no id yet (its first reply); ChatView passes it. */
+const NEW_CHAT = "new";
+
+const readBars = (): Record<string, boolean> => {
+  try {
+    return JSON.parse(localStorage.getItem(BAR_KEY) ?? "{}") as Record<string, boolean>;
+  } catch {
+    return {};
+  }
+};
+const writeBars = (all: Record<string, boolean>) => {
+  try {
+    localStorage.setItem(BAR_KEY, JSON.stringify(all));
+  } catch {
+    /* storage full or blocked: the choice lasts for this session only */
+  }
+};
+
+/**
+ * Whether the owner opened the changed-files bar in this chat; hidden (false) until they do. A new
+ * chat always starts hidden: its choice is kept under NEW_CHAT only until the chat gets its id, then
+ * moves to that id, so one new chat's choice never carries into the next. Idempotent, so it is safe
+ * as a useState initializer that StrictMode runs twice.
+ */
+function loadBarOpen(key: string): boolean {
+  const all = readBars();
+  if (key === NEW_CHAT) {
+    if (NEW_CHAT in all) {
+      delete all[NEW_CHAT];
+      writeBars(all);
+    }
+    return false;
+  }
+  if (key in all) return all[key];
+  if (all[NEW_CHAT]) {
+    all[key] = true;
+    delete all[NEW_CHAT];
+    writeBars(all);
+    return true;
+  }
+  return false;
+}
+
+function saveBarOpen(key: string, open: boolean) {
+  const all = readBars();
+  all[key] = open;
+  writeBars(all);
+}
+
+const Lines = ({ lines }: { lines: AgentEditsState["lines"] }) =>
+  lines ? (
+    <span className="font-mono text-[11px] tabular-nums">
+      <span className="text-success">+{lines.added}</span> <span className="text-danger">−{lines.removed}</span>
+    </span>
+  ) : null;
+
+/**
+ * Wraps the message box (T-097): the changed-files bar sits on its top edge, and slides down behind
+ * the box when hidden, leaving a lip on the right. Hidden until the owner opens it, then remembered
+ * per chat. Nothing shows when the agent edited nothing and started nothing. `stateKey` is the
+ * chat (tool and id).
+ */
+export function ChangedFilesDock({ children, ...tray }: DockProps & { children: ReactNode }) {
   return (
-    <>
-      {(servers.length > 0 || components.length > 0) && (
-        <WebArtifacts folder={folder} servers={servers} components={components} />
-      )}
-      {files.length > 0 && <EditedCard folder={folder} files={files} shown={shown} />}
-    </>
+    <div className="hub-dock relative">
+      {/* Keyed by chat, so each chat starts with no files and its own remembered state. */}
+      <DockTray key={tray.stateKey} {...tray} />
+      <div className="relative z-[2]">{children}</div>
+    </div>
   );
 }
 
-/** Rows for the dev servers and components the agent made, as in the mockup's chat cards. */
-function WebArtifacts({
-  folder,
-  servers,
-  components,
-}: {
-  folder: string;
-  servers: { url: string; startedBy: string }[];
-  components: string[];
-}) {
-  const row = (key: string, icon: "globe" | "eye", title: string, sub: string, action: string, open: () => void) => (
-    <div key={key} className="flex items-center gap-3 rounded-lg border border-line bg-surface-card px-3.5 py-2.5">
-      <span className="flex size-8 shrink-0 items-center justify-center rounded-md border border-line bg-surface-sunk">
-        <Icon name={icon} size={15} className="text-text-tertiary" />
-      </span>
-      <span className="flex min-w-0 flex-1 flex-col">
-        <span className="truncate text-[13px] text-text">{title}</span>
-        <span className="truncate text-[12px] text-text-muted">{sub}</span>
-      </span>
-      <Button size="sm" variant="ghost" onClick={open}>
-        {action}
-      </Button>
-    </div>
-  );
-  return (
-    <div className="flex flex-col gap-2">
-      {servers.map((s) =>
-        row(s.url, "globe", s.url.replace(/^https?:\/\//, ""), "Preview", "Open", () =>
-          openArtifact({ kind: "browser", root: "", url: s.url, startedBy: s.startedBy }, "agent"),
-        ),
-      )}
-      {components.map((p) =>
-        row(p, "eye", baseName(p), "Live component", "View", () =>
-          openArtifact({ kind: "component", root: folder, path: p }, "agent"),
-        ),
-      )}
-    </div>
-  );
+interface DockProps {
+  stateKey: string;
+  folder: string | null;
+  items: LiveItem[];
+  running: boolean;
+  onDraft: (text: string) => void;
+  /** Tells the chat when the bar is up, so it can leave room under it. */
+  onShownChange?: (shown: boolean) => void;
 }
 
-function EditedCard({ folder, files, shown }: { folder: string; files: string[]; shown: string[] }) {
+function DockTray({ stateKey, folder, items, running, onDraft, onShownChange }: DockProps) {
+  const { files, servers, components, lines } = useAgentEdits(folder, items, running, onDraft);
+  const [open, setOpen] = useState(() => loadBarOpen(stateKey));
+  const [listOpen, setListOpen] = useState(false);
+  // How many files there were when the bar was last hidden or seen: more means new edits.
+  const [seen, setSeen] = useState(0);
+  const present = !!folder && (files.length > 0 || servers.length > 0);
+  const shown = present && open;
+  // Bar and lip mount "away" (both behind the box) and take their real place a frame later, so the
+  // first lip rises from behind the box instead of appearing in place.
+  const [arrived, setArrived] = useState(false);
+  useEffect(() => {
+    if (!present) return;
+    let inner = 0;
+    const outer = requestAnimationFrame(() => {
+      inner = requestAnimationFrame(() => setArrived(true));
+    });
+    return () => {
+      cancelAnimationFrame(outer);
+      cancelAnimationFrame(inner);
+    };
+  }, [present]);
+  useEffect(() => onShownChange?.(shown), [shown, onShownChange]);
+  useEffect(() => () => onShownChange?.(false), [onShownChange]);
+  const setBar = (next: boolean) => {
+    setOpen(next);
+    saveBarOpen(stateKey, next);
+    setSeen(files.length);
+  };
+  const count = `${files.length} ${files.length === 1 ? "file" : "files"}`;
+  const previews = [
+    ...servers.map((s) => ({
+      key: s.url,
+      icon: "globe" as const,
+      label: s.url.replace(/^https?:\/\//, ""),
+      hint: "Preview",
+      open: () => openArtifact({ kind: "browser", root: "", url: s.url, startedBy: s.startedBy }, "agent"),
+    })),
+    ...components.map((p) => ({
+      key: p,
+      icon: "eye" as const,
+      label: baseName(p),
+      hint: "Live component",
+      open: () => openArtifact({ kind: "component", root: folder ?? "", path: p }, "agent"),
+    })),
+  ];
   return (
-    <section aria-label="Files the agent edited" className="rounded-lg border border-line bg-surface-card px-3.5 py-3">
-      <div className="flex items-center gap-2">
-        <Icon name="diff" size={14} className="text-text-tertiary" />
-        <span className="text-[13px] text-text">
-          Edited {files.length} file{files.length === 1 ? "" : "s"}
-        </span>
-        <span className="ml-auto flex gap-1.5">
-          <Button
-            size="sm"
-            variant="ghost"
-            icon="folder"
-            onClick={() => openArtifact({ kind: "tree", root: folder }, "agent")}
-          >
-            Files
-          </Button>
-          <Button size="sm" icon="diff" onClick={() => openArtifact({ kind: "diff", root: folder }, "agent")}>
-            Review changes
-          </Button>
-        </span>
-      </div>
-      <div className="mt-2 flex flex-wrap gap-1.5">
-        {shown.map((p) => (
-          <Button
-            key={p}
-            size="sm"
-            variant="ghost"
-            icon="code"
-            title={p}
-            className="font-mono"
-            onClick={() => openArtifact({ kind: "code", root: folder, path: p }, "agent")}
-          >
-            {baseName(p)}
-          </Button>
-        ))}
-        {files.length > shown.length && (
-          <span className="self-center text-[12px] text-text-muted">and {files.length - shown.length} more</span>
-        )}
-      </div>
-    </section>
+    <div
+      className="hub-dock-tray absolute inset-x-0 top-0 h-0"
+      data-tray={!arrived ? "away" : shown ? "shown" : "hidden"}
+    >
+      {present && folder && (
+        <>
+          <div className="hub-dock-clip hub-dock-clip--bar" inert={!shown}>
+            <section
+              aria-label="Files the agent changed"
+              className="hub-bar rounded-t-lg border border-b-0 border-line bg-surface-sunk"
+            >
+              <div className="flex items-center gap-1.5 py-1.5 pr-2 pl-2 text-[12px] text-text-secondary">
+                {files.length > 0 ? (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    icon={listOpen ? "chev-d" : "chev-r"}
+                    aria-expanded={listOpen}
+                    onClick={() => setListOpen((o) => !o)}
+                  >
+                    {count} changed
+                    <Lines lines={lines} />
+                  </Button>
+                ) : (
+                  <span className="px-2.5 text-text-muted">Started by the agent</span>
+                )}
+                <span className="flex-1" />
+                {previews.length === 1 && (
+                  <Button variant="ghost" size="sm" icon={previews[0].icon} onClick={previews[0].open}>
+                    {previews[0].hint}
+                  </Button>
+                )}
+                {previews.length > 1 && (
+                  <Menu
+                    label="Previews"
+                    placement="top-end"
+                    width={240}
+                    trigger={(t) => (
+                      <MenuButton trigger={t} icon="eye">
+                        Previews
+                      </MenuButton>
+                    )}
+                  >
+                    {previews.map((p) => (
+                      <MenuItem key={p.key} icon={p.icon} description={p.hint} onSelect={p.open}>
+                        {p.label}
+                      </MenuItem>
+                    ))}
+                  </Menu>
+                )}
+                {files.length > 0 && (
+                  <Button size="sm" icon="diff" onClick={() => openArtifact({ kind: "diff", root: folder }, "agent")}>
+                    Review
+                  </Button>
+                )}
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  iconOnly
+                  icon="chev-d"
+                  aria-label="Hide changed files"
+                  onClick={() => setBar(false)}
+                />
+              </div>
+              {listOpen && files.length > 0 && (
+                <ul className="m-0 flex max-h-48 list-none flex-col gap-0.5 overflow-y-auto px-2 pb-1.5">
+                  {files.map((p) => (
+                    <li key={p}>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        icon="code"
+                        title={p}
+                        className="w-full justify-start font-mono"
+                        onClick={() => openArtifact({ kind: "code", root: folder, path: p }, "agent")}
+                      >
+                        <span className="truncate">{p}</span>
+                      </Button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          </div>
+          <div className="hub-dock-clip hub-dock-clip--lip" inert={shown}>
+            <Button
+              size="sm"
+              icon="chev-u"
+              className="hub-lip border-line-strong bg-surface-sunk"
+              onClick={() => setBar(true)}
+            >
+              {files.length > 0 ? count : "Started"}
+              <Lines lines={lines} />
+              {files.length > seen && (
+                <span aria-label="New edits" className="run-dot size-1.5 rounded-full bg-accent" />
+              )}
+            </Button>
+          </div>
+        </>
+      )}
+    </div>
   );
 }
