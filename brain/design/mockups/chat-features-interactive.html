@@ -1,0 +1,540 @@
+<!doctype html>
+<html lang="en" class="dark"><head><meta charset="utf-8"><title>Central Hub: Tab suggestion and worktree option (interactive mockup, proposal)</title>
+<link rel="stylesheet" href="../brand/tokens.css">
+<style>
+@font-face{font-family:"Geist Variable";src:url("../../../node_modules/@fontsource-variable/geist/files/geist-latin-wght-normal.woff2") format("woff2");font-weight:100 900}
+:root{--font-sans:"Geist Variable",Geist,"Segoe UI",system-ui,sans-serif;--font-mono:"Geist Mono",Consolas,monospace}
+*{box-sizing:border-box;margin:0}
+body{background:#050505;color:var(--text);font:400 13px/20px var(--font-sans);padding:18px}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;text-align:left}
+button:disabled{cursor:default}
+svg{fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0}
+.mono{font-family:var(--font-mono)}
+.top{max-width:1400px;margin:0 auto 12px;display:flex;gap:18px;align-items:flex-start}
+.top h1{font:600 15px var(--font-sans)}.top p{color:var(--text-secondary);font-size:12px}
+.try{margin-left:auto;border:1px solid var(--line);border-radius:12px;padding:8px 12px;background:var(--surface-card);font-size:12px;color:var(--text-secondary);max-width:580px}
+.try b{color:var(--text);font-weight:600}.try ol{padding-left:18px}
+.app{max-width:1400px;margin:0 auto;display:grid;grid-template-columns:230px 1fr 360px;gap:14px;height:calc(100vh - 210px);min-height:620px}
+.pane{position:relative;background:var(--bg);border:1px solid var(--line);border-radius:14px;overflow:hidden}
+/* sidebar */
+.side{padding:10px;display:flex;flex-direction:column;gap:2px}
+.newb{display:flex;align-items:center;gap:8px;height:34px;padding:0 10px;border-radius:10px;border:1px solid var(--line-strong);font-weight:500;margin-bottom:10px}
+.newb:hover{background:var(--surface-raised)}.newb svg{width:15px;height:15px}
+.sh{font-size:11px;color:var(--text-muted);padding:4px 8px;display:flex;align-items:center;gap:6px}.sh svg{width:13px;height:13px}
+.ch{display:flex;align-items:center;gap:6px;padding:6px 8px;border-radius:9px;width:100%}
+.ch:hover{background:var(--surface-card)}.ch.on{background:var(--surface-raised)}
+.ch .t{flex:1;min-width:0;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wt{display:inline-flex;align-items:center;gap:4px;height:19px;padding:0 6px;border-radius:999px;font-size:10.5px;color:var(--text-secondary);border:1px solid var(--line-strong);flex-shrink:0}
+.wt svg{width:11px;height:11px}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--warning);flex-shrink:0}
+/* chat */
+.chat{display:flex;flex-direction:column}
+.msgs{flex:1;overflow:auto;padding:18px 22px;display:flex;flex-direction:column;gap:12px}
+.empty{margin:auto;text-align:center;color:var(--text-muted);max-width:380px}.empty b{color:var(--text-secondary)}
+.msg{align-self:flex-end;max-width:78%;background:var(--surface-raised);border-radius:14px;padding:8px 12px}
+.rep{color:var(--text-secondary);line-height:21px;max-width:92%}.rep b{color:var(--text);font-weight:500}
+.rep code,.card code{font:12px var(--font-mono);color:var(--text)}
+.card{border:1px solid var(--line-strong);background:var(--surface-card);border-radius:12px;padding:10px 12px;max-width:92%}
+.card h4{font:600 13px var(--font-sans);margin-bottom:4px;display:flex;align-items:center;gap:8px}.card h4 svg{width:15px;height:15px}
+.card p{color:var(--text-secondary);font-size:12px}
+.chk{display:flex;gap:8px;font-size:12px;color:var(--text-secondary);padding:1px 0;opacity:0;animation:fade .3s ease forwards}
+.chk svg{width:14px;height:14px;margin-top:3px;color:var(--success,var(--text))}
+.fade{animation:fade .25s ease}@keyframes fade{from{opacity:0;transform:translateY(3px)}to{opacity:1;transform:none}}
+.pill{display:inline-flex;align-items:center;height:22px;padding:0 9px;border-radius:999px;border:1px solid var(--line-strong);font-size:11px;color:var(--text-secondary);margin-right:6px}
+.pill.ok{color:var(--success,var(--text));border-color:currentColor}.pill.run{color:var(--warning);border-color:currentColor}
+.pb{height:30px;padding:0 12px;border-radius:9px;border:1px solid var(--line-strong);font-size:12px;font-weight:500;color:var(--text-secondary);display:inline-flex;align-items:center;margin-top:8px;margin-right:6px}
+.pb:hover:not(:disabled){background:var(--surface-raised);color:var(--text)}.pb.go{background:var(--surface-raised);color:var(--text)}.pb:disabled{opacity:.45}
+.typing{color:var(--text-muted)}
+/* composer */
+.compwrap{padding:0 18px 16px;position:relative}
+.comp{background:var(--surface-card);border:1px solid var(--line-strong);border-radius:20px;padding:10px 14px 10px}
+.row{display:flex;align-items:center;gap:6px}.sp{flex:1}
+.b{height:34px;min-width:34px;padding:0 10px;border-radius:10px;display:inline-flex;align-items:center;gap:7px;color:var(--text-secondary);font-size:13px;font-weight:500;white-space:nowrap}
+.b:hover:not(:disabled){background:var(--surface-raised);color:var(--text)}
+.b svg{width:18px;height:18px}.b .chev{width:13px;height:13px;opacity:.7}
+.b.sm{height:28px;padding:0 8px;font-size:12px;border-radius:8px}.b.sm svg{width:15px;height:15px}
+.b.fold,.b.br{background:var(--surface-sunk);color:var(--text)}
+.b.br .nm{font:12px var(--font-mono);max-width:230px;overflow:hidden;text-overflow:ellipsis}
+.b.br.open{background:var(--surface-raised);box-shadow:inset 0 0 0 1px var(--line-strong)}
+.b:disabled{opacity:.5}
+.tawrap{position:relative;margin:8px 0 6px}
+textarea{width:100%;resize:none;background:transparent;border:0;outline:0;color:var(--text);font:14px/22px var(--font-sans);padding:2px 4px;height:48px}
+textarea::placeholder{color:var(--text-muted)}
+.ghost{position:absolute;inset:0;padding:2px 4px;font:14px/22px var(--font-sans);color:var(--text-muted);pointer-events:none;white-space:pre-wrap}
+.kbd{display:inline-flex;align-items:center;height:18px;padding:0 6px;border:1px solid var(--line-strong);border-radius:5px;font:11px var(--font-mono);color:var(--text-secondary);background:var(--surface-sunk);margin-left:8px;vertical-align:1px;pointer-events:auto;cursor:help}
+.send{width:36px;height:36px;border-radius:10px;background:var(--surface-raised);color:var(--text);display:grid;place-items:center}.send svg{width:18px;height:18px}
+.send:disabled{opacity:.4;cursor:default}
+.stop{width:12px;height:12px;border-radius:2px;background:var(--text)}
+/* menus */
+.menu{position:absolute;left:120px;bottom:150px;width:390px;max-height:500px;overflow:auto;background:var(--surface-overlay);border:1px solid var(--line-strong);border-radius:16px;padding:6px;box-shadow:var(--shadow-overlay);z-index:5}
+.search{margin:0 0 4px;position:relative}.search svg{position:absolute;left:11px;top:8px;width:14px;height:14px;color:var(--text-muted)}
+.search input{width:100%;height:30px;border:1px solid var(--line-strong);border-radius:8px;padding:0 10px 0 32px;background:var(--surface-sunk);color:var(--text);font:13px var(--font-sans);outline:0}
+.note{padding:6px 8px 2px;font-size:11px;color:var(--text-muted)}
+.mi{display:flex;align-items:center;gap:10px;min-height:34px;padding:5px 8px;border-radius:9px;width:100%}
+.mi:hover:not(:disabled):not(.static){background:var(--surface-raised)}
+.mi svg{width:14px;height:14px;color:var(--text-secondary)}.mi .sp14{width:14px;flex-shrink:0}
+.mi .t{flex:1;min-width:0}.mi b{display:block;font:500 12px var(--font-mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.mi i{display:block;font-style:normal;font-size:11px;color:var(--text-muted)}
+.mi .lbl{font:500 13px var(--font-sans)}.mi .h{font:11px var(--font-mono);color:var(--text-muted);white-space:nowrap}
+.mi:disabled{opacity:.5}
+.subact{margin:0 0 4px 32px;width:calc(100% - 32px);border:1px solid var(--line-strong)}
+.sep{height:1px;background:var(--line);margin:5px 6px}
+.tog{width:30px;height:18px;border-radius:999px;background:var(--surface-sunk);border:1px solid var(--line-strong);position:relative;flex-shrink:0}
+.tog::after{content:"";position:absolute;top:2px;left:2px;width:12px;height:12px;border-radius:50%;background:var(--text-muted);transition:left .15s}
+.tog.on{background:var(--accent,var(--text));border-color:transparent}.tog.on::after{left:14px;background:var(--bg)}
+.pathbox{font:11px var(--font-mono);color:var(--text-muted);padding:0 8px 4px 32px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* dialog + toast */
+.scrim{position:absolute;inset:0;background:#000a;display:grid;place-items:center;z-index:8}
+.dlg{width:440px;background:var(--surface-raised);border:1px solid var(--line-strong);border-radius:16px;padding:16px;box-shadow:var(--shadow-overlay)}
+.dlg h3{font:600 14px var(--font-sans);margin-bottom:6px}.dlg p{color:var(--text-secondary);font-size:12px;margin-bottom:10px}
+.dlg pre{margin:0 0 10px;padding:8px 10px;background:var(--surface-sunk);border:1px solid var(--line);border-radius:10px;font:12px/18px var(--font-mono);color:var(--text-secondary);white-space:pre-wrap}
+.dlg input{width:100%;height:32px;border:1px solid var(--line-strong);border-radius:8px;padding:0 10px;background:var(--surface-sunk);color:var(--text);font:13px var(--font-mono);outline:0;margin-bottom:10px}
+.dlg .r{display:flex;justify-content:flex-end;gap:6px}
+.toast{position:absolute;left:50%;bottom:170px;transform:translateX(-50%);background:var(--surface-overlay);border:1px solid var(--line-strong);border-radius:10px;padding:7px 12px;font-size:12px;box-shadow:var(--shadow-overlay);z-index:9;white-space:nowrap}
+/* git panel */
+.git{padding:14px 16px;overflow:auto}
+.gt{font:600 13px var(--font-sans);margin:0 0 2px}.gs{font-size:11px;color:var(--text-muted);margin-bottom:8px}
+.demo{border:1px solid var(--line);border-radius:12px;padding:6px 10px;background:var(--surface-card);margin-bottom:14px}
+.opt{display:flex;align-items:center;gap:10px;padding:5px 0;width:100%;font-size:12px}
+.opt>span:first-child{flex:1}.opt small{display:block;color:var(--text-muted);font-size:11px}
+.demo input{width:130px;height:26px;border:1px solid var(--line-strong);border-radius:7px;padding:0 8px;background:var(--surface-sunk);color:var(--text);font:12px var(--font-mono);outline:0}
+.dlg select{width:100%;height:32px;margin-bottom:8px;font:13px var(--font-mono)}
+.mi .why{display:block;font-size:11px;color:var(--warning)}
+select{background:var(--surface-sunk);color:var(--text);border:1px solid var(--line-strong);border-radius:7px;font:12px var(--font-sans);height:26px;padding:0 6px}
+.graph{position:relative;height:205px;border:1px solid var(--line);border-radius:12px;background:var(--surface-card);margin-bottom:14px}
+.graph svg.g{position:absolute;inset:0;width:100%;height:100%}
+.lab{position:absolute;transform:translateX(-50%);transition:left .6s cubic-bezier(.4,0,.2,1),opacity .3s;white-space:nowrap}
+.lab .chip{display:inline-flex;align-items:center;gap:5px;height:21px;padding:0 7px;border-radius:7px;font:10.5px var(--font-mono);border:1px solid var(--line-strong);background:var(--surface-raised);color:var(--text)}
+.lab .chip svg{width:11px;height:11px}.lab .chip.wtc{border-style:dashed}
+.lab.off{opacity:0}
+.gempty{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:20px;color:var(--text-muted);font-size:12px}.gempty b{color:var(--text-secondary)}
+.folders{display:flex;flex-direction:column;gap:6px;margin-bottom:14px}
+.fd{display:flex;gap:9px;align-items:flex-start;border:1px solid var(--line);border-radius:10px;padding:7px 9px;background:var(--surface-card)}
+.fd.newf{animation:fade .4s ease}
+.fd svg{width:15px;height:15px;margin-top:2px;color:var(--text-secondary)}
+.fd>div{min-width:0;flex:1}.fd b{display:block;font:500 12px var(--font-sans)}.fd i{display:block;font:11px var(--font-mono);color:var(--text-muted);font-style:normal;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fd .st{display:block;font:11px var(--font-mono);color:var(--text-secondary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.log{font:11px/17px var(--font-mono);color:var(--text-secondary);border:1px solid var(--line);border-radius:10px;background:var(--surface-sunk);padding:8px 10px;min-height:80px;max-height:200px;overflow:auto}
+.log div{white-space:pre-wrap;word-break:break-all}.log .c{color:var(--text-muted)}.log .bad{color:var(--warning)}
+</style></head><body>
+<svg width="0" height="0" style="position:absolute"><defs>
+<symbol id="git" viewBox="0 0 24 24"><circle cx="6" cy="5" r="2.3"/><circle cx="6" cy="19" r="2.3"/><circle cx="18" cy="9" r="2.3"/><path d="M6 7.3v9.4M18 11.3c0 4-5 3.5-10.5 6"/></symbol>
+<symbol id="folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z"/></symbol>
+<symbol id="clip" viewBox="0 0 24 24"><path d="M21 12l-8.5 8.5a5 5 0 01-7-7L14 5a3.3 3.3 0 014.7 4.7l-8.5 8.5a1.7 1.7 0 01-2.4-2.4L15 8"/></symbol>
+<symbol id="shield" viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/></symbol>
+<symbol id="chd" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
+<symbol id="ck" viewBox="0 0 16 16"><path d="M3 8.5l3.2 3.2L13 4.8"/></symbol>
+<symbol id="se" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></symbol>
+<symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+<symbol id="up" viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></symbol>
+<symbol id="lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 018 0v3"/></symbol>
+<symbol id="mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/></symbol>
+<symbol id="tree" viewBox="0 0 24 24"><path d="M5 4v6a4 4 0 004 4h10M15 10l4 4-4 4"/><circle cx="5" cy="4" r="0.5"/></symbol>
+<symbol id="merge" viewBox="0 0 24 24"><circle cx="6" cy="6" r="2.3"/><circle cx="6" cy="18" r="2.3"/><circle cx="18" cy="18" r="2.3"/><path d="M6 8.3v7.4M8 7.5c5 1 10 3 10 8.2"/></symbol>
+<symbol id="trash" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></symbol>
+<symbol id="ext" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 01-1 1H5a1 1 0 01-1-1V7a1 1 0 011-1h5"/></symbol>
+<symbol id="cloud" viewBox="0 0 24 24"><path d="M7 18a4 4 0 01-.5-8A6 6 0 0118 9a4.5 4.5 0 01-.5 9z"/></symbol>
+<symbol id="laptop" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="11" rx="1.5"/><path d="M2 19h20"/></symbol>
+<symbol id="gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></symbol>
+</defs></svg>
+
+<div class="top">
+  <div><h1>Central Hub chat: Tab suggestion and worktree option (interactive mockup)</h1><p>Clickable. Chat replies are canned and git is simulated. Mockup only, nothing is built.</p></div>
+  <div class="try"><b>Things to try</b><ol>
+    <li>Press <b>Tab</b> to take the faint suggestion, then <b>Enter</b>. Typing or Esc hides it; Stop during a reply means no suggestion.</li>
+    <li><b>New chat</b> → branch button → switch <b>Worktree</b> on → pick the branch to start from → open <b>Worktree settings…</b> to set your own setup command → send a task.</li>
+    <li>From the branch button: <b>Create PR…</b>, or <b>Merge to…</b> any branch. Then <b>Remove worktree…</b> and read what happens to the branch.</li>
+    <li>Use the switches on the right: uncommitted changes, PR merged on GitHub, main folder busy. Or delete a worktree folder by hand and restart the hub.</li></ol></div>
+</div>
+
+<div class="app">
+  <div class="pane side" id="side"></div>
+  <div class="pane chat" id="chatpane">
+    <div class="msgs" id="msgs"></div>
+    <div class="compwrap" id="compwrap">
+      <div class="comp">
+        <div class="row" id="toprow"></div>
+        <div class="tawrap"><textarea id="ta" placeholder="Message Claude Code"></textarea><div class="ghost" id="ghost"></div></div>
+        <div class="row"><button class="b" title="Attach"><svg><use href="#clip"/></svg></button><button class="b" title="Voice"><svg><use href="#mic"/></svg></button><span class="sp"></span>
+          <button class="b">Opus 5.5<svg class="chev"><use href="#chd"/></svg></button><button class="send" id="send" aria-label="Send"></button></div>
+      </div>
+    </div>
+    <div id="over"></div>
+  </div>
+  <div class="pane git" id="git">
+    <div class="gt">Suggestion settings</div><div class="gs">Would live in Settings &gt; Chat.</div>
+    <div class="demo">
+      <button class="opt" id="optSug"><span>Suggest my next message<small>After a clean reply, Tab to accept</small></span><span class="tog" id="togSug"></span></button>
+      <div class="opt"><span>Model that makes the guess<small>Small and cheap; local chats use the local model</small></span><select id="selModel"><option>Haiku 5.5</option><option>Same as the chat</option><option>Ollama (local)</option></select></div>
+    </div>
+    <div class="gt">Try different situations</div><div class="gs">Demo switches, not part of the app.</div>
+    <div class="demo">
+      <button class="opt" id="optInc"><span>Repo has a .worktreeinclude<small>Lists <span class="mono">.env.local</span> to copy</small></span><span class="tog" id="togInc"></span></button>
+      <button class="opt" id="optDirty"><span>Worktree has uncommitted changes<small>In the current chat's worktree</small></span><span class="tog" id="togDirty"></span></button>
+      <button class="opt" id="optMainDirty"><span>Main folder has uncommitted changes<small>D:\Projects\Central-Hub</small></span><span class="tog" id="togMainDirty"></span></button>
+      <button class="opt" id="optPrMerged"><span>PR merged on GitHub (squash)<small id="prMergedSub">Open a PR first</small></span><span class="tog" id="togPrMerged"></span></button>
+      <button class="opt" id="optVanish"><span>Delete a worktree folder by hand, then restart the hub<small>Shows the start-up check</small></span><span class="pb" style="margin:0">Run</span></button>
+    </div>
+    <div class="gt">This chat's branch</div><div class="gs">A branch is a label on a commit.</div>
+    <div class="graph" id="graph"><svg class="g" id="gsvg"></svg>
+      <div class="lab off" id="lbase" style="top:118px"></div>
+      <div class="lab off" id="lwt" style="top:146px"></div>
+      <div class="lab off" id="lgh" style="top:174px"></div>
+      <p class="gempty" id="gempty"><span>Start a chat with <b>Worktree</b> on to see its branch here.</span></p>
+    </div>
+    <div class="gt">Folders on this PC</div><div class="gs">Each worktree is its own folder. A branch can be in only one.</div>
+    <div class="folders" id="folders"></div>
+    <div class="gt">Git commands the hub ran</div><div class="gs">Never forced. Pushes, merges and removals ask first.</div>
+    <div class="log" id="log"></div>
+  </div>
+</div>
+
+<script>
+const ic = (id, c = "") => `<svg class="${c}"><use href="#${id}"/></svg>`;
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const $ = (id) => document.getElementById(id);
+const MAIN = "D:\\Projects\\Central-Hub";
+const WTROOT = "%APPDATA%\\com.oralino.centralhub\\worktrees";
+const S = {
+  suggestOn: true, model: "Haiku 5.5", inc: true, mainDirty: false, setupCmd: "", running: false, stopFlag: false,
+  menu: false, dialog: null, mergeTo: null, toast: null, q: "", qFocus: false, nextPr: 88,
+  folders: [
+    { path: MAIN, name: "Your main folder", branch: "main", icon: "folder" },
+    { path: "D:\\Projects\\_worktrees\\T-096", name: "A worktree you made yourself", branch: "feat/T-096-branch-picker", icon: "tree" },
+    { path: WTROOT + "\\job-14", name: "Build job 14", branch: "hub/job-14", icon: "tree", job: true },
+  ],
+  branches: ["main", "feat/T-096-branch-picker", "fix/T-095-wrap-long-message-lines", "hub/job-14"],
+  log: [{ c: 1, t: "# commands appear here as you click" }],
+  chats: [
+    { id: 1, title: "Ollama retry on loading model", started: true, wtOn: false, base: "main", wt: null,
+      msgs: [{ k: "user", t: "Add a retry to the Ollama adapter when the model is still loading" },
+             { k: "agent", t: "Done. <b>providers/ollama.rs</b> now retries up to 3 times when Ollama answers 503 \"loading model\". These edits are in your main folder, not committed. Want me to run <b>cargo test</b> now?" }],
+      sug: "Yes, run cargo test and fix anything that fails" },
+  ],
+  cur: 1, nextId: 2,
+};
+const chat = () => S.chats.find((c) => c.id === S.cur);
+const folderAt = (p) => S.folders.find((f) => f.path === p);
+const holder = (b) => S.folders.find((f) => f.branch === b);
+const short = (p) => p.replace("D:\\Projects\\", "").replace(WTROOT, "hub data\\worktrees");
+const log = (t, bad) => { S.log.push({ t, bad }); if (S.log.length > 22) S.log.shift(); };
+const live = (c) => c.wt && !c.wt.removed;
+const sent = (w) => Math.max(w.pushed, w.mergedAt);
+const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").split("-").filter(Boolean).slice(0, 3).join("-") || "task";
+function uniqueBranch(s) { let b = "hub/" + slug(s), n = 2; while (S.branches.includes(b)) b = "hub/" + slug(s) + "-" + n++; return b; }
+function fullyMerged(w) {
+  if (w.merges.some((m) => m.into === w.base && m.at === w.commits)) return { yes: true, why: `fully merged into ${w.base}` };
+  if (w.pr && w.prMerged && w.pushed === w.commits) return { yes: true, why: `PR #${w.pr} is merged on GitHub and GitHub has exactly this branch's last commit` };
+  const n = w.commits - sent(w);
+  if (!w.commits) return { yes: true, why: "it has no commits of its own" };
+  if (w.pr && !w.prMerged) return { yes: false, why: `PR #${w.pr} isn't merged yet` };
+  return { yes: false, why: `${n || w.commits} commit${(n || w.commits) > 1 ? "s are" : " is"} not merged into ${w.base}` };
+}
+
+/* stands in for the small model that guesses the next message */
+function guess(reply) {
+  const r = reply.replace(/<[^>]+>/g, "");
+  if (/run (the full test suite|cargo test)/i.test(r)) return "Yes, run cargo test and fix anything that fails";
+  if (/see the diff/i.test(r)) return "Yes, show me the diff";
+  return null; // the model answered NONE: nothing is shown
+}
+
+/* ---------- actions ---------- */
+function makeWorktree(c) {
+  const branch = uniqueBranch(c.title), path = WTROOT + "\\" + branch.slice(4), base = c.base;
+  c.wt = { branch, path, base, commits: 0, pushed: 0, mergedAt: 0, merges: [], pr: null, prMerged: false, dirty: false, sizeMB: 0, ready: false };
+  S.branches.push(branch);
+  log(`git worktree add -b ${branch} ${short(path)} ${base}`);
+  const steps = [`Made branch <code>${branch}</code> from <code>${esc(base)}</code>`, `Created <code>${esc(short(path))}</code>`];
+  steps.push(S.inc ? "Copied <code>.env.local</code> (listed in <code>.worktreeinclude</code>)" : "No <code>.worktreeinclude</code> in this repo: no ignored files copied");
+  if (S.inc) log(`copy .env.local → ${short(path)}  # from .worktreeinclude`);
+  if (S.setupCmd.trim()) { steps.push(`Ran your setup command <code>${esc(S.setupCmd.trim())}</code> (38 s)`); log(`(in ${short(path)}) ${S.setupCmd.trim()}`); }
+  else steps.push("No setup command set for this repo");
+  S.folders.push({ path, name: "Worktree: " + c.title, branch, icon: "tree", fresh: true });
+  c.msgs.push({ k: "setup", steps });
+  c.wt.sizeMB = S.setupCmd.trim() ? 412 : 38;
+}
+function send() {
+  const c = chat(), ta = $("ta"), text = ta.value.trim();
+  if (!text || S.running || (c.wt && c.wt.removed)) return;
+  ta.value = ""; c.sug = null;
+  if (!c.started) { c.started = true; c.title = text.split(/\s+/).slice(0, 5).join(" "); if (c.wtOn) makeWorktree(c); }
+  c.msgs.push({ k: "user", t: esc(text) }, { k: "typing" });
+  S.running = true; S.stopFlag = false; S.menu = false; render();
+  const id = c.id;
+  setTimeout(() => {
+    const cc = S.chats.find((x) => x.id === id);
+    cc.msgs = cc.msgs.filter((m) => m.k !== "typing");
+    if (S.stopFlag) cc.msgs.push({ k: "note", t: "Stopped. No suggestion after a stopped reply." });
+    else if (/test/i.test(text)) cc.msgs.push({ k: "agent", t: "Ran <b>cargo test</b>: 576 passed, 0 failed. Want to see the diff?" });
+    else if (live(cc)) {
+      cc.wt.commits++; cc.wt.prMerged = false;
+      const msg = "feat: " + text.slice(0, 40).toLowerCase();
+      log(`git -C ${short(cc.wt.path)} commit -m "${msg}"`);
+      cc.msgs.push({ k: "agent", t: `Done. I made the change and added a test. Committed in the worktree as <code>${esc(msg)}</code>. Want me to run the full test suite?` });
+    } else cc.msgs.push({ k: "agent", t: "Done, I edited the files in your main folder (not committed). Want me to run <b>cargo test</b>?" });
+    const last = cc.msgs[cc.msgs.length - 1];
+    if (!S.stopFlag && S.suggestOn && last.k === "agent") cc.sug = guess(last.t);
+    S.running = false; render(); $("ta").focus();
+  }, 1600);
+}
+function newChat() {
+  const c = { id: S.nextId++, title: "New chat", started: false, wtOn: false, base: folderAt(MAIN).branch, wt: null, msgs: [] };
+  S.chats.unshift(c); S.cur = c.id; S.menu = false; render(); $("ta").focus();
+}
+function pickBranch(b) {
+  const c = chat();
+  if (!c.started && c.wtOn) { c.base = b; S.menu = false; render(); return; }
+  if (S.mainDirty) { S.menu = false; toast("The main folder has uncommitted changes: the T-096 stash dialog would open here"); return; }
+  folderAt(MAIN).branch = b; log(`git -C ${short(MAIN)} switch ${b}`);
+  S.menu = false; toast("Main folder switched to " + b);
+}
+function createBranch(name) {
+  name = name.trim();
+  if (!/^[A-Za-z0-9._\/-]+$/.test(name) || name.startsWith("-") || S.branches.includes(name)) { toast("Not a valid new branch name"); return false; }
+  const c = chat(); S.branches.push(name);
+  if (!c.started && c.wtOn) { c.base = name; log(`git branch ${name}`); } else { folderAt(MAIN).branch = name; log(`git -C ${short(MAIN)} switch -c ${name}`); }
+  return true;
+}
+function doPr() {
+  const c = chat(), w = c.wt; S.dialog = null;
+  log(`git push -u origin ${w.branch}`);
+  const first = !w.pr;
+  if (first) { w.pr = S.nextPr++; log(`gh pr create --base ${w.base} --head ${w.branch}`); }
+  w.pushed = w.commits; w.ci = "running";
+  c.msgs.push({ k: "pushed", pr: w.pr, first });
+  setTimeout(() => { w.ci = "passed"; render(); }, 2500);
+  render();
+}
+function mergeTargets(w) {
+  return S.branches.filter((b) => b !== w.branch).map((b) => {
+    const f = holder(b);
+    let bad = f && f.job ? "used by a build job" : "";
+    if (!bad && f && f.path === MAIN && S.mainDirty) bad = "main folder has uncommitted changes";
+    const where = f ? `Runs in ${f.path}, where ${b} is checked out.` : `${b} isn't checked out anywhere, so the hub merges in a temporary worktree and removes it afterwards.`;
+    return { b, f, where, bad };
+  });
+}
+function doMerge() {
+  const c = chat(), w = c.wt, t = mergeTargets(w).find((x) => x.b === S.mergeTo);
+  S.dialog = null;
+  if (!t || t.bad) { render(); return; }
+  if (w.dirty) { c.msgs.push({ k: "note", t: "Not merged: the worktree has uncommitted changes. Ask the agent to commit them first." }); render(); return; }
+  if (t.f) log(`git -C ${short(t.f.path)} merge --no-ff ${w.branch}`);
+  else { const tmp = "hub data\\worktrees\\_merge"; log(`git worktree add ${tmp} ${t.b}`); log(`git -C ${tmp} merge --no-ff ${w.branch}`); log(`git worktree remove ${tmp}`); }
+  const n = w.commits - w.mergedAt; w.mergedAt = w.commits; w.merges.push({ into: t.b, at: w.commits });
+  c.msgs.push({ k: "note", t: `Merged <code>${w.branch}</code> into <code>${esc(t.b)}</code>${t.f ? " in <code>" + esc(t.f.path) + "</code>" : " (temporary worktree, now removed)"}: ${n} commit${n > 1 ? "s" : ""}. Nothing was pushed.` });
+  render();
+}
+function doRemove() {
+  const c = chat(), w = c.wt; S.dialog = null;
+  if (w.dirty) { log(`git worktree remove ${short(w.path)}`); log("fatal: contains modified or untracked files, use --force to delete it", true);
+    c.msgs.push({ k: "note", t: "Not removed: the worktree has uncommitted changes. The hub never forces a removal. Ask the agent to commit them, or open the folder and deal with them yourself." }); render(); return; }
+  log(`git worktree remove ${short(w.path)}`);
+  const fm = fullyMerged(w);
+  if (fm.yes) log(w.prMerged && !w.merges.length && w.commits ? `git branch -D ${w.branch}  # squash-merged: PR #${w.pr} merged, GitHub has this exact commit` : `git branch -d ${w.branch}`);
+  S.folders = S.folders.filter((f) => f.path !== w.path);
+  if (fm.yes) S.branches = S.branches.filter((b) => b !== w.branch);
+  w.removed = true; w.branchDeleted = fm.yes;
+  c.msgs.push({ k: "note", t: `Worktree removed, ${w.sizeMB} MB freed. ` + (fm.yes ? `Branch <code>${w.branch}</code> was deleted because ${fm.why}.` : `Branch <code>${w.branch}</code> is kept because ${fm.why}. It's free for any folder now.`) + " This chat is read-only." });
+  render();
+}
+function vanish() {
+  const c = S.chats.find((x) => live(x));
+  if (!c) { toast("Make a worktree chat first"); return; }
+  const w = c.wt;
+  log(`# (you deleted ${short(w.path)} in Explorer)`); log("# hub restarts: compares its records with git worktree list"); log("git worktree prune");
+  S.folders = S.folders.filter((f) => f.path !== w.path);
+  w.removed = true; w.branchDeleted = false;
+  c.msgs.push({ k: "note", t: `When the hub started, the folder for this worktree was gone, so the hub cleaned up git's record of it (<code>git worktree prune</code>). Branch <code>${w.branch}</code> is kept with its commits. This chat is read-only.` });
+  S.cur = c.id; render();
+}
+function toast(t) { S.toast = t; render(); clearTimeout(toast.h); toast.h = setTimeout(() => { S.toast = null; render(); }, 2800); }
+
+/* ---------- render ---------- */
+function renderSide() {
+  $("side").innerHTML = `<button class="newb" data-a="new">${ic("plus")}New chat</button><div class="sh">${ic("folder")}Central-Hub</div>` +
+    S.chats.map((c) => `<button class="ch ${c.id === S.cur ? "on" : ""}" data-chat="${c.id}"><span class="t">${esc(c.title)}</span>${live(c) && c.wt.commits > sent(c.wt) ? `<span class="dot" title="Commits not sent yet"></span>` : ""}${live(c) || (!c.started && c.wtOn) ? `<span class="wt">${ic("tree")}worktree</span>` : ""}</button>`).join("");
+}
+function msgHtml(m) {
+  switch (m.k) {
+    case "user": return `<div class="msg">${m.t}</div>`;
+    case "agent": return `<p class="rep">${m.t}</p>`;
+    case "typing": return `<p class="rep typing">Claude Code is working…</p>`;
+    case "note": return `<div class="card"><p>${m.t}</p></div>`;
+    case "setup": { const first = !m.shown; m.shown = true;
+      return `<div class="card"><h4>${ic("tree")}Worktree ready</h4>` + m.steps.map((s, i) => `<div class="chk" ${first ? `style="animation-delay:${i * 350}ms"` : 'style="opacity:1;animation:none"'}>${ic("ck")}<span>${s}</span></div>`).join("") +
+        `<div class="chk" ${first ? `style="animation-delay:${m.steps.length * 350}ms"` : 'style="opacity:1;animation:none"'}>${ic("ck")}<span>This chat works there. Your main folder is not touched.</span></div></div>`; }
+    case "pushed": { const w = chat().wt;
+      return `<div class="card"><h4>${ic("up")}${m.first ? `Pushed and opened PR #${m.pr}` : `Pushed to PR #${m.pr}`}</h4><span class="pill">PR #${m.pr} into ${esc(w.base)}</span><span class="pill ${w.ci === "passed" ? "ok" : "run"}">CI ${w.ci === "passed" ? "passed" : "running"}</span>${w.prMerged ? '<span class="pill ok">merged on GitHub</span>' : ""}</div>`; }
+  }
+  return "";
+}
+function branchBtn(c) {
+  if (c.wt && c.wt.removed) return `${ic("tree")}<span class="nm">worktree removed</span>`;
+  if (c.wt) return `${ic("tree")}<span class="nm">${c.wt.branch}</span>${c.wt.commits > sent(c.wt) || c.wt.dirty ? '<span class="dot"></span>' : ""}`;
+  if (!c.started && c.wtOn) return `${ic("tree")}<span class="nm">new worktree from ${esc(c.base)}</span>`;
+  return `${ic("git")}<span class="nm">${esc(folderAt(MAIN).branch)}</span>${S.mainDirty ? '<span class="dot"></span>' : ""}`;
+}
+function branchMenu(c) {
+  const picking = !c.started && c.wtOn;
+  const cur = picking ? c.base : folderAt(MAIN).branch;
+  const list = S.branches.filter((b) => b.toLowerCase().includes(S.q.toLowerCase()));
+  let h = `<div class="search">${ic("se")}<input id="bq" placeholder="Find a branch" value="${esc(S.q)}" autocomplete="off"></div>
+    <p class="note">${picking ? "Start the worktree from" : "Branches in Central-Hub"}</p>`;
+  for (const b of list) {
+    const f = holder(b);
+    const locked = !!f && f.path !== MAIN && (!picking || !!f.job);
+    let sub = b === cur ? (picking ? "starting point" : "current") : "";
+    if (locked) sub = f.job ? "used by a build job" : `checked out in ${short(f.path)}`;
+    else if (picking && f && f.path !== MAIN && b !== cur) sub = `checked out in ${short(f.path)}; fine as a starting point`;
+    h += `<button class="mi" ${locked ? "disabled" : `data-br="${esc(b)}"`}>${b === cur ? ic("ck") : locked ? ic("lock") : '<span class="sp14"></span>'}<span class="t"><b>${esc(b)}</b>${sub ? `<i>${esc(sub)}</i>` : ""}</span></button>`;
+  }
+  h += `<button class="mi" data-a="create">${ic("plus")}<span class="t lbl">Create new branch…</span></button><div class="sep"></div>
+    <button class="mi" data-a="wttog" ${c.started ? "disabled" : ""}>${ic("tree")}<span class="t"><span class="lbl">Worktree</span><i>${c.started ? "Choose this before a chat's first message" : c.wtOn ? "A separate copy on a new branch from " + esc(c.base) : "Off: this chat works in your main folder"}</i></span><span class="tog ${c.wtOn ? "on" : ""}"></span></button>`;
+  if (picking) h += `<button class="mi" data-a="wtset">${ic("gear")}<span class="t"><span class="lbl">Worktree settings…</span><i>Setup command: ${S.setupCmd.trim() ? `<span class="mono">${esc(S.setupCmd.trim())}</span>` : "none"}</i></span></button>`;
+  return h;
+}
+function wtMenu(c) {
+  const w = c.wt;
+  if (w.removed) return `<p class="note">Worktree removed</p><div class="mi static">${ic("tree")}<span class="t"><b>${w.branch}</b><i>${w.branchDeleted ? "branch deleted (it was fully merged)" : "branch kept, folder deleted"}</i></span></div>`;
+  const n = w.commits - sent(w), busy = S.running;
+  const state = [n ? `${n} commit${n > 1 ? "s" : ""} not sent` : w.commits ? "all commits sent" : "no commits yet", w.dirty ? "uncommitted changes" : ""].filter(Boolean).join(" · ");
+  return `<p class="note">This chat's worktree</p>
+    <div class="mi static">${ic("tree")}<span class="t"><b>${w.branch}</b><i>from ${esc(w.base)}${w.pr ? ` · PR #${w.pr}${w.prMerged ? " merged" : ""}` : ""} · ${state}</i></span><span class="h">${w.sizeMB} MB</span></div>
+    <div class="pathbox">${esc(w.path)}</div><div class="sep"></div>
+    <button class="mi" data-a="pr" ${w.commits > w.pushed && !busy ? "" : "disabled"}>${ic("up")}<span class="t lbl">${w.pr ? `Push to PR #${w.pr}…` : "Create PR…"}</span><span class="h">into ${esc(w.base)}</span></button>
+    <button class="mi" data-a="mergeto" ${w.commits > w.mergedAt && !busy ? "" : "disabled"}>${ic("merge")}<span class="t lbl">Merge to…</span><span class="h">a local branch</span></button>
+    <button class="mi" data-a="open">${ic("ext")}<span class="t lbl">Open folder</span></button>
+    <button class="mi" data-a="remove" ${busy ? "disabled" : ""}>${ic("trash")}<span class="t lbl">Remove worktree…</span></button>`;
+}
+function dialogHtml(c) {
+  const d = S.dialog, w = c.wt;
+  const btns = (go, label, dis) => `<div class="r"><button class="pb" data-a="cancel">Cancel</button><button class="pb go" data-a="${go}" ${dis ? "disabled" : ""}>${label}</button></div>`;
+  if (d === "wtset") return `<h3>Worktree settings for Central-Hub</h3>
+    <p>Saved per repo. Runs inside each new worktree before the chat starts, so the agent can build and test. Leave it empty for no command.</p>
+    <input id="setupIn" placeholder="e.g. npm install" value="${esc(S.setupCmd)}" autocomplete="off">
+    <p><b>Ignored files to copy</b> (like <span class="mono">.env</span>) come from a <span class="mono">.worktreeinclude</span> file in the repo, the same file Claude Code uses. ${S.inc ? "This repo lists: <span class=\"mono\">.env.local</span>." : "This repo has none, so nothing is copied."}</p>
+    <p><b>Location:</b> <span class="mono">${esc(WTROOT)}</span></p>${btns("savewtset", "Save")}`;
+  if (d === "pr") return `<h3>${w.pr ? `Push to PR #${w.pr}?` : `Push ${w.branch} and create a PR?`}</h3><p>${w.pr ? "Adds the new commits to the PR and runs CI again." : `Pushes the branch to GitHub and opens a pull request into <span class="mono">${esc(w.base)}</span>, the branch it started from.`} Never forced.</p>
+    <pre>git push -u origin ${w.branch}${w.pr ? "" : "\ngh pr create --base " + w.base + " --head " + w.branch}</pre>${btns("dopr", w.pr ? "Push" : "Create PR")}`;
+  if (d === "mergeto") { const ts = mergeTargets(w); const sel = ts.find((x) => x.b === S.mergeTo && !x.bad) || ts.find((x) => !x.bad); S.mergeTo = sel && sel.b;
+    return `<h3>Merge ${w.branch} into…</h3><p>For local work. The merge stays on this PC; nothing is pushed.</p>
+    <select id="mt">${ts.map((x) => `<option value="${esc(x.b)}" ${sel && x.b === sel.b ? "selected" : ""} ${x.bad ? "disabled" : ""}>${esc(x.b)}${x.bad ? " (" + esc(x.bad) + ")" : ""}</option>`).join("")}</select>
+    <p>${sel ? esc(sel.where) : ""} Refused if ${sel && sel.f ? "that folder has uncommitted changes or " : ""}the merge would conflict; then you get the branch name to merge yourself.</p>
+    <pre>git merge --no-ff ${w.branch}</pre>${btns("domerge", "Merge", !sel)}`; }
+  if (d === "remove") { const fm = fullyMerged(w);
+    return `<h3>Remove this worktree?</h3>
+    <p>Deletes the folder <span class="mono">${esc(short(w.path))}</span> and frees ${w.sizeMB} MB. ${w.dirty ? "<b>It has uncommitted changes, so git will refuse; the hub never forces it.</b>" : "Refused if it has uncommitted changes."}</p>
+    <p><b>The branch:</b> ${fm.yes ? `<span class="mono">${w.branch}</span> will be deleted because ${esc(fm.why)}.` : `<span class="mono">${w.branch}</span> will be kept because ${esc(fm.why)}. Your commits stay safe on it.`}</p>
+    <pre>git worktree remove ${esc(short(w.path))}${fm.yes ? "\ngit branch -d " + w.branch : ""}</pre>
+    <p>This chat becomes read-only afterwards.</p>${btns("doremove", "Remove")}`; }
+  if (d === "create") return `<h3>Create a new branch</h3><p>${!c.started && c.wtOn ? "The worktree will start from it." : "Your main folder switches to it."}</p>
+    <input id="nb" placeholder="feat/T-099-name" autocomplete="off">${btns("docreate", "Create")}`;
+  return "";
+}
+function renderGraph() {
+  const w = chat().wt, labs = ["lbase", "lwt", "lgh"];
+  if (!w) { $("gsvg").innerHTML = ""; labs.forEach((id) => $(id).classList.add("off")); $("gempty").style.display = ""; return; }
+  $("gempty").style.display = "none";
+  const Y = 40, Y2 = 88, n = Math.min(w.commits, 3);
+  const pts = { A: [30, Y], B: [80, Y], C: [130, Y] }, ds = [];
+  for (let i = 1; i <= n; i++) { pts["D" + i] = [130 + 55 * i, Y2]; ds.push("D" + i); }
+  const edges = [["A", "B"], ["B", "C"]];
+  if (ds.length) { edges.push(["C", ds[0]]); for (let i = 1; i < ds.length; i++) edges.push([ds[i - 1], ds[i]]); }
+  const mb = w.merges.filter((m) => m.into === w.base).pop();
+  if (mb && ds.length) { const k = "D" + Math.min(mb.at, 3); pts.M = [pts[k][0] + 40, Y]; edges.push(["C", "M"], [k, "M"]); }
+  $("gsvg").innerHTML = edges.map(([a, b]) => `<line x1="${pts[a][0]}" y1="${pts[a][1]}" x2="${pts[b][0]}" y2="${pts[b][1]}" stroke="var(--line-strong)" stroke-width="2"/>`).join("") +
+    Object.entries(pts).map(([k, [x, y]]) => `<circle cx="${x}" cy="${y}" r="8" fill="var(--surface-sunk)" stroke="${k[0] === "D" || k === "M" ? "var(--text)" : "var(--text-secondary)"}" stroke-width="2"/><text x="${x}" y="${y - 14}" text-anchor="middle" font-size="10" font-family="Consolas,monospace" stroke="none" fill="var(--text-muted)">${k === "M" ? "merge" : k}</text>`).join("");
+  const place = (id, k, html) => { const el = $(id); if (!k || !pts[k]) { el.classList.add("off"); return; } el.classList.remove("off"); el.innerHTML = html; el.style.left = Math.min(Math.max(pts[k][0], 80), 250) + "px"; };
+  const tip = ds.length ? ds[ds.length - 1] : "C";
+  place("lbase", pts.M ? "M" : "C", `<span class="chip"><svg><use href="#git"/></svg>${esc(w.base)}</span>`);
+  place("lwt", w.branchDeleted ? null : tip, `<span class="chip wtc"><svg><use href="#tree"/></svg>${w.branch}${w.removed ? " (kept)" : ""}</span>`);
+  place("lgh", w.pushed ? "D" + Math.min(w.pushed, 3) : null, `<span class="chip"><svg><use href="#cloud"/></svg>GitHub · PR #${w.pr}${w.prMerged ? " merged" : ""}</span>`);
+}
+function render() {
+  const c = chat();
+  if (live(c)) c.wt.dirty = !!S.wtDirty;
+  renderSide();
+  const m = $("msgs");
+  m.innerHTML = c.msgs.length ? c.msgs.map(msgHtml).join("") : `<div class="empty">New chat in <b>Central-Hub</b>.<br>Open the branch button and switch <b>Worktree</b> on before your first message to work in a separate copy.</div>`;
+  m.scrollTop = m.scrollHeight;
+  $("toprow").innerHTML = `<button class="b sm fold">${ic("folder")}Central-Hub</button>
+    <button class="b sm br ${S.menu ? "open" : ""}" data-a="menu" ${S.running ? `disabled title="Can't change this while a reply is running"` : ""}>${branchBtn(c)}${ic("chd", "chev")}</button>
+    <button class="b sm">${ic("shield")}Accept edits${ic("chd", "chev")}</button><span class="sp"></span>`;
+  const ta = $("ta");
+  ta.disabled = !!(c.wt && c.wt.removed);
+  ta.placeholder = ta.disabled ? "This chat's worktree was removed" : "Message Claude Code";
+  const showGhost = S.suggestOn && c.sug && !ta.value && !S.running && !ta.disabled;
+  $("ghost").innerHTML = showGhost ? `${esc(c.sug)}<span class="kbd" title="Guessed by ${esc(S.model)} from your last message and the end of the reply">Tab</span>` : "";
+  if (showGhost) ta.placeholder = "";
+  const s = $("send");
+  s.innerHTML = S.running ? '<span class="stop"></span>' : ic("up");
+  s.setAttribute("aria-label", S.running ? "Stop" : "Send");
+  s.disabled = !S.running && !ta.value.trim();
+  let o = "";
+  if (S.menu) o += `<div class="menu fade" id="menu">${c.wt ? wtMenu(c) : branchMenu(c)}</div>`;
+  if (S.dialog) o += `<div class="scrim"><div class="dlg">${dialogHtml(c)}</div></div>`;
+  if (S.toast) o += `<div class="toast">${esc(S.toast)}</div>`;
+  $("over").innerHTML = o;
+  if (S.menu) { $("menu").style.bottom = $("compwrap").offsetHeight - 6 + "px"; const q = $("bq"); if (q && S.qFocus) { q.focus(); q.setSelectionRange(q.value.length, q.value.length); } }
+  if (S.dialog === "create") setTimeout(() => $("nb") && $("nb").focus(), 0);
+  const w = live(c) ? c.wt : null;
+  $("togSug").classList.toggle("on", S.suggestOn);
+  $("togInc").classList.toggle("on", S.inc); $("togDirty").classList.toggle("on", !!S.wtDirty); $("togMainDirty").classList.toggle("on", S.mainDirty);
+  $("togPrMerged").classList.toggle("on", !!(w && w.prMerged));
+  $("prMergedSub").textContent = w && w.pr ? (w.pushed === w.commits ? `Marks PR #${w.pr} as merged` : `Push the newest commits to PR #${w.pr} first`) : "Open a PR first";
+  $("folders").innerHTML = S.folders.map((f) => { const html = `<div class="fd ${f.fresh ? "newf" : ""}">${ic(f.icon)}<div><b>${esc(f.name)}</b><i>${esc(f.path)}</i><span class="st">on ${esc(f.branch)}</span></div></div>`; f.fresh = false; return html; }).join("");
+  $("log").innerHTML = S.log.map((l) => `<div class="${l.c ? "c" : l.bad ? "bad" : ""}">${l.c || l.bad ? "" : "$ "}${esc(l.t)}</div>`).join("");
+  $("log").scrollTop = 1e6;
+  renderGraph();
+}
+
+/* ---------- events ---------- */
+document.addEventListener("click", (e) => {
+  const el = e.target.closest("[data-a],[data-chat],[data-br]");
+  if (!el) { if (S.menu && !e.target.closest("#menu")) { S.menu = false; render(); } return; }
+  if (el.disabled) return;
+  const c = chat();
+  if (el.dataset.chat) { S.cur = +el.dataset.chat; S.menu = false; render(); $("ta").focus(); return; }
+  if (el.dataset.br) { pickBranch(el.dataset.br); return; }
+  const dlg = (name) => () => { S.menu = false; S.dialog = name; if (name === "mergeto") S.mergeTo = c.wt.base; render(); };
+  ({
+    new: newChat,
+    menu: () => { S.menu = !S.menu; S.q = ""; S.qFocus = false; render(); },
+    wttog: () => { c.wtOn = !c.wtOn; render(); },
+    wtset: dlg("wtset"), savewtset: () => { S.setupCmd = $("setupIn").value; S.dialog = null; toast(S.setupCmd.trim() ? "Setup command saved for Central-Hub" : "No setup command for Central-Hub"); },
+    create: dlg("create"), docreate: () => { if (createBranch($("nb").value)) { S.dialog = null; render(); } },
+    pr: dlg("pr"), dopr: doPr,
+    mergeto: dlg("mergeto"), domerge: doMerge,
+    remove: dlg("remove"), doremove: doRemove,
+    open: () => { S.menu = false; toast("Opens " + c.wt.path + " in Explorer"); },
+    cancel: () => { S.dialog = null; render(); },
+  })[el.dataset.a]?.();
+});
+document.addEventListener("input", (e) => {
+  if (e.target.id === "bq") { S.q = e.target.value; S.qFocus = true; render(); }
+  if (e.target.id === "ta") { if (e.target.value) chat().sug = null; render(); }
+});
+document.addEventListener("change", (e) => { if (e.target.id === "mt") { S.mergeTo = e.target.value; render(); } });
+$("send").addEventListener("click", (e) => { e.stopPropagation(); if (S.running) S.stopFlag = true; else send(); });
+$("ta").addEventListener("keydown", (e) => {
+  const c = chat(), ta = e.target;
+  if (e.key === "Tab" && !e.shiftKey && c.sug && !ta.value && S.suggestOn && !S.running) {
+    e.preventDefault(); ta.value = c.sug; c.sug = null; render(); ta.setSelectionRange(ta.value.length, ta.value.length);
+  } else if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); }
+  else if (e.key === "Escape") { if (S.menu) S.menu = false; else c.sug = null; render(); }
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && e.target.id !== "ta") { S.menu = false; S.dialog = null; render(); }
+  if (e.key === "Enter" && e.target.id === "nb") { if (createBranch(e.target.value)) { S.dialog = null; render(); } }
+});
+$("optSug").onclick = () => { S.suggestOn = !S.suggestOn; render(); };
+$("selModel").onchange = (e) => { S.model = e.target.value; render(); };
+$("optInc").onclick = () => { S.inc = !S.inc; render(); };
+$("optDirty").onclick = () => { S.wtDirty = !S.wtDirty; render(); };
+$("optMainDirty").onclick = () => { S.mainDirty = !S.mainDirty; render(); };
+$("optPrMerged").onclick = () => { const c = chat(); if (!live(c) || !c.wt.pr || c.wt.pushed !== c.wt.commits) { toast("Open a PR and push the newest commits first"); return; } c.wt.prMerged = !c.wt.prMerged; render(); };
+$("optVanish").onclick = vanish;
+render(); $("ta").focus();
+</script>
+</body></html>
