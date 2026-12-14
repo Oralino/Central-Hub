@@ -242,6 +242,8 @@
   --duration-fast: 120ms;
   --duration-base: 200ms;
   --duration-chart: 300ms;
+  --ease-exit: cubic-bezier(0.55, 0, 0.75, 0.2);
+  --ease-spring: cubic-bezier(0.34, 1.45, 0.6, 1);
 }
 
 /* Tailwind v4 utilities: bg-surface-card, text-text-muted, border-line, rounded-lg, shadow-overlay, font-mono ... */
@@ -606,4 +608,75 @@ html.hub-file-drag iframe {
 }
 [data-stepped="1"] .fit-name {
   max-width: var(--fit-floor);
+}
+
+/* Changed-files bar behind the message box (T-097, motion S3 of chat-tray-motion.html). The bar and
+ * its lip each live in a clip window whose bottom edge sits --tuck below the message box's top edge,
+ * so when they slide down they are cut there and read as going behind the opaque box. Only
+ * transform moves: no fades, no height animation, and the box never moves. */
+.hub-dock-tray {
+  --tuck: 12px;
+}
+.hub-dock-clip {
+  position: absolute;
+  bottom: calc(100% - var(--tuck));
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 1;
+}
+.hub-dock-clip > * {
+  pointer-events: auto;
+}
+.hub-dock-clip--bar {
+  left: 10px;
+  right: 10px;
+  height: 340px;
+}
+.hub-dock-clip--lip {
+  right: 18px;
+  width: 280px;
+  height: 60px;
+}
+.hub-bar {
+  position: absolute;
+  inset: auto 0 0 0;
+  padding-bottom: var(--tuck);
+  will-change: transform;
+  transform: translateY(0);
+  transition: transform 0.55s var(--ease-spring) 0.12s;
+}
+.hub-lip {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  height: calc(22px + var(--tuck));
+  padding: 0 12px var(--tuck);
+  border-radius: 9px 9px 0 0;
+  border-bottom-width: 0;
+  will-change: transform;
+  transform: translateY(100%);
+  transition: transform 0.16s var(--ease-exit);
+}
+.hub-dock-tray[data-tray="hidden"] .hub-bar {
+  transform: translateY(100%);
+  transition: transform 0.36s var(--ease-exit);
+}
+.hub-dock-tray[data-tray="hidden"] .hub-lip {
+  transform: translateY(0);
+  /* Starts once the bar (0.36s) is fully behind the box. */
+  transition: transform 0.45s var(--ease-spring) 0.38s;
+}
+/* Just mounted: both wait behind the box, with no transition, for their first move. */
+.hub-dock-tray[data-tray="away"] .hub-bar,
+.hub-dock-tray[data-tray="away"] .hub-lip {
+  transform: translateY(100%);
+  transition: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .hub-bar,
+  .hub-lip,
+  .hub-dock-tray[data-tray="hidden"] .hub-bar,
+  .hub-dock-tray[data-tray="hidden"] .hub-lip {
+    transition: none;
+  }
 }

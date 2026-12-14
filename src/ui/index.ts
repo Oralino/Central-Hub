@@ -52,6 +52,7 @@ export { LogoMark, Wordmark } from "./Logo";
 export { Markdown } from "./Markdown";
 export { MascotAvatar, creatureFor, type Creature } from "./Mascot";
 export { Thought } from "./Thought";
+export { ReplyFold, type FoldItem } from "./ReplyFold";
 export { QuestionCard, answerFor, type QuestionItem } from "./QuestionCard";
 export { FindBar } from "./FindBar";
 export { SelectionAction, SelectionBar } from "./SelectionBar";
