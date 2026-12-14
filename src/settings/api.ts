@@ -51,6 +51,8 @@ export type WorkerPermissions = "ask" | "acceptEdits" | "fullAccess";
 export type SwitchCarrySetting = "handoff" | "full";
 /** Which model keeps the rolling context handoff up to date (T-046). */
 export type HandoffWriter = "local" | "haiku" | "chatModel";
+/** Which model guesses the next message (T-101). */
+export type SuggestionWriter = "haiku" | "local";
 
 export type LineSpacing = "tight" | "normal" | "roomy";
 export type ChatWidth = "narrow" | "comfortable" | "wide" | "full";
@@ -111,6 +113,10 @@ export interface AppSettings {
   approvalTimeoutMinutes: number | null;
   /** Text size, fonts, line spacing and chat width (T-089). */
   text: TextSettings;
+  /** Suggest a next message after a reply, Tab to accept (T-101). */
+  promptSuggestions: boolean;
+  /** Which model makes that guess (T-101). */
+  suggestionWriter: SuggestionWriter;
 }
 
 export interface ProviderStatus {

@@ -558,6 +558,7 @@ Icon in the state colour, one sentence that names the thing, and at most one act
 ```ts
 type ToastOptions = { tone: "success" | "danger" | "info"; message: ReactNode; action?: { label: string; onClick: () => void }; persistent?: boolean }
 // <ToastProvider> wraps the app once (src/main.tsx); then const toast = useToast(); toast.show(options).
+// show() returns the toast id; toast.dismiss(id) closes it early (an error a later retry resolved, T-101).
 // A toast with an action stays 10 seconds, so Undo can be reached.
 ```
 

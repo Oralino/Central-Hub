@@ -27,6 +27,8 @@ let mockSettings: AppSettings = {
   autoCheckUpdates: true,
   approvalTimeoutMinutes: 10,
   text: { ...DEFAULT_TEXT },
+  promptSuggestions: true,
+  suggestionWriter: "haiku",
 };
 
 let mockProviders: ProviderStatus[] = [
@@ -141,6 +143,8 @@ export async function saveSettings(settings: AppSettings): Promise<AppSettings> 
     autoCheckUpdates: settings.autoCheckUpdates,
     approvalTimeoutMinutes: settings.approvalTimeoutMinutes,
     text: { ...settings.text },
+    promptSuggestions: settings.promptSuggestions,
+    suggestionWriter: settings.suggestionWriter,
   };
   return { ...mockSettings };
 }

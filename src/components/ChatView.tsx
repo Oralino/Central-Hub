@@ -37,6 +37,8 @@ import {
 import { FolderPicker, fitEffort, sameModelId, useNewChatPicks } from "./NewChatControls";
 import { ChatFolderMenu } from "./ChatFolderMenu";
 import { BranchPicker } from "./BranchPicker";
+import { WorktreeMenu } from "./WorktreeMenu";
+import { refreshWorktrees, useWorktrees, worktreeFor } from "../chats/worktrees";
 import { FitRow } from "./composer/ToolbarRow";
 import { BOTTOM_ROW, TOP_ROW } from "./composer/fitRow";
 import { ModelControl } from "./ModelControl";
@@ -96,6 +98,7 @@ import {
   Segmented,
   Thought,
   useMenuClose,
+  useToast,
   type IconName,
 } from "../ui";
 
@@ -171,6 +174,7 @@ export default function ChatView({
   const [pendingKey, setPendingKey] = useState<string | null>(null);
   const pendingKeyRef = useRef<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  const toast = useToast();
   const [jobDialogOpen, setJobDialogOpen] = useState(false);
   // T-024: copying an Antigravity app chat for the CLI, after the owner confirms.
   const [copyOpen, setCopyOpen] = useState(false);
@@ -208,6 +212,24 @@ export default function ChatView({
   const newChat = useNewChatPicks(defaultFolder);
   const live = useLiveChat(chat ?? pendingKey);
   const running = live.run !== null;
+  // T-101: the chat's worktree (if it runs in one), the new chat's Worktree choice, and the
+  // next-message suggestion shown in the empty box after a clean reply.
+  const worktrees = useWorktrees();
+  const chatWt = chat ? worktreeFor(worktrees, chat.folder) : null;
+  const [wtChoice, setWtChoice] = useState<{ on: boolean; base: string | null }>({ on: false, base: null });
+  const [wtBusy, setWtBusy] = useState(false);
+  // A worktree made for this new chat whose first send didn't go through yet (T-101).
+  const wtReadyRef = useRef<{ repo: string; path: string } | null>(null);
+  useEffect(() => setWtChoice({ on: false, base: null }), [newChat.picks.folder]);
+  const [suggestion, setSuggestion] = useState<{ key: string; text: string } | null>(null);
+  const suggestedDoneRef = useRef<Record<string, number>>({});
+  useEffect(() => {
+    if (running) setSuggestion(null);
+  }, [running]);
+  const ghost =
+    suggestion && suggestion.key === (chat ? `${chat.tool}:${chat.id}` : "") && !draft && !running && !chatWt?.removed
+      ? suggestion.text
+      : null;
   // A chat the hub just started isn't in the index until its first reply finishes.
   const waitingForNew = !!chat?.isNew && live.doneCount === 0;
   const end = useRef<HTMLDivElement>(null);
@@ -233,6 +255,9 @@ export default function ChatView({
     ? (transcript?.source ?? chatViaLocal?.source ?? chat.pendingSource ?? null)
     : null;
   const activeModel = chat ? (transcript?.model ?? chatViaLocal?.model ?? chat.pendingModel ?? "") : "";
+  // What the suggestion writer may see depends on where the chat runs (T-101, privacy).
+  const suggestCtxRef = useRef({ source: activeSource as string | null, model: activeModel });
+  suggestCtxRef.current = { source: activeSource, model: activeModel };
   const activeModelLabel = chat
     ? (transcript?.modelLabel ?? chat.via ?? chat.pendingModel ?? TOOL_NAME[chat.tool])
     : "";
@@ -424,6 +449,27 @@ export default function ChatView({
         const lastKind = liveItemsRef.current[liveItemsRef.current.length - 1]?.kind;
         const keepLive = lastKind === "failed" || lastKind === "stopped";
         if (keepLive) return;
+        // T-101: after a reply this view saw finish cleanly, ask for a likely next message.
+        const lastMsg = t.messages[t.messages.length - 1];
+        if (lastMsg?.role === "assistant" && live.doneCount > (suggestedDoneRef.current[key] ?? 0)) {
+          suggestedDoneRef.current[key] = live.doneCount;
+          const lastUser = [...t.messages].reverse().find((m) => m.role === "user")?.text ?? "";
+          void api
+            .suggestNextMessage(
+              lastUser,
+              lastMsg.text,
+              t.tool,
+              chatId,
+              // The transcript just loaded knows the chat's current source (a model switch);
+              // the last render's values may be older. The backend also checks its own record.
+              t.source ?? suggestCtxRef.current.source,
+              t.model ?? (suggestCtxRef.current.model || null),
+            )
+            .then((s) => {
+              if (s && alive && !runningRef.current) setSuggestion({ key, text: s });
+            })
+            .catch(() => undefined);
+        }
         // Only once the history holds the reply: a brand-new chat's file may not have it yet, and
         // clearing then would leave the chat blank until it is reopened.
         if (t.messages[t.messages.length - 1]?.role === "assistant") clearItems({ tool: chatTool, id: chatId });
@@ -609,6 +655,8 @@ export default function ChatView({
 
   const send = async () => {
     if (!chat || !draft.trim()) return;
+    setSuggestion(null);
+    if (chatWt?.removed) return setNote("This chat's worktree was removed, so it can't continue. Start a new chat.");
     if (composer.interceptSend()) return;
     if (running) return;
     if (waitingHere) return setNote("A message is already waiting for the model to load.");
@@ -673,6 +721,7 @@ export default function ChatView({
 
   const start = async () => {
     if (!draft.trim()) return;
+    setSuggestion(null);
     if (composer.interceptSend()) return;
     if (running) return;
     if (waitingHere) return setNote("A message is already waiting for the model to load.");
@@ -681,14 +730,60 @@ export default function ChatView({
     const { source, engine } = newChat;
     const local = source && engine ? { source: source.id, engine } : null;
     const pcLocal = source && ON_THIS_PC.includes(source.id) ? { source: source.id, model: picks.model } : null;
+    // T-101: with Worktree on, the chat starts in a new worktree on its own branch.
+    let folder = picks.folder;
+    const ready = wtReadyRef.current;
+    if (wtChoice.on && picks.folder && engine !== "plain" && ready?.repo === picks.folder) {
+      // Made on an earlier Enter whose send didn't go through: use it, don't make another.
+      folder = ready.path;
+    } else if (wtChoice.on && picks.folder && engine !== "plain") {
+      if (wtBusy) return;
+      setWtBusy(true);
+      setNote("Setting up the worktree…");
+      try {
+        const base = wtChoice.base ?? (await api.listBranches(picks.folder)).current;
+        if (!base) throw "This folder isn't on a branch. Open the branch button and pick the branch to start from.";
+        const r = await api.createChatWorktree(picks.folder, base, draft);
+        folder = r.worktree.path;
+        wtReadyRef.current = { repo: picks.folder, path: r.worktree.path };
+        void refreshWorktrees();
+        const copied = r.copied.length
+          ? `, copied ${r.copied.length === 1 ? r.copied[0] : `${r.copied.length} files`}`
+          : "";
+        const skipped = r.skipped ? ` (${r.skipped} listed files skipped: over the copy limit)` : "";
+        setNote(null);
+        // A toast, not the note: the view moves to the new chat, which starts with no note.
+        toast.show(
+          r.setup && !r.setup.ok
+            ? {
+                tone: "danger",
+                message: `Worktree ready on ${r.worktree.branch}${copied}, but the setup command failed: ${r.setup.tail.slice(-300)}`,
+              }
+            : {
+                tone: "success",
+                message: `Worktree ready on ${r.worktree.branch}${copied}${skipped}${r.setup ? `, ran ${r.setup.command} (${r.setup.seconds} s)` : ""}`,
+              },
+        );
+      } catch (e) {
+        setNote(
+          `Couldn't set up the worktree: ${typeof e === "string" ? e : e instanceof Error ? e.message : "unknown error"}`,
+        );
+        return;
+      } finally {
+        setWtBusy(false);
+      }
+    }
     await sendChecked(
       pcLocal,
       (text) => {
+        // The chat really starts now: only from here may the Worktree choice reset (T-101).
+        wtReadyRef.current = null;
+        setWtChoice({ on: false, base: null });
         const key = startNewChat(
           picks.tool,
           picks.model,
           local ? null : effort,
-          picks.folder,
+          folder,
           composer.outgoing(text),
           mode,
           local,
@@ -1426,15 +1521,19 @@ export default function ChatView({
                 <>
                   {chat.folder && (
                     <ChatFolderMenu
-                      folder={chat.folder}
-                      label={chat.tool === "hub" && !pendingSwitch ? "Filed under" : "Runs in"}
+                      folder={chatWt?.repo ?? chat.folder}
+                      label={chatWt ? "Worktree of" : chat.tool === "hub" && !pendingSwitch ? "Filed under" : "Runs in"}
                     />
                   )}
                   {/* Only where the chat really runs in the folder: a Hub chat is just filed under it, and
                       switching its branch would change files the chat never touches. */}
-                  {chat.folder && (pendingSwitch ? pendingEngine !== "plain" : chat.tool !== "hub") && (
-                    <BranchPicker folder={chat.folder} disabled={running} refreshKey={live.doneCount} />
-                  )}
+                  {chat.folder &&
+                    (pendingSwitch ? pendingEngine !== "plain" : chat.tool !== "hub") &&
+                    (chatWt ? (
+                      <WorktreeMenu worktree={chatWt} disabled={running} refreshKey={live.doneCount} />
+                    ) : (
+                      <BranchPicker folder={chat.folder} disabled={running} refreshKey={live.doneCount} />
+                    ))}
                   {/* A Hub chat is plain text, so there is nothing to permit (T-035). */}
                   {(pendingSwitch ? pendingEngine !== "plain" : chat.tool !== "hub") && (
                     <PermissionPicker
@@ -1453,7 +1552,22 @@ export default function ChatView({
                     folder={newChat.picks.folder}
                     onChange={(f) => newChat.setPicks((p) => ({ ...p, folder: f }))}
                   />
-                  {newChat.picks.folder && <BranchPicker folder={newChat.picks.folder} disabled={running} />}
+                  {newChat.picks.folder && (
+                    <BranchPicker
+                      folder={newChat.picks.folder}
+                      disabled={running || wtBusy}
+                      worktree={
+                        newChat.engine === "plain"
+                          ? undefined
+                          : {
+                              on: wtChoice.on,
+                              base: wtChoice.base,
+                              onToggle: () => setWtChoice((c) => ({ ...c, on: !c.on })),
+                              onBase: (b) => setWtChoice({ on: true, base: b }),
+                            }
+                      }
+                    />
+                  )}
                   {/* Plain chat has no tools, so nothing to permit (T-033). */}
                   {newChat.engine !== "plain" && (
                     <PermissionPicker mode={mode} tool={newChat.picks.tool} onChange={setMode} />
@@ -1464,30 +1578,65 @@ export default function ChatView({
               <UsageDialButton quotas={quotas} />
             </FitRow>
             {composer.chips}
-            <textarea
-              ref={composer.textareaRef}
-              rows={1}
-              value={draft}
-              onChange={(e) => {
-                composer.onChange(e);
-                setDraft(e.target.value);
-                setNote(null);
-              }}
-              onSelect={composer.onCaret}
-              onPaste={composer.onPaste}
-              onKeyDown={(e) => {
-                if (composer.onKeyDown(e)) return;
-                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-                  e.preventDefault();
-                  void (chat ? send() : start());
+            <div className="relative">
+              <textarea
+                ref={composer.textareaRef}
+                rows={1}
+                value={draft}
+                onChange={(e) => {
+                  composer.onChange(e);
+                  setDraft(e.target.value);
+                  setNote(null);
+                  if (e.target.value) setSuggestion(null);
+                }}
+                onSelect={composer.onCaret}
+                onPaste={composer.onPaste}
+                aria-describedby={ghost ? "chat-suggestion" : undefined}
+                disabled={!!chatWt?.removed}
+                onKeyDown={(e) => {
+                  // T-101: Tab takes the suggestion into the box (never sends it); Esc hides it.
+                  if (ghost && e.key === "Tab" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    setDraft(ghost);
+                    setSuggestion(null);
+                    return;
+                  }
+                  if (ghost && e.key === "Escape") {
+                    setSuggestion(null);
+                    return;
+                  }
+                  if (composer.onKeyDown(e)) return;
+                  if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    void (chat ? send() : start());
+                  }
+                }}
+                placeholder={
+                  ghost
+                    ? ""
+                    : chatWt?.removed
+                      ? "This chat's worktree was removed, so it can't continue"
+                      : asked
+                        ? "Waiting for your answer…"
+                        : chat
+                          ? `Reply in this ${toolName} chat`
+                          : "Reply to your assistant"
                 }
-              }}
-              placeholder={
-                asked ? "Waiting for your answer…" : chat ? `Reply in this ${toolName} chat` : "Reply to your assistant"
-              }
-              aria-label={chat ? `Reply in this ${toolName} chat` : "Reply to your assistant"}
-              className="max-h-60 min-h-8 w-full resize-none overflow-y-auto bg-transparent px-1 py-1 text-[14px] text-text outline-none placeholder:text-text-muted focus-visible:shadow-none!"
-            />
+                aria-label={chat ? `Reply in this ${toolName} chat` : "Reply to your assistant"}
+                className="max-h-60 min-h-8 w-full resize-none overflow-y-auto bg-transparent px-1 py-1 text-[14px] text-text outline-none placeholder:text-text-muted focus-visible:shadow-none!"
+              />
+              {ghost && (
+                <div className="pointer-events-none absolute inset-x-1 top-1 flex items-center gap-2 text-[14px] text-text-muted">
+                  <span className="truncate">{ghost}</span>
+                  <kbd className="shrink-0 rounded-sm border border-line-strong bg-surface-sunk px-1.5 font-mono text-[11px] text-text-secondary">
+                    Tab
+                  </kbd>
+                  <span id="chat-suggestion" className="sr-only">
+                    Suggested reply: {ghost}. Press Tab to use it.
+                  </span>
+                </div>
+              )}
+            </div>
             {composer.listening}
             <FitRow max={BOTTOM_ROW.max} className="mt-1.5 flex items-center gap-1">
               {composer.attachButtons}

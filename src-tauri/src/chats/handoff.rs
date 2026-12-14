@@ -1370,6 +1370,40 @@ fn run_local_writer(
     Ok((text, format!("Local ({display})")))
 }
 
+/// One call to a local Ollama model (the handoff model setting, else the first chat model),
+/// for next-message suggestions (T-101). Ollama keeps the model loaded on its own schedule.
+pub(crate) fn run_local_oneshot(
+    settings: &AppSettings,
+    system: &str,
+    prompt: &str,
+    model: Option<&str>,
+) -> Result<String, String> {
+    let models = ollama::list_models(ollama::DEFAULT_BASE_URL, Duration::from_millis(500))?;
+    let chosen = model
+        .or(settings.handoff_local_model.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .and_then(|pref| models.iter().find(|m| ollama::same_model(&m.name, pref)))
+        .or_else(|| {
+            models
+                .iter()
+                .find(|m| !m.name.to_ascii_lowercase().contains("embed"))
+        })
+        .map(|m| m.name.clone())
+        .ok_or("Ollama has no installed chat models.")?;
+    let provider = ollama::OllamaProvider {
+        system: Some(system.to_string()),
+        idle_timeout: Duration::from_secs(30),
+        ..Default::default()
+    };
+    let task = provider.start(TaskRequest {
+        prompt: prompt.to_string(),
+        model: chosen,
+        history: Vec::new(),
+    });
+    drain_task_text(task)
+}
+
 fn handoff_temp_dir() -> Result<PathBuf, String> {
     let cwd = std::env::temp_dir().join("central-hub-handoff");
     std::fs::create_dir_all(&cwd).map_err(|e| format!("Couldn't prepare handoff folder: {e}."))?;
@@ -1377,6 +1411,18 @@ fn handoff_temp_dir() -> Result<PathBuf, String> {
 }
 
 fn run_haiku_writer(roots: &Roots, prompt: &str) -> Result<(String, String), String> {
+    let text = run_haiku_oneshot(roots, WRITER_SYSTEM_PROMPT, prompt, &[])?;
+    Ok((text, "Haiku".into()))
+}
+
+/// One lean Haiku call through Claude Code on the owner's plan: no tools, no MCP servers, no
+/// saved session, a short system prompt. Used by handoffs and next-message suggestions (T-101).
+pub(crate) fn run_haiku_oneshot(
+    roots: &Roots,
+    system: &str,
+    prompt: &str,
+    extra: &[&str],
+) -> Result<String, String> {
     let program = find_claude(&roots.home)
         .ok_or("Claude Code isn't installed where the hub can find it (claude.exe on PATH).")?;
     let cwd = handoff_temp_dir()?;
@@ -1389,14 +1435,14 @@ fn run_haiku_writer(roots: &Roots, prompt: &str) -> Result<(String, String), Str
         "haiku",
         "--no-session-persistence",
         "--system-prompt",
-        WRITER_SYSTEM_PROMPT,
+        system,
         "--tools",
         "",
         "--strict-mcp-config",
     ];
     let cmd = CliCommand {
         program,
-        args: args.iter().map(Into::into).collect(),
+        args: args.iter().chain(extra.iter()).map(Into::into).collect(),
         cwd,
         stdin: prompt.as_bytes().to_vec(),
         env_remove: vec![
@@ -1417,8 +1463,7 @@ fn run_haiku_writer(roots: &Roots, prompt: &str) -> Result<(String, String), Str
     };
     let task =
         process::start(cmd, parse, limits).map_err(|e| format!("Couldn't start Haiku: {e}."))?;
-    let text = drain_task_text(task)?;
-    Ok((text, "Haiku".into()))
+    drain_task_text(task)
 }
 
 fn run_chat_model_writer(
