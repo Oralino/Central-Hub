@@ -1,7 +1,7 @@
 // Details drawer for the selected extension (T-103): kind, source, on/off, where it is defined,
 // what it provides, hub sharing and actions. Slides over the right of the list; opened by
 // ExtensionsView when a card or row is chosen. Sharing is a hub setting, so it saves without a preview.
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Extension, Tool } from "./api";
 import { errorText } from "./api";
 import { api } from "./client";
@@ -26,6 +26,9 @@ export default function DetailsPanel({
   onClose: () => void;
 }) {
   const [error, setError] = useState<string | null>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
+  // Move focus into the drawer when it opens, so keyboard users do not tab through the list.
+  useEffect(() => closeRef.current?.focus(), []);
 
   async function toggleShare(tool: Tool, on: boolean) {
     const prev = ext.sharedWith;
@@ -57,7 +60,15 @@ export default function DetailsPanel({
             {ext.parent && <span>in {ext.parent}</span>}
           </div>
         </div>
-        <Button variant="ghost" size="sm" iconOnly icon="x" aria-label="Close details" onClick={onClose} />
+        <Button
+          ref={closeRef}
+          variant="ghost"
+          size="sm"
+          iconOnly
+          icon="x"
+          aria-label="Close details"
+          onClick={onClose}
+        />
       </div>
 
       <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 pb-4">
@@ -71,11 +82,7 @@ export default function DetailsPanel({
             />
             <span className="font-medium text-text">{ext.enabled ? "On" : "Off"}</span>
             <span className="flex-1 text-text-muted">{ext.enabled ? "Agents can use it" : "Agents cannot use it"}</span>
-            <Toggle
-              checked={ext.enabled}
-              onChange={() => onAction("toggle")}
-              aria-label={ext.enabled ? `Turn off ${ext.name}` : `Turn on ${ext.name}`}
-            />
+            <Toggle checked={ext.enabled} onChange={() => onAction("toggle")} aria-label={ext.name} />
           </div>
         )}
 

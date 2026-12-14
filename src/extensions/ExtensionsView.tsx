@@ -1,7 +1,7 @@
 // Extensions tab (T-005): inventory of MCP servers, plugins, skills, agents and connectors
 // across the installed tools, with search, filters, details and previewed writes.
 // Shown by App.tsx; all data goes through client.ts (real commands or the dev mock).
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { Applied, Change, Extension, Inventory, Kind, Plan, Tool } from "./api";
 import { errorText } from "./api";
 import { api } from "./client";
@@ -59,6 +59,7 @@ export default function ExtensionsView() {
   const toast = useToast();
   const listRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
+  const panelId = useId();
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -109,8 +110,18 @@ export default function ExtensionsView() {
     }
   }
 
+  // Closes the drawer and puts focus back on the card or row that opened it.
+  const closeDrawer = useCallback(() => {
+    const id = selectedId;
+    setSelectedId(null);
+    if (id)
+      requestAnimationFrame(() =>
+        listRef.current?.querySelector<HTMLElement>(`[data-ext="${CSS.escape(id)}"]`)?.focus(),
+      );
+  }, [selectedId]);
+
   function onAction(e: Extension, a: RowAction) {
-    setSelectedId(e.id);
+    if (a !== "toggle") setSelectedId(e.id);
     if (a === "toggle") startChange({ op: "setEnabled", id: e.id, enabled: !e.enabled });
     else if (a === "remove")
       startChange(e.kind === "plugin" ? { op: "uninstallPlugin", id: e.id } : { op: "removeMcp", id: e.id });
@@ -145,25 +156,36 @@ export default function ExtensionsView() {
       const el = document.activeElement;
       const typing =
         el instanceof HTMLElement && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable);
+      const covered =
+        ev.defaultPrevented ||
+        ev.ctrlKey ||
+        ev.metaKey ||
+        ev.altKey ||
+        plan !== null ||
+        form !== null ||
+        backupsOpen ||
+        document.querySelector('[role="dialog"], [role="menu"]') !== null;
+      if (covered) return;
       if (ev.key === "/" && !typing) {
         ev.preventDefault();
         searchRef.current?.focus();
-      } else if (ev.key === "Escape" && selectedId && !plan && !form && !backupsOpen) {
-        setSelectedId(null);
+      } else if (ev.key === "Escape" && selectedId) {
+        closeDrawer();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [selectedId, plan, form, backupsOpen]);
+  }, [selectedId, plan, form, backupsOpen, closeDrawer]);
 
   function onListKey(ev: React.KeyboardEvent) {
     if (ev.key !== "ArrowDown" && ev.key !== "ArrowUp") return;
     if (!(ev.target as HTMLElement).hasAttribute("data-row")) return;
     ev.preventDefault();
-    const i = shown.findIndex((e) => e.id === selectedId);
-    const next = Math.max(0, Math.min(shown.length - 1, i < 0 ? 0 : i + (ev.key === "ArrowDown" ? 1 : -1)));
-    if (!shown[next]) return;
-    setSelectedId(shown[next].id);
+    const order = groups.flatMap((g) => g.items);
+    const i = order.findIndex((e) => e.id === selectedId);
+    const next = Math.max(0, Math.min(order.length - 1, i < 0 ? 0 : i + (ev.key === "ArrowDown" ? 1 : -1)));
+    if (!order[next]) return;
+    setSelectedId(order[next].id);
     listRef.current?.querySelectorAll<HTMLElement>("[data-row]")[next]?.focus();
   }
 
@@ -175,7 +197,7 @@ export default function ExtensionsView() {
           .map((c) => ({ id: c.id, label: c.label, items: shown.filter((e) => e.kind === c.id) }))
           .filter((g) => g.items.length > 0)
       : [{ id: kind, label: "", items: shown }];
-  const toggleSelected = (id: string) => setSelectedId(id === selectedId ? null : id);
+  const toggleSelected = (id: string) => (id === selectedId ? closeDrawer() : setSelectedId(id));
 
   return (
     <main data-area="chat" className="relative flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-bg">
@@ -239,7 +261,13 @@ export default function ExtensionsView() {
       </div>
 
       <div className="shrink-0 px-6">
-        <Tabs aria-label="Type" tabs={typeTabs} activeId={kind} onSelect={(id) => setKind(id as Kind | "all")} />
+        <Tabs
+          aria-label="Type"
+          panelId={panelId}
+          tabs={typeTabs}
+          activeId={kind}
+          onSelect={(id) => setKind(id as Kind | "all")}
+        />
       </div>
 
       {inv && inv.warnings.length > 0 && (
@@ -255,7 +283,14 @@ export default function ExtensionsView() {
         </Callout>
       )}
 
-      <div ref={listRef} onKeyDown={onListKey} className="min-h-0 flex-1 overflow-y-auto px-6 pt-4 pb-6">
+      <div
+        ref={listRef}
+        id={panelId}
+        role="tabpanel"
+        aria-labelledby={`${panelId}-${kind}`}
+        onKeyDown={onListKey}
+        className="min-h-0 flex-1 overflow-y-auto px-6 pt-4 pb-6"
+      >
         {loadError ? (
           <div>
             <p role="alert" className="text-danger">
@@ -319,14 +354,13 @@ export default function ExtensionsView() {
 
       {selected && (
         <>
-          <div className="absolute inset-0 z-[9]" onClick={() => setSelectedId(null)} aria-hidden="true" />
           <DetailsPanel
             key={selected.id}
             ext={selected}
             codexInstalled={codexInstalled}
             onAction={(a) => onAction(selected, a)}
             onShared={onShared}
-            onClose={() => setSelectedId(null)}
+            onClose={closeDrawer}
           />
         </>
       )}

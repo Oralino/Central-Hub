@@ -463,12 +463,13 @@ A row of text tabs for switching the kind of thing a page lists, with a count af
 
 - 13px medium label, `text-tertiary` at rest and `text` when chosen, with a 2px `text` underline that sits on the row's bottom hairline. The count is 11px mono `text-muted`.
 - `role="tablist"` with roving focus: Left/Right/Home/End move and select. The row scrolls sideways when it overflows.
+- The page marks the list it filters `role="tabpanel"` with `id={panelId}` and `aria-labelledby="{panelId}-{activeId}"`.
 - Not for open documents: those are [TabStrip](#tabstrip) (closable, with markers).
 
 #### Props
 ```ts
 type TabsItem = { id: string; label: string; count?: number }
-type TabsProps = { tabs: TabsItem[]; activeId: string; onSelect: (id: string) => void; "aria-label": string }
+type TabsProps = { tabs: TabsItem[]; activeId: string; onSelect: (id: string) => void; panelId: string; "aria-label": string }
 ```
 
 ### ChromeTabs

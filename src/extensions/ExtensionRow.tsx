@@ -27,6 +27,7 @@ export default function ExtensionRow({
     >
       <button
         data-row
+        data-ext={ext.id}
         onClick={onSelect}
         aria-current={selected ? "true" : undefined}
         className="flex min-w-0 flex-1 items-center gap-2 px-3 py-2 text-left"

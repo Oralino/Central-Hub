@@ -10,13 +10,7 @@ import { Badge, Card, Toggle } from "../ui";
 /** The on/off switch for a toggleable extension, a read-only badge, or the plain state. Used by the card and list row. */
 export function ExtensionSwitch({ ext, onAction }: { ext: Extension; onAction: (a: RowAction) => void }) {
   if (ext.canToggle) {
-    return (
-      <Toggle
-        checked={ext.enabled}
-        onChange={() => onAction("toggle")}
-        aria-label={`${ext.name}: ${ext.enabled ? "on, turn off" : "off, turn on"}`}
-      />
-    );
+    return <Toggle checked={ext.enabled} onChange={() => onAction("toggle")} aria-label={ext.name} />;
   }
   if (ext.readOnly) return <Badge title={ext.readOnlyReason ?? undefined}>Read-only</Badge>;
   return <StatusDot enabled={ext.enabled} />;
@@ -45,6 +39,7 @@ export default function ExtensionCard({
       <button
         type="button"
         data-row
+        data-ext={ext.id}
         onClick={onSelect}
         aria-current={selected ? "true" : undefined}
         aria-label={`Details for ${ext.name}`}

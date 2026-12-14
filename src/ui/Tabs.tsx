@@ -14,11 +14,14 @@ export function Tabs({
   tabs,
   activeId,
   onSelect,
+  panelId,
   "aria-label": ariaLabel,
 }: {
   tabs: TabsItem[];
   activeId: string;
   onSelect: (id: string) => void;
+  /** Id of the element (role="tabpanel") the tabs control; its aria-labelledby is `${panelId}-${activeId}`. */
+  panelId: string;
   "aria-label": string;
 }) {
   const refs = useRef(new Map<string, HTMLButtonElement>());
@@ -47,9 +50,11 @@ export function Tabs({
               if (el) refs.current.set(t.id, el);
               else refs.current.delete(t.id);
             }}
+            id={`${panelId}-${t.id}`}
             type="button"
             role="tab"
             aria-selected={on}
+            aria-controls={panelId}
             tabIndex={on ? 0 : -1}
             onClick={() => onSelect(t.id)}
             onKeyDown={(e) => onKey(e, i)}
