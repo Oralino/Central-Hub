@@ -155,8 +155,7 @@ impl Rig {
                 AssignTaskInput {
                     title: "Login form".into(),
                     description: "Build the login form".into(),
-                    agent_id: None,
-                    role: None,
+                    ..AssignTaskInput::default()
                 },
             )
             .unwrap();
@@ -288,8 +287,7 @@ fn reviewer_and_qa_agents_never_take_ordinary_tasks() {
                 AssignTaskInput {
                     title: "t".into(),
                     description: "d".into(),
-                    agent_id: None,
-                    role: None,
+                    ..AssignTaskInput::default()
                 },
             )
             .unwrap();
@@ -306,8 +304,8 @@ fn reviewer_and_qa_agents_never_take_ordinary_tasks() {
             AssignTaskInput {
                 title: "t".into(),
                 description: "d".into(),
-                agent_id: None,
                 role: Some("Code reviewer".into()),
+                ..AssignTaskInput::default()
             },
         )
         .unwrap_err();

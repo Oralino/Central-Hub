@@ -81,6 +81,7 @@ fn task(id: &str, status: TaskStatus, blocked: Option<Blocked>) -> Task {
         merged_commit: None,
         usage: Usage::default(),
         blocked,
+        routed_by: None,
         created_at: 1,
         updated_at: 1,
     }

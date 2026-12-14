@@ -5,6 +5,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::review::ReviewState;
+use super::routing::RouteInfo;
 use crate::extensions::model::Tool;
 use crate::providers::{ProviderEvent, Usage};
 use crate::store::RoleKind;
@@ -166,6 +167,9 @@ pub struct Task {
     /// Set while `status` is `Blocked`; old snapshots don't have it.
     #[serde(default)]
     pub blocked: Option<Blocked>,
+    /// How the task got its agent (T-093); old snapshots don't have it.
+    #[serde(default)]
+    pub routed_by: Option<RouteInfo>,
     pub created_at: u64,
     pub updated_at: u64,
 }

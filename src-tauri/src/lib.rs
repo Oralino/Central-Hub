@@ -146,6 +146,13 @@ pub fn run() {
                 },
                 Some(approvals),
             );
+            // The owner's routing rules are read live from the settings at each assign (T-093).
+            {
+                let handle = app.handle().clone();
+                jobs.set_routing_source(std::sync::Arc::new(move || {
+                    handle.state::<store::StoreState>().get_settings().routing
+                }));
+            }
             // Every worker usage delta is recorded and checked against the owner's limits;
             // a limit that is reached stops the job.
             let handle = app.handle().clone();
@@ -296,6 +303,7 @@ pub fn run() {
             orchestrator::list_jobs,
             orchestrator::cancel_job,
             orchestrator::cancel_agent,
+            orchestrator::routing::routing_preview,
             orchestrator::review::get_review_state,
             orchestrator::review::set_review_config,
             orchestrator::review::start_review,

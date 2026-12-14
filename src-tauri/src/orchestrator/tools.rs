@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 
 use super::engine::OrchestratorState;
 use super::model::JobStatus;
+use super::routing::{TaskKind, lenient_kind};
 
 /// JSON schema descriptor for one hub orchestration tool.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -31,8 +32,18 @@ pub fn hub_tool_definitions() -> Vec<HubToolDefinition> {
                 "properties": {
                     "title": { "type": "string", "description": "Short task title for the board." },
                     "description": { "type": "string", "description": "Detailed task instructions for the worker." },
-                    "agentId": { "type": "string", "description": "Optional specific worker agent id." },
-                    "role": { "type": "string", "description": "Optional worker role to match when agentId is omitted." }
+                    "agentId": { "type": "string", "description": "Optional specific worker agent id. When agentId and role are omitted the hub routes by the owner's rules." },
+                    "role": { "type": "string", "description": "Optional worker role to match when agentId is omitted. When agentId and role are omitted the hub routes by the owner's rules." },
+                    "kind": {
+                        "type": "string",
+                        "enum": ["feature", "bugfix", "docs", "test", "refactor", "chore"],
+                        "description": "Optional kind of work; the owner's routing rules can match on it."
+                    },
+                    "files": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "description": "Optional paths the task will touch; the owner's routing rules can match on them."
+                    }
                 },
                 "required": ["title", "description"]
             }),
@@ -126,7 +137,7 @@ pub fn hub_tool_definitions() -> Vec<HubToolDefinition> {
     ]
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AssignTaskInput {
     pub title: String,
@@ -135,6 +146,12 @@ pub struct AssignTaskInput {
     pub agent_id: Option<String>,
     #[serde(default)]
     pub role: Option<String>,
+    /// Kind of work (T-093); an unknown value is ignored.
+    #[serde(default, deserialize_with = "lenient_kind")]
+    pub kind: Option<TaskKind>,
+    /// Paths the task touches (T-093).
+    #[serde(default)]
+    pub files: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
