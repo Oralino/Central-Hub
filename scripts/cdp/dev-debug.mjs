@@ -2,7 +2,10 @@
 // WebView2 profile folder, so it runs beside an installed or release Central Hub without clashing with it
 // (two apps cannot share one WebView2 profile with different arguments). Drive it with cdp.mjs.
 // Ctrl-C (or killing this process) stops the whole tree: npm, cargo, the app and its WebView2 processes.
+// Started in the background (for example by an agent)? Stop it with `npm run dev:debug:stop`, which reads the
+// pid file written below and kills only this tree. Never kill by image name: that also hits a release app.
 import { execFileSync, spawn } from "node:child_process";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -30,6 +33,23 @@ const env = {
 };
 for (const key of PARENT_SESSION_ENV) delete env[key];
 console.log(`Dev app with debug port ${port}. Test it with: node scripts/cdp/cdp.mjs eval "return document.title"`);
+const pidFile = join(tmpdir(), "central-hub-dev-debug.pid");
+// Refuse a second dev app while the recorded one is alive: it would overwrite the pid file, and the first could
+// then no longer be stopped with `npm run dev:debug:stop`.
+if (existsSync(pidFile)) {
+  const other = Number(readFileSync(pidFile, "utf8").trim());
+  let alive = false;
+  try {
+    if (Number.isInteger(other) && other > 0 && other !== process.pid) alive = process.kill(other, 0);
+  } catch {
+    // No such process: the file is stale.
+  }
+  if (alive) {
+    console.error(`A dev app is already running (pid ${other}). Stop it first: npm run dev:debug:stop`);
+    process.exit(1);
+  }
+}
+writeFileSync(pidFile, String(process.pid));
 const child = spawn("npm", ["run", "tauri", "dev"], { env, stdio: "inherit", shell: true });
 
 let stopping = false;
@@ -50,7 +70,10 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"])
     stopTree();
     process.exit(0);
   });
-process.on("exit", stopTree);
+process.on("exit", () => {
+  stopTree();
+  rmSync(pidFile, { force: true });
+});
 child.on("error", (e) => {
   console.error("Could not start tauri dev: " + e.message);
   process.exit(1);
