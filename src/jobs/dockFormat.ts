@@ -85,7 +85,7 @@ export function dockWorkers(agents: AgentState[], tasks: Task[]): DockWorker[] {
   return workers;
 }
 
-export type WorkerState = "working" | "blocked" | "done" | "failed" | "held" | "review" | "queued";
+export type WorkerState = "working" | "blocked" | "done" | "failed" | "cancelled" | "held" | "review" | "queued";
 
 /** What the worker's card says. Held wins: the owner has the worker, whatever the task was doing. */
 export function workerState(task: Task): WorkerState {
@@ -99,6 +99,8 @@ export function workerState(task: Task): WorkerState {
       return "done";
     case "failed":
       return "failed";
+    case "cancelled":
+      return "cancelled";
     case "review":
       return "review";
     case "queued":

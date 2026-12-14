@@ -10,6 +10,7 @@ use std::collections::HashMap;
 
 use super::engine::OrchestratorState;
 use super::model::{BlockKind, Blocked, Job, JobStatus, Task, TaskStatus};
+use super::review::gate_block;
 use crate::approvals::{ApprovalRequest, ApprovalSource, BrokerEvent, RequestKind};
 use crate::chats::claude::shorten;
 use crate::chats::handoff::redact_secrets;
@@ -34,6 +35,114 @@ pub(super) struct BlockBook {
     prev_tasks: HashMap<String, TaskStatus>,
     /// Approval requests waiting per task: `(request id, reason)`, oldest first.
     approvals: HashMap<String, Vec<(String, String)>>,
+}
+
+/// Start of the text `finish_job` refuses with while the job or one of its tasks is blocked.
+pub const BLOCKED_PENDING: &str = "job blocked";
+
+/// Why `finish_job` must not end the job, if so: the job or one of its tasks waits for the
+/// owner. Whatever the orchestrator wanted (Completed or Failed), the job stays live until the
+/// owner resumes, dismisses or cancels; only cancelling ends it.
+pub(super) fn finish_refusal(job: &Job) -> Option<String> {
+    let task = job.tasks.iter().find(|t| t.status == TaskStatus::Blocked);
+    // The job's own review or QA prompt is refused by `finish_blocker`, in the gate's words.
+    let gate_prompt = job
+        .blocked
+        .as_ref()
+        .is_some_and(|b| matches!(b.kind, BlockKind::ReviewPending | BlockKind::QaPending));
+    if task.is_none() && (job.status != JobStatus::Blocked || gate_prompt) {
+        return None;
+    }
+    let what = match task {
+        Some(t) => format!("task {}", t.id),
+        None => "the job".to_string(),
+    };
+    let reason = task
+        .and_then(|t| t.blocked.as_ref())
+        .or(job.blocked.as_ref())
+        .map(|b| b.reason.as_str())
+        .unwrap_or("no reason given");
+    Some(format!(
+        "{BLOCKED_PENDING}: {what} is blocked and waits for the owner ({reason}). The owner has to resume or dismiss the block in Central Hub, or cancel the job; the job stays open. Stop now and do not call finish_job again."
+    ))
+}
+
+/// Whether `message` is the refusal of `finish_job` for a blocked job.
+pub fn is_blocked_refusal(message: &str) -> bool {
+    message.starts_with(BLOCKED_PENDING)
+}
+
+/// Start of the text `finish_job` refuses with while a worker still runs.
+pub const RUNNING_PENDING: &str = "worker still running";
+
+/// Whether any task is `Queued` or `Running` (held ones included) or a task is being set up
+/// (`setting_up`: the job has an active worker entry).
+pub(super) fn has_live_work(job: &Job, setting_up: bool) -> bool {
+    setting_up
+        || job
+            .tasks
+            .iter()
+            .any(|t| matches!(t.status, TaskStatus::Queued | TaskStatus::Running))
+}
+
+/// Why `finish_job` must not end the job, if so: a worker still runs or a task is being set
+/// up. Only the owner stops a worker, so whatever the orchestrator wanted (Completed or
+/// Failed), the job stays live until every task has ended.
+pub(super) fn running_refusal(job: &Job, setting_up: bool) -> Option<String> {
+    if !has_live_work(job, setting_up) {
+        return None;
+    }
+    let task = job
+        .tasks
+        .iter()
+        .find(|t| matches!(t.status, TaskStatus::Queued | TaskStatus::Running));
+    let what = match task {
+        Some(t) => format!("task {}", t.id),
+        None => "a task".to_string(),
+    };
+    Some(format!(
+        "{RUNNING_PENDING}: {what} is still running, so the job cannot end yet. Keep waiting with wait_for_task (call it again, it returns when the task changes). If you believe the worker is stuck, call report_blocked with the task id and a short reason so the owner decides; only the owner can stop a worker. Do not call finish_job until every task has ended."
+    ))
+}
+
+/// Whether `message` is the refusal of `finish_job` for a job with a running worker.
+pub fn is_running_refusal(message: &str) -> bool {
+    message.starts_with(RUNNING_PENDING)
+}
+
+/// One line naming the tasks that ended without a result and were not replaced: cancelled, or
+/// failed and not retried. `None` when the job's work all went through. A task is replaced by
+/// a later one with the same title that is `Done` or `Review`, or by a retry ("Retried as ...").
+pub(super) fn not_finished_error(job: &Job) -> Option<String> {
+    let lines: Vec<String> = job
+        .tasks
+        .iter()
+        .enumerate()
+        .filter(|(i, t)| {
+            matches!(t.status, TaskStatus::Failed | TaskStatus::Cancelled)
+                && !t
+                    .summary
+                    .as_deref()
+                    .is_some_and(|s| s.starts_with("Retried as"))
+                && !job.tasks[i + 1..].iter().any(|later| {
+                    later.title == t.title
+                        && matches!(later.status, TaskStatus::Done | TaskStatus::Review)
+                })
+        })
+        .map(|(_, t)| {
+            let how = if t.status == TaskStatus::Cancelled {
+                "was cancelled"
+            } else {
+                "failed"
+            };
+            format!("{} ({}) {how}", t.id, shorten(&t.title, 60))
+        })
+        .collect();
+    if lines.is_empty() {
+        None
+    } else {
+        Some(format!("Not finished: {}.", lines.join("; ")))
+    }
 }
 
 /// One short line without secrets: whitespace collapsed, credentials redacted, length capped.
@@ -103,6 +212,31 @@ impl BlockBook {
         reason: &str,
         now: u64,
     ) -> Result<Changes, String> {
+        self.set_with(job, task_id, kind, reason, now, false)
+    }
+
+    /// Like `set`, for a worker run that just ended: a task that `Failed` can be blocked too,
+    /// and goes back to `Failed` when the block is dismissed. A `Done` task is still left alone.
+    pub(super) fn set_after_run(
+        &mut self,
+        job: &mut Job,
+        task_id: &str,
+        kind: BlockKind,
+        reason: &str,
+        now: u64,
+    ) -> Result<Changes, String> {
+        self.set_with(job, Some(task_id), kind, reason, now, true)
+    }
+
+    fn set_with(
+        &mut self,
+        job: &mut Job,
+        task_id: Option<&str>,
+        kind: BlockKind,
+        reason: &str,
+        now: u64,
+        ended_run: bool,
+    ) -> Result<Changes, String> {
         let reason = clean_reason(reason);
         if job.status.is_terminal() {
             return Ok(Changes::default());
@@ -115,7 +249,12 @@ impl BlockBook {
                     .iter_mut()
                     .find(|t| t.id == id)
                     .ok_or_else(|| format!("task '{id}' not found"))?;
-                if matches!(task.status, TaskStatus::Done | TaskStatus::Failed) {
+                let finished = match task.status {
+                    TaskStatus::Done | TaskStatus::Cancelled => true,
+                    TaskStatus::Failed => !ended_run,
+                    _ => false,
+                };
+                if finished {
                     return Ok(changes);
                 }
                 let was_blocked = task.status == TaskStatus::Blocked;
@@ -232,6 +371,37 @@ impl BlockBook {
         }
     }
 
+    /// Keeps the job's own block in step with the review and QA gate: when a finished task
+    /// waits in Review and nothing runs, the job is blocked as `ReviewPending`, `QaPending` or
+    /// `ReviewCap` (see `gate_block`); the block goes as soon as the gate no longer asks for the
+    /// owner. Another job-level block (a timed-out review, `Other`) or a `ReviewCap` set by the
+    /// review round is never replaced. Returns whether the job's status or reason changed. Call
+    /// it after every change that can matter, with the job locked.
+    pub(super) fn sync_gate(&mut self, job: &mut Job, now: u64) -> bool {
+        let current = self.job_level.as_ref().map(|b| b.kind);
+        let ours =
+            |kind: BlockKind| matches!(kind, BlockKind::ReviewPending | BlockKind::QaPending);
+        if current.is_some_and(|k| !ours(k)) {
+            return false;
+        }
+        match gate_block(job) {
+            Some((kind, reason)) => {
+                let reason = clean_reason(&reason);
+                let since = match &self.job_level {
+                    Some(b) if b.kind == kind => b.since,
+                    _ => now,
+                };
+                self.job_level = Some(Blocked {
+                    kind,
+                    reason,
+                    since,
+                });
+            }
+            None => self.job_level = None,
+        }
+        self.settle(job, now)
+    }
+
     /// Recomputes the job from its tasks: blocked while any of them (or the job itself) is,
     /// showing the oldest reason, and back to its earlier status once none is. Returns
     /// whether the job's status or reason changed. Call it after any task status change.
@@ -301,6 +471,7 @@ impl BlockBook {
 mod tests {
     use super::*;
     use crate::orchestrator::model::AgentState;
+    use crate::orchestrator::review::ReviewState;
     use crate::providers::Usage;
 
     fn task(id: &str, status: TaskStatus) -> Task {
@@ -351,6 +522,145 @@ mod tests {
             created_at: 1,
             updated_at: 1,
         }
+    }
+
+    fn titled(id: &str, title: &str, status: TaskStatus, summary: Option<&str>) -> Task {
+        Task {
+            title: title.into(),
+            summary: summary.map(Into::into),
+            ..task(id, status)
+        }
+    }
+
+    #[test]
+    fn a_queued_or_running_task_or_a_task_in_setup_refuses_the_finish() {
+        for status in [TaskStatus::Queued, TaskStatus::Running] {
+            let j = job(JobStatus::Running, vec![task("task-1", status)]);
+            let why = running_refusal(&j, false).unwrap();
+            assert!(is_running_refusal(&why), "{why}");
+            assert!(why.contains("task-1"), "{why}");
+        }
+        // No task is running yet, but one is being set up.
+        let j = job(JobStatus::Running, vec![task("task-1", TaskStatus::Done)]);
+        assert!(running_refusal(&j, true).is_some());
+        // Every task ended: nothing to wait for.
+        let j = job(
+            JobStatus::Running,
+            vec![
+                task("task-1", TaskStatus::Done),
+                task("task-2", TaskStatus::Review),
+                task("task-3", TaskStatus::Failed),
+                task("task-4", TaskStatus::Cancelled),
+            ],
+        );
+        assert!(running_refusal(&j, false).is_none());
+    }
+
+    #[test]
+    fn the_running_refusal_says_to_wait_or_report_blocked() {
+        let j = job(
+            JobStatus::Running,
+            vec![task("task-1", TaskStatus::Running)],
+        );
+        let why = running_refusal(&j, false).unwrap();
+        assert!(why.contains("wait_for_task") && why.contains("report_blocked"));
+        assert!(why.contains("only the owner can stop a worker"));
+        assert!(!is_blocked_refusal(&why));
+    }
+
+    #[test]
+    fn a_cancelled_or_unreplaced_failed_task_is_not_finished() {
+        let j = job(
+            JobStatus::Running,
+            vec![
+                titled("task-1", "QA run", TaskStatus::Cancelled, None),
+                titled("task-2", "Build", TaskStatus::Done, None),
+            ],
+        );
+        assert_eq!(
+            not_finished_error(&j).unwrap(),
+            "Not finished: task-1 (QA run) was cancelled."
+        );
+        let j = job(
+            JobStatus::Running,
+            vec![
+                titled("task-1", "Build", TaskStatus::Failed, Some("it broke")),
+                titled("task-2", "QA run", TaskStatus::Cancelled, None),
+            ],
+        );
+        let line = not_finished_error(&j).unwrap();
+        assert!(
+            line.contains("task-1 (Build) failed")
+                && line.contains("task-2 (QA run) was cancelled")
+        );
+    }
+
+    #[test]
+    fn a_retried_or_replaced_task_does_not_hold_the_job_back() {
+        // A retry from Needs you: the old task says so.
+        let j = job(
+            JobStatus::Running,
+            vec![
+                titled(
+                    "task-1",
+                    "Build",
+                    TaskStatus::Failed,
+                    Some("Retried as task-2"),
+                ),
+                titled("task-2", "Build", TaskStatus::Review, None),
+            ],
+        );
+        assert!(not_finished_error(&j).is_none());
+        // The orchestrator assigned the same work again and it got through.
+        let j = job(
+            JobStatus::Running,
+            vec![
+                titled("task-1", "Build", TaskStatus::Failed, Some("it broke")),
+                titled("task-2", "Build", TaskStatus::Done, None),
+            ],
+        );
+        assert!(not_finished_error(&j).is_none());
+        // A later task with the same title that also failed does not replace it.
+        let j = job(
+            JobStatus::Running,
+            vec![
+                titled("task-1", "Build", TaskStatus::Failed, Some("it broke")),
+                titled(
+                    "task-2",
+                    "Build",
+                    TaskStatus::Failed,
+                    Some("it broke again"),
+                ),
+            ],
+        );
+        assert!(
+            not_finished_error(&j)
+                .unwrap()
+                .contains("task-2 (Build) failed")
+        );
+        // An earlier Done task does not replace a later failed one.
+        let j = job(
+            JobStatus::Running,
+            vec![
+                titled("task-1", "Build", TaskStatus::Done, None),
+                titled("task-2", "Build", TaskStatus::Failed, Some("it broke")),
+            ],
+        );
+        assert!(not_finished_error(&j).is_some());
+    }
+
+    #[test]
+    fn a_cancelled_task_cannot_be_blocked() {
+        let mut book = BlockBook::default();
+        let mut j = job(
+            JobStatus::Running,
+            vec![task("task-1", TaskStatus::Cancelled)],
+        );
+        let c = book
+            .set_after_run(&mut j, "task-1", BlockKind::Permission, "refused", 5)
+            .unwrap();
+        assert!(c.task.is_none() && !c.job);
+        assert_eq!(j.tasks[0].status, TaskStatus::Cancelled);
     }
 
     #[test]
@@ -469,6 +779,139 @@ mod tests {
         // An end that arrives twice is harmless.
         let c = book.approval_resolved(&mut j, "task-1", "ap-1", 9);
         assert!(c.task.is_none() && !c.job);
+    }
+
+    #[test]
+    fn an_ended_run_can_be_blocked_and_dismissed_back_to_failed_and_nothing_finishes_over_it() {
+        let mut book = BlockBook::default();
+        let mut j = job(
+            JobStatus::Running,
+            vec![
+                task("task-1", TaskStatus::Failed),
+                task("task-2", TaskStatus::Done),
+            ],
+        );
+        assert!(finish_refusal(&j).is_none());
+        // A plain `set` leaves a failed task alone; `set_after_run` blocks it, but never a done one.
+        let c = book
+            .set(&mut j, Some("task-1"), BlockKind::Permission, "x", 5)
+            .unwrap();
+        assert!(c.task.is_none() && !c.job);
+        let c = book
+            .set_after_run(&mut j, "task-2", BlockKind::Permission, "x", 5)
+            .unwrap();
+        assert!(c.task.is_none() && !c.job);
+        let c = book
+            .set_after_run(
+                &mut j,
+                "task-1",
+                BlockKind::Permission,
+                "2 steps refused",
+                6,
+            )
+            .unwrap();
+        assert!(c.job);
+        assert_eq!(j.tasks[0].status, TaskStatus::Blocked);
+        assert_eq!(j.status, JobStatus::Blocked);
+
+        // Whatever the orchestrator wanted, the job is not finished over it.
+        let why = finish_refusal(&j).unwrap();
+        assert!(
+            is_blocked_refusal(&why) && why.contains("2 steps refused"),
+            "{why}"
+        );
+        let mut job_level = job(JobStatus::Running, Vec::new());
+        BlockBook::default()
+            .set(&mut job_level, None, BlockKind::Other, "Choose a repo", 5)
+            .unwrap();
+        assert!(finish_refusal(&job_level).unwrap().contains("the job"));
+
+        let c = book.clear(&mut j, Some("task-1"), 7);
+        assert_eq!(c.task.unwrap().status, TaskStatus::Failed);
+        assert_eq!(j.status, JobStatus::Running);
+        assert!(finish_refusal(&j).is_none());
+    }
+
+    fn gated_job(tasks: Vec<Task>) -> Job {
+        let mut j = job(JobStatus::Running, tasks);
+        j.review = Some(ReviewState::default());
+        j
+    }
+
+    #[test]
+    fn the_gate_blocks_the_job_while_a_finished_task_waits_and_lifts_when_it_is_settled() {
+        let mut book = BlockBook::default();
+        let mut j = gated_job(vec![task("task-1", TaskStatus::Review)]);
+        assert!(book.sync_gate(&mut j, 10));
+        assert_eq!(j.status, JobStatus::Blocked);
+        let b = j.blocked.clone().unwrap();
+        assert_eq!((b.kind, b.since), (BlockKind::ReviewPending, 10));
+        assert!(!b.reason.contains('\n') && !b.reason.is_empty());
+        // Again later: nothing changes, `since` stays.
+        assert!(!book.sync_gate(&mut j, 20));
+        assert_eq!(j.blocked.as_ref().unwrap().since, 10);
+        // Finishing is refused in the gate's own words, not as a blocked job.
+        assert!(finish_refusal(&j).is_none());
+
+        // The review is approved: the QA prompt replaces it, a new block with a new `since`.
+        let state = j.review.as_mut().unwrap();
+        state.rounds.push(crate::orchestrator::review::ReviewRound {
+            n: 1,
+            reviewer_id: "rev".into(),
+            provider: "p".into(),
+            model: "m".into(),
+            verdict: crate::orchestrator::review::ReviewVerdict::Approved,
+            summary: String::new(),
+            started_at: 1,
+            ended_at: 2,
+            base_commit: String::new(),
+        });
+        assert!(book.sync_gate(&mut j, 30));
+        let b = j.blocked.clone().unwrap();
+        assert_eq!((b.kind, b.since), (BlockKind::QaPending, 30));
+        assert_eq!(j.status, JobStatus::Blocked);
+
+        // QA off: nothing left to ask, the job is running again.
+        j.review.as_mut().unwrap().config.qa = false;
+        assert!(book.sync_gate(&mut j, 40));
+        assert_eq!(j.status, JobStatus::Running);
+        assert!(j.blocked.is_none());
+    }
+
+    #[test]
+    fn the_gate_leaves_other_blocks_and_running_work_alone() {
+        let mut book = BlockBook::default();
+        // Another job-level block (a review that timed out) is not replaced.
+        let mut j = gated_job(vec![task("task-1", TaskStatus::Review)]);
+        book.set(&mut j, None, BlockKind::Other, "Reviewer did not answer", 5)
+            .unwrap();
+        assert!(!book.sync_gate(&mut j, 6));
+        assert_eq!(j.blocked.as_ref().unwrap().kind, BlockKind::Other);
+
+        // A worker is running (a fix task): no prompt.
+        let mut j = gated_job(vec![
+            task("task-1", TaskStatus::Review),
+            task("task-2", TaskStatus::Running),
+        ]);
+        assert!(!BlockBook::default().sync_gate(&mut j, 5));
+        assert_eq!(j.status, JobStatus::Running);
+
+        // A task that waits on an approval comes first: no prompt on top of it.
+        let mut j = gated_job(vec![task("task-1", TaskStatus::Review)]);
+        let mut book = BlockBook::default();
+        book.approval_requested(&mut j, "task-1", "ap-1", "Run `git push`", 5)
+            .unwrap();
+        assert_eq!(j.blocked.as_ref().unwrap().kind, BlockKind::Approval);
+        assert!(!book.sync_gate(&mut j, 6));
+        // Answered: the task is back in Review and now the gate asks.
+        book.approval_resolved(&mut j, "task-1", "ap-1", 7);
+        assert!(book.sync_gate(&mut j, 7));
+        assert_eq!(j.blocked.as_ref().unwrap().kind, BlockKind::ReviewPending);
+
+        // A job without review state is never gated.
+        let mut j = job(JobStatus::Running, vec![task("task-1", TaskStatus::Review)]);
+        assert!(!BlockBook::default().sync_gate(&mut j, 5));
+        assert_eq!(j.status, JobStatus::Running);
     }
 
     #[test]

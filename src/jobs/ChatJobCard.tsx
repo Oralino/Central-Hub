@@ -2,6 +2,7 @@
 // Matches the approved chat_job_card_mockup.html / jobs-mockup.html card and DESIGN.md rules (T-020).
 import type { Job } from "./api";
 import { Button, Icon } from "../ui";
+import { gateBlock } from "./display";
 
 export interface ChatJobCardProps {
   job: Job;
@@ -23,6 +24,7 @@ export default function ChatJobCard({ job, onOpenJob, onCancel, cancelling = fal
   let barClass = "bg-accent";
   let dotClass = "bg-accent run-dot";
   let statusText = "";
+  const gate = gateBlock(job) !== null;
 
   switch (job.status) {
     case "running":
@@ -32,7 +34,9 @@ export default function ChatJobCard({ job, onOpenJob, onCancel, cancelling = fal
       iconClass = "text-warning";
       barClass = "bg-warning";
       dotClass = "bg-warning";
-      statusText = `Blocked on ${job.jobBranch}: ${job.blocked?.reason || "waiting for you"}`;
+      statusText = gate
+        ? `Waiting for you on ${job.jobBranch}: ${job.blocked?.reason || "review or QA"}`
+        : `Blocked on ${job.jobBranch}: ${job.blocked?.reason || "waiting for you"}`;
       break;
     case "pending":
       dotClass = "bg-text-muted";

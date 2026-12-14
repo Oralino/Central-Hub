@@ -3,9 +3,20 @@
 // Chosen by client.ts only when __TAURI_INTERNALS__ is absent. Nothing here talks to GitHub.
 import type { DiffResult } from "../artifacts/api";
 import type { CiCheck, Job } from "../jobs/api";
-import { getJob, patchMockJob } from "../jobs/devMock";
-import type { DiffComment, NewComment, PrDraft, QaRun, ReviewComment, ReviewRound, ReviewState, Sent } from "./api";
-import { gateReasons, latestQa, latestVerdict, qaFailureText } from "./display";
+import { emitMockEvent, getJob, patchMockJob } from "../jobs/devMock";
+import { QA_FAILED_PREFIX, isGateBlockKind } from "../jobs/display";
+import type {
+  DiffComment,
+  GateStep,
+  NewComment,
+  PrDraft,
+  QaRun,
+  ReviewComment,
+  ReviewRound,
+  ReviewState,
+  Sent,
+} from "./api";
+import { gateReasons, gateTask, latestQa, latestVerdict, qaFailureText, reviewOf, reviewPhase } from "./display";
 import { QA_COMMANDS, passedRun, seedReviews } from "./mockStates";
 
 const pause = <T>(v: T, ms = 120) => new Promise<T>((r) => setTimeout(() => r(v), ms));
@@ -177,7 +188,77 @@ async function stateOf(jobId: string): Promise<ReviewState> {
   return job.review;
 }
 
-const save = (jobId: string, review: ReviewState): ReviewState => patchMockJob(jobId, { review }).review!;
+/**
+ * Sets or lifts the job's review and QA block the way the core does (`gate_block`): a task waits in Review,
+ * nothing else runs, and the gate is not satisfied. Says so in the same live events the core sends.
+ */
+function syncGate(jobId: string) {
+  const job = patchMockJob(jobId, {});
+  const review = job.review;
+  if (!review || (job.status !== "running" && job.status !== "blocked")) return;
+  if (job.blocked && !isGateBlockKind(job.blocked.kind)) return;
+  const idle =
+    !review.reviewing && !review.qaRunning && !job.tasks.some((t) => t.status === "running" || t.status === "blocked");
+  const phase = reviewPhase(job);
+  const failed = latestQa(review);
+  let next: NonNullable<typeof job.blocked> | null = null;
+  if (idle && gateTask(job)?.status === "review") {
+    const since = Math.floor(Date.now() / 1000);
+    if (phase === "blocked")
+      next = {
+        kind: "reviewCap",
+        reason: `Review used its ${review.config.maxRounds} rounds. Override the verdict or take over.`,
+        since,
+      };
+    else if (phase === "review")
+      next = {
+        kind: "reviewPending",
+        reason: review.rounds.length
+          ? "Changed since the last review. Run the review again or skip it."
+          : "Ready for review. Run the review or skip it.",
+        since,
+      };
+    else if (phase === "qa")
+      next = {
+        kind: "qaPending",
+        reason:
+          failed && !failed.passed && failed.endedAt !== null
+            ? `${QA_FAILED_PREFIX}. Run QA again, send the failure to the agent or skip it.`
+            : "Ready for QA. Run QA or skip it.",
+        since,
+      };
+  }
+  if (next && job.blocked?.kind === next.kind) next = { ...next, since: job.blocked.since };
+  const status = next ? "blocked" : "running";
+  if (job.status === status && job.blocked?.kind === next?.kind) return;
+  const updated = patchMockJob(jobId, { status, blocked: next, updatedAt: Date.now() });
+  setTimeout(
+    () =>
+      emitMockEvent({
+        kind: "job_updated",
+        jobId,
+        status: updated.status,
+        jobBranch: updated.jobBranch,
+        summary: updated.summary,
+        error: updated.error,
+        blocked: updated.blocked ?? null,
+      }),
+    40,
+  );
+}
+
+const save = (jobId: string, review: ReviewState): ReviewState => {
+  const saved = patchMockJob(jobId, { review }).review!;
+  setTimeout(() => emitMockEvent({ kind: "review_updated", jobId, review: saved }), 40);
+  syncGate(jobId);
+  return saved;
+};
+
+/** A started run finishes a few seconds later, and the screen hears about it without asking. */
+const finishLater = (jobId: string) => {
+  startedAt.set(jobId, Date.now());
+  setTimeout(() => void getReviewState(jobId).catch(() => undefined), RUN_MS + 80);
+};
 
 /** Finishes a running review or QA run once its time is up. */
 function advance(jobId: string, review: ReviewState): ReviewState {
@@ -233,7 +314,7 @@ export const startReview = async (jobId: string): Promise<ReviewState> => {
   if (state.reviewing) return Promise.reject("A review is already running.");
   if (state.rounds.length >= state.config.maxRounds)
     return Promise.reject(`The review used its ${state.config.maxRounds} rounds. Override the verdict or take over.`);
-  startedAt.set(jobId, Date.now());
+  finishLater(jobId);
   return pause(save(jobId, { ...state, reviewing: true, error: null }));
 };
 
@@ -322,9 +403,38 @@ export const startQa = async (jobId: string): Promise<ReviewState> => {
       logTail: i === 0 ? "> central-hub@0.1.3 format:check\n> prettier --check src" : "",
     })),
   };
-  startedAt.set(jobId, Date.now());
+  finishLater(jobId);
   return pause(save(jobId, { ...state, qaRunning: true, qaRuns: [...state.qaRuns, run], error: null }));
 };
+
+/** The core's rules for a skip: the step is on, nothing runs, the task waits in Review, QA after review. */
+async function skipStep(jobId: string, taskId: string, step: GateStep): Promise<ReviewState> {
+  const job = await getJob(jobId);
+  const state = reviewOf(job);
+  const name = step === "review" ? "Review" : "QA";
+  if (job.status === "completed" || job.status === "failed" || job.status === "cancelled")
+    return Promise.reject(`The job has finished, so ${name} can no longer be skipped.`);
+  if (!(step === "review" ? state.config.review : state.config.qa))
+    return Promise.reject(`${name} is off for this job.`);
+  if (state.reviewing || state.qaRunning)
+    return Promise.reject("A review or QA run is going; wait for it to end or stop it.");
+  const task = gateTask(job);
+  if (!task || task.id !== taskId || task.status !== "review")
+    return Promise.reject(`Task '${taskId}' is not waiting for ${name}, so there is nothing to skip.`);
+  if (step === "qa" && phaseOpenForReview(job))
+    return Promise.reject("review pending: QA can be skipped once the review is approved or skipped.");
+  const skips = state.skips ?? [];
+  if (skips.some((s) => s.step === step && s.taskId === taskId)) return state;
+  return pause(save(jobId, { ...state, skips: [...skips, { step, taskId, by: "user", at: nowSecs() }] }));
+}
+
+const phaseOpenForReview = (job: Job) => {
+  const phase = reviewPhase(job);
+  return phase === "review" || phase === "blocked";
+};
+
+export const skipReview = (jobId: string, taskId: string) => skipStep(jobId, taskId, "review");
+export const skipQa = (jobId: string, taskId: string) => skipStep(jobId, taskId, "qa");
 
 export const sendQaFailureToWorker = async (jobId: string): Promise<Sent> => {
   const state = await stateOf(jobId);

@@ -15,6 +15,7 @@ export default function Sidebar({
   onSelect,
   onChatRemoved,
   runningJobsCount = 0,
+  waitingJobsCount = 0,
   needsYouCount = 0,
   blockedChatIds,
   width,
@@ -32,6 +33,8 @@ export default function Sidebar({
   onSelect: (c: ChatSummary | null) => void;
   onChatRemoved?: (c: ChatSummary) => void;
   runningJobsCount?: number;
+  /** Jobs that wait on a review or QA prompt; the amber count shows beside the running count, hidden at 0. */
+  waitingJobsCount?: number;
   /** Things waiting for the owner (T-090); the count is hidden at 0. */
   needsYouCount?: number;
   /** Ids of chats that wait for the owner; their rows show Blocked. */
@@ -89,13 +92,28 @@ export default function Sidebar({
           current={view === "jobs"}
           onClick={() => onView("jobs")}
           title={
-            runningJobsCount > 0 ? `${runningJobsCount} running job${runningJobsCount === 1 ? "" : "s"}` : undefined
+            [
+              runningJobsCount > 0 ? `${runningJobsCount} running job${runningJobsCount === 1 ? "" : "s"}` : null,
+              waitingJobsCount > 0 ? `${waitingJobsCount} waiting for you` : null,
+            ]
+              .filter(Boolean)
+              .join(", ") || undefined
           }
           badge={
-            runningJobsCount > 0 ? (
-              <span className="inline-flex items-center gap-1.5 font-mono text-[11px] text-accent tabular-nums">
-                <StatusDot status="running" />
-                {runningJobsCount} running
+            runningJobsCount > 0 || waitingJobsCount > 0 ? (
+              <span className="inline-flex items-center gap-2">
+                {runningJobsCount > 0 && (
+                  <span className="inline-flex items-center gap-1.5 font-mono text-[11px] text-accent tabular-nums">
+                    <StatusDot status="running" />
+                    {runningJobsCount} running
+                  </span>
+                )}
+                {waitingJobsCount > 0 && (
+                  <Badge tone="warning" dot="blocked" mono>
+                    {waitingJobsCount}
+                    <span className="sr-only"> waiting for you</span>
+                  </Badge>
+                )}
               </span>
             ) : undefined
           }

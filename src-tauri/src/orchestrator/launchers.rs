@@ -6,6 +6,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use super::driver::{
@@ -108,6 +109,30 @@ pub struct WorkerSettings {
 /// Reads the current `WorkerSettings` (installed by lib.rs from the settings store).
 pub type WorkerMode = Arc<dyn Fn() -> WorkerSettings + Send + Sync>;
 
+/// The mode a worker runs in: the saved one, except that `full_access_once` ("Allow and
+/// retry" on a permission block) grants full access for that one run and never touches the
+/// saved setting. Anything that is not full access runs as accept edits.
+fn effective_permission(saved: PermissionMode, full_access_once: bool) -> PermissionMode {
+    if full_access_once || saved == PermissionMode::FullAccess {
+        PermissionMode::FullAccess
+    } else {
+        PermissionMode::AcceptEdits
+    }
+}
+
+/// `effective_permission` for Claude Code, which can ask the owner when the saved mode is
+/// "Ask every time" and an approval broker exists. A one-shot full access skips the asking.
+fn claude_effective_permission(
+    saved: PermissionMode,
+    full_access_once: bool,
+    can_ask: bool,
+) -> PermissionMode {
+    match saved {
+        PermissionMode::Ask if can_ask && !full_access_once => PermissionMode::Ask,
+        _ => effective_permission(saved, full_access_once),
+    }
+}
+
 /// One launcher shared by every real provider; dispatches on `plan_launch`.
 pub struct RealLauncher {
     roots: Roots,
@@ -132,22 +157,21 @@ impl RealLauncher {
         }
     }
 
-    /// File edits only unless the owner opted in to full access in Settings. Antigravity and
-    /// the hub's tool loop can't ask, so "Ask every time" keeps them on file edits.
-    fn permission(&self) -> PermissionMode {
-        match (self.mode)().permissions {
-            PermissionMode::FullAccess => PermissionMode::FullAccess,
-            _ => PermissionMode::AcceptEdits,
-        }
+    /// File edits only unless the owner opted in to full access in Settings, or allowed it for
+    /// this one run (`full_access_once`). Antigravity and the hub's tool loop can't ask, so
+    /// "Ask every time" keeps them on file edits.
+    fn permission(&self, full_access_once: bool) -> PermissionMode {
+        effective_permission((self.mode)().permissions, full_access_once)
     }
 
     /// `permission`, except that Claude Code workers in "Ask every time" ask the owner
     /// through the approval broker (T-065).
-    fn claude_permission(&self) -> PermissionMode {
-        match (self.mode)().permissions {
-            PermissionMode::Ask if self.approvals.is_some() => PermissionMode::Ask,
-            _ => self.permission(),
-        }
+    fn claude_permission(&self, full_access_once: bool) -> PermissionMode {
+        claude_effective_permission(
+            (self.mode)().permissions,
+            full_access_once,
+            self.approvals.is_some(),
+        )
     }
 
     fn claude_command(
@@ -216,7 +240,7 @@ impl RealLauncher {
             &ctx.prompt,
             (!model.is_empty() && model != "default").then_some(model),
             parse_effort(ctx.effort.as_deref()),
-            self.permission(),
+            self.permission(ctx.full_access),
         );
         // `node codex.js` when the npm shim was bypassed.
         cmd.args.splice(0..0, codex.prefix);
@@ -404,6 +428,7 @@ impl OrchestratorLauncher for RealLauncher {
 impl WorkerLauncher for RealLauncher {
     fn launch(&self, ctx: WorkerContext) -> Result<RunningTask, String> {
         let cancel = ctx.cancel.clone();
+        let limit_hit = Arc::clone(&ctx.runtime_limit_hit);
         let task = self.start(ctx)?;
         if let Some(minutes) = (self.mode)().max_minutes.filter(|m| *m > 0) {
             // The clock stops while the owner holds the worker (Take over, T-094).
@@ -413,6 +438,7 @@ impl WorkerLauncher for RealLauncher {
                 Duration::from_secs(minutes * 60),
                 Duration::from_secs(1),
                 move || procs.as_ref().is_some_and(|j| j.is_suspended()),
+                limit_hit,
             );
         }
         Ok(task)
@@ -423,12 +449,14 @@ impl WorkerLauncher for RealLauncher {
 /// runtime). The clock only counts the time `held` is false, so a worker the owner holds with
 /// Take over keeps its remaining time until Hand back (T-094). It checks every `tick` and ends
 /// as soon as the worker's token is cancelled, which also happens when the worker finishes (the
-/// engine releases it).
+/// engine releases it). Just before it cancels, it stores the limit in whole minutes (at least
+/// 1) in `limit_hit`, so the engine records a max-runtime stop as a failure, not an owner cancel.
 fn stop_after(
     cancel: crate::harness::cancel::CancelToken,
     limit: Duration,
     tick: Duration,
     held: impl Fn() -> bool + Send + 'static,
+    limit_hit: Arc<AtomicU64>,
 ) {
     std::thread::spawn(move || {
         let mut left = limit;
@@ -444,6 +472,11 @@ fn stop_after(
             }
             last = now;
         }
+        // A worker that ended in the last tick has its token cancelled already: no stop.
+        if cancel.is_cancelled() {
+            return;
+        }
+        limit_hit.store(limit.as_secs().div_ceil(60).max(1), Ordering::SeqCst);
         cancel.cancel();
     });
 }
@@ -452,7 +485,7 @@ impl RealLauncher {
     fn start(&self, ctx: WorkerContext) -> Result<RunningTask, String> {
         match plan_launch(&ctx.provider, ctx.harness.as_deref())? {
             LaunchPlan::ClaudeCli(backend) => {
-                let mode = self.claude_permission();
+                let mode = self.claude_permission(ctx.full_access);
                 let approval = match &self.approvals {
                     Some(a) if claude_cli::asks_owner(mode) => Some(a.open(
                         ApprovalSource::Job {
@@ -490,7 +523,7 @@ impl RealLauncher {
                     &agy_model(&ctx.model, ctx.effort.as_deref()),
                     ctx.worktree_path.clone(),
                     &ctx.prompt,
-                    self.permission(),
+                    self.permission(ctx.full_access),
                 );
                 let mut parser = antigravity::Parser::default();
                 process::start(cmd, Box::new(move |l| parser.line(l)), Limits::default())
@@ -519,7 +552,7 @@ impl RealLauncher {
             LaunchPlan::ToolLoop(backend) => {
                 let model = self.raw_model(&ctx, backend)?;
                 let mut config = HarnessConfig::default();
-                if self.permission() == PermissionMode::FullAccess {
+                if self.permission(ctx.full_access) == PermissionMode::FullAccess {
                     // Opt-in: any program, not only the build/test allowlist. File tools
                     // stay confined to the worktree.
                     config.sandbox.allowlist = CommandAllowlist::unrestricted();
@@ -745,6 +778,7 @@ mod tests {
             Duration::from_millis(300),
             Duration::from_millis(10),
             move || flag.load(Ordering::SeqCst),
+            Arc::default(),
         );
         // Held for well past the 300 ms deadline: still alive.
         std::thread::sleep(Duration::from_millis(900));
@@ -764,6 +798,46 @@ mod tests {
     }
 
     #[test]
+    fn the_one_shot_flag_grants_full_access_without_changing_the_saved_mode() {
+        use PermissionMode::{AcceptEdits, Ask, FullAccess, Plan};
+        // Without the flag the saved setting decides, as before.
+        assert_eq!(effective_permission(AcceptEdits, false), AcceptEdits);
+        assert_eq!(effective_permission(Plan, false), AcceptEdits);
+        assert_eq!(effective_permission(Ask, false), AcceptEdits);
+        assert_eq!(effective_permission(FullAccess, false), FullAccess);
+        // With it, the run is full access whatever the saved mode says.
+        for saved in [AcceptEdits, Plan, Ask, FullAccess] {
+            assert_eq!(effective_permission(saved, true), FullAccess);
+            assert_eq!(claude_effective_permission(saved, true, true), FullAccess);
+        }
+        // Claude Code still asks in "Ask every time" when nothing was allowed.
+        assert_eq!(claude_effective_permission(Ask, false, true), Ask);
+        assert_eq!(claude_effective_permission(Ask, false, false), AcceptEdits);
+        assert_eq!(
+            claude_effective_permission(AcceptEdits, false, true),
+            AcceptEdits
+        );
+
+        // The launcher reads the saved mode live: AcceptEdits stays what `mode()` says while
+        // the one-shot run is full access.
+        let dir = tempfile::tempdir().unwrap();
+        let launcher = RealLauncher::new(
+            Roots::new(dir.path().to_path_buf()),
+            Arc::new(crate::providers::credentials::WindowsCredentialStore),
+            Arc::new(|| WorkerSettings {
+                permissions: AcceptEdits,
+                ..WorkerSettings::default()
+            }),
+            None,
+        );
+        assert_eq!(launcher.permission(false), AcceptEdits);
+        assert_eq!(launcher.permission(true), FullAccess);
+        assert_eq!(launcher.claude_permission(false), AcceptEdits);
+        assert_eq!(launcher.claude_permission(true), FullAccess);
+        assert_eq!((launcher.mode)().permissions, AcceptEdits);
+    }
+
+    #[test]
     fn a_worker_that_is_never_held_is_cancelled_at_its_deadline() {
         let cancel = crate::harness::cancel::CancelToken::new();
         stop_after(
@@ -771,11 +845,49 @@ mod tests {
             Duration::from_millis(100),
             Duration::from_millis(10),
             || false,
+            Arc::default(),
         );
         let end = std::time::Instant::now() + Duration::from_secs(5);
         while !cancel.is_cancelled() && std::time::Instant::now() < end {
             std::thread::sleep(Duration::from_millis(10));
         }
         assert!(cancel.is_cancelled());
+    }
+
+    #[test]
+    fn the_max_runtime_stop_says_so_before_it_cancels() {
+        let cancel = crate::harness::cancel::CancelToken::new();
+        let hit = Arc::new(AtomicU64::new(0));
+        stop_after(
+            cancel.clone(),
+            Duration::from_millis(100),
+            Duration::from_millis(10),
+            || false,
+            Arc::clone(&hit),
+        );
+        let end = std::time::Instant::now() + Duration::from_secs(5);
+        while !cancel.is_cancelled() && std::time::Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(cancel.is_cancelled());
+        // The flag is set before the cancel, so whoever sees the cancel sees the limit.
+        assert_eq!(hit.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn a_worker_that_ends_first_is_not_recorded_as_a_max_runtime_stop() {
+        let cancel = crate::harness::cancel::CancelToken::new();
+        let hit = Arc::new(AtomicU64::new(0));
+        stop_after(
+            cancel.clone(),
+            Duration::from_millis(200),
+            Duration::from_millis(10),
+            || false,
+            Arc::clone(&hit),
+        );
+        // The engine releases the token when the worker ends.
+        cancel.cancel();
+        std::thread::sleep(Duration::from_millis(500));
+        assert_eq!(hit.load(Ordering::SeqCst), 0);
     }
 }

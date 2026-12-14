@@ -3,6 +3,9 @@
 // The list comes from the core (useNeedsYou), so it is the same after a restart.
 import { Badge, Button, Callout, EmptyState } from "../ui";
 import { useNow } from "../lib/useNow";
+import { BlockedActions, canResumeBlock } from "../jobs/BlockedActions";
+import { QA_FAILED_PREFIX, isGatePromptKind, isRestartedBlock } from "../jobs/display";
+import { GateActions } from "../review/GateActions";
 import type { NeedsYouItem, NotifyTarget } from "./api";
 import { kindLabel, openLabel, waitingFor } from "./display";
 
@@ -11,11 +14,14 @@ export default function NeedsYouView({
   loading,
   error,
   onOpen,
+  onOpenWorkerSettings,
 }: {
   items: NeedsYouItem[];
   loading: boolean;
   error: string | null;
   onOpen: (target: NotifyTarget) => void;
+  /** Opens Settings on Build-job workers, for a permission block. */
+  onOpenWorkerSettings?: () => void;
 }) {
   const now = useNow(30_000, items.length > 0);
   return (
@@ -56,7 +62,7 @@ export default function NeedsYouView({
                       </Badge>
                     ) : (
                       <Badge tone="warning" dot="blocked">
-                        {kindLabel(item.kind)}
+                        {kindLabel(item.kind, item.blockKind)}
                       </Badge>
                     )}
                     <span className="shrink-0 font-mono text-[11px] text-text-muted">
@@ -64,7 +70,36 @@ export default function NeedsYouView({
                     </span>
                   </div>
                   <div className="text-[13px] font-medium text-text">{item.title}</div>
+                  {item.taskTitle && isGatePromptKind(item.blockKind) && (
+                    <div className="text-[12px] text-text-secondary">
+                      <span className="font-mono text-text-muted">{item.taskId}</span> {item.taskTitle}
+                    </div>
+                  )}
                   <div className="text-[12px] break-words text-text-tertiary">{item.reason}</div>
+                  {/* After a restart the agent is gone: the prompt stays, Run and Skip would be refused. */}
+                  {item.target.kind === "task" &&
+                    item.taskId &&
+                    isGatePromptKind(item.blockKind) &&
+                    !isRestartedBlock(item) && (
+                      <GateActions
+                        className="mt-1"
+                        jobId={item.target.jobId}
+                        taskId={item.taskId}
+                        taskTitle={item.taskTitle}
+                        step={item.blockKind === "qaPending" ? "qa" : "review"}
+                        again={item.reason.startsWith(QA_FAILED_PREFIX)}
+                      />
+                    )}
+                  {item.target.kind === "task" && canResumeBlock(item.blockKind) && (
+                    <BlockedActions
+                      className="mt-1"
+                      jobId={item.target.jobId}
+                      taskId={item.target.taskId}
+                      kind={item.blockKind}
+                      live={item.liveAgentId ? { agentId: item.liveAgentId } : null}
+                      onOpenWorkerSettings={onOpenWorkerSettings}
+                    />
+                  )}
                 </div>
                 <Button size="sm" icon="external" onClick={() => onOpen(item.target)}>
                   {openLabel(item.target)}

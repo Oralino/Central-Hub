@@ -33,6 +33,7 @@ import {
   mergeReasons,
   reviewOf,
   reviewPhase,
+  stepSkip,
   stripCells,
   type StripCell,
 } from "./display";
@@ -133,7 +134,8 @@ export function ReviewTab({
   const canRunReview = phase === "review" && !r.reviewing && !r.reviewBlocker && !r.override;
   const dismiss = async (commentId: string) => pushReview(await reviewApi.dismissReviewComment(job.id, commentId));
 
-  const waitingForReview = r.config.review && !r.override && latestVerdict(r) !== "approved" && !pr;
+  const waitingForReview =
+    r.config.review && !r.override && latestVerdict(r) !== "approved" && !pr && !stepSkip(job, "review");
   const showSwitches = !pr && !ended && phase !== "off";
   const diffSection = <JobDiff job={job} visible={visible} />;
 

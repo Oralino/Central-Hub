@@ -119,7 +119,7 @@ pub fn hub_tool_definitions() -> Vec<HubToolDefinition> {
         },
         HubToolDefinition {
             name: "finish_job".into(),
-            description: "Clean up all worker worktrees while keeping the reviewable job branch and finalize the job."
+            description: "Clean up all worker worktrees while keeping the reviewable job branch and finalize the job. Refused while any task is still running: keep waiting with wait_for_task, or call report_blocked if a worker is stuck. Only the owner stops a worker. A job with a cancelled or failed task ends as failed."
                 .into(),
             input_schema: json!({
                 "type": "object",
