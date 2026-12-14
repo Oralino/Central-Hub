@@ -37,7 +37,8 @@ pub use model::{
     WorkerSpec,
 };
 pub use review::{
-    QaRunner, ReviewComment, ReviewConfig, ReviewState, ReviewVerdict, Reviewer, review_gate,
+    QaRunner, ReviewComment, ReviewConfig, ReviewState, ReviewVerdict, Reviewer, gate_task,
+    review_gate,
 };
 pub use routing::{RouteInfo, RouteSource, RoutingConfig, RoutingRule, TaskKind};
 pub use tools::{

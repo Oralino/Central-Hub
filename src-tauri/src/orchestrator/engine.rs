@@ -20,8 +20,8 @@ use super::model::{
     StartJobRequest, Task, TaskStatus, WorkerSpec, now_secs,
 };
 use super::review::{
-    CommandQaRunner, LauncherReviewer, QaRunner, ReviewControl, Reviewer, finish_blocker,
-    initial_state, is_gate_refusal, review_gate,
+    CommandQaRunner, GateStep, LauncherReviewer, QaRunner, ReviewControl, Reviewer,
+    SKIPPED_SEND_BACK, finish_blocker, initial_state, is_gate_refusal, review_gate,
 };
 use super::routing::{RouteRequest, RoutingConfig, resolve_route};
 use super::tools::{AssignTaskInput, FinishJobInput, MergeTaskInput, ReviewResultInput};
@@ -225,7 +225,10 @@ impl JobHandle {
         let (job_id, changes, job_event) = {
             let mut job = self.job.lock().unwrap_or_else(|e| e.into_inner());
             let mut book = self.block.lock().unwrap_or_else(|e| e.into_inner());
-            let changes = change(&mut job, &mut book, now_secs())?;
+            let now = now_secs();
+            let mut changes = change(&mut job, &mut book, now)?;
+            // Whatever changed, the review and QA gate may now need (or no longer need) the owner.
+            changes.job |= book.sync_gate(&mut job, now);
             let event = changes.job.then(|| job_updated(&job));
             (job.id.clone(), changes, event)
         };
@@ -242,7 +245,17 @@ impl JobHandle {
     /// Returns the `JobUpdated` event to send once the job lock is released, if it changed.
     fn settle_job(&self, job: &mut Job) -> Option<JobEvent> {
         let mut book = self.block.lock().unwrap_or_else(|e| e.into_inner());
-        book.settle(job, now_secs()).then(|| job_updated(job))
+        let now = now_secs();
+        let settled = book.settle(job, now);
+        (book.sync_gate(job, now) || settled).then(|| job_updated(job))
+    }
+
+    /// Re-evaluates the review and QA gate of `job` (call it with the job locked after any
+    /// change that can matter): sets or lifts the job's `ReviewPending` / `QaPending` block.
+    /// Returns the `JobUpdated` event to send once the lock is released, if the job changed.
+    pub(super) fn sync_gate(&self, job: &mut Job) -> Option<JobEvent> {
+        let mut book = self.block.lock().unwrap_or_else(|e| e.into_inner());
+        book.sync_gate(job, now_secs()).then(|| job_updated(job))
     }
 
     /// After a worker run's task was marked `Review` or `Failed`: blocks it as `Permission`
@@ -263,7 +276,10 @@ impl JobHandle {
                 .unwrap_or(false),
             None => false,
         };
-        (book.settle(job, now) || blocked).then(|| job_updated(job))
+        let settled = book.settle(job, now);
+        // The worker is done: a task that waits in Review with the gate open needs the owner.
+        let gate = book.sync_gate(job, now);
+        (settled || blocked || gate).then(|| job_updated(job))
     }
 
     /// Writes the job's current snapshot to the job history. Never fails the job.
@@ -342,7 +358,7 @@ pub type RoutingSource = Arc<dyn Fn() -> RoutingConfig + Send + Sync>;
 pub type PermissionSource = Arc<dyn Fn() -> PermissionMode + Send + Sync>;
 
 /// The `JobUpdated` event for the job's current state.
-fn job_updated(job: &Job) -> JobEvent {
+pub(super) fn job_updated(job: &Job) -> JobEvent {
     JobEvent::JobUpdated {
         job_id: job.id.clone(),
         status: job.status,
@@ -1366,7 +1382,7 @@ impl OrchestratorState {
         // concurrent calls can never pick the same worker. The reservation (agent Running,
         // `active_agents` entry, active count) is what `cancel_job`, `finish_job` and
         // `cancel_agent` wait on, so they also cover a task that is still being set up.
-        let (task_id, worker_spec, queued_task, agent_cancel) = {
+        let (task_id, worker_spec, queued_task, agent_cancel, gate_event) = {
             let mut job = handle.job.lock().unwrap_or_else(|e| e.into_inner());
             if handle.job_cancel.is_cancelled() {
                 return Err("job has been cancelled".into());
@@ -1445,7 +1461,9 @@ impl OrchestratorState {
                     },
                 );
             handle.inc_active();
-            (task_id, spec, task, agent_cancel)
+            // A worker runs again (a fix, a retry): the gate no longer waits for the owner.
+            let gate_event = handle.sync_gate(&mut job);
+            (task_id, spec, task, agent_cancel, gate_event)
         };
 
         handle.emit(JobEvent::HubToolCalled {
@@ -1457,6 +1475,9 @@ impl OrchestratorState {
             job_id: job_id.to_string(),
             task: queued_task,
         });
+        if let Some(event) = gate_event {
+            handle.emit(event);
+        }
 
         // From here on every failure must release the reservation (see `release_assignment`).
         let fail = |reason: String, remove_worktree: bool| -> String {
@@ -1880,11 +1901,19 @@ impl OrchestratorState {
 
         let (updated_task, job_event) = {
             let mut job = handle.job.lock().unwrap_or_else(|e| e.into_inner());
+            let review_skipped = job
+                .review
+                .as_ref()
+                .is_some_and(|s| s.skipped(GateStep::Review, Some(&input.task_id)));
             let task = job
                 .tasks
                 .iter_mut()
                 .find(|t| t.id == input.task_id)
                 .ok_or_else(|| format!("task '{}' not found", input.task_id))?;
+            // The owner skipped the review of this task: it cannot be sent back or rejected.
+            if input.approve == Some(false) && review_skipped {
+                return Err(SKIPPED_SEND_BACK.into());
+            }
             // Only the owner lifts a permission block: rejecting the task would end it.
             if task.status == TaskStatus::Blocked
                 && task
@@ -1992,7 +2021,7 @@ impl OrchestratorState {
             result
         };
 
-        let updated_task = {
+        let (updated_task, gate_event) = {
             let mut job = handle.job.lock().unwrap_or_else(|e| e.into_inner());
             let task = job
                 .tasks
@@ -2014,7 +2043,9 @@ impl OrchestratorState {
             task.updated_at = now_secs();
             let snap = task.clone();
             job.updated_at = snap.updated_at;
-            snap
+            // A merged task no longer waits for review or QA.
+            let gate_event = handle.sync_gate(&mut job);
+            (snap, gate_event)
         };
 
         handle.emit(JobEvent::HubToolCalled {
@@ -2036,6 +2067,9 @@ impl OrchestratorState {
             job_id: job_id.to_string(),
             task: updated_task,
         });
+        if let Some(event) = gate_event {
+            handle.emit(event);
+        }
 
         Ok(outcome)
     }

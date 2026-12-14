@@ -7,7 +7,8 @@
 
 use std::path::{Path, PathBuf};
 
-use super::model::{AgentStatus, Job, JobStatus, TaskStatus};
+use super::model::{AgentStatus, Blocked, Job, JobStatus, TaskStatus};
+use super::review::gate_block;
 use crate::store::io::{quarantine_corrupt, write_atomic_verified};
 
 /// How many finished jobs are kept; older snapshots are deleted at startup.
@@ -120,6 +121,19 @@ pub fn mark_interrupted(job: &mut Job, now: u64) -> bool {
     }
     if job.status == JobStatus::Blocked {
         return keep_blocked(job, now);
+    }
+    // A job saved before review and QA prompted the owner (or while it was running) that idles
+    // on the gate with a task in Review: it waits for the owner too, so it is not failed.
+    if let Some((kind, reason)) = gate_block(job) {
+        job.status = JobStatus::Blocked;
+        job.blocked = Some(Blocked {
+            kind,
+            reason,
+            since: now,
+        });
+        job.updated_at = now;
+        keep_blocked(job, now);
+        return true;
     }
     job.blocked = None;
     job.status = JobStatus::Failed;

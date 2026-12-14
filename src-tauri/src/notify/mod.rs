@@ -23,6 +23,7 @@ use crate::github::{PrNotice, ci_failed_reason, first_failing};
 use crate::orchestrator::blocked::clean_reason;
 use crate::orchestrator::{
     AgentStatus, BlockKind, CiOverall, Job, JobStatus, OrchestratorState, PrStatus, TaskStatus,
+    gate_task,
 };
 use crate::store::NotificationSettings;
 
@@ -106,6 +107,13 @@ pub struct Notifier {
     focused: FocusSource,
     /// The last status seen per job, so a status sent twice toasts once.
     last: Mutex<HashMap<String, JobStatus>>,
+    /// The kind of block each job had when last seen, to tell a new review or QA prompt apart.
+    last_block: Mutex<HashMap<String, Option<BlockKind>>>,
+}
+
+/// Whether `kind` is the review or QA prompt that waits for the owner.
+fn is_gate_prompt(kind: Option<BlockKind>) -> bool {
+    matches!(kind, Some(BlockKind::ReviewPending | BlockKind::QaPending))
 }
 
 impl Notifier {
@@ -119,6 +127,7 @@ impl Notifier {
             settings,
             focused,
             last: Mutex::new(HashMap::new()),
+            last_block: Mutex::new(HashMap::new()),
         }
     }
 
@@ -129,7 +138,26 @@ impl Notifier {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .insert(job.id.clone(), status);
-        let Some(kind) = decide(prev, status, (self.settings)(), (self.focused)()) else {
+        let block = job.blocked.as_ref().map(|b| b.kind);
+        let prev_block = self
+            .last_block
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(job.id.clone(), block)
+            .flatten();
+        let (settings, focused) = ((self.settings)(), (self.focused)());
+        // Review and QA each prompt the owner once: skipping the review moves a blocked job from
+        // the review prompt to the QA prompt without leaving Blocked, which is a new prompt.
+        let next_prompt = status == JobStatus::Blocked
+            && prev == Some(JobStatus::Blocked)
+            && block != prev_block
+            && is_gate_prompt(block);
+        let Some(kind) = decide(
+            if next_prompt { None } else { prev },
+            status,
+            settings,
+            focused,
+        ) else {
             return;
         };
         self.send(job_toast(kind, job));
@@ -211,6 +239,9 @@ fn job_toast(kind: ToastKind, job: &Job) -> Toast {
             .unwrap_or_else(|| fallback.to_string())
     };
     match kind {
+        ToastKind::Blocked if is_gate_prompt(job.blocked.as_ref().map(|b| b.kind)) => {
+            gate_toast(job, &name)
+        }
         ToastKind::Blocked => {
             // The oldest blocked task is what the job's reason belongs to.
             let task = job
@@ -259,6 +290,39 @@ fn job_toast(kind: ToastKind, job: &Job) -> Toast {
                 "Open the job to see what happened.",
             ),
             target: Target::Job {
+                job_id: job.id.clone(),
+            },
+        },
+    }
+}
+
+/// The toast of a review or QA prompt: its own title per step, the job and task named in the body.
+fn gate_toast(job: &Job, name: &str) -> Toast {
+    let why = job.blocked.as_ref();
+    let step = if why.is_some_and(|b| b.kind == BlockKind::QaPending) {
+        "QA"
+    } else {
+        "Review"
+    };
+    let task = gate_task(job).filter(|t| t.status == TaskStatus::Review);
+    let reason = why.map(|b| b.reason.as_str()).unwrap_or_default();
+    let body = match task {
+        Some(t) => format!(
+            "Job '{name}', task '{}': {reason}",
+            shorten(t.title.trim(), MAX_TITLE)
+        ),
+        None => format!("Job '{name}': {reason}"),
+    };
+    Toast {
+        kind: ToastKind::Blocked,
+        title: format!("{step} is waiting for you"),
+        body: line(&body, MAX_BODY),
+        target: match task {
+            Some(t) => Target::Task {
+                job_id: job.id.clone(),
+                task_id: t.id.clone(),
+            },
+            None => Target::Job {
                 job_id: job.id.clone(),
             },
         },
@@ -377,6 +441,11 @@ pub struct NeedsYouItem {
     /// The worker that is still running a blocked task (the block leaves it running), so the
     /// UI offers Keep waiting and Cancel task instead of Retry; `None` for everything else.
     pub live_agent_id: Option<String>,
+    /// The task a task row, or a review or QA prompt, is about, so the UI can run or skip the
+    /// step for it; `None` for the other job rows, approvals and pull requests.
+    pub task_id: Option<String>,
+    /// That task's title.
+    pub task_title: Option<String>,
 }
 
 /// Everything waiting for the owner, longest waiting first: blocked tasks (and blocked jobs
@@ -416,23 +485,57 @@ pub fn needs_you_items(jobs: &[Job], approvals: &[ApprovalRequest]) -> Vec<Needs
                 },
                 block_kind: Some(why.kind),
                 live_agent_id,
+                task_id: Some(task.id.clone()),
+                task_title: Some(task.title.clone()),
             });
         }
         // The job's own block, when no task carries it.
         if blocked_tasks.is_empty() {
             let why = job.blocked.clone();
             let why_kind = why.as_ref().map(|b| b.kind);
+            // A review or QA prompt is about the task waiting in Review: one row per step.
+            let gate = why_kind
+                .filter(|k| is_gate_prompt(Some(*k)))
+                .and_then(|k| gate_task(job).map(|t| (k, t)));
+            let (id, target, task_id, task_title) = match gate {
+                Some((kind, t)) => (
+                    format!(
+                        "{}:{}:{}",
+                        if kind == BlockKind::QaPending {
+                            "qa"
+                        } else {
+                            "review"
+                        },
+                        job.id,
+                        t.id
+                    ),
+                    Target::Task {
+                        job_id: job.id.clone(),
+                        task_id: t.id.clone(),
+                    },
+                    Some(t.id.clone()),
+                    Some(t.title.clone()),
+                ),
+                None => (
+                    format!("job:{}", job.id),
+                    Target::Job {
+                        job_id: job.id.clone(),
+                    },
+                    None,
+                    None,
+                ),
+            };
             items.push(NeedsYouItem {
-                id: format!("job:{}", job.id),
+                id,
                 kind: ItemKind::Blocked,
                 title: format!("Job '{name}'"),
                 reason: why.as_ref().map(|b| b.reason.clone()).unwrap_or_default(),
                 since: why.map_or(job.updated_at, |b| b.since),
-                target: Target::Job {
-                    job_id: job.id.clone(),
-                },
+                target,
                 block_kind: why_kind,
                 live_agent_id: None,
+                task_id,
+                task_title,
             });
         }
     }
@@ -461,6 +564,8 @@ pub fn needs_you_items(jobs: &[Job], approvals: &[ApprovalRequest]) -> Vec<Needs
             },
             block_kind: None,
             live_agent_id: None,
+            task_id: None,
+            task_title: None,
         });
     }
     for request in approvals {
@@ -476,6 +581,8 @@ pub fn needs_you_items(jobs: &[Job], approvals: &[ApprovalRequest]) -> Vec<Needs
                 },
                 block_kind: None,
                 live_agent_id: None,
+                task_id: None,
+                task_title: None,
             },
             ApprovalSource::Job {
                 job_id, task_id, ..
@@ -505,6 +612,8 @@ pub fn needs_you_items(jobs: &[Job], approvals: &[ApprovalRequest]) -> Vec<Needs
                     },
                     block_kind: None,
                     live_agent_id: None,
+                    task_id: None,
+                    task_title: None,
                 }
             }
         };

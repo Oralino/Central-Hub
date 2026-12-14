@@ -344,6 +344,8 @@ pub fn run() {
             orchestrator::review::dismiss_review_comment,
             orchestrator::review::override_review_verdict,
             orchestrator::review::start_qa,
+            orchestrator::review::skip_review,
+            orchestrator::review::skip_qa,
             orchestrator::review::send_qa_failure_to_worker,
             orchestrator::review::complete_job_after_review,
             github::get_github_account,

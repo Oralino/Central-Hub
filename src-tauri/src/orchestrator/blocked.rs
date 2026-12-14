@@ -10,6 +10,7 @@ use std::collections::HashMap;
 
 use super::engine::OrchestratorState;
 use super::model::{BlockKind, Blocked, Job, JobStatus, Task, TaskStatus};
+use super::review::gate_block;
 use crate::approvals::{ApprovalRequest, ApprovalSource, BrokerEvent, RequestKind};
 use crate::chats::claude::shorten;
 use crate::chats::handoff::redact_secrets;
@@ -44,7 +45,12 @@ pub const BLOCKED_PENDING: &str = "job blocked";
 /// owner resumes, dismisses or cancels; only cancelling ends it.
 pub(super) fn finish_refusal(job: &Job) -> Option<String> {
     let task = job.tasks.iter().find(|t| t.status == TaskStatus::Blocked);
-    if task.is_none() && job.status != JobStatus::Blocked {
+    // The job's own review or QA prompt is refused by `finish_blocker`, in the gate's words.
+    let gate_prompt = job
+        .blocked
+        .as_ref()
+        .is_some_and(|b| matches!(b.kind, BlockKind::ReviewPending | BlockKind::QaPending));
+    if task.is_none() && (job.status != JobStatus::Blocked || gate_prompt) {
         return None;
     }
     let what = match task {
@@ -365,6 +371,37 @@ impl BlockBook {
         }
     }
 
+    /// Keeps the job's own block in step with the review and QA gate: when a finished task
+    /// waits in Review and nothing runs, the job is blocked as `ReviewPending`, `QaPending` or
+    /// `ReviewCap` (see `gate_block`); the block goes as soon as the gate no longer asks for the
+    /// owner. Another job-level block (a timed-out review, `Other`) or a `ReviewCap` set by the
+    /// review round is never replaced. Returns whether the job's status or reason changed. Call
+    /// it after every change that can matter, with the job locked.
+    pub(super) fn sync_gate(&mut self, job: &mut Job, now: u64) -> bool {
+        let current = self.job_level.as_ref().map(|b| b.kind);
+        let ours =
+            |kind: BlockKind| matches!(kind, BlockKind::ReviewPending | BlockKind::QaPending);
+        if current.is_some_and(|k| !ours(k)) {
+            return false;
+        }
+        match gate_block(job) {
+            Some((kind, reason)) => {
+                let reason = clean_reason(&reason);
+                let since = match &self.job_level {
+                    Some(b) if b.kind == kind => b.since,
+                    _ => now,
+                };
+                self.job_level = Some(Blocked {
+                    kind,
+                    reason,
+                    since,
+                });
+            }
+            None => self.job_level = None,
+        }
+        self.settle(job, now)
+    }
+
     /// Recomputes the job from its tasks: blocked while any of them (or the job itself) is,
     /// showing the oldest reason, and back to its earlier status once none is. Returns
     /// whether the job's status or reason changed. Call it after any task status change.
@@ -434,6 +471,7 @@ impl BlockBook {
 mod tests {
     use super::*;
     use crate::orchestrator::model::AgentState;
+    use crate::orchestrator::review::ReviewState;
     use crate::providers::Usage;
 
     fn task(id: &str, status: TaskStatus) -> Task {
@@ -792,6 +830,88 @@ mod tests {
         assert_eq!(c.task.unwrap().status, TaskStatus::Failed);
         assert_eq!(j.status, JobStatus::Running);
         assert!(finish_refusal(&j).is_none());
+    }
+
+    fn gated_job(tasks: Vec<Task>) -> Job {
+        let mut j = job(JobStatus::Running, tasks);
+        j.review = Some(ReviewState::default());
+        j
+    }
+
+    #[test]
+    fn the_gate_blocks_the_job_while_a_finished_task_waits_and_lifts_when_it_is_settled() {
+        let mut book = BlockBook::default();
+        let mut j = gated_job(vec![task("task-1", TaskStatus::Review)]);
+        assert!(book.sync_gate(&mut j, 10));
+        assert_eq!(j.status, JobStatus::Blocked);
+        let b = j.blocked.clone().unwrap();
+        assert_eq!((b.kind, b.since), (BlockKind::ReviewPending, 10));
+        assert!(!b.reason.contains('\n') && !b.reason.is_empty());
+        // Again later: nothing changes, `since` stays.
+        assert!(!book.sync_gate(&mut j, 20));
+        assert_eq!(j.blocked.as_ref().unwrap().since, 10);
+        // Finishing is refused in the gate's own words, not as a blocked job.
+        assert!(finish_refusal(&j).is_none());
+
+        // The review is approved: the QA prompt replaces it, a new block with a new `since`.
+        let state = j.review.as_mut().unwrap();
+        state.rounds.push(crate::orchestrator::review::ReviewRound {
+            n: 1,
+            reviewer_id: "rev".into(),
+            provider: "p".into(),
+            model: "m".into(),
+            verdict: crate::orchestrator::review::ReviewVerdict::Approved,
+            summary: String::new(),
+            started_at: 1,
+            ended_at: 2,
+            base_commit: String::new(),
+        });
+        assert!(book.sync_gate(&mut j, 30));
+        let b = j.blocked.clone().unwrap();
+        assert_eq!((b.kind, b.since), (BlockKind::QaPending, 30));
+        assert_eq!(j.status, JobStatus::Blocked);
+
+        // QA off: nothing left to ask, the job is running again.
+        j.review.as_mut().unwrap().config.qa = false;
+        assert!(book.sync_gate(&mut j, 40));
+        assert_eq!(j.status, JobStatus::Running);
+        assert!(j.blocked.is_none());
+    }
+
+    #[test]
+    fn the_gate_leaves_other_blocks_and_running_work_alone() {
+        let mut book = BlockBook::default();
+        // Another job-level block (a review that timed out) is not replaced.
+        let mut j = gated_job(vec![task("task-1", TaskStatus::Review)]);
+        book.set(&mut j, None, BlockKind::Other, "Reviewer did not answer", 5)
+            .unwrap();
+        assert!(!book.sync_gate(&mut j, 6));
+        assert_eq!(j.blocked.as_ref().unwrap().kind, BlockKind::Other);
+
+        // A worker is running (a fix task): no prompt.
+        let mut j = gated_job(vec![
+            task("task-1", TaskStatus::Review),
+            task("task-2", TaskStatus::Running),
+        ]);
+        assert!(!BlockBook::default().sync_gate(&mut j, 5));
+        assert_eq!(j.status, JobStatus::Running);
+
+        // A task that waits on an approval comes first: no prompt on top of it.
+        let mut j = gated_job(vec![task("task-1", TaskStatus::Review)]);
+        let mut book = BlockBook::default();
+        book.approval_requested(&mut j, "task-1", "ap-1", "Run `git push`", 5)
+            .unwrap();
+        assert_eq!(j.blocked.as_ref().unwrap().kind, BlockKind::Approval);
+        assert!(!book.sync_gate(&mut j, 6));
+        // Answered: the task is back in Review and now the gate asks.
+        book.approval_resolved(&mut j, "task-1", "ap-1", 7);
+        assert!(book.sync_gate(&mut j, 7));
+        assert_eq!(j.blocked.as_ref().unwrap().kind, BlockKind::ReviewPending);
+
+        // A job without review state is never gated.
+        let mut j = job(JobStatus::Running, vec![task("task-1", TaskStatus::Review)]);
+        assert!(!BlockBook::default().sync_gate(&mut j, 5));
+        assert_eq!(j.status, JobStatus::Running);
     }
 
     #[test]
