@@ -2,7 +2,8 @@
 //! so the Jobs list, timeline and results survive a restart. Snapshots are written atomically
 //! (temp file, rename, read back) whenever a job, task or agent changes. A job that was still
 //! running when the hub closed is loaded as failed: its processes died with their Job Objects,
-//! so nothing is resumed. Worktrees and branches are never touched here.
+//! so nothing is resumed. A job that was blocked on the owner (T-090) stays blocked, so the
+//! question isn't lost, and can be cancelled. Worktrees and branches are never touched here.
 
 use std::path::{Path, PathBuf};
 
@@ -105,11 +106,22 @@ fn json_stem(path: &Path) -> Option<String> {
     valid_job_id(stem).then(|| stem.to_string())
 }
 
-/// Turns a job that was still running into a failed one. Returns whether it changed.
+/// Added once to the reason of a blocked job (and its blocked tasks) that was loaded after
+/// the hub closed: the question is still the owner's, but the agent that asked is gone.
+pub const BLOCKED_RESTART_NOTE: &str =
+    " The hub closed, so the agent stopped; cancel the job or start a new one.";
+
+/// Turns a job that was still running into a failed one. A blocked job (T-090) stays blocked
+/// with its reason, so the owner still sees what it waits for; its agents stop and its
+/// running or queued tasks fail as for any interrupted job. Returns whether it changed.
 pub fn mark_interrupted(job: &mut Job, now: u64) -> bool {
     if job.status.is_terminal() {
         return false;
     }
+    if job.status == JobStatus::Blocked {
+        return keep_blocked(job, now);
+    }
+    job.blocked = None;
     job.status = JobStatus::Failed;
     job.error = Some(INTERRUPTED.into());
     job.updated_at = now;
@@ -129,10 +141,49 @@ pub fn mark_interrupted(job: &mut Job, now: u64) -> bool {
     true
 }
 
+/// Loads a job that was blocked when the hub closed: stays blocked, agents stop, tasks that
+/// were not waiting for the owner fail, and the reasons say the agent is gone (once).
+fn keep_blocked(job: &mut Job, now: u64) -> bool {
+    let mut changed = false;
+    let mut note = |blocked: &mut Option<crate::orchestrator::model::Blocked>| {
+        if let Some(b) = blocked
+            && !b.reason.ends_with(BLOCKED_RESTART_NOTE)
+        {
+            b.reason.push_str(BLOCKED_RESTART_NOTE);
+            changed = true;
+        }
+    };
+    note(&mut job.blocked);
+    for task in &mut job.tasks {
+        if task.status == TaskStatus::Blocked {
+            note(&mut task.blocked);
+        }
+    }
+    for task in &mut job.tasks {
+        if matches!(task.status, TaskStatus::Queued | TaskStatus::Running) {
+            task.status = TaskStatus::Failed;
+            task.summary = Some("Stopped when the hub closed".into());
+            task.updated_at = now;
+            changed = true;
+        }
+    }
+    for agent in &mut job.agents {
+        if matches!(agent.status, AgentStatus::Idle | AgentStatus::Running) {
+            agent.status = AgentStatus::Cancelled;
+            agent.current_task_id = None;
+            changed = true;
+        }
+    }
+    if changed {
+        job.updated_at = now;
+    }
+    changed
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::orchestrator::model::{AgentState, Task};
+    use crate::orchestrator::model::{AgentState, BlockKind, Blocked, Task};
     use crate::providers::Usage;
 
     fn job(id: &str, created_at: u64, status: JobStatus) -> Job {
@@ -158,6 +209,10 @@ mod tests {
                 review_note: None,
                 merged_commit: None,
                 usage: Usage::default(),
+                blocked: None,
+                routed_by: None,
+                held: false,
+                takeoverable: false,
                 created_at,
                 updated_at: created_at,
             }],
@@ -174,9 +229,32 @@ mod tests {
             summary: None,
             error: None,
             chat_id: None,
+            blocked: None,
+            pr: None,
+            ci: None,
+            review: None,
             created_at,
             updated_at: created_at,
         }
+    }
+
+    /// A job blocked on `task-1` (waiting for approval) with a second, running task.
+    fn blocked_job(id: &str, created_at: u64) -> Job {
+        let mut j = job(id, created_at, JobStatus::Blocked);
+        let why = Blocked {
+            kind: BlockKind::Approval,
+            reason: "Run `git push`".into(),
+            since: created_at + 5,
+        };
+        j.blocked = Some(why.clone());
+        j.tasks[0].status = TaskStatus::Blocked;
+        j.tasks[0].blocked = Some(why);
+        let mut second = j.tasks[0].clone();
+        second.id = "task-2".into();
+        second.status = TaskStatus::Running;
+        second.blocked = None;
+        j.tasks.push(second);
+        j
     }
 
     #[test]
@@ -203,6 +281,77 @@ mod tests {
         assert_eq!(interrupted.agents[0].status, AgentStatus::Cancelled);
         assert_eq!(interrupted.agents[0].current_task_id, None);
         assert_eq!(history.load().jobs[0], *interrupted);
+    }
+
+    #[test]
+    fn a_blocked_job_survives_a_restart_and_keeps_its_reason() {
+        let dir = tempfile::tempdir().unwrap();
+        let history = JobHistory::new(dir.path().to_path_buf());
+        let original = blocked_job("100-1", 100);
+        history.save(&original).unwrap();
+
+        // The snapshot round-trips untouched.
+        let bytes = std::fs::read(dir.path().join("100-1.json")).unwrap();
+        assert_eq!(serde_json::from_slice::<Job>(&bytes).unwrap(), original);
+        assert!(String::from_utf8_lossy(&bytes).contains(r#""status": "blocked""#));
+
+        let loaded = history.load();
+        assert!(loaded.warnings.is_empty());
+        let job = &loaded.jobs[0];
+        assert_eq!(job.status, JobStatus::Blocked);
+        let why = job.blocked.as_ref().unwrap();
+        assert_eq!(why.kind, BlockKind::Approval);
+        assert_eq!(why.since, 105);
+        assert_eq!(why.reason, format!("Run `git push`{BLOCKED_RESTART_NOTE}"));
+        // The blocked task keeps its block; the one that was only running fails.
+        assert_eq!(job.tasks[0].status, TaskStatus::Blocked);
+        assert!(
+            job.tasks[0]
+                .blocked
+                .as_ref()
+                .unwrap()
+                .reason
+                .ends_with(BLOCKED_RESTART_NOTE)
+        );
+        assert_eq!(job.tasks[1].status, TaskStatus::Failed);
+        assert_eq!(job.agents[0].status, AgentStatus::Cancelled);
+        assert_eq!(job.agents[0].current_task_id, None);
+    }
+
+    #[test]
+    fn loading_a_blocked_job_twice_adds_the_note_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let history = JobHistory::new(dir.path().to_path_buf());
+        history.save(&blocked_job("100-1", 100)).unwrap();
+        let first = history.load().jobs.remove(0);
+        let second = history.load().jobs.remove(0);
+        assert_eq!(first, second);
+        let reason = &second.blocked.as_ref().unwrap().reason;
+        assert_eq!(reason.matches(BLOCKED_RESTART_NOTE).count(), 1);
+        let mut again = second.clone();
+        assert!(!mark_interrupted(&mut again, 999));
+        assert_eq!(again, second);
+    }
+
+    #[test]
+    fn a_snapshot_from_before_blocked_existed_still_loads() {
+        let dir = tempfile::tempdir().unwrap();
+        let history = JobHistory::new(dir.path().to_path_buf());
+        history
+            .save(&job("100-1", 100, JobStatus::Completed))
+            .unwrap();
+        // Remove the new fields, as an older hub wrote the file.
+        let path = dir.path().join("100-1.json");
+        let mut value: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        value.as_object_mut().unwrap().remove("blocked");
+        value["tasks"][0].as_object_mut().unwrap().remove("blocked");
+        std::fs::write(&path, serde_json::to_vec(&value).unwrap()).unwrap();
+
+        let loaded = history.load();
+        assert!(loaded.warnings.is_empty());
+        assert_eq!(loaded.jobs[0].blocked, None);
+        assert_eq!(loaded.jobs[0].tasks[0].blocked, None);
     }
 
     #[test]

@@ -4,6 +4,8 @@ import {
   HARNESS_HINTS,
   HARNESS_LABELS,
   PROVIDER_META,
+  ROLE_KIND_LABELS,
+  guessRoleKind,
   isOrchestratorAgent,
   slugifyId,
   type AgentSpec,
@@ -11,6 +13,7 @@ import {
   type HarnessKind,
   type ProviderKind,
   type ProviderStatus,
+  type RoleKind,
 } from "./api";
 import { Button, Callout, Dialog, Field, FormField, inputClass } from "../ui";
 
@@ -66,6 +69,7 @@ export function AgentModal({ open, agent, existingIds, providerStatusMap, onClos
   const isOrchestrator = agent ? isOrchestratorAgent(agent) : false;
 
   const [role, setRole] = useState("");
+  const [roleKind, setRoleKind] = useState<RoleKind>("writer");
   const [provider, setProvider] = useState<ProviderKind>("claudeCode");
   const [modelSelect, setModelSelect] = useState("");
   const [customModel, setCustomModel] = useState("");
@@ -90,6 +94,7 @@ export function AgentModal({ open, agent, existingIds, providerStatusMap, onClos
     const choices = choicesForProvider(nextProvider, providerStatusMap, isOrchestrator);
 
     setRole(agent ? agent.role : "");
+    setRoleKind(agent ? (agent.roleKind ?? guessRoleKind(agent.role)) : "writer");
     setProvider(nextProvider);
     setEffort(agent ? (agent.effort ?? "") : "medium");
     setHarness(agent && nextMeta.harnesses.includes(agent.harness) ? agent.harness : nextMeta.defaultHarness);
@@ -165,6 +170,7 @@ export function AgentModal({ open, agent, existingIds, providerStatusMap, onClos
     onSave({
       id,
       role: isOrchestrator ? agent?.role || "Assistant" : trimmedRole,
+      roleKind: isOrchestrator ? null : roleKind,
       provider,
       model: resolvedModel,
       effort: effortUnused || effort === "" ? null : effort,
@@ -197,14 +203,41 @@ export function AgentModal({ open, agent, existingIds, providerStatusMap, onClos
           </Callout>
         )}
 
-        <Field
-          label="Role"
-          value={role}
-          onChange={(e) => setRole(e.target.value)}
-          disabled={isOrchestrator}
-          placeholder="e.g. Backend builder, Code reviewer, Test writer"
-          autoFocus={!isOrchestrator}
-        />
+        <div className="grid grid-cols-[minmax(0,1fr)_160px] gap-3">
+          <Field
+            label="Role"
+            value={role}
+            onChange={(e) => setRole(e.target.value)}
+            disabled={isOrchestrator}
+            placeholder="e.g. Backend builder, Code reviewer, Test writer"
+            autoFocus={!isOrchestrator}
+          />
+          {!isOrchestrator && (
+            <FormField label="Kind">
+              {(control) => (
+                <select
+                  {...control}
+                  value={roleKind}
+                  onChange={(e) => setRoleKind(e.target.value as RoleKind)}
+                  className={inputClass()}
+                >
+                  {(Object.keys(ROLE_KIND_LABELS) as RoleKind[]).map((k) => (
+                    <option key={k} value={k}>
+                      {ROLE_KIND_LABELS[k]}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </FormField>
+          )}
+        </div>
+        {!isOrchestrator && roleKind !== "writer" && (
+          <p className="-mt-2 text-[11px] text-text-muted">
+            {roleKind === "reviewer"
+              ? "Reads a job's diff and answers with a verdict. It should run on another provider or model than the writer."
+              : "Runs the repository's own checks for a job. It makes no edits."}
+          </p>
+        )}
 
         <div className="grid grid-cols-2 gap-3">
           <FormField label="Provider">

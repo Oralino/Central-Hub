@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api } from "../chats/client";
 import { INSERT_INTO_COMPOSER, type InsertIntoComposer } from "../chats/composerEvents";
 import { useFindInChat } from "../chats/findInChat";
-import { ApprovalCards } from "../approvals/ApprovalCards";
+import { ApprovalCards, DecidedGroup, useDecided } from "../approvals/ApprovalCards";
 import { QuestionCards } from "./QuestionCards";
 import { ReadingLayer } from "./ReadingLayer";
 import {
@@ -16,6 +16,7 @@ import {
   type LocalSourceId,
   type ModelFamily,
   type PermissionMode,
+  type PlanTask,
   type SwitchCarry,
   type SwitchTarget,
   type Transcript,
@@ -36,6 +37,9 @@ import {
 } from "../chats/liveRuns";
 import { FolderPicker, fitEffort, sameModelId, useNewChatPicks } from "./NewChatControls";
 import { ChatFolderMenu } from "./ChatFolderMenu";
+import { BranchPicker } from "./BranchPicker";
+import { FitRow } from "./composer/ToolbarRow";
+import { BOTTOM_ROW, TOP_ROW } from "./composer/fitRow";
 import { ModelControl } from "./ModelControl";
 import { splitAttached } from "./composer/attachedText";
 import { buildModelControlProps } from "./modelControlProps";
@@ -68,8 +72,9 @@ import { ChatTasks } from "./ChatTasks";
 import { useComposer, type HubAction } from "./composer/useComposer";
 import { CommandCards } from "./composer/CommandCards";
 import { addCard, updateCard } from "./composer/cards";
-import { AgentEdits, ArtifactsMenu } from "../artifacts/ChatArtifacts";
-import { WorkedLine, WorkingIndicator } from "./ActivityTrail";
+import { ArtifactsMenu, ChangedFilesDock } from "../artifacts/ChatArtifacts";
+import { WorkingIndicator } from "./ActivityTrail";
+import { foldTitle, groupReplies, hasFold, type Block, type ReplyNote } from "../chats/replyGroups";
 import { adoptQuestions, dismissTimedOut, forgetUnscopedQuestions, useApprovals } from "../approvals/store";
 import { actionNoun, clock, shortAction } from "../approvals/describe";
 import { FolderColumn, useChatFolder } from "../files/folderContext";
@@ -90,17 +95,18 @@ import {
   MenuNote,
   MenuSeparator,
   ProviderMark,
+  ReplyFold,
   Segmented,
-  Thought,
   useMenuClose,
   type IconName,
 } from "../ui";
 
-const MODES: { mode: PermissionMode; label: string; hint: string }[] = [
-  { mode: "ask", label: "Ask every time", hint: "Asks you before each edit and risky command" },
-  { mode: "acceptEdits", label: "Accept edits", hint: "File edits yes, risky commands ask you" },
-  { mode: "plan", label: "Plan only", hint: "Reads and plans, changes nothing" },
-  { mode: "fullAccess", label: "Full access", hint: "Edits and runs any command without asking" },
+/** `short` is the one-word form the chat box uses when it is tight, before it shows only the icon. */
+const MODES: { mode: PermissionMode; label: string; short: string; hint: string }[] = [
+  { mode: "ask", label: "Ask every time", short: "Ask", hint: "Asks you before each edit and risky command" },
+  { mode: "acceptEdits", label: "Accept edits", short: "Edits", hint: "File edits yes, risky commands ask you" },
+  { mode: "plan", label: "Plan only", short: "Plan", hint: "Reads and plans, changes nothing" },
+  { mode: "fullAccess", label: "Full access", short: "Full", hint: "Edits and runs any command without asking" },
 ];
 
 // Main chat screen from DESIGN.md "Chat (home)". With `chat` set it shows an imported chat's
@@ -122,6 +128,7 @@ export default function ChatView({
   onJobStarted,
   onPickedLocal,
   onChatContextChange,
+  onTasksChange,
   headerExtra,
   reserveRight = false,
   settingsVersion = 0,
@@ -147,6 +154,8 @@ export default function ChatView({
   onPickedLocal?: (local: { source: LocalSourceId; model: string } | null) => void;
   /** Live context window breakdown & actions for the active chat, shown in ContextPanel (T-046). */
   onChatContextChange?: (state: ChatContextPanelState | null) => void;
+  /** The task list the chat shows, for the context panel's Plan (T-072). */
+  onTasksChange?: (tasks: PlanTask[] | null) => void;
   /** The Activity switch (T-077), drawn at the end of the header while the side panel is docked. */
   headerExtra?: ReactNode;
   /** The panel switches float over the end of this header (nothing docked beside the chat). */
@@ -180,6 +189,10 @@ export default function ChatView({
   const [pendingSwitch, setPendingSwitch] = useState<SwitchTarget | null>(null);
   const [switchCarry, setSwitchCarry] = useState<SwitchCarry>("handoff");
   const [handoffInfo, setHandoffInfo] = useState<HandoffInfo | null>(null);
+  // The changed-files bar is up over the bottom of the chat, so the transcript leaves room under it (T-097).
+  // T-097: pixels the changed-files bar covers above the message box (0 when hidden).
+  const [trayRoom, setTrayRoom] = useState(0);
+  const prevTrayRoom = useRef(0);
   const [viewHandoff, setViewHandoff] = useState<{ text: string; tokens?: number } | null>(null);
   const [dismissedWarnKey, setDismissedWarnKey] = useState<string | null>(null);
   const [contextInfo, setContextInfo] = useState<ChatContextInfo | null>(null);
@@ -447,6 +460,21 @@ export default function ChatView({
   useEffect(() => {
     end.current?.scrollIntoView({ block: "end" });
   }, [transcript, live.items, chatJobs.length]);
+
+  // T-097: the changed-files bar covers the bottom of the transcript and the column gets extra
+  // padding for it. When the owner was reading the end, follow it up so the last answer stays in
+  // view; when they had scrolled up, leave the view alone.
+  useEffect(() => {
+    const grew = trayRoom - prevTrayRoom.current;
+    prevTrayRoom.current = trayRoom;
+    if (grew <= 0) return;
+    const el = end.current;
+    const box = el?.closest(".overflow-y-auto");
+    if (!el || !box) return;
+    // The padding already grew by `grew`; measure from where the end was before that.
+    if (box.scrollHeight - box.scrollTop - box.clientHeight - grew < 120)
+      el.scrollIntoView({ block: "end", behavior: "smooth" });
+  }, [trayRoom]);
 
   const handleCancelJob = async (jobId: string) => {
     if (cancellingJobIds.has(jobId)) return;
@@ -1001,12 +1029,19 @@ export default function ChatView({
     });
   };
 
+  const blocks = groupReplies(transcript?.messages ?? [], live.items, live.run !== null);
   const lastLive = live.items[live.items.length - 1];
   // Task list (T-048): this session's live list; on open, the transcript's only while unfinished
   // (an old, finished plan stays hidden); none once a new message was sent until the run reports one.
   const transcriptTasks = transcript?.tasks?.some((t) => t.status !== "completed") ? transcript.tasks : undefined;
   const taskSource = live.tasks === undefined ? transcriptTasks : live.tasks;
   const shownTasks = taskSource && taskSource.length > 0 ? taskSource : null;
+  const onTasksRef = useRef(onTasksChange);
+  onTasksRef.current = onTasksChange;
+  useEffect(() => {
+    onTasksRef.current?.(shownTasks);
+  }, [shownTasks]);
+  useEffect(() => () => onTasksRef.current?.(null), []);
   const quotaErrorText = lastLive?.kind === "failed" && isQuotaError(lastLive.error) ? lastLive.error : null;
   const inferredModelForQuota = activeModel || (activeModelLabel.toLowerCase().includes("claude") ? "claude" : "");
   const activeQuota = chat && !activeSource ? quotaForTarget(quotas, chat.tool, inferredModelForQuota, null) : null;
@@ -1167,7 +1202,11 @@ export default function ChatView({
       </header>
 
       {chat ? (
-        <div className="hub-chat-text min-h-0 flex-1 overflow-y-auto px-6 py-6">
+        <div
+          className="hub-chat-text min-h-0 flex-1 overflow-y-auto px-6 pt-6 pb-6"
+          // Room for the changed-files bar, so it never covers the end of the transcript.
+          style={trayRoom ? { paddingBottom: trayRoom + 24 } : undefined}
+        >
           <FolderColumn
             columnRef={feedRef}
             folder={chat.folder ?? null}
@@ -1187,39 +1226,16 @@ export default function ChatView({
                 {transcript.canContinue && " New replies show here."}
               </p>
             )}
-            {/* Only the conversation's text and thinking are shown; tool steps are left out (T-026, T-062). */}
-            {transcript?.messages.map((m, i) =>
-              m.role === "user" ? (
-                <UserBubble key={i} text={m.text} />
-              ) : m.role === "assistant" ? (
-                <div key={i} className="flex flex-col gap-0.5">
-                  {m.modelLabel && <span className="text-[11px] text-text-muted">{m.modelLabel}</span>}
-                  <Reply text={m.text} />
-                </div>
-              ) : m.role === "thinking" ? (
-                <Thought key={i} text={m.text} seconds={m.thoughtSeconds} />
-              ) : m.role === "switch" ? (
-                <div key={i} className="my-1 flex items-center gap-2.5 text-[11px] text-text-muted">
-                  <span aria-hidden="true" className="h-px flex-1 bg-line-strong" />
-                  <span className="shrink-0">{m.text}</span>
-                  {m.handoffText && (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => setViewHandoff({ text: m.handoffText ?? "", tokens: m.handoffTokens })}
-                    >
-                      View handoff
-                    </Button>
-                  )}
-                  <span aria-hidden="true" className="h-px flex-1 bg-line-strong" />
-                </div>
-              ) : null,
-            )}
-            {live.items.map((item, i) => (
-              <LiveLine key={`live-${i}`} item={item} toolName={toolName} />
-            ))}
+            {/* One fold per reply: its thoughts and progress texts; tool steps stay left out (T-026, T-062, T-097). */}
+            <TranscriptBlocks
+              blocks={blocks}
+              toolName={toolName}
+              chatId={chat.id}
+              runStartedAt={live.run?.startedAt ?? null}
+              onViewHandoff={setViewHandoff}
+            />
             <QuestionCards chatId={chat.id} running={live.run !== null} />
-            <ApprovalCards chatId={chat.id} runStartedAt={live.run?.startedAt ?? null} />
+            <ApprovalCards chatId={chat.id} runStartedAt={live.run?.startedAt ?? null} foldDecided />
             {live.run && <WorkingIndicator startedAt={live.run.startedAt} items={live.items} runId={live.run.id} />}
             <TimedOutLines
               chatId={chat.id}
@@ -1239,24 +1255,21 @@ export default function ChatView({
               />
             ))}
             <CommandCards chatKey={chatKey(chat)} />
-            <AgentEdits
-              key={`${chat.tool}:${chat.id}`}
-              folder={chat.folder}
-              items={live.items}
-              running={running}
-              onDraft={(t) => setDraft((d) => (d ? `${d}\n\n${t}` : t))}
-            />
             <div ref={end} />
           </FolderColumn>
         </div>
       ) : pendingKey || queuedHere ? (
         <div className="hub-chat-text min-h-0 flex-1 overflow-y-auto px-6 py-6">
           <div className="hub-chat-column mx-auto flex flex-col gap-4" aria-live="polite">
-            {live.items.map((item, i) => (
-              <LiveLine key={`new-${i}`} item={item} toolName={TOOL_NAME[newChat.picks.tool]} />
-            ))}
+            <TranscriptBlocks
+              blocks={blocks}
+              toolName={TOOL_NAME[newChat.picks.tool]}
+              chatId={null}
+              runStartedAt={live.run?.startedAt ?? null}
+              onViewHandoff={setViewHandoff}
+            />
             <QuestionCards chatId={null} running={live.run !== null} />
-            <ApprovalCards chatId={null} runStartedAt={live.run?.startedAt ?? null} />
+            <ApprovalCards chatId={null} runStartedAt={live.run?.startedAt ?? null} foldDecided />
             {live.run && <WorkingIndicator startedAt={live.run.startedAt} items={live.items} runId={live.run.id} />}
             <TimedOutLines
               chatId={null}
@@ -1383,122 +1396,155 @@ export default function ChatView({
             {note}
           </p>
         )}
-        {!running && transcript && !transcript.canContinue && transcript.tool === "antigravity" ? (
-          <div
-            className="flex items-center gap-3 rounded-xl border border-line-strong bg-surface-card px-4 py-3 text-text-tertiary"
-            role="note"
-          >
-            <span className="flex-1">
-              This chat was started in the Antigravity app. To reply here, the hub continues a copy of it.
-              {copyError && <span className="mt-1 block text-danger">{copyError}</span>}
-            </span>
-            <Button
-              size="sm"
-              onClick={() => {
-                setCopyError(null);
-                setCopyOpen(true);
-              }}
+        <ChangedFilesDock
+          stateKey={chat ? `${chat.tool}:${chat.id}` : "new"}
+          folder={chat?.folder ?? null}
+          items={live.items}
+          running={running}
+          onDraft={(t) => setDraft((d) => (d ? `${d}\n\n${t}` : t))}
+          onRoomChange={setTrayRoom}
+        >
+          {!running && transcript && !transcript.canContinue && transcript.tool === "antigravity" ? (
+            <div
+              className="flex items-center gap-3 rounded-xl border border-line-strong bg-surface-card px-4 py-3 text-text-tertiary"
+              role="note"
             >
-              Continue a copy in the hub
-            </Button>
-          </div>
-        ) : !running && transcript && !transcript.canContinue ? (
-          <p className="rounded-xl border border-line-strong bg-surface-card px-4 py-3 text-text-tertiary" role="note">
-            {`Replying in ${toolName} chats from the hub isn't available yet. Continue it in ${toolName}.`}
-          </p>
-        ) : (
-          <div
-            className="relative rounded-xl border border-line-strong bg-surface-card px-3 pt-3 pb-2.5 transition-[border-color,box-shadow] duration-[120ms] focus-within:border-accent focus-within:shadow-focus"
-            {...composer.dropProps}
-          >
-            {composer.popup}
-            {composer.chips}
-            <textarea
-              ref={composer.textareaRef}
-              rows={1}
-              value={draft}
-              onChange={(e) => {
-                composer.onChange(e);
-                setDraft(e.target.value);
-                setNote(null);
-              }}
-              onSelect={composer.onCaret}
-              onPaste={composer.onPaste}
-              onKeyDown={(e) => {
-                if (composer.onKeyDown(e)) return;
-                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-                  e.preventDefault();
-                  void (chat ? send() : start());
-                }
-              }}
-              placeholder={
-                asked ? "Waiting for your answer…" : chat ? `Reply in this ${toolName} chat` : "Reply to your assistant"
-              }
-              aria-label={chat ? `Reply in this ${toolName} chat` : "Reply to your assistant"}
-              className="max-h-60 min-h-8 w-full resize-none overflow-y-auto bg-transparent px-1 py-1 text-[14px] text-text outline-none placeholder:text-text-muted focus-visible:shadow-none!"
-            />
-            {composer.listening}
-            <div className="mt-1.5 flex items-center gap-1">
-              {composer.attachButtons}
-              {chat ? (
-                <>
-                  {/* A Hub chat is plain text, so there is nothing to permit (T-035). */}
-                  {(pendingSwitch ? pendingEngine !== "plain" : chat.tool !== "hub") && (
-                    <PermissionPicker
-                      mode={mode}
-                      tool={pendingSwitch ? pendingSwitch.tool : (transcript?.tool ?? chat.tool)}
-                      onChange={(m) => {
-                        setMode(m);
-                        saveMode(chat, m);
-                      }}
-                    />
-                  )}
-                  {chat.folder && (
-                    <ChatFolderMenu
-                      folder={chat.folder}
-                      label={chat.tool === "hub" && !pendingSwitch ? "Filed under" : "Runs in"}
-                    />
-                  )}
-                </>
-              ) : (
-                <>
-                  {/* Plain chat has no tools, so nothing to permit (T-033). */}
-                  {newChat.engine !== "plain" && (
-                    <PermissionPicker mode={mode} tool={newChat.picks.tool} onChange={setMode} />
-                  )}
-                  <FolderPicker
-                    folder={newChat.picks.folder}
-                    onChange={(f) => newChat.setPicks((p) => ({ ...p, folder: f }))}
-                  />
-                </>
-              )}
-              <div className="flex-1" />
-              <UsageDialButton quotas={quotas} />
-              <ModelControl {...modelControlProps} />
-              {stopKey && live.run ? (
-                <>
-                  <span className="px-1.5 font-mono text-[11px] text-text-muted tabular-nums">
-                    {formatTokens(live.run.outputTokens)} tokens
-                  </span>
-                  <Button size="lg" icon="stop" onClick={() => stopReply(stopKey)}>
-                    Stop
-                  </Button>
-                </>
-              ) : (
-                <Button
-                  variant="primary"
-                  size="lg"
-                  iconOnly
-                  icon="send"
-                  aria-label="Send"
-                  title="Send (Enter)"
-                  disabled={!draft.trim()}
-                  onClick={() => void (chat ? send() : start())}
-                />
-              )}
+              <span className="flex-1">
+                This chat was started in the Antigravity app. To reply here, the hub continues a copy of it.
+                {copyError && <span className="mt-1 block text-danger">{copyError}</span>}
+              </span>
+              <Button
+                size="sm"
+                onClick={() => {
+                  setCopyError(null);
+                  setCopyOpen(true);
+                }}
+              >
+                Continue a copy in the hub
+              </Button>
             </div>
-          </div>
-        )}
+          ) : !running && transcript && !transcript.canContinue ? (
+            <p
+              className="rounded-xl border border-line-strong bg-surface-card px-4 py-3 text-text-tertiary"
+              role="note"
+            >
+              {`Replying in ${toolName} chats from the hub isn't available yet. Continue it in ${toolName}.`}
+            </p>
+          ) : (
+            <div
+              className="relative rounded-xl border border-line-strong bg-surface-card px-3 pt-3 pb-2.5 transition-[border-color,box-shadow] duration-[120ms] focus-within:border-accent focus-within:shadow-focus"
+              {...composer.dropProps}
+            >
+              {composer.popup}
+              {/* Where and how (T-096, layout A): folder, branch, permission and plan usage. The row shortens
+                its text, then turns labels into icons, so nothing is ever cut mid-word. */}
+              <FitRow
+                max={TOP_ROW.max}
+                className="mb-2 hidden items-center gap-1 border-b border-line pb-2 has-[button]:flex"
+              >
+                {chat ? (
+                  <>
+                    {chat.folder && (
+                      <ChatFolderMenu
+                        folder={chat.folder}
+                        label={chat.tool === "hub" && !pendingSwitch ? "Filed under" : "Runs in"}
+                      />
+                    )}
+                    {/* Only where the chat really runs in the folder: a Hub chat is just filed under it, and
+                      switching its branch would change files the chat never touches. */}
+                    {chat.folder && (pendingSwitch ? pendingEngine !== "plain" : chat.tool !== "hub") && (
+                      <BranchPicker folder={chat.folder} disabled={running} refreshKey={live.doneCount} />
+                    )}
+                    {/* A Hub chat is plain text, so there is nothing to permit (T-035). */}
+                    {(pendingSwitch ? pendingEngine !== "plain" : chat.tool !== "hub") && (
+                      <PermissionPicker
+                        mode={mode}
+                        tool={pendingSwitch ? pendingSwitch.tool : (transcript?.tool ?? chat.tool)}
+                        onChange={(m) => {
+                          setMode(m);
+                          saveMode(chat, m);
+                        }}
+                      />
+                    )}
+                  </>
+                ) : (
+                  <>
+                    <FolderPicker
+                      folder={newChat.picks.folder}
+                      onChange={(f) => newChat.setPicks((p) => ({ ...p, folder: f }))}
+                    />
+                    {newChat.picks.folder && <BranchPicker folder={newChat.picks.folder} disabled={running} />}
+                    {/* Plain chat has no tools, so nothing to permit (T-033). */}
+                    {newChat.engine !== "plain" && (
+                      <PermissionPicker mode={mode} tool={newChat.picks.tool} onChange={setMode} />
+                    )}
+                  </>
+                )}
+                <div className="flex-1" />
+                <UsageDialButton quotas={quotas} />
+              </FitRow>
+              {composer.chips}
+              <textarea
+                ref={composer.textareaRef}
+                rows={1}
+                value={draft}
+                onChange={(e) => {
+                  composer.onChange(e);
+                  setDraft(e.target.value);
+                  setNote(null);
+                }}
+                onSelect={composer.onCaret}
+                onPaste={composer.onPaste}
+                onKeyDown={(e) => {
+                  if (composer.onKeyDown(e)) return;
+                  if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    void (chat ? send() : start());
+                  }
+                }}
+                placeholder={
+                  asked
+                    ? "Waiting for your answer…"
+                    : chat
+                      ? `Reply in this ${toolName} chat`
+                      : "Reply to your assistant"
+                }
+                aria-label={chat ? `Reply in this ${toolName} chat` : "Reply to your assistant"}
+                className="max-h-60 min-h-8 w-full resize-none overflow-y-auto bg-transparent px-1 py-1 text-[14px] text-text outline-none placeholder:text-text-muted focus-visible:shadow-none!"
+              />
+              {composer.listening}
+              <FitRow max={BOTTOM_ROW.max} className="mt-1.5 flex items-center gap-1">
+                {composer.attachButtons}
+                <div className="flex-1" />
+                <ModelControl {...modelControlProps} />
+                {stopKey && live.run ? (
+                  <>
+                    <span
+                      className="px-1.5 font-mono text-[11px] text-text-muted tabular-nums"
+                      data-fit-hide={BOTTOM_ROW.modelIcon}
+                    >
+                      {formatTokens(live.run.outputTokens)} tokens
+                    </span>
+                    <Button size="lg" icon="stop" onClick={() => stopReply(stopKey)}>
+                      Stop
+                    </Button>
+                  </>
+                ) : (
+                  <Button
+                    variant="primary"
+                    size="lg"
+                    iconOnly
+                    icon="send"
+                    aria-label="Send"
+                    title="Send (Enter)"
+                    disabled={!draft.trim()}
+                    onClick={() => void (chat ? send() : start())}
+                  />
+                )}
+              </FitRow>
+            </div>
+          )}
+        </ChangedFilesDock>
       </div>
       <Dialog
         open={copyOpen}
@@ -1853,27 +1899,11 @@ function WaitingTimer({ since, model }: { since: number; model: string }) {
   );
 }
 
-function LiveLine({ item, toolName }: { item: LiveItem; toolName: string }) {
+/** A refusal, stop or failure of a reply: these stay in the chat because the owner may need to act. */
+function NoteLine({ item, toolName }: { item: ReplyNote; toolName: string }) {
   switch (item.kind) {
-    case "user":
-      return <UserBubble text={item.text} />;
-    case "text":
-      return <Reply text={item.text} live />;
-    case "thinking":
-      return (
-        <Thought
-          text={item.text}
-          live={item.endedAt === null}
-          seconds={item.endedAt === null ? null : Math.max(1, (item.endedAt - item.startedAt) / 1000)}
-        />
-      );
-    case "tool":
-      // Tool steps aren't shown (T-026); refusals still are, since the owner must act on them.
-      return null;
     case "refused":
       return <ToolLine tool={item.tool} detail={item.detail} refused />;
-    case "worked":
-      return <WorkedLine seconds={item.seconds} summary={item.summary} peakMb={item.peakMb} />;
     case "stopped":
       return (
         <p className="text-[13px] text-text-tertiary">
@@ -1888,6 +1918,84 @@ function LiveLine({ item, toolName }: { item: LiveItem; toolName: string }) {
         </p>
       );
   }
+}
+
+/** The transcript: the owner's messages, model switch markers and one block per reply (T-097). */
+function TranscriptBlocks({
+  blocks,
+  toolName,
+  chatId,
+  runStartedAt,
+  onViewHandoff,
+}: {
+  blocks: Block[];
+  toolName: string;
+  chatId: string | null;
+  runStartedAt: number | null;
+  onViewHandoff: (h: { text: string; tokens?: number }) => void;
+}) {
+  return (
+    <>
+      {blocks.map((b) =>
+        b.kind === "user" ? (
+          <UserBubble key={b.key} text={b.text} />
+        ) : b.kind === "switch" ? (
+          <div key={b.key} className="my-1 flex items-center gap-2.5 text-[11px] text-text-muted">
+            <span aria-hidden="true" className="h-px flex-1 bg-line-strong" />
+            <span className="shrink-0">{b.message.text}</span>
+            {b.message.handoffText && (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => onViewHandoff({ text: b.message.handoffText ?? "", tokens: b.message.handoffTokens })}
+              >
+                View handoff
+              </Button>
+            )}
+            <span aria-hidden="true" className="h-px flex-1 bg-line-strong" />
+          </div>
+        ) : (
+          <ReplyView key={b.key} block={b} toolName={toolName} chatId={chatId} runStartedAt={runStartedAt} />
+        ),
+      )}
+    </>
+  );
+}
+
+/** One reply: its fold (thoughts, progress texts, answered approvals), then the answer, then any refusal or failure. */
+function ReplyView({
+  block,
+  toolName,
+  chatId,
+  runStartedAt,
+}: {
+  block: Extract<Block, { kind: "reply" }>;
+  toolName: string;
+  chatId: string | null;
+  runStartedAt: number | null;
+}) {
+  const decided = useDecided(chatId, block.running ? runStartedAt : null);
+  return (
+    <>
+      {hasFold(block, decided.length) && (
+        <ReplyFold
+          title={foldTitle(block)}
+          items={block.steps}
+          running={block.running}
+          extra={decided.length > 0 ? <DecidedGroup records={decided} /> : undefined}
+        />
+      )}
+      {block.answer && (
+        <div className="flex flex-col gap-0.5">
+          {block.answer.modelLabel && <span className="text-[11px] text-text-muted">{block.answer.modelLabel}</span>}
+          <Reply text={block.answer.text} live={block.answer.live && block.running} />
+        </div>
+      )}
+      {block.notes.map((n, i) => (
+        <NoteLine key={i} item={n} toolName={toolName} />
+      ))}
+    </>
+  );
 }
 
 /** Running dot and elapsed time beside the tool chip while a reply runs. */
@@ -1969,7 +2077,14 @@ function PermissionPicker({
       placement="top-start"
       width={288}
       trigger={(trigger) => (
-        <MenuButton trigger={trigger} icon="shield" size="lg" aria-label={`Permissions: ${current.label}`}>
+        <MenuButton
+          trigger={trigger}
+          icon="shield"
+          size="sm"
+          tooltip={`Permissions: ${current.label}`}
+          aria-label={`Permissions: ${current.label}`}
+          fit={{ iconAt: TOP_ROW.permIcon, short: { text: current.short, from: TOP_ROW.permShort } }}
+        >
           {current.label}
         </MenuButton>
       )}

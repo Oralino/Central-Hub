@@ -86,6 +86,16 @@ where
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    run_command(cmd, "git", timeout)
+}
+
+/// Runs a prepared command windowless inside a Job Object (so its whole process tree dies
+/// with it), with stdin closed, output drained on threads and a time limit. `label` names
+/// the program in error messages. Callers set the arguments and environment (T-091: `gh`).
+pub fn run_command(mut cmd: Command, label: &str, timeout: Duration) -> Result<GitOutput, String> {
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
 
     #[cfg(windows)]
     {
@@ -95,10 +105,10 @@ where
     }
 
     let job = crate::providers::process::Job::new()
-        .map_err(|e| format!("failed to create git job object: {e}"))?;
+        .map_err(|e| format!("failed to create {label} job object: {e}"))?;
     let mut child = cmd
         .spawn()
-        .map_err(|e| format!("failed to start git: {e}"))?;
+        .map_err(|e| format!("failed to start {label}: {e}"))?;
     let mut early_status = None;
     if let Err(e) = job.assign(&child) {
         match child.try_wait() {
@@ -106,7 +116,7 @@ where
             _ => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err(format!("failed to assign git to job object: {e}"));
+                return Err(format!("failed to assign {label} to job object: {e}"));
             }
         }
     }
@@ -151,7 +161,10 @@ where
                     let _ = child.wait();
                     let _ = out.recv_timeout(Duration::from_millis(500));
                     let _ = err.recv_timeout(Duration::from_millis(500));
-                    return Err(format!("git timed out after {}", format_timeout(timeout)));
+                    return Err(format!(
+                        "{label} timed out after {}",
+                        format_timeout(timeout)
+                    ));
                 }
                 Ok(None) => std::thread::sleep(Duration::from_millis(20)),
                 Err(e) => {
@@ -160,7 +173,7 @@ where
                     let _ = child.wait();
                     let _ = out.recv_timeout(Duration::from_millis(500));
                     let _ = err.recv_timeout(Duration::from_millis(500));
-                    return Err(format!("failed to wait for git: {e}"));
+                    return Err(format!("failed to wait for {label}: {e}"));
                 }
             }
         }

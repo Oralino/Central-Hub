@@ -1,7 +1,7 @@
 // Stand-in for the orchestrator Tauri commands so `npm run dev` in a plain browser shows
 // a live job, task board, agent list, and streaming log. Chosen by client.ts only when
 // __TAURI_INTERNALS__ is absent.
-import type { Job, JobEvent, StartJobRequest } from "./api";
+import type { Job, JobEvent, StartJobRequest, Task } from "./api";
 
 const pause = <T>(v: T, ms = 100) => new Promise<T>((r) => setTimeout(() => r(v), ms));
 
@@ -111,6 +111,7 @@ const initialJob: Job = {
       reviewNote: null,
       mergedCommit: null,
       usage: {},
+      routedBy: { source: "default", reason: "default: first idle writer" },
       createdAt: Date.now() - minutes(30),
       updatedAt: Date.now() - minutes(30),
     },
@@ -127,6 +128,13 @@ const initialJob: Job = {
       reviewNote: null,
       mergedCommit: null,
       usage: {},
+      routedBy: {
+        source: "rule",
+        ruleId: "docs",
+        ruleName: "Docs and README",
+        reason: "matched kind docs",
+        reviewer: "code-reviewer",
+      },
       createdAt: Date.now() - minutes(29),
       updatedAt: Date.now() - minutes(29),
     },
@@ -139,10 +147,13 @@ const initialJob: Job = {
       status: "running",
       branch: "hub/job-042-t-05",
       worktreePath: "C:\\Temp\\hub\\job-042\\t-05",
+      held: false,
+      takeoverable: true,
       summary: null,
       reviewNote: null,
       mergedCommit: null,
       usage: { inputTokens: 24_000, outputTokens: 7_200 },
+      routedBy: { source: "explicit", reason: "agentId given by the orchestrator" },
       createdAt: Date.now() - minutes(11),
       updatedAt: Date.now() - 10_000,
     },
@@ -155,10 +166,14 @@ const initialJob: Job = {
       status: "running",
       branch: "hub/job-042-t-06",
       worktreePath: "C:\\Temp\\hub\\job-042\\t-06",
+      // An API agent runs inside the app: nothing to hold.
+      held: false,
+      takeoverable: false,
       summary: null,
       reviewNote: null,
       mergedCommit: null,
       usage: { inputTokens: 18_000, outputTokens: 5_100, apiCostUsd: 0.31 },
+      routedBy: { source: "explicit", reason: "role 'Code reviewer' given by the orchestrator" },
       createdAt: Date.now() - minutes(9),
       updatedAt: Date.now() - 8_000,
     },
@@ -171,10 +186,18 @@ const initialJob: Job = {
       status: "review",
       branch: "hub/job-042-t-04",
       worktreePath: "C:\\Temp\\hub\\job-042\\t-04",
+      held: false,
+      takeoverable: true,
       summary: "Added TokenExpiryBanner component and unit tests.",
       reviewNote: null,
       mergedCommit: null,
       usage: { inputTokens: 16_000, outputTokens: 5_300 },
+      routedBy: {
+        source: "rule",
+        ruleId: "ui",
+        ruleName: "UI and styling",
+        reason: "matched path src/**/*.tsx",
+      },
       createdAt: Date.now() - minutes(26),
       updatedAt: Date.now() - minutes(6),
     },
@@ -191,6 +214,13 @@ const initialJob: Job = {
       reviewNote: "Approved",
       mergedCommit: "c3e91a2",
       usage: { inputTokens: 14_000, outputTokens: 4_100 },
+      routedBy: {
+        source: "rule",
+        ruleId: "auth",
+        ruleName: "Auth and login",
+        reason: "matched keyword 'token'",
+        reviewer: "code-reviewer",
+      },
       createdAt: Date.now() - minutes(33),
       updatedAt: Date.now() - minutes(22),
     },
@@ -207,6 +237,7 @@ const initialJob: Job = {
       reviewNote: "Approved",
       mergedCommit: "7b210f9",
       usage: { inputTokens: 11_000, outputTokens: 3_800 },
+      routedBy: { source: "explicit", reason: "agentId given by the orchestrator" },
       createdAt: Date.now() - minutes(32),
       updatedAt: Date.now() - minutes(18),
     },
@@ -223,6 +254,7 @@ const initialJob: Job = {
       reviewNote: "Approved",
       mergedCommit: "a84f2c1",
       usage: { inputTokens: 10_000, outputTokens: 2_800 },
+      routedBy: { source: "default", reason: "default: first idle writer" },
       createdAt: Date.now() - minutes(21),
       updatedAt: Date.now() - minutes(12),
     },
@@ -270,8 +302,77 @@ function pastJob(
   };
 }
 
+// Jobs waiting for the owner (T-090): one with a blocked task (a worker's approval), one blocked
+// on itself (the review-round cap). The "Needs you" mock lists the same two.
+function blockedJob(
+  id: string,
+  title: string,
+  chatId: string | null,
+  taskStatuses: Job["tasks"][number]["status"][],
+  blocked: NonNullable<Job["blocked"]>,
+  blockedTaskIndex: number | null,
+): Job {
+  const startedAt = Date.now() - minutes(22);
+  const base = pastJob(id, title, "running", 0, 22, taskStatuses, 0.4);
+  const tasks = base.tasks.map((t, i) =>
+    i === blockedTaskIndex
+      ? {
+          ...t,
+          status: "blocked" as const,
+          blocked,
+          held: false,
+          takeoverable: true,
+          worktreePath: `C:\\Temp\\hub\\${id}\\${t.id}`,
+          updatedAt: blocked.since * 1000,
+        }
+      : t,
+  );
+  return {
+    ...base,
+    status: "blocked",
+    blocked,
+    chatId,
+    summary: null,
+    error: null,
+    createdAt: startedAt,
+    updatedAt: blocked.since * 1000,
+    agents: initialJob.agents.map((a) => ({
+      ...a,
+      status: a.id === "orchestrator" || a.id === "a1" ? "running" : "idle",
+      currentTaskId: null,
+    })),
+    tasks,
+  };
+}
+
+const nowSecs = () => Math.floor(Date.now() / 1000);
+
 let jobs: Job[] = [
   structuredClone(initialJob),
+  blockedJob(
+    "job-044",
+    "Harden the webhook receiver",
+    "claudeCode-1",
+    ["done", "blocked", "running"],
+    { kind: "approval", reason: "Wants to run a command: git push origin hub/job-044", since: nowSecs() - 7 * 60 },
+    1,
+  ),
+  blockedJob(
+    "job-045",
+    "Migrate invoice totals to cents",
+    null,
+    ["done", "review"],
+    {
+      kind: "reviewCap",
+      reason: "3 review rounds used on t-01; decide whether to accept it or try another approach.",
+      since: nowSecs() - 3 * 60,
+    },
+    null,
+  ),
+  // Running with its review approved and one QA check failing (Review tab, T-092).
+  pastJob("job-046", "Cache the rate-card lookups", "running", 0, 15, ["done", "review"], 0.2),
+  // Running with a reviewer reading round 2 now, so the Stop review button shows (T-092).
+  pastJob("job-047", "Paginate the audit log", "running", 0, 9, ["done", "review"], 0.14),
   pastJob("job-041", "Webhook retry tests", "completed", 120, 18, ["done", "done", "done"], 0.32),
   pastJob(
     "job-039",
@@ -293,6 +394,47 @@ let jobs: Job[] = [
     9.75,
   ),
 ];
+
+// Pull request loop (T-091): job-039 has an open PR whose CI fails on one check; job-041 is
+// finished with no PR yet, so the Review tab shows both screens.
+jobs = jobs.map((j) =>
+  j.id === "job-039"
+    ? {
+        ...j,
+        pr: {
+          number: 71,
+          url: "https://github.com/acme/invoice-api/pull/71",
+          headSha: "9f3c2ab",
+          base: "main",
+          title: j.title,
+          body: "## Summary\n\nRefactor auth middleware.\n",
+          state: "open",
+        },
+        ci: {
+          overall: "failing",
+          updatedAt: nowSecs() - 40,
+          sentToAgent: false,
+          checks: [
+            { name: "Install npm packages", state: "pass", durationSecs: 22 },
+            { name: "Frontend format", state: "pass", durationSecs: 8 },
+            { name: "Frontend lint", state: "pass", durationSecs: 31 },
+            { name: "Typecheck and build frontend", state: "pass", durationSecs: 64 },
+            { name: "Rust format", state: "pass", durationSecs: 5 },
+            { name: "Rust lint", state: "fail", durationSecs: 118 },
+            { name: "Rust tests", state: "notRun" },
+          ],
+        },
+      }
+    : j,
+);
+
+/** Changes one mock job and returns it (the Review tab's mock uses this to open and merge the PR). */
+export function patchMockJob(jobId: string, patch: Partial<Job>): Job {
+  const found = jobs.find((j) => j.id === jobId);
+  if (!found) throw `Job "${jobId}" not found.`;
+  Object.assign(found, patch);
+  return structuredClone(found);
+}
 
 function cloneJob(job: Job): Job {
   return structuredClone(job);
@@ -447,6 +589,30 @@ export const cancelAgent = (jobId: string, agentId: string): Promise<Job> => {
   }, 50);
   return pause(snap, 80);
 };
+
+/** Holds or releases a mock worker, and says so the way the core does: a `task_updated` event. */
+function setHeld(jobId: string, taskId: string, held: boolean): Promise<Task> {
+  const job = jobs.find((j) => j.id === jobId);
+  const task = job?.tasks.find((t) => t.id === taskId);
+  if (!job || !task) return Promise.reject(`Task "${taskId}" not found.`);
+  if (held) {
+    if (task.takeoverable === false) {
+      return Promise.reject("This agent runs inside the app, so there is no separate process to hold.");
+    }
+    if (task.status !== "running" && task.status !== "blocked") {
+      return Promise.reject("That worker is not running, so there is nothing to hold.");
+    }
+    if (!task.worktreePath) return Promise.reject("That task has no folder yet.");
+  }
+  task.held = held;
+  task.updatedAt = Date.now();
+  const snap = structuredClone(task);
+  setTimeout(() => emit({ kind: "task_updated", jobId, task: snap }), 40);
+  return pause(structuredClone(task), 80);
+}
+
+export const jobTakeOver = (jobId: string, taskId: string) => setHeld(jobId, taskId, true);
+export const jobHandBack = (jobId: string, taskId: string) => setHeld(jobId, taskId, false);
 
 export const onJobEvent = (handler: (event: JobEvent) => void): Promise<() => void> => {
   handlers.add(handler);

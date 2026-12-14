@@ -1,0 +1,135 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { foldTitle, groupReplies, hasFold, type Block } from "../../src/chats/replyGroups.ts";
+import type { Message } from "../../src/chats/api.ts";
+import type { LiveItem } from "../../src/chats/liveRuns.ts";
+
+type Reply = Extract<Block, { kind: "reply" }>;
+const replies = (b: Block[]) => b.filter((x): x is Reply => x.kind === "reply");
+const user = (text: string): Message => ({ role: "user", text });
+const asst = (text: string): Message => ({ role: "assistant", text });
+const think = (text: string, thoughtSeconds?: number): Message => ({ role: "thinking", text, thoughtSeconds });
+
+test("history: several thoughts and texts in a turn fold into one row, the last text is the answer", () => {
+  const blocks = groupReplies(
+    [user("go"), think("a", 4), asst("first update"), think("b", 7), asst("second update"), asst("final")],
+    [],
+    false,
+  );
+  assert.deepEqual(
+    blocks.map((b) => b.kind),
+    ["user", "reply"],
+  );
+  const r = replies(blocks)[0];
+  assert.deepEqual(
+    r.steps.map((s) => s.kind),
+    ["thought", "update", "thought", "update"],
+  );
+  assert.equal(r.answer?.text, "final");
+  assert.equal(foldTitle(r), "Thought 11s · 2 updates");
+  assert.ok(hasFold(r));
+});
+
+test("a reply with a single text has no fold", () => {
+  const r = replies(groupReplies([user("hi"), asst("hello")], [], false))[0];
+  assert.equal(r.steps.length, 0);
+  assert.equal(r.answer?.text, "hello");
+  assert.equal(hasFold(r), false);
+});
+
+test("each turn gets its own fold, and switch markers stay between turns", () => {
+  const blocks = groupReplies(
+    [
+      user("one"),
+      think("t1", 3),
+      asst("a1"),
+      { role: "switch", text: "Switched to Sonnet" },
+      user("two"),
+      think("t2", 5),
+      asst("a2"),
+    ],
+    [],
+    false,
+  );
+  assert.deepEqual(
+    blocks.map((b) => b.kind),
+    ["user", "reply", "switch", "user", "reply"],
+  );
+  assert.equal(replies(blocks)[0].answer?.text, "a1");
+  assert.equal(foldTitle(replies(blocks)[1]), "Thought 5s");
+});
+
+test("a running reply: progress texts fold, the trailing text streams as the answer", () => {
+  const items: LiveItem[] = [
+    { kind: "user", text: "go" },
+    { kind: "thinking", text: "hmm", startedAt: 0, endedAt: null },
+  ];
+  let r = replies(groupReplies([], items, true))[0];
+  assert.equal(r.running, true);
+  assert.equal(r.answer, null);
+  assert.equal(r.steps.length, 1);
+  assert.ok(hasFold(r));
+
+  items.push({ kind: "text", text: "looking" }, { kind: "tool", tool: "Read", detail: "a.ts" });
+  r = replies(groupReplies([], items, true))[0];
+  assert.equal(r.answer, null);
+  assert.deepEqual(
+    r.steps.map((s) => s.kind),
+    ["thought", "update"],
+  );
+
+  items.push({ kind: "text", text: "the answer so far" });
+  r = replies(groupReplies([], items, true))[0];
+  assert.equal(r.answer?.text, "the answer so far");
+  assert.equal(r.answer?.live, true);
+});
+
+test("just sent: an empty running reply follows the user message", () => {
+  const blocks = groupReplies([], [{ kind: "user", text: "go" }], true);
+  assert.equal(replies(blocks).length, 1);
+  assert.equal(hasFold(replies(blocks)[0]), true);
+  assert.equal(replies(groupReplies([], [{ kind: "user", text: "go" }], false)).length, 0);
+});
+
+test("a finished live reply with a worked line gets the full header", () => {
+  const items: LiveItem[] = [
+    { kind: "user", text: "go" },
+    { kind: "thinking", text: "a", startedAt: 1000, endedAt: 6000 },
+    { kind: "text", text: "update 1" },
+    { kind: "tool", tool: "Bash", detail: "ls" },
+    { kind: "thinking", text: "b", startedAt: 7000, endedAt: 13000 },
+    { kind: "text", text: "update 2" },
+    { kind: "text", text: "done" },
+    { kind: "refused", tool: "Bash", detail: "rm" },
+    { kind: "worked", seconds: 192, summary: "Ran 12 commands", peakMb: 351 },
+  ];
+  const r = replies(groupReplies([], items, false))[0];
+  assert.equal(r.answer?.text, "done");
+  assert.equal(r.notes.length, 1);
+  assert.equal(foldTitle(r), "Worked for 3m 12s · Thought 11s · Ran 12 commands · 2 updates · peak 351 MB RAM");
+});
+
+test("the worked item kept after a history reload joins the last saved reply", () => {
+  const blocks = groupReplies(
+    [user("go"), think("a", 2), asst("done")],
+    [{ kind: "worked", seconds: 40, summary: "Edited 1 file" }],
+    false,
+  );
+  assert.equal(replies(blocks).length, 1);
+  assert.equal(foldTitle(replies(blocks)[0]), "Worked for 40s · Thought 2s · Edited 1 file");
+});
+
+test("a worked line over a single text still shows a header row", () => {
+  const r = replies(
+    groupReplies([user("go"), asst("ok")], [{ kind: "worked", seconds: 12, summary: "Ran 3 commands" }], false),
+  )[0];
+  assert.equal(r.steps.length, 0);
+  assert.ok(hasFold(r));
+  assert.equal(foldTitle(r), "Worked for 12s · Ran 3 commands");
+});
+
+test("stopped and failed lines stay visible", () => {
+  const r = replies(groupReplies([], [{ kind: "user", text: "go" }, { kind: "stopped" }], false))[0];
+  assert.equal(r.notes.length, 1);
+  assert.equal(hasFold(r), false);
+});

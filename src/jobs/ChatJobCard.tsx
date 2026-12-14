@@ -14,7 +14,7 @@ export default function ChatJobCard({ job, onOpenJob, onCancel, cancelling = fal
   const totalTasks = job.tasks.length;
   const doneTasks = job.tasks.filter((t) => t.status === "done").length;
   const activeWorkers = job.agents.filter((a) => a.status === "running").length;
-  const isActive = job.status === "running" || job.status === "pending";
+  const isActive = job.status === "running" || job.status === "pending" || job.status === "blocked";
 
   const pct =
     totalTasks > 0 ? Math.min(100, Math.round((doneTasks / totalTasks) * 100)) : job.status === "completed" ? 100 : 0;
@@ -27,6 +27,12 @@ export default function ChatJobCard({ job, onOpenJob, onCancel, cancelling = fal
   switch (job.status) {
     case "running":
       statusText = `Running on ${job.jobBranch} · ${activeWorkers} active ${activeWorkers === 1 ? "worker" : "workers"}`;
+      break;
+    case "blocked":
+      iconClass = "text-warning";
+      barClass = "bg-warning";
+      dotClass = "bg-warning";
+      statusText = `Blocked on ${job.jobBranch}: ${job.blocked?.reason || "waiting for you"}`;
       break;
     case "pending":
       dotClass = "bg-text-muted";
