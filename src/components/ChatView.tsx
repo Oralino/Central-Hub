@@ -16,6 +16,7 @@ import {
   type LocalSourceId,
   type ModelFamily,
   type PermissionMode,
+  type PlanTask,
   type SwitchCarry,
   type SwitchTarget,
   type Transcript,
@@ -127,6 +128,7 @@ export default function ChatView({
   onJobStarted,
   onPickedLocal,
   onChatContextChange,
+  onTasksChange,
   headerExtra,
   reserveRight = false,
   settingsVersion = 0,
@@ -152,6 +154,8 @@ export default function ChatView({
   onPickedLocal?: (local: { source: LocalSourceId; model: string } | null) => void;
   /** Live context window breakdown & actions for the active chat, shown in ContextPanel (T-046). */
   onChatContextChange?: (state: ChatContextPanelState | null) => void;
+  /** The task list the chat shows, for the context panel's Plan (T-072). */
+  onTasksChange?: (tasks: PlanTask[] | null) => void;
   /** The Activity switch (T-077), drawn at the end of the header while the side panel is docked. */
   headerExtra?: ReactNode;
   /** The panel switches float over the end of this header (nothing docked beside the chat). */
@@ -1032,6 +1036,12 @@ export default function ChatView({
   const transcriptTasks = transcript?.tasks?.some((t) => t.status !== "completed") ? transcript.tasks : undefined;
   const taskSource = live.tasks === undefined ? transcriptTasks : live.tasks;
   const shownTasks = taskSource && taskSource.length > 0 ? taskSource : null;
+  const onTasksRef = useRef(onTasksChange);
+  onTasksRef.current = onTasksChange;
+  useEffect(() => {
+    onTasksRef.current?.(shownTasks);
+  }, [shownTasks]);
+  useEffect(() => () => onTasksRef.current?.(null), []);
   const quotaErrorText = lastLive?.kind === "failed" && isQuotaError(lastLive.error) ? lastLive.error : null;
   const inferredModelForQuota = activeModel || (activeModelLabel.toLowerCase().includes("claude") ? "claude" : "");
   const activeQuota = chat && !activeSource ? quotaForTarget(quotas, chat.tool, inferredModelForQuota, null) : null;

@@ -71,6 +71,14 @@ export function currentActivity(items: LiveItem[]): { icon: IconName; text: stri
   return null;
 }
 
+/** A finished tool step as a short line: "npm test", "Read client.ts" (T-072 context panel). */
+export function stepLine(tool: string, detail: string): { icon: IconName; text: string } {
+  const kind = kindOf(tool);
+  const d = shortDetail(kind, tool, detail);
+  const text = kind === "read" ? `Read ${d}` : kind === "edit" ? `Edited ${d}` : d || shortToolName(tool);
+  return { icon: ICONS[kind], text: text.trim() };
+}
+
 /** "Edited 1 file · Ran 2 commands" for the tool steps since the last user message. */
 export function summarizeSteps(items: LiveItem[]): string {
   const n: Record<Kind, number> = { read: 0, edit: 0, command: 0, search: 0, web: 0, task: 0, other: 0 };

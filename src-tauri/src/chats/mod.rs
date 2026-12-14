@@ -16,6 +16,7 @@ pub mod model;
 pub mod model_options;
 pub mod runs;
 pub mod search;
+pub mod stats;
 pub mod task_output;
 pub mod threads;
 pub mod workspace_info;
