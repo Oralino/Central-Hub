@@ -320,3 +320,94 @@ mod tests {
         }
     }
 }
+
+/// Style words Windows puts in a font's registry name ("Segoe UI Semibold Italic"); the family is
+/// what comes before them.
+const FONT_STYLE_WORDS: [&str; 22] = [
+    "Regular",
+    "Bold",
+    "Italic",
+    "Oblique",
+    "Light",
+    "Semilight",
+    "Semibold",
+    "Medium",
+    "Black",
+    "Thin",
+    "ExtraBold",
+    "ExtraLight",
+    "Heavy",
+    "Demi",
+    "DemiBold",
+    "UltraBold",
+    "Book",
+    "Roman",
+    "Narrow",
+    "Condensed",
+    "SemiCondensed",
+    "Extra",
+];
+
+/// The font families in the output of `reg query ...\Fonts`: one value per line, named like
+/// "Arial Bold Italic (TrueType)". Skips collections that list several families ("A & B") and
+/// duplicates; sorted, case-insensitively. Pure, so it can be tested.
+pub fn parse_font_families(out: &str) -> Vec<String> {
+    let mut families: Vec<String> = Vec::new();
+    for line in out.lines() {
+        let line = line.trim();
+        let Some(idx) = line.find("REG_") else {
+            continue;
+        };
+        let name = line[..idx].trim();
+        let name = name.rsplit_once(" (").map_or(name, |(n, _)| n).trim();
+        if name.is_empty() || name.contains(" & ") {
+            continue;
+        }
+        let mut words: Vec<&str> = name.split(' ').collect();
+        while words.len() > 1 && words.last().is_some_and(|w| FONT_STYLE_WORDS.contains(w)) {
+            words.pop();
+        }
+        let family = words.join(" ");
+        if family.chars().count() <= 80
+            && !family.chars().any(|c| c.is_control())
+            && !families.iter().any(|f| f.eq_ignore_ascii_case(&family))
+        {
+            families.push(family);
+        }
+    }
+    families.sort_by_key(|f| f.to_lowercase());
+    families
+}
+
+/// Tauri command (T-089): the font families installed on this PC, for Appearance > Text. Read
+/// from the registry's font list (machine and user); an empty list when it cannot be read.
+#[tauri::command(async)]
+pub fn list_system_fonts() -> Vec<String> {
+    let mut all = String::new();
+    for key in [
+        r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts",
+        r"HKCU\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts",
+    ] {
+        if let Ok(out) = process::run_collect(
+            std::path::Path::new("reg"),
+            vec!["query".into(), key.into()],
+            Duration::from_secs(5),
+            "reg",
+        ) {
+            all.push_str(&out);
+            all.push('\n');
+        }
+    }
+    parse_font_families(&all)
+}
+
+#[cfg(test)]
+mod font_tests {
+    use super::*;
+
+    #[test]
+    fn families_lose_style_words_and_duplicates() {
+        let out = "HKEY_LOCAL_MACHINE\\X\\Fonts\n    Arial (TrueType)    REG_SZ    arial.ttf\n    Arial Bold Italic (TrueType)    REG_SZ    arialbi.ttf\n    Segoe UI Semibold (TrueType)    REG_SZ    seguisb.ttf\n    Cambria & Cambria Math (TrueType)    REG_SZ    cambria.ttc\n    Consolas (TrueType)    REG_SZ    consola.ttf\n";
+        assert_eq!(parse_font_families(out), ["Arial", "Consolas", "Segoe UI"]);
+    }
+}

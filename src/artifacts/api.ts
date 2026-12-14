@@ -109,12 +109,6 @@ export interface CommitDetail {
   files: CommitFile[];
 }
 
-export type TerminalEvent =
-  | { kind: "line"; runId: string; text: string }
-  | { kind: "exit"; runId: string; code: number }
-  | { kind: "failed"; runId: string; error: string }
-  | { kind: "stopped"; runId: string };
-
 // Data artifacts (T-068, data.rs).
 export interface SqliteColumn {
   name: string;
@@ -229,8 +223,9 @@ export const artifactsApi = {
   downloadBytes: (fileName: string, bytes: Uint8Array) =>
     invoke<boolean>("artifact_download_bytes", bytes, { headers: { "x-file-name": encodeURIComponent(fileName) } }),
   openExternal: (root: string, path: string | null) => invoke<void>("artifact_open_external", { root, path }),
-  terminalRun: (root: string, command: string) => invoke<string>("artifact_terminal_run", { root, command }),
-  terminalStop: (runId: string) => invoke<void>("artifact_terminal_stop", { runId }),
+  /** The folder's github.com page, or null when it has none. */
+  repoUrl: (root: string) => invoke<string | null>("artifact_repo_url", { root }),
+  openRepo: (root: string) => invoke<void>("artifact_open_repo", { root }),
   browserOpen: (id: string, url: string, r: BrowserRect, visible: boolean) =>
     invoke<void>("browser_open", { id, url, x: r.x, y: r.y, w: r.w, h: r.h, visible }),
   browserBounds: (id: string, r: BrowserRect, visible: boolean) =>
@@ -253,8 +248,6 @@ export const artifactsApi = {
   /** The agent asked for the browser; `url` is set only when none is open yet. */
   onBrowserOpen: (cb: (url: string | null) => void): Promise<UnlistenFn> =>
     listen<{ url: string | null }>("browser://open", (e) => cb(e.payload.url)),
-  onTerminal: (cb: (e: TerminalEvent) => void): Promise<UnlistenFn> =>
-    listen<TerminalEvent>("artifact-terminal", (e) => cb(e.payload)),
   // Web artifacts (T-066, preview.rs).
   /** Dev servers answering on this PC now, as `http://localhost:<port>`. */
   previewPorts: () => invoke<string[]>("artifact_preview_ports"),

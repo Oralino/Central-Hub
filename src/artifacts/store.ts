@@ -10,7 +10,18 @@ import type { IconName } from "../ui";
 export type FileArtifactKind =
   "data" | "sqlite" | "sheet" | "diagram" | "document" | "pdf" | "slides" | "image" | "tokens" | "canvas";
 
-export type ArtifactKind = "code" | "diff" | "tree" | "terminal" | "git" | "component" | "browser" | FileArtifactKind;
+export type ArtifactKind =
+  | "code"
+  | "file"
+  | "diff"
+  | "tree"
+  | "terminal"
+  | "git"
+  | "component"
+  | "browser"
+  | "task"
+  | "agentlog"
+  | FileArtifactKind;
 
 export interface FileSpec {
   kind: FileArtifactKind;
@@ -21,16 +32,22 @@ export interface FileSpec {
 export type ArtifactSpec =
   /** One file in `root`, viewed and edited. */
   | { kind: "code"; root: string; path: string; line?: number }
+  /** One file of any type in `root`, in the read-only file viewer (T-089). */
+  | { kind: "file"; root: string; path: string }
   /** Working-tree changes against `base` (default HEAD), or one commit's patch. */
   | { kind: "diff"; root: string; base?: string; path?: string; commit?: string; label?: string }
   | { kind: "tree"; root: string }
-  | { kind: "terminal"; root: string; command?: string }
+  | { kind: "terminal"; root: string }
   | { kind: "git"; root: string }
   /** One React component file rendered in the sandbox (T-066). */
   | { kind: "component"; root: string; path: string; exportName?: string }
   /** The web browser (T-067, T-066): one per app, not tied to a folder (`root` is empty). `startedBy`
-   * says who started a dev server it was opened for. */
-  | { kind: "browser"; root: string; url?: string; startedBy?: string }
+   * says who started a dev server it was opened for. `tab` marks a browser the owner opened as an extra one (T-078). */
+  | { kind: "browser"; root: string; url?: string; startedBy?: string; tab?: string }
+  /** A background command's output or a subagent's transcript (T-075): read only, refreshed while it runs. */
+  | { kind: "task"; root: string; taskId: string; chatId: string; title: string; agent: boolean }
+  /** One build-job agent's live log (T-084), read only. `root` is the job's repository. */
+  | { kind: "agentlog"; root: string; jobId: string; agentId: string; title: string }
   /** JSON/YAML tree, SQLite, spreadsheet, Mermaid (T-068); Markdown/Word, PDF, PowerPoint (T-069). */
   | FileSpec;
 
@@ -59,12 +76,14 @@ interface PanelState {
   open: Artifact[];
   activeId: string | null;
   fullscreen: boolean;
+  /** Bumped whenever something asks for an artifact to be shown, so the side panel comes to the front. */
+  focus: number;
 }
 
 /** Old versions kept per artifact. */
 const MAX_VERSIONS = 20;
 
-let state: PanelState = { open: [], activeId: null, fullscreen: false };
+let state: PanelState = { open: [], activeId: null, fullscreen: false, focus: 0 };
 const listeners = new Set<() => void>();
 
 function set(next: PanelState) {
@@ -95,8 +114,15 @@ export function artifactId(spec: ArtifactSpec): string {
       return `diff:${root}:${spec.commit ?? spec.base ?? "HEAD"}:${spec.path ?? ""}`;
     case "component":
       return `component:${root}:${spec.path}`;
+    case "file":
+      return `file:${root}:${spec.path.toLowerCase()}`;
     case "browser":
-      return "browser";
+      // The agent's browser is the one without a `tab`; the owner can open more (T-078).
+      return spec.tab ? `browser:${spec.tab}` : "browser";
+    case "task":
+      return `task:${spec.chatId}:${spec.taskId}`;
+    case "agentlog":
+      return `agentlog:${spec.jobId}:${spec.agentId}`;
     case "data":
     case "sqlite":
     case "sheet":
@@ -116,6 +142,7 @@ export function artifactId(spec: ArtifactSpec): string {
 export function artifactTitle(spec: ArtifactSpec): string {
   switch (spec.kind) {
     case "code":
+    case "file":
       return baseName(spec.path);
     case "diff":
       if (spec.label) return spec.label;
@@ -142,6 +169,9 @@ export function artifactTitle(spec: ArtifactSpec): string {
       return "Browser";
     case "canvas":
       return baseName(spec.path).replace(/\.canvas\.json$/i, "");
+    case "task":
+    case "agentlog":
+      return spec.title;
   }
 }
 
@@ -195,6 +225,14 @@ export function previewHost(url: string): string {
   return url.replace(/^https?:\/\//, "").split(/[/?#]/)[0] || url;
 }
 
+let browserSeq = 0;
+
+/** Opens one more browser tab, however many are open (T-078). */
+export function openBrowserTab(url?: string): string {
+  browserSeq += 1;
+  return openArtifact({ kind: "browser", root: "", tab: `t${browserSeq}`, ...(url ? { url } : {}) }, "owner");
+}
+
 /** Opens (or focuses) an artifact. A code artifact asked for at a line moves to it. */
 export function openArtifact(spec: ArtifactSpec, openedBy: "agent" | "owner" = "owner") {
   const id = artifactId(spec);
@@ -203,29 +241,44 @@ export function openArtifact(spec: ArtifactSpec, openedBy: "agent" | "owner" = "
     set({
       ...state,
       activeId: id,
+      focus: state.focus + 1,
       open: state.open.map((a) => (a.id === id ? { ...a, spec: { ...a.spec, ...spec } as ArtifactSpec } : a)),
     });
     return id;
   }
-  const art: Artifact = { id, spec, title: artifactTitle(spec), openedBy, versions: [], rev: 0 };
-  set({ ...state, open: [...state.open, art], activeId: id });
+  // Browsers after the first are numbered, so their tabs can be told apart.
+  const browsers = state.open.filter((a) => a.spec.kind === "browser").length;
+  const base = artifactTitle(spec);
+  const title = spec.kind === "browser" && browsers > 0 ? `${base} ${browsers + 1}` : base;
+  const art: Artifact = { id, spec, title, openedBy, versions: [], rev: 0 };
+  set({ ...state, open: [...state.open, art], activeId: id, focus: state.focus + 1 });
   return id;
+}
+
+const closeHooks = new Set<(id: string) => void>();
+
+/** Calls `fn` with the id of every artifact whose tab is closed (the terminal ends its shell). */
+export function onArtifactClosed(fn: (id: string) => void) {
+  closeHooks.add(fn);
+  return () => closeHooks.delete(fn);
 }
 
 export function closeArtifact(id: string) {
   const i = state.open.findIndex((a) => a.id === id);
   if (i < 0) return;
+  closeHooks.forEach((h) => h(id));
   const open = state.open.filter((a) => a.id !== id);
   const activeId = state.activeId === id ? (open[Math.min(i, open.length - 1)]?.id ?? null) : state.activeId;
-  set({ open, activeId, fullscreen: open.length ? state.fullscreen : false });
+  set({ ...state, open, activeId, fullscreen: open.length ? state.fullscreen : false });
 }
 
 export function closeAllArtifacts() {
-  set({ open: [], activeId: null, fullscreen: false });
+  state.open.forEach((a) => closeHooks.forEach((h) => h(a.id)));
+  set({ ...state, open: [], activeId: null, fullscreen: false });
 }
 
 export function setActiveArtifact(id: string) {
-  if (state.activeId !== id) set({ ...state, activeId: id });
+  if (state.activeId !== id) set({ ...state, activeId: id, focus: state.focus + 1 });
 }
 
 export function setFullscreen(fullscreen: boolean) {
@@ -263,9 +316,10 @@ export function notifyFilesChanged(root: string, paths: string[] | null, source:
     // Terminals and the browser don't reload: the page has its own hot reload.
     // A canvas is left out of the per-file check on purpose: its screens are other files, so
     // it reloads on any change under its folder.
-    if (a.spec.kind === "terminal" || a.spec.kind === "browser") return a;
+    if (a.spec.kind === "terminal" || a.spec.kind === "browser" || a.spec.kind === "task" || a.spec.kind === "agentlog")
+      return a;
     if (
-      ["code", "data", "sqlite", "sheet", "diagram", "document", "pdf", "slides", "image", "tokens"].includes(
+      ["code", "file", "data", "sqlite", "sheet", "diagram", "document", "pdf", "slides", "image", "tokens"].includes(
         a.spec.kind,
       ) &&
       paths &&
@@ -376,6 +430,12 @@ export function pushAgentCommand(root: string, command: string) {
   const key = root.replace(/[\\/]+$/, "").toLowerCase();
   const list = [...(agentRuns.get(key) ?? []), { command, at: Date.now() }].slice(-30);
   agentRuns.set(key, list);
+  agentListeners.forEach((l) => l());
+}
+
+/** Empties the list of commands the agent ran in a folder (the terminal's "The agent ran"). */
+export function clearAgentCommands(root: string) {
+  agentRuns.delete(root.replace(/[\\/]+$/, "").toLowerCase());
   agentListeners.forEach((l) => l());
 }
 

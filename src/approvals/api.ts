@@ -9,7 +9,7 @@ export type ApprovalSource =
   | { kind: "chat"; chatId: string | null; model: string | null }
   | { kind: "job"; jobId: string; taskId: string; agentId: string; role: string; provider: string; model: string };
 
-export type RequestKind = "command" | "file" | "plan" | "other";
+export type RequestKind = "command" | "file" | "plan" | "question" | "other";
 
 /** One permission request waiting for the owner. Mirrors `ApprovalRequest` in approvals/mod.rs. */
 export interface ApprovalRequest {
@@ -45,6 +45,8 @@ export type ApprovalAnswer =
   | { kind: "allowOnce" }
   | { kind: "allowAlways" }
   | { kind: "approvePlanAcceptEdits" }
+  /** The choices for an AskUserQuestion (T-089): each question's text to the chosen label(s) or own words. */
+  | { kind: "question"; answers: Record<string, string> }
   | { kind: "deny"; reason?: string | null };
 
 export const listApprovals = () => invoke<ApprovalRequest[]>("list_approvals");
@@ -56,3 +58,41 @@ export const onApprovalRequested = (handler: (r: ApprovalRequest) => void): Prom
 
 export const onApprovalResolved = (handler: (r: ApprovalResolved) => void): Promise<UnlistenFn> =>
   listen<ApprovalResolved>("approval-resolved", (e) => handler(e.payload));
+
+/** One question of an `AskUserQuestion` request, as Claude Code sends it in the tool input. */
+export interface AskedQuestion {
+  question: string;
+  header: string;
+  multiSelect: boolean;
+  options: { label: string; description: string }[];
+}
+
+/** The questions in a question request's input; anything malformed is left out. */
+export function askedQuestions(input: Record<string, unknown>): AskedQuestion[] {
+  const list = Array.isArray(input.questions) ? input.questions : [];
+  return list.flatMap((q): AskedQuestion[] => {
+    if (!q || typeof q !== "object" || typeof (q as { question?: unknown }).question !== "string") return [];
+    const o = q as { question: string; header?: unknown; multiSelect?: unknown; options?: unknown };
+    const options = (Array.isArray(o.options) ? o.options : []).flatMap((x) =>
+      x && typeof x === "object" && typeof (x as { label?: unknown }).label === "string"
+        ? [
+            {
+              label: (x as { label: string }).label,
+              description:
+                typeof (x as { description?: unknown }).description === "string"
+                  ? (x as { description: string }).description
+                  : "",
+            },
+          ]
+        : [],
+    );
+    return [
+      {
+        question: o.question,
+        header: typeof o.header === "string" ? o.header : "",
+        multiSelect: o.multiSelect === true,
+        options,
+      },
+    ];
+  });
+}

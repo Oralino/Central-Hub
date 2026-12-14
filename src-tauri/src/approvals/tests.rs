@@ -911,3 +911,126 @@ fn live_claude_cli_write_is_allowed_then_denied() {
     );
     approvals.shutdown();
 }
+
+fn question() -> Value {
+    json!({ "questions": [{
+        "question": "Which retry strategy?",
+        "header": "Retry",
+        "multiSelect": false,
+        "options": [
+            { "label": "Exponential backoff", "description": "Grows each time." },
+            { "label": "Fixed interval", "description": "Same wait each time." }
+        ]
+    }] })
+}
+
+#[test]
+fn a_question_is_answered_with_choices_in_the_tool_input() {
+    let (b, events) = broker();
+    let s = b.open_session(chat("c1"), cwd()).unwrap();
+    let (id, h) = ask(&b, &s.id, "AskUserQuestion", question());
+    let req = &b.pending()[0];
+    assert_eq!(req.kind, RequestKind::Question);
+    assert!(req.rule.is_none());
+    // Allowing it as it stands would give the agent no answer.
+    assert!(b.answer(&id, Answer::AllowOnce).is_err());
+    assert!(b.answer(&id, Answer::AllowAlways).is_err());
+    let mut answers = std::collections::BTreeMap::new();
+    answers.insert(
+        "Which retry strategy?".to_string(),
+        "Fixed interval".to_string(),
+    );
+    b.answer(&id, Answer::Question { answers }).unwrap();
+    match h.join().unwrap() {
+        Decision::Allow { updated_input } => {
+            assert_eq!(updated_input["questions"], question()["questions"]);
+            assert_eq!(
+                updated_input["answers"]["Which retry strategy?"],
+                "Fixed interval"
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(outcomes(&events), vec![Outcome::Allowed]);
+}
+
+#[test]
+fn skipping_a_question_tells_the_agent_and_choices_fit_only_questions() {
+    let (b, _events) = broker();
+    let s = b.open_session(chat("c1"), cwd()).unwrap();
+    let (id, h) = ask(&b, &s.id, "AskUserQuestion", question());
+    b.answer(&id, Answer::Deny { reason: None }).unwrap();
+    match h.join().unwrap() {
+        Decision::Deny { message } => assert!(message.contains("skipped"), "{message}"),
+        other => panic!("{other:?}"),
+    }
+    let (id, h) = ask(&b, &s.id, "Bash", bash("npm test"));
+    let answers = std::collections::BTreeMap::new();
+    assert!(b.answer(&id, Answer::Question { answers }).is_err());
+    b.answer(&id, Answer::Deny { reason: None }).unwrap();
+    let _ = h.join();
+}
+
+#[test]
+fn the_answer_the_page_sends_for_a_question_parses() {
+    // The exact JSON `answerApproval` sends from src/approvals/api.ts.
+    let a: Answer = serde_json::from_value(json!({
+        "kind": "question",
+        "answers": { "Which retry strategy?": "Fixed interval", "Anything else?": "No, thanks" }
+    }))
+    .unwrap();
+    match a {
+        Answer::Question { answers } => {
+            assert_eq!(answers.len(), 2);
+            assert_eq!(answers["Which retry strategy?"], "Fixed interval");
+        }
+        other => panic!("{other:?}"),
+    }
+    let skip: Answer = serde_json::from_value(json!({ "kind": "deny" })).unwrap();
+    assert!(matches!(skip, Answer::Deny { reason: None }));
+    assert!(serde_json::from_value::<Answer>(json!({ "kind": "question" })).is_err());
+}
+
+#[test]
+fn an_unanswered_question_times_out_and_tells_the_agent() {
+    let (b, events) = broker_with(Timeouts {
+        normal: Some(Duration::from_millis(100)),
+        plan: Some(Duration::from_millis(100)),
+    });
+    let s = b.open_session(chat("c1"), cwd()).unwrap();
+    match b.request(&s.id, "AskUserQuestion", question()).wait() {
+        Decision::Deny { message } => {
+            assert!(
+                message.contains("hasn't answered your question"),
+                "{message}"
+            );
+            assert!(message.contains("timed out"), "{message}");
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(b.pending().is_empty());
+    assert_eq!(outcomes(&events), vec![Outcome::TimedOut]);
+}
+
+#[test]
+fn a_questions_only_run_refuses_everything_but_questions() {
+    let (b, _events) = broker();
+    let s = b.open_session(chat("c1"), cwd()).unwrap();
+    b.set_questions_only(&s.id);
+    // A command is refused at once, with nothing waiting on the owner.
+    match b.request(&s.id, "Bash", bash("dir")).wait() {
+        Decision::Deny { message } => assert!(message.contains("permission mode")),
+        other => panic!("{other:?}"),
+    }
+    assert!(b.pending().is_empty());
+    // A question still becomes a card.
+    let (id, h) = ask(&b, &s.id, "AskUserQuestion", question());
+    assert_eq!(b.pending()[0].kind, RequestKind::Question);
+    let mut answers = std::collections::BTreeMap::new();
+    answers.insert(
+        "Which retry strategy?".to_string(),
+        "Fixed interval".to_string(),
+    );
+    b.answer(&id, Answer::Question { answers }).unwrap();
+    assert!(matches!(h.join().unwrap(), Decision::Allow { .. }));
+}

@@ -24,6 +24,7 @@ export function outsideFolder(r: ApprovalRequest): boolean {
 /** "Edit src/a.ts", "Bash npm test", "Plan approval". */
 export function shortAction(r: ApprovalRequest): string {
   if (r.kind === "plan") return "Plan approval";
+  if (r.kind === "question") return "Question";
   if (r.kind === "file") return `${r.toolName} ${relativePath(r.target, r.cwd)}`;
   return r.target ? `${r.toolName} ${r.target}` : r.toolName;
 }
@@ -31,6 +32,7 @@ export function shortAction(r: ApprovalRequest): string {
 /** What the request does, in words: "an edit", "a command", "a plan". */
 export function actionNoun(r: ApprovalRequest): string {
   if (r.kind === "plan") return "plan";
+  if (r.kind === "question") return "question";
   if (r.kind === "command") return "command";
   if (r.kind === "file") return r.toolName === "Write" ? "write" : "edit";
   return "request";
@@ -58,4 +60,20 @@ export function clock(ms: number): string {
 export function inputText(r: ApprovalRequest, key: string): string | null {
   const v = r.input[key];
   return typeof v === "string" ? v : null;
+}
+
+/**
+ * Whether a bare answer key (N, Y, A, S) may answer an approval now (T-089): nothing is being
+ * typed (a text box, a select, an editor, an input method), no other dialog is open unless this
+ * is that dialog, and focus is on the page itself or inside `scope` (the chat the card is in), so
+ * keys typed in the terminal, the side panel or Settings never answer it.
+ */
+export function answerKeyAllowed(e: KeyboardEvent, scope: Element | null, ownDialog = false): boolean {
+  if (e.defaultPrevented || e.isComposing) return false;
+  const el = document.activeElement;
+  if (el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement || el instanceof HTMLSelectElement)
+    return false;
+  if (el instanceof HTMLElement && el.isContentEditable) return false;
+  if (!ownDialog && document.querySelector('[aria-modal="true"]')) return false;
+  return !scope || el === document.body || el === null || scope.contains(el);
 }

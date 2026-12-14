@@ -20,6 +20,7 @@
   --text-tertiary: #52525b;
   --text-muted: #6b6b73;
   --primary: #0a0a0a;
+  --contrast-pole: #000000;
   --on-primary: #ffffff;
   --accent: #0b6bcb;
   --accent-tint: rgba(11, 107, 203, 0.1);
@@ -36,6 +37,12 @@
   --provider-strata: #be185d;
   --provider-codex: #52525b;
   --chart-input: #a1a1aa;
+  --chart-1: #2a8a80;
+  --chart-2: #6f5fd0;
+  --chart-3: #b9742f;
+  --chart-4: #c04e7c;
+  --chart-5: #6f8f2b;
+  --chart-6: #4d7ea8;
   --chart-grid: #ececee;
   --heat-0: #f4f4f5;
   --heat-1: #d9d9de;
@@ -67,6 +74,7 @@
   --text-tertiary: #a1a1a1;
   --text-muted: #808080;
   --primary: #ededed;
+  --contrast-pole: #ffffff;
   --on-primary: #000000;
   --accent: #3b9eff;
   --accent-tint: rgba(59, 158, 255, 0.12);
@@ -83,6 +91,12 @@
   --provider-strata: #db5d97;
   --provider-codex: #a1a1a1;
   --chart-input: #4a4a4a;
+  --chart-1: #4fb3a9;
+  --chart-2: #9b8cf0;
+  --chart-3: #e0a36a;
+  --chart-4: #e07aa0;
+  --chart-5: #a9c46a;
+  --chart-6: #7fa6c9;
   --chart-grid: #1f1f1f;
   --heat-0: #141414;
   --heat-1: #2a2a2a;
@@ -114,6 +128,7 @@
   --text-tertiary: #a6a39a;
   --text-muted: #9c9a92;
   --primary: #faf9f5;
+  --contrast-pole: #ffffff;
   --on-primary: #1f1e1d;
   --accent: #d97757;
   --accent-tint: rgba(217, 119, 87, 0.14);
@@ -130,6 +145,12 @@
   --provider-strata: #db5d97;
   --provider-codex: #a6a39a;
   --chart-input: #5b5a56;
+  --chart-1: #4fb3a9;
+  --chart-2: #9b8cf0;
+  --chart-3: #e0a36a;
+  --chart-4: #e07aa0;
+  --chart-5: #a9c46a;
+  --chart-6: #7fa6c9;
   --chart-grid: #353432;
   --heat-0: #2c2b29;
   --heat-1: #403f3c;
@@ -162,6 +183,7 @@
   --text-tertiary: rgba(255, 255, 255, 0.57);
   --text-muted: rgba(255, 255, 255, 0.45);
   --primary: #efefef;
+  --contrast-pole: #ffffff;
   --on-primary: #191919;
   --accent: #6aabf1;
   --accent-tint: rgba(37, 125, 224, 0.12);
@@ -178,6 +200,12 @@
   --provider-strata: #ee7fac;
   --provider-codex: #a1a1a1;
   --chart-input: #4a4a4a;
+  --chart-1: #4fb3a9;
+  --chart-2: #9b8cf0;
+  --chart-3: #e0a36a;
+  --chart-4: #e07aa0;
+  --chart-5: #a9c46a;
+  --chart-6: #7fa6c9;
   --chart-grid: #262626;
   --heat-0: #222222;
   --heat-1: #333333;
@@ -246,6 +274,12 @@
   --color-provider-strata: var(--provider-strata);
   --color-provider-codex: var(--provider-codex);
   --color-chart-input: var(--chart-input);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --color-chart-6: var(--chart-6);
   --color-chart-grid: var(--chart-grid);
   --color-heat-0: var(--heat-0);
   --color-heat-1: var(--heat-1);
@@ -266,9 +300,9 @@
   --shadow-overlay: var(--shadow-overlay);
   --shadow-focus: var(--shadow-focus);
   --shadow-live: var(--shadow-live);
-  --font-sans: "Geist Variable", Geist, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
-  --font-mono: "Geist Mono Variable", "Geist Mono", "Cascadia Mono", Consolas, monospace;
-  --font-voice: Newsreader, Georgia, serif;
+  --font-sans: var(--hub-ui-font, "Geist Variable", Geist, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif);
+  --font-mono: var(--hub-code-font, "Geist Mono Variable", "Geist Mono", "Cascadia Mono", Consolas, monospace);
+  --font-voice: var(--hub-voice-font, Newsreader, Georgia, serif);
 }
 
 /* Type styles from DESIGN.md v2 "Type". Components use these instead of one-off sizes. */
@@ -507,4 +541,174 @@ html[data-bg-panel] [data-area="panel"] .bg-surface-card {
   background-color: var(--bg);
   background-image: radial-gradient(var(--line-strong) 1px, transparent 1px);
   background-size: 20px 20px;
+}
+
+/* Mascots (T-081): twelve-frame pixel sprites played with steps(); the avatar is a round,
+ * provider-tinted frame the creature stands in (hat and hammer may leave it past the top).
+ * The circle is 36px (size-9); the sprite is centred in it. */
+@keyframes mascot-play {
+  to {
+    background-position-x: calc(var(--w) * -12px);
+  }
+}
+.mascot-sprite {
+  position: absolute;
+  left: 50%;
+  bottom: calc((36px - var(--h) * var(--s, 0.5) * 1px) / 2);
+  width: calc(var(--w) * 1px);
+  height: calc(var(--h) * 1px);
+  margin-left: calc(var(--w) * -0.5px);
+  background-size: calc(var(--w) * 12px) 100%;
+  background-repeat: no-repeat;
+  image-rendering: pixelated;
+  transform: scale(var(--s, 0.5));
+  transform-origin: 50% 100%;
+  animation: mascot-play 1.2s steps(12) infinite;
+}
+.mascot-avatar {
+  background: radial-gradient(
+    circle at 50% 82%,
+    color-mix(in srgb, var(--tint) 42%, transparent),
+    color-mix(in srgb, var(--tint) 10%, var(--surface-raised)) 72%
+  );
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tint) 38%, var(--line));
+}
+.mascot-top {
+  clip-path: inset(-40px -40px 46% -40px);
+}
+@media (prefers-reduced-motion: reduce) {
+  .mascot-sprite {
+    animation: none;
+  }
+}
+/* Side panel tabs (T-077): Chrome-style. The selected tab is lighter, has curved shoulders and
+ * flows into the row under it; the others are flat on the strip with a thin divider. */
+.sp-tab {
+  position: relative;
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  height: 38px;
+  margin-bottom: -1px;
+  padding: 0 6px 0 12px;
+  border-radius: 10px 10px 0 0;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+.sp-tab:not([data-on="true"]):not(:first-child) {
+  background-image: linear-gradient(var(--line-strong), var(--line-strong));
+  background-repeat: no-repeat;
+  background-position: left center;
+  background-size: 1px 16px;
+}
+.sp-tab:hover:not([data-on="true"]) {
+  background-color: color-mix(in srgb, var(--surface-raised) 70%, transparent);
+  background-image: none;
+  color: var(--text);
+}
+.sp-tab[data-on="true"] + .sp-tab,
+.sp-tab:hover + .sp-tab {
+  background-image: none;
+}
+.sp-tab[data-on="true"] {
+  z-index: 2;
+  background: var(--surface-raised);
+  color: var(--text);
+}
+.sp-tab[data-on="true"]::before,
+.sp-tab[data-on="true"]::after {
+  content: "";
+  position: absolute;
+  bottom: 0;
+  width: 10px;
+  height: 10px;
+  pointer-events: none;
+}
+.sp-tab[data-on="true"]::before {
+  left: -10px;
+  background: radial-gradient(circle at 0 0, transparent 9.5px, var(--surface-raised) 10px);
+}
+.sp-tab[data-on="true"]::after {
+  right: -10px;
+  background: radial-gradient(circle at 100% 0, transparent 9.5px, var(--surface-raised) 10px);
+}
+
+/* Slider (src/ui/Slider.tsx): a thin track filled to the value, a round thumb. */
+.ui-slider {
+  appearance: none;
+  background: transparent;
+  outline: none;
+}
+.ui-slider::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(to right, var(--text) var(--slider-fill), var(--line-strong) var(--slider-fill));
+}
+.ui-slider::-webkit-slider-thumb {
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  margin-top: -6px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--text);
+}
+.ui-slider:focus-visible::-webkit-slider-thumb {
+  box-shadow: var(--shadow-focus);
+}
+
+/* Chat text colour and brightness (Appearance > Text, T-089): inside the chat the text tokens are
+   derived from one colour, so every message, tool line and label follows. */
+html[data-chat-fg] .hub-chat-text {
+  color: var(--hub-chat-fg);
+  --text: var(--hub-chat-fg);
+  --text-secondary: var(--hub-chat-fg-2);
+  --text-tertiary: var(--hub-chat-fg-3);
+  --text-muted: var(--hub-chat-fg-4);
+}
+
+/* Reading settings (Settings > Appearance > Text, T-089). The page sets --hub-text-scale (size / 15),
+   --hub-leading, --hub-chat-width, and, only when the owner picked one, --hub-ui-font and
+   --hub-code-font on <html>. The chat column and the side panel scale together with `zoom`;
+   the chat column also takes the chat font. */
+
+.hub-chat-text {
+  zoom: var(--hub-text-scale, 1);
+  font-family: var(--hub-ui-font);
+  --hub-ui-font: var(
+    --hub-chat-font,
+    "Geist Variable",
+    Geist,
+    "Segoe UI Variable Text",
+    "Segoe UI",
+    system-ui,
+    sans-serif
+  );
+  --hub-voice-font: var(--hub-chat-font, Newsreader, Georgia, serif);
+}
+.hub-side-text {
+  zoom: var(--hub-text-scale, 1);
+}
+.hub-leading {
+  line-height: var(--hub-leading, 1.65);
+}
+.hub-chat-column {
+  max-width: var(--hub-chat-width, 760px);
+}
+
+/* Find in chat (T-089): the browser's custom highlights, so the chat's markup stays untouched. */
+::highlight(hub-find) {
+  background-color: var(--line-strong);
+  color: var(--text);
+}
+::highlight(hub-find-current) {
+  background-color: var(--text);
+  color: var(--bg);
+}
+
+/* While a file is dragged over the window, frames ignore the pointer so the drop reaches the page
+   (App.tsx cancels it there) instead of loading the file in place of the app. */
+html.hub-file-drag iframe {
+  pointer-events: none;
 }

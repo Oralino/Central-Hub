@@ -4,7 +4,7 @@
 import { DATA_BINARY as DATA_BIN, DATA_FILES } from "./devMockData";
 import { DOC_BINARY, DOC_FILES, onDocRead } from "./devMockDocs";
 import { WEB_FILES as WEB_ONLY } from "./devMockWeb";
-import type { CommitDetail, DiffResult, FileContent, GitLog, TerminalEvent, TreeListing } from "./api";
+import type { CommitDetail, DiffResult, FileContent, GitLog, TreeListing } from "./api";
 
 /** Sample files outside the sample repo's history: web (T-066) and data (T-068) artifacts. */
 const WEB_FILES: Record<string, string> = { ...WEB_ONLY, ...DATA_FILES, ...DOC_FILES };
@@ -361,58 +361,8 @@ export const commitDiff = (_root: string, sha: string): Promise<DiffResult> =>
 
 export const download = () => pause(true);
 export const openExternal = () => pause(undefined);
-
-const termListeners = new Set<(e: TerminalEvent) => void>();
-const timers = new Map<string, ReturnType<typeof setTimeout>[]>();
-let runSeq = 0;
-
-const CARGO_TEST = [
-  "   Compiling invoice-api v0.3.0 (C:\\Projects\\invoice-api)",
-  "    Finished `test` profile [unoptimized + debuginfo] target(s) in 4.12s",
-  "     Running unittests src/lib.rs (target\\debug\\deps\\invoice_api-3f1c)",
-  "",
-  "running 6 tests",
-  "test queue::retry::tests::push_then_next ... ok",
-  "test queue::retry::tests::gives_up_after_five ... ok",
-  "test queue::backoff::tests::doubles ... ok",
-  "test queue::backoff::tests::caps_at_max ... ok",
-  "test api::handlers::tests::rejects_empty_payload ... ok",
-  "test api::handlers::tests::enqueue_returns_id ... ok",
-  "",
-  "test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s",
-];
-
-export const terminalRun = (_root: string, command: string): Promise<string> => {
-  const runId = `mock-${++runSeq}`;
-  const lines = /cargo test/.test(command)
-    ? CARGO_TEST
-    : /git status/.test(command)
-      ? [
-          "On branch hub/task-t-05",
-          "Changes not staged for commit:",
-          "\tmodified:   src/queue/retry.rs",
-          "\tmodified:   src/api/handlers.rs",
-        ]
-      : [`${command.split(" ")[0]}: sample output`];
-  const emit = (e: TerminalEvent) => termListeners.forEach((l) => l(e));
-  const ts = lines.map((text, i) => setTimeout(() => emit({ kind: "line", runId, text }), 120 + i * 90));
-  ts.push(setTimeout(() => emit({ kind: "exit", runId, code: 0 }), 200 + lines.length * 90));
-  timers.set(runId, ts);
-  return pause(runId, 20);
-};
-
-export const terminalStop = (runId: string): Promise<void> => {
-  timers.get(runId)?.forEach(clearTimeout);
-  termListeners.forEach((l) => l({ kind: "stopped", runId }));
-  return pause(undefined);
-};
-
-export const onTerminal = (cb: (e: TerminalEvent) => void) => {
-  termListeners.add(cb);
-  return Promise.resolve(() => {
-    termListeners.delete(cb);
-  });
-};
+export const repoUrl = () => pause<string | null>("https://github.com/acme/invoice-api");
+export const openRepo = () => pause(undefined);
 
 export { previewPorts, sandboxUrl } from "./devMockWeb";
 // The browser is a native webview; the plain-browser preview has none, so these do nothing.

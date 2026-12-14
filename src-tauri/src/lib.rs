@@ -7,7 +7,9 @@ pub mod approvals;
 pub mod artifacts;
 pub mod browser;
 pub mod chats;
+pub mod claude_web;
 pub mod extensions;
+pub mod files;
 pub mod harness;
 mod memory;
 pub mod orchestrator;
@@ -15,6 +17,7 @@ pub mod providers;
 pub mod ram;
 pub mod store;
 pub mod system;
+pub mod terminal;
 mod tray;
 pub mod updater;
 pub mod usage;
@@ -38,6 +41,7 @@ pub fn run() {
                 std::thread::spawn(move || providers::claude_cli::probe_default_tools(exe));
             }
             app.manage(chats::runs::ChatRuns::default());
+            app.manage(chats::workspace_info::WorkspaceBaselines::default());
             app.manage(extensions::ExtensionsState::new(
                 roots.clone(),
                 data_dir.clone(),
@@ -45,12 +49,17 @@ pub fn run() {
             app.manage(store::StoreState::new(data_dir.clone()));
             app.manage(artifacts::preview::PreviewState::default());
             app.manage(artifacts::ArtifactsState::new(&data_dir));
-            app.manage(artifacts::terminal::TerminalState::default());
+            // Shells for terminal artifacts (T-076): none exist until the owner opens one.
+            app.manage(terminal::TerminalState::default());
             // Browser artifact and its MCP server for the chat agents (T-067).
             app.manage(browser::BrowserState::default());
+            // Claude's own Explore and Artifacts pages (T-088), kept out of BrowserState.
+            app.manage(claude_web::ClaudeWebState::default());
             if let Err(e) = browser::mcp::start(app.handle().clone(), &data_dir.join("runtime")) {
                 eprintln!("central-hub: browser tools unavailable: {e}");
             }
+            // Hidden pages are suspended, then discarded, so they stop costing memory (T-079).
+            browser::start_memory_rules(app.handle().clone());
             // "Ask every time" approvals (T-065): requests go to the UI as events; the
             // timeout is read from Settings for each request.
             let approvals = {
@@ -163,8 +172,22 @@ pub fn run() {
             artifacts::artifact_download,
             artifacts::artifact_download_bytes,
             artifacts::artifact_open_external,
-            artifacts::terminal::artifact_terminal_run,
-            artifacts::terminal::artifact_terminal_stop,
+            artifacts::repo::artifact_repo_url,
+            artifacts::repo::artifact_open_repo,
+            files::file_probe,
+            files::file_read_text,
+            files::file_serve,
+            files::file_archive_list,
+            files::file_doc_text,
+            files::file_sheet,
+            files::file_toml_json,
+            files::file_reveal,
+            terminal::terminal_open,
+            terminal::terminal_write,
+            terminal::terminal_resize,
+            terminal::terminal_close,
+            terminal::terminal_is_busy,
+            terminal::terminal_info,
             artifacts::preview::artifact_preview_ports,
             artifacts::preview::artifact_sandbox_url,
             browser::browser_open,
@@ -181,6 +204,14 @@ pub fn run() {
             artifacts::slides::artifact_read_deck,
             artifacts::slides::artifact_pptx_media,
             artifacts::slides::artifact_read_bytes,
+            claude_web::claude_web_open,
+            claude_web::claude_web_bounds,
+            claude_web::claude_web_go,
+            claude_web::claude_web_open_external,
+            claude_web::claude_web_close,
+            claude_web::data::claude_explore_read,
+            claude_web::data::claude_artifacts_read,
+            claude_web::data::claude_artifact_source,
             extensions::list_extensions,
             extensions::get_mcp_form,
             extensions::plan_change,
@@ -193,14 +224,26 @@ pub fn run() {
             chats::load_transcript,
             chats::copy_antigravity_chat,
             chats::list_archived_chats,
+            chats::search::search_chats,
             chats::archive_chat,
             chats::unarchive_chat,
             chats::preview_delete_chat,
             chats::delete_chat,
             chats::runs::send_chat_message,
+            chats::composer::list_composer_commands,
+            chats::composer::list_chat_files,
+            chats::composer::save_chat_attachment,
+            chats::composer::delete_chat_attachment,
             chats::runs::cancel_chat_run,
+            chats::workspace_info::get_chat_changes,
+            chats::workspace_info::get_chat_environment,
+            chats::runs::stop_background_task,
+            chats::task_output::read_background_output,
+            chats::runs::reconnect_mcp_server,
             chats::runs::start_chat,
             chats::runs::list_models,
+            chats::model_options::set_model_options,
+            chats::model_options::ollama_apply_keep_alive,
             chats::runs::get_chat_handoff,
             chats::runs::get_chat_context,
             chats::runs::refresh_chat_handoff,
@@ -225,6 +268,7 @@ pub fn run() {
             usage::check_claude_quota,
             providers::provider_statuses,
             system::system_memory,
+            system::list_system_fonts,
             system::model_memory_need,
             system::ollama_loaded,
             system::ollama_set_loaded,
@@ -251,9 +295,11 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while running tauri application")
         .run(|app, event| {
-            // Quitting denies every pending approval, so no CLI is left waiting (T-065).
+            // Quitting kills every terminal shell and what it started (T-076), and denies every
+            // pending approval, so no CLI is left waiting (T-065).
             if let tauri::RunEvent::Exit = event {
                 use tauri::Manager;
+                app.state::<terminal::TerminalState>().kill_all();
                 if let Some(a) = app.try_state::<approvals::Approvals>() {
                     a.shutdown();
                 }

@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="en" class="dark">
+<head>
+<meta charset="utf-8">
+<title>Central Hub: Explore and Claude artifacts in the sidebar (mockup, proposal)</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="../brand/tokens.css">
+<style>
+@font-face{font-family:"Geist Variable";src:url("../../../node_modules/@fontsource-variable/geist/files/geist-latin-wght-normal.woff2") format("woff2");font-weight:100 900}
+@font-face{font-family:"Geist Mono Variable";src:url("../../../node_modules/@fontsource-variable/geist-mono/files/geist-mono-latin-wght-normal.woff2") format("woff2");font-weight:100 900}
+:root{--font-sans:"Geist Variable",Geist,"Segoe UI",system-ui,sans-serif;--font-mono:"Geist Mono Variable","Cascadia Mono",Consolas,monospace;
+  --r-sheet:20px;--r-group:16px;--r-row:10px;--r-tile:8px}
+*{box-sizing:border-box;margin:0}
+body{background:#050505;color:var(--text);font:400 13px/20px var(--font-sans);-webkit-font-smoothing:antialiased;padding:20px 24px 60px}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+svg.i{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0}
+.mono{font-family:var(--font-mono)} .dim{color:var(--text-muted)}
+
+/* mockup chrome */
+.title{max-width:1280px;margin:0 auto 6px;font:600 15px var(--font-sans)}
+.sub{max-width:1280px;margin:0 auto 18px;color:var(--text-tertiary);font-size:12px}
+.cap{max-width:1280px;margin:26px auto 8px;display:flex;gap:10px;align-items:center;font-weight:500}
+.cap .n{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:999px;background:var(--surface-raised);font-size:11px}
+.tag{display:inline-flex;align-items:center;height:20px;padding:0 8px;border-radius:999px;font:500 11px var(--font-sans);background:var(--warning-tint);color:var(--warning)}
+.notes{max-width:1280px;margin:18px auto 0;display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.note{border:1px solid var(--line);border-radius:var(--r-group);padding:12px 14px;background:var(--surface-card);color:var(--text-secondary);font-size:12px;line-height:18px}
+.note b{display:block;color:var(--text);font-weight:500;margin-bottom:4px}
+
+/* app frame (window 1280 x ~640) */
+.app{position:relative;max-width:1280px;height:640px;margin:0 auto;display:grid;grid-template-columns:240px 1fr;background:var(--bg);border:1px solid var(--line);border-radius:14px;overflow:hidden}
+.side{display:flex;flex-direction:column;gap:1px;padding:14px 10px 10px;background:var(--surface-sunk);border-right:1px solid var(--line);color:var(--text-tertiary)}
+.logo{display:flex;align-items:center;justify-content:space-between;padding:0 6px 14px;color:var(--text);font:600 15px var(--font-sans)}
+.badge{font:500 10px var(--font-mono);padding:1px 6px;border-radius:999px;border:1px solid var(--line-strong);color:var(--text-muted)}
+.new{display:flex;align-items:center;gap:8px;height:32px;padding:0 10px;margin-bottom:12px;border:1px solid var(--line-strong);border-radius:var(--r-row);color:var(--text)}
+.new span{flex:1}
+.kbd{font:400 10px var(--font-mono);color:var(--text-muted)}
+.nav{display:flex;align-items:center;gap:10px;height:30px;padding:0 10px;border-radius:var(--r-row);color:var(--text-tertiary)}
+.nav.on{background:var(--surface-raised);color:var(--text)}
+.nav.fresh::after{content:"new";margin-left:auto;font:500 10px var(--font-mono);color:var(--accent)}
+.projects{flex:1;margin-top:12px;border-top:1px solid var(--line);padding-top:10px;color:var(--text-muted);font-size:12px}
+.projects div{padding:4px 10px}
+.set{border-top:1px solid var(--line);padding-top:8px}
+
+.main{display:flex;flex-direction:column;min-width:0}
+.tool{display:flex;align-items:center;gap:6px;height:44px;padding:0 12px;border-bottom:1px solid var(--line)}
+.ib{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:var(--r-tile);color:var(--text-secondary)}
+.ib.dis{color:var(--text-muted);opacity:.5}
+.chip{flex:1;display:flex;align-items:center;gap:8px;height:28px;padding:0 12px;margin:0 6px;border-radius:999px;background:var(--surface-sunk);border:1px solid var(--line);font:400 12px var(--font-mono);color:var(--text-secondary)}
+.btn{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 12px;border-radius:var(--r-row);border:1px solid var(--line-strong);font-size:12px;color:var(--text)}
+.btn.pri{background:var(--accent);border-color:var(--accent);color:var(--bg)}
+.notice{display:flex;align-items:center;gap:8px;padding:6px 14px;background:var(--warning-tint);color:var(--warning);font-size:12px}
+.body{position:relative;flex:1;overflow:hidden}
+
+/* stand-in for the live claude.ai page */
+.web{position:absolute;inset:0;background:var(--surface-card);padding:22px 28px;overflow:hidden}
+.web::before{content:"claude.ai (live page, drawn by Anthropic, stand-in)";position:absolute;right:12px;top:8px;font:400 10px var(--font-mono);color:var(--text-muted)}
+.web h3{font:500 22px/28px Georgia,serif;margin-bottom:12px}
+.tabs{display:flex;gap:6px;margin-bottom:16px}
+.tabs span{height:26px;padding:0 12px;display:inline-flex;align-items:center;border-radius:999px;color:var(--text-tertiary);border:1px solid var(--line)}
+.tabs span.on{background:var(--surface-raised);color:var(--text)}
+.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
+.card{height:128px;border:1px solid var(--line);border-radius:var(--r-group);padding:12px;background:var(--surface-sunk);display:flex;flex-direction:column;justify-content:flex-end;gap:2px}
+.card .th{flex:1;border-radius:var(--r-tile);background:var(--surface-raised);margin-bottom:8px}
+.card b{font-weight:500;font-size:12px}.card small{color:var(--text-muted);font-size:11px}
+
+/* hub-drawn sign-in card */
+.center{position:absolute;inset:0;display:flex;align-items:center;justify-content:center}
+.signin{width:420px;border:1px solid var(--line);border-radius:var(--r-group);background:var(--surface-card);padding:22px;display:flex;flex-direction:column;gap:12px}
+.signin h4{font:600 15px var(--font-sans)}
+.signin p{color:var(--text-tertiary);font-size:12px;line-height:18px}
+.row{display:flex;gap:8px}
+
+.ann{position:absolute;max-width:230px;border:1px dashed var(--accent);border-radius:var(--r-row);background:var(--accent-tint);padding:6px 10px;font-size:11px;line-height:16px;color:var(--text)}
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="globe" viewBox="0 0 24 24"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3z"/></symbol>
+    <symbol id="layers" viewBox="0 0 24 24"><path d="M12 3.5 20.5 8 12 12.5 3.5 8zM3.5 12.5 12 17l8.5-4.5"/></symbol>
+    <symbol id="jobs" viewBox="0 0 24 24"><path d="M3 12h3.5l2.5-6 4 12 2.5-6H21"/></symbol>
+    <symbol id="roster" viewBox="0 0 24 24"><path d="M9 11a3.2 3.2 0 1 0 0-6.4A3.2 3.2 0 0 0 9 11zM3.5 19.5c0-3 2.5-5.5 5.5-5.5s5.5 2.5 5.5 5.5M16 4.8a3.2 3.2 0 0 1 0 6M20.5 19.5c0-2.6-1.5-4.6-3.8-5.3"/></symbol>
+    <symbol id="ext" viewBox="0 0 24 24"><path d="M4 9V5h4a2 2 0 1 1 4 0h4v4a2 2 0 1 1 0 4v4h-4a2 2 0 1 0-4 0H4v-4a2 2 0 1 0 0-4z"/></symbol>
+    <symbol id="usage" viewBox="0 0 24 24"><path d="M4 19.5h16M6.5 16v-4M11 16V6M15.5 16v-7M20 16v-2.5"/></symbol>
+    <symbol id="back" viewBox="0 0 24 24"><path d="M19 12H5M11 6l-6 6 6 6"/></symbol>
+    <symbol id="fwd" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
+    <symbol id="reload" viewBox="0 0 24 24"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.5v4.5H15"/></symbol>
+    <symbol id="ext-link" viewBox="0 0 24 24"><path d="M14 4.5h5.5V10M19.5 4.5l-8.5 8.5M17.5 14v5.5h-13v-13H10"/></symbol>
+    <symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/></symbol>
+  </defs>
+</svg>
+
+<div class="title">Explore and Claude artifacts in the sidebar <span class="tag">proposal</span></div>
+<div class="sub">Two new items in the same nav group as Jobs, Roster, Extensions and Usage. Each opens Anthropic's real claude.ai page inside the hub (a native webview, like the browser artifact). Nothing here is the hub's own side-panel artifacts (changes, files, browsers).</div>
+
+<!-- ============ FRAME 1: Explore ============ -->
+<div class="cap"><span class="n">1</span> Explore selected (public gallery, no login needed to browse)</div>
+<div class="app">
+  <nav class="side">
+    <div class="logo">Central Hub <span class="badge">beta</span></div>
+    <div class="new"><svg class="i"><use href="#plus"/></svg><span>New chat</span><i class="kbd">ctrl n</i></div>
+    <div class="nav"><svg class="i"><use href="#jobs"/></svg>Jobs</div>
+    <div class="nav"><svg class="i"><use href="#roster"/></svg>Roster</div>
+    <div class="nav"><svg class="i"><use href="#ext"/></svg>Extensions</div>
+    <div class="nav"><svg class="i"><use href="#usage"/></svg>Usage</div>
+    <div class="nav on fresh"><svg class="i"><use href="#globe"/></svg>Explore</div>
+    <div class="nav fresh"><svg class="i"><use href="#layers"/></svg>Claude artifacts</div>
+    <div class="projects"><div>Projects</div><div>Central Hub</div><div>PowerTray</div></div>
+    <div class="nav set"><svg class="i"><use href="#settings"/></svg>Settings <i class="kbd" style="margin-left:auto">ctrl ,</i></div>
+  </nav>
+  <section class="main">
+    <div class="tool">
+      <span class="ib"><svg class="i"><use href="#back"/></svg></span>
+      <span class="ib dis"><svg class="i"><use href="#fwd"/></svg></span>
+      <span class="ib"><svg class="i"><use href="#reload"/></svg></span>
+      <div class="chip"><svg class="i"><use href="#globe"/></svg>claude.ai/explore</div>
+      <button class="btn"><svg class="i"><use href="#ext-link"/></svg>Open in browser</button>
+    </div>
+    <div class="notice">Anthropic doesn't verify these artifacts. Check one before you enter information or connect apps.</div>
+    <div class="body">
+      <div class="web">
+        <h3>Explore</h3>
+        <div class="tabs"><span class="on">Everyone</span><span>Your org</span></div>
+        <div class="grid">
+          <div class="card"><div class="th"></div><b>Budget tracker</b><small>Make your own</small></div>
+          <div class="card"><div class="th"></div><b>Flashcard quiz</b><small>Make your own</small></div>
+          <div class="card"><div class="th"></div><b>Pomodoro timer</b><small>Make your own</small></div>
+          <div class="card"><div class="th"></div><b>Recipe scaler</b><small>Make your own</small></div>
+          <div class="card"><div class="th"></div><b>Trip planner</b><small>Make your own</small></div>
+          <div class="card"><div class="th"></div><b>Habit streaks</b><small>Make your own</small></div>
+          <div class="card"><div class="th"></div><b>Color palette lab</b><small>Make your own</small></div>
+          <div class="card"><div class="th"></div><b>Markdown notes</b><small>Make your own</small></div>
+        </div>
+      </div>
+      <div class="ann" style="right:16px;bottom:16px">The gallery is Anthropic's live page in a native webview, not hub UI. "Make your own" needs a Claude sign-in.</div>
+    </div>
+  </section>
+</div>
+
+<!-- ============ FRAME 2: Claude artifacts, signed out ============ -->
+<div class="cap"><span class="n">2</span> Claude artifacts, not signed in (drawn by the hub, no webview yet)</div>
+<div class="app">
+  <nav class="side">
+    <div class="logo">Central Hub <span class="badge">beta</span></div>
+    <div class="new"><svg class="i"><use href="#plus"/></svg><span>New chat</span><i class="kbd">ctrl n</i></div>
+    <div class="nav"><svg class="i"><use href="#jobs"/></svg>Jobs</div>
+    <div class="nav"><svg class="i"><use href="#roster"/></svg>Roster</div>
+    <div class="nav"><svg class="i"><use href="#ext"/></svg>Extensions</div>
+    <div class="nav"><svg class="i"><use href="#usage"/></svg>Usage</div>
+    <div class="nav"><svg class="i"><use href="#globe"/></svg>Explore</div>
+    <div class="nav on"><svg class="i"><use href="#layers"/></svg>Claude artifacts</div>
+    <div class="projects"><div>Projects</div><div>Central Hub</div><div>PowerTray</div></div>
+    <div class="nav set"><svg class="i"><use href="#settings"/></svg>Settings <i class="kbd" style="margin-left:auto">ctrl ,</i></div>
+  </nav>
+  <section class="main">
+    <div class="tool">
+      <span class="ib dis"><svg class="i"><use href="#back"/></svg></span>
+      <span class="ib dis"><svg class="i"><use href="#fwd"/></svg></span>
+      <span class="ib dis"><svg class="i"><use href="#reload"/></svg></span>
+      <div class="chip"><svg class="i"><use href="#layers"/></svg>claude.ai/artifacts</div>
+      <button class="btn"><svg class="i"><use href="#ext-link"/></svg>Open in browser</button>
+    </div>
+    <div class="body">
+      <div class="center">
+        <div class="signin">
+          <h4>Sign in to Claude to see your artifacts</h4>
+          <p>Your artifacts and templates live in your Claude account. Sign in once here; the login stays inside the hub's web view and the hub never reads or stores it. Email-code sign-in works best in an embedded view.</p>
+          <div class="row"><button class="btn pri">Sign in with email</button><button class="btn"><svg class="i"><use href="#ext-link"/></svg>Open claude.ai in browser</button></div>
+        </div>
+      </div>
+      <div class="ann" style="right:16px;bottom:16px">Google sign-in may be refused in an embedded view. That is checked in the first spike before any build.</div>
+    </div>
+  </section>
+</div>
+
+<!-- ============ FRAME 3: Claude artifacts, signed in ============ -->
+<div class="cap"><span class="n">3</span> Claude artifacts, signed in (Anthropic's page: your artifacts and templates)</div>
+<div class="app">
+  <nav class="side">
+    <div class="logo">Central Hub <span class="badge">beta</span></div>
+    <div class="new"><svg class="i"><use href="#plus"/></svg><span>New chat</span><i class="kbd">ctrl n</i></div>
+    <div class="nav"><svg class="i"><use href="#jobs"/></svg>Jobs</div>
+    <div class="nav"><svg class="i"><use href="#roster"/></svg>Roster</div>
+    <div class="nav"><svg class="i"><use href="#ext"/></svg>Extensions</div>
+    <div class="nav"><svg class="i"><use href="#usage"/></svg>Usage</div>
+    <div class="nav"><svg class="i"><use href="#globe"/></svg>Explore</div>
+    <div class="nav on"><svg class="i"><use href="#layers"/></svg>Claude artifacts</div>
+    <div class="projects"><div>Projects</div><div>Central Hub</div><div>PowerTray</div></div>
+    <div class="nav set"><svg class="i"><use href="#settings"/></svg>Settings <i class="kbd" style="margin-left:auto">ctrl ,</i></div>
+  </nav>
+  <section class="main">
+    <div class="tool">
+      <span class="ib"><svg class="i"><use href="#back"/></svg></span>
+      <span class="ib dis"><svg class="i"><use href="#fwd"/></svg></span>
+      <span class="ib"><svg class="i"><use href="#reload"/></svg></span>
+      <div class="chip"><svg class="i"><use href="#layers"/></svg>claude.ai/artifacts</div>
+      <button class="btn"><svg class="i"><use href="#ext-link"/></svg>Open in browser</button>
+    </div>
+    <div class="body">
+      <div class="web">
+        <h3>Artifacts</h3>
+        <div class="tabs"><span class="on">Your artifacts</span><span>Templates</span></div>
+        <div class="grid">
+          <div class="card"><div class="th"></div><b>Invoice generator</b><small>Edited 2 days ago</small></div>
+          <div class="card"><div class="th"></div><b>Sprint board</b><small>Edited last week</small></div>
+          <div class="card"><div class="th"></div><b>Pitch deck</b><small>Slides, edited last week</small></div>
+          <div class="card"><div class="th"></div><b>Expense sheet</b><small>Sheets</small></div>
+        </div>
+      </div>
+      <div class="ann" style="right:16px;bottom:16px">Layout and templates are whatever Anthropic ships. The hub only hosts the page.</div>
+    </div>
+  </section>
+</div>
+
+<div class="notes">
+  <div class="note"><b>Placement</b>Both items sit in the existing nav group, after Usage, with the same NavItem style and a "new" marker. Icons from the existing set: globe (Explore), layers (Claude artifacts). The second label says "Claude" so nobody confuses it with the side-panel artifacts.</div>
+  <div class="note"><b>Safety</b>The web view is hidden from the hub-browser agent tools, so no agent can read or drive a signed-in Claude session. Navigation is limited to claude.ai and its content hosts; anything else opens in the system browser. The unverified-content notice is always shown on Explore.</div>
+  <div class="note"><b>Sign-in</b>The login lives in a persistent WebView2 profile in app data. The hub never sees cookies or tokens, and nothing goes into Credential Manager or config files. Open design question: Google sign-in may be blocked in embedded views.</div>
+</div>
+
+</body>
+</html>

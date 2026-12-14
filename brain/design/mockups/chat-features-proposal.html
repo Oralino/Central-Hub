@@ -1,0 +1,285 @@
+<!doctype html>
+<html lang="en" class="dark">
+<head>
+<meta charset="utf-8">
+<title>Central Hub: chat features (mockup, proposal)</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="../brand/tokens.css">
+<style>
+@font-face{font-family:"Geist Variable";src:url("../../../node_modules/@fontsource-variable/geist/files/geist-latin-wght-normal.woff2") format("woff2");font-weight:100 900}
+@font-face{font-family:"Geist Mono Variable";src:url("../../../node_modules/@fontsource-variable/geist-mono/files/geist-mono-latin-wght-normal.woff2") format("woff2");font-weight:100 900}
+:root{--font-sans:"Geist Variable",Geist,"Segoe UI",system-ui,sans-serif;--font-mono:"Geist Mono Variable","Cascadia Mono",Consolas,monospace;--r-sheet:20px;--r-group:16px;--r-row:10px}
+*{box-sizing:border-box;margin:0}
+body{background:#050505;color:var(--text);font:400 13px/20px var(--font-sans);-webkit-font-smoothing:antialiased;padding:16px 16px 60px}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+svg.i{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0}
+.mono{font-family:var(--font-mono)} .dim{color:var(--text-muted)}
+.bar{max-width:900px;margin:0 auto 12px;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.bar h1{font:600 15px var(--font-sans);width:100%;margin-bottom:4px}
+.bar button{height:28px;padding:0 12px;border-radius:999px;background:var(--surface-sunk);border:1px solid var(--line);color:var(--text-tertiary);font-size:12px}
+.bar button[aria-pressed=true]{background:var(--surface-raised);color:var(--text);box-shadow:inset 0 0 0 1px var(--line-strong)}
+.note{max-width:900px;margin:0 auto 12px;color:var(--text-secondary);font-size:12px;border:1px solid var(--line);background:var(--surface-card);border-radius:var(--r-group);padding:10px 14px}
+.note b{color:var(--text);font-weight:500}
+.scene{display:none}.scene.on{display:block}
+.app{position:relative;max-width:900px;height:640px;margin:0 auto;background:var(--bg);border:1px solid var(--line);border-radius:14px;overflow:hidden;display:flex;flex-direction:column}
+.head{height:48px;padding:0 18px;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between}
+.head h2{font:600 14px var(--font-sans)}
+.feed{flex:1;padding:18px 28px;display:flex;flex-direction:column;gap:12px;overflow:hidden}
+.u{align-self:flex-end;max-width:75%;background:var(--surface-raised);border:1px solid var(--line);border-radius:18px 18px 6px 18px;padding:9px 13px;font-size:14px}
+.a{font:400 15px/25px Georgia,serif;max-width:640px}
+.a mark{background:var(--warning-tint);color:var(--text);border-radius:3px;padding:0 1px}
+.a mark.cur{background:var(--warning);color:#000}
+.img{width:220px;height:130px;border-radius:12px;border:1px solid var(--line);background:linear-gradient(135deg,var(--surface-raised),var(--surface-sunk));display:flex;align-items:center;justify-content:center;color:var(--text-muted);font-size:12px}
+.comp{margin:0 28px 18px;background:var(--surface-card);border:1px solid var(--line-strong);border-radius:18px;padding:10px 12px;position:relative}
+.comp .row{display:flex;align-items:center;gap:8px}
+.comp .in{flex:1;color:var(--text);font-size:14px;min-height:24px;padding:2px 4px}
+.comp .in i{color:var(--text-muted);font-style:normal}
+.tools{display:flex;align-items:center;gap:6px;margin-top:8px}
+.ib{width:30px;height:30px;border-radius:999px;display:inline-flex;align-items:center;justify-content:center;color:var(--text-tertiary);border:1px solid transparent}
+.ib:hover{background:var(--surface-raised);color:var(--text)}
+.ib.live{color:var(--accent);background:var(--accent-tint)}
+.pill{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 11px;border-radius:999px;background:var(--surface-raised);color:var(--text-secondary);font-size:12px}
+.send{margin-left:auto;width:32px;height:32px;border-radius:999px;background:var(--text);color:var(--bg);display:inline-flex;align-items:center;justify-content:center}
+.chips{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px}
+.chip{display:inline-flex;align-items:center;gap:8px;height:34px;padding:0 6px 0 6px;border-radius:10px;background:var(--surface-raised);border:1px solid var(--line);font-size:12px;color:var(--text-secondary)}
+.chip .th{width:24px;height:24px;border-radius:6px;background:var(--surface-sunk);border:1px solid var(--line);display:flex;align-items:center;justify-content:center;color:var(--text-muted)}
+.chip .x{width:18px;height:18px;border-radius:999px;color:var(--text-muted);display:flex;align-items:center;justify-content:center}
+.menu{position:absolute;left:12px;bottom:calc(100% + 6px);width:420px;background:var(--surface-overlay);border:1px solid var(--line-strong);border-radius:14px;padding:6px;box-shadow:0 12px 40px rgba(0,0,0,.5)}
+.menu .h{font-size:11px;color:var(--text-muted);padding:6px 10px 4px}
+.mi{display:flex;align-items:center;gap:10px;height:34px;padding:0 10px;border-radius:9px;color:var(--text-secondary)}
+.mi.sel{background:var(--surface-raised);color:var(--text)}
+.mi b{font-weight:500;color:var(--text)} .mi span{color:var(--text-muted);font-size:12px;margin-left:auto}
+.draft{display:inline-flex;align-items:center;gap:6px;font-size:11px;color:var(--text-muted)}
+.find{position:absolute;top:56px;right:20px;display:flex;align-items:center;gap:6px;background:var(--surface-overlay);border:1px solid var(--line-strong);border-radius:12px;padding:6px 8px;box-shadow:0 8px 30px rgba(0,0,0,.45)}
+.find .q{width:170px;padding:0 6px;font-size:13px}
+.find .c{font:400 11px var(--font-mono);color:var(--text-muted)}
+.card{background:var(--surface-card);border:1px solid var(--line-strong);border-radius:16px;padding:14px;max-width:560px}
+.card h4{font:600 13px var(--font-sans);margin-bottom:2px}
+.card p{color:var(--text-muted);font-size:12px;margin-bottom:10px}
+.opt{display:flex;gap:10px;align-items:flex-start;padding:9px 12px;border-radius:11px;border:1px solid var(--line);margin-bottom:6px;background:var(--surface-sunk)}
+.opt.sel{border-color:var(--line-strong);background:var(--surface-raised)}
+.opt .r{width:14px;height:14px;border-radius:999px;border:1.5px solid var(--text-muted);margin-top:3px;flex-shrink:0}
+.opt.sel .r{border-color:var(--text);box-shadow:inset 0 0 0 3px var(--surface-raised);background:var(--text)}
+.opt b{font-weight:500;color:var(--text)} .opt small{display:block;color:var(--text-muted);font-size:12px}
+.btnp{height:30px;padding:0 14px;border-radius:999px;background:var(--text);color:var(--bg);font-weight:500;font-size:12px}
+.btng{height:30px;padding:0 14px;border-radius:999px;background:var(--surface-raised);color:var(--text-secondary);font-size:12px}
+.scrim{position:absolute;inset:0;background:rgba(0,0,0,.55);display:flex;justify-content:center;padding-top:70px}
+.pal{width:560px;height:max-content;background:var(--surface-overlay);border:1px solid var(--line-strong);border-radius:16px;box-shadow:0 20px 60px rgba(0,0,0,.6);overflow:hidden}
+.pal .s{padding:14px 16px;border-bottom:1px solid var(--line);display:flex;gap:10px;align-items:center;font-size:14px}
+.pal .g{font-size:11px;color:var(--text-muted);padding:10px 16px 4px}
+.pr{padding:8px 16px;display:flex;gap:10px;align-items:flex-start}
+.pr.sel{background:var(--surface-raised)}
+.pr b{font-weight:500} .pr small{display:block;color:var(--text-muted);font-size:12px}
+.pr mark{background:var(--warning-tint);color:var(--text);border-radius:3px}
+.sel-pop{position:absolute;display:flex;gap:2px;background:var(--surface-overlay);border:1px solid var(--line-strong);border-radius:10px;padding:3px;box-shadow:0 8px 24px rgba(0,0,0,.5)}
+.sel-pop button{height:26px;padding:0 10px;border-radius:7px;font-size:12px;color:var(--text-secondary);display:flex;gap:6px;align-items:center}
+.sel-pop button:hover{background:var(--surface-raised);color:var(--text)}
+.quote{border-left:2px solid var(--line-strong);padding:2px 0 2px 10px;color:var(--text-muted);font-size:13px;margin-bottom:6px}
+.mm{position:absolute;right:12px;bottom:calc(100% + 6px);width:340px;background:var(--surface-overlay);border:1px solid var(--line-strong);border-radius:14px;padding:6px;box-shadow:0 12px 40px rgba(0,0,0,.5)}
+.tabs{display:flex;gap:2px;padding:3px;background:var(--surface-sunk);border-radius:10px;margin:0 0 8px}
+.tabs button{flex:1;height:28px;border-radius:8px;font-size:12px;color:var(--text-tertiary)}
+.tabs button.on{background:var(--surface-raised);color:var(--text)}
+.mm .mi{height:auto;padding:8px 10px;align-items:flex-start}
+.mm .mi small{display:block;color:var(--text-muted);font-size:12px;font-weight:400}
+.eff{display:flex;gap:4px;padding:6px 10px 8px}
+.eff span{white-space:nowrap;height:24px;padding:0 10px;border-radius:999px;background:var(--surface-sunk);font-size:11px;display:flex;align-items:center;color:var(--text-tertiary)}
+.eff span.on{background:var(--surface-raised);color:var(--text);box-shadow:inset 0 0 0 1px var(--line-strong)}
+.rings{display:flex;gap:14px}
+.rg{display:flex;align-items:center;gap:10px}
+.rg svg{width:34px;height:34px;transform:rotate(-90deg)}
+.rg b{display:block;font-weight:500}.rg small{display:block;color:var(--text-muted);font-size:11px}
+.tg{margin-left:auto;width:30px;height:18px;border-radius:999px;background:var(--line-strong);position:relative}.tg:after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:999px;background:var(--text-muted)}.tg.on{background:var(--text)}.tg.on:after{left:14px;background:var(--bg)}
+.spacer{flex:1}.tools .send{margin-left:0}
+.dials{display:inline-flex;gap:3px;align-items:center;height:30px;padding:0 6px;border-radius:999px;position:relative}
+.dials:hover{background:var(--surface-raised)}
+.dials{width:30px;padding:0;justify-content:center}.dials svg{width:18px;height:18px;transform:rotate(-90deg)}
+.pop{position:absolute;right:12px;bottom:calc(100% + 6px);width:330px;background:var(--surface-overlay);border:1px solid var(--line-strong);border-radius:14px;padding:14px;box-shadow:0 12px 40px rgba(0,0,0,.5)}
+.pop h5{font:600 12px var(--font-sans);margin-bottom:10px}
+.ul{display:flex;align-items:center;gap:10px;margin-bottom:12px}
+.ul svg{width:34px;height:34px;transform:rotate(-90deg)}
+.ul b{font-weight:500;display:block}.ul small{display:block;color:var(--text-muted);font-size:11px}
+.ul .pct{margin-left:auto;font:500 13px var(--font-mono)}
+.numbox{width:88px;height:24px;border-radius:8px;background:var(--surface-sunk);border:1px solid var(--line);padding:0 8px;font:12px var(--font-mono);color:var(--text);display:inline-flex;align-items:center;justify-content:space-between}
+.br{margin-bottom:12px}.brh{display:flex;justify-content:space-between;font-size:13px}.brh b{font-weight:500}.brh span{color:var(--text-muted);font-size:11px}.bar2{height:4px;border-radius:2px;background:var(--line-strong);margin:6px 0 4px;overflow:hidden}.bar2 i{display:block;height:100%;background:var(--text-muted)}.br small{color:var(--text-muted);font-size:11px}
+.gh{display:flex;align-items:baseline;gap:8px;padding:10px 10px 4px;font-size:12px;color:var(--text)}.gh span{font-weight:600}.gh small{color:var(--text-muted);font-size:11px}.gh .lk{margin-left:auto;font-size:11px;color:var(--text-secondary);text-decoration:underline}
+.lk{color:var(--text-secondary)}
+.banner{margin:0 28px 10px;display:flex;align-items:center;gap:10px;padding:10px 14px;border-radius:14px;background:var(--warning-tint);color:var(--text);font-size:12px}
+.banner .btng{margin-left:auto}
+</style>
+</head>
+<body>
+<div class="bar">
+  <h1>Chat features for Central Hub <span class="dim" style="font-weight:400">(mockup, nothing is built yet)</span></h1>
+  <button data-s="a" aria-pressed="true">1 Attachments</button>
+  <button data-s="b" aria-pressed="false">2 Slash commands</button>
+  <button data-s="c" aria-pressed="false">3 @ mentions</button>
+  <button data-s="d" aria-pressed="false">4 Draft + voice</button>
+  <button data-s="e" aria-pressed="false">5 Find in chat</button>
+  <button data-s="f" aria-pressed="false">6 Question card</button>
+  <button data-s="g" aria-pressed="false">7 Chat search</button>
+  <button data-s="h" aria-pressed="false">8 Quote + viewer</button>
+  <button data-s="i" aria-pressed="false">9 Model menu: Claude</button>
+  <button data-s="k" aria-pressed="false">9b Model menu: Local</button>
+  <button data-s="j" aria-pressed="false">10 Usage dials</button>
+</div>
+
+<!-- 1 -->
+<div class="scene on" id="s-a">
+<div class="note"><b>Attachments.</b> Paste, drag in or use the paperclip. Each file is a chip you can remove. Images are shrunk before sending. Dropping a file over the box shows a dashed target.</div>
+<div class="app"><div class="head"><h2>invoice-api · fix the webhook</h2><span class="dim mono">C:\Projects\invoice-api</span></div>
+<div class="feed"><div class="u">Why does this checkout screen overflow on mobile?</div></div>
+<div class="comp">
+ <div class="chips">
+  <span class="chip"><span class="th"><svg class="i" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="2"/><circle cx="9" cy="10" r="1.5"/><path d="M5 17l5-5 4 4 2-2 3 3"/></svg></span>checkout-mobile.png <span class="dim">· 212 KB (shrunk from 3.1 MB)</span><span class="x"><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></span></span>
+  <span class="chip"><span class="th"><svg class="i" viewBox="0 0 24 24"><path d="M7 3h7l4 4v14H7z"/></svg></span>webhooks.ts <span class="dim">· 4 KB</span><span class="x"><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></span></span>
+ </div>
+ <div class="row"><div class="in"><i>Reply in this Claude Code chat</i></div></div>
+ <div class="tools"><button class="ib live"><svg class="i" viewBox="0 0 24 24"><path d="M20 11l-8.5 8.5a5 5 0 01-7-7L13 4a3.3 3.3 0 014.7 4.7L9.5 17a1.7 1.7 0 01-2.4-2.4L14 8"/></svg></button><span class="pill">Ask before edits</span><span class="spacer"></span><span class="pill">Sonnet 5.5 · Medium ▾</span><button class="dials" title="Usage"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="none" stroke="var(--line-strong)" stroke-width="3"/><circle cx="12" cy="12" r="10" fill="none" stroke="var(--text)" stroke-width="3" stroke-dasharray="44.6 62.8" stroke-linecap="round"/><circle cx="12" cy="12" r="5.2" fill="none" stroke="var(--line-strong)" stroke-width="3"/><circle cx="12" cy="12" r="5.2" fill="none" stroke="var(--text-secondary)" stroke-width="3" stroke-dasharray="9.8 32.7" stroke-linecap="round"/></svg></button><button class="send"><svg class="i" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button></div>
+</div></div></div>
+
+<!-- 2 -->
+<div class="scene" id="s-b">
+<div class="note"><b>Slash commands.</b> Type <span class="mono">/</span> to list Hub actions and your Claude Code skills and commands. Arrow keys and Enter pick one.</div>
+<div class="app"><div class="head"><h2>invoice-api · fix the webhook</h2><span class="dim mono">C:\Projects\invoice-api</span></div>
+<div class="feed"></div>
+<div class="comp">
+ <div class="menu"><div class="h">Hub</div>
+  <div class="mi sel"><b>/compact</b> <span>Shrink this chat's context</span></div>
+  <div class="mi"><b>/handoff</b> <span>Carry this chat into a new one</span></div>
+  <div class="h">Your skills</div>
+  <div class="mi"><b>/review</b> <span>skill · Review the current diff</span></div>
+  <div class="mi"><b>/security-review</b> <span>skill</span></div>
+  <div class="mi"><b>/deploy</b> <span>command · project</span></div></div>
+ <div class="row"><div class="in">/re<i>|</i></div></div>
+ <div class="tools"><button class="ib"><svg class="i" viewBox="0 0 24 24"><path d="M20 11l-8.5 8.5a5 5 0 01-7-7L13 4a3.3 3.3 0 014.7 4.7L9.5 17a1.7 1.7 0 01-2.4-2.4L14 8"/></svg></button><span class="spacer"></span><span class="pill">Sonnet 5.5 · Medium ▾</span><button class="dials" title="Usage"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="none" stroke="var(--line-strong)" stroke-width="3"/><circle cx="12" cy="12" r="10" fill="none" stroke="var(--text)" stroke-width="3" stroke-dasharray="44.6 62.8" stroke-linecap="round"/><circle cx="12" cy="12" r="5.2" fill="none" stroke="var(--line-strong)" stroke-width="3"/><circle cx="12" cy="12" r="5.2" fill="none" stroke="var(--text-secondary)" stroke-width="3" stroke-dasharray="9.8 32.7" stroke-linecap="round"/></svg></button><button class="send"><svg class="i" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button></div>
+</div></div></div>
+
+<!-- 3 -->
+<div class="scene" id="s-c">
+<div class="note"><b>@ mentions.</b> Type <span class="mono">@</span> to pick a file from the chat's folder. It is inserted as a path the agent reads.</div>
+<div class="app"><div class="head"><h2>invoice-api · fix the webhook</h2><span class="dim mono">C:\Projects\invoice-api</span></div>
+<div class="feed"></div>
+<div class="comp">
+ <div class="menu"><div class="h">Files in this project</div>
+  <div class="mi sel"><svg class="i" viewBox="0 0 24 24"><path d="M7 3h7l4 4v14H7z"/></svg><b>src/billing/webhooks.ts</b></div>
+  <div class="mi"><svg class="i" viewBox="0 0 24 24"><path d="M7 3h7l4 4v14H7z"/></svg><b>src/billing/webhooks.test.ts</b></div>
+  <div class="mi"><svg class="i" viewBox="0 0 24 24"><path d="M7 3h7l4 4v14H7z"/></svg><b>src/api/routes.ts</b><span>2 days ago</span></div></div>
+ <div class="row"><div class="in">Check the signature code in @web<i>|</i></div></div>
+ <div class="tools"><button class="ib"><svg class="i" viewBox="0 0 24 24"><path d="M20 11l-8.5 8.5a5 5 0 01-7-7L13 4a3.3 3.3 0 014.7 4.7L9.5 17a1.7 1.7 0 01-2.4-2.4L14 8"/></svg></button><span class="spacer"></span><span class="pill">Sonnet 5.5 · Medium ▾</span><button class="dials" title="Usage"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="none" stroke="var(--line-strong)" stroke-width="3"/><circle cx="12" cy="12" r="10" fill="none" stroke="var(--text)" stroke-width="3" stroke-dasharray="44.6 62.8" stroke-linecap="round"/><circle cx="12" cy="12" r="5.2" fill="none" stroke="var(--line-strong)" stroke-width="3"/><circle cx="12" cy="12" r="5.2" fill="none" stroke="var(--text-secondary)" stroke-width="3" stroke-dasharray="9.8 32.7" stroke-linecap="round"/></svg></button><button class="send"><svg class="i" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button></div>
+</div></div></div>
+
+<!-- 4 -->
+<div class="scene" id="s-d">
+<div class="note"><b>Draft and voice.</b> What you typed stays in the box when you switch chats ("Draft saved"). The mic dictates into the box; the accent colour shows while it is listening.</div>
+<div class="app"><div class="head"><h2>invoice-api · fix the webhook</h2><span class="draft"><svg class="i" viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></svg>Draft saved</span></div>
+<div class="feed"></div>
+<div class="comp">
+ <div class="row"><div class="in">Then add a retry with backoff for failed deliveries, and a test that<i>…listening</i></div></div>
+ <div class="tools"><button class="ib"><svg class="i" viewBox="0 0 24 24"><path d="M20 11l-8.5 8.5a5 5 0 01-7-7L13 4a3.3 3.3 0 014.7 4.7L9.5 17a1.7 1.7 0 01-2.4-2.4L14 8"/></svg></button><button class="ib live" title="Listening"><svg class="i" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/></svg></button><span class="spacer"></span><span class="pill">Sonnet 5.5 · Medium ▾</span><button class="dials" title="Usage"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="none" stroke="var(--line-strong)" stroke-width="3"/><circle cx="12" cy="12" r="10" fill="none" stroke="var(--text)" stroke-width="3" stroke-dasharray="44.6 62.8" stroke-linecap="round"/><circle cx="12" cy="12" r="5.2" fill="none" stroke="var(--line-strong)" stroke-width="3"/><circle cx="12" cy="12" r="5.2" fill="none" stroke="var(--text-secondary)" stroke-width="3" stroke-dasharray="9.8 32.7" stroke-linecap="round"/></svg></button><button class="send"><svg class="i" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button></div>
+</div></div></div>
+
+<!-- 5 -->
+<div class="scene" id="s-e">
+<div class="note"><b>Find in chat.</b> Ctrl+F opens a small bar at the top right of the chat. Matches are highlighted and the current one is stronger.</div>
+<div class="app"><div class="head"><h2>invoice-api · fix the webhook</h2></div>
+<div class="find"><svg class="i" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4-4"/></svg><span class="q">signature</span><span class="c">2 of 5</span><button class="ib" style="width:24px;height:24px"><svg class="i" viewBox="0 0 24 24"><path d="M6 14l6-6 6 6"/></svg></button><button class="ib" style="width:24px;height:24px"><svg class="i" viewBox="0 0 24 24"><path d="M6 10l6 6 6-6"/></svg></button><button class="ib" style="width:24px;height:24px"><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+<div class="feed"><div class="u">Why do some webhooks fail?</div>
+<div class="a">The <mark>signature</mark> check compares against the parsed body, but Stripe signs the raw bytes. Reading the raw body first fixes the <mark class="cur">signature</mark> mismatch. I also made the <mark>signature</mark> comparison constant-time.</div></div>
+<div class="comp"><div class="row"><div class="in"><i>Reply in this Claude Code chat</i></div></div><div class="tools"><span class="spacer"></span><span class="pill">Sonnet 5.5 · Medium ▾</span><button class="dials" title="Usage"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="none" stroke="var(--line-strong)" stroke-width="3"/><circle cx="12" cy="12" r="10" fill="none" stroke="var(--text)" stroke-width="3" stroke-dasharray="44.6 62.8" stroke-linecap="round"/><circle cx="12" cy="12" r="5.2" fill="none" stroke="var(--line-strong)" stroke-width="3"/><circle cx="12" cy="12" r="5.2" fill="none" stroke="var(--text-secondary)" stroke-width="3" stroke-dasharray="9.8 32.7" stroke-linecap="round"/></svg></button><button class="send"><svg class="i" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button></div></div></div></div>
+
+<!-- 6 -->
+<div class="scene" id="s-f">
+<div class="note"><b>Question card.</b> When the agent asks you something with options, you get a card, not a wall of text. Pick, add your own words, and the run continues.</div>
+<div class="app"><div class="head"><h2>invoice-api · fix the webhook</h2></div>
+<div class="feed"><div class="u">Add retries for failed webhooks.</div>
+<div class="card"><h4>How should failed deliveries be retried?</h4><p>Pick one, or write your own answer.</p>
+ <div class="opt sel"><span class="r"></span><div><b>Exponential backoff</b><small>5 tries over about 1 hour. Recommended.</small></div></div>
+ <div class="opt"><span class="r"></span><div><b>Fixed interval</b><small>Every 5 minutes until it works.</small></div></div>
+ <div class="opt"><span class="r"></span><div><b>Other</b><small>Type your own answer…</small></div></div>
+ <div style="display:flex;gap:8px;margin-top:10px"><button class="btnp">Answer</button><button class="btng">Skip</button></div></div></div>
+<div class="comp"><div class="row"><div class="in"><i>Waiting for your answer…</i></div></div><div class="tools"></div></div></div></div>
+
+<!-- 7 -->
+<div class="scene" id="s-g">
+<div class="note"><b>Chat search.</b> Ctrl+K searches chat titles and message text across every project, and opens the one you pick.</div>
+<div class="app"><div class="head"><h2>invoice-api · fix the webhook</h2></div><div class="feed"></div>
+<div class="scrim"><div class="pal"><div class="s"><svg class="i" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4-4"/></svg>stripe signature</div>
+ <div class="g">Chats</div>
+ <div class="pr sel"><div><b>Fix the webhook</b><small>invoice-api · …compares the <mark>Stripe signature</mark> against the parsed body…</small></div></div>
+ <div class="pr"><div><b>Payments rewrite</b><small>acme-shop · …verify the <mark>Stripe signature</mark> before queueing…</small></div></div>
+ <div class="g">Titles</div>
+ <div class="pr"><div><b>Stripe test keys</b><small>acme-shop · 3 days ago</small></div></div>
+ <div style="height:8px"></div></div></div></div></div>
+
+<!-- 8 -->
+<div class="scene" id="s-h">
+<div class="note"><b>Quote and image viewer.</b> Select text in a reply and a small bar appears: Quote puts it in the box as a "&gt;" quote. Clicking a picture opens it large; Esc closes it.</div>
+<div class="app"><div class="head"><h2>invoice-api · fix the webhook</h2></div>
+<div class="feed"><div class="a">The <span style="background:var(--accent-tint)">signature check compares against the parsed body</span>, but Stripe signs the raw bytes.</div>
+<div class="sel-pop" style="top:96px;left:150px"><button>Quote</button><button>Copy</button></div>
+<div class="img" style="margin-top:36px">screenshot.png (click to enlarge)</div></div>
+<div class="comp"><div class="quote">signature check compares against the parsed body</div><div class="row"><div class="in"><i>Why is that wrong?</i></div></div><div class="tools"><span class="spacer"></span><span class="pill">Sonnet 5.5 · Medium ▾</span><button class="dials" title="Usage"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="none" stroke="var(--line-strong)" stroke-width="3"/><circle cx="12" cy="12" r="10" fill="none" stroke="var(--text)" stroke-width="3" stroke-dasharray="44.6 62.8" stroke-linecap="round"/><circle cx="12" cy="12" r="5.2" fill="none" stroke="var(--line-strong)" stroke-width="3"/><circle cx="12" cy="12" r="5.2" fill="none" stroke="var(--text-secondary)" stroke-width="3" stroke-dasharray="9.8 32.7" stroke-linecap="round"/></svg></button><button class="send"><svg class="i" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button></div></div></div></div>
+
+<!-- 9 -->
+<div class="scene" id="s-i">
+<div class="note"><b>Model menu, Claude tab.</b> Every Claude model Central Hub knows (Fable 5.2, Opus 5.5, Sonnet 5.5, Haiku 5.5) plus Opus Plan, with one line on what each is for. Below them: Fast mode and effort. The 1M context and Thinking controls are left out: the window is already 1M, and effort covers thinking. The option list follows Claude desktop as far as I know it; I have not been able to open Claude desktop to compare, so please check it against yours.</div>
+<div class="app" style="height:860px"><div class="head"><h2>invoice-api · fix the webhook</h2></div><div class="feed"></div>
+<div class="comp"><div class="mm" style="width:380px;bottom:calc(100% + 6px)"><div class="tabs"><button class="on">Claude</button><button>Local</button></div>
+ <div class="mi"><div><b>Fable 5.2</b><small>Most capable. Deep research and the hardest problems.</small></div></div>
+ <div class="mi"><div><b>Opus 5.5</b><small>Hard problems and big refactors.</small></div></div>
+ <div class="mi sel"><div><b>Sonnet 5.5</b><small>Everyday work. Fast and capable.</small></div><span>✓</span></div>
+ <div class="mi"><div><b>Haiku 5.5</b><small>Quick and cheap. Simple jobs.</small></div></div>
+ <div class="mi"><div><b>Opus Plan</b><small>Opus plans, Sonnet writes the code.</small></div></div>
+ <div class="h" style="padding:6px 10px 0;color:var(--text-muted);font-size:11px">Options for Sonnet 5.5</div>
+ <div class="mi" style="height:34px;align-items:center"><div><b>Fast mode</b> <small style="display:inline">· faster output, higher cost</small></div><span class="tg"></span></div>
+ <div class="h" style="padding:6px 10px 0;color:var(--text-muted);font-size:11px">Effort</div><div class="eff"><span>Low</span><span class="on">Medium</span><span>High</span><span>Extra high</span><span>Max</span></div>
+ <div class="mi" style="height:30px;align-items:center;color:var(--text-muted)">More models (older versions) <span>›</span></div></div>
+ <div class="row"><div class="in"><i>Reply in this Claude Code chat</i></div></div>
+ <div class="tools"><span class="spacer"></span><span class="pill">Sonnet 5.5 · Medium ▾</span><button class="dials" title="Usage"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="none" stroke="var(--line-strong)" stroke-width="3"/><circle cx="12" cy="12" r="10" fill="none" stroke="var(--text)" stroke-width="3" stroke-dasharray="44.6 62.8" stroke-linecap="round"/><circle cx="12" cy="12" r="5.2" fill="none" stroke="var(--line-strong)" stroke-width="3"/><circle cx="12" cy="12" r="5.2" fill="none" stroke="var(--text-secondary)" stroke-width="3" stroke-dasharray="9.8 32.7" stroke-linecap="round"/></svg></button><button class="send"><svg class="i" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button></div></div></div></div>
+
+<!-- 9b -->
+<div class="scene" id="s-k">
+<div class="note"><b>Model menu, Local tab.</b> Each provider is one row with the number of models. Hover or press a row and its models open in a sub menu to its right (the main menu sits a little to the left to make room) (Ollama is open here). The options for the chosen model stay pinned at the bottom of the main menu. Providers that are off show why and a button, and open nothing.</div>
+<div class="app" style="height:820px"><div class="head"><h2>invoice-api · fix the webhook</h2></div><div class="feed"></div>
+<div class="comp"><div class="mm" style="width:430px;right:310px;bottom:calc(100% + 6px)"><div class="tabs"><button>Claude</button><button class="on">Local</button></div>
+ <div class="mi" style="height:32px;align-items:center;background:var(--surface-sunk);margin-bottom:4px"><svg class="i" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4-4"/></svg><span class="dim">Search all models</span></div>
+ <div class="mi sel" style="height:auto;padding:8px 10px;align-items:center"><div><b>Ollama</b><small>running · free, on this PC</small></div><span>4 models ›</span></div>
+ <div class="mi" style="height:auto;padding:8px 10px;align-items:center"><div><b>FreeLLM</b><small>free · hosted</small></div><span>2 models ›</span></div>
+ <div class="mi" style="height:auto;padding:8px 10px;align-items:center"><div><b>Anthropic API</b><small>per token · key saved</small></div><span>3 models ›</span></div>
+ <div class="mi" style="height:auto;padding:8px 10px;align-items:center;color:var(--text-muted)"><div><b style="color:var(--text-secondary)">OpenAI API</b><small>no key saved</small></div><a class="lk" style="margin-left:auto;font-size:11px;text-decoration:underline">Add key</a></div>
+ <div class="mi" style="height:auto;padding:8px 10px;align-items:center;color:var(--text-muted)"><div><b style="color:var(--text-secondary)">Strata</b><small>not running</small></div><a class="lk" style="margin-left:auto;font-size:11px;text-decoration:underline">Start</a></div>
+  <div class="mm sub" style="width:290px;left:calc(100% + 8px);right:auto;top:96px;bottom:auto"><div class="h" style="padding:6px 10px 4px;color:var(--text-muted);font-size:11px">Ollama · 4 models</div>
+  <div class="mi"><div><b>qwen3-coder:30b</b><small>18 GB · tools · 32k</small></div></div>
+  <div class="mi sel"><div><b>qwen2.5vl:7b</b><small>6 GB · tools · vision</small></div><span>✓</span></div>
+  <div class="mi"><div><b>gpt-oss:20b</b><small>13 GB · tools · thinking levels</small></div></div>
+  <div class="mi"><div><b>llama3.2:3b</b><small>2 GB · text only</small></div></div></div>
+ <div style="border-top:1px solid var(--line);margin-top:6px;padding-top:2px">
+ <div class="h" style="padding:6px 10px 0;color:var(--text-muted);font-size:11px">Options for qwen2.5vl:7b · Ollama</div>
+ <div class="mi" style="height:32px;align-items:center"><b>Runs as</b><span class="eff" style="padding:0;margin-left:auto"><span class="on">Claude Code tools</span><span>Text only</span></span></div>
+ <div class="mi" style="height:32px;align-items:center"><b>Context window</b><span class="eff" style="padding:0;margin-left:auto"><span class="on">64k</span><span>128k</span><span>256k</span><span class="numbox" style="width:70px">custom</span></span></div>
+ <div class="mi" style="height:32px;align-items:center"><b style="white-space:nowrap">Free memory when idle</b><span class="eff" style="padding:0;margin-left:auto"><span>5 min</span><span class="on">30 min</span><span>1 hour</span><span>Never</span></span></div></div></div>
+ <div class="row"><div class="in"><i>Reply in this Claude Code chat</i></div></div>
+ <div class="tools"><button class="ib"><svg class="i" viewBox="0 0 24 24"><path d="M20 11l-8.5 8.5a5 5 0 01-7-7L13 4a3.3 3.3 0 014.7 4.7L9.5 17a1.7 1.7 0 01-2.4-2.4L14 8"/></svg></button><span class="spacer"></span><span class="pill">qwen2.5vl:7b · Ollama ▾</span><button class="dials" title="Usage"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="none" stroke="var(--line-strong)" stroke-width="3"/><circle cx="12" cy="12" r="10" fill="none" stroke="var(--text)" stroke-width="3" stroke-dasharray="44.6 62.8" stroke-linecap="round"/><circle cx="12" cy="12" r="5.2" fill="none" stroke="var(--line-strong)" stroke-width="3"/><circle cx="12" cy="12" r="5.2" fill="none" stroke="var(--text-secondary)" stroke-width="3" stroke-dasharray="9.8 32.7" stroke-linecap="round"/></svg></button><button class="send"><svg class="i" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button></div></div></div></div>
+
+<!-- 10 -->
+<div class="scene" id="s-j">
+<div class="note"><b>Usage dials.</b> One small dial (outer ring = 5-hour limit, inner ring = weekly limit) sits next to the model button, with no text. It turns amber at 70% and red at 90%. Press them and a small window opens with the full usage details.</div>
+<div class="app"><div class="head"><h2>invoice-api · fix the webhook</h2></div><div class="feed"></div>
+<div class="comp">
+ <div class="pop"><h5>Plan usage</h5>
+  <div class="br"><div class="brh"><b>5-hour limit</b><span class="mono">71% used</span></div><div class="bar2"><i style="width:71%"></i></div><small>Resets in 1 h 20 min (4:10 pm)</small></div>
+  <div class="br"><div class="brh"><b>Weekly limit</b><span class="mono">30% used</span></div><div class="bar2"><i style="width:30%"></i></div><small>Resets in 2 d 3 h (Mon 9:00 am)</small></div>
+  <div class="br"><div class="brh"><b>Opus weekly</b><span class="mono">16% used</span></div><div class="bar2"><i style="width:16%"></i></div><small>Resets in 2 d 3 h (Mon 9:00 am)</small></div>
+  <div class="dim" style="font-size:11px;margin:4px 0 10px">The dial: outer ring = 5-hour, inner ring = weekly. Claude Pro.</div>
+  <button class="btng">Open the Usage page</button></div>
+ <div class="row"><div class="in"><i>Reply in this Claude Code chat</i></div></div>
+ <div class="tools"><button class="ib"><svg class="i" viewBox="0 0 24 24"><path d="M20 11l-8.5 8.5a5 5 0 01-7-7L13 4a3.3 3.3 0 014.7 4.7L9.5 17a1.7 1.7 0 01-2.4-2.4L14 8"/></svg></button><span class="spacer"></span><span class="pill">Sonnet 5.5 · Medium ▾</span><button class="dials" title="Usage"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="none" stroke="var(--line-strong)" stroke-width="3"/><circle cx="12" cy="12" r="10" fill="none" stroke="var(--text)" stroke-width="3" stroke-dasharray="44.6 62.8" stroke-linecap="round"/><circle cx="12" cy="12" r="5.2" fill="none" stroke="var(--line-strong)" stroke-width="3"/><circle cx="12" cy="12" r="5.2" fill="none" stroke="var(--text-secondary)" stroke-width="3" stroke-dasharray="9.8 32.7" stroke-linecap="round"/></svg></button><button class="send"><svg class="i" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button></div></div></div></div>
+
+<script>
+document.querySelectorAll('.bar button').forEach(b=>b.onclick=()=>{
+ document.querySelectorAll('.bar button').forEach(x=>x.setAttribute('aria-pressed',x===b));
+ document.querySelectorAll('.scene').forEach(s=>s.classList.toggle('on',s.id==='s-'+b.dataset.s));
+});
+</script>
+</body>
+</html>

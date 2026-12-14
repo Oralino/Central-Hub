@@ -29,7 +29,7 @@ const TITLE_CHARS: usize = 60;
 /// never holds a big line (pasted files, snapshots) in memory.
 pub const LINE_CAP: usize = 256 * 1024;
 /// Text a Claude Code wrapper line starts with; such user lines are not typed prompts.
-const WRAPPERS: [&str; 8] = [
+const WRAPPERS: [&str; 9] = [
     "<command-",
     "<local-command",
     "<system-reminder",
@@ -38,6 +38,7 @@ const WRAPPERS: [&str; 8] = [
     "<task-notification",
     "<side-sessions-event",
     "<ci-monitor-event",
+    "<wake ",
 ];
 
 /// The few fields the scanner looks at; serde skips everything else.
@@ -50,6 +51,9 @@ struct Line {
     is_meta: bool,
     #[serde(rename = "isSidechain", default)]
     is_sidechain: bool,
+    /// Set on the CLI's own "This session is being continued..." summary after a compaction.
+    #[serde(rename = "isCompactSummary", default)]
+    is_compact_summary: bool,
     message: Option<Value>,
     #[serde(rename = "customTitle")]
     custom_title: Option<String>,
@@ -492,8 +496,17 @@ fn read_head(file: &mut File, entry: &mut Entry) -> std::io::Result<()> {
             entry.cwd = line.cwd.clone().filter(|c| !c.is_empty());
         }
         if entry.prompt.is_none() {
+            // A message of only files has nothing left once the file list is cut: no prompt then.
             entry.prompt = prompt_text(&line)
-                .map(|t| shorten(super::handoff::strip_seeded_prompt(&t), TITLE_CHARS));
+                .map(|t| {
+                    shorten(
+                        super::composer::strip_attachment_list(
+                            super::handoff::strip_seeded_prompt(&t),
+                        ),
+                        TITLE_CHARS,
+                    )
+                })
+                .filter(|t| !t.is_empty());
         }
         if entry.cwd.is_some() && entry.prompt.is_some() {
             break;
@@ -587,12 +600,18 @@ fn contains(hay: &[u8], needle: &[u8]) -> bool {
 /// Text of a real user prompt: not meta, not a subagent line, not a tool result, and not
 /// a command or system wrapper (`WRAPPERS`).
 fn prompt_text(line: &Line) -> Option<String> {
-    if line.kind.as_deref() != Some("user") || line.is_meta || line.is_sidechain {
+    if line.kind.as_deref() != Some("user")
+        || line.is_meta
+        || line.is_sidechain
+        || line.is_compact_summary
+    {
         return None;
     }
     let text = user_text(line.message.as_ref()?)?;
     let trimmed = text.trim();
-    let wrapper = WRAPPERS.iter().any(|w| trimmed.starts_with(w));
+    // Fallback for transcripts (local-model runs) that lack the isCompactSummary flag.
+    let wrapper = WRAPPERS.iter().any(|w| trimmed.starts_with(w))
+        || trimmed.starts_with("This session is being continued from a previous conversation");
     (!trimmed.is_empty() && !wrapper).then(|| trimmed.to_string())
 }
 

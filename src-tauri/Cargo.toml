@@ -30,12 +30,17 @@ toml = "1"
 rusqlite = { version = "0.43.0", features = ["bundled", "limits"] }
 # Reads .xlsx, .xls and .ods for the spreadsheet artifact (T-068).
 calamine = "0.40"
-# Read .pptx decks for the slides artifact (T-069); the versions calamine already uses.
-zip = { version = "9", default-features = false, features = ["deflate"] }
+# Reads .pptx decks for the slides artifact (T-069) with the zip crate below.
 quick-xml = "0.42"
 tauri-plugin-dialog = "2"
 # Signed GitHub Releases auto-updater (T-054).
 tauri-plugin-updater = "2"
+# Real shells on a pseudo console for terminal artifacts (T-076).
+portable-pty = "0.9.0"
+
+# Archive listings and docx, pptx, xlsx previews in the file viewer (T-089). Already in
+# Cargo.lock through the updater; only the deflate decoder is enabled. Also the slides artifact (T-069).
+zip = { version = "9", default-features = false, features = ["deflate"] }
 
 [dev-dependencies]
 tempfile = "3"

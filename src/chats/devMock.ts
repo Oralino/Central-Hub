@@ -3,6 +3,13 @@
 import type {
   ArchiveResult,
   ArchivedChats,
+  ChatChanges,
+  ChatHit,
+  ChatSearch,
+  ChatEnvironment,
+  BackgroundTask,
+  Subagent,
+  McpServerStatus,
   ChatEvent,
   ChatIndex,
   ChatSummary,
@@ -21,6 +28,8 @@ import type {
   Transcript,
 } from "./api";
 import { chatKey, withVia } from "./api";
+import { FILES_DEMO_MESSAGES } from "../files/devMockReplies";
+import { readingFolders, readingMessages } from "./devMockReading";
 
 const pause = <T>(v: T, ms = 120) => new Promise<T>((r) => setTimeout(() => r(v), ms));
 const now = Date.now();
@@ -41,6 +50,7 @@ const game = "C:\\Code\\pixel-garden";
 
 const index: ChatIndex = {
   folders: [
+    ...readingFolders,
     {
       key: hub.toLowerCase(),
       path: hub,
@@ -121,6 +131,31 @@ export const listChats = () => {
   return pause(withVia(filtered));
 };
 
+/** Browser stand-in for the Ctrl+K search (T-089): every word in the title or a message. */
+export const searchChats = (query: string): Promise<ChatSearch> => {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  if (query.trim().length < 2) return pause({ hits: [], partial: false }, 60);
+  const has = (text: string) => words.every((w) => text.toLowerCase().includes(w));
+  const hits: ChatHit[] = [];
+  for (const chat of allMockChats()) {
+    if (mockArchived.has(chatKey(chat)) || mockDeleted.has(chatKey(chat))) continue;
+    const titleMatch = has(chat.title);
+    const message = getOrCreateState(chat.tool, chat.id, chat.title).messages.find(
+      (m) => (m.role === "user" || m.role === "assistant") && has(m.text),
+    );
+    if (!titleMatch && !message) continue;
+    let snippet: string | undefined;
+    if (message) {
+      const at = Math.max(0, message.text.toLowerCase().indexOf(words[0]));
+      const from = Math.max(0, at - 40);
+      snippet = `${from > 0 ? "…" : ""}${message.text.slice(from, at + 80).replace(/\s+/g, " ")}…`;
+    }
+    hits.push({ chat: { ...chat, via: index.via[chat.id] }, titleMatch, snippet });
+  }
+  hits.sort((a, b) => b.chat.updatedMs - a.chat.updatedMs);
+  return pause({ hits: hits.slice(0, 30), partial: false }, 120);
+};
+
 export const listArchivedChats = (): Promise<ArchivedChats> => {
   const chats = allMockChats()
     .filter((c) => mockArchived.has(chatKey(c)) && !mockDeleted.has(chatKey(c)))
@@ -180,6 +215,18 @@ interface MockChatState {
 const mockChatStates = new Map<string, MockChatState>();
 
 function defaultStateFor(tool: ChatTool, id: string, title: string): MockChatState {
+  const reading = readingMessages(id);
+  if (reading) {
+    return {
+      messages: reading,
+      model: "sonnet",
+      modelLabel: "Sonnet 5.5",
+      source: null,
+      engine: null,
+      thread: null,
+      visitedTargets: [],
+    };
+  }
   const via = index.via[id];
   if (via) {
     return {
@@ -211,6 +258,7 @@ function defaultStateFor(tool: ChatTool, id: string, title: string): MockChatSta
               modelLabel: "Opus 5.5",
               text: "**Cause:** the CLI writes `Five Hour` spelled out. It returns:\n\n```\nGemini Models   Five Hour Limit Remaining  100%\nClaude and GPT  Weekly Limit Remaining     50%\n```\n\n- Folders, then tools, then chats.\n- Reset times show in [local time](https://example.com).\n\n| Pool | 5-hour |\n|---|---|\n| Gemini | 100% |",
             },
+            ...FILES_DEMO_MESSAGES,
           ]
         : [
             { role: "user", text: "Run final QA checks on the branch." },
@@ -282,6 +330,78 @@ const emit = (runId: string, event: ProviderEvent) => handlers.forEach((h) => h(
 /** Mock replies still running, for the RAM mock's per-chat figures (T-063). */
 export const devRunningReplies = new Map<string, { chatId: string; tool: ChatTool }>();
 
+/** The background tasks a "background" prompt leaves running, by run id (T-055). */
+const mockBackground = new Map<string, BackgroundTask[]>();
+function backgroundScript(runId: string): ProviderEvent {
+  const startedMs = Date.now();
+  const tasks: BackgroundTask[] = [
+    {
+      id: "bg-1",
+      kind: "local_bash",
+      description: "Run sleep 120 in background",
+      status: "running",
+      startedMs,
+      outputFile: null,
+    },
+    {
+      id: "bg-2",
+      kind: "local_agent",
+      description: "Research the webhook retry limits",
+      status: "running",
+      startedMs,
+      outputFile: null,
+    },
+  ];
+  mockBackground.set(runId, tasks);
+  return { kind: "background_tasks", tasks };
+}
+
+/** A prompt with "subagent" spawns three mock subagents that spawn, work and end in turn (T-087). */
+function startSubagents(runId: string) {
+  const mk = (id: string, agentType: string, description: string): Subagent => ({
+    id,
+    agentType,
+    description,
+    status: "spawning",
+    startedMs: Date.now(),
+    activity: "",
+    background: false,
+  });
+  const subs = [
+    mk("sa-1", "Explore", "Find all Tauri commands"),
+    mk("sa-2", "engineer", "Add the Subagents card"),
+    mk("sa-3", "code-reviewer", "Review the diff"),
+  ];
+  const send = (s: Subagent, patch: Partial<Subagent>, at: number) =>
+    setTimeout(() => emit(runId, { kind: "subagent", ...s, ...patch }), at);
+  subs.forEach((s, i) => {
+    send(s, {}, 300 + i * 400);
+    send(s, { status: "running", activity: "Grep invoke_handler" }, 900 + i * 400);
+    send(s, { status: "running", activity: "Read src/App.tsx" }, 2200 + i * 400);
+    send(s, { status: i === 2 ? "failed" : "done", activity: "" }, 3600 + i * 900);
+  });
+}
+
+/** The parts a mock Claude Code chat reports for its window (T-074). */
+const MOCK_CONTEXT_PARTS = [
+  { name: "System prompt", tokens: 3_500 },
+  { name: "System tools", tokens: 8_000 },
+  { name: "MCP tools", tokens: 2_600 },
+  { name: "MCP server instructions", tokens: 2_600 },
+  { name: "Memory files", tokens: 3_100 },
+  { name: "Skills", tokens: 9_200 },
+  { name: "Messages", tokens: 21_800 },
+];
+/** Chats whose window Claude Code has reported in this mock session; before that it is unknown (0). */
+const mockWindowKnown = new Set<string>();
+
+/** The connectors a mock Claude Code chat reports: one of each state worth showing (T-074). */
+const mockMcp = (fixed: boolean): McpServerStatus[] => [
+  { name: "github", status: "connected" },
+  { name: "linear", status: fixed ? "connected" : "failed" },
+  { name: "mail", status: "needs-auth" },
+];
+
 /** Mock of the real backend: the sent prompt and its reply join the chat's stored messages, so a reload keeps them. */
 export const sendChatMessage = (tool: ChatTool, id: string, prompt: string, mode: PermissionMode): Promise<string> => {
   const runId = `mock-${++nextRun}`;
@@ -304,11 +424,14 @@ export const sendChatMessage = (tool: ChatTool, id: string, prompt: string, mode
     );
   const script: ProviderEvent[] = [
     { kind: "started", model: tool === "claudeCode" ? "claude-opus-5-5" : "", session_id: "" },
+    ...(tool === "claudeCode" ? [{ kind: "mcp_servers", servers: mockMcp(false) } as ProviderEvent] : []),
     ...THINKING.split(" ").map((w): ProviderEvent => ({ kind: "thinking_delta", text: w + " " })),
     { kind: "tool_use", tool: "Read", detail: "src\\components\\ChatView.tsx" },
     ...words.map((w): ProviderEvent => ({ kind: "text_delta", text: w + " " })),
     { kind: "tool_use", tool: "Bash", detail: "npm run typecheck" },
     ...(mode === "ask" ? [{ kind: "refused", tool: "Bash", detail: "npm run typecheck" } as ProviderEvent] : []),
+    // A prompt with "background" leaves a command and a subagent running (T-055).
+    ...(prompt.toLowerCase().includes("background") ? [backgroundScript(runId)] : []),
     { kind: "usage", input_tokens: 1200, output_tokens: 340, cache_read_tokens: 9000 },
     prompt.toLowerCase().includes("quota fail")
       ? { kind: "failed", error: "Claude Code usage limit reached (429): 5-hour limit exceeded" }
@@ -316,13 +439,16 @@ export const sendChatMessage = (tool: ChatTool, id: string, prompt: string, mode
         ? { kind: "failed", error: "Claude Code stopped (exit code 1): No conversation found" }
         : { kind: "done", response: "" },
   ];
+  // Claude Code reports what fills the window right after a reply (T-074).
+  if (tool === "claudeCode" && script[script.length - 1].kind === "done")
+    script.push({ kind: "context_usage", categories: MOCK_CONTEXT_PARTS });
   // A prompt with "edit" changes files, so the artifacts card shows (T-064).
   if (prompt.toLowerCase().includes("edit"))
     script.splice(
       2,
       0,
       ...["src\\queue\\retry.rs", "src\\queue\\backoff.rs", "src\\api\\handlers.rs", "tests\\retry_test.rs"].map(
-        (detail): ProviderEvent => ({ kind: "tool_use", tool: "Edit", detail }),
+        (detail): ProviderEvent => ({ kind: "tool_use", tool: detail.startsWith("tests") ? "Write" : "Edit", detail }),
       ),
       { kind: "tool_use", tool: "Bash", detail: "cargo test" },
     );
@@ -342,12 +468,14 @@ export const sendChatMessage = (tool: ChatTool, id: string, prompt: string, mode
     steps.forEach((ev, i) => script.splice(1 + i * (gap + 1), 0, ev));
   }
   devRunningReplies.set(runId, { chatId: id, tool });
+  if (prompt.toLowerCase().includes("subagent")) startSubagents(runId);
   timers.set(
     runId,
     script.map((ev, i) =>
       setTimeout(
         () => {
           if (ev.kind === "done" || ev.kind === "failed") devRunningReplies.delete(runId);
+          if (ev.kind === "context_usage") mockWindowKnown.add(`${tool}:${id}`);
           emit(runId, ev);
         },
         300 + i * 180,
@@ -411,7 +539,7 @@ export const getChatContext = (tool: ChatTool, id: string) => {
   return pause(
     {
       usedTokens: 48_200,
-      windowTokens: 200_000,
+      windowTokens: tool === "claudeCode" && !mockWindowKnown.has(`${tool}:${id}`) ? 0 : 1_000_000,
       exact: tool === "claudeCode",
       messagesTokens: 28_400,
       cachedTokens: tool === "claudeCode" ? 14_200 : 0,
@@ -422,6 +550,7 @@ export const getChatContext = (tool: ChatTool, id: string) => {
       canReset: true,
       modelLabel: getOrCreateState(tool, id, "Chat").modelLabel,
       handoffText: handoff.text,
+      ...(tool === "claudeCode" && mockWindowKnown.has(`${tool}:${id}`) ? { categories: MOCK_CONTEXT_PARTS } : {}),
     },
     60,
   );
@@ -549,6 +678,7 @@ export const listModels = (): Promise<ModelCatalog> =>
         { id: "opus", label: "Opus 5.5", efforts: ["low", "medium", "high", "xhigh", "max"] },
         { id: "sonnet", label: "Sonnet 5.5", efforts: ["low", "medium", "high", "xhigh", "max"] },
         { id: "haiku", label: "Haiku 5.5", efforts: ["low", "medium", "high", "xhigh", "max"] },
+        { id: "opusplan", label: "Opus Plan", efforts: ["low", "medium", "high", "xhigh", "max"] },
       ],
       claudeInstalled: true,
       antigravity: [
@@ -564,12 +694,20 @@ export const listModels = (): Promise<ModelCatalog> =>
           label: "Ollama",
           hint: "local",
           models: [
-            { id: "qwen38-27b-64k", label: "qwen38-27b-64k", efforts: [] },
-            { id: "llama3.1:8b", label: "llama3.1:8b", efforts: [] },
+            { id: "qwen3-coder:30b", label: "qwen3-coder:30b", efforts: [] },
+            { id: "qwen2.5vl:7b", label: "qwen2.5vl:7b", efforts: [] },
+            { id: "gpt-oss:20b", label: "gpt-oss:20b", efforts: [] },
+            { id: "llama3.2:3b", label: "llama3.2:3b", efforts: [] },
           ],
           note: null,
           engines: ["claudeCode", "plain"],
           toolsNote: null,
+          modelDetails: {
+            "qwen3-coder:30b": "18 GB",
+            "qwen2.5vl:7b": "6 GB",
+            "gpt-oss:20b": "13 GB",
+            "llama3.2:3b": "2 GB",
+          },
         },
         {
           id: "strata",
@@ -584,7 +722,10 @@ export const listModels = (): Promise<ModelCatalog> =>
           id: "freellm",
           label: "FreeLLMAPI",
           hint: "free",
-          models: [{ id: "auto", label: "auto", efforts: [] }],
+          models: [
+            { id: "auto", label: "auto", efforts: [] },
+            { id: "fast", label: "fast", efforts: [] },
+          ],
           note: null,
           engines: ["claudeCode", "plain"],
           toolsNote: null,
@@ -593,7 +734,11 @@ export const listModels = (): Promise<ModelCatalog> =>
           id: "anthropic",
           label: "Anthropic API",
           hint: "per token",
-          models: [{ id: "claude-sonnet-5-5", label: "claude-sonnet-5-5", efforts: [] }],
+          models: [
+            { id: "claude-opus-5-5", label: "claude-opus-5-5", efforts: [] },
+            { id: "claude-sonnet-5-5", label: "claude-sonnet-5-5", efforts: [] },
+            { id: "claude-haiku-5-5", label: "claude-haiku-5-5", efforts: [] },
+          ],
           note: null,
           engines: ["claudeCode", "plain"],
           toolsNote: null,
@@ -612,17 +757,107 @@ export const listModels = (): Promise<ModelCatalog> =>
     400,
   );
 
+export const setModelOptions = (_fast: boolean, _numCtx: number | null, _keepAlive: string | null) => Promise.resolve();
+export const ollamaApplyKeepAlive = (_model: string, _keepAlive: string) => Promise.resolve(true);
+
 export const onChatsChanged = (handler: () => void) => {
   mockListeners.add(handler);
   return Promise.resolve(() => void mockListeners.delete(handler));
 };
 export const pickFolder = () => pause<string | null>("C:\\Code\\new-project");
 
+/** A Claude Code chat sits in a repository, an Antigravity one in a plain folder, a hub chat in a clean repository (T-083). */
+export const getChatEnvironment = (tool: ChatTool, _id: string): Promise<ChatEnvironment> =>
+  pause(
+    tool === "antigravity"
+      ? {
+          folder: "C:\\Code\\notes",
+          folderExists: true,
+          isRepo: false,
+          branch: null,
+          instructions: [
+            { name: "CLAUDE.md", found: false },
+            { name: "AGENTS.md", found: false },
+            { name: "GEMINI.md", found: true },
+          ],
+        }
+      : {
+          folder: "C:\\Code\\acme-shop",
+          folderExists: true,
+          isRepo: true,
+          branch: "hub/job-7f3a",
+          instructions: [
+            { name: "CLAUDE.md", found: true },
+            { name: "AGENTS.md", found: true },
+            { name: "GEMINI.md", found: false },
+          ],
+        },
+  );
+
+export const getChatChanges = (tool: ChatTool, _id: string): Promise<ChatChanges> => {
+  const none = { files: [], added: 0, removed: 0, more: 0, already: 0, sinceMs: Date.now() - 600_000 };
+  if (tool === "antigravity") return pause({ ...none, isRepo: false });
+  if (tool === "hub") return pause({ ...none, isRepo: true });
+  return pause({
+    isRepo: true,
+    files: [
+      { path: "src/billing/webhooks.ts", status: "M", added: 42, removed: 11, modifiedMs: Date.now() - 20_000 },
+      { path: "src/billing/queue.ts", status: "M", added: 9, removed: 0, modifiedMs: Date.now() - 95_000 },
+      { path: "src/billing/backoff.test.ts", status: "?", added: 31, removed: 0, modifiedMs: Date.now() - 400_000 },
+      { path: "src/billing/config.ts", status: "M", added: 3, removed: 3, modifiedMs: Date.now() - 540_000 },
+      { path: "docs/old-notes.md", status: "D", added: 0, removed: 14, modifiedMs: null },
+      { path: "README.md", status: "M", added: 6, removed: 0, modifiedMs: Date.now() - 1_080_000 },
+    ],
+    added: 91,
+    removed: 28,
+    more: 0,
+    already: 42,
+    sinceMs: Date.now() - 600_000,
+  });
+};
+
 export const cancelChatRun = (runId: string) => {
   (timers.get(runId) ?? []).forEach(clearTimeout);
   timers.delete(runId);
   devRunningReplies.delete(runId);
   setTimeout(() => emit(runId, { kind: "cancelled" }), 150);
+  return Promise.resolve();
+};
+
+export const stopBackgroundTask = (runId: string, taskId: string) => {
+  const left = (mockBackground.get(runId) ?? []).filter((t) => t.id !== taskId);
+  mockBackground.set(runId, left);
+  setTimeout(() => emit(runId, { kind: "background_tasks", tasks: left }), 400);
+  return Promise.resolve();
+};
+
+let mockTicks = 0;
+/** Sample output that grows by one line per call, so the task tab shows live refreshing (T-075). */
+export const readBackgroundOutput = (_chatId: string, _taskId: string, agent: boolean) => {
+  mockTicks += 1;
+  if (agent) {
+    const steps = [
+      "Task: Research the webhook retry limits",
+      "Looking in the billing queue first.",
+      "→ Grep retry",
+      "   ↳ src/billing/queue.ts:41",
+      "→ Read src/billing/queue.ts",
+      "The delay doubles per attempt and is capped at 30 seconds.",
+    ];
+    return Promise.resolve({
+      found: true,
+      text: steps.slice(0, Math.min(mockTicks, steps.length)).join("\n") + "\n",
+      truncated: false,
+    });
+  }
+  const lines = Array.from(
+    { length: Math.min(mockTicks, 12) },
+    (_, i) => `Reply from 127.0.0.1: bytes=32 time<1ms TTL=128 (${i + 1})`,
+  );
+  return Promise.resolve({ found: true, text: lines.join("\n") + "\n", truncated: false });
+};
+export const reconnectMcpServer = (runId: string, _server: string) => {
+  setTimeout(() => emit(runId, { kind: "mcp_servers", servers: mockMcp(true) }), 700);
   return Promise.resolve();
 };
 
