@@ -458,6 +458,21 @@ type TabItem = { id: string; label: string; icon?: IconName; meta?: string; titl
 type TabStripProps = { tabs: TabItem[]; activeId: string | null; onSelect: (id: string) => void; onClose?: (id: string) => void; "aria-label": string }
 ```
 
+### Tabs
+
+A row of text tabs for switching the kind of thing a page lists, with a count after each label (T-103, the Extensions screen).
+
+- 13px medium label, `text-tertiary` at rest and `text` when chosen, with a 2px `text` underline that sits on the row's bottom hairline. The count is 11px mono `text-muted`.
+- `role="tablist"` with roving focus: Left/Right/Home/End move and select. The row scrolls sideways when it overflows.
+- The page marks the list it filters `role="tabpanel"` with `id={panelId}` and `aria-labelledby="{panelId}-{activeId}"`.
+- Not for open documents: those are [TabStrip](#tabstrip) (closable, with markers).
+
+#### Props
+```ts
+type TabsItem = { id: string; label: string; count?: number }
+type TabsProps = { tabs: TabsItem[]; activeId: string; onSelect: (id: string) => void; panelId: string; "aria-label": string }
+```
+
 ### ChromeTabs
 
 The side panel's tab strip (T-077; screenshots in `work/tickets/shots/T-077/`, no reference image in `components/img/` yet): the tabs of the open artifacts drawn like a browser's. Use it only for the side panel; the artifacts drawer in Jobs keeps [TabStrip](#tabstrip).

@@ -1,7 +1,7 @@
 // Extensions tab (T-005): inventory of MCP servers, plugins, skills, agents and connectors
 // across the installed tools, with search, filters, details and previewed writes.
 // Shown by App.tsx; all data goes through client.ts (real commands or the dev mock).
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { Applied, Change, Extension, Inventory, Kind, Plan, Tool } from "./api";
 import { errorText } from "./api";
 import { api } from "./client";
@@ -11,7 +11,20 @@ import ExtensionRow, { type RowAction } from "./ExtensionRow";
 import McpFormDialog, { type FormMode } from "./McpFormDialog";
 import PreviewDialog from "./PreviewDialog";
 import { KIND_LABEL, TOOL_LABEL } from "./ui";
-import { Button, Callout, Chip, Icon, inputClass, useToast } from "../ui";
+import ExtensionCard from "./ExtensionCard";
+import {
+  Button,
+  Callout,
+  Chip,
+  EmptyState,
+  Icon,
+  ProviderMark,
+  SectionHeader,
+  Segmented,
+  Tabs,
+  inputClass,
+  useToast,
+} from "../ui";
 
 const KIND_CHIPS: { id: Kind | "all"; label: string }[] = [
   { id: "all", label: "All" },
@@ -39,11 +52,14 @@ export default function ExtensionsView() {
   const [kind, setKind] = useState<Kind | "all">("all");
   const [tool, setTool] = useState<Tool | "all">("all");
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [view, setView] = useState<"grid" | "list">("grid");
   const [plan, setPlan] = useState<Plan | null>(null);
   const [backupsOpen, setBackupsOpen] = useState(false);
   const [form, setForm] = useState<FormMode | null>(null);
   const toast = useToast();
   const listRef = useRef<HTMLDivElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const panelId = useId();
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -94,8 +110,18 @@ export default function ExtensionsView() {
     }
   }
 
+  // Closes the drawer and puts focus back on the card or row that opened it.
+  const closeDrawer = useCallback(() => {
+    const id = selectedId;
+    setSelectedId(null);
+    if (id)
+      requestAnimationFrame(() =>
+        listRef.current?.querySelector<HTMLElement>(`[data-ext="${CSS.escape(id)}"]`)?.focus(),
+      );
+  }, [selectedId]);
+
   function onAction(e: Extension, a: RowAction) {
-    setSelectedId(e.id);
+    if (a !== "toggle") setSelectedId(e.id);
     if (a === "toggle") startChange({ op: "setEnabled", id: e.id, enabled: !e.enabled });
     else if (a === "remove")
       startChange(e.kind === "plugin" ? { op: "uninstallPlugin", id: e.id } : { op: "removeMcp", id: e.id });
@@ -124,21 +150,65 @@ export default function ExtensionsView() {
     );
   }
 
+  // "/" jumps to the search box; Esc closes the details drawer (unless a dialog is on top).
+  useEffect(() => {
+    const onKey = (ev: KeyboardEvent) => {
+      const el = document.activeElement;
+      const typing =
+        el instanceof HTMLElement && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable);
+      const covered =
+        ev.defaultPrevented ||
+        ev.ctrlKey ||
+        ev.metaKey ||
+        ev.altKey ||
+        plan !== null ||
+        form !== null ||
+        backupsOpen ||
+        document.querySelector('[role="dialog"], [role="menu"]') !== null;
+      if (covered) return;
+      if (ev.key === "/" && !typing) {
+        ev.preventDefault();
+        searchRef.current?.focus();
+      } else if (ev.key === "Escape" && selectedId) {
+        closeDrawer();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [selectedId, plan, form, backupsOpen, closeDrawer]);
+
+  // Up/Down move focus along the items in the order they are shown (grouped, like the screen);
+  // Enter or a click then opens the details drawer, so arrows never pull focus into it.
   function onListKey(ev: React.KeyboardEvent) {
     if (ev.key !== "ArrowDown" && ev.key !== "ArrowUp") return;
-    if (!(ev.target as HTMLElement).hasAttribute("data-row")) return;
+    const from = (ev.target as HTMLElement).closest<HTMLElement>("[data-ext]")?.dataset.ext;
+    if (!from) return;
     ev.preventDefault();
-    const i = shown.findIndex((e) => e.id === selectedId);
-    const next = Math.max(0, Math.min(shown.length - 1, i < 0 ? 0 : i + (ev.key === "ArrowDown" ? 1 : -1)));
-    if (!shown[next]) return;
-    setSelectedId(shown[next].id);
-    listRef.current?.querySelectorAll<HTMLElement>("[data-row]")[next]?.focus();
+    const order = groups.flatMap((g) => g.items);
+    const i = order.findIndex((e) => e.id === from);
+    const next = order[Math.max(0, Math.min(order.length - 1, i + (ev.key === "ArrowDown" ? 1 : -1)))];
+    if (next) listRef.current?.querySelector<HTMLElement>(`[data-ext="${CSS.escape(next.id)}"]`)?.focus();
   }
+
+  const typeTabs = KIND_CHIPS.map((c) => ({ id: c.id, label: c.label, count: counts[c.id] ?? 0 }));
+  // "All" is grouped under a heading per type; a single type shows one plain run of items.
+  const groups =
+    kind === "all"
+      ? KIND_CHIPS.slice(1)
+          .map((c) => ({ id: c.id, label: c.label, items: shown.filter((e) => e.kind === c.id) }))
+          .filter((g) => g.items.length > 0)
+      : [{ id: kind, label: "", items: shown }];
+  const toggleSelected = (id: string) => (id === selectedId ? closeDrawer() : setSelectedId(id));
 
   return (
     <main data-area="chat" className="relative flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-bg">
-      <header className="flex h-14 shrink-0 items-center gap-2 border-b border-line px-6">
-        <h1 className="flex-1 text-title text-text">Extensions</h1>
+      <header className="flex h-16 shrink-0 items-center gap-3 px-6">
+        <h1 className="text-title text-text">Extensions</h1>
+        <span className="text-[12px] text-text-muted" aria-live="polite">
+          {inv && (filtering ? `${shown.length} of ${all.length} match` : `${all.length} extensions`)}
+          {loading && inv ? " · Rescanning" : ""}
+        </span>
+        <span className="flex-1" />
         <Button
           variant="ghost"
           size="sm"
@@ -148,109 +218,153 @@ export default function ExtensionsView() {
           onClick={() => setBackupsOpen(true)}
         />
         <Button variant="ghost" size="sm" iconOnly icon="refresh" aria-label="Rescan" onClick={load} />
-        <Button size="sm" icon="plus" className="flex items-center gap-1" onClick={() => setForm({ kind: "add" })}>
+        <Button variant="primary" size="sm" icon="plus" onClick={() => setForm({ kind: "add" })}>
           Add
         </Button>
       </header>
 
-      <div className="flex min-h-0 flex-1">
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-          <div className="shrink-0 space-y-2 px-3 pt-3 pb-2">
-            <div className="relative">
-              <Icon name="search" size={16} className="absolute top-2 left-2 text-text-muted" />
-              <input
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search by name, tool or what it does"
-                aria-label="Search extensions"
-                className={`${inputClass()} pl-8`}
-              />
-            </div>
-            <div className="flex flex-wrap gap-1" role="group" aria-label="Type">
-              {KIND_CHIPS.map((c) => (
-                <Chip key={c.id} pressed={kind === c.id} count={counts[c.id] ?? 0} onToggle={() => setKind(c.id)}>
-                  {c.label}
-                </Chip>
-              ))}
-            </div>
-            <div className="flex flex-wrap items-center gap-1" role="group" aria-label="From">
-              <Chip pressed={tool === "all"} onToggle={() => setTool("all")}>
-                All tools
-              </Chip>
-              {TOOL_CHIPS.map((t) => (
-                <Chip key={t} pressed={tool === t} onToggle={() => setTool(t)}>
-                  {TOOL_LABEL[t]}
-                </Chip>
-              ))}
-              {missingTools.map((t) => (
-                <span key={t.tool} className="px-2 text-[12px] text-text-muted">
-                  {TOOL_LABEL[t.tool]} not installed
-                </span>
-              ))}
-            </div>
-            <div className="text-[11px] text-text-muted" aria-live="polite">
-              {inv && (filtering ? `${shown.length} of ${all.length} match` : `${all.length} extensions`)}
-              {loading && inv ? " · Rescanning" : ""}
-            </div>
-          </div>
-
-          {inv && inv.warnings.length > 0 && (
-            <Callout tone="warning" className="mx-3 mb-2 shrink-0">
-              {inv.warnings.map((w, i) => (
-                <p key={i}>{w}</p>
-              ))}
-            </Callout>
-          )}
-          {actionError && (
-            <Callout tone="danger" className="mx-3 mb-2 shrink-0">
-              {actionError}
-            </Callout>
-          )}
-
-          <div ref={listRef} onKeyDown={onListKey} className="min-h-0 flex-1 overflow-y-auto border-t border-line">
-            {loadError ? (
-              <div className="p-4">
-                <p role="alert" className="text-danger">
-                  {loadError}
-                </p>
-                <Button size="sm" className="mt-2" onClick={load}>
-                  Try again
-                </Button>
-              </div>
-            ) : !inv ? (
-              <p className="p-4 text-text-muted">Scanning your tools</p>
-            ) : shown.length === 0 ? (
-              <div className="flex flex-col items-center gap-1 p-8 text-center">
-                <p>{q ? `No extensions match "${query.trim()}"` : "No extensions found"}</p>
-                <p className="text-text-muted">Try a tool name like Antigravity, or clear the filters.</p>
-                {filtering && (
-                  <Button size="sm" className="mt-2" onClick={clearFilters}>
-                    Clear filters
-                  </Button>
-                )}
-              </div>
-            ) : (
-              shown.map((e) => (
-                <ExtensionRow
-                  key={e.id}
-                  ext={e}
-                  q={query}
-                  selected={e.id === selectedId}
-                  onSelect={() => setSelectedId(e.id)}
-                  onAction={(a) => onAction(e, a)}
-                />
-              ))
-            )}
-          </div>
+      <div className="flex shrink-0 flex-wrap items-center gap-2.5 px-6 pb-3">
+        <div className="relative max-w-[520px] min-w-[200px] flex-1">
+          <Icon name="search" size={16} className="absolute top-2 left-2 text-text-muted" />
+          <input
+            ref={searchRef}
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search extensions"
+            aria-label="Search extensions"
+            className={`${inputClass()} pl-8`}
+          />
         </div>
-
-        <DetailsPanel
-          ext={selected}
-          codexInstalled={codexInstalled}
-          onAction={(a) => selected && onAction(selected, a)}
-          onShared={onShared}
+        <span className="flex-1" />
+        <div className="flex flex-wrap items-center gap-1" role="group" aria-label="From">
+          {TOOL_CHIPS.map((t) => (
+            <Chip key={t} pressed={tool === t} onToggle={() => setTool(tool === t ? "all" : t)}>
+              <ProviderMark provider={t === "claudeAi" ? "claude" : t} size="sm" />
+              {TOOL_LABEL[t]}
+            </Chip>
+          ))}
+          {missingTools.map((t) => (
+            <span key={t.tool} className="px-2 text-[12px] text-text-muted">
+              {TOOL_LABEL[t.tool]} not installed
+            </span>
+          ))}
+        </div>
+        <Segmented
+          size="sm"
+          aria-label="View"
+          value={view}
+          onChange={setView}
+          options={[
+            { value: "grid", label: "Grid" },
+            { value: "list", label: "List" },
+          ]}
         />
       </div>
+
+      <div className="shrink-0 px-6">
+        <Tabs
+          aria-label="Type"
+          panelId={panelId}
+          tabs={typeTabs}
+          activeId={kind}
+          onSelect={(id) => setKind(id as Kind | "all")}
+        />
+      </div>
+
+      {inv && inv.warnings.length > 0 && (
+        <Callout tone="warning" className="mx-6 mt-3 shrink-0">
+          {inv.warnings.map((w, i) => (
+            <p key={i}>{w}</p>
+          ))}
+        </Callout>
+      )}
+      {actionError && (
+        <Callout tone="danger" className="mx-6 mt-3 shrink-0">
+          {actionError}
+        </Callout>
+      )}
+
+      <div
+        ref={listRef}
+        id={panelId}
+        role="tabpanel"
+        aria-labelledby={`${panelId}-${kind}`}
+        onKeyDown={onListKey}
+        className="min-h-0 flex-1 overflow-y-auto px-6 pt-4 pb-6"
+      >
+        {loadError ? (
+          <div>
+            <p role="alert" className="text-danger">
+              {loadError}
+            </p>
+            <Button size="sm" className="mt-2" onClick={load}>
+              Try again
+            </Button>
+          </div>
+        ) : !inv ? (
+          <p className="text-text-muted">Scanning your tools</p>
+        ) : shown.length === 0 ? (
+          <EmptyState
+            icon="search"
+            title={q ? `No extensions match "${query.trim()}"` : "No extensions found"}
+            action={
+              filtering ? (
+                <Button size="sm" onClick={clearFilters}>
+                  Clear filters
+                </Button>
+              ) : undefined
+            }
+          >
+            Try a tool name like Antigravity, or clear the filters.
+          </EmptyState>
+        ) : (
+          groups.map((g) => (
+            <section key={g.id} className="mb-5 last:mb-0">
+              {g.label && <SectionHeader title={g.label} meta={String(g.items.length)} className="mb-2.5" />}
+              {view === "grid" ? (
+                <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-3">
+                  {g.items.map((e) => (
+                    <ExtensionCard
+                      key={e.id}
+                      ext={e}
+                      q={query}
+                      selected={e.id === selectedId}
+                      onSelect={() => toggleSelected(e.id)}
+                      onAction={(a) => onAction(e, a)}
+                    />
+                  ))}
+                </div>
+              ) : (
+                <div className="overflow-hidden rounded-lg border border-line bg-surface-card">
+                  {g.items.map((e) => (
+                    <ExtensionRow
+                      key={e.id}
+                      ext={e}
+                      q={query}
+                      selected={e.id === selectedId}
+                      onSelect={() => toggleSelected(e.id)}
+                      onAction={(a) => onAction(e, a)}
+                    />
+                  ))}
+                </div>
+              )}
+            </section>
+          ))
+        )}
+      </div>
+
+      {selected && (
+        <>
+          <DetailsPanel
+            key={selected.id}
+            ext={selected}
+            codexInstalled={codexInstalled}
+            onAction={(a) => onAction(selected, a)}
+            onShared={onShared}
+            onClose={closeDrawer}
+          />
+        </>
+      )}
 
       {plan && <PreviewDialog plan={plan} onCancel={() => setPlan(null)} onApplied={onApplied} />}
       {backupsOpen && (

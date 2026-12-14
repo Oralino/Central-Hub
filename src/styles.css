@@ -415,6 +415,22 @@ html[data-bg-panel] [data-area="panel"] .bg-surface-card {
   }
 }
 
+/* Details drawer of the Extensions screen (T-103): slides in once from the right. */
+@keyframes drawer-in {
+  from {
+    transform: translateX(24px);
+    opacity: 0;
+  }
+}
+.drawer-in {
+  animation: drawer-in 180ms var(--ease-spring, ease-out);
+}
+@media (prefers-reduced-motion: reduce) {
+  .drawer-in {
+    animation: none;
+  }
+}
+
 /* Diagonal stripes over a chart mark: work still running (Jobs timeline). */
 @utility bg-hatched {
   background-image: repeating-linear-gradient(

@@ -1,6 +1,6 @@
 // ReplyFold (COMPONENTS.md "Reply fold", T-097): everything an agent did on the way to its answer,
-// folded into one row per reply. Closed by default, opens in place; while the reply runs it is open
-// with a live status row. Muted, set off by a rule, never the serif voice, so it never reads as the
+// folded into one row per reply. Closed once the reply is done, opens in place; while the reply runs it is
+// open by default ("Steps so far") with a live status row, so the steps can be read as they come. Muted, set off by a rule, never the serif voice, so it never reads as the
 // answer. A reply with nothing to open (only a "Worked for" line) shows the row without a chevron.
 import { useEffect, useId, useState, type ReactNode } from "react";
 import { Icon } from "./icons";
@@ -25,11 +25,12 @@ export function ReplyFold({
 }) {
   const [manual, setManual] = useState<boolean | null>(null);
   const bodyId = useId();
-  // The owner's choice holds for this run only: when the run ends the row closes again.
+  // The owner's choice holds for this run only: when the run ends the row goes back to its default (closed).
   useEffect(() => setManual(null), [running]);
   const hasBody = items.length > 0 || extra != null;
-  // Closed by default even while running: the working line above the composer is the live status.
-  const open = hasBody && (manual ?? false);
+  // Open by default while the reply runs, so the steps can be read as they come (the owner can still fold
+  // it); closed by default once the reply is done.
+  const open = hasBody && (manual ?? running);
   const newest = [...items].reverse().find((i) => i.kind === "thought" && i.live);
   const header = running ? (
     <span className="min-w-0 truncate">{newest ? "Thinking…" : "Steps so far"}</span>
