@@ -591,3 +591,19 @@ html[data-chat-fg] .hub-chat-text {
 html.hub-file-drag iframe {
   pointer-events: none;
 }
+
+/* Chat box rows that fit themselves (T-096, composer/fitRow.ts). Names (folder, branch) shorten with
+   "…" down to the floor; the hook sets each name's and its button's minimum width, and applies the
+   later steps. Once any step is taken the names stay at the floor, so space freed by an icon never
+   grows a name back. */
+:root {
+  --fit-floor: 100px;
+}
+.fit-name {
+  flex: 0 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+[data-stepped="1"] .fit-name {
+  max-width: var(--fit-floor);
+}

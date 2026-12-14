@@ -36,6 +36,9 @@ import {
 } from "../chats/liveRuns";
 import { FolderPicker, fitEffort, sameModelId, useNewChatPicks } from "./NewChatControls";
 import { ChatFolderMenu } from "./ChatFolderMenu";
+import { BranchPicker } from "./BranchPicker";
+import { FitRow } from "./composer/ToolbarRow";
+import { BOTTOM_ROW, TOP_ROW } from "./composer/fitRow";
 import { ModelControl } from "./ModelControl";
 import { splitAttached } from "./composer/attachedText";
 import { buildModelControlProps } from "./modelControlProps";
@@ -96,11 +99,12 @@ import {
   type IconName,
 } from "../ui";
 
-const MODES: { mode: PermissionMode; label: string; hint: string }[] = [
-  { mode: "ask", label: "Ask every time", hint: "Asks you before each edit and risky command" },
-  { mode: "acceptEdits", label: "Accept edits", hint: "File edits yes, risky commands ask you" },
-  { mode: "plan", label: "Plan only", hint: "Reads and plans, changes nothing" },
-  { mode: "fullAccess", label: "Full access", hint: "Edits and runs any command without asking" },
+/** `short` is the one-word form the chat box uses when it is tight, before it shows only the icon. */
+const MODES: { mode: PermissionMode; label: string; short: string; hint: string }[] = [
+  { mode: "ask", label: "Ask every time", short: "Ask", hint: "Asks you before each edit and risky command" },
+  { mode: "acceptEdits", label: "Accept edits", short: "Edits", hint: "File edits yes, risky commands ask you" },
+  { mode: "plan", label: "Plan only", short: "Plan", hint: "Reads and plans, changes nothing" },
+  { mode: "fullAccess", label: "Full access", short: "Full", hint: "Edits and runs any command without asking" },
 ];
 
 // Main chat screen from DESIGN.md "Chat (home)". With `chat` set it shows an imported chat's
@@ -1412,6 +1416,53 @@ export default function ChatView({
             {...composer.dropProps}
           >
             {composer.popup}
+            {/* Where and how (T-096, layout A): folder, branch, permission and plan usage. The row shortens
+                its text, then turns labels into icons, so nothing is ever cut mid-word. */}
+            <FitRow
+              max={TOP_ROW.max}
+              className="mb-2 hidden items-center gap-1 border-b border-line pb-2 has-[button]:flex"
+            >
+              {chat ? (
+                <>
+                  {chat.folder && (
+                    <ChatFolderMenu
+                      folder={chat.folder}
+                      label={chat.tool === "hub" && !pendingSwitch ? "Filed under" : "Runs in"}
+                    />
+                  )}
+                  {/* Only where the chat really runs in the folder: a Hub chat is just filed under it, and
+                      switching its branch would change files the chat never touches. */}
+                  {chat.folder && (pendingSwitch ? pendingEngine !== "plain" : chat.tool !== "hub") && (
+                    <BranchPicker folder={chat.folder} disabled={running} refreshKey={live.doneCount} />
+                  )}
+                  {/* A Hub chat is plain text, so there is nothing to permit (T-035). */}
+                  {(pendingSwitch ? pendingEngine !== "plain" : chat.tool !== "hub") && (
+                    <PermissionPicker
+                      mode={mode}
+                      tool={pendingSwitch ? pendingSwitch.tool : (transcript?.tool ?? chat.tool)}
+                      onChange={(m) => {
+                        setMode(m);
+                        saveMode(chat, m);
+                      }}
+                    />
+                  )}
+                </>
+              ) : (
+                <>
+                  <FolderPicker
+                    folder={newChat.picks.folder}
+                    onChange={(f) => newChat.setPicks((p) => ({ ...p, folder: f }))}
+                  />
+                  {newChat.picks.folder && <BranchPicker folder={newChat.picks.folder} disabled={running} />}
+                  {/* Plain chat has no tools, so nothing to permit (T-033). */}
+                  {newChat.engine !== "plain" && (
+                    <PermissionPicker mode={mode} tool={newChat.picks.tool} onChange={setMode} />
+                  )}
+                </>
+              )}
+              <div className="flex-1" />
+              <UsageDialButton quotas={quotas} />
+            </FitRow>
             {composer.chips}
             <textarea
               ref={composer.textareaRef}
@@ -1438,46 +1489,16 @@ export default function ChatView({
               className="max-h-60 min-h-8 w-full resize-none overflow-y-auto bg-transparent px-1 py-1 text-[14px] text-text outline-none placeholder:text-text-muted focus-visible:shadow-none!"
             />
             {composer.listening}
-            <div className="mt-1.5 flex items-center gap-1">
+            <FitRow max={BOTTOM_ROW.max} className="mt-1.5 flex items-center gap-1">
               {composer.attachButtons}
-              {chat ? (
-                <>
-                  {/* A Hub chat is plain text, so there is nothing to permit (T-035). */}
-                  {(pendingSwitch ? pendingEngine !== "plain" : chat.tool !== "hub") && (
-                    <PermissionPicker
-                      mode={mode}
-                      tool={pendingSwitch ? pendingSwitch.tool : (transcript?.tool ?? chat.tool)}
-                      onChange={(m) => {
-                        setMode(m);
-                        saveMode(chat, m);
-                      }}
-                    />
-                  )}
-                  {chat.folder && (
-                    <ChatFolderMenu
-                      folder={chat.folder}
-                      label={chat.tool === "hub" && !pendingSwitch ? "Filed under" : "Runs in"}
-                    />
-                  )}
-                </>
-              ) : (
-                <>
-                  {/* Plain chat has no tools, so nothing to permit (T-033). */}
-                  {newChat.engine !== "plain" && (
-                    <PermissionPicker mode={mode} tool={newChat.picks.tool} onChange={setMode} />
-                  )}
-                  <FolderPicker
-                    folder={newChat.picks.folder}
-                    onChange={(f) => newChat.setPicks((p) => ({ ...p, folder: f }))}
-                  />
-                </>
-              )}
               <div className="flex-1" />
-              <UsageDialButton quotas={quotas} />
               <ModelControl {...modelControlProps} />
               {stopKey && live.run ? (
                 <>
-                  <span className="px-1.5 font-mono text-[11px] text-text-muted tabular-nums">
+                  <span
+                    className="px-1.5 font-mono text-[11px] text-text-muted tabular-nums"
+                    data-fit-hide={BOTTOM_ROW.modelIcon}
+                  >
                     {formatTokens(live.run.outputTokens)} tokens
                   </span>
                   <Button size="lg" icon="stop" onClick={() => stopReply(stopKey)}>
@@ -1496,7 +1517,7 @@ export default function ChatView({
                   onClick={() => void (chat ? send() : start())}
                 />
               )}
-            </div>
+            </FitRow>
           </div>
         )}
       </div>
@@ -1969,7 +1990,14 @@ function PermissionPicker({
       placement="top-start"
       width={288}
       trigger={(trigger) => (
-        <MenuButton trigger={trigger} icon="shield" size="lg" aria-label={`Permissions: ${current.label}`}>
+        <MenuButton
+          trigger={trigger}
+          icon="shield"
+          size="sm"
+          tooltip={`Permissions: ${current.label}`}
+          aria-label={`Permissions: ${current.label}`}
+          fit={{ iconAt: TOP_ROW.permIcon, short: { text: current.short, from: TOP_ROW.permShort } }}
+        >
           {current.label}
         </MenuButton>
       )}
