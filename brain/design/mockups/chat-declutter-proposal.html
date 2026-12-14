@@ -1,0 +1,523 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Chat declutter: steps and the edits card</title>
+<link rel="icon" href="data:," />
+<style>
+  :root {
+    --bg: #262624; --sunk: #1f1e1d; --card: #30302e; --raised: #3a3936;
+    --line: #3a3936; --line-strong: #4a4945;
+    --text: #faf9f5; --text2: #c2c0b6; --text3: #a6a39a; --muted: #8a877f;
+    --accent: #d97757; --success: #6fbf73; --danger: #e5675a;
+    --sans: "Segoe UI", system-ui, sans-serif;
+    --serif: "Tiempos Text", Georgia, "Times New Roman", serif;
+    --mono: "Cascadia Mono", Consolas, monospace;
+    --ease: cubic-bezier(.32, .72, 0, 1);
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--sunk); color: var(--text); font-family: var(--sans); }
+  header.page { padding: 20px 28px 8px; max-width: 1180px; margin: 0 auto; }
+  header.page h1 { font-size: 18px; font-weight: 600; margin: 0 0 4px; }
+  header.page p { margin: 0; color: var(--text3); font-size: 13px; }
+  .tabs { display: flex; gap: 6px; margin: 16px 0 0; flex-wrap: wrap; }
+  .tab { font: 13px var(--sans); color: var(--text2); background: transparent; border: 1px solid var(--line-strong); border-radius: 8px; padding: 6px 12px; cursor: pointer; }
+  .tab[aria-selected="true"] { background: var(--raised); color: var(--text); border-color: var(--text3); }
+  .tab .rec { color: var(--accent); font-size: 11px; margin-left: 6px; }
+  main { max-width: 1180px; margin: 0 auto; padding: 16px 28px 40px; display: grid; grid-template-columns: 1fr 300px; gap: 20px; }
+  .frame { position: relative; background: var(--bg); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; display: flex; min-height: 640px; }
+  .chat { position: relative; flex: 1; display: flex; flex-direction: column; min-width: 0; }
+  .chat-head { display: flex; align-items: center; gap: 10px; padding: 10px 18px; border-bottom: 1px solid var(--line); font-size: 13px; color: var(--text2); }
+  .chat-head .sp { flex: 1; }
+  .pill { font-size: 12px; border: 1px solid var(--line-strong); border-radius: 7px; padding: 3px 9px; color: var(--text2); display: inline-flex; gap: 6px; align-items: center; background: transparent; cursor: pointer; font-family: var(--sans); }
+  .pill .badge { background: var(--accent); color: #1f1e1d; border-radius: 99px; font-size: 10px; padding: 0 6px; font-weight: 600; }
+  .scroll { flex: 1; overflow: auto; padding: 22px 34px 12px; display: flex; flex-direction: column; gap: 14px; }
+  .user { align-self: flex-end; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 9px 14px; font-size: 14px; max-width: 70%; }
+  .reply { font-family: var(--serif); font-size: 15.5px; line-height: 1.6; max-width: 680px; }
+  .reply.small { font-size: 14px; color: var(--text2); }
+  .row { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text3); }
+  .row.btn { cursor: pointer; width: fit-content; background: none; border: 0; padding: 0; font-family: var(--sans); }
+  .row.btn:hover { color: var(--text2); }
+  .chev { display: inline-block; transition: transform .12s; }
+  .row.btn[aria-expanded="true"] .chev, .group.open > .row .chev, .sum.open .chev { transform: rotate(90deg); }
+  .allowed { font-size: 13px; color: var(--muted); display: flex; align-items: center; gap: 8px; max-width: 640px; }
+  .allowed code { font-family: var(--mono); font-size: 12px; color: var(--text2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1; }
+  .ok { color: var(--success); }
+  .tag { font-size: 11px; background: var(--raised); color: var(--text3); border-radius: 5px; padding: 1px 7px; margin-left: auto; flex-shrink: 0; }
+  .mono { font-family: var(--mono); font-size: 11px; }
+  .add { color: var(--success); } .del { color: var(--danger); }
+  .group { max-width: 680px; }
+  .group .body { margin: 8px 0 2px 5px; padding-left: 14px; border-left: 1px solid var(--line-strong); display: none; flex-direction: column; gap: 7px; }
+  .group.open .body { display: flex; }
+  .step { display: flex; gap: 8px; align-items: center; font-size: 12.5px; color: var(--text3); min-width: 0; }
+  .step code { font-family: var(--mono); font-size: 11.5px; color: var(--text2); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0; }
+  .step .ic { width: 14px; text-align: center; flex-shrink: 0; color: var(--muted); }
+  .thought-text { font-size: 12.5px; color: var(--muted); line-height: 1.5; padding: 2px 0 2px 22px; }
+  .live { color: var(--text2); }
+  .spin { width: 11px; height: 11px; border: 1.5px solid var(--line-strong); border-top-color: var(--text2); border-radius: 50%; animation: s .8s linear infinite; flex-shrink: 0; }
+  @keyframes s { to { transform: rotate(360deg); } }
+  .peek { font-family: var(--mono); font-size: 11px; color: var(--muted); padding-left: 22px; max-width: 640px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; margin-top: 4px; }
+  /* today's cards */
+  .card { border: 1px solid var(--line); background: var(--card); border-radius: 10px; padding: 10px 14px; max-width: 760px; }
+  .crow { display: flex; align-items: center; gap: 12px; }
+  .ibox { width: 32px; height: 32px; border-radius: 7px; border: 1px solid var(--line); background: var(--sunk); display: flex; align-items: center; justify-content: center; color: var(--text3); font-size: 14px; }
+  .b { font: 12.5px var(--sans); color: var(--text); background: transparent; border: 1px solid transparent; border-radius: 7px; padding: 4px 10px; cursor: pointer; white-space: nowrap; }
+  .b:hover { background: var(--raised); }
+  .b.out { border-color: var(--line-strong); }
+  .b.mono { font-family: var(--mono); color: var(--text2); }
+  .fchips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
+  /* composer */
+  .composer-wrap { padding: 8px 34px 16px; display: flex; flex-direction: column; gap: 6px; }
+  .working { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); }
+  .strip { display: flex; align-items: center; gap: 10px; border: 1px solid var(--line); border-bottom: 0; background: var(--sunk); border-radius: 10px 10px 0 0; padding: 6px 8px 6px 14px; font-size: 12.5px; color: var(--text2); margin: 0 10px -6px; }
+  .strip, .strip * { white-space: nowrap; }
+  .strip .sp { flex: 1; }
+  .strip-files { display: none; flex-direction: column; gap: 2px; border: 1px solid var(--line); border-bottom: 0; border-top: 0; background: var(--sunk); margin: 0 10px -6px; padding: 2px 8px 8px 14px; }
+  .strip-files.show { display: flex; }
+  .strip-files .f { display: flex; gap: 8px; align-items: center; font-family: var(--mono); font-size: 11.5px; color: var(--text2); padding: 3px 6px; border-radius: 5px; cursor: pointer; }
+  .strip-files .f:hover { background: var(--raised); }
+  .strip-files .f .n { margin-left: auto; }
+  .composer { position: relative; z-index: 1; border: 1px solid var(--line-strong); background: var(--card); border-radius: 12px; padding: 12px 14px; }
+  .composer .ph { color: var(--muted); font-size: 14px; margin-bottom: 14px; }
+  .composer .bar { display: flex; gap: 10px; align-items: center; font-size: 12.5px; color: var(--text3); }
+  .composer .bar .sp { flex: 1; }
+  .stop { border: 1px solid var(--line-strong); border-radius: 8px; padding: 5px 12px; color: var(--text); }
+  /* the pick: bar that slides behind the message box, with a lip on the right */
+  .tray { display: grid; grid-template-rows: 1fr; margin: 0 10px -6px; transition: grid-template-rows .5s var(--ease) .06s, margin-bottom .5s var(--ease) .06s; }
+  .tray.hid { grid-template-rows: 0fr; margin-bottom: 0; transition: grid-template-rows .5s var(--ease), margin-bottom .5s var(--ease); }
+  .tray-in { overflow: hidden; min-height: 0; }
+  .tray-in > * { transition: transform .5s var(--ease) .06s, opacity .35s ease .06s; will-change: transform; }
+  .tray.hid .tray-in > * { transform: translateY(100%); opacity: .4; transition: transform .5s var(--ease), opacity .4s ease .1s; }
+  .tray .strip { margin: 0; padding-bottom: 12px; }
+  .tray .strip-files { margin: -6px 0 0; padding-bottom: 12px; }
+  .hide-b { color: var(--text3); font-size: 13px; padding: 2px 8px; }
+  .lip { position: absolute; right: 18px; top: -21px; height: 21px; transform: translateY(21px); opacity: 0; pointer-events: none; z-index: -1;
+         display: inline-flex; align-items: center; gap: 6px; padding: 0 12px; background: var(--sunk); border: 1px solid var(--line-strong); border-bottom: 0;
+         border-radius: 9px 9px 0 0; color: var(--text2); font: 11.5px var(--sans); cursor: pointer; transition: transform .18s ease-in, opacity .12s ease-in; }
+  .lip:hover { color: var(--text); background: var(--raised); }
+  .composer.lipped .lip { transform: translateY(0); opacity: 1; pointer-events: auto; transition: transform .32s var(--ease) .34s, opacity .2s ease .34s; }
+  .lip-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); animation: pulse 1.2s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: .3; } }
+  @media (prefers-reduced-motion: reduce) { .tray, .tray-in > *, .lip, .composer.lipped .lip { transition: none !important; } }
+  /* side panel and rail */
+  .side { position: absolute; right: 0; top: 0; bottom: 0; z-index: 3; width: 0; border-left: 1px solid var(--line); background: var(--sunk); overflow: hidden; transition: width .18s; display: flex; flex-direction: column; box-shadow: -12px 0 30px rgba(0,0,0,.35); }
+  .side.open { width: min(360px, 70%); }
+  .side-head { display: flex; gap: 4px; padding: 8px 10px; border-bottom: 1px solid var(--line); align-items: center; }
+  .side-tab { font-size: 12px; padding: 4px 10px; border-radius: 6px; color: var(--text3); cursor: pointer; white-space: nowrap; }
+  .side-tab.on { background: var(--raised); color: var(--text); }
+  .side-body { padding: 12px; font-family: var(--mono); font-size: 11.5px; color: var(--text2); display: flex; flex-direction: column; gap: 3px; white-space: nowrap; overflow: auto; }
+  .side-body .h { color: var(--text3); font-family: var(--sans); font-size: 12px; margin: 6px 0 4px; }
+  .act-row { display: flex; gap: 8px; font-size: 11px; overflow: hidden; }
+  .act-row .tm { color: var(--muted); width: 34px; flex-shrink: 0; }
+  .act-row span:last-child { overflow: hidden; text-overflow: ellipsis; }
+  .act-msg { font-family: var(--sans); font-size: 12px; color: var(--text); white-space: normal; margin: 6px 0 2px; }
+  .rail { width: 44px; border-left: 1px solid var(--line); background: var(--sunk); display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px 0; }
+  .rail-b { position: relative; width: 32px; height: 32px; border-radius: 7px; border: 0; background: none; color: var(--text3); font: 14px var(--mono); cursor: pointer; }
+  .rail-b:hover { background: var(--raised); color: var(--text); }
+  .rb { position: absolute; top: -2px; right: -3px; background: var(--accent); color: #1f1e1d; font: 600 9.5px var(--sans); border-radius: 99px; padding: 0 4px; }
+  /* other options */
+  .chips { display: inline-flex; align-items: center; gap: 3px; background: none; border: 0; padding: 0; cursor: pointer; color: var(--text3); font: 12px var(--sans); }
+  .chip { width: 18px; height: 18px; border-radius: 5px; background: var(--card); border: 1px solid var(--line); display: inline-flex; align-items: center; justify-content: center; font-size: 9.5px; color: var(--text3); font-family: var(--mono); }
+  .chips .lbl { margin-left: 6px; }
+  .tl { position: relative; padding-left: 22px; display: flex; flex-direction: column; gap: 10px; max-width: 680px; }
+  .tl::before { content: ""; position: absolute; left: 5px; top: 6px; bottom: 6px; width: 1px; background: var(--line-strong); }
+  .tl-node { position: relative; }
+  .tl-node::before { content: ""; position: absolute; left: -21px; top: 6px; width: 9px; height: 9px; border-radius: 50%; background: var(--bg); border: 1.5px solid var(--success); }
+  .tl-node.run::before { border-color: var(--text2); border-top-color: transparent; animation: s .8s linear infinite; }
+  .tl-msg { font-size: 13.5px; color: var(--text2); line-height: 1.5; }
+  .tl-sub button { background: none; border: 0; color: var(--muted); font: 11.5px var(--sans); padding: 0; cursor: pointer; text-decoration: underline dotted; }
+  .seg { display: inline-flex; border: 1px solid var(--line-strong); border-radius: 7px; overflow: hidden; }
+  .seg button { background: none; border: 0; color: var(--text3); font: 11.5px var(--sans); padding: 3px 9px; cursor: pointer; }
+  .seg button.on { background: var(--raised); color: var(--text); }
+  .alink { background: none; border: 0; padding: 0; cursor: pointer; color: var(--muted); font: 11.5px var(--sans); width: fit-content; }
+  .alink:hover { color: var(--text2); }
+  .toasts { position: absolute; right: 18px; bottom: 120px; display: flex; flex-direction: column; gap: 6px; align-items: flex-end; pointer-events: none; }
+  .toast { pointer-events: auto; display: flex; gap: 10px; align-items: center; background: var(--raised); border: 1px solid var(--line-strong); border-radius: 9px; padding: 7px 8px 7px 12px; font-size: 12.5px; box-shadow: 0 6px 20px rgba(0,0,0,.35); animation: tin .25s ease-out; }
+  .toast.fade { opacity: .45; }
+  @keyframes tin { from { transform: translateY(8px); opacity: 0; } }
+  .sum { max-width: 680px; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; }
+  .sum-h { display: flex; align-items: center; gap: 8px; padding: 6px 8px 6px 12px; font-size: 12.5px; color: var(--text2); background: var(--sunk); }
+  .sum-r { display: flex; align-items: center; gap: 10px; padding: 4px 12px; font-family: var(--mono); font-size: 11.5px; color: var(--text2); border-top: 1px solid var(--line); cursor: pointer; }
+  .sum-r:hover { background: var(--card); }
+  .bar5 { display: inline-flex; gap: 1px; margin-left: auto; }
+  .bar5 i { width: 7px; height: 7px; border-radius: 1px; background: var(--line-strong); }
+  .bar5 i.a { background: var(--success); } .bar5 i.d { background: var(--danger); }
+  .sum .rows { display: none; } .sum.open .rows { display: block; }
+  /* notes */
+  aside.notes { font-size: 13px; color: var(--text2); line-height: 1.55; }
+  aside.notes h2 { font-size: 14px; color: var(--text); margin: 0 0 6px; }
+  aside.notes ul { padding-left: 18px; margin: 4px 0; }
+  aside.notes li { margin: 3px 0; }
+  aside.notes .good { color: var(--success); } aside.notes .bad { color: var(--danger); }
+  .ctl { margin-top: 14px; display: flex; gap: 8px; flex-wrap: wrap; }
+  [hidden] { display: none !important; }
+  @media (max-width: 900px) {
+    header.page, main { padding-left: 12px; padding-right: 12px; }
+    main { grid-template-columns: 1fr; }
+    aside.notes { order: -1; }
+    .scroll { padding: 16px 14px 10px; }
+    .composer-wrap { padding: 8px 12px 12px; }
+    .composer .bar span:nth-child(n+3):not(.stop) { display: none; }
+  }
+</style>
+</head>
+<body>
+<header class="page">
+  <h1>Chat declutter: thinking steps and the "Edited files" card</h1>
+  <p>Interactive. Click rows to open and close them. "Play a reply" shows how it looks while the agent is still working.</p>
+  <div class="tabs" role="tablist" id="tabs"></div>
+</header>
+<main>
+  <div class="frame">
+    <div class="chat">
+      <div class="chat-head">
+        <span>Fix the merge on ch-phone-remote</span><span class="sp"></span>
+        <span id="headExtra"></span>
+        <button class="pill" id="artBtn">▤ Artifacts <span class="badge" id="artBadge" hidden>7</span></button>
+      </div>
+      <div class="scroll" id="scroll"></div>
+      <div class="toasts" id="toasts"></div>
+      <div class="composer-wrap" id="composerWrap"></div>
+    </div>
+    <div class="rail" id="rail" hidden>
+      <button class="rail-b" data-side="changes" title="Changes">±<span class="rb">7</span></button>
+      <button class="rail-b" data-side="changes" title="Previews">◉<span class="rb">2</span></button>
+      <button class="rail-b" data-side="changes" title="Files">▢</button>
+      <button class="rail-b" data-side="activity" title="Activity">≡</button>
+      <button class="rail-b" title="Terminal">›_</button>
+    </div>
+    <div class="side" id="side">
+      <div class="side-head">
+        <span class="side-tab" data-sidetab="changes">Changes</span><span class="side-tab" data-sidetab="activity">Activity</span><span class="side-tab">Files</span>
+        <span style="flex:1"></span><span class="side-tab" id="sideClose">✕</span>
+      </div>
+      <div class="side-body" id="sideActivity" hidden></div>
+      <div class="side-body" id="sideChanges">
+        <div class="h">7 files changed · +214 −38</div>
+        <div>src-tauri/src/branches.rs <span class="add">+88</span> <span class="del">−4</span></div>
+        <div>src/lib/api.ts <span class="add">+12</span></div>
+        <div>src/chats/devMock.ts <span class="add">+30</span> <span class="del">−2</span></div>
+        <div>src/components/BranchPicker.tsx <span class="add">+61</span></div>
+        <div>src/components/ChatView.tsx <span class="add">+9</span> <span class="del">−22</span></div>
+        <div>brain/work/tickets/T-096-branch-picker.md <span class="add">+14</span></div>
+        <div>brain/work/TASKS.md <span class="del">−10</span></div>
+        <div class="h">src/components/ChatView.tsx</div>
+        <div class="del">-  &lt;BranchMenu folder={folder} /&gt;</div>
+        <div class="add">+  &lt;BranchPicker folder={folder} onPick={setBranch} /&gt;</div>
+      </div>
+    </div>
+  </div>
+  <aside class="notes" id="notes"></aside>
+</main>
+
+<script>
+const VIEWS = [
+  { id: "now", label: "Now (today's app)" },
+  { id: "a", label: "A: one row per run of steps" },
+  { id: "b", label: "B: one row per reply", rec: true },
+  { id: "c", label: "C: step chips" },
+  { id: "d", label: "D: steps in an Activity tab" },
+  { id: "e", label: "E: progress timeline" },
+  { id: "f", label: "F: you pick the detail" },
+];
+const EDIT_VIEWS = [
+  { id: "tray", label: "1 + hide: bar that slides away", rec: true },
+  { id: "card", label: "Now: cards in the chat" },
+  { id: "strip", label: "1: bar on the message box" },
+  { id: "line", label: "2: link on the Worked line" },
+  { id: "toast", label: "3: toasts that fade" },
+  { id: "sum", label: "4: folded summary under the answer" },
+  { id: "rail", label: "5: side-panel rail" },
+  { id: "head", label: "6: changes pill in the header" },
+];
+let part = 2, view = "b", editView = "tray", density = "folded";
+let playing = false, playStep = 0, timer = null, stripOpen = false, trayHidden = false;
+
+const STEPS1 = [
+  { s: 1, t: "The rebase stopped on lib.rs. Look at both sides first." },
+  { s: 5, t: "Upstream added mod remote; the fork added mod branches. Different lines, same spot." },
+  { s: 1, t: "Keep both declarations." },
+];
+const STEPS2 = [{ s: 1, t: "Continue the rebase." }, { s: 2, t: "The docs commit still conflicts on TASKS.md." }];
+const STEPS3 = [{ s: 1, t: "Docs: take upstream's TASKS.md and re-add our two rows." }];
+const W = "cd /d/Projects/_worktrees/ch-phone-remote";
+const CMDS = [
+  "cd /d/Projects/Central-Hub-fork && git fetch -q upstream 2>&1 | tail -3",
+  "git fetch -q origin && git fetch -q /d/Projects/Central-Hub-fork feat/phone-remote",
+  `${W} && git status --short | head -40`,
+  `${W} && sed -i -e '/^<<<<<<< /d' src-tauri/src/lib.rs`,
+  `${W} && git diff --diff-filter=U --name-only`,
+  `${W} && grep -n "PermissionPicker" -r src`,
+  `${W} && python - <<'EOF' import re …`,
+  `${W} && git status --short | wc -l`,
+  `${W} && sed -i -e '/^<<<<<<< /d' brain/work/TASKS.md`,
+  `${W} && (npm ci --silent 2>&1 | tail -2)`,
+  `${W}/src-tauri && echo "== fmt" && cargo fmt --check`,
+  `${W}/src-tauri && cargo test 2>&1 | tail -20`,
+];
+const FILES = [["branches.rs","+88 −4"],["api.ts","+12"],["devMock.ts","+30 −2"],["BranchPicker.tsx","+61"],["ChatView.tsx","+9 −22"],["T-096-branch-picker.md","+14"],["TASKS.md","−10"]];
+const R1 = "Trivial conflict: both sides added a module declaration. I'm keeping both.";
+const R2 = "Only the last commit, the docs one, still conflicts.";
+const R3 = "All 19 commits are on the new branch. Now the compatibility checks: Rust build, tests and clippy, then frontend typecheck, lint and format.";
+const R4 = "All checks pass: cargo test (212), clippy clean, typecheck, lint and format. The branch is ready for you to review.";
+// [steps, commands, message after them, play step it starts, play step it ends]
+const RUNS = [[STEPS1, null, R1, 1, 2], [STEPS2, null, R2, 3, 4], [STEPS3, null, R3, 5, 6], [[], CMDS, R4, 7, 9]];
+
+const T = (s) => `Thought for ${s}s`;
+const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
+const stat = (n) => n.replace(/(\+\d+)/, '<span class="add">$1</span>').replace(/(−\d+)/, '<span class="del">$1</span>');
+
+function thoughtRow(st) {
+  return `<div class="group"><button class="row btn" data-toggle>✧ ${T(st.s)} <span class="chev">›</span></button>
+    <div class="body"><div class="thought-text" style="padding-left:0">${esc(st.t)}</div></div></div>`;
+}
+function allowedRow(c) {
+  return `<div class="allowed"><span class="ok">✓</span><span>Allowed</span><code>Bash ${esc(c)}</code><span class="tag">once</span></div>`;
+}
+function stepLines(steps, cmds) {
+  let h = "";
+  for (const st of steps) h += `<div class="step"><span class="ic">✧</span><span>${T(st.s)}</span></div><div class="thought-text">${esc(st.t)}</div>`;
+  for (const c of cmds || []) h += `<div class="step"><span class="ic">›_</span><code>${esc(c)}</code><span class="tag">allowed</span></div>`;
+  return h;
+}
+function groupRow(steps, cmds) {
+  const parts = [];
+  if (steps.length) parts.push(`Thought ${steps.reduce((a, s) => a + s.s, 0)}s`);
+  if (cmds && cmds.length) parts.push(`Ran ${cmds.length} commands`);
+  return `<div class="group"><button class="row btn" data-toggle aria-expanded="false"><span>${cmds ? "›_" : "✧"}</span><span>${parts.join(" · ")}</span><span class="chev">›</span></button>
+    <div class="body">${stepLines(steps, cmds)}</div></div>`;
+}
+function chipRow(steps, cmds) {
+  const all = [...steps.map(() => "✧"), ...(cmds || []).map(() => "›_")];
+  const more = all.length > 6 ? `<span class="chip" style="width:auto;padding:0 5px">+${all.length - 6}</span>` : "";
+  return `<div class="group"><button class="chips" data-toggle>${all.slice(0, 6).map((c) => `<span class="chip">${c}</span>`).join("")}${more}<span class="lbl">${plural(all.length, "step")}</span></button>
+    <div class="body">${stepLines(steps, cmds)}</div></div>`;
+}
+function liveRow(text, peek) {
+  return `<div class="group"><div class="row live"><span class="spin"></span><span>${text}</span></div>${peek ? `<div class="peek">${esc(peek)}</div>` : ""}</div>`;
+}
+const livePeek = (st, cm, n) => cm ? CMDS[n === 7 ? 5 : 11] : st[st.length - 1].t;
+const liveText = (cm, n) => cm ? `Running ${n === 7 ? 6 : 12} commands…` : "Thinking…";
+
+function transcript(v) {
+  const n = playing ? playStep : 99;
+  let h = `<div class="user">Rebase the phone-remote work onto the new upstream and check it still builds.</div>`;
+  if (v === "now") {
+    for (const [st, cm, r, a, b] of RUNS) {
+      if (n >= a) h += cm ? CMDS.slice(0, n >= 8 ? 12 : 6).map(allowedRow).join("") : st.map(thoughtRow).join("");
+      if (n >= b) h += `<div class="reply">${r}</div>`;
+    }
+    return h;
+  }
+  if (v === "a" || v === "c") {
+    for (const [st, cm, r, a, b] of RUNS) {
+      if (n >= a && n < b) h += liveRow(liveText(cm, n), livePeek(st, cm, n));
+      if (n >= b) h += (v === "a" ? groupRow(st, cm) : chipRow(st, cm)) + `<div class="reply">${r}</div>`;
+    }
+    return h;
+  }
+  if (v === "d") {
+    for (const [st, cm, r, a, b] of RUNS) {
+      if (n >= a && n < b) h += liveRow(liveText(cm, n));
+      if (n >= b) h += `<button class="alink" data-side="activity">≡ ${plural(st.length + (cm ? cm.length : 0), "step")} · in Activity ↗</button><div class="reply">${r}</div>`;
+    }
+    return h;
+  }
+  if (v === "e") {
+    let nodes = "";
+    for (const [st, , r, a, b] of RUNS.slice(0, 3)) {
+      if (n >= a && n < b) nodes += `<div class="tl-node run"><div class="tl-msg" style="color:var(--muted)">Thinking…</div></div>`;
+      if (n >= b) nodes += `<div class="tl-node group"><div class="tl-msg">${r}</div><div class="tl-sub"><button data-toggle>${plural(st.length, "thought")} · ${st.reduce((x, s) => x + s.s, 0)}s</button></div><div class="body">${stepLines(st)}</div></div>`;
+    }
+    if (n >= 7 && n < 9) nodes += `<div class="tl-node run"><div class="tl-msg" style="color:var(--muted)">Running checks… <span class="mono">${n === 7 ? 6 : 12}/12</span></div></div>`;
+    if (n >= 9) nodes += `<div class="tl-node group"><div class="tl-msg">Checks: cargo test, clippy, typecheck, lint, format</div><div class="tl-sub"><button data-toggle>12 commands</button></div><div class="body">${stepLines([], CMDS)}</div></div>`;
+    h += `<div class="tl">${nodes}</div>`;
+    if (n >= 9) h += `<div class="reply">${R4}</div>`;
+    return h;
+  }
+  if (v === "f") {
+    if (density === "all") return transcript("now");
+    if (density === "folded") return transcript("a");
+    for (const [, , r, a, b] of RUNS) {
+      if (n >= a && n < b) h += liveRow("Working…");
+      if (n >= b) h += `<div class="reply">${r}</div>`;
+    }
+    return h;
+  }
+  // b: the whole reply folds into one row; only the final answer stays
+  if (n < 9) {
+    const said = [R1, R2, R3].filter((_, i) => n >= [2, 4, 6][i]);
+    return h + `<div class="group open"><div class="row live"><span class="spin"></span><span>${n >= 7 ? "Running commands…" : "Thinking…"}</span></div>
+      <div class="body">${said.map((r) => `<div class="reply small">${r}</div>`).join("")}</div></div>`;
+  }
+  return h + `<div class="group"><button class="row btn" data-toggle aria-expanded="false"><span>✓</span><span>Worked for 3m 12s · Thought 11s · Ran 12 commands · 3 updates</span><span class="chev">›</span></button>
+    <div class="body">${stepLines(STEPS1)}<div class="reply small">${R1}</div>${stepLines(STEPS2)}<div class="reply small">${R2}</div>
+    ${stepLines(STEPS3)}<div class="reply small">${R3}</div>${stepLines([], CMDS)}</div></div><div class="reply">${R4}</div>`;
+}
+
+function activityPanel() {
+  let h = `<div class="h">This reply · 3m 12s</div>`, i = 0;
+  const t = () => { const x = 8 + i++ * 9; return `${Math.floor(x / 60)}:${String(x % 60).padStart(2, "0")}`; };
+  for (const [st, cm, r] of RUNS) {
+    for (const s of st) h += `<div class="act-row"><span class="tm">${t()}</span><span>✧ ${T(s.s)}</span></div>`;
+    for (const c of cm || []) h += `<div class="act-row"><span class="tm">${t()}</span><span>›_ ${esc(c)}</span></div>`;
+    h += `<div class="act-msg">“${r}”</div>`;
+  }
+  return h;
+}
+
+const WORKED = `<p class="row"><span>✓</span><span>Worked for 3m 12s</span><span class="mono">· Edited 7 files · Ran 12 commands</span></p>`;
+function editsInChat() {
+  if (editView === "card") {
+    return WORKED + `<div class="card crow"><span class="ibox">◉</span><span style="flex:1"><div style="font-size:13px">BranchPicker.tsx</div><div style="font-size:12px;color:var(--muted)">Live component</div></span><button class="b" data-side>View</button></div>
+      <div class="card crow"><span class="ibox">◉</span><span style="flex:1"><div style="font-size:13px">ChatView.tsx</div><div style="font-size:12px;color:var(--muted)">Live component</div></span><button class="b" data-side>View</button></div>
+      <div class="card"><div class="crow" style="gap:8px"><span style="color:var(--text3)">±</span><span style="font-size:13px">Edited 7 files</span><span style="flex:1"></span><button class="b">▢ Files</button><button class="b out" data-side>± Review changes</button></div>
+      <div class="fchips">${FILES.slice(0, 6).map(([f]) => `<button class="b mono">‹› ${f}</button>`).join("")}<span style="font-size:12px;color:var(--muted);align-self:center">and 1 more</span></div></div>`;
+  }
+  if (editView === "line") {
+    return `<p class="row" style="gap:8px"><span>✓</span><span>Worked for 3m 12s</span><span class="mono">· Edited 7 files · Ran 12 commands</span>
+      <button class="b out" data-side style="font-size:11.5px;padding:2px 8px;margin-left:4px">± Review 7 files</button>
+      <button class="b" data-side style="font-size:11.5px;padding:2px 8px">◉ 2 previews</button></p>`;
+  }
+  if (editView === "sum") {
+    const bars = (n) => { const a = +(n.match(/\+(\d+)/) || [0, 0])[1], d = +(n.match(/−(\d+)/) || [0, 0])[1], tot = a + d || 1;
+      const ga = Math.round((a / tot) * 5), gd = Math.min(5 - ga, Math.round((d / tot) * 5));
+      return `<span class="bar5">${"<i class='a'></i>".repeat(ga)}${"<i class='d'></i>".repeat(gd)}${"<i></i>".repeat(5 - ga - gd)}</span>`; };
+    return `<div class="sum" id="sum"><div class="sum-h"><button class="row btn" id="sumToggle" style="color:var(--text2);font-size:12.5px"><span class="chev">›</span> 7 files changed</button>
+      <span class="mono add">+214</span><span class="mono del">−38</span><span style="flex:1"></span>
+      <button class="b" data-side style="font-size:12px">◉ 2 previews</button><button class="b out" data-side style="font-size:12px">± Review</button></div>
+      <div class="rows">${FILES.map(([f, n]) => `<div class="sum-r" data-side>‹› ${f}<span>${stat(n)}</span>${bars(n)}</div>`).join("")}</div></div>` + WORKED;
+  }
+  return WORKED;
+}
+function toasts() {
+  if (!(part === 2 && editView === "toast")) return "";
+  const list = [["BranchPicker.tsx", "+61"], ["ChatView.tsx", "+9 −22"], ["branches.rs", "+88 −4"]];
+  const shown = playing ? list.slice(0, Math.max(0, Math.min(3, playStep - 5))) : list;
+  return shown.map(([f, n], i) => `<div class="toast ${!playing && i < 2 ? "fade" : ""}">✎ Edited <span class="mono" style="color:var(--text2)">${f}</span><span class="mono">${stat(n)}</span><button class="b" data-side style="font-size:12px">Review</button></div>`).join("");
+}
+function fileList(cls) {
+  return `<div class="strip-files ${cls} ${stripOpen ? "show" : ""}">${FILES.map(([f, n]) => `<div class="f" data-side>‹› ${f}<span class="n">${stat(n)}</span></div>`).join("")}</div>`;
+}
+function composer() {
+  const busy = playing && playStep < 9;
+  const working = busy ? `<div class="working"><span class="spin"></span>Working… 1:14 <span class="mono">· Running cargo test</span><span style="flex:1"></span><span class="mono">⚙ 503 MB</span></div>` : "";
+  const toggle = `<button class="row btn" id="stripToggle" aria-expanded="${stripOpen}" style="color:var(--text2);font-size:12.5px"><span class="chev">›</span> 7 files changed</button>
+    <span class="mono add">+214</span><span class="mono del">−38</span><span class="sp"></span>`;
+  let strip = "", lip = "";
+  if (part === 2 && editView === "strip") {
+    strip = `<div class="strip">${toggle}<button class="b" data-side style="font-size:12px">◉ 2 previews</button>
+      <button class="b" style="font-size:12px">Undo all</button><button class="b out" data-side style="font-size:12px">± Review</button></div>${fileList("")}`;
+  }
+  const tray = part === 2 && editView === "tray";
+  if (tray) {
+    strip = `<div class="tray ${trayHidden ? "hid" : ""}" id="tray"><div class="tray-in">
+      <div class="strip">${toggle}<button class="b" data-side style="font-size:12px">◉ 2 previews</button>
+      <button class="b out" data-side style="font-size:12px">± Review</button>
+      <button class="b hide-b" id="trayToggle" title="Hide (slides behind the message box)" aria-label="Hide changed files">⌄</button></div>
+      ${fileList("")}</div></div>`;
+    lip = `<button class="lip" id="lipBtn" aria-label="Show changed files"><span>⌃</span> 7 files <span class="add mono">+214</span> <span class="del mono">−38</span>${playing && playStep >= 6 ? '<span class="lip-dot" title="New changes"></span>' : ""}</button>`;
+  }
+  return `${working}${strip}<div class="composer ${tray && trayHidden ? "lipped" : ""}" id="composerBox">${lip}<div class="ph">Reply in this Claude Code chat</div>
+    <div class="bar"><span>📎</span><span>🎙</span><span>◎ Full access ▾</span><span>▢ Central-Hub ▾</span><span class="sp"></span><span>5h 13% · wk 50%</span><span>Sonnet 5.5</span>${busy ? '<span class="stop">■ Stop</span>' : ""}</div></div>`;
+}
+
+const PICK = ' <span style="color:var(--accent)">(your pick)</span>';
+const NOTES = {
+  1: {
+    now: `<h2>What you see today</h2><p>Each thought is already closed ("Thought for 1s ›"), but every one gets its own row, and every command you approved adds an "Allowed Bash …" row. One reply can leave 20+ grey rows.</p>`,
+    a: `<h2>A: one row per run of steps</h2><p>Thoughts, commands, file reads and decided approvals between two messages fold into one closed row ("Thought 7s", "Ran 12 commands"). The agent's messages to you stay in view.</p>
+      <ul><li class="good">You can follow along.</li><li class="good">One live row while it works.</li><li class="bad">Still one row per run, so long jobs leave several.</li></ul>`,
+    b: `<h2>B: one row per reply${PICK}</h2><p>The whole reply folds into one row: "Worked for 3m 12s · Thought 11s · Ran 12 commands · 3 updates". Only the final answer stays. While it works, the progress messages show inside the open fold; once it ends, they fold away with the steps.</p>
+      <ul><li class="good">Shortest possible chat.</li><li class="good">Everything is still one click away.</li>
+      <li>Pending approval and question cards stay full size: those need you.</li></ul>`,
+    c: `<h2>C: step chips</h2><p>Like A, but the folded row is a strip of tiny icons, one per step (✧ thought, ›_ command).</p>
+      <ul><li class="good">Shows the shape of the work.</li><li class="bad">Busier than A.</li></ul>`,
+    d: `<h2>D: steps in an Activity tab</h2><p>The chat only holds what the agent says. Each run leaves a "12 steps · in Activity ↗" link that opens an Activity tab in the side panel.</p>
+      <ul><li class="good">Cleanest chat.</li><li class="bad">No in-place peek.</li></ul>`,
+    e: `<h2>E: progress timeline</h2><p>Progress messages become small checkpoints on a line, each with a "3 thoughts · 7s" link. Only the final answer is full size.</p>
+      <ul><li class="good">Reads like a checklist.</li><li class="bad">Short chats feel report-like.</li></ul>`,
+    f: `<h2>F: you pick the detail</h2><p>A switch in the chat header: Hidden, Folded (A) or All (today).</p>
+      <ul><li class="good">Flexible.</li><li class="bad">One more control.</li></ul><p style="color:var(--text3)">Use the switch in the chat header.</p>`,
+  },
+  2: {
+    tray: `<h2>1 + hide: a bar that slides away${PICK}</h2>
+      <p>The chat here also uses your thinking-steps pick (B).</p>
+      <p>A slim bar on top of the message box. The <b>⌄</b> at its right end slides it down <b>behind the message box</b>. A small <b>lip</b> stays on the right of the box's top edge ("⌃ 7 files +214 −38"); click it to slide the bar back up.</p>
+      <ul><li class="good">Out of the way when you don't care, one click back when you do.</li>
+      <li class="good">The lip keeps the count and gets a pulsing dot when new edits land while hidden (press Play).</li>
+      <li>The slide uses one soft easing curve (0.5s) with a light fade; the lip only rises once the bar is nearly gone, and tucks away first when you bring the bar back.</li>
+      <li>Remembered per chat: hidden stays hidden in that chat until you click the lip.</li>
+      <li>No bar and no lip until the agent edits a file. "Undo all" left out (git safety).</li></ul>
+      <p style="color:var(--text3)">Try it: ⌄ on the bar, then the lip. Open the file list first to see the taller bar slide too.</p>`,
+    card: `<h2>What that window is</h2><p>Not a separate window: a card the chat adds at the bottom (<code>AgentEdits</code>). It lists the files the agent edited and opens them in the side panel (Live component · View, Review changes, Files, file chips). Everything it shows already lives in the side panel.</p>`,
+    strip: `<h2>1: a slim bar on the message box</h2><p>"7 files changed +214 −38 · 2 previews · Review" on top of the composer, opening to the file list.</p>`,
+    line: `<h2>2: a link on the "Worked for" line</h2><p>Each finished reply's Worked line gets "Review 7 files" and "2 previews" buttons.</p><ul><li class="bad">Easy to miss; scrolls away.</li></ul>`,
+    toast: `<h2>3: toasts that fade</h2><p>Each edit pops a small toast that fades. Nothing stays in the chat.</p><ul><li class="bad">Gone if you weren't looking.</li></ul><p style="color:var(--text3)">Press Play to see them arrive.</p>`,
+    sum: `<h2>4: folded summary under the answer</h2><p>One closed "7 files changed +214 −38" row that opens to a list with +/− bars.</p><ul><li class="bad">Scrolls away like any message.</li></ul>`,
+    rail: `<h2>5: side-panel rail</h2><p>The closed side panel shrinks to a thin icon rail: Changes (7), Previews (2), Files, Activity, Terminal.</p><ul><li class="bad">Takes 44 px of width all the time.</li></ul>`,
+    head: `<h2>6: changes pill in the header</h2><p>"± 7 files +214 −38" next to Artifacts.</p><ul><li class="bad">Far from where you read and type.</li></ul>`,
+  },
+};
+
+function render() {
+  const list = part === 1 ? VIEWS : EDIT_VIEWS, cur = part === 1 ? view : editView;
+  document.getElementById("tabs").innerHTML =
+    `<button class="tab" aria-selected="${part === 1}" data-part="1">① Thinking steps</button>
+     <button class="tab" aria-selected="${part === 2}" data-part="2">② Edited-files card</button><span style="width:14px"></span>` +
+    list.map((v) => `<button class="tab" aria-selected="${v.id === cur}" data-view="${v.id}">${v.label}${v.rec ? '<span class="rec">● your pick</span>' : ""}</button>`).join("");
+  let h = transcript(part === 1 ? view : editView === "tray" ? "b" : "a");
+  if (part === 2 && editView !== "tray" && (!playing || playStep >= 9)) h += editsInChat();
+  const scroll = document.getElementById("scroll");
+  scroll.innerHTML = h;
+  document.getElementById("composerWrap").innerHTML = composer();
+  document.getElementById("toasts").innerHTML = toasts();
+  document.getElementById("rail").hidden = !(part === 2 && editView === "rail");
+  document.getElementById("artBadge").hidden = !(part === 2 && !["card", "rail", "head"].includes(editView));
+  let head = "";
+  if (part === 1 && view === "f")
+    head = `<span class="seg">${["hidden", "folded", "all"].map((d) => `<button data-density="${d}" class="${density === d ? "on" : ""}">${d[0].toUpperCase() + d.slice(1)}</button>`).join("")}</span>`;
+  if (part === 2 && editView === "head")
+    head = `<button class="pill" data-side="changes">± 7 files <span class="mono add">+214</span> <span class="mono del">−38</span></button>`;
+  document.getElementById("headExtra").innerHTML = head;
+  document.getElementById("sideActivity").innerHTML = activityPanel();
+  document.getElementById("notes").innerHTML = NOTES[part][cur] +
+    `<div class="ctl"><button class="tab" id="play">${playing ? "■ Stop" : "▶ Play a reply"}</button><button class="tab" id="openAll">Open every row</button></div>`;
+  scroll.scrollTop = scroll.scrollHeight;
+}
+function sideTab(name) {
+  document.getElementById("sideActivity").hidden = name !== "activity";
+  document.getElementById("sideChanges").hidden = name !== "changes";
+  document.querySelectorAll("[data-sidetab]").forEach((el) => el.classList.toggle("on", el.dataset.sidetab === name));
+}
+document.addEventListener("click", (e) => {
+  const t = e.target.closest("[data-toggle],[data-view],[data-part],[data-density],[data-sidetab],[data-side],#play,#openAll,#stripToggle,#trayToggle,#lipBtn,#sumToggle,#artBtn,#sideClose");
+  if (!t) return;
+  if (t.dataset.toggle !== undefined) { const g = t.closest(".group"); g.classList.toggle("open"); t.setAttribute("aria-expanded", g.classList.contains("open")); return; }
+  if (t.dataset.part) { part = +t.dataset.part; stop(); return render(); }
+  if (t.dataset.view) { part === 1 ? (view = t.dataset.view) : (editView = t.dataset.view); stop(); return render(); }
+  if (t.dataset.density) { density = t.dataset.density; return render(); }
+  if (t.dataset.sidetab) return sideTab(t.dataset.sidetab);
+  if (t.id === "trayToggle" || t.id === "lipBtn") {
+    // toggle classes in place (no re-render) so the slide animates
+    trayHidden = !trayHidden;
+    document.getElementById("tray").classList.toggle("hid", trayHidden);
+    document.getElementById("composerBox").classList.toggle("lipped", trayHidden);
+    return;
+  }
+  if (t.id === "stripToggle") { stripOpen = !stripOpen; document.querySelectorAll(".strip-files").forEach((el) => el.classList.toggle("show", stripOpen)); t.setAttribute("aria-expanded", stripOpen); return; }
+  if (t.id === "sumToggle") return document.getElementById("sum").classList.toggle("open");
+  if (t.id === "play") { playing ? stop() : start(); return render(); }
+  if (t.id === "openAll") return document.querySelectorAll("#scroll .group").forEach((g) => g.classList.add("open"));
+  if (t.id === "sideClose") return document.getElementById("side").classList.remove("open");
+  if (t.dataset.side !== undefined || t.id === "artBtn") { sideTab(t.dataset.side === "activity" ? "activity" : "changes"); document.getElementById("side").classList.add("open"); }
+});
+function start() { playing = true; playStep = 0; tick(); }
+function tick() { playStep++; render(); if (playStep < 9) timer = setTimeout(tick, playStep === 7 ? 1400 : 1100); else { playing = false; render(); } }
+function stop() { playing = false; clearTimeout(timer); }
+sideTab("changes");
+render();
+</script>
+</body>
+</html>

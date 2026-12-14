@@ -11,7 +11,7 @@ The catalogue of Central Hub's base components (v2 "Telemetry", T-021). **Build 
 - **Inputs:** [Field](#field), [Toggle](#toggle), [Slider](#slider), [Menu](#menu), [MenuFlyout](#menuflyout), [Suggest](#suggest), [AttachChip](#attachchip), [Composer](#composer)
 - **Layout:** [SectionHeader](#sectionheader), [StatCard](#statcard), [DataTable](#datatable), [JobCard](#jobcard), [NavItem](#navitem), [Disclosure](#disclosure), [LedgerRow](#ledgerrow), [FileCard](#filecard), [TableFrame](#tableframe)
 - **Status:** [Badge](#badge), [StatusDot](#statusdot), [ProviderMark](#providermark), [MascotAvatar](#mascotavatar), [Meter](#meter)
-- **Feedback:** [Dialog](#dialog), [Toast](#toast), [Callout](#callout), [Tooltip](#tooltip), [EmptyState](#emptystate), [Message](#message), [Markdown](#markdown), [Thought](#thought), [FindBar](#findbar), [Palette](#palette), [QuestionCard](#questioncard), [SelectionBar](#selectionbar), [ImageViewer](#imageviewer)
+- **Feedback:** [Dialog](#dialog), [Toast](#toast), [Callout](#callout), [Tooltip](#tooltip), [EmptyState](#emptystate), [Message](#message), [Markdown](#markdown), [Thought](#thought), [ReplyFold](#replyfold), [FindBar](#findbar), [Palette](#palette), [QuestionCard](#questioncard), [SelectionBar](#selectionbar), [ImageViewer](#imageviewer)
 - **Charts:** [Sparkline](#sparkline), [TokenBars](#tokenbars), [Heatmap](#heatmap), [Timeline](#timeline), [QuotaRing](#quotaring), [UsageDial](#usagedial)
 
 ## Actions
@@ -630,6 +630,21 @@ type AssistantMessageProps = { children: ReactNode }  // serif voice
 ```ts
 type ThoughtProps = { text: string; seconds?: number | null; live?: boolean }
 ```
+
+### ReplyFold
+
+`src/ui/ReplyFold.tsx` (T-097, mockup option B approved 2026-12-14). One row per reply that folds everything on the way to the answer: every thought and every progress text except the last one (the answer stays outside, full size). Grouping is `src/chats/replyGroups.ts`; Thought's row is now used inside the fold's body, not on its own in the chat.
+
+- Closed row: check icon, "Worked for 3m 12s · Thought 11s · Ran 12 commands · 3 updates" (12px `text-tertiary`) and a `chev-r` that turns down when open. History replies show only what is known ("Thought 11s · 3 updates"). With nothing to open the row has no chevron.
+- Open body: after a `line-strong` rule, each thought (sparkle, "Thought for 7s", text in `text-muted`) and each progress text (13px `text-secondary`), in order.
+- Running: open, with a spinner and "Thinking…" or the current step, the newest thinking lines, the progress texts so far, and one "Allowed 12 commands" row (expandable) for approvals answered during the run. It closes when the run ends. Pending approval and question cards stay outside, full size.
+
+```ts
+type ReplyFoldProps = { title: string; items: FoldItem[]; running?: boolean; activity?: { icon: IconName; text: string } | null; extra?: ReactNode }
+```
+
+#### Changed-files bar (T-097, motion S3)
+Docked on the top edge of the message box (`ChangedFilesDock` in `src/artifacts/ChatArtifacts.tsx`): "N files edited +A −D" toggle (opens the file list; the files the agent edited in this chat, kept per chat in localStorage `hub.agentEdits` until git no longer shows them as changed; Review shows the whole folder's diff), a previews button or menu, Review, and a hide button. Hidden by default (a lip on the right of the box's top edge: "N files +A −D", a pulsing accent dot after new edits); the choice is kept per chat in localStorage `hub.changedBar`. The transcript gets bottom padding equal to the shown bar's height, so the bar never covers it. It slides behind the opaque box inside clip windows (`.hub-dock-clip` in `styles.css`), moving only by `transform`, with the `ease-exit` and `ease-spring` tokens; no motion with reduced motion. Nothing shows for a chat where the agent edited nothing and started nothing.
 
 ### Markdown
 

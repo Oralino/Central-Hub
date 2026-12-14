@@ -4,7 +4,6 @@
 // look the same. Tool steps stay hidden in the transcript (T-026); this is the compact view.
 import { useEffect, useState } from "react";
 import type { LiveItem } from "../chats/liveRuns";
-import { formatElapsed } from "../lib/format";
 import { Icon, Spinner, type IconName } from "../ui";
 import { formatMb } from "../lib/format";
 import { chatRam, useRamNow } from "../ram/useRam";
@@ -135,18 +134,6 @@ export function WorkingIndicator({
           {formatMb(ram.mb)}
         </span>
       )}
-    </p>
-  );
-}
-
-/** "Worked for 45s · Ran 2 commands · peak 351 MB RAM" left in the chat after a reply ends. */
-export function WorkedLine({ seconds, summary, peakMb }: { seconds: number; summary: string; peakMb?: number }) {
-  return (
-    <p className="flex items-center gap-2 text-[12px] text-text-tertiary">
-      <Icon name="check" size={12} />
-      <span>Worked for {formatElapsed(seconds)}</span>
-      {summary && <span className="font-mono text-[11px]">· {summary}</span>}
-      {peakMb ? <span className="font-mono text-[11px]">· peak {formatMb(peakMb)} RAM</span> : null}
     </p>
   );
 }
