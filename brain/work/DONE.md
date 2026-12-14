@@ -2,6 +2,7 @@
 
 Closed tickets and releases, newest first. Open work: [TASKS.md](TASKS.md).
 
+- 2026-12-13: [T-095 Long lines spill out of the sent message box](tickets/done/T-095-wrap-long-message-lines.md)
 - 2026-12-13: [T-088 Explore and Claude artifacts in the sidebar](tickets/done/T-088-explore-claude-artifacts.md), PR #73
 - 2026-12-13: [T-084 Team row with the chat's job, and a tab with each agent's live log](tickets/done/T-084-team-row-agent-logs.md), PR #67
 - 2026-12-13: [T-083 Chat panel rows: Environment, Plan, Outputs, Changes and Steps](tickets/done/T-083-chat-panel-rows.md), PR #65
