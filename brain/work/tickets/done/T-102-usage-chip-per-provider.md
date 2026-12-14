@@ -1,8 +1,8 @@
 # T-102: Usage chip follows the picked model, and Claude Code usage loads at launch
 
 - **Type:** bug
-- **Status:** in progress
-- **Opened:** 2026-12-14 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-14 · **Closed:** 2026-12-14
 - **GitHub Issue:** -
 
 ## Summary
