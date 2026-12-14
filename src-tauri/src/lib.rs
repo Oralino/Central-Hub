@@ -37,6 +37,19 @@ pub fn run() {
             use tauri::Manager;
             let roots = extensions::roots::Roots::from_env().ok_or("USERPROFILE is not set")?;
             let data_dir = app.path().app_data_dir()?;
+            usage::quota::load_claude_reading(&data_dir);
+            // Take a fresh Claude Code reading at launch so the chat box's usage chip is current
+            // without a visit to the Usage page; tell the window when it lands.
+            {
+                use tauri::Emitter;
+                let handle = app.handle().clone();
+                let home = roots.home.clone();
+                std::thread::spawn(move || {
+                    if usage::quota::refresh_claude_at_launch(&home) {
+                        let _ = handle.emit(usage::quota::CLAUDE_QUOTA_EVENT, ());
+                    }
+                });
+            }
             app.manage(chats::ChatsState::new(roots.clone(), &data_dir));
             // Read Claude Code's default tools once, so chats can add its task tools (T-048).
             if let Some(exe) = chats::runs::find_claude(&roots.home) {
