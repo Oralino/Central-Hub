@@ -7,3 +7,4 @@ Index of open and in-progress tickets. Closed ones: [DONE.md](DONE.md). Template
 
 ## Open
 
+- [T-107 Choose the default team in the Roster tab](tickets/in-progress/T-107-default-team.md): Default team switch; Start job and Home start from it

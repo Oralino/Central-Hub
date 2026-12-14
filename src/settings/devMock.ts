@@ -76,6 +76,7 @@ let mockSettings: AppSettings = {
   notifications: { blocked: true, finished: true, failed: true, prReady: true },
   githubAccounts: {},
   routing: { rules: sampleRules, defaultAgent: null },
+  defaultRosterId: null,
 };
 
 let mockProviders: ProviderStatus[] = [
@@ -213,6 +214,7 @@ export async function saveSettings(settings: AppSettings): Promise<AppSettings> 
     notifications: { ...settings.notifications },
     githubAccounts: { ...settings.githubAccounts },
     routing: cloneRouting(settings.routing),
+    defaultRosterId: settings.defaultRosterId,
   };
   return { ...mockSettings, routing: cloneRouting(mockSettings.routing) };
 }
