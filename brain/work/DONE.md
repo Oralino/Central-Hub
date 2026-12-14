@@ -2,6 +2,8 @@
 
 Closed tickets and releases, newest first. Open work: [TASKS.md](TASKS.md).
 
+- 2026-12-14: [T-082 Activity and side panel details](tickets/done/T-082-panel-details.md), folded into the tickets that own each item
+- 2026-12-14: [T-089 Chat upgrade: composer, reading, files, controls, approvals in the chat](tickets/done/T-089-chat-upgrade.md), PR #79 (carries parts 1 to 5)
 - 2026-12-14: [T-068 Data artifacts: JSON/YAML, SQLite, spreadsheets and Mermaid diagrams (phase 3a)](tickets/done/T-068-artifacts-data.md), PR #53
 - 2026-12-14: [T-069 Document artifacts: Markdown and Word, PDF and PowerPoint (phase 3b)](tickets/done/T-069-artifacts-documents.md), PR #53
 - 2026-12-14: [T-070 Design artifacts: images and SVG, design system, design canvas (phase 4)](tickets/done/T-070-artifacts-design.md), PR #53
