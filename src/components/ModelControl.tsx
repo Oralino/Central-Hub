@@ -27,8 +27,8 @@ import {
 import { EFFORT_LABEL, ENGINE_LABEL, fitEffort, sameModelId, type ModelPick } from "./NewChatControls";
 
 // The model button and its menu (T-089, brain/design/mockups/model-menu-proposal.html): a Model tab
-// (the hosted coding agents: Claude Code, Antigravity, more later) and a Local tab (Ollama, FreeLLM,
-// API keys, Strata) on a rounded switch. Each provider is a group that opens in place, one at a time,
+// (the hosted coding agents: Claude Code, Antigravity, more later), a Local tab (Ollama, Strata) and an
+// API tab (Anthropic API, OpenAI API, FreeLLM; T-096) on a rounded switch. Each provider is a group that opens in place, one at a time,
 // so the card never grows a side panel or changes width. Options for the chosen model sit under the
 // list. It sits right of the message box, next to Send. Picking a model keeps the menu open so the
 // options can be set; Esc or a click outside closes it.
@@ -41,9 +41,16 @@ const CLAUDE_BLURB: Record<string, string> = {
   opusplan: "Opus plans in Plan mode, Sonnet writes the code. Outside Plan mode it runs as Sonnet.",
 };
 
-/** The order the Local tab lists providers in. */
-const LOCAL_ORDER: LocalSourceId[] = ["ollama", "freellm", "anthropic", "openai", "strata"];
+/** The providers each tab lists, in order. Local: runs on this PC. API: reached with a key or a hosted gateway. */
+const LOCAL_ORDER: LocalSourceId[] = ["ollama", "strata"];
+const API_ORDER: LocalSourceId[] = ["anthropic", "openai", "freellm"];
 const PAID: LocalSourceId[] = ["anthropic", "openai"];
+
+type Tab = "model" | "local" | "api";
+
+/** The tab that holds the picked model, so the menu opens on it. */
+const tabOf = (pick: ModelPick | null): Tab =>
+  !pick?.source ? "model" : API_ORDER.includes(pick.source) ? "api" : "local";
 const MENU_WIDTH = 400;
 
 /** The logo each local provider shows. */
@@ -124,7 +131,7 @@ export function ModelControl(props: ModelControlProps) {
   const { catalog, catalogError, value, triggerLabel, effort, footer, triggerRef } = props;
   const family = familyOf(catalog, value);
   const source = value?.source ? (catalog?.local.find((s) => s.id === value.source) ?? null) : null;
-  const [tab, setTab] = useState<"model" | "local">(value?.source ? "local" : "model");
+  const [tab, setTab] = useState<Tab>(tabOf(value));
   const [open, setOpen] = useState<GroupId | null>(groupOf(value));
   const [query, setQuery] = useState("");
 
@@ -145,7 +152,7 @@ export function ModelControl(props: ModelControlProps) {
       trapTab
       width={MENU_WIDTH}
       onOpen={() => {
-        setTab(value?.source ? "local" : "model");
+        setTab(tabOf(value));
         setOpen(groupOf(value));
         setQuery("");
         props.onOpen?.();
@@ -176,6 +183,7 @@ export function ModelControl(props: ModelControlProps) {
           options={[
             { value: "model", label: "Model" },
             { value: "local", label: "Local" },
+            { value: "api", label: "API" },
           ]}
         />
       </div>
@@ -186,6 +194,7 @@ export function ModelControl(props: ModelControlProps) {
       ) : (
         <LocalTab
           {...props}
+          order={tab === "api" ? API_ORDER : LOCAL_ORDER}
           catalog={catalog}
           source={source}
           open={open}
@@ -430,8 +439,9 @@ function ModelTab({
   );
 }
 
-/** The Local tab: a search box, one group per provider, then options for the picked local model. */
+/** The Local and API tabs: a search box, one group per provider in `order`, then options for the picked model. */
 function LocalTab({
+  order,
   catalog,
   source,
   value,
@@ -445,6 +455,7 @@ function LocalTab({
   query,
   setQuery,
 }: ModelControlProps & {
+  order: LocalSourceId[];
   catalog: ModelCatalog;
   source: LocalSource | null;
   open: GroupId | null;
@@ -454,9 +465,8 @@ function LocalTab({
 }) {
   const close = useMenuClose();
   const sources = useMemo(
-    () =>
-      LOCAL_ORDER.map((id) => catalog.local.find((s) => s.id === id)).filter((s): s is LocalSource => s !== undefined),
-    [catalog],
+    () => order.map((id) => catalog.local.find((s) => s.id === id)).filter((s): s is LocalSource => s !== undefined),
+    [catalog, order],
   );
   const q = query.trim().toLowerCase();
   const hits = q
@@ -474,8 +484,8 @@ function LocalTab({
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => e.key === "Escape" && query && (e.stopPropagation(), setQuery(""))}
-          placeholder="Search all models"
-          aria-label="Search all models"
+          placeholder={order === API_ORDER ? "Search API models" : "Search local models"}
+          aria-label={order === API_ORDER ? "Search API models" : "Search local models"}
           className={`${inputClass({ size: "sm" })} pl-8`}
         />
       </div>
