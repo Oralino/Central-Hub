@@ -310,9 +310,11 @@ An uppercase label with a hairline rule that opens each block of a screen.
 
 11px, weight 500, `.04em` tracking, `--text-tertiary`, followed by a 1px `--line` rule to the edge and optional meta text in `--text-muted`. Use it instead of boxed panels: Central Hub groups by rules and space, not by nested cards.
 
+**Collapsible (T-106):** pass `onToggle` and the title becomes a button with a 12px `chev-d` (open) or `chev-r` (collapsed) before it, `aria-expanded` and `aria-controls` (`controls` = the id of the body it hides). Hover lifts the title to `--text`; focus shows the focus ring. The caller owns the state and hides the body; the Extensions tab keeps it per section in localStorage. Without `onToggle` the header is plain text as before.
+
 #### Props
 ```ts
-type SectionHeaderProps = { title: string; meta?: ReactNode; action?: ReactNode }
+type SectionHeaderProps = { title: string; meta?: ReactNode; action?: ReactNode; collapsed?: boolean; onToggle?: () => void; controls?: string }
 ```
 
 ### StatCard
