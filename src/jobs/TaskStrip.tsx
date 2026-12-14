@@ -9,6 +9,7 @@ const SEGMENT: Record<TaskStatus, string> = {
   review: "bg-warning",
   blocked: "bg-warning",
   failed: "bg-danger",
+  cancelled: "bg-danger",
   queued: "bg-line-strong",
 };
 

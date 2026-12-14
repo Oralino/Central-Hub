@@ -5,7 +5,7 @@ import { useState } from "react";
 import { Button, Segmented, StatusDot } from "../ui";
 import { formatAge, formatDuration, toTimestampMs } from "../lib/time";
 import { formatUsd, jobCostUsd, type Job } from "./api";
-import { blockedReason, bucketTasks, isJobActive, jobSpan, jobStatusBadge } from "./display";
+import { blockedSummary, bucketTasks, isJobActive, jobSpan, jobStatusBadge } from "./display";
 import { TaskStrip } from "./TaskStrip";
 
 type JobFilter = "all" | "live" | "done" | "failed";
@@ -66,13 +66,13 @@ export function JobList({
 
 function JobListItem({ job, selected, onSelect }: { job: Job; selected: boolean; onSelect: () => void }) {
   const tasks = bucketTasks(job.tasks);
-  const badge = jobStatusBadge(job.status);
+  const badge = jobStatusBadge(job.status, job.blocked?.kind);
   const { startMs, endMs } = jobSpan(job);
   const cost = jobCostUsd(job);
   const progress = `${tasks.done.length} of ${job.tasks.length}`;
-  const waiting = blockedReason(job);
+  const waiting = blockedSummary(job);
   const detail = [
-    waiting ? `Blocked: ${waiting}` : null,
+    waiting,
     progress,
     cost > 0 ? formatUsd(cost) : null,
     isJobActive(job) ? formatDuration(endMs - startMs) : null,

@@ -15,9 +15,9 @@ use super::model::{
 };
 use super::review::fakes::{BlockingReviewer, FakeQaRunner, FakeReviewer, approved, changes};
 use super::review::{
-    CommentSide, CommentStatus, NewComment, QA_PENDING, REVIEW_PENDING, ReviewConfig, ReviewState,
-    ReviewVerdict, Severity, derive_plan, fix_message, is_gate_refusal, parse_review_output,
-    pick_reviewer, qa_failure_message, review_gate,
+    CommentSide, CommentStatus, GateStep, NewComment, QA_PENDING, REVIEW_PENDING, ReviewConfig,
+    ReviewState, ReviewVerdict, SKIPPED_SEND_BACK, Severity, derive_plan, fix_message, gate_block,
+    is_gate_refusal, parse_review_output, pick_reviewer, qa_failure_message, review_gate,
 };
 use super::tools::{AssignTaskInput, FinishJobInput, MergeTaskInput, execute_hub_tool};
 use crate::extensions::roots::Roots;
@@ -470,7 +470,9 @@ fn round_three_still_asking_for_changes_blocks_the_live_job_and_notifies() {
     rig.work();
     rig.review();
     rig.review();
-    assert_eq!(rig.job().status, JobStatus::Running);
+    // Changed with the review prompt: the fix task is back in Review, so the owner is asked.
+    assert_eq!(rig.job().status, JobStatus::Blocked);
+    assert_eq!(rig.job().blocked.unwrap().kind, BlockKind::ReviewPending);
     let state = rig.review();
     assert_eq!(state.rounds.len(), 3);
 
@@ -708,7 +710,9 @@ fn finish_job_is_deferred_while_the_gate_is_open_and_the_job_stays_live() {
     .unwrap_err();
     assert!(err.starts_with(REVIEW_PENDING), "{err}");
     let job = rig.job();
-    assert_eq!(job.status, JobStatus::Running);
+    // Changed with the review prompt: the job waits for the owner, still live.
+    assert_eq!(job.status, JobStatus::Blocked);
+    assert_eq!(job.blocked.unwrap().kind, BlockKind::ReviewPending);
 
     // It can still take the worker's fixes.
     assert!(
@@ -763,7 +767,12 @@ fn the_default_auto_run_driver_leaves_a_gated_job_live() {
             .unwrap()
     );
     let after = state.get_job(&job.id).unwrap();
-    assert_eq!(after.status, JobStatus::Running, "{:?}", after.error);
+    // Changed with the review prompt: live and waiting for the owner, not Running.
+    assert_eq!(after.status, JobStatus::Blocked, "{:?}", after.error);
+    assert_eq!(
+        after.blocked.as_ref().unwrap().kind,
+        BlockKind::ReviewPending
+    );
     assert_eq!(after.tasks[0].status, TaskStatus::Review);
     // Cleanup so no worktree lock outlives the temp dir.
     state.cancel_job(&job.id).unwrap();
@@ -996,9 +1005,17 @@ fn stopping_a_review_ends_the_round_without_a_verdict_and_it_can_be_run_again() 
     assert_eq!(state.error.as_deref(), Some("Review stopped."));
     assert!(state.rounds.is_empty());
     let job = rig.job();
-    assert_eq!(job.status, JobStatus::Running);
-    assert!(job.blocked.is_none());
+    // Changed with the review prompt: the stopped round leaves the review waiting for the owner.
+    assert_eq!(job.status, JobStatus::Blocked);
+    assert_eq!(job.blocked.as_ref().unwrap().kind, BlockKind::ReviewPending);
     assert!(!rig.worker_cancelled());
+    // Stop review ends only the round: no task was cancelled or failed and the job did not end.
+    assert!(!job.status.is_terminal());
+    assert!(
+        job.tasks
+            .iter()
+            .all(|t| !matches!(t.status, TaskStatus::Cancelled | TaskStatus::Failed))
+    );
     // No approval, no override: the merge gate stays closed.
     assert!(review_gate(&job).is_err());
 
@@ -1063,4 +1080,467 @@ fn an_old_review_config_without_a_timeout_gets_the_default() {
     assert_eq!(state.config.timeout_minutes, 20);
     let camel = serde_json::to_value(ReviewConfig::default()).unwrap();
     assert_eq!(camel["timeoutMinutes"], 20);
+    // Jobs saved before the owner could skip a step have no skips.
+    assert!(state.skips.is_empty());
+}
+
+// ---- "Waiting for you": review and QA prompts, skips -----------------------------------------
+
+impl Rig {
+    /// The job's status and the kind of its block.
+    fn prompt(&self) -> (JobStatus, Option<BlockKind>) {
+        let job = self.job();
+        (job.status, job.blocked.map(|b| b.kind))
+    }
+
+    /// The statuses the status hook saw, consecutive repeats dropped.
+    fn status_changes(&self) -> Vec<JobStatus> {
+        // The hook runs just after the job is saved, so let a call that is still in flight land.
+        std::thread::sleep(Duration::from_millis(150));
+        let mut seen = self.statuses.lock().unwrap().clone();
+        seen.dedup();
+        seen
+    }
+}
+
+#[test]
+fn block_kinds_serialize_camel_case_and_a_skip_record_carries_who_and_when() {
+    assert_eq!(
+        serde_json::to_string(&BlockKind::ReviewPending).unwrap(),
+        "\"reviewPending\""
+    );
+    assert_eq!(
+        serde_json::to_string(&BlockKind::QaPending).unwrap(),
+        "\"qaPending\""
+    );
+    let rig = Rig::new(vec![]);
+    let task_id = rig.work();
+    rig.state.skip_review(&rig.job_id, &task_id).unwrap();
+    let value = serde_json::to_value(rig.job()).unwrap();
+    let skip = &value["review"]["skips"][0];
+    assert_eq!(skip["step"], "review");
+    assert_eq!(skip["taskId"], task_id);
+    assert_eq!(skip["by"], "user");
+    assert!(skip["at"].as_u64().unwrap() > 0);
+}
+
+#[test]
+fn a_task_reaching_review_blocks_the_job_with_the_review_prompt() {
+    let rig = Rig::new(vec![]);
+    assert_eq!(rig.prompt(), (JobStatus::Running, None));
+    rig.work();
+    assert_eq!(
+        rig.prompt(),
+        (JobStatus::Blocked, Some(BlockKind::ReviewPending))
+    );
+    let why = rig.job().blocked.unwrap();
+    assert!(why.since > 0 && !why.reason.is_empty() && !why.reason.contains('\n'));
+    assert!(rig.status_changes().contains(&JobStatus::Blocked));
+    // Nothing started by itself.
+    assert!(rig.review_state().rounds.is_empty());
+    assert!(rig.reviewer.calls.lock().unwrap().is_empty());
+}
+
+#[test]
+fn running_the_review_clears_the_prompt_and_an_approval_asks_for_qa_without_starting_it() {
+    let rig = Rig::new(vec![Ok(approved())]);
+    rig.work();
+    let blocking = rig.hang(None);
+    rig.state.request_review(&rig.job_id).unwrap();
+    // While the reviewer runs nothing waits for the owner.
+    assert_eq!(rig.prompt(), (JobStatus::Running, None));
+    rig.state.stop_review(&rig.job_id).unwrap();
+    rig.wait_until("the review ends", |r| !r.review_state().reviewing);
+    rig.idle();
+    assert_eq!(
+        blocking.started.load(std::sync::atomic::Ordering::SeqCst),
+        1
+    );
+    // A stopped round leaves the review open: the prompt is back.
+    assert_eq!(
+        rig.prompt(),
+        (JobStatus::Blocked, Some(BlockKind::ReviewPending))
+    );
+
+    rig.state
+        .set_reviewer(Arc::new(FakeReviewer::new(vec![Ok(approved())])));
+    rig.review();
+    // Approved: QA is the next prompt. It does not start by itself.
+    assert_eq!(
+        rig.prompt(),
+        (JobStatus::Blocked, Some(BlockKind::QaPending))
+    );
+    assert!(rig.review_state().qa_runs.is_empty());
+    assert!(rig.qa.ran.lock().unwrap().is_empty());
+    let reason = rig.job().blocked.unwrap().reason;
+    assert!(reason.contains("QA"), "{reason}");
+
+    rig.qa_run();
+    assert_eq!(rig.prompt(), (JobStatus::Running, None));
+    assert!(review_gate(&rig.job()).is_ok());
+    // Review prompt, running, QA prompt, running: one prompt per step.
+    let changes = rig.status_changes();
+    let blocked = changes.iter().filter(|s| **s == JobStatus::Blocked).count();
+    assert_eq!(blocked, 3, "{changes:?}");
+    assert_eq!(*changes.last().unwrap(), JobStatus::Running);
+}
+
+#[test]
+fn skipping_the_review_is_recorded_satisfies_the_step_and_asks_for_qa() {
+    let rig = Rig::new(vec![]);
+    let task_id = rig.work();
+    // QA cannot be skipped before the review step is done.
+    let err = rig.state.skip_qa(&rig.job_id, &task_id).unwrap_err();
+    assert!(err.starts_with(REVIEW_PENDING), "{err}");
+    assert!(rig.review_state().skips.is_empty());
+
+    let before = rig.job().blocked.unwrap().since;
+    let state = rig.state.skip_review(&rig.job_id, &task_id).unwrap();
+    let skip = &state.skips[0];
+    assert_eq!(
+        (skip.step, skip.task_id.as_str(), skip.by.as_str()),
+        (GateStep::Review, task_id.as_str(), "user")
+    );
+    assert!(skip.at >= before);
+    // The review no longer holds the gate; QA is next, as its own prompt.
+    assert_eq!(
+        rig.prompt(),
+        (JobStatus::Blocked, Some(BlockKind::QaPending))
+    );
+    let err = review_gate(&rig.job()).unwrap_err();
+    assert!(err.starts_with(QA_PENDING), "{err}");
+    // Skipping again changes nothing.
+    rig.state.skip_review(&rig.job_id, &task_id).unwrap();
+    assert_eq!(rig.review_state().skips.len(), 1);
+
+    let state = rig.state.skip_qa(&rig.job_id, &task_id).unwrap();
+    assert_eq!(state.skips.len(), 2);
+    assert_eq!(state.skips[1].step, GateStep::Qa);
+    assert_eq!(rig.prompt(), (JobStatus::Running, None));
+    assert!(review_gate(&rig.job()).is_ok());
+    // The skipped task can be merged and the job finished.
+    assert!(rig.merge(&task_id).is_ok());
+    assert_eq!(
+        rig.state.complete_after_review(&rig.job_id).unwrap().status,
+        JobStatus::Completed
+    );
+}
+
+#[test]
+fn a_skip_belongs_to_its_task_and_a_later_task_is_gated_again() {
+    let rig = Rig::new(vec![]);
+    let first = rig.work();
+    rig.state.skip_review(&rig.job_id, &first).unwrap();
+    rig.state.skip_qa(&rig.job_id, &first).unwrap();
+    assert!(review_gate(&rig.job()).is_ok());
+    let second = rig.work();
+    assert_ne!(first, second);
+    assert_eq!(
+        rig.prompt(),
+        (JobStatus::Blocked, Some(BlockKind::ReviewPending))
+    );
+    assert!(review_gate(&rig.job()).is_err());
+    // The old task is not the one waiting.
+    assert!(rig.state.skip_review(&rig.job_id, &first).is_err());
+}
+
+#[test]
+fn review_off_asks_nothing_and_qa_off_ends_the_gate_after_the_approval() {
+    // Both off: unchanged, no prompt.
+    let rig = Rig::build(
+        FakeReviewer::new(vec![]),
+        FakeQaRunner::new(&["Rust tests"]),
+        ("mock-rev", "r1"),
+        false,
+    );
+    rig.work();
+    assert_eq!(rig.prompt(), (JobStatus::Running, None));
+    assert!(review_gate(&rig.job()).is_ok());
+    assert!(rig.finish().is_ok());
+
+    // QA off: the approval opens the gate straight away.
+    let rig = Rig::new(vec![Ok(approved())]);
+    rig.state
+        .set_review_config(&rig.job_id, true, false)
+        .unwrap();
+    rig.work();
+    assert_eq!(rig.prompt().1, Some(BlockKind::ReviewPending));
+    rig.review();
+    assert_eq!(rig.prompt(), (JobStatus::Running, None));
+    assert!(review_gate(&rig.job()).is_ok());
+    // Turning review off for a pending prompt lifts it; QA on then asks for QA.
+    let rig = Rig::new(vec![]);
+    rig.work();
+    assert_eq!(rig.prompt().1, Some(BlockKind::ReviewPending));
+    rig.state
+        .set_review_config(&rig.job_id, false, true)
+        .unwrap();
+    assert_eq!(rig.prompt().1, Some(BlockKind::QaPending));
+    rig.state
+        .set_review_config(&rig.job_id, false, false)
+        .unwrap();
+    assert_eq!(rig.prompt(), (JobStatus::Running, None));
+}
+
+#[test]
+fn a_failed_qa_run_asks_the_owner_with_a_qa_failed_prompt() {
+    let rig = Rig::new(vec![Ok(approved())]);
+    rig.work();
+    rig.review();
+    rig.qa.fail("Typecheck");
+    rig.qa_run();
+    assert_eq!(
+        rig.prompt(),
+        (JobStatus::Blocked, Some(BlockKind::QaPending))
+    );
+    let reason = rig.job().blocked.unwrap().reason;
+    assert!(reason.starts_with("QA failed"), "{reason}");
+}
+
+#[test]
+fn a_fix_task_that_ends_in_review_asks_again_and_the_fix_loop_shows_no_prompt_meanwhile() {
+    let rig = Rig::new(vec![Ok(changes("Fix it.", &[("a.rs", 1, "bad")]))]);
+    rig.work();
+    rig.review();
+    // The fix task ran and is back in Review: the owner decides on the next review.
+    let job = rig.job();
+    assert_eq!(job.tasks.len(), 2);
+    assert_eq!(job.tasks[1].status, TaskStatus::Review);
+    assert_eq!(
+        rig.prompt(),
+        (JobStatus::Blocked, Some(BlockKind::ReviewPending))
+    );
+    assert!(
+        rig.job()
+            .blocked
+            .unwrap()
+            .reason
+            .contains("Run the review again")
+    );
+    // Create, first prompt, review running (fixes follow), second prompt: nothing in between.
+    assert_eq!(
+        rig.status_changes(),
+        [
+            JobStatus::Running,
+            JobStatus::Blocked,
+            JobStatus::Running,
+            JobStatus::Blocked
+        ]
+    );
+}
+
+#[test]
+fn a_blocked_task_that_is_resumed_into_review_gets_the_prompt_back() {
+    let rig = Rig::new(vec![]);
+    let task_id = rig.work();
+    rig.state
+        .set_blocked(
+            &rig.job_id,
+            Some(&task_id),
+            BlockKind::Permission,
+            "2 steps refused",
+        )
+        .unwrap();
+    // The task's own block comes first; no prompt on top of it.
+    assert_eq!(
+        rig.prompt(),
+        (JobStatus::Blocked, Some(BlockKind::Permission))
+    );
+    rig.state
+        .dismiss_blocked_task(&rig.job_id, &task_id)
+        .unwrap();
+    assert_eq!(rig.job().tasks[0].status, TaskStatus::Review);
+    assert_eq!(
+        rig.prompt(),
+        (JobStatus::Blocked, Some(BlockKind::ReviewPending))
+    );
+}
+
+#[test]
+fn finish_and_cancel_while_a_prompt_waits() {
+    let rig = Rig::new(vec![]);
+    rig.work();
+    assert_eq!(rig.prompt().1, Some(BlockKind::ReviewPending));
+    // The orchestrator cannot finish over it, as a job or through the tool.
+    let err = rig.finish().unwrap_err();
+    assert!(err.starts_with(REVIEW_PENDING), "{err}");
+    assert_eq!(rig.job().status, JobStatus::Blocked);
+    // The owner's Cancel job still works.
+    let cancelled = rig.state.cancel_job(&rig.job_id).unwrap();
+    assert_eq!(cancelled.status, JobStatus::Cancelled);
+    assert!(cancelled.blocked.is_none());
+}
+
+#[test]
+fn send_back_is_refused_for_a_task_whose_review_was_skipped() {
+    let rig = Rig::new(vec![]);
+    let task_id = rig.work();
+    let comment = || NewComment {
+        path: "a.rs".into(),
+        line: 1,
+        side: CommentSide::New,
+        severity: Severity::Must,
+        text: "fix this".into(),
+        reply_to: None,
+    };
+    rig.state.skip_review(&rig.job_id, &task_id).unwrap();
+    let err = rig
+        .state
+        .add_user_comment(&rig.job_id, comment())
+        .unwrap_err();
+    assert_eq!(err, SKIPPED_SEND_BACK);
+    // The orchestrator's reject goes the same way.
+    let err = execute_hub_tool(
+        &rig.state,
+        &rig.job_id,
+        "review_result",
+        serde_json::json!({ "taskId": task_id, "approve": false }),
+    )
+    .unwrap_err();
+    assert_eq!(err, SKIPPED_SEND_BACK);
+    assert_eq!(rig.job().tasks[0].status, TaskStatus::Review);
+    // The review itself cannot be started on a skipped task either.
+    assert!(rig.state.request_review(&rig.job_id).is_err());
+}
+
+#[test]
+fn skipping_is_refused_when_the_step_is_off_the_job_is_over_or_a_run_is_going() {
+    // Review off.
+    let rig = Rig::new(vec![]);
+    let task_id = rig.work();
+    rig.state
+        .set_review_config(&rig.job_id, false, true)
+        .unwrap();
+    let err = rig.state.skip_review(&rig.job_id, &task_id).unwrap_err();
+    assert!(err.contains("off"), "{err}");
+    // QA off.
+    rig.state
+        .set_review_config(&rig.job_id, true, false)
+        .unwrap();
+    let err = rig.state.skip_qa(&rig.job_id, &task_id).unwrap_err();
+    assert!(err.contains("off"), "{err}");
+    assert!(rig.review_state().skips.is_empty());
+
+    // A review is running.
+    rig.state
+        .set_review_config(&rig.job_id, true, true)
+        .unwrap();
+    let blocking = rig.hang(None);
+    rig.state.request_review(&rig.job_id).unwrap();
+    rig.wait_until("the reviewer starts", |_| {
+        blocking.started.load(std::sync::atomic::Ordering::SeqCst) == 1
+    });
+    let err = rig.state.skip_review(&rig.job_id, &task_id).unwrap_err();
+    assert!(err.contains("going"), "{err}");
+    rig.state.stop_review(&rig.job_id).unwrap();
+    rig.wait_until("the review ends", |r| !r.review_state().reviewing);
+    rig.idle();
+
+    // A task that is not the one waiting.
+    assert!(rig.state.skip_review(&rig.job_id, "task-99").is_err());
+
+    // The job is over.
+    rig.state.cancel_job(&rig.job_id).unwrap();
+    let err = rig.state.skip_review(&rig.job_id, &task_id).unwrap_err();
+    assert!(err.contains("finished"), "{err}");
+    assert!(rig.review_state().skips.is_empty());
+}
+
+// ---- The gate prompt as a pure function, and saved jobs from before it ----------------------
+
+/// A saved job as an older version wrote it: running, `task-1` in review, a review state with
+/// no rounds, no block and none of the newer fields. Invented data.
+fn legacy_job_json(extra_state: &str) -> String {
+    format!(
+        r#"{{"id":"1700000000-1","title":"Fixture job","goal":"Fixture goal","repoPath":"C:/fixture","jobBranch":"hub/job-1700000000-1","status":"running","rosterName":null,"orchestratorModel":"m","tasks":[{{"id":"task-1","title":"Fixture task","description":"d","assigneeId":"w1","assigneeRole":"Builder","status":"review","branch":null,"worktreePath":null,"summary":null,"reviewNote":null,"mergedCommit":null,"usage":{{}},"createdAt":1,"updatedAt":1}}],"agents":[],"totalUsage":{{}},"summary":null,"error":null,"chatId":null,"blocked":null,"pr":null,"ci":null,"review":{{"config":{{"review":true,"qa":true,"maxRounds":3,"reviewerRole":null,"timeoutMinutes":20}},"rounds":[{extra_state}],"comments":[],"qaRuns":[],"override":null,"writerProvider":null,"writerModel":null,"reviewBlocker":null,"reviewing":false,"qaRunning":false,"error":null}},"createdAt":1,"updatedAt":1}}"#
+    )
+}
+
+const APPROVED_ROUND: &str = r#"{"n":1,"reviewerId":"rev","provider":"p","model":"m","verdict":"approved","summary":"ok","startedAt":1,"endedAt":2,"baseCommit":"abc"}"#;
+
+/// Loads `json` the way the hub does at startup, from a history folder.
+fn load_saved(json: &str) -> Job {
+    let tmp = TempDir::new().unwrap();
+    std::fs::write(tmp.path().join("1700000000-1.json"), json).unwrap();
+    let loaded = super::history::JobHistory::new(tmp.path().to_path_buf()).load();
+    assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
+    loaded.jobs.into_iter().next().unwrap()
+}
+
+#[test]
+fn a_job_saved_before_the_prompts_loads_blocked_on_the_review() {
+    let job: Job = serde_json::from_str(&legacy_job_json("")).unwrap();
+    assert_eq!(job.status, JobStatus::Running);
+    assert!(job.review.as_ref().unwrap().skips.is_empty());
+    let (kind, _) = gate_block(&job).unwrap();
+    assert_eq!(kind, BlockKind::ReviewPending);
+
+    let loaded = load_saved(&legacy_job_json(""));
+    assert_eq!(loaded.status, JobStatus::Blocked);
+    let why = loaded.blocked.unwrap();
+    assert_eq!(why.kind, BlockKind::ReviewPending);
+    assert!(why.since > 1);
+    // The agent that would have run it is gone, and the reason says so (once).
+    assert!(why.reason.contains("The hub closed"), "{}", why.reason);
+    assert_eq!(loaded.tasks[0].status, TaskStatus::Review);
+}
+
+#[test]
+fn a_saved_approved_review_with_qa_on_and_no_qa_run_loads_blocked_on_qa() {
+    let loaded = load_saved(&legacy_job_json(APPROVED_ROUND));
+    assert_eq!(loaded.status, JobStatus::Blocked);
+    assert_eq!(loaded.blocked.unwrap().kind, BlockKind::QaPending);
+}
+
+#[test]
+fn a_saved_job_without_review_state_or_with_a_running_task_loads_failed_as_before() {
+    let mut value: serde_json::Value = serde_json::from_str(&legacy_job_json("")).unwrap();
+    value.as_object_mut().unwrap().remove("review");
+    let ungated = load_saved(&value.to_string());
+    assert_eq!(ungated.status, JobStatus::Failed);
+    assert!(ungated.blocked.is_none());
+
+    let mut value: serde_json::Value = serde_json::from_str(&legacy_job_json("")).unwrap();
+    value["tasks"][0]["status"] = "running".into();
+    let running = load_saved(&value.to_string());
+    assert_eq!(running.status, JobStatus::Failed);
+    assert_eq!(running.tasks[0].status, TaskStatus::Failed);
+}
+
+#[test]
+fn gate_block_is_the_one_rule_for_every_state() {
+    let base: Job = serde_json::from_str(&legacy_job_json("")).unwrap();
+    // Review open.
+    assert_eq!(gate_block(&base).unwrap().0, BlockKind::ReviewPending);
+    // Review off, QA on: QA is asked.
+    let mut job = base.clone();
+    job.review.as_mut().unwrap().config.review = false;
+    assert_eq!(gate_block(&job).unwrap().0, BlockKind::QaPending);
+    // Both off, or no review state: nothing.
+    job.review.as_mut().unwrap().config.qa = false;
+    assert!(gate_block(&job).is_none());
+    let mut job = base.clone();
+    job.review = None;
+    assert!(gate_block(&job).is_none());
+    // A running reviewer, a running worker, a finished job or no waiting task: nothing.
+    let mut job = base.clone();
+    job.review.as_mut().unwrap().reviewing = true;
+    assert!(gate_block(&job).is_none());
+    let mut job = base.clone();
+    job.tasks[0].status = TaskStatus::Running;
+    assert!(gate_block(&job).is_none());
+    let mut job = base.clone();
+    job.tasks[0].status = TaskStatus::Done;
+    assert!(gate_block(&job).is_none());
+    let mut job = base.clone();
+    job.status = JobStatus::Completed;
+    assert!(gate_block(&job).is_none());
+    // The owner's override satisfies both steps.
+    let mut job = base;
+    job.review.as_mut().unwrap().override_ = Some(super::review::Override {
+        by: "user".into(),
+        reason: "read it".into(),
+        at: 1,
+    });
+    assert!(gate_block(&job).is_none());
 }

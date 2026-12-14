@@ -375,6 +375,80 @@ export function FinishCard({ job, onJobChange }: { job: Job; onJobChange: (job: 
   );
 }
 
+/** Opens a terminal in the writer's worktree, so the owner edits the work themselves. */
+export function useTakeOver(job: Job) {
+  const toast = useToast();
+  const worktree = job.tasks[job.tasks.length - 1]?.worktreePath ?? job.repoPath;
+  return () => {
+    openArtifact({ kind: "terminal", root: worktree });
+    toast.show({ tone: "info", message: "Terminal opened in the writer's worktree." });
+  };
+}
+
+/** Accepting the work without an approval needs a typed reason, which is kept with the job. */
+export function OverrideVerdictDialog({
+  job,
+  open,
+  onClose,
+  onState,
+}: {
+  job: Job;
+  open: boolean;
+  onClose: () => void;
+  onState: (review: ReviewState) => void;
+}) {
+  const toast = useToast();
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const override = async () => {
+    setBusy(true);
+    try {
+      onState(await reviewApi.overrideReviewVerdict(job.id, reason.trim()));
+      onClose();
+      setReason("");
+      toast.show({ tone: "info", message: "Verdict overridden. Your reason is kept with the job." });
+    } catch (e) {
+      toast.show({ tone: "danger", message: errorText(e) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Dialog
+      open={open}
+      onClose={onClose}
+      closeDisabled={busy}
+      title="Override the review verdict?"
+      description="The work counts as approved and QA as passed, whatever the reviewer said. Your reason is saved."
+      footer={
+        <>
+          <Button size="sm" onClick={onClose} disabled={busy}>
+            Keep the verdict
+          </Button>
+          <Button size="sm" icon="shield" busy={busy} disabled={!reason.trim()} onClick={() => void override()}>
+            Override verdict
+          </Button>
+        </>
+      }
+    >
+      <label htmlFor={`override-reason-${job.id}`} className="mb-1.5 block text-[12px] text-text-secondary">
+        Reason
+      </label>
+      <textarea
+        id={`override-reason-${job.id}`}
+        rows={3}
+        autoFocus
+        className={textareaClass}
+        placeholder="Why is it fine to go on?"
+        value={reason}
+        onChange={(e) => setReason(e.target.value)}
+      />
+    </Dialog>
+  );
+}
+
 /** State 6: the review used all its rounds. Why it stopped on the left, what the owner can do on the right. */
 export function BlockedView({
   job,
@@ -394,31 +468,16 @@ export function BlockedView({
   const worktree = job.tasks[job.tasks.length - 1]?.worktreePath ?? job.repoPath;
 
   const [override, setOverride] = useState(false);
-  const [reason, setReason] = useState("");
   const [note, setNote] = useState("");
   const [notePreview, setNotePreview] = useState(false);
   const [abandon, setAbandon] = useState(false);
-  const [busy, setBusy] = useState<"override" | "note" | "abandon" | null>(null);
+  const [busy, setBusy] = useState<"note" | "abandon" | null>(null);
 
   const dismiss = async (id: string) => {
     try {
       onState(await reviewApi.dismissReviewComment(job.id, id));
     } catch (e) {
       toast.show({ tone: "danger", message: errorText(e) });
-    }
-  };
-
-  const doOverride = async () => {
-    setBusy("override");
-    try {
-      onState(await reviewApi.overrideReviewVerdict(job.id, reason.trim()));
-      setOverride(false);
-      setReason("");
-      toast.show({ tone: "info", message: "Verdict overridden. Your reason is kept with the job." });
-    } catch (e) {
-      toast.show({ tone: "danger", message: errorText(e) });
-    } finally {
-      setBusy(null);
     }
   };
 
@@ -451,10 +510,7 @@ export function BlockedView({
     }
   };
 
-  const takeOver = () => {
-    openArtifact({ kind: "terminal", root: worktree });
-    toast.show({ tone: "info", message: "Terminal opened in the writer's worktree." });
-  };
+  const takeOver = useTakeOver(job);
 
   return (
     <div className="flex flex-col gap-5">
@@ -542,42 +598,7 @@ export function BlockedView({
         </aside>
       </div>
 
-      <Dialog
-        open={override}
-        onClose={() => busy === null && setOverride(false)}
-        closeDisabled={busy === "override"}
-        title="Override the review verdict?"
-        description="The work counts as approved and QA as passed, whatever the reviewer said. Your reason is saved."
-        footer={
-          <>
-            <Button size="sm" onClick={() => setOverride(false)} disabled={busy === "override"}>
-              Keep the verdict
-            </Button>
-            <Button
-              size="sm"
-              icon="shield"
-              busy={busy === "override"}
-              disabled={!reason.trim()}
-              onClick={() => void doOverride()}
-            >
-              Override verdict
-            </Button>
-          </>
-        }
-      >
-        <label htmlFor={`override-reason-${job.id}`} className="mb-1.5 block text-[12px] text-text-secondary">
-          Reason
-        </label>
-        <textarea
-          id={`override-reason-${job.id}`}
-          rows={3}
-          autoFocus
-          className={textareaClass}
-          placeholder="Why is it fine to go on?"
-          value={reason}
-          onChange={(e) => setReason(e.target.value)}
-        />
-      </Dialog>
+      <OverrideVerdictDialog job={job} open={override} onClose={() => setOverride(false)} onState={onState} />
 
       <Dialog
         open={notePreview}

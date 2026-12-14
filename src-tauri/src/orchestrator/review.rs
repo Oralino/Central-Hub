@@ -33,10 +33,11 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::blocked::{finish_refusal, has_live_work};
 use super::engine::{JobHandle, OrchestratorState, WorkerContext, WorkerLauncher};
 use super::model::{
-    AgentState, BlockKind, CheckState, Delivery, Job, JobEvent, JobStatus, TaskStatus, WorkerSpec,
-    now_secs,
+    AgentState, BlockKind, CheckState, Delivery, Job, JobEvent, JobStatus, Task, TaskStatus,
+    WorkerSpec, now_secs,
 };
 use super::routing::RouteInfo;
 use super::tools::{FinishJobInput, MergeTaskInput};
@@ -68,6 +69,8 @@ const QA_LOG_BYTES: usize = 4_000;
 /// Start of the refusal texts of the gate; `is_gate_refusal` tells them apart from other errors.
 pub const REVIEW_PENDING: &str = "review pending";
 pub const QA_PENDING: &str = "QA pending";
+/// Why a send-back is refused for a task whose review the owner skipped.
+pub const SKIPPED_SEND_BACK: &str = "The review of this task was skipped, so it cannot be sent back as a review finding. Give the agent a new task instead, or take over.";
 
 // ---- Data model -----------------------------------------------------------------------------
 
@@ -217,6 +220,27 @@ pub struct Override {
     pub at: u64,
 }
 
+/// A step of the gate the owner can skip for one task.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum GateStep {
+    Review,
+    Qa,
+}
+
+/// The owner skipped a step of the gate for one task: who and when. Counts as the step done for
+/// that task only; a later task (a fix, say) has to pass the gate again.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StepSkip {
+    pub step: GateStep,
+    pub task_id: String,
+    /// Always `"user"`: nothing but the owner's command skips a step.
+    pub by: String,
+    /// UNIX seconds.
+    pub at: u64,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct ReviewState {
@@ -227,6 +251,8 @@ pub struct ReviewState {
     pub qa_runs: Vec<QaRun>,
     #[serde(rename = "override")]
     pub override_: Option<Override>,
+    /// Steps the owner skipped, per task; old job files have none.
+    pub skips: Vec<StepSkip>,
     pub writer_provider: Option<String>,
     pub writer_model: Option<String>,
     /// Why no review can start (shown as a warning), if so.
@@ -253,6 +279,7 @@ impl ReviewState {
             comments: Vec::new(),
             qa_runs: Vec::new(),
             override_: None,
+            skips: Vec::new(),
             writer_provider: None,
             writer_model: None,
             review_blocker: None,
@@ -277,15 +304,23 @@ impl ReviewState {
         self.rounds.last().map(|r| r.verdict)
     }
 
-    fn review_ok(&self) -> bool {
+    /// Whether the owner skipped `step` for `task_id`.
+    pub fn skipped(&self, step: GateStep, task_id: Option<&str>) -> bool {
+        task_id.is_some_and(|id| self.skips.iter().any(|s| s.step == step && s.task_id == id))
+    }
+
+    /// The review step is satisfied for the task `task_id`: off, overridden, skipped or approved.
+    fn review_ok(&self, task_id: Option<&str>) -> bool {
         !self.config.review
             || self.override_.is_some()
+            || self.skipped(GateStep::Review, task_id)
             || self.latest_verdict() == Some(ReviewVerdict::Approved)
     }
 
-    fn qa_ok(&self) -> bool {
+    fn qa_ok(&self, task_id: Option<&str>) -> bool {
         !self.config.qa
             || self.override_.is_some()
+            || self.skipped(GateStep::Qa, task_id)
             || self
                 .qa_runs
                 .last()
@@ -305,7 +340,8 @@ pub fn review_gate(job: &Job) -> Result<(), String> {
     let Some(state) = &job.review else {
         return Ok(());
     };
-    if !state.review_ok() {
+    let task = gate_task(job).map(|t| t.id.as_str());
+    if !state.review_ok(task) {
         let why = match state.latest_verdict() {
             None => "no reviewer has looked at the work yet",
             Some(_) => "the latest review asked for changes",
@@ -314,7 +350,7 @@ pub fn review_gate(job: &Job) -> Result<(), String> {
             "{REVIEW_PENDING}: {why}. Run the review and get it approved first, or override the verdict."
         ));
     }
-    if !state.qa_ok() {
+    if !state.qa_ok(task) {
         let why = match state.qa_runs.last() {
             None => "QA has not run yet",
             Some(r) if !r.passed && r.ended_at.is_some() => "the latest QA run failed",
@@ -326,6 +362,69 @@ pub fn review_gate(job: &Job) -> Result<(), String> {
         ));
     }
     Ok(())
+}
+
+/// The task the gate is about: the latest one waiting in Review, else the latest task. Review,
+/// QA and the owner's skips all refer to it.
+pub fn gate_task(job: &Job) -> Option<&Task> {
+    job.tasks
+        .iter()
+        .rev()
+        .find(|t| t.status == TaskStatus::Review)
+        .or(job.tasks.last())
+}
+
+/// What the owner has to do now, if the job idles on the gate: a finished task waits in Review,
+/// nothing runs (no worker, review or QA run, no other blocked task) and the gate is not
+/// satisfied. `ReviewPending` while the review step is open, `ReviewCap` when its rounds are
+/// used up, `QaPending` once review is done (approved, skipped, overridden or off) and QA is
+/// open; a failed QA run is `QaPending` with a reason that starts "QA failed". The reason is
+/// one short line. Pure: the engine calls it after every change that can matter (`sync_gate`)
+/// and when a saved job is loaded.
+pub fn gate_block(job: &Job) -> Option<(BlockKind, String)> {
+    let state = job.review.as_ref()?;
+    if job.status.is_terminal() || state.reviewing || state.qa_running {
+        return None;
+    }
+    if has_live_work(job, false) || job.tasks.iter().any(|t| t.status == TaskStatus::Blocked) {
+        return None;
+    }
+    let task = job
+        .tasks
+        .iter()
+        .rev()
+        .find(|t| t.status == TaskStatus::Review)?;
+    let id = Some(task.id.as_str());
+    if !state.review_ok(id) {
+        if state.latest_verdict() == Some(ReviewVerdict::ChangesRequested)
+            && state.rounds.len() >= usize::from(state.config.max_rounds)
+        {
+            return Some((
+                BlockKind::ReviewCap,
+                format!(
+                    "Review used its {} rounds. Override the verdict or take over.",
+                    state.config.max_rounds
+                ),
+            ));
+        }
+        let reason = if state.rounds.is_empty() {
+            "Ready for review. Run the review or skip it."
+        } else {
+            "Changed since the last review. Run the review again or skip it."
+        };
+        return Some((BlockKind::ReviewPending, reason.into()));
+    }
+    if !state.qa_ok(id) {
+        let reason = match state.qa_runs.last() {
+            None => "Ready for QA. Run QA or skip it.",
+            Some(r) if !r.passed && r.ended_at.is_some() => {
+                "QA failed. Run QA again, send the failure to the agent or skip it."
+            }
+            Some(_) => "QA has not run on the latest version. Run QA or skip it.",
+        };
+        return Some((BlockKind::QaPending, reason.into()));
+    }
+    None
 }
 
 /// Whether `message` is a refusal from the gate (and not another error).
@@ -646,6 +745,8 @@ impl Reviewer for LauncherReviewer {
             mcp_config_path: None,
             cancel: request.cancel.clone(),
             job_api_cost_usd: request.job_api_cost_usd,
+            full_access: false,
+            runtime_limit_hit: Default::default(),
         })?;
         let (events, cancel_run) = running.into_parts();
         request.cancel.register(cancel_run);
@@ -1068,8 +1169,25 @@ impl OrchestratorState {
             Option<&HashMap<String, WorkerSpec>>,
         ) -> Result<R, String>,
     ) -> Result<R, String> {
+        self.change_review_if(job_id, change, |_| true)
+    }
+
+    /// `change_review` that re-evaluates the gate block afterwards (`sync_gate`) only when
+    /// `sync` says so for the change's result. A caller that is about to hand the work back to
+    /// the worker (fixes follow) says no, so no prompt flashes up in between, and calls
+    /// `sync_gate` itself once the worker's task exists.
+    fn change_review_if<R>(
+        &self,
+        job_id: &str,
+        change: impl FnOnce(
+            &mut Job,
+            &mut ReviewState,
+            Option<&HashMap<String, WorkerSpec>>,
+        ) -> Result<R, String>,
+        sync: impl FnOnce(&R) -> bool,
+    ) -> Result<R, String> {
         if let Ok(handle) = self.get_handle(job_id) {
-            let (out, snapshot) = {
+            let (out, snapshot, gate_event) = {
                 let mut guard = handle.job.lock().unwrap_or_else(|e| e.into_inner());
                 let job: &mut Job = &mut guard;
                 let had = job.review.is_some();
@@ -1082,13 +1200,20 @@ impl OrchestratorState {
                 if out.is_ok() {
                     job.updated_at = now_secs();
                 }
-                (out, snapshot)
+                let gate_event = match &out {
+                    Ok(result) if sync(result) => handle.sync_gate(job),
+                    _ => None,
+                };
+                (out, snapshot, gate_event)
             };
             let out = out?;
             handle.emit(JobEvent::ReviewUpdated {
                 job_id: job_id.to_string(),
                 review: snapshot,
             });
+            if let Some(event) = gate_event {
+                handle.emit(event);
+            }
             return Ok(out);
         }
         let (_, out) = self.update_pr(job_id, |job| {
@@ -1170,6 +1295,9 @@ impl OrchestratorState {
             if state.override_.is_some() {
                 return Err("The owner already overrode the verdict.".into());
             }
+            if state.skipped(GateStep::Review, gate_task(job).map(|t| t.id.as_str())) {
+                return Err("The review was skipped for this task.".into());
+            }
             if state.rounds.len() >= state.config.max_rounds as usize {
                 return Err(format!(
                     "The review used its {} rounds. Override the verdict or take over.",
@@ -1246,7 +1374,10 @@ impl OrchestratorState {
         let started_at = now_secs();
         let base_commit = run_git_ok(&plan.dir, ["rev-parse", "HEAD"]).unwrap_or_default();
         let outcome = self.review_once(handle, job_id, &plan);
-        let stored = self.change_review(job_id, |job, state, _| {
+        // The gate is re-evaluated here (an approval opens the QA prompt, a failed or stopped
+        // round the review prompt) except when something else sets the next state right away:
+        // fixes go to the worker, the cap and a timeout set their own block.
+        let stored = self.change_review_if(job_id, |job, state, _| {
             state.reviewing = false;
             let output = match outcome {
                 Ok(output) => output,
@@ -1322,7 +1453,7 @@ impl OrchestratorState {
                     summary: output.summary,
                 },
             })
-        });
+        }, |followup| matches!(followup, Followup::None));
         match stored {
             Ok(Followup::None) | Err(_) => {}
             Ok(Followup::Cap { reason }) => {
@@ -1518,60 +1649,70 @@ impl OrchestratorState {
             .tasks
             .last()
             .and_then(|t| t.branch.clone());
-        let (added, followup) = self.change_review(job_id, |_, state, _| {
-            if let Some(parent) = &comment.reply_to
-                && !state.comments.iter().any(|c| &c.id == parent)
-            {
-                return Err(format!("The comment '{parent}' does not exist."));
-            }
-            let id = state.next_comment_id();
-            let added = ReviewComment {
-                id,
-                round: state.rounds.len() as u32,
-                path,
-                line: comment.line,
-                side: comment.side,
-                author: CommentAuthor::User,
-                severity: comment.severity,
-                text,
-                status: CommentStatus::Open,
-                reply_to: comment.reply_to,
-            };
-            state.comments.push(added.clone());
-            let reopens = state.override_.is_none()
-                && state.latest_verdict() == Some(ReviewVerdict::Approved);
-            if !reopens {
-                return Ok((added, Followup::None));
-            }
-            let n = state.rounds.len() as u32 + 1;
-            let now = now_secs();
-            let summary = "The owner commented on an approved review, which opens it again.";
-            state.rounds.push(ReviewRound {
-                n,
-                reviewer_id: "user".into(),
-                provider: "user".into(),
-                model: String::new(),
-                verdict: ReviewVerdict::ChangesRequested,
-                summary: summary.into(),
-                started_at: now,
-                ended_at: now,
-                base_commit: String::new(),
-            });
-            let followup = if n >= u32::from(state.config.max_rounds) {
-                Followup::Cap {
-                    reason: format!(
-                        "Review stuck after {} rounds: the owner's comment re-opened it",
-                        state.config.max_rounds
-                    ),
+        let (added, followup) = self.change_review_if(
+            job_id,
+            |job, state, _| {
+                // Sending the work back is a review's job: the owner skipped it for this task.
+                if comment.severity == Severity::Must
+                    && state.skipped(GateStep::Review, gate_task(job).map(|t| t.id.as_str()))
+                {
+                    return Err(SKIPPED_SEND_BACK.into());
                 }
-            } else {
-                Followup::Deliver {
-                    round: n,
+                if let Some(parent) = &comment.reply_to
+                    && !state.comments.iter().any(|c| &c.id == parent)
+                {
+                    return Err(format!("The comment '{parent}' does not exist."));
+                }
+                let id = state.next_comment_id();
+                let added = ReviewComment {
+                    id,
+                    round: state.rounds.len() as u32,
+                    path,
+                    line: comment.line,
+                    side: comment.side,
+                    author: CommentAuthor::User,
+                    severity: comment.severity,
+                    text,
+                    status: CommentStatus::Open,
+                    reply_to: comment.reply_to,
+                };
+                state.comments.push(added.clone());
+                let reopens = state.override_.is_none()
+                    && state.latest_verdict() == Some(ReviewVerdict::Approved);
+                if !reopens {
+                    return Ok((added, Followup::None));
+                }
+                let n = state.rounds.len() as u32 + 1;
+                let now = now_secs();
+                let summary = "The owner commented on an approved review, which opens it again.";
+                state.rounds.push(ReviewRound {
+                    n,
+                    reviewer_id: "user".into(),
+                    provider: "user".into(),
+                    model: String::new(),
+                    verdict: ReviewVerdict::ChangesRequested,
                     summary: summary.into(),
-                }
-            };
-            Ok((added, followup))
-        })?;
+                    started_at: now,
+                    ended_at: now,
+                    base_commit: String::new(),
+                });
+                let followup = if n >= u32::from(state.config.max_rounds) {
+                    Followup::Cap {
+                        reason: format!(
+                            "Review stuck after {} rounds: the owner's comment re-opened it",
+                            state.config.max_rounds
+                        ),
+                    }
+                } else {
+                    Followup::Deliver {
+                        round: n,
+                        summary: summary.into(),
+                    }
+                };
+                Ok((added, followup))
+            },
+            |(_, followup)| matches!(followup, Followup::None),
+        )?;
         match followup {
             Followup::None | Followup::TimedOut { .. } => {}
             Followup::Cap { reason } => {
@@ -1629,6 +1770,70 @@ impl OrchestratorState {
         Ok(state)
     }
 
+    /// Owner action: skips the review of `task_id` (the task the gate waits on). Recorded with
+    /// who and when; the review step then counts as done for that task and the job moves on to
+    /// QA (or is ready to finish). Refused when review is off, the job is over, a review or QA
+    /// run is going or the task is not the one waiting. Never a hub tool.
+    pub fn skip_review(&self, job_id: &str, task_id: &str) -> Result<ReviewState, String> {
+        self.skip_step(job_id, task_id, GateStep::Review)
+    }
+
+    /// Owner action: skips QA of `task_id`; only after the review is approved, skipped or off.
+    pub fn skip_qa(&self, job_id: &str, task_id: &str) -> Result<ReviewState, String> {
+        self.skip_step(job_id, task_id, GateStep::Qa)
+    }
+
+    fn skip_step(
+        &self,
+        job_id: &str,
+        task_id: &str,
+        step: GateStep,
+    ) -> Result<ReviewState, String> {
+        let name = match step {
+            GateStep::Review => "Review",
+            GateStep::Qa => "QA",
+        };
+        self.change_review(job_id, |job, state, specs| {
+            specs.ok_or("The job is not running.")?;
+            if job.status.is_terminal() {
+                return Err(format!(
+                    "The job has finished, so {name} can no longer be skipped."
+                ));
+            }
+            let on = match step {
+                GateStep::Review => state.config.review,
+                GateStep::Qa => state.config.qa,
+            };
+            if !on {
+                return Err(format!("{name} is off for this job."));
+            }
+            if state.reviewing || state.qa_running {
+                return Err("A review or QA run is going; wait for it to end or stop it.".into());
+            }
+            let waiting =
+                gate_task(job).is_some_and(|t| t.id == task_id && t.status == TaskStatus::Review);
+            if !waiting {
+                return Err(format!(
+                    "Task '{task_id}' is not waiting for {name}, so there is nothing to skip."
+                ));
+            }
+            if step == GateStep::Qa && !state.review_ok(Some(task_id)) {
+                return Err(format!(
+                    "{REVIEW_PENDING}: QA can be skipped once the review is approved or skipped."
+                ));
+            }
+            if !state.skipped(step, Some(task_id)) {
+                state.skips.push(StepSkip {
+                    step,
+                    task_id: task_id.to_string(),
+                    by: "user".into(),
+                    at: now_secs(),
+                });
+            }
+            Ok(state.clone())
+        })
+    }
+
     /// Starts a QA run on a background thread: only once the review is approved (or off or
     /// overridden), while the job is live and no review or QA run is going.
     pub fn run_qa(&self, job_id: &str) -> Result<ReviewState, String> {
@@ -1646,10 +1851,14 @@ impl OrchestratorState {
             if state.reviewing || state.qa_running {
                 return Err("A review or QA run is already going.".into());
             }
-            if !state.review_ok() {
+            let task_id = gate_task(job).map(|t| t.id.clone());
+            if !state.review_ok(task_id.as_deref()) {
                 return Err(format!(
                     "{REVIEW_PENDING}: QA runs after the review is approved."
                 ));
+            }
+            if state.skipped(GateStep::Qa, task_id.as_deref()) {
+                return Err("QA was skipped for this task.".into());
             }
             let dir = work_dir(job, merge_dir.as_deref())?;
             let plan = runner.plan(&dir);
@@ -1787,6 +1996,11 @@ impl OrchestratorState {
         if job.status.is_terminal() {
             return Ok(job);
         }
+        // A blocked job (or a task) has to be resumed or dismissed first; a job from an earlier
+        // session that was blocked can only be cancelled.
+        if let Some(why) = finish_refusal(&job) {
+            return Err(why);
+        }
         review_gate(&job)?;
         for task in job.tasks.iter().filter(|t| t.status == TaskStatus::Review) {
             let outcome = self.merge_task(
@@ -1892,6 +2106,26 @@ pub fn start_qa(
     job_id: String,
 ) -> Result<ReviewState, String> {
     state.run_qa(&job_id)
+}
+
+/// Owner only: skips the review of a task that waits for it. Not a hub tool.
+#[tauri::command(async)]
+pub fn skip_review(
+    state: State<'_, OrchestratorState>,
+    job_id: String,
+    task_id: String,
+) -> Result<ReviewState, String> {
+    state.skip_review(&job_id, &task_id)
+}
+
+/// Owner only: skips QA of a task whose review is done. Not a hub tool.
+#[tauri::command(async)]
+pub fn skip_qa(
+    state: State<'_, OrchestratorState>,
+    job_id: String,
+    task_id: String,
+) -> Result<ReviewState, String> {
+    state.skip_qa(&job_id, &task_id)
 }
 
 #[tauri::command(async)]

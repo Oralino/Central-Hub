@@ -682,6 +682,8 @@ fn no_agent_tool_can_open_or_merge_a_pull_request() {
         "start_review",
         "stop_review",
         "start_qa",
+        "skip_review",
+        "skip_qa",
     ] {
         let err = crate::orchestrator::execute_hub_tool(
             &rig.state,

@@ -2,11 +2,16 @@
 // a live job, task board, agent list, and streaming log. Chosen by client.ts only when
 // __TAURI_INTERNALS__ is absent.
 import type { Job, JobEvent, StartJobRequest, Task } from "./api";
+import { isGatePromptKind } from "./display";
+import { MOCK_GATE_JOB, mockGateParam } from "./mockGate";
 
 const pause = <T>(v: T, ms = 100) => new Promise<T>((r) => setTimeout(() => r(v), ms));
 
 const handlers = new Set<(e: JobEvent) => void>();
 const emit = (e: JobEvent) => handlers.forEach((h) => h(e));
+
+/** Lets the review mock say what changed the way the core does: as a live job event. */
+export const emitMockEvent = emit;
 
 let jobSeq = 42;
 const minutes = (n: number) => n * 60_000;
@@ -347,6 +352,80 @@ function blockedJob(
 
 const nowSecs = () => Math.floor(Date.now() / 1000);
 
+// Jobs for the "Waiting for you" states (mockGate.ts): one task finished into Review, nothing running,
+// so the review or QA prompt is the only thing left. Their review state is seeded in review/mockStates.ts.
+function gateJob(
+  id: string,
+  title: string,
+  status: Job["status"],
+  blocked: Job["blocked"],
+  waitedMinutes: number,
+): Job {
+  const base = pastJob(id, title, "running", 0, 20, ["review"], 0.3);
+  const since = nowSecs() - waitedMinutes * 60;
+  return {
+    ...base,
+    status,
+    blocked: blocked ? { ...blocked, since } : null,
+    chatId: null,
+    summary: null,
+    error: null,
+    updatedAt: status === "blocked" ? since * 1000 : Date.now(),
+    agents: base.agents.map((a) => ({
+      ...a,
+      status: a.id === "orchestrator" ? "running" : "idle",
+      currentTaskId: null,
+    })),
+  };
+}
+
+const gateJobs = (): Job[] => [
+  gateJob(
+    "job-050",
+    "Hide projects from the sidebar",
+    "blocked",
+    rb("reviewPending", "Ready for review. Run the review or skip it."),
+    7,
+  ),
+  gateJob(
+    "job-051",
+    "Show token counts in the job list",
+    "blocked",
+    rb("qaPending", "Ready for QA. Run QA or skip it."),
+    2,
+  ),
+  gateJob(
+    "job-052",
+    "Fix the usage export header",
+    "blocked",
+    rb("qaPending", "QA failed. Run QA again, send the failure to the agent or skip it."),
+    3,
+  ),
+  gateJob(
+    "job-053",
+    "Remember the last open tab",
+    "blocked",
+    rb("reviewPending", "Changed since the last review. Run the review again or skip it."),
+    1,
+  ),
+  gateJob("job-054", "Group the roster by provider", "blocked", rb("qaPending", "Ready for QA. Run QA or skip it."), 1),
+  gateJob(
+    "job-055",
+    "Sort the Needs you inbox",
+    "blocked",
+    rb(
+      "reviewPending",
+      "Ready for review. Run the review or skip it. The hub closed, so the agent stopped; cancel the job or start a new one.",
+    ),
+    9,
+  ),
+  gateJob("job-056", "Add a theme preview", "running", null, 0),
+];
+
+function rb(kind: "reviewPending" | "qaPending", reason: string): NonNullable<Job["blocked"]> {
+  return { kind, reason, since: 0 };
+}
+
 let jobs: Job[] = [
   structuredClone(initialJob),
   blockedJob(
@@ -369,6 +448,20 @@ let jobs: Job[] = [
     },
     null,
   ),
+  // A QA worker whose commands the saved worker mode refused: blocked on a permission refusal.
+  blockedJob(
+    "job-048",
+    "Run the QA checks on invoice totals",
+    null,
+    ["done", "blocked"],
+    {
+      kind: "permission",
+      reason:
+        '4 steps refused in "File edits" mode. Change the mode in Settings > Build-job workers, or allow full access for this task only. Refused: Bash npm test; Bash cargo build; Bash npm run lint',
+      since: nowSecs() - 5 * 60,
+    },
+    1,
+  ),
   // Running with its review approved and one QA check failing (Review tab, T-092).
   pastJob("job-046", "Cache the rate-card lookups", "running", 0, 15, ["done", "review"], 0.2),
   // Running with a reviewer reading round 2 now, so the Stop review button shows (T-092).
@@ -384,6 +477,12 @@ let jobs: Job[] = [
     11.4,
   ),
   pastJob("job-037", "Migrate billing tables", "failed", 60 * 72, 22, ["done", "done", "failed", "queued"], 8.9),
+  // The owner cancelled the QA task: the job is failed, never done, and the error names the task.
+  {
+    ...pastJob("job-049", "Run the QA checks on invoice totals", "failed", 25, 14, ["done", "cancelled"], 0.31),
+    error: "Not finished: t-02 (Step 2 of run the qa checks on invoice totals) was cancelled.",
+    summary: "The first step is merged. The QA run was cancelled before it finished.",
+  },
   pastJob(
     "job-035",
     "Gym app onboarding flow",
@@ -427,6 +526,27 @@ jobs = jobs.map((j) =>
       }
     : j,
 );
+
+// `?mock=<state>` adds the gate jobs and puts the chosen one first, so the Jobs screen opens on it.
+{
+  const mock = mockGateParam();
+  if (mock) {
+    jobs = [...jobs, ...gateJobs()];
+    const first = mock === "all" || mock === "needs-you" ? "job-050" : MOCK_GATE_JOB[mock];
+    jobs = [...jobs.filter((j) => j.id === first), ...jobs.filter((j) => j.id !== first)];
+  }
+}
+
+/** The review and QA prompts of the mock jobs, as the "Needs you" mock lists them. */
+export function gatePromptRows() {
+  return jobs.flatMap((job) => {
+    const blocked = job.status === "blocked" ? job.blocked : null;
+    const task = [...job.tasks].reverse().find((t) => t.status === "review");
+    return blocked && isGatePromptKind(blocked.kind) && task
+      ? [{ jobId: job.id, jobTitle: job.title, task: structuredClone(task), blocked: structuredClone(blocked) }]
+      : [];
+  });
+}
 
 /** Changes one mock job and returns it (the Review tab's mock uses this to open and merge the PR). */
 export function patchMockJob(jobId: string, patch: Partial<Job>): Job {
@@ -610,6 +730,108 @@ function setHeld(jobId: string, taskId: string, held: boolean): Promise<Task> {
   setTimeout(() => emit({ kind: "task_updated", jobId, task: snap }), 40);
   return pause(structuredClone(task), 80);
 }
+
+/** The blocked tasks of the mock jobs, as the "Needs you" mock lists them. */
+export function blockedTaskRows() {
+  return jobs.flatMap((job) =>
+    job.status === "blocked"
+      ? job.tasks
+          .filter((t) => t.status === "blocked" && t.blocked)
+          .map((t) => ({ jobId: job.id, jobTitle: job.title, task: structuredClone(t) }))
+      : [],
+  );
+}
+
+/** After a task's block changed: the job is blocked while any task is, and says so in an event. */
+function settleMockJob(job: Job) {
+  const still = job.tasks.find((t) => t.status === "blocked" && t.blocked);
+  job.status = still ? "blocked" : "running";
+  job.blocked = still?.blocked ?? null;
+  job.updatedAt = Date.now();
+  setTimeout(
+    () =>
+      emit({
+        kind: "job_updated",
+        jobId: job.id,
+        status: job.status,
+        jobBranch: job.jobBranch,
+        summary: job.summary,
+        error: job.error,
+        blocked: job.blocked ?? null,
+      }),
+    60,
+  );
+}
+
+function blockedMockTask(jobId: string, taskId: string): { job: Job; task: Task } {
+  const job = jobs.find((j) => j.id === jobId);
+  const task = job?.tasks.find((t) => t.id === taskId);
+  if (!job || !task) throw `Task "${taskId}" not found.`;
+  if (task.status !== "blocked" || !task.blocked) throw "This task is not blocked.";
+  if (task.blocked.kind === "approval") throw "This task waits for an approval. Answer it in Needs you instead.";
+  return { job, task };
+}
+
+/** Runs a blocked mock task again: a fresh task takes its place and finishes into Review a moment later. */
+export const retryBlockedTask = (jobId: string, taskId: string, allowFullAccess: boolean): Promise<Task> => {
+  try {
+    const { job, task } = blockedMockTask(jobId, taskId);
+    if (allowFullAccess && task.blocked?.kind !== "permission") {
+      throw "Full access can only be allowed for a task blocked on a permission refusal.";
+    }
+    const now = Date.now();
+    const fresh: Task = {
+      ...structuredClone(task),
+      id: `t-${String(job.tasks.length + 1).padStart(2, "0")}`,
+      status: "running",
+      blocked: null,
+      summary: null,
+      held: false,
+      takeoverable: true,
+      createdAt: now,
+      updatedAt: now,
+    };
+    task.status = "failed";
+    task.summary = `Retried as ${fresh.id}`;
+    task.blocked = null;
+    task.held = false;
+    task.updatedAt = now;
+    job.tasks.push(fresh);
+    const oldSnap = structuredClone(task);
+    const freshSnap = structuredClone(fresh);
+    setTimeout(() => {
+      emit({ kind: "task_updated", jobId, task: oldSnap });
+      emit({ kind: "task_updated", jobId, task: freshSnap });
+    }, 40);
+    settleMockJob(job);
+    setTimeout(() => {
+      fresh.status = "review";
+      fresh.summary = allowFullAccess ? "Ran every check with full access: all passing." : "Ran the checks.";
+      fresh.takeoverable = false;
+      fresh.updatedAt = Date.now();
+      emit({ kind: "task_updated", jobId, task: structuredClone(fresh) });
+    }, 2500);
+    return pause(structuredClone(fresh), 80);
+  } catch (err) {
+    return Promise.reject(err);
+  }
+};
+
+/** Lifts a mock task's block; a permission block goes back to Review, any other to Running. */
+export const dismissBlockedTask = (jobId: string, taskId: string): Promise<Task> => {
+  try {
+    const { job, task } = blockedMockTask(jobId, taskId);
+    task.status = task.blocked?.kind === "permission" ? "review" : "running";
+    task.blocked = null;
+    task.updatedAt = Date.now();
+    const snap = structuredClone(task);
+    setTimeout(() => emit({ kind: "task_updated", jobId, task: snap }), 40);
+    settleMockJob(job);
+    return pause(structuredClone(task), 80);
+  } catch (err) {
+    return Promise.reject(err);
+  }
+};
 
 export const jobTakeOver = (jobId: string, taskId: string) => setHeld(jobId, taskId, true);
 export const jobHandBack = (jobId: string, taskId: string) => setHeld(jobId, taskId, false);

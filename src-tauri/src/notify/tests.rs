@@ -456,6 +456,130 @@ fn needs_you_lists_blocked_tasks_jobs_and_approvals_oldest_first() {
     assert!(needs_you_items(&[], &[]).is_empty());
 }
 
+/// A job that idles on the review or QA gate: `task-1` waits in Review, the job holds a block.
+fn gate_job(kind: BlockKind, reason: &str, since: u64) -> Job {
+    let mut j = job(
+        "1-1",
+        JobStatus::Blocked,
+        vec![task("task-1", TaskStatus::Review, None)],
+    );
+    j.blocked = Some(blocked(kind, reason, since));
+    j
+}
+
+#[test]
+fn the_review_and_qa_prompts_toast_once_each_with_their_own_text() {
+    let r = rig();
+    r.notifier
+        .job_status(&job("1-1", JobStatus::Running, vec![]), JobStatus::Running);
+    let review = gate_job(
+        BlockKind::ReviewPending,
+        "Ready for review. Run the review or skip it.",
+        10,
+    );
+    r.notifier.job_status(&review, JobStatus::Blocked);
+    // The same prompt announced again is no new prompt.
+    r.notifier.job_status(&review, JobStatus::Blocked);
+    let sent = r.sender.sent();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].kind, ToastKind::Blocked);
+    assert_eq!(sent[0].title, "Review is waiting for you");
+    assert!(sent[0].body.contains("Job 'Add login'"), "{}", sent[0].body);
+    assert!(
+        sent[0].body.contains("task 'Build task-1'"),
+        "{}",
+        sent[0].body
+    );
+    assert!(
+        sent[0].body.contains("Run the review or skip it"),
+        "{}",
+        sent[0].body
+    );
+    assert_eq!(
+        sent[0].target,
+        Target::Task {
+            job_id: "1-1".into(),
+            task_id: "task-1".into()
+        }
+    );
+
+    // The review was skipped: still Blocked, but the QA prompt is a new one and toasts again.
+    let qa = gate_job(BlockKind::QaPending, "Ready for QA. Run QA or skip it.", 20);
+    r.notifier.job_status(&qa, JobStatus::Blocked);
+    r.notifier.job_status(&qa, JobStatus::Blocked);
+    let sent = r.sender.sent();
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[1].title, "QA is waiting for you");
+    assert!(
+        sent[1].body.contains("Run QA or skip it"),
+        "{}",
+        sent[1].body
+    );
+
+    // Running again and then a QA prompt after an approval: a third toast.
+    r.notifier
+        .job_status(&job("1-1", JobStatus::Running, vec![]), JobStatus::Running);
+    r.notifier.job_status(&qa, JobStatus::Blocked);
+    assert_eq!(r.sender.sent().len(), 3);
+
+    // A focused window and the Blocked switch still apply.
+    r.focused.store(true, Ordering::SeqCst);
+    r.notifier.job_status(&review, JobStatus::Running);
+    r.notifier.job_status(&review, JobStatus::Blocked);
+    assert_eq!(r.sender.sent().len(), 3);
+}
+
+#[test]
+fn another_kind_of_block_keeps_the_generic_toast() {
+    let r = rig();
+    r.notifier
+        .job_status(&blocked_job("1-1"), JobStatus::Blocked);
+    let sent = r.sender.sent();
+    assert_eq!(sent[0].title, "Job 'Add login' is blocked");
+}
+
+#[test]
+fn the_review_and_qa_prompts_are_rows_of_needs_you_with_what_the_ui_needs() {
+    let review = gate_job(
+        BlockKind::ReviewPending,
+        "Ready for review. Run the review or skip it.",
+        10,
+    );
+    let items = needs_you_items(&[review], &[]);
+    assert_eq!(items.len(), 1);
+    let row = &items[0];
+    assert_eq!(row.id, "review:1-1:task-1");
+    assert_eq!(row.kind, ItemKind::Blocked);
+    assert_eq!(row.block_kind, Some(BlockKind::ReviewPending));
+    assert_eq!(row.task_id.as_deref(), Some("task-1"));
+    assert_eq!(row.task_title.as_deref(), Some("Build task-1"));
+    assert_eq!(row.reason, "Ready for review. Run the review or skip it.");
+    assert_eq!(row.since, 10);
+    assert_eq!(
+        row.target,
+        Target::Task {
+            job_id: "1-1".into(),
+            task_id: "task-1".into()
+        }
+    );
+
+    let qa = gate_job(
+        BlockKind::QaPending,
+        "QA failed. Run QA again, send the failure to the agent or skip it.",
+        20,
+    );
+    let items = needs_you_items(&[qa], &[]);
+    assert_eq!(items[0].id, "qa:1-1:task-1");
+    assert_eq!(items[0].block_kind, Some(BlockKind::QaPending));
+    let wire = serde_json::to_value(&items[0]).unwrap();
+    assert_eq!(wire["blockKind"], "qaPending");
+    assert_eq!(wire["taskId"], "task-1");
+    assert_eq!(wire["taskTitle"], "Build task-1");
+    // Rows that are not about a task carry none.
+    let plain = needs_you_items(&[blocked_job("1-2")], &[request("a", chat_source(None))]);
+    assert!(plain.iter().any(|i| i.task_id.is_none()));
+}
+
 #[test]
 fn needs_you_wire_format() {
     let items = needs_you_items(&[blocked_job("1-1")], &[]);
@@ -468,7 +592,51 @@ fn needs_you_wire_format() {
             "title": "Task 'Build task-1' in job 'Add login'",
             "reason": "Bash: git push",
             "since": 100,
-            "target": { "kind": "task", "jobId": "1-1", "taskId": "task-1" }
+            "target": { "kind": "task", "jobId": "1-1", "taskId": "task-1" },
+            "blockKind": "approval",
+            "liveAgentId": null,
+            "taskId": "task-1",
+            "taskTitle": "Build task-1"
         })
     );
+}
+
+#[test]
+fn needs_you_rows_carry_the_block_kind_for_the_right_actions() {
+    let why = blocked(
+        BlockKind::Permission,
+        "2 steps refused in \"Accept edits\" mode.",
+        10,
+    );
+    let mut permission = job(
+        "1-1",
+        JobStatus::Blocked,
+        vec![task("task-1", TaskStatus::Blocked, Some(why.clone()))],
+    );
+    permission.blocked = Some(why);
+    let mut capped = job(
+        "1-2",
+        JobStatus::Blocked,
+        vec![task("task-1", TaskStatus::Review, None)],
+    );
+    capped.blocked = Some(blocked(BlockKind::ReviewCap, "3 review rounds used", 20));
+    let running = job(
+        "1-3",
+        JobStatus::Running,
+        vec![task("task-1", TaskStatus::Running, None)],
+    );
+    let approvals = vec![
+        request("ap-1", chat_source(Some("c1"))),
+        request("ap-3", job_source("1-3", "task-1")),
+    ];
+    let items = needs_you_items(&[permission, capped, running], &approvals);
+    let kind_of = |id: &str| items.iter().find(|i| i.id == id).unwrap().block_kind;
+    assert_eq!(kind_of("task:1-1:task-1"), Some(BlockKind::Permission));
+    assert_eq!(kind_of("job:1-2"), Some(BlockKind::ReviewCap));
+    // Approval requests carry none: they are answered through the approval broker.
+    assert_eq!(kind_of("approval:ap-1"), None);
+    assert_eq!(kind_of("approval:ap-3"), None);
+    let wire =
+        serde_json::to_value(items.iter().find(|i| i.id == "task:1-1:task-1").unwrap()).unwrap();
+    assert_eq!(wire["blockKind"], json!("permission"));
 }

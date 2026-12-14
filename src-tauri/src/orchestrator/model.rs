@@ -19,6 +19,9 @@ pub enum TaskStatus {
     Review,
     Done,
     Failed,
+    /// Stopped by the owner (Cancel task, Cancel job) or by a cost or token limit; the
+    /// summary says which. Never a task that failed on its own.
+    Cancelled,
     /// Waiting for the owner (T-090); see `Task::blocked` for why.
     Blocked,
 }
@@ -52,6 +55,16 @@ pub enum BlockKind {
     Stuck,
     /// A task used up its review rounds and the owner has to decide.
     ReviewCap,
+    /// A worker's run had steps refused by the worker permission mode, so the work may be
+    /// incomplete; the owner retries the task, allows full access once, or changes the setting.
+    Permission,
+    /// Review is on and a finished task waits for the owner to run the review or skip it. A job
+    /// level block that clears when the review starts, is skipped or overridden.
+    ReviewPending,
+    /// QA is on, the review step is done and the owner has to run QA or skip it. Also used when
+    /// the latest QA run failed (the reason then starts with "QA failed"), so the owner picks
+    /// between running it again, sending the failure to the agent and skipping.
+    QaPending,
     Other,
 }
 

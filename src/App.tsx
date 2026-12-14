@@ -18,6 +18,7 @@ import ExploreView from "./claudeweb/ExploreView";
 import type { ChatSeed } from "./claudeweb/seed";
 import ExtensionsView from "./extensions/ExtensionsView";
 import JobsView, { type JobFocusRequest, type JobLimitConfig } from "./jobs/JobsView";
+import { mockInitialView } from "./jobs/mockGate";
 import type { Job } from "./jobs/api";
 import { toTimestampMs } from "./lib/time";
 import type { RosterPresetOption } from "./jobs/StartJobDialog";
@@ -83,7 +84,8 @@ function rosterToOption(r: RosterPreset): RosterPresetOption {
 // right-hand panel: Activity or the side panel (T-077). Below 1200px window width a panel slides over the chat.
 export default function App() {
   const { closeTabs, dialog: closeDialog } = useCloseArtifacts();
-  const [view, setView] = useState<View>("chat");
+  // `?mock=<state>` (plain-browser dev mock only) opens the screen of a "Waiting for you" state.
+  const [view, setView] = useState<View>(() => mockInitialView() ?? "chat");
   const [sidebarWidth, setSidebarWidth] = useSidebarWidth();
   const updater = useUpdater();
   // Settings is a pop-up over the current view (T-027); null when closed.
@@ -115,6 +117,7 @@ export default function App() {
     if (chat || view !== "chat") setCleared(false);
   }, [chat, view]);
   const [runningJobsCount, setRunningJobsCount] = useState(0);
+  const [waitingJobsCount, setWaitingJobsCount] = useState(0);
   const [jobs, setJobs] = useState<Job[]>([]);
   const [jobFocus, setJobFocus] = useState<JobFocusRequest | null>(null);
   const jobFocusSeq = useRef(0);
@@ -442,6 +445,7 @@ export default function App() {
             });
           }}
           runningJobsCount={runningJobsCount}
+          waitingJobsCount={waitingJobsCount}
           needsYouCount={needsYou.items.length}
           blockedChatIds={blockedChats}
           width={sidebarWidth}
@@ -462,7 +466,9 @@ export default function App() {
             projectFolders={projectFolders}
             limitConfig={limitConfig}
             onOpenSettings={() => setSettingsSection("limits")}
+            onOpenWorkerSettings={() => setSettingsSection("workers")}
             onRunningCountChange={setRunningJobsCount}
+            onWaitingCountChange={setWaitingJobsCount}
             onJobsChange={setJobs}
             visible={view === "jobs"}
           />
@@ -578,7 +584,13 @@ export default function App() {
             )}{" "}
           </>
         ) : view === "jobs" ? null : view === "needsyou" ? (
-          <NeedsYouView items={needsYou.items} loading={needsYou.loading} error={needsYou.error} onOpen={openTarget} />
+          <NeedsYouView
+            items={needsYou.items}
+            loading={needsYou.loading}
+            error={needsYou.error}
+            onOpen={openTarget}
+            onOpenWorkerSettings={() => setSettingsSection("workers")}
+          />
         ) : view === "roster" ? (
           <RosterView />
         ) : view === "extensions" ? (

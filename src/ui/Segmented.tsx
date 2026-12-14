@@ -1,4 +1,7 @@
-// Segmented control (COMPONENTS.md "Segmented"): 2 to 5 mutually exclusive options.
+// Segmented control (COMPONENTS.md "Segmented"): 2 to 5 mutually exclusive options. An option can
+// carry a marker (an amber icon with a word for screen readers), such as "waiting for you" on a tab.
+import { Icon, type IconName } from "./icons";
+
 export function Segmented<T extends string>({
   options,
   value,
@@ -7,7 +10,7 @@ export function Segmented<T extends string>({
   fill = false,
   ...rest
 }: {
-  options: { value: T; label: string }[];
+  options: { value: T; label: string; marker?: { icon: IconName; label: string } }[];
   value: T;
   onChange: (v: T) => void;
   size?: "md" | "sm";
@@ -29,13 +32,19 @@ export function Segmented<T extends string>({
             type="button"
             aria-pressed={on}
             onClick={() => onChange(o.value)}
-            className={`rounded-md whitespace-nowrap ${fill ? "flex-1" : ""} ${size === "sm" ? "h-[22px] px-2.5 text-[11px]" : "h-[26px] px-3 text-[12px]"} transition-colors duration-[120ms] ${
+            className={`inline-flex items-center gap-1.5 rounded-md whitespace-nowrap ${fill ? "flex-1" : ""} ${size === "sm" ? "h-[22px] px-2.5 text-[11px]" : "h-[26px] px-3 text-[12px]"} transition-colors duration-[120ms] ${
               on
                 ? "bg-surface-raised text-text ring-1 ring-line-strong ring-inset"
                 : "text-text-tertiary hover:text-text"
             }`}
           >
             {o.label}
+            {o.marker && (
+              <>
+                <Icon name={o.marker.icon} size={12} className="shrink-0 text-warning" />
+                <span className="sr-only">{o.marker.label}</span>
+              </>
+            )}
           </button>
         );
       })}

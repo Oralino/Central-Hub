@@ -107,12 +107,25 @@ export interface ReviewOverride {
   at: number;
 }
 
+export type GateStep = "review" | "qa";
+
+/** The owner skipped a step of the gate for one task; nothing but the owner's command records one. */
+export interface StepSkip {
+  step: GateStep;
+  taskId: string;
+  by: "user";
+  /** Unix seconds. */
+  at: number;
+}
+
 export interface ReviewState {
   config: ReviewConfig;
   rounds: ReviewRound[];
   comments: ReviewComment[];
   qaRuns: QaRun[];
   override: ReviewOverride | null;
+  /** Steps the owner skipped, per task; missing on jobs saved before skipping existed. */
+  skips?: StepSkip[];
   writerProvider: string | null;
   writerModel: string | null;
   /** Why no review can start (shown as a warning), if so. */
@@ -149,6 +162,10 @@ export const overrideReviewVerdict = (jobId: string, reason: string) =>
   invoke<ReviewState>("override_review_verdict", { jobId, reason });
 /** Starts a QA run; the result arrives as `review_updated` events. */
 export const startQa = (jobId: string) => invoke<ReviewState>("start_qa", { jobId });
+/** Owner only: skips the review of the task the gate waits on; QA is asked about next. */
+export const skipReview = (jobId: string, taskId: string) => invoke<ReviewState>("skip_review", { jobId, taskId });
+/** Owner only: skips QA of the task the gate waits on, once its review is approved, skipped or off. */
+export const skipQa = (jobId: string, taskId: string) => invoke<ReviewState>("skip_qa", { jobId, taskId });
 export const sendQaFailureToWorker = (jobId: string) => invoke<Sent>("send_qa_failure_to_worker", { jobId });
 /** Finishes the job once review and QA are done (or overridden), so the PR can be opened. */
 export const completeJobAfterReview = (jobId: string) => invoke<Job>("complete_job_after_review", { jobId });

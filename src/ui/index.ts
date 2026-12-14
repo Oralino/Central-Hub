@@ -5,6 +5,7 @@ export { Button, Kbd, buttonClass, type ButtonProps, type ButtonVariant } from "
 export { Spinner } from "./Spinner";
 export { Field, FormField, inputClass, textareaClass, type FieldControlProps, type FieldProps } from "./Field";
 export { Callout } from "./Callout";
+export { GatePrompt, GateStepper, type GateStepItem, type GateStepState } from "./GatePrompt";
 export { Checkbox, Switch, Toggle } from "./Switch";
 export { Segmented } from "./Segmented";
 export { Slider } from "./Slider";

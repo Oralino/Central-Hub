@@ -11,6 +11,7 @@ use crate::harness::{HarnessMessage, ModelStep, RawModel, ToolDefinition};
 use crate::providers::process::{self, CliCommand, Limits, LineParser};
 use crate::providers::{ProviderEvent, Usage, antigravity, claude_cli, tool_detail};
 
+use super::blocked::{clean_reason, finish_refusal, not_finished_error};
 use super::engine::OrchestratorState;
 use super::hub_mcp::HubMcpServer;
 use super::model::{JobStatus, TaskStatus, WorkerSpec};
@@ -69,6 +70,7 @@ pub fn run_orchestrator_driver(
                 None,
                 ProviderEvent::Failed { error: err.clone() },
             );
+            // `finish_job` refuses while the job or a task is blocked, leaving it live.
             if !ctx.cancel.is_cancelled() && !engine.is_job_terminal(&ctx.job_id) {
                 let _ = engine.finish_job(
                     &ctx.job_id,
@@ -511,7 +513,9 @@ fn run_mcp_cli_orchestrator(
     }
 }
 
-fn finalize_if_open(
+/// What an orchestrator that ended (its turn, its process or with an error) leaves behind: a
+/// job with running workers stays live and blocked for the owner; otherwise the job finishes.
+pub(super) fn finalize_if_open(
     engine: &OrchestratorState,
     job_id: &str,
     error: Option<&str>,
@@ -523,8 +527,27 @@ fn finalize_if_open(
     if job.status.is_terminal() {
         return;
     }
+    // Nothing resumes an orchestrator that ended, and finishing the job would kill the workers
+    // it left running: block each running task for the owner instead, who keeps waiting for it
+    // or cancels it. The workers go on.
+    let mut why = String::from(
+        "The orchestrator stopped while this task was still running. Keep waiting to let it finish, or cancel it.",
+    );
+    if let Some(err) = error {
+        let _ = write!(why, " Orchestrator error: {}", clean_reason(err));
+    }
+    engine.stall_running_tasks(job_id, &why);
+    let Ok(job) = engine.get_job(job_id) else {
+        return;
+    };
+    // The orchestrator ended its turn while the job or a task waits for the owner: the job
+    // stays blocked and live for the owner to resume, and this is no failure.
+    if finish_refusal(&job).is_some() {
+        return;
+    }
     let any_merged = job.tasks.iter().any(|t| t.status == TaskStatus::Done);
-    let any_failed = job.tasks.iter().any(|t| t.status == TaskStatus::Failed);
+    // Cancelled, or failed and not replaced; `finish_job` applies the same rule to Completed.
+    let any_failed = not_finished_error(&job).is_some();
 
     let (status, summary) = if let Some(err) = error {
         if any_merged {
@@ -559,14 +582,14 @@ fn finalize_if_open(
 }
 
 fn build_raw_model_prompts(ctx: &OrchestratorContext) -> (String, String) {
-    let system = "You are the Central Hub build-job orchestrator. Coordinate work by delegating tasks to the roster workers in isolated git worktrees using the hub tools (`assign_task`, `wait_for_task`, `task_status`, `review_result`, `merge_task`, `report_blocked`, `finish_job`). Never assume work is done without waiting for and reviewing each task. Always call `merge_task` for approved tasks and finish by calling `finish_job`. If a task fails in a way you cannot get past, call `report_blocked` with the task id and a short reason instead of retrying it again and again.".to_string();
+    let system = "You are the Central Hub build-job orchestrator. Coordinate work by delegating tasks to the roster workers in isolated git worktrees using the hub tools (`assign_task`, `wait_for_task`, `task_status`, `review_result`, `merge_task`, `report_blocked`, `finish_job`). Never assume work is done without waiting for and reviewing each task. Always call `merge_task` for approved tasks and finish by calling `finish_job`, never while a task is still running (keep calling `wait_for_task`; if a worker looks stuck, call `report_blocked`). If a task fails in a way you cannot get past, call `report_blocked` with the task id and a short reason instead of retrying it again and again.".to_string();
     let user = build_job_brief(ctx, false);
     (system, user)
 }
 
 fn build_claude_cli_prompt(ctx: &OrchestratorContext) -> String {
     let mut out = String::from(
-        "You are the Central Hub build-job orchestrator. Do not edit files directly; delegate all implementation work to the worker roster via the `central-hub` MCP tools (`mcp__central-hub__assign_task`, `mcp__central-hub__wait_for_task`, `mcp__central-hub__task_status`, `mcp__central-hub__review_result`, `mcp__central-hub__merge_task`, `mcp__central-hub__report_blocked`, `mcp__central-hub__finish_job`). You may use `Read`, `Glob`, and `Grep` to inspect the repository before delegating or reviewing.\n\n",
+        "You are the Central Hub build-job orchestrator. Do not edit files directly; delegate all implementation work to the worker roster via the `central-hub` MCP tools (`mcp__central-hub__assign_task`, `mcp__central-hub__wait_for_task`, `mcp__central-hub__task_status`, `mcp__central-hub__review_result`, `mcp__central-hub__merge_task`, `mcp__central-hub__report_blocked`, `mcp__central-hub__finish_job`). You may use `Read`, `Glob`, and `Grep` to inspect the repository before delegating or reviewing. Never call `mcp__central-hub__finish_job` while a task is still running; if a worker looks stuck, call `mcp__central-hub__report_blocked`.\n\n",
     );
     out.push_str(&build_job_brief(ctx, true));
     out
@@ -574,7 +597,7 @@ fn build_claude_cli_prompt(ctx: &OrchestratorContext) -> String {
 
 fn build_agy_cli_prompt(ctx: &OrchestratorContext) -> String {
     let mut out = format!(
-        "You are the Central Hub build-job orchestrator. Do not edit, write, or run shell commands against repository files directly; inspect the repository at `{}` read-only and delegate all implementation work to the worker roster via the `central-hub` MCP tools (`assign_task`, `wait_for_task`, `task_status`, `review_result`, `merge_task`, `report_blocked`, `finish_job`).\n\n",
+        "You are the Central Hub build-job orchestrator. Do not edit, write, or run shell commands against repository files directly; inspect the repository at `{}` read-only and delegate all implementation work to the worker roster via the `central-hub` MCP tools (`assign_task`, `wait_for_task`, `task_status`, `review_result`, `merge_task`, `report_blocked`, `finish_job`). Never call `finish_job` while a task is still running; if a worker looks stuck, call `report_blocked`.\n\n",
         ctx.repo_path.display()
     );
     out.push_str(&build_job_brief(ctx, false));
@@ -602,7 +625,7 @@ fn build_job_brief(ctx: &OrchestratorContext, mcp_prefixed: bool) -> String {
     };
     let _ = write!(
         out,
-        "\nWorkflow:\n1. Call `{prefix}assign_task` to delegate focused tasks to workers.\n2. Call `{prefix}wait_for_task` on each assigned task id until it finishes.\n3. Call `{prefix}review_result` to inspect the worker's summary and diff.\n4. Call `{prefix}merge_task` to merge approved tasks into `{}`.\n5. Call `{prefix}finish_job` with a concise final summary.\nIf a task fails in a way you cannot get past, call `{prefix}report_blocked` with the task id and a short reason for the owner instead of retrying it again and again.",
+        "\nWorkflow:\n1. Call `{prefix}assign_task` to delegate focused tasks to workers.\n2. Call `{prefix}wait_for_task` on each assigned task id until it finishes.\n3. Call `{prefix}review_result` to inspect the worker's summary and diff.\n4. Call `{prefix}merge_task` to merge approved tasks into `{}`.\n5. Call `{prefix}finish_job` with a concise final summary, never while a task is still running.\nIf a task fails in a way you cannot get past, call `{prefix}report_blocked` with the task id and a short reason for the owner instead of retrying it again and again.",
         ctx.job_branch
     );
     out

@@ -1,9 +1,11 @@
 // How the Review tab words and marks pull request and CI state (T-091). Pure functions: every
 // state has an icon or dot and a word, so colour never stands alone; blue is for running only.
-import { providerName, toProvider, type IconName } from "../ui";
-import type { CheckState, CiCheck, CiSummary, Job } from "../jobs/api";
+import { providerName, toProvider, type GateStepItem, type IconName } from "../ui";
+import type { CheckState, CiCheck, CiSummary, Job, Task } from "../jobs/api";
+import { QA_FAILED_PREFIX, gateBlock } from "../jobs/display";
 import type {
   CommentStatus,
+  GateStep,
   QaCheck,
   QaRun,
   ReviewComment,
@@ -11,6 +13,7 @@ import type {
   ReviewState,
   ReviewVerdict,
   Severity,
+  StepSkip,
 } from "./api";
 
 /** The settings key of a repository folder; matches `repo_key` in src-tauri/src/github/mod.rs. */
@@ -166,6 +169,7 @@ const EMPTY_REVIEW: ReviewState = {
   comments: [],
   qaRuns: [],
   override: null,
+  skips: [],
   writerProvider: null,
   writerModel: null,
   reviewBlocker: null,
@@ -176,6 +180,25 @@ const EMPTY_REVIEW: ReviewState = {
 
 /** The job's review state; a job saved before T-092 has none and asks nothing of review or QA. */
 export const reviewOf = (job: Job): ReviewState => job.review ?? EMPTY_REVIEW;
+
+/** The task the gate is about: the latest one waiting in Review, else the latest task (`gate_task` in the core). */
+export function gateTask(job: Pick<Job, "tasks">): Task | null {
+  for (let i = job.tasks.length - 1; i >= 0; i--) if (job.tasks[i].status === "review") return job.tasks[i];
+  return job.tasks[job.tasks.length - 1] ?? null;
+}
+
+/** The owner's skip of `step` for `taskId` (the gate's task by default), or null. */
+export function stepSkip(job: Job, step: GateStep, taskId: string | null = gateTask(job)?.id ?? null): StepSkip | null {
+  if (taskId === null) return null;
+  return reviewOf(job).skips?.find((s) => s.step === step && s.taskId === taskId) ?? null;
+}
+
+/** "14:32" for a Unix-second stamp, in the owner's locale. */
+export const clockTime = (secs: number): string =>
+  new Date(secs * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+
+/** The neutral tag a skipped step carries on the task and in the verdict card: "Review skipped by owner". */
+export const skipTagText = (step: GateStep): string => `${step === "review" ? "Review" : "QA"} skipped by owner`;
 
 export const latestRound = (r: ReviewState): ReviewRound | null => r.rounds[r.rounds.length - 1] ?? null;
 export const latestVerdict = (r: ReviewState): ReviewVerdict | null => latestRound(r)?.verdict ?? null;
@@ -213,11 +236,12 @@ export function reviewPhase(job: Job): ReviewPhase {
   if (job.pr) return "pr";
   if (!r.config.review && !r.config.qa) return "off";
   if (r.override) return "ready";
-  if (r.config.review) {
+  // A step the owner skipped counts as done for the gate's task (`review_ok` and `qa_ok` in the core).
+  if (r.config.review && !stepSkip(job, "review")) {
     if (isCapped(r)) return "blocked";
     if (latestVerdict(r) !== "approved") return "review";
   }
-  if (r.config.qa) {
+  if (r.config.qa && !stepSkip(job, "qa")) {
     const run = latestQa(r);
     if (!run || !qaIsFresh(r, run) || !run.passed) return "qa";
   }
@@ -231,12 +255,12 @@ export function gateReasons(job: Job): string[] {
   const r = reviewOf(job);
   if (r.override) return [];
   const reasons: string[] = [];
-  if (r.config.review) {
+  if (r.config.review && !stepSkip(job, "review")) {
     if (r.reviewing) reasons.push("Review: a reviewer is reading the work now.");
     else if (latestVerdict(r) === null) reasons.push("Review: no reviewer has looked at the work yet.");
     else if (latestVerdict(r) !== "approved") reasons.push("Review: the latest review asked for changes.");
   }
-  if (r.config.qa) {
+  if (r.config.qa && !stepSkip(job, "qa")) {
     const run = latestQa(r);
     if (!run) reasons.push("QA: it has not run yet.");
     else if (run.endedAt === null) reasons.push("QA: it is still running.");
@@ -287,6 +311,9 @@ function reviewCell(job: Job): StripCell {
   });
   if (!r.config.review) return cell(OFF, "Per-job setting", "You");
   if (r.override) return cell({ icon: "shield", word: "Overridden", tone: "text-warning" }, r.override.reason, "You");
+  const skip = stepSkip(job, "review");
+  if (skip)
+    return cell({ icon: "x", word: "Skipped", tone: "text-text-muted" }, `By you at ${clockTime(skip.at)}`, "You");
   const last = latestRound(r);
   const reviewer = last && last.reviewerId !== "user" ? agentName(last.provider) : "Agent";
   const rounds = `round ${Math.max(r.rounds.length, 1)} of ${r.config.maxRounds}`;
@@ -331,6 +358,9 @@ function qaCell(job: Job): StripCell {
     owner,
   });
   if (!r.config.qa) return cell(OFF, "Per-job setting", "You");
+  const skip = stepSkip(job, "qa");
+  if (skip)
+    return cell({ icon: "x", word: "Skipped", tone: "text-text-muted" }, `By you at ${clockTime(skip.at)}`, "You");
   const run = latestQa(r);
   if (r.qaRunning || (run && run.endedAt === null)) {
     const done = run ? run.checks.filter((c) => c.state === "pass" || c.state === "fail").length : 0;
@@ -409,6 +439,71 @@ export const commentPlace = (c: Pick<ReviewComment, "path" | "line">) =>
 /** Comments of one place, in the order they were written: the thread of a line. */
 export function threadAt(comments: ReviewComment[], path: string, line: number, side: "new" | "old") {
   return comments.filter((c) => c.path === path && c.line === line && c.side === side);
+}
+
+// ---- "Waiting for you": the review and QA prompts (banner on the job) ------------------------
+
+/** Which prompt or running banner a job shows; null when review and QA ask nothing of the owner now. */
+export type GateMode = "reviewPending" | "reviewChanges" | "cap" | "reviewing" | "qaPending" | "qaFailed" | "qaRunning";
+
+export function gateMode(job: Job): GateMode | null {
+  const r = reviewOf(job);
+  if (job.pr || job.status === "completed" || job.status === "failed" || job.status === "cancelled") return null;
+  if (!r.config.review && !r.config.qa) return null;
+  if (r.reviewing) return "reviewing";
+  if (r.qaRunning) return "qaRunning";
+  const block = gateBlock(job);
+  if (!block) return null;
+  if (block.kind === "reviewCap") return "cap";
+  if (block.kind === "qaPending") return block.reason.startsWith(QA_FAILED_PREFIX) ? "qaFailed" : "qaPending";
+  // The reviewer asked for changes and nobody has dealt with them: the owner sends them back or overrides.
+  return latestVerdict(r) === "changesRequested" && openMust(r).length > 0 ? "reviewChanges" : "reviewPending";
+}
+
+/** A prompt (not a running banner): the job waits for the owner. */
+export const isWaitingMode = (mode: GateMode): boolean => mode !== "reviewing" && mode !== "qaRunning";
+
+/** The four steps of the stepper (Work, Review, QA, Finish) for a banner, each with its state and a word. */
+export function gateSteps(job: Job, mode: GateMode): GateStepItem[] {
+  const r = reviewOf(job);
+  const rounds = r.rounds.length;
+  const reviewSkip = stepSkip(job, "review");
+  const qaSkip = stepSkip(job, "qa");
+  const run = latestQa(r);
+
+  let review: Omit<GateStepItem, "label">;
+  if (!r.config.review) review = { state: "skipped", note: "off" };
+  else if (r.override) review = { state: "skipped", note: "overridden by owner" };
+  else if (mode === "reviewing") review = { state: "running", note: `round ${rounds + 1} of ${r.config.maxRounds}` };
+  else if (mode === "reviewPending") review = { state: "current", note: "waiting for you" };
+  else if (mode === "reviewChanges")
+    review = { state: "problem", note: `changes requested, round ${Math.max(rounds, 1)}` };
+  else if (mode === "cap") review = { state: "failed", note: `not approved after ${r.config.maxRounds} rounds` };
+  else if (reviewSkip) review = { state: "skipped", note: `skipped by owner, ${clockTime(reviewSkip.at)}` };
+  else review = { state: "done", note: `approved, round ${Math.max(rounds, 1)}` };
+
+  let qa: Omit<GateStepItem, "label">;
+  if (!r.config.qa) qa = { state: "skipped", note: "off" };
+  else if (r.override) qa = { state: "skipped", note: "overridden by owner" };
+  else if (mode === "qaRunning") {
+    const done = run?.checks.filter((c) => c.state === "pass" || c.state === "fail").length ?? 0;
+    qa = {
+      state: "running",
+      note: `check ${Math.min(done + 1, run?.checks.length ?? 1)} of ${run?.checks.length ?? 0}`,
+    };
+  } else if (mode === "qaPending") qa = { state: "current", note: "waiting for you" };
+  else if (mode === "qaFailed") {
+    const name = run ? failingCheck(run)?.name : undefined;
+    qa = { state: "failed", note: name ? `failed: ${name}` : "failed" };
+  } else if (qaSkip) qa = { state: "skipped", note: `skipped by owner, ${clockTime(qaSkip.at)}` };
+  else qa = { state: "later", note: mode === "cap" ? "blocked by review" : "after review" };
+
+  return [
+    { label: "Work", state: "done", note: "finished" },
+    { label: "Review", ...review },
+    { label: "QA", ...qa },
+    { label: "Finish", state: "later" },
+  ];
 }
 
 /** The text sent to the writer for a failing QA check; the core builds the same words. */

@@ -166,6 +166,16 @@ pub fn run() {
                     handle.state::<store::StoreState>().get_settings().routing
                 }));
             }
+            // The saved worker permission mode, read when a worker run ends with refused steps.
+            {
+                let handle = app.handle().clone();
+                jobs.set_permission_source(std::sync::Arc::new(move || {
+                    handle
+                        .state::<store::StoreState>()
+                        .get_settings()
+                        .worker_permissions
+                }));
+            }
             // Every worker usage delta is recorded and checked against the owner's limits;
             // a limit that is reached stops the job.
             let handle = app.handle().clone();
@@ -320,6 +330,8 @@ pub fn run() {
             orchestrator::get_job,
             orchestrator::list_jobs,
             orchestrator::cancel_job,
+            orchestrator::retry_blocked_task,
+            orchestrator::dismiss_blocked_task,
             orchestrator::cancel_agent,
             orchestrator::job_take_over,
             orchestrator::job_hand_back,
@@ -332,6 +344,8 @@ pub fn run() {
             orchestrator::review::dismiss_review_comment,
             orchestrator::review::override_review_verdict,
             orchestrator::review::start_qa,
+            orchestrator::review::skip_review,
+            orchestrator::review::skip_qa,
             orchestrator::review::send_qa_failure_to_worker,
             orchestrator::review::complete_job_after_review,
             github::get_github_account,

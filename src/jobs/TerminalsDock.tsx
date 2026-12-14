@@ -237,6 +237,8 @@ function StateChip({ state, reason }: { state: WorkerState; reason?: string }) {
           Failed
         </Badge>
       );
+    case "cancelled":
+      return <Badge dot="failed">Cancelled</Badge>;
     case "held":
       return <Badge icon="terminal">You are typing</Badge>;
     case "review":
@@ -262,6 +264,7 @@ const STATE_STATUS = {
   blocked: { status: "blocked", label: "Blocked" },
   done: { status: "done", label: "Done" },
   failed: { status: "failed", label: "Failed" },
+  cancelled: { status: "failed", label: "Cancelled" },
   held: { status: "idle", label: "You are typing" },
   review: { status: "review", label: "In review" },
   queued: { status: "queued", label: "Queued" },
