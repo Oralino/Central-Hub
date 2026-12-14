@@ -663,7 +663,8 @@ html.hub-file-drag iframe {
 }
 .hub-dock-tray[data-tray="hidden"] .hub-lip {
   transform: translateY(0);
-  transition: transform 0.45s var(--ease-spring) 0.3s;
+  /* Starts once the bar (0.36s) is fully behind the box. */
+  transition: transform 0.45s var(--ease-spring) 0.38s;
 }
 /* Just mounted: both wait behind the box, with no transition, for their first move. */
 .hub-dock-tray[data-tray="away"] .hub-bar,

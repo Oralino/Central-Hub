@@ -186,7 +186,9 @@ export default function ChatView({
   const [switchCarry, setSwitchCarry] = useState<SwitchCarry>("handoff");
   const [handoffInfo, setHandoffInfo] = useState<HandoffInfo | null>(null);
   // The changed-files bar is up over the bottom of the chat, so the transcript leaves room under it (T-097).
-  const [trayShown, setTrayShown] = useState(false);
+  // T-097: pixels the changed-files bar covers above the message box (0 when hidden).
+  const [trayRoom, setTrayRoom] = useState(0);
+  const prevTrayRoom = useRef(0);
   const [viewHandoff, setViewHandoff] = useState<{ text: string; tokens?: number } | null>(null);
   const [dismissedWarnKey, setDismissedWarnKey] = useState<string | null>(null);
   const [contextInfo, setContextInfo] = useState<ChatContextInfo | null>(null);
@@ -459,13 +461,16 @@ export default function ChatView({
   // padding for it. When the owner was reading the end, follow it up so the last answer stays in
   // view; when they had scrolled up, leave the view alone.
   useEffect(() => {
-    if (!trayShown) return;
+    const grew = trayRoom - prevTrayRoom.current;
+    prevTrayRoom.current = trayRoom;
+    if (grew <= 0) return;
     const el = end.current;
     const box = el?.closest(".overflow-y-auto");
     if (!el || !box) return;
-    if (box.scrollHeight - box.scrollTop - box.clientHeight < 120)
+    // The padding already grew by `grew`; measure from where the end was before that.
+    if (box.scrollHeight - box.scrollTop - box.clientHeight - grew < 120)
       el.scrollIntoView({ block: "end", behavior: "smooth" });
-  }, [trayShown]);
+  }, [trayRoom]);
 
   const handleCancelJob = async (jobId: string) => {
     if (cancellingJobIds.has(jobId)) return;
@@ -1187,7 +1192,11 @@ export default function ChatView({
       </header>
 
       {chat ? (
-        <div className={`hub-chat-text min-h-0 flex-1 overflow-y-auto px-6 pt-6 ${trayShown ? "pb-14" : "pb-6"}`}>
+        <div
+          className="hub-chat-text min-h-0 flex-1 overflow-y-auto px-6 pt-6 pb-6"
+          // Room for the changed-files bar, so it never covers the end of the transcript.
+          style={trayRoom ? { paddingBottom: trayRoom + 24 } : undefined}
+        >
           <FolderColumn
             columnRef={feedRef}
             folder={chat.folder ?? null}
@@ -1385,7 +1394,7 @@ export default function ChatView({
           items={live.items}
           running={running}
           onDraft={(t) => setDraft((d) => (d ? `${d}\n\n${t}` : t))}
-          onShownChange={setTrayShown}
+          onRoomChange={setTrayRoom}
         >
           {!running && transcript && !transcript.canContinue && transcript.tool === "antigravity" ? (
             <div

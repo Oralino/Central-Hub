@@ -84,12 +84,57 @@ export interface AgentEditsState {
   lines: { added: number; removed: number } | null;
 }
 
+/** State key of a chat that has no id yet (its first reply); ChatView passes it. */
+const NEW_CHAT = "new";
+const EDITS_KEY = "hub.agentEdits";
+/** Chats whose edited files are kept; the oldest are dropped past this. */
+const EDITS_KEEP = 200;
+
+/** Whether two folder-relative paths name the same file (git and the agent may differ in slashes or prefix). */
+const samePath = (a: string, b: string) => {
+  const x = a.replace(/\\/g, "/");
+  const y = b.replace(/\\/g, "/");
+  return x === y || x.endsWith(`/${y}`) || y.endsWith(`/${x}`);
+};
+
+const readEdits = (): Record<string, string[]> => {
+  try {
+    return JSON.parse(localStorage.getItem(EDITS_KEY) ?? "{}") as Record<string, string[]>;
+  } catch {
+    return {};
+  }
+};
+
+/** The files the agent edited in a chat, kept across chat switches and restarts. A chat with no id yet keeps none. */
+function loadEdits(key: string): string[] {
+  if (key === NEW_CHAT) return [];
+  const list = readEdits()[key];
+  return Array.isArray(list) ? list : [];
+}
+
+function saveEdits(key: string, files: string[]) {
+  if (key === NEW_CHAT) return;
+  const all = readEdits();
+  delete all[key]; // re-insert last, so the newest chats survive the cap
+  if (files.length) all[key] = files;
+  const keys = Object.keys(all);
+  for (const k of keys.slice(0, Math.max(0, keys.length - EDITS_KEEP))) delete all[k];
+  try {
+    localStorage.setItem(EDITS_KEY, JSON.stringify(all));
+  } catch {
+    /* storage full or blocked: the list lasts for this session only */
+  }
+}
+
 /**
- * Follows the agent's tool steps in this chat: remembers the files it edited and the dev servers it
- * started, reloads open artifacts after each edit, records shell commands for the terminal, and
- * sends diff comments to `onDraft` (the composer) while this chat is open.
+ * Follows the agent's tool steps in this chat: remembers the files it edited (per chat, across chat
+ * switches, until git no longer shows them as changed) and the dev servers it started, reloads open
+ * artifacts after each edit, records shell commands for the terminal, and sends diff comments to
+ * `onDraft` (the composer) while this chat is open.
  */
 export function useAgentEdits(
+  /** The chat (tool and id) the edits are kept under. */
+  stateKey: string,
   folder: string | null,
   items: LiveItem[],
   /** Whether a reply is running; its end lands the last edit. */
@@ -100,8 +145,9 @@ export function useAgentEdits(
   // A tool step arrives when the agent asks for the edit, before the file is written, so
   // open artifacts reload once the next step arrives or the reply ends.
   const pendingEdit = useRef(false);
-  // Kept here because a finished reply folds its tool steps into one "Worked for" line.
-  const [files, setFiles] = useState<string[]>([]);
+  // Kept here, and saved per chat, because the tool steps behind them are gone once the history
+  // reloads or the owner switches chats.
+  const [files, setFiles] = useState<string[]>(() => loadEdits(stateKey));
   // Dev servers the agent started, found by checking the usual ports after its command.
   const [servers, setServers] = useState<{ url: string; startedBy: string }[]>([]);
   const [lines, setLines] = useState<AgentEditsState["lines"]>(null);
@@ -140,6 +186,8 @@ export function useAgentEdits(
     if (edited.length) setFiles((f) => [...f, ...edited.filter((p, i) => !f.includes(p) && edited.indexOf(p) === i)]);
   }, [items, folder]);
 
+  useEffect(() => saveEdits(stateKey, files), [stateKey, files]);
+
   // A dev server takes a few seconds to listen; look twice. The client (and its dev mock) loads
   // only here, so a chat without dev servers never pays for it.
   const findServers = (command: string) => {
@@ -166,7 +214,8 @@ export function useAgentEdits(
     notifyFilesChanged(folder, null, "agent");
   }, [running, folder]);
 
-  // Line counts: one git diff of the folder once a reply has ended, kept to the files the agent edited.
+  // Line counts: one git diff of the folder once a reply has ended, kept to the files the agent
+  // edited. Files git no longer shows as changed (committed or reverted since) leave the list.
   useEffect(() => {
     if (running || !folder || files.length === 0) return;
     let stale = false;
@@ -175,11 +224,10 @@ export function useAgentEdits(
         .diff(folder, null, null)
         .then((r) => {
           if (stale || !r.isRepo) return;
-          const edited = new Set(files.map((f) => f.replace(/\\/g, "/")));
-          const mine = parseDiff(r.diff).filter((d) => {
-            const p = d.path.replace(/\\/g, "/");
-            return [...edited].some((e) => p === e || p.endsWith(`/${e}`) || e.endsWith(`/${p}`));
-          });
+          const changed = parseDiff(r.diff);
+          const mine = changed.filter((d) => files.some((f) => samePath(f, d.path)));
+          const still = files.filter((f) => changed.some((d) => samePath(f, d.path)));
+          if (still.length !== files.length) setFiles(still);
           setLines({ added: mine.reduce((n, d) => n + d.added, 0), removed: mine.reduce((n, d) => n + d.removed, 0) });
         })
         .catch(() => {}),
@@ -193,8 +241,8 @@ export function useAgentEdits(
 }
 
 const BAR_KEY = "hub.changedBar";
-/** State key of a chat that has no id yet (its first reply); ChatView passes it. */
-const NEW_CHAT = "new";
+/** Matches --tuck in styles.css: how far the bar runs under the message box's top edge. */
+const TUCK_PX = 12;
 
 const readBars = (): Record<string, boolean> => {
   try {
@@ -271,12 +319,12 @@ interface DockProps {
   items: LiveItem[];
   running: boolean;
   onDraft: (text: string) => void;
-  /** Tells the chat when the bar is up, so it can leave room under it. */
-  onShownChange?: (shown: boolean) => void;
+  /** Tells the chat how many pixels the shown bar covers above the box (0 when hidden), so it can leave room. */
+  onRoomChange?: (px: number) => void;
 }
 
-function DockTray({ stateKey, folder, items, running, onDraft, onShownChange }: DockProps) {
-  const { files, servers, components, lines } = useAgentEdits(folder, items, running, onDraft);
+function DockTray({ stateKey, folder, items, running, onDraft, onRoomChange }: DockProps) {
+  const { files, servers, components, lines } = useAgentEdits(stateKey, folder, items, running, onDraft);
   const [open, setOpen] = useState(() => loadBarOpen(stateKey));
   const [listOpen, setListOpen] = useState(false);
   // How many files there were when the bar was last hidden or seen: more means new edits.
@@ -297,8 +345,19 @@ function DockTray({ stateKey, folder, items, running, onDraft, onShownChange }: 
       cancelAnimationFrame(inner);
     };
   }, [present]);
-  useEffect(() => onShownChange?.(shown), [shown, onShownChange]);
-  useEffect(() => () => onShownChange?.(false), [onShownChange]);
+  // The bar's height (it grows when the file list opens), less the part tucked under the box.
+  const barRef = useRef<HTMLElement>(null);
+  const [barHeight, setBarHeight] = useState(0);
+  useEffect(() => {
+    const el = barRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setBarHeight(el.offsetHeight));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [present]);
+  const room = shown ? Math.max(0, barHeight - TUCK_PX) : 0;
+  useEffect(() => onRoomChange?.(room), [room, onRoomChange]);
+  useEffect(() => () => onRoomChange?.(0), [onRoomChange]);
   const setBar = (next: boolean) => {
     setOpen(next);
     saveBarOpen(stateKey, next);
@@ -330,6 +389,7 @@ function DockTray({ stateKey, folder, items, running, onDraft, onShownChange }: 
         <>
           <div className="hub-dock-clip hub-dock-clip--bar" inert={!shown}>
             <section
+              ref={barRef}
               aria-label="Files the agent changed"
               className="hub-bar rounded-t-lg border border-b-0 border-line bg-surface-sunk"
             >
@@ -340,9 +400,10 @@ function DockTray({ stateKey, folder, items, running, onDraft, onShownChange }: 
                     size="sm"
                     icon={listOpen ? "chev-d" : "chev-r"}
                     aria-expanded={listOpen}
+                    title="Files the agent edited in this chat. Review shows every change in the folder."
                     onClick={() => setListOpen((o) => !o)}
                   >
-                    {count} changed
+                    {count} edited
                     <Lines lines={lines} />
                   </Button>
                 ) : (
