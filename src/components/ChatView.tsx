@@ -1685,7 +1685,7 @@ function trimInFlightTranscript(t: Transcript, liveItems: LiveItem[]): Transcrip
 function UserBubble({ text }: { text: string }) {
   const { text: typed, files } = splitAttached(text);
   return (
-    <div className="max-w-[80%] self-end rounded-xl border border-line-strong bg-surface-raised px-4 py-2.5 text-[14px] text-text">
+    <div className="max-w-[80%] self-end rounded-xl border border-line-strong bg-surface-raised px-4 py-2.5 text-[14px] break-words text-text">
       {typed && <div className="whitespace-pre-wrap">{typed}</div>}
       {files.length > 0 && (
         <div className={`flex flex-wrap gap-1.5 ${typed ? "mt-2" : ""}`}>
@@ -1823,7 +1823,7 @@ function QueuedMessage({
   if (queued.failed) {
     return (
       <div className="flex flex-col items-end gap-2">
-        <div className="max-w-[80%] rounded-xl border border-dashed border-line-strong px-4 py-2.5 text-[14px] whitespace-pre-wrap text-text-muted">
+        <div className="max-w-[80%] rounded-xl border border-dashed border-line-strong px-4 py-2.5 text-[14px] break-words whitespace-pre-wrap text-text-muted">
           {queued.text}
         </div>
         <div className="flex flex-wrap items-center justify-end gap-2 text-[12px]" role="status">
