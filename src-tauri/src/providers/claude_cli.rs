@@ -789,12 +789,15 @@ impl Parser {
     }
 
     /// Background subagents leave the list when they end: one that was listed and now is not
-    /// has finished (T-087). Matched by description, the only thing both lists share.
+    /// has finished (T-087). Matched by description, the only thing both lists share. A
+    /// subagent started in the foreground that shows up in the list was moved to the
+    /// background (the CLI does that to a long call): it is a background one from then on, so
+    /// its tool result ("moved to the background") doesn't end it (T-100).
     fn background_subagents(&mut self, list: &[BackgroundTask]) -> Vec<ProviderEvent> {
         let ids: Vec<(String, String)> = self
             .subagents
             .values()
-            .filter(|s| s.background)
+            .filter(|s| s.background || matches!(s.status.as_str(), "spawning" | "running"))
             .map(|s| (s.id.clone(), s.description.clone()))
             .collect();
         let mut out = Vec::new();
@@ -805,6 +808,7 @@ impl Parser {
                         == description
             });
             if listed {
+                out.extend(self.change_subagent(&id, |s| s.background = true));
                 self.bg_listed.insert(id);
             } else if self.bg_listed.remove(&id) {
                 out.extend(self.change_subagent(&id, |s| {
@@ -1286,6 +1290,26 @@ not json at all
             p.line(r#"{"type":"system","subtype":"background_tasks_changed","tasks":[]}"#),
         );
         assert_eq!((end[0].id.as_str(), end[0].status.as_str()), ("b", "done"));
+    }
+
+    #[test]
+    fn a_foreground_subagent_moved_to_the_background_keeps_running_past_the_reply() {
+        let mut p = Parser::default();
+        p.line(r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"f","name":"Agent","input":{"description":"Audit the repo"}}]},"parent_tool_use_id":null}"#);
+        // The CLI moves the long call to the background: the agent is listed, then its call
+        // returns and the reply ends while it still works.
+        let moved = subagents(p.line(r#"{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"x","task_type":"local_agent","description":"Audit the repo"}]}"#));
+        assert!(moved[0].background);
+        assert!(subagents(p.line(r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"f","content":"moved to the background"}]},"parent_tool_use_id":null}"#)).iter().all(|s| s.status != "done"));
+        let end = p.line(r#"{"type":"result","subtype":"success","is_error":false,"result":"Started it.","usage":{}}"#);
+        assert!(subagents(end).is_empty(), "not swept as cut off");
+        let gone = subagents(
+            p.line(r#"{"type":"system","subtype":"background_tasks_changed","tasks":[]}"#),
+        );
+        assert_eq!(
+            (gone[0].id.as_str(), gone[0].status.as_str()),
+            ("f", "done")
+        );
     }
 
     #[test]

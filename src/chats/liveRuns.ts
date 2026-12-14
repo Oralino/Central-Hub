@@ -83,9 +83,22 @@ const runToChat = new Map<string, string>();
  * mapped to their chat until their list empties, so the later updates reach the chat. */
 const finishedRuns = new Set<string>();
 /** The chat of a run that already ended (the most recent few), so a background task list that
- * arrives after the reply still finds its chat (T-055). Entries leave when the list empties. */
+ * arrives after the reply still finds its chat (T-055), and so does the CLI's own next turn
+ * when a background subagent or command ends (T-100). Entries leave when the chat sends a new
+ * message. */
 const endedRuns = new Map<string, string>();
 const ENDED_RUNS_KEPT = 20;
+
+function rememberEnded(runId: string, key: string) {
+  endedRuns.delete(runId);
+  endedRuns.set(runId, key);
+  if (endedRuns.size > ENDED_RUNS_KEPT) endedRuns.delete(endedRuns.keys().next().value as string);
+}
+
+/** Events only a turn of the agent sends. One from a run whose reply already ended means the
+ * CLI started its own next turn: a background subagent or command ended and the agent answers
+ * its result (T-100). */
+const TURN_START = new Set<ProviderEvent["kind"]>(["text_delta", "thinking_delta", "tool_use"]);
 /** Events that arrived before their run id was known */
 const early = new Map<string, ProviderEvent[]>();
 const listeners = new Set<() => void>();
@@ -233,6 +246,18 @@ function onEvent({ runId, event }: ChatEvent) {
       event.kind === "context_usage")
   )
     key = endedRuns.get(runId);
+  // The CLI's own next turn after the reply (T-100): it streams into the chat as a reply of its
+  // own, with the working line, unless a newer message's reply is running there.
+  if (TURN_START.has(event.kind)) {
+    const target = key ?? endedRuns.get(runId);
+    const live = target ? chats.get(target) : undefined;
+    if (target && live && !live.run) {
+      runToChat.set(runId, target);
+      endedRuns.delete(runId);
+      update(target, (c) => ({ ...c, run: { id: runId, startedAt: Date.now(), outputTokens: 0 } }));
+      key = target;
+    } else if (!key && target) return;
+  }
   if (key && event.kind === "started" && key.startsWith("new:")) key = adopt(runId, key, event.session_id);
   if (event.kind === "started" && pendingSwitches.has(runId)) {
     const ps = pendingSwitches.get(runId)!;
@@ -281,9 +306,10 @@ function onEvent({ runId, event }: ChatEvent) {
         backgroundRunId: event.tasks.length > 0 ? runId : undefined,
       };
     });
-    if (event.tasks.length === 0) {
-      endedRuns.delete(runId);
-      if (finishedRuns.delete(runId)) runToChat.delete(runId);
+    if (event.tasks.length === 0 && finishedRuns.delete(runId)) {
+      runToChat.delete(runId);
+      // Still found by its chat: the agent may now answer what the task left (T-100).
+      rememberEnded(runId, target);
     }
     return;
   }
@@ -329,8 +355,7 @@ function onEvent({ runId, event }: ChatEvent) {
       else {
         runToChat.delete(runId);
         // A list can still arrive after the reply, such as one started by the CLI's own next turn.
-        endedRuns.set(runId, key);
-        if (endedRuns.size > ENDED_RUNS_KEPT) endedRuns.delete(endedRuns.keys().next().value as string);
+        rememberEnded(runId, key);
       }
       if (key.startsWith("new:")) pending.delete(key);
     }
@@ -407,6 +432,8 @@ function detachOldRuns(key: string) {
     runToChat.delete(runId);
     finishedRuns.delete(runId);
   }
+  // The backend ends those runs' processes; nothing they send later belongs to this chat (T-100).
+  for (const [runId, k] of [...endedRuns]) if (k === key) endedRuns.delete(runId);
 }
 
 /** Sends a message; the reply streams into this chat's live items. */
