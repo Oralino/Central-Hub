@@ -52,7 +52,7 @@ Designed from scratch on 2026-12-14 (an earlier plan with a PR-fix flow, helper 
 - From the Opus QA pass (minor, not fixed): a branch mid-rebase in an owner worktree is offered as a merge target (the merge then fails safely); the setup command is saved per chat folder, so a subfolder chat doesn't see the repo root's; picking the Worktree row closes the menu (the mockup switched the list in place); focus goes to the page after saving Worktree settings; the PR dialog's command preview leaves out `--repo`.
 
 ## Changes
-Branch `feat/T-101-chat-suggestions-worktrees`, not committed yet.
+Branch `feat/T-101-chat-suggestions-worktrees`, [PR #92](https://github.com/Oralino/Central-Hub/pull/92). Commits `2222807` feat: Tab suggestion and a worktree option in the branch picker (T-101); `9859070` docs: ticket, mockups and screenshots (T-101). Merged into Private-Central-Hub on 2026-12-14 (one conflict in `ChatView.tsx` with the private changed-files dock, both kept).
 - Rust: `src-tauri/src/chats/worktrees.rs` and `suggest.rs` (new); `chats/mod.rs` (store, `build_index_with`), `chats/handoff.rs` (`run_haiku_oneshot`, `run_local_oneshot`), `chats/branches.rs` (helpers made `pub(crate)`), `workspace/git.rs` (shared `run_command_with_timeout`), `store/model.rs` (`prompt_suggestions`, `suggestion_writer`), `lib.rs`.
 - UI: `src/components/WorktreeMenu.tsx`, `src/chats/worktrees.ts` (new); `BranchPicker.tsx`, `ChatView.tsx`, `src/chats/ProjectsTree.tsx`, `api.ts`, `devMock.ts`, `src/settings/SettingsView.tsx`, `api.ts`, `devMock.ts`.
 - Mockups: `brain/design/mockups/tab-suggestion-proposal.html`, `brain/design/mockups/chat-features-interactive.html`.
