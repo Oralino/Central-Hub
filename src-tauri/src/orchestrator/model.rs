@@ -322,6 +322,9 @@ pub enum Delivery {
 }
 
 /// Stream of live events emitted as `job-event` to the UI while a job runs.
+// Each event is built, serialised to the UI and dropped at once, so a full `Task` inline costs
+// nothing that boxing it at every emit would save.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum JobEvent {
