@@ -9,7 +9,9 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use super::blocked::{BlockBook, Changes, finish_refusal};
+use super::blocked::{
+    BlockBook, Changes, finish_refusal, has_live_work, not_finished_error, running_refusal,
+};
 use super::driver::{OrchestratorContext, OrchestratorLauncher, run_orchestrator_driver};
 use super::history::JobHistory;
 use super::mcp::WorkerMcpGuard;
@@ -63,6 +65,10 @@ pub struct WorkerContext {
     /// One-shot full access for this run only ("Allow and retry" on a permission block). The
     /// saved worker setting is never changed by it. False for every other run.
     pub full_access: bool,
+    /// Set (to the limit in minutes) by the launcher's max-runtime watchdog just before it
+    /// cancels `cancel`, so the engine can tell that stop from the owner's cancel. Zero while
+    /// the limit has not been reached.
+    pub runtime_limit_hit: Arc<AtomicU64>,
 }
 
 /// Launches one worker run and returns its streaming `RunningTask`.
@@ -156,6 +162,9 @@ pub(super) struct JobHandle {
     limit_tripped: std::sync::atomic::AtomicBool,
     /// Set once the 80% warning was sent for this job.
     limit_warned: std::sync::atomic::AtomicBool,
+    /// Why `stop_job` is cancelling the job ("Cancelled by user", "Stopped: cost limit ..."),
+    /// set before the cancel so the workers it ends record it on their tasks.
+    stop_reason: Mutex<Option<String>>,
     sink: EventSink,
     history: Arc<JobHistory>,
     /// Held while a snapshot is taken and written, so saves land in order (T-043).
@@ -168,7 +177,20 @@ pub(super) struct JobHandle {
     status_hook: Option<StatusHook>,
 }
 
+/// The reason `cancel_job` gives `stop_job`; it is the plain owner cancel.
+const OWNER_CANCEL: &str = "Cancelled by user";
+
 impl JobHandle {
+    /// What a cancelled task's summary says: the usage limit that stopped the job, or that the
+    /// owner cancelled it.
+    fn cancel_summary(&self) -> String {
+        self.stop_reason
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+            .unwrap_or_else(|| "Cancelled by the owner".into())
+    }
+
     pub(super) fn emit(&self, event: JobEvent) {
         let changed = matches!(
             event,
@@ -680,6 +702,7 @@ impl OrchestratorState {
             next_task: AtomicU64::new(1),
             limit_tripped: std::sync::atomic::AtomicBool::new(false),
             limit_warned: std::sync::atomic::AtomicBool::new(false),
+            stop_reason: Mutex::new(None),
             sink,
             history: Arc::clone(&self.inner.history),
             save_lock: Mutex::new(()),
@@ -929,6 +952,19 @@ impl OrchestratorState {
                     .into(),
             );
         }
+        // A second worker would run next to the live one and the old one would be marked
+        // "Retried" while it still works: the owner cancels the task first.
+        let live = handle
+            .active_agents
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .values()
+            .any(|w| w.task_id == task_id);
+        if live {
+            return Err(
+                "This task's worker is still running. Use Cancel task first, then retry it.".into(),
+            );
+        }
         let input = AssignTaskInput {
             title: old.title.clone(),
             description: old.description.clone(),
@@ -1005,6 +1041,46 @@ impl OrchestratorState {
         }))
     }
 
+    /// The orchestrator ended while workers may still run (nothing resumes it): blocks each
+    /// running task for the owner (`Stuck`, so the job shows in Needs you) and leaves the
+    /// workers alone. "Keep waiting" is the owner's dismiss. Returns whether any work was still
+    /// live, in which case the caller must not finish the job.
+    pub fn stall_running_tasks(&self, job_id: &str, reason: &str) -> bool {
+        let Ok(handle) = self.get_handle(job_id) else {
+            return false;
+        };
+        // A task still being set up turns `Running` in moments, and a worker that just ended
+        // drops its entry a moment after its task: wait for both rather than miss them.
+        let settle_by = Instant::now() + Duration::from_secs(3);
+        let running = loop {
+            let (queued, running): (bool, Vec<String>) = {
+                let job = handle.job.lock().unwrap_or_else(|e| e.into_inner());
+                (
+                    job.tasks.iter().any(|t| t.status == TaskStatus::Queued),
+                    job.tasks
+                        .iter()
+                        .filter(|t| t.status == TaskStatus::Running)
+                        .map(|t| t.id.clone())
+                        .collect(),
+                )
+            };
+            let entries = !handle
+                .active_agents
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .is_empty();
+            if (queued || (running.is_empty() && entries)) && Instant::now() < settle_by {
+                thread::sleep(Duration::from_millis(20));
+                continue;
+            }
+            break running;
+        };
+        for task_id in &running {
+            let _ = self.set_blocked(job_id, Some(task_id), BlockKind::Stuck, reason);
+        }
+        !running.is_empty()
+    }
+
     /// A build-job worker's approval request waits: its task and the job are blocked (T-090).
     pub fn approval_requested(
         &self,
@@ -1038,14 +1114,14 @@ impl OrchestratorState {
         let now = now_secs();
         for task in &mut job.tasks {
             if task.status == TaskStatus::Blocked {
-                task.status = TaskStatus::Failed;
-                task.summary = Some("Cancelled".into());
+                task.status = TaskStatus::Cancelled;
+                task.summary = Some("Cancelled by the owner".into());
                 task.blocked = None;
                 task.updated_at = now;
             }
         }
         job.status = JobStatus::Cancelled;
-        job.error = Some("Cancelled by user".into());
+        job.error = Some(OWNER_CANCEL.into());
         job.blocked = None;
         job.updated_at = now;
         if let Err(e) = self.inner.history.save(job) {
@@ -1454,6 +1530,7 @@ impl OrchestratorState {
             agent: running_agent_snapshot,
         });
 
+        let runtime_limit_hit = Arc::new(AtomicU64::new(0));
         let ctx = WorkerContext {
             job_id: job_id.to_string(),
             task_id: task_id.clone(),
@@ -1468,6 +1545,7 @@ impl OrchestratorState {
             mcp_config_path: mcp_guard.path().map(PathBuf::from),
             cancel: agent_cancel.clone(),
             full_access,
+            runtime_limit_hit: Arc::clone(&runtime_limit_hit),
         };
 
         let running = launcher.launch(ctx).map_err(|e| fail(e, true))?;
@@ -1632,15 +1710,27 @@ impl OrchestratorState {
                     );
                 }
                 WorkerOutcome::Cancelled => {
-                    mark_task_failed(
-                        &thread_handle,
-                        &thread_job_id,
-                        &thread_task_id,
-                        &thread_agent_id,
-                        "Cancelled".into(),
-                        AgentStatus::Cancelled,
-                        None,
-                    );
+                    let minutes = runtime_limit_hit.load(Ordering::SeqCst);
+                    if minutes > 0 {
+                        // The max-runtime watchdog stopped it, not the owner: the task failed.
+                        mark_task_failed(
+                            &thread_handle,
+                            &thread_job_id,
+                            &thread_task_id,
+                            &thread_agent_id,
+                            format!("Stopped: ran past the max runtime of {minutes} minutes"),
+                            AgentStatus::Failed,
+                            None,
+                        );
+                    } else {
+                        mark_task_cancelled(
+                            &thread_handle,
+                            &thread_job_id,
+                            &thread_task_id,
+                            &thread_agent_id,
+                            thread_handle.cancel_summary(),
+                        );
+                    }
                 }
             }
 
@@ -1783,6 +1873,16 @@ impl OrchestratorState {
                     input.task_id
                 ));
             }
+            // A task whose worker still runs cannot be rejected: that would fail it behind the
+            // worker's back. Only the owner stops a worker.
+            if input.approve == Some(false)
+                && matches!(task.status, TaskStatus::Queued | TaskStatus::Running)
+            {
+                return Err(format!(
+                    "task '{}' is still running and cannot be rejected yet; keep waiting with wait_for_task",
+                    input.task_id
+                ));
+            }
             if let Some(note) = input.note.as_ref() {
                 task.review_note = Some(note.clone());
             }
@@ -1916,14 +2016,34 @@ impl OrchestratorState {
         Ok(outcome)
     }
 
-    /// Hub tool `finish_job`: stops any remaining workers, cleans up all worktrees while
-    /// preserving the reviewable `hub/job-<id>` branch, and marks the job finished.
+    /// Hub tool `finish_job`: cleans up all worktrees while preserving the reviewable
+    /// `hub/job-<id>` branch, and marks the job finished. Refuses while a worker runs (only the
+    /// owner stops one), and a Completed request with a cancelled or failed task ends Failed.
     pub fn finish_job(&self, job_id: &str, input: FinishJobInput) -> Result<Job, String> {
         let handle = self.get_handle(job_id)?;
-        let final_status = match input.status {
+        let mut final_status = match input.status {
             Some(JobStatus::Failed) => JobStatus::Failed,
             _ => JobStatus::Completed,
         };
+
+        // A worker whose task already ended (Review, Failed...) drops its `active_agents` entry
+        // a moment later: give it that moment rather than refuse over it.
+        let settle_by = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < settle_by {
+            let ended = {
+                let job = handle.job.lock().unwrap_or_else(|e| e.into_inner());
+                !has_live_work(&job, false)
+            };
+            let entries = !handle
+                .active_agents
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .is_empty();
+            if !(ended && entries) {
+                break;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
 
         // Mark the job finished first, under the lock `assign_task` reserves under, so no new
         // task can start while the remaining workers are stopped and worktrees removed.
@@ -1941,6 +2061,16 @@ impl OrchestratorState {
             if let Some(why) = finish_refusal(&job) {
                 return Err(why);
             }
+            // Only the owner stops a worker: finishing the job would cancel it. A task still
+            // being set up counts (its `active_agents` entry exists before it is Running).
+            let setting_up = !handle
+                .active_agents
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .is_empty();
+            if let Some(why) = running_refusal(&job, setting_up) {
+                return Err(why);
+            }
             // Keep the job live while review or QA still has to pass (T-092): a finished job
             // cannot take the worker's fixes. See `review.rs` for the approach.
             if final_status == JobStatus::Completed
@@ -1948,11 +2078,21 @@ impl OrchestratorState {
             {
                 return Err(why);
             }
+            // A job is never Completed over a task that was cancelled or failed and not
+            // replaced: it ends Failed, naming the task, with the summary as written.
+            let unfinished = if final_status == JobStatus::Completed {
+                not_finished_error(&job)
+            } else {
+                None
+            };
+            if unfinished.is_some() {
+                final_status = JobStatus::Failed;
+            }
             job.status = final_status;
             job.blocked = None;
             job.summary = Some(input.summary.clone());
             if final_status == JobStatus::Failed && job.error.is_none() {
-                job.error = Some(input.summary.clone());
+                job.error = unfinished.or_else(|| Some(input.summary.clone()));
             }
             job.updated_at = now_secs();
         }
@@ -2152,7 +2292,7 @@ impl OrchestratorState {
     /// waiting for workers to exit cleanly, and cleaning up all worker worktrees while
     /// preserving `hub/job-<id>`.
     pub fn cancel_job(&self, job_id: &str) -> Result<Job, String> {
-        self.stop_job(job_id, "Cancelled by user")
+        self.stop_job(job_id, OWNER_CANCEL)
     }
 
     /// Cancels the job like `cancel_job`, recording `reason` as its error (used when a cost
@@ -2171,6 +2311,11 @@ impl OrchestratorState {
             }
         }
 
+        // The workers this cancel ends record why on their tasks, so it is set first.
+        if reason != OWNER_CANCEL {
+            *handle.stop_reason.lock().unwrap_or_else(|e| e.into_inner()) =
+                Some(reason.to_string());
+        }
         // Fan out cancellation to the driver and every active worker's Job Object immediately.
         handle.job_cancel.cancel();
         // Barrier: an `assign_task` that checked the token before it was set holds the job
@@ -2202,8 +2347,8 @@ impl OrchestratorState {
                     task.status,
                     TaskStatus::Queued | TaskStatus::Running | TaskStatus::Blocked
                 ) {
-                    task.status = TaskStatus::Failed;
-                    task.summary = Some("Cancelled".into());
+                    task.status = TaskStatus::Cancelled;
+                    task.summary = Some(handle.cancel_summary());
                     task.blocked = None;
                     task.held = false;
                     task.takeoverable = false;
@@ -2359,7 +2504,8 @@ pub(super) fn select_worker(
 
 /// Undoes an `assign_task` reservation when setup or launch fails or is cancelled: removes
 /// the task worktree if one was made, drops the `active_agents` entry, marks the task Failed
-/// (the agent goes back to Idle, or Cancelled if it was stopped) and releases the active count.
+/// (the agent goes back to Idle) or, if it was stopped, Cancelled (the agent too), and releases
+/// the active count.
 fn release_assignment(
     handle: &JobHandle,
     job_id: &str,
@@ -2380,15 +2526,19 @@ fn release_assignment(
     } else {
         AgentStatus::Idle
     };
-    mark_task_failed(
-        handle,
-        job_id,
-        task_id,
-        agent_id,
-        reason,
-        agent_status,
-        None,
-    );
+    if cancelled {
+        mark_task_cancelled(handle, job_id, task_id, agent_id, handle.cancel_summary());
+    } else {
+        mark_task_failed(
+            handle,
+            job_id,
+            task_id,
+            agent_id,
+            reason,
+            agent_status,
+            None,
+        );
+    }
     handle
         .active_agents
         .lock()
@@ -2454,11 +2604,54 @@ fn mark_task_failed(
     agent_status: AgentStatus,
     permission_block: Option<&str>,
 ) {
+    mark_task_ended(
+        handle,
+        job_id,
+        task_id,
+        agent_id,
+        TaskStatus::Failed,
+        reason,
+        agent_status,
+        permission_block,
+    );
+}
+
+/// A worker stopped by the owner or a usage limit: the task and its agent end `Cancelled`.
+fn mark_task_cancelled(
+    handle: &JobHandle,
+    job_id: &str,
+    task_id: &str,
+    agent_id: &str,
+    reason: String,
+) {
+    mark_task_ended(
+        handle,
+        job_id,
+        task_id,
+        agent_id,
+        TaskStatus::Cancelled,
+        reason,
+        AgentStatus::Cancelled,
+        None,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn mark_task_ended(
+    handle: &JobHandle,
+    job_id: &str,
+    task_id: &str,
+    agent_id: &str,
+    status: TaskStatus,
+    reason: String,
+    agent_status: AgentStatus,
+    permission_block: Option<&str>,
+) {
     let (task_snap, agent_snap, job_event) = {
         let mut job = handle.job.lock().unwrap_or_else(|e| e.into_inner());
         let now = now_secs();
         if let Some(t) = job.tasks.iter_mut().find(|t| t.id == task_id) {
-            t.status = TaskStatus::Failed;
+            t.status = status;
             t.blocked = None;
             t.held = false;
             t.takeoverable = false;
@@ -2575,7 +2768,23 @@ fn run_default_driver(
         if cancel.is_cancelled() {
             return;
         }
-        match engine.wait_for_task(job_id, &task_id, Duration::from_secs(30 * 60)) {
+        // `finish_job` refuses while a worker runs, so a timeout with the task still going is
+        // not a failure: keep waiting until it ends or the job is cancelled.
+        let waited = loop {
+            let result = engine.wait_for_task(job_id, &task_id, Duration::from_secs(30 * 60));
+            let still_running = result.as_ref().is_err_and(|e| e.starts_with("timed out"))
+                && !cancel.is_cancelled()
+                && engine.get_job(job_id).is_ok_and(|job| {
+                    job.tasks.iter().any(|t| {
+                        t.id == task_id
+                            && matches!(t.status, TaskStatus::Queued | TaskStatus::Running)
+                    })
+                });
+            if !still_running {
+                break result;
+            }
+        };
+        match waited {
             Ok(task) if task.status == TaskStatus::Review => {
                 if cancel.is_cancelled() {
                     return;

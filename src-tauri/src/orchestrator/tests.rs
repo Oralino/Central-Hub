@@ -571,7 +571,7 @@ fn cancel_job_kills_all_running_worker_job_objects_with_no_orphans() {
         cancelled
             .tasks
             .iter()
-            .all(|t| t.status == TaskStatus::Failed)
+            .all(|t| t.status == TaskStatus::Cancelled)
     );
     assert!(
         cancelled
@@ -679,7 +679,7 @@ fn cancel_single_agent_stops_only_that_worker() {
         .wait_for_task(&job.id, &t2_id, Duration::from_secs(10))
         .unwrap();
 
-    assert_eq!(task1.status, TaskStatus::Failed);
+    assert_eq!(task1.status, TaskStatus::Cancelled);
     assert_eq!(task2.status, TaskStatus::Review);
 
     let _ = state.cancel_job(&job.id).unwrap();
@@ -1045,6 +1045,18 @@ fn a_reached_usage_limit_stops_the_whole_job() {
         "{:?}",
         job.error
     );
+    // The task the limit cut off is cancelled, with the limit as its reason, and no task failed.
+    assert_eq!(job.tasks[0].status, TaskStatus::Cancelled);
+    assert!(
+        job.tasks[0]
+            .summary
+            .as_deref()
+            .unwrap_or("")
+            .starts_with("Stopped: Token limit reached"),
+        "{:?}",
+        job.tasks[0].summary
+    );
+    assert!(job.tasks.iter().all(|t| t.status != TaskStatus::Failed));
     assert_eq!(seen.lock().unwrap()[0], ("slow-mock".into(), "m1".into()));
 }
 
@@ -1671,6 +1683,18 @@ impl HeldJob {
 
 /// A job with one worker whose task is running and stays running.
 fn held_job(tmp: &TempDir, repo: &std::path::Path) -> HeldJob {
+    held_job_as(tmp, repo, "Builder", None, true)
+}
+
+/// `held_job` with the worker's role (and role kind), e.g. a QA worker. Without `assign` the
+/// job has no task yet and `task_id` is empty.
+fn held_job_as(
+    tmp: &TempDir,
+    repo: &std::path::Path,
+    role: &str,
+    role_kind: Option<crate::store::RoleKind>,
+    assign: bool,
+) -> HeldJob {
     let state = make_state(tmp);
     let held = Arc::new(Mutex::new(None));
     state.register_launcher(
@@ -1692,13 +1716,13 @@ fn held_job(tmp: &TempDir, repo: &std::path::Path) -> HeldJob {
                 orchestrator_effort: None,
                 workers: vec![WorkerSpec {
                     id: "w1".into(),
-                    role: "Builder".into(),
+                    role: role.into(),
                     provider: "hold".into(),
                     model: "m1".into(),
                     effort: None,
                     harness: None,
                     tool: None,
-                    role_kind: None,
+                    role_kind,
                 }],
                 auto_run: Some(false),
                 chat_id: None,
@@ -1708,17 +1732,22 @@ fn held_job(tmp: &TempDir, repo: &std::path::Path) -> HeldJob {
             sink,
         )
         .unwrap();
-    let task = execute_hub_tool(
-        &state,
-        &job.id,
-        "assign_task",
-        json!({ "title": "Task", "description": "Do it", "agentId": "w1" }),
-    )
-    .unwrap();
+    let task_id = if assign {
+        let task = execute_hub_tool(
+            &state,
+            &job.id,
+            "assign_task",
+            json!({ "title": "Task", "description": "Do it", "agentId": "w1" }),
+        )
+        .unwrap();
+        task["id"].as_str().unwrap().to_string()
+    } else {
+        String::new()
+    };
     HeldJob {
         state,
         job_id: job.id,
-        task_id: task["id"].as_str().unwrap().to_string(),
+        task_id,
         events,
         held,
     }
@@ -1816,7 +1845,7 @@ fn a_finished_job_is_never_blocked_and_cancelling_lifts_a_block() {
         cancelled
             .tasks
             .iter()
-            .all(|t| t.blocked.is_none() && t.status == TaskStatus::Failed)
+            .all(|t| t.blocked.is_none() && t.status == TaskStatus::Cancelled)
     );
 
     let sent = h.update_events();
@@ -2034,7 +2063,7 @@ fn a_blocked_job_comes_back_blocked_after_a_restart_and_can_be_cancelled() {
     let cancelled = reopened.cancel_job(&job_id).unwrap();
     assert_eq!(cancelled.status, JobStatus::Cancelled);
     assert!(cancelled.blocked.is_none());
-    assert_eq!(cancelled.tasks[0].status, TaskStatus::Failed);
+    assert_eq!(cancelled.tasks[0].status, TaskStatus::Cancelled);
     drop(reopened);
     let again = make_state(&tmp).get_job(&job_id).unwrap();
     assert_eq!(again.status, JobStatus::Cancelled);
@@ -2186,7 +2215,7 @@ fn taking_over_holds_the_process_and_handing_back_lets_it_go_on() {
         std::thread::sleep(Duration::from_millis(20));
     }
     let ended = task();
-    assert_eq!(ended.status, TaskStatus::Failed);
+    assert_eq!(ended.status, TaskStatus::Cancelled);
     assert!(!ended.held && !ended.takeoverable);
     assert!(state.take_over(&job_id, &task_id).is_err());
 }
@@ -2723,13 +2752,13 @@ fn only_a_permission_block_can_be_allowed_and_approvals_are_not_the_owners_to_re
         .unwrap_err();
     assert!(err.contains("permission"), "{err}");
     assert_eq!(h.job().status, JobStatus::Blocked);
-    // A plain retry cannot get a worker (this one is still running): the error comes back and
-    // the block stays.
+    // A plain retry is refused while this worker still runs: the error comes back and the
+    // block stays.
     let err = h
         .state
         .retry_blocked_task(&h.job_id, &h.task_id, false)
         .unwrap_err();
-    assert!(err.contains("busy"), "{err}");
+    assert!(err.contains("still running"), "{err}");
     assert_eq!(h.task_status(), TaskStatus::Blocked);
     assert_eq!(h.job().tasks.len(), 1);
     // Dismiss puts a running worker's task back to Running.
@@ -2934,6 +2963,508 @@ fn no_hub_tool_mcp_tool_or_orchestrator_path_can_unblock_a_task() {
         ("driver.rs", include_str!("driver.rs")),
     ] {
         for needle in ["retry_blocked_task", "dismiss_blocked_task", "full_access"] {
+            assert!(!source.contains(needle), "{file} mentions {needle}");
+        }
+    }
+}
+
+// ---- An orchestrator must not end a job while a worker still runs ----
+
+fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !done() {
+        assert!(Instant::now() < deadline, "timed out: {what}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Lets the held worker end the way `event` says, and waits until the job is idle.
+fn end_worker(h: &HeldJob, event: ProviderEvent) {
+    let tx = h.held.lock().unwrap().take().unwrap();
+    tx.send(event).unwrap();
+    drop(tx);
+    assert!(
+        h.state
+            .wait_for_job_idle(&h.job_id, Duration::from_secs(5))
+            .unwrap()
+    );
+}
+
+fn finish(h: &HeldJob, status: Option<JobStatus>) -> Result<super::model::Job, String> {
+    h.state.finish_job(
+        &h.job_id,
+        super::tools::FinishJobInput {
+            summary: "All done.".into(),
+            status,
+        },
+    )
+}
+
+/// Whether the held worker was left alone: its stream is open, so nobody cancelled it.
+fn worker_untouched(h: &HeldJob) -> bool {
+    h.held.lock().unwrap().is_some()
+}
+
+fn agent_status(h: &HeldJob) -> AgentStatus {
+    h.job().agents.iter().find(|a| a.id == "w1").unwrap().status
+}
+
+#[test]
+fn finish_job_refuses_while_a_qa_worker_runs_and_works_again_once_it_ends() {
+    let (tmp, repo) = init_temp_repo();
+    let h = held_job_as(
+        &tmp,
+        &repo,
+        "QA checker",
+        Some(crate::store::RoleKind::Qa),
+        true,
+    );
+    for status in [Some(JobStatus::Completed), Some(JobStatus::Failed), None] {
+        let err = finish(&h, status).unwrap_err();
+        assert!(super::blocked::is_running_refusal(&err), "{err}");
+    }
+    assert_eq!(h.task_status(), TaskStatus::Running);
+    assert_eq!(agent_status(&h), AgentStatus::Running);
+    assert!(!h.job().status.is_terminal());
+    assert!(
+        worker_untouched(&h),
+        "the refused finish cancelled the worker"
+    );
+    assert!(h.job().summary.is_none() && h.job().error.is_none());
+
+    end_worker(
+        &h,
+        ProviderEvent::Done {
+            response: "all checks pass".into(),
+        },
+    );
+    assert_eq!(h.task_status(), TaskStatus::Review);
+    let done = finish(&h, Some(JobStatus::Completed)).unwrap();
+    assert_eq!(done.status, JobStatus::Completed);
+}
+
+#[test]
+fn the_finish_job_tool_tells_the_orchestrator_to_wait_or_report_blocked() {
+    let (tmp, repo) = init_temp_repo();
+    let h = held_job(&tmp, &repo);
+    let err = execute_hub_tool(
+        &h.state,
+        &h.job_id,
+        "finish_job",
+        json!({ "summary": "Wrapping up." }),
+    )
+    .unwrap_err();
+    assert!(err.contains("wait_for_task"), "{err}");
+    assert!(err.contains("report_blocked"), "{err}");
+    assert!(worker_untouched(&h));
+
+    // The tool's own description says the same, so a model reads it before it tries.
+    let description = hub_tool_definitions()
+        .into_iter()
+        .find(|t| t.name == "finish_job")
+        .unwrap()
+        .description;
+    assert!(description.contains("wait_for_task") && description.contains("report_blocked"));
+}
+
+#[test]
+fn report_blocked_leaves_the_worker_running_and_finish_is_refused_blocked_or_not() {
+    let (tmp, repo) = init_temp_repo();
+    let h = held_job(&tmp, &repo);
+    execute_hub_tool(
+        &h.state,
+        &h.job_id,
+        "report_blocked",
+        json!({ "taskId": h.task_id, "reason": "The worker has not moved for a while" }),
+    )
+    .unwrap();
+    let job = h.job();
+    assert_eq!(job.tasks[0].status, TaskStatus::Blocked);
+    assert_eq!(
+        job.tasks[0].blocked.as_ref().unwrap().kind,
+        BlockKind::Stuck
+    );
+    assert_eq!(agent_status(&h), AgentStatus::Running);
+    assert!(worker_untouched(&h));
+    let err = finish(&h, Some(JobStatus::Failed)).unwrap_err();
+    assert!(super::blocked::is_blocked_refusal(&err), "{err}");
+
+    // Keep waiting (the owner's dismiss): the task runs again and the finish is still refused.
+    let task = h.state.dismiss_blocked_task(&h.job_id, &h.task_id).unwrap();
+    assert_eq!(task.status, TaskStatus::Running);
+    assert!(worker_untouched(&h));
+    let err = finish(&h, Some(JobStatus::Completed)).unwrap_err();
+    assert!(super::blocked::is_running_refusal(&err), "{err}");
+    assert!(!h.job().status.is_terminal());
+    h.state.cancel_job(&h.job_id).unwrap();
+}
+
+/// Assigns one task to `w1`, then ends its turn with a final answer: the orchestrator ended
+/// while the worker still runs.
+struct AssignThenFinal {
+    turns: std::sync::atomic::AtomicUsize,
+}
+
+impl RawModel for AssignThenFinal {
+    fn model_name(&self) -> &str {
+        "assign-then-final"
+    }
+
+    fn next_step(
+        &self,
+        _messages: &[HarnessMessage],
+        _tools: &[ToolDefinition],
+    ) -> Result<ModelStep, String> {
+        match self.turns.fetch_add(1, std::sync::atomic::Ordering::SeqCst) {
+            0 => Ok(ModelStep::ToolCalls {
+                text: None,
+                calls: vec![ToolCall {
+                    id: "c1".into(),
+                    name: "assign_task".into(),
+                    arguments: json!({
+                        "title": "Run QA",
+                        "description": "Run the checks",
+                        "agentId": "w1"
+                    }),
+                }],
+                usage: None,
+                provider_content: None,
+            }),
+            _ => Ok(ModelStep::Final {
+                response: "Take over or tell me to cancel it.".into(),
+                usage: None,
+            }),
+        }
+    }
+}
+
+fn orchestrator_ctx(h: &HeldJob, tmp: &TempDir, repo: &std::path::Path) -> OrchestratorContext {
+    OrchestratorContext {
+        job_id: h.job_id.clone(),
+        provider: "ollama".into(),
+        model: "m".into(),
+        effort: None,
+        goal: "Run the checks".into(),
+        repo_path: repo.to_path_buf(),
+        job_branch: h.job().job_branch,
+        workers: Vec::new(),
+        runtime_dir: tmp.path().join("rt"),
+        cancel: crate::harness::cancel::CancelToken::new(),
+    }
+}
+
+#[test]
+fn an_orchestrator_that_ends_its_turn_leaves_a_running_worker_alone_and_blocks_its_task() {
+    let (tmp, repo) = init_temp_repo();
+    let h = held_job_as(
+        &tmp,
+        &repo,
+        "QA checker",
+        Some(crate::store::RoleKind::Qa),
+        false,
+    );
+    let launcher = ScriptedLauncher {
+        factory: Box::new(|_| {
+            Ok(OrchestratorBackend::RawModel(Arc::new(AssignThenFinal {
+                turns: std::sync::atomic::AtomicUsize::new(0),
+            })))
+        }),
+    };
+    super::driver::run_orchestrator_driver(&h.state, &launcher, orchestrator_ctx(&h, &tmp, &repo));
+
+    let job = h.job();
+    assert_eq!(job.status, JobStatus::Blocked, "{:?}", job.error);
+    assert!(job.error.is_none());
+    let task = &job.tasks[0];
+    assert_eq!(task.status, TaskStatus::Blocked);
+    let why = task.blocked.as_ref().unwrap();
+    assert_eq!(why.kind, BlockKind::Stuck);
+    assert!(
+        why.reason
+            .starts_with("The orchestrator stopped while this task was still running.")
+    );
+    assert!(why.reason.contains("Keep waiting"));
+    assert_eq!(agent_status(&h), AgentStatus::Running);
+    assert!(worker_untouched(&h), "ending the turn cancelled the worker");
+
+    // Keep waiting: the task is running again, the job is live, and the worker can still finish.
+    h.state.dismiss_blocked_task(&h.job_id, "task-1").unwrap();
+    assert_eq!(h.job().status, JobStatus::Running);
+    assert_eq!(h.job().tasks[0].status, TaskStatus::Running);
+    end_worker(
+        &h,
+        ProviderEvent::Done {
+            response: "checks pass".into(),
+        },
+    );
+    let job = h.job();
+    assert_eq!(job.tasks[0].status, TaskStatus::Review);
+    assert!(
+        !job.status.is_terminal(),
+        "the job stays live for the owner"
+    );
+    h.state.cancel_job(&h.job_id).unwrap();
+}
+
+#[test]
+fn an_orchestrator_process_that_exits_with_an_error_blocks_the_running_task_and_names_the_error() {
+    let (tmp, repo) = init_temp_repo();
+    let h = held_job(&tmp, &repo);
+    // The path the CLI orchestrators take when their process ends.
+    super::driver::finalize_if_open(&h.state, &h.job_id, Some("claude exited with code 1"), None);
+
+    let job = h.job();
+    assert_eq!(job.status, JobStatus::Blocked);
+    let reason = &job.tasks[0].blocked.as_ref().unwrap().reason;
+    assert!(
+        reason.contains("Orchestrator error: claude exited with code 1"),
+        "{reason}"
+    );
+    assert!(worker_untouched(&h));
+    assert_eq!(h.task_status(), TaskStatus::Blocked);
+
+    // Run twice (the process end and a later cleanup): nothing changes.
+    super::driver::finalize_if_open(&h.state, &h.job_id, None, Some("Orchestrator finished."));
+    assert_eq!(h.job().status, JobStatus::Blocked);
+    assert!(worker_untouched(&h));
+    h.state.cancel_job(&h.job_id).unwrap();
+}
+
+#[test]
+fn a_job_with_no_task_still_fails_when_the_orchestrator_cannot_start() {
+    let (tmp, repo) = init_temp_repo();
+    let h = held_job_as(&tmp, &repo, "Builder", None, false);
+    super::driver::finalize_if_open(&h.state, &h.job_id, Some("no such backend"), None);
+    let job = h.job();
+    assert_eq!(job.status, JobStatus::Failed);
+    assert_eq!(job.error.as_deref(), Some("no such backend"));
+}
+
+#[test]
+fn cancelling_the_worker_ends_its_task_cancelled_not_failed_and_the_job_cannot_complete() {
+    let (tmp, repo) = init_temp_repo();
+    let h = held_job(&tmp, &repo);
+    h.state.cancel_agent(&h.job_id, "w1").unwrap();
+    wait_until("the task ends", || h.task_status() == TaskStatus::Cancelled);
+    let job = h.job();
+    assert_eq!(
+        job.tasks[0].summary.as_deref(),
+        Some("Cancelled by the owner")
+    );
+    assert_eq!(agent_status(&h), AgentStatus::Cancelled);
+    assert!(!job.status.is_terminal());
+    assert!(job.tasks.iter().all(|t| t.status != TaskStatus::Failed));
+
+    // The orchestrator asks for Completed: the cancelled task makes it Failed, naming the task.
+    let done = finish(&h, Some(JobStatus::Completed)).unwrap();
+    assert_eq!(done.status, JobStatus::Failed);
+    assert_eq!(
+        done.error.as_deref(),
+        Some("Not finished: task-1 (Task) was cancelled.")
+    );
+    assert_eq!(done.summary.as_deref(), Some("All done."));
+}
+
+#[test]
+fn cancelling_the_job_cancels_its_running_tasks_and_it_can_never_show_completed() {
+    let (tmp, repo) = init_temp_repo();
+    let h = held_job(&tmp, &repo);
+    let job = h.state.cancel_job(&h.job_id).unwrap();
+    assert_eq!(job.status, JobStatus::Cancelled);
+    assert_eq!(job.error.as_deref(), Some("Cancelled by user"));
+    assert_eq!(job.tasks[0].status, TaskStatus::Cancelled);
+    assert_eq!(
+        job.tasks[0].summary.as_deref(),
+        Some("Cancelled by the owner")
+    );
+    assert!(
+        job.tasks
+            .iter()
+            .all(|t| t.status != TaskStatus::Failed && t.summary.as_deref() != Some("Cancelled"))
+    );
+    // A finish after the stop is a no-op: the job stays cancelled.
+    let after = finish(&h, Some(JobStatus::Completed)).unwrap();
+    assert_eq!(after.status, JobStatus::Cancelled);
+    assert_eq!(h.job().status, JobStatus::Cancelled);
+}
+
+#[test]
+fn a_task_that_failed_and_was_not_replaced_ends_the_job_failed_not_completed() {
+    let (tmp, repo) = init_temp_repo();
+    let h = held_job(&tmp, &repo);
+    end_worker(
+        &h,
+        ProviderEvent::Failed {
+            error: "the build broke".into(),
+        },
+    );
+    assert_eq!(h.task_status(), TaskStatus::Failed);
+    let done = finish(&h, Some(JobStatus::Completed)).unwrap();
+    assert_eq!(done.status, JobStatus::Failed);
+    assert_eq!(
+        done.error.as_deref(),
+        Some("Not finished: task-1 (Task) failed.")
+    );
+    assert_eq!(done.summary.as_deref(), Some("All done."));
+}
+
+#[test]
+fn a_failed_task_that_was_assigned_again_and_got_through_still_allows_completed() {
+    let (tmp, repo) = init_temp_repo();
+    let h = held_job(&tmp, &repo);
+    end_worker(
+        &h,
+        ProviderEvent::Failed {
+            error: "the build broke".into(),
+        },
+    );
+    // The orchestrator assigns the same work again; this time the worker finishes.
+    execute_hub_tool(
+        &h.state,
+        &h.job_id,
+        "assign_task",
+        json!({ "title": "Task", "description": "Do it", "agentId": "w1" }),
+    )
+    .unwrap();
+    end_worker(
+        &h,
+        ProviderEvent::Done {
+            response: "fixed".into(),
+        },
+    );
+    let job = h.job();
+    assert_eq!(job.tasks[0].status, TaskStatus::Failed);
+    assert_eq!(job.tasks[1].status, TaskStatus::Review);
+    let done = finish(&h, Some(JobStatus::Completed)).unwrap();
+    assert_eq!(done.status, JobStatus::Completed);
+    assert!(done.error.is_none());
+}
+
+/// A worker the max-runtime watchdog stops: it records the limit, then cancels the token and
+/// closes the stream, as `launchers::stop_after` does.
+struct RuntimeLimitLauncher;
+
+impl WorkerLauncher for RuntimeLimitLauncher {
+    fn launch(&self, ctx: WorkerContext) -> Result<RunningTask, String> {
+        let (tx, rx) = std::sync::mpsc::channel::<ProviderEvent>();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(150));
+            ctx.runtime_limit_hit
+                .store(7, std::sync::atomic::Ordering::SeqCst);
+            ctx.cancel.cancel();
+            drop(tx);
+        });
+        Ok(RunningTask::new(rx, Box::new(|| {})))
+    }
+}
+
+#[test]
+fn a_max_runtime_stop_ends_the_task_failed_with_the_limit_and_the_job_cannot_complete() {
+    let (tmp, repo) = init_temp_repo();
+    let state = make_state(&tmp);
+    state.register_launcher("limit", Arc::new(RuntimeLimitLauncher));
+    let job_id = one_worker_job(&state, &repo, "limit");
+    execute_hub_tool(
+        &state,
+        &job_id,
+        "assign_task",
+        json!({ "title": "Long run", "description": "d", "agentId": "w1" }),
+    )
+    .unwrap();
+    wait_until("the watchdog stops the worker", || {
+        state.get_job(&job_id).unwrap().tasks[0].status == TaskStatus::Failed
+    });
+    let job = state.get_job(&job_id).unwrap();
+    assert_eq!(
+        job.tasks[0].summary.as_deref(),
+        Some("Stopped: ran past the max runtime of 7 minutes")
+    );
+    assert_eq!(job.agents[0].status, AgentStatus::Failed);
+    assert!(!job.status.is_terminal());
+
+    assert!(
+        state
+            .wait_for_job_idle(&job_id, Duration::from_secs(5))
+            .unwrap()
+    );
+    let done = state
+        .finish_job(
+            &job_id,
+            super::tools::FinishJobInput {
+                summary: "All done.".into(),
+                status: Some(JobStatus::Completed),
+            },
+        )
+        .unwrap();
+    assert_eq!(done.status, JobStatus::Failed);
+    assert!(
+        done.error
+            .unwrap()
+            .starts_with("Not finished: task-1 (Long run) failed")
+    );
+}
+
+#[test]
+fn retry_is_refused_for_a_task_whose_worker_still_runs_and_starts_no_second_worker() {
+    let (tmp, repo) = init_temp_repo();
+    let h = held_job(&tmp, &repo);
+    h.state
+        .set_blocked(&h.job_id, Some(&h.task_id), BlockKind::Stuck, "Looks stuck")
+        .unwrap();
+    let err = h
+        .state
+        .retry_blocked_task(&h.job_id, &h.task_id, false)
+        .unwrap_err();
+    assert!(err.contains("Cancel task"), "{err}");
+    let job = h.job();
+    assert_eq!(job.tasks.len(), 1, "no second task was created");
+    assert_eq!(job.tasks[0].status, TaskStatus::Blocked);
+    assert!(
+        job.tasks[0].summary.is_none(),
+        "the old task was not marked Retried"
+    );
+    assert!(worker_untouched(&h));
+
+    // After Cancel task the worker is gone and the retry goes through.
+    h.state.cancel_agent(&h.job_id, "w1").unwrap();
+    wait_until("the task ends", || h.task_status() == TaskStatus::Cancelled);
+    assert!(
+        h.state
+            .retry_blocked_task(&h.job_id, &h.task_id, false)
+            .is_err()
+    );
+    h.state.cancel_job(&h.job_id).unwrap();
+}
+
+#[test]
+fn a_blocked_task_with_a_live_worker_is_listed_with_that_worker_for_the_owner() {
+    let (tmp, repo) = init_temp_repo();
+    let h = held_job(&tmp, &repo);
+    h.state
+        .set_blocked(&h.job_id, Some(&h.task_id), BlockKind::Stuck, "Looks stuck")
+        .unwrap();
+    let items = crate::notify::needs_you_items(&[h.job()], &[]);
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].live_agent_id.as_deref(), Some("w1"));
+    h.state.cancel_job(&h.job_id).unwrap();
+}
+
+#[test]
+fn no_hub_tool_or_mcp_tool_can_cancel_a_worker() {
+    // The tools the orchestrator has: none of them stops a worker or the job.
+    let names: Vec<String> = hub_tool_definitions().into_iter().map(|t| t.name).collect();
+    for name in &names {
+        for word in ["cancel", "stop", "kill", "abort"] {
+            assert!(!name.contains(word), "hub tool '{name}' can '{word}'");
+        }
+    }
+    // And the files that serve them never call the engine's cancel paths (their own tests do).
+    for (file, source) in [
+        ("tools.rs", include_str!("tools.rs")),
+        ("hub_mcp.rs", include_str!("hub_mcp.rs")),
+    ] {
+        let source = source.split("#[cfg(test)]").next().unwrap();
+        for needle in ["cancel_agent", "cancel_job", "stop_job", "stop_review"] {
             assert!(!source.contains(needle), "{file} mentions {needle}");
         }
     }

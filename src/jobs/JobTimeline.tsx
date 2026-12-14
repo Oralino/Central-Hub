@@ -123,6 +123,7 @@ const BAR_STYLE: Record<Exclude<TaskStatus, "queued">, string> = {
   review: "border-warning bg-warning-tint text-warning",
   blocked: "border-warning bg-warning-tint text-warning",
   failed: "border-danger bg-danger-tint text-danger",
+  cancelled: "border-danger bg-danger-tint text-danger",
 };
 
 function TaskBar({ task, leftPct, widthPct }: { task: Task; leftPct: number; widthPct: number }) {

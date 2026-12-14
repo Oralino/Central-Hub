@@ -75,6 +75,7 @@ export default function NeedsYouView({
                       jobId={item.target.jobId}
                       taskId={item.target.taskId}
                       kind={item.blockKind}
+                      live={item.liveAgentId ? { agentId: item.liveAgentId } : null}
                       onOpenWorkerSettings={onOpenWorkerSettings}
                     />
                   )}

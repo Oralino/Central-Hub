@@ -22,7 +22,7 @@ use crate::chats::claude::shorten;
 use crate::github::{PrNotice, ci_failed_reason, first_failing};
 use crate::orchestrator::blocked::clean_reason;
 use crate::orchestrator::{
-    BlockKind, CiOverall, Job, JobStatus, OrchestratorState, PrStatus, TaskStatus,
+    AgentStatus, BlockKind, CiOverall, Job, JobStatus, OrchestratorState, PrStatus, TaskStatus,
 };
 use crate::store::NotificationSettings;
 
@@ -374,6 +374,9 @@ pub struct NeedsYouItem {
     /// Why a blocked job or task waits, so the UI offers the right actions; `None` for an
     /// approval request and for a failing pull request.
     pub block_kind: Option<BlockKind>,
+    /// The worker that is still running a blocked task (the block leaves it running), so the
+    /// UI offers Keep waiting and Cancel task instead of Retry; `None` for everything else.
+    pub live_agent_id: Option<String>,
 }
 
 /// Everything waiting for the owner, longest waiting first: blocked tasks (and blocked jobs
@@ -390,6 +393,14 @@ pub fn needs_you_items(jobs: &[Job], approvals: &[ApprovalRequest]) -> Vec<Needs
             .collect();
         for task in &blocked_tasks {
             let Some(why) = &task.blocked else { continue };
+            let live_agent_id = job
+                .agents
+                .iter()
+                .find(|a| {
+                    a.status == AgentStatus::Running
+                        && a.current_task_id.as_deref() == Some(task.id.as_str())
+                })
+                .map(|a| a.id.clone());
             items.push(NeedsYouItem {
                 id: format!("task:{}:{}", job.id, task.id),
                 kind: ItemKind::Blocked,
@@ -404,6 +415,7 @@ pub fn needs_you_items(jobs: &[Job], approvals: &[ApprovalRequest]) -> Vec<Needs
                     task_id: task.id.clone(),
                 },
                 block_kind: Some(why.kind),
+                live_agent_id,
             });
         }
         // The job's own block, when no task carries it.
@@ -420,6 +432,7 @@ pub fn needs_you_items(jobs: &[Job], approvals: &[ApprovalRequest]) -> Vec<Needs
                     job_id: job.id.clone(),
                 },
                 block_kind: why_kind,
+                live_agent_id: None,
             });
         }
     }
@@ -447,6 +460,7 @@ pub fn needs_you_items(jobs: &[Job], approvals: &[ApprovalRequest]) -> Vec<Needs
                 job_id: job.id.clone(),
             },
             block_kind: None,
+            live_agent_id: None,
         });
     }
     for request in approvals {
@@ -461,6 +475,7 @@ pub fn needs_you_items(jobs: &[Job], approvals: &[ApprovalRequest]) -> Vec<Needs
                     chat_id: chat_id.clone(),
                 },
                 block_kind: None,
+                live_agent_id: None,
             },
             ApprovalSource::Job {
                 job_id, task_id, ..
@@ -489,6 +504,7 @@ pub fn needs_you_items(jobs: &[Job], approvals: &[ApprovalRequest]) -> Vec<Needs
                         task_id: task_id.clone(),
                     },
                     block_kind: None,
+                    live_agent_id: None,
                 }
             }
         };

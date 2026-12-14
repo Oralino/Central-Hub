@@ -644,6 +644,7 @@ impl Reviewer for LauncherReviewer {
             mcp_config_path: None,
             cancel: request.cancel.clone(),
             full_access: false,
+            runtime_limit_hit: Default::default(),
         })?;
         let (events, cancel_run) = running.into_parts();
         request.cancel.register(cancel_run);
