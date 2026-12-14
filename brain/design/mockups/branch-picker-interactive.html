@@ -1,0 +1,287 @@
+<!doctype html>
+<html lang="en" class="dark"><head><meta charset="utf-8"><title>Central Hub: branch picker (interactive mockup)</title>
+<link rel="stylesheet" href="../brand/tokens.css">
+<style>
+@font-face{font-family:"Geist Variable";src:url("../../../node_modules/@fontsource-variable/geist/files/geist-latin-wght-normal.woff2") format("woff2");font-weight:100 900}
+:root{--font-sans:"Geist Variable",Geist,"Segoe UI",system-ui,sans-serif;--font-mono:"Geist Mono",Consolas,monospace}
+*{box-sizing:border-box;margin:0}
+body{background:#050505;color:var(--text);font:400 13px/20px var(--font-sans);padding:16px}
+button,input{font:inherit;color:inherit}
+button{background:none;border:0;cursor:pointer;text-align:left}
+svg{fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0}
+:focus-visible{outline:none;box-shadow:var(--shadow-focus)}
+.demo{max-width:1040px;margin:0 auto 10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;color:var(--text-secondary);font-size:12px}
+.demo b{color:var(--text);font-weight:600;font-size:14px;margin-right:6px}
+.demo .sp{flex:1}
+.pill{height:26px;padding:0 10px;border-radius:999px;border:1px solid var(--line-strong);color:var(--text-secondary);font-size:12px}
+.pill:hover{background:var(--surface-raised);color:var(--text)}
+/* app frame */
+.app{max-width:1040px;height:640px;margin:0 auto;display:grid;grid-template-columns:270px 1fr;border:1px solid var(--line);border-radius:14px;background:var(--bg);overflow:hidden;position:relative}
+.side{border-right:1px solid var(--line);background:var(--surface-card);padding:10px;overflow:auto}
+.sh{font-size:11px;color:var(--text-muted);padding:8px 8px 4px}
+.ch{display:block;width:100%;padding:6px 8px;border-radius:9px}
+.ch:hover{background:var(--surface-sunk)}.ch.on{background:var(--surface-raised)}
+.ch b{display:block;font-weight:500;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ch .br{display:flex;align-items:center;gap:4px;font:11px var(--font-mono);color:var(--text-muted);min-width:0}
+.ch .br span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ch .br svg{width:11px;height:11px}
+.ch .sans{font-family:var(--font-sans)}
+.badge{display:inline-flex;align-items:center;gap:5px;height:18px;padding:0 7px;margin-top:2px;border-radius:999px;border:1px solid var(--warning);font-size:11px;color:var(--warning);white-space:nowrap}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--warning);flex-shrink:0}
+/* main */
+.main{display:flex;flex-direction:column;min-width:0;position:relative}
+.title{height:44px;padding:0 18px;display:flex;align-items:center;border-bottom:1px solid var(--line);font-weight:500}
+.thread{flex:1;overflow:auto;padding:18px 24px;display:flex;flex-direction:column;gap:12px}
+.msg{max-width:78%;padding:9px 13px;border-radius:14px;font-size:14px;overflow-wrap:anywhere}
+.msg.u{align-self:flex-end;background:var(--surface-raised)}
+.msg.a{align-self:flex-start;color:var(--text-secondary)}
+.sys{align-self:center;font-size:12px;color:var(--text-muted);border:1px solid var(--line);border-radius:999px;padding:0 10px}
+.notice{margin:0 24px 8px;border:1px solid var(--warning);border-radius:12px;padding:8px 12px;display:flex;align-items:center;gap:10px;font-size:12px;color:var(--text-secondary)}
+.notice .sp{flex:1}.notice[hidden]{display:none}
+.notice .mono{font-family:var(--font-mono);color:var(--text)}
+.dock{padding:0 24px 16px}
+/* composer (identical in every state) */
+.comp{background:var(--surface-card);border:1px solid var(--line-strong);border-radius:20px;padding:12px 14px 10px;position:relative}
+.comp:focus-within{box-shadow:var(--shadow-focus)}
+#in{width:100%;background:none;border:0;outline:0;font-size:14px;padding:2px 4px 14px;color:var(--text)}
+#in::placeholder{color:var(--text-muted)}
+.row{display:flex;align-items:center;gap:6px;min-width:0}.sp{flex:1}
+.b{height:34px;min-width:34px;padding:0 10px;border-radius:10px;display:inline-flex;align-items:center;gap:7px;color:var(--text-secondary);font-size:13px;font-weight:500;white-space:nowrap;position:relative}
+.b:hover,.b.open{background:var(--surface-raised);color:var(--text)}
+.b svg{width:18px;height:18px}.b .chev{width:13px;height:13px;opacity:.7}
+.b.fold,.b.br{background:var(--surface-sunk);color:var(--text)}
+.b.br{min-width:0;flex-shrink:1}.b.br .nm{font:12px var(--font-mono);max-width:200px;overflow:hidden;text-overflow:ellipsis}
+.b.br.open{background:var(--surface-raised);box-shadow:inset 0 0 0 1px var(--line-strong)}
+.b.br[hidden]{display:none}
+.b{flex-shrink:0}.b.br{flex-shrink:1}
+.b.fold #folderName{max-width:120px;overflow:hidden;text-overflow:ellipsis}
+.comp{container-type:inline-size}
+@container (max-width:640px){.b .lbl{display:none}.b.fold #folderName{max-width:80px}.b.br .nm{max-width:110px}}
+@container (max-width:470px){.b.br .nm{max-width:70px}.b.fold #folderName{max-width:60px}}
+.badge{max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.send{flex-shrink:0;width:36px;height:36px;border-radius:10px;background:var(--surface-raised);color:var(--text);display:grid;place-items:center}
+.send svg{width:18px;height:18px}.send:hover{background:var(--line-strong)}
+.dial{width:30px;height:30px;display:grid;place-items:center}
+/* tooltip */
+.tip{position:absolute;left:0;bottom:44px;width:max-content;max-width:320px;background:var(--surface-raised);border:1px solid var(--line-strong);border-radius:10px;padding:7px 10px;font:12px/18px var(--font-mono);color:var(--text-secondary);box-shadow:var(--shadow-overlay);z-index:5;pointer-events:none;display:none;white-space:normal;text-align:left;font-weight:400}
+.b.br:hover:not(.open) .tip{display:block}
+/* menu */
+.menu{position:absolute;bottom:64px;width:340px;background:var(--surface-overlay);border:1px solid var(--line-strong);border-radius:16px;padding:6px;box-shadow:var(--shadow-overlay);z-index:6;max-height:420px;overflow:auto}
+.menu[hidden]{display:none}
+.search{position:relative;margin:0 0 4px}.search svg{position:absolute;left:11px;top:8px;width:14px;height:14px;color:var(--text-muted)}
+.search input{width:100%;height:30px;border:1px solid var(--line-strong);border-radius:8px;padding:0 10px 0 32px;background:var(--surface-sunk);outline:0}
+.search input:focus{box-shadow:var(--shadow-focus)}
+.note{padding:6px 8px 2px;font-size:11px;color:var(--text-muted)}
+.mi{display:flex;align-items:center;gap:10px;min-height:34px;padding:5px 8px;border-radius:9px;width:100%}
+.mi:hover,.mi.hov{background:var(--surface-raised)}
+.mi svg{width:14px;height:14px;color:var(--text-secondary)}
+.mi .t{flex:1;min-width:0}.mi b{display:block;font:500 12px var(--font-mono);overflow-wrap:anywhere}.mi i{display:block;font-style:normal;font-size:11px;color:var(--text-muted)}
+.mi .ck{color:var(--text)}
+.mi.lock{opacity:.6;cursor:not-allowed}
+.tagc{font-size:11px;color:var(--text-secondary);border:1px solid var(--line);border-radius:999px;padding:0 7px;white-space:nowrap}
+.sep{height:1px;background:var(--line);margin:5px 6px}
+.empty{padding:10px 8px;color:var(--text-muted);font-size:12px}
+.newrow{display:flex;gap:6px;padding:4px}
+.newrow input{flex:1;height:30px;border:1px solid var(--line-strong);border-radius:8px;padding:0 10px;background:var(--surface-sunk);outline:0;font:12px var(--font-mono)}
+.newrow input:focus{box-shadow:var(--shadow-focus)}
+/* dialog + toast */
+.scrim{position:absolute;inset:0;background:#000a;display:grid;place-items:center;z-index:10}
+.scrim[hidden]{display:none}
+.dlg{width:400px;max-width:92%;background:var(--surface-raised);border:1px solid var(--line-strong);border-radius:16px;padding:16px;box-shadow:var(--shadow-overlay)}
+.dlg h3{font:600 14px var(--font-sans);margin-bottom:6px}.dlg p{margin-bottom:10px;color:var(--text-secondary);font-size:12px}
+.dlg pre{margin:0 0 14px;padding:8px 10px;background:var(--surface-sunk);border:1px solid var(--line);border-radius:10px;font:12px/18px var(--font-mono);color:var(--text-secondary)}
+.dlg .r{display:flex;gap:8px;justify-content:flex-end}.dlg .r .b{height:32px;border:1px solid var(--line-strong)}
+.dlg .r .go{background:var(--surface-card);color:var(--text)}
+.toast{position:absolute;left:50%;top:56px;transform:translateX(-50%);background:var(--surface-raised);border:1px solid var(--line-strong);border-radius:10px;padding:6px 12px;font-size:12px;box-shadow:var(--shadow-overlay);z-index:12;opacity:0;pointer-events:none;transition:opacity .15s}
+.toast.show{opacity:1}
+.hint{max-width:1040px;margin:10px auto 0;color:var(--text-muted);font-size:12px}
+@media(max-width:760px){.app{grid-template-columns:1fr;height:auto;min-height:640px}.side{display:none}.b.br .nm{max-width:90px}.menu{left:8px!important;right:8px;width:auto}.row{flex-wrap:wrap}}
+@media(prefers-reduced-motion:reduce){.toast{transition:none}}
+</style></head><body>
+<svg width="0" height="0" style="position:absolute"><defs>
+<symbol id="git" viewBox="0 0 24 24"><circle cx="6" cy="5" r="2.3"/><circle cx="6" cy="19" r="2.3"/><circle cx="18" cy="9" r="2.3"/><path d="M6 7.3v9.4M18 11.3c0 4-5 3.5-10.5 6"/></symbol>
+<symbol id="folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z"/></symbol>
+<symbol id="clip" viewBox="0 0 24 24"><path d="M21 12l-8.5 8.5a5 5 0 01-7-7L14 5a3.3 3.3 0 014.7 4.7l-8.5 8.5a1.7 1.7 0 01-2.4-2.4L15 8"/></symbol>
+<symbol id="shield" viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/></symbol>
+<symbol id="chd" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
+<symbol id="ck" viewBox="0 0 16 16"><path d="M3 8.5l3.2 3.2L13 4.8"/></symbol>
+<symbol id="se" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></symbol>
+<symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+<symbol id="up" viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></symbol>
+<symbol id="lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 018 0v3"/></symbol>
+</defs></svg>
+
+<div class="demo"><b>Branch picker, interactive</b>
+<span>Try: click the branch button, pick a branch, click chats in the sidebar.</span><span class="sp"></span>
+<button class="pill" id="dirtyBtn">Tree: 3 uncommitted changes</button>
+<button class="pill" id="reset">Reset demo</button></div>
+
+<div class="app" id="app">
+  <aside class="side" id="side"></aside>
+  <section class="main">
+    <div class="title" id="title"></div>
+    <div class="thread" id="thread"></div>
+    <div class="notice" id="notice" hidden></div>
+    <div class="dock"><div class="comp" id="comp">
+      <input id="in" placeholder="Message the orchestrator" autocomplete="off">
+      <div class="row">
+        <button class="b" aria-label="Attach"><svg><use href="#clip"/></svg></button>
+        <button class="b"><svg><use href="#shield"/></svg><span class="lbl">Accept edits</span><svg class="chev"><use href="#chd"/></svg></button>
+        <button class="b fold" id="folderBtn"><svg><use href="#folder"/></svg><span id="folderName"></span></button>
+        <button class="b br" id="brBtn" aria-haspopup="menu" aria-expanded="false"><svg><use href="#git"/></svg><span class="nm" id="brName"></span><span class="dot" id="brDot" hidden></span><svg class="chev"><use href="#chd"/></svg><span class="tip" id="tip"></span></button>
+        <span class="sp"></span>
+        <span class="dial"><svg width="26" height="26" viewBox="0 0 24 24" style="stroke:var(--warning);stroke-width:2.4"><circle cx="12" cy="12" r="9"/></svg></span>
+        <button class="b"><span>Opus 5.5</span><svg class="chev"><use href="#chd"/></svg></button>
+        <button class="send" id="send" aria-label="Send"><svg><use href="#up"/></svg></button>
+      </div>
+      <div class="menu" id="menu" role="menu" hidden></div>
+    </div></div>
+  </section>
+  <div class="scrim" id="scrim" hidden><div class="dlg" id="dlg"></div></div>
+  <div class="toast" id="toast" aria-live="polite"></div>
+</div>
+<p class="hint">Keys: Enter opens the menu when the branch button is focused, ↑ ↓ move, Enter picks, Esc closes. The chat box above is the same element in every state; only the branch button's label and dot change, and it hides for a chat with no folder.</p>
+
+<script>
+const $=id=>document.getElementById(id);
+const ic=(n,s)=>`<svg ${s?`style="${s}"`:""}><use href="#${n}"/></svg>`;
+const esc=s=>s.replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const FILES=["M src/components/ChatView.tsx","M src/styles.css","?? brain/work/tickets/T-096.md"];
+let S;
+function init(){
+  S={
+    repo:{current:"fix/T-095-wrap-long-message-lines",dirty:3,branches:[
+      {n:"fix/T-095-wrap-long-message-lines",info:"2 commits ahead of main"},
+      {n:"main",info:"up to date with origin"},
+      {n:"feat/T-089-part-5-charts",info:"merged, can be deleted"},
+      {n:"feat/T-096-branch-picker",info:"1 commit ahead of main",chat:"Branch picker"},
+      {n:"hub/job-142",info:"job worktree, 6 commits",lock:"Job #142"}]},
+    chats:[
+      {id:1,t:"Wrap long message lines",f:"Central-Hub",b:"fix/T-095-wrap-long-message-lines",m:[["u","Wrap long lines in message boxes."],["a","Done: long lines now wrap inside the box."]]},
+      {id:2,t:"Branch picker",f:"Central-Hub",b:"feat/T-096-branch-picker",m:[["u","Mock up a branch picker."],["a","Mockup is ready for review."]]},
+      {id:3,t:"Release notes",f:"Central-Hub",b:"main",m:[["u","Draft notes for v0.1.3."],["a","Here is a first draft."]]},
+      {id:4,t:"Ollama question",f:null,b:null,m:[["u","Which Ollama model fits 16 GB?"],["a","qwen3 14b fits comfortably."]]}],
+    cur:1,open:false,q:"",creating:false,hi:0};
+}
+function chat(){return S.chats.find(c=>c.id===S.cur)}
+let tt;function toast(t){const e=$("toast");e.textContent=t;e.classList.add("show");clearTimeout(tt);tt=setTimeout(()=>e.classList.remove("show"),2400)}
+
+function render(){
+  const c=chat(),r=S.repo,hasF=!!c.f;
+  // sidebar
+  const groups=[["Central-Hub",S.chats.filter(x=>x.f)],["General",S.chats.filter(x=>!x.f)]];
+  $("side").innerHTML=groups.map(([g,l])=>`<p class="sh">${g}</p>`+l.map(x=>{
+    const stale=x.f&&x.b!==r.current;
+    return `<button class="ch ${x.id===S.cur?"on":""}" data-chat="${x.id}"><b>${esc(x.t)}</b>
+      <span class="br ${x.f?"":"sans"}">${x.f?ic("git")+`<span>${esc(x.b)}</span>`:"No folder"}</span>
+      ${stale?`<span class="badge"><span class="dot"></span>folder is on ${esc(r.current.length>18?r.current.slice(0,17)+"…":r.current)}</span>`:""}</button>`}).join("")).join("");
+  $("title").textContent=c.t;
+  $("thread").innerHTML=c.m.map(([k,t])=>k==="s"?`<div class="sys">${esc(t)}</div>`:`<div class="msg ${k}">${esc(t)}</div>`).join("");
+  $("thread").scrollTop=1e9;
+  // composer (same element, only these bits change)
+  $("folderName").textContent=c.f||"No folder";
+  const br=$("brBtn");br.hidden=!hasF;
+  $("brName").textContent=r.current;
+  $("brDot").hidden=!(hasF&&r.dirty>0);
+  $("tip").innerHTML=esc(r.current)+`<br><span style="color:var(--text-muted)">${r.dirty?r.dirty+" uncommitted changes":"clean working tree"}</span>`;
+  br.classList.toggle("open",S.open);br.setAttribute("aria-expanded",S.open);
+  $("dirtyBtn").textContent=r.dirty?`Tree: ${r.dirty} uncommitted changes`:"Tree: clean";
+  // notice
+  const n=$("notice"),stale=hasF&&c.b!==r.current;
+  n.hidden=!stale;
+  if(stale)n.innerHTML=`<span class="dot"></span><span>This chat last worked on <span class="mono">${esc(c.b)}</span>. The folder is on <span class="mono">${esc(r.current)}</span> now.</span><span class="sp"></span><button class="b" style="height:28px;border:1px solid var(--line-strong)" data-act="back">Switch back</button>`;
+  renderMenu();
+}
+function items(){const q=S.q.trim().toLowerCase();return S.repo.branches.filter(b=>b.n.toLowerCase().includes(q))}
+function renderMenu(){
+  const m=$("menu");m.hidden=!S.open;if(!S.open)return;
+  const r=S.repo,l=items();if(S.hi>=l.length)S.hi=Math.max(0,l.length-1);
+  m.style.left="calc(var(--bx,178px) - 8px)";
+  m.innerHTML=`<div class="search">${ic("se")}<input id="q" placeholder="Find a branch" value="${esc(S.q)}" aria-label="Find a branch"></div>
+  <p class="note">Branches in ${esc(chat().f)}</p>`+
+  (l.length?l.map((b,i)=>`<button class="mi ${i===S.hi?"hov":""} ${b.lock?"lock":""}" role="menuitem" data-br="${esc(b.n)}" ${b.lock?'aria-disabled="true"':""}>${ic("git")}
+    <span class="t"><b>${esc(b.n)}</b><i>${b.n===r.current&&r.dirty?esc(b.info)+" · uncommitted changes":esc(b.info)}</i></span>
+    ${b.n===r.current?ic("ck").replace("<svg","<svg class='ck'"):""}
+    ${b.lock?`<span class="tagc">${ic("lock","width:11px;height:11px;display:inline;vertical-align:-1px")} ${b.lock}</span>`:""}
+    ${(()=>{const o=S.chats.find(x=>x.f&&x.b===b.n&&x.id!==S.cur);return o&&!b.lock?`<span class="tagc">Chat: ${esc(o.t)}</span>`:""})()}</button>`).join(""):`<p class="empty">No branch matches "${esc(S.q)}".</p>`)+
+  `<div class="sep"></div>`+(S.creating
+    ?`<div class="newrow"><input id="nb" placeholder="feat/T-097-name" aria-label="New branch name"><button class="b" style="height:30px;border:1px solid var(--line-strong)" data-act="create">Create</button></div><p class="note">From ${esc(r.current)}. Uncommitted changes come along.</p>`
+    :`<button class="mi" data-act="new">${ic("plus")}<span class="t"><b style="font-family:var(--font-sans)">Create new branch…</b><i>from ${esc(r.current)}</i></span></button>`);
+  const bb=$("brBtn").offsetLeft+$("brBtn").offsetParent.offsetLeft;
+  m.style.setProperty("--bx",$("brBtn").offsetLeft+"px");
+  if(S.creating)$("nb")&&$("nb").focus();
+  else if(document.activeElement!==$("q")&&S.focusQ){$("q").focus();S.focusQ=false}
+}
+function openMenu(){S.open=true;S.q="";S.creating=false;S.hi=Math.max(0,items().findIndex(b=>b.n===S.repo.current));S.focusQ=true;render();const q=$("q");q&&q.focus()}
+function closeMenu(focus){S.open=false;S.creating=false;render();if(focus)$("brBtn").focus()}
+
+function checkout(name,stashed){
+  const r=S.repo,c=chat();
+  if(stashed){toast(`Stashed ${r.dirty} changes on ${r.current}`);r.dirty=0}
+  r.current=name;c.b=name;
+  // the branch is now held by this chat
+  r.branches.forEach(b=>{if(b.chat===c.t)delete b.chat});
+  const b=r.branches.find(x=>x.n===name);if(b&&!b.lock)b.chat=c.t;
+  c.m.push(["s",`Switched to ${name}`]);
+  if(!stashed)toast(`Now on ${name}`);
+  render();
+}
+function pick(name){
+  const r=S.repo,b=r.branches.find(x=>x.n===name);
+  if(b.lock){toast(`${name} belongs to ${b.lock}. Open that job to use it.`);return}
+  if(name===r.current){closeMenu(true);return}
+  closeMenu(true);
+  if(r.dirty>0){
+    $("dlg").innerHTML=`<h3>Switch to ${esc(name)}?</h3>
+    <p>${esc(chat().f)} has ${r.dirty} uncommitted changes. They would come with you to ${esc(name)}, or block the switch if they conflict.</p>
+    <pre>${FILES.slice(0,r.dirty).map(esc).join("\n")}</pre>
+    <div class="r"><button class="b" data-act="cancel">Cancel</button><button class="b go" data-act="stash" data-to="${esc(name)}">Stash and switch</button></div>`;
+    $("scrim").hidden=false;$("dlg").querySelector("[data-act=stash]").focus();
+  }else checkout(name,false);
+}
+function createBranch(){
+  const v=$("nb").value.trim().replace(/\s+/g,"-");if(!v)return;
+  const r=S.repo;
+  if(r.branches.some(b=>b.n===v)){toast(`${v} already exists`);return}
+  r.branches.unshift({n:v,info:"new, same as "+r.current});
+  closeMenu(true);checkout(v,false);
+}
+function send(){
+  const i=$("in"),t=i.value.trim();if(!t)return;
+  const c=chat();c.m.push(["u",t]);
+  if(c.f)c.b=S.repo.current;
+  i.value="";render();
+  setTimeout(()=>{c.m.push(["a","Got it. Working on "+(c.f?S.repo.current:"that")+"."]);render()},500);
+}
+
+document.addEventListener("click",e=>{
+  const t=e.target.closest("[data-chat],[data-br],[data-act],#brBtn,#send,#dirtyBtn,#reset");
+  if(!t){if(S.open&&!e.target.closest("#menu"))closeMenu();return}
+  if(t.id==="brBtn"){S.open?closeMenu():openMenu();return}
+  if(t.id==="send"){send();return}
+  if(t.id==="dirtyBtn"){S.repo.dirty=S.repo.dirty?0:3;render();return}
+  if(t.id==="reset"){init();$("scrim").hidden=true;render();return}
+  if(t.dataset.chat){S.cur=+t.dataset.chat;S.open=false;render();return}
+  if(t.dataset.br){pick(t.dataset.br);return}
+  const a=t.dataset.act;
+  if(a==="new"){S.creating=true;render()}
+  if(a==="create")createBranch();
+  if(a==="cancel"){$("scrim").hidden=true;$("brBtn").focus()}
+  if(a==="stash"){$("scrim").hidden=true;checkout(t.dataset.to,true);$("brBtn").focus()}
+  if(a==="back"){const c=chat();if(S.repo.dirty){pick(c.b)}else checkout(c.b,false)}
+});
+document.addEventListener("input",e=>{if(e.target.id==="q"){S.q=e.target.value;S.hi=0;const p=e.target.selectionStart;renderMenu();const q=$("q");q.focus();q.setSelectionRange(p,p)}});
+document.addEventListener("keydown",e=>{
+  if(e.key==="Escape"){if(!$("scrim").hidden){$("scrim").hidden=true;$("brBtn").focus()}else if(S.open)closeMenu(true);return}
+  if(e.target.id==="in"&&e.key==="Enter"){send();return}
+  if(e.target.id==="nb"&&e.key==="Enter"){createBranch();return}
+  if(S.open&&!S.creating){
+    const l=items();
+    if(e.key==="ArrowDown"){e.preventDefault();S.hi=Math.min(l.length-1,S.hi+1);renderMenu();$("q").focus()}
+    else if(e.key==="ArrowUp"){e.preventDefault();S.hi=Math.max(0,S.hi-1);renderMenu();$("q").focus()}
+    else if(e.key==="Enter"&&l[S.hi]){e.preventDefault();pick(l[S.hi].n)}
+  }
+});
+init();render();
+</script>
+</body></html>

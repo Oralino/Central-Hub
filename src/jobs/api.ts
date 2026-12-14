@@ -2,9 +2,19 @@
 // Mirrors src-tauri/src/orchestrator/model.rs and src-tauri/src/orchestrator/mod.rs.
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import type { ReviewState } from "../review/api";
+import type { RouteInfo } from "../settings/api";
 
-export type TaskStatus = "queued" | "running" | "review" | "done" | "failed";
-export type JobStatus = "pending" | "running" | "completed" | "failed" | "cancelled";
+export type TaskStatus = "queued" | "running" | "review" | "done" | "failed" | "blocked";
+export type JobStatus = "pending" | "running" | "blocked" | "completed" | "failed" | "cancelled";
+/** Why a job or task needs the owner (T-090). Mirrors `BlockKind` in orchestrator/model.rs. */
+export type BlockKind = "approval" | "stuck" | "reviewCap" | "other";
+/** What a blocked job or task waits for. `since` is Unix seconds. */
+export interface Blocked {
+  kind: BlockKind;
+  reason: string;
+  since: number;
+}
 export type AgentStatus = "idle" | "running" | "done" | "failed" | "cancelled";
 
 export interface JobUsage {
@@ -56,6 +66,14 @@ export interface Task {
   reviewNote: string | null;
   mergedCommit: string | null;
   usage: JobUsage;
+  /** Set while the task is blocked. */
+  blocked?: Blocked | null;
+  /** How the task got its agent (T-093). Absent on tasks saved before it. */
+  routedBy?: RouteInfo | null;
+  /** The owner holds this task's agent: its processes are suspended (T-094). */
+  held?: boolean;
+  /** The agent is a process the hub can hold; false for agents that run inside the app (T-094). */
+  takeoverable?: boolean;
   createdAt: string | number;
   updatedAt: string | number;
 }
@@ -68,6 +86,33 @@ export interface AgentState {
   status: AgentStatus;
   currentTaskId: string | null;
   usage: JobUsage;
+}
+
+/** Where a job's pull request stands (T-091). Mirrors `PrState` in orchestrator/model.rs. */
+export type PrStatus = "open" | "merged" | "closed";
+export interface PrState {
+  number: number;
+  url: string;
+  headSha: string;
+  base: string;
+  title: string;
+  body: string;
+  state: PrStatus;
+}
+export type CheckState = "pass" | "fail" | "running" | "pending" | "notRun";
+export interface CiCheck {
+  name: string;
+  state: CheckState;
+  durationSecs?: number | null;
+}
+export type CiOverall = "none" | "running" | "failing" | "passing";
+/** The latest CI result of the pull request; `updatedAt` is Unix seconds. */
+export interface CiSummary {
+  checks: CiCheck[];
+  overall: CiOverall;
+  updatedAt: number;
+  /** The owner sent the failure to the agent, so it no longer waits on the owner. */
+  sentToAgent: boolean;
 }
 
 export interface Job {
@@ -85,6 +130,13 @@ export interface Job {
   summary: string | null;
   error: string | null;
   chatId?: string | null;
+  /** Set while the job is blocked: the oldest thing it waits for. */
+  blocked?: Blocked | null;
+  /** The pull request opened from the job branch, and its CI result (T-091). */
+  pr?: PrState | null;
+  ci?: CiSummary | null;
+  /** Reviewer and QA gates: rounds, comments, QA runs (T-092). Absent on jobs saved before it. */
+  review?: ReviewState | null;
   createdAt: string | number;
   updatedAt: string | number;
 }
@@ -110,6 +162,7 @@ export type JobEvent =
       jobBranch: string;
       summary: string | null;
       error: string | null;
+      blocked?: Blocked | null;
     }
   | {
       kind: "task_updated";
@@ -146,6 +199,17 @@ export type JobEvent =
       taskId: string | null;
       usage: JobUsage;
       jobTotal: JobUsage;
+    }
+  | {
+      kind: "pr_updated";
+      jobId: string;
+      pr: PrState | null;
+      ci: CiSummary | null;
+    }
+  | {
+      kind: "review_updated";
+      jobId: string;
+      review: ReviewState;
     };
 
 /**
@@ -290,6 +354,11 @@ export const getJob = (jobId: string) => invoke<Job>("get_job", { jobId });
 export const listJobs = () => invoke<Job[]>("list_jobs");
 export const cancelJob = (jobId: string) => invoke<Job>("cancel_job", { jobId });
 export const cancelAgent = (jobId: string, agentId: string) => invoke<Job>("cancel_agent", { jobId, agentId });
+
+/** Holds a running worker's processes so the owner can work in its folder (T-094). */
+export const jobTakeOver = (jobId: string, taskId: string) => invoke<Task>("job_take_over", { jobId, taskId });
+/** Lets a held worker run again (T-094). */
+export const jobHandBack = (jobId: string, taskId: string) => invoke<Task>("job_hand_back", { jobId, taskId });
 
 export const onJobEvent = (handler: (event: JobEvent) => void): Promise<UnlistenFn> =>
   listen<JobEvent>("job-event", (e) => handler(e.payload));

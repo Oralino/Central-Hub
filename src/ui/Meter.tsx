@@ -1,5 +1,6 @@
 // Meter (COMPONENTS.md "Meter"): a quantity against a limit. Text ink by default, warning past
-// 80%, danger at 100%; the number turns with the bar.
+// 80%, danger at 100%; the number turns with the bar. With `progress` it is work getting done
+// instead: warning-coloured while under way, success once complete.
 export function Meter({
   value,
   max,
@@ -8,6 +9,7 @@ export function Meter({
   ariaLabel,
   warnAt = 80,
   dangerAt = 100,
+  progress = false,
 }: {
   value: number;
   max: number;
@@ -17,11 +19,31 @@ export function Meter({
   ariaLabel?: string;
   warnAt?: number;
   dangerAt?: number;
+  /** Progress of work: warning while under way, success when full. */
+  progress?: boolean;
 }) {
   const pct = max > 0 ? Math.min(100, (value / max) * 100) : 0;
-  const tone = pct >= dangerAt ? "danger" : pct >= warnAt ? "warning" : "text";
-  const fill = tone === "danger" ? "bg-danger" : tone === "warning" ? "bg-warning" : "bg-text";
-  const ink = tone === "danger" ? "text-danger" : tone === "warning" ? "text-warning" : "text-text-secondary";
+  const tone = progress
+    ? pct >= 100
+      ? "success"
+      : pct > 0
+        ? "warning"
+        : "text"
+    : pct >= dangerAt
+      ? "danger"
+      : pct >= warnAt
+        ? "warning"
+        : "text";
+  const fill =
+    tone === "danger" ? "bg-danger" : tone === "warning" ? "bg-warning" : tone === "success" ? "bg-success" : "bg-text";
+  const ink =
+    tone === "danger"
+      ? "text-danger"
+      : tone === "warning"
+        ? "text-warning"
+        : tone === "success"
+          ? "text-success"
+          : "text-text-secondary";
   return (
     <div className="flex flex-col gap-1.5">
       {(label || format) && (

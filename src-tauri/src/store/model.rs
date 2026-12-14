@@ -62,12 +62,42 @@ pub enum ThemeMode {
     Custom,
 }
 
+/// What an agent does in a build job (T-092). The free-text `role` stays as the label.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RoleKind {
+    Writer,
+    Reviewer,
+    Qa,
+}
+
+impl RoleKind {
+    /// The kind of an agent: the explicit `kind` when set, else a guess from legacy free-text
+    /// roles ("Code reviewer" is a reviewer, "QA checker" is QA), else a writer.
+    pub fn resolve(kind: Option<RoleKind>, role: &str) -> RoleKind {
+        if let Some(kind) = kind {
+            return kind;
+        }
+        let role = role.to_ascii_lowercase();
+        if role.contains("review") {
+            RoleKind::Reviewer
+        } else if role.contains("qa") {
+            RoleKind::Qa
+        } else {
+            RoleKind::Writer
+        }
+    }
+}
+
 /// One agent entry inside a roster preset.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentSpec {
     pub id: String,
     pub role: String,
+    /// Writer, reviewer or QA (T-092); `None` for rosters saved before it existed.
+    #[serde(default)]
+    pub role_kind: Option<RoleKind>,
     pub provider: ProviderKind,
     pub model: String,
     #[serde(default)]
@@ -142,6 +172,189 @@ impl Default for AutoCheckUpdates {
     }
 }
 
+/// How tight the chat's lines sit (T-089, Appearance, Text).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LineSpacing {
+    Tight,
+    #[default]
+    Normal,
+    Roomy,
+}
+
+/// How wide the chat's message column grows (T-089).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ChatWidth {
+    Narrow,
+    #[default]
+    Comfortable,
+    Wide,
+    Full,
+}
+
+pub const MIN_TEXT_SIZE: u8 = 12;
+pub const MAX_TEXT_SIZE: u8 = 20;
+pub const MAX_FONT_NAME_LEN: usize = 80;
+
+/// Reading settings from Appearance > Text (T-089). Fonts are a keyword the page knows
+/// ("default", "geist", "geist-mono", "serif", "dyslexia") or an installed family as "system:<name>".
+/// `#[serde(default)]` on the struct so a settings file without it, or with only some of the
+/// fields, loads with these defaults.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TextSettings {
+    /// Chat text size in px; the side panel and code scale with it. 15 is the design size.
+    pub size: u8,
+    pub chat_font: String,
+    pub code_font: String,
+    pub line_spacing: LineSpacing,
+    pub chat_width: ChatWidth,
+    /// Chat text colour: "default", a tint ("warm", "cool", "green", "rose") or "#rrggbb" (T-089).
+    pub chat_color: String,
+    /// Chat text brightness in percent, 60 to 120; 100 is the theme's own (T-089).
+    pub chat_brightness: u8,
+}
+
+pub const MIN_CHAT_BRIGHTNESS: u8 = 60;
+pub const MAX_CHAT_BRIGHTNESS: u8 = 120;
+
+impl Default for TextSettings {
+    fn default() -> Self {
+        Self {
+            size: 15,
+            chat_font: "default".into(),
+            code_font: "geist-mono".into(),
+            line_spacing: LineSpacing::Normal,
+            chat_width: ChatWidth::Comfortable,
+            chat_color: "default".into(),
+            chat_brightness: 100,
+        }
+    }
+}
+
+/// Which Windows notifications the hub shows while its window is not focused (T-090).
+/// All on by default, also for a `settings.json` without the field or with only some of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct NotificationSettings {
+    /// A job or chat needs the owner (blocked, or waiting for an approval).
+    pub blocked: bool,
+    /// A job finished.
+    pub finished: bool,
+    /// A job failed.
+    pub failed: bool,
+    /// A pull request's checks are all green and it can be merged (T-091).
+    pub pr_ready: bool,
+}
+
+impl Default for NotificationSettings {
+    fn default() -> Self {
+        Self {
+            blocked: true,
+            finished: true,
+            failed: true,
+            pr_ready: true,
+        }
+    }
+}
+
+/// A colour setting is a known keyword or exactly `#rrggbb`, nothing a stylesheet could be
+/// broken with.
+fn valid_color(value: &str) -> bool {
+    matches!(value, "default" | "warm" | "cool" | "green" | "rose")
+        || (value.len() == 7
+            && value.starts_with('#')
+            && value[1..].chars().all(|c| c.is_ascii_hexdigit()))
+}
+
+/// A font setting is a keyword, or "system:" and an installed family name without anything
+/// that could end a CSS string or declaration.
+fn validate_font(value: &str, what: &str) -> Result<(), String> {
+    let name = value.strip_prefix("system:").unwrap_or(value);
+    let bad = |c: char| c.is_control() || c == '\\' || "\"'`;{}<>()/@:".contains(c);
+    if name.trim().is_empty() || name.chars().count() > MAX_FONT_NAME_LEN || name.chars().any(bad) {
+        return Err(format!("{what} isn't a font name the hub can use."));
+    }
+    Ok(())
+}
+
+/// Reads the `text` block field by field: a value that doesn't parse or doesn't pass the checks
+/// keeps its default, the rest is used.
+fn lenient_text_settings<'de, D>(d: D) -> Result<TextSettings, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = serde_json::Value::deserialize(d)?;
+    Ok(text_settings_from_value(&value))
+}
+
+pub fn text_settings_from_value(value: &serde_json::Value) -> TextSettings {
+    let mut out = TextSettings::default();
+    let Some(obj) = value.as_object() else {
+        return out;
+    };
+    if let Some(n) = obj.get("size").and_then(serde_json::Value::as_u64)
+        && (MIN_TEXT_SIZE as u64..=MAX_TEXT_SIZE as u64).contains(&n)
+    {
+        out.size = n as u8;
+    }
+    for (key, slot) in [
+        ("chatFont", &mut out.chat_font),
+        ("codeFont", &mut out.code_font),
+    ] {
+        if let Some(f) = obj.get(key).and_then(serde_json::Value::as_str)
+            && validate_font(f, "").is_ok()
+        {
+            *slot = f.to_string();
+        }
+    }
+    if let Some(v) = obj
+        .get("lineSpacing")
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
+    {
+        out.line_spacing = v;
+    }
+    if let Some(v) = obj
+        .get("chatWidth")
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
+    {
+        out.chat_width = v;
+    }
+    if let Some(c) = obj.get("chatColor").and_then(serde_json::Value::as_str)
+        && valid_color(c)
+    {
+        out.chat_color = c.to_string();
+    }
+    if let Some(n) = obj
+        .get("chatBrightness")
+        .and_then(serde_json::Value::as_u64)
+        && (MIN_CHAT_BRIGHTNESS as u64..=MAX_CHAT_BRIGHTNESS as u64).contains(&n)
+    {
+        out.chat_brightness = n as u8;
+    }
+    out
+}
+
+pub fn validate_text_settings(t: &TextSettings) -> Result<(), String> {
+    if !(MIN_TEXT_SIZE..=MAX_TEXT_SIZE).contains(&t.size) {
+        return Err(format!(
+            "Text size must be between {MIN_TEXT_SIZE} and {MAX_TEXT_SIZE} px."
+        ));
+    }
+    validate_font(&t.chat_font, "The chat font")?;
+    validate_font(&t.code_font, "The code font")?;
+    if !valid_color(&t.chat_color) {
+        return Err("The chat text colour isn't one the hub can use.".into());
+    }
+    if !(MIN_CHAT_BRIGHTNESS..=MAX_CHAT_BRIGHTNESS).contains(&t.chat_brightness) {
+        return Err(format!(
+            "Chat text brightness must be between {MIN_CHAT_BRIGHTNESS} and {MAX_CHAT_BRIGHTNESS} percent."
+        ));
+    }
+    Ok(())
+}
+
 /// Application-wide settings persisted in `settings.json`.
 ///
 /// Cost and token limits default to `None` (no limit, matching owner decision).
@@ -201,6 +414,21 @@ pub struct AppSettings {
     /// Minutes before an unanswered "Ask every time" request is denied; `null` is never (T-065).
     #[serde(default)]
     pub approval_timeout_minutes: ApprovalTimeoutMinutes,
+    /// Text size, fonts, line spacing and chat width (T-089). Read leniently: one bad value (a
+    /// hand edit, or a value a newer version wrote) falls back to its default and never sends
+    /// the whole settings file to quarantine.
+    #[serde(default, deserialize_with = "lenient_text_settings")]
+    pub text: TextSettings,
+    /// Which toasts to show while the window is not focused (T-090).
+    #[serde(default)]
+    pub notifications: NotificationSettings,
+    /// The GitHub account (a name, never a token) each repository's pull requests are made
+    /// with, keyed by the repository folder (T-091). The token comes from `gh` at call time.
+    #[serde(default)]
+    pub github_accounts: std::collections::BTreeMap<String, String>,
+    /// Ordered rules that pick the agent, reviewer and QA agent for a task (T-093).
+    #[serde(default)]
+    pub routing: crate::orchestrator::routing::RoutingConfig,
 }
 
 pub const MAX_CUSTOM_THEMES: usize = 20;
@@ -387,6 +615,7 @@ pub fn default_rosters() -> Vec<RosterPreset> {
             AgentSpec {
                 id: "orchestrator".to_string(),
                 role: "Orchestrator".to_string(),
+                role_kind: None,
                 provider: ProviderKind::ClaudeCode,
                 model: "opus".to_string(),
                 effort: Some(Effort::Medium),
@@ -396,6 +625,7 @@ pub fn default_rosters() -> Vec<RosterPreset> {
             AgentSpec {
                 id: "worker".to_string(),
                 role: "Worker".to_string(),
+                role_kind: None,
                 provider: ProviderKind::ClaudeCode,
                 model: "sonnet".to_string(),
                 effort: Some(Effort::Medium),
@@ -586,6 +816,7 @@ pub fn validate_agent(agent: &AgentSpec) -> Result<AgentSpec, String> {
     Ok(AgentSpec {
         id: agent.id.clone(),
         role,
+        role_kind: agent.role_kind,
         provider: agent.provider,
         model,
         effort: agent.effort,
@@ -665,6 +896,14 @@ pub fn validate_settings(settings: &AppSettings) -> Result<(), String> {
     {
         return Err("Quota warning threshold must be between 1% and 99%, or off.".into());
     }
+    for (repo, account) in &settings.github_accounts {
+        if repo.trim().is_empty() || !crate::github::valid_account(account) {
+            return Err(
+                "A GitHub account name has letters, digits and hyphens only, up to 39 characters."
+                    .into(),
+            );
+        }
+    }
     if let Some(raw_model) = settings.handoff_local_model.as_deref() {
         let model = raw_model.trim();
         if model.is_empty() {
@@ -675,5 +914,7 @@ pub fn validate_settings(settings: &AppSettings) -> Result<(), String> {
             return Err("Handoff local model has an invalid model name.".into());
         }
     }
+    validate_text_settings(&settings.text)?;
+    settings.routing.validate()?;
     validate_custom_themes(settings)
 }

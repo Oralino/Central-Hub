@@ -35,3 +35,31 @@ export function formatElapsed(totalSeconds: number): string {
   const s = Math.max(0, Math.round(totalSeconds));
   return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, "0")}s`;
 }
+
+/**
+ * A limit's reset time in words: "Resets in 2h 14m · today at 3:30 PM". A time that is already
+ * words (the CLI's own "Resets Thu 00:00") is returned as it is; an ISO time is turned into the
+ * countdown plus the owner's local day and time.
+ */
+export function formatResetTime(raw: string | null, now: number = Date.now()): string | null {
+  if (!raw) return null;
+  const ms = Date.parse(raw);
+  if (Number.isNaN(ms)) return raw;
+  const mins = Math.round((ms - now) / 60000);
+  if (mins <= 0) return "Resets any moment now";
+  const days = Math.floor(mins / 1440);
+  const hours = Math.floor((mins % 1440) / 60);
+  const rest = mins % 60;
+  const left = days > 0 ? `${days}d ${hours}h` : hours > 0 ? `${hours}h ${rest}m` : `${rest}m`;
+  const at = new Date(ms);
+  const today = new Date(now);
+  const tomorrow = new Date(now + 86_400_000);
+  const day =
+    at.toDateString() === today.toDateString()
+      ? "today"
+      : at.toDateString() === tomorrow.toDateString()
+        ? "tomorrow"
+        : at.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" });
+  const time = at.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  return `Resets in ${left} · ${day} at ${time}`;
+}

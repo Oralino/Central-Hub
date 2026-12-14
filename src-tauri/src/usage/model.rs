@@ -50,6 +50,19 @@ pub enum UsagePeriod {
     All,
 }
 
+/// One row of `UsageLedger::chat_events`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChatUsageEvent {
+    pub timestamp_ms: u64,
+    pub provider: String,
+    pub model: String,
+    pub api_billed: bool,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub cache_read_tokens: u64,
+    pub cost_usd: Option<f64>,
+}
+
 /// One usage event recorded in the SQLite ledger.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

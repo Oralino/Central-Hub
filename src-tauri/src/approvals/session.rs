@@ -59,6 +59,31 @@ impl ApprovalSession {
         armed
     }
 
+    /// Arms the prompt tool for a run whose every permission request goes to the owner, whatever
+    /// the mode (used for Accept edits chats: the CLI itself waves edits through and asks only
+    /// about what it would not allow on its own, such as an install or a network call).
+    pub fn arm_asking(&self, cmd: &mut CliCommand) {
+        claude_cli::add_question_tool(cmd, &self.config_path, true);
+        cmd.env.retain(|(k, _)| k != MCP_TOOL_TIMEOUT_ENV);
+        cmd.env.push((
+            MCP_TOOL_TIMEOUT_ENV.into(),
+            self.broker.mcp_tool_timeout_ms().to_string(),
+        ));
+    }
+
+    /// For a mode that never asks the owner: arms the same prompt tool, but only so the agent can
+    /// ask a question card; every other request is refused (see `Session::questions_only`).
+    pub fn arm_questions_only(&self, cmd: &mut CliCommand) {
+        // No plan tool here: nothing in this mode can approve a plan, so the agent is not offered one.
+        claude_cli::add_question_tool(cmd, &self.config_path, false);
+        self.broker.set_questions_only(&self.id);
+        cmd.env.retain(|(k, _)| k != MCP_TOOL_TIMEOUT_ENV);
+        cmd.env.push((
+            MCP_TOOL_TIMEOUT_ENV.into(),
+            self.broker.mcp_tool_timeout_ms().to_string(),
+        ));
+    }
+
     /// Starts `cmd` and ties this session to the run: the idle limit pauses while a request
     /// waits, a run chat's id is recorded from its `Started` line, Stop denies pending requests
     /// before the process tree is ended, and the session closes when the run's stream does.
@@ -72,7 +97,26 @@ impl ApprovalSession {
         Ok(self.watch(task))
     }
 
+    /// `start` for a run whose input stays open (T-055): background tasks keep it alive.
+    pub fn start_interactive(
+        self,
+        cmd: CliCommand,
+        parser: LineParser,
+        limits: Limits,
+    ) -> std::io::Result<RunningTask> {
+        let task = process::start_interactive_with_hold(
+            cmd,
+            parser,
+            limits,
+            Some(Arc::clone(&self.waiting)),
+        )?;
+        Ok(self.watch(task))
+    }
+
     fn watch(self, task: RunningTask) -> RunningTask {
+        // What the plain task carries besides its events: the live input channel (T-055) and the
+        // job its processes run in, for the RAM tracker.
+        let (control, job) = (task.control(), task.job());
         let (events, cancel) = task.into_parts();
         let (tx, rx) = mpsc::channel();
         let broker = self.broker.clone();
@@ -98,7 +142,14 @@ impl ApprovalSession {
             }
             drop(session);
         });
-        RunningTask::new(rx, stop)
+        let mut out = match control {
+            Some(c) => RunningTask::with_control(rx, stop, c),
+            None => RunningTask::new(rx, stop),
+        };
+        if let Some(job) = job {
+            out = out.with_job(job);
+        }
+        out
     }
 }
 

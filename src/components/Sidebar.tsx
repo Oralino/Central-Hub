@@ -6,7 +6,7 @@ import { Badge, Button, Kbd, NavItem, StatusDot, Wordmark } from "../ui";
 // Left sidebar (DESIGN.md v2 "Layout", mockups/02-chat.png): logo, new chat, nav, projects with
 // their chats, loose chats, settings. Projects and chats come from other tools' history
 // (ProjectsTree, T-009). Its width is set by dragging the right edge (SidebarResizer, T-022).
-export type View = "chat" | "jobs" | "roster" | "extensions" | "usage";
+export type View = "chat" | "jobs" | "needsyou" | "roster" | "extensions" | "usage" | "explore" | "claude-artifacts";
 
 export default function Sidebar({
   view,
@@ -15,6 +15,8 @@ export default function Sidebar({
   onSelect,
   onChatRemoved,
   runningJobsCount = 0,
+  needsYouCount = 0,
+  blockedChatIds,
   width,
   onWidth,
   settingsOpen = false,
@@ -30,6 +32,10 @@ export default function Sidebar({
   onSelect: (c: ChatSummary | null) => void;
   onChatRemoved?: (c: ChatSummary) => void;
   runningJobsCount?: number;
+  /** Things waiting for the owner (T-090); the count is hidden at 0. */
+  needsYouCount?: number;
+  /** Ids of chats that wait for the owner; their rows show Blocked. */
+  blockedChatIds?: ReadonlySet<string>;
   width: number;
   onWidth: (w: number) => void;
   /** Settings is a pop-up (T-027), not a view. */
@@ -64,6 +70,20 @@ export default function Sidebar({
           <Kbd>ctrl n</Kbd>
         </Button>
         <NavItem
+          icon="alert"
+          label="Needs you"
+          current={view === "needsyou"}
+          onClick={() => onView("needsyou")}
+          title={needsYouCount > 0 ? `${needsYouCount} waiting for you` : undefined}
+          badge={
+            needsYouCount > 0 ? (
+              <Badge tone="warning" mono>
+                {needsYouCount}
+              </Badge>
+            ) : undefined
+          }
+        />
+        <NavItem
           icon="jobs"
           label="Jobs"
           current={view === "jobs"}
@@ -88,11 +108,20 @@ export default function Sidebar({
           onClick={() => onView("extensions")}
         />
         <NavItem icon="usage" label="Usage" current={view === "usage"} onClick={() => onView("usage")} />
+        {/* T-088: Claude's own claude.ai pages, shown in a web view (not the side-panel artifacts). */}
+        <NavItem icon="globe" label="Explore" current={view === "explore"} onClick={() => onView("explore")} />
+        <NavItem
+          icon="layers"
+          label="Claude artifacts"
+          current={view === "claude-artifacts"}
+          onClick={() => onView("claude-artifacts")}
+        />
       </div>
 
       <div data-sidebar-box className="flex min-h-0 flex-1 flex-col">
         <ProjectsTree
           selected={view === "chat" ? selected : null}
+          blockedChatIds={blockedChatIds}
           onSelect={(c) => {
             onSelect(c);
             onView("chat");

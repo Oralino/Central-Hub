@@ -8,11 +8,11 @@ The catalogue of Central Hub's base components (v2 "Telemetry", T-021). **Build 
 
 ## Index
 - **Actions:** [Button](#button), [Segmented](#segmented), [Chip](#chip)
-- **Inputs:** [Field](#field), [Toggle](#toggle), [Menu](#menu), [Composer](#composer)
-- **Status:** [Badge](#badge), [StatusDot](#statusdot), [ProviderMark](#providermark), [Meter](#meter)
-- **Layout:** [SectionHeader](#sectionheader), [StatCard](#statcard), [DataTable](#datatable), [JobCard](#jobcard), [NavItem](#navitem), [Disclosure](#disclosure)
-- **Feedback:** [Dialog](#dialog), [Toast](#toast), [Callout](#callout), [Tooltip](#tooltip), [EmptyState](#emptystate), [Message](#message), [Markdown](#markdown), [Thought](#thought)
-- **Charts:** [Sparkline](#sparkline), [TokenBars](#tokenbars), [Heatmap](#heatmap), [Timeline](#timeline), [QuotaRing](#quotaring)
+- **Inputs:** [Field](#field), [Toggle](#toggle), [Slider](#slider), [Menu](#menu), [MenuFlyout](#menuflyout), [Suggest](#suggest), [AttachChip](#attachchip), [Composer](#composer)
+- **Layout:** [SectionHeader](#sectionheader), [StatCard](#statcard), [DataTable](#datatable), [JobCard](#jobcard), [NavItem](#navitem), [Disclosure](#disclosure), [LedgerRow](#ledgerrow), [FileCard](#filecard), [TableFrame](#tableframe)
+- **Status:** [Badge](#badge), [StatusDot](#statusdot), [ProviderMark](#providermark), [MascotAvatar](#mascotavatar), [Meter](#meter)
+- **Feedback:** [Dialog](#dialog), [Toast](#toast), [Callout](#callout), [Tooltip](#tooltip), [EmptyState](#emptystate), [Message](#message), [Markdown](#markdown), [Thought](#thought), [ReplyFold](#replyfold), [FindBar](#findbar), [Palette](#palette), [QuestionCard](#questioncard), [SelectionBar](#selectionbar), [ImageViewer](#imageviewer)
+- **Charts:** [Sparkline](#sparkline), [TokenBars](#tokenbars), [Heatmap](#heatmap), [Timeline](#timeline), [QuotaRing](#quotaring), [UsageDial](#usagedial)
 
 ## Actions
 
@@ -57,7 +57,8 @@ Use it for time ranges (24h, 7d, 30d, All) above charts and for view modes (Time
 
 #### Props
 ```ts
-type SegmentedProps<T extends string> = { options: { value: T; label: string }[]; value: T; onChange: (v: T) => void; "aria-label": string }
+type SegmentedProps<T extends string> = { options: { value: T; label: string }[]; value: T; onChange: (v: T) => void; size?: "md" | "sm"; fill?: boolean; "aria-label": string }
+// fill stretches it to its container, the options sharing the width equally: the model menu's Claude and Local tabs (T-089).
 ```
 
 ### Chip
@@ -126,14 +127,58 @@ Opens below its trigger on `--surface-overlay` with `--line-strong` border and `
 #### Props
 ```ts
 // Renders in a portal and flips to stay on screen. The trigger spreads the props it is given.
-type MenuProps = { trigger: (props: MenuTriggerProps) => ReactNode; label: string; placement?: "bottom-start" | "bottom-end" | "top-start" | "top-end"; width?: number; onOpen?: () => void; children: ReactNode }
+type MenuProps = { trigger: (props: MenuTriggerProps) => ReactNode; label: string; placement?: "bottom-start" | "bottom-end" | "top-start" | "top-end"; width?: number; onOpen?: () => void; reserveRight?: number; children: ReactNode }
+// reserveRight keeps that many pixels free on the right of the menu, so a MenuFlyout fits beside it: the menu shifts left (T-089).
 // Children: MenuItem (checked makes it a radio item), MenuGroup, MenuSeparator, MenuNote.
 type MenuItemProps = { onSelect: () => void; icon?: IconName; provider?: Provider; checked?: boolean; hint?: ReactNode; description?: ReactNode; shortcut?: string; tone?: "default" | "danger"; disabled?: boolean; children: ReactNode }
 // A heading over related items. With onToggle the heading is a menu item (in the arrow-key order) that folds
 // the group without closing the menu; a folded group shows `summary` beside its label (T-033).
 type MenuGroupProps = { label: string; note?: ReactNode; collapsed?: boolean; onToggle?: () => void; summary?: ReactNode; children?: ReactNode }
 // A picker's trigger: <MenuButton trigger={props} icon="folder">acme-shop</MenuButton>
-// It shrinks and truncates its label when its row runs out of room (T-036).
+// It shrinks and truncates its label when its row runs out of room (T-036). `size="md"` is the message box's size (T-089); `tooltip` shows a long value (a path) in a box that wraps.
+```
+
+### Suggest
+
+![Suggest](components/img/Suggest.png)
+
+The pop-up list above the composer for `/` commands and `@` files (T-089). Unlike Menu it never takes focus: the owner keeps typing, and the parent moves the active row with the arrow keys and picks it with Enter or Tab.
+
+Opens upward from the top edge of its (relatively positioned) parent, on `--surface-overlay` with `--line-strong` border and `--shadow-overlay`, 420px wide, at most 300px tall and scrolling. Rows are 30px: an optional 14px icon, the label (mono for paths), and a muted hint at the end. The active row sits on `--line-strong` (`--surface-raised` equals the overlay in the dark theme). Group headings in `--text-muted`. Clicking a row does not blur the text box.
+
+#### Props
+```ts
+type SuggestProps = { label: string; groups: { label: string; items: { id: string; label: string; hint?: ReactNode; icon?: IconName; mono?: boolean }[] }[]; activeId: string | null; onPick: (id: string) => void; onActive?: (id: string) => void; note?: ReactNode }
+// role="listbox" with role="option" rows and aria-selected; the text box keeps focus.
+```
+
+### AttachChip
+
+![AttachChip](components/img/AttachChip.png)
+
+One attached file above the composer's text box (T-089): an icon tile (image or file), the name, its size, and a remove button.
+
+36px high on `--surface-raised` with a `--line` border, radius `--radius-lg`; the name truncates, the size stays whole. An image that was made smaller shows "221 KB (shrunk from 6.0 MB)". While the file is being prepared the tile shows a Spinner; if it failed the border turns `--danger` and the reason replaces the size. The remove button is an icon-only ghost Button named "Remove <file>".
+
+#### Props
+```ts
+type AttachChipProps = { name: string; kind: "image" | "file"; meta?: ReactNode; state?: "ready" | "busy" | "error"; error?: string; onRemove: () => void }
+### Slider
+
+One number in a range. A native range input: a 4px track filled to the value in `--text` over `--line-strong`, a 16px round thumb in `--text`, the focus ring on the thumb. Arrow keys, Home, End and Page keys move it. `onChange` fires while dragging (to show the change at once); `onCommit` fires once with the final value on release or key up (to save it). Used for the text size in Settings > Appearance > Text (T-089).
+
+#### Props
+```ts
+type SliderProps = { value: number; min: number; max: number; step?: number; onChange: (v: number) => void; onCommit?: (v: number) => void; "aria-label": string }
+```
+
+### MenuFlyout
+
+A second list beside an open Menu, opened from one of its rows: the model menu's provider rows (T-089). Same surface as the Menu (`--surface-overlay`, `--line-strong` border, `--shadow-overlay`). It is rendered inside the menu's element, so a click in it is a click in the menu, but placed against the window: 6px right of the menu, level with the row (clamped to the window). Give the Menu `reserveRight={width + 6}` while it is open so the menu shifts left to make room. A row that opens a flyout shows a right chevron; rows that are off open nothing. Open it on hover and on Right arrow.
+
+#### Props
+```ts
+type MenuFlyoutProps = { anchor: HTMLElement | null; width: number; label: string; children: ReactNode }
 ```
 
 ### Composer
@@ -143,6 +188,7 @@ type MenuGroupProps = { label: string; note?: ReactNode; collapsed?: boolean; on
 The message box at the bottom of a chat, with the project, orchestrator and worker pickers in its bar.
 
 - Radius `--radius-xl`, `--surface-card`, `--line-strong` border. Input text 14px.
+- Above the box: AttachChips for attached files. Typing `/` or `@` opens a Suggest list. The bar starts with the attach (paperclip) and mic buttons; the mic turns accent while dictating (accent means live).
 - The bar holds, left to right: project folder, orchestrator model, worker count, then the job's spend against its limit in mono, attach, and Send (primary icon button).
 - Enter sends, Shift+Enter adds a line. While a job runs, Send becomes a danger Stop button.
 - Keep the composer pinned to the bottom of the chat column; its width matches the message column (max 720px).
@@ -184,12 +230,15 @@ A 6px dot that tells an agent's or job's state at a glance; always next to its w
 | Failed | `ch-dot--failed` | `--danger` |
 | Idle | `ch-dot--idle` | hollow, `--text-muted` ring |
 | Queued | `ch-dot` | `--text-muted` |
+| Blocked (T-090) | the `pause` icon, 12px | `--warning` |
+
+Blocked means "needs the owner" (an approval waits, the orchestrator is stuck, a review cap was hit). It is the one state drawn as an icon rather than a dot, so it never reads as a plain warning dot, and it always comes with the word "Blocked" (Badge `tone="warning" dot="blocked"`, or `label`). It is never blue.
 
 These state colours are reserved: never use them for a provider, a chart series or decoration.
 
 #### Props
 ```ts
-type Status = "running" | "review" | "done" | "failed" | "idle" | "queued"
+type Status = "running" | "review" | "done" | "failed" | "idle" | "queued" | "blocked"
 type StatusDotProps = { status: Status; label?: string }  // label shown next to the dot unless the row already says it
 ```
 
@@ -211,6 +260,28 @@ type Provider = "claudeCode" | "claude" | "anthropicApi" | "antigravity" | "olla
 type ProviderMarkProps = { provider: Provider; size?: "md" | "lg"; showName?: boolean }
 ```
 
+### MascotAvatar
+
+![MascotAvatar](components/img/MascotAvatar.png)
+
+A small round, animated pixel creature that stands for an agent, so the owner sees who is working and in what state at a glance (T-081). It sits at the left of an agent row, where the `StatusDot` keeps saying the state in words; the mascot never replaces it.
+
+- **Creatures:** Claude Code (a crab-like creature; the outfit says the model tier: Opus a wizard hat, Sonnet a beret, Haiku a straw hat), Gemini and Antigravity (a star), Ollama (a llama), Codex (a cloud), Strata (a stack), FreeLLM (a sprout). `creatureFor(provider, model)` picks one from the agent's provider and model; it returns `null` for anything else, and the avatar then shows the `ProviderMark` on a neutral circle. The `terminal` creature is a plain `>_` mark for a shell command (asset only, not picked by `creatureFor`).
+- **Moods follow the `Status`:** `running` works (swings a hammer), `review` and `failed` wait (a question mark), `done` is happy, `idle` and `queued` sleep. A list that has no live state (a saved team) passes `idle`.
+- **Look:** 36px (`size-9`) circle tinted with the provider colour (`--provider-*`) at low strength over `--surface-raised`, with a thin ring. The sprite is centred; the hat and hammer may leave the circle past the top. The mascot adds no blue: running is shown by the hammer and by the row's `StatusDot`.
+- **Motion:** a twelve-frame CSS sprite animation (`steps(12)`, 1.2s, looping). With `prefers-reduced-motion` it shows one still frame. No runtime drawing and no dependency.
+- **Exception to the provider-logo rule:** the creature is original artwork made for this project, not a provider logo, and it is never used where the logo itself is the point (headers, chips, menus, sidebars keep `ProviderMark`).
+- `role="img"` with an `aria-label` that names the provider and the state, e.g. "Claude Code, Running".
+- Assets: `src/assets/mascots/<creature>-<mood>.png` (a horizontal strip of twelve frames; 37 files, about 170 KB), built in `src/ui/Mascot.tsx`, animation CSS in `src/styles.css` (`.mascot-*`).
+- Used in: the agent list of a job (Jobs) and the team list on Home.
+
+#### Props
+```ts
+type Creature = "claude" | "claude-opus" | "claude-sonnet" | "claude-haiku" | "gemini" | "ollama" | "codex" | "strata" | "freellm" | "terminal"
+type MascotAvatarProps = { creature: Creature | null; provider?: string /* logo fallback */; status: Status; label: string /* aria */ }
+function creatureFor(provider: string, model?: string): Creature | null
+```
+
 ### Meter
 
 ![Meter](components/img/Meter.png)
@@ -218,12 +289,13 @@ type ProviderMarkProps = { provider: Provider; size?: "md" | "lg"; showName?: bo
 A thin bar for a quantity against a limit: budget, context window, quota, steps.
 
 - 6px track on `--surface-raised`, fill in `--text` by default. Turns `--warning` past 80% and `--danger` at 100%, and the number turns with it.
+- `progress` is for work getting done rather than a limit filling up (T-083, the chat's Plan): `--warning` while under way, `--success` when full, `--text` at zero. It never turns danger.
 - Label left, the value as "used / limit" in mono right, above the bar.
 - `ch-steps` shows discrete progress through a job's phases: done in `--success`, the current one in `--accent`.
 
 #### Props
 ```ts
-type MeterProps = { value: number; max: number; label?: string; format?: (v: number, max: number) => string; ariaLabel?: string; warnAt?: number; dangerAt?: number }  // defaults: warnAt 80%, dangerAt 100%; ariaLabel names a bar whose text sits elsewhere (T-039, T-046)
+type MeterProps = { value: number; max: number; label?: string; format?: (v: number, max: number) => string; ariaLabel?: string; warnAt?: number; dangerAt?: number; progress?: boolean }  // defaults: warnAt 80%, dangerAt 100%; ariaLabel names a bar whose text sits elsewhere (T-039, T-046); progress colours work done, not a limit (T-083)
 type StepMeterProps = { steps: ("done" | "current" | "todo")[] }
 ```
 
@@ -256,6 +328,30 @@ One headline number with its label, change and trend; the home screen's top row 
 #### Props
 ```ts
 type StatCardProps = { label: string; icon?: IconName; value: string; delta?: DeltaProps; sub?: string; trend?: number[] }
+```
+
+### FileCard
+
+`src/ui/FileCard.tsx` (T-089, mockup `mockups/chat-rendering-proposal.html` scene 1, shot `mockups/shots-chat-rendering/a.png`). One file a reply mentions: a 32px tile with the type in two to four mono letters, the name in `--text` 14px, one muted 12px line (folder, size, line number) and the action on the right ("Open" for code and text, "View" for the rest, "Find" for a missing file).
+
+- Full-width up to 36rem, 1px `--line` border, `--surface-card`; hover lifts to `--surface-raised`. The whole card is the button.
+- A file the hub refuses to open (a secret file, or one it can't read) is a dashed card with a `?` tile in `--warning` and the reason in plain words where the detail line goes. It has no action unless the file is only missing ("Find" opens the folder's file list).
+- Cards are made by `src/files/ReplyFiles.tsx`: lines that hold only a path become cards in place; other paths in the text are listed after it.
+
+```ts
+type FileCardProps = { name: string; detail: ReactNode; tile: string; action?: string; missing?: boolean; onClick?: () => void; title?: string }
+```
+
+### TableFrame
+
+`src/ui/TableFrame.tsx` (T-089, scene 3, `c.png`). The one look of a data table in a reply or in the file viewer: `TableFrame` with `Th` and `Td` cells.
+
+- Cells wrap long text, long words and Windows paths inside the cell (`overflow-wrap: anywhere`), 96px minimum and 320px maximum column width; numbers right-aligned with tabular figures; the header row sticks while the rows scroll (frame stops at 24rem unless `tall`); a table wider than the chat scrolls sideways inside its own frame.
+- Optional "Copy table" (tab-separated, pastes into a spreadsheet) and "Download CSV" buttons above the frame.
+- `src/files/MarkdownBlocks.tsx` plugs it into `Markdown` and decides numeric columns (every filled body cell is a number).
+
+```ts
+type TableFrameProps = { children: ReactNode; onCopy?: () => void; onDownload?: () => void; className?: string; tall?: boolean }
 ```
 
 ### DataTable
@@ -320,10 +416,28 @@ A section of the context panel that shows as one summary row and opens in place 
 - The open state is kept per `id` in localStorage, so the owner's choice survives a restart. Several rows can be open at once.
 - `attention` opens the row by itself when it turns true (a model that may not fit, context at 75% or more). The owner can still close it. Summaries in a warning state use `text-warning` plus words ("may not fit"), never colour alone.
 - Rows sit 8px apart. The body renders only while open, so keep data that feeds the summary in the parent.
+- `onActivate` turns the row into a plain button that opens something else, such as a dialog (the chat's Changes row, T-083): no body, the chevron stays pointing right, `aria-haspopup="dialog"` instead of `aria-expanded`. The row shows a pointer cursor.
 
 #### Props
 ```ts
-type DisclosureProps = { id: string; title: string; icon?: IconName; lead?: ReactNode; summary?: ReactNode; status?: ReactNode; stacked?: boolean; attention?: boolean; defaultOpen?: boolean; children: ReactNode }
+type DisclosureProps = { id: string; title: string; icon?: IconName; lead?: ReactNode; summary?: ReactNode; status?: ReactNode; stacked?: boolean; attention?: boolean; defaultOpen?: boolean; onActivate?: () => void; children?: ReactNode }
+```
+
+### LedgerRow
+
+![LedgerRow](components/img/LedgerRow.png)
+
+One line of the chat's side panel (T-080): icon, label, a short value, a hairline above and a chevron. It replaces the box-per-section look for rows, so an empty section no longer weighs as much as the Context card. Boxes stay for the few things that earn one (the Context card, a row with live controls such as This computer).
+
+- With `children` it opens in place under itself behind a thin `line-strong` rule at the left, with no card. With `onClick` it is a plain line for what opens in a dialog. With neither it is just a line.
+- A pressable line shows a pointer cursor and a `surface-raised` hover background that reaches 8px past the text on each side. The chevron turns down when open (`aria-expanded`, `aria-controls`).
+- `autoOpen` opens it while there is something to watch, until the owner opens or closes it. `storageKey` (a localStorage key) remembers that choice.
+- Keep the value short ("None", "2 of 5", "1 running"); it is `text-muted` with tabular figures. Put detail in the open body.
+- Use a Disclosure instead when the row sits in a box of its own.
+
+#### Props
+```ts
+type LedgerRowProps = { icon: IconName; label: string; value?: ReactNode; onClick?: () => void; autoOpen?: boolean; storageKey?: string; children?: ReactNode }
 ```
 
 ### TabStrip
@@ -343,6 +457,20 @@ type TabItem = { id: string; label: string; icon?: IconName; meta?: string; titl
 type TabStripProps = { tabs: TabItem[]; activeId: string | null; onSelect: (id: string) => void; onClose?: (id: string) => void; "aria-label": string }
 ```
 
+### ChromeTabs
+
+The side panel's tab strip (T-077; screenshots in `work/tickets/shots/T-077/`, no reference image in `components/img/` yet): the tabs of the open artifacts drawn like a browser's. Use it only for the side panel; the artifacts drawer in Jobs keeps [TabStrip](#tabstrip).
+
+- A 38px row on a `surface-sunk` strip. The selected tab is `surface-raised` with `text`, 10px curved shoulders and flows into the row below; the other tabs are flat, `text-muted`, with a thin `line-strong` divider between them and a `surface-raised` wash on hover. Each tab has a 14px icon, a 12px title and a 20px round close button (shown on the selected tab and on any tab at least 100px wide).
+- Tabs share the room the strip leaves them: up to 190px each, shrinking together to 30px (icon only) as more open; the selected one never goes below 96px. The room is the strip's width minus the `+` button and the panel switch.
+- `role="tablist"`, roving tabindex: Left/Right move and select, Delete closes the focused tab, middle-click closes. The full path goes in `title`.
+- The styles are the `.sp-tab` rules in `src/styles.css`; they use tokens only.
+
+#### Props
+```ts
+type ChromeTab = { id: string; label: string; icon: IconName; title?: string }
+type ChromeTabsProps = { tabs: ChromeTab[]; activeId: string | null; onSelect: (id: string) => void; onClose: (id: string) => void; room: number; "aria-label": string }
+```
 ### ListRow
 
 ![ListRow](components/img/ListRow.png)
@@ -352,11 +480,12 @@ One selectable row in a dense list: a file in the tree, a changed file, a commit
 - 28px full-width button: a `lead` slot (status letter, chevron, icon), the label (12px, or Geist Mono with `mono`), muted secondary text in the children, and a `trail` slot pushed right (counts, badges).
 - Hover lifts to `surface-raised`. `selected` keeps `surface-raised` and adds a 2px `accent` left border, so selection never relies on the fill alone.
 - `indent` steps 12px per level for trees; tree folders pass `aria-expanded`.
+- `detail` adds a muted 11px second line and lets the row grow to 40px (an agent in the chat panel's Team row, T-084). `pointer` shows the pointer cursor for rows that open something.
 - Status letters (A, M, D, R, ?) use `success`, `warning`, `danger` and `text-muted` with the letter itself, never colour alone.
 
 #### Props
 ```ts
-type ListRowProps = { selected?: boolean; indent?: number; lead?: ReactNode; trail?: ReactNode; title?: string; mono?: boolean; onClick?: () => void; onDoubleClick?: () => void; "aria-expanded"?: boolean; children: ReactNode }
+type ListRowProps = { selected?: boolean; indent?: number; lead?: ReactNode; trail?: ReactNode; title?: string; mono?: boolean; detail?: ReactNode; pointer?: boolean; onClick?: () => void; onDoubleClick?: () => void; "aria-expanded"?: boolean; children: ReactNode }
 ```
 
 ## Feedback
@@ -378,6 +507,46 @@ A modal that asks the owner to confirm a step that cannot be undone, or to fill 
 type DialogProps = { open: boolean; onClose: () => void; title: string; description?: ReactNode; size?: "sm" | "md" | "lg"; footer?: ReactNode; onSubmit?: () => void; closeDisabled?: boolean; children?: ReactNode }
 // Confirming one step that cannot be undone.
 type ConfirmDialogProps = { open: boolean; title: string; tone?: "default" | "danger"; children?: ReactNode; confirmLabel: string; cancelLabel: string; onConfirm: () => void; onCancel: () => void; busy?: boolean }
+```
+
+### FindBar
+
+Small floating bar for finding text on a page (Ctrl+F in a chat, T-089). `--surface-overlay`, `--line-strong`, `--shadow-overlay`, `--radius-xl`, placed top right of its area by the parent. A field, the count in Geist Mono ("2 of 5", "No matches" in `--danger`), previous, next and close as ghost icon buttons. Enter is next, Shift+Enter previous, Esc closes. The match marks are not part of the component: the chat uses the browser's CSS Custom Highlight API (`::highlight(hub-find)` on `--warning-tint`, the current one `::highlight(hub-find-current)` on `--warning`), so the chat's markup is untouched.
+
+```ts
+type FindBarProps = { value: string; onChange: (v: string) => void; current: number; total: number; onStep: (dir: 1 | -1) => void; onClose: () => void; label?: string; className?: string }
+```
+
+### Palette
+
+A search box over a grouped list, opened from the keyboard (Ctrl+K chat search, T-089). 560px, `--radius-xl`, `--surface-overlay`, on a dimmed scrim, 12vh from the top. Group labels in `--text-muted` 11px; a row is a title and one muted line (a path, a snippet with `<mark>` on `--warning-tint`, an age). Up and Down move the highlight (`--surface-raised`), Enter picks, Esc and a click outside close. A status line under the list says "Searching…", "No chats match." and similar. `role="dialog"` with a combobox input and a listbox.
+
+```ts
+type PaletteProps = { open: boolean; onClose: () => void; query: string; onQuery: (q: string) => void; placeholder: string; label: string; groups: { label: string; items: { id: string; title: string; detail?: ReactNode }[] }[]; onPick: (id: string) => void; status?: ReactNode }
+```
+
+### QuestionCard
+
+The agent asked something with options (Claude Code's AskUserQuestion, T-089). A card (`--surface-card`, `--line-strong`, `--radius-xl`, 560px max) with the question in 13px semibold, a muted hint, then one row per option: a radio (or checkbox for several answers) in `--text` when chosen, the label and a muted description. A last "Other" row opens a text field. Primary "Answer" (disabled until each question has an answer) and ghost "Skip". Several questions stack inside one card. The composer placeholder reads "Waiting for your answer…" meanwhile. Not blue: the card is a decision, not a running state.
+
+```ts
+type QuestionCardProps = { questions: { question: string; header?: string; multiSelect?: boolean; options: { label: string; description?: string }[] }[]; onAnswer: (answers: Record<string, string>) => void; onSkip: () => void; busy?: boolean; error?: string | null }
+```
+
+### SelectionBar
+
+A tiny floating bar over selected text with text actions (Quote and Copy under a chat reply, T-089). `--surface-overlay`, `--line-strong`, `--radius-lg`, 26px text buttons in `--text-secondary`. The caller gives the viewport position; the bar ignores mouse-down so the selection survives the click. `SelectionAction` is its button.
+
+```ts
+type SelectionBarProps = { top: number; left: number; children: ReactNode; label?: string }
+```
+
+### ImageViewer
+
+A picture from a reply shown large (T-089): a Dialog (`size="lg"`) titled with the alt text, the image contained within 65vh, one Close button. Esc, the close button and a click outside close it.
+
+```ts
+type ImageViewerProps = { src: string | null; alt: string; onClose: () => void }
 ```
 
 ### Toast
@@ -465,13 +634,31 @@ type AssistantMessageProps = { children: ReactNode }  // serif voice
 type ThoughtProps = { text: string; seconds?: number | null; live?: boolean }
 ```
 
+### ReplyFold
+
+`src/ui/ReplyFold.tsx` (T-097, mockup option B approved 2026-12-14). One row per reply that folds everything on the way to the answer: every thought and every progress text except the last one (the answer stays outside, full size). Grouping is `src/chats/replyGroups.ts`; Thought's row is now used inside the fold's body, not on its own in the chat.
+
+- Closed row: check icon, "Worked for 3m 12s · Thought 11s · Ran 12 commands · 3 updates" (12px `text-tertiary`) and a `chev-r` that turns down when open. History replies show only what is known ("Thought 11s · 3 updates"). With nothing to open the row has no chevron.
+- Open body: after a `line-strong` rule, each thought (sparkle, "Thought for 7s", text in `text-muted`) and each progress text (13px `text-secondary`), in order.
+- Running: open, with a spinner and "Thinking…" or the current step, the newest thinking lines, the progress texts so far, and one "Allowed 12 commands" row (expandable) for approvals answered during the run. It closes when the run ends. Pending approval and question cards stay outside, full size.
+
+```ts
+type ReplyFoldProps = { title: string; items: FoldItem[]; running?: boolean; activity?: { icon: IconName; text: string } | null; extra?: ReactNode }
+```
+
+#### Changed-files bar (T-097, motion S3)
+Docked on the top edge of the message box (`ChangedFilesDock` in `src/artifacts/ChatArtifacts.tsx`): "N files edited +A −D" toggle (opens the file list; the files the agent edited in this chat, kept per chat in localStorage `hub.agentEdits` until git no longer shows them as changed; Review shows the whole folder's diff), a previews button or menu, Review, and a hide button. Hidden by default (a lip on the right of the box's top edge: "N files +A −D", a pulsing accent dot after new edits); the choice is kept per chat in localStorage `hub.changedBar`. The transcript gets bottom padding equal to the shown bar's height, so the bar never covers it. It slides behind the opaque box inside clip windows (`.hub-dock-clip` in `styles.css`), moving only by `transform`, with the `ease-exit` and `ease-spring` tokens; no motion with reduced motion. Nothing shows for a chat where the agent edited nothing and started nothing.
+
 ### Markdown
+
+_Code blocks (T-089):_ a header with the language, Copy, and Run for shell blocks inside a chat folder (hidden while the reply streams or when the code holds hidden characters). Run asks "Run in the terminal?" in a small popover next to the button; confirming sends the code to the folder's terminal tab in one write.
 
 `src/ui/Markdown.tsx` (T-026, mockup approved 2026-12-11). Renders an agent's reply like Claude does, with `react-markdown` and `remark-gfm`.
 
 - Inherits the font from its parent (the serif voice in a reply). Paragraphs 12px apart; **bold** in `font-semibold`; headings in sans 18/16/15/14px semibold.
 - Inline code: mono 0.82em on `--surface-raised`, `rounded-sm`. Code blocks: mono 12.5px on `--surface-sunk` with a `--line` border, `rounded-lg`, scroll sideways rather than wrap.
 - Lists with muted markers, quotes with a `--line-strong` left rule, tables in sans 13px with hairline rows.
+- Tables use TableFrame (T-089); a ```chart fence draws a Chart; both are in `src/files/MarkdownBlocks.tsx`.
 - Links in `--accent`, underlined; they open in the system browser (opener plugin) and never navigate the app. Raw HTML in the text is never rendered.
 
 #### Props
@@ -483,6 +670,19 @@ type MarkdownProps = { text: string; className?: string }
 Not a `src/ui` primitive: `src/components/ThemeBackground.tsx`, rendered once in `App.tsx` behind the grid (T-030). The full-window media layer of the active custom theme: `<img>` for pictures and GIFs, `<video>` (muted, looped) for MP4 and WebM, `object-cover`, `aria-hidden`, `pointer-events-none`. Blur is a CSS filter with a slight scale so edges don't show. Position and zoom (T-031) are one `translate(x%, y%) scale(z)` transform on the media. It sets `data-bg-chat`, `data-bg-sidebar`, `data-bg-panel` and `--bg-dim` on `<html>`; `styles.css` then makes the roots marked `data-area="chat|sidebar|panel"` see-through with `color-mix` of their own colour at the dim strength. New screens put `data-area="chat"` on their main column root. A video pauses while the window is hidden and stays on its first frame under `prefers-reduced-motion`. The editor and list live in `src/settings/CustomThemes.tsx`, built from Button, Segmented, Checkbox, Badge and ConfirmDialog.
 
 ## Charts
+
+### Chart
+
+`src/ui/Chart.tsx` (T-089, scene 4, `d.png`). Bar, line and pie charts from a fenced ```chart block, drawn as SVG in six soft chart colours (`--chart-1` to `--chart-6`: teal, violet, sand, rose, moss, slate; a deeper set in light themes), used in order for series and pie slices. They keep clear of blue (running) and green, amber and red (status). Mockup: `brain/design/mockups/chart-colours-proposal.html`.
+
+- Block format (`src/files/charts.ts`): JSON with `type` (`bar`, `line`, `pie`), optional `title`, `subtitle`, `unit`, and either `labels` plus `series: [{name, values}]` or `data: [{label, value}]`. Up to 60 points and 6 series (a pie takes one).
+- Single-series bars show their value above each bar when it fits and no y-axis; otherwise one y-axis with 3 to 6 round ticks. Category labels are thinned and cut with an ellipsis so none overlap; the full label is in the tooltip. A pie lists its slices with value and percent beside it, so no label sits on the ring.
+- "Copy image" puts a 2x PNG on the clipboard; "Show data" opens the numbers in a TableFrame.
+- Invalid data (bad JSON, a non-number, mismatched lengths, a negative pie slice) draws no chart: a one-line note says why and the table it could read follows (or the block's text when it is not JSON).
+
+```ts
+type ChartProps = { spec: ChartSpec }
+```
 
 ### Sparkline
 
@@ -556,6 +756,15 @@ A ring for a subscription quota or rate-limit window, with the percentage inside
 #### Props
 ```ts
 type QuotaRingProps = { percentLeft: number; label: string; detail?: string; size?: number }
+```
+
+### UsageDial
+
+Two thin rings and no text, 20px: the outer ring is the 5-hour limit, the inner ring the weekly limit, each filled to the share used, over a `--line-strong` track. Neutral (`--text-secondary`) normally, `--warning` from 70% used, `--danger` from 90%. Colour is never the only signal: the button around it carries an `aria-label` with the words ("5-hour limit 78% used, weekly limit 94% used"), and pressing it opens a window with each limit, a Meter, the share used and when it resets. Sits right of the message box between the model button and Send (T-089).
+
+#### Props
+```ts
+type UsageDialProps = { fiveHourUsedPct: number | null; weeklyUsedPct: number | null; warnAt?: number; dangerAt?: number; label: string }
 ```
 
 ### StackedArea

@@ -31,12 +31,19 @@ rusqlite = { version = "0.43.0", features = ["bundled"] }
 tauri-plugin-dialog = "2"
 # Signed GitHub Releases auto-updater (T-054).
 tauri-plugin-updater = "2"
+# Real shells on a pseudo console for terminal artifacts (T-076).
+portable-pty = "0.9.0"
+
+# Archive listings and docx, pptx, xlsx previews in the file viewer (T-089). Already in
+# Cargo.lock through the updater; only the deflate decoder is enabled.
+zip = { version = "9", default-features = false, features = ["deflate"] }
 
 [dev-dependencies]
 tempfile = "3"
 
 # Same versions Tauri already uses (see Cargo.lock); for the WebView2 memory target (T-006).
 [target.'cfg(windows)'.dependencies]
+tauri-winrt-notification = "0.8.1"
 webview2-com = "0.39"
 # IStream for page screenshots (T-065); same version as webview2-com uses.
 windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Com", "Win32_System_Com_StructuredStorage"] }

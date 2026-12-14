@@ -2,8 +2,12 @@
 import { useEffect, useRef } from "react";
 import { Button, SectionHeader } from "../ui";
 
+/** What a log line is, so the Terminals dock can draw it (T-094). Absent means plain text. */
+export type LogKind = "tool" | "text" | "refused" | "failed" | "done" | "info";
+
 export interface LogEntry {
   id: string;
+  kind?: LogKind;
   ts: string;
   agentId: string;
   who: string;

@@ -52,6 +52,34 @@ export type SwitchCarrySetting = "handoff" | "full";
 /** Which model keeps the rolling context handoff up to date (T-046). */
 export type HandoffWriter = "local" | "haiku" | "chatModel";
 
+export type LineSpacing = "tight" | "normal" | "roomy";
+export type ChatWidth = "narrow" | "comfortable" | "wide" | "full";
+
+/** Reading settings from Appearance > Text (T-089). Fonts are a keyword ("default", "geist", "geist-mono",
+ * "serif", "dyslexia") or "system:" and an installed family. Mirrors `TextSettings` in store/model.rs. */
+export interface TextSettings {
+  /** Chat text size in px, 12 to 20; 15 is the design size. */
+  size: number;
+  chatFont: string;
+  codeFont: string;
+  lineSpacing: LineSpacing;
+  chatWidth: ChatWidth;
+  /** "default", a tint ("warm", "cool", "green", "rose") or "#rrggbb". */
+  chatColor: string;
+  /** Chat text brightness in percent, 60 to 120; 100 is the theme's own. */
+  chatBrightness: number;
+}
+
+export const DEFAULT_TEXT: TextSettings = {
+  size: 15,
+  chatFont: "default",
+  codeFont: "geist-mono",
+  lineSpacing: "normal",
+  chatWidth: "comfortable",
+  chatColor: "default",
+  chatBrightness: 100,
+};
+
 export interface AppSettings {
   theme: ThemePreference;
   costLimitUsd: number | null;
@@ -81,6 +109,113 @@ export interface AppSettings {
   autoCheckUpdates: boolean;
   /** Minutes before an unanswered "Ask every time" request is denied (2, 10 or 30); null = never (T-065). */
   approvalTimeoutMinutes: number | null;
+  /** Text size, fonts, line spacing and chat width (T-089). */
+  text: TextSettings;
+  /** Which Windows notifications to show while the window is not focused (T-090). */
+  notifications: NotificationSettings;
+  /** GitHub account name per repository folder (a normalised path), for pull requests (T-091). Names only, no tokens. */
+  githubAccounts: Record<string, string>;
+  /** Ordered rules that pick the agent, reviewer and QA agent for a task (T-093). */
+  routing: RoutingConfig;
+}
+
+/** Kind of work a task is; rules can match on it. Mirrors `TaskKind` in orchestrator/routing.rs. */
+export type TaskKind = "feature" | "bugfix" | "docs" | "test" | "refactor" | "chore";
+export const TASK_KINDS: TaskKind[] = ["feature", "bugfix", "docs", "test", "refactor", "chore"];
+
+/** What a rule looks at: every non-empty list must match, any entry inside a list is enough. */
+export interface RuleMatch {
+  kinds: TaskKind[];
+  roles: string[];
+  /** Case-insensitive substrings of the task title and description. */
+  keywords: string[];
+  /** Globs (`*`, `**`, `?`) against the paths a task touches. */
+  paths: string[];
+}
+
+export interface RoutingRule {
+  id: string;
+  name: string;
+  enabled: boolean;
+  when: RuleMatch;
+  /** Agent id or role that writes the task; null leaves the choice to the default. */
+  agent: string | null;
+  /** Agent id or role that reviews it, instead of the job's reviewer. */
+  reviewer: string | null;
+  /** Agent id or role named for QA of the task. */
+  qa: string | null;
+}
+
+export interface RoutingConfig {
+  rules: RoutingRule[];
+  /** Agent id or role used when no rule matches; null is the first idle writer. */
+  defaultAgent: string | null;
+}
+
+/** How a task got its agent. Mirrors `RouteInfo` in orchestrator/routing.rs. */
+export type RouteSource = "explicit" | "rule" | "default";
+export interface RouteInfo {
+  source: RouteSource;
+  ruleId?: string | null;
+  ruleName?: string | null;
+  /** One short sentence, for example "matched keyword 'login'". */
+  reason: string;
+  reviewer?: string | null;
+  qa?: string | null;
+}
+
+/** What "Test routing" sends to `routing_preview`. */
+export interface RoutingPreviewInput {
+  title: string;
+  description: string;
+  kind?: TaskKind | null;
+  role?: string | null;
+  files?: string[];
+  /** A live job: its agents are used and a busy target is reported as a warning. */
+  jobId?: string | null;
+  /** The roster of a new job, when no jobId is given. */
+  workers?: RoutingWorker[];
+}
+
+export interface RoutingWorker {
+  id: string;
+  role: string;
+  provider: string;
+  model: string;
+  roleKind?: "writer" | "reviewer" | "qa" | null;
+}
+
+export interface RoutingAgentRef {
+  id: string;
+  name: string;
+  provider: string;
+  model: string;
+}
+
+export interface RoutingPreview {
+  agentId: string;
+  agentName: string;
+  provider: string;
+  model: string;
+  source: RouteSource;
+  ruleId: string | null;
+  ruleName: string | null;
+  reason: string;
+  reviewer: RoutingAgentRef | null;
+  qa: RoutingAgentRef | null;
+  warnings: string[];
+}
+
+/** Mirrors `NotificationSettings` in store/model.rs. All on by default. */
+export interface NotificationSettings {
+  /** A job or chat needs you (blocked, or waiting for an approval). */
+  blocked: boolean;
+  /** A job finished. */
+  finished: boolean;
+  /** A job failed. */
+  failed: boolean;
+  /** A pull request's checks are all green and it can be merged (T-091). */
+  prReady: boolean;
 }
 
 export interface ProviderStatus {
@@ -104,6 +239,9 @@ export const getSettings = () => invoke<AppSettings>("get_settings");
 
 export const saveSettings = (settings: AppSettings) => invoke<AppSettings>("save_settings", { settings });
 
+/** Where a sample task would go under the saved routing rules (the engine's own resolver). */
+export const routingPreview = (input: RoutingPreviewInput) => invoke<RoutingPreview>("routing_preview", { input });
+
 /** Opens the file dialog and copies the chosen file into the hub's backgrounds folder; null when cancelled. */
 export async function pickThemeBackground(): Promise<ThemeBackground | null> {
   const { open } = await import("@tauri-apps/plugin-dialog");
@@ -123,6 +261,9 @@ export const deleteThemeBackground = (file: string) => invoke<void>("delete_them
 export async function themeBackgroundUrl(file: string): Promise<string> {
   return convertFileSrc(await invoke<string>("theme_background_path", { file }));
 }
+
+/** The font families installed on this PC, for Appearance > Text (T-089). */
+export const listSystemFonts = () => invoke<string[]>("list_system_fonts");
 
 export const providerStatuses = () => invoke<ProviderStatus[]>("provider_statuses");
 

@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en" class="dark"><head><meta charset="utf-8"><title>Central Hub: chat box (mockup, proposal)</title>
+<link rel="stylesheet" href="../brand/tokens.css">
+<style>
+@font-face{font-family:"Geist Variable";src:url("../../../node_modules/@fontsource-variable/geist/files/geist-latin-wght-normal.woff2") format("woff2");font-weight:100 900}
+:root{--font-sans:"Geist Variable",Geist,"Segoe UI",system-ui,sans-serif}
+*{box-sizing:border-box;margin:0}
+body{background:#050505;color:var(--text);font:400 13px/20px var(--font-sans);padding:20px}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+svg{fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0}
+h1{font:600 15px var(--font-sans);max-width:860px;margin:0 auto 10px}
+.cap{max-width:860px;margin:18px auto 8px;color:var(--text-secondary);font-size:12px}.cap b{color:var(--text);font-weight:500}
+.stage{position:relative;max-width:860px;margin:0 auto;background:var(--bg);border:1px solid var(--line);border-radius:14px;padding:70px 40px 24px;min-height:150px}
+.comp{background:var(--surface-card);border:1px solid var(--line-strong);border-radius:20px;padding:12px 14px 10px}
+.comp:focus-within{box-shadow:var(--shadow-focus)}
+.in{color:var(--text-muted);font-size:14px;padding:2px 4px 14px}
+.row{display:flex;align-items:center;gap:6px}
+.sp{flex:1}
+.b{height:34px;min-width:34px;padding:0 10px;border-radius:10px;display:inline-flex;align-items:center;gap:7px;color:var(--text-secondary);font-size:13px;font-weight:500}
+.b:hover{background:var(--surface-raised);color:var(--text)}
+.b svg{width:18px;height:18px}
+.b.sm{height:28px;min-width:28px;padding:0 7px;font-size:12px}.b.sm svg{width:14px;height:14px}
+.b .chev{width:13px;height:13px;opacity:.7}
+.send{width:36px;height:36px;border-radius:10px;background:var(--surface-raised);color:var(--text);display:grid;place-items:center}
+.send svg{width:18px;height:18px}
+.path{font:12px var(--font-mono,Consolas,monospace);color:var(--text-muted);max-width:170px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dial{width:30px;height:30px;display:grid;place-items:center}
+.ctx{display:inline-flex;gap:5px;align-items:center;font-size:12px;color:var(--text-secondary)}
+.menu{position:absolute;left:150px;top:16px;width:250px;background:var(--surface-raised);border:1px solid var(--line-strong);border-radius:16px;padding:6px;box-shadow:0 12px 32px #000a}
+.mi{display:flex;align-items:center;gap:10px;height:34px;padding:0 10px;border-radius:9px;font-size:13px;color:var(--text)}
+.mi:hover{background:var(--surface-sunk)}
+.mi svg{width:16px;height:16px;color:var(--text-secondary)}
+.sep{height:1px;background:var(--line);margin:5px 6px}
+.tag{position:absolute;top:12px;left:16px;font-size:11px;color:var(--text-muted);border:1px solid var(--line);border-radius:999px;padding:0 8px}
+.fold{background:var(--surface-sunk);color:var(--text)}
+.tip{position:absolute;left:150px;bottom:62px;max-width:260px;background:var(--surface-raised);border:1px solid var(--line-strong);border-radius:10px;padding:7px 10px;font:12px/18px Consolas,monospace;color:var(--text-secondary);overflow-wrap:anywhere;box-shadow:0 8px 24px #000a}
+.code{max-width:640px;border:1px solid var(--line);border-radius:14px;background:var(--surface-sunk);overflow:hidden;margin-bottom:14px}
+.code .h{height:36px;padding:0 8px 0 14px;display:flex;align-items:center;gap:6px;border-bottom:1px solid var(--line);color:var(--text-muted);font-size:12px}
+.code pre{padding:12px 14px;font:13px/20px Consolas,monospace;color:var(--text);overflow:auto}
+.code .b{height:28px;font-size:12px}.code .b svg{width:14px;height:14px}
+.code .run{color:var(--text);background:var(--surface-raised)}
+.appr{max-width:640px;margin:-4px 0 14px;border:1px solid var(--line-strong);border-radius:14px;background:var(--surface-card);padding:12px 14px}
+.appr b{font-weight:500}.appr pre{margin:8px 0;padding:8px 10px;background:var(--surface-sunk);border:1px solid var(--line);border-radius:10px;font:12px/18px Consolas,monospace;overflow-wrap:anywhere;white-space:pre-wrap}
+.appr .r{display:flex;gap:8px;justify-content:flex-end}.appr .r .b{height:32px;border:1px solid var(--line-strong)}.appr .r .go{background:var(--surface-raised);color:var(--text)}
+.scrim{position:absolute;inset:0;background:#000a;border-radius:14px;display:grid;place-items:center;z-index:5}
+.dlg{width:340px;background:var(--surface-raised);border:1px solid var(--line-strong);border-radius:16px;padding:16px;box-shadow:0 16px 40px #000c}
+.dlg h3{font:600 14px var(--font-sans);margin-bottom:4px}.dlg p{margin-bottom:14px;color:var(--text-muted);font-size:12px;overflow-wrap:anywhere}
+.dlg pre{margin:10px 0 14px;padding:8px 10px;background:var(--surface-sunk);border:1px solid var(--line);border-radius:10px;font:12px/18px Consolas,monospace;overflow-wrap:anywhere;white-space:pre-wrap;max-height:90px;overflow:auto}
+.dlg .r{display:flex;gap:8px;justify-content:flex-end}.dlg .r .b{height:32px;border:1px solid var(--line-strong)}.dlg .r .go{background:var(--surface-card);color:var(--text)}
+.pop{position:absolute;z-index:5;right:176px;top:82px;width:280px}
+.pop:before{content:"";position:absolute;top:-6px;right:34px;width:10px;height:10px;background:var(--surface-raised);border-left:1px solid var(--line-strong);border-top:1px solid var(--line-strong);transform:rotate(45deg)}
+</style></head><body>
+<h1>Chat box: folder button with menu, no path text, no context meter, bigger buttons</h1>
+
+<div class="cap"><b>Now</b> (small buttons, long path text, context meter 4%)</div>
+<div class="stage"><span class="tag">before</span>
+<div class="comp"><div class="in">Reply in this Claude Code chat</div>
+<div class="row">
+<button class="b sm"><svg viewBox="0 0 24 24"><path d="M21 12l-8.5 8.5a5 5 0 01-7-7L14 5a3.3 3.3 0 014.7 4.7l-8.5 8.5a1.7 1.7 0 01-2.4-2.4L15 8"/></svg></button>
+<button class="b sm"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/></svg></button>
+<button class="b sm">Accept ... </button>
+<span class="path">Runs in C:\Projects\invoice-api\src\very\long\path…</span><span class="sp"></span>
+<span class="ctx">◔ 4%</span><button class="b sm">Sonnet 5.5</button><span class="dial"><svg width="22" height="22" viewBox="0 0 24 24" style="stroke:#e0a040;stroke-width:2.4"><circle cx="12" cy="12" r="9"/></svg></span>
+<button class="send" style="width:28px;height:28px"><svg viewBox="0 0 24 24" style="width:14px;height:14px"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+</div></div></div>
+
+<div class="cap"><b>Proposed</b> (folder button opens the menu, as in Claude desktop; the path text and the context meter are gone; every button is 34 px with 18 px icons)</div>
+<div class="stage" style="padding-top:250px"><span class="tag">after, folder menu open</span>
+<div class="menu">
+<div class="mi"><svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z"/></svg>Show in Explorer</div>
+<div class="mi"><svg viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 01-1 1H5a1 1 0 01-1-1V7a1 1 0 011-1h5"/></svg>Open repository on GitHub</div>
+<div class="sep"></div>
+<div class="mi"><svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 00-2-2H6a2 2 0 00-2 2v8a2 2 0 002 2h2"/></svg>Copy path</div>
+<div class="mi"><svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z"/></svg>Change folder…</div>
+<div class="mi"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Add folder…</div>
+<div class="sep"></div>
+<div class="mi"><svg viewBox="0 0 24 24"><path d="M4 17l6-6-6-6M12 19h8"/></svg>Open in terminal pane</div>
+</div>
+<div class="comp"><div class="in">Reply in this Claude Code chat</div>
+<div class="row">
+<button class="b" title="Attach"><svg viewBox="0 0 24 24"><path d="M21 12l-8.5 8.5a5 5 0 01-7-7L14 5a3.3 3.3 0 014.7 4.7l-8.5 8.5a1.7 1.7 0 01-2.4-2.4L15 8"/></svg></button>
+<button class="b" title="Voice"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/></svg></button>
+<button class="b"><svg viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/></svg>Accept edits<svg class="chev" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button>
+<button class="b fold"><svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z"/></svg>invoice-api</button>
+<span class="sp"></span>
+<span class="dial"><svg width="26" height="26" viewBox="0 0 24 24" style="stroke:#e0a040;stroke-width:2.4"><circle cx="12" cy="12" r="9"/></svg></span>
+<button class="b">Sonnet 5.5<svg class="chev" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button>
+<button class="send"><svg viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+</div></div></div>
+
+<div class="cap"><b>Hovering the folder button</b></div>
+<div class="stage" style="padding-top:90px"><span class="tag">after, hover</span>
+<div class="tip" style="left:140px;bottom:70px">C:\Projects\invoice-api</div>
+<div class="comp"><div class="row"><button class="b"><svg viewBox="0 0 24 24"><path d="M21 12l-8.5 8.5a5 5 0 01-7-7L14 5a3.3 3.3 0 014.7 4.7l-8.5 8.5a1.7 1.7 0 01-2.4-2.4L15 8"/></svg></button><button class="b"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/></svg></button><button class="b">Accept edits</button><button class="b fold"><svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z"/></svg>invoice-api</button><span class="sp"></span><button class="send"><svg viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button></div></div></div>
+<div class="cap"><b>Code blocks</b> in replies get Copy and Run. Run opens the built-in terminal pane (in the chat's folder) and runs the block there.</div>
+<div class="stage" style="padding-top:24px"><span class="tag">code block, after pressing Run</span><div class="dlg pop"><h3 style="margin-bottom:14px">Run in the terminal?</h3>
+<div class="r"><button class="b">Cancel</button><button class="b go">Run</button></div></div>
+<div style="height:18px"></div>
+<div class="code"><div class="h"><span>powershell</span><span class="sp"></span>
+<button class="b"><svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 00-2-2H6a2 2 0 00-2 2v8a2 2 0 002 2h2"/></svg>Copy</button>
+<button class="b run"><svg viewBox="0 0 24 24"><path d="M7 5l12 7-12 7z"/></svg>Run</button></div>
+<pre>npm.cmd install
+npm.cmd run build</pre></div>
+<div class="code"><div class="h"><span>python</span><span class="sp"></span>
+<button class="b"><svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 00-2-2H6a2 2 0 00-2 2v8a2 2 0 002 2h2"/></svg>Copy</button></div>
+<pre>print("hello")</pre></div>
+<div class="cap" style="margin:0">After Run is pressed, a small popover opens right next to the Run button (nothing is dimmed, the rest of the chat stays usable) asking if you are sure, with just the question (the code is already beside it, and it runs in the chat folder); nothing runs until you press Run in it (Cancel or Esc closes it). Run only appears on shell blocks (powershell, bash, sh, cmd, shell, or no language). Other languages such as python or json get Copy only.</div></div>
+<div class="cap">Notes: the folder button shows the folder name only (full path in the Copy path / tooltip). "Open repository on GitHub" shows only when the folder has a GitHub remote. "Open in terminal pane" uses the existing terminal. Hovering the folder button shows the full path in a small box that wraps inside its shape. The context meter is removed from the box; the side panel keeps it. The usage dial stays, a little bigger.</div>
+</body></html>

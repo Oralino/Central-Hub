@@ -20,9 +20,11 @@ use tauri::{
 pub mod agy;
 mod capture;
 pub mod mcp;
+mod memory;
 mod scripts;
 
 pub use mcp::claude_args;
+pub use memory::start as start_memory_rules;
 
 /// Opening and closing run one at a time: a close that arrives while its open is still
 /// waiting for the main thread (React remounts, quick tab close) must see the webview.
@@ -62,6 +64,9 @@ struct Inner {
     pages: HashMap<String, Page>,
     /// The one the agent drives: the last that was visible in the panel.
     active: Option<String>,
+    /// Pages whose webview was closed to save memory, by artifact id (T-079). The address is
+    /// kept; the page loads again when its tab is shown.
+    discarded: HashMap<String, String>,
 }
 
 struct Page {
@@ -69,6 +74,10 @@ struct Page {
     url: String,
     title: String,
     loading: bool,
+    /// Since when the page has been out of sight; `None` while it is shown (T-079).
+    hidden_since: Option<Instant>,
+    suspended: bool,
+    last_shown: Instant,
 }
 
 /// What the panel's toolbar shows; emitted as `browser://state`.
@@ -107,9 +116,118 @@ impl BrowserState {
         }
     }
 
+    /// Every live page for the memory sweep: id, label, how long hidden, suspended.
+    fn snapshot(&self) -> Vec<(String, String, Option<Duration>, bool)> {
+        self.with(|i| {
+            i.pages
+                .iter()
+                .map(|(id, p)| {
+                    (
+                        id.clone(),
+                        p.label.clone(),
+                        p.hidden_since.map(|t| t.elapsed()),
+                        p.suspended,
+                    )
+                })
+                .collect()
+        })
+    }
+
+    /// The page is in front: out of its sleep, and counted as just used.
+    fn mark_shown(&self, app: &AppHandle, id: &str) {
+        let (label, was_suspended) = self.with(|i| {
+            i.pages.get_mut(id).map_or((None, false), |p| {
+                p.hidden_since = None;
+                p.last_shown = Instant::now();
+                (Some(p.label.clone()), std::mem::take(&mut p.suspended))
+            })
+        });
+        if was_suspended && let Some(wv) = label.and_then(|l| app.get_webview(&l)) {
+            memory::resume(&wv);
+        }
+    }
+
+    fn mark_hidden(&self, id: &str) {
+        self.with(|i| {
+            if let Some(p) = i.pages.get_mut(id) {
+                p.hidden_since.get_or_insert_with(Instant::now);
+            }
+        });
+    }
+
+    /// Stops a hidden page's scripts and trims its memory (WebView2 suspend).
+    fn suspend_page(&self, app: &AppHandle, id: &str) {
+        let label = self.with(|i| {
+            i.pages.get_mut(id).map(|p| {
+                p.suspended = true;
+                p.label.clone()
+            })
+        });
+        if let Some(wv) = label.and_then(|l| app.get_webview(&l)) {
+            let _ = wv.hide();
+            memory::suspend(&wv);
+        }
+    }
+
+    /// Closes a hidden page's webview but keeps its address, so its tab can load it again.
+    fn discard_page(&self, app: &AppHandle, id: &str) {
+        let label = self.with(|i| {
+            if i.active.as_deref() == Some(id) {
+                i.active = None;
+            }
+            i.pages.remove(id).map(|p| {
+                i.discarded.insert(id.to_string(), p.url);
+                p.label
+            })
+        });
+        if let Some(wv) = label.and_then(|l| app.get_webview(&l)) {
+            let _ = wv.close();
+        }
+    }
+
+    /// Room for one more live page: discards the one hidden longest when three are alive.
+    fn make_room(&self, app: &AppHandle) {
+        let live: Vec<memory::Candidate> = self.with(|i| {
+            i.pages
+                .iter()
+                .filter(|(_, p)| app.get_webview(&p.label).is_some())
+                .map(|(id, p)| memory::Candidate {
+                    id: id.clone(),
+                    hidden: p.hidden_since.is_some(),
+                    audible: false,
+                    last_shown: p.last_shown,
+                })
+                .collect()
+        });
+        // Audio is only asked about the one that would go.
+        if let Some(id) = memory::victim(&live) {
+            let playing = self
+                .label_of(&id)
+                .and_then(|l| app.get_webview(&l))
+                .is_some_and(|wv| memory::audible(&wv));
+            if !playing {
+                self.discard_page(app, &id);
+            }
+        }
+    }
+
     /// The browser the agent should drive, if one is open and its webview exists (a page
     /// whose webview is still being created doesn't count).
     fn current(&self, app: &AppHandle) -> Option<(String, String)> {
+        let found = self.current_page(app)?;
+        // A suspended page can't run the agent's scripts.
+        let was_suspended = self.with(|i| {
+            i.pages
+                .get_mut(&found.0)
+                .is_some_and(|p| std::mem::take(&mut p.suspended))
+        });
+        if was_suspended && let Some(wv) = app.get_webview(&found.1) {
+            memory::resume(&wv);
+        }
+        Some(found)
+    }
+
+    fn current_page(&self, app: &AppHandle) -> Option<(String, String)> {
         self.with(|i| {
             let ready = |id: &String| {
                 i.pages
@@ -206,12 +324,30 @@ pub async fn browser_open(
             wv.set_bounds(rect(x, y, w, h)).map_err(|e| e.to_string())?;
             if visible {
                 wv.show().map_err(|e| e.to_string())?;
+                state.mark_shown(&app, &id);
                 state.with(|i| i.active = Some(id));
+            } else {
+                state.mark_hidden(&id);
             }
             return Ok(());
         }
         state.with(|i| i.pages.remove(&id));
     }
+    create_page(&app, id, url, (x, y, w, h), visible)
+}
+
+/// Builds the page's webview (the second half of `browser_open`, also used to bring back a
+/// discarded page). A page discarded earlier reopens at the address it had.
+fn create_page(
+    app: &AppHandle,
+    id: String,
+    url: String,
+    (x, y, w, h): (f64, f64, f64, f64),
+    visible: bool,
+) -> Result<(), String> {
+    let state = app.state::<BrowserState>();
+    let url = state.with(|i| i.discarded.remove(&id)).unwrap_or(url);
+    state.make_room(app);
     let start = parse_url(&url)?;
     let window = app
         .get_window("main")
@@ -279,6 +415,9 @@ pub async fn browser_open(
                 url: start.to_string(),
                 title: String::new(),
                 loading: true,
+                hidden_since: (!visible).then(Instant::now),
+                suspended: false,
+                last_shown: Instant::now(),
             },
         );
         if visible {
@@ -474,14 +613,21 @@ pub async fn browser_bounds(
 ) -> Result<(), String> {
     let state = app.state::<BrowserState>();
     let Some(wv) = state.label_of(&id).and_then(|l| app.get_webview(&l)) else {
+        // A discarded page comes back when its tab is shown again (T-079).
+        if visible && state.with(|i| i.discarded.contains_key(&id)) {
+            let _turn = gate().lock().await;
+            return create_page(&app, id, String::new(), (x, y, w, h), true);
+        }
         return Ok(());
     };
     if visible {
         wv.set_bounds(rect(x, y, w, h)).map_err(|e| e.to_string())?;
         wv.show().map_err(|e| e.to_string())?;
+        state.mark_shown(&app, &id);
         state.with(|i| i.active = Some(id));
     } else {
         wv.hide().map_err(|e| e.to_string())?;
+        state.mark_hidden(&id);
     }
     Ok(())
 }
@@ -519,6 +665,7 @@ pub async fn browser_close(app: AppHandle, id: String) -> Result<(), String> {
     let _turn = gate().lock().await;
     let state = app.state::<BrowserState>();
     let label = state.with(|i| {
+        i.discarded.remove(&id);
         if i.active.as_deref() == Some(id.as_str()) {
             i.active = None;
         }
@@ -532,7 +679,7 @@ pub async fn browser_close(app: AppHandle, id: String) -> Result<(), String> {
 
 /// Runs `js` (an expression giving a JSON string) in the page and parses the result.
 #[cfg(windows)]
-fn eval_json(app: &AppHandle, label: &str, js: String) -> Result<Value, String> {
+pub(crate) fn eval_json(app: &AppHandle, label: &str, js: String) -> Result<Value, String> {
     use std::sync::mpsc::channel;
     let wv = app.get_webview(label).ok_or("The browser isn't open.")?;
     let (tx, rx) = channel::<String>();
