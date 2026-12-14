@@ -2041,3 +2041,166 @@ fn a_blocked_job_comes_back_blocked_after_a_restart_and_can_be_cancelled() {
     assert!(again.blocked.is_none());
     drop(held);
 }
+
+// ---- Take over and hand back (T-094) ----
+
+/// A worker that is a real process (`ping`, one line a second), so its task can be held.
+#[cfg(windows)]
+struct PingLauncher;
+
+#[cfg(windows)]
+impl WorkerLauncher for PingLauncher {
+    fn launch(&self, ctx: WorkerContext) -> Result<RunningTask, String> {
+        let cmd = CliCommand {
+            program: "cmd.exe".into(),
+            args: vec!["/c".into(), "ping -n 60 127.0.0.1".into()],
+            cwd: ctx.worktree_path,
+            stdin: Vec::new(),
+            env_remove: Vec::new(),
+            env: Vec::new(),
+        };
+        let parser: process::LineParser = Box::new(|line| {
+            vec![ProviderEvent::TextDelta {
+                text: line.to_string(),
+            }]
+        });
+        process::start(cmd, parser, Limits::default()).map_err(|e| e.to_string())
+    }
+}
+
+/// A job with one worker on `provider` and one running task; returns the job and task ids.
+fn job_with_worker(
+    state: &OrchestratorState,
+    provider: &str,
+    repo: &std::path::Path,
+) -> (String, String) {
+    let (sink, _events) = collect_sink();
+    let job = state
+        .create_job(
+            StartJobRequest {
+                title: Some("Take over".into()),
+                goal: "Hold a worker".into(),
+                repo_path: repo.to_string_lossy().into_owned(),
+                roster_name: None,
+                orchestrator_provider: None,
+                orchestrator_model: None,
+                orchestrator_effort: None,
+                workers: vec![WorkerSpec {
+                    id: "w1".into(),
+                    role: "Builder".into(),
+                    provider: provider.into(),
+                    model: "m1".into(),
+                    effort: None,
+                    harness: None,
+                    tool: None,
+                    role_kind: None,
+                }],
+                auto_run: Some(false),
+                chat_id: None,
+                review: Some(false),
+                qa: Some(false),
+            },
+            sink,
+        )
+        .unwrap();
+    let task = execute_hub_tool(
+        state,
+        &job.id,
+        "assign_task",
+        json!({ "title": "Task", "description": "Do it", "agentId": "w1" }),
+    )
+    .unwrap();
+    (job.id, task["id"].as_str().unwrap().to_string())
+}
+
+#[test]
+fn an_agent_inside_the_app_cannot_be_held_and_says_why() {
+    let (tmp, repo) = init_temp_repo();
+    let h = held_job(&tmp, &repo);
+    assert_eq!(h.task_status(), TaskStatus::Running);
+    assert!(!h.job().tasks[0].takeoverable);
+
+    let err = h.state.take_over(&h.job_id, &h.task_id).unwrap_err();
+    assert_eq!(
+        err,
+        "This agent runs inside the app, so there is no separate process to hold. \
+         Its output is shown read-only."
+    );
+    assert!(!h.job().tasks[0].held);
+
+    // Handing back what was never held is fine, and sends nothing new.
+    let task = h.state.hand_back(&h.job_id, &h.task_id).unwrap();
+    assert!(!task.held);
+    assert!(h.state.hand_back(&h.job_id, "no-such-task").is_err());
+    assert!(h.state.take_over(&h.job_id, "no-such-task").is_err());
+}
+
+#[test]
+fn a_task_that_is_not_running_cannot_be_held() {
+    let (tmp, repo) = init_temp_repo();
+    let h = held_job(&tmp, &repo);
+    // The worker's stream ends without a result: the task fails.
+    h.held.lock().unwrap().take();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while h.task_status() == TaskStatus::Running {
+        assert!(Instant::now() < deadline, "the task never ended");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let err = h.state.take_over(&h.job_id, &h.task_id).unwrap_err();
+    assert_eq!(
+        err,
+        "This task is not running, so there is nothing to hold."
+    );
+    assert!(!h.state.hand_back(&h.job_id, &h.task_id).unwrap().held);
+}
+
+#[cfg(windows)]
+#[test]
+fn taking_over_holds_the_process_and_handing_back_lets_it_go_on() {
+    let (tmp, repo) = init_temp_repo();
+    let state = make_state(&tmp);
+    state.register_launcher("ping", Arc::new(PingLauncher));
+    let (job_id, task_id) = job_with_worker(&state, "ping", &repo);
+    let task = || state.get_job(&job_id).unwrap().tasks[0].clone();
+    assert!(task().takeoverable && !task().held);
+
+    let held = state.take_over(&job_id, &task_id).unwrap();
+    assert!(held.held && held.takeoverable);
+    assert!(task().held);
+    assert_eq!(
+        state.take_over(&job_id, &task_id).unwrap_err(),
+        "You already hold this agent."
+    );
+
+    // Handing back twice: the second changes nothing.
+    assert!(!state.hand_back(&job_id, &task_id).unwrap().held);
+    assert!(!task().held);
+    assert!(!state.hand_back(&job_id, &task_id).unwrap().held);
+
+    // Cancelling works while held, and the flag clears when the task ends.
+    state.take_over(&job_id, &task_id).unwrap();
+    state.cancel_agent(&job_id, "w1").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while task().status == TaskStatus::Running {
+        assert!(Instant::now() < deadline, "the held task never ended");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let ended = task();
+    assert_eq!(ended.status, TaskStatus::Failed);
+    assert!(!ended.held && !ended.takeoverable);
+    assert!(state.take_over(&job_id, &task_id).is_err());
+}
+
+#[cfg(windows)]
+#[test]
+fn cancelling_the_job_clears_a_held_task() {
+    let (tmp, repo) = init_temp_repo();
+    let state = make_state(&tmp);
+    state.register_launcher("ping", Arc::new(PingLauncher));
+    let (job_id, task_id) = job_with_worker(&state, "ping", &repo);
+    state.take_over(&job_id, &task_id).unwrap();
+
+    let job = state.cancel_job(&job_id).unwrap();
+    assert_eq!(job.status, JobStatus::Cancelled);
+    assert!(!job.tasks[0].held && !job.tasks[0].takeoverable);
+}

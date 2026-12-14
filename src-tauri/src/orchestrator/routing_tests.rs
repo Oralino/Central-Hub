@@ -736,6 +736,8 @@ fn old_task_snapshots_load_without_routed_by() {
         usage: Usage::default(),
         blocked: None,
         routed_by: Some(info_with(Some("rev"), None)),
+        held: false,
+        takeoverable: false,
         created_at: 1,
         updated_at: 1,
     };

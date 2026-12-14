@@ -303,6 +303,8 @@ pub fn run() {
             orchestrator::list_jobs,
             orchestrator::cancel_job,
             orchestrator::cancel_agent,
+            orchestrator::job_take_over,
+            orchestrator::job_hand_back,
             orchestrator::routing::routing_preview,
             orchestrator::review::get_review_state,
             orchestrator::review::set_review_config,

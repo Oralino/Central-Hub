@@ -348,23 +348,43 @@ impl WorkerLauncher for RealLauncher {
         let cancel = ctx.cancel.clone();
         let task = self.start(ctx)?;
         if let Some(minutes) = (self.mode)().max_minutes.filter(|m| *m > 0) {
-            stop_after(cancel, Duration::from_secs(minutes * 60));
+            // The clock stops while the owner holds the worker (Take over, T-094).
+            let procs = task.job();
+            stop_after(
+                cancel,
+                Duration::from_secs(minutes * 60),
+                Duration::from_secs(1),
+                move || procs.as_ref().is_some_and(|j| j.is_suspended()),
+            );
         }
         Ok(task)
     }
 }
 
-/// Cancels a worker that is still running after `limit` (the owner's optional max runtime).
-/// The thread ends as soon as the worker's token is cancelled, which also happens when the
-/// worker finishes (the engine releases it), checking once a second.
-fn stop_after(cancel: crate::harness::cancel::CancelToken, limit: Duration) {
+/// Cancels a worker that is still running after `limit` of run time (the owner's optional max
+/// runtime). The clock only counts the time `held` is false, so a worker the owner holds with
+/// Take over keeps its remaining time until Hand back (T-094). It checks every `tick` and ends
+/// as soon as the worker's token is cancelled, which also happens when the worker finishes (the
+/// engine releases it).
+fn stop_after(
+    cancel: crate::harness::cancel::CancelToken,
+    limit: Duration,
+    tick: Duration,
+    held: impl Fn() -> bool + Send + 'static,
+) {
     std::thread::spawn(move || {
-        let deadline = std::time::Instant::now() + limit;
-        while std::time::Instant::now() < deadline {
+        let mut left = limit;
+        let mut last = std::time::Instant::now();
+        while !left.is_zero() {
             if cancel.is_cancelled() {
                 return;
             }
-            std::thread::sleep(Duration::from_secs(1));
+            std::thread::sleep(tick);
+            let now = std::time::Instant::now();
+            if !held() {
+                left = left.saturating_sub(now - last);
+            }
+            last = now;
         }
         cancel.cancel();
     });
@@ -614,5 +634,52 @@ mod tests {
             }
             _ => panic!("expected AgyCli backend"),
         }
+    }
+
+    #[test]
+    fn the_runtime_clock_stops_while_a_worker_is_held() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let cancel = crate::harness::cancel::CancelToken::new();
+        let held = Arc::new(AtomicBool::new(true));
+        let flag = Arc::clone(&held);
+        stop_after(
+            cancel.clone(),
+            Duration::from_millis(300),
+            Duration::from_millis(10),
+            move || flag.load(Ordering::SeqCst),
+        );
+        // Held for well past the 300 ms deadline: still alive.
+        std::thread::sleep(Duration::from_millis(900));
+        assert!(
+            !cancel.is_cancelled(),
+            "a held worker must not be cancelled"
+        );
+        // Handed back: the full 300 ms still apply, then the limit ends it.
+        held.store(false, Ordering::SeqCst);
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(!cancel.is_cancelled(), "the remaining time still applies");
+        let end = std::time::Instant::now() + Duration::from_secs(5);
+        while !cancel.is_cancelled() && std::time::Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(cancel.is_cancelled(), "after Hand back the limit applies");
+    }
+
+    #[test]
+    fn a_worker_that_is_never_held_is_cancelled_at_its_deadline() {
+        let cancel = crate::harness::cancel::CancelToken::new();
+        stop_after(
+            cancel.clone(),
+            Duration::from_millis(100),
+            Duration::from_millis(10),
+            || false,
+        );
+        let end = std::time::Instant::now() + Duration::from_secs(5);
+        while !cancel.is_cancelled() && std::time::Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(cancel.is_cancelled());
     }
 }
