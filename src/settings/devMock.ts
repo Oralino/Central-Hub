@@ -6,8 +6,54 @@ import {
   type AppSettings,
   type KeyStatus,
   type ProviderStatus,
+  type RoutingAgentRef,
+  type RoutingConfig,
+  type RoutingPreview,
+  type RoutingPreviewInput,
+  type RoutingRule,
+  type RoutingWorker,
   type ThemeBackground,
 } from "./api";
+
+// Sample rules for the browser preview; the ids are those of the mock "Default Team" roster.
+const sampleRules: RoutingRule[] = [
+  {
+    id: "auth",
+    name: "Auth and login",
+    enabled: true,
+    when: { kinds: [], roles: [], keywords: ["login", "oauth", "token"], paths: ["src/auth/**"] },
+    agent: "backend-builder-1",
+    reviewer: "code-reviewer",
+    qa: null,
+  },
+  {
+    id: "ui",
+    name: "UI and styling",
+    enabled: true,
+    when: { kinds: ["feature", "bugfix"], roles: [], keywords: [], paths: ["src/**/*.tsx", "*.css"] },
+    agent: "ui-builder",
+    reviewer: null,
+    qa: null,
+  },
+  {
+    id: "docs",
+    name: "Docs and README",
+    enabled: true,
+    when: { kinds: ["docs"], roles: [], keywords: [], paths: ["docs/**", "*.md"] },
+    agent: "gateway-researcher",
+    reviewer: "code-reviewer",
+    qa: null,
+  },
+  {
+    id: "refactor",
+    name: "Refactors go to Codex",
+    enabled: false,
+    when: { kinds: ["refactor"], roles: [], keywords: [], paths: [] },
+    agent: "codex-worker",
+    reviewer: null,
+    qa: null,
+  },
+];
 
 let mockSettings: AppSettings = {
   theme: "dark",
@@ -27,6 +73,9 @@ let mockSettings: AppSettings = {
   autoCheckUpdates: true,
   approvalTimeoutMinutes: 10,
   text: { ...DEFAULT_TEXT },
+  notifications: { blocked: true, finished: true, failed: true, prReady: true },
+  githubAccounts: {},
+  routing: { rules: sampleRules, defaultAgent: null },
 };
 
 let mockProviders: ProviderStatus[] = [
@@ -119,7 +168,27 @@ function maskSecret(raw: string): string {
 }
 
 export async function getSettings(): Promise<AppSettings> {
-  return { ...mockSettings };
+  return {
+    ...mockSettings,
+    notifications: { ...mockSettings.notifications },
+    githubAccounts: { ...mockSettings.githubAccounts },
+    routing: cloneRouting(mockSettings.routing),
+  };
+}
+
+function cloneRouting(routing: RoutingConfig): RoutingConfig {
+  return {
+    defaultAgent: routing.defaultAgent,
+    rules: routing.rules.map((r) => ({
+      ...r,
+      when: {
+        kinds: [...r.when.kinds],
+        roles: [...r.when.roles],
+        keywords: [...r.when.keywords],
+        paths: [...r.when.paths],
+      },
+    })),
+  };
 }
 
 export async function saveSettings(settings: AppSettings): Promise<AppSettings> {
@@ -141,8 +210,106 @@ export async function saveSettings(settings: AppSettings): Promise<AppSettings> 
     autoCheckUpdates: settings.autoCheckUpdates,
     approvalTimeoutMinutes: settings.approvalTimeoutMinutes,
     text: { ...settings.text },
+    notifications: { ...settings.notifications },
+    githubAccounts: { ...settings.githubAccounts },
+    routing: cloneRouting(settings.routing),
   };
-  return { ...mockSettings };
+  return { ...mockSettings, routing: cloneRouting(mockSettings.routing) };
+}
+
+// "Test routing" in the browser: a small copy of the Rust resolver (the real one is
+// `resolve_route`), enough to show every kind of answer.
+function globRegex(glob: string): RegExp {
+  const pattern = glob.replace(/\\/g, "/").toLowerCase();
+  const segs = pattern.split("/");
+  let body = "";
+  segs.forEach((seg, i) => {
+    const last = i === segs.length - 1;
+    if (seg === "**") body += last ? ".*" : "(?:.*/)?";
+    else
+      body +=
+        seg
+          .replace(/[.+^${}()|[\]]/g, "\\$&")
+          .replace(/\*/g, "[^/]*")
+          .replace(/\?/g, "[^/]") + (last ? "" : "/");
+  });
+  const anywhere = pattern.includes("/") ? "^" : "^(?:.*/)?";
+  return new RegExp(`${anywhere}${body}$`);
+}
+
+function extractPaths(text: string): string[] {
+  return (text.match(/[\w.@-]+(?:[/\\][\w.@-]+)+|[\w-]+\.(?:rs|tsx?|jsx?|css|md|json|toml)\b/g) ?? []).map((p) =>
+    p.replace(/\\/g, "/").toLowerCase(),
+  );
+}
+
+function ref(w: RoutingWorker): RoutingAgentRef {
+  return { id: w.id, name: w.role, provider: w.provider, model: w.model };
+}
+
+export async function routingPreview(input: RoutingPreviewInput): Promise<RoutingPreview> {
+  const workers = input.workers ?? [];
+  if (workers.length === 0) throw new Error("There is no roster to test against. Pick a roster first.");
+  const find = (target: string | null) =>
+    target ? workers.find((w) => w.id === target || w.role.toLowerCase() === target.toLowerCase()) : undefined;
+  const isWriter = (w: RoutingWorker) =>
+    (w.roleKind ?? (/review/i.test(w.role) ? "reviewer" : /qa/i.test(w.role) ? "qa" : "writer")) === "writer";
+  const text = `${input.title}\n${input.description}`.toLowerCase();
+  const files = [...(input.files ?? []).map((f) => f.replace(/\\/g, "/").toLowerCase()), ...extractPaths(text)];
+  const rule = mockSettings.routing.rules.find((r) => {
+    if (!r.enabled) return false;
+    const w = r.when;
+    if (w.kinds.length > 0 && !(input.kind && w.kinds.includes(input.kind))) return false;
+    if (w.roles.length > 0 && !w.roles.some((x) => x.toLowerCase() === (input.role ?? "").toLowerCase())) return false;
+    if (w.keywords.length > 0 && !w.keywords.some((k) => k.trim() && text.includes(k.trim().toLowerCase())))
+      return false;
+    if (w.paths.length > 0 && !w.paths.some((p) => files.some((f) => globRegex(p).test(f)))) return false;
+    return true;
+  });
+  const warnings: string[] = [];
+  let source: RoutingPreview["source"] = "default";
+  let reason = "default: first idle writer";
+  let writer = workers.find(isWriter);
+  const target = rule?.agent ? find(rule.agent) : undefined;
+  if (rule?.agent) {
+    if (!target)
+      throw new Error(
+        `Routing rule '${rule.name}' targets '${rule.agent}', which is not an agent or role in this roster.`,
+      );
+    if (!isWriter(target))
+      throw new Error(
+        `Routing rule '${rule.name}' targets '${rule.agent}', an agent that does not take ordinary tasks.`,
+      );
+    writer = target;
+    source = "rule";
+    reason = `matched ${rule.when.keywords.length > 0 ? `keyword '${rule.when.keywords[0]}'` : rule.when.paths.length > 0 ? `path ${rule.when.paths[0]}` : rule.when.kinds.length > 0 ? `kind ${rule.when.kinds[0]}` : "everything (catch-all rule)"}`;
+  } else if (mockSettings.routing.defaultAgent) {
+    const d = find(mockSettings.routing.defaultAgent);
+    if (!d) throw new Error("The default agent is not an agent or role in this roster.");
+    writer = d;
+    reason = `default agent '${mockSettings.routing.defaultAgent}'`;
+  }
+  if (!writer) throw new Error("No idle writer in this roster.");
+  const reviewer = find(rule?.reviewer ?? null) ?? workers.find((w) => !isWriter(w) && /review/i.test(w.role)) ?? null;
+  if (reviewer && reviewer.provider === writer.provider && reviewer.model === writer.model) {
+    warnings.push(
+      `The reviewer must run on a different provider than the writer (${writer.provider}), or on the same provider with a different model than ${writer.model}.`,
+    );
+  }
+  const qa = find(rule?.qa ?? null);
+  return {
+    agentId: writer.id,
+    agentName: writer.role,
+    provider: writer.provider,
+    model: writer.model,
+    source,
+    ruleId: rule?.id ?? null,
+    ruleName: rule?.name ?? null,
+    reason,
+    reviewer: reviewer && warnings.length === 0 ? ref(reviewer) : null,
+    qa: qa ? ref(qa) : null,
+    warnings,
+  };
 }
 
 export async function listSystemFonts(): Promise<string[]> {

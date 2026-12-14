@@ -379,6 +379,7 @@ export function MenuButton({
   tooltip,
   size = "sm",
   "aria-label": ariaLabel,
+  fit,
 }: {
   trigger: MenuTriggerProps;
   icon: IconName;
@@ -388,7 +389,47 @@ export function MenuButton({
   tooltip?: ReactNode;
   size?: "sm" | "md" | "lg";
   "aria-label"?: string;
+  /**
+   * For a button in a row that fits itself (composer/fitRow.ts). The label becomes its icon from
+   * step `iconAt`. `name` marks a name (folder) that shortens with "…" down to a floor first;
+   * `short` is a one-word form shown from step `short.from` until the icon takes over.
+   */
+  fit?: { iconAt: number; name?: boolean; short?: { text: string; from: number } };
 }) {
+  if (fit) {
+    const { iconAt, name, short } = fit;
+    return (
+      <Button
+        {...trigger}
+        variant="ghost"
+        size={size}
+        icon={icon}
+        title={tooltip ? undefined : title}
+        tooltip={tooltip}
+        aria-label={ariaLabel}
+        className={`min-w-0 ${name ? "shrink!" : "shrink-0"}`}
+        data-fit-btn={name ? "" : undefined}
+      >
+        {name ? (
+          <span className="fit-name" data-fit-hide={iconAt}>
+            {children}
+          </span>
+        ) : short ? (
+          <>
+            <span data-fit-hide={short.from}>{children}</span>
+            <span data-fit-only={`${short.from}-${iconAt - 1}`} style={{ display: "none" }}>
+              {short.text}
+            </span>
+          </>
+        ) : (
+          <span data-fit-hide={iconAt}>{children}</span>
+        )}
+        <span className="inline-flex shrink-0" data-fit-hide={iconAt}>
+          <Icon name="chev-d" size={12} className="text-text-muted" />
+        </span>
+      </Button>
+    );
+  }
   return (
     <Button
       {...trigger}

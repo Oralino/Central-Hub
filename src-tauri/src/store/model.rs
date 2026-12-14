@@ -62,12 +62,42 @@ pub enum ThemeMode {
     Custom,
 }
 
+/// What an agent does in a build job (T-092). The free-text `role` stays as the label.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RoleKind {
+    Writer,
+    Reviewer,
+    Qa,
+}
+
+impl RoleKind {
+    /// The kind of an agent: the explicit `kind` when set, else a guess from legacy free-text
+    /// roles ("Code reviewer" is a reviewer, "QA checker" is QA), else a writer.
+    pub fn resolve(kind: Option<RoleKind>, role: &str) -> RoleKind {
+        if let Some(kind) = kind {
+            return kind;
+        }
+        let role = role.to_ascii_lowercase();
+        if role.contains("review") {
+            RoleKind::Reviewer
+        } else if role.contains("qa") {
+            RoleKind::Qa
+        } else {
+            RoleKind::Writer
+        }
+    }
+}
+
 /// One agent entry inside a roster preset.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentSpec {
     pub id: String,
     pub role: String,
+    /// Writer, reviewer or QA (T-092); `None` for rosters saved before it existed.
+    #[serde(default)]
+    pub role_kind: Option<RoleKind>,
     pub provider: ProviderKind,
     pub model: String,
     #[serde(default)]
@@ -199,6 +229,32 @@ impl Default for TextSettings {
             chat_width: ChatWidth::Comfortable,
             chat_color: "default".into(),
             chat_brightness: 100,
+        }
+    }
+}
+
+/// Which Windows notifications the hub shows while its window is not focused (T-090).
+/// All on by default, also for a `settings.json` without the field or with only some of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct NotificationSettings {
+    /// A job or chat needs the owner (blocked, or waiting for an approval).
+    pub blocked: bool,
+    /// A job finished.
+    pub finished: bool,
+    /// A job failed.
+    pub failed: bool,
+    /// A pull request's checks are all green and it can be merged (T-091).
+    pub pr_ready: bool,
+}
+
+impl Default for NotificationSettings {
+    fn default() -> Self {
+        Self {
+            blocked: true,
+            finished: true,
+            failed: true,
+            pr_ready: true,
         }
     }
 }
@@ -363,6 +419,16 @@ pub struct AppSettings {
     /// the whole settings file to quarantine.
     #[serde(default, deserialize_with = "lenient_text_settings")]
     pub text: TextSettings,
+    /// Which toasts to show while the window is not focused (T-090).
+    #[serde(default)]
+    pub notifications: NotificationSettings,
+    /// The GitHub account (a name, never a token) each repository's pull requests are made
+    /// with, keyed by the repository folder (T-091). The token comes from `gh` at call time.
+    #[serde(default)]
+    pub github_accounts: std::collections::BTreeMap<String, String>,
+    /// Ordered rules that pick the agent, reviewer and QA agent for a task (T-093).
+    #[serde(default)]
+    pub routing: crate::orchestrator::routing::RoutingConfig,
 }
 
 pub const MAX_CUSTOM_THEMES: usize = 20;
@@ -549,6 +615,7 @@ pub fn default_rosters() -> Vec<RosterPreset> {
             AgentSpec {
                 id: "orchestrator".to_string(),
                 role: "Orchestrator".to_string(),
+                role_kind: None,
                 provider: ProviderKind::ClaudeCode,
                 model: "opus".to_string(),
                 effort: Some(Effort::Medium),
@@ -558,6 +625,7 @@ pub fn default_rosters() -> Vec<RosterPreset> {
             AgentSpec {
                 id: "worker".to_string(),
                 role: "Worker".to_string(),
+                role_kind: None,
                 provider: ProviderKind::ClaudeCode,
                 model: "sonnet".to_string(),
                 effort: Some(Effort::Medium),
@@ -748,6 +816,7 @@ pub fn validate_agent(agent: &AgentSpec) -> Result<AgentSpec, String> {
     Ok(AgentSpec {
         id: agent.id.clone(),
         role,
+        role_kind: agent.role_kind,
         provider: agent.provider,
         model,
         effort: agent.effort,
@@ -827,6 +896,14 @@ pub fn validate_settings(settings: &AppSettings) -> Result<(), String> {
     {
         return Err("Quota warning threshold must be between 1% and 99%, or off.".into());
     }
+    for (repo, account) in &settings.github_accounts {
+        if repo.trim().is_empty() || !crate::github::valid_account(account) {
+            return Err(
+                "A GitHub account name has letters, digits and hyphens only, up to 39 characters."
+                    .into(),
+            );
+        }
+    }
     if let Some(raw_model) = settings.handoff_local_model.as_deref() {
         let model = raw_model.trim();
         if model.is_empty() {
@@ -838,5 +915,6 @@ pub fn validate_settings(settings: &AppSettings) -> Result<(), String> {
         }
     }
     validate_text_settings(&settings.text)?;
+    settings.routing.validate()?;
     validate_custom_themes(settings)
 }

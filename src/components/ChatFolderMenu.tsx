@@ -1,3 +1,4 @@
+import { TOP_ROW } from "./composer/fitRow";
 // The folder button of a chat's message box (T-089): the folder's name, its full path in a tooltip,
 // and a menu of what can be done with the folder, as in the Claude desktop app. The GitHub row
 // shows only when the folder's origin is on github.com.
@@ -33,9 +34,10 @@ export function ChatFolderMenu({ folder, label }: { folder: string; label: strin
         <MenuButton
           trigger={trigger}
           icon="folder"
-          size="lg"
+          size="sm"
           tooltip={`${label} ${folder}`}
           aria-label={`${label}: ${name}`}
+          fit={{ iconAt: TOP_ROW.folderIcon, name: true }}
         >
           {name}
         </MenuButton>

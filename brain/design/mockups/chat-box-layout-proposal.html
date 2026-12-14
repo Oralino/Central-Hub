@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="en" class="dark"><head><meta charset="utf-8"><title>Central Hub: chat box layout (interactive mockup, proposal)</title>
+<link rel="stylesheet" href="../brand/tokens.css">
+<style>
+@font-face{font-family:"Geist Variable";src:url("../../../node_modules/@fontsource-variable/geist/files/geist-latin-wght-normal.woff2") format("woff2");font-weight:100 900}
+:root{--font-sans:"Geist Variable",Geist,"Segoe UI",system-ui,sans-serif;--font-mono:"Geist Mono",Consolas,monospace}
+*{box-sizing:border-box;margin:0}
+body{background:#050505;color:var(--text);font:400 13px/20px var(--font-sans);padding:18px 18px 80px}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;text-align:left}
+svg{fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0}
+:focus-visible{outline:none;box-shadow:var(--shadow-focus)}
+h1{font:600 15px var(--font-sans);margin-bottom:4px}
+.lede{color:var(--text-secondary);font-size:12px;max-width:980px;margin-bottom:12px}
+.bar{position:sticky;top:0;z-index:30;background:#050505ee;backdrop-filter:blur(6px);border:1px solid var(--line);border-radius:12px;padding:10px 12px;display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;margin-bottom:18px;font-size:12px;color:var(--text-secondary)}
+.bar label{display:inline-flex;align-items:center;gap:6px}
+.bar input[type=range]{width:240px;accent-color:var(--text-secondary)}
+.pill{height:26px;padding:0 10px;border-radius:999px;border:1px solid var(--line-strong);color:var(--text-secondary);font-size:12px}
+.pill:hover,.pill.on{background:var(--surface-raised);color:var(--text)}
+.bar select{background:var(--surface-sunk);color:var(--text);border:1px solid var(--line-strong);border-radius:8px;height:26px;padding:0 6px;font:inherit}
+.wv{font:12px var(--font-mono);color:var(--text);min-width:70px}
+section{max-width:1100px;margin:0 auto 26px}
+section h2{font:600 13px var(--font-sans);margin-bottom:2px}
+section>p{color:var(--text-muted);font-size:12px;margin-bottom:8px;max-width:900px}
+.stage{background:var(--bg);border:1px solid var(--line);border-radius:14px;padding:46px 20px 18px;position:relative;overflow-x:auto}
+.tag{position:absolute;top:12px;left:16px;font-size:11px;color:var(--text-muted);border:1px solid var(--line);border-radius:999px;padding:0 8px}
+.box{width:var(--w,790px);container-type:inline-size;container-name:box;max-width:none}
+/* composer */
+.comp{background:var(--surface-card);border:1px solid var(--line-strong);border-radius:20px;padding:12px 14px 10px}
+.comp:focus-within{box-shadow:var(--shadow-focus)}
+.in{color:var(--text-muted);font-size:14px;padding:2px 4px 12px}
+.row{display:flex;align-items:center;gap:6px;min-width:0}
+.sp{flex:1;min-width:0}
+.b{height:34px;min-width:34px;padding:0 9px;border-radius:10px;display:inline-flex;align-items:center;gap:7px;color:var(--text-secondary);font-size:13px;font-weight:500;white-space:nowrap;flex-shrink:0}
+.b:hover,.b.open{background:var(--surface-raised);color:var(--text)}
+.b svg{width:18px;height:18px}
+.b .chev{width:12px;height:12px;opacity:.7}
+.b.chip{background:var(--surface-sunk);color:var(--text)}
+.b .mono,.mono{font-family:var(--font-mono);font-size:12px}
+.b.dis{opacity:.45;cursor:default}
+.dot{width:6px;height:6px;border-radius:50%;background:var(--warning);flex-shrink:0}
+.send{width:36px;height:36px;border-radius:10px;background:var(--surface-raised);color:var(--text);display:grid;place-items:center;flex-shrink:0}
+.send svg{width:18px;height:18px}.send:hover{background:var(--line-strong)}
+.stop{background:var(--surface-raised);color:var(--text);border:1px solid var(--line-strong)}
+.tok{font:11px var(--font-mono);color:var(--text-muted);padding:0 4px;white-space:nowrap}
+.ring{width:18px;height:18px}
+.u-ok{color:var(--text-secondary)}.u-warn{color:var(--warning)}.u-bad{color:var(--danger)}
+.us{display:none}
+.mshort{display:none}
+.more{display:none}
+/* current layout: everything shrinks together, labels cut with … */
+.cur .b{flex-shrink:1;min-width:34px;overflow:hidden}
+.cur .b .lbl{overflow:hidden;text-overflow:ellipsis}
+.cur .b .chev{flex-shrink:0}
+/* option A: two rows inside the box */
+.ctx{display:flex;align-items:center;gap:6px;min-width:0;margin-bottom:8px;padding-bottom:8px;border-bottom:1px solid var(--line)}
+.ctx .b{height:28px;min-width:28px;padding:0 8px;font-size:12px;gap:6px}
+.ctx .b svg{width:15px;height:15px}
+.ctx .b .chev{width:11px;height:11px}
+.ctx .b.fl{flex:0 1 auto;min-width:28px;overflow:hidden}
+.ctx .b.fl .lbl{overflow:hidden;text-overflow:ellipsis}
+/* option B: strip under the box */
+.strip{display:flex;align-items:center;gap:4px;flex-wrap:wrap;margin:8px 6px 0}
+.strip .b{height:28px;min-width:28px;padding:0 8px;font-size:12px;gap:6px;background:none}
+.strip .b:hover{background:var(--surface-raised)}
+.strip .b svg{width:15px;height:15px}
+.strip .b .chev{width:11px;height:11px}
+.strip .sp{min-width:8px}
+/* widths: container queries, the same way the real component would do it */
+@container box (max-width:620px){
+  .a .perm .lbl,.b2 .perm .lbl{display:none}
+  .ul{display:none}.us{display:inline}
+  .mfull{display:none}.mshort{display:inline}
+  .a .ctx .b.fl .lbl{max-width:110px}
+}
+@container box (max-width:440px){
+  .a .ctx .b.fl .lbl{max-width:70px}
+  .mshort{display:none}.mfull{display:none}
+  .a .b.model .mname,.c3 .b.model .mname{display:none}
+}
+/* option C: one row, labels give way in a set order, then an overflow menu */
+.c3 .fl .lbl{max-width:170px;overflow:hidden;text-overflow:ellipsis}
+@container box (max-width:760px){.c3 .ul{display:none}.c3 .us{display:inline}}
+@container box (max-width:700px){.c3 .perm .lbl{display:none}.c3 .mfull{display:none}.c3 .mshort{display:inline}}
+@container box (max-width:640px){.c3 .fold .lbl{display:none}.c3 .branch .lbl{max-width:100px}}
+@container box (max-width:540px){.c3 .perm,.c3 .fold,.c3 .branch{display:none}.c3 .more{display:inline-flex}}
+@container box (max-width:440px){.c3 .mshort{display:none}.c3 .row .mic{display:none}}
+/* popover */
+.pop{position:fixed;z-index:50;width:290px;background:var(--surface-overlay);border:1px solid var(--line-strong);border-radius:14px;padding:6px;box-shadow:var(--shadow-overlay);font-size:13px}
+.pop[hidden]{display:none}
+.pop h4{font:500 12px var(--font-sans);color:var(--text-muted);padding:6px 8px 2px}
+.pi{display:flex;align-items:center;gap:8px;min-height:30px;padding:4px 8px;border-radius:8px;width:100%;color:var(--text-secondary)}
+.pi:hover{background:var(--surface-raised);color:var(--text)}
+.pi svg{width:14px;height:14px}
+.pi .t{flex:1;min-width:0}.pi i{display:block;font-style:normal;font-size:11px;color:var(--text-muted)}
+.pi .ck{color:var(--text)}
+.pi.off{opacity:.5}
+.sep{height:1px;background:var(--line);margin:5px 6px}
+.lim{padding:4px 8px 6px}.lim .tt{display:flex;justify-content:space-between;font-size:12px;color:var(--text-secondary);margin-bottom:4px}
+.meter{height:5px;border-radius:3px;background:var(--line-strong);overflow:hidden}.meter i{display:block;height:100%;border-radius:3px}
+.lim .rs{font-size:11px;color:var(--text-muted);margin-top:3px}
+.chips{display:flex;gap:4px;flex-wrap:wrap;padding:4px 8px 6px}
+.ch{height:24px;padding:0 9px;border-radius:999px;border:1px solid var(--line-strong);font-size:12px;color:var(--text-secondary);display:inline-flex;align-items:center}
+.ch.on{background:var(--surface-raised);color:var(--text)}
+.notes{max-width:1100px;margin:0 auto;display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.notes div{border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:var(--surface-card);color:var(--text-secondary);font-size:12px}
+.notes b{display:block;color:var(--text);font-weight:600;margin-bottom:3px}
+@media(max-width:800px){.notes{grid-template-columns:1fr}}
+</style></head><body>
+<svg width="0" height="0" style="position:absolute"><defs>
+<symbol id="clip" viewBox="0 0 24 24"><path d="M21 12l-8.5 8.5a5 5 0 01-7-7L14 5a3.3 3.3 0 014.7 4.7l-8.5 8.5a1.7 1.7 0 01-2.4-2.4L15 8"/></symbol>
+<symbol id="mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/></symbol>
+<symbol id="shield" viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/></symbol>
+<symbol id="folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z"/></symbol>
+<symbol id="branch" viewBox="0 0 24 24"><path d="M7 4.5v10M7 19.5a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM17 8.5a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM17 8.5c0 4.5-10 3.5-10 7"/></symbol>
+<symbol id="chd" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
+<symbol id="up" viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></symbol>
+<symbol id="stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></symbol>
+<symbol id="dots" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/></symbol>
+<symbol id="ck" viewBox="0 0 16 16"><path d="M3 8.5l3.2 3.2L13 4.8"/></symbol>
+</defs></svg>
+
+<h1>Chat box layout: everything fits, usage included (interactive proposal)</h1>
+<p class="lede">The chat box carries eight controls: attach, voice, permission, folder, branch, usage, model and send. In today's single row they all shrink together and lose their labels. Below, the same box in four layouts. Drag the width slider (or press a preset) and use the toggles to stress each one. Click any control to open its menu.</p>
+
+<div class="bar">
+  <label>Box width <input type="range" id="w" min="380" max="1000" step="10" value="790"> <span class="wv" id="wv"></span></label>
+  <span><button class="pill" data-w="460">Narrow 460</button> <button class="pill" data-w="620">620</button> <button class="pill on" data-w="790">App today 790</button> <button class="pill" data-w="960">Wide 960</button></span>
+  <label><input type="checkbox" id="run"> Reply running</label>
+  <label><input type="checkbox" id="long"> Long names</label>
+  <label>Usage <select id="use"><option value="32">32% used</option><option value="78">78% (amber)</option><option value="94">94% (red)</option></select></label>
+</div>
+
+<section><h2>Today · single row, everything shrinks</h2><p>For comparison. With the branch button added it is worse: labels turn into "Acc…" and "inv…" and the names can't be read.</p><div class="stage"><span class="tag">today</span><div class="box" data-opt="cur"></div></div></section>
+<section><h2>A · Two rows inside the box</h2><p>Where and how on top (folder, branch, permission, with usage at the far right), actions below (attach, voice, model, send). Names get a whole row, so they stay readable.</p><div class="stage"><span class="tag">A</span><div class="box" data-opt="a"></div></div></section>
+<section><h2>B · Context strip under the box</h2><p>The box keeps only what you do while typing (attach, voice, model, send). Folder, branch, permission and usage sit in a quiet strip underneath, like a status line. Wraps instead of truncating.</p><div class="stage"><span class="tag">B</span><div class="box" data-opt="b2"></div></div></section>
+<section><h2>C · One row that gives way in order</h2><p>Keeps today's single row. As it narrows: usage drops to the 5-hour number (below 760 px), then permission and model lose their words (700), then the folder name goes (640), and below 540 px folder, branch and permission move into one … menu. Nothing is ever cut mid-word.</p><div class="stage"><span class="tag">C</span><div class="box" data-opt="c3"></div></div></section>
+
+<div class="notes">
+  <div><b>Usage</b>Always one button. Wide: "5h 32% · wk 19%". Narrow: "32%" (the 5-hour share). Amber from 70%, red from 90%, with the numbers in the menu so colour is never the only signal.</div>
+  <div><b>Branch</b>Same button as the approved picker: branch icon, name in mono, a dot for uncommitted changes. While a reply runs it is greyed out and the box shows the token count and Stop.</div>
+  <div><b>Which to pick</b>A is the most readable and costs one extra row of height. B keeps the box small and reads like a status line. C changes the least but hides things at narrow widths.</div>
+</div>
+
+<div class="pop" id="pop" hidden></div>
+
+<script>
+const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
+const ic=(n,c="")=>`<svg class="${c}"><use href="#${n}"/></svg>`;
+const S={w:790,run:false,long:false,use:32};
+const names=()=>S.long?{f:"invoice-api-backend-service",b:"fix/T-095-wrap-long-message-lines"}:{f:"invoice-api",b:"main"};
+const cls=p=>p>=90?"u-bad":p>=70?"u-warn":"u-ok";
+const ringSvg=p=>{const c=2*Math.PI*8;return `<svg class="ring ${cls(p)}" viewBox="0 0 20 20" style="transform:rotate(-90deg)"><circle cx="10" cy="10" r="8" stroke="var(--line-strong)" stroke-width="2.4"/><circle cx="10" cy="10" r="8" stroke="currentColor" stroke-width="2.4" stroke-dasharray="${c}" stroke-dashoffset="${c*(1-p/100)}"/></svg>`};
+
+const B={
+  attach:()=>`<button class="b" data-pop="attach" aria-label="Attach">${ic("clip")}</button>`,
+  mic:()=>`<button class="b mic" data-pop="mic" aria-label="Dictate">${ic("mic")}</button>`,
+  perm:()=>`<button class="b perm" data-pop="perm" aria-label="Permissions: Accept edits">${ic("shield")}<span class="lbl">Accept edits</span>${ic("chd","chev")}</button>`,
+  folder:()=>`<button class="b chip fl fold" data-pop="folder" aria-label="Folder">${ic("folder")}<span class="lbl">${names().f}</span>${ic("chd","chev")}</button>`,
+  branch:()=>`<button class="b chip fl branch ${S.run?"dis":""}" data-pop="${S.run?"":"branch"}" aria-label="Branch">${ic("branch")}<span class="lbl mono">${names().b}</span>${S.run?"":'<span class="dot"></span>'}${ic("chd","chev")}</button>`,
+  usage:()=>`<button class="b usage ${cls(S.use)}" data-pop="usage" aria-label="Plan usage">${ringSvg(S.use)}<span class="mono ul">5h ${S.use}% · wk 19%</span><span class="mono us">${S.use}%</span></button>`,
+  model:()=>`<button class="b model" data-pop="model" aria-label="Model"><span class="mname"><span class="mfull">Opus 5.5 · Medium</span><span class="mshort">Opus 5.5</span></span>${ic("chd","chev")}</button>`,
+  more:()=>`<button class="b more" data-pop="more" aria-label="More: folder, branch, permission">${ic("dots")}</button>`,
+  send:()=>S.run
+    ?`<span class="tok">412 tokens</span><button class="b stop" style="height:36px" aria-label="Stop">${ic("stop")}Stop</button>`
+    :`<button class="send" aria-label="Send">${ic("up")}</button>`,
+};
+const input=`<div class="in">Reply in this Claude Code chat</div>`;
+const LAYOUT={
+  cur:()=>`<div class="comp cur">${input}<div class="row">${B.attach()}${B.mic()}${B.perm()}${B.folder()}${B.branch()}<span class="sp"></span>${B.usage()}${B.model()}${B.send()}</div></div>`,
+  a:()=>`<div class="comp a"><div class="ctx">${B.folder()}${B.branch()}${B.perm()}<span class="sp"></span>${B.usage()}</div>${input}<div class="row">${B.attach()}${B.mic()}<span class="sp"></span>${B.model()}${B.send()}</div></div>`,
+  b2:()=>`<div class="b2"><div class="comp">${input}<div class="row">${B.attach()}${B.mic()}<span class="sp"></span>${B.model()}${B.send()}</div></div><div class="strip">${B.folder()}${B.branch()}${B.perm()}<span class="sp"></span>${B.usage()}</div></div>`,
+  c3:()=>`<div class="comp c3">${input}<div class="row">${B.attach()}${B.mic()}${B.perm()}${B.folder()}${B.branch()}${B.more()}<span class="sp"></span>${B.usage()}${B.model()}${B.send()}</div></div>`,
+};
+function render(){
+  $$(".box").forEach(b=>{b.style.setProperty("--w",S.w+"px");b.innerHTML=LAYOUT[b.dataset.opt]()});
+  $("#wv").textContent=S.w+" px";$("#w").value=S.w;
+  $$(".pill[data-w]").forEach(p=>p.classList.toggle("on",+p.dataset.w===S.w));
+  closePop();
+}
+const item=(t,o={})=>`<button class="pi ${o.off?"off":""}"><span class="t">${t}${o.note?`<i>${o.note}</i>`:""}</span>${o.ck?ic("ck","ck"):""}</button>`;
+const meter=(label,p,rs)=>`<div class="lim"><div class="tt"><span>${label}</span><span class="mono ${cls(p)}">${p}% used</span></div><div class="meter"><i class="${cls(p)}" style="width:${p}%;background:currentColor"></i></div><div class="rs">${rs}</div></div>`;
+const POP={
+  attach:()=>`<h4>Add to the message</h4>${item("Attach a file")}${item("Attach an image")}${item("Paste from clipboard")}`,
+  mic:()=>`<h4>Voice</h4>${item("Start dictating",{note:"Speech is typed into the box"})}`,
+  perm:()=>`<h4>Permissions</h4>${item("Ask every time")}${item("Accept edits",{ck:1})}${item("Plan mode",{note:"Read-only, writes a plan"})}${item("Bypass permissions",{note:"No prompts. Careful."})}`,
+  folder:()=>`<h4>Folder</h4>${item("No folder",{note:"General chat"})}${item(names().f,{ck:1,note:"C:\\Projects\\invoice-api"})}${item("acme-shop")}${item("pixel-garden")}<div class="sep"></div>${item("Choose folder…")}`,
+  branch:()=>`<h4>Branches in ${names().f}</h4>${item(`<span class="mono">${names().b}</span>`,{ck:1,note:"2 commits ahead of main · 3 uncommitted changes"})}${item('<span class="mono">main</span>',{note:"Default branch"})}${item('<span class="mono">feat/T-096-branch-picker</span>',{note:"1 commit ahead of main"})}${item('<span class="mono">hub/job-142</span>',{off:1,note:"Checked out in job-142"})}<div class="sep"></div>${item("Create new branch…")}`,
+  usage:()=>`<h4>Plan usage</h4>${meter("5-hour limit",S.use,"Resets in 2 h 14 min")}${meter("Weekly limit",19,"Resets Thursday 9:00")}<div class="sep"></div>${item("Open usage view")}`,
+  model:()=>`<h4>Model</h4>${item("Fable 5.2",{note:"Most capable"})}${item("Opus 5.5",{ck:1,note:"Hard problems and big refactors"})}${item("Sonnet 5.5",{note:"Everyday work"})}${item("Haiku 5.5",{note:"Quick and cheap"})}<div class="sep"></div><h4>Effort</h4><div class="chips"><span class="ch">Low</span><span class="ch on">Medium</span><span class="ch">High</span><span class="ch">Max</span></div>`,
+  more:()=>`<h4>Chat settings</h4>${item(`Permissions`,{note:"Accept edits"})}${item(`Folder`,{note:names().f})}${item(`Branch`,{note:`<span class="mono">${names().b}</span>`})}`,
+};
+let openBtn=null;
+function closePop(){$("#pop").hidden=true;openBtn&&openBtn.classList.remove("open");openBtn=null}
+document.addEventListener("click",e=>{
+  const b=e.target.closest("[data-pop]");
+  if(!b){if(!e.target.closest("#pop"))closePop();return}
+  if(!b.dataset.pop)return;
+  if(openBtn===b){closePop();return}
+  closePop();openBtn=b;b.classList.add("open");
+  const p=$("#pop");p.innerHTML=POP[b.dataset.pop]();p.hidden=false;
+  const r=b.getBoundingClientRect(),h=p.offsetHeight;
+  p.style.left=Math.max(8,Math.min(innerWidth-298,r.left))+"px";
+  p.style.top=Math.max(8,r.top-h-8)+"px";
+});
+document.addEventListener("keydown",e=>{if(e.key==="Escape")closePop()});
+addEventListener("scroll",closePop,true);
+$("#w").addEventListener("input",e=>{S.w=+e.target.value;render()});
+$$(".pill[data-w]").forEach(p=>p.addEventListener("click",()=>{S.w=+p.dataset.w;render()}));
+$("#run").addEventListener("change",e=>{S.run=e.target.checked;render()});
+$("#long").addEventListener("change",e=>{S.long=e.target.checked;render()});
+$("#use").addEventListener("change",e=>{S.use=+e.target.value;render()});
+render();
+</script>
+</body></html>
