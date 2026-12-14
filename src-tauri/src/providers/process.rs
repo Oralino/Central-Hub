@@ -273,6 +273,9 @@ fn start_inner(
         let watch = run_watch;
         let ctl = run_control;
         let mut ended = false;
+        // The last reply ended with `Done` (not a failure or a stop), so the CLI may still
+        // start its own next turn (T-100).
+        let mut reply_done = false;
         let mut had_tasks = false;
         if let Some(out) = stdout {
             let mut reader = BufReader::new(out);
@@ -300,6 +303,13 @@ fn start_inner(
                         }]
                     });
                 for event in events {
+                    if ended && ctl.is_some() && reply_done && starts_turn(&event) {
+                        // The CLI's own next turn after the reply (T-100): a background
+                        // subagent or command ended and the agent answers its result. It is a
+                        // reply like the first: forwarded, and the grace timer waits for its end.
+                        ended = false;
+                        *watch.finished_at.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                    }
                     if ended
                         && !matches!(
                             event,
@@ -309,7 +319,7 @@ fn start_inner(
                                 | ProviderEvent::ContextUsage { .. }
                         )
                     {
-                        continue; // after the reply, an interactive run only reports its tasks,
+                        continue; // between turns, an interactive run only reports its tasks,
                         // its connectors and the context usage it was asked for
                     }
                     if let (Some(ctl), ProviderEvent::ContextUsage { .. }) = (&ctl, &event) {
@@ -334,6 +344,7 @@ fn start_inner(
                     }
                     if terminal {
                         ended = true;
+                        reply_done = done;
                         *watch.finished_at.lock().unwrap_or_else(|e| e.into_inner()) =
                             Some(Instant::now());
                         if let Some(ctl) = &ctl {
@@ -407,6 +418,17 @@ fn start_inner(
         None => RunningTask::new(rx, cancel),
     };
     Ok(task.with_job(held))
+}
+
+/// An event that only a turn of the agent sends: what it thinks, writes or runs. After the
+/// reply of an interactive run, one of these means the CLI started its own next turn (T-100).
+fn starts_turn(event: &ProviderEvent) -> bool {
+    matches!(
+        event,
+        ProviderEvent::TextDelta { .. }
+            | ProviderEvent::ThinkingDelta { .. }
+            | ProviderEvent::ToolUse { .. }
+    )
 }
 
 struct Watch {
@@ -1366,7 +1388,9 @@ mod tests {
 
     /// Modes: "tasks" lists one task, replies, then waits; a line containing `stop_task`
     /// clears the list. "plain" replies and nothing else. "late" lists a task, replies, then
-    /// clears the list at once. The script exits when its stdin closes.
+    /// clears the list at once. "followup" lists a task, replies, then a moment later clears
+    /// the list and answers in a turn of its own, as the CLI does when a background subagent
+    /// ends (T-100). The script exits when its stdin closes.
     const FAKE_CLI: &str = r#"
 const mode = process.argv[2];
 const out = (o) => process.stdout.write(JSON.stringify(o) + "\n");
@@ -1383,6 +1407,12 @@ process.stdin.on("data", (d) => {
       if (mode !== "plain") tasks([{ task_id: "t1", task_type: "local_bash", description: "sleep" }]);
       out({ type: "result", subtype: "success" });
       if (mode === "late") tasks([]);
+      if (mode === "followup")
+        setTimeout(() => {
+          tasks([]);
+          out({ type: "text", text: "follow" });
+          out({ type: "result", subtype: "success" });
+        }, 300);
     } else if (line.includes("stop_task")) {
       tasks([]);
     }
@@ -1425,6 +1455,10 @@ process.stdin.on("data", (d) => {
                     })
                     .collect();
                 vec![ProviderEvent::BackgroundTasks { tasks }]
+            } else if v["type"] == "text" {
+                vec![ProviderEvent::TextDelta {
+                    text: v["text"].as_str().unwrap_or_default().into(),
+                }]
             } else if v["type"] == "result" {
                 vec![ProviderEvent::Done {
                     response: "ok".into(),
@@ -1568,6 +1602,39 @@ process.stdin.on("data", (d) => {
             Err(mpsc::RecvTimeoutError::Disconnected)
         ));
         assert!(!control.is_open());
+        let _ = std::fs::remove_file(script);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_clis_own_next_turn_after_a_task_ends_is_forwarded() {
+        let (cmd, script) = fake_cli("followup", "followup");
+        let task = start_interactive(cmd, fake_parser(), fast()).unwrap();
+        assert_eq!(recv(&task).unwrap(), one_task());
+        assert_eq!(recv(&task).unwrap(), done());
+        // The subagent ended and the agent answers it: that turn reaches the chat with its end.
+        assert_eq!(recv(&task).unwrap(), no_tasks());
+        assert_eq!(
+            recv(&task).unwrap(),
+            ProviderEvent::TextDelta {
+                text: "follow".into()
+            }
+        );
+        assert_eq!(recv(&task).unwrap(), done());
+        assert!(matches!(
+            task.events.recv_timeout(Duration::from_secs(10)),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        ));
+        let _ = std::fs::remove_file(script);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_one_shot_run_drops_a_turn_after_its_reply() {
+        let (cmd, script) = fake_cli("oneshot-followup", "followup");
+        let task = start(cmd, fake_parser(), fast()).unwrap();
+        let events = collect(&task, Duration::from_secs(10));
+        assert_eq!(events, vec![one_task(), done()]);
         let _ = std::fs::remove_file(script);
     }
 

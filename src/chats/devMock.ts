@@ -385,6 +385,44 @@ function startSubagents(runId: string) {
   });
 }
 
+/** A prompt with "follow-up" moves its subagent to the background: the reply ends while it works,
+ * and when it ends the CLI starts its own next turn to report the result (T-100). */
+function startFollowUp(runId: string, afterMs: number, state: { messages: Message[]; modelLabel: string }) {
+  const sub: Subagent = {
+    id: "sa-bg",
+    agentType: "general-purpose",
+    description: "Audit the webhook handlers",
+    status: "running",
+    startedMs: Date.now(),
+    activity: "Read src/api/handlers.rs",
+    background: true,
+  };
+  const task: BackgroundTask = {
+    id: "bg-sa",
+    kind: "local_agent",
+    description: sub.description,
+    status: "running",
+    startedMs: sub.startedMs,
+    outputFile: null,
+  };
+  const text = "The audit is back: two handlers skip the signature check. I fixed both and added tests.";
+  const at = (ms: number, ev: ProviderEvent) => setTimeout(() => emit(runId, ev), ms);
+  at(250, { kind: "subagent", ...sub });
+  at(260, { kind: "background_tasks", tasks: [task] });
+  const end = afterMs + 2500;
+  at(end, { kind: "subagent", ...sub, status: "done", activity: "" });
+  at(end + 10, { kind: "background_tasks", tasks: [] });
+  at(end + 200, { kind: "tool_use", tool: "Edit", detail: "src\\api\\handlers.rs" });
+  text.split(" ").forEach((w, i) => at(end + 400 + i * 120, { kind: "text_delta", text: w + " " }));
+  setTimeout(
+    () => {
+      state.messages.push({ role: "assistant", text, modelLabel: state.modelLabel });
+      emit(runId, { kind: "done", response: text });
+    },
+    end + 400 + text.split(" ").length * 120 + 200,
+  );
+}
+
 /** The parts a mock Claude Code chat reports for its window (T-074). */
 const MOCK_CONTEXT_PARTS = [
   { name: "System prompt", tokens: 3_500 },
@@ -471,7 +509,8 @@ export const sendChatMessage = (tool: ChatTool, id: string, prompt: string, mode
     steps.forEach((ev, i) => script.splice(1 + i * (gap + 1), 0, ev));
   }
   devRunningReplies.set(runId, { chatId: id, tool });
-  if (prompt.toLowerCase().includes("subagent")) startSubagents(runId);
+  if (prompt.toLowerCase().includes("follow-up")) startFollowUp(runId, 300 + script.length * 180, state);
+  else if (prompt.toLowerCase().includes("subagent")) startSubagents(runId);
   timers.set(
     runId,
     script.map((ev, i) =>
