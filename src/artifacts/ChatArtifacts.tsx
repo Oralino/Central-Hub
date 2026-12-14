@@ -8,13 +8,16 @@ import { Button, Menu, MenuButton, MenuItem } from "../ui";
 import { parseDiff } from "./diff";
 import type { LiveItem } from "../chats/liveRuns";
 import {
+  FILE_ICON,
   baseName,
+  fileKind,
   isComponentFile,
   isDevServerCommand,
   isEditTool,
   isShellTool,
   notifyFilesChanged,
   openArtifact,
+  openFile,
   pushAgentCommand,
   setCommentSink,
   toRelative,
@@ -454,10 +457,10 @@ function DockTray({ stateKey, folder, items, running, onDraft, onRoomChange }: D
                       <Button
                         variant="ghost"
                         size="sm"
-                        icon="code"
+                        icon={FILE_ICON[fileKind(p)]}
                         title={p}
                         className="w-full justify-start font-mono"
-                        onClick={() => openArtifact({ kind: "code", root: folder, path: p }, "agent")}
+                        onClick={() => openFile(folder, p, "agent")}
                       >
                         <span className="truncate">{p}</span>
                       </Button>

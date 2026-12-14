@@ -3,8 +3,8 @@
 // module is only imported by CodeArtifact, itself a lazy chunk, so none of it loads until a
 // file is opened.
 import { HighlightStyle, StreamLanguage, syntaxHighlighting, type LanguageSupport } from "@codemirror/language";
-import { EditorView } from "@codemirror/view";
-import type { Extension } from "@codemirror/state";
+import { Decoration, EditorView, type DecorationSet } from "@codemirror/view";
+import { RangeSetBuilder, StateEffect, StateField, type Extension } from "@codemirror/state";
 import { tags as t } from "@lezer/highlight";
 
 export const hubTheme = EditorView.theme({
@@ -210,4 +210,36 @@ export function languageFor(path: string): LanguageInfo | null {
     default:
       return null;
   }
+}
+
+// Lines that changed since the previous version are tinted (live component T-066, diagram T-068).
+export const setChanged = StateEffect.define<number[]>();
+export const changedField = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(value, tr) {
+    for (const e of tr.effects)
+      if (e.is(setChanged)) {
+        const b = new RangeSetBuilder<Decoration>();
+        for (const n of e.value)
+          if (n >= 1 && n <= tr.state.doc.lines) b.add(tr.state.doc.line(n).from, tr.state.doc.line(n).from, CHANGED);
+        return b.finish();
+      }
+    return value.map(tr.changes);
+  },
+  provide: (f) => EditorView.decorations.from(f),
+});
+const CHANGED = Decoration.line({ class: "cm-hub-changed" });
+export const changedTheme = EditorView.theme({ ".cm-hub-changed": { backgroundColor: "var(--success-tint)" } });
+
+export function changedLines(before: string | undefined, after: string): number[] {
+  if (before === undefined) return [];
+  const old = new Map<string, number>();
+  for (const l of before.split("\n")) old.set(l, (old.get(l) ?? 0) + 1);
+  const out: number[] = [];
+  after.split("\n").forEach((l, i) => {
+    const n = old.get(l) ?? 0;
+    if (n > 0) old.set(l, n - 1);
+    else out.push(i + 1);
+  });
+  return out;
 }
