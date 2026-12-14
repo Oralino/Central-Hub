@@ -7,12 +7,28 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const port = process.env.CDP_PORT ?? "9223";
+// Session variables of a Claude Code chat (id, messaging socket and token, child flags). When an agent
+// starts the dev app they are in this environment, and the app and every CLI it runs would inherit them
+// and act as a child of that chat. Dropped here; the app drops them for its own CLIs too (T-104).
+const PARENT_SESSION_ENV = [
+  "CLAUDECODE",
+  "CLAUDE_CODE_ENTRYPOINT",
+  "CLAUDE_CODE_SESSION_ID",
+  "CLAUDE_CODE_MESSAGING_SOCKET",
+  "CLAUDE_CODE_MESSAGING_TOKEN",
+  "CLAUDE_CODE_CHILD_SESSION",
+  "CLAUDE_CODE_CHILD_NOTES_DIR",
+  "CLAUDE_CODE_SESSION_ATTENDED",
+  "CLAUDE_CODE_AUTO_MODE_SERVER",
+  "CLAUDE_PID",
+];
 const env = {
   ...process.env,
   // Replaces any WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS already set in the environment.
   WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`,
   WEBVIEW2_USER_DATA_FOLDER: process.env.WEBVIEW2_USER_DATA_FOLDER ?? join(tmpdir(), "central-hub-dev-webview"),
 };
+for (const key of PARENT_SESSION_ENV) delete env[key];
 console.log(`Dev app with debug port ${port}. Test it with: node scripts/cdp/cdp.mjs eval "return document.title"`);
 const child = spawn("npm", ["run", "tauri", "dev"], { env, stdio: "inherit", shell: true });
 

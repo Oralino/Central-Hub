@@ -760,6 +760,44 @@ fn exit_message(program: &str, status: Option<ExitStatus>, stderr: &[u8]) -> Str
     }
 }
 
+/// Variables a Claude Code session sets for the programs it starts: its id, the socket and token
+/// it uses to talk to them, and the "this is a child session" flags. A hub started from inside such
+/// a session (a dev app that an agent launched) inherits them, and every CLI the hub then starts
+/// would claim to be a child of that session. The hub's CLIs are never children of another session,
+/// so they are dropped from every spawn (T-104).
+pub const PARENT_SESSION_ENV: &[&str] = &[
+    "CLAUDECODE",
+    "CLAUDE_CODE_ENTRYPOINT",
+    "CLAUDE_CODE_SESSION_ID",
+    "CLAUDE_CODE_MESSAGING_SOCKET",
+    "CLAUDE_CODE_MESSAGING_TOKEN",
+    "CLAUDE_CODE_CHILD_SESSION",
+    "CLAUDE_CODE_CHILD_NOTES_DIR",
+    "CLAUDE_CODE_SESSION_ATTENDED",
+    "CLAUDE_CODE_AUTO_MODE_SERVER",
+    "CLAUDE_PID",
+];
+
+/// Removes `PARENT_SESSION_ENV` from the hub's own environment, so nothing the hub starts (an agent
+/// CLI, `gh`, git, an extension's CLI, a QA command) inherits another session's variables. Called
+/// first thing in `run()`, before any thread exists, which is what makes `remove_var` sound (T-104).
+pub fn scrub_parent_session_env() {
+    for key in PARENT_SESSION_ENV {
+        // SAFETY: called from the start of `run()`, before the hub creates any thread, so nothing
+        // else can be reading or writing the process environment.
+        unsafe { std::env::remove_var(key) };
+    }
+}
+
+/// Removes `PARENT_SESSION_ENV` from a command's environment. Called by `spawn_in_job` before the
+/// command's own `env_remove` and `env`, so a provider can still set one of them on purpose. The startup
+/// scrub already empties these for the hub; this keeps an agent CLI clean if something sets one later.
+fn drop_parent_session_env(command: &mut Command) {
+    for key in PARENT_SESSION_ENV {
+        command.env_remove(key);
+    }
+}
+
 /// Spawns suspended with no console window, puts the process in a new kill-on-close job,
 /// then resumes it, so no grandchild can start outside the job.
 fn spawn_in_job(cmd: &CliCommand) -> io::Result<(Job, Child)> {
@@ -771,6 +809,7 @@ fn spawn_in_job(cmd: &CliCommand) -> io::Result<(Job, Child)> {
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    drop_parent_session_env(&mut command);
     for key in &cmd.env_remove {
         command.env_remove(key);
     }
@@ -1086,6 +1125,28 @@ mod other {
 #[cfg(all(test, windows))]
 mod tests {
     use super::*;
+
+    /// T-104: a hub started inside a Claude Code session must not pass that session on to its CLIs.
+    #[test]
+    fn spawns_drop_the_parent_session_variables() {
+        let mut command = Command::new("cli");
+        command.env("KEEP_ME", "1");
+        drop_parent_session_env(&mut command);
+        let envs: std::collections::HashMap<_, _> = command
+            .get_envs()
+            .map(|(k, v)| {
+                (
+                    k.to_string_lossy().into_owned(),
+                    v.map(|v| v.to_string_lossy().into_owned()),
+                )
+            })
+            .collect();
+        for key in PARENT_SESSION_ENV {
+            assert_eq!(envs.get(*key), Some(&None), "{key} must be removed");
+        }
+        assert_eq!(envs.get("KEEP_ME"), Some(&Some("1".to_string())));
+        assert!(PARENT_SESSION_ENV.contains(&"CLAUDE_CODE_MESSAGING_SOCKET"));
+    }
 
     #[cfg(windows)]
     #[test]

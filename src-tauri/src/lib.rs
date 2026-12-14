@@ -27,6 +27,8 @@ pub mod workspace;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // A hub started by an agent chat (a dev app) must not pass that chat's session on to its CLIs (T-104).
+    providers::process::scrub_parent_session_env();
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         // Folder picker for new chats (T-011); only `open` is allowed in capabilities.
