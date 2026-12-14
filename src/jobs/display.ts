@@ -3,14 +3,54 @@
 // the chat's job card and Home.
 import type { Status, Tone } from "../ui";
 import { toTimestampMs } from "../lib/time";
-import type { AgentState, AgentStatus, Job, JobStatus, Task, TaskStatus } from "./api";
+import type { AgentState, AgentStatus, BlockKind, Blocked, Job, JobStatus, Task, TaskStatus } from "./api";
 
-export function jobStatusBadge(status: JobStatus): { label: string; tone: Tone; dot: Status } {
+/** The blocks that mean "your team asks for review or QA": the two prompts and the round limit. */
+export type GateBlockKind = "reviewPending" | "qaPending" | "reviewCap";
+
+export const isGateBlockKind = (kind: BlockKind | null | undefined): kind is GateBlockKind =>
+  kind === "reviewPending" || kind === "qaPending" || kind === "reviewCap";
+
+/** A review or QA prompt (not the round limit), which has Run and Skip actions of its own. */
+export const isGatePromptKind = (kind: BlockKind | null | undefined): kind is "reviewPending" | "qaPending" =>
+  kind === "reviewPending" || kind === "qaPending";
+
+/** The block of a job that waits on the review and QA gate; null for any other state. */
+export function gateBlock(job: Pick<Job, "status" | "blocked">): (Blocked & { kind: GateBlockKind }) | null {
+  const b = job.status === "blocked" ? job.blocked : null;
+  return b && isGateBlockKind(b.kind) ? (b as Blocked & { kind: GateBlockKind }) : null;
+}
+
+/** The reason of a failed QA run starts with these words (`gate_block` in the core). */
+export const QA_FAILED_PREFIX = "QA failed";
+
+/** Added once to the reason of a job loaded after the hub closed (`BLOCKED_RESTART_NOTE` in the core). */
+export const BLOCKED_RESTART_TEXT = "The hub closed, so the agent stopped";
+
+/** The job was loaded after a restart: its agents are gone, so Run and Skip would be refused. */
+export const isRestartedBlock = (blocked: Pick<Blocked, "reason"> | null | undefined): boolean =>
+  !!blocked && blocked.reason.includes(BLOCKED_RESTART_TEXT);
+
+/** What a gate block waits for, in a word or two: "review", "QA", "QA failed" or "round limit". */
+export function gateWaitLabel(blocked: Pick<Blocked, "kind" | "reason">): string {
+  if (blocked.kind === "reviewCap") return "round limit";
+  if (blocked.kind === "qaPending") return blocked.reason.startsWith(QA_FAILED_PREFIX) ? "QA failed" : "QA";
+  return "review";
+}
+
+/**
+ * The badge of a job. A job blocked on the review or QA gate is "Waiting for you" (amber, pause icon):
+ * only the owner can move it. Any other block keeps the word "Blocked".
+ */
+export function jobStatusBadge(
+  status: JobStatus,
+  blockKind?: BlockKind | null,
+): { label: string; tone: Tone; dot: Status } {
   switch (status) {
     case "running":
       return { label: "Running", tone: "accent", dot: "running" };
     case "blocked":
-      return { label: "Blocked", tone: "warning", dot: "blocked" };
+      return { label: isGateBlockKind(blockKind) ? "Waiting for you" : "Blocked", tone: "warning", dot: "blocked" };
     case "pending":
       return { label: "Pending", tone: "neutral", dot: "queued" };
     case "completed":
@@ -89,6 +129,18 @@ export const TASK_STATUS_ORDER: TaskStatus[] = [
 export function blockedReason(item: Pick<Job, "status" | "blocked">): string | null {
   return item.status === "blocked" ? item.blocked?.reason || "Waiting for you." : null;
 }
+
+/** The job-list line of a blocked job: "Waiting for you - review", else "Blocked: <reason>"; null when not blocked. */
+export function blockedSummary(job: Pick<Job, "status" | "blocked">): string | null {
+  const gate = gateBlock(job);
+  if (gate) return `Waiting for you - ${gateWaitLabel(gate)}`;
+  const reason = blockedReason(job);
+  return reason === null ? null : `Blocked: ${reason}`;
+}
+
+/** How many jobs wait on the review and QA gate, for the amber count in the sidebar. */
+export const waitingJobCount = (jobs: Pick<Job, "status" | "blocked">[]): number =>
+  jobs.filter((j) => gateBlock(j) !== null).length;
 
 /** When the job started and when it ended (or now, while it runs), in Unix milliseconds. */
 export function jobSpan(job: Job, nowMs = Date.now()): { startMs: number; endMs: number } {

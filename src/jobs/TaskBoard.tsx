@@ -4,6 +4,8 @@
 // Blocked column of their own (first, only while there are any), each card with its reason (T-090).
 import { Badge, Button, Callout, ProviderMark, SectionHeader, StatusDot, toProvider, type Status } from "../ui";
 import { openArtifact } from "../artifacts/store";
+import type { StepSkip } from "../review/api";
+import { skipTagText } from "../review/display";
 import { providerMeta, type AgentState, type Task } from "./api";
 import { BlockedActions } from "./BlockedActions";
 import type { TaskBuckets } from "./display";
@@ -23,6 +25,7 @@ export function TaskBoard({
   onToggleAgent,
   onTaskChange,
   onOpenWorkerSettings,
+  skips = [],
 }: {
   jobId: string;
   repoPath: string;
@@ -36,6 +39,8 @@ export function TaskBoard({
   onTaskChange?: (task: Task) => void;
   /** Opens Settings on Build-job workers, for a permission block. */
   onOpenWorkerSettings?: () => void;
+  /** Steps the owner skipped, shown on their task as a neutral tag ("Review skipped by owner"). */
+  skips?: StepSkip[];
 }) {
   const columns: Column[] = [
     ...(buckets.blocked.length > 0
@@ -62,6 +67,7 @@ export function TaskBoard({
       variant={variant}
       onTaskChange={onTaskChange}
       onOpenWorkerSettings={onOpenWorkerSettings}
+      skips={skips.filter((s) => s.taskId === task.id)}
       assignee={task.assigneeId ? agentsById.get(task.assigneeId) : undefined}
       highlighted={task.assigneeId !== null && task.assigneeId === filterAgentId}
       onToggleAgent={onToggleAgent}
@@ -131,11 +137,13 @@ function TaskCard({
   onToggleAgent,
   onTaskChange,
   onOpenWorkerSettings,
+  skips,
   repoPath,
   jobBranch,
 }: {
   jobId: string;
   task: Task;
+  skips: StepSkip[];
   onTaskChange?: (task: Task) => void;
   onOpenWorkerSettings?: () => void;
   variant?: Variant;
@@ -201,6 +209,15 @@ function TaskCard({
             </span>
           )}
         </div>
+        {skips.length > 0 && (
+          <div className="mt-2 flex flex-wrap gap-1">
+            {skips.map((s) => (
+              <Badge key={s.step} icon="x">
+                {skipTagText(s.step)}
+              </Badge>
+            ))}
+          </div>
+        )}
       </button>
       {variant === "blocked" && (
         <>

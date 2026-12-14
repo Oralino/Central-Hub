@@ -22,6 +22,10 @@ export interface NeedsYouItem {
   blockKind?: BlockKind | null;
   /** The worker still running a blocked task, so the row offers Keep waiting and Cancel task, not Retry. */
   liveAgentId?: string | null;
+  /** The task a task row, or a review or QA prompt, is about; null for the other rows. */
+  taskId?: string | null;
+  /** That task's title. */
+  taskTitle?: string | null;
 }
 
 export const needsYouList = () => invoke<NeedsYouItem[]>("needs_you_list");

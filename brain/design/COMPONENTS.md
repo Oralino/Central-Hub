@@ -11,7 +11,7 @@ The catalogue of Central Hub's base components (v2 "Telemetry", T-021). **Build 
 - **Inputs:** [Field](#field), [Toggle](#toggle), [Slider](#slider), [Menu](#menu), [MenuFlyout](#menuflyout), [Suggest](#suggest), [AttachChip](#attachchip), [Composer](#composer)
 - **Layout:** [SectionHeader](#sectionheader), [StatCard](#statcard), [DataTable](#datatable), [JobCard](#jobcard), [NavItem](#navitem), [Disclosure](#disclosure), [LedgerRow](#ledgerrow), [FileCard](#filecard), [TableFrame](#tableframe)
 - **Status:** [Badge](#badge), [StatusDot](#statusdot), [ProviderMark](#providermark), [MascotAvatar](#mascotavatar), [Meter](#meter)
-- **Feedback:** [Dialog](#dialog), [Toast](#toast), [Callout](#callout), [Tooltip](#tooltip), [EmptyState](#emptystate), [Message](#message), [Markdown](#markdown), [Thought](#thought), [ReplyFold](#replyfold), [FindBar](#findbar), [Palette](#palette), [QuestionCard](#questioncard), [SelectionBar](#selectionbar), [ImageViewer](#imageviewer)
+- **Feedback:** [Dialog](#dialog), [Toast](#toast), [Callout](#callout), [GatePrompt](#gateprompt), [Tooltip](#tooltip), [EmptyState](#emptystate), [Message](#message), [Markdown](#markdown), [Thought](#thought), [ReplyFold](#replyfold), [FindBar](#findbar), [Palette](#palette), [QuestionCard](#questioncard), [SelectionBar](#selectionbar), [ImageViewer](#imageviewer)
 - **Charts:** [Sparkline](#sparkline), [TokenBars](#tokenbars), [Heatmap](#heatmap), [Timeline](#timeline), [QuotaRing](#quotaring), [UsageDial](#usagedial)
 
 ## Actions
@@ -57,9 +57,10 @@ Use it for time ranges (24h, 7d, 30d, All) above charts and for view modes (Time
 
 #### Props
 ```ts
-type SegmentedProps<T extends string> = { options: { value: T; label: string }[]; value: T; onChange: (v: T) => void; size?: "md" | "sm"; fill?: boolean; "aria-label": string }
+type SegmentedProps<T extends string> = { options: { value: T; label: string; marker?: { icon: IconName; label: string } }[]; value: T; onChange: (v: T) => void; size?: "md" | "sm"; fill?: boolean; "aria-label": string }
 // fill stretches it to its container, the options sharing the width equally: the model menu's Claude and Local tabs (T-089).
 ```
+An option's `marker` is a 12px amber icon after the label with a screen-reader word (`label`), for a tab that holds something the owner must act on: the Review tab shows a pause icon while a review or QA prompt waits. Use it only for "waiting for you"; the icon is never the only signal because the word is read out.
 
 ### Chip
 
@@ -574,6 +575,40 @@ An inline notice inside a screen or dialog: a failed load, a skipped file, a lim
 ```ts
 type CalloutProps = { tone: "danger" | "warning" | "success" | "info"; icon?: IconName | null; className?: string; children: ReactNode }
 ```
+
+### GatePrompt
+
+No reference image: the approved design is the "Waiting for you" mockup (`ch_review_prompt_mockup`, states 1 to 6), kept in the owner's workspace.
+
+The banner on a job that says what the review and QA gate wants of the owner, with the job's steps and the actions. It has the Callout look and replaces the plain "Blocked" notice while a review or QA prompt waits. One component serves every prompt and running state; the words and buttons come from the caller (`src/review/GateBanner.tsx`).
+
+#### Variants
+| `tone` | Look | Use |
+|---|---|---|
+| `waiting` | `--warning-tint` fill, `--warning` border at 40% | The job waits for the owner: Run review, Run QA, QA failed, changes requested, round limit. |
+| `running` | `--surface-card` fill, `--line` border | A reviewer or QA really runs. Blue appears only as the running dot of the step and the tag, never as the box. |
+
+#### Parts
+- Header: an optional icon, the title (14px, medium), a `Badge` tag ("Ready for review", "QA failed") and on the right how long it has waited ("Waiting 7m", mono, amber, with a clock icon).
+- Sentence under the title in `--text-secondary`.
+- `GateStepper`: Work, Review, QA, Finish in one row, each with an icon and a word. Step states: `done` (check, green), `current` (pause, amber, "waiting for you"), `running` (blue dot), `problem` (alert, amber), `failed` (alert, red), `skipped` (x, muted), `later` (hollow dot, muted). Every amber or red step carries its icon and its word.
+- `detail` slot: a `Meter` for the rounds, the rounds list, the failing check with its log tail, or the read-only check list.
+- Action row: one primary `Button`, the others secondary, "Open Review tab" ghost. Buttons are verb + object ("Run review", "Skip review for this task").
+- Hint in `--text-muted` under the buttons.
+
+#### States
+Static: it has no hover or focus state of its own; its buttons have theirs. A busy action shows the Button's busy state. Disabled actions say why in the hint. The region is `aria-live="polite"`, so a step that changes is announced once.
+
+#### Props
+```ts
+type GateStepState = "done" | "current" | "running" | "problem" | "failed" | "skipped" | "later"
+type GateStepItem = { label: string; state: GateStepState; note?: string }
+type GatePromptProps = { tone: "waiting" | "running"; label: string; icon?: ReactNode; title: ReactNode; tag?: ReactNode; aside?: ReactNode; steps?: GateStepItem[]; detail?: ReactNode; actions?: ReactNode; hint?: ReactNode; className?: string; children?: ReactNode }
+type GateStepperProps = { steps: GateStepItem[]; className?: string }
+```
+
+#### Accessibility
+The region is named by `label`. The stepper is an ordered list named "Job steps"; the step the job is at carries `aria-current="step"`. Colour never stands alone: icon plus word on every step.
 
 ### Tooltip
 

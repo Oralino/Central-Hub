@@ -106,8 +106,77 @@ export const passedRun = (n: number, afterRound: number): QaRun => ({
   passed: true,
 });
 
+const PRETTIER_LOG = [
+  "> central-hub@0.1.3 format:check",
+  "> prettier --check src",
+  "Checking formatting...",
+  "[warn] src/jobs/JobsView.tsx",
+  "[warn] Code style issues found in the above file. Run Prettier with --write to fix.",
+].join("\n");
+
+/** The seeds of the "Waiting for you" jobs (jobs/mockGate.ts): one per prompt, same task `t-01`. */
+function gateSeeds(): Record<string, ReviewState> {
+  const approved = round(1, "approved", "Nothing must be fixed. The change is small and covered by tests.", 4);
+  const run = (checks: QaCheck[], endedMinAgo: number | null, passed = false): QaRun => ({
+    n: 1,
+    afterRound: 1,
+    startedAt: ago(3),
+    endedAt: endedMinAgo === null ? null : ago(endedMinAgo),
+    checks,
+    passed,
+  });
+  return {
+    // The review prompt: the task finished and nothing has looked at it yet.
+    "job-050": base({}),
+    // "Review approved, ready for QA".
+    "job-051": base({ rounds: [approved] }),
+    // QA failed on its first check; the writer can fix the formatting.
+    "job-052": base({
+      rounds: [approved],
+      qaRuns: [
+        run(
+          [
+            { ...check(0, "fail", 600, PRETTIER_LOG), exitCode: 1 },
+            ...[1, 2, 3, 4, 5].map((i) => check(i, "notRun", 0)),
+          ],
+          1,
+        ),
+      ],
+    }),
+    // The reviewer asked for changes and two must-fix comments are still open.
+    "job-053": base({
+      rounds: [round(1, "changesRequested", "Two must-fix comments on the tab state.", 3)],
+      comments: [
+        comment("c1", 1, MW, 21, "agent", "must", "open", "Persist the tab only after the switch succeeds."),
+        comment("c2", 1, RL, 9, "agent", "must", "open", "An unknown tab name must fall back to Overview."),
+      ],
+    }),
+    // After "Skip review": recorded on the task, QA is asked about next.
+    "job-054": base({ skips: [{ step: "review", taskId: "t-01", by: "user", at: ago(1) }] }),
+    // A prompt loaded after an app restart: the agents are gone.
+    "job-055": base({}),
+    // QA is running: two checks passed, the third runs now.
+    "job-056": base({
+      rounds: [approved],
+      qaRunning: true,
+      qaRuns: [
+        run(
+          [
+            check(0, "pass", 9000),
+            check(1, "pass", 24000),
+            check(2, "running", 12000, RUNNING_LOG),
+            ...[3, 4, 5].map((i) => check(i, "pending", 0)),
+          ],
+          null,
+        ),
+      ],
+    }),
+  };
+}
+
 export function seedReviews(): Record<string, ReviewState> {
   return {
+    ...gateSeeds(),
     // 1. Changes requested, round 2 of 3: the reviewer, the owner and the writer share a thread.
     "job-042": base({
       rounds: [

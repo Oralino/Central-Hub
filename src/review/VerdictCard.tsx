@@ -6,6 +6,7 @@ import { RoutedBadge } from "../jobs/RoutedBadge";
 import type { ReviewState } from "./api";
 import {
   agentName,
+  clockTime,
   dismissedCount,
   isCapped,
   latestRound,
@@ -13,9 +14,12 @@ import {
   reviewerNote,
   reviewOf,
   roundSummary,
+  skipTagText,
   spanText,
+  stepSkip,
   timeoutText,
   verdictMark,
+  type StateMark,
 } from "./display";
 import { MarkIcon } from "./MarkIcon";
 
@@ -48,7 +52,9 @@ export function VerdictCard({
   stopping?: boolean;
 }) {
   const r = reviewOf(job);
-  const mark = verdictMark(r);
+  const skip = stepSkip(job, "review");
+  // The owner skipped the review of the task the gate waits on: a neutral tag, never a verdict.
+  const mark: StateMark = skip ? { icon: "x", word: skipTagText("review"), tone: "text-text-muted" } : verdictMark(r);
   const last = latestRound(r);
   const reviewerRound = [...r.rounds].reverse().find((x) => x.reviewerId !== "user");
   const must = openMust(r).length;
@@ -57,7 +63,7 @@ export function VerdictCard({
   const approved = last?.verdict === "approved" && !r.override;
   const rounds = r.reviewing ? r.rounds.length + 1 : r.rounds.length;
   return (
-    <Card className={`flex flex-col gap-3 p-4 ${approved || !last ? "" : "border-warning/40"}`}>
+    <Card className={`flex flex-col gap-3 p-4 ${approved || !last || skip ? "" : "border-warning/40"}`}>
       <div className="flex items-center justify-between gap-2">
         <h3 className="flex items-center gap-2 text-[13px] font-medium text-text">
           <MarkIcon mark={mark} />
@@ -77,7 +83,12 @@ export function VerdictCard({
         <Icon name="clock" size={12} className="shrink-0 text-text-muted" />
         Review timeout: <span className="font-mono text-text">{timeoutText(r)}</span>
       </p>
-      {r.override ? (
+      {skip ? (
+        <p className="text-[12px] text-text-secondary">
+          You skipped the review of <span className="font-mono">{skip.taskId}</span> at {clockTime(skip.at)}. No
+          reviewer looked at this work.
+        </p>
+      ) : r.override ? (
         <p className="text-[12px] text-text-secondary">
           You accepted this without an approval. Reason: <span className="text-text">{r.override.reason}</span>
         </p>
@@ -106,9 +117,11 @@ export function VerdictCard({
       </div>
       <p className="flex items-start gap-1.5 border-t border-line pt-3 text-[12px] text-text-muted">
         <Icon name="shield" size={12} className="mt-0.5 shrink-0" />
-        {approved || r.override
-          ? "Merging the job into its branch and opening a pull request are allowed by the review."
-          : `Task merges into ${job.jobBranch} are blocked until the verdict is Approved.`}
+        {skip
+          ? `Merging the job into its branch is allowed because you skipped the review.${r.config.qa ? " QA is still checked." : ""}`
+          : approved || r.override
+            ? "Merging the job into its branch and opening a pull request are allowed by the review."
+            : `Task merges into ${job.jobBranch} are blocked until the verdict is Approved.`}
       </p>
       {onRunReview && (
         <Button size="sm" icon="play" busy={running} onClick={onRunReview}>

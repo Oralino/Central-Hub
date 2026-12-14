@@ -1,7 +1,8 @@
 // How "Needs you" items are worded and which chats they mark (T-090). Pure functions.
 import type { ApprovalRequest } from "../approvals/api";
 import { formatAge, toTimestampMs } from "../lib/time";
-import type { Job } from "../jobs/api";
+import type { BlockKind, Job } from "../jobs/api";
+import { isGateBlockKind } from "../jobs/display";
 import type { NeedsYouItem, NotifyTarget } from "./api";
 
 /** "just now", "7m ago", "2h ago": how long something has waited. `sinceSecs` is Unix seconds. */
@@ -22,9 +23,13 @@ export function openLabel(target: NotifyTarget): string {
   }
 }
 
-/** The badge word for a row: a blocked job or task, or an approval waiting for an answer. */
-export function kindLabel(kind: NeedsYouItem["kind"]): string {
-  return kind === "approval" ? "Needs approval" : "Blocked";
+/**
+ * The badge word for a row: an approval waiting for an answer, a review or QA prompt ("Waiting for you":
+ * only the owner can move it), or any other blocked job or task.
+ */
+export function kindLabel(kind: NeedsYouItem["kind"], blockKind?: BlockKind | null): string {
+  if (kind === "approval") return "Needs approval";
+  return isGateBlockKind(blockKind) ? "Waiting for you" : "Blocked";
 }
 
 /** Ids of the chats that need the owner: a pending approval, a "Needs you" row for them, or a

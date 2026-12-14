@@ -4,11 +4,14 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { Badge, Button, Callout, EmptyState, Icon, Segmented } from "../ui";
 import { ReviewTab } from "../review/ReviewTab";
+import { GateBanner } from "../review/GateBanner";
+import type { ReviewState } from "../review/api";
+import { gateMode } from "../review/display";
 import { useNow } from "../lib/useNow";
 import { api } from "./client";
 import type { AgentState, Job, Task } from "./api";
 import { AgentPanel } from "./AgentPanel";
-import { bucketTasks, isJobActive, jobStatusBadge, upsertJob } from "./display";
+import { bucketTasks, gateBlock, isJobActive, jobStatusBadge, upsertJob, waitingJobCount } from "./display";
 import { JobList } from "./JobList";
 import { JobMetrics, type JobLimitConfig } from "./JobMetrics";
 import { JobTimeline } from "./JobTimeline";
@@ -41,6 +44,8 @@ export interface JobsViewProps {
   /** Opens Settings on Build-job workers, for a permission block. */
   onOpenWorkerSettings?: () => void;
   onRunningCountChange?: (count: number) => void;
+  /** How many jobs wait on a review or QA prompt (the amber count on the sidebar's Jobs row). */
+  onWaitingCountChange?: (count: number) => void;
   onJobsChange?: (jobs: Job[]) => void;
   /** False while another view is shown; JobsView stays mounted so logs and live updates
    * survive leaving the tab (App keeps it mounted and hidden). */
@@ -55,6 +60,7 @@ export default function JobsView({
   onOpenSettings,
   onOpenWorkerSettings,
   onRunningCountChange,
+  onWaitingCountChange,
   onJobsChange,
   visible = true,
 }: JobsViewProps) {
@@ -88,7 +94,8 @@ export default function JobsView({
     onJobsChange?.(jobs);
     // A blocked job is live but not running: "N running" in the sidebar stays about blue work.
     onRunningCountChange?.(jobs.filter((j) => isJobActive(j) && j.status !== "blocked").length);
-  }, [jobs, onRunningCountChange, onJobsChange]);
+    onWaitingCountChange?.(waitingJobCount(jobs));
+  }, [jobs, onRunningCountChange, onWaitingCountChange, onJobsChange]);
 
   const activeJob = jobs.find((j) => j.id === selectedJobId) ?? jobs[0] ?? null;
   const now = useNow(1000, visible && activeJob !== null && isJobActive(activeJob));
@@ -205,6 +212,10 @@ export default function JobsView({
   const filterAgent = filterAgentId ? (agentsById.get(filterAgentId) ?? null) : null;
   const logs = logsByJob[activeJob.id] ?? [];
   const errorText = actionError || liveError || activeJob.error;
+  // A review or QA prompt has its own banner; any other block keeps the plain "Blocked" notice.
+  const gateWaiting = gateBlock(activeJob) !== null && gateMode(activeJob) !== null;
+  const setReview = (review: ReviewState) =>
+    setJobs((prev) => prev.map((j) => (j.id === activeJob.id ? { ...j, review } : j)));
 
   return (
     <main data-area="chat" className="grid min-h-0 grid-cols-[264px_minmax(0,1fr)] bg-bg">
@@ -225,7 +236,11 @@ export default function JobsView({
             onChange={setJobTab}
             options={[
               { value: "overview", label: "Overview" },
-              { value: "review", label: "Review" },
+              {
+                value: "review",
+                label: "Review",
+                marker: gateWaiting ? { icon: "pause", label: "waiting for you" } : undefined,
+              },
             ]}
           />
         </div>
@@ -248,12 +263,19 @@ export default function JobsView({
         <div
           className={`${jobTab === "review" ? "hidden" : "flex"} min-h-0 flex-1 flex-col gap-6 overflow-y-auto px-6 py-5`}
         >
-          {activeJob.status === "blocked" && (
+          {activeJob.status === "blocked" && !gateWaiting && (
             <Callout tone="warning" icon="pause" className="shrink-0">
               <span className="font-medium">Blocked: </span>
               {activeJob.blocked?.reason || "This job is waiting for you."}
             </Callout>
           )}
+          <GateBanner
+            job={activeJob}
+            onState={setReview}
+            onOpenReviewTab={() => setJobTab("review")}
+            onCancelJob={() => void cancelJob(activeJob)}
+            cancelling={cancellingJob}
+          />
           {errorText && (
             <Callout tone="danger" className="shrink-0">
               {errorText}
@@ -273,6 +295,7 @@ export default function JobsView({
             onOpenWorkerSettings={onOpenWorkerSettings}
             repoPath={activeJob.repoPath}
             jobBranch={activeJob.jobBranch}
+            skips={activeJob.review?.skips}
             buckets={buckets}
             total={activeJob.tasks.length}
             agentsById={agentsById}
@@ -321,7 +344,7 @@ function JobHeader({
   onCancel: () => void;
   onRestart: () => void;
 }) {
-  const badge = jobStatusBadge(job.status);
+  const badge = jobStatusBadge(job.status, job.blocked?.kind);
   return (
     <header className="flex shrink-0 items-center justify-between gap-4 border-b border-line px-6 py-3">
       <div className="min-w-0">

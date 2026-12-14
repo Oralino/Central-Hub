@@ -7,8 +7,12 @@ import type { RouteInfo } from "../settings/api";
 
 export type TaskStatus = "queued" | "running" | "review" | "done" | "failed" | "cancelled" | "blocked";
 export type JobStatus = "pending" | "running" | "blocked" | "completed" | "failed" | "cancelled";
-/** Why a job or task needs the owner (T-090). Mirrors `BlockKind` in orchestrator/model.rs. */
-export type BlockKind = "approval" | "stuck" | "reviewCap" | "permission" | "other";
+/**
+ * Why a job or task needs the owner (T-090). Mirrors `BlockKind` in orchestrator/model.rs.
+ * `reviewPending` and `qaPending` are the review and QA prompts: nothing starts until the owner clicks;
+ * a failed QA run is `qaPending` with a reason that starts "QA failed".
+ */
+export type BlockKind = "approval" | "stuck" | "reviewCap" | "reviewPending" | "qaPending" | "permission" | "other";
 /** What a blocked job or task waits for. `since` is Unix seconds. */
 export interface Blocked {
   kind: BlockKind;

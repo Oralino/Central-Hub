@@ -2,11 +2,16 @@
 // a live job, task board, agent list, and streaming log. Chosen by client.ts only when
 // __TAURI_INTERNALS__ is absent.
 import type { Job, JobEvent, StartJobRequest, Task } from "./api";
+import { isGatePromptKind } from "./display";
+import { MOCK_GATE_JOB, mockGateParam } from "./mockGate";
 
 const pause = <T>(v: T, ms = 100) => new Promise<T>((r) => setTimeout(() => r(v), ms));
 
 const handlers = new Set<(e: JobEvent) => void>();
 const emit = (e: JobEvent) => handlers.forEach((h) => h(e));
+
+/** Lets the review mock say what changed the way the core does: as a live job event. */
+export const emitMockEvent = emit;
 
 let jobSeq = 42;
 const minutes = (n: number) => n * 60_000;
@@ -347,6 +352,80 @@ function blockedJob(
 
 const nowSecs = () => Math.floor(Date.now() / 1000);
 
+// Jobs for the "Waiting for you" states (mockGate.ts): one task finished into Review, nothing running,
+// so the review or QA prompt is the only thing left. Their review state is seeded in review/mockStates.ts.
+function gateJob(
+  id: string,
+  title: string,
+  status: Job["status"],
+  blocked: Job["blocked"],
+  waitedMinutes: number,
+): Job {
+  const base = pastJob(id, title, "running", 0, 20, ["review"], 0.3);
+  const since = nowSecs() - waitedMinutes * 60;
+  return {
+    ...base,
+    status,
+    blocked: blocked ? { ...blocked, since } : null,
+    chatId: null,
+    summary: null,
+    error: null,
+    updatedAt: status === "blocked" ? since * 1000 : Date.now(),
+    agents: base.agents.map((a) => ({
+      ...a,
+      status: a.id === "orchestrator" ? "running" : "idle",
+      currentTaskId: null,
+    })),
+  };
+}
+
+const gateJobs = (): Job[] => [
+  gateJob(
+    "job-050",
+    "Hide projects from the sidebar",
+    "blocked",
+    rb("reviewPending", "Ready for review. Run the review or skip it."),
+    7,
+  ),
+  gateJob(
+    "job-051",
+    "Show token counts in the job list",
+    "blocked",
+    rb("qaPending", "Ready for QA. Run QA or skip it."),
+    2,
+  ),
+  gateJob(
+    "job-052",
+    "Fix the usage export header",
+    "blocked",
+    rb("qaPending", "QA failed. Run QA again, send the failure to the agent or skip it."),
+    3,
+  ),
+  gateJob(
+    "job-053",
+    "Remember the last open tab",
+    "blocked",
+    rb("reviewPending", "Changed since the last review. Run the review again or skip it."),
+    1,
+  ),
+  gateJob("job-054", "Group the roster by provider", "blocked", rb("qaPending", "Ready for QA. Run QA or skip it."), 1),
+  gateJob(
+    "job-055",
+    "Sort the Needs you inbox",
+    "blocked",
+    rb(
+      "reviewPending",
+      "Ready for review. Run the review or skip it. The hub closed, so the agent stopped; cancel the job or start a new one.",
+    ),
+    9,
+  ),
+  gateJob("job-056", "Add a theme preview", "running", null, 0),
+];
+
+function rb(kind: "reviewPending" | "qaPending", reason: string): NonNullable<Job["blocked"]> {
+  return { kind, reason, since: 0 };
+}
+
 let jobs: Job[] = [
   structuredClone(initialJob),
   blockedJob(
@@ -447,6 +526,27 @@ jobs = jobs.map((j) =>
       }
     : j,
 );
+
+// `?mock=<state>` adds the gate jobs and puts the chosen one first, so the Jobs screen opens on it.
+{
+  const mock = mockGateParam();
+  if (mock) {
+    jobs = [...jobs, ...gateJobs()];
+    const first = mock === "all" || mock === "needs-you" ? "job-050" : MOCK_GATE_JOB[mock];
+    jobs = [...jobs.filter((j) => j.id === first), ...jobs.filter((j) => j.id !== first)];
+  }
+}
+
+/** The review and QA prompts of the mock jobs, as the "Needs you" mock lists them. */
+export function gatePromptRows() {
+  return jobs.flatMap((job) => {
+    const blocked = job.status === "blocked" ? job.blocked : null;
+    const task = [...job.tasks].reverse().find((t) => t.status === "review");
+    return blocked && isGatePromptKind(blocked.kind) && task
+      ? [{ jobId: job.id, jobTitle: job.title, task: structuredClone(task), blocked: structuredClone(blocked) }]
+      : [];
+  });
+}
 
 /** Changes one mock job and returns it (the Review tab's mock uses this to open and merge the PR). */
 export function patchMockJob(jobId: string, patch: Partial<Job>): Job {

@@ -1,6 +1,6 @@
 // Stand-in for the "Needs you" command in a plain browser (npm run dev): a blocked job, a
 // blocked task and a chat waiting for an approval, matching the mock jobs and chats.
-import { blockedTaskRows } from "../jobs/devMock";
+import { blockedTaskRows, gatePromptRows } from "../jobs/devMock";
 import type { NeedsYouItem, NotifyTarget } from "./api";
 
 const minutesAgo = (n: number) => Math.floor(Date.now() / 1000) - n * 60;
@@ -24,6 +24,18 @@ export const needsYouList = async (): Promise<NeedsYouItem[]> => [
     since: task.blocked?.since ?? minutesAgo(1),
     target: { kind: "task", jobId, taskId: task.id },
     blockKind: task.blocked?.kind ?? null,
+  })),
+  // The review and QA prompts: one row per step, about the task that waits in Review (the core's rows).
+  ...gatePromptRows().map(({ jobId, jobTitle, task, blocked }): NeedsYouItem => ({
+    id: `${blocked.kind === "qaPending" ? "qa" : "review"}:${jobId}:${task.id}`,
+    kind: "blocked",
+    title: `Job '${jobTitle}'`,
+    reason: blocked.reason,
+    since: blocked.since,
+    target: { kind: "task", jobId, taskId: task.id },
+    blockKind: blocked.kind,
+    taskId: task.id,
+    taskTitle: task.title,
   })),
   {
     id: "job:job-045",
