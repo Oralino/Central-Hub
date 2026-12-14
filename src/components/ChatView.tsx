@@ -1899,11 +1899,13 @@ function WaitingTimer({ since, model }: { since: number; model: string }) {
   );
 }
 
-/** A refusal, stop or failure of a reply: these stay in the chat because the owner may need to act. */
+/** A refusal, stop, failure or cost limit notice of a reply: these stay in the chat because the owner may need to act. */
 function NoteLine({ item, toolName }: { item: ReplyNote; toolName: string }) {
   switch (item.kind) {
     case "refused":
       return <ToolLine tool={item.tool} detail={item.detail} refused />;
+    case "notice":
+      return <p className="text-[13px] text-warning">{item.text}</p>;
     case "stopped":
       return (
         <p className="text-[13px] text-text-tertiary">

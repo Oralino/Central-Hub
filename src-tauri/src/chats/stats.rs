@@ -189,6 +189,7 @@ impl SessionParser {
                     input_tokens: n("input_tokens") + n("cache_creation_input_tokens"),
                     output_tokens: n("output_tokens"),
                     cache_read_tokens: n("cache_read_input_tokens"),
+                    cache_write_tokens: n("cache_creation_input_tokens"),
                 };
                 if usage.input_tokens + usage.output_tokens + usage.cache_read_tokens == 0 {
                     return;
@@ -295,6 +296,7 @@ fn add(total: &mut Usage, u: Usage) {
     total.input_tokens += u.input_tokens;
     total.output_tokens += u.output_tokens;
     total.cache_read_tokens += u.cache_read_tokens;
+    total.cache_write_tokens += u.cache_write_tokens;
 }
 
 /// The billing word for a tool and source, matching `usage::pricing::billing_for`.
@@ -393,6 +395,7 @@ pub fn combine(
                         input_tokens: e.input_tokens,
                         output_tokens: e.output_tokens,
                         cache_read_tokens: e.cache_read_tokens,
+                        cache_write_tokens: 0,
                     };
                     add(&mut total, u);
                     // A Plain reply reports its usage once, so each event is one turn.
@@ -580,7 +583,8 @@ mod tests {
             Usage {
                 input_tokens: 165,
                 output_tokens: 55,
-                cache_read_tokens: 2200
+                cache_read_tokens: 2200,
+                cache_write_tokens: 50,
             }
         );
         let models: Vec<(&str, bool)> = s
@@ -659,6 +663,7 @@ mod tests {
                         input_tokens: 1_000_000,
                         output_tokens: 0,
                         cache_read_tokens: 0,
+                        cache_write_tokens: 0,
                     },
                     first_in_turn: true,
                 }],
@@ -666,6 +671,7 @@ mod tests {
                     input_tokens: 1_000_000,
                     output_tokens: 0,
                     cache_read_tokens: 0,
+                    cache_write_tokens: 0,
                 },
             })
         };
@@ -723,6 +729,7 @@ mod tests {
             input_tokens: 1_000_000,
             output_tokens: 0,
             cache_read_tokens: 0,
+            cache_write_tokens: 0,
         };
         let msg = |ms| MessageUsage {
             model: "claude-opus-5-5".into(),

@@ -474,11 +474,26 @@ export const sendChatMessage = (tool: ChatTool, id: string, prompt: string, mode
     // A prompt with "background" leaves a command and a subagent running (T-055).
     ...(prompt.toLowerCase().includes("background") ? [backgroundScript(runId)] : []),
     { kind: "usage", input_tokens: 1200, output_tokens: 340, cache_read_tokens: 9000 },
-    prompt.toLowerCase().includes("quota fail")
-      ? { kind: "failed", error: "Claude Code usage limit reached (429): 5-hour limit exceeded" }
-      : prompt.includes("fail")
-        ? { kind: "failed", error: "Claude Code stopped (exit code 1): No conversation found" }
-        : { kind: "done", response: "" },
+    // A prompt with "cost limit" shows the chat's API cost limit stopping a reply (T-073).
+    ...(prompt.toLowerCase().includes("cost limit")
+      ? [
+          {
+            kind: "notice",
+            text: "Approaching API cost limit ($4.12 of $5.00, 82%). This chat stops at the limit set in Settings > Job limits.",
+          } as ProviderEvent,
+          {
+            kind: "notice",
+            text: "Stopped: API cost limit reached ($5.02 of $5.00). Raise the limit in Settings > Job limits to continue this chat.",
+          } as ProviderEvent,
+        ]
+      : []),
+    prompt.toLowerCase().includes("cost limit")
+      ? { kind: "cancelled" }
+      : prompt.toLowerCase().includes("quota fail")
+        ? { kind: "failed", error: "Claude Code usage limit reached (429): 5-hour limit exceeded" }
+        : prompt.includes("fail")
+          ? { kind: "failed", error: "Claude Code stopped (exit code 1): No conversation found" }
+          : { kind: "done", response: "" },
   ];
   // Claude Code reports what fills the window right after a reply (T-074).
   if (tool === "claudeCode" && script[script.length - 1].kind === "done")

@@ -149,7 +149,7 @@ pub struct StartJobRequest {
 }
 
 /// One unit of work delegated by the orchestrator to a worker in an isolated worktree.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Task {
     pub id: String,
@@ -164,6 +164,9 @@ pub struct Task {
     pub review_note: Option<String>,
     pub merged_commit: Option<String>,
     pub usage: Usage,
+    /// USD this task cost through API keys (T-073); 0 on a plan, quota or local model.
+    #[serde(default)]
+    pub api_cost_usd: f64,
     /// Set while `status` is `Blocked`; old snapshots don't have it.
     #[serde(default)]
     pub blocked: Option<Blocked>,
@@ -183,7 +186,7 @@ pub struct Task {
 }
 
 /// Live state of one worker agent participating in a job.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentState {
     pub id: String,
@@ -193,6 +196,8 @@ pub struct AgentState {
     pub status: AgentStatus,
     pub current_task_id: Option<String>,
     pub usage: Usage,
+    #[serde(default)]
+    pub api_cost_usd: f64,
 }
 
 /// Where a job's pull request stands on GitHub (T-091).
@@ -267,7 +272,7 @@ pub struct CiSummary {
 }
 
 /// Full snapshot of a build job returned by `start_job`, `get_job`, `list_jobs`, and cancel commands.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Job {
     pub id: String,
@@ -281,6 +286,9 @@ pub struct Job {
     pub tasks: Vec<Task>,
     pub agents: Vec<AgentState>,
     pub total_usage: Usage,
+    /// USD the job spent through API keys, live (estimates until a tool reports its cost).
+    #[serde(default)]
+    pub api_cost_usd: f64,
     pub summary: Option<String>,
     pub error: Option<String>,
     pub chat_id: Option<String>,
@@ -314,6 +322,9 @@ pub enum Delivery {
 }
 
 /// Stream of live events emitted as `job-event` to the UI while a job runs.
+// Each event is built, serialised to the UI and dropped at once, so a full `Task` inline costs
+// nothing that boxing it at every emit would save.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum JobEvent {
@@ -368,6 +379,8 @@ pub enum JobEvent {
         usage: Usage,
         #[serde(rename = "jobTotal")]
         job_total: Usage,
+        #[serde(rename = "jobApiCostUsd")]
+        job_api_cost_usd: f64,
     },
     /// The job's pull request or its CI result changed (T-091).
     PrUpdated {

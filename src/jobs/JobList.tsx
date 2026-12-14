@@ -4,7 +4,7 @@
 import { useState } from "react";
 import { Button, Segmented, StatusDot } from "../ui";
 import { formatAge, formatDuration, toTimestampMs } from "../lib/time";
-import { formatUsd, normalizeUsage, type Job } from "./api";
+import { formatUsd, jobCostUsd, type Job } from "./api";
 import { blockedReason, bucketTasks, isJobActive, jobSpan, jobStatusBadge } from "./display";
 import { TaskStrip } from "./TaskStrip";
 
@@ -68,7 +68,7 @@ function JobListItem({ job, selected, onSelect }: { job: Job; selected: boolean;
   const tasks = bucketTasks(job.tasks);
   const badge = jobStatusBadge(job.status);
   const { startMs, endMs } = jobSpan(job);
-  const cost = normalizeUsage(job.totalUsage).apiCostUsd;
+  const cost = jobCostUsd(job);
   const progress = `${tasks.done.length} of ${job.tasks.length}`;
   const waiting = blockedReason(job);
   const detail = [

@@ -369,6 +369,7 @@ impl ChatCompletionsParser {
                     .as_u64()
                     .or_else(|| u["input_tokens_details"]["cached_tokens"].as_u64())
                     .unwrap_or(0),
+                cache_write_tokens: 0,
             };
             self.usage = Some(usage);
             out.push(ProviderEvent::Usage(usage));
@@ -517,6 +518,7 @@ impl ResponsesParser {
                     cache_read_tokens: u["input_tokens_details"]["cached_tokens"]
                         .as_u64()
                         .unwrap_or(0),
+                    cache_write_tokens: 0,
                 };
                 if self.response.is_empty() {
                     self.response = extract_responses_text(resp);
@@ -936,6 +938,7 @@ impl CodexParser {
                     input_tokens: u["input_tokens"].as_u64().unwrap_or(0),
                     output_tokens: u["output_tokens"].as_u64().unwrap_or(0),
                     cache_read_tokens: u["cached_input_tokens"].as_u64().unwrap_or(0),
+                    cache_write_tokens: 0,
                 };
                 self.ended = true;
                 vec![
@@ -1195,6 +1198,7 @@ data: [DONE]
                     input_tokens: 50,
                     output_tokens: 12,
                     cache_read_tokens: 30,
+                    cache_write_tokens: 0,
                 }),
                 ProviderEvent::Done {
                     response: "Hello world".into(),
@@ -1237,6 +1241,7 @@ data: [DONE]
                     input_tokens: 20,
                     output_tokens: 8,
                     cache_read_tokens: 4,
+                    cache_write_tokens: 0,
                 }),
                 ProviderEvent::Done {
                     response: "Ran tests.".into(),
@@ -1285,6 +1290,7 @@ data: [DONE]
                     input_tokens: 100,
                     output_tokens: 20,
                     cache_read_tokens: 40,
+                    cache_write_tokens: 0,
                 }),
                 ProviderEvent::Done {
                     response: "All green.".into(),

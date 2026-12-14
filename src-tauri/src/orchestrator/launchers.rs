@@ -78,6 +78,20 @@ pub fn plan_launch(provider: &str, harness: Option<&str>) -> Result<LaunchPlan, 
     })
 }
 
+/// What is left of the job's cost limit for one more Claude Code worker, as its
+/// `--max-budget-usd` (T-073); `None` without a limit. Claude Code counts only its own run,
+/// so it gets the rest of the job's cap, not the whole cap. Never below a cent: a job at its
+/// limit is stopped by the hub, and a zero budget would read as no budget.
+pub fn remaining_budget(limit: Option<f64>, spent: f64) -> Option<String> {
+    let limit = limit.filter(|l| l.is_finite() && *l > 0.0)?;
+    let spent = if spent.is_finite() {
+        spent.max(0.0)
+    } else {
+        limit
+    };
+    Some(format!("{:.2}", (limit - spent).max(0.01)))
+}
+
 /// The owner's worker settings, read fresh at each launch.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct WorkerSettings {
@@ -167,12 +181,15 @@ impl RealLauncher {
             }
         }
         cmd.args.push("--strict-mcp-config".into());
-        // Real API spend: Claude Code also stops itself at the job's cost limit.
+        // Real API spend: Claude Code also stops itself once it has spent what is left of
+        // the job's cost limit. Only on the saved key: on the owner's sign-in Claude Code
+        // can still find a key in the environment, which the hub's meter catches instead.
         if backend == Backend::AnthropicApi
-            && let Some(limit) = (self.mode)().cost_limit_usd.filter(|l| *l > 0.0)
+            && let Some(budget) =
+                remaining_budget((self.mode)().cost_limit_usd, ctx.job_api_cost_usd)
         {
             cmd.args.push("--max-budget-usd".into());
-            cmd.args.push(format!("{limit}").into());
+            cmd.args.push(budget.into());
         }
         // Worker-only environment (shared with chats, T-034): the owner's Claude Code
         // settings are never touched.
@@ -578,6 +595,19 @@ fn agy_model(model: &str, effort: Option<&str>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_worker_gets_what_is_left_of_the_job_budget() {
+        assert_eq!(remaining_budget(None, 1.0), None);
+        assert_eq!(remaining_budget(Some(0.0), 1.0), None);
+        assert_eq!(remaining_budget(Some(5.0), 0.0).as_deref(), Some("5.00"));
+        assert_eq!(remaining_budget(Some(5.0), 3.254).as_deref(), Some("1.75"));
+        assert_eq!(remaining_budget(Some(5.0), 7.0).as_deref(), Some("0.01"));
+        assert_eq!(
+            remaining_budget(Some(5.0), f64::NAN).as_deref(),
+            Some("0.01")
+        );
+    }
 
     #[test]
     fn launch_plans_follow_provider_and_harness() {

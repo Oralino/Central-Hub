@@ -305,6 +305,7 @@ mod tests {
 
     fn task(id: &str, status: TaskStatus) -> Task {
         Task {
+            api_cost_usd: 0.0,
             id: id.into(),
             title: id.into(),
             description: String::new(),
@@ -328,6 +329,7 @@ mod tests {
 
     fn job(status: JobStatus, tasks: Vec<Task>) -> Job {
         Job {
+            api_cost_usd: 0.0,
             id: "1-1".into(),
             title: "t".into(),
             goal: "g".into(),

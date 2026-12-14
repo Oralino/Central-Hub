@@ -1,6 +1,6 @@
 // The four headline cards above a job: tasks, tokens, API cost against its limit, agents.
 import { Button, StatCard } from "../ui";
-import { formatTokens, formatUsd, normalizeUsage, type Job } from "./api";
+import { formatTokens, formatUsd, jobCostUsd, normalizeUsage, type Job } from "./api";
 import type { TaskBuckets } from "./display";
 
 export interface JobLimitConfig {
@@ -19,7 +19,7 @@ export function JobMetrics({
   limits?: JobLimitConfig;
   onOpenSettings?: () => void;
 }) {
-  const usage = normalizeUsage(job.totalUsage);
+  const usage = { ...normalizeUsage(job.totalUsage), apiCostUsd: jobCostUsd(job) };
   const total = job.tasks.length;
   const activeAgents = job.agents.filter((a) => a.status === "running").length;
   const limit = jobLimit(usage, limits);

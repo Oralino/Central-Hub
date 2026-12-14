@@ -593,6 +593,7 @@ impl OllamaChatParser {
                 input_tokens,
                 output_tokens,
                 cache_read_tokens: 0,
+                cache_write_tokens: 0,
             }));
             self.ended = true;
             out.push(ProviderEvent::Done {
@@ -755,6 +756,7 @@ mod tests {
                     input_tokens: 42,
                     output_tokens: 11,
                     cache_read_tokens: 0,
+                    cache_write_tokens: 0,
                 }),
                 ProviderEvent::Done {
                     response: "Hi there".into(),

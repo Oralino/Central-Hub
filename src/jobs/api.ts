@@ -66,6 +66,8 @@ export interface Task {
   reviewNote: string | null;
   mergedCommit: string | null;
   usage: JobUsage;
+  /** USD this task cost through API keys (T-073). */
+  apiCostUsd?: number;
   /** Set while the task is blocked. */
   blocked?: Blocked | null;
   /** How the task got its agent (T-093). Absent on tasks saved before it. */
@@ -86,6 +88,7 @@ export interface AgentState {
   status: AgentStatus;
   currentTaskId: string | null;
   usage: JobUsage;
+  apiCostUsd?: number;
 }
 
 /** Where a job's pull request stands (T-091). Mirrors `PrState` in orchestrator/model.rs. */
@@ -127,6 +130,8 @@ export interface Job {
   tasks: Task[];
   agents: AgentState[];
   totalUsage: JobUsage;
+  /** USD the job spent through API keys, live (T-073). */
+  apiCostUsd?: number;
   summary: string | null;
   error: string | null;
   chatId?: string | null;
@@ -149,6 +154,9 @@ export type ProviderEvent =
   | { kind: "tool_use"; tool: string; detail: string }
   | { kind: "refused"; tool: string; detail: string }
   | { kind: "usage"; input_tokens: number; output_tokens: number; cache_read_tokens: number }
+  | { kind: "billing"; api_key: boolean }
+  | { kind: "cost"; total_usd: number; session_total: boolean }
+  | { kind: "notice"; text: string }
   | { kind: "done"; response: string }
   | { kind: "failed"; error: string }
   | { kind: "cancelled" };
@@ -199,6 +207,7 @@ export type JobEvent =
       taskId: string | null;
       usage: JobUsage;
       jobTotal: JobUsage;
+      jobApiCostUsd: number;
     }
   | {
       kind: "pr_updated";
@@ -233,10 +242,19 @@ export function describeProviderEvent(ev: ProviderEvent): { text: string; error?
       return { text: `failed: ${ev.error}`, error: true };
     case "cancelled":
       return { text: "cancelled", error: true };
+    case "notice":
+      return { text: ev.text };
     case "usage":
+    case "billing":
+    case "cost":
     case "thinking_delta":
       return null;
   }
+}
+
+/** The job's API-key spend: the live figure the hub keeps (T-073), else what usage carried. */
+export function jobCostUsd(job: Job): number {
+  return job.apiCostUsd ?? normalizeUsage(job.totalUsage).apiCostUsd;
 }
 
 export interface NormalizedUsage {

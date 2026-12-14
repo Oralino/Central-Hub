@@ -71,7 +71,11 @@ impl UsageLedger {
                 );
                 CREATE INDEX IF NOT EXISTS idx_usage_ts ON usage_events(timestamp_ms);
                 CREATE INDEX IF NOT EXISTS idx_usage_job ON usage_events(job_id);
-                CREATE INDEX IF NOT EXISTS idx_usage_chat ON usage_events(chat_id);",
+                CREATE INDEX IF NOT EXISTS idx_usage_chat ON usage_events(chat_id);
+                CREATE TABLE IF NOT EXISTS session_costs (
+                    session_id TEXT PRIMARY KEY,
+                    total_usd REAL NOT NULL
+                );",
             )
             .map_err(|e| format!("init usage schema: {e}"))
     }
@@ -196,6 +200,48 @@ impl UsageLedger {
             by_provider,
             warning: None,
         })
+    }
+
+    /// USD spent by one chat (`ApiBilled` rows tagged with its id), for its cost limit (T-073).
+    pub fn chat_api_cost(&self, chat_id: &str) -> Result<f64, String> {
+        self.conn
+            .query_row(
+                "SELECT COALESCE(SUM(cost_usd), 0.0) FROM usage_events
+                 WHERE chat_id = ?1 AND billing_kind = 'apiBilled'",
+                params![chat_id],
+                |r| r.get::<_, f64>(0),
+            )
+            .map_err(|e| format!("read chat cost: {e}"))
+    }
+
+    /// The last cost total a tool reported for `session_id` (Claude Code's resumed-session
+    /// figure), so the next run on that session records only what it adds (T-073).
+    pub fn session_cost(&self, session_id: &str) -> Result<Option<f64>, String> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT total_usd FROM session_costs WHERE session_id = ?1")
+            .map_err(|e| format!("prepare session cost: {e}"))?;
+        let mut rows = stmt
+            .query(params![session_id])
+            .map_err(|e| format!("read session cost: {e}"))?;
+        match rows.next().map_err(|e| format!("read session cost: {e}"))? {
+            Some(r) => r.get(0).map(Some).map_err(|e| e.to_string()),
+            None => Ok(None),
+        }
+    }
+
+    pub fn set_session_cost(&self, session_id: &str, total_usd: f64) -> Result<(), String> {
+        if !total_usd.is_finite() || total_usd < 0.0 {
+            return Err(format!("refusing invalid session cost {total_usd}"));
+        }
+        self.conn
+            .execute(
+                "INSERT INTO session_costs (session_id, total_usd) VALUES (?1, ?2)
+                 ON CONFLICT(session_id) DO UPDATE SET total_usd = excluded.total_usd",
+                params![session_id, total_usd],
+            )
+            .map(|_| ())
+            .map_err(|e| format!("save session cost: {e}"))
     }
 
     /// Returns aggregated token and API-cost totals for a single job.

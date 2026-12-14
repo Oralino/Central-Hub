@@ -118,7 +118,7 @@ pub fn run_raw_model_orchestrator(
     );
 
     let mut cumulative_usage = Usage::default();
-    let mut last_recorded = Usage::default();
+    let mut meter = orchestrator_meter(ctx);
 
     loop {
         if engine.is_job_terminal(&ctx.job_id) {
@@ -175,12 +175,10 @@ pub fn run_raw_model_orchestrator(
                         None,
                         ProviderEvent::Usage(cumulative_usage),
                     );
-                    engine.record_orchestrator_usage(
+                    engine.observe_orchestrator(
                         &ctx.job_id,
-                        &ctx.provider,
-                        &ctx.model,
-                        cumulative_usage,
-                        &mut last_recorded,
+                        &mut meter,
+                        Some(&ProviderEvent::Usage(cumulative_usage)),
                     );
                 }
                 if let Some(t) = &text
@@ -279,12 +277,10 @@ pub fn run_raw_model_orchestrator(
                         None,
                         ProviderEvent::Usage(cumulative_usage),
                     );
-                    engine.record_orchestrator_usage(
+                    engine.observe_orchestrator(
                         &ctx.job_id,
-                        &ctx.provider,
-                        &ctx.model,
-                        cumulative_usage,
-                        &mut last_recorded,
+                        &mut meter,
+                        Some(&ProviderEvent::Usage(cumulative_usage)),
                     );
                 }
                 if !response.is_empty() {
@@ -317,12 +313,10 @@ pub fn run_raw_model_orchestrator(
                         None,
                         ProviderEvent::Usage(cumulative_usage),
                     );
-                    engine.record_orchestrator_usage(
+                    engine.observe_orchestrator(
                         &ctx.job_id,
-                        &ctx.provider,
-                        &ctx.model,
-                        cumulative_usage,
-                        &mut last_recorded,
+                        &mut meter,
+                        Some(&ProviderEvent::Usage(cumulative_usage)),
                     );
                 }
                 engine.emit_agent_log(
@@ -484,22 +478,14 @@ fn run_mcp_cli_orchestrator(
         }))
     };
 
-    let mut last_recorded = Usage::default();
+    let mut meter = orchestrator_meter(ctx);
     let mut final_response: Option<String> = None;
     let mut final_error: Option<String> = None;
 
     for event in events_rx {
         engine.emit_agent_log(&ctx.job_id, "orchestrator", None, event.clone());
+        engine.observe_orchestrator(&ctx.job_id, &mut meter, Some(&event));
         match event {
-            ProviderEvent::Usage(u) => {
-                engine.record_orchestrator_usage(
-                    &ctx.job_id,
-                    &ctx.provider,
-                    &ctx.model,
-                    u,
-                    &mut last_recorded,
-                );
-            }
             ProviderEvent::Done { response } => {
                 final_response = Some(response);
             }
@@ -510,6 +496,7 @@ fn run_mcp_cli_orchestrator(
         }
     }
 
+    engine.observe_orchestrator(&ctx.job_id, &mut meter, None);
     drop(mcp_server);
     if !ctx.cancel.is_cancelled() && !engine.is_job_terminal(&ctx.job_id) {
         finalize_if_open(
@@ -621,10 +608,17 @@ fn build_job_brief(ctx: &OrchestratorContext, mcp_prefixed: bool) -> String {
     out
 }
 
+/// The orchestrator run's usage meter: billed like a worker on the same provider (T-073).
+fn orchestrator_meter(ctx: &OrchestratorContext) -> crate::usage::RunMeter {
+    use crate::usage::pricing;
+    crate::usage::RunMeter::new(
+        ctx.provider.clone(),
+        ctx.model.clone(),
+        pricing::billing_for(&ctx.provider),
+        pricing::billing_from_tool(&ctx.provider),
+    )
+}
+
 fn add_usage(target: &mut Usage, delta: Usage) {
-    target.input_tokens = target.input_tokens.saturating_add(delta.input_tokens);
-    target.output_tokens = target.output_tokens.saturating_add(delta.output_tokens);
-    target.cache_read_tokens = target
-        .cache_read_tokens
-        .saturating_add(delta.cache_read_tokens);
+    target.add(delta);
 }

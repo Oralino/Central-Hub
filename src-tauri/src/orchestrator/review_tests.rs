@@ -202,6 +202,7 @@ impl Rig {
 
 fn agent(id: &str, role: &str, provider: &str, model: &str) -> AgentState {
     AgentState {
+        api_cost_usd: 0.0,
         id: id.into(),
         role: role.into(),
         provider: provider.into(),

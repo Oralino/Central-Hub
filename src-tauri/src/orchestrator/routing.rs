@@ -786,6 +786,7 @@ impl OrchestratorState {
                     .workers
                     .iter()
                     .map(|w| AgentState {
+                        api_cost_usd: 0.0,
                         id: w.id.clone(),
                         role: w.role.clone(),
                         provider: w.provider.clone(),

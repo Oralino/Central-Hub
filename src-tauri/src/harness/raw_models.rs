@@ -97,6 +97,7 @@ fn usage_from(
         input_tokens: get(input),
         output_tokens: get(output),
         cache_read_tokens: cache_read.map(get).unwrap_or(0),
+        cache_write_tokens: 0,
     })
 }
 
@@ -952,7 +953,8 @@ mod tests {
                     Some(Usage {
                         input_tokens: 10,
                         output_tokens: 5,
-                        cache_read_tokens: 3
+                        cache_read_tokens: 3,
+                        cache_write_tokens: 0,
                     })
                 );
             }
@@ -1067,7 +1069,8 @@ mod tests {
                     Some(Usage {
                         input_tokens: 7,
                         output_tokens: 2,
-                        cache_read_tokens: 0
+                        cache_read_tokens: 0,
+                        cache_write_tokens: 0,
                     })
                 );
             }

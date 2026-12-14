@@ -29,7 +29,7 @@ use crate::harness::cancel::CancelToken;
 use crate::providers::mock::MockProvider;
 use crate::providers::{Provider, ProviderEvent, RunningTask, TaskRequest, Usage};
 use crate::store::RoleKind;
-use crate::usage::LimitStatus;
+use crate::usage::{LimitStatus, MeterDelta, RunMeter, pricing};
 use crate::workspace::{DEFAULT_MAX_DIFF_BYTES, JobWorkspace, MergeOutcome};
 
 /// Event callback used to stream `JobEvent`s to the Tauri frontend or test collectors.
@@ -59,6 +59,9 @@ pub struct WorkerContext {
     pub mcp_config_path: Option<PathBuf>,
     /// Per-worker cancellation token linked to the parent job's cancellation token.
     pub cancel: CancelToken,
+    /// What the job has spent through API keys when this worker starts, so a Claude Code
+    /// worker gets only the rest of the cost limit as its own budget (T-073).
+    pub job_api_cost_usd: f64,
 }
 
 /// Launches one worker run and returns its streaming `RunningTask`.
@@ -297,13 +300,14 @@ fn job_updated(job: &Job) -> JobEvent {
     }
 }
 
-/// One usage delta from a worker, handed to the `UsageHook`.
+/// One step of a worker's or the orchestrator's usage, handed to the `UsageHook`.
 pub struct WorkerUsage<'a> {
     pub job_id: &'a str,
     pub agent_id: &'a str,
-    pub provider: &'a str,
-    pub model: &'a str,
-    pub delta: Usage,
+    pub delta: &'a MeterDelta,
+    /// The job's live API cost after this step, every running worker's estimate included,
+    /// so parallel workers are checked against the cap together.
+    pub job_api_cost_usd: f64,
 }
 
 /// Records worker usage and reports where the job stands against its limits: `Exceeded`
@@ -587,6 +591,7 @@ impl OrchestratorState {
                 status: AgentStatus::Idle,
                 current_task_id: None,
                 usage: Usage::default(),
+                api_cost_usd: 0.0,
             })
             .collect();
 
@@ -602,6 +607,7 @@ impl OrchestratorState {
             tasks: Vec::new(),
             agents,
             total_usage: Usage::default(),
+            api_cost_usd: 0.0,
             summary: None,
             error: None,
             chat_id: request.chat_id,
@@ -998,30 +1004,38 @@ impl OrchestratorState {
         }
     }
 
-    pub fn record_orchestrator_usage(
+    /// Feeds one orchestrator event to its run's `meter` (T-073), adds what it counted to the
+    /// job's totals and records it through the usage hook. Called by the drivers for every
+    /// event of the orchestrator's run, and with `None` once its stream ends.
+    pub fn observe_orchestrator(
         &self,
         job_id: &str,
-        provider: &str,
-        model: &str,
-        total: Usage,
-        last: &mut Usage,
+        meter: &mut RunMeter,
+        event: Option<&ProviderEvent>,
     ) {
+        let delta = match event {
+            Some(e) => meter.observe(e),
+            None => meter.finish(),
+        };
+        let Some(delta) = delta else {
+            return;
+        };
         let Ok(handle) = self.get_handle(job_id) else {
             return;
         };
-        let delta = usage_delta(*last, total);
-        *last = total;
-        let job_total = {
+        let (job_total, job_cost) = {
             let mut job = handle.job.lock().unwrap_or_else(|e| e.into_inner());
-            add_usage(&mut job.total_usage, delta);
-            job.total_usage
+            add_usage(&mut job.total_usage, delta.tokens);
+            job.api_cost_usd = (job.api_cost_usd + delta.cost_change).max(0.0);
+            (job.total_usage, job.api_cost_usd)
         };
         handle.emit(JobEvent::UsageUpdated {
             job_id: job_id.to_string(),
             agent_id: "orchestrator".into(),
             task_id: None,
-            usage: total,
+            usage: meter.seen(),
             job_total,
+            job_api_cost_usd: job_cost,
         });
         let usage_hook = self
             .inner
@@ -1034,30 +1048,26 @@ impl OrchestratorState {
             usage_hook.as_ref(),
             job_id,
             "orchestrator",
-            provider,
-            model,
-            delta,
+            &delta,
+            job_cost,
         );
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn apply_usage_hook(
         &self,
         handle: &Arc<JobHandle>,
         usage_hook: Option<&UsageHook>,
         job_id: &str,
         agent_id: &str,
-        provider: &str,
-        model: &str,
-        delta: Usage,
+        delta: &MeterDelta,
+        job_api_cost_usd: f64,
     ) {
         let status = usage_hook.map(|hook| {
             hook(&WorkerUsage {
                 job_id,
                 agent_id,
-                provider,
-                model,
                 delta,
+                job_api_cost_usd,
             })
         });
         if let Some(LimitStatus::NearLimit { reason, .. }) = &status
@@ -1172,6 +1182,7 @@ impl OrchestratorState {
                 review_note: None,
                 merged_commit: None,
                 usage: Usage::default(),
+                api_cost_usd: 0.0,
                 blocked: None,
                 routed_by: Some(route.info),
                 held: false,
@@ -1303,6 +1314,11 @@ impl OrchestratorState {
             worktree_path: worktree.path.clone(),
             mcp_config_path: mcp_guard.path().map(PathBuf::from),
             cancel: agent_cancel.clone(),
+            job_api_cost_usd: handle
+                .job
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .api_cost_usd,
         };
 
         let running = launcher.launch(ctx).map_err(|e| fail(e, true))?;
@@ -1365,8 +1381,34 @@ impl OrchestratorState {
 
         thread::spawn(move || {
             let mcp_guard = mcp_guard;
-            let mut last_usage = Usage::default();
+            let mut meter = RunMeter::new(
+                thread_provider.clone(),
+                thread_model.clone(),
+                pricing::billing_for(&thread_provider),
+                pricing::billing_from_tool(&thread_provider),
+            );
             let mut final_outcome: Option<WorkerOutcome> = None;
+            // Adds one meter step to the task, agent and job, and records it.
+            let count = |meter: &RunMeter, delta: MeterDelta| {
+                let (job_total, job_cost) =
+                    apply_usage_delta(&thread_handle, &thread_agent_id, &thread_task_id, &delta);
+                thread_handle.emit(JobEvent::UsageUpdated {
+                    job_id: thread_job_id.clone(),
+                    agent_id: thread_agent_id.clone(),
+                    task_id: Some(thread_task_id.clone()),
+                    usage: meter.seen(),
+                    job_total,
+                    job_api_cost_usd: job_cost,
+                });
+                engine.apply_usage_hook(
+                    &thread_handle,
+                    usage_hook.as_ref(),
+                    &thread_job_id,
+                    &thread_agent_id,
+                    &delta,
+                    job_cost,
+                );
+            };
 
             for event in events_rx {
                 thread_handle.emit(JobEvent::AgentLog {
@@ -1376,33 +1418,10 @@ impl OrchestratorState {
                     event: event.clone(),
                 });
 
+                if let Some(delta) = meter.observe(&event) {
+                    count(&meter, delta);
+                }
                 match event {
-                    ProviderEvent::Usage(u) => {
-                        let delta = usage_delta(last_usage, u);
-                        last_usage = u;
-                        let job_total = apply_usage_delta(
-                            &thread_handle,
-                            &thread_agent_id,
-                            &thread_task_id,
-                            delta,
-                        );
-                        thread_handle.emit(JobEvent::UsageUpdated {
-                            job_id: thread_job_id.clone(),
-                            agent_id: thread_agent_id.clone(),
-                            task_id: Some(thread_task_id.clone()),
-                            usage: u,
-                            job_total,
-                        });
-                        engine.apply_usage_hook(
-                            &thread_handle,
-                            usage_hook.as_ref(),
-                            &thread_job_id,
-                            &thread_agent_id,
-                            &thread_provider,
-                            &thread_model,
-                            delta,
-                        );
-                    }
                     ProviderEvent::Done { response } => {
                         final_outcome = Some(WorkerOutcome::Done(response));
                     }
@@ -1416,6 +1435,10 @@ impl OrchestratorState {
                 }
             }
 
+            // A cost the worker never reported (stopped, crashed) is recorded as estimated.
+            if let Some(delta) = meter.finish() {
+                count(&meter, delta);
+            }
             // The processes are gone: nothing is left to hold (T-094).
             thread_handle
                 .task_procs
@@ -1566,6 +1589,7 @@ impl OrchestratorState {
             "tasks": job.tasks,
             "agents": job.agents,
             "totalUsage": job.total_usage,
+            "apiCostUsd": job.api_cost_usd,
         }))
     }
 
@@ -2228,34 +2252,31 @@ fn mark_task_failed(
     }
 }
 
-fn usage_delta(prev: Usage, next: Usage) -> Usage {
-    Usage {
-        input_tokens: next.input_tokens.saturating_sub(prev.input_tokens),
-        output_tokens: next.output_tokens.saturating_sub(prev.output_tokens),
-        cache_read_tokens: next
-            .cache_read_tokens
-            .saturating_sub(prev.cache_read_tokens),
-    }
-}
-
 fn add_usage(target: &mut Usage, delta: Usage) {
-    target.input_tokens = target.input_tokens.saturating_add(delta.input_tokens);
-    target.output_tokens = target.output_tokens.saturating_add(delta.output_tokens);
-    target.cache_read_tokens = target
-        .cache_read_tokens
-        .saturating_add(delta.cache_read_tokens);
+    target.add(delta);
 }
 
-fn apply_usage_delta(handle: &JobHandle, agent_id: &str, task_id: &str, delta: Usage) -> Usage {
+/// Adds one meter step to the task, its agent and the job; returns the job's new token and
+/// API-cost totals.
+fn apply_usage_delta(
+    handle: &JobHandle,
+    agent_id: &str,
+    task_id: &str,
+    delta: &MeterDelta,
+) -> (Usage, f64) {
     let mut job = handle.job.lock().unwrap_or_else(|e| e.into_inner());
+    let change = delta.cost_change;
     if let Some(task) = job.tasks.iter_mut().find(|t| t.id == task_id) {
-        add_usage(&mut task.usage, delta);
+        add_usage(&mut task.usage, delta.tokens);
+        task.api_cost_usd = (task.api_cost_usd + change).max(0.0);
     }
     if let Some(agent) = job.agents.iter_mut().find(|a| a.id == agent_id) {
-        add_usage(&mut agent.usage, delta);
+        add_usage(&mut agent.usage, delta.tokens);
+        agent.api_cost_usd = (agent.api_cost_usd + change).max(0.0);
     }
-    add_usage(&mut job.total_usage, delta);
-    job.total_usage
+    add_usage(&mut job.total_usage, delta.tokens);
+    job.api_cost_usd = (job.api_cost_usd + change).max(0.0);
+    (job.total_usage, job.api_cost_usd)
 }
 
 fn wait_for_no_active_agents(handle: &JobHandle, timeout: Duration) {

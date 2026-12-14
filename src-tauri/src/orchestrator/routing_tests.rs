@@ -50,6 +50,7 @@ fn agents_of(specs: &[WorkerSpec]) -> Vec<AgentState> {
     specs
         .iter()
         .map(|w| AgentState {
+            api_cost_usd: 0.0,
             id: w.id.clone(),
             role: w.role.clone(),
             provider: w.provider.clone(),
@@ -722,6 +723,7 @@ fn routing_settings_roundtrip_and_apply_defaults() {
 #[test]
 fn old_task_snapshots_load_without_routed_by() {
     let task = Task {
+        api_cost_usd: 0.0,
         id: "task-1".into(),
         title: "t".into(),
         description: "d".into(),

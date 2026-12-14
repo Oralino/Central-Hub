@@ -28,6 +28,7 @@ fn ledger_keeps_plan_and_api_cost_strictly_apart() {
             input_tokens: 1_200,
             output_tokens: 300,
             cache_read_tokens: 500,
+            cache_write_tokens: 0,
         },
         Some(99.99),
     )
@@ -45,6 +46,7 @@ fn ledger_keeps_plan_and_api_cost_strictly_apart() {
             input_tokens: 23_000,
             output_tokens: 1_000,
             cache_read_tokens: 0,
+            cache_write_tokens: 0,
         },
         None,
     )
@@ -62,6 +64,7 @@ fn ledger_keeps_plan_and_api_cost_strictly_apart() {
             input_tokens: 4_000,
             output_tokens: 500,
             cache_read_tokens: 0,
+            cache_write_tokens: 0,
         },
         None,
     )
@@ -79,6 +82,7 @@ fn ledger_keeps_plan_and_api_cost_strictly_apart() {
             input_tokens: 2_000,
             output_tokens: 800,
             cache_read_tokens: 100,
+            cache_write_tokens: 0,
         },
         Some(0.042),
     )
@@ -142,6 +146,7 @@ fn period_filtering_today_week_month_all() {
                     input_tokens: tokens,
                     output_tokens: 0,
                     cache_read_tokens: 0,
+                    cache_write_tokens: 0,
                 },
                 Some(cost),
             ))
@@ -182,6 +187,7 @@ fn chat_totals_aggregate_per_chat() {
             input_tokens: 500,
             output_tokens: 150,
             cache_read_tokens: 200,
+            cache_write_tokens: 0,
         },
         None,
     )
@@ -195,6 +201,7 @@ fn chat_totals_aggregate_per_chat() {
             input_tokens: 300,
             output_tokens: 50,
             cache_read_tokens: 100,
+            cache_write_tokens: 0,
         },
         None,
     )
@@ -208,6 +215,7 @@ fn chat_totals_aggregate_per_chat() {
             input_tokens: 999,
             output_tokens: 999,
             cache_read_tokens: 0,
+            cache_write_tokens: 0,
         },
         None,
     )
@@ -382,22 +390,26 @@ fn job_usage_is_recorded_with_cost_only_for_api_workers_and_limits_stop_it() {
     );
     let delta = Usage {
         input_tokens: 1_000_000,
-        output_tokens: 0,
-        cache_read_tokens: 0,
+        ..Usage::default()
     };
-    let report = |provider, agent| super::JobUsageReport {
-        job_id: "job-1",
-        agent_id: agent,
-        provider,
-        model: "claude-opus-5-5",
-        delta,
+    // One step of a run on `provider`, as its meter reports it.
+    let report = |provider: &str| {
+        let mut meter = super::RunMeter::new(
+            provider,
+            "claude-opus-5-5",
+            super::pricing::billing_for(provider),
+            false,
+        );
+        meter
+            .observe(&crate::providers::ProviderEvent::Usage(delta))
+            .unwrap()
     };
     let none = super::LimitConfig {
         max_tokens: None,
         max_cost_usd: None,
     };
     assert!(matches!(
-        super::record_job_usage(&state, &none, &report("claudeCode", "a")),
+        super::record_job_usage(&state, &none, "job-1", "a", &report("claudeCode"), 0.0),
         LimitStatus::Ok
     ));
     let totals = state.job_totals("job-1").unwrap();
@@ -410,7 +422,7 @@ fn job_usage_is_recorded_with_cost_only_for_api_workers_and_limits_stop_it() {
         max_tokens: None,
         max_cost_usd: Some(3.0),
     };
-    let stop = super::record_job_usage(&state, &cap, &report("anthropicApi", "b"));
+    let stop = super::record_job_usage(&state, &cap, "job-1", "b", &report("anthropicApi"), 0.0);
     assert!(
         matches!(stop, LimitStatus::Exceeded { .. }),
         "$4 of Opus 5.5 input passes a $3 cap"
@@ -539,6 +551,7 @@ fn record_tokens(ledger: &UsageLedger, at_ms: u64, input: u64, output: u64) {
                 input_tokens: input,
                 output_tokens: output,
                 cache_read_tokens: 7,
+                cache_write_tokens: 0,
             },
             None,
         ))
@@ -621,12 +634,51 @@ fn today_starts_at_local_midnight_when_the_ui_sends_it() {
 }
 
 #[test]
+fn parallel_workers_are_checked_against_the_cap_together() {
+    let dir = tempdir().unwrap();
+    let state = super::UsageState::new(
+        Roots::new(dir.path().to_path_buf()),
+        dir.path().to_path_buf(),
+    );
+    // A Claude Code worker on the key: its estimate is pending, the ledger holds no cost yet.
+    let mut meter = super::RunMeter::new(
+        "claudeCode",
+        "claude-opus-5-5",
+        BillingKind::ApiBilled,
+        true,
+    );
+    meter.observe(&crate::providers::ProviderEvent::Billing { api_key: true });
+    let delta = meter
+        .observe(&crate::providers::ProviderEvent::Usage(Usage {
+            input_tokens: 225_000,
+            ..Usage::default()
+        }))
+        .unwrap();
+    assert!((delta.pending_usd - 0.9).abs() < 1e-9);
+    let cap = super::LimitConfig {
+        max_tokens: None,
+        max_cost_usd: Some(1.0),
+    };
+    // Alone, $0.90 of $1.00 only warns.
+    assert!(matches!(
+        super::record_job_usage(&state, &cap, "job-p", "w1", &delta, 0.9),
+        LimitStatus::NearLimit { .. }
+    ));
+    // Four such workers at once put the live job cost at $3.60: the cap trips.
+    assert!(matches!(
+        super::record_job_usage(&state, &cap, "job-p", "w4", &delta, 3.6),
+        LimitStatus::Exceeded { .. }
+    ));
+}
+
+#[test]
 fn chat_events_return_one_chats_rows_in_order() {
     let ledger = UsageLedger::open_in_memory().unwrap();
     let usage = Usage {
         input_tokens: 100,
         output_tokens: 10,
         cache_read_tokens: 0,
+        cache_write_tokens: 0,
     };
     let row = |ms: u64, chat: Option<&str>, billing: BillingKind, cost: Option<f64>| {
         let mut e = UsageEntry::from_provider_usage(

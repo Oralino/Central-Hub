@@ -439,11 +439,7 @@ pub fn run_tool_loop(
 }
 
 fn add_usage(acc: &mut Usage, delta: Usage) {
-    acc.input_tokens = acc.input_tokens.saturating_add(delta.input_tokens);
-    acc.output_tokens = acc.output_tokens.saturating_add(delta.output_tokens);
-    acc.cache_read_tokens = acc
-        .cache_read_tokens
-        .saturating_add(delta.cache_read_tokens);
+    acc.add(delta);
 }
 
 #[cfg(test)]
@@ -515,6 +511,7 @@ mod tests {
                     input_tokens: 100,
                     output_tokens: 40,
                     cache_read_tokens: 0,
+                    cache_write_tokens: 0,
                 }),
                 provider_content: None,
             },
@@ -524,6 +521,7 @@ mod tests {
                     input_tokens: 50,
                     output_tokens: 20,
                     cache_read_tokens: 10,
+                    cache_write_tokens: 0,
                 }),
             },
         ]);

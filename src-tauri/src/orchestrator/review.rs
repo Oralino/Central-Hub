@@ -615,6 +615,9 @@ pub struct ReviewRequest {
     pub prompt: String,
     pub launcher: Arc<dyn WorkerLauncher>,
     pub cancel: CancelToken,
+    /// USD the job has spent through API keys so far, so the reviewer gets only what is left
+    /// of the cost limit as its own budget (T-073).
+    pub job_api_cost_usd: f64,
 }
 
 /// Runs one review and returns its parsed answer. Injectable like the worker launchers; the
@@ -642,6 +645,7 @@ impl Reviewer for LauncherReviewer {
             worktree_path: request.dir.clone(),
             mcp_config_path: None,
             cancel: request.cancel.clone(),
+            job_api_cost_usd: request.job_api_cost_usd,
         })?;
         let (events, cancel_run) = running.into_parts();
         request.cancel.register(cancel_run);
@@ -1418,6 +1422,7 @@ impl OrchestratorState {
             prompt: review_prompt(&job, plan, &previous),
             launcher,
             cancel: cancel.clone(),
+            job_api_cost_usd: job.api_cost_usd,
         };
         // The watchdog sleeps on a channel; dropping `done` ends it as soon as the round does.
         let (done, wake) = mpsc::channel::<()>();

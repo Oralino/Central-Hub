@@ -68,6 +68,7 @@ fn rig() -> Rig {
 
 fn task(id: &str, status: TaskStatus, blocked: Option<Blocked>) -> Task {
     Task {
+        api_cost_usd: 0.0,
         id: id.into(),
         title: format!("Build {id}"),
         description: String::new(),
@@ -91,6 +92,7 @@ fn task(id: &str, status: TaskStatus, blocked: Option<Blocked>) -> Task {
 
 fn job(id: &str, status: JobStatus, tasks: Vec<Task>) -> Job {
     Job {
+        api_cost_usd: 0.0,
         id: id.into(),
         title: "Add login".into(),
         goal: "g".into(),

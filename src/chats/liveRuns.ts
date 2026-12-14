@@ -33,6 +33,7 @@ export type LiveItem =
   | { kind: "refused"; tool: string; detail: string }
   | { kind: "worked"; seconds: number; summary: string; peakMb?: number; at?: number }
   | { kind: "stopped" }
+  | { kind: "notice"; text: string }
   | { kind: "failed"; error: string };
 
 export interface LiveRun {
@@ -181,6 +182,9 @@ function apply(key: string, ev: ProviderEvent) {
         return { ...c, items: [...items, { kind: "refused", tool: ev.tool, detail: ev.detail }] };
       case "tasks":
         return { ...c, tasks: ev.tasks };
+      // A cost limit warning or stop (T-073).
+      case "notice":
+        return { ...c, items: [...items, { kind: "notice", text: ev.text }] };
       case "context_usage":
         return { ...c, contextTick: (c.contextTick ?? 0) + 1 };
       case "usage":

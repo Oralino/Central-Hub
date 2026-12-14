@@ -193,6 +193,7 @@ fn the_draft_comes_from_the_job_and_its_task_summaries() {
 
     let mut job = rig.job();
     let task = |id: &str, title: &str, status, summary: Option<&str>| Task {
+        api_cost_usd: 0.0,
         id: id.into(),
         title: title.into(),
         description: String::new(),

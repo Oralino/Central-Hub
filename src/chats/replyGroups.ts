@@ -17,7 +17,7 @@ export interface Worked {
 }
 
 /** Live items that stay visible in the chat after the answer: refusals, stops and failures. */
-export type ReplyNote = Extract<LiveItem, { kind: "refused" | "stopped" | "failed" }>;
+export type ReplyNote = Extract<LiveItem, { kind: "refused" | "stopped" | "failed" | "notice" }>;
 
 export type Block =
   | { kind: "user"; key: string; text: string }
@@ -114,6 +114,7 @@ export function groupReplies(messages: readonly Message[], items: readonly LiveI
       case "refused":
       case "stopped":
       case "failed":
+      case "notice": // a cost limit warning or stop (T-073)
         cur().notes.push(it);
         break;
     }

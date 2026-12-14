@@ -173,13 +173,10 @@ pub fn run() {
                 usage::record_job_usage(
                     &handle.state::<usage::UsageState>(),
                     &limits,
-                    &usage::JobUsageReport {
-                        job_id: u.job_id,
-                        agent_id: u.agent_id,
-                        provider: u.provider,
-                        model: u.model,
-                        delta: u.delta,
-                    },
+                    u.job_id,
+                    u.agent_id,
+                    u.delta,
+                    u.job_api_cost_usd,
                 )
             }));
             // A job turning blocked, finished or failed may deserve a toast (T-090).

@@ -265,6 +265,9 @@ export type ProviderEvent =
   | { kind: "tool_use"; tool: string; detail: string }
   | { kind: "refused"; tool: string; detail: string }
   | ({ kind: "usage" } & Usage)
+  | { kind: "billing"; api_key: boolean }
+  | { kind: "cost"; total_usd: number; session_total: boolean }
+  | { kind: "notice"; text: string }
   | { kind: "tasks"; tasks: PlanTask[] }
   // The live background tasks, the whole list each time; may arrive after "done" (T-055).
   | { kind: "background_tasks"; tasks: BackgroundTask[] }
