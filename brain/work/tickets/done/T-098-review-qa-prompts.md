@@ -1,8 +1,8 @@
 # T-098: "Waiting for you" prompts for review and QA
 
 - **Type:** bug
-- **Status:** in progress
-- **Opened:** 2026-12-14 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-14 · **Closed:** 2026-12-14
 - **GitHub Issue:** -
 
 ## Summary
@@ -32,6 +32,8 @@ Branch `feat/T-097-blocked-task-resume` (shared with T-099, one PR), on top of T
 - feat: prompt the owner to run or skip review and QA when a task is ready (backend, 21 new tests).
 - feat: waiting-for-you prompts for review and QA in the job view and Needs you (UI, `GatePrompt` and `GateStepper` in `src/ui/`, specs in COMPONENTS.md).
 - Docs and screenshots: this ticket and `shots/T-098/`.
+
+Merged in PR #90.
 
 ## Verification
 CI's 7 checks run locally (see the build report).

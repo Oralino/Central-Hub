@@ -1,8 +1,8 @@
 # T-106: Collapsible sections in the Extensions tab
 
 - **Type:** feature
-- **Status:** in progress
-- **Opened:** 2026-12-14 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-14 · **Closed:** 2026-12-14
 - **GitHub Issue:** -
 
 ## Summary
@@ -18,6 +18,8 @@ On the All tab, Extensions groups its items under a heading per type (MCP server
 
 ## Changes
 `src/ui/SectionHeader.tsx`, `src/extensions/ExtensionsView.tsx`, `brain/design/COMPONENTS.md`. Branch `feat/T-106-collapsible-extension-sections`.
+
+Merged in PR #100.
 
 ## Verification
 Dev app (`dev:debug`, driven with `cdp.mjs`), dark theme, All tab:

@@ -2,6 +2,11 @@
 
 Closed tickets and releases, newest first. Open work: [TASKS.md](TASKS.md).
 
+- 2026-12-14: [T-106 Collapsible sections in the Extensions tab](tickets/done/T-106-collapsible-extension-sections.md), PR #100
+- 2026-12-14: [T-105 Stop the dev app without killing the release app](tickets/done/T-105-dev-app-stop.md), PR #99
+- 2026-12-14: [T-103 Extensions tab redesign: cards, type tabs and a details drawer](tickets/done/T-103-extensions-redesign.md), PR #97
+- 2026-12-14: [T-099 A blocked task no longer lets the job finish](tickets/done/T-099-blocked-task-resume.md), PR #90
+- 2026-12-14: [T-098 "Waiting for you" prompts for review and QA](tickets/done/T-098-review-qa-prompts.md), PR #90
 - 2026-12-14: [T-102 Usage chip follows the picked model, Claude Code usage loads at launch](tickets/done/T-102-usage-chip-per-provider.md), PR #96
 - 2026-12-14: [T-082 Activity and side panel details](tickets/done/T-082-panel-details.md), folded into the tickets that own each item
 - 2026-12-14: [T-089 Chat upgrade: composer, reading, files, controls, approvals in the chat](tickets/done/T-089-chat-upgrade.md), PR #79 (carries parts 1 to 5)

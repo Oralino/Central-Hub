@@ -1,8 +1,8 @@
 # T-103: Extensions tab redesign: cards, type tabs and a details drawer
 
 - **Type:** change
-- **Status:** in progress
-- **Opened:** 2026-12-14 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-14 · **Closed:** 2026-12-14
 - **GitHub Issue:** -
 
 ## Summary
@@ -17,6 +17,8 @@ The Extensions tab looked dated: two rows of chips, a dense list and a 240 px de
 
 ## Changes
 `src/extensions/ExtensionsView.tsx`, `ExtensionCard.tsx` (new), `ExtensionRow.tsx`, `DetailsPanel.tsx`; `src/ui/Tabs.tsx` (new), `src/ui/index.ts`; `src/styles.css` (drawer slide-in, off with reduced motion); `brain/design/COMPONENTS.md`; the mockup. Branch `feat/T-103-extensions-redesign`. PR: filled in when opened.
+
+Merged in PR #97.
 
 ## Verification
 Dev app with the debug port against the real inventory (103 extensions): cards and groups, the drawer, a switch opening the preview of the real `~/.claude.json` change (cancelled, nothing written), search with highlight and counts, list view. `npm run lint`, `format:check`, `typecheck`, `build` pass. `code-reviewer` and `qa-checker` ran on the commit; fixed from the review: arrow keys move focus along the grouped order (Enter or a click opens the drawer; the first version opened it on every arrow and the drawer then took focus, caught in testing), no click-away layer (it swallowed the first click on the header), `/` and Esc ignored behind dialogs and menus, a card switch no longer opens the drawer, switch labels no longer repeat the state, focus moves into the drawer and back to the card on close, tab panel semantics on the list. Each fix was then tested in the dev app with real key presses and clicks over the debug port: arrows across the MCP / Plugins boundary, first click on search with the drawer open, Esc with a row menu open (menu closes first, then the drawer), focus into and back out of the drawer, and the accessible names and states of the switch, card button, tab, tab panel and drawer. Not checked: light theme, narrow window, screenshots for the PR (owner to attach).

@@ -1,8 +1,8 @@
 # T-105: Stop the dev app without killing the release app
 
 - **Type:** bug
-- **Status:** in progress
-- **Opened:** 2026-12-14 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-14 · **Closed:** 2026-12-14
 - **GitHub Issue:** -
 
 ## Summary
@@ -19,6 +19,8 @@ No supported way to stop the dev app from outside its terminal, so a kill by ima
 
 ## Changes
 `scripts/cdp/dev-debug.mjs`, `scripts/cdp/dev-debug-stop.mjs` (new), `scripts/cdp/README.md`, `package.json`, `CLAUDE.md`. Branch `fix/T-105-dev-app-stop`.
+
+Merged in PR #99.
 
 ## Verification
 Dev app run with `dev:debug` in the background and driven with `cdp.mjs`:
