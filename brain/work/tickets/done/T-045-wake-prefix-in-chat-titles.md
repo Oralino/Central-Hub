@@ -1,8 +1,8 @@
 # T-045: Chat titles can start with a `<wake` system prefix
 
 - **Type:** bug
-- **Status:** in progress
-- **Opened:** 2026-12-11 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-11 · **Closed:** 2026-12-13
 - **GitHub Issue:** -
 
 ## Summary

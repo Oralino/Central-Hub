@@ -1,8 +1,8 @@
 # T-093: Rule-based routing
 
 - **Type:** feature
-- **Status:** in progress
-- **Opened:** 2026-12-13 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-13 · **Closed:** 2026-12-14
 - **GitHub Issue:** -
 
 ## Summary

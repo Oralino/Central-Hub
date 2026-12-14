@@ -1,7 +1,7 @@
 # T-073: Count real API spend everywhere and enforce the cost limit per job and per chat
 
 - **Type:** bug
-- **Status:** in progress
+- **Status:** done
 - **Opened:** 2026-12-13 (first numbered T-073, which another contributor's tickets also use)
 - **GitHub Issue:** -
 

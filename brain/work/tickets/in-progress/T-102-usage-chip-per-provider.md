@@ -19,7 +19,7 @@ The usage chip in the chat box (5h and weekly, T-089) only ever showed Claude Co
 - Rejected: probing on every chat open (spends tokens for no gain).
 
 ## Changes
-`src/chats/quotaHelper.ts`, `src/components/UsageDialButton.tsx`, `src/components/ChatView.tsx`, `src/usage/api.ts`, `src-tauri/src/usage/quota.rs`, `src-tauri/src/lib.rs`. Branch `fix/T-102-usage-chip-per-provider`. PR: filled in when opened.
+`src/chats/quotaHelper.ts`, `src/components/UsageDialButton.tsx`, `src/components/ChatView.tsx`, `src/usage/api.ts`, `src-tauri/src/usage/quota.rs`, `src-tauri/src/lib.rs`. Branch `fix/T-102-usage-chip-per-provider`. PR #96. Also in this branch: 17 finished tickets (merged PRs) moved to `done/`, with `TASKS.md` and `DONE.md` updated.
 
 ## Verification
 Dev app with the debug port: Gemini model shows "Gemini usage", Antigravity Claude shows "Claude / GPT usage", an Ollama model shows no chip, and the Claude Code reading is there right after launch. Owner confirmed the chip. `npm run lint`, `typecheck`, `format:check`; `cargo fmt --check`, `clippy -D warnings`, `cargo test usage`.

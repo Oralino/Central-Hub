@@ -1,8 +1,8 @@
 # T-070: Design artifacts: images and SVG, design system, design canvas (phase 4)
 
 - **Type:** feature
-- **Status:** in progress
-- **Opened:** 2026-12-12 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-12 · **Closed:** 2026-12-14
 - **GitHub Issue:** -
 
 ## Summary
