@@ -493,10 +493,12 @@ fn spawn_watchdog(watch: Arc<Watch>, job: Arc<Job>, control: Option<Arc<Control>
                 job.terminate();
                 return;
             }
-            if watch
-                .hold
-                .as_ref()
-                .is_some_and(|h| h.load(Ordering::SeqCst) > 0)
+            // A run the owner holds (T-094) prints nothing because it cannot run, not because it is stuck.
+            if job.is_suspended()
+                || watch
+                    .hold
+                    .as_ref()
+                    .is_some_and(|h| h.load(Ordering::SeqCst) > 0)
             {
                 // Waiting on the owner counts as activity: the idle clock starts again after.
                 *watch.last_output.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
@@ -805,6 +807,7 @@ mod win {
     use std::io;
     use std::os::windows::io::AsRawHandle;
     use std::process::Child;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{
@@ -817,13 +820,14 @@ mod win {
         SetInformationJobObject, TerminateJobObject,
     };
     use windows_sys::Win32::System::Threading::{
-        OpenProcess, OpenThread, PROCESS_SET_QUOTA, PROCESS_TERMINATE, ResumeThread,
+        OpenProcess, OpenThread, PROCESS_SET_QUOTA, PROCESS_TERMINATE, ResumeThread, SuspendThread,
         THREAD_SUSPEND_RESUME,
     };
 
     /// A Windows Job Object with kill-on-close: closing the last handle kills every
-    /// process in it, including when the hub itself dies.
-    pub struct Job(HANDLE);
+    /// process in it, including when the hub itself dies. The flag says the owner holds it
+    /// (`suspend`, T-094).
+    pub struct Job(HANDLE, AtomicBool);
 
     // The handle is a kernel object id; the Win32 calls used on it are thread-safe.
     unsafe impl Send for Job {}
@@ -836,7 +840,7 @@ mod win {
             if handle.is_null() {
                 return Err(io::Error::last_os_error());
             }
-            let job = Job(handle);
+            let job = Job(handle, AtomicBool::new(false));
             // SAFETY: a zeroed limit struct is valid; only the kill-on-close flag is set.
             let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
             info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
@@ -890,6 +894,39 @@ mod win {
             unsafe { TerminateJobObject(self.0, 1) };
         }
 
+        /// Holds every process in the job: all their threads stop until `resume_all`. The run
+        /// stays alive, and `terminate` still ends it. Does nothing when already held (T-094).
+        pub fn suspend(&self) -> io::Result<()> {
+            if self.1.swap(true, Ordering::SeqCst) {
+                return Ok(());
+            }
+            // SAFETY: the handle is a valid thread handle for the call.
+            let done = for_threads(&self.pids(), |t| unsafe {
+                SuspendThread(t);
+            });
+            if let Err(e) = done {
+                self.1.store(false, Ordering::SeqCst);
+                return Err(e);
+            }
+            Ok(())
+        }
+
+        /// Lets a held job run again. Does nothing when it is not held (T-094).
+        pub fn resume_all(&self) -> io::Result<()> {
+            if !self.1.swap(false, Ordering::SeqCst) {
+                return Ok(());
+            }
+            // SAFETY: the handle is a valid thread handle for the call.
+            for_threads(&self.pids(), |t| unsafe {
+                ResumeThread(t);
+            })
+        }
+
+        /// True while `suspend` holds the job.
+        pub fn is_suspended(&self) -> bool {
+            self.1.load(Ordering::SeqCst)
+        }
+
         /// The ids of the processes in the job now (T-063: their RAM). Read-only; empty when
         /// the list can't be read.
         pub fn pids(&self) -> Vec<u32> {
@@ -933,6 +970,36 @@ mod win {
             // SAFETY: closed exactly once; kill-on-close ends anything still running.
             unsafe { CloseHandle(self.0) };
         }
+    }
+
+    /// Runs `op` on an open handle of every thread that belongs to one of `pids`.
+    fn for_threads(pids: &[u32], op: impl Fn(HANDLE)) -> io::Result<()> {
+        // SAFETY: plain snapshot call; the handle is closed below.
+        let snap = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) };
+        if snap == INVALID_HANDLE_VALUE {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: a zeroed THREADENTRY32 with dwSize set is what Thread32First expects.
+        let mut entry: THREADENTRY32 = unsafe { std::mem::zeroed() };
+        entry.dwSize = size_of::<THREADENTRY32>() as u32;
+        // SAFETY: `snap` is a valid snapshot and `entry` is initialised as required.
+        let mut more = unsafe { Thread32First(snap, &mut entry) } != 0;
+        while more {
+            if pids.contains(&entry.th32OwnerProcessID) {
+                // SAFETY: OpenThread returns null on failure, checked before use.
+                let thread = unsafe { OpenThread(THREAD_SUSPEND_RESUME, 0, entry.th32ThreadID) };
+                if !thread.is_null() {
+                    op(thread);
+                    // SAFETY: valid thread handle, closed once.
+                    unsafe { CloseHandle(thread) };
+                }
+            }
+            // SAFETY: same snapshot and entry as above.
+            more = unsafe { Thread32Next(snap, &mut entry) } != 0;
+        }
+        // SAFETY: closed exactly once.
+        unsafe { CloseHandle(snap) };
+        Ok(())
     }
 
     /// Resumes the threads of a process started with CREATE_SUSPENDED. `std` doesn't
@@ -985,10 +1052,23 @@ mod other {
     use std::io;
     use std::process::Child;
 
-    pub struct Job;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    pub struct Job(AtomicBool);
     impl Job {
         pub fn new() -> io::Result<Self> {
-            Ok(Job)
+            Ok(Job(AtomicBool::new(false)))
+        }
+        pub fn suspend(&self) -> io::Result<()> {
+            self.0.store(true, Ordering::SeqCst);
+            Ok(())
+        }
+        pub fn resume_all(&self) -> io::Result<()> {
+            self.0.store(false, Ordering::SeqCst);
+            Ok(())
+        }
+        pub fn is_suspended(&self) -> bool {
+            self.0.load(Ordering::SeqCst)
         }
         pub fn assign(&self, _child: &Child) -> io::Result<()> {
             Ok(())
@@ -1143,6 +1223,62 @@ mod tests {
         rx.recv_timeout(Duration::from_secs(5))
             .expect("pipe still open: a process survived the job");
         let _ = child.wait();
+    }
+
+    #[test]
+    fn a_suspended_job_stops_running_until_it_is_resumed() {
+        // ping prints a line a second; the lines counted stop while the job is held.
+        let p = ping();
+        let (job, mut child) = spawn_in_job(&cmd(&[&p, "-n", "30", "127.0.0.1"])).unwrap();
+        let out = child.stdout.take().unwrap();
+        let lines = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = Arc::clone(&lines);
+        thread::spawn(move || {
+            for line in BufReader::new(out).lines() {
+                if line.is_err() {
+                    break;
+                }
+                counter.fetch_add(1, Ordering::SeqCst);
+            }
+        });
+        let count = || lines.load(Ordering::SeqCst);
+        let wait_for = |what: &str, ok: &dyn Fn() -> bool| {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while !ok() {
+                assert!(Instant::now() < deadline, "timed out waiting for {what}");
+                thread::sleep(Duration::from_millis(50));
+            }
+        };
+        wait_for("the first lines", &|| count() >= 2);
+
+        job.suspend().unwrap();
+        assert!(job.is_suspended());
+        job.suspend().unwrap(); // holding twice changes nothing
+        thread::sleep(Duration::from_millis(400)); // a line already on its way may still land
+        let held_at = count();
+        thread::sleep(Duration::from_millis(2500));
+        assert_eq!(count(), held_at, "the job printed while it was held");
+
+        job.resume_all().unwrap();
+        assert!(!job.is_suspended());
+        job.resume_all().unwrap(); // letting go twice changes nothing
+        wait_for("output after resuming", &|| count() > held_at);
+
+        job.terminate();
+        let _ = child.wait();
+    }
+
+    #[test]
+    fn a_held_job_can_still_be_terminated() {
+        let p = ping();
+        let (job, mut child) = spawn_in_job(&cmd(&[&p, "-n", "30", "127.0.0.1"])).unwrap();
+        job.suspend().unwrap();
+        job.terminate();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while child.try_wait().unwrap().is_none() {
+            assert!(Instant::now() < deadline, "the held process survived");
+            thread::sleep(Duration::from_millis(50));
+        }
     }
 
     #[test]

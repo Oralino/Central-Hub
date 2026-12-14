@@ -13,24 +13,72 @@ import { answer, useApprovals, type DecisionRecord } from "./store";
 /** Keys typed this soon after a card appears are ignored, so a stray keystroke can't answer. */
 const KEY_GUARD_MS = 600;
 
+const isMine = (r: ApprovalRequest, chatId: string | null) =>
+  r.kind !== "question" && r.source.kind === "chat" && r.source.chatId === chatId;
+
+/** The requests this chat answered during the reply in progress (none when no reply runs), oldest first.
+ * Only this run's: afterwards the saved chat shows them. */
+export function useDecided(chatId: string | null, runStartedAt: number | null): DecisionRecord[] {
+  const { decisions } = useApprovals();
+  return runStartedAt !== null ? decisions.filter((d) => isMine(d.request, chatId) && d.at >= runStartedAt) : [];
+}
+
 /** `chatId` null is a chat with no id yet (its first reply). `runStartedAt`: when the reply in progress began (null when none);
- * the quiet lines of answered requests show only for it, because afterwards the saved chat shows them. */
-export function ApprovalCards({ chatId, runStartedAt }: { chatId: string | null; runStartedAt: number | null }) {
-  const { pending, decisions } = useApprovals();
-  const mine = (r: ApprovalRequest) => r.kind !== "question" && r.source.kind === "chat" && r.source.chatId === chatId;
-  const waiting = pending.filter(mine);
-  // Only this run's answers, and only while it runs: afterwards the saved chat shows them.
-  const done = runStartedAt !== null ? decisions.filter((d) => mine(d.request) && d.at >= runStartedAt) : [];
-  if (waiting.length === 0 && done.length === 0) return null;
+ * the quiet lines of answered requests show only for it, because afterwards the saved chat shows them.
+ * `foldDecided`: leave the answered ones out, because the reply's fold lists them (T-097). */
+export function ApprovalCards({
+  chatId,
+  runStartedAt,
+  foldDecided = false,
+}: {
+  chatId: string | null;
+  runStartedAt: number | null;
+  foldDecided?: boolean;
+}) {
+  const { pending } = useApprovals();
+  const waiting = pending.filter((r) => isMine(r, chatId));
+  const done = useDecided(chatId, runStartedAt);
+  if (waiting.length === 0 && (foldDecided || done.length === 0)) return null;
   return (
     <>
-      {done.map((d) => (
-        <DecidedLine key={d.request.id} record={d} />
-      ))}
+      {!foldDecided && done.map((d) => <DecidedLine key={d.request.id} record={d} />)}
       {waiting.map((r, i) => (
         <PendingCard key={r.id} request={r} first={i === 0} more={waiting.length - 1 - i} />
       ))}
     </>
+  );
+}
+
+/** One compact row for the answered requests of a running reply ("Allowed 12 commands"), which opens
+ * to the single lines. Sits inside the reply's fold (T-097). */
+export function DecidedGroup({ records }: { records: DecisionRecord[] }) {
+  const [open, setOpen] = useState(false);
+  if (records.length === 0) return null;
+  const denied = records.filter((r) => r.outcome === "denied").length;
+  const allowed = records.length - denied;
+  const noun = records.every((r) => r.request.kind === "command") ? "command" : "request";
+  const plural = (n: number) => `${n} ${n === 1 ? noun : `${noun}s`}`;
+  const label = [allowed > 0 && `Allowed ${plural(allowed)}`, denied > 0 && `Denied ${plural(denied)}`]
+    .filter(Boolean)
+    .join(" · ");
+  return (
+    <div className="flex flex-col gap-1.5">
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
+        className="flex w-fit items-center gap-2 rounded-xs text-[12px] text-text-tertiary transition-colors duration-[120ms] hover:text-text-secondary"
+      >
+        <Icon name="shield" size={12} />
+        <span>{label}</span>
+        <Icon
+          name="chev-r"
+          size={12}
+          className={`transition-transform duration-[120ms] motion-reduce:transition-none ${open ? "rotate-90" : ""}`}
+        />
+      </button>
+      {open && records.map((d) => <DecidedLine key={d.request.id} record={d} />)}
+    </div>
   );
 }
 

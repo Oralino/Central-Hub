@@ -9,24 +9,36 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+use super::blocked::{BlockBook, Changes};
 use super::driver::{OrchestratorContext, OrchestratorLauncher, run_orchestrator_driver};
 use super::history::JobHistory;
 use super::mcp::WorkerMcpGuard;
 use super::model::{
-    AgentState, AgentStatus, Job, JobEvent, JobStatus, StartJobRequest, Task, TaskStatus,
-    WorkerSpec, now_secs,
+    AgentState, AgentStatus, BlockKind, Delivery, Job, JobEvent, JobStatus, PrStatus,
+    StartJobRequest, Task, TaskStatus, WorkerSpec, now_secs,
 };
+use super::review::{
+    CommandQaRunner, LauncherReviewer, QaRunner, ReviewControl, Reviewer, finish_blocker,
+    initial_state, is_gate_refusal, review_gate,
+};
+use super::routing::{RouteRequest, RoutingConfig, resolve_route};
 use super::tools::{AssignTaskInput, FinishJobInput, MergeTaskInput, ReviewResultInput};
 use crate::chats::claude::shorten;
 use crate::extensions::roots::Roots;
 use crate::harness::cancel::CancelToken;
 use crate::providers::mock::MockProvider;
 use crate::providers::{Provider, ProviderEvent, RunningTask, TaskRequest, Usage};
+use crate::store::RoleKind;
 use crate::usage::LimitStatus;
 use crate::workspace::{DEFAULT_MAX_DIFF_BYTES, JobWorkspace, MergeOutcome};
 
 /// Event callback used to stream `JobEvent`s to the Tauri frontend or test collectors.
 pub type EventSink = Arc<dyn Fn(JobEvent) + Send + Sync>;
+
+/// Called with the job's snapshot and its new status each time a `JobUpdated` event is sent,
+/// so the notification layer can tell the owner (T-090). Installed by lib.rs; none in tests
+/// by default.
+pub type StatusHook = Arc<dyn Fn(&Job, JobStatus) + Send + Sync>;
 
 /// Context provided when dispatching one worker run inside an isolated worktree.
 #[derive(Clone)]
@@ -122,15 +134,19 @@ struct ActiveWorker {
     cancel: CancelToken,
 }
 
-struct JobHandle {
-    job: Mutex<Job>,
-    specs: HashMap<String, WorkerSpec>,
-    workspace: Mutex<Option<JobWorkspace>>,
+pub(super) struct JobHandle {
+    pub(super) job: Mutex<Job>,
+    pub(super) specs: HashMap<String, WorkerSpec>,
+    pub(super) workspace: Mutex<Option<JobWorkspace>>,
     runtime_dir: PathBuf,
     active_agents: Mutex<HashMap<String, ActiveWorker>>,
+    /// The process group of each running worker that runs as a process, by task id (T-094):
+    /// what `take_over` holds. Filled after launch, removed when the worker's collector ends.
+    /// Locked after `job`, never the other way round.
+    task_procs: Mutex<HashMap<String, Arc<crate::providers::process::Job>>>,
     active_count: Mutex<usize>,
     active_cv: Condvar,
-    job_cancel: CancelToken,
+    pub(super) job_cancel: CancelToken,
     next_task: AtomicU64,
     /// Set once a usage limit has stopped this job, so the stop runs only once.
     limit_tripped: std::sync::atomic::AtomicBool,
@@ -140,20 +156,64 @@ struct JobHandle {
     history: Arc<JobHistory>,
     /// Held while a snapshot is taken and written, so saves land in order (T-043).
     save_lock: Mutex<()>,
+    /// What the job needs from the owner and where it goes back to (T-090). Locked only while
+    /// `job` is held.
+    block: Mutex<BlockBook>,
+    /// The running review round's cancel token and why it was cancelled (T-092).
+    pub(super) review_ctl: Mutex<ReviewControl>,
+    status_hook: Option<StatusHook>,
 }
 
 impl JobHandle {
-    fn emit(&self, event: JobEvent) {
+    pub(super) fn emit(&self, event: JobEvent) {
         let changed = matches!(
             event,
             JobEvent::JobUpdated { .. }
                 | JobEvent::TaskUpdated { .. }
                 | JobEvent::AgentUpdated { .. }
+                | JobEvent::ReviewUpdated { .. }
         );
+        let status = match &event {
+            JobEvent::JobUpdated { status, .. } => Some(*status),
+            _ => None,
+        };
         (self.sink)(event);
         if changed {
             self.save();
         }
+        if let (Some(status), Some(hook)) = (status, &self.status_hook) {
+            let snapshot = self.job.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            hook(&snapshot, status);
+        }
+    }
+
+    /// Runs one change of the job's blocked state under the job lock, then sends what
+    /// changed: the task, then the job.
+    fn change_block(
+        &self,
+        change: impl FnOnce(&mut Job, &mut BlockBook, u64) -> Result<Changes, String>,
+    ) -> Result<(), String> {
+        let (job_id, changes, job_event) = {
+            let mut job = self.job.lock().unwrap_or_else(|e| e.into_inner());
+            let mut book = self.block.lock().unwrap_or_else(|e| e.into_inner());
+            let changes = change(&mut job, &mut book, now_secs())?;
+            let event = changes.job.then(|| job_updated(&job));
+            (job.id.clone(), changes, event)
+        };
+        if let Some(task) = changes.task {
+            self.emit(JobEvent::TaskUpdated { job_id, task });
+        }
+        if let Some(event) = job_event {
+            self.emit(event);
+        }
+        Ok(())
+    }
+
+    /// After a task's status was set directly: drops a stale block and re-evaluates the job.
+    /// Returns the `JobUpdated` event to send once the job lock is released, if it changed.
+    fn settle_job(&self, job: &mut Job) -> Option<JobEvent> {
+        let mut book = self.block.lock().unwrap_or_else(|e| e.into_inner());
+        book.settle(job, now_secs()).then(|| job_updated(job))
     }
 
     /// Writes the job's current snapshot to the job history. Never fails the job.
@@ -165,12 +225,12 @@ impl JobHandle {
         }
     }
 
-    fn inc_active(&self) {
+    pub(super) fn inc_active(&self) {
         let mut count = self.active_count.lock().unwrap_or_else(|e| e.into_inner());
         *count += 1;
     }
 
-    fn dec_active(&self) {
+    pub(super) fn dec_active(&self) {
         let mut count = self.active_count.lock().unwrap_or_else(|e| e.into_inner());
         *count = count.saturating_sub(1);
         self.active_cv.notify_all();
@@ -211,6 +271,30 @@ struct OrchestratorInner {
     orchestrator_launcher: Mutex<Option<Arc<dyn OrchestratorLauncher>>>,
     next_job: AtomicU64,
     usage_hook: Mutex<Option<UsageHook>>,
+    status_hook: Mutex<Option<StatusHook>>,
+    /// Runs reviews and QA (T-092); fakes in tests.
+    reviewer: Mutex<Arc<dyn Reviewer>>,
+    qa_runner: Mutex<Arc<dyn QaRunner>>,
+    /// Replaces the jobs' review time limit; set by tests only.
+    review_timeout_override: Mutex<Option<Duration>>,
+    /// The owner's routing rules, read live at each `assign_task` (T-093). None in tests by
+    /// default, which means no rules.
+    routing_source: Mutex<Option<RoutingSource>>,
+}
+
+/// Returns the owner's current routing rules; installed by lib.rs from the settings.
+pub type RoutingSource = Arc<dyn Fn() -> RoutingConfig + Send + Sync>;
+
+/// The `JobUpdated` event for the job's current state.
+fn job_updated(job: &Job) -> JobEvent {
+    JobEvent::JobUpdated {
+        job_id: job.id.clone(),
+        status: job.status,
+        job_branch: job.job_branch.clone(),
+        summary: job.summary.clone(),
+        error: job.error.clone(),
+        blocked: job.blocked.clone(),
+    }
 }
 
 /// One usage delta from a worker, handed to the `UsageHook`.
@@ -261,8 +345,94 @@ impl OrchestratorState {
                 orchestrator_launcher: Mutex::new(None),
                 next_job: AtomicU64::new(1),
                 usage_hook: Mutex::new(None),
+                status_hook: Mutex::new(None),
+                reviewer: Mutex::new(Arc::new(LauncherReviewer)),
+                review_timeout_override: Mutex::new(None),
+                qa_runner: Mutex::new(Arc::new(CommandQaRunner)),
+                routing_source: Mutex::new(None),
             }),
         }
+    }
+
+    /// Installs where the routing rules come from (lib.rs setup; tests).
+    pub fn set_routing_source(&self, source: RoutingSource) {
+        *self
+            .inner
+            .routing_source
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(source);
+    }
+
+    /// The rules in force right now. Called without any job lock held.
+    pub(super) fn routing_config(&self) -> RoutingConfig {
+        let source = self
+            .inner
+            .routing_source
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        source.map(|s| s()).unwrap_or_default()
+    }
+
+    /// Replaces the reviewer (tests).
+    pub fn set_reviewer(&self, reviewer: Arc<dyn Reviewer>) {
+        *self
+            .inner
+            .reviewer
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = reviewer;
+    }
+
+    /// Replaces the review time limit of every job, so a test can use milliseconds (tests).
+    #[cfg(test)]
+    pub(crate) fn set_review_timeout_override(&self, limit: Option<Duration>) {
+        *self
+            .inner
+            .review_timeout_override
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = limit;
+    }
+
+    pub(super) fn review_timeout_override(&self) -> Option<Duration> {
+        *self
+            .inner
+            .review_timeout_override
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Replaces the QA runner (tests).
+    pub fn set_qa_runner(&self, runner: Arc<dyn QaRunner>) {
+        *self
+            .inner
+            .qa_runner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = runner;
+    }
+
+    pub(super) fn reviewer(&self) -> Arc<dyn Reviewer> {
+        self.inner
+            .reviewer
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    pub(super) fn qa_runner(&self) -> Arc<dyn QaRunner> {
+        self.inner
+            .qa_runner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    /// Installs the hook told about every job status event (lib.rs setup, T-090).
+    pub fn set_status_hook(&self, hook: StatusHook) {
+        *self
+            .inner
+            .status_hook
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(hook);
     }
 
     pub fn set_orchestrator_launcher(&self, launcher: Arc<dyn OrchestratorLauncher>) {
@@ -302,7 +472,7 @@ impl OrchestratorState {
         self.inner.data_dir.join("extensions.json")
     }
 
-    fn get_handle(&self, job_id: &str) -> Result<Arc<JobHandle>, String> {
+    pub(super) fn get_handle(&self, job_id: &str) -> Result<Arc<JobHandle>, String> {
         self.inner
             .jobs
             .lock()
@@ -312,7 +482,10 @@ impl OrchestratorState {
             .ok_or_else(|| format!("job '{job_id}' not found"))
     }
 
-    fn lookup_launcher(&self, provider: &str) -> Result<Arc<dyn WorkerLauncher>, String> {
+    pub(super) fn lookup_launcher(
+        &self,
+        provider: &str,
+    ) -> Result<Arc<dyn WorkerLauncher>, String> {
         self.inner
             .providers
             .lock()
@@ -351,6 +524,7 @@ impl OrchestratorState {
                 effort: None,
                 harness: None,
                 tool: None,
+                role_kind: None,
             }]
         } else {
             request.workers.clone()
@@ -416,7 +590,7 @@ impl OrchestratorState {
             })
             .collect();
 
-        let job = Job {
+        let mut job = Job {
             id: job_id.clone(),
             title,
             goal: goal.clone(),
@@ -431,9 +605,14 @@ impl OrchestratorState {
             summary: None,
             error: None,
             chat_id: request.chat_id,
+            blocked: None,
+            pr: None,
+            ci: None,
+            review: None,
             created_at: now,
             updated_at: now,
         };
+        initial_state(request.review, request.qa, &mut job, &specs);
 
         let handle = Arc::new(JobHandle {
             job: Mutex::new(job.clone()),
@@ -441,6 +620,7 @@ impl OrchestratorState {
             workspace: Mutex::new(Some(workspace)),
             runtime_dir,
             active_agents: Mutex::new(HashMap::new()),
+            task_procs: Mutex::new(HashMap::new()),
             active_count: Mutex::new(0),
             active_cv: Condvar::new(),
             job_cancel: CancelToken::new(),
@@ -450,6 +630,14 @@ impl OrchestratorState {
             sink,
             history: Arc::clone(&self.inner.history),
             save_lock: Mutex::new(()),
+            block: Mutex::new(BlockBook::default()),
+            review_ctl: Mutex::new(ReviewControl::default()),
+            status_hook: self
+                .inner
+                .status_hook
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone(),
         });
         {
             let weak_handle = Arc::downgrade(&handle);
@@ -478,6 +666,7 @@ impl OrchestratorState {
             job_branch,
             summary: None,
             error: None,
+            blocked: None,
         });
 
         if request.auto_run.unwrap_or(true) {
@@ -589,15 +778,195 @@ impl OrchestratorState {
         jobs
     }
 
-    /// Number of build jobs currently in the `Running` state.
-    /// Used by `updater::get_active_work_counts` to warn before restarting for an update (T-054).
+    /// Number of build jobs currently `Running` or `Blocked` (a blocked job's workers are
+    /// still alive). Used by `updater::get_active_work_counts` to warn before restarting for
+    /// an update (T-054).
     pub fn active_job_count(&self) -> usize {
         let map = self.inner.jobs.lock().unwrap_or_else(|e| e.into_inner());
         map.values()
             .filter(|h| {
-                h.job.lock().unwrap_or_else(|e| e.into_inner()).status == JobStatus::Running
+                matches!(
+                    h.job.lock().unwrap_or_else(|e| e.into_inner()).status,
+                    JobStatus::Running | JobStatus::Blocked
+                )
             })
             .count()
+    }
+
+    /// Marks a task (or the job itself, with `task_id: None`) as waiting for the owner.
+    /// The job is blocked too, with the oldest reason of everything it waits for. Setting
+    /// the same block again changes nothing; a finished job or task is never blocked.
+    /// Used by the approval broker, `report_blocked` and the review-round cap.
+    pub fn set_blocked(
+        &self,
+        job_id: &str,
+        task_id: Option<&str>,
+        kind: BlockKind,
+        reason: &str,
+    ) -> Result<(), String> {
+        self.get_handle(job_id)?
+            .change_block(|job, book, now| book.set(job, task_id, kind, reason, now))
+    }
+
+    /// Lifts the block set by `set_blocked` and puts the task and job back to where they were
+    /// (a job that was pending or running goes back to running). Does nothing when nothing is
+    /// blocked or the job is not live.
+    pub fn clear_blocked(&self, job_id: &str, task_id: Option<&str>) -> Result<(), String> {
+        let Ok(handle) = self.get_handle(job_id) else {
+            return Ok(());
+        };
+        handle.change_block(|job, book, now| Ok(book.clear(job, task_id, now)))
+    }
+
+    /// Hub tool `report_blocked`: the orchestrator cannot get past a failure and the owner has
+    /// to decide. Blocks the task (kind `Stuck`) and with it the job; the block ends when the
+    /// task changes status, the job finishes or the owner cancels it.
+    pub fn report_blocked(
+        &self,
+        job_id: &str,
+        task_id: &str,
+        reason: &str,
+    ) -> Result<Value, String> {
+        let reason = reason.trim();
+        if reason.is_empty() {
+            return Err("report_blocked requires a reason".into());
+        }
+        let handle = self.get_handle(job_id)?;
+        handle.change_block(|job, book, now| {
+            book.set(job, Some(task_id), BlockKind::Stuck, reason, now)
+        })?;
+        handle.emit(JobEvent::HubToolCalled {
+            job_id: job_id.to_string(),
+            tool: "report_blocked".into(),
+            summary: format!("Blocked {task_id}: {}", shorten(reason, 100)),
+        });
+        let job = handle.job.lock().unwrap_or_else(|e| e.into_inner());
+        let blocked = job
+            .tasks
+            .iter()
+            .find(|t| t.id == task_id)
+            .is_some_and(|t| t.status == TaskStatus::Blocked);
+        Ok(json!({
+            "taskId": task_id,
+            "blocked": blocked,
+            "note": "The owner has been told and the task is blocked. Do not retry it or work around the failure; leave it and stop, or carry on with tasks that do not depend on it.",
+        }))
+    }
+
+    /// A build-job worker's approval request waits: its task and the job are blocked (T-090).
+    pub fn approval_requested(
+        &self,
+        job_id: &str,
+        task_id: &str,
+        request_id: &str,
+        reason: &str,
+    ) -> Result<(), String> {
+        self.get_handle(job_id)?.change_block(|job, book, now| {
+            book.approval_requested(job, task_id, request_id, reason, now)
+        })
+    }
+
+    /// A worker's approval request ended (answered, timed out or cancelled).
+    pub fn approval_resolved(&self, job_id: &str, task_id: &str, request_id: &str) {
+        if let Ok(handle) = self.get_handle(job_id) {
+            let _ = handle.change_block(|job, book, now| {
+                Ok(book.approval_resolved(job, task_id, request_id, now))
+            });
+        }
+    }
+
+    /// Cancels a job that was blocked when the hub closed (T-090): its agents are gone, so
+    /// there is nothing to stop; the record just becomes `Cancelled` and its block is lifted.
+    fn cancel_saved_blocked(&self, job_id: &str) -> Option<Job> {
+        let mut saved = self.inner.saved.lock().unwrap_or_else(|e| e.into_inner());
+        let job = saved.iter_mut().find(|j| j.id == job_id)?;
+        if job.status != JobStatus::Blocked {
+            return None;
+        }
+        let now = now_secs();
+        for task in &mut job.tasks {
+            if task.status == TaskStatus::Blocked {
+                task.status = TaskStatus::Failed;
+                task.summary = Some("Cancelled".into());
+                task.blocked = None;
+                task.updated_at = now;
+            }
+        }
+        job.status = JobStatus::Cancelled;
+        job.error = Some("Cancelled by user".into());
+        job.blocked = None;
+        job.updated_at = now;
+        if let Err(e) = self.inner.history.save(job) {
+            eprintln!("[jobs] couldn't save job {}: {e}", job.id);
+        }
+        Some(job.clone())
+    }
+
+    /// Changes a job's pull request or CI fields (T-091) and saves the job. Works on live jobs
+    /// and on jobs from earlier sessions, since a PR outlives the session that opened it.
+    /// Sends no event; the caller sends `PrUpdated`.
+    pub fn update_pr<R>(
+        &self,
+        job_id: &str,
+        change: impl FnOnce(&mut Job) -> R,
+    ) -> Result<(Job, R), String> {
+        if let Ok(handle) = self.get_handle(job_id) {
+            let (snapshot, out) = {
+                let mut job = handle.job.lock().unwrap_or_else(|e| e.into_inner());
+                let out = change(&mut job);
+                job.updated_at = now_secs();
+                (job.clone(), out)
+            };
+            handle.save();
+            return Ok((snapshot, out));
+        }
+        let mut saved = self.inner.saved.lock().unwrap_or_else(|e| e.into_inner());
+        let job = saved
+            .iter_mut()
+            .find(|j| j.id == job_id)
+            .ok_or_else(|| format!("job '{job_id}' not found"))?;
+        let out = change(job);
+        job.updated_at = now_secs();
+        if let Err(e) = self.inner.history.save(job) {
+            eprintln!("[jobs] couldn't save job {}: {e}", job.id);
+        }
+        Ok((job.clone(), out))
+    }
+
+    /// Jobs whose pull request is open, so the CI poller knows what to watch (T-091).
+    pub fn jobs_with_open_pr(&self) -> Vec<Job> {
+        self.list_jobs()
+            .into_iter()
+            .filter(|j| j.pr.as_ref().is_some_and(|p| p.state == PrStatus::Open))
+            .collect()
+    }
+
+    /// Gives a worker a follow-up message as a new task (T-091: CI failures, diff comments).
+    /// Workers take one prompt per run and nothing can be typed into a running one, so this
+    /// only works while the job is live and a worker is free. A finished job has no worktrees
+    /// and takes no tasks (`assign_task` refuses it), so the message is not delivered and the
+    /// reason says why; the caller shows the text to the owner instead. Known gap.
+    pub fn deliver_to_worker(&self, job_id: &str, title: &str, message: &str) -> Delivery {
+        let job = match self.get_job(job_id) {
+            Ok(job) => job,
+            Err(e) => return Delivery::NotDelivered { reason: e },
+        };
+        if job.status.is_terminal() || self.get_handle(job_id).is_err() {
+            return Delivery::NotDelivered {
+                reason: "The job has finished, so no agent is running that can take a message."
+                    .into(),
+            };
+        }
+        let input = AssignTaskInput {
+            title: title.to_string(),
+            description: message.to_string(),
+            ..AssignTaskInput::default()
+        };
+        // A message for "the" writer is not the orchestrator's delegation: no rules.
+        match self.assign_task_with(job_id, input, false) {
+            Ok(task) => Delivery::Assigned { task_id: task.id },
+            Err(reason) => Delivery::NotDelivered { reason },
+        }
     }
 
     pub fn is_job_terminal(&self, job_id: &str) -> bool {
@@ -719,6 +1088,17 @@ impl OrchestratorState {
     /// Hub tool `assign_task`: allocates a task, creates an isolated git worktree, builds
     /// the ephemeral worker MCP config, and dispatches the worker on a background thread.
     pub fn assign_task(&self, job_id: &str, input: AssignTaskInput) -> Result<Task, String> {
+        self.assign_task_with(job_id, input, true)
+    }
+
+    /// `assign_task`; `use_rules` is `false` for hub messages that must go to the first idle
+    /// writer whatever the owner's routing rules say.
+    pub(super) fn assign_task_with(
+        &self,
+        job_id: &str,
+        input: AssignTaskInput,
+        use_rules: bool,
+    ) -> Result<Task, String> {
         let title = input.title.trim().to_string();
         let description = input.description.trim().to_string();
         if title.is_empty() || description.is_empty() {
@@ -726,7 +1106,12 @@ impl OrchestratorState {
         }
 
         let handle = self.get_handle(job_id)?;
-
+        // Read before the job lock is taken: the rules live behind the settings lock.
+        let routing = if use_rules {
+            self.routing_config()
+        } else {
+            RoutingConfig::default()
+        };
         // Reserve the worker and create the Queued task in one critical section, so two
         // concurrent calls can never pick the same worker. The reservation (agent Running,
         // `active_agents` entry, active count) is what `cancel_job`, `finish_job` and
@@ -739,11 +1124,21 @@ impl OrchestratorState {
             if job.status.is_terminal() {
                 return Err(format!("job '{job_id}' is already {:?}", job.status));
             }
-            let selected_agent_id = select_worker(
+            let route = resolve_route(
+                &routing,
                 &job.agents,
-                input.agent_id.as_deref(),
-                input.role.as_deref(),
+                &handle.specs,
+                &RouteRequest {
+                    title: &title,
+                    description: &description,
+                    kind: input.kind,
+                    role: input.role.as_deref(),
+                    agent_id: input.agent_id.as_deref(),
+                    files: &input.files,
+                    use_rules,
+                },
             )?;
+            let selected_agent_id = route.agent_id;
             let spec = handle
                 .specs
                 .get(&selected_agent_id)
@@ -777,6 +1172,10 @@ impl OrchestratorState {
                 review_note: None,
                 merged_commit: None,
                 usage: Usage::default(),
+                blocked: None,
+                routed_by: Some(route.info),
+                held: false,
+                takeoverable: false,
                 created_at: now,
                 updated_at: now,
             };
@@ -907,6 +1306,7 @@ impl OrchestratorState {
         };
 
         let running = launcher.launch(ctx).map_err(|e| fail(e, true))?;
+        let mut running_task_snapshot = running_task_snapshot;
         // The worker's processes' RAM shows on its agent card (T-063).
         if let Some(job) = running.job() {
             crate::ram::track(
@@ -918,6 +1318,29 @@ impl OrchestratorState {
                 worker_spec.provider.clone(),
                 &job,
             );
+            // The owner can hold this worker (T-094): keep its processes and say so on the task.
+            handle
+                .task_procs
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(task_id.clone(), job);
+            let marked = {
+                let mut job = handle.job.lock().unwrap_or_else(|e| e.into_inner());
+                job.tasks
+                    .iter_mut()
+                    .find(|t| t.id == task_id && t.status == TaskStatus::Running)
+                    .map(|t| {
+                        t.takeoverable = true;
+                        t.clone()
+                    })
+            };
+            if let Some(task) = marked {
+                running_task_snapshot = task.clone();
+                handle.emit(JobEvent::TaskUpdated {
+                    job_id: job_id.to_string(),
+                    task,
+                });
+            }
         }
 
         let (events_rx, provider_cancel) = running.into_parts();
@@ -992,6 +1415,13 @@ impl OrchestratorState {
                     _ => {}
                 }
             }
+
+            // The processes are gone: nothing is left to hold (T-094).
+            thread_handle
+                .task_procs
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&thread_task_id);
 
             let outcome = match final_outcome {
                 Some(o) => o,
@@ -1072,11 +1502,16 @@ impl OrchestratorState {
                     .iter()
                     .find(|t| t.id == task_id)
                     .ok_or_else(|| format!("task '{task_id}' not found"))?;
-                if !matches!(task.status, TaskStatus::Queued | TaskStatus::Running) {
-                    Some(task.clone())
-                } else {
-                    None
-                }
+                // A task held by an approval is still working: the owner's answer lets it go on.
+                let waiting = match task.status {
+                    TaskStatus::Queued | TaskStatus::Running => true,
+                    TaskStatus::Blocked => task
+                        .blocked
+                        .as_ref()
+                        .is_some_and(|b| b.kind == BlockKind::Approval),
+                    _ => false,
+                };
+                if !waiting { Some(task.clone()) } else { None }
             };
             if let Some(task) = done_task {
                 handle.emit(JobEvent::HubToolCalled {
@@ -1148,7 +1583,7 @@ impl OrchestratorState {
                 .map_err(|e| e.to_string())?
         };
 
-        let updated_task = {
+        let (updated_task, job_event) = {
             let mut job = handle.job.lock().unwrap_or_else(|e| e.into_inner());
             let task = job
                 .tasks
@@ -1164,7 +1599,15 @@ impl OrchestratorState {
             task.updated_at = now_secs();
             let snap = task.clone();
             job.updated_at = snap.updated_at;
-            snap
+            // Rejecting a task that was blocked ends its block.
+            let job_event = handle.settle_job(&mut job);
+            let snap = job
+                .tasks
+                .iter()
+                .find(|t| t.id == input.task_id)
+                .cloned()
+                .unwrap_or(snap);
+            (snap, job_event)
         };
 
         handle.emit(JobEvent::HubToolCalled {
@@ -1180,6 +1623,9 @@ impl OrchestratorState {
             job_id: job_id.to_string(),
             task: updated_task.clone(),
         });
+        if let Some(event) = job_event {
+            handle.emit(event);
+        }
 
         Ok(json!({
             "task": updated_task,
@@ -1200,7 +1646,8 @@ impl OrchestratorState {
                 .find(|t| t.id == input.task_id)
                 .ok_or_else(|| format!("task '{}' not found", input.task_id))?;
             match task.status {
-                TaskStatus::Review => {}
+                // The reviewer and QA gate (T-092), checked before anything is merged.
+                TaskStatus::Review => review_gate(&job)?,
                 TaskStatus::Done => return Ok(MergeOutcome::NothingToMerge),
                 other => {
                     return Err(format!(
@@ -1295,7 +1742,15 @@ impl OrchestratorState {
             if handle.job_cancel.is_cancelled() {
                 return Err("job is being cancelled".into());
             }
+            // Keep the job live while review or QA still has to pass (T-092): a finished job
+            // cannot take the worker's fixes. See `review.rs` for the approach.
+            if final_status == JobStatus::Completed
+                && let Some(why) = finish_blocker(&job)
+            {
+                return Err(why);
+            }
             job.status = final_status;
+            job.blocked = None;
             job.summary = Some(input.summary.clone());
             if final_status == JobStatus::Failed && job.error.is_none() {
                 job.error = Some(input.summary.clone());
@@ -1351,9 +1806,94 @@ impl OrchestratorState {
             job_branch: job_snap.job_branch.clone(),
             summary: job_snap.summary.clone(),
             error: job_snap.error.clone(),
+            blocked: None,
         });
 
         Ok(job_snap)
+    }
+
+    /// Holds a running worker so the owner can work in its worktree (T-094): suspends every
+    /// process of its tree and marks the task `held`. The run stays alive; `hand_back` lets it
+    /// go on, and cancelling still ends it. The optional max-runtime clock stops while the
+    /// worker is held and goes on at Hand back (`launchers::stop_after`).
+    pub fn take_over(&self, job_id: &str, task_id: &str) -> Result<Task, String> {
+        let handle = self.get_handle(job_id)?;
+        let task = {
+            let mut job = handle.job.lock().unwrap_or_else(|e| e.into_inner());
+            let task = job
+                .tasks
+                .iter_mut()
+                .find(|t| t.id == task_id)
+                .ok_or_else(|| format!("Task '{task_id}' was not found."))?;
+            if task.status != TaskStatus::Running {
+                return Err("This task is not running, so there is nothing to hold.".into());
+            }
+            let procs = handle
+                .task_procs
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(task_id)
+                .cloned()
+                .ok_or_else(|| {
+                    "This agent runs inside the app, so there is no separate process to hold. \
+                     Its output is shown read-only."
+                        .to_string()
+                })?;
+            if task.held {
+                return Err("You already hold this agent.".into());
+            }
+            procs
+                .suspend()
+                .map_err(|e| format!("Could not hold the agent: {e}"))?;
+            task.held = true;
+            task.updated_at = now_secs();
+            let snap = task.clone();
+            job.updated_at = snap.updated_at;
+            snap
+        };
+        handle.emit(JobEvent::TaskUpdated {
+            job_id: job_id.to_string(),
+            task: task.clone(),
+        });
+        Ok(task)
+    }
+
+    /// Lets a held worker run again. Does nothing when the task is not held, including when it
+    /// has already ended.
+    pub fn hand_back(&self, job_id: &str, task_id: &str) -> Result<Task, String> {
+        let handle = self.get_handle(job_id)?;
+        let task = {
+            let mut job = handle.job.lock().unwrap_or_else(|e| e.into_inner());
+            let task = job
+                .tasks
+                .iter_mut()
+                .find(|t| t.id == task_id)
+                .ok_or_else(|| format!("Task '{task_id}' was not found."))?;
+            if !task.held {
+                return Ok(task.clone());
+            }
+            let procs = handle
+                .task_procs
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(task_id)
+                .cloned();
+            if let Some(procs) = procs {
+                procs
+                    .resume_all()
+                    .map_err(|e| format!("Could not hand the agent back: {e}"))?;
+            }
+            task.held = false;
+            task.updated_at = now_secs();
+            let snap = task.clone();
+            job.updated_at = snap.updated_at;
+            snap
+        };
+        handle.emit(JobEvent::TaskUpdated {
+            job_id: job_id.to_string(),
+            task: task.clone(),
+        });
+        Ok(task)
     }
 
     /// Cancels a single running worker agent, immediately terminating its Windows Job Object.
@@ -1419,7 +1959,11 @@ impl OrchestratorState {
     /// Cancels the job like `cancel_job`, recording `reason` as its error (used when a cost
     /// or token limit stops it).
     pub fn stop_job(&self, job_id: &str, reason: &str) -> Result<Job, String> {
-        let handle = self.get_handle(job_id)?;
+        let handle = match self.get_handle(job_id) {
+            Ok(handle) => handle,
+            // A job that was blocked when the hub closed has no live workers (T-090).
+            Err(not_live) => return self.cancel_saved_blocked(job_id).ok_or(not_live),
+        };
         {
             let job = handle.job.lock().unwrap_or_else(|e| e.into_inner());
             if job.status.is_terminal() {
@@ -1455,9 +1999,15 @@ impl OrchestratorState {
             let now = now_secs();
             let mut tasks_out = Vec::new();
             for task in &mut job.tasks {
-                if matches!(task.status, TaskStatus::Queued | TaskStatus::Running) {
+                if matches!(
+                    task.status,
+                    TaskStatus::Queued | TaskStatus::Running | TaskStatus::Blocked
+                ) {
                     task.status = TaskStatus::Failed;
                     task.summary = Some("Cancelled".into());
+                    task.blocked = None;
+                    task.held = false;
+                    task.takeoverable = false;
                     task.updated_at = now;
                     tasks_out.push(task.clone());
                 }
@@ -1471,6 +2021,7 @@ impl OrchestratorState {
                 }
             }
             job.status = JobStatus::Cancelled;
+            job.blocked = None;
             job.error = Some(reason.to_string());
             job.updated_at = now;
             (job.clone(), tasks_out, agents_out)
@@ -1494,6 +2045,7 @@ impl OrchestratorState {
             job_branch: job_snap.job_branch.clone(),
             summary: job_snap.summary.clone(),
             error: job_snap.error.clone(),
+            blocked: None,
         });
 
         Ok(job_snap)
@@ -1506,8 +2058,17 @@ enum WorkerOutcome {
     Cancelled,
 }
 
-fn select_worker(
+/// Reviewer and QA agents never take ordinary tasks unless named by id (T-092).
+fn takes_tasks(specs: &HashMap<String, WorkerSpec>, agent: &AgentState) -> bool {
+    !specs
+        .get(&agent.id)
+        .is_some_and(|s| s.kind() != RoleKind::Writer)
+}
+
+/// The idle worker for an explicit id, an explicit role, or (neither) the first idle writer.
+pub(super) fn select_worker(
     agents: &[AgentState],
+    specs: &HashMap<String, WorkerSpec>,
     agent_id: Option<&str>,
     role: Option<&str>,
 ) -> Result<String, String> {
@@ -1525,10 +2086,9 @@ fn select_worker(
         };
     }
     if let Some(r) = role {
-        if let Some(agent) = agents
-            .iter()
-            .find(|a| a.role.eq_ignore_ascii_case(r) && a.status == AgentStatus::Idle)
-        {
+        if let Some(agent) = agents.iter().find(|a| {
+            a.role.eq_ignore_ascii_case(r) && a.status == AgentStatus::Idle && takes_tasks(specs, a)
+        }) {
             return Ok(agent.id.clone());
         }
         return Err(format!(
@@ -1537,7 +2097,7 @@ fn select_worker(
     }
     agents
         .iter()
-        .find(|a| a.status == AgentStatus::Idle)
+        .find(|a| a.status == AgentStatus::Idle && takes_tasks(specs, a))
         .map(|a| a.id.clone())
         .ok_or_else(|| {
             "no idle worker available (a failed worker can be retried by agentId)".into()
@@ -1583,11 +2143,14 @@ fn mark_task_review(
     agent_id: &str,
     response: String,
 ) {
-    let (task_snap, agent_snap) = {
+    let (task_snap, agent_snap, job_event) = {
         let mut job = handle.job.lock().unwrap_or_else(|e| e.into_inner());
         let now = now_secs();
         let task_snap = job.tasks.iter_mut().find(|t| t.id == task_id).map(|t| {
             t.status = TaskStatus::Review;
+            t.blocked = None;
+            t.held = false;
+            t.takeoverable = false;
             t.summary = Some(response);
             t.updated_at = now;
             t.clone()
@@ -1598,7 +2161,9 @@ fn mark_task_review(
             a.clone()
         });
         job.updated_at = now;
-        (task_snap, agent_snap)
+        // The worker is done, so whatever blocked its task is over.
+        let job_event = handle.settle_job(&mut job);
+        (task_snap, agent_snap, job_event)
     };
     if let Some(task) = task_snap {
         handle.emit(JobEvent::TaskUpdated {
@@ -1611,6 +2176,9 @@ fn mark_task_review(
             job_id: job_id.to_string(),
             agent,
         });
+    }
+    if let Some(event) = job_event {
+        handle.emit(event);
     }
 }
 
@@ -1622,11 +2190,14 @@ fn mark_task_failed(
     reason: String,
     agent_status: AgentStatus,
 ) {
-    let (task_snap, agent_snap) = {
+    let (task_snap, agent_snap, job_event) = {
         let mut job = handle.job.lock().unwrap_or_else(|e| e.into_inner());
         let now = now_secs();
         let task_snap = job.tasks.iter_mut().find(|t| t.id == task_id).map(|t| {
             t.status = TaskStatus::Failed;
+            t.blocked = None;
+            t.held = false;
+            t.takeoverable = false;
             t.summary = Some(reason);
             t.updated_at = now;
             t.clone()
@@ -1637,7 +2208,8 @@ fn mark_task_failed(
             a.clone()
         });
         job.updated_at = now;
-        (task_snap, agent_snap)
+        let job_event = handle.settle_job(&mut job);
+        (task_snap, agent_snap, job_event)
     };
     if let Some(task) = task_snap {
         handle.emit(JobEvent::TaskUpdated {
@@ -1650,6 +2222,9 @@ fn mark_task_failed(
             job_id: job_id.to_string(),
             agent,
         });
+    }
+    if let Some(event) = job_event {
+        handle.emit(event);
     }
 }
 
@@ -1720,6 +2295,7 @@ fn run_default_driver(
                 description: format!("Goal: {goal}\nRole: {}", worker.role),
                 agent_id: Some(worker.id.clone()),
                 role: Some(worker.role.clone()),
+                ..AssignTaskInput::default()
             },
         );
         if let Ok(task) = res {
@@ -1729,6 +2305,7 @@ fn run_default_driver(
 
     let mut merged_count = 0usize;
     let mut failed_count = 0usize;
+    let mut pending_count = 0usize;
 
     for task_id in assigned {
         if cancel.is_cancelled() {
@@ -1757,6 +2334,10 @@ fn run_default_driver(
                     Ok(MergeOutcome::Merged { .. } | MergeOutcome::NothingToMerge) => {
                         merged_count += 1;
                     }
+                    // Waiting for review or QA: the task stays in Review and the job stays live.
+                    Err(e) if is_gate_refusal(&e) => {
+                        pending_count += 1;
+                    }
                     _ => {
                         failed_count += 1;
                     }
@@ -1769,6 +2350,10 @@ fn run_default_driver(
     }
 
     if cancel.is_cancelled() {
+        return;
+    }
+    // Work is waiting for review or QA: leave the job live for the owner (T-092).
+    if pending_count > 0 {
         return;
     }
 

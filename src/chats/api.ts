@@ -519,6 +519,34 @@ export const getChatHandoff = (tool: ChatTool, id: string, target?: SwitchTarget
 
 export const getChatContext = (tool: ChatTool, id: string) => invoke<ChatContextInfo>("get_chat_context", { tool, id });
 
+/** A chat's running totals for the context panel (T-072, src-tauri/src/chats/stats.rs). */
+export interface ChatStats {
+  /** The latest turns, oldest first: tokens (input, cache writes and output) and busy time. */
+  turns: { tokens: number; startedMs: number; busyMs: number }[];
+  turnCount: number;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  /** Set when any part of the chat was billed per token. */
+  costUsd: number | null;
+  busyMs: number;
+  models: {
+    tool: ChatTool;
+    source: string | null;
+    model: string;
+    turns: number;
+    tokens: number;
+    costUsd: number | null;
+    billing: "plan" | "api" | "quota" | "local";
+  }[];
+  /** False when part of the chat ran on a tool that reports no usage, or its session file couldn't be read. */
+  complete: boolean;
+  /** The tools behind `complete: false`, by display name ("Antigravity", "Codex", "Claude", "Claude Code"). */
+  unreported: string[];
+}
+
+export const getChatStats = (tool: ChatTool, id: string) => invoke<ChatStats>("get_chat_stats", { tool, id });
+
 export const refreshChatHandoff = (tool: ChatTool, id: string) =>
   invoke<HandoffInfo>("refresh_chat_handoff", { tool, id });
 
