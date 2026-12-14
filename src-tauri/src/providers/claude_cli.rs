@@ -305,6 +305,10 @@ pub struct Parser {
     /// The `system/init` line said this Claude Code's `total_cost_usd` counts a resumed
     /// session's earlier spend too (2.1.277 and later, T-085).
     session_cost: bool,
+    /// The usage of the earlier `result` lines of this process. An interactive run (stream-json
+    /// input) ends each turn with a result that counts only that turn, while every Usage event
+    /// this parser sends is a running total for the whole process.
+    results_done: Usage,
     /// The session's task list so far (T-048); seeded from the session file on a resume.
     tasks: super::tasks::TaskBoard,
 }
@@ -377,7 +381,14 @@ impl Parser {
                         tasks: self.tasks.tasks(),
                     });
                 }
-                out.extend(result(&v, self.session_cost));
+                let mut tail = result(&v, self.session_cost);
+                if let Some(ProviderEvent::Usage(turn)) = tail.first_mut() {
+                    let mut total = self.results_done;
+                    total.add(*turn);
+                    self.results_done = total;
+                    *turn = total.max(self.running());
+                }
+                out.extend(tail);
                 out
             }
             Some("rate_limit_event") => {
@@ -389,13 +400,18 @@ impl Parser {
         }
     }
 
-    fn running_usage(&self) -> ProviderEvent {
-        ProviderEvent::Usage(Usage {
+    /// The streamed usage of the whole process so far.
+    fn running(&self) -> Usage {
+        Usage {
             input_tokens: self.input_done,
             output_tokens: self.output_done + self.output_current,
             cache_read_tokens: self.cache_done,
             cache_write_tokens: self.cache_write_done,
-        })
+        }
+    }
+
+    fn running_usage(&self) -> ProviderEvent {
+        ProviderEvent::Usage(self.running())
     }
 
     fn stream_event(&mut self, e: &Value) -> Vec<ProviderEvent> {
@@ -647,6 +663,33 @@ not json at all
         // No `apiKeySource` at all: nothing is claimed.
         let init = r#"{"type":"system","subtype":"init","model":"m","session_id":"s"}"#;
         assert_eq!(Parser::default().line(init).len(), 1);
+    }
+
+    #[test]
+    fn an_interactive_run_keeps_usage_and_cost_running_across_turns() {
+        // With stream-json input each turn ends with its own result; its usage counts that
+        // turn only, its total_cost_usd the whole process.
+        let mut p = Parser::default();
+        let turn = |input: u64, output: u64, cost: f64| {
+            format!(
+                r#"{{"type":"result","subtype":"success","is_error":false,"num_turns":1,"result":"ok","usage":{{"input_tokens":{input},"output_tokens":{output}}},"total_cost_usd":{cost}}}"#
+            )
+        };
+        let usage = |events: Vec<ProviderEvent>| {
+            events.into_iter().find_map(|e| match e {
+                ProviderEvent::Usage(u) => Some(u),
+                _ => None,
+            })
+        };
+        let first = usage(p.line(&turn(100, 10, 0.1))).unwrap();
+        assert_eq!((first.input_tokens, first.output_tokens), (100, 10));
+        let events = p.line(&turn(40, 5, 0.15));
+        assert!(events.contains(&ProviderEvent::Cost {
+            total_usd: 0.15,
+            session_total: false
+        }));
+        let second = usage(events).unwrap();
+        assert_eq!((second.input_tokens, second.output_tokens), (140, 15));
     }
 
     #[test]

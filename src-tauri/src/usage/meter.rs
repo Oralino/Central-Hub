@@ -329,6 +329,29 @@ mod tests {
     }
 
     #[test]
+    fn each_turn_of_an_interactive_run_adds_only_its_own_cost() {
+        let mut m = RunMeter::new(
+            "claudeCode",
+            "claude-opus-5-5",
+            BillingKind::ApiBilled,
+            true,
+        )
+        .resuming("s1", SessionBaseline::Known(1.0));
+        m.observe(&ProviderEvent::Billing { api_key: true });
+        m.observe(&usage(100_000, 0));
+        let d = m.observe(&cost(1.4, true)).unwrap();
+        assert!((d.ledger_cost.unwrap() - 0.4).abs() < 1e-9);
+        // Second turn: running usage grows, the report is the process total.
+        m.observe(&usage(200_000, 0));
+        assert!(m.pending_usd() > 0.0);
+        let d = m.observe(&cost(1.7, true)).unwrap();
+        assert!((d.ledger_cost.unwrap() - 0.3).abs() < 1e-9);
+        assert_eq!(d.pending_usd, 0.0);
+        assert_eq!(d.session_total, Some(("s1".into(), 1.7)));
+        assert!(m.finish().is_none());
+    }
+
+    #[test]
     fn a_resumed_session_subtracts_what_it_already_cost() {
         let mut m = RunMeter::new(
             "claudeCode",
