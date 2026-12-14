@@ -314,6 +314,64 @@ export function MenuItem({
 }
 
 /**
+ * A setting that flips on and off inside a menu, with a switch at the end of the row. Unlike
+ * `MenuItem` it does not close the menu, so the owner sees the effect and can carry on. The
+ * switch is only a picture of the row's state: the row itself is the control
+ * (`menuitemcheckbox`, so arrows, Enter and Space work as for any item).
+ */
+export function MenuSwitch({
+  checked,
+  onChange,
+  icon,
+  description,
+  disabled = false,
+  children,
+}: {
+  checked: boolean;
+  onChange: (next: boolean) => void;
+  icon?: IconName;
+  description?: ReactNode;
+  disabled?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      role="menuitemcheckbox"
+      aria-checked={checked}
+      aria-disabled={disabled || undefined}
+      tabIndex={-1}
+      onClick={() => {
+        if (!disabled) onChange(!checked);
+      }}
+      className={`flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-[13px] outline-none ${
+        disabled
+          ? "cursor-default text-text-muted"
+          : "text-text-secondary hover:bg-surface-raised hover:text-text focus:bg-surface-raised focus:text-text"
+      }`}
+    >
+      {icon && <Icon name={icon} size={14} className="shrink-0" />}
+      <span className="min-w-0 flex-1">
+        <span className="block truncate">{children}</span>
+        {description && <span className="block text-[11px] text-text-muted">{description}</span>}
+      </span>
+      <span
+        aria-hidden="true"
+        className={`relative h-[18px] w-8 shrink-0 rounded-full border transition-colors duration-[120ms] ${
+          checked ? "border-primary bg-primary" : "border-line-strong bg-surface-raised"
+        } ${disabled ? "opacity-50" : ""}`}
+      >
+        <span
+          className={`absolute top-[2px] left-[2px] size-3 rounded-full transition-transform duration-[120ms] ${
+            checked ? "translate-x-[14px] bg-on-primary" : "bg-text-muted"
+          }`}
+        />
+      </span>
+    </button>
+  );
+}
+
+/**
  * A labelled group of items, with an optional note such as why the group is empty. With
  * `onToggle` the heading is a menu item that folds the group (T-033) without closing the
  * menu; a folded group shows `summary` (a count or the current pick) beside its label.

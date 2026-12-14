@@ -46,6 +46,7 @@ import { formatBytes } from "../updater/api";
 import type { UpdaterController } from "../updater/useUpdater";
 import { CustomThemes, addTheme, newThemeId, type SettingsUpdate } from "./CustomThemes";
 import { TextSettingsPage } from "./TextSettings";
+import { WorktreeFolderCard } from "./WorktreeFolderCard";
 
 export type SettingsSection = "general" | "appearance" | "workers" | "limits" | "switching" | "providers";
 
@@ -1065,6 +1066,9 @@ export default function SettingsView({
                       </div>
                     </div>
                   )}
+
+                  <SectionHeader title="Worktrees" />
+                  <WorktreeFolderCard />
                 </section>
               )}
 

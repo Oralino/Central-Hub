@@ -173,3 +173,22 @@ export const deleteProviderKey = (provider: string) => invoke<KeyStatus>("delete
 export function errorText(e: unknown): string {
   return typeof e === "string" ? e : e instanceof Error ? e.message : "Something went wrong. Try again.";
 }
+
+/** Where new chat worktrees are made (Settings, General). */
+export interface WorktreeFolder {
+  path: string;
+  defaultPath: string;
+  isDefault: boolean;
+  /** Worktrees still on disk, wherever they live. */
+  inUse: number;
+}
+
+export const getWorktreeFolder = () => invoke<WorktreeFolder>("chat_worktree_folder");
+/** Points new worktrees at `path`; null goes back to the default. Existing worktrees stay put. */
+export const setWorktreeFolder = (path: string | null) => invoke<WorktreeFolder>("set_chat_worktree_folder", { path });
+/** Opens the folder dialog; null when cancelled. */
+export async function pickWorktreeFolder(): Promise<string | null> {
+  const { open } = await import("@tauri-apps/plugin-dialog");
+  const path = await open({ multiple: false, directory: true });
+  return typeof path === "string" ? path : null;
+}

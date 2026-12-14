@@ -8,7 +8,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../chats/client";
 import type { BranchInfo, BranchList, WorktreeSettings } from "../chats/api";
 import { Button, Dialog, FormField, Icon, Tooltip, inputClass, useToast } from "../ui";
-import { Menu, MenuItem, MenuNote, MenuSeparator } from "../ui/Menu";
+import { Menu, MenuItem, MenuNote, MenuSeparator, MenuSwitch } from "../ui/Menu";
 
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
@@ -237,18 +237,6 @@ export function BranchPicker({
             Create new branch…
           </MenuItem>
         )}
-        {worktree && (
-          <MenuItem
-            icon="layers"
-            checked={wtOn}
-            description={
-              wtOn ? `A separate copy on a new branch from ${wtBase}` : "Off: this chat works in the folder itself"
-            }
-            onSelect={worktree.onToggle}
-          >
-            Worktree
-          </MenuItem>
-        )}
         {wtOn && (
           <MenuItem
             icon="settings"
@@ -269,6 +257,18 @@ export function BranchPicker({
           >
             Worktree settings…
           </MenuItem>
+        )}
+        {worktree && (
+          <MenuSwitch
+            icon="layers"
+            checked={wtOn}
+            onChange={worktree.onToggle}
+            description={
+              wtOn ? `A separate copy on a new branch from ${wtBase}` : "Off: this chat works in the folder itself"
+            }
+          >
+            Worktree
+          </MenuSwitch>
         )}
       </Menu>
 

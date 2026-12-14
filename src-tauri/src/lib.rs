@@ -242,6 +242,8 @@ pub fn run() {
             chats::worktrees::remove_chat_worktree,
             chats::worktrees::chat_worktree_settings,
             chats::worktrees::set_chat_worktree_setup,
+            chats::worktrees::chat_worktree_folder,
+            chats::worktrees::set_chat_worktree_folder,
             chats::workspace_info::get_chat_changes,
             chats::workspace_info::get_chat_environment,
             chats::runs::stop_background_task,

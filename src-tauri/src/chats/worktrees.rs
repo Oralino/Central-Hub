@@ -100,6 +100,13 @@ struct Data {
     /// The owner's setup command per repo, keyed by `same_path_key` of the repo folder.
     #[serde(default)]
     setup: HashMap<String, String>,
+    /// The owner's chosen folder for new worktrees (Settings, General); `None` is the default.
+    #[serde(default)]
+    custom_root: Option<String>,
+    /// Every folder a worktree was ever made in, so worktrees made before a change of folder
+    /// stay managed (listed, merged, removed) where they are.
+    #[serde(default)]
+    past_roots: Vec<String>,
 }
 
 impl Data {
@@ -128,7 +135,8 @@ impl Data {
 /// `<app data>/worktrees/chats` (next to the build jobs' worktrees).
 pub struct WorktreeStore {
     file: PathBuf,
-    root: PathBuf,
+    /// `<app data>/worktrees/chats`, used unless the owner chose another folder.
+    default_root: PathBuf,
     data: Mutex<Data>,
 }
 
@@ -233,7 +241,7 @@ impl WorktreeStore {
         };
         Self {
             file,
-            root: data_dir.join("worktrees").join("chats"),
+            default_root: data_dir.join("worktrees").join("chats"),
             data: Mutex::new(data),
         }
     }
@@ -267,9 +275,29 @@ impl WorktreeStore {
         self.get(folder).map(|w| w.repo)
     }
 
+    /// The folder new worktrees are made in: the owner's choice, else the default.
+    fn root(&self) -> PathBuf {
+        self.lock()
+            .custom_root
+            .as_deref()
+            .map(PathBuf::from)
+            .unwrap_or_else(|| self.default_root.clone())
+    }
+
+    /// Every folder this store has made worktrees in: the current one, the default and past ones.
+    fn all_roots(&self) -> Vec<PathBuf> {
+        let data = self.lock();
+        let mut roots = vec![self.default_root.clone()];
+        roots.extend(data.custom_root.iter().map(PathBuf::from));
+        roots.extend(data.past_roots.iter().map(PathBuf::from));
+        roots
+    }
+
     fn inside_root(&self, path: &str) -> bool {
-        same_path_key(path)
-            .starts_with(&format!("{}/", same_path_key(&self.root.to_string_lossy())))
+        let key = same_path_key(path);
+        self.all_roots()
+            .iter()
+            .any(|r| key.starts_with(&format!("{}/", same_path_key(&r.to_string_lossy()))))
     }
 
     /// The live record for a path the UI sent; refuses anything this store didn't create.
@@ -533,6 +561,7 @@ fn add_worktree(
         ));
     }
     let name = slug(title);
+    let root = store.root();
     let (branch, path) = {
         let data = store.lock();
         (1..100)
@@ -542,7 +571,7 @@ fn add_worktree(
                 } else {
                     format!("{name}-{n}")
                 };
-                (format!("{BRANCH_PREFIX}{leaf}"), store.root.join(&leaf))
+                (format!("{BRANCH_PREFIX}{leaf}"), root.join(&leaf))
             })
             // Free in git, on disk and in the hub's own records (a removed worktree's path is
             // never reused, so its record can't be mistaken for the new one).
@@ -555,7 +584,7 @@ fn add_worktree(
             .ok_or("Couldn't find a free name for the worktree.")?
     };
     check_name(&dir, &branch)?;
-    std::fs::create_dir_all(&store.root)
+    std::fs::create_dir_all(&root)
         .map_err(|e| format!("Couldn't create the worktree folder: {e}."))?;
     let path_s = path.to_string_lossy().to_string();
     let added = git(
@@ -912,8 +941,13 @@ pub fn merge_targets(store: &WorktreeStore, path: &str) -> Result<Vec<MergeTarge
         "Couldn't list branches",
     )?;
     let holders = checked_out(&dir);
-    let jobs_root = same_path_key(&store.root.parent().unwrap_or(&store.root).to_string_lossy());
-    let own_root = same_path_key(&store.root.to_string_lossy());
+    let jobs_root = same_path_key(
+        &store
+            .default_root
+            .parent()
+            .unwrap_or(&store.default_root)
+            .to_string_lossy(),
+    );
     Ok(refs
         .stdout
         .lines()
@@ -931,7 +965,7 @@ pub fn merge_targets(store: &WorktreeStore, path: &str) -> Result<Vec<MergeTarge
                 match &folder {
                     Some(f) => {
                         let k = same_path_key(f);
-                        if k.starts_with(&format!("{own_root}/")) {
+                        if store.inside_root(f) {
                             Some("used by another chat's worktree".to_string())
                         } else if k.starts_with(&format!("{jobs_root}/")) {
                             Some("used by a build job".to_string())
@@ -1048,7 +1082,7 @@ pub fn merge_to(store: &WorktreeStore, path: &str, target: &str) -> Result<Strin
     let (merge_dir, temp) = match &t.folder {
         Some(f) => (PathBuf::from(f), None),
         None => {
-            let tmp = store.root.join(format!("_merge-{}", now_ms()));
+            let tmp = store.root().join(format!("_merge-{}", now_ms()));
             let tmp_s = tmp.to_string_lossy().to_string();
             let added = git(&dir, &["worktree", "add", &tmp_s, target], WRITE_WAIT)
                 .and_then(|o| ok_or_err(o, "Couldn't prepare the merge"));
@@ -1348,8 +1382,133 @@ pub fn settings_of(store: &WorktreeStore, folder: &str) -> WorktreeSettings {
     WorktreeSettings {
         setup_command: store.setup_command(folder),
         include,
-        location: store.root.to_string_lossy().to_string(),
+        location: store.root().to_string_lossy().to_string(),
     }
+}
+
+/// Where new worktrees are made (Settings, General).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorktreeFolder {
+    pub path: String,
+    pub default_path: String,
+    pub is_default: bool,
+    /// Worktrees still on disk (not removed), wherever they live.
+    pub in_use: usize,
+}
+
+fn folder_of(store: &WorktreeStore) -> WorktreeFolder {
+    let path = store.root();
+    WorktreeFolder {
+        is_default: same_path_key(&path.to_string_lossy())
+            == same_path_key(&store.default_root.to_string_lossy()),
+        path: path.to_string_lossy().to_string(),
+        default_path: store.default_root.to_string_lossy().to_string(),
+        in_use: store.lock().worktrees.iter().filter(|w| !w.removed).count(),
+    }
+}
+
+/// The real path of an existing folder, without Windows' `\\?\` prefix. Git reports worktrees by
+/// their real path, so a folder reached through a junction, a symlink or a `subst` drive must be
+/// stored as what it really is, or the hub would not recognise its own worktrees.
+fn real_path(path: &Path) -> Result<PathBuf, String> {
+    let canon = std::fs::canonicalize(path)
+        .map_err(|e| format!("Couldn't use that folder: {e}."))?
+        .to_string_lossy()
+        .to_string();
+    let plain = if let Some(rest) = canon.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{rest}")
+    } else if let Some(rest) = canon.strip_prefix(r"\\?\") {
+        rest.to_string()
+    } else {
+        canon
+    };
+    Ok(PathBuf::from(plain))
+}
+
+/// Refuses a folder that is, or might be, inside a git repository: a worktree nested there would
+/// be swept away by `git clean`. Only git saying "not a git repository" lets it through; any other
+/// failure (git missing, a timeout, "dubious ownership") is a refusal too.
+fn refuse_inside_repo(dir: &Path) -> Result<(), String> {
+    match git(dir, &["rev-parse", "--git-dir"], READ_WAIT) {
+        Ok(o) if o.success() => {
+            Err("That folder is inside a git repository. Pick a folder outside any repo.".into())
+        }
+        Ok(o) if o.stderr.to_lowercase().contains("not a git repository") => Ok(()),
+        _ => Err(
+            "Couldn't tell whether that folder is inside a git repository. Pick another folder."
+                .into(),
+        ),
+    }
+}
+
+/// Points new worktrees at `choice` (`None` or empty goes back to the default). Nothing is moved
+/// or deleted: worktrees already made stay where they are and stay managed there. The folder must
+/// be absolute, not inside a git repository (a worktree there would nest in someone's repo), and
+/// empty unless the hub has used it before. A refused choice creates nothing.
+fn set_folder(store: &WorktreeStore, choice: Option<&str>) -> Result<WorktreeFolder, String> {
+    let _guard = write_lock();
+    let choice = choice.map(str::trim).filter(|c| !c.is_empty());
+    let target = match choice {
+        None => None,
+        Some(c) => {
+            let path = PathBuf::from(c);
+            if !path.is_absolute() {
+                return Err("Pick a full folder path, such as D:\\Projects\\_worktrees.".into());
+            }
+            // Check where it would be made before making anything.
+            let existing = path
+                .ancestors()
+                .find(|a| a.is_dir())
+                .ok_or("That folder's drive isn't available.")?;
+            refuse_inside_repo(&real_path(existing)?)?;
+            std::fs::create_dir_all(&path)
+                .map_err(|e| format!("Couldn't use that folder: {e}."))?;
+            let real = real_path(&path)?;
+            let known = store.all_roots().iter().any(|r| {
+                same_path_key(&r.to_string_lossy()) == same_path_key(&real.to_string_lossy())
+            });
+            let empty = std::fs::read_dir(&real)
+                .map(|mut d| d.next().is_none())
+                .unwrap_or(false);
+            if !known && !empty {
+                return Err(
+                    "That folder isn't empty. Pick an empty folder or make a new one.".into(),
+                );
+            }
+            Some(real.to_string_lossy().to_string())
+        }
+    };
+    let mut data = store.lock();
+    let current = data
+        .custom_root
+        .clone()
+        .unwrap_or_else(|| store.default_root.to_string_lossy().to_string());
+    let current_key = same_path_key(&current);
+    // Remember a folder only if a worktree was made in it; an unused one is not trusted later.
+    let used = data
+        .worktrees
+        .iter()
+        .any(|w| same_path_key(&w.path).starts_with(&format!("{current_key}/")));
+    let old_custom = data.custom_root.clone();
+    let old_past = data.past_roots.clone();
+    if used
+        && !data
+            .past_roots
+            .iter()
+            .any(|r| same_path_key(r) == current_key)
+    {
+        data.past_roots.push(current);
+    }
+    data.custom_root = target;
+    // A failed save leaves memory as it was, matching the file.
+    if let Err(e) = store.save(&data) {
+        data.custom_root = old_custom;
+        data.past_roots = old_past;
+        return Err(e);
+    }
+    drop(data);
+    Ok(folder_of(store))
 }
 
 // ---- Tauri commands ----
@@ -1433,6 +1592,19 @@ pub fn set_chat_worktree_setup(
     command: String,
 ) -> Result<(), String> {
     chats.worktrees.set_setup_command(&folder, &command)
+}
+
+#[tauri::command(async)]
+pub fn chat_worktree_folder(chats: State<'_, ChatsState>) -> WorktreeFolder {
+    folder_of(&chats.worktrees)
+}
+
+#[tauri::command(async)]
+pub fn set_chat_worktree_folder(
+    chats: State<'_, ChatsState>,
+    path: Option<String>,
+) -> Result<WorktreeFolder, String> {
+    set_folder(&chats.worktrees, path.as_deref())
 }
 
 #[cfg(test)]
@@ -1684,7 +1856,7 @@ mod tests {
         assert!(is_ancestor(&repo, &w.branch, "other"));
         assert!(
             !store
-                .root
+                .root()
                 .read_dir()
                 .unwrap()
                 .flatten()
@@ -1824,5 +1996,42 @@ mod tests {
         .unwrap();
         assert!(list.contains("branch refs/heads/mine"), "{list}");
         assert!(!list.contains(&w.branch), "{list}");
+    }
+
+    #[test]
+    fn worktree_folder_can_change_and_old_worktrees_stay_managed() {
+        let (tmp, repo, store) = setup();
+        let first = create(&store, &s(&repo), "main", "first chat").unwrap();
+        let new_root = tmp.path().join("elsewhere");
+        let f = set_folder(&store, Some(&s(&new_root))).unwrap();
+        assert!(!f.is_default);
+        assert_eq!(f.in_use, 1);
+        // The old worktree is still ours, and untouched.
+        assert!(Path::new(&first.worktree.path).is_dir());
+        assert!(store.record(&first.worktree.path).is_ok());
+        // New ones go to the new folder.
+        let second = create(&store, &s(&repo), "main", "second chat").unwrap();
+        assert!(second.worktree.path.starts_with(&s(&new_root)));
+        // Back to the default.
+        let f = set_folder(&store, None).unwrap();
+        assert!(f.is_default);
+        assert!(store.record(&second.worktree.path).is_ok());
+    }
+
+    #[test]
+    fn worktree_folder_refuses_repos_relative_and_busy_folders() {
+        let (tmp, repo, store) = setup();
+        assert!(set_folder(&store, Some("relative/dir")).is_err());
+        assert!(set_folder(&store, Some(&s(&repo.join("sub")))).is_err());
+        assert!(
+            !repo.join("sub").exists(),
+            "a refused folder is not created"
+        );
+        let busy = tmp.path().join("busy");
+        std::fs::create_dir_all(&busy).unwrap();
+        std::fs::write(busy.join("x.txt"), "x").unwrap();
+        assert!(set_folder(&store, Some(&s(&busy))).is_err());
+        // A refused change leaves the folder as it was.
+        assert!(folder_of(&store).is_default);
     }
 }

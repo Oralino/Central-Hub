@@ -7,6 +7,7 @@ import {
   type KeyStatus,
   type ProviderStatus,
   type ThemeBackground,
+  type WorktreeFolder,
 } from "./api";
 
 let mockSettings: AppSettings = {
@@ -245,3 +246,18 @@ export async function deleteThemeBackground(file: string): Promise<void> {
 export async function themeBackgroundUrl(file: string): Promise<string> {
   return mockBackgrounds.get(file) ?? SAMPLE_GRADIENT;
 }
+
+const MOCK_DEFAULT_WORKTREE_FOLDER = "C:\\Users\\you\\AppData\\Roaming\\com.oralino.centralhub\\worktrees\\chats";
+let mockWorktreeFolder: string | null = null;
+const mockFolderState = (): WorktreeFolder => ({
+  path: mockWorktreeFolder ?? MOCK_DEFAULT_WORKTREE_FOLDER,
+  defaultPath: MOCK_DEFAULT_WORKTREE_FOLDER,
+  isDefault: mockWorktreeFolder === null,
+  inUse: 3,
+});
+export const getWorktreeFolder = async (): Promise<WorktreeFolder> => mockFolderState();
+export const setWorktreeFolder = async (path: string | null): Promise<WorktreeFolder> => {
+  mockWorktreeFolder = path && path.trim() ? path.trim() : null;
+  return mockFolderState();
+};
+export const pickWorktreeFolder = async (): Promise<string | null> => "D:\\Projects\\_worktrees";

@@ -131,6 +131,8 @@ type MenuProps = { trigger: (props: MenuTriggerProps) => ReactNode; label: strin
 // reserveRight keeps that many pixels free on the right of the menu, so a MenuFlyout fits beside it: the menu shifts left (T-089).
 // Children: MenuItem (checked makes it a radio item), MenuGroup, MenuSeparator, MenuNote.
 type MenuItemProps = { onSelect: () => void; icon?: IconName; provider?: Provider; checked?: boolean; hint?: ReactNode; description?: ReactNode; shortcut?: string; tone?: "default" | "danger"; disabled?: boolean; children: ReactNode }
+// A setting that flips inside a menu, with a switch at the end of the row (the Worktree row of the branch menu). The row is the control (role menuitemcheckbox, aria-checked); the switch is only its picture. It does not close the menu.
+type MenuSwitchProps = { checked: boolean; onChange: (next: boolean) => void; icon?: IconName; description?: ReactNode; disabled?: boolean; children: ReactNode }
 // A heading over related items. With onToggle the heading is a menu item (in the arrow-key order) that folds
 // the group without closing the menu; a folded group shows `summary` beside its label (T-033).
 type MenuGroupProps = { label: string; note?: ReactNode; collapsed?: boolean; onToggle?: () => void; summary?: ReactNode; children?: ReactNode }
