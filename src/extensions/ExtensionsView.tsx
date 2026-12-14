@@ -177,16 +177,17 @@ export default function ExtensionsView() {
     return () => window.removeEventListener("keydown", onKey);
   }, [selectedId, plan, form, backupsOpen, closeDrawer]);
 
+  // Up/Down move focus along the items in the order they are shown (grouped, like the screen);
+  // Enter or a click then opens the details drawer, so arrows never pull focus into it.
   function onListKey(ev: React.KeyboardEvent) {
     if (ev.key !== "ArrowDown" && ev.key !== "ArrowUp") return;
-    if (!(ev.target as HTMLElement).hasAttribute("data-row")) return;
+    const from = (ev.target as HTMLElement).closest<HTMLElement>("[data-ext]")?.dataset.ext;
+    if (!from) return;
     ev.preventDefault();
     const order = groups.flatMap((g) => g.items);
-    const i = order.findIndex((e) => e.id === selectedId);
-    const next = Math.max(0, Math.min(order.length - 1, i < 0 ? 0 : i + (ev.key === "ArrowDown" ? 1 : -1)));
-    if (!order[next]) return;
-    setSelectedId(order[next].id);
-    listRef.current?.querySelectorAll<HTMLElement>("[data-row]")[next]?.focus();
+    const i = order.findIndex((e) => e.id === from);
+    const next = order[Math.max(0, Math.min(order.length - 1, i + (ev.key === "ArrowDown" ? 1 : -1)))];
+    if (next) listRef.current?.querySelector<HTMLElement>(`[data-ext="${CSS.escape(next.id)}"]`)?.focus();
   }
 
   const typeTabs = KIND_CHIPS.map((c) => ({ id: c.id, label: c.label, count: counts[c.id] ?? 0 }));
