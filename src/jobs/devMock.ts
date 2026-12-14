@@ -369,6 +369,20 @@ let jobs: Job[] = [
     },
     null,
   ),
+  // A QA worker whose commands the saved worker mode refused: blocked on a permission refusal.
+  blockedJob(
+    "job-048",
+    "Run the QA checks on invoice totals",
+    null,
+    ["done", "blocked"],
+    {
+      kind: "permission",
+      reason:
+        '4 steps refused in "File edits" mode. Change the mode in Settings > Build-job workers, or allow full access for this task only. Refused: Bash npm test; Bash cargo build; Bash npm run lint',
+      since: nowSecs() - 5 * 60,
+    },
+    1,
+  ),
   // Running with its review approved and one QA check failing (Review tab, T-092).
   pastJob("job-046", "Cache the rate-card lookups", "running", 0, 15, ["done", "review"], 0.2),
   // Running with a reviewer reading round 2 now, so the Stop review button shows (T-092).
@@ -610,6 +624,108 @@ function setHeld(jobId: string, taskId: string, held: boolean): Promise<Task> {
   setTimeout(() => emit({ kind: "task_updated", jobId, task: snap }), 40);
   return pause(structuredClone(task), 80);
 }
+
+/** The blocked tasks of the mock jobs, as the "Needs you" mock lists them. */
+export function blockedTaskRows() {
+  return jobs.flatMap((job) =>
+    job.status === "blocked"
+      ? job.tasks
+          .filter((t) => t.status === "blocked" && t.blocked)
+          .map((t) => ({ jobId: job.id, jobTitle: job.title, task: structuredClone(t) }))
+      : [],
+  );
+}
+
+/** After a task's block changed: the job is blocked while any task is, and says so in an event. */
+function settleMockJob(job: Job) {
+  const still = job.tasks.find((t) => t.status === "blocked" && t.blocked);
+  job.status = still ? "blocked" : "running";
+  job.blocked = still?.blocked ?? null;
+  job.updatedAt = Date.now();
+  setTimeout(
+    () =>
+      emit({
+        kind: "job_updated",
+        jobId: job.id,
+        status: job.status,
+        jobBranch: job.jobBranch,
+        summary: job.summary,
+        error: job.error,
+        blocked: job.blocked ?? null,
+      }),
+    60,
+  );
+}
+
+function blockedMockTask(jobId: string, taskId: string): { job: Job; task: Task } {
+  const job = jobs.find((j) => j.id === jobId);
+  const task = job?.tasks.find((t) => t.id === taskId);
+  if (!job || !task) throw `Task "${taskId}" not found.`;
+  if (task.status !== "blocked" || !task.blocked) throw "This task is not blocked.";
+  if (task.blocked.kind === "approval") throw "This task waits for an approval. Answer it in Needs you instead.";
+  return { job, task };
+}
+
+/** Runs a blocked mock task again: a fresh task takes its place and finishes into Review a moment later. */
+export const retryBlockedTask = (jobId: string, taskId: string, allowFullAccess: boolean): Promise<Task> => {
+  try {
+    const { job, task } = blockedMockTask(jobId, taskId);
+    if (allowFullAccess && task.blocked?.kind !== "permission") {
+      throw "Full access can only be allowed for a task blocked on a permission refusal.";
+    }
+    const now = Date.now();
+    const fresh: Task = {
+      ...structuredClone(task),
+      id: `t-${String(job.tasks.length + 1).padStart(2, "0")}`,
+      status: "running",
+      blocked: null,
+      summary: null,
+      held: false,
+      takeoverable: true,
+      createdAt: now,
+      updatedAt: now,
+    };
+    task.status = "failed";
+    task.summary = `Retried as ${fresh.id}`;
+    task.blocked = null;
+    task.held = false;
+    task.updatedAt = now;
+    job.tasks.push(fresh);
+    const oldSnap = structuredClone(task);
+    const freshSnap = structuredClone(fresh);
+    setTimeout(() => {
+      emit({ kind: "task_updated", jobId, task: oldSnap });
+      emit({ kind: "task_updated", jobId, task: freshSnap });
+    }, 40);
+    settleMockJob(job);
+    setTimeout(() => {
+      fresh.status = "review";
+      fresh.summary = allowFullAccess ? "Ran every check with full access: all passing." : "Ran the checks.";
+      fresh.takeoverable = false;
+      fresh.updatedAt = Date.now();
+      emit({ kind: "task_updated", jobId, task: structuredClone(fresh) });
+    }, 2500);
+    return pause(structuredClone(fresh), 80);
+  } catch (err) {
+    return Promise.reject(err);
+  }
+};
+
+/** Lifts a mock task's block; a permission block goes back to Review, any other to Running. */
+export const dismissBlockedTask = (jobId: string, taskId: string): Promise<Task> => {
+  try {
+    const { job, task } = blockedMockTask(jobId, taskId);
+    task.status = task.blocked?.kind === "permission" ? "review" : "running";
+    task.blocked = null;
+    task.updatedAt = Date.now();
+    const snap = structuredClone(task);
+    setTimeout(() => emit({ kind: "task_updated", jobId, task: snap }), 40);
+    settleMockJob(job);
+    return pause(structuredClone(task), 80);
+  } catch (err) {
+    return Promise.reject(err);
+  }
+};
 
 export const jobTakeOver = (jobId: string, taskId: string) => setHeld(jobId, taskId, true);
 export const jobHandBack = (jobId: string, taskId: string) => setHeld(jobId, taskId, false);

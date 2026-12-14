@@ -38,6 +38,8 @@ export interface JobsViewProps {
   rosters?: RosterPresetOption[];
   limitConfig?: JobLimitConfig;
   onOpenSettings?: () => void;
+  /** Opens Settings on Build-job workers, for a permission block. */
+  onOpenWorkerSettings?: () => void;
   onRunningCountChange?: (count: number) => void;
   onJobsChange?: (jobs: Job[]) => void;
   /** False while another view is shown; JobsView stays mounted so logs and live updates
@@ -51,6 +53,7 @@ export default function JobsView({
   rosters,
   limitConfig,
   onOpenSettings,
+  onOpenWorkerSettings,
   onRunningCountChange,
   onJobsChange,
   visible = true,
@@ -265,6 +268,9 @@ export default function JobsView({
           <JobMetrics job={activeJob} buckets={buckets} limits={limitConfig} onOpenSettings={onOpenSettings} />
           <JobTimeline job={activeJob} nowMs={now} />
           <TaskBoard
+            jobId={activeJob.id}
+            onTaskChange={(task) => replaceTask(activeJob.id, task)}
+            onOpenWorkerSettings={onOpenWorkerSettings}
             repoPath={activeJob.repoPath}
             jobBranch={activeJob.jobBranch}
             buckets={buckets}

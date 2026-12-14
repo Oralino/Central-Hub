@@ -33,6 +33,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::blocked::finish_refusal;
 use super::engine::{JobHandle, OrchestratorState, WorkerContext, WorkerLauncher};
 use super::model::{
     AgentState, BlockKind, CheckState, Delivery, Job, JobEvent, JobStatus, TaskStatus, WorkerSpec,
@@ -642,6 +643,7 @@ impl Reviewer for LauncherReviewer {
             worktree_path: request.dir.clone(),
             mcp_config_path: None,
             cancel: request.cancel.clone(),
+            full_access: false,
         })?;
         let (events, cancel_run) = running.into_parts();
         request.cancel.register(cancel_run);
@@ -1781,6 +1783,11 @@ impl OrchestratorState {
         let job = self.get_job(job_id)?;
         if job.status.is_terminal() {
             return Ok(job);
+        }
+        // A blocked job (or a task) has to be resumed or dismissed first; a job from an earlier
+        // session that was blocked can only be cancelled.
+        if let Some(why) = finish_refusal(&job) {
+            return Err(why);
         }
         review_gate(&job)?;
         for task in job.tasks.iter().filter(|t| t.status == TaskStatus::Review) {

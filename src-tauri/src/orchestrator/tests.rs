@@ -2204,3 +2204,737 @@ fn cancelling_the_job_clears_a_held_task() {
     assert_eq!(job.status, JobStatus::Cancelled);
     assert!(!job.tasks[0].held && !job.tasks[0].takeoverable);
 }
+
+// ---- A blocked task stalls nothing silently, and the owner can resume it ----
+
+/// A worker whose run is a fixed list of events; it records what it was launched with.
+struct ScriptedWorker {
+    seen: Arc<Mutex<Vec<WorkerContext>>>,
+    script: Arc<Mutex<Vec<ProviderEvent>>>,
+}
+
+impl WorkerLauncher for ScriptedWorker {
+    fn launch(&self, ctx: WorkerContext) -> Result<RunningTask, String> {
+        self.seen.lock().unwrap().push(ctx);
+        let (tx, rx) = std::sync::mpsc::channel();
+        for event in self.script.lock().unwrap().iter() {
+            tx.send(event.clone()).unwrap();
+        }
+        Ok(RunningTask::new(rx, Box::new(|| {})))
+    }
+}
+
+/// What the owner's job looked like: a QA-style worker refused every command.
+fn refused_script() -> Vec<ProviderEvent> {
+    let refused = |detail: &str| ProviderEvent::Refused {
+        tool: "Bash".into(),
+        detail: detail.into(),
+    };
+    vec![
+        refused("npm test"),
+        refused("cargo build"),
+        refused("curl -H sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789 x"),
+        refused("cargo test --all"),
+        ProviderEvent::Done {
+            response: "I could not run the checks.".into(),
+        },
+    ]
+}
+
+fn clean_script() -> Vec<ProviderEvent> {
+    vec![ProviderEvent::Done {
+        response: "All checks pass.".into(),
+    }]
+}
+
+struct PermRig {
+    state: OrchestratorState,
+    job_id: String,
+    task_id: String,
+    seen: Arc<Mutex<Vec<WorkerContext>>>,
+    script: Arc<Mutex<Vec<ProviderEvent>>>,
+    mode: Arc<Mutex<crate::providers::PermissionMode>>,
+    events: Arc<Mutex<Vec<JobEvent>>>,
+}
+
+impl PermRig {
+    fn job(&self) -> super::model::Job {
+        self.state.get_job(&self.job_id).unwrap()
+    }
+
+    fn task(&self, id: &str) -> super::model::Task {
+        self.job().tasks.into_iter().find(|t| t.id == id).unwrap()
+    }
+
+    fn idle(&self) {
+        assert!(
+            self.state
+                .wait_for_job_idle(&self.job_id, Duration::from_secs(10))
+                .unwrap(),
+            "the worker never ended"
+        );
+    }
+
+    fn set_script(&self, script: Vec<ProviderEvent>) {
+        *self.script.lock().unwrap() = script;
+    }
+}
+
+/// A job with one QA worker whose first task ran `script` under `mode` (no source when `None`).
+fn permission_rig(
+    tmp: &TempDir,
+    repo: &std::path::Path,
+    mode: Option<crate::providers::PermissionMode>,
+    script: Vec<ProviderEvent>,
+) -> PermRig {
+    use crate::providers::PermissionMode;
+    let state = make_state(tmp);
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let script = Arc::new(Mutex::new(script));
+    state.register_launcher(
+        "scripted",
+        Arc::new(ScriptedWorker {
+            seen: Arc::clone(&seen),
+            script: Arc::clone(&script),
+        }),
+    );
+    let mode_cell = Arc::new(Mutex::new(mode.unwrap_or(PermissionMode::AcceptEdits)));
+    if mode.is_some() {
+        let source = Arc::clone(&mode_cell);
+        state.set_permission_source(Arc::new(move || *source.lock().unwrap()));
+    }
+    let (sink, events) = collect_sink();
+    let job = state
+        .create_job(
+            StartJobRequest {
+                title: Some("Check the build".into()),
+                goal: "Run the checks".into(),
+                repo_path: repo.to_string_lossy().into_owned(),
+                roster_name: None,
+                orchestrator_provider: None,
+                orchestrator_model: None,
+                orchestrator_effort: None,
+                workers: vec![WorkerSpec {
+                    id: "w1".into(),
+                    role: "QA".into(),
+                    provider: "scripted".into(),
+                    model: "m1".into(),
+                    effort: None,
+                    harness: None,
+                    tool: None,
+                    role_kind: None,
+                }],
+                auto_run: Some(false),
+                chat_id: None,
+                review: Some(false),
+                qa: Some(false),
+            },
+            sink,
+        )
+        .unwrap();
+    let task = state
+        .assign_task(
+            &job.id,
+            super::tools::AssignTaskInput {
+                title: "Run the checks".into(),
+                description: "Run npm test and cargo build".into(),
+                agent_id: Some("w1".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let rig = PermRig {
+        state,
+        job_id: job.id,
+        task_id: task.id,
+        seen,
+        script,
+        mode: mode_cell,
+        events,
+    };
+    rig.idle();
+    rig
+}
+
+#[test]
+fn refused_steps_block_the_task_as_permission_and_nothing_can_finish_the_job() {
+    use crate::providers::PermissionMode;
+    let (tmp, repo) = init_temp_repo();
+    let rig = permission_rig(
+        &tmp,
+        &repo,
+        Some(PermissionMode::AcceptEdits),
+        refused_script(),
+    );
+
+    // The same run as the owner's: refused steps, then Done. Blocked, not Review, not Completed.
+    let job = rig.job();
+    assert_eq!(job.status, JobStatus::Blocked);
+    let task = rig.task(&rig.task_id);
+    assert_eq!(task.status, TaskStatus::Blocked);
+    let why = task.blocked.as_ref().unwrap();
+    assert_eq!(why.kind, BlockKind::Permission);
+    assert!(why.reason.contains("File edits"), "{}", why.reason);
+    assert!(why.reason.contains("Build-job workers"), "{}", why.reason);
+    assert!(why.reason.starts_with("4 steps refused"), "{}", why.reason);
+    assert!(why.reason.contains("npm test"));
+    // Only a few examples are named, and no secret ever is.
+    assert!(!why.reason.contains("cargo test --all"));
+    assert!(!why.reason.contains("abcdefghijklmnop"), "{}", why.reason);
+    assert_eq!(job.blocked.as_ref(), Some(why));
+    let events = rig.events.lock().unwrap().clone();
+    assert!(events.iter().any(|e| matches!(e,
+        JobEvent::TaskUpdated { task, .. }
+            if task.status == TaskStatus::Blocked
+                && task.blocked.as_ref().is_some_and(|b| b.kind == BlockKind::Permission))));
+    assert!(events.iter().any(|e| matches!(e,
+        JobEvent::JobUpdated { status: JobStatus::Blocked, blocked: Some(b), .. }
+            if b.kind == BlockKind::Permission)));
+
+    // The orchestrator waiting for the task gets it back as blocked, and may not end the job.
+    let waited = rig
+        .state
+        .wait_for_task(&rig.job_id, &rig.task_id, Duration::from_secs(2))
+        .unwrap();
+    assert_eq!(waited.status, TaskStatus::Blocked);
+    for status in [JobStatus::Completed, JobStatus::Failed] {
+        let err = rig
+            .state
+            .finish_job(
+                &rig.job_id,
+                super::tools::FinishJobInput {
+                    summary: "Done".into(),
+                    status: Some(status),
+                },
+            )
+            .unwrap_err();
+        assert!(super::blocked::is_blocked_refusal(&err), "{err}");
+        assert!(err.contains("owner"), "{err}");
+        assert_eq!(rig.job().status, JobStatus::Blocked);
+    }
+    let via_tool = execute_hub_tool(
+        &rig.state,
+        &rig.job_id,
+        "finish_job",
+        json!({ "summary": "All done", "status": "failed" }),
+    );
+    assert!(via_tool.is_err());
+    // Rejecting the task through the review tool would end the block too: refused.
+    let rejected = execute_hub_tool(
+        &rig.state,
+        &rig.job_id,
+        "review_result",
+        json!({ "taskId": rig.task_id, "approve": false }),
+    );
+    assert!(rejected.unwrap_err().contains("waits for the owner"));
+    // report_blocked on it changes nothing about who may lift it.
+    assert_eq!(rig.job().status, JobStatus::Blocked);
+    assert_eq!(rig.task(&rig.task_id).status, TaskStatus::Blocked);
+
+    // Only the owner's Cancel ends it, and leaves no Blocked task behind.
+    let cancelled = rig.state.cancel_job(&rig.job_id).unwrap();
+    assert_eq!(cancelled.status, JobStatus::Cancelled);
+    assert!(
+        cancelled
+            .tasks
+            .iter()
+            .all(|t| t.status != TaskStatus::Blocked && t.blocked.is_none())
+    );
+}
+
+#[test]
+fn the_driver_leaves_a_blocked_job_blocked_when_the_orchestrator_ends_its_turn() {
+    use crate::providers::PermissionMode;
+    struct FinalOnlyModel;
+    impl RawModel for FinalOnlyModel {
+        fn model_name(&self) -> &str {
+            "final-only"
+        }
+        fn next_step(
+            &self,
+            _messages: &[HarnessMessage],
+            _tools: &[ToolDefinition],
+        ) -> Result<ModelStep, String> {
+            Ok(ModelStep::Final {
+                response: "The checks were refused; I am stopping.".into(),
+                usage: None,
+            })
+        }
+    }
+    struct FailingModel;
+    impl RawModel for FailingModel {
+        fn model_name(&self) -> &str {
+            "failing"
+        }
+        fn next_step(
+            &self,
+            _messages: &[HarnessMessage],
+            _tools: &[ToolDefinition],
+        ) -> Result<ModelStep, String> {
+            Err("the model went away".into())
+        }
+    }
+
+    let (tmp, repo) = init_temp_repo();
+    let rig = permission_rig(
+        &tmp,
+        &repo,
+        Some(PermissionMode::AcceptEdits),
+        refused_script(),
+    );
+    let ctx = || OrchestratorContext {
+        job_id: rig.job_id.clone(),
+        provider: "ollama".into(),
+        model: "m".into(),
+        effort: None,
+        goal: "Run the checks".into(),
+        repo_path: repo.clone(),
+        job_branch: rig.job().job_branch,
+        workers: Vec::new(),
+        runtime_dir: tmp.path().join("rt"),
+        cancel: crate::harness::cancel::CancelToken::new(),
+    };
+    // Final answer, then a model failure, then a launcher that cannot build: none ends the job.
+    for factory in [
+        Box::new(|_: &OrchestratorContext| {
+            Ok(OrchestratorBackend::RawModel(Arc::new(FinalOnlyModel)))
+        }) as BackendFactory,
+        Box::new(|_: &OrchestratorContext| {
+            Ok(OrchestratorBackend::RawModel(Arc::new(FailingModel)))
+        }),
+        Box::new(|_: &OrchestratorContext| Err("no such backend".to_string())),
+    ] {
+        let launcher = ScriptedLauncher { factory };
+        super::driver::run_orchestrator_driver(&rig.state, &launcher, ctx());
+        let job = rig.job();
+        assert_eq!(job.status, JobStatus::Blocked);
+        assert!(job.error.is_none() && job.summary.is_none());
+        assert_eq!(rig.task(&rig.task_id).status, TaskStatus::Blocked);
+    }
+    rig.state.cancel_job(&rig.job_id).unwrap();
+}
+
+#[test]
+fn complete_after_review_refuses_a_blocked_job() {
+    use crate::providers::PermissionMode;
+    let (tmp, repo) = init_temp_repo();
+    let rig = permission_rig(
+        &tmp,
+        &repo,
+        Some(PermissionMode::AcceptEdits),
+        refused_script(),
+    );
+    let err = rig.state.complete_after_review(&rig.job_id).unwrap_err();
+    assert!(super::blocked::is_blocked_refusal(&err), "{err}");
+    assert_eq!(rig.job().status, JobStatus::Blocked);
+    assert_eq!(rig.task(&rig.task_id).status, TaskStatus::Blocked);
+
+    // Dismissed, the task is in Review again and the gate (off here) lets the owner finish.
+    rig.state
+        .dismiss_blocked_task(&rig.job_id, &rig.task_id)
+        .unwrap();
+    assert_eq!(rig.job().status, JobStatus::Running);
+    assert_eq!(rig.task(&rig.task_id).status, TaskStatus::Review);
+    let done = rig.state.complete_after_review(&rig.job_id).unwrap();
+    assert_eq!(done.status, JobStatus::Completed);
+}
+
+#[test]
+fn a_saved_blocked_job_cannot_be_finished_resumed_or_dismissed_only_cancelled() {
+    let (tmp, repo) = init_temp_repo();
+    let h = held_job(&tmp, &repo);
+    h.state
+        .set_blocked(
+            &h.job_id,
+            Some(&h.task_id),
+            BlockKind::Permission,
+            "2 steps refused",
+        )
+        .unwrap();
+    let job_id = h.job_id.clone();
+    let task_id = h.task_id.clone();
+    let HeldJob { state, held, .. } = h;
+    drop(state);
+
+    let reopened = make_state(&tmp);
+    assert_eq!(
+        reopened.get_job(&job_id).unwrap().status,
+        JobStatus::Blocked
+    );
+    assert!(reopened.complete_after_review(&job_id).is_err());
+    assert!(
+        reopened
+            .finish_job(
+                &job_id,
+                super::tools::FinishJobInput {
+                    summary: "x".into(),
+                    status: None,
+                },
+            )
+            .is_err()
+    );
+    let retry = reopened
+        .retry_blocked_task(&job_id, &task_id, false)
+        .unwrap_err();
+    assert!(
+        retry.contains("earlier session") && retry.contains("Cancel"),
+        "{retry}"
+    );
+    assert!(reopened.dismiss_blocked_task(&job_id, &task_id).is_err());
+    assert!(
+        reopened
+            .retry_blocked_task("no-such-job", &task_id, false)
+            .is_err()
+    );
+    assert_eq!(
+        reopened.get_job(&job_id).unwrap().status,
+        JobStatus::Blocked
+    );
+    assert_eq!(
+        reopened.cancel_job(&job_id).unwrap().status,
+        JobStatus::Cancelled
+    );
+    drop(held);
+}
+
+#[test]
+fn retry_runs_the_task_again_and_lifts_the_block() {
+    use crate::providers::PermissionMode;
+    let (tmp, repo) = init_temp_repo();
+    let rig = permission_rig(
+        &tmp,
+        &repo,
+        Some(PermissionMode::AcceptEdits),
+        refused_script(),
+    );
+    assert_eq!(rig.job().status, JobStatus::Blocked);
+    // The owner fixed the setting; the next run refuses nothing.
+    rig.set_script(clean_script());
+
+    let fresh = rig
+        .state
+        .retry_blocked_task(&rig.job_id, &rig.task_id, false)
+        .unwrap();
+    assert_ne!(fresh.id, rig.task_id);
+    assert_eq!(fresh.title, "Run the checks");
+    assert_eq!(fresh.description, "Run npm test and cargo build");
+    assert_eq!(fresh.assignee_id, "w1");
+    assert!(fresh.worktree_path.is_some());
+    rig.idle();
+
+    let old = rig.task(&rig.task_id);
+    assert_eq!(old.status, TaskStatus::Failed);
+    assert_eq!(old.summary, Some(format!("Retried as {}", fresh.id)));
+    assert!(old.blocked.is_none());
+    let job = rig.job();
+    assert_eq!(job.status, JobStatus::Running);
+    assert!(job.blocked.is_none());
+    assert_eq!(rig.task(&fresh.id).status, TaskStatus::Review);
+    // A plain retry runs with the saved setting only.
+    let seen = rig.seen.lock().unwrap().clone();
+    assert_eq!(seen.len(), 2);
+    assert!(seen.iter().all(|ctx| !ctx.full_access));
+    assert_eq!(seen[1].task_id, fresh.id);
+
+    // What is not blocked cannot be retried or dismissed.
+    assert!(
+        rig.state
+            .retry_blocked_task(&rig.job_id, &fresh.id, false)
+            .is_err()
+    );
+    assert!(
+        rig.state
+            .dismiss_blocked_task(&rig.job_id, &fresh.id)
+            .is_err()
+    );
+    assert!(
+        rig.state
+            .retry_blocked_task(&rig.job_id, "task-99", false)
+            .is_err()
+    );
+    rig.state.cancel_job(&rig.job_id).unwrap();
+}
+
+#[test]
+fn allow_and_retry_runs_one_worker_with_full_access_and_never_changes_the_setting() {
+    use crate::providers::PermissionMode;
+    let (tmp, repo) = init_temp_repo();
+    let rig = permission_rig(
+        &tmp,
+        &repo,
+        Some(PermissionMode::AcceptEdits),
+        refused_script(),
+    );
+    let fresh = rig
+        .state
+        .retry_blocked_task(&rig.job_id, &rig.task_id, true)
+        .unwrap();
+    rig.idle();
+    let seen = rig.seen.lock().unwrap().clone();
+    assert_eq!(seen.len(), 2);
+    assert!(!seen[0].full_access);
+    assert!(
+        seen[1].full_access,
+        "the one-shot flag reaches the launcher"
+    );
+    assert_eq!(seen[1].task_id, fresh.id);
+    // The saved setting is untouched.
+    assert_eq!(*rig.mode.lock().unwrap(), PermissionMode::AcceptEdits);
+    // A run that had full access is not blocked again for permission.
+    assert_eq!(rig.task(&fresh.id).status, TaskStatus::Review);
+    assert_eq!(rig.job().status, JobStatus::Running);
+
+    // The next plain retry (after a new refusal) is back to the saved setting.
+    rig.state
+        .set_blocked(
+            &rig.job_id,
+            Some(&fresh.id),
+            BlockKind::Permission,
+            "refused again",
+        )
+        .unwrap();
+    let again = rig
+        .state
+        .retry_blocked_task(&rig.job_id, &fresh.id, false)
+        .unwrap();
+    rig.idle();
+    let seen = rig.seen.lock().unwrap().clone();
+    assert_eq!(seen.len(), 3);
+    assert_eq!(seen[2].task_id, again.id);
+    assert!(!seen[2].full_access);
+    rig.state.cancel_job(&rig.job_id).unwrap();
+}
+
+#[test]
+fn only_a_permission_block_can_be_allowed_and_approvals_are_not_the_owners_to_retry_here() {
+    let (tmp, repo) = init_temp_repo();
+    let h = held_job(&tmp, &repo);
+    let block = |kind: BlockKind| {
+        h.state
+            .set_blocked(&h.job_id, Some(&h.task_id), kind, "Waiting")
+            .unwrap();
+    };
+
+    // Allow and retry on a stuck task: refused, the block stays.
+    block(BlockKind::Stuck);
+    let err = h
+        .state
+        .retry_blocked_task(&h.job_id, &h.task_id, true)
+        .unwrap_err();
+    assert!(err.contains("permission"), "{err}");
+    assert_eq!(h.job().status, JobStatus::Blocked);
+    // A plain retry cannot get a worker (this one is still running): the error comes back and
+    // the block stays.
+    let err = h
+        .state
+        .retry_blocked_task(&h.job_id, &h.task_id, false)
+        .unwrap_err();
+    assert!(err.contains("busy"), "{err}");
+    assert_eq!(h.task_status(), TaskStatus::Blocked);
+    assert_eq!(h.job().tasks.len(), 1);
+    // Dismiss puts a running worker's task back to Running.
+    let task = h.state.dismiss_blocked_task(&h.job_id, &h.task_id).unwrap();
+    assert_eq!(task.status, TaskStatus::Running);
+    assert_eq!(h.job().status, JobStatus::Running);
+    // Nothing is blocked now.
+    assert!(h.state.dismiss_blocked_task(&h.job_id, &h.task_id).is_err());
+
+    // An approval is answered through the broker: neither action touches it.
+    block(BlockKind::Approval);
+    for allow in [false, true] {
+        let err = h
+            .state
+            .retry_blocked_task(&h.job_id, &h.task_id, allow)
+            .unwrap_err();
+        assert!(err.contains("approval"), "{err}");
+    }
+    let err = h
+        .state
+        .dismiss_blocked_task(&h.job_id, &h.task_id)
+        .unwrap_err();
+    assert!(err.contains("approval"), "{err}");
+    assert_eq!(h.task_status(), TaskStatus::Blocked);
+    h.state.cancel_job(&h.job_id).unwrap();
+}
+
+#[test]
+fn dismiss_puts_the_task_back_to_what_it_was() {
+    use crate::providers::PermissionMode;
+    let (tmp, repo) = init_temp_repo();
+
+    // A run that ended Done goes back to Review.
+    let rig = permission_rig(&tmp, &repo, Some(PermissionMode::Plan), refused_script());
+    let why = rig.task(&rig.task_id).blocked.unwrap();
+    assert!(why.reason.contains("Plan (read only)"), "{}", why.reason);
+    let task = rig
+        .state
+        .dismiss_blocked_task(&rig.job_id, &rig.task_id)
+        .unwrap();
+    assert_eq!(task.status, TaskStatus::Review);
+    assert!(task.blocked.is_none());
+    let job = rig.job();
+    assert_eq!(job.status, JobStatus::Running);
+    assert!(job.blocked.is_none());
+    rig.state.cancel_job(&rig.job_id).unwrap();
+
+    // A run that Failed after refusals is blocked too, and goes back to Failed.
+    let (tmp2, repo2) = init_temp_repo();
+    let rig = permission_rig(
+        &tmp2,
+        &repo2,
+        Some(PermissionMode::AcceptEdits),
+        vec![
+            ProviderEvent::Refused {
+                tool: "Bash".into(),
+                detail: "npm test".into(),
+            },
+            ProviderEvent::Failed {
+                error: "Claude Code ended with error_during_execution".into(),
+            },
+        ],
+    );
+    let task = rig.task(&rig.task_id);
+    assert_eq!(task.status, TaskStatus::Blocked);
+    assert_eq!(task.blocked.as_ref().unwrap().kind, BlockKind::Permission);
+    assert!(
+        task.blocked
+            .as_ref()
+            .unwrap()
+            .reason
+            .starts_with("1 step refused")
+    );
+    assert_eq!(rig.job().status, JobStatus::Blocked);
+    let back = rig
+        .state
+        .dismiss_blocked_task(&rig.job_id, &rig.task_id)
+        .unwrap();
+    assert_eq!(back.status, TaskStatus::Failed);
+    assert_eq!(rig.job().status, JobStatus::Running);
+    rig.state.cancel_job(&rig.job_id).unwrap();
+}
+
+#[test]
+fn ask_and_full_access_and_an_unknown_mode_make_no_permission_block() {
+    use crate::providers::PermissionMode;
+    for mode in [
+        Some(PermissionMode::Ask),
+        Some(PermissionMode::FullAccess),
+        None,
+    ] {
+        let (tmp, repo) = init_temp_repo();
+        let rig = permission_rig(&tmp, &repo, mode, refused_script());
+        let job = rig.job();
+        assert_eq!(job.status, JobStatus::Running, "{mode:?}");
+        assert!(job.blocked.is_none());
+        let task = rig.task(&rig.task_id);
+        assert_eq!(task.status, TaskStatus::Review, "{mode:?}");
+        assert!(task.blocked.is_none());
+        rig.state.cancel_job(&rig.job_id).unwrap();
+    }
+
+    // A run without refusals is never blocked, whatever the mode.
+    let (tmp, repo) = init_temp_repo();
+    let rig = permission_rig(
+        &tmp,
+        &repo,
+        Some(PermissionMode::AcceptEdits),
+        clean_script(),
+    );
+    assert_eq!(rig.task(&rig.task_id).status, TaskStatus::Review);
+    assert_eq!(rig.job().status, JobStatus::Running);
+    rig.state.cancel_job(&rig.job_id).unwrap();
+}
+
+#[test]
+fn the_permission_reason_names_the_mode_and_where_to_change_it() {
+    use super::engine::{Refusals, permission_block_reason};
+    use crate::providers::PermissionMode;
+    let mut refusals = Refusals::default();
+    assert!(permission_block_reason(Some(PermissionMode::AcceptEdits), &refusals).is_none());
+    refusals.add("Bash", "npm test");
+    let reason = permission_block_reason(Some(PermissionMode::AcceptEdits), &refusals).unwrap();
+    assert!(reason.starts_with("1 step refused in \"File edits\" mode."));
+    assert!(reason.contains("Settings > Build-job workers"));
+    assert!(reason.ends_with("Refused: Bash npm test"));
+    let plan = permission_block_reason(Some(PermissionMode::Plan), &refusals).unwrap();
+    assert!(plan.contains("\"Plan (read only)\""));
+    for mode in [
+        Some(PermissionMode::Ask),
+        Some(PermissionMode::FullAccess),
+        None,
+    ] {
+        assert!(permission_block_reason(mode, &refusals).is_none());
+    }
+    // A long command is cut, and a tool without detail is named alone.
+    let mut long = Refusals::default();
+    long.add("Bash", &"x".repeat(500));
+    long.add("Write", "");
+    let reason = permission_block_reason(Some(PermissionMode::AcceptEdits), &long).unwrap();
+    assert!(reason.len() < 400, "{reason}");
+    assert!(reason.contains("; Write"));
+}
+
+#[test]
+fn no_hub_tool_mcp_tool_or_orchestrator_path_can_unblock_a_task() {
+    const OWNER_ONLY: [&str; 6] = [
+        "retry_blocked_task",
+        "dismiss_blocked_task",
+        "unblock",
+        "retry",
+        "dismiss",
+        "allow",
+    ];
+    let names: Vec<String> = hub_tool_definitions().into_iter().map(|t| t.name).collect();
+    assert_eq!(
+        names,
+        [
+            "assign_task",
+            "wait_for_task",
+            "task_status",
+            "review_result",
+            "merge_task",
+            "report_blocked",
+            "finish_job"
+        ]
+    );
+    for name in &names {
+        for word in OWNER_ONLY {
+            assert!(!name.contains(word), "hub tool '{name}' reaches '{word}'");
+        }
+    }
+    // The dispatcher the hub MCP server and the raw-model loop both use knows nothing else.
+    let (tmp, repo) = init_temp_repo();
+    let h = held_job(&tmp, &repo);
+    h.state
+        .set_blocked(&h.job_id, Some(&h.task_id), BlockKind::Stuck, "Stuck")
+        .unwrap();
+    for name in [
+        "retry_blocked_task",
+        "dismiss_blocked_task",
+        "unblock_task",
+        "resume_task",
+        "allow_full_access",
+    ] {
+        let err = execute_hub_tool(
+            &h.state,
+            &h.job_id,
+            name,
+            json!({ "jobId": h.job_id, "taskId": h.task_id, "allowFullAccess": true }),
+        )
+        .unwrap_err();
+        assert!(err.contains("unknown hub tool"), "{name}: {err}");
+    }
+    assert_eq!(h.task_status(), TaskStatus::Blocked);
+    h.state.cancel_job(&h.job_id).unwrap();
+
+    // No file on the orchestrator's side of the line names the owner's commands.
+    for (file, source) in [
+        ("tools.rs", include_str!("tools.rs")),
+        ("hub_mcp.rs", include_str!("hub_mcp.rs")),
+        ("driver.rs", include_str!("driver.rs")),
+    ] {
+        for needle in ["retry_blocked_task", "dismiss_blocked_task", "full_access"] {
+            assert!(!source.contains(needle), "{file} mentions {needle}");
+        }
+    }
+}

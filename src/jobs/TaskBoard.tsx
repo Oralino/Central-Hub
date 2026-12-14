@@ -5,12 +5,14 @@
 import { Badge, Button, Callout, ProviderMark, SectionHeader, StatusDot, toProvider, type Status } from "../ui";
 import { openArtifact } from "../artifacts/store";
 import { providerMeta, type AgentState, type Task } from "./api";
+import { BlockedActions } from "./BlockedActions";
 import type { TaskBuckets } from "./display";
 import { RoutedBadge } from "./RoutedBadge";
 
 type Column = { title: string; status: Status; tasks: Task[]; empty: string; failed?: Task[] };
 
 export function TaskBoard({
+  jobId,
   repoPath,
   jobBranch,
   buckets,
@@ -18,7 +20,10 @@ export function TaskBoard({
   agentsById,
   filterAgentId,
   onToggleAgent,
+  onTaskChange,
+  onOpenWorkerSettings,
 }: {
+  jobId: string;
   repoPath: string;
   jobBranch: string;
   buckets: TaskBuckets;
@@ -26,6 +31,10 @@ export function TaskBoard({
   agentsById: Map<string, AgentState>;
   filterAgentId: string | null;
   onToggleAgent: (agentId: string) => void;
+  /** A blocked task's block was dismissed or retried; the task the command returned. */
+  onTaskChange?: (task: Task) => void;
+  /** Opens Settings on Build-job workers, for a permission block. */
+  onOpenWorkerSettings?: () => void;
 }) {
   const columns: Column[] = [
     ...(buckets.blocked.length > 0
@@ -40,8 +49,11 @@ export function TaskBoard({
   const card = (task: Task, variant?: "done" | "failed" | "blocked") => (
     <TaskCard
       key={task.id}
+      jobId={jobId}
       task={task}
       variant={variant}
+      onTaskChange={onTaskChange}
+      onOpenWorkerSettings={onOpenWorkerSettings}
       assignee={task.assigneeId ? agentsById.get(task.assigneeId) : undefined}
       highlighted={task.assigneeId !== null && task.assigneeId === filterAgentId}
       onToggleAgent={onToggleAgent}
@@ -98,15 +110,21 @@ export function TaskBoard({
 }
 
 function TaskCard({
+  jobId,
   task,
   variant,
   assignee,
   highlighted,
   onToggleAgent,
+  onTaskChange,
+  onOpenWorkerSettings,
   repoPath,
   jobBranch,
 }: {
+  jobId: string;
   task: Task;
+  onTaskChange?: (task: Task) => void;
+  onOpenWorkerSettings?: () => void;
   variant?: "done" | "failed" | "blocked";
   assignee?: AgentState;
   highlighted: boolean;
@@ -170,9 +188,18 @@ function TaskCard({
         </div>
       </button>
       {variant === "blocked" && (
-        <Callout tone="warning" icon="pause">
-          {task.blocked?.reason || "Waiting for you."}
-        </Callout>
+        <>
+          <Callout tone="warning" icon="pause">
+            {task.blocked?.reason || "Waiting for you."}
+          </Callout>
+          <BlockedActions
+            jobId={jobId}
+            taskId={task.id}
+            kind={task.blocked?.kind}
+            onChanged={onTaskChange}
+            onOpenWorkerSettings={onOpenWorkerSettings}
+          />
+        </>
       )}
       {changes && (
         <div className="flex gap-1">

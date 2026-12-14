@@ -3,6 +3,7 @@
 // The list comes from the core (useNeedsYou), so it is the same after a restart.
 import { Badge, Button, Callout, EmptyState } from "../ui";
 import { useNow } from "../lib/useNow";
+import { BlockedActions, canResumeBlock } from "../jobs/BlockedActions";
 import type { NeedsYouItem, NotifyTarget } from "./api";
 import { kindLabel, openLabel, waitingFor } from "./display";
 
@@ -11,11 +12,14 @@ export default function NeedsYouView({
   loading,
   error,
   onOpen,
+  onOpenWorkerSettings,
 }: {
   items: NeedsYouItem[];
   loading: boolean;
   error: string | null;
   onOpen: (target: NotifyTarget) => void;
+  /** Opens Settings on Build-job workers, for a permission block. */
+  onOpenWorkerSettings?: () => void;
 }) {
   const now = useNow(30_000, items.length > 0);
   return (
@@ -65,6 +69,15 @@ export default function NeedsYouView({
                   </div>
                   <div className="text-[13px] font-medium text-text">{item.title}</div>
                   <div className="text-[12px] break-words text-text-tertiary">{item.reason}</div>
+                  {item.target.kind === "task" && canResumeBlock(item.blockKind) && (
+                    <BlockedActions
+                      className="mt-1"
+                      jobId={item.target.jobId}
+                      taskId={item.target.taskId}
+                      kind={item.blockKind}
+                      onOpenWorkerSettings={onOpenWorkerSettings}
+                    />
+                  )}
                 </div>
                 <Button size="sm" icon="external" onClick={() => onOpen(item.target)}>
                   {openLabel(item.target)}

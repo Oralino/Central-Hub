@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use super::blocked::{BlockBook, Changes};
+use super::blocked::{BlockBook, Changes, finish_refusal};
 use super::driver::{OrchestratorContext, OrchestratorLauncher, run_orchestrator_driver};
 use super::history::JobHistory;
 use super::mcp::WorkerMcpGuard;
@@ -24,10 +24,11 @@ use super::review::{
 use super::routing::{RouteRequest, RoutingConfig, resolve_route};
 use super::tools::{AssignTaskInput, FinishJobInput, MergeTaskInput, ReviewResultInput};
 use crate::chats::claude::shorten;
+use crate::chats::handoff::redact_secrets;
 use crate::extensions::roots::Roots;
 use crate::harness::cancel::CancelToken;
 use crate::providers::mock::MockProvider;
-use crate::providers::{Provider, ProviderEvent, RunningTask, TaskRequest, Usage};
+use crate::providers::{PermissionMode, Provider, ProviderEvent, RunningTask, TaskRequest, Usage};
 use crate::store::RoleKind;
 use crate::usage::LimitStatus;
 use crate::workspace::{DEFAULT_MAX_DIFF_BYTES, JobWorkspace, MergeOutcome};
@@ -59,6 +60,9 @@ pub struct WorkerContext {
     pub mcp_config_path: Option<PathBuf>,
     /// Per-worker cancellation token linked to the parent job's cancellation token.
     pub cancel: CancelToken,
+    /// One-shot full access for this run only ("Allow and retry" on a permission block). The
+    /// saved worker setting is never changed by it. False for every other run.
+    pub full_access: bool,
 }
 
 /// Launches one worker run and returns its streaming `RunningTask`.
@@ -216,6 +220,27 @@ impl JobHandle {
         book.settle(job, now_secs()).then(|| job_updated(job))
     }
 
+    /// After a worker run's task was marked `Review` or `Failed`: blocks it as `Permission`
+    /// when `block` holds a reason (the previous status is kept, so Dismiss puts it back), and
+    /// re-evaluates the job. Returns the `JobUpdated` event to send once the lock is released.
+    fn settle_after_run(
+        &self,
+        job: &mut Job,
+        task_id: &str,
+        block: Option<&str>,
+    ) -> Option<JobEvent> {
+        let mut book = self.block.lock().unwrap_or_else(|e| e.into_inner());
+        let now = now_secs();
+        let blocked = match block {
+            Some(reason) => book
+                .set_after_run(job, task_id, BlockKind::Permission, reason, now)
+                .map(|c| c.job)
+                .unwrap_or(false),
+            None => false,
+        };
+        (book.settle(job, now) || blocked).then(|| job_updated(job))
+    }
+
     /// Writes the job's current snapshot to the job history. Never fails the job.
     fn save(&self) {
         let _order = self.save_lock.lock().unwrap_or_else(|e| e.into_inner());
@@ -280,10 +305,16 @@ struct OrchestratorInner {
     /// The owner's routing rules, read live at each `assign_task` (T-093). None in tests by
     /// default, which means no rules.
     routing_source: Mutex<Option<RoutingSource>>,
+    /// The saved worker permission mode, read when a worker run ends. None in tests by
+    /// default, which means the mode is unknown and no permission block is made.
+    permission_source: Mutex<Option<PermissionSource>>,
 }
 
 /// Returns the owner's current routing rules; installed by lib.rs from the settings.
 pub type RoutingSource = Arc<dyn Fn() -> RoutingConfig + Send + Sync>;
+
+/// Returns the saved build-job worker permission mode; installed by lib.rs from the settings.
+pub type PermissionSource = Arc<dyn Fn() -> PermissionMode + Send + Sync>;
 
 /// The `JobUpdated` event for the job's current state.
 fn job_updated(job: &Job) -> JobEvent {
@@ -350,8 +381,30 @@ impl OrchestratorState {
                 review_timeout_override: Mutex::new(None),
                 qa_runner: Mutex::new(Arc::new(CommandQaRunner)),
                 routing_source: Mutex::new(None),
+                permission_source: Mutex::new(None),
             }),
         }
+    }
+
+    /// Installs where the worker permission mode comes from (lib.rs setup; tests).
+    pub fn set_permission_source(&self, source: PermissionSource) {
+        *self
+            .inner
+            .permission_source
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(source);
+    }
+
+    /// The worker permission mode in force right now; `None` when no source is installed.
+    /// Called without any job lock held.
+    fn permission_mode(&self) -> Option<PermissionMode> {
+        let source = self
+            .inner
+            .permission_source
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        source.map(|s| s())
     }
 
     /// Installs where the routing rules come from (lib.rs setup; tests).
@@ -818,6 +871,105 @@ impl OrchestratorState {
         handle.change_block(|job, book, now| Ok(book.clear(job, task_id, now)))
     }
 
+    /// The task the owner may act on: it exists, is `Blocked`, and its block is not an approval
+    /// (those are answered through the approval broker). Returns the live job handle and the
+    /// task. A job from an earlier session has no agents, so it can only be cancelled.
+    fn owner_blocked_task(
+        &self,
+        job_id: &str,
+        task_id: &str,
+    ) -> Result<(Arc<JobHandle>, Task), String> {
+        let Ok(handle) = self.get_handle(job_id) else {
+            return Err(match self.get_job(job_id) {
+                Ok(_) => "This job is from an earlier session and has no running agents. Cancel it instead.".into(),
+                Err(e) => e,
+            });
+        };
+        let task = {
+            let job = handle.job.lock().unwrap_or_else(|e| e.into_inner());
+            if job.status.is_terminal() {
+                return Err(format!("This job is already {:?}.", job.status));
+            }
+            job.tasks
+                .iter()
+                .find(|t| t.id == task_id)
+                .cloned()
+                .ok_or_else(|| format!("Task '{task_id}' was not found."))?
+        };
+        match task.blocked.as_ref() {
+            Some(b) if task.status == TaskStatus::Blocked => {
+                if b.kind == BlockKind::Approval {
+                    return Err(
+                        "This task waits for an approval. Answer it in Needs you instead.".into(),
+                    );
+                }
+            }
+            _ => return Err("This task is not blocked.".into()),
+        }
+        Ok((handle, task))
+    }
+
+    /// Owner action: runs a blocked task again with the current settings. A fresh task (new id
+    /// and worktree) with the same title, description and agent takes its place; the old one
+    /// ends as `Failed` ("Retried as <id>") and its block is lifted. `allow_full_access` runs
+    /// the new worker with full access for this one run (valid only for a permission block); it
+    /// never changes the saved setting. When the new task cannot be assigned the block stays
+    /// and the error is returned. Reached only from the Tauri command, never from a hub tool.
+    pub fn retry_blocked_task(
+        &self,
+        job_id: &str,
+        task_id: &str,
+        allow_full_access: bool,
+    ) -> Result<Task, String> {
+        let (handle, old) = self.owner_blocked_task(job_id, task_id)?;
+        let kind = old.blocked.as_ref().map(|b| b.kind);
+        if allow_full_access && kind != Some(BlockKind::Permission) {
+            return Err(
+                "Full access can only be allowed for a task blocked on a permission refusal."
+                    .into(),
+            );
+        }
+        let input = AssignTaskInput {
+            title: old.title.clone(),
+            description: old.description.clone(),
+            agent_id: Some(old.assignee_id.clone()),
+            ..AssignTaskInput::default()
+        };
+        // The same agent, whatever the routing rules say.
+        let new_task = self.assign_task_inner(job_id, input, false, allow_full_access)?;
+        let note = format!("Retried as {}", new_task.id);
+        handle.change_block(|job, book, now| {
+            let mut changes = book.clear(job, Some(task_id), now);
+            if let Some(t) = job.tasks.iter_mut().find(|t| t.id == task_id)
+                && t.status != TaskStatus::Done
+            {
+                t.status = TaskStatus::Failed;
+                t.summary = Some(note.clone());
+                t.held = false;
+                t.takeoverable = false;
+                t.updated_at = now;
+                changes.task = Some(t.clone());
+            }
+            changes.job |= book.settle(job, now);
+            Ok(changes)
+        })?;
+        Ok(new_task)
+    }
+
+    /// Owner action: lifts the block on a task without running it again; the task goes back to
+    /// the status it had (Review for a permission block). Refuses approval blocks. Reached
+    /// only from the Tauri command, never from a hub tool.
+    pub fn dismiss_blocked_task(&self, job_id: &str, task_id: &str) -> Result<Task, String> {
+        let (handle, _) = self.owner_blocked_task(job_id, task_id)?;
+        handle.change_block(|job, book, now| Ok(book.clear(job, Some(task_id), now)))?;
+        let job = handle.job.lock().unwrap_or_else(|e| e.into_inner());
+        job.tasks
+            .iter()
+            .find(|t| t.id == task_id)
+            .cloned()
+            .ok_or_else(|| format!("Task '{task_id}' was not found."))
+    }
+
     /// Hub tool `report_blocked`: the orchestrator cannot get past a failure and the owner has
     /// to decide. Blocks the task (kind `Stuck`) and with it the job; the block ends when the
     /// task changes status, the job finishes or the owner cancels it.
@@ -1099,6 +1251,18 @@ impl OrchestratorState {
         input: AssignTaskInput,
         use_rules: bool,
     ) -> Result<Task, String> {
+        self.assign_task_inner(job_id, input, use_rules, false)
+    }
+
+    /// `assign_task_with`; `full_access` runs this one worker with full access whatever the
+    /// saved setting says (the owner's "Allow and retry"). Only the owner's commands pass it.
+    fn assign_task_inner(
+        &self,
+        job_id: &str,
+        input: AssignTaskInput,
+        use_rules: bool,
+        full_access: bool,
+    ) -> Result<Task, String> {
         let title = input.title.trim().to_string();
         let description = input.description.trim().to_string();
         if title.is_empty() || description.is_empty() {
@@ -1303,6 +1467,7 @@ impl OrchestratorState {
             worktree_path: worktree.path.clone(),
             mcp_config_path: mcp_guard.path().map(PathBuf::from),
             cancel: agent_cancel.clone(),
+            full_access,
         };
 
         let running = launcher.launch(ctx).map_err(|e| fail(e, true))?;
@@ -1355,6 +1520,7 @@ impl OrchestratorState {
         let thread_cancel = agent_cancel;
         let thread_provider = worker_spec.provider.clone();
         let thread_model = worker_spec.model.clone();
+        let thread_full_access = full_access;
         let usage_hook = self
             .inner
             .usage_hook
@@ -1367,6 +1533,7 @@ impl OrchestratorState {
             let mcp_guard = mcp_guard;
             let mut last_usage = Usage::default();
             let mut final_outcome: Option<WorkerOutcome> = None;
+            let mut refusals = Refusals::default();
 
             for event in events_rx {
                 thread_handle.emit(JobEvent::AgentLog {
@@ -1412,6 +1579,7 @@ impl OrchestratorState {
                     ProviderEvent::Cancelled => {
                         final_outcome = Some(WorkerOutcome::Cancelled);
                     }
+                    ProviderEvent::Refused { tool, detail } => refusals.add(&tool, &detail),
                     _ => {}
                 }
             }
@@ -1431,6 +1599,16 @@ impl OrchestratorState {
                 }
             };
 
+            // A run that ended (Done or Failed, not Cancelled) after the saved worker mode
+            // refused steps may be incomplete: the task is blocked for the owner (T-090).
+            // Not for a run that had full access, nor in "Ask every time" where the owner answers.
+            let permission_block = match outcome {
+                WorkerOutcome::Done(_) | WorkerOutcome::Failed(_) if !thread_full_access => {
+                    permission_block_reason(engine.permission_mode(), &refusals)
+                }
+                _ => None,
+            };
+
             match outcome {
                 WorkerOutcome::Done(response) => {
                     mark_task_review(
@@ -1439,6 +1617,7 @@ impl OrchestratorState {
                         &thread_task_id,
                         &thread_agent_id,
                         response,
+                        permission_block.as_deref(),
                     );
                 }
                 WorkerOutcome::Failed(err) => {
@@ -1449,6 +1628,7 @@ impl OrchestratorState {
                         &thread_agent_id,
                         err,
                         AgentStatus::Failed,
+                        permission_block.as_deref(),
                     );
                 }
                 WorkerOutcome::Cancelled => {
@@ -1459,6 +1639,7 @@ impl OrchestratorState {
                         &thread_agent_id,
                         "Cancelled".into(),
                         AgentStatus::Cancelled,
+                        None,
                     );
                 }
             }
@@ -1590,6 +1771,18 @@ impl OrchestratorState {
                 .iter_mut()
                 .find(|t| t.id == input.task_id)
                 .ok_or_else(|| format!("task '{}' not found", input.task_id))?;
+            // Only the owner lifts a permission block: rejecting the task would end it.
+            if task.status == TaskStatus::Blocked
+                && task
+                    .blocked
+                    .as_ref()
+                    .is_some_and(|b| b.kind == BlockKind::Permission)
+            {
+                return Err(format!(
+                    "task '{}' is blocked on a permission refusal and waits for the owner; leave it and stop",
+                    input.task_id
+                ));
+            }
             if let Some(note) = input.note.as_ref() {
                 task.review_note = Some(note.clone());
             }
@@ -1741,6 +1934,12 @@ impl OrchestratorState {
             }
             if handle.job_cancel.is_cancelled() {
                 return Err("job is being cancelled".into());
+            }
+            // A blocked task or job waits for the owner, who resumes it, dismisses the block or
+            // cancels the job: the orchestrator may not end the job over it, as Completed or as
+            // Failed, or the run would stall with nothing in "Needs you".
+            if let Some(why) = finish_refusal(&job) {
+                return Err(why);
             }
             // Keep the job live while review or QA still has to pass (T-092): a finished job
             // cannot take the worker's fixes. See `review.rs` for the approach.
@@ -2058,6 +2257,60 @@ enum WorkerOutcome {
     Cancelled,
 }
 
+/// The steps a worker run had refused by its permission mode: how many, and a few examples.
+#[derive(Debug, Default)]
+pub(super) struct Refusals {
+    count: usize,
+    samples: Vec<String>,
+}
+
+impl Refusals {
+    /// Examples named in the owner's reason; the rest are only counted.
+    const MAX_SAMPLES: usize = 3;
+    /// Longest command text kept per example.
+    const MAX_DETAIL: usize = 40;
+
+    pub(super) fn add(&mut self, tool: &str, detail: &str) {
+        self.count += 1;
+        if self.samples.len() < Self::MAX_SAMPLES {
+            // Credentials are removed before the text is cut, so a cut cannot leave half a key.
+            let detail = shorten(&redact_secrets(detail), Self::MAX_DETAIL);
+            self.samples.push(if detail.is_empty() {
+                tool.to_string()
+            } else {
+                format!("{tool} {detail}")
+            });
+        }
+    }
+}
+
+/// Why the owner has to look at a task whose run was refused steps: names the saved mode as
+/// Settings does and says where to change it. `None` when nothing was refused, when the mode is
+/// unknown, or when the owner decides (Ask every time) or already allowed everything (Full
+/// access).
+pub(super) fn permission_block_reason(
+    mode: Option<PermissionMode>,
+    refusals: &Refusals,
+) -> Option<String> {
+    if refusals.count == 0 {
+        return None;
+    }
+    let label = match mode? {
+        PermissionMode::Ask | PermissionMode::FullAccess => return None,
+        PermissionMode::AcceptEdits => "File edits",
+        PermissionMode::Plan => "Plan (read only)",
+    };
+    let steps = if refusals.count == 1 {
+        "1 step".to_string()
+    } else {
+        format!("{} steps", refusals.count)
+    };
+    Some(format!(
+        "{steps} refused in \"{label}\" mode. Change the mode in Settings > Build-job workers, or allow full access for this task only. Refused: {}",
+        refusals.samples.join("; ")
+    ))
+}
+
 /// Reviewer and QA agents never take ordinary tasks unless named by id (T-092).
 fn takes_tasks(specs: &HashMap<String, WorkerSpec>, agent: &AgentState) -> bool {
     !specs
@@ -2127,7 +2380,15 @@ fn release_assignment(
     } else {
         AgentStatus::Idle
     };
-    mark_task_failed(handle, job_id, task_id, agent_id, reason, agent_status);
+    mark_task_failed(
+        handle,
+        job_id,
+        task_id,
+        agent_id,
+        reason,
+        agent_status,
+        None,
+    );
     handle
         .active_agents
         .lock()
@@ -2142,27 +2403,29 @@ fn mark_task_review(
     task_id: &str,
     agent_id: &str,
     response: String,
+    permission_block: Option<&str>,
 ) {
     let (task_snap, agent_snap, job_event) = {
         let mut job = handle.job.lock().unwrap_or_else(|e| e.into_inner());
         let now = now_secs();
-        let task_snap = job.tasks.iter_mut().find(|t| t.id == task_id).map(|t| {
+        if let Some(t) = job.tasks.iter_mut().find(|t| t.id == task_id) {
             t.status = TaskStatus::Review;
             t.blocked = None;
             t.held = false;
             t.takeoverable = false;
             t.summary = Some(response);
             t.updated_at = now;
-            t.clone()
-        });
+        }
         let agent_snap = job.agents.iter_mut().find(|a| a.id == agent_id).map(|a| {
             a.status = AgentStatus::Idle;
             a.current_task_id = None;
             a.clone()
         });
         job.updated_at = now;
-        // The worker is done, so whatever blocked its task is over.
-        let job_event = handle.settle_job(&mut job);
+        // The worker is done, so whatever blocked its task is over; a run that ended with
+        // refused steps blocks it again, as a permission block, in the same step.
+        let job_event = handle.settle_after_run(&mut job, task_id, permission_block);
+        let task_snap = job.tasks.iter().find(|t| t.id == task_id).cloned();
         (task_snap, agent_snap, job_event)
     };
     if let Some(task) = task_snap {
@@ -2189,26 +2452,27 @@ fn mark_task_failed(
     agent_id: &str,
     reason: String,
     agent_status: AgentStatus,
+    permission_block: Option<&str>,
 ) {
     let (task_snap, agent_snap, job_event) = {
         let mut job = handle.job.lock().unwrap_or_else(|e| e.into_inner());
         let now = now_secs();
-        let task_snap = job.tasks.iter_mut().find(|t| t.id == task_id).map(|t| {
+        if let Some(t) = job.tasks.iter_mut().find(|t| t.id == task_id) {
             t.status = TaskStatus::Failed;
             t.blocked = None;
             t.held = false;
             t.takeoverable = false;
             t.summary = Some(reason);
             t.updated_at = now;
-            t.clone()
-        });
+        }
         let agent_snap = job.agents.iter_mut().find(|a| a.id == agent_id).map(|a| {
             a.status = agent_status;
             a.current_task_id = None;
             a.clone()
         });
         job.updated_at = now;
-        let job_event = handle.settle_job(&mut job);
+        let job_event = handle.settle_after_run(&mut job, task_id, permission_block);
+        let task_snap = job.tasks.iter().find(|t| t.id == task_id).cloned();
         (task_snap, agent_snap, job_event)
     };
     if let Some(task) = task_snap {
