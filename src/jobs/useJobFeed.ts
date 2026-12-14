@@ -300,6 +300,10 @@ export function useJobFeed(): JobFeed {
           setJobs((prev) => prev.map((j) => (j.id === event.jobId ? { ...j, pr: event.pr, ci: event.ci } : j)));
           break;
         }
+        case "review_updated": {
+          setJobs((prev) => prev.map((j) => (j.id === event.jobId ? { ...j, review: event.review } : j)));
+          break;
+        }
         case "usage_updated": {
           setJobs((prev) =>
             prev.map((j) => {

@@ -18,6 +18,10 @@ import {
 } from "../ui";
 import { api } from "./client";
 import { reviewApi } from "../review/client";
+import type { ReviewComment, Severity } from "../review/api";
+import { CommentThread } from "../review/CommentThread";
+import { threadAt } from "../review/display";
+import { useThreadController, type ThreadController } from "../review/threadStore";
 import { filePatch, hunkKey, hunkPatch, parseDiff, splitRows, type DiffFile, type DiffLine, type Hunk } from "./diff";
 import { BodyState, SubHeader, VersionPicker, useArtifactExport } from "./parts";
 import {
@@ -78,6 +82,10 @@ export default function DiffArtifact({ artifact }: BodyProps) {
   const [showList, setShowList] = useState(true);
   const commentSeq = useRef(0);
   const fileRefs = useRef(new Map<string, HTMLElement>());
+  // With review on, a job diff shows the reviewer's and the owner's comments as one thread and a
+  // new comment joins it (T-092); otherwise comments queue here until sent to the agent.
+  const thread = useThreadController(spec.jobId);
+  const threaded = thread?.enabled ? thread : null;
 
   const load = useCallback(
     async (source: "opened" | "agent" | "owner" | "refresh") => {
@@ -176,8 +184,16 @@ export default function DiffArtifact({ artifact }: BodyProps) {
     }
   };
 
-  const addComment = (text: string) => {
+  const addComment = (text: string, severity: Severity = "must") => {
     if (!draft || !text.trim()) return;
+    if (threaded) {
+      const { path, line, side } = draft;
+      setDraft(null);
+      threaded
+        .add({ path, line, side, severity, text: text.trim() })
+        .catch((e) => toast.show({ tone: "danger", message: String(e) }));
+      return;
+    }
     setComments((c) => [...c, { id: ++commentSeq.current, ...draft, text: text.trim() }]);
     setDraft(null);
   };
@@ -418,6 +434,7 @@ export default function DiffArtifact({ artifact }: BodyProps) {
                   <span className="font-mono text-[11px]">
                     <span className="text-success">+{f.added}</span> <span className="text-danger">−{f.removed}</span>
                   </span>
+                  {threaded && <FileThreadBadge comments={threaded.comments.filter((c) => c.path === f.path)} />}
                   {live && f.hunks.length > 1 && (
                     <span className="ml-auto flex gap-1.5">
                       <Button size="sm" variant="ghost" busy={busy === f.path} onClick={() => void reject(f, null)}>
@@ -460,6 +477,8 @@ export default function DiffArtifact({ artifact }: BodyProps) {
                         onCancelDraft={() => setDraft(null)}
                         comments={comments.filter((c) => c.path === f.path)}
                         onDeleteComment={(id) => setComments((c) => c.filter((x) => x.id !== id))}
+                        thread={threaded}
+                        threadFile={f.path}
                       />,
                     );
                   }
@@ -547,6 +566,8 @@ function HunkView({
   onCancelDraft,
   comments,
   onDeleteComment,
+  thread,
+  threadFile,
 }: {
   hunk: Hunk;
   mode: "unified" | "split";
@@ -558,10 +579,13 @@ function HunkView({
   onUnmark: () => void;
   onComment: (line: number, side: "new" | "old", code: string) => void;
   draft: { line: number; side: "new" | "old" } | null;
-  onSaveDraft: (text: string) => void;
+  onSaveDraft: (text: string, severity?: Severity) => void;
   onCancelDraft: () => void;
   comments: LineComment[];
   onDeleteComment: (id: number) => void;
+  /** The job's review thread, when review is on; its comments show under their line. */
+  thread: ThreadController | null;
+  threadFile: string;
 }) {
   const [hover, setHover] = useState<string | null>(null);
   const done = !!mark;
@@ -595,8 +619,23 @@ function HunkView({
       </span>
     ) : null;
 
+  const threadAtLine = (l: DiffLine): ReviewComment[] => {
+    if (!thread) return [];
+    const [n, side] = anchor(l);
+    return threadAt(thread.comments, threadFile, n, side);
+  };
+
   const extras = (l: DiffLine, cols: number) => (
     <>
+      {threadAtLine(l).length > 0 && (
+        <tr>
+          <td colSpan={cols} className="border-y border-line bg-surface-sunk px-3 py-2">
+            <div className="sticky left-3 max-w-2xl">
+              <CommentThread comments={threadAtLine(l)} onDismiss={thread?.dismiss} />
+            </div>
+          </td>
+        </tr>
+      )}
       {commentsAt(l).map((c) => (
         <tr key={c.id}>
           <td colSpan={cols} className="border-y border-line bg-surface-card px-3 py-2">
@@ -619,7 +658,11 @@ function HunkView({
         <tr>
           <td colSpan={cols} className="border-y border-line bg-surface-card px-3 py-2">
             <div className="sticky left-3 max-w-md">
-              <CommentBox onSave={onSaveDraft} onCancel={onCancelDraft} />
+              <CommentBox
+                onSave={onSaveDraft}
+                onCancel={onCancelDraft}
+                threaded={thread ? { reopens: thread.reopens } : null}
+              />
             </div>
           </td>
         </tr>
@@ -735,11 +778,34 @@ function HunkView({
   );
 }
 
-function CommentBox({ onSave, onCancel }: { onSave: (text: string) => void; onCancel: () => void }) {
+/** "2 comments" on a file's header, warning while any is still open. */
+function FileThreadBadge({ comments }: { comments: ReviewComment[] }) {
+  if (comments.length === 0) return null;
+  const open = comments.filter((c) => c.status === "open" || c.status === "fixing").length;
+  return (
+    <Badge tone={open > 0 ? "warning" : "neutral"} icon="comment">
+      {comments.length} comment{comments.length === 1 ? "" : "s"}
+      {open > 0 ? ` · ${open} open` : ""}
+    </Badge>
+  );
+}
+
+function CommentBox({
+  onSave,
+  onCancel,
+  threaded,
+}: {
+  onSave: (text: string, severity?: Severity) => void;
+  onCancel: () => void;
+  /** In the job's review thread: the comment has a severity and may re-open an approval. */
+  threaded?: { reopens: boolean } | null;
+}) {
   const [text, setText] = useState("");
+  const [severity, setSeverity] = useState<Severity>("must");
   const box = useRef<HTMLTextAreaElement>(null);
   // Focus without scrolling the wide diff sideways.
   useEffect(() => box.current?.focus({ preventScroll: true }), []);
+  const save = () => onSave(text, severity);
   return (
     <div className="flex flex-col gap-2 font-sans">
       <textarea
@@ -751,15 +817,37 @@ function CommentBox({ onSave, onCancel }: { onSave: (text: string) => void; onCa
         value={text}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => {
-          if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) onSave(text);
-          if (e.key === "Escape") onCancel();
+          if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) save();
+          if (e.key === "Escape") {
+            e.stopPropagation();
+            onCancel();
+          }
         }}
       />
+      {threaded && (
+        <>
+          <Segmented
+            size="sm"
+            aria-label="How serious is this comment"
+            value={severity}
+            onChange={setSeverity}
+            options={[
+              { value: "must", label: "Must fix" },
+              { value: "suggestion", label: "Suggestion" },
+            ]}
+          />
+          <p className="text-[11px] text-text-muted">
+            {threaded.reopens
+              ? "The review is approved. Your comment opens it again: it goes to the writer as a new review round."
+              : "Your comment joins the thread and goes to the writer with the reviewer's open comments."}
+          </p>
+        </>
+      )}
       <div className="flex justify-end gap-2">
         <Button size="sm" variant="ghost" onClick={onCancel}>
           Cancel
         </Button>
-        <Button size="sm" disabled={!text.trim()} onClick={() => onSave(text)} shortcut="Ctrl ↵">
+        <Button size="sm" disabled={!text.trim()} onClick={save} shortcut="Ctrl ↵">
           Add comment
         </Button>
       </div>

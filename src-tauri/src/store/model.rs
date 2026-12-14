@@ -62,12 +62,42 @@ pub enum ThemeMode {
     Custom,
 }
 
+/// What an agent does in a build job (T-092). The free-text `role` stays as the label.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RoleKind {
+    Writer,
+    Reviewer,
+    Qa,
+}
+
+impl RoleKind {
+    /// The kind of an agent: the explicit `kind` when set, else a guess from legacy free-text
+    /// roles ("Code reviewer" is a reviewer, "QA checker" is QA), else a writer.
+    pub fn resolve(kind: Option<RoleKind>, role: &str) -> RoleKind {
+        if let Some(kind) = kind {
+            return kind;
+        }
+        let role = role.to_ascii_lowercase();
+        if role.contains("review") {
+            RoleKind::Reviewer
+        } else if role.contains("qa") {
+            RoleKind::Qa
+        } else {
+            RoleKind::Writer
+        }
+    }
+}
+
 /// One agent entry inside a roster preset.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentSpec {
     pub id: String,
     pub role: String,
+    /// Writer, reviewer or QA (T-092); `None` for rosters saved before it existed.
+    #[serde(default)]
+    pub role_kind: Option<RoleKind>,
     pub provider: ProviderKind,
     pub model: String,
     #[serde(default)]
@@ -582,6 +612,7 @@ pub fn default_rosters() -> Vec<RosterPreset> {
             AgentSpec {
                 id: "orchestrator".to_string(),
                 role: "Orchestrator".to_string(),
+                role_kind: None,
                 provider: ProviderKind::ClaudeCode,
                 model: "opus".to_string(),
                 effort: Some(Effort::Medium),
@@ -591,6 +622,7 @@ pub fn default_rosters() -> Vec<RosterPreset> {
             AgentSpec {
                 id: "worker".to_string(),
                 role: "Worker".to_string(),
+                role_kind: None,
                 provider: ProviderKind::ClaudeCode,
                 model: "sonnet".to_string(),
                 effort: Some(Effort::Medium),
@@ -781,6 +813,7 @@ pub fn validate_agent(agent: &AgentSpec) -> Result<AgentSpec, String> {
     Ok(AgentSpec {
         id: agent.id.clone(),
         role,
+        role_kind: agent.role_kind,
         provider: agent.provider,
         model,
         effort: agent.effort,

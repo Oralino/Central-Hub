@@ -10,8 +10,11 @@ pub mod hub_mcp;
 pub mod launchers;
 pub mod mcp;
 pub mod model;
+pub mod review;
 pub mod tools;
 
+#[cfg(test)]
+mod review_tests;
 #[cfg(test)]
 mod tests;
 
@@ -29,6 +32,9 @@ pub use model::{
     AgentState, AgentStatus, BlockKind, Blocked, CheckState, CiCheck, CiOverall, CiSummary,
     Delivery, Job, JobEvent, JobStatus, PrState, PrStatus, StartJobRequest, Task, TaskStatus,
     WorkerSpec,
+};
+pub use review::{
+    QaRunner, ReviewComment, ReviewConfig, ReviewState, ReviewVerdict, Reviewer, review_gate,
 };
 pub use tools::{
     AssignTaskInput, FinishJobInput, HubToolDefinition, MergeTaskInput, ReportBlockedInput,

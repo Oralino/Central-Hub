@@ -229,6 +229,7 @@ mod tests {
             blocked: None,
             pr: None,
             ci: None,
+            review: None,
             created_at,
             updated_at: created_at,
         }

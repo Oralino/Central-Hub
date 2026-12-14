@@ -1,7 +1,9 @@
-// Review tab of a job (T-091): the job branch diff with line comments, then Create PR, the pull
-// request's CI checks and Merge, every step started by the owner. Review and QA cells wait for
-// their agents (T-092). Merge is never the primary button and asks first, with Cancel focused.
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
+// Review tab of a job (T-091, T-092): a five-cell strip (Review, QA, PR, CI, Merge), then the
+// screen of the step the job is at. The reviewer and QA gates come first: the diff with its
+// comment threads, the QA checks, or the choices when the review ran out of rounds. Then the pull
+// request, its CI checks and Merge. Every step is started by the owner; Merge is never the
+// primary button and asks first, with Cancel focused. Both gates off collapses it to two switches.
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import {
   Badge,
@@ -15,37 +17,39 @@ import {
   Segmented,
   SectionHeader,
   Spinner,
-  StatusDot,
   textareaClass,
   useToast,
 } from "../ui";
 import { sendToAgent, type Artifact } from "../artifacts/store";
 import type { CiCheck, Job } from "../jobs/api";
-import type { PrDraft, Sent } from "./api";
+import type { PrDraft, ReviewState, Sent } from "./api";
 import { reviewApi } from "./client";
 import {
   checkMark,
   checkTally,
   ciFailureText,
+  createPrReasons,
+  latestVerdict,
   mergeReasons,
+  reviewOf,
+  reviewPhase,
   stripCells,
-  type StateMark,
   type StripCell,
 } from "./display";
+import { MarkIcon } from "./MarkIcon";
+import { AllComments, BlockedView, errorText, FinishCard, GateCard, QaSection, ReviewSwitches } from "./ReviewPanels";
+import { setThreadController, type ThreadController } from "./threadStore";
+import { RoundsList, VerdictCard, WriterCard } from "./VerdictCard";
 
 const DiffArtifact = lazy(() => import("../artifacts/DiffArtifact"));
 
-const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+/** How often the state is read again while a review or QA run is going; the core's events do the same job. */
+const POLL_MS = 2000;
 
 function openLink(url: string) {
   if (!/^https?:/i.test(url)) return;
   if ("__TAURI_INTERNALS__" in window) void openUrl(url).catch(() => undefined);
   else window.open(url, "_blank", "noopener,noreferrer");
-}
-
-function MarkIcon({ mark }: { mark: StateMark }) {
-  if (mark.icon === "running") return <StatusDot status="running" />;
-  return <Icon name={mark.icon} size={14} className={mark.tone} />;
 }
 
 export function ReviewTab({
@@ -57,29 +61,201 @@ export function ReviewTab({
   visible?: boolean;
   onJobChange: (job: Job) => void;
 }) {
+  const toast = useToast();
+  const r = reviewOf(job);
+  const phase = reviewPhase(job);
   const finished = job.status === "completed";
+  const ended = finished || job.status === "failed" || job.status === "cancelled";
   const pr = job.pr ?? null;
-  return (
-    <div className="flex flex-col gap-5">
-      <ReviewStrip job={job} />
-      {!finished && !pr && (
-        <Callout tone="info">
-          The review opens when the job has finished. Its branch is then ready to read here.
+
+  // The latest job and callback, so timers and the diff's controller never act on a stale copy.
+  const jobRef = useRef(job);
+  jobRef.current = job;
+  const changeRef = useRef(onJobChange);
+  changeRef.current = onJobChange;
+  const pushReview = useCallback((review: ReviewState) => changeRef.current({ ...jobRef.current, review }), []);
+
+  // While a review or QA run is going, read the state again every few seconds.
+  const going = r.reviewing || r.qaRunning;
+  useEffect(() => {
+    if (!going) return;
+    const id = window.setInterval(() => {
+      reviewApi
+        .getReviewState(jobRef.current.id)
+        .then((next) => {
+          if (JSON.stringify(next) !== JSON.stringify(jobRef.current.review)) pushReview(next);
+        })
+        .catch(() => undefined);
+    }, POLL_MS);
+    return () => window.clearInterval(id);
+  }, [going, job.id, pushReview]);
+
+  // The diff shows the job's comments under their lines and adds the owner's through this.
+  const controller = useMemo<ThreadController>(
+    () => ({
+      comments: r.comments,
+      enabled: r.config.review && !ended,
+      reopens: !r.override && latestVerdict(r) === "approved",
+      add: async (comment) => {
+        await reviewApi.addReviewComment(job.id, comment);
+        pushReview(await reviewApi.getReviewState(job.id));
+      },
+      dismiss: async (commentId) => pushReview(await reviewApi.dismissReviewComment(job.id, commentId)),
+    }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [r.comments, r.config.review, r.override, r.rounds, ended, job.id, pushReview],
+  );
+  useEffect(() => setThreadController(job.id, controller), [job.id, controller]);
+  useEffect(() => () => setThreadController(job.id, null), [job.id]);
+
+  const [starting, setStarting] = useState(false);
+  const runReview = async () => {
+    setStarting(true);
+    try {
+      pushReview(await reviewApi.startReview(job.id));
+    } catch (e) {
+      toast.show({ tone: "danger", message: errorText(e) });
+    } finally {
+      setStarting(false);
+    }
+  };
+  const [stopping, setStopping] = useState(false);
+  const stopReview = async () => {
+    setStopping(true);
+    try {
+      pushReview(await reviewApi.stopReview(job.id));
+    } catch (e) {
+      toast.show({ tone: "danger", message: errorText(e) });
+    } finally {
+      setStopping(false);
+    }
+  };
+  const canRunReview = phase === "review" && !r.reviewing && !r.reviewBlocker && !r.override;
+  const dismiss = async (commentId: string) => pushReview(await reviewApi.dismissReviewComment(job.id, commentId));
+
+  const waitingForReview = r.config.review && !r.override && latestVerdict(r) !== "approved" && !pr;
+  const showSwitches = !pr && !ended && phase !== "off";
+  const diffSection = <JobDiff job={job} visible={visible} />;
+
+  let body: ReactNode;
+  if (phase === "off") {
+    body = (
+      <>
+        <ReviewSwitches job={job} onChange={pushReview} />
+        <Callout tone="warning">
+          <p className="font-medium">No agent has read this diff</p>
+          <p className="mt-0.5">
+            Only GitHub CI will check it once the pull request is open. Turn review on if you want a second pair of eyes
+            first.
+          </p>
         </Callout>
-      )}
+        {!finished && <Callout tone="info">The pull request step opens when the job has finished.</Callout>}
+        {finished && (
+          <div className="grid grid-cols-[minmax(0,1fr)_326px] gap-5">
+            <div className="flex min-w-0 flex-col gap-5">
+              {diffSection}
+              <PrTextSection job={job} />
+            </div>
+            <aside className="flex min-w-0 flex-col gap-5">
+              <CreatePrCard job={job} reasons={createPrReasons(job)} onJobChange={onJobChange} />
+            </aside>
+          </div>
+        )}
+      </>
+    );
+  } else if (phase === "blocked") {
+    body = <BlockedView job={job} onState={pushReview} onJobChange={onJobChange} />;
+  } else if (phase === "review") {
+    body = (
       <div className="grid grid-cols-[minmax(0,1fr)_326px] gap-5">
         <div className="flex min-w-0 flex-col gap-5">
-          {(finished || pr) && <JobDiff job={job} visible={visible} />}
-          {pr ? <ChecksSection job={job} onJobChange={onJobChange} /> : finished && <PrTextSection job={job} />}
+          {diffSection}
+          <AllComments job={job} onDismiss={dismiss} />
         </div>
         <aside className="flex min-w-0 flex-col gap-5">
-          {pr ? (
-            <MergeCard job={job} onJobChange={onJobChange} />
+          <VerdictCard
+            job={job}
+            running={starting || r.reviewing}
+            onRunReview={canRunReview ? () => void runReview() : undefined}
+            onStopReview={() => void stopReview()}
+            stopping={stopping}
+          />
+          <WriterCard job={job} />
+          <RoundsList review={r} />
+          <GateCard job={job} />
+        </aside>
+      </div>
+    );
+  } else if (phase === "qa") {
+    body = (
+      <div className="grid grid-cols-[minmax(0,1fr)_326px] gap-5">
+        <div className="flex min-w-0 flex-col gap-5">
+          <QaSection job={job} onState={pushReview} />
+          <AllComments job={job} onDismiss={dismiss} />
+        </div>
+        <aside className="flex min-w-0 flex-col gap-5">
+          {r.config.review && <VerdictCard job={job} onStopReview={() => void stopReview()} stopping={stopping} />}
+          <RoundsList review={r} />
+          <GateCard job={job} />
+        </aside>
+      </div>
+    );
+  } else if (phase === "ready") {
+    body = (
+      <div className="grid grid-cols-[minmax(0,1fr)_326px] gap-5">
+        <div className="flex min-w-0 flex-col gap-5">
+          {finished ? (
+            <>
+              {diffSection}
+              <PrTextSection job={job} />
+            </>
           ) : (
-            finished && <CreatePrCard job={job} onJobChange={onJobChange} />
+            <Callout tone="info">Finish the job to build the pull request text from its task summaries.</Callout>
+          )}
+        </div>
+        <aside className="flex min-w-0 flex-col gap-5">
+          {r.config.review && <VerdictCard job={job} />}
+          <FinishCard job={job} onJobChange={onJobChange} />
+          {finished ? (
+            <CreatePrCard job={job} reasons={createPrReasons(job)} onJobChange={onJobChange} />
+          ) : (
+            <GateCard job={job} />
           )}
         </aside>
       </div>
+    );
+  } else {
+    body = (
+      <div className="grid grid-cols-[minmax(0,1fr)_326px] gap-5">
+        <div className="flex min-w-0 flex-col gap-5">
+          {diffSection}
+          <ChecksSection job={job} onJobChange={onJobChange} />
+        </div>
+        <aside className="flex min-w-0 flex-col gap-5">
+          <MergeCard job={job} onJobChange={onJobChange} />
+        </aside>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex flex-col gap-5">
+      <ReviewStrip job={job} />
+      {showSwitches && <ReviewSwitches job={job} compact onChange={pushReview} />}
+      {r.config.review && r.reviewBlocker && waitingForReview && (
+        <Callout tone="warning">
+          <p className="font-medium">Review cannot start</p>
+          <p className="mt-0.5">{r.reviewBlocker}</p>
+        </Callout>
+      )}
+      {r.error && <Callout tone="danger">{r.error}</Callout>}
+      {!r.config.review && phase !== "off" && !pr && (
+        <Callout tone="warning">
+          <p className="font-medium">No agent has read this diff</p>
+          <p className="mt-0.5">Review is off for this job. Only QA and GitHub CI will check it.</p>
+        </Callout>
+      )}
+      {body}
     </div>
   );
 }
@@ -298,13 +474,22 @@ function AccountField({
 }
 
 /** State 4, right column: the account and the one click that pushes and opens the PR. */
-function CreatePrCard({ job, onJobChange }: { job: Job; onJobChange: (job: Job) => void }) {
+function CreatePrCard({
+  job,
+  reasons,
+  onJobChange,
+}: {
+  job: Job;
+  /** What the review and QA gates still ask for; Create PR stays locked while any row is here. */
+  reasons: string[];
+  onJobChange: (job: Job) => void;
+}) {
   const toast = useToast();
   const [account, setAccount] = useAccount(job.repoPath);
   const { draft } = useDraft(job);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const ready = !!account && !!draft && draft.title.trim() !== "";
+  const ready = !!account && !!draft && draft.title.trim() !== "" && reasons.length === 0;
 
   const create = async () => {
     if (!draft) return;
@@ -339,6 +524,16 @@ function CreatePrCard({ job, onJobChange }: { job: Job; onJobChange: (job: Job) 
       <Button variant="primary" icon="merge" busy={busy} disabled={!ready} onClick={() => void create()}>
         Create PR
       </Button>
+      {reasons.length > 0 && (
+        <ul className="flex flex-col gap-1.5">
+          {reasons.map((reason) => (
+            <li key={reason} className="flex items-start gap-1.5 text-[12px] text-text-secondary">
+              <Icon name="x" size={12} className="mt-0.5 shrink-0 text-text-muted" />
+              {reason}
+            </li>
+          ))}
+        </ul>
+      )}
       {!account && account !== undefined && (
         <p className="text-[12px] text-text-muted">Set the GitHub account to enable Create PR.</p>
       )}

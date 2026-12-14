@@ -4,8 +4,10 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::review::ReviewState;
 use crate::extensions::model::Tool;
 use crate::providers::{ProviderEvent, Usage};
+use crate::store::RoleKind;
 
 /// Lifecycle state of one delegated task on the job's task board.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -88,9 +90,17 @@ pub struct WorkerSpec {
     pub harness: Option<String>,
     #[serde(default)]
     pub tool: Option<Tool>,
+    /// Writer, reviewer or QA (T-092); a missing value is guessed from `role`.
+    #[serde(default)]
+    pub role_kind: Option<RoleKind>,
 }
 
 impl WorkerSpec {
+    /// What this worker does in the job: its explicit kind, else a guess from the role text.
+    pub fn kind(&self) -> RoleKind {
+        RoleKind::resolve(self.role_kind, &self.role)
+    }
+
     /// Resolves the extension-sharing tool identity for this worker, if it maps to one.
     pub fn resolved_tool(&self) -> Option<Tool> {
         if let Some(tool) = self.tool {
@@ -129,6 +139,12 @@ pub struct StartJobRequest {
     pub auto_run: Option<bool>,
     #[serde(default)]
     pub chat_id: Option<String>,
+    /// Whether a reviewer agent checks the work before it can be merged (T-092). Defaults to on.
+    #[serde(default)]
+    pub review: Option<bool>,
+    /// Whether the QA run must pass before it can be merged (T-092). Defaults to on.
+    #[serde(default)]
+    pub qa: Option<bool>,
 }
 
 /// One unit of work delegated by the orchestrator to a worker in an isolated worktree.
@@ -266,6 +282,10 @@ pub struct Job {
     /// The pull request's latest CI result (T-091).
     #[serde(default)]
     pub ci: Option<CiSummary>,
+    /// Reviewer and QA gates, rounds, comments and runs (T-092). Old snapshots don't have it,
+    /// and a job without it is not gated.
+    #[serde(default)]
+    pub review: Option<ReviewState>,
     pub created_at: u64,
     pub updated_at: u64,
 }
@@ -343,6 +363,12 @@ pub enum JobEvent {
         job_id: String,
         pr: Option<PrState>,
         ci: Option<CiSummary>,
+    },
+    /// The job's review rounds, comments or QA run changed (T-092).
+    ReviewUpdated {
+        #[serde(rename = "jobId")]
+        job_id: String,
+        review: ReviewState,
     },
 }
 
