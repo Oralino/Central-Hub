@@ -8,13 +8,11 @@ The catalogue of Central Hub's base components (v2 "Telemetry", T-021). **Build 
 
 ## Index
 - **Actions:** [Button](#button), [Segmented](#segmented), [Chip](#chip)
-- **Inputs:** [Field](#field), [Toggle](#toggle), [Menu](#menu), [Composer](#composer)
-- **Status:** [Badge](#badge), [StatusDot](#statusdot), [ProviderMark](#providermark), [Meter](#meter)
-- **Layout:** [SectionHeader](#sectionheader), [StatCard](#statcard), [DataTable](#datatable), [JobCard](#jobcard), [NavItem](#navitem), [Disclosure](#disclosure), [LedgerRow](#ledgerrow)
+- **Inputs:** [Field](#field), [Toggle](#toggle), [Slider](#slider), [Menu](#menu), [MenuFlyout](#menuflyout), [Suggest](#suggest), [AttachChip](#attachchip), [Composer](#composer)
+- **Layout:** [SectionHeader](#sectionheader), [StatCard](#statcard), [DataTable](#datatable), [JobCard](#jobcard), [NavItem](#navitem), [Disclosure](#disclosure), [LedgerRow](#ledgerrow), [FileCard](#filecard), [TableFrame](#tableframe)
 - **Status:** [Badge](#badge), [StatusDot](#statusdot), [ProviderMark](#providermark), [MascotAvatar](#mascotavatar), [Meter](#meter)
-- **Layout:** [SectionHeader](#sectionheader), [StatCard](#statcard), [DataTable](#datatable), [JobCard](#jobcard), [NavItem](#navitem), [Disclosure](#disclosure)
-- **Feedback:** [Dialog](#dialog), [Toast](#toast), [Callout](#callout), [Tooltip](#tooltip), [EmptyState](#emptystate), [Message](#message), [Markdown](#markdown), [Thought](#thought)
-- **Charts:** [Sparkline](#sparkline), [TokenBars](#tokenbars), [Heatmap](#heatmap), [Timeline](#timeline), [QuotaRing](#quotaring)
+- **Feedback:** [Dialog](#dialog), [Toast](#toast), [Callout](#callout), [Tooltip](#tooltip), [EmptyState](#emptystate), [Message](#message), [Markdown](#markdown), [Thought](#thought), [FindBar](#findbar), [Palette](#palette), [QuestionCard](#questioncard), [SelectionBar](#selectionbar), [ImageViewer](#imageviewer)
+- **Charts:** [Sparkline](#sparkline), [TokenBars](#tokenbars), [Heatmap](#heatmap), [Timeline](#timeline), [QuotaRing](#quotaring), [UsageDial](#usagedial)
 
 ## Actions
 
@@ -59,7 +57,8 @@ Use it for time ranges (24h, 7d, 30d, All) above charts and for view modes (Time
 
 #### Props
 ```ts
-type SegmentedProps<T extends string> = { options: { value: T; label: string }[]; value: T; onChange: (v: T) => void; "aria-label": string }
+type SegmentedProps<T extends string> = { options: { value: T; label: string }[]; value: T; onChange: (v: T) => void; size?: "md" | "sm"; fill?: boolean; "aria-label": string }
+// fill stretches it to its container, the options sharing the width equally: the model menu's Claude and Local tabs (T-089).
 ```
 
 ### Chip
@@ -128,14 +127,58 @@ Opens below its trigger on `--surface-overlay` with `--line-strong` border and `
 #### Props
 ```ts
 // Renders in a portal and flips to stay on screen. The trigger spreads the props it is given.
-type MenuProps = { trigger: (props: MenuTriggerProps) => ReactNode; label: string; placement?: "bottom-start" | "bottom-end" | "top-start" | "top-end"; width?: number; onOpen?: () => void; children: ReactNode }
+type MenuProps = { trigger: (props: MenuTriggerProps) => ReactNode; label: string; placement?: "bottom-start" | "bottom-end" | "top-start" | "top-end"; width?: number; onOpen?: () => void; reserveRight?: number; children: ReactNode }
+// reserveRight keeps that many pixels free on the right of the menu, so a MenuFlyout fits beside it: the menu shifts left (T-089).
 // Children: MenuItem (checked makes it a radio item), MenuGroup, MenuSeparator, MenuNote.
 type MenuItemProps = { onSelect: () => void; icon?: IconName; provider?: Provider; checked?: boolean; hint?: ReactNode; description?: ReactNode; shortcut?: string; tone?: "default" | "danger"; disabled?: boolean; children: ReactNode }
 // A heading over related items. With onToggle the heading is a menu item (in the arrow-key order) that folds
 // the group without closing the menu; a folded group shows `summary` beside its label (T-033).
 type MenuGroupProps = { label: string; note?: ReactNode; collapsed?: boolean; onToggle?: () => void; summary?: ReactNode; children?: ReactNode }
 // A picker's trigger: <MenuButton trigger={props} icon="folder">acme-shop</MenuButton>
-// It shrinks and truncates its label when its row runs out of room (T-036).
+// It shrinks and truncates its label when its row runs out of room (T-036). `size="md"` is the message box's size (T-089); `tooltip` shows a long value (a path) in a box that wraps.
+```
+
+### Suggest
+
+![Suggest](components/img/Suggest.png)
+
+The pop-up list above the composer for `/` commands and `@` files (T-089). Unlike Menu it never takes focus: the owner keeps typing, and the parent moves the active row with the arrow keys and picks it with Enter or Tab.
+
+Opens upward from the top edge of its (relatively positioned) parent, on `--surface-overlay` with `--line-strong` border and `--shadow-overlay`, 420px wide, at most 300px tall and scrolling. Rows are 30px: an optional 14px icon, the label (mono for paths), and a muted hint at the end. The active row sits on `--line-strong` (`--surface-raised` equals the overlay in the dark theme). Group headings in `--text-muted`. Clicking a row does not blur the text box.
+
+#### Props
+```ts
+type SuggestProps = { label: string; groups: { label: string; items: { id: string; label: string; hint?: ReactNode; icon?: IconName; mono?: boolean }[] }[]; activeId: string | null; onPick: (id: string) => void; onActive?: (id: string) => void; note?: ReactNode }
+// role="listbox" with role="option" rows and aria-selected; the text box keeps focus.
+```
+
+### AttachChip
+
+![AttachChip](components/img/AttachChip.png)
+
+One attached file above the composer's text box (T-089): an icon tile (image or file), the name, its size, and a remove button.
+
+36px high on `--surface-raised` with a `--line` border, radius `--radius-lg`; the name truncates, the size stays whole. An image that was made smaller shows "221 KB (shrunk from 6.0 MB)". While the file is being prepared the tile shows a Spinner; if it failed the border turns `--danger` and the reason replaces the size. The remove button is an icon-only ghost Button named "Remove <file>".
+
+#### Props
+```ts
+type AttachChipProps = { name: string; kind: "image" | "file"; meta?: ReactNode; state?: "ready" | "busy" | "error"; error?: string; onRemove: () => void }
+### Slider
+
+One number in a range. A native range input: a 4px track filled to the value in `--text` over `--line-strong`, a 16px round thumb in `--text`, the focus ring on the thumb. Arrow keys, Home, End and Page keys move it. `onChange` fires while dragging (to show the change at once); `onCommit` fires once with the final value on release or key up (to save it). Used for the text size in Settings > Appearance > Text (T-089).
+
+#### Props
+```ts
+type SliderProps = { value: number; min: number; max: number; step?: number; onChange: (v: number) => void; onCommit?: (v: number) => void; "aria-label": string }
+```
+
+### MenuFlyout
+
+A second list beside an open Menu, opened from one of its rows: the model menu's provider rows (T-089). Same surface as the Menu (`--surface-overlay`, `--line-strong` border, `--shadow-overlay`). It is rendered inside the menu's element, so a click in it is a click in the menu, but placed against the window: 6px right of the menu, level with the row (clamped to the window). Give the Menu `reserveRight={width + 6}` while it is open so the menu shifts left to make room. A row that opens a flyout shows a right chevron; rows that are off open nothing. Open it on hover and on Right arrow.
+
+#### Props
+```ts
+type MenuFlyoutProps = { anchor: HTMLElement | null; width: number; label: string; children: ReactNode }
 ```
 
 ### Composer
@@ -145,6 +188,7 @@ type MenuGroupProps = { label: string; note?: ReactNode; collapsed?: boolean; on
 The message box at the bottom of a chat, with the project, orchestrator and worker pickers in its bar.
 
 - Radius `--radius-xl`, `--surface-card`, `--line-strong` border. Input text 14px.
+- Above the box: AttachChips for attached files. Typing `/` or `@` opens a Suggest list. The bar starts with the attach (paperclip) and mic buttons; the mic turns accent while dictating (accent means live).
 - The bar holds, left to right: project folder, orchestrator model, worker count, then the job's spend against its limit in mono, attach, and Send (primary icon button).
 - Enter sends, Shift+Enter adds a line. While a job runs, Send becomes a danger Stop button.
 - Keep the composer pinned to the bottom of the chat column; its width matches the message column (max 720px).
@@ -281,6 +325,30 @@ One headline number with its label, change and trend; the home screen's top row 
 #### Props
 ```ts
 type StatCardProps = { label: string; icon?: IconName; value: string; delta?: DeltaProps; sub?: string; trend?: number[] }
+```
+
+### FileCard
+
+`src/ui/FileCard.tsx` (T-089, mockup `mockups/chat-rendering-proposal.html` scene 1, shot `mockups/shots-chat-rendering/a.png`). One file a reply mentions: a 32px tile with the type in two to four mono letters, the name in `--text` 14px, one muted 12px line (folder, size, line number) and the action on the right ("Open" for code and text, "View" for the rest, "Find" for a missing file).
+
+- Full-width up to 36rem, 1px `--line` border, `--surface-card`; hover lifts to `--surface-raised`. The whole card is the button.
+- A file the hub refuses to open (a secret file, or one it can't read) is a dashed card with a `?` tile in `--warning` and the reason in plain words where the detail line goes. It has no action unless the file is only missing ("Find" opens the folder's file list).
+- Cards are made by `src/files/ReplyFiles.tsx`: lines that hold only a path become cards in place; other paths in the text are listed after it.
+
+```ts
+type FileCardProps = { name: string; detail: ReactNode; tile: string; action?: string; missing?: boolean; onClick?: () => void; title?: string }
+```
+
+### TableFrame
+
+`src/ui/TableFrame.tsx` (T-089, scene 3, `c.png`). The one look of a data table in a reply or in the file viewer: `TableFrame` with `Th` and `Td` cells.
+
+- Cells wrap long text, long words and Windows paths inside the cell (`overflow-wrap: anywhere`), 96px minimum and 320px maximum column width; numbers right-aligned with tabular figures; the header row sticks while the rows scroll (frame stops at 24rem unless `tall`); a table wider than the chat scrolls sideways inside its own frame.
+- Optional "Copy table" (tab-separated, pastes into a spreadsheet) and "Download CSV" buttons above the frame.
+- `src/files/MarkdownBlocks.tsx` plugs it into `Markdown` and decides numeric columns (every filled body cell is a number).
+
+```ts
+type TableFrameProps = { children: ReactNode; onCopy?: () => void; onDownload?: () => void; className?: string; tall?: boolean }
 ```
 
 ### DataTable
@@ -438,6 +506,46 @@ type DialogProps = { open: boolean; onClose: () => void; title: string; descript
 type ConfirmDialogProps = { open: boolean; title: string; tone?: "default" | "danger"; children?: ReactNode; confirmLabel: string; cancelLabel: string; onConfirm: () => void; onCancel: () => void; busy?: boolean }
 ```
 
+### FindBar
+
+Small floating bar for finding text on a page (Ctrl+F in a chat, T-089). `--surface-overlay`, `--line-strong`, `--shadow-overlay`, `--radius-xl`, placed top right of its area by the parent. A field, the count in Geist Mono ("2 of 5", "No matches" in `--danger`), previous, next and close as ghost icon buttons. Enter is next, Shift+Enter previous, Esc closes. The match marks are not part of the component: the chat uses the browser's CSS Custom Highlight API (`::highlight(hub-find)` on `--warning-tint`, the current one `::highlight(hub-find-current)` on `--warning`), so the chat's markup is untouched.
+
+```ts
+type FindBarProps = { value: string; onChange: (v: string) => void; current: number; total: number; onStep: (dir: 1 | -1) => void; onClose: () => void; label?: string; className?: string }
+```
+
+### Palette
+
+A search box over a grouped list, opened from the keyboard (Ctrl+K chat search, T-089). 560px, `--radius-xl`, `--surface-overlay`, on a dimmed scrim, 12vh from the top. Group labels in `--text-muted` 11px; a row is a title and one muted line (a path, a snippet with `<mark>` on `--warning-tint`, an age). Up and Down move the highlight (`--surface-raised`), Enter picks, Esc and a click outside close. A status line under the list says "Searching…", "No chats match." and similar. `role="dialog"` with a combobox input and a listbox.
+
+```ts
+type PaletteProps = { open: boolean; onClose: () => void; query: string; onQuery: (q: string) => void; placeholder: string; label: string; groups: { label: string; items: { id: string; title: string; detail?: ReactNode }[] }[]; onPick: (id: string) => void; status?: ReactNode }
+```
+
+### QuestionCard
+
+The agent asked something with options (Claude Code's AskUserQuestion, T-089). A card (`--surface-card`, `--line-strong`, `--radius-xl`, 560px max) with the question in 13px semibold, a muted hint, then one row per option: a radio (or checkbox for several answers) in `--text` when chosen, the label and a muted description. A last "Other" row opens a text field. Primary "Answer" (disabled until each question has an answer) and ghost "Skip". Several questions stack inside one card. The composer placeholder reads "Waiting for your answer…" meanwhile. Not blue: the card is a decision, not a running state.
+
+```ts
+type QuestionCardProps = { questions: { question: string; header?: string; multiSelect?: boolean; options: { label: string; description?: string }[] }[]; onAnswer: (answers: Record<string, string>) => void; onSkip: () => void; busy?: boolean; error?: string | null }
+```
+
+### SelectionBar
+
+A tiny floating bar over selected text with text actions (Quote and Copy under a chat reply, T-089). `--surface-overlay`, `--line-strong`, `--radius-lg`, 26px text buttons in `--text-secondary`. The caller gives the viewport position; the bar ignores mouse-down so the selection survives the click. `SelectionAction` is its button.
+
+```ts
+type SelectionBarProps = { top: number; left: number; children: ReactNode; label?: string }
+```
+
+### ImageViewer
+
+A picture from a reply shown large (T-089): a Dialog (`size="lg"`) titled with the alt text, the image contained within 65vh, one Close button. Esc, the close button and a click outside close it.
+
+```ts
+type ImageViewerProps = { src: string | null; alt: string; onClose: () => void }
+```
+
 ### Toast
 
 ![Toast](components/img/Toast.png)
@@ -525,11 +633,14 @@ type ThoughtProps = { text: string; seconds?: number | null; live?: boolean }
 
 ### Markdown
 
+_Code blocks (T-089):_ a header with the language, Copy, and Run for shell blocks inside a chat folder (hidden while the reply streams or when the code holds hidden characters). Run asks "Run in the terminal?" in a small popover next to the button; confirming sends the code to the folder's terminal tab in one write.
+
 `src/ui/Markdown.tsx` (T-026, mockup approved 2026-12-11). Renders an agent's reply like Claude does, with `react-markdown` and `remark-gfm`.
 
 - Inherits the font from its parent (the serif voice in a reply). Paragraphs 12px apart; **bold** in `font-semibold`; headings in sans 18/16/15/14px semibold.
 - Inline code: mono 0.82em on `--surface-raised`, `rounded-sm`. Code blocks: mono 12.5px on `--surface-sunk` with a `--line` border, `rounded-lg`, scroll sideways rather than wrap.
 - Lists with muted markers, quotes with a `--line-strong` left rule, tables in sans 13px with hairline rows.
+- Tables use TableFrame (T-089); a ```chart fence draws a Chart; both are in `src/files/MarkdownBlocks.tsx`.
 - Links in `--accent`, underlined; they open in the system browser (opener plugin) and never navigate the app. Raw HTML in the text is never rendered.
 
 #### Props
@@ -541,6 +652,19 @@ type MarkdownProps = { text: string; className?: string }
 Not a `src/ui` primitive: `src/components/ThemeBackground.tsx`, rendered once in `App.tsx` behind the grid (T-030). The full-window media layer of the active custom theme: `<img>` for pictures and GIFs, `<video>` (muted, looped) for MP4 and WebM, `object-cover`, `aria-hidden`, `pointer-events-none`. Blur is a CSS filter with a slight scale so edges don't show. Position and zoom (T-031) are one `translate(x%, y%) scale(z)` transform on the media. It sets `data-bg-chat`, `data-bg-sidebar`, `data-bg-panel` and `--bg-dim` on `<html>`; `styles.css` then makes the roots marked `data-area="chat|sidebar|panel"` see-through with `color-mix` of their own colour at the dim strength. New screens put `data-area="chat"` on their main column root. A video pauses while the window is hidden and stays on its first frame under `prefers-reduced-motion`. The editor and list live in `src/settings/CustomThemes.tsx`, built from Button, Segmented, Checkbox, Badge and ConfirmDialog.
 
 ## Charts
+
+### Chart
+
+`src/ui/Chart.tsx` (T-089, scene 4, `d.png`). Bar, line and pie charts from a fenced ```chart block, drawn as SVG in six soft chart colours (`--chart-1` to `--chart-6`: teal, violet, sand, rose, moss, slate; a deeper set in light themes), used in order for series and pie slices. They keep clear of blue (running) and green, amber and red (status). Mockup: `brain/design/mockups/chart-colours-proposal.html`.
+
+- Block format (`src/files/charts.ts`): JSON with `type` (`bar`, `line`, `pie`), optional `title`, `subtitle`, `unit`, and either `labels` plus `series: [{name, values}]` or `data: [{label, value}]`. Up to 60 points and 6 series (a pie takes one).
+- Single-series bars show their value above each bar when it fits and no y-axis; otherwise one y-axis with 3 to 6 round ticks. Category labels are thinned and cut with an ellipsis so none overlap; the full label is in the tooltip. A pie lists its slices with value and percent beside it, so no label sits on the ring.
+- "Copy image" puts a 2x PNG on the clipboard; "Show data" opens the numbers in a TableFrame.
+- Invalid data (bad JSON, a non-number, mismatched lengths, a negative pie slice) draws no chart: a one-line note says why and the table it could read follows (or the block's text when it is not JSON).
+
+```ts
+type ChartProps = { spec: ChartSpec }
+```
 
 ### Sparkline
 
@@ -614,6 +738,15 @@ A ring for a subscription quota or rate-limit window, with the percentage inside
 #### Props
 ```ts
 type QuotaRingProps = { percentLeft: number; label: string; detail?: string; size?: number }
+```
+
+### UsageDial
+
+Two thin rings and no text, 20px: the outer ring is the 5-hour limit, the inner ring the weekly limit, each filled to the share used, over a `--line-strong` track. Neutral (`--text-secondary`) normally, `--warning` from 70% used, `--danger` from 90%. Colour is never the only signal: the button around it carries an `aria-label` with the words ("5-hour limit 78% used, weekly limit 94% used"), and pressing it opens a window with each limit, a Meter, the share used and when it resets. Sits right of the message box between the model button and Send (T-089).
+
+#### Props
+```ts
+type UsageDialProps = { fiveHourUsedPct: number | null; weeklyUsedPct: number | null; warnAt?: number; dangerAt?: number; label: string }
 ```
 
 ### StackedArea

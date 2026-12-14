@@ -5,9 +5,11 @@
 //! plain text (what it says and which tools it runs). Read only, and only those two places: both
 //! ids must be plain names, so no path can leave the folder.
 
+use std::collections::HashMap;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 
 use serde::Serialize;
 use serde_json::Value;
@@ -16,6 +18,9 @@ use super::runs::valid_id;
 
 /// The most of a task's output the panel gets: its last 64 KB.
 const TAIL: u64 = 64 * 1024;
+/// How much of a subagent's transcript is read before it is turned into text. A transcript line is
+/// JSON and one tool result can fill hundreds of KB, so a 64 KB cut would often hold no whole line.
+const AGENT_TAILS: [u64; 3] = [1024 * 1024, 4 * 1024 * 1024, 16 * 1024 * 1024];
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -32,6 +37,30 @@ pub struct TaskOutput {
 /// under a newer session id than the hub's chat id, so when the chat's own folder has no such
 /// file, any session's folder with that file will do (task ids are random).
 fn find_file(root: &Path, chat_id: &str, folder: &str, file: &str) -> Option<PathBuf> {
+    // The panel asks again every second while a task runs, and the search walks every project
+    // folder: remember where the file was (task ids are random, so the key is the file's name).
+    static FOUND: OnceLock<Mutex<HashMap<PathBuf, PathBuf>>> = OnceLock::new();
+    let key = root.join(folder).join(file);
+    let cache = FOUND.get_or_init(Default::default);
+    let hit = cache
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&key)
+        .filter(|p| p.is_file())
+        .cloned();
+    if hit.is_some() {
+        return hit;
+    }
+    let found = search_file(root, chat_id, folder, file)?;
+    let mut map = cache.lock().unwrap_or_else(|e| e.into_inner());
+    if map.len() >= 256 {
+        map.clear();
+    }
+    map.insert(key, found.clone());
+    Some(found)
+}
+
+fn search_file(root: &Path, chat_id: &str, folder: &str, file: &str) -> Option<PathBuf> {
     let projects: Vec<PathBuf> = std::fs::read_dir(root)
         .ok()?
         .flatten()
@@ -56,23 +85,30 @@ fn find_output(root: &Path, chat_id: &str, task_id: &str) -> Option<PathBuf> {
     find_file(root, chat_id, "tasks", &format!("{task_id}.output"))
 }
 
-fn read_tail(path: &Path) -> std::io::Result<(String, bool)> {
+/// The last `tail` bytes of a file as text, from a whole line (called by `read_in` and `read_agent`).
+/// Returns the text, whether the start was cut off, and whether the cut left at least one whole
+/// line (false only when the tail was one broken line, so a larger tail could show more).
+fn read_tail(path: &Path, tail: u64) -> std::io::Result<(String, bool, bool)> {
     let mut file = File::open(path)?;
     let len = file.metadata()?.len();
-    let truncated = len > TAIL;
+    let truncated = len > tail;
     if truncated {
-        file.seek(SeekFrom::Start(len - TAIL))?;
+        file.seek(SeekFrom::Start(len - tail))?;
     }
     let mut bytes = Vec::new();
-    file.take(TAIL).read_to_end(&mut bytes)?;
+    file.take(tail).read_to_end(&mut bytes)?;
     let mut text = String::from_utf8_lossy(&bytes).into_owned();
+    let mut whole_line = true;
     if truncated {
         // A cut can land inside a line; drop the broken first one.
-        if let Some(i) = text.find('\n') {
-            text.drain(..=i);
+        match text.find('\n') {
+            Some(i) => {
+                text.drain(..=i);
+            }
+            None => whole_line = false,
         }
     }
-    Ok((text, truncated))
+    Ok((text, truncated, whole_line))
 }
 
 /// A subagent's transcript: `<root>\*\<chat>\subagents\agent-<task>.jsonl`.
@@ -179,14 +215,26 @@ fn render_line(v: &Value, first_user: &mut bool) -> String {
 
 /// A subagent's transcript tail as plain text.
 fn read_agent(path: &Path) -> std::io::Result<(String, bool)> {
-    let (raw, truncated) = read_tail(path)?;
-    let mut first_user = !truncated;
-    let text: String = raw
-        .lines()
-        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
-        .map(|v| render_line(&v, &mut first_user))
-        .collect();
-    Ok((text, truncated))
+    // A line bigger than the tail leaves no whole line to show, so the tail grows (up to the last
+    // size); a transcript whose last line is bigger than that shows nothing.
+    let mut result = (String::new(), false);
+    for tail in AGENT_TAILS {
+        let (raw, truncated, whole_line) = read_tail(path, tail)?;
+        let mut first_user = !truncated;
+        let text: String = raw
+            .lines()
+            .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+            .map(|v| render_line(&v, &mut first_user))
+            .collect();
+        // Only a tail that was one broken line is worth a bigger one: lines that all render to
+        // nothing would otherwise be re-read at every poll.
+        let retry = !whole_line;
+        result = (text, truncated);
+        if !retry {
+            break;
+        }
+    }
+    Ok(result)
 }
 
 fn read_in(root: &Path, chat_id: &str, task_id: &str) -> Result<TaskOutput, String> {
@@ -200,8 +248,8 @@ fn read_in(root: &Path, chat_id: &str, task_id: &str) -> Result<TaskOutput, Stri
             truncated: false,
         });
     };
-    let (text, truncated) =
-        read_tail(&path).map_err(|e| format!("Couldn't read the task's output: {e}"))?;
+    let (text, truncated, _) =
+        read_tail(&path, TAIL).map_err(|e| format!("Couldn't read the task's output: {e}"))?;
     Ok(TaskOutput {
         found: true,
         text,
@@ -301,6 +349,96 @@ mod tests {
         // Starts on a whole line.
         assert!(out.text.starts_with("0123456789abcdef"));
         assert!(out.text.ends_with('\n'));
+    }
+
+    #[test]
+    fn a_transcript_line_bigger_than_the_output_tail_still_shows() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("proj").join("chat-1").join("subagents");
+        std::fs::create_dir_all(&dir).unwrap();
+        let big = "x".repeat(200 * 1024);
+        let lines = [
+            r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Reading it."}]}}"#.to_string(),
+            format!(
+                r#"{{"type":"user","message":{{"role":"user","content":[{{"type":"tool_result","content":"{big}"}}]}}}}"#
+            ),
+            r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Done reading."}]}}"#.to_string(),
+        ];
+        std::fs::write(
+            dir.join("agent-big.jsonl"),
+            lines.join(
+                "
+",
+            ),
+        )
+        .unwrap();
+        let out = read_agent_in(tmp.path(), "chat-1", "big").unwrap();
+        assert!(out.found);
+        assert!(
+            out.text.contains("Done reading."),
+            "text was: {}",
+            out.text.len()
+        );
+    }
+
+    #[test]
+    fn a_transcript_line_over_a_megabyte_still_shows_the_whole_lines_around_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("proj").join("chat-1").join("subagents");
+        std::fs::create_dir_all(&dir).unwrap();
+        let big = "x".repeat(2 * 1024 * 1024);
+        let lines = [
+            format!(
+                r#"{{"type":"user","message":{{"role":"user","content":[{{"type":"tool_result","content":"{big}"}}]}}}}"#
+            ),
+            r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Last words."}]}}"#.to_string(),
+        ];
+        std::fs::write(
+            dir.join("agent-huge.jsonl"),
+            lines.join(
+                "
+",
+            ),
+        )
+        .unwrap();
+        let out = read_agent_in(tmp.path(), "chat-1", "huge").unwrap();
+        assert!(out.text.contains("Last words."));
+    }
+
+    #[test]
+    fn a_last_line_over_a_megabyte_makes_the_tail_grow_until_a_whole_line_fits() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("proj").join("chat-1").join("subagents");
+        std::fs::create_dir_all(&dir).unwrap();
+        let big = "x".repeat(2 * 1024 * 1024);
+        let lines = [
+            r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Earlier words."}]}}"#.to_string(),
+            format!(
+                r#"{{"type":"user","message":{{"role":"user","content":[{{"type":"tool_result","content":"{big}"}}]}}}}"#
+            ),
+        ];
+        std::fs::write(
+            dir.join("agent-last.jsonl"),
+            lines.join(
+                "
+",
+            ),
+        )
+        .unwrap();
+        let out = read_agent_in(tmp.path(), "chat-1", "last").unwrap();
+        assert!(out.text.contains("Earlier words."));
+    }
+
+    #[test]
+    fn a_found_file_is_remembered_and_forgotten_when_it_goes() {
+        let tmp = tempfile::tempdir().unwrap();
+        write(tmp.path(), "aaaa", "chat-9", "tc", "first");
+        assert_eq!(read_in(tmp.path(), "chat-9", "tc").unwrap().text, "first");
+        let file = tmp.path().join("aaaa/chat-9/tasks/tc.output");
+        std::fs::remove_file(&file).unwrap();
+        assert!(!read_in(tmp.path(), "chat-9", "tc").unwrap().found);
+        write(tmp.path(), "bbbb", "chat-9", "tc", "moved");
+        assert_eq!(read_in(tmp.path(), "chat-9", "tc").unwrap().text, "moved");
     }
 
     #[test]

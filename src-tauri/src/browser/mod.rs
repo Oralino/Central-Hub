@@ -679,7 +679,7 @@ pub async fn browser_close(app: AppHandle, id: String) -> Result<(), String> {
 
 /// Runs `js` (an expression giving a JSON string) in the page and parses the result.
 #[cfg(windows)]
-fn eval_json(app: &AppHandle, label: &str, js: String) -> Result<Value, String> {
+pub(crate) fn eval_json(app: &AppHandle, label: &str, js: String) -> Result<Value, String> {
     use std::sync::mpsc::channel;
     let wv = app.get_webview(label).ok_or("The browser isn't open.")?;
     let (tx, rx) = channel::<String>();

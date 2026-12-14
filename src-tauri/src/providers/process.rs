@@ -304,6 +304,7 @@ fn start_inner(
                         && !matches!(
                             event,
                             ProviderEvent::BackgroundTasks { .. }
+                                | ProviderEvent::Subagent(_)
                                 | ProviderEvent::McpServers { .. }
                                 | ProviderEvent::ContextUsage { .. }
                         )
@@ -793,7 +794,10 @@ mod win {
         JobObjectBasicProcessIdList, JobObjectExtendedLimitInformation, QueryInformationJobObject,
         SetInformationJobObject, TerminateJobObject,
     };
-    use windows_sys::Win32::System::Threading::{OpenThread, ResumeThread, THREAD_SUSPEND_RESUME};
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, OpenThread, PROCESS_SET_QUOTA, PROCESS_TERMINATE, ResumeThread,
+        THREAD_SUSPEND_RESUME,
+    };
 
     /// A Windows Job Object with kill-on-close: closing the last handle kills every
     /// process in it, including when the hub itself dies.
@@ -836,6 +840,26 @@ mod win {
                 return Err(io::Error::last_os_error());
             }
             Ok(())
+        }
+
+        /// Puts a running process, by id, in the job (a terminal's shell, T-076: the pseudo console
+        /// starts it, so there is no `Child` to give). Its later children join the job too.
+        pub fn assign_pid(&self, pid: u32) -> io::Result<()> {
+            // SAFETY: the handle is only used for this call and closed right after.
+            let process = unsafe { OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, 0, pid) };
+            if process.is_null() {
+                return Err(io::Error::last_os_error());
+            }
+            // SAFETY: both handles are open for the duration of the call.
+            let ok = unsafe { AssignProcessToJobObject(self.0, process) };
+            let result = if ok == 0 {
+                Err(io::Error::last_os_error())
+            } else {
+                Ok(())
+            };
+            // SAFETY: opened above and not used after this.
+            unsafe { CloseHandle(process) };
+            result
         }
 
         /// Kills every process in the job. Harmless when the job is already empty.

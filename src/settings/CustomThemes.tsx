@@ -289,7 +289,10 @@ function Editor({
   onCommit,
   onReplaceBackground,
   onDone,
+  part,
 }: {
+  /** "theme": name and base colours. "background": picture, areas, dim, blur, opacity, position; shown under the theme being edited. */
+  part: "theme" | "background";
   theme: CustomTheme;
   onLive: (patch: Partial<CustomTheme>) => void;
   onCommit: (patch: Partial<CustomTheme>) => Promise<boolean>;
@@ -330,158 +333,175 @@ function Editor({
 
   return (
     <div className="space-y-4 rounded-lg border border-line-strong bg-surface-card p-3.5">
-      <div className="flex items-center justify-between gap-3">
-        <div className="text-[13px] font-medium text-text">Edit theme</div>
-        <Button size="sm" onClick={onDone}>
-          Done
-        </Button>
-      </div>
+      {part === "theme" ? (
+        <div className="flex items-center justify-between gap-3">
+          <div className="text-[13px] font-medium text-text">Edit theme</div>
+          <Button size="sm" onClick={onDone}>
+            Done
+          </Button>
+        </div>
+      ) : (
+        <div className="text-[13px] font-medium text-text">Background</div>
+      )}
       {error && <Callout tone="warning">{error}</Callout>}
 
-      <Field
-        label="Name"
-        value={name}
-        maxLength={MAX_NAME}
-        onChange={(e) => setName(e.target.value)}
-        onBlur={commitName}
-        onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
-      />
+      {part === "theme" && (
+        <>
+          <Field
+            label="Name"
+            value={name}
+            maxLength={MAX_NAME}
+            onChange={(e) => setName(e.target.value)}
+            onBlur={commitName}
+            onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+          />
 
-      <div className="space-y-1">
-        <div className="text-[12px] text-text-secondary">Base colours</div>
-        <Segmented
-          size="sm"
-          aria-label="Base colours"
-          options={BASE_OPTIONS}
-          value={theme.base}
-          onChange={(base) => void onCommit({ base })}
-        />
-      </div>
-
-      <div className="space-y-2">
-        <div className="flex items-center justify-between">
-          <div className="text-[12px] text-text-secondary">Background</div>
-          <span className="font-mono text-[11px] text-text-muted">Live preview</span>
-        </div>
-        <LiveThemePreview theme={theme} onMissing={setMissingFile} />
-        {theme.background && missingFile === theme.background.file && (
-          <p className="text-[11px] text-text-muted">This background file is missing. Choose another.</p>
-        )}
-        <div className="flex items-center gap-2">
-          <Button size="sm" icon="plus" busy={busy} onClick={chooseBackground}>
-            {theme.background ? "Replace…" : "Choose…"}
-          </Button>
-          {theme.background && (
-            <Button size="sm" variant="ghost" disabled={busy} onClick={() => onReplaceBackground({ background: null })}>
-              Remove
-            </Button>
-          )}
-          <span className="text-[11px] text-text-muted">PNG, JPG, WebP, GIF, MP4 or WebM, up to 200 MB.</span>
-        </div>
-      </div>
-
-      <div className="space-y-1.5">
-        <div className="text-[12px] text-text-secondary">Show background in</div>
-        <div className="flex flex-wrap gap-x-5 gap-y-1.5 text-[13px]">
-          <Checkbox label="Chat area" checked={theme.areas.chat} onChange={(on) => setArea("chat", on)} />
-          <Checkbox label="Sidebar" checked={theme.areas.sidebar} onChange={(on) => setArea("sidebar", on)} />
-          <Checkbox label="Side panel" checked={theme.areas.panel} onChange={(on) => setArea("panel", on)} />
-        </div>
-      </div>
-
-      <div className="space-y-2 text-[13px]">
-        <RangeRow
-          label="Dim"
-          unit="%"
-          max={90}
-          value={theme.dim}
-          onLive={(dim) => onLive({ dim })}
-          onCommit={(dim) => onCommit({ dim })}
-        />
-        <RangeRow
-          label="Blur"
-          unit=" px"
-          max={20}
-          value={theme.blur}
-          onLive={(blur) => onLive({ blur })}
-          onCommit={(blur) => onCommit({ blur })}
-        />
-      </div>
-
-      <div className="space-y-2 border-t border-line pt-3 text-[13px]">
-        <div className="text-[12px] text-text-secondary">Box opacity</div>
-        <RangeRow
-          label="Sidebar"
-          unit="%"
-          max={100}
-          value={theme.sidebarOpacity ?? 0}
-          onLive={(sidebarOpacity) => onLive({ sidebarOpacity })}
-          onCommit={(sidebarOpacity) => onCommit({ sidebarOpacity })}
-        />
-        <RangeRow
-          label="Chat area"
-          unit="%"
-          max={100}
-          value={theme.chatOpacity ?? 100}
-          onLive={(chatOpacity) => onLive({ chatOpacity })}
-          onCommit={(chatOpacity) => onCommit({ chatOpacity })}
-        />
-        <RangeRow
-          label="Side panel"
-          unit="%"
-          max={100}
-          value={theme.panelOpacity ?? 100}
-          onLive={(panelOpacity) => onLive({ panelOpacity })}
-          onCommit={(panelOpacity) => onCommit({ panelOpacity })}
-        />
-      </div>
-
-      {theme.background && (
-        // Position and zoom (T-031): bring a part of the picture that sits behind a solid
-        // area into view. Remounted on Reset so each row's saved value starts fresh.
-        <div className="space-y-2 text-[13px]" key={positionKey}>
-          <div className="flex items-center justify-between">
-            <span className="text-text-secondary">Position</span>
-            <Button
+          <div className="space-y-1">
+            <div className="text-[12px] text-text-secondary">Base colours</div>
+            <Segmented
               size="sm"
-              variant="ghost"
-              disabled={theme.offsetX === 0 && theme.offsetY === 0 && theme.zoom === 100}
-              onClick={async () => {
-                onLive({ offsetX: 0, offsetY: 0, zoom: 100 });
-                if (await onCommit({ offsetX: 0, offsetY: 0, zoom: 100 })) setPositionKey((k) => k + 1);
-              }}
-            >
-              Reset position
-            </Button>
+              aria-label="Base colours"
+              options={BASE_OPTIONS}
+              value={theme.base}
+              onChange={(base) => void onCommit({ base })}
+            />
           </div>
-          <RangeRow
-            label="Sideways"
-            unit="%"
-            min={-50}
-            max={50}
-            value={theme.offsetX}
-            onLive={(offsetX) => onLive({ offsetX })}
-            onCommit={(offsetX) => onCommit({ offsetX })}
-          />
-          <RangeRow
-            label="Up/down"
-            unit="%"
-            min={-50}
-            max={50}
-            value={theme.offsetY}
-            onLive={(offsetY) => onLive({ offsetY })}
-            onCommit={(offsetY) => onCommit({ offsetY })}
-          />
-          <RangeRow
-            label="Zoom"
-            unit="%"
-            min={50}
-            max={200}
-            value={theme.zoom}
-            onLive={(zoom) => onLive({ zoom })}
-            onCommit={(zoom) => onCommit({ zoom })}
-          />
-        </div>
+        </>
+      )}
+
+      {part === "background" && (
+        <>
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <div className="text-[12px] text-text-secondary">Background</div>
+              <span className="font-mono text-[11px] text-text-muted">Live preview</span>
+            </div>
+            <LiveThemePreview theme={theme} onMissing={setMissingFile} />
+            {theme.background && missingFile === theme.background.file && (
+              <p className="text-[11px] text-text-muted">This background file is missing. Choose another.</p>
+            )}
+            <div className="flex items-center gap-2">
+              <Button size="sm" icon="plus" busy={busy} onClick={chooseBackground}>
+                {theme.background ? "Replace…" : "Choose…"}
+              </Button>
+              {theme.background && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={busy}
+                  onClick={() => onReplaceBackground({ background: null })}
+                >
+                  Remove
+                </Button>
+              )}
+              <span className="text-[11px] text-text-muted">PNG, JPG, WebP, GIF, MP4 or WebM, up to 200 MB.</span>
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <div className="text-[12px] text-text-secondary">Show background in</div>
+            <div className="flex flex-wrap gap-x-5 gap-y-1.5 text-[13px]">
+              <Checkbox label="Chat area" checked={theme.areas.chat} onChange={(on) => setArea("chat", on)} />
+              <Checkbox label="Sidebar" checked={theme.areas.sidebar} onChange={(on) => setArea("sidebar", on)} />
+              <Checkbox label="Side panel" checked={theme.areas.panel} onChange={(on) => setArea("panel", on)} />
+            </div>
+          </div>
+
+          <div className="space-y-2 text-[13px]">
+            <RangeRow
+              label="Dim"
+              unit="%"
+              max={90}
+              value={theme.dim}
+              onLive={(dim) => onLive({ dim })}
+              onCommit={(dim) => onCommit({ dim })}
+            />
+            <RangeRow
+              label="Blur"
+              unit=" px"
+              max={20}
+              value={theme.blur}
+              onLive={(blur) => onLive({ blur })}
+              onCommit={(blur) => onCommit({ blur })}
+            />
+          </div>
+
+          <div className="space-y-2 border-t border-line pt-3 text-[13px]">
+            <div className="text-[12px] text-text-secondary">Box opacity</div>
+            <RangeRow
+              label="Sidebar"
+              unit="%"
+              max={100}
+              value={theme.sidebarOpacity ?? 0}
+              onLive={(sidebarOpacity) => onLive({ sidebarOpacity })}
+              onCommit={(sidebarOpacity) => onCommit({ sidebarOpacity })}
+            />
+            <RangeRow
+              label="Chat area"
+              unit="%"
+              max={100}
+              value={theme.chatOpacity ?? 100}
+              onLive={(chatOpacity) => onLive({ chatOpacity })}
+              onCommit={(chatOpacity) => onCommit({ chatOpacity })}
+            />
+            <RangeRow
+              label="Side panel"
+              unit="%"
+              max={100}
+              value={theme.panelOpacity ?? 100}
+              onLive={(panelOpacity) => onLive({ panelOpacity })}
+              onCommit={(panelOpacity) => onCommit({ panelOpacity })}
+            />
+          </div>
+
+          {theme.background && (
+            // Position and zoom (T-031): bring a part of the picture that sits behind a solid
+            // area into view. Remounted on Reset so each row's saved value starts fresh.
+            <div className="space-y-2 text-[13px]" key={positionKey}>
+              <div className="flex items-center justify-between">
+                <span className="text-text-secondary">Position</span>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={theme.offsetX === 0 && theme.offsetY === 0 && theme.zoom === 100}
+                  onClick={async () => {
+                    onLive({ offsetX: 0, offsetY: 0, zoom: 100 });
+                    if (await onCommit({ offsetX: 0, offsetY: 0, zoom: 100 })) setPositionKey((k) => k + 1);
+                  }}
+                >
+                  Reset position
+                </Button>
+              </div>
+              <RangeRow
+                label="Sideways"
+                unit="%"
+                min={-50}
+                max={50}
+                value={theme.offsetX}
+                onLive={(offsetX) => onLive({ offsetX })}
+                onCommit={(offsetX) => onCommit({ offsetX })}
+              />
+              <RangeRow
+                label="Up/down"
+                unit="%"
+                min={-50}
+                max={50}
+                value={theme.offsetY}
+                onLive={(offsetY) => onLive({ offsetY })}
+                onCommit={(offsetY) => onCommit({ offsetY })}
+              />
+              <RangeRow
+                label="Zoom"
+                unit="%"
+                min={50}
+                max={200}
+                value={theme.zoom}
+                onLive={(zoom) => onLive({ zoom })}
+                onCommit={(zoom) => onCommit({ zoom })}
+              />
+            </div>
+          )}
+        </>
       )}
     </div>
   );
@@ -606,14 +626,27 @@ export function CustomThemes({
         </ul>
       )}
       {editing && (
-        <Editor
-          key={editing.id}
-          theme={editing}
-          onLive={(patch) => onLive(patchTheme(editing.id, patch))}
-          onCommit={(patch) => onCommit(patchTheme(editing.id, patch))}
-          onReplaceBackground={(patch) => replaceBackground(editing.id, patch)}
-          onDone={() => onEditingChange(null)}
-        />
+        <>
+          <Editor
+            key={editing.id}
+            part="theme"
+            theme={editing}
+            onLive={(patch) => onLive(patchTheme(editing.id, patch))}
+            onCommit={(patch) => onCommit(patchTheme(editing.id, patch))}
+            onReplaceBackground={(patch) => replaceBackground(editing.id, patch)}
+            onDone={() => onEditingChange(null)}
+          />
+          {/* The theme's picture, GIF or video behind the chat is part of the theme. */}
+          <Editor
+            key={`${editing.id}-background`}
+            part="background"
+            theme={editing}
+            onLive={(patch) => onLive(patchTheme(editing.id, patch))}
+            onCommit={(patch) => onCommit(patchTheme(editing.id, patch))}
+            onReplaceBackground={(patch) => replaceBackground(editing.id, patch)}
+            onDone={() => {}}
+          />
+        </>
       )}
       <ConfirmDialog
         open={deleting !== null}

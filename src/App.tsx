@@ -1,5 +1,6 @@
-import { lazy, Suspense, useEffect, useRef, useState, type CSSProperties } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import Sidebar, { type View } from "./components/Sidebar";
+import { syncModelOptions } from "./chats/modelOptions";
 import { useSidebarWidth } from "./components/SidebarResizer";
 import ChatView from "./components/ChatView";
 import ContextPanel from "./components/ContextPanel";
@@ -12,6 +13,9 @@ import { ChatPanelRows } from "./components/ChatPanelRows";
 import { ChatContextCard, type ChatContextPanelState } from "./components/ChatContextCard";
 import { StrataLoadHost } from "./strata/StrataLoadHost";
 import { HomeSidePanel } from "./home/HomeSidePanel";
+import ClaudeArtifactsView from "./claudeweb/ClaudeArtifactsView";
+import ExploreView from "./claudeweb/ExploreView";
+import type { ChatSeed } from "./claudeweb/seed";
 import ExtensionsView from "./extensions/ExtensionsView";
 import JobsView, { type JobFocusRequest, type JobLimitConfig } from "./jobs/JobsView";
 import type { Job } from "./jobs/api";
@@ -25,6 +29,8 @@ import UsageView from "./usage/UsageView";
 import SettingsView, { type SettingsFocus, type SettingsSection } from "./settings/SettingsView";
 import { api as settingsApi } from "./settings/client";
 import { applyTheme } from "./theme";
+import { applyTextSettings } from "./settings/textStyle";
+import { DEFAULT_TEXT } from "./settings/api";
 import ThemeBackground from "./components/ThemeBackground";
 import type { AppSettings, CustomTheme } from "./settings/api";
 import { chatKey, type ChatSummary, type PlanTask } from "./chats/api";
@@ -32,13 +38,14 @@ import { useUpdater } from "./updater/useUpdater";
 import { ConfirmDialog, type ChromeTab } from "./ui";
 import { useBrowserOpenRequests } from "./artifacts/browserEvents";
 import { openArtifact, openBrowserTab, sameRoot, setActiveArtifact, useArtifacts } from "./artifacts/store";
+import { useCloseArtifacts } from "./artifacts/useCloseArtifacts";
 import { KIND_ICON } from "./artifacts/kinds";
-import { CloseGuardDialog, closeArtifactsGuarded } from "./artifacts/closeGuard";
 
 // The artifact bodies (T-064) load only once an artifact opens: the Jobs drawer and the side panel's host.
 const ArtifactPanel = lazy(() => import("./artifacts/ArtifactPanel"));
 const ArtifactHost = lazy(() => import("./artifacts/ArtifactPanel").then((m) => ({ default: m.ArtifactHost })));
 import { ApprovalHost } from "./approvals/ApprovalHost";
+import { ChatSearchHost } from "./components/ChatSearch";
 
 // Turns a saved roster into what the Start job dialog takes: the Assistant row becomes the
 // orchestrator, and a worker row with count N becomes N workers with their own ids.
@@ -69,6 +76,7 @@ function rosterToOption(r: RosterPreset): RosterPresetOption {
 // App shell from DESIGN.md "Layout": sidebar (240px, resizable 200 to 420, T-022) | main | one docked
 // right-hand panel: Activity or the side panel (T-077). Below 1200px window width a panel slides over the chat.
 export default function App() {
+  const { closeTabs, dialog: closeDialog } = useCloseArtifacts();
   const [view, setView] = useState<View>("chat");
   const [sidebarWidth, setSidebarWidth] = useSidebarWidth();
   const updater = useUpdater();
@@ -79,6 +87,15 @@ export default function App() {
   const [settingsVersion, setSettingsVersion] = useState(0);
   // The imported chat open in the chat view (T-009); null is a new hub chat.
   const [chat, setChat] = useState<ChatSummary | null>(null);
+  // T-088: Explore and Claude artifacts hand over a prepared first message for a new chat.
+  const [seed, setSeed] = useState<ChatSeed | null>(null);
+  const seedCount = useRef(0);
+  const clearSeed = useCallback(() => setSeed(null), []);
+  const startFromArtifact = useCallback((s: Omit<ChatSeed, "n">) => {
+    setChat(null);
+    setSeed({ ...s, n: ++seedCount.current });
+    setView("chat");
+  }, []);
   // T-039: the new-chat picker's Local · API model, reported by ChatView.
   const [pickedLocal, setPickedLocal] = useState<LocalModel | null>(null);
   // T-046: live chat context card state reported by ChatView.
@@ -86,6 +103,11 @@ export default function App() {
   const [chatTasks, setChatTasks] = useState<PlanTask[] | null>(null);
   // A new chat (T-011) starts in the folder of the chat the owner was last in.
   const [lastFolder, setLastFolder] = useState<string | null>(null);
+  // /clear emptied the open chat: show an empty chat instead of the home overview (T-089).
+  const [cleared, setCleared] = useState(false);
+  useEffect(() => {
+    if (chat || view !== "chat") setCleared(false);
+  }, [chat, view]);
   const [runningJobsCount, setRunningJobsCount] = useState(0);
   const [jobs, setJobs] = useState<Job[]>([]);
   const [jobFocus, setJobFocus] = useState<JobFocusRequest | null>(null);
@@ -94,15 +116,51 @@ export default function App() {
   const [rosters, setRosters] = useState<RosterPresetOption[] | undefined>(undefined);
   const [projectFolders, setProjectFolders] = useState<string[]>([]);
   // The saved theme choice (T-030): applied to <html> and, for a custom theme, its background.
-  const [appearance, setAppearance] = useState<Pick<AppSettings, "theme" | "customThemes" | "activeCustomTheme">>({
+  const [appearance, setAppearance] = useState<
+    Pick<AppSettings, "theme" | "customThemes" | "activeCustomTheme" | "text">
+  >({
     theme: "dark",
     customThemes: [],
     activeCustomTheme: null,
+    text: DEFAULT_TEXT,
   });
   const [limitConfig, setLimitConfig] = useState<JobLimitConfig>({
     costLimitUsd: null,
     tokenLimit: null,
   });
+
+  // A file dropped anywhere but the message box must not load in place of the app: with the
+  // window's own drop handling off (the message box takes drops itself), the webview would open it.
+  // The core starts with its own model options: hand it the saved ones once, whatever is on screen.
+  useEffect(() => {
+    syncModelOptions();
+  }, []);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    const hasFiles = (e: DragEvent) => !!e.dataTransfer && Array.from(e.dataTransfer.types).includes("Files");
+    // While a file is dragged, frames (the PDF viewer, the HTML preview) let the drag through to the
+    // page: a window listener never sees an event that happens over a frame.
+    const enter = (e: DragEvent) => hasFiles(e) && root.classList.add("hub-file-drag");
+    const over = (e: DragEvent) => hasFiles(e) && e.preventDefault();
+    const end = () => root.classList.remove("hub-file-drag");
+    const drop = (e: DragEvent) => {
+      if (hasFiles(e)) e.preventDefault();
+      end();
+    };
+    window.addEventListener("dragenter", enter);
+    window.addEventListener("dragover", over);
+    window.addEventListener("drop", drop);
+    window.addEventListener("dragend", end);
+    window.addEventListener("dragleave", (e) => !e.relatedTarget && end());
+    return () => {
+      window.removeEventListener("dragenter", enter);
+      window.removeEventListener("dragover", over);
+      window.removeEventListener("drop", drop);
+      window.removeEventListener("dragend", end);
+      end();
+    };
+  }, []);
 
   useEffect(() => {
     if (chat?.folder) setLastFolder(chat.folder);
@@ -128,12 +186,31 @@ export default function App() {
     openArtifact({ kind: "agentlog", root: job.repoPath, jobId: job.id, agentId: agent.id, title: agent.model });
   }
 
+  // The model menu's "Add key" and the usage dial's "Open Usage page" (T-089) ask App to navigate.
+  useEffect(() => {
+    const onSettings = (e: Event) => {
+      const section = (e as CustomEvent<string>).detail as SettingsSection;
+      if (typeof section === "string") setSettingsSection(section);
+    };
+    const onView = (e: Event) => {
+      const v = (e as CustomEvent<string>).detail;
+      if (v === "usage") setView("usage");
+    };
+    window.addEventListener("hub:open-settings", onSettings);
+    window.addEventListener("hub:open-view", onView);
+    return () => {
+      window.removeEventListener("hub:open-settings", onSettings);
+      window.removeEventListener("hub:open-view", onView);
+    };
+  }, []);
+
   // Shortcuts shown in the sidebar: Ctrl+N new chat, Ctrl+, settings.
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
       if (!e.ctrlKey || e.altKey || e.shiftKey || e.metaKey) return;
       if (e.key === "n" || e.key === "N") {
         e.preventDefault();
+        setCleared(false);
         setChat(null);
         setView("chat");
       } else if (e.key === ",") {
@@ -153,7 +230,12 @@ export default function App() {
       .getSettings()
       .then((s) => {
         if (!alive) return;
-        setAppearance({ theme: s.theme, customThemes: s.customThemes, activeCustomTheme: s.activeCustomTheme });
+        setAppearance({
+          theme: s.theme,
+          customThemes: s.customThemes,
+          activeCustomTheme: s.activeCustomTheme,
+          text: s.text,
+        });
         setLimitConfig({ costLimitUsd: s.costLimitUsd, tokenLimit: s.tokenLimit });
       })
       .catch(() => {
@@ -171,6 +253,10 @@ export default function App() {
   useEffect(() => {
     applyTheme(appearance.theme, customTheme?.base);
   }, [appearance.theme, customTheme?.base]);
+  // Text size, fonts, line spacing and chat width (T-089), as CSS variables on <html>.
+  useEffect(() => {
+    applyTextSettings(appearance.text);
+  }, [appearance.text]);
 
   useEffect(() => {
     if (view !== "jobs" && view !== "chat") return;
@@ -202,15 +288,11 @@ export default function App() {
   useBrowserOpenRequests();
   const chatFolder = chat?.folder ?? null;
   const [browserOwner, setBrowserOwner] = useState<Record<string, string>>({});
+  // A browser, a background task's output and an agent's log belong to the chat that opened them
+  // (a task has no folder, an agent log's is the job's repository); the rest belong to the chat's folder.
+  const ownedByChat = (kind: string) => kind === "browser" || kind === "task" || kind === "agentlog";
   const belongsHere = (a: (typeof artifacts.open)[number]) =>
-    a.spec.kind === "browser"
-      ? browserOwner[a.id] === panelKey
-      : // A background task's output belongs to the chat that started it (T-075); it has no folder.
-        a.spec.kind === "task"
-        ? a.spec.chatId === chat?.id
-        : a.spec.kind === "agentlog"
-          ? a.spec.jobId === chatJob?.id
-          : !!chatFolder && sameRoot(a.spec.root, chatFolder);
+    ownedByChat(a.spec.kind) ? browserOwner[a.id] === panelKey : !!chatFolder && sameRoot(a.spec.root, chatFolder);
   const mine = artifacts.open.filter(belongsHere);
   const hostIds = artifacts.open.filter((a) => belongsHere(a) || a.spec.kind === "browser").map((a) => a.id);
   // A new chat that becomes a real one keeps its browsers.
@@ -228,7 +310,11 @@ export default function App() {
     label: a.title,
     icon: a.spec.kind === "task" && a.spec.agent ? "robot" : KIND_ICON[a.spec.kind],
     title:
-      a.spec.kind === "task" ? a.spec.title : "path" in a.spec && a.spec.path ? a.spec.path : a.spec.root || undefined,
+      a.spec.kind === "task" || a.spec.kind === "agentlog"
+        ? a.spec.title
+        : "path" in a.spec && a.spec.path
+          ? a.spec.path
+          : a.spec.root || undefined,
   }));
   const frontArtifact = artifactTabs.some((t) => t.id === front) ? front : null;
   const [drawerWidth, setDrawerWidth] = useState(560);
@@ -243,7 +329,7 @@ export default function App() {
     lastFocus.current = artifacts.focus;
     const wanted = artifacts.open.find((a) => a.id === artifacts.activeId);
     if (!wanted || view !== "chat") return;
-    if (wanted.spec.kind === "browser")
+    if (ownedByChat(wanted.spec.kind))
       setBrowserOwner((m) => (m[wanted.id] === panelKey ? m : { ...m, [wanted.id]: panelKey }));
     else if (!(chatFolder && sameRoot(wanted.spec.root, chatFolder))) return;
     setFront(wanted.id);
@@ -291,7 +377,10 @@ export default function App() {
           view={view}
           onView={setView}
           selected={chat}
-          onSelect={setChat}
+          onSelect={(c) => {
+            if (!c) setCleared(false);
+            setChat(c);
+          }}
           onChatRemoved={(removed) => {
             setChat((cur) => {
               if (!cur) return cur;
@@ -333,8 +422,15 @@ export default function App() {
           <>
             <ChatView
               chat={chat}
+              seed={seed}
+              onSeedUsed={clearSeed}
               defaultFolder={lastFolder}
-              onOpenChat={setChat}
+              onOpenChat={(c) => {
+                if (c) setCleared(false);
+                setChat(c);
+              }}
+              blank={cleared}
+              onCleared={() => setCleared(true)}
               jobs={jobs}
               rosters={rosters}
               projectFolders={projectFolders}
@@ -357,7 +453,6 @@ export default function App() {
             />
             {/* Strata's Load form, opened by the card's switch or by Send (T-041). */}
             <StrataLoadHost />
-            <CloseGuardDialog />
             {/* The two switches sit at the window's top right. With the side panel open, its own switch is
                 at the end of its tab strip and Activity's stays in the chat header. */}
             {panel.side !== "docked" && (
@@ -378,7 +473,7 @@ export default function App() {
                 setFront(id);
                 setActiveArtifact(id);
               }}
-              onClose={(id) => void closeArtifactsGuarded([id])}
+              onClose={(id) => closeTabs([id])}
               onOpen={openLauncher}
               canOpenFolder={!!chatFolder}
               onHide={panel.hideSide}
@@ -389,7 +484,7 @@ export default function App() {
                     ids={hostIds}
                     activeId={frontArtifact}
                     visible={frontArtifact !== null && panel.side !== null}
-                    onClose={() => frontArtifact && void closeArtifactsGuarded([frontArtifact])}
+                    onClose={() => frontArtifact && closeTabs([frontArtifact])}
                   />
                 </Suspense>
               )}
@@ -432,13 +527,22 @@ export default function App() {
           <RosterView />
         ) : view === "extensions" ? (
           <ExtensionsView />
+        ) : view === "explore" ? (
+          <ExploreView onStart={startFromArtifact} />
+        ) : view === "claude-artifacts" ? (
+          <ClaudeArtifactsView onStart={startFromArtifact} />
         ) : (
           <UsageView />
         )}
         {settingsSection && (
           <SettingsView
             onAppearanceChange={(s) =>
-              setAppearance({ theme: s.theme, customThemes: s.customThemes, activeCustomTheme: s.activeCustomTheme })
+              setAppearance({
+                theme: s.theme,
+                customThemes: s.customThemes,
+                activeCustomTheme: s.activeCustomTheme,
+                text: s.text,
+              })
             }
             initialSection={settingsSection}
             initialFocus={settingsFocus}
@@ -453,8 +557,17 @@ export default function App() {
         {/* "Ask every time" requests (T-065): a modal for the chat in view, else a docked card. */}
         <ApprovalHost
           chatInView={view === "chat" && chat?.tool === "claudeCode" && settingsSection === null ? chat.id : null}
+          newChatShowing={view === "chat" && !chat && settingsSection === null}
           jobs={jobs}
         />
+        {/* Ctrl+K: search chat titles and messages (T-089). */}
+        <ChatSearchHost
+          onOpenChat={(c) => {
+            setChat(c);
+            setView("chat");
+          }}
+        />
+        {closeDialog}
         <ConfirmDialog
           open={updater.confirmWork !== null}
           title={`Restart to install Central Hub v${updater.snapshot.availableVersion ?? ""}?`}

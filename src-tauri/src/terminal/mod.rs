@@ -140,6 +140,11 @@ pub struct Session {
     writer: Mutex<Box<dyn Write + Send>>,
     child: Arc<Mutex<Box<dyn Child + Send + Sync>>>,
     pid: Option<u32>,
+    /// The shell and everything it starts live in this job, so closing the tab (or the hub dying
+    /// without running `kill_all`) ends them all. `None` if Windows refused the assignment (for
+    /// example the hub itself runs in a job that forbids it): `kill` then walks the process tree.
+    #[cfg(windows)]
+    job: Option<crate::providers::process::Job>,
     closed: Arc<AtomicBool>,
     pub info: TerminalInfo,
 }
@@ -181,6 +186,12 @@ impl Session {
             .master
             .take_writer()
             .map_err(|e| format!("Could not write to the terminal: {e}"))?;
+        #[cfg(windows)]
+        let job = pid.and_then(|pid| {
+            let job = crate::providers::process::Job::new().ok()?;
+            job.assign_pid(pid).ok()?;
+            Some(job)
+        });
         let child = Arc::new(Mutex::new(child));
         let closed = Arc::new(AtomicBool::new(false));
 
@@ -199,6 +210,8 @@ impl Session {
             writer: Mutex::new(writer),
             child,
             pid,
+            #[cfg(windows)]
+            job,
             closed,
             info: TerminalInfo {
                 shell: spec.label.clone(),
@@ -230,6 +243,10 @@ impl Session {
     /// True when the shell has a running child process (a command is running). Best effort: see
     /// `procs.rs` for the limits.
     pub fn is_busy(&self) -> bool {
+        // A shell that has exited is not busy; its id may already belong to another program.
+        if exit_code(&self.child).is_some() {
+            return false;
+        }
         match self.pid {
             Some(pid) => !procs::children_of(&procs::snapshot(), pid).is_empty(),
             None => false,
@@ -239,11 +256,20 @@ impl Session {
     /// Kills the shell and everything it started. Safe to call more than once.
     pub fn kill(&self) {
         self.closed.store(true, Ordering::SeqCst);
-        // The tree is read first: once the shell dies its children lose their link to it.
-        let tree = self
-            .pid
-            .map(|pid| procs::descendants_of(&procs::snapshot(), pid))
-            .unwrap_or_default();
+        // The tree is read first (once the shell dies its children lose their link to it), and not
+        // at all when the shell already exited: its id may belong to another program. It also
+        // catches a child the shell started before it was put in the job.
+        let tree = match self.pid {
+            Some(pid) if exit_code(&self.child).is_none() => {
+                procs::descendants_of(&procs::snapshot(), pid)
+            }
+            _ => Vec::new(),
+        };
+        #[cfg(windows)]
+        if let Some(job) = &self.job {
+            // Everything the shell started since is in the job, whatever its parent links say.
+            job.terminate();
+        }
         for pid in tree {
             procs::terminate(pid);
         }

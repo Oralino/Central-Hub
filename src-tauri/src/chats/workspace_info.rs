@@ -31,6 +31,11 @@ const MAX_FILES: usize = 200;
 const MAX_HASHED: usize = 1000;
 /// Paths handed to one `git hash-object`.
 const HASH_BATCH: usize = 100;
+/// New files whose lines are counted per read, and the most bytes read for that in total. A
+/// repository with thousands of untracked files (a build folder that is not ignored) shows their
+/// names without `+N` numbers instead of reading them all on every refresh.
+const MAX_COUNTED_FILES: usize = 200;
+const MAX_COUNTED_TOTAL: u64 = 8 * 1_048_576;
 /// Instruction files the agent tools read from a project folder.
 const INSTRUCTION_FILES: [&str; 3] = ["CLAUDE.md", "AGENTS.md", "GEMINI.md"];
 
@@ -271,7 +276,8 @@ fn fingerprints(root: &Path, entries: &[(String, String)]) -> HashMap<String, St
         }
     }
     for chunk in live.chunks(HASH_BATCH) {
-        let mut args: Vec<&str> = vec!["hash-object", "--"];
+        // Raw bytes, so a repository's clean filters (commands from its config) never run.
+        let mut args: Vec<&str> = vec!["hash-object", "--no-filters", "--"];
         args.extend(chunk);
         let hashes = run_git_with_timeout(root, args, GIT_WAIT)
             .ok()
@@ -305,11 +311,15 @@ const MAX_COUNTED_BYTES: u64 = 1_048_576;
 
 /// Lines in a new, untracked text file, so it can show `+N` like a tracked change does. None for
 /// a file that is too big, unreadable or binary (it holds a NUL byte).
-fn count_lines(path: &Path) -> Option<u32> {
+///
+/// Called by `scan`, which gives it what is left of a per-scan byte budget: the file's size is
+/// taken off `budget`, and a file that would not fit is skipped.
+fn count_lines_within(path: &Path, budget: &mut u64) -> Option<u32> {
     let meta = std::fs::metadata(path).ok()?;
-    if !meta.is_file() || meta.len() > MAX_COUNTED_BYTES {
+    if !meta.is_file() || meta.len() > MAX_COUNTED_BYTES || meta.len() > *budget {
         return None;
     }
+    *budget -= meta.len();
     let bytes = std::fs::read(path).ok()?;
     if bytes.contains(&0) {
         return None;
@@ -327,28 +337,43 @@ fn scan(dir: &Path) -> Option<Scan> {
         return None;
     }
     let root = repo_root(dir)?;
-    let status = run_git_with_timeout(&root, ["status", "--porcelain=v1", "-z", "-uall"], GIT_WAIT)
-        .ok()
-        .filter(|o| o.success())?;
+    let status = run_git_with_timeout(
+        &root,
+        [
+            "-c",
+            "core.fsmonitor=false",
+            "status",
+            "--porcelain=v1",
+            "-z",
+            "-uall",
+        ],
+        GIT_WAIT,
+    )
+    .ok()
+    .filter(|o| o.success())?;
     let found = parse_status(&status.stdout);
     // Line counts for tracked files. A repository with no commit has no HEAD to compare with.
-    let counts = run_git_with_timeout(&root, ["diff", "--numstat", "-z", "HEAD"], GIT_WAIT)
-        .ok()
-        .filter(|o| o.success())
-        .map(|o| parse_numstat(&o.stdout))
-        .unwrap_or_default();
+    let counts = run_git_with_timeout(
+        &root,
+        [
+            "-c",
+            "core.fsmonitor=false",
+            "diff",
+            "--numstat",
+            "-z",
+            "HEAD",
+        ],
+        GIT_WAIT,
+    )
+    .ok()
+    .filter(|o| o.success())
+    .map(|o| parse_numstat(&o.stdout))
+    .unwrap_or_default();
     let prints = fingerprints(&root, &found);
-    let entries = found
+    let mut entries: Vec<Entry> = found
         .into_iter()
         .map(|(path, status)| {
-            let (mut added, mut removed) = counts.get(&path).copied().unwrap_or((None, None));
-            if status == "?" && added.is_none() {
-                // A new file is all added lines.
-                if let Some(n) = count_lines(&root.join(&path)) {
-                    added = Some(n);
-                    removed = Some(0);
-                }
-            }
+            let (added, removed) = counts.get(&path).copied().unwrap_or((None, None));
             let modified = if status == "D" {
                 None
             } else {
@@ -367,6 +392,19 @@ fn scan(dir: &Path) -> Option<Scan> {
             }
         })
         .collect();
+    // A new file is all added lines. Only the newest ones are read (the panel lists the newest
+    // first), within a total byte budget, so a huge untracked folder stays cheap.
+    let mut fresh: Vec<usize> = (0..entries.len())
+        .filter(|&i| entries[i].file.status == "?" && entries[i].file.added.is_none())
+        .collect();
+    fresh.sort_by_key(|&i| std::cmp::Reverse(entries[i].file.modified_ms));
+    let mut budget = MAX_COUNTED_TOTAL;
+    for &i in fresh.iter().take(MAX_COUNTED_FILES) {
+        if let Some(n) = count_lines_within(&root.join(&entries[i].file.path), &mut budget) {
+            entries[i].file.added = Some(n);
+            entries[i].file.removed = Some(0);
+        }
+    }
     Some(Scan { entries })
 }
 
@@ -467,6 +505,12 @@ pub fn get_chat_changes(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn count_lines(path: &Path) -> Option<u32> {
+        let mut budget = u64::MAX;
+        count_lines_within(path, &mut budget)
+    }
+
     use std::fs;
     use std::process::Command;
 
@@ -639,6 +683,59 @@ mod tests {
         let c = changes_of(&dir);
         assert_eq!(c.files.len(), MAX_FILES);
         assert_eq!(c.more, 5);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn only_so_many_new_files_have_their_lines_counted() {
+        let dir = repo("countcap");
+        for i in 0..(MAX_COUNTED_FILES + 10) {
+            fs::write(
+                dir.join(format!("n{i}.txt")),
+                "x
+y
+",
+            )
+            .unwrap();
+        }
+        let scanned = scan(&dir).expect("a repository");
+        assert_eq!(scanned.entries.len(), MAX_COUNTED_FILES + 10);
+        let counted = scanned
+            .entries
+            .iter()
+            .filter(|e| e.file.added == Some(2))
+            .count();
+        assert_eq!(counted, MAX_COUNTED_FILES);
+        // The ones counted are the newest: the panel lists the newest files first.
+        let mut newest: Vec<_> = scanned.entries.iter().collect();
+        newest.sort_by_key(|e| std::cmp::Reverse(e.file.modified_ms));
+        assert!(
+            newest
+                .iter()
+                .take(MAX_COUNTED_FILES)
+                .all(|e| e.file.added == Some(2))
+        );
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_byte_budget_stops_counting_big_new_files() {
+        let dir = repo("bytecap");
+        fs::write(
+            dir.join("a.txt"),
+            "x
+"
+            .repeat(10),
+        )
+        .unwrap();
+        let mut budget = 5;
+        assert_eq!(count_lines_within(&dir.join("a.txt"), &mut budget), None);
+        let mut budget = 100;
+        assert_eq!(
+            count_lines_within(&dir.join("a.txt"), &mut budget),
+            Some(10)
+        );
+        assert_eq!(budget, 80);
         let _ = fs::remove_dir_all(dir);
     }
 

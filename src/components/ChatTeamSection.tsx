@@ -17,9 +17,7 @@ export function ChatTeamSection({
   if (!job) {
     return (
       <LedgerRow icon="roster" label="Team" value="Idle" storageKey="hub.ledger.panel.team">
-        <p className="text-[12px] text-text-tertiary">
-          No job from this chat yet. Press Start build job and its team shows up here.
-        </p>
+        <p>No job from this chat yet. Press Start build job and its team shows up here.</p>
       </LedgerRow>
     );
   }

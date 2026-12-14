@@ -8,7 +8,8 @@ import { useSyncExternalStore } from "react";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { Terminal, type ITheme } from "@xterm/xterm";
-import { onArtifactClosed } from "../artifacts/store";
+import { onArtifactClosed, openArtifact } from "../artifacts/store";
+import { hasHiddenChars } from "../files/runnable";
 import { api } from "./client";
 
 /** Lines of scrollback kept per terminal (T-076). */
@@ -354,3 +355,47 @@ export function useTerminalSession(tabId: string): TerminalSnapshot {
 
 // Closing the terminal artifact's tab ends its shell and everything it started.
 onArtifactClosed(closeTerminal);
+
+export type RunResult = "ran" | "busy" | "failed" | "closed" | "refused";
+
+/**
+ * Runs code in the folder's terminal tab (T-089): opens or focuses the tab, waits for its shell
+ * (starting it again if it had exited), refuses when a command is already running there, then
+ * sends the code and Enter in ONE write so the Enter cannot overtake the text. Only called after
+ * the owner pressed Run and confirmed.
+ */
+export async function runInTerminal(root: string, code: string): Promise<RunResult> {
+  if (hasHiddenChars(code)) return "refused";
+  const id = openArtifact({ kind: "terminal", root }, "owner");
+  const deadline = Date.now() + 15_000;
+  let existed = false;
+  let restarted = false;
+  while (Date.now() < deadline) {
+    const entry = entries.get(id);
+    if (!entry) {
+      if (existed) return "closed";
+    } else {
+      existed = true;
+      const status = entry.snapshot.status;
+      if (status === "running") {
+        if (await terminalBusy(id)) return "busy";
+        const body = code.replace(/\r?\n$/, "").replace(/\r?\n/g, "\r");
+        const text = entry.term.modes.bracketedPasteMode ? `\x1b[200~${body}\x1b[201~` : body;
+        try {
+          await api.terminalWrite(entry.shell, `${text}\r`);
+        } catch {
+          return "failed";
+        }
+        entry.term.focus();
+        return "ran";
+      }
+      if (status === "failed") return "failed";
+      if (status === "exited" && !restarted) {
+        restarted = true;
+        void restart(entry);
+      } else if (status === "exited") return "failed";
+    }
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  return "failed";
+}

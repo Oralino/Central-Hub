@@ -9,10 +9,11 @@ import { ChatOutputsSection } from "./ChatOutputsSection";
 import { ChatPlanSection } from "./ChatPlanSection";
 import { ChatStepsSection } from "./ChatStepsSection";
 import { ChatTeamSection } from "./ChatTeamSection";
+import { SubagentsRow } from "./SubagentsRow";
 
 /**
  * The open chat's rows below the Context card, as lines of one list (T-080): what it is doing
- * (Steps, T-083 with T-072's live line), what it left running (Background tasks, T-073), its plan, the files it wrote and what changed (T-083),
+ * (Steps, T-083 with T-072's live line), its subagents (T-087), what it left running (Background tasks, T-073), its plan, the files it wrote and what changed (T-083),
  * what it cost (This chat, T-072), where it runs (Environment, T-083), its connectors (T-074) and the job it started
  * (Team, T-084). Each line remembers whether the owner opened it.
  */
@@ -34,6 +35,7 @@ export function ChatPanelRows({
   return (
     <div className="flex flex-col">
       <ChatStepsSection chat={ref} />
+      <SubagentsRow chat={ref} />
       <BackgroundTasksRow chat={ref} />
       <ChatPlanSection chat={ref} saved={tasks} />
       <ChatChangesSection chat={ref} />

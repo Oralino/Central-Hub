@@ -1,5 +1,10 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api } from "../chats/client";
+import { INSERT_INTO_COMPOSER, type InsertIntoComposer } from "../chats/composerEvents";
+import { useFindInChat } from "../chats/findInChat";
+import { ApprovalCards } from "../approvals/ApprovalCards";
+import { QuestionCards } from "./QuestionCards";
+import { ReadingLayer } from "./ReadingLayer";
 import {
   chatKey,
   type ChatContextInfo,
@@ -30,17 +35,13 @@ import {
   useLiveChat,
   type LiveItem,
 } from "../chats/liveRuns";
-import {
-  EngineMenu,
-  FolderPicker,
-  ModelMenu,
-  NewChatControls,
-  ThinkingMenu,
-  fitEffort,
-  localStale,
-  sameModelId,
-  useNewChatPicks,
-} from "./NewChatControls";
+import { FolderPicker, fitEffort, sameModelId, useNewChatPicks } from "./NewChatControls";
+import { ChatFolderMenu } from "./ChatFolderMenu";
+import { ModelControl } from "./ModelControl";
+import { splitAttached } from "./composer/attachedText";
+import { buildModelControlProps } from "./modelControlProps";
+import { UsageDialButton } from "./UsageDialButton";
+import { useApplyKeepAlive } from "../chats/useApplyKeepAlive";
 import { ON_THIS_PC, localModelOf, type LocalModel } from "./ThisComputerCard";
 import { ChatContextDialog, type ChatContextPanelState } from "./ChatContextCard";
 import { api as settingsApi } from "../settings/client";
@@ -63,11 +64,18 @@ import ChatJobCard from "../jobs/ChatJobCard";
 import StartJobDialog, { type RosterPresetOption } from "../jobs/StartJobDialog";
 import { api as jobsApi } from "../jobs/client";
 import type { Job } from "../jobs/api";
+import type { ChatSeed } from "../claudeweb/seed";
 import { ChatTasks } from "./ChatTasks";
+import { useComposer, type HubAction } from "./composer/useComposer";
+import { CommandCards } from "./composer/CommandCards";
+import { addCard, updateCard } from "./composer/cards";
 import { AgentEdits, ArtifactsMenu } from "../artifacts/ChatArtifacts";
 import { WorkedLine, WorkingIndicator } from "./ActivityTrail";
-import { dismissTimedOut, useApprovals } from "../approvals/store";
+import { adoptQuestions, dismissTimedOut, forgetUnscopedQuestions, useApprovals } from "../approvals/store";
 import { actionNoun, clock, shortAction } from "../approvals/describe";
+import { FolderColumn, useChatFolder } from "../files/folderContext";
+import { StreamingReply } from "../files/MarkdownBlocks";
+import { ReplyWithFiles } from "../files/ReplyFiles";
 import { formatTokens } from "../lib/format";
 import { formatAge, toTimestampMs } from "../lib/time";
 import {
@@ -75,8 +83,8 @@ import {
   Button,
   Callout,
   Dialog,
+  FindBar,
   Icon,
-  Markdown,
   Menu,
   MenuButton,
   MenuItem,
@@ -91,7 +99,7 @@ import {
 
 const MODES: { mode: PermissionMode; label: string; hint: string }[] = [
   { mode: "ask", label: "Ask every time", hint: "Asks you before each edit and risky command" },
-  { mode: "acceptEdits", label: "Accept edits", hint: "File edits yes, risky commands refused" },
+  { mode: "acceptEdits", label: "Accept edits", hint: "File edits yes, risky commands ask you" },
   { mode: "plan", label: "Plan only", hint: "Reads and plans, changes nothing" },
   { mode: "fullAccess", label: "Full access", hint: "Edits and runs any command without asking" },
 ];
@@ -106,6 +114,8 @@ export default function ChatView({
   chat,
   defaultFolder,
   onOpenChat,
+  blank = false,
+  onCleared,
   jobs = [],
   rosters,
   projectFolders = [],
@@ -118,10 +128,17 @@ export default function ChatView({
   reserveRight = false,
   settingsVersion = 0,
   onChangeApprovalTimeout,
+  seed = null,
+  onSeedUsed,
 }: {
   chat: ChatSummary | null;
   defaultFolder: string | null;
-  onOpenChat: (chat: ChatSummary) => void;
+  /** Opens a chat; null shows the new-chat screen. */
+  onOpenChat: (chat: ChatSummary | null) => void;
+  /** Shows an empty chat (after /clear) instead of the home overview while no chat is open. */
+  blank?: boolean;
+  /** Called when /clear emptied the chat, just before the chat is closed. */
+  onCleared?: () => void;
   jobs?: Job[];
   rosters?: RosterPresetOption[];
   projectFolders?: string[];
@@ -142,6 +159,10 @@ export default function ChatView({
   settingsVersion?: number;
   /** Opens Settings on the approval timeout (the timed-out line's "Change timeout", T-065). */
   onChangeApprovalTimeout?: () => void;
+  /** A prepared first message from Explore or Claude artifacts (T-088); used on the new-chat screen. */
+  seed?: ChatSeed | null;
+  /** Called once the seed is in the composer, so App can drop it. */
+  onSeedUsed?: () => void;
 }) {
   const [transcript, setTranscript] = useState<Transcript | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -167,6 +188,9 @@ export default function ChatView({
   const [dismissedWarnKey, setDismissedWarnKey] = useState<string | null>(null);
   const [contextInfo, setContextInfo] = useState<ChatContextInfo | null>(null);
   const [contextDialogOpen, setContextDialogOpen] = useState(false);
+  const [clearOpen, setClearOpen] = useState(false);
+  const [clearBusy, setClearBusy] = useState(false);
+  const [clearError, setClearError] = useState<string | null>(null);
   const [contextRefreshing, setContextRefreshing] = useState(false);
   const [contextRefreshTick, setContextRefreshTick] = useState(0);
   const [contextBusy, setContextBusy] = useState<"reset" | "compact" | null>(null);
@@ -187,6 +211,18 @@ export default function ChatView({
   // A chat the hub just started isn't in the index until its first reply finishes.
   const waitingForNew = !!chat?.isNew && live.doneCount === 0;
   const end = useRef<HTMLDivElement>(null);
+  // T-089: Ctrl+F finds in the messages; the Quote button puts text in the message box.
+  const feedRef = useRef<HTMLDivElement>(null);
+  const find = useFindInChat(feedRef, currentChatKey);
+  const asked = useApprovals().pending.some((r) => r.source.kind === "chat" && r.source.chatId === (chat?.id ?? null));
+  useEffect(() => {
+    const onInsert = (e: Event) => {
+      const { text } = (e as CustomEvent<InsertIntoComposer>).detail;
+      setDraft((d) => (d.trim() ? `${d.replace(/\s+$/, "")}\n\n${text}` : text));
+    };
+    window.addEventListener(INSERT_INTO_COMPOSER, onInsert);
+    return () => window.removeEventListener(INSERT_INTO_COMPOSER, onInsert);
+  }, []);
   const jobFolder = chat ? chat.folder : newChat.picks.folder;
   const chatJobs = chat
     ? jobs.filter((j) => j.chatId === chat.id).sort((a, b) => toTimestampMs(a.createdAt) - toTimestampMs(b.createdAt))
@@ -339,6 +375,8 @@ export default function ChatView({
     setDismissedWarnKey(null);
     setContextInfo(null);
     setContextDialogOpen(false);
+    setClearOpen(false);
+    setClearError(null);
     setContextRefreshing(false);
     setSwitchCarry(appSettings?.switchCarry ?? "handoff");
     pendingKeyRef.current = null;
@@ -347,6 +385,17 @@ export default function ChatView({
     // Only reset per-chat UI state when switching to a different chat key.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentChatKey]);
+
+  // T-088: put a prepared first message from Explore or Claude artifacts in the new-chat composer,
+  // once per hand-off. Declared after the effect above, which clears the draft on a chat change.
+  // Applied again if React runs the effects twice on mount (dev); App clears the seed once used.
+  useEffect(() => {
+    if (!seed || chat) return;
+    // Words already typed in the new-chat box stay; the prepared message goes under them.
+    setDraft((d) => (d.trim() ? `${d.replace(/\s+$/, "")}\n\n${seed.text}` : seed.text));
+    if (seed.mode) setMode(seed.mode);
+    onSeedUsed?.();
+  }, [seed, chat, onSeedUsed]);
 
   useEffect(() => {
     if (!chatTool || !chatId) {
@@ -388,7 +437,11 @@ export default function ChatView({
   useEffect(
     () =>
       onNewChat((oldKey, created) => {
-        if (pendingKeyRef.current === oldKey) onOpenChat(created);
+        if (pendingKeyRef.current === oldKey) {
+          // The question lines a new chat was asked now belong to its real id.
+          adoptQuestions(created.id);
+          onOpenChat(created);
+        }
       }),
     [onOpenChat],
   );
@@ -461,6 +514,10 @@ export default function ChatView({
   // (null for a new chat); `go` is the send it runs once the model is ready.
   const queued = useQueuedSend();
   const queuedHere = queued !== null && queued.key === currentChatKey;
+  // A new-chat screen with nothing started forgets the question lines of an earlier new chat.
+  useEffect(() => {
+    if (!chat && !pendingKey && !queuedHere) forgetUnscopedQuestions();
+  }, [chat, pendingKey, queuedHere]);
   // Only a message still waiting blocks another send; a "Not sent" one doesn't.
   const waitingHere = queuedHere && !queued.failed;
   /** Sends `text` once the model is ready; optionally clears the draft only if unchanged. */
@@ -546,10 +603,14 @@ export default function ChatView({
     // A failed reset restores only the draft: re-picking the active model would turn the next send into a switch.
     if (target) setPendingSwitch(target);
     if (text) setDraft((d) => d || text);
+    // The files that went with the message come back too, so a failed switch loses nothing.
+    composer.restoreAttachments();
   };
 
   const send = async () => {
-    if (!chat || running || !draft.trim()) return;
+    if (!chat || !draft.trim()) return;
+    if (composer.interceptSend()) return;
+    if (running) return;
     if (waitingHere) return setNote("A message is already waiting for the model to load.");
     if (pendingSwitch) {
       const target = pendingSwitch;
@@ -565,7 +626,7 @@ export default function ChatView({
             chat,
             target,
             carry,
-            text,
+            composer.outgoing(text),
             mode,
             adoptSwitchedChat,
             afterSwitch,
@@ -581,7 +642,11 @@ export default function ChatView({
       activeSource && ON_THIS_PC.includes(activeSource) && activeModel
         ? { source: activeSource, model: activeModel }
         : null;
-    await sendChecked(activePcLocal, (text) => void sendMessage(chat, text, mode), activePcLocal !== null);
+    await sendChecked(
+      activePcLocal,
+      (text) => void sendMessage(chat, composer.outgoing(text), mode),
+      activePcLocal !== null,
+    );
   };
 
   // Why a message can't be sent to this chat right now, for the timed-out "Retry" (T-065).
@@ -607,7 +672,9 @@ export default function ChatView({
   };
 
   const start = async () => {
-    if (running || !draft.trim()) return;
+    if (!draft.trim()) return;
+    if (composer.interceptSend()) return;
+    if (running) return;
     if (waitingHere) return setNote("A message is already waiting for the model to load.");
     const { picks, family, effort } = newChat;
     if (!family) return setNote("Pick a model first.");
@@ -617,7 +684,15 @@ export default function ChatView({
     await sendChecked(
       pcLocal,
       (text) => {
-        const key = startNewChat(picks.tool, picks.model, local ? null : effort, picks.folder, text, mode, local);
+        const key = startNewChat(
+          picks.tool,
+          picks.model,
+          local ? null : effort,
+          picks.folder,
+          composer.outgoing(text),
+          mode,
+          local,
+        );
         // A queued new chat (T-047) that sends after the user opened another chat starts in the
         // background (it shows in the sidebar) instead of pulling them away.
         if (activeChatKeyRef.current !== null) return;
@@ -764,10 +839,103 @@ export default function ChatView({
 
   useEffect(() => () => onChatContextRef.current?.(null), []);
 
-  const contextPct =
-    contextInfo && contextInfo.windowTokens > 0
-      ? Math.min(100, (contextInfo.usedTokens / contextInfo.windowTokens) * 100)
-      : 0;
+  // Composer extras (T-089): attachments, `/` commands, `@` files, drafts and the mic live in
+  // composer/. The Hub commands run the same actions the context panel offers.
+  const compactCardRef = useRef<{ id: number; before: number; seen: boolean } | null>(null);
+  const contextInfoRef = useRef(contextInfo);
+  contextInfoRef.current = contextInfo;
+  useEffect(() => {
+    const p = compactCardRef.current;
+    if (!p || !currentChatKey) return;
+    if (contextBusy === "compact") {
+      p.seen = true;
+      return;
+    }
+    if (!p.seen) return;
+    compactCardRef.current = null;
+    const cardChat = currentChatKey;
+    updateCard(cardChat, p.id, { running: false, tone: "success", text: "Compact finished." });
+    const t = window.setTimeout(() => {
+      const after = contextInfoRef.current?.usedTokens;
+      if (after !== undefined && p.before > 0 && after < p.before) {
+        updateCard(cardChat, p.id, {
+          text: `Context went from ${formatTokens(p.before)} to ${formatTokens(after)} tokens.`,
+        });
+      }
+    }, 1500);
+    return () => window.clearTimeout(t);
+  }, [contextBusy, currentChatKey]);
+  const hubActions: Record<string, HubAction> = chat
+    ? {
+        compact: {
+          blocked: running
+            ? "Wait for the reply to finish, then try again."
+            : !contextInfo?.canCompact
+              ? "This chat can't be compacted from here."
+              : null,
+          run: () => {
+            const id = addCard(chatKey(chat), {
+              tone: "info",
+              command: "/compact",
+              text: "Compacting this chat's context. Claude Code summarises the earlier turns.",
+              running: true,
+            });
+            compactCardRef.current = { id, before: contextInfo?.usedTokens ?? 0, seen: false };
+            void handleCompactContext();
+          },
+        },
+        handoff: {
+          blocked: running
+            ? "Wait for the reply to finish, then try again."
+            : !contextInfo?.canReset
+              ? "This chat can't be carried over from here."
+              : null,
+          run: () => {
+            addCard(chatKey(chat), {
+              tone: "info",
+              command: "/handoff",
+              text: "Carrying this chat into a new one with a handoff summary.",
+            });
+            void handleResetWithHandoff();
+          },
+        },
+        clear: {
+          blocked: running
+            ? "Wait for the reply to finish, then try again."
+            : queuedHere
+              ? "A message is waiting to send. Wait for it, then try again."
+              : chat.tool !== "claudeCode" && chat.tool !== "hub"
+                ? "Only Claude Code and Hub chats can be cleared."
+                : null,
+          // Asks first; on yes the chat's saved messages are deleted for good and a fresh chat
+          // opens in the same folder (the new-chat screen starts in the last chat's folder).
+          run: () => {
+            setClearError(null);
+            setClearOpen(true);
+          },
+        },
+        context: {
+          blocked: contextInfo ? null : "The context breakdown isn't loaded yet.",
+          run: () => {
+            addCard(chatKey(chat), { tone: "info", command: "/context", text: "Opened the context breakdown." });
+            setContextDialogOpen(true);
+          },
+        },
+      }
+    : {};
+  const composer = useComposer({
+    chatKey: currentChatKey,
+    tool: chat ? chat.tool : newChat.picks.tool,
+    folder: chat ? chat.folder : newChat.picks.folder,
+    attachBlocked: (chat ? chat.tool === "hub" : newChat.engine === "plain")
+      ? "Plain chats have no file tools, so they can't open attachments."
+      : null,
+    draft,
+    setDraft,
+    hub: hubActions,
+    onNote: setNote,
+  });
+
   const contextPanelState: ChatContextPanelState | null =
     chat && contextInfo
       ? {
@@ -788,19 +956,6 @@ export default function ChatView({
   const currentTarget = chat ? { tool: chat.tool, model: activeModel, source: activeSource } : null;
   const pendingSource =
     (pendingSwitch?.source && newChat.catalog?.local.find((s) => s.id === pendingSwitch.source)) || null;
-  const pendingFamily =
-    pendingSwitch && newChat.catalog
-      ? ((pendingSwitch.source
-          ? (pendingSource?.models ?? [])
-          : pendingSwitch.tool === "claudeCode"
-            ? newChat.catalog.claudeInstalled
-              ? newChat.catalog.claude
-              : []
-            : pendingSwitch.tool === "antigravity"
-              ? newChat.catalog.antigravity
-              : []
-        ).find((f) => sameModelId(f.id, pendingSwitch.model)) ?? null)
-      : null;
   const pendingEngine =
     pendingSource && pendingSwitch
       ? pendingSwitch.engine && pendingSource.engines.includes(pendingSwitch.engine)
@@ -943,13 +1098,58 @@ export default function ChatView({
     </div>
   );
 
+  const modelControlProps = buildModelControlProps({
+    chat,
+    newChat,
+    transcript,
+    pendingSwitch,
+    setPendingSwitch,
+    activeModel,
+    activeSource,
+    activeModelLabel,
+    pendingEngine,
+    pickOpenModel,
+    pickOpenLocal,
+    footer: switchFooter,
+    triggerRef: modelButtonRef,
+  });
+  // The message box grows with what is typed, up to its maximum height, then scrolls inside.
+  useEffect(() => {
+    const ta = composer.textareaRef.current;
+    if (!ta) return;
+    ta.style.height = "auto";
+    ta.style.height = `${ta.scrollHeight}px`;
+  }, [draft, composer.textareaRef]);
+  useApplyKeepAlive({
+    chatKey: currentChatKey,
+    source: chat ? activeSource : newChat.picks.source,
+    model: chat ? activeModel : newChat.picks.model,
+    claudeCodeEngine: chat ? chat.tool === "claudeCode" : newChat.engine === "claudeCode",
+    running,
+    doneCount: live.doneCount,
+  });
+
   return (
-    <main data-area="chat" className="flex min-h-0 flex-col bg-bg">
+    <main data-area="chat" className="relative flex min-h-0 flex-col bg-bg">
+      {find.open && (
+        <FindBar
+          className="absolute top-16 right-5 z-20"
+          value={find.query}
+          onChange={find.setQuery}
+          current={find.current}
+          total={find.total}
+          onStep={find.step}
+          onClose={find.close}
+        />
+      )}
+      <ReadingLayer rootRef={feedRef} resetKey={currentChatKey} />
       <header
         className={`flex h-14 shrink-0 items-center gap-3 border-b border-line ${reserveRight ? "pr-24 pl-6" : "px-6"}`}
       >
         <div className="flex min-w-0 flex-col">
-          <span className="truncate text-title text-text">{chat ? chat.title : "New chat"}</span>
+          <span className="truncate text-title text-text">
+            {chat ? chat.title : blank ? "Cleared chat" : "New chat"}
+          </span>
           {chat && (folderName || chat.folder) && (
             <span className="truncate text-[12px] text-text-muted">
               {folderName}
@@ -964,6 +1164,7 @@ export default function ChatView({
               {toolName}
             </span>
           )}
+          {composer.draftNote}
           {live.run && <RunningTimer startedAt={live.run.startedAt} />}
           {chat?.folder && <ArtifactsMenu folder={chat.folder} />}
           {jobFolder && (
@@ -976,8 +1177,13 @@ export default function ChatView({
       </header>
 
       {chat ? (
-        <div className="min-h-0 flex-1 overflow-y-auto px-6 py-6">
-          <div className="mx-auto flex max-w-[760px] flex-col gap-4" aria-live="polite">
+        <div className="hub-chat-text min-h-0 flex-1 overflow-y-auto px-6 py-6">
+          <FolderColumn
+            columnRef={feedRef}
+            folder={chat.folder ?? null}
+            className="hub-chat-column mx-auto flex flex-col gap-4"
+            ariaLive="polite"
+          >
             {error && <p className="text-danger">{error}</p>}
             {!transcript && !error && !waitingForNew && live.items.length === 0 && (
               <p className="text-text-muted">Loading this chat…</p>
@@ -1022,6 +1228,8 @@ export default function ChatView({
             {live.items.map((item, i) => (
               <LiveLine key={`live-${i}`} item={item} toolName={toolName} />
             ))}
+            <QuestionCards chatId={chat.id} running={live.run !== null} />
+            <ApprovalCards chatId={chat.id} runStartedAt={live.run?.startedAt ?? null} />
             {live.run && <WorkingIndicator startedAt={live.run.startedAt} items={live.items} runId={live.run.id} />}
             <TimedOutLines
               chatId={chat.id}
@@ -1040,6 +1248,7 @@ export default function ChatView({
                 cancelling={cancellingJobIds.has(job.id)}
               />
             ))}
+            <CommandCards chatKey={chatKey(chat)} />
             <AgentEdits
               key={`${chat.tool}:${chat.id}`}
               folder={chat.folder}
@@ -1048,14 +1257,16 @@ export default function ChatView({
               onDraft={(t) => setDraft((d) => (d ? `${d}\n\n${t}` : t))}
             />
             <div ref={end} />
-          </div>
+          </FolderColumn>
         </div>
       ) : pendingKey || queuedHere ? (
-        <div className="min-h-0 flex-1 overflow-y-auto px-6 py-6">
-          <div className="mx-auto flex max-w-[760px] flex-col gap-4" aria-live="polite">
+        <div className="hub-chat-text min-h-0 flex-1 overflow-y-auto px-6 py-6">
+          <div className="hub-chat-column mx-auto flex flex-col gap-4" aria-live="polite">
             {live.items.map((item, i) => (
               <LiveLine key={`new-${i}`} item={item} toolName={TOOL_NAME[newChat.picks.tool]} />
             ))}
+            <QuestionCards chatId={null} running={live.run !== null} />
+            <ApprovalCards chatId={null} runStartedAt={live.run?.startedAt ?? null} />
             {live.run && <WorkingIndicator startedAt={live.run.startedAt} items={live.items} runId={live.run.id} />}
             <TimedOutLines
               chatId={null}
@@ -1069,7 +1280,14 @@ export default function ChatView({
         </div>
       ) : (
         <div className="min-h-0 flex-1 overflow-y-auto px-6 py-6">
-          <HomeOverview jobs={jobs} onOpenChat={onOpenChat} />
+          {blank ? (
+            <div className="flex h-full flex-col items-center justify-center gap-1 text-center">
+              <p className="text-title text-text">Chat cleared</p>
+              <p className="text-text-muted">The agent has no memory of it. Start a new task below.</p>
+            </div>
+          ) : (
+            <HomeOverview jobs={jobs} onOpenChat={onOpenChat} />
+          )}
         </div>
       )}
 
@@ -1199,68 +1417,41 @@ export default function ChatView({
             {`Replying in ${toolName} chats from the hub isn't available yet. Continue it in ${toolName}.`}
           </p>
         ) : (
-          <div className="rounded-xl border border-line-strong bg-surface-card px-3 pt-3 pb-2.5 transition-[border-color,box-shadow] duration-[120ms] focus-within:border-accent focus-within:shadow-focus">
+          <div
+            className="relative rounded-xl border border-line-strong bg-surface-card px-3 pt-3 pb-2.5 transition-[border-color,box-shadow] duration-[120ms] focus-within:border-accent focus-within:shadow-focus"
+            {...composer.dropProps}
+          >
+            {composer.popup}
+            {composer.chips}
             <textarea
-              rows={2}
+              ref={composer.textareaRef}
+              rows={1}
               value={draft}
               onChange={(e) => {
+                composer.onChange(e);
                 setDraft(e.target.value);
                 setNote(null);
               }}
+              onSelect={composer.onCaret}
+              onPaste={composer.onPaste}
               onKeyDown={(e) => {
+                if (composer.onKeyDown(e)) return;
                 if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                   e.preventDefault();
                   void (chat ? send() : start());
                 }
               }}
-              placeholder={chat ? `Reply in this ${toolName} chat` : "Reply to your assistant"}
+              placeholder={
+                asked ? "Waiting for your answer…" : chat ? `Reply in this ${toolName} chat` : "Reply to your assistant"
+              }
               aria-label={chat ? `Reply in this ${toolName} chat` : "Reply to your assistant"}
-              className="w-full resize-none bg-transparent px-1 text-[14px] text-text outline-none placeholder:text-text-muted focus-visible:shadow-none"
+              className="max-h-60 min-h-8 w-full resize-none overflow-y-auto bg-transparent px-1 py-1 text-[14px] text-text outline-none placeholder:text-text-muted focus-visible:shadow-none!"
             />
+            {composer.listening}
             <div className="mt-1.5 flex items-center gap-1">
+              {composer.attachButtons}
               {chat ? (
                 <>
-                  <ModelMenu
-                    catalog={newChat.catalog}
-                    catalogError={newChat.catalogError}
-                    onOpen={() => {
-                      if (!newChat.catalog || newChat.catalog.antigravityError || localStale(newChat.catalog)) {
-                        newChat.reloadCatalog();
-                      }
-                      newChat.reloadStrata(true);
-                    }}
-                    value={
-                      pendingSwitch
-                        ? { tool: pendingSwitch.tool, model: pendingSwitch.model, source: pendingSwitch.source }
-                        : currentTarget
-                    }
-                    currentTarget={currentTarget}
-                    triggerLabel={pendingSwitch ? undefined : activeModelLabel}
-                    onPickModel={pickOpenModel}
-                    onPickLocal={pickOpenLocal}
-                    quotas={quotas}
-                    quotaWarnPct={warnThreshold}
-                    footer={switchFooter}
-                    triggerRef={modelButtonRef}
-                  />
-                  {pendingSwitch && pendingSource && pendingEngine && (
-                    <EngineMenu
-                      source={pendingSource}
-                      engine={pendingEngine}
-                      onChange={(eng) =>
-                        setPendingSwitch((p) =>
-                          p ? { ...p, engine: eng, tool: eng === "plain" ? "hub" : "claudeCode" } : p,
-                        )
-                      }
-                    />
-                  )}
-                  {pendingSwitch && !pendingSwitch.source && pendingFamily && pendingFamily.efforts.length > 0 && (
-                    <ThinkingMenu
-                      efforts={pendingFamily.efforts}
-                      effort={pendingSwitch.effort}
-                      onChange={(eff) => setPendingSwitch((p) => (p ? { ...p, effort: eff } : p))}
-                    />
-                  )}
                   {/* A Hub chat is plain text, so there is nothing to permit (T-035). */}
                   {(pendingSwitch ? pendingEngine !== "plain" : chat.tool !== "hub") && (
                     <PermissionPicker
@@ -1273,15 +1464,14 @@ export default function ChatView({
                     />
                   )}
                   {chat.folder && (
-                    <span className="min-w-0 truncate px-1 text-[11px] text-text-muted" title={chat.folder}>
-                      {chat.tool === "hub" && !pendingSwitch ? "Filed under" : "Runs in"}{" "}
-                      <span className="font-mono">{chat.folder}</span>
-                    </span>
+                    <ChatFolderMenu
+                      folder={chat.folder}
+                      label={chat.tool === "hub" && !pendingSwitch ? "Filed under" : "Runs in"}
+                    />
                   )}
                 </>
               ) : (
                 <>
-                  <NewChatControls {...newChat} />
                   {/* Plain chat has no tools, so nothing to permit (T-033). */}
                   {newChat.engine !== "plain" && (
                     <PermissionPicker mode={mode} tool={newChat.picks.tool} onChange={setMode} />
@@ -1293,43 +1483,21 @@ export default function ChatView({
                 </>
               )}
               <div className="flex-1" />
-              {chat && contextInfo && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  icon={contextPct >= 75 ? "alert" : "gauge"}
-                  aria-label={
-                    contextInfo.windowTokens > 0
-                      ? `Chat context: ${contextInfo.exact ? "" : "~"}${Math.round(contextPct)}% used`
-                      : `Chat context: ${contextInfo.exact ? "" : "~"}${formatTokens(contextInfo.usedTokens)} tokens used`
-                  }
-                  title="View context breakdown, Reset with handoff, or Compact chat"
-                  onClick={() => setContextDialogOpen(true)}
-                >
-                  <span
-                    className={`font-mono tabular-nums ${
-                      contextPct >= 90 ? "text-danger" : contextPct >= 75 ? "text-warning" : "text-text-secondary"
-                    }`}
-                  >
-                    {contextInfo.exact ? "" : "~"}
-                    {contextInfo.windowTokens > 0
-                      ? `${Math.round(contextPct)}%`
-                      : `${formatTokens(contextInfo.usedTokens)} tok`}
-                  </span>
-                </Button>
-              )}
+              <UsageDialButton quotas={quotas} />
+              <ModelControl {...modelControlProps} />
               {stopKey && live.run ? (
                 <>
                   <span className="px-1.5 font-mono text-[11px] text-text-muted tabular-nums">
                     {formatTokens(live.run.outputTokens)} tokens
                   </span>
-                  <Button size="sm" icon="stop" onClick={() => stopReply(stopKey)}>
+                  <Button size="lg" icon="stop" onClick={() => stopReply(stopKey)}>
                     Stop
                   </Button>
                 </>
               ) : (
                 <Button
                   variant="primary"
+                  size="lg"
                   iconOnly
                   icon="send"
                   aria-label="Send"
@@ -1412,6 +1580,68 @@ export default function ChatView({
           {viewHandoff?.text || "No handoff text recorded."}
         </pre>
       </Dialog>
+      <Dialog
+        open={clearOpen}
+        onClose={() => !clearBusy && setClearOpen(false)}
+        title="Clear this chat?"
+        description={chat ? `${TOOL_NAME[chat.tool]} · ${chat.title}` : undefined}
+        size="sm"
+        closeDisabled={clearBusy}
+        footer={
+          <>
+            <Button variant="secondary" disabled={clearBusy} onClick={() => setClearOpen(false)} data-autofocus>
+              Cancel
+            </Button>
+            <Button
+              variant="danger"
+              icon="trash"
+              busy={clearBusy}
+              disabled={clearBusy || !chat}
+              onClick={() => {
+                if (!chat) return;
+                setClearBusy(true);
+                setClearError(null);
+                api
+                  .deleteChat(chat.tool, chat.id)
+                  .then(() => {
+                    setClearOpen(false);
+                    // Stay in an empty chat window with the same folder and model, so the next
+                    // message starts a new conversation here.
+                    const model = activeModel;
+                    newChat.setPicks((p) => ({
+                      ...p,
+                      folder: chat.folder ?? p.folder,
+                      ...(chat.tool === "claudeCode" && !activeSource && model ? { tool: chat.tool, model } : {}),
+                    }));
+                    onCleared?.();
+                    onOpenChat(null);
+                  })
+                  .catch((e: unknown) =>
+                    setClearError(
+                      typeof e === "string" ? e : "Couldn't clear this chat. Try deleting it from the sidebar.",
+                    ),
+                  )
+                  .finally(() => setClearBusy(false));
+              }}
+            >
+              {clearBusy ? "Clearing…" : "Clear chat"}
+            </Button>
+          </>
+        }
+      >
+        <div className="flex flex-col gap-3">
+          <div>
+            <Badge tone="danger" icon="trash">
+              Permanent delete
+            </Badge>
+          </div>
+          <p className="text-[13px] text-text-secondary">
+            Every message in this chat is deleted for good and the agent forgets all of it, which frees the whole
+            context window. A fresh chat opens in the same folder.
+          </p>
+          {clearError && <p className="rounded-md bg-danger-tint px-2.5 py-2 text-[12px] text-danger">{clearError}</p>}
+        </div>
+      </Dialog>
     </main>
   );
 }
@@ -1439,17 +1669,39 @@ function trimInFlightTranscript(t: Transcript, liveItems: LiveItem[]): Transcrip
   return t;
 }
 
+/** A sent message. The file list the hub adds for Claude Code (`withAttachments`) is shown as file
+ * chips, not as the instruction text the agent reads. */
 function UserBubble({ text }: { text: string }) {
+  const { text: typed, files } = splitAttached(text);
   return (
-    <div className="max-w-[80%] self-end rounded-xl border border-line-strong bg-surface-raised px-4 py-2.5 text-[14px] whitespace-pre-wrap text-text">
-      {text}
+    <div className="max-w-[80%] self-end rounded-xl border border-line-strong bg-surface-raised px-4 py-2.5 text-[14px] break-words text-text">
+      {typed && <div className="whitespace-pre-wrap">{typed}</div>}
+      {files.length > 0 && (
+        <div className={`flex flex-wrap gap-1.5 ${typed ? "mt-2" : ""}`}>
+          {files.map((f) => (
+            <span
+              key={f.path}
+              title={f.path}
+              className="inline-flex h-7 max-w-full items-center gap-1.5 rounded-md border border-line bg-surface-card px-2 text-[12px] text-text-secondary"
+            >
+              <Icon name={/\.(png|jpe?g|webp|gif)$/i.test(f.name) ? "image" : "file"} size={12} className="shrink-0" />
+              <span className="truncate">{f.name}</span>
+            </span>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
 
 /** An agent's reply, rendered as Markdown (T-026) in the serif voice. */
-function Reply({ text }: { text: string }) {
-  return <Markdown text={text} className="font-voice text-[16px] leading-[1.65] text-text" />;
+function Reply({ text, live = false }: { text: string; live?: boolean }) {
+  const root = useChatFolder();
+  return (
+    <StreamingReply.Provider value={live}>
+      <ReplyWithFiles text={text} root={root} className="hub-leading font-voice text-[16px] text-text" />
+    </StreamingReply.Provider>
+  );
 }
 
 function ToolLine({ tool, detail, refused }: { tool: string; detail?: string; refused?: boolean }) {
@@ -1560,7 +1812,7 @@ function QueuedMessage({
   if (queued.failed) {
     return (
       <div className="flex flex-col items-end gap-2">
-        <div className="max-w-[80%] rounded-xl border border-dashed border-line-strong px-4 py-2.5 text-[14px] whitespace-pre-wrap text-text-muted">
+        <div className="max-w-[80%] rounded-xl border border-dashed border-line-strong px-4 py-2.5 text-[14px] break-words whitespace-pre-wrap text-text-muted">
           {queued.text}
         </div>
         <div className="flex flex-wrap items-center justify-end gap-2 text-[12px]" role="status">
@@ -1616,7 +1868,7 @@ function LiveLine({ item, toolName }: { item: LiveItem; toolName: string }) {
     case "user":
       return <UserBubble text={item.text} />;
     case "text":
-      return <Reply text={item.text} />;
+      return <Reply text={item.text} live />;
     case "thinking":
       return (
         <Thought
@@ -1727,7 +1979,7 @@ function PermissionPicker({
       placement="top-start"
       width={288}
       trigger={(trigger) => (
-        <MenuButton trigger={trigger} icon="shield" aria-label={`Permissions: ${current.label}`}>
+        <MenuButton trigger={trigger} icon="shield" size="lg" aria-label={`Permissions: ${current.label}`}>
           {current.label}
         </MenuButton>
       )}

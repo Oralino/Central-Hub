@@ -4,6 +4,7 @@
 import { useSyncExternalStore } from "react";
 import { api } from "./client";
 import { summarizeSteps } from "../components/ActivityTrail";
+import { splitAttached } from "../components/composer/attachedText";
 import { chatPeakMb } from "../ram/useRam";
 import {
   chatKey,
@@ -16,6 +17,7 @@ import {
   type LocalSourceId,
   type PermissionMode,
   type BackgroundTask,
+  type Subagent,
   type McpServerStatus,
   type PlanTask,
   type ProviderEvent,
@@ -56,6 +58,8 @@ export interface LiveChat {
   /** Background tasks (commands, subagents) the chat's last run left going (T-055). Empty or
    * undefined when none. */
   backgroundTasks?: BackgroundTask[];
+  /** Subagents the chat's last message spawned, in spawn order, with their progress (T-087). */
+  subagents?: Subagent[];
   /** The run that listed `backgroundTasks`; Stop needs it. */
   backgroundRunId?: string;
   /** The chat's connectors and their state, as its latest run reported them (T-074). Stays
@@ -119,6 +123,12 @@ let nextNew = 0;
 /** Chats whose Stop was pressed before their run id came back */
 const stopWhenStarted = new Set<string>();
 let listening: Promise<unknown> | null = null;
+
+/** A new chat's title from its first message: one line, 60 characters, without the file list the
+ * composer adds under a message that has attachments. */
+function promptTitle(prompt: string): string {
+  return splitAttached(prompt).text.trim().split(/\s+/).join(" ").slice(0, 60);
+}
 
 function update(key: string, f: (c: LiveChat) => LiveChat) {
   chats.set(key, f(chats.get(key) ?? EMPTY));
@@ -211,7 +221,13 @@ function adopt(runId: string, oldKey: string, sessionId: string): string {
 function onEvent({ runId, event }: ChatEvent) {
   let key = runToChat.get(runId);
   // These can arrive after the reply, once the run is no longer mapped to its chat.
-  if (!key && (event.kind === "background_tasks" || event.kind === "mcp_servers" || event.kind === "context_usage"))
+  if (
+    !key &&
+    (event.kind === "background_tasks" ||
+      event.kind === "subagent" ||
+      event.kind === "mcp_servers" ||
+      event.kind === "context_usage")
+  )
     key = endedRuns.get(runId);
   if (key && event.kind === "started" && key.startsWith("new:")) key = adopt(runId, key, event.session_id);
   if (event.kind === "started" && pendingSwitches.has(runId)) {
@@ -267,6 +283,28 @@ function onEvent({ runId, event }: ChatEvent) {
     }
     return;
   }
+  if (key && event.kind === "subagent") {
+    const { kind: _kind, ...sub } = event;
+    update(key, (c) => {
+      const list = c.subagents ?? [];
+      const at = list.findIndex((s) => s.id === sub.id);
+      if (at < 0) {
+        // A late "done" for a subagent a newer message already cleared must not come back as a row.
+        if (sub.status !== "spawning" && sub.status !== "running") return c;
+        return { ...c, subagents: [...list, { ...sub, startedMs: sub.startedMs || Date.now() }] };
+      }
+      // An update may not know the start time or the details the first report had.
+      const old = list[at];
+      const merged: Subagent = {
+        ...sub,
+        startedMs: old.startedMs,
+        description: sub.description || old.description,
+        agentType: sub.agentType || old.agentType,
+      };
+      return { ...c, subagents: list.map((s, i) => (i === at ? merged : s)) };
+    });
+    return;
+  }
   if (key && event.kind === "mcp_servers") {
     update(key, (c) => ({ ...c, mcpServers: event.servers, mcpRunId: runId }));
     return;
@@ -308,7 +346,7 @@ export function startNewChat(
   local: { source: LocalSourceId; engine: Engine } | null = null,
 ): string {
   const key = `new:${++nextNew}`;
-  const title = prompt.trim().split(/\s+/).join(" ").slice(0, 60);
+  const title = promptTitle(prompt);
   if (local) tool = local.engine === "plain" ? "hub" : "claudeCode";
   pending.set(key, { tool, model, source: local?.source ?? null, folder, title, mode });
   update(key, () => ({
@@ -355,9 +393,22 @@ export function onNewChat(l: (oldKey: string, c: ChatSummary) => void) {
   return () => void newChatListeners.delete(l);
 }
 
+/** Stops earlier runs of this chat from steering its live state. A finished run still listing
+ * background tasks stays mapped, and the CLI's own next turn can end later with a `done`; that
+ * event must not clear the `run` of the message being sent now (which would reload the history
+ * and wipe the new message from view). Called by `sendMessage` before it adds the new run. */
+function detachOldRuns(key: string) {
+  for (const [runId, k] of [...runToChat]) {
+    if (k !== key) continue;
+    runToChat.delete(runId);
+    finishedRuns.delete(runId);
+  }
+}
+
 /** Sends a message; the reply streams into this chat's live items. */
 export async function sendMessage(chat: ChatRef, prompt: string, mode: PermissionMode) {
   const key = chatKey(chat);
+  detachOldRuns(key);
   update(key, (c) => ({
     ...c,
     items: [...c.items, { kind: "user", text: prompt }],
@@ -366,6 +417,7 @@ export async function sendMessage(chat: ChatRef, prompt: string, mode: Permissio
     // A new message ends the chat's old background tasks (T-055).
     backgroundTasks: undefined,
     backgroundRunId: undefined,
+    subagents: undefined,
     lastPrompt: prompt,
   }));
   try {
@@ -401,7 +453,7 @@ export function switchChat(
   onFailed?: () => void,
 ): string {
   const oldKey = chatKey(chat);
-  const title = chat.title ?? prompt.trim().split(/\s+/).join(" ").slice(0, 60);
+  const title = chat.title ?? promptTitle(prompt);
   const folder = chat.folder ?? null;
   update(oldKey, (c) => ({
     ...c,

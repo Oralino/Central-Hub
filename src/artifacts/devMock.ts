@@ -350,6 +350,8 @@ export const commitDiff = (_root: string, sha: string): Promise<DiffResult> =>
 
 export const download = () => pause(true);
 export const openExternal = () => pause(undefined);
+export const repoUrl = () => pause<string | null>("https://github.com/acme/invoice-api");
+export const openRepo = () => pause(undefined);
 
 export { previewPorts, sandboxUrl } from "./devMockWeb";
 // The browser is a native webview; the plain-browser preview has none, so these do nothing.

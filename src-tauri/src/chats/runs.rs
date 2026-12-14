@@ -34,11 +34,13 @@ const MAX_PROMPT: usize = 200_000;
 pub const APP_CHAT: &str = "This chat was started in the Antigravity app. Continue a copy in the hub first, or continue it in Antigravity.";
 
 /// Claude Code's model aliases (always the newest of each) and how the picker names them.
-pub const CLAUDE_MODELS: [(&str, &str); 4] = [
+pub const CLAUDE_MODELS: [(&str, &str); 5] = [
     ("fable", "Fable 5.2"),
     ("opus", "Opus 5.5"),
     ("sonnet", "Sonnet 5.5"),
     ("haiku", "Haiku 5.5"),
+    // The CLI's own alias (T-089): Opus while the permission mode is Plan, Sonnet otherwise.
+    ("opusplan", "Opus Plan"),
 ];
 
 /// Paid API models the picker offers; the same ids the Roster suggests (`src/roster/api.ts`).
@@ -75,6 +77,9 @@ pub struct LocalSource {
     pub engines: Vec<Engine>,
     /// Why "Claude Code tools" isn't offered, when it isn't (shown in the Engine picker).
     pub tools_note: Option<String>,
+    /// A short fact per model id, such as Ollama's download size ("6 GB") (T-089).
+    #[serde(default)]
+    pub model_details: std::collections::HashMap<String, String>,
 }
 
 /// Target model for `get_chat_handoff` and `switch_chat_model` (T-046).
@@ -416,8 +421,9 @@ impl ChatRuns {
 
     /// Ends the processes of this chat's earlier replies that are only waiting on background
     /// tasks, so the next reply doesn't run beside them on the same session (T-055 v1: a new
-    /// message ends the old tasks, as it always did). Waits briefly for them to go.
-    fn stop_background_of(&self, tool: Tool, chat_id: &str) {
+    /// message ends the old tasks, as it always did; also called before a chat is archived or
+    /// deleted, so no CLI outlives it). Waits briefly for them to go.
+    pub(crate) fn stop_background_of(&self, tool: Tool, chat_id: &str) {
         if chat_id.is_empty() {
             return;
         }
@@ -533,6 +539,8 @@ pub fn plan_run(
                     .ok_or("This chat's model settings can't be read. Start a new chat.")?;
                 cmd.args.extend(["--model".into(), b.model.clone().into()]);
                 claude_backend::apply(&mut cmd, source, store, Some(&b.model))?;
+            } else {
+                claude_cli::apply_fast_mode(&mut cmd);
             }
             // Continue the session's task list so the run's TaskUpdate ids line up (T-048).
             let board = session_file
@@ -690,14 +698,17 @@ fn cli_start(
 ) -> impl FnOnce() -> Result<RunningTask, String> {
     let all_approvals =
         (tool == Tool::ClaudeCode).then(|| app.state::<Approvals>().inner().clone());
-    // A chat sent in a mode other than "Ask every time" has left it: its saved "Allow for this
-    // chat" rules go, so choosing Ask again later starts from nothing (T-065).
-    if mode != PermissionMode::Ask
+    // A chat sent in Plan or Full access has left the modes that ask: its saved "Allow for this
+    // chat" rules go, so choosing Ask again later starts from nothing (T-065). Accept edits also
+    // asks (T-089), so it keeps them.
+    if !matches!(mode, PermissionMode::Ask | PermissionMode::AcceptEdits)
         && let (Some(a), Some(id)) = (&all_approvals, &chat_id)
     {
         a.broker().forget_chat_rules(id);
     }
-    let approvals = all_approvals.filter(|_| claude_cli::asks_owner(mode));
+    // Every Claude Code chat gets the approval server: in Accept edits it carries what the CLI
+    // would ask about, in Full access only the agent's questions (cards).
+    let approvals = all_approvals;
     move || {
         let failed = |e: std::io::Error| format!("Couldn't start {}: {e}.", tool.label());
         // A Claude Code chat runs with its input open, so a background task can be listed and
@@ -718,7 +729,14 @@ fn cli_start(
                     &cwd,
                     None,
                 )?;
-                session.arm(&mut cmd, mode);
+                if claude_cli::asks_owner(mode) {
+                    session.arm(&mut cmd, mode);
+                } else if mode == PermissionMode::AcceptEdits {
+                    // Edits go through; anything else the CLI would ask about asks the owner (T-089).
+                    session.arm_asking(&mut cmd);
+                } else {
+                    session.arm_questions_only(&mut cmd);
+                }
                 if interactive {
                     session.start_interactive(cmd, parser, Limits::default())
                 } else {
@@ -1008,12 +1026,69 @@ fn launch_with_reservation(
             model: h.model.clone(),
             session_id: h.id.clone(),
         });
-        let events = announce.into_iter().chain(
-            events
-                .into_iter()
-                .filter(|e| hub.is_none() || !matches!(e, ProviderEvent::Started { .. })),
-        );
-        for event in events {
+        // A new chat's final event waits for the chat to be listed (below), but not for the stream
+        // to close: with input open and background tasks the CLI can stay alive long after its reply,
+        // so the hold is released once the chat is listed or after this long (T-073).
+        const HOLD_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
+        let mut pending_announce = announce;
+        let mut held_since = std::time::Instant::now();
+        // Emits a held final event, the list change and the handoff check (once per run).
+        let release = |event: ProviderEvent, active: &str| {
+            let is_done = matches!(event, ProviderEvent::Done { .. });
+            app.state::<ChatsState>().list();
+            let _ = app.emit(
+                "chat-event",
+                ChatEvent {
+                    run_id: forward_id.clone(),
+                    event,
+                },
+            );
+            let _ = app.emit("chats-changed", ());
+            if is_done && !active.is_empty() {
+                maybe_enqueue_handoff(&app, tool, active);
+            }
+        };
+        loop {
+            let mut from_provider = true;
+            let event = if let Some(first) = pending_announce.take() {
+                from_provider = false;
+                first
+            } else if held_terminal.is_some() {
+                match events.recv_timeout(std::time::Duration::from_millis(500)) {
+                    Ok(e) => e,
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                        let chats = app.state::<ChatsState>();
+                        chats.list();
+                        let listed = created_id
+                            .as_deref()
+                            .is_none_or(|id| chats.summary(tool, id).is_some());
+                        if (listed || held_since.elapsed() >= HOLD_LIMIT)
+                            && let Some(held) = held_terminal.take()
+                        {
+                            let active = created_id.as_deref().unwrap_or(&initial_chat_id);
+                            release(held, active);
+                        }
+                        continue;
+                    }
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                }
+            } else {
+                match events.recv() {
+                    Ok(e) => e,
+                    Err(_) => break,
+                }
+            };
+            // The provider's own `Started` is dropped for a Hub run; the announced one is not.
+            if from_provider && hub.is_some() && matches!(event, ProviderEvent::Started { .. }) {
+                continue;
+            }
+            // A second final event never overwrites or doubles a held one: that one goes out first.
+            if event.is_terminal()
+                && let Some(held) = held_terminal.take()
+            {
+                let active = created_id.as_deref().unwrap_or(&initial_chat_id);
+                release(held, active);
+            }
             if let ProviderEvent::Started { session_id, .. } = &event
                 && new_chat
                 && !session_id.is_empty()
@@ -1134,6 +1209,7 @@ fn launch_with_reservation(
                     chats.list();
                     if is_done && chats.summary(tool, id).is_none() {
                         held_terminal = Some(event);
+                        held_since = std::time::Instant::now();
                         continue;
                     }
                 }
@@ -1159,22 +1235,8 @@ fn launch_with_reservation(
         free();
         app.state::<ChatRuns>().untrack_background(&forward_id);
         if let Some(event) = held_terminal {
-            let is_done = matches!(event, ProviderEvent::Done { .. });
-            app.state::<ChatsState>().list();
-            let _ = app.emit(
-                "chat-event",
-                ChatEvent {
-                    run_id: forward_id.clone(),
-                    event,
-                },
-            );
-            let _ = app.emit("chats-changed", ());
-            if is_done {
-                let active = created_id.as_deref().unwrap_or(&initial_chat_id);
-                if !active.is_empty() {
-                    maybe_enqueue_handoff(&app, tool, active);
-                }
-            }
+            let active = created_id.as_deref().unwrap_or(&initial_chat_id);
+            release(event, active);
         }
     });
     Ok(run_id)
@@ -1240,6 +1302,8 @@ pub(crate) fn plain_provider_with_timeout(
     Ok(match source {
         "ollama" => {
             let mut p = ollama::OllamaProvider::default();
+            // The owner's context window and idle time from the model menu (T-089).
+            (p.num_ctx, p.keep_alive) = ollama::run_options();
             if let Some(t) = idle_timeout {
                 p.idle_timeout = t;
             }
@@ -1507,7 +1571,45 @@ fn current_local_sources(roots: &Roots) -> Vec<LocalSource> {
         crate::providers::strata::DEFAULT_BASE_URL,
         crate::providers::freellm::DEFAULT_BASE_URL,
     );
-    local_sources(&statuses)
+    let mut sources = local_sources(&statuses);
+    // Ollama's download sizes for the picker's model list (T-089); a short probe, skipped
+    // when Ollama has nothing to list.
+    if let Some(src) = sources
+        .iter_mut()
+        .find(|s| s.id == "ollama" && !s.models.is_empty())
+        && let Ok(list) = crate::providers::ollama::list_models(
+            crate::providers::ollama::DEFAULT_BASE_URL,
+            std::time::Duration::from_millis(500),
+        )
+    {
+        for m in list {
+            if let Some(bytes) = m.size {
+                let text = format_gb(bytes);
+                if let Some(short) = m.name.strip_suffix(":latest") {
+                    src.model_details.insert(short.to_string(), text.clone());
+                }
+                src.model_details.insert(m.name, text);
+            }
+        }
+    }
+    sources
+}
+
+/// "6 GB", "1.8 GB" or "420 MB" for a size in bytes.
+fn format_gb(bytes: u64) -> String {
+    let gb = bytes as f64 / 1_073_741_824.0;
+    if gb >= 10.0 {
+        format!("{} GB", gb.round() as u64)
+    } else if gb >= 1.0 {
+        let one = (gb * 10.0).round() / 10.0;
+        if one.fract() == 0.0 {
+            format!("{} GB", one as u64)
+        } else {
+            format!("{one:.1} GB")
+        }
+    } else {
+        format!("{} MB", (bytes as f64 / 1_048_576.0).round() as u64)
+    }
 }
 
 /// Builds the picker's Local · API sources from the provider statuses (T-033). Pure, so the
@@ -1541,6 +1643,7 @@ pub fn local_sources(statuses: &[crate::providers::ProviderStatus]) -> Vec<Local
             note,
             engines: both.clone(),
             tools_note: None,
+            model_details: Default::default(),
         }
     };
     let paid = |id: &str, label: &str, list: &[&str], engines: Vec<Engine>| {
@@ -1558,6 +1661,7 @@ pub fn local_sources(statuses: &[crate::providers::ProviderStatus]) -> Vec<Local
             tools_note: (!engines.contains(&Engine::ClaudeCode))
                 .then(|| "Claude Code can't use OpenAI's API.".into()),
             engines,
+            model_details: Default::default(),
         }
     };
     // Ollama runs Claude Code through the hub's shaping relay (T-040), which reshapes the
@@ -1635,6 +1739,7 @@ pub fn plan_new(
             let mut cmd = claude_cli::new_command(exe, cwd, prompt, mode, model, effort);
             // Turn on Claude Code's task tools, which headless runs leave out (T-048).
             claude_cli::add_chat_tools(&mut cmd);
+            claude_cli::apply_fast_mode(&mut cmd);
             Ok((cmd, Box::new(move |l: &str| parser.line(l))))
         }
         Tool::Antigravity => {
@@ -3149,6 +3254,7 @@ fn build_resume_switch_cmd(
                 if let Some(e) = effort {
                     cmd.args.extend(["--effort".into(), e.word().into()]);
                 }
+                claude_cli::apply_fast_mode(&mut cmd);
                 BackendUpdate::Remove
             };
             let mut parser = claude_cli::Parser::with_tasks(board);
@@ -3215,6 +3321,7 @@ mod tests {
             note: None,
             engines: vec![Engine::ClaudeCode, Engine::Plain],
             tools_note: None,
+            model_details: Default::default(),
         }
     }
 

@@ -56,6 +56,7 @@ function CategoryRows({ info }: { info: ChatContextInfo }) {
   const categories = info.categories ?? [];
   const known = info.windowTokens > 0;
   const used = categories.reduce((sum, c) => sum + c.tokens, 0);
+  const free = Math.max(0, info.windowTokens - Math.max(info.usedTokens, used));
   return (
     <div className="flex flex-col gap-1.5">
       {categories.map((c) => (
@@ -66,13 +67,7 @@ function CategoryRows({ info }: { info: ChatContextInfo }) {
           share={formatShare(c.tokens, known ? info.windowTokens : used)}
         />
       ))}
-      {known && (
-        <BreakdownRow
-          label="Free space"
-          tokens={Math.max(0, info.windowTokens - Math.max(info.usedTokens, used))}
-          share={formatShare(Math.max(0, info.windowTokens - Math.max(info.usedTokens, used)), info.windowTokens)}
-        />
-      )}
+      {known && <BreakdownRow label="Free space" tokens={free} share={formatShare(free, info.windowTokens)} />}
     </div>
   );
 }
@@ -175,9 +170,6 @@ function useOpen(attention: boolean): [boolean, () => void] {
   return [open, toggle];
 }
 
-/** Neutral inks for Claude Code's reported parts, in order (T-074 with T-080). */
-const CATEGORY_INKS = ["bg-text", "bg-text-secondary", "bg-text-tertiary", "bg-text-muted", "bg-line-strong"];
-
 /** One part of the window: its name, tokens and the neutral ink of its dot and bar segment. */
 interface Slice {
   key: string;
@@ -233,22 +225,18 @@ export function ChatContextCard({
   // 0 until the window is known: then there is no share to show, only the tokens used.
   const known = info.windowTokens > 0;
   const window = Math.max(1, info.windowTokens);
-  // Claude Code's own parts when it reported them (T-074), else the hub's two-part split.
+  // The parts Claude Code reported (T-074) when it did, else the hub's own two-part split.
+  const inks = ["bg-text-muted", "bg-text-secondary", "bg-text-tertiary", "bg-line-strong", "bg-text"];
   const slices: Slice[] = (
     info.categories && info.categories.length > 0
-      ? info.categories.map((c, i) => ({
-          key: c.name,
-          label: c.name,
-          tokens: c.tokens,
-          ink: CATEGORY_INKS[i % CATEGORY_INKS.length],
-        }))
+      ? info.categories.map((c, i) => ({ key: c.name, label: c.name, tokens: c.tokens, ink: inks[i % inks.length] }))
       : [
           { key: "sys", label: "System and tools", tokens: info.systemTokens, ink: "bg-text-muted" },
           { key: "msg", label: "Messages", tokens: info.messagesTokens, ink: "bg-text-secondary" },
         ]
   ).filter((s) => s.tokens > 0);
-  const usedBySlices = slices.reduce((n, s) => n + s.tokens, 0);
-  const free = Math.max(0, info.windowTokens - Math.max(info.usedTokens, usedBySlices));
+  const sliceTotal = slices.reduce((sum, s) => sum + s.tokens, 0);
+  const free = Math.max(0, info.windowTokens - Math.max(info.usedTokens, sliceTotal));
   const share = (t: number) => (known ? ` · ${((t / window) * 100).toFixed(1)}%` : "");
   const bodyId = useId();
   const resetTitle = running

@@ -7,7 +7,9 @@ pub mod approvals;
 pub mod artifacts;
 pub mod browser;
 pub mod chats;
+pub mod claude_web;
 pub mod extensions;
+pub mod files;
 pub mod harness;
 mod memory;
 pub mod orchestrator;
@@ -51,6 +53,8 @@ pub fn run() {
             app.manage(terminal::TerminalState::default());
             // Browser artifact and its MCP server for the chat agents (T-067).
             app.manage(browser::BrowserState::default());
+            // Claude's own Explore and Artifacts pages (T-088), kept out of BrowserState.
+            app.manage(claude_web::ClaudeWebState::default());
             if let Err(e) = browser::mcp::start(app.handle().clone(), &data_dir.join("runtime")) {
                 eprintln!("central-hub: browser tools unavailable: {e}");
             }
@@ -167,6 +171,16 @@ pub fn run() {
             artifacts::artifact_commit_diff,
             artifacts::artifact_download,
             artifacts::artifact_open_external,
+            artifacts::repo::artifact_repo_url,
+            artifacts::repo::artifact_open_repo,
+            files::file_probe,
+            files::file_read_text,
+            files::file_serve,
+            files::file_archive_list,
+            files::file_doc_text,
+            files::file_sheet,
+            files::file_toml_json,
+            files::file_reveal,
             terminal::terminal_open,
             terminal::terminal_write,
             terminal::terminal_resize,
@@ -183,6 +197,14 @@ pub fn run() {
             browser::browser_dev_drain,
             browser::browser_dev_cmd,
             browser::browser_agent_pause,
+            claude_web::claude_web_open,
+            claude_web::claude_web_bounds,
+            claude_web::claude_web_go,
+            claude_web::claude_web_open_external,
+            claude_web::claude_web_close,
+            claude_web::data::claude_explore_read,
+            claude_web::data::claude_artifacts_read,
+            claude_web::data::claude_artifact_source,
             extensions::list_extensions,
             extensions::get_mcp_form,
             extensions::plan_change,
@@ -195,19 +217,26 @@ pub fn run() {
             chats::load_transcript,
             chats::copy_antigravity_chat,
             chats::list_archived_chats,
+            chats::search::search_chats,
             chats::archive_chat,
             chats::unarchive_chat,
             chats::preview_delete_chat,
             chats::delete_chat,
             chats::runs::send_chat_message,
+            chats::composer::list_composer_commands,
+            chats::composer::list_chat_files,
+            chats::composer::save_chat_attachment,
+            chats::composer::delete_chat_attachment,
             chats::runs::cancel_chat_run,
             chats::workspace_info::get_chat_changes,
             chats::workspace_info::get_chat_environment,
             chats::runs::stop_background_task,
-            chats::runs::reconnect_mcp_server,
             chats::task_output::read_background_output,
+            chats::runs::reconnect_mcp_server,
             chats::runs::start_chat,
             chats::runs::list_models,
+            chats::model_options::set_model_options,
+            chats::model_options::ollama_apply_keep_alive,
             chats::runs::get_chat_handoff,
             chats::runs::get_chat_context,
             chats::stats::get_chat_stats,
@@ -233,6 +262,7 @@ pub fn run() {
             usage::check_claude_quota,
             providers::provider_statuses,
             system::system_memory,
+            system::list_system_fonts,
             system::model_memory_need,
             system::ollama_loaded,
             system::ollama_set_loaded,

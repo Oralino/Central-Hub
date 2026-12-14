@@ -53,10 +53,10 @@ export function BackgroundTasksRow({ chat }: { chat: ChatRef }) {
       label="Background tasks"
       value={
         tasks.length > 0 ? (
-          <>
+          <span className="inline-flex items-center gap-1.5">
             <StatusDot status="running" />
-            {`${tasks.length} running`}
-          </>
+            {tasks.length} running
+          </span>
         ) : (
           "None"
         )
@@ -65,9 +65,9 @@ export function BackgroundTasksRow({ chat }: { chat: ChatRef }) {
       storageKey="hub.ledger.panel.background"
     >
       {tasks.length === 0 ? (
-        <p className="text-[12px] text-text-tertiary">Nothing is running in the background.</p>
+        <p>Nothing is running in the background.</p>
       ) : (
-        <>
+        <div className="flex flex-col gap-2">
           <ul className="flex flex-col gap-1.5">
             {tasks.map((task) => (
               <li key={task.id} className="flex items-center gap-2 text-[12px]">
@@ -98,7 +98,7 @@ export function BackgroundTasksRow({ chat }: { chat: ChatRef }) {
           </ul>
           {error && <p className="text-[12px] text-danger">{error}</p>}
           <p className="text-[11px] text-text-muted">Sending the next message in this chat ends them.</p>
-        </>
+        </div>
       )}
     </LedgerRow>
   );

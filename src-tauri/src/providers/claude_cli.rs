@@ -9,8 +9,8 @@ use serde_json::Value;
 
 use super::process::CliCommand;
 use super::{
-    BackgroundTask, ContextCategory, Effort, McpServerStatus, PermissionMode, ProviderEvent, Usage,
-    shorten, tool_detail,
+    BackgroundTask, ContextCategory, Effort, McpServerStatus, PermissionMode, ProviderEvent,
+    Subagent, Usage, now_ms, shorten, tool_detail,
 };
 
 /// Tools the hub's chats add to Claude Code's default set (T-048): the task tools, which
@@ -174,21 +174,57 @@ with TaskCreate (one task per step), then keep each task's status current with T
 you work: in_progress when you start it, completed when it is done. Skip this for quick \
 questions and one-step changes.";
 
-/// Adds `chat_tools_arg` and the task nudge to a hub chat's Claude Code command. Called by
-/// `chats::runs` for every chat session it starts or resumes; build-job workers keep Claude
-/// Code's default. Without the task tools (the tool probe failed) neither is added.
+/// Appended to every hub chat's system prompt (T-089), so any model writes file names the way
+/// the chat's file cards can find them. Part of the instructions, not a message.
+const FILES_NUDGE: &str = "When you mention a file you made, changed or want the user to open, \
+write its path relative to the working folder in backticks on its own, for example \
+`src/billing/webhooks.ts`, or `src/billing/webhooks.ts:12` for a line. Do not wrap paths in \
+links, and do not use paths outside the working folder. To show numbers as a chart, write a \
+fenced code block whose language is `chart` holding one line of JSON, for example \
+{\"type\":\"bar\",\"title\":\"Failures\",\"labels\":[\"Mon\",\"Tue\"],\"series\":[{\"name\":\"Failed\",\"values\":[3,5]}]} \
+(type is bar, line or pie).";
+
+/// Fast mode for Claude Code runs (T-089): the owner's switch in the model menu, kept here so
+/// every run the hub starts reads it. Sent as the `fastMode` setting in the run's own
+/// `--settings` JSON; the CLI decides whether the model and account allow it.
+static FAST_MODE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_fast_mode(on: bool) {
+    FAST_MODE.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Turns on `fastMode` in the command's `--settings` JSON when the owner switched it on.
+/// Called for Claude plan models only: a Local · API model has no fast mode.
+pub fn apply_fast_mode(cmd: &mut CliCommand) {
+    if !FAST_MODE.load(std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
+    if let Some(i) = cmd.args.iter().position(|a| a == "--settings")
+        && let Some(json) = cmd.args.get_mut(i + 1)
+        && let Some(text) = json.to_str()
+        && let Ok(mut v) = serde_json::from_str::<serde_json::Value>(text)
+        && let Some(obj) = v.as_object_mut()
+    {
+        obj.insert("fastMode".into(), serde_json::Value::Bool(true));
+        *json = v.to_string().into();
+    }
+}
+
+/// Adds `chat_tools_arg`, the task nudge and the file-path nudge to a hub chat's Claude Code
+/// command. Called by `chats::runs` for every chat session it starts or resumes; build-job
+/// workers keep Claude Code's default. Without the task tools (the tool probe failed) only
+/// the file-path nudge is added.
 pub fn add_chat_tools(cmd: &mut CliCommand) {
     // The browser panel's tools (T-067); empty when its MCP server isn't running.
     cmd.args
         .extend(crate::browser::claude_args().into_iter().map(Into::into));
+    let mut prompt = FILES_NUDGE.to_string();
     if let Some(tools) = chat_tools_arg(&cmd.program) {
-        cmd.args.extend([
-            "--tools".into(),
-            tools.into(),
-            "--append-system-prompt".into(),
-            TASK_NUDGE.into(),
-        ]);
+        cmd.args.extend(["--tools".into(), tools.into()]);
+        prompt = format!("{TASK_NUDGE}\n\n{FILES_NUDGE}");
     }
+    cmd.args
+        .extend(["--append-system-prompt".into(), prompt.into()]);
 }
 
 /// `claude -p --resume <id> ...` with the prompt on stdin, run in the chat's own folder.
@@ -359,13 +395,46 @@ pub fn add_approval_tool(
     if !asks_owner(mode) {
         return false;
     }
+    add_question_tool(cmd, mcp_config, true);
+    true
+}
+
+/// Points a run at the approval server whatever its mode, and lets the agent use the question
+/// tool (see `allow_question_tool`). In a mode that never asks the owner the broker refuses
+/// everything but questions.
+pub fn add_question_tool(cmd: &mut CliCommand, mcp_config: &std::path::Path, with_plan: bool) {
     cmd.args.extend([
         "--mcp-config".into(),
         mcp_config.as_os_str().to_owned(),
         "--permission-prompt-tool".into(),
         format!("mcp__{APPROVAL_SERVER}__{APPROVAL_TOOL}").into(),
     ]);
-    true
+    allow_question_tool(cmd, with_plan);
+}
+
+/// The default tool list the hub narrows a chat to has neither `AskUserQuestion` nor
+/// `ExitPlanMode`: the CLI offers them only when a permission prompt tool is set. With the approval
+/// tool armed, add both to `--tools` so the agent can ask the owner with a question card (T-089)
+/// and submit its plan for approval with the plan card (T-065) instead of in plain text.
+fn allow_question_tool(cmd: &mut CliCommand, with_plan: bool) {
+    let Some(i) = cmd.args.iter().position(|a| a == "--tools") else {
+        return;
+    };
+    let Some(list) = cmd.args.get(i + 1).and_then(|a| a.to_str()) else {
+        return;
+    };
+    let mut list = list.to_string();
+    let wanted: &[&str] = if with_plan {
+        &["AskUserQuestion", "ExitPlanMode"]
+    } else {
+        &["AskUserQuestion"]
+    };
+    for tool in wanted {
+        if !list.split(',').any(|t| t == *tool) {
+            list = format!("{list},{tool}");
+        }
+    }
+    cmd.args[i + 1] = list.into();
 }
 
 fn build(
@@ -435,6 +504,11 @@ pub struct Parser {
     /// an empty `result` (no turns, no usage) before it starts the prompt's own turn, so that
     /// one result is not the end of the reply (T-055).
     skip_empty_result: bool,
+    /// Subagents spawned through the `Agent` tool, by tool-call id (T-087).
+    subagents: std::collections::HashMap<String, Subagent>,
+    /// Background subagents seen in a `background_tasks_changed` list; one that later leaves
+    /// the list has finished (T-087).
+    bg_listed: std::collections::HashSet<String>,
 }
 
 impl Parser {
@@ -454,7 +528,11 @@ impl Parser {
             return Vec::new();
         };
         if !v["parent_tool_use_id"].is_null() {
-            return Vec::new();
+            // A subagent's own line: it only moves that subagent's progress (T-087).
+            return match v["parent_tool_use_id"].as_str() {
+                Some(parent) => self.subagent_line(parent, &v),
+                None => Vec::new(),
+            };
         }
         match v["type"].as_str() {
             Some("system") if v["subtype"] == "init" => {
@@ -492,6 +570,11 @@ impl Parser {
                     .filter(|b| b["type"] == "tool_use")
                 {
                     let tool = b["name"].as_str().unwrap_or("tool");
+                    if matches!(tool, "Agent" | "Task")
+                        && let Some(id) = b["id"].as_str()
+                    {
+                        out.extend(self.spawn_subagent(id, &b["input"]));
+                    }
                     tasks_changed |= self.tasks.apply(tool, &b["input"]);
                     out.push(ProviderEvent::ToolUse {
                         tool: tool.to_string(),
@@ -505,6 +588,7 @@ impl Parser {
                 }
                 out
             }
+            Some("user") => self.subagent_results(&v),
             Some("result") => {
                 // The empty result that answers a resume notice isn't the reply (T-055).
                 if self.skip_empty_result
@@ -515,7 +599,8 @@ impl Parser {
                     self.skip_empty_result = false;
                     return Vec::new();
                 }
-                let mut out = Vec::new();
+                // A foreground subagent still open when the reply ends was cut off (T-087).
+                let mut out = self.sweep_subagents();
                 // A reply that ended normally is done with its team-progress plan (T-048).
                 let ok = v["subtype"] == "success" && v["is_error"] != true;
                 if ok && self.tasks.finish_progress() {
@@ -559,7 +644,154 @@ impl Parser {
             return Vec::new();
         }
         self.background = list.clone();
-        vec![ProviderEvent::BackgroundTasks { tasks: list }]
+        let mut out = self.background_subagents(&list);
+        out.push(ProviderEvent::BackgroundTasks { tasks: list });
+        out
+    }
+
+    /// Records a new subagent from an `Agent` tool call and reports it as "spawning" (T-087).
+    /// Called by `line` for the main agent's `assistant` lines.
+    fn spawn_subagent(&mut self, id: &str, input: &Value) -> Vec<ProviderEvent> {
+        let text = input["description"]
+            .as_str()
+            .filter(|d| !d.trim().is_empty())
+            .or_else(|| input["prompt"].as_str())
+            .unwrap_or("Subagent");
+        let sub = Subagent {
+            id: id.to_string(),
+            agent_type: input["subagent_type"]
+                .as_str()
+                .unwrap_or("general-purpose")
+                .to_string(),
+            description: shorten(text.lines().next().unwrap_or(text).trim(), 80),
+            status: "spawning".to_string(),
+            started_ms: now_ms(),
+            activity: String::new(),
+            background: input["run_in_background"] == true,
+        };
+        self.subagents.insert(id.to_string(), sub.clone());
+        vec![ProviderEvent::Subagent(sub)]
+    }
+
+    /// Applies `change` to the tracked subagent `id` and reports it if it differs afterwards.
+    fn change_subagent(
+        &mut self,
+        id: &str,
+        change: impl FnOnce(&mut Subagent),
+    ) -> Vec<ProviderEvent> {
+        let Some(sub) = self.subagents.get_mut(id) else {
+            return Vec::new();
+        };
+        let before = sub.clone();
+        // A subagent that ended stays ended: a repeated result must not reopen or flip it.
+        if matches!(sub.status.as_str(), "done" | "failed") {
+            return Vec::new();
+        }
+        change(sub);
+        if *sub == before {
+            Vec::new()
+        } else {
+            vec![ProviderEvent::Subagent(sub.clone())]
+        }
+    }
+
+    /// A line the subagent `parent` wrote: its newest tool call becomes its activity and it is
+    /// "running" (T-087). Text and other lines change nothing.
+    fn subagent_line(&mut self, parent: &str, v: &Value) -> Vec<ProviderEvent> {
+        if v["type"] != "assistant" {
+            return Vec::new();
+        }
+        let last = v["message"]["content"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .rfind(|b| b["type"] == "tool_use")
+            .map(|b| {
+                let d = tool_detail(&b["input"]);
+                format!("{} {d}", b["name"].as_str().unwrap_or("tool"))
+                    .trim()
+                    .to_string()
+            });
+        self.change_subagent(parent, |s| {
+            if s.status == "spawning" {
+                s.status = "running".into();
+            }
+            if let Some(a) = last {
+                s.activity = shorten(&a, 80);
+            }
+        })
+    }
+
+    /// A `user` line of the main agent carries tool results: an `Agent` call's result ends its
+    /// subagent (done, or failed on an error). A background subagent's result only says it
+    /// started, so it stays running until it leaves the background list (T-087).
+    fn subagent_results(&mut self, v: &Value) -> Vec<ProviderEvent> {
+        let mut out = Vec::new();
+        for b in v["message"]["content"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|b| b["type"] == "tool_result")
+        {
+            let Some(id) = b["tool_use_id"].as_str() else {
+                continue;
+            };
+            let failed = b["is_error"] == true;
+            out.extend(self.change_subagent(id, |s| {
+                s.status = if failed {
+                    "failed"
+                } else if s.background {
+                    "running"
+                } else {
+                    "done"
+                }
+                .into();
+            }));
+        }
+        out
+    }
+
+    /// A reply that ended without a result for a foreground subagent (a cut-off run) leaves it
+    /// unfinished: mark it failed so the card doesn't keep counting it as live (T-087).
+    fn sweep_subagents(&mut self) -> Vec<ProviderEvent> {
+        let ids: Vec<String> = self
+            .subagents
+            .values()
+            .filter(|s| !s.background && matches!(s.status.as_str(), "spawning" | "running"))
+            .map(|s| s.id.clone())
+            .collect();
+        ids.iter()
+            .flat_map(|id| self.change_subagent(id, |s| s.status = "failed".into()))
+            .collect()
+    }
+
+    /// Background subagents leave the list when they end: one that was listed and now is not
+    /// has finished (T-087). Matched by description, the only thing both lists share.
+    fn background_subagents(&mut self, list: &[BackgroundTask]) -> Vec<ProviderEvent> {
+        let ids: Vec<(String, String)> = self
+            .subagents
+            .values()
+            .filter(|s| s.background)
+            .map(|s| (s.id.clone(), s.description.clone()))
+            .collect();
+        let mut out = Vec::new();
+        for (id, description) in ids {
+            let listed = list.iter().any(|t| {
+                t.kind == "local_agent"
+                    && shorten(t.description.lines().next().unwrap_or_default().trim(), 80)
+                        == description
+            });
+            if listed {
+                self.bg_listed.insert(id);
+            } else if self.bg_listed.remove(&id) {
+                out.extend(self.change_subagent(&id, |s| {
+                    if s.status == "running" || s.status == "spawning" {
+                        s.status = "done".into();
+                    }
+                }));
+            }
+        }
+        out
     }
 
     fn running_usage(&self) -> ProviderEvent {
@@ -868,6 +1100,71 @@ not json at all
             "-p --model opus --effort high --settings {\"showThinkingSummaries\":true} --output-format stream-json --verbose --include-partial-messages --permission-mode plan"
         );
         assert_eq!(new.stdin, b"hi");
+    }
+
+    // ---- subagents (T-087)
+
+    fn subagents(events: Vec<ProviderEvent>) -> Vec<Subagent> {
+        events
+            .into_iter()
+            .filter_map(|e| match e {
+                ProviderEvent::Subagent(s) => Some(s),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_foreground_subagent_goes_spawning_running_done() {
+        let mut p = Parser::default();
+        let spawn = subagents(p.line(r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"tu1","name":"Agent","input":{"description":"Map the auth flow","subagent_type":"Explore","prompt":"x"}}]},"parent_tool_use_id":null}"#));
+        assert_eq!(spawn.len(), 1);
+        assert_eq!(
+            (
+                spawn[0].status.as_str(),
+                spawn[0].agent_type.as_str(),
+                spawn[0].description.as_str()
+            ),
+            ("spawning", "Explore", "Map the auth flow")
+        );
+        let run = subagents(p.line(r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t2","name":"Grep","input":{"pattern":"auth"}}]},"parent_tool_use_id":"tu1"}"#));
+        assert_eq!(run[0].status, "running");
+        assert!(run[0].activity.starts_with("Grep"));
+        // The subagent's own lines never reach the chat.
+        assert!(p.line(r#"{"type":"assistant","message":{"content":[{"type":"text","text":"hi"}]},"parent_tool_use_id":"tu1"}"#).is_empty());
+        let done = subagents(p.line(r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tu1","content":"ok"}]},"parent_tool_use_id":null}"#));
+        assert_eq!(done[0].status, "done");
+    }
+
+    #[test]
+    fn a_failed_subagent_and_a_background_one() {
+        let mut p = Parser::default();
+        p.line(r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"a","name":"Agent","input":{"description":"Breaks"}},{"type":"tool_use","id":"b","name":"Agent","input":{"description":"Long job","run_in_background":true}}]},"parent_tool_use_id":null}"#);
+        let r = subagents(p.line(r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"a","is_error":true},{"type":"tool_result","tool_use_id":"b","content":"started"}]},"parent_tool_use_id":null}"#));
+        let by = |id: &str| r.iter().find(|s| s.id == id).map(|s| s.status.clone());
+        assert_eq!(by("a").as_deref(), Some("failed"));
+        assert_eq!(by("b").as_deref(), Some("running"));
+        // Listed, then gone from the list: finished.
+        p.line(r#"{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"x","task_type":"local_agent","description":"Long job"}]}"#);
+        let end = subagents(
+            p.line(r#"{"type":"system","subtype":"background_tasks_changed","tasks":[]}"#),
+        );
+        assert_eq!((end[0].id.as_str(), end[0].status.as_str()), ("b", "done"));
+    }
+
+    #[test]
+    fn a_subagent_event_serialises_with_its_own_type_field() {
+        let mut p = Parser::default();
+        let e = p.line(r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"tu1","name":"Agent","input":{"description":"d","subagent_type":"Explore"}}]},"parent_tool_use_id":null}"#);
+        let v = serde_json::to_value(
+            e.iter()
+                .find(|e| matches!(e, ProviderEvent::Subagent(_)))
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(v["kind"], "subagent");
+        assert_eq!(v["agentType"], "Explore");
+        assert_eq!(v["status"], "spawning");
     }
 
     // ---- background tasks and interactive runs (T-055)
@@ -1606,5 +1903,79 @@ else if(m.method==='tools/list')r({tools:[]});else if(m.id!==undefined)r({});}})
             };
             assert_eq!(after("--permission-mode").as_deref(), Some(expected));
         }
+    }
+
+    #[test]
+    fn question_and_plan_tools_join_the_narrowed_tool_list_by_how_the_run_is_armed() {
+        let tools = |arm: &dyn Fn(&mut CliCommand)| {
+            let mut cmd = new_command(
+                PathBuf::from("claude"),
+                PathBuf::from(r"C:\p"),
+                "hi",
+                PermissionMode::AcceptEdits,
+                "sonnet",
+                None,
+            );
+            cmd.args.extend(["--tools".into(), "Read,Bash".into()]);
+            arm(&mut cmd);
+            let i = cmd.args.iter().position(|a| a == "--tools").unwrap();
+            cmd.args[i + 1].to_string_lossy().into_owned()
+        };
+        let cfg = std::path::Path::new("C:\\rt\\a.json");
+        // Ask and Plan (add_approval_tool) and Accept edits (arm_asking): questions and plans.
+        for mode in [PermissionMode::Ask, PermissionMode::Plan] {
+            assert_eq!(
+                tools(&|c| {
+                    add_approval_tool(c, mode, cfg);
+                }),
+                "Read,Bash,AskUserQuestion,ExitPlanMode"
+            );
+        }
+        assert_eq!(
+            tools(&|c| add_question_tool(c, cfg, true)),
+            "Read,Bash,AskUserQuestion,ExitPlanMode"
+        );
+        // Full access (questions only): no plan tool, nothing could approve a plan.
+        assert_eq!(
+            tools(&|c| add_question_tool(c, cfg, false)),
+            "Read,Bash,AskUserQuestion"
+        );
+        // Without the approval tool the list is left alone.
+        assert_eq!(
+            tools(&|c| {
+                add_approval_tool(c, PermissionMode::FullAccess, cfg);
+            }),
+            "Read,Bash"
+        );
+    }
+
+    #[test]
+    fn fast_mode_is_added_to_the_run_settings_only_when_switched_on() {
+        let make = || {
+            new_command(
+                PathBuf::from("claude"),
+                PathBuf::from("."),
+                "hi",
+                PermissionMode::AcceptEdits,
+                "opusplan",
+                None,
+            )
+        };
+        let settings = |c: &CliCommand| {
+            let i = c.args.iter().position(|a| a == "--settings").unwrap();
+            c.args[i + 1].to_str().unwrap().to_string()
+        };
+        set_fast_mode(false);
+        let mut off = make();
+        apply_fast_mode(&mut off);
+        assert!(!settings(&off).contains("fastMode"));
+        set_fast_mode(true);
+        let mut on = make();
+        apply_fast_mode(&mut on);
+        set_fast_mode(false);
+        let v: serde_json::Value = serde_json::from_str(&settings(&on)).unwrap();
+        assert_eq!(v["fastMode"], true);
+        assert_eq!(v["showThinkingSummaries"], true);
+        assert!(on.args.iter().any(|a| a == "opusplan"));
     }
 }

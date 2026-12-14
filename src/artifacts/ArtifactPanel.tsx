@@ -16,8 +16,8 @@ import {
 } from "react";
 import { Button, TabStrip, useToast } from "../ui";
 import { api } from "./client";
-import { closeArtifactsGuarded } from "./closeGuard";
 import { KIND_ICON } from "./kinds";
+import { useCloseArtifacts } from "./useCloseArtifacts";
 import {
   exportKey,
   getExport,
@@ -36,14 +36,15 @@ export interface BodyProps {
 
 const BODIES: Record<ArtifactKind, ComponentType<BodyProps>> = {
   code: lazy(() => import("./CodeArtifact")),
+  file: lazy(() => import("./FileArtifact")),
   diff: lazy(() => import("./DiffArtifact")),
   tree: lazy(() => import("./TreeArtifact")),
   terminal: lazy(() => import("./TerminalArtifact")),
   git: lazy(() => import("./GitArtifact")),
   component: lazy(() => import("./ComponentArtifact")),
   browser: lazy(() => import("./BrowserArtifact")),
-  agentlog: lazy(() => import("./AgentLogArtifact")),
   task: lazy(() => import("./TaskArtifact")),
+  agentlog: lazy(() => import("./AgentLogArtifact")),
 };
 
 /**
@@ -194,6 +195,7 @@ export function ArtifactHost({
 /** The drawer over the Jobs screen's right side, where there is no side panel (T-064). */
 export default function ArtifactPanel({ width, onWidth }: { width: number; onWidth: (w: number) => void }) {
   const { open, activeId, fullscreen } = useArtifacts();
+  const { closeTabs, dialog } = useCloseArtifacts();
   if (!open.length) return null;
   return (
     <aside
@@ -210,19 +212,21 @@ export default function ArtifactPanel({ width, onWidth }: { width: number; onWid
             id: a.id,
             label: a.title,
             icon: a.spec.kind === "task" && a.spec.agent ? "robot" : KIND_ICON[a.spec.kind],
-            title: a.spec.kind === "task" ? a.spec.title : "path" in a.spec && a.spec.path ? a.spec.path : a.spec.root,
+            title:
+              a.spec.kind === "task" || a.spec.kind === "agentlog"
+                ? a.spec.title
+                : "path" in a.spec && a.spec.path
+                  ? a.spec.path
+                  : a.spec.root,
             meta: a.versions.length > 1 ? `v${a.versions[a.versions.length - 1].n}` : undefined,
           }))}
           activeId={activeId}
           onSelect={setActiveArtifact}
-          onClose={(id) => void closeArtifactsGuarded([id])}
+          onClose={(id) => closeTabs([id])}
         />
       </div>
-      <ArtifactHost
-        ids={open.map((a) => a.id)}
-        activeId={activeId}
-        onClose={() => void closeArtifactsGuarded(open.map((a) => a.id))}
-      />
+      <ArtifactHost ids={open.map((a) => a.id)} activeId={activeId} onClose={() => closeTabs(open.map((a) => a.id))} />
+      {dialog}
     </aside>
   );
 }
