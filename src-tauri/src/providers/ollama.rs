@@ -217,6 +217,10 @@ pub struct OllamaProvider {
     pub base_url: String,
     pub system: Option<String>,
     pub idle_timeout: Duration,
+    /// `options.num_ctx` for the chat (T-089); `None` keeps the model's own window.
+    pub num_ctx: Option<u64>,
+    /// `keep_alive` for the chat (T-089): "5m", "30m", "1h" or "-1" (never); `None` keeps Ollama's own.
+    pub keep_alive: Option<String>,
 }
 
 impl Default for OllamaProvider {
@@ -225,7 +229,89 @@ impl Default for OllamaProvider {
             base_url: DEFAULT_BASE_URL.to_string(),
             system: None,
             idle_timeout: Duration::from_secs(30 * 60),
+            num_ctx: None,
+            keep_alive: None,
         }
+    }
+}
+
+/// The owner's Ollama run options from the model menu (T-089), read when a text-only chat
+/// starts. Set by `chats::model_options::set_model_options`.
+static RUN_OPTIONS: std::sync::Mutex<(Option<u64>, Option<String>)> =
+    std::sync::Mutex::new((None, None));
+
+pub fn set_run_options(num_ctx: Option<u64>, keep_alive: Option<String>) {
+    *RUN_OPTIONS.lock().unwrap_or_else(|e| e.into_inner()) = (num_ctx, keep_alive);
+}
+
+pub fn run_options() -> (Option<u64>, Option<String>) {
+    RUN_OPTIONS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+}
+
+/// The `/api/chat` request body, with the run options when set.
+pub fn chat_body(
+    model: &str,
+    messages: &Value,
+    num_ctx: Option<u64>,
+    keep_alive: Option<&str>,
+) -> Value {
+    let mut body = json!({ "model": model, "messages": messages, "stream": true });
+    if let Some(n) = num_ctx {
+        body["options"] = json!({ "num_ctx": n });
+    }
+    if let Some(k) = keep_alive {
+        // Ollama takes a duration string ("30m") or a number of seconds; -1 keeps it loaded.
+        body["keep_alive"] = if k == "-1" { json!(-1) } else { json!(k) };
+    }
+    body
+}
+
+/// The `/api/generate` body that only changes how long a loaded model stays in memory.
+pub fn keep_alive_body(model: &str, keep_alive: &str) -> Value {
+    let k = if keep_alive == "-1" {
+        json!(-1)
+    } else {
+        json!(keep_alive)
+    };
+    json!({ "model": model, "keep_alive": k, "stream": false })
+}
+
+/// Sets `keep_alive` for `model` through `POST /api/generate` (no prompt, so nothing is
+/// generated). Called by `chats::model_options::ollama_apply_keep_alive`.
+pub fn set_keep_alive(
+    base_url: &str,
+    model: &str,
+    keep_alive: &str,
+    timeout: Duration,
+) -> Result<(), String> {
+    let body = keep_alive_body(model, keep_alive).to_string().into_bytes();
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let slot = Arc::new(CancelSlot::default());
+    let mut error: Option<String> = None;
+    let outcome = stream_lines(
+        "POST",
+        &format!("{base_url}/api/generate"),
+        &[("content-type", "application/json")],
+        Some(&body),
+        &cancelled,
+        &slot,
+        timeout,
+        &mut |line| {
+            if let Ok(v) = serde_json::from_str::<Value>(line)
+                && let Some(e) = v.get("error").and_then(Value::as_str)
+            {
+                error = Some(e.to_string());
+            }
+            true
+        },
+    );
+    match (outcome, error) {
+        (_, Some(e)) => Err(format!("Ollama: {e}")),
+        (Ok(_), None) => Ok(()),
+        (Err(e), None) => Err(shorten(&e, 300)),
     }
 }
 
@@ -251,6 +337,8 @@ impl Provider for OllamaProvider {
         let base_url = normalize_base_url(Some(&self.base_url));
         let system = self.system.clone();
         let idle_timeout = self.idle_timeout;
+        let num_ctx = self.num_ctx;
+        let keep_alive = self.keep_alive.clone();
         let flag = Arc::clone(&cancelled);
         let slot = Arc::clone(&cancel_slot);
 
@@ -259,11 +347,12 @@ impl Provider for OllamaProvider {
             let messages =
                 super::chat_messages(system.as_deref(), &request.history, &request.prompt);
 
-            let payload = json!({
-                "model": request.model,
-                "messages": messages,
-                "stream": true,
-            })
+            let payload = chat_body(
+                &request.model,
+                &json!(messages),
+                num_ctx,
+                keep_alive.as_deref(),
+            )
             .to_string()
             .into_bytes();
 
@@ -529,6 +618,19 @@ impl OllamaChatParser {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn chat_body_carries_the_context_window_and_keep_alive_only_when_set() {
+        let msgs = json!([{ "role": "user", "content": "hi" }]);
+        let plain = chat_body("m", &msgs, None, None);
+        assert!(plain.get("options").is_none() && plain.get("keep_alive").is_none());
+        let set = chat_body("m", &msgs, Some(65536), Some("30m"));
+        assert_eq!(set["options"]["num_ctx"], 65536);
+        assert_eq!(set["keep_alive"], "30m");
+        assert_eq!(chat_body("m", &msgs, None, Some("-1"))["keep_alive"], -1);
+        assert_eq!(keep_alive_body("m", "1h")["keep_alive"], "1h");
+        assert_eq!(keep_alive_body("m", "-1")["keep_alive"], -1);
+    }
+
     use super::*;
     use std::net::TcpListener;
 

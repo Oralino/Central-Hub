@@ -4,12 +4,12 @@
 //! the editor and reverting one diff hunk. Every path is resolved inside the folder the
 //! artifact was opened on; `..`, absolute paths, symlinks that leave the folder and `.git/`
 //! are refused. A reverted hunk is saved as a patch in the hub's data folder first, so the
-//! owner can put it back (`artifact_reapply_hunk`). The terminal lives in `terminal.rs`.
+//! owner can put it back (`artifact_reapply_hunk`).
 
 pub mod preview;
 #[cfg(test)]
 mod preview_tests;
-pub mod terminal;
+pub mod repo;
 #[cfg(test)]
 mod tests;
 
@@ -203,14 +203,18 @@ pub struct RevertResult {
 
 /// The folder an artifact was opened on: absolute, existing, canonical.
 pub fn resolve_root(root: &str) -> Result<PathBuf, String> {
-    let p = Path::new(root.trim());
-    if root.trim().is_empty() || !p.is_absolute() {
+    // Network paths and odd roots are refused before the disk is touched; so is a folder that is, or
+    // sits inside, a place that holds secrets (T-089 review).
+    let text = crate::files::guard::pre_check_root(root)?;
+    let p = Path::new(&text);
+    if !p.is_absolute() {
         return Err("The artifact's folder must be a full path.".into());
     }
     let canon = fs::canonicalize(p).map_err(|_| format!("The folder {root} doesn't exist."))?;
     if !canon.is_dir() {
         return Err(format!("{root} isn't a folder."));
     }
+    crate::files::guard::post_check_root(&canon)?;
     Ok(canon)
 }
 
@@ -1009,9 +1013,32 @@ pub fn artifact_open_external(
     path: Option<String>,
 ) -> Result<(), String> {
     use tauri_plugin_opener::OpenerExt;
-    let root = resolve_root(&root)?;
+    let root = crate::files::guard::checked_root(&root)?;
     let target = match path.as_deref() {
-        Some(rel) => resolve_in_root(&root, rel, true)?,
+        Some(rel) => {
+            if let Some(why) = crate::files::guard::odd_component(rel) {
+                return Err(why);
+            }
+            let full = resolve_in_root(&root, rel, true)?;
+            crate::files::guard::check_resolved(&root, &full)?;
+            // Both the name as written and the real name on disk must be a kind of file that is safe
+            // to hand to Windows (documents, media, data, code), never a program or an unknown type.
+            let real = std::fs::canonicalize(&full).unwrap_or_else(|_| full.clone());
+            let real_name = real
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            if full.is_file()
+                && !(crate::files::guard::is_openable(rel)
+                    && crate::files::guard::is_openable(&real_name))
+            {
+                return Err(
+                    "The hub only opens documents, pictures, audio, video and plain text or code from here. Use Reveal in folder to find this file and open it yourself if you trust it."
+                        .into(),
+                );
+            }
+            full
+        }
         None => root,
     };
     app.opener()

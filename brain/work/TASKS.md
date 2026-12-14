@@ -3,12 +3,11 @@
 Index of open and in-progress tickets. Closed ones: [DONE.md](DONE.md). Template: [tickets/_TEMPLATE.md](tickets/_TEMPLATE.md).
 
 ## In progress
-- [T-042 Usage charts (token bars, heatmap) and the Tooltip component](tickets/in-progress/T-042-usage-charts-tooltip.md): PR #22
-- [T-043 Keep build jobs across restarts](tickets/in-progress/T-043-persist-jobs.md): PR #25
-- [T-044 Bring the status docs up to date](tickets/in-progress/T-044-docs-cleanup.md): PR #26
-- [T-065 "Ask every time" approvals for Claude CLI runs](tickets/in-progress/T-065-approval-dialog.md): broker, dialog, docked card, timeout setting; PR open on feat/T-065-approval-dialog
-- [T-067 One browser tab: dev servers and agent-driven pages](tickets/in-progress/T-067-browser-artifact.md): merges the browser artifact with T-066 web artifacts; PR #51
+- [T-089 Chat upgrade: composer, reading, files, controls, approvals in the chat](tickets/in-progress/T-089-chat-upgrade.md): attachments, slash commands, @ files, drafts and voice; find in chat, question cards, chat search, quotes; file cards, viewer, tables, charts; model menu, usage chip, text settings; permission cards in the chat
+- [T-096 Model menu gets an API tab](tickets/in-progress/T-096-model-menu-api-tab.md): Anthropic API, OpenAI API and FreeLLM move out of Local into their own tab
+- [T-073 Claude Code background tasks with a Stop button per task](tickets/in-progress/T-073-background-tasks.md): interactive runs, a task list per chat, Stop per task; feature merged in PR #59, follow-up API spend cap in PR #56 (open)
 
 ## Open
+- [T-082 Activity and side panel details](tickets/open/T-082-panel-details.md): folded into T-073, T-077, T-080, T-083 and T-084
 - [T-045 Chat titles can start with a `<wake` system prefix](tickets/open/T-045-wake-prefix-in-chat-titles.md): small fix in the title scan
 

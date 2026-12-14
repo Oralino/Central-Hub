@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="en" class="dark">
+<head>
+<meta charset="utf-8">
+<title>Central Hub: Activity panel as one Context card and a list of lines (mockup, proposal)</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="../brand/tokens.css">
+<style>
+@font-face{font-family:"Geist Variable";src:url("../../../node_modules/@fontsource-variable/geist/files/geist-latin-wght-normal.woff2") format("woff2");font-weight:100 900}
+@font-face{font-family:"Geist Mono Variable";src:url("../../../node_modules/@fontsource-variable/geist-mono/files/geist-mono-latin-wght-normal.woff2") format("woff2");font-weight:100 900}
+:root{--font-sans:"Geist Variable",Geist,"Segoe UI",system-ui,sans-serif;--font-mono:"Geist Mono Variable","Cascadia Mono",Consolas,monospace}
+*{box-sizing:border-box;margin:0}
+body{background:#050505;color:var(--text);font:400 13px/20px var(--font-sans);-webkit-font-smoothing:antialiased;padding:20px 24px 50px}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;text-align:left}
+:focus-visible{outline:1px solid var(--accent);box-shadow:var(--shadow-focus)}
+svg.i{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0}
+.mono{font-family:var(--font-mono)} .dim{color:var(--text-muted)}
+
+.bar{display:flex;align-items:center;gap:14px;max-width:1100px;margin:0 auto 16px}
+.bar h1{font:600 15px var(--font-sans)}
+.seg{display:inline-flex;padding:3px;gap:2px;border-radius:999px;background:var(--surface-sunk);border:1px solid var(--line)}
+.seg button{height:26px;padding:0 13px;border-radius:999px;color:var(--text-tertiary);font-size:12px}
+.seg button[aria-pressed=true]{background:var(--surface-raised);color:var(--text);box-shadow:inset 0 0 0 1px var(--line-strong)}
+.stage{max-width:1100px;margin:0 auto;display:flex;gap:28px;align-items:flex-start}
+.notes{flex:1;display:flex;flex-direction:column;gap:12px;padding-top:6px}
+.note{border-left:2px solid var(--line-strong);padding:2px 0 2px 12px;color:var(--text-secondary);font-size:12px;line-height:18px}
+.note b{display:block;color:var(--text);font-weight:500;margin-bottom:2px}
+
+/* the panel */
+.panel{width:340px;flex-shrink:0;height:860px;overflow:auto;background:var(--bg);border:1px solid var(--line-strong);border-radius:14px;display:flex;flex-direction:column}
+.ph{height:56px;flex-shrink:0;padding:0 20px;display:flex;align-items:center;border-bottom:1px solid var(--line);font:600 14px var(--font-sans)}
+.body{padding:18px 20px 24px;display:flex;flex-direction:column}
+
+/* where: no box, no label */
+.where .name{display:flex;align-items:center;gap:8px;font-weight:500;font-size:14px}
+.where .sub{display:flex;align-items:center;gap:8px;margin-top:4px;color:var(--text-muted);font-size:12px}
+.files{display:flex;gap:12px;margin-top:10px;font-size:11px;color:var(--text-muted)}
+.files span{display:inline-flex;align-items:center;gap:5px}
+.dot{width:6px;height:6px;border-radius:50%;background:var(--text-muted);flex-shrink:0}
+.dot.ok{background:var(--success)} .dot.off{background:none;border:1px solid var(--text-muted)} .dot.run{background:var(--accent)}
+
+/* context: the one raised card, the one big number */
+.hero{margin-top:18px;padding:16px;border-radius:var(--r-group,16px);background:var(--surface-card);border:1px solid var(--line)}
+.hero .top{display:flex;align-items:baseline;gap:8px}
+.hero .pct{font:500 30px/32px var(--font-sans);font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+.hero .pct.warn{color:var(--warning)}
+.hero .of{color:var(--text-muted);font-size:12px}
+.hero .bar2{display:flex;gap:2px;height:6px;margin:14px 0 10px}
+.hero .bar2 i{display:block;height:100%;border-radius:2px}
+.hero .legend{display:flex;gap:14px;flex-wrap:wrap;font-size:11px;color:var(--text-muted)}
+.hero .legend span{display:inline-flex;align-items:center;gap:5px}
+.hero .legend .dot{width:7px;height:7px}
+
+/* the ledger: hairlines, not boxes */
+.ledger{margin-top:14px;display:flex;flex-direction:column}
+.row{display:flex;align-items:center;gap:12px;min-height:40px;border-top:1px solid var(--line);color:var(--text)}
+.row:first-child{border-top:0}
+.row .ic{color:var(--text-muted)}
+.row .l{flex:1}
+.row .v{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--text-muted);font-variant-numeric:tabular-nums}
+.row .v.on{color:var(--text-secondary)}
+.row .chev{color:var(--text-muted);width:12px;height:12px;transition:transform .12s}
+button.row{padding:0;width:100%}
+button.row:hover .l{color:var(--text)} button.row:hover{background:linear-gradient(90deg,transparent,var(--surface-raised) 8%,var(--surface-raised) 92%,transparent)}
+.add{color:var(--success)} .del{color:var(--danger)}
+.mini{width:44px;height:4px;border-radius:999px;background:var(--surface-raised);overflow:hidden}
+.mini i{display:block;height:100%;background:var(--text-secondary);border-radius:999px}
+
+/* open content: indented under its row, one rule at the left, no card */
+.open{margin:0 0 10px 28px;padding-left:12px;border-left:1px solid var(--line-strong);display:flex;flex-direction:column;gap:7px;font-size:12px;color:var(--text-secondary)}
+.open .it{display:flex;align-items:center;gap:8px}
+.open .it .t{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.open .done{color:var(--text-muted);text-decoration:line-through}
+.chk{width:13px;height:13px;border-radius:3px;border:1px solid var(--line-strong);flex-shrink:0;display:inline-flex;align-items:center;justify-content:center}
+.chk.d{background:var(--success);border-color:var(--success);color:var(--bg)}
+.chk.d svg{width:9px;height:9px;stroke-width:3}
+.spin{width:13px;height:13px;border-radius:50%;border:2px solid var(--line-strong);border-top-color:var(--accent);flex-shrink:0;animation:s .9s linear infinite}
+@keyframes s{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.spin{animation:none}}
+
+/* the only other raised thing: something running right now */
+.live{margin:2px 0 10px;padding:10px 12px;border-radius:12px;background:var(--accent-tint);display:flex;align-items:center;gap:10px}
+.live .t{flex:1;min-width:0} .live .t b{display:block;font-weight:500;font-size:13px} .live .t span{font-size:11px;color:var(--text-muted)}
+.stop{height:26px;padding:0 10px;border-radius:999px;background:var(--surface-raised);font-size:12px;color:var(--text-secondary)}
+.stop:hover{color:var(--danger)}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<div class="bar">
+  <h1>Activity panel: one Context card and a list of lines</h1>
+  <div class="seg" role="group" aria-label="State">
+    <button aria-pressed="true" data-s="quiet">New chat</button>
+    <button aria-pressed="false" data-s="busy">Working chat</button>
+  </div>
+  <span class="dim">Mockup, proposal. Nothing is built yet.</span>
+</div>
+
+<div class="stage">
+  <aside class="panel" aria-label="Activity">
+    <div class="ph">Activity</div>
+    <div class="body">
+
+      <div class="where">
+        <div class="name"><svg class="i" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>acme-shop</div>
+        <div class="sub"><svg class="i" viewBox="0 0 24 24" style="width:14px;height:14px"><circle cx="6" cy="6" r="2"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="8" r="2"/><path d="M6 8v8M18 10c0 4-6 3-12 6"/></svg><span class="mono">master</span></div>
+        <div class="files"><span><i class="dot ok"></i>CLAUDE</span><span><i class="dot off"></i>AGENTS</span><span><i class="dot off"></i>GEMINI</span></div>
+      </div>
+
+      <div class="hero" id="hero"></div>
+
+      <div class="ledger" id="ledger"></div>
+    </div>
+  </aside>
+
+  <div class="notes">
+    <div class="note"><b>Why</b>When every section sits in its own rounded box, an empty "No plan yet" weighs as much as the Context meter, and nothing leads the eye.</div>
+    <div class="note"><b>One hero</b>Context is the only raised card and has the only big number. It is what you watch while a chat runs.</div>
+    <div class="note"><b>A ledger for the rest</b>Plan, Outputs, Changes, Team, Steps and Background are one line each, split by hairlines. A quiet chat shows seven short lines instead of seven boxes.</div>
+    <div class="note"><b>Content opens in place</b>When a line has something, its value says so (2 of 5, +42 −7, 1 running) and it opens under the line with a thin rule at the left, no card. Click a line to open or close it.</div>
+    <div class="note"><b>Live = tinted</b>Only something running now (a background task) gets a tinted card, so the accent still means running.</div>
+    <div class="note"><b>Fewer labels</b>The Environment label is gone: a folder, a branch and the instruction files explain themselves.</div>
+  </div>
+</div>
+
+<script>
+const I = {
+  plug:'<path d="M9 3v5M15 3v5M7 8h10v3a5 5 0 0 1-10 0zM12 16v5"/>',
+  list:'<path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/>',
+  file:'<path d="M6 3h8l4 4v14H6zM14 3v4h4"/>',
+  diff:'<path d="M12 4v10M7 9h10M7 19h10"/>',
+  team:'<circle cx="9" cy="8" r="3"/><path d="M3 20a6 6 0 0 1 12 0M17 11a3 3 0 1 0 0-6M21 20a5 5 0 0 0-4-5"/>',
+  steps:'<path d="M4 7l3 3 5-6M4 17l3 3 5-6M15 8h5M15 18h5"/>',
+  term:'<path d="M5 8l4 4-4 4M12 17h7"/><rect x="3" y="4" width="18" height="16" rx="2"/>',
+  chev:'<path d="M9 6l6 6-6 6"/>'
+};
+const svg = (k,c='') => `<svg class="i ${c}" viewBox="0 0 24 24">${I[k]}</svg>`;
+const check = '<svg class="i" viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></svg>';
+const states = {
+  quiet:{
+    used:162,win:200,
+    rows:[
+      ['plug','Connectors','<i class="dot ok"></i>10 on',null,true],
+      ['list','Plan','None'],['file','Outputs','None'],['diff','Changes','None'],
+      ['team','Team','Idle'],['steps','Steps','None yet'],['term','Background','None running']
+    ]
+  },
+  busy:{
+    used:96,win:200,
+    rows:[
+      ['plug','Connectors','<i class="dot ok"></i>10 on',null,true],
+      ['list','Plan','<span class="mini"><i style="width:40%"></i></span>2 of 5','plan'],
+      ['file','Outputs','3 files','out'],
+      ['diff','Changes','<span class="add">+42</span><span class="del">−7</span>','chg'],
+      ['team','Team','Idle'],
+      ['steps','Steps','14 calls'],
+      ['term','Background','<i class="dot run"></i>1 running','bg']
+    ]
+  }
+};
+const bodies = {
+  plan:`<div class="open"><div class="it"><span class="chk d">${check}</span><span class="t done">Read the panel components</span></div><div class="it"><span class="chk d">${check}</span><span class="t done">Draft the new layout</span></div><div class="it"><span class="spin"></span><span class="t">Build the ledger rows</span></div><div class="it"><span class="chk"></span><span class="t">Check it at 340 px</span></div><div class="it"><span class="chk"></span><span class="t">Update the ticket</span></div></div>`,
+  out:`<div class="open"><div class="it"><span class="t mono">src/components/ActivityLedger.tsx</span></div><div class="it"><span class="t mono">src/ui/Inspector.tsx</span></div><div class="it"><span class="t mono">brain/work/tickets/P-006.md</span></div></div>`,
+  chg:`<div class="open"><div class="it"><span class="t mono">Inspector.tsx</span><span class="add mono">+31</span><span class="del mono">−4</span></div><div class="it"><span class="t mono">ChatPlanSection.tsx</span><span class="add mono">+9</span><span class="del mono">−3</span></div><div class="it"><span class="t mono">P-006.md</span><span class="add mono">+2</span></div></div>`,
+  bg:`<div class="live"><span class="spin"></span><div class="t"><b>npm run build</b><span>running for 1m 12s</span></div><button class="stop">Stop</button></div>`
+};
+const opened = new Set();
+function render(name){
+  const s = states[name];
+  const pct = Math.round(s.used/s.win*100);
+  const warn = pct >= 75;
+  const parts = name==='quiet'
+    ? [['System and tools',9,'var(--text-tertiary)'],['Messages',72,'var(--text)']]
+    : [['System and tools',9,'var(--text-tertiary)'],['Messages',39,'var(--text)']];
+  const total = parts.reduce((n,p)=>n+p[1],0);
+  document.getElementById('hero').innerHTML = `
+    <div class="top"><span class="pct ${warn?'warn':''}">${pct}%</span><span class="of">of ${s.win}k tokens</span></div>
+    <div class="bar2">${parts.map(p=>`<i style="flex:${p[1]};background:${p[2]}"></i>`).join('')}<i style="flex:${100-total};background:var(--surface-raised)"></i></div>
+    <div class="legend">${parts.map(p=>`<span><i class="dot" style="background:${p[2]}"></i>${p[0]}</span>`).join('')}<span><i class="dot off"></i>${s.win-s.used}k free</span></div>`;
+  const out = [];
+  s.rows.forEach(([ic,label,val,key,nochev]) => {
+    const canOpen = !!key;
+    const isOpen = canOpen && opened.has(key);
+    out.push(`<${canOpen?'button':'div'} class="row" ${canOpen?`data-k="${key}" aria-expanded="${isOpen}"`:''}>
+      <span class="ic">${svg(ic)}</span><span class="l">${label}</span>
+      <span class="v ${val.includes('None')||val==='Idle'?'':'on'}">${val}</span>
+      ${canOpen||nochev?`<svg class="i chev" viewBox="0 0 24 24" style="transform:rotate(${isOpen?90:0}deg)">${I.chev}</svg>`:'<span style="width:12px"></span>'}
+    </${canOpen?'button':'div'}>`);
+    if (isOpen) out.push(bodies[key]);
+  });
+  document.getElementById('ledger').innerHTML = out.join('');
+  document.querySelectorAll('[data-k]').forEach(b=>b.onclick=()=>{opened.has(b.dataset.k)?opened.delete(b.dataset.k):opened.add(b.dataset.k);render(current)});
+}
+let current='quiet';
+document.querySelectorAll('.seg button').forEach(b=>b.onclick=()=>{
+  document.querySelectorAll('.seg button').forEach(x=>x.setAttribute('aria-pressed',x===b));
+  current=b.dataset.s; if(current==='busy'){['plan','bg'].forEach(k=>opened.add(k))} else opened.clear(); render(current);
+});
+render('quiet');
+</script>
+</body>
+</html>

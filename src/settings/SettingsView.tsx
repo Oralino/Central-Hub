@@ -6,7 +6,7 @@
 // Raw API keys are read directly from an uncontrolled input ref, sent to Rust, and cleared
 // immediately — never stored in React state, localStorage, or logs.
 import { useLatestRequest } from "../components/useLatestRequest";
-import { type FormEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { Fragment, type FormEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type {
   AppSettings,
@@ -16,11 +16,12 @@ import type {
   ThemePreference,
   WorkerPermissions,
 } from "./api";
-import { errorText } from "./api";
+import { DEFAULT_TEXT, errorText } from "./api";
 import { api } from "./client";
 import {
   Button,
   Callout,
+  Icon,
   Markdown,
   Menu,
   MenuButton,
@@ -43,6 +44,7 @@ import { formatAge } from "../lib/time";
 import { formatBytes } from "../updater/api";
 import type { UpdaterController } from "../updater/useUpdater";
 import { CustomThemes, addTheme, newThemeId, type SettingsUpdate } from "./CustomThemes";
+import { TextSettingsPage } from "./TextSettings";
 
 export type SettingsSection = "general" | "appearance" | "workers" | "limits" | "switching" | "providers";
 
@@ -53,6 +55,13 @@ const SECTIONS: { id: SettingsSection; label: string; icon: IconName }[] = [
   { id: "limits", label: "Job limits", icon: "gauge" },
   { id: "switching", label: "Model switching", icon: "branch" },
   { id: "providers", label: "Providers", icon: "plug" },
+];
+
+/** The pages under Appearance (T-089). */
+type AppearancePage = "themes" | "text";
+const APPEARANCE_PAGES: { id: AppearancePage; label: string }[] = [
+  { id: "themes", label: "Themes" },
+  { id: "text", label: "Text" },
 ];
 
 /** Controls other screens can open Settings on. */
@@ -330,6 +339,7 @@ export default function SettingsView({
   updater,
 }: SettingsViewProps) {
   const [section, setSection] = useState<SettingsSection>(initialSection);
+  const [appearancePage, setAppearancePage] = useState<AppearancePage>("themes");
   const panelRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
   useFocusTrap(true, panelRef, onClose);
@@ -357,6 +367,7 @@ export default function SettingsView({
     closeToTray: true,
     autoCheckUpdates: true,
     approvalTimeoutMinutes: 10,
+    text: DEFAULT_TEXT,
   });
   // The newest settings (also while a save is running), the last saved ones, and a chain that
   // runs saves one at a time, so no edit is built from, or overwritten by, an older state.
@@ -776,13 +787,30 @@ export default function SettingsView({
             Settings
           </h2>
           {SECTIONS.map((sec) => (
-            <NavItem
-              key={sec.id}
-              icon={sec.icon}
-              label={sec.label}
-              current={section === sec.id}
-              onClick={() => setSection(sec.id)}
-            />
+            <Fragment key={sec.id}>
+              <NavItem
+                icon={sec.icon}
+                label={sec.label}
+                current={section === sec.id && sec.id !== "appearance"}
+                badge={
+                  sec.id === "appearance" ? (
+                    <Icon name={section === "appearance" ? "chev-d" : "chev-r"} size={12} className="text-text-muted" />
+                  ) : undefined
+                }
+                onClick={() => setSection(sec.id)}
+              />
+              {sec.id === "appearance" &&
+                section === "appearance" &&
+                APPEARANCE_PAGES.map((pg) => (
+                  <div key={pg.id} className="pl-6">
+                    <NavItem
+                      label={pg.label}
+                      current={appearancePage === pg.id}
+                      onClick={() => setAppearancePage(pg.id)}
+                    />
+                  </div>
+                ))}
+            </Fragment>
           ))}
           <span className="mt-auto px-2 font-mono text-[11px] leading-relaxed text-text-muted">
             settings.json · Windows Credential Manager
@@ -993,31 +1021,45 @@ export default function SettingsView({
 
               {section === "appearance" && (
                 <section className="space-y-2.5">
-                  <SectionHeader title="Appearance" />
-                  <div className="space-y-2.5 rounded-lg border border-line bg-surface-card p-3.5">
-                    <div>
-                      <div className="text-[13px] text-text">Theme</div>
-                      <div className="text-[11px] text-text-muted">
-                        Dark by default. Warm dark and Charcoal are softer darks; Charcoal matches the Claude desktop
-                        app. System follows the Windows light or dark setting. Custom uses one of your themes below.
-                      </div>
-                    </div>
-                    <Segmented
-                      size="sm"
-                      aria-label="Theme"
-                      options={THEME_OPTIONS}
-                      value={settings.theme}
-                      onChange={handleThemeSelect}
-                    />
-                  </div>
-                  <CustomThemes
-                    settings={settings}
-                    editingId={editingThemeId}
-                    onEditingChange={setEditingThemeId}
-                    onCreate={createCustomTheme}
-                    onLive={liveAppearance}
-                    onCommit={commitAppearance}
+                  <SectionHeader
+                    title={`Appearance \u00b7 ${APPEARANCE_PAGES.find((p) => p.id === appearancePage)?.label}`}
                   />
+                  {appearancePage === "themes" && (
+                    <>
+                      <div className="space-y-2.5 rounded-lg border border-line bg-surface-card p-3.5">
+                        <div>
+                          <div className="text-[13px] text-text">Theme</div>
+                          <div className="text-[11px] text-text-muted">
+                            Dark by default. Warm dark and Charcoal are softer darks; Charcoal matches the Claude
+                            desktop app. System follows the Windows light or dark setting. Custom uses one of your
+                            themes below.
+                          </div>
+                        </div>
+                        <Segmented
+                          size="sm"
+                          aria-label="Theme"
+                          options={THEME_OPTIONS}
+                          value={settings.theme}
+                          onChange={handleThemeSelect}
+                        />
+                      </div>
+                      <CustomThemes
+                        settings={settings}
+                        editingId={editingThemeId}
+                        onEditingChange={setEditingThemeId}
+                        onCreate={createCustomTheme}
+                        onLive={liveAppearance}
+                        onCommit={commitAppearance}
+                      />
+                    </>
+                  )}
+                  {appearancePage === "text" && (
+                    <TextSettingsPage
+                      text={settings.text}
+                      onLive={(patch) => liveAppearance((c) => ({ ...c, text: { ...c.text, ...patch } }))}
+                      onCommit={(patch) => void commitAppearance((c) => ({ ...c, text: { ...c.text, ...patch } }))}
+                    />
+                  )}
                 </section>
               )}
 

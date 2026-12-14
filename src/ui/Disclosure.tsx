@@ -1,6 +1,7 @@
 // Disclosure (COMPONENTS.md "Disclosure"): a section that shows as one summary row and opens in
 // place to its full content. Used by the context panel (App, T-053) so its sections stay one
 // line each until the owner opens them. The open state is kept per `id` in localStorage.
+// With `onActivate` the row is a button that opens something else (a dialog) and has no body.
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Icon, type IconName } from "./icons";
 
@@ -18,7 +19,8 @@ function readOpen(id: string, fallback: boolean): boolean {
 /**
  * `summary` is the short value shown at the end of the row (or under the title when `stacked`);
  * `lead` replaces the icon with a small mark such as a ring; `status` (a StatusDot with its word)
- * sits just before the chevron. When `attention` turns true the
+ * sits just before the chevron. `onActivate` makes the row open something else, such as a dialog,
+ * instead of expanding: it has no body and keeps its chevron pointing right. When `attention` turns true the
  * section opens by itself (for example context over 75%), and the owner can still close it.
  */
 export function Disclosure({
@@ -31,6 +33,7 @@ export function Disclosure({
   stacked = false,
   attention = false,
   defaultOpen = false,
+  onActivate,
   children,
 }: {
   id: string;
@@ -42,9 +45,12 @@ export function Disclosure({
   stacked?: boolean;
   attention?: boolean;
   defaultOpen?: boolean;
-  children: ReactNode;
+  /** Replaces expanding: the row opens something else (a dialog). Then there is no body. */
+  onActivate?: () => void;
+  children?: ReactNode;
 }) {
-  const [open, setOpen] = useState(() => readOpen(id, defaultOpen));
+  const [openState, setOpen] = useState(() => readOpen(id, defaultOpen));
+  const open = !onActivate && openState;
   const bodyId = useId();
   const wasAttention = useRef(attention);
 
@@ -68,10 +74,11 @@ export function Disclosure({
     <section aria-label={title} className="rounded-lg border border-line bg-surface-card">
       <button
         type="button"
-        aria-expanded={open}
-        aria-controls={bodyId}
-        onClick={toggle}
-        className={`flex w-full items-center gap-2.5 px-3 py-2.5 text-left transition-colors duration-[120ms] hover:bg-surface-raised ${open ? "rounded-t-lg" : "rounded-lg"}`}
+        aria-expanded={onActivate ? undefined : open}
+        aria-haspopup={onActivate ? "dialog" : undefined}
+        aria-controls={onActivate ? undefined : bodyId}
+        onClick={onActivate ?? toggle}
+        className={`flex w-full cursor-pointer items-center gap-2.5 px-3 py-2.5 text-left transition-colors duration-[120ms] hover:bg-surface-raised ${open ? "rounded-t-lg" : "rounded-lg"}`}
       >
         <span className="flex w-4 shrink-0 justify-center text-text-tertiary">
           {lead ?? (icon && <Icon name={icon} size={16} />)}
@@ -94,9 +101,11 @@ export function Disclosure({
           className={`shrink-0 text-text-muted transition-transform duration-[120ms] motion-reduce:transition-none ${open ? "rotate-90" : ""}`}
         />
       </button>
-      <div id={bodyId} hidden={!open} className="flex flex-col gap-2 rounded-b-lg bg-surface-sunk px-3 pt-2 pb-3">
-        {open && children}
-      </div>
+      {!onActivate && (
+        <div id={bodyId} hidden={!open} className="flex flex-col gap-2 rounded-b-lg bg-surface-sunk px-3 pt-2 pb-3">
+          {open && children}
+        </div>
+      )}
     </section>
   );
 }

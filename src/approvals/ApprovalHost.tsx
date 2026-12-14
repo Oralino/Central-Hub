@@ -10,7 +10,16 @@ import { ApprovalDialog } from "./ApprovalDialog";
 import { shortAction } from "./describe";
 import { answer, setChatInView, useApprovals } from "./store";
 
-export function ApprovalHost({ chatInView, jobs }: { chatInView: string | null; jobs: Job[] }) {
+export function ApprovalHost({
+  chatInView,
+  newChatShowing,
+  jobs,
+}: {
+  chatInView: string | null;
+  /** The new-chat screen is on view, so a question from a chat with no id yet has a card to sit in. */
+  newChatShowing: boolean;
+  jobs: Job[];
+}) {
   const { pending } = useApprovals();
   const [reviewing, setReviewing] = useState<string | null>(null);
   const titles = useChatTitles(pending);
@@ -22,8 +31,21 @@ export function ApprovalHost({ chatInView, jobs }: { chatInView: string | null; 
     ((chatInView !== null && r.source.chatId === chatInView) ||
       // Dev mocks shown with no chat open stand for the chat in view.
       (r.id.startsWith("mock-") && r.source.chatId === null));
-  const modal = pending.find((r) => r.id === reviewing) ?? pending.find(inView) ?? null;
-  const rest = pending.filter((r) => r !== modal);
+  // A request of the chat in view is a card in that chat (questions T-089, permissions T-089), not a dialog or this card.
+  // `chatId` null is a chat with no id yet: only the new-chat screen shows its card. Matching null to
+  // "no chat open" would hide the question everywhere once the owner left the chat view.
+  // Permission requests of the chat in view are cards in that chat too (T-089), not a pop-up.
+  const inChat = (r: ApprovalRequest) =>
+    r.source.kind === "chat" &&
+    (r.source.chatId === null
+      ? r.kind === "question" && newChatShowing
+      : chatInView !== null && r.source.chatId === chatInView);
+  const waiting = pending.filter((r) => !inChat(r));
+  const modal =
+    waiting.find((r) => r.id === reviewing && r.kind !== "question") ??
+    waiting.find((r) => inView(r) && r.kind !== "question") ??
+    null;
+  const rest = waiting.filter((r) => r !== modal);
 
   const jobOf = (r: ApprovalRequest) =>
     r.source.kind === "job" ? jobs.find((j) => j.id === (r.source as { jobId: string }).jobId) : undefined;
@@ -68,7 +90,15 @@ export function ApprovalHost({ chatInView, jobs }: { chatInView: string | null; 
       </div>
       <div className="flex min-w-0 items-center gap-2 text-text">
         <Icon
-          name={first.kind === "command" ? "terminal" : first.kind === "file" ? "file" : "tool"}
+          name={
+            first.kind === "command"
+              ? "terminal"
+              : first.kind === "file"
+                ? "file"
+                : first.kind === "question"
+                  ? "chat"
+                  : "tool"
+          }
           size={13}
           className="shrink-0"
         />
@@ -79,13 +109,21 @@ export function ApprovalHost({ chatInView, jobs }: { chatInView: string | null; 
       <div className="flex items-center justify-end gap-2">
         {rest.length > 1 && <span className="mr-auto text-[11px] text-text-muted">{`+${rest.length - 1} more`}</span>}
         <Button size="sm" icon="x" onClick={() => void answer(first, { kind: "deny", reason: null }).catch(() => {})}>
-          Deny
+          {first.kind === "question" ? "Skip" : "Deny"}
         </Button>
-        <Button size="sm" variant="primary" icon="eye" onClick={() => setReviewing(first.id)}>
-          Review
-        </Button>
+        {first.kind !== "question" && (
+          <Button size="sm" variant="primary" icon="eye" onClick={() => setReviewing(first.id)}>
+            Review
+          </Button>
+        )}
       </div>
-      <p className="m-0 text-[11px] text-text-muted">Review opens the full request. Allow is only offered there.</p>
+      <p className="m-0 text-[11px] text-text-muted">
+        {first.kind === "question"
+          ? first.source.kind === "job"
+            ? "A build job asked this. Skip tells it you didn't answer."
+            : "Open that chat to answer. Skip tells the agent you didn't."
+          : "Review opens the full request. Allow is only offered there."}
+      </p>
     </aside>
   );
 }

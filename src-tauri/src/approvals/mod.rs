@@ -26,6 +26,9 @@ pub const DEFAULT_TIMEOUT_MINUTES: u64 = 10;
 pub const PLAN_TIMEOUT_MINUTES: u64 = 30;
 /// Claude Code's plan approval request.
 const PLAN_TOOL: &str = "ExitPlanMode";
+/// Claude Code's question to the owner (T-089). Only asked in Ask and Plan mode, where the
+/// run has the hub's permission prompt tool; the answer goes back inside the tool input.
+const QUESTION_TOOL: &str = "AskUserQuestion";
 /// Longest deny reason passed on to the agent.
 const MAX_REASON: usize = 2000;
 
@@ -71,6 +74,8 @@ pub enum RequestKind {
     Command,
     File,
     Plan,
+    /// `AskUserQuestion` (T-089): answered with a card in the chat, not the approval dialog.
+    Question,
     Other,
 }
 
@@ -107,6 +112,11 @@ pub enum Answer {
     AllowAlways,
     /// Approve a plan and let the rest of the run edit files without asking.
     ApprovePlanAcceptEdits,
+    /// The owner's choices for an `AskUserQuestion` (T-089): question text -> the chosen option
+    /// label (several joined with ", ") or the owner's own words.
+    Question {
+        answers: std::collections::BTreeMap<String, String>,
+    },
     Deny {
         #[serde(default)]
         reason: Option<String>,
@@ -247,6 +257,10 @@ struct Session {
     token: String,
     /// Set by "Approve, accept edits" on a plan: later file edits pass without asking.
     accept_edits: bool,
+    /// A run in a mode that never asks the owner (Accept edits, Full access): the permission prompt
+    /// tool is armed only so the agent can ask a question, so every other request is refused,
+    /// as a headless run with no prompt tool would.
+    questions_only: bool,
     waiting: Arc<AtomicUsize>,
 }
 
@@ -312,10 +326,18 @@ impl Broker {
                 cwd,
                 token: token.clone(),
                 accept_edits: false,
+                questions_only: false,
                 waiting: Arc::clone(&waiting),
             },
         );
         Ok(OpenedSession { id, token, waiting })
+    }
+
+    /// Marks a run as questions-only (see `Session::questions_only`).
+    pub(crate) fn set_questions_only(&self, session: &str) {
+        if let Some(s) = self.lock().sessions.get_mut(session) {
+            s.questions_only = true;
+        }
     }
 
     /// The open run a bearer token belongs to. Compared in constant time per run.
@@ -386,6 +408,13 @@ impl Broker {
                 s.accept_edits,
             );
             let plan = tool_name == PLAN_TOOL;
+            let question = tool_name == QUESTION_TOOL;
+            if s.questions_only && !question {
+                return Waiter::ready(Decision::Deny {
+                    message: "This chat's permission mode doesn't allow that, so it was not run."
+                        .into(),
+                });
+            }
             let (kind, target, rule) = rule_for(tool_name, &input, &cwd);
             let scope = source.scope(session);
             // Only edits inside the work folder: a path outside it, with `..` or on another
@@ -408,7 +437,12 @@ impl Broker {
                 });
             }
             let timeouts = (self.inner.timeouts)();
-            let timeout = if plan { timeouts.plan } else { timeouts.normal };
+            // People think about a question as long as about a plan.
+            let timeout = if plan || question {
+                timeouts.plan
+            } else {
+                timeouts.normal
+            };
             let now = now_ms();
             st.next += 1;
             let request = ApprovalRequest {
@@ -459,6 +493,20 @@ impl Broker {
                 .position(|p| p.request.id == id)
                 .ok_or("This request was already answered or has ended.")?;
             let p = &st.pending[pos];
+            // A question is answered with its card only: allowing it as it stands would hand
+            // the agent no answer, and a card's answer fits no other request.
+            let is_question = p.request.kind == RequestKind::Question;
+            match &answer {
+                Answer::Question { .. } if !is_question => {
+                    return Err("Only a question can be answered with choices.".into());
+                }
+                Answer::AllowOnce | Answer::AllowAlways | Answer::ApprovePlanAcceptEdits
+                    if is_question =>
+                {
+                    return Err("A question needs an answer or Skip.".into());
+                }
+                _ => {}
+            }
             let save = match &answer {
                 Answer::AllowAlways => Some(p.rule.clone().ok_or_else(|| {
                     p.request
@@ -473,11 +521,23 @@ impl Broker {
             };
             let p = st.pending.remove(pos);
             let (decision, outcome) = match &answer {
+                Answer::Deny { reason } if is_question => (
+                    Decision::Deny {
+                        message: skip_message(reason.as_deref()),
+                    },
+                    Outcome::Denied,
+                ),
                 Answer::Deny { reason } => (
                     Decision::Deny {
                         message: deny_message(p.plan, reason.as_deref()),
                     },
                     Outcome::Denied,
+                ),
+                Answer::Question { answers } => (
+                    Decision::Allow {
+                        updated_input: with_answers(&p.request.input, answers),
+                    },
+                    Outcome::Allowed,
                 ),
                 _ => (
                     Decision::Allow {
@@ -638,7 +698,11 @@ impl Broker {
                 .expires_at_ms
                 .map(|e| e.saturating_sub(p.request.created_at_ms).div_ceil(60_000))
                 .unwrap_or(0);
-            let message = if plan {
+            let message = if p.request.kind == RequestKind::Question {
+                "The owner hasn't answered your question yet, so it timed out. Continue with \
+                 your best judgement and say what you assumed."
+                    .to_string()
+            } else if plan {
                 "The owner hasn't answered the plan yet, so the request timed out. Keep planning: \
                  refine the plan if useful and ask for approval again later."
                     .to_string()
@@ -770,6 +834,34 @@ fn deny_message(plan: bool, reason: Option<&str>) -> String {
     }
 }
 
+/// What the agent hears when the owner skips its question.
+fn skip_message(reason: Option<&str>) -> String {
+    let note = reason
+        .map(str::trim)
+        .filter(|r| !r.is_empty())
+        .map(|r| {
+            format!(
+                " Their note: {}",
+                r.chars().take(MAX_REASON).collect::<String>()
+            )
+        })
+        .unwrap_or_default();
+    format!(
+        "The owner skipped your question without answering.{note} Continue with your best \
+         judgement and say what you assumed."
+    )
+}
+
+/// The question tool's input with the owner's `answers` added, the shape Claude Code reads
+/// (checked against the real CLI, T-089): `answers` maps each question's text to the answer.
+fn with_answers(input: &Value, answers: &std::collections::BTreeMap<String, String>) -> Value {
+    let mut out = input.clone();
+    if let Some(obj) = out.as_object_mut() {
+        obj.insert("answers".into(), json!(answers));
+    }
+    out
+}
+
 /// Tools that only change files; an approved plan with accept edits lets these through.
 fn is_edit_tool(tool: &str) -> bool {
     matches!(tool, "Edit" | "Write" | "MultiEdit" | "NotebookEdit")
@@ -783,6 +875,13 @@ fn rule_for(tool: &str, input: &Value, cwd: &Path) -> (RequestKind, String, Resu
             RequestKind::Plan,
             String::new(),
             Err("A plan is approved one at a time.".into()),
+        );
+    }
+    if tool == QUESTION_TOOL {
+        return (
+            RequestKind::Question,
+            String::new(),
+            Err("A question is answered once.".into()),
         );
     }
     if let Some(cmd) = input.get("command").and_then(Value::as_str) {
