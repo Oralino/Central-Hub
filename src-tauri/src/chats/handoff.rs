@@ -1533,7 +1533,7 @@ fn run_chat_model_writer(
             };
             let task = process::start(cmd, parse, limits)
                 .map_err(|e| format!("Couldn't start Claude Code: {e}."))?;
-            // On the saved key the summary is API spend too (T-085), so it is recorded.
+            // On the saved key the summary is API spend too (T-073), so it is recorded.
             let meter = match ctx.active_source.as_deref() {
                 Some("anthropic") => crate::usage::RunMeter::new(
                     "claudeCode",
@@ -1594,7 +1594,7 @@ fn drain_task_text(task: crate::providers::RunningTask) -> Result<String, String
     drain_task_text_and_usage(task, |_| {}).map(|(t, _)| t)
 }
 
-/// Like `drain_task_text`, recording the writer's usage in the ledger through `meter` (T-085).
+/// Like `drain_task_text`, recording the writer's usage in the ledger through `meter` (T-073).
 fn drain_metered(
     app: &AppHandle,
     task: crate::providers::RunningTask,

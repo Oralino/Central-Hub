@@ -1,4 +1,4 @@
-# T-085: Count real API spend everywhere and enforce the cost limit per job and per chat
+# T-073: Count real API spend everywhere and enforce the cost limit per job and per chat
 
 - **Type:** bug
 - **Status:** in progress

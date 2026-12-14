@@ -310,7 +310,7 @@ export const sendChatMessage = (tool: ChatTool, id: string, prompt: string, mode
     { kind: "tool_use", tool: "Bash", detail: "npm run typecheck" },
     ...(mode === "ask" ? [{ kind: "refused", tool: "Bash", detail: "npm run typecheck" } as ProviderEvent] : []),
     { kind: "usage", input_tokens: 1200, output_tokens: 340, cache_read_tokens: 9000 },
-    // A prompt with "cost limit" shows the chat's API cost limit stopping a reply (T-085).
+    // A prompt with "cost limit" shows the chat's API cost limit stopping a reply (T-073).
     ...(prompt.toLowerCase().includes("cost limit")
       ? [
           {

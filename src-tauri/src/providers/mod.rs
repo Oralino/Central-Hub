@@ -114,20 +114,20 @@ pub enum ProviderEvent {
         detail: String,
     },
     Usage(Usage),
-    /// Who pays for the run, as the tool itself reports it (T-085): Claude Code's
+    /// Who pays for the run, as the tool itself reports it (T-073): Claude Code's
     /// `apiKeySource`. `api_key` is true when an API key, billed per token, signs the run;
     /// false for the owner's subscription sign-in.
     Billing {
         api_key: bool,
     },
-    /// The run's USD spend as the tool reports it (T-085): Claude Code's `total_cost_usd`, a
+    /// The run's USD spend as the tool reports it (T-073): Claude Code's `total_cost_usd`, a
     /// running total for this process. `session_total` is true when it also counts the
     /// resumed session's earlier spend (Claude Code 2.1.277 and later).
     Cost {
         total_usd: f64,
         session_total: bool,
     },
-    /// A line for the owner beside the reply, such as a cost limit warning (T-085).
+    /// A line for the owner beside the reply, such as a cost limit warning (T-073).
     Notice {
         text: String,
     },

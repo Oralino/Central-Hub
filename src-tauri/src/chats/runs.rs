@@ -506,7 +506,7 @@ fn cli_start(
 }
 
 /// Real API spend in a chat stops at Settings > Job limits' cost limit, counted per chat
-/// (T-034, T-085): Claude Code gets what is left of it for the conversation `chat_id` belongs
+/// (T-034, T-073): Claude Code gets what is left of it for the conversation `chat_id` belongs
 /// to (empty for a new one) as its own budget, and the hub's meter stops the reply at the cap
 /// as well. Claude Code counts only the run's own spend against it, not a resumed session's.
 fn add_budget(app: &AppHandle, cmd: &mut CliCommand, tool: Tool, chat_id: &str) {
@@ -646,7 +646,7 @@ fn launch_with_reservation(
             })
             .flatten()
         });
-    // Who pays for this reply, for its usage meter and the chat's cost limit (T-085).
+    // Who pays for this reply, for its usage meter and the chat's cost limit (T-073).
     let source = if let Some(h) = &hub {
         Some(h.source.clone())
     } else if let Some(b) = &backend {
@@ -1011,7 +1011,7 @@ fn maybe_enqueue_handoff(app: &AppHandle, tool: Tool, chat_id: &str) {
     }
 }
 
-/// The usage meter for one chat reply (T-035, T-085). `source` is the chat's Local · API
+/// The usage meter for one chat reply (T-035, T-073). `source` is the chat's Local · API
 /// source when it has one. Claude Code on the owner's sign-in or the saved Anthropic key lets
 /// Claude Code's own report settle who pays, so a key in Windows' environment is billed.
 fn chat_meter(tool: Tool, source: Option<&str>, model: String) -> crate::usage::RunMeter {
@@ -1032,7 +1032,7 @@ fn chat_meter(tool: Tool, source: Option<&str>, model: String) -> crate::usage::
 }
 
 /// Every session id of the conversation `chat_id` belongs to (its segments across model
-/// switches), so the cost limit counts the whole chat (T-085); just `chat_id` outside a thread.
+/// switches), so the cost limit counts the whole chat (T-073); just `chat_id` outside a thread.
 fn cost_cap_ids(app: &AppHandle, tool: Tool, chat_id: &str) -> Vec<String> {
     if chat_id.is_empty() {
         return Vec::new();
@@ -1051,7 +1051,7 @@ fn cost_cap_ids(app: &AppHandle, tool: Tool, chat_id: &str) -> Vec<String> {
     ids
 }
 
-/// Acts on where a reply stands against the chat's cost limit (T-085): one notice at 80%, and
+/// Acts on where a reply stands against the chat's cost limit (T-073): one notice at 80%, and
 /// at the cap a notice and a stop of the run and everything it started.
 fn enforce_chat_limit(
     app: &AppHandle,

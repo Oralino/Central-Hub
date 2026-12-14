@@ -303,7 +303,7 @@ pub struct Parser {
     cache_done: u64,
     cache_write_done: u64,
     /// The `system/init` line said this Claude Code's `total_cost_usd` counts a resumed
-    /// session's earlier spend too (2.1.277 and later, T-085).
+    /// session's earlier spend too (2.1.277 and later, T-073).
     session_cost: bool,
     /// The usage of the earlier `result` lines of this process. An interactive run (stream-json
     /// input) ends each turn with a result that counts only that turn, while every Usage event
@@ -465,7 +465,7 @@ impl Parser {
     }
 }
 
-/// True when an `apiKeySource` means a per-token API key pays (T-085). `none` and
+/// True when an `apiKeySource` means a per-token API key pays (T-073). `none` and
 /// `claude.ai` are the owner's subscription sign-in; every other source (`ANTHROPIC_API_KEY`,
 /// `apiKeyHelper`, a Console login's managed key, ...) is a key billed per token.
 fn api_key_billed(source: &str) -> bool {

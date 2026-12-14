@@ -48,7 +48,7 @@ pub struct WorkerContext {
     /// Per-worker cancellation token linked to the parent job's cancellation token.
     pub cancel: CancelToken,
     /// What the job has spent through API keys when this worker starts, so a Claude Code
-    /// worker gets only the rest of the cost limit as its own budget (T-085).
+    /// worker gets only the rest of the cost limit as its own budget (T-073).
     pub job_api_cost_usd: f64,
 }
 
@@ -635,7 +635,7 @@ impl OrchestratorState {
         }
     }
 
-    /// Feeds one orchestrator event to its run's `meter` (T-085), adds what it counted to the
+    /// Feeds one orchestrator event to its run's `meter` (T-073), adds what it counted to the
     /// job's totals and records it through the usage hook. Called by the drivers for every
     /// event of the orchestrator's run, and with `None` once its stream ends.
     pub fn observe_orchestrator(

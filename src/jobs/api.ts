@@ -56,7 +56,7 @@ export interface Task {
   reviewNote: string | null;
   mergedCommit: string | null;
   usage: JobUsage;
-  /** USD this task cost through API keys (T-085). */
+  /** USD this task cost through API keys (T-073). */
   apiCostUsd?: number;
   createdAt: string | number;
   updatedAt: string | number;
@@ -85,7 +85,7 @@ export interface Job {
   tasks: Task[];
   agents: AgentState[];
   totalUsage: JobUsage;
-  /** USD the job spent through API keys, live (T-085). */
+  /** USD the job spent through API keys, live (T-073). */
   apiCostUsd?: number;
   summary: string | null;
   error: string | null;
@@ -188,7 +188,7 @@ export function describeProviderEvent(ev: ProviderEvent): { text: string; error?
   }
 }
 
-/** The job's API-key spend: the live figure the hub keeps (T-085), else what usage carried. */
+/** The job's API-key spend: the live figure the hub keeps (T-073), else what usage carried. */
 export function jobCostUsd(job: Job): number {
   return job.apiCostUsd ?? normalizeUsage(job.totalUsage).apiCostUsd;
 }

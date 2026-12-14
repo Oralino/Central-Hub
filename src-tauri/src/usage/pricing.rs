@@ -4,7 +4,7 @@
 use super::model::BillingKind;
 use crate::providers::Usage;
 
-/// How a roster provider or chat source is paid for, as a run's first guess (T-085: the
+/// How a roster provider or chat source is paid for, as a run's first guess (T-073: the
 /// run's meter may correct it). Only `ApiBilled` usage ever carries a USD cost: Claude Code
 /// runs on the owner's plan, Antigravity and FreeLLMAPI on free quotas, and Ollama and
 /// Strata locally.
@@ -88,7 +88,7 @@ fn is_openai_model(m: &str) -> bool {
 /// Estimated USD cost of `usage` on `model` when billed through an API key. Anthropic's
 /// `input_tokens` leave cache reads out and count cache writes (which get their premium
 /// here); OpenAI's include the cached tokens, which are billed at the cached rate instead.
-/// Used for every API-billed run whose tool doesn't report its own cost (T-085).
+/// Used for every API-billed run whose tool doesn't report its own cost (T-073).
 pub fn api_cost_usd(model: &str, usage: Usage) -> f64 {
     let m = model.trim().to_ascii_lowercase();
     let per = |tokens: u64, rate: f64| tokens as f64 / 1_000_000.0 * rate;

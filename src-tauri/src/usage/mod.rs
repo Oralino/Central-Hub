@@ -133,7 +133,7 @@ impl UsageState {
     }
 
     /// USD a chat has spent through API keys so far, over all its `chat_ids` (the sessions of
-    /// one conversation across model switches, T-085).
+    /// one conversation across model switches, T-073).
     pub fn chat_api_cost(&self, chat_ids: &[String]) -> Result<f64, String> {
         let ledger = self.ledger.lock().unwrap_or_else(|e| e.into_inner());
         chat_ids
@@ -251,7 +251,7 @@ pub fn record_job_usage(
 }
 
 /// Records one step of a chat reply, tagged with `chat_id`, and checks the chat's API spend
-/// against the cost limit (T-085): the same cap as a job, counted over `cap_ids`, every
+/// against the cost limit (T-073): the same cap as a job, counted over `cap_ids`, every
 /// session of the conversation. Plan, quota and local usage cost nothing, so only API-key
 /// replies are checked. Fails closed like `record_job_usage`.
 pub fn record_chat_usage(

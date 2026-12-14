@@ -1,4 +1,4 @@
-//! One meter per agent run (T-085): turns the run's `ProviderEvent`s into what the usage
+//! One meter per agent run (T-073): turns the run's `ProviderEvent`s into what the usage
 //! ledger records and what a cost limit checks. Every run goes through one: chat replies,
 //! build-job workers and the job orchestrator.
 //!
@@ -25,7 +25,7 @@ pub enum SessionBaseline {
     Fresh,
     /// The session's last reported total, as the ledger kept it.
     Known(f64),
-    /// A resumed session the hub never saw a total for (started before T-085 or outside the
+    /// A resumed session the hub never saw a total for (started before T-073 or outside the
     /// hub): its reported total can't be split, so the run's estimate is used instead.
     Unknown,
 }

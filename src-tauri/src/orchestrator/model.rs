@@ -119,7 +119,7 @@ pub struct Task {
     pub review_note: Option<String>,
     pub merged_commit: Option<String>,
     pub usage: Usage,
-    /// USD this task cost through API keys (T-085); 0 on a plan, quota or local model.
+    /// USD this task cost through API keys (T-073); 0 on a plan, quota or local model.
     #[serde(default)]
     pub api_cost_usd: f64,
     pub created_at: u64,
