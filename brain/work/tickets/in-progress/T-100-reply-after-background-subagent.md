@@ -30,7 +30,7 @@ Also: a foreground subagent that the CLI moved to the background showed "Finishe
 - `src-tauri/src/providers/claude_cli.rs`: `background_subagents` marks moved subagents as background; one test.
 - `src/chats/liveRuns.ts`: `rememberEnded`, `TURN_START`, follow-up runs, `detachOldRuns` clears ended runs.
 - `src/chats/devMock.ts`: a prompt with "follow-up" plays the whole case.
-- Branch: `claude/project-thread-5z0u45`.
+- Branch: `claude/project-thread-5z0u45`, [PR #88](https://github.com/Oralino/Central-Hub/pull/88).
 
 ## Verification
 - Dev mock in the browser, prompt "audit the handlers with a follow-up subagent": before the fix the answer never appears; after it, it streams in with the working line and is kept after the history reload.
