@@ -1,8 +1,8 @@
 # T-099: A blocked task no longer lets the job finish
 
 - **Type:** bug
-- **Status:** in progress
-- **Opened:** 2026-12-14 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-14 · **Closed:** 2026-12-14
 - **GitHub Issue:** -
 
 ## Summary
@@ -36,6 +36,8 @@ Branch `feat/T-097-blocked-task-resume`, on top of T-094.
 - `fix: block, resume and name permission refusals for stalled tasks (T-099)`: backend (`blocked.rs`, `engine.rs`, `launchers.rs`, `notify/`), shared `src/jobs/BlockedActions.tsx` used in Needs you and the task board, dev mock job `job-048`, ARCHITECTURE.md note.
 - `fix: never end a job over a running worker; record cancelled tasks as Cancelled (T-099)`.
 - `NeedsYouItem.blockKind` added so the UI offers the right actions.
+
+Merged in PR #90.
 
 ## Verification
 - New tests cover the job reproduction (permission block, job Blocked, finish refused both ways, Cancel), the driver, `complete_after_review`, saved blocked jobs, retry, allow-and-retry, dismiss, Ask / Full access / unknown modes, the reason text and the launcher one-shot flag.
