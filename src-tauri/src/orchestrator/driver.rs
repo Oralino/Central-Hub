@@ -16,7 +16,7 @@ use super::hub_mcp::HubMcpServer;
 use super::model::{JobStatus, TaskStatus, WorkerSpec};
 use super::tools::{FinishJobInput, execute_hub_tool, hub_tool_definitions};
 
-pub const ORCHESTRATOR_ALLOWED_TOOLS: &str = "mcp__central-hub__assign_task,mcp__central-hub__wait_for_task,mcp__central-hub__task_status,mcp__central-hub__review_result,mcp__central-hub__merge_task,mcp__central-hub__finish_job,Read,Glob,Grep";
+pub const ORCHESTRATOR_ALLOWED_TOOLS: &str = "mcp__central-hub__assign_task,mcp__central-hub__wait_for_task,mcp__central-hub__task_status,mcp__central-hub__review_result,mcp__central-hub__merge_task,mcp__central-hub__report_blocked,mcp__central-hub__finish_job,Read,Glob,Grep";
 pub const ORCHESTRATOR_DISALLOWED_TOOLS: &str = "Edit,Write,NotebookEdit,Bash";
 
 /// Inputs handed to `OrchestratorLauncher::build` when a job starts.
@@ -559,14 +559,14 @@ fn finalize_if_open(
 }
 
 fn build_raw_model_prompts(ctx: &OrchestratorContext) -> (String, String) {
-    let system = "You are the Central Hub build-job orchestrator. Coordinate work by delegating tasks to the roster workers in isolated git worktrees using the hub tools (`assign_task`, `wait_for_task`, `task_status`, `review_result`, `merge_task`, `finish_job`). Never assume work is done without waiting for and reviewing each task. Always call `merge_task` for approved tasks and finish by calling `finish_job`.".to_string();
+    let system = "You are the Central Hub build-job orchestrator. Coordinate work by delegating tasks to the roster workers in isolated git worktrees using the hub tools (`assign_task`, `wait_for_task`, `task_status`, `review_result`, `merge_task`, `report_blocked`, `finish_job`). Never assume work is done without waiting for and reviewing each task. Always call `merge_task` for approved tasks and finish by calling `finish_job`. If a task fails in a way you cannot get past, call `report_blocked` with the task id and a short reason instead of retrying it again and again.".to_string();
     let user = build_job_brief(ctx, false);
     (system, user)
 }
 
 fn build_claude_cli_prompt(ctx: &OrchestratorContext) -> String {
     let mut out = String::from(
-        "You are the Central Hub build-job orchestrator. Do not edit files directly; delegate all implementation work to the worker roster via the `central-hub` MCP tools (`mcp__central-hub__assign_task`, `mcp__central-hub__wait_for_task`, `mcp__central-hub__task_status`, `mcp__central-hub__review_result`, `mcp__central-hub__merge_task`, `mcp__central-hub__finish_job`). You may use `Read`, `Glob`, and `Grep` to inspect the repository before delegating or reviewing.\n\n",
+        "You are the Central Hub build-job orchestrator. Do not edit files directly; delegate all implementation work to the worker roster via the `central-hub` MCP tools (`mcp__central-hub__assign_task`, `mcp__central-hub__wait_for_task`, `mcp__central-hub__task_status`, `mcp__central-hub__review_result`, `mcp__central-hub__merge_task`, `mcp__central-hub__report_blocked`, `mcp__central-hub__finish_job`). You may use `Read`, `Glob`, and `Grep` to inspect the repository before delegating or reviewing.\n\n",
     );
     out.push_str(&build_job_brief(ctx, true));
     out
@@ -574,7 +574,7 @@ fn build_claude_cli_prompt(ctx: &OrchestratorContext) -> String {
 
 fn build_agy_cli_prompt(ctx: &OrchestratorContext) -> String {
     let mut out = format!(
-        "You are the Central Hub build-job orchestrator. Do not edit, write, or run shell commands against repository files directly; inspect the repository at `{}` read-only and delegate all implementation work to the worker roster via the `central-hub` MCP tools (`assign_task`, `wait_for_task`, `task_status`, `review_result`, `merge_task`, `finish_job`).\n\n",
+        "You are the Central Hub build-job orchestrator. Do not edit, write, or run shell commands against repository files directly; inspect the repository at `{}` read-only and delegate all implementation work to the worker roster via the `central-hub` MCP tools (`assign_task`, `wait_for_task`, `task_status`, `review_result`, `merge_task`, `report_blocked`, `finish_job`).\n\n",
         ctx.repo_path.display()
     );
     out.push_str(&build_job_brief(ctx, false));
@@ -602,7 +602,7 @@ fn build_job_brief(ctx: &OrchestratorContext, mcp_prefixed: bool) -> String {
     };
     let _ = write!(
         out,
-        "\nWorkflow:\n1. Call `{prefix}assign_task` to delegate focused tasks to workers.\n2. Call `{prefix}wait_for_task` on each assigned task id until it finishes.\n3. Call `{prefix}review_result` to inspect the worker's summary and diff.\n4. Call `{prefix}merge_task` to merge approved tasks into `{}`.\n5. Call `{prefix}finish_job` with a concise final summary.",
+        "\nWorkflow:\n1. Call `{prefix}assign_task` to delegate focused tasks to workers.\n2. Call `{prefix}wait_for_task` on each assigned task id until it finishes.\n3. Call `{prefix}review_result` to inspect the worker's summary and diff.\n4. Call `{prefix}merge_task` to merge approved tasks into `{}`.\n5. Call `{prefix}finish_job` with a concise final summary.\nIf a task fails in a way you cannot get past, call `{prefix}report_blocked` with the task id and a short reason for the owner instead of retrying it again and again.",
         ctx.job_branch
     );
     out

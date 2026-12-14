@@ -3,6 +3,8 @@
 import type {
   ArchiveResult,
   ArchivedChats,
+  BranchInfo,
+  BranchList,
   ChatChanges,
   ChatHit,
   ChatSearch,
@@ -24,6 +26,7 @@ import type {
   ProviderEvent,
   SwitchCarry,
   SwitchChatResult,
+  SwitchResult,
   SwitchTarget,
   Transcript,
 } from "./api";
@@ -820,6 +823,43 @@ export const onChatsChanged = (handler: () => void) => {
   return Promise.resolve(() => void mockListeners.delete(handler));
 };
 export const pickFolder = () => pause<string | null>("C:\\Code\\new-project");
+
+/** One mock repository for the branch picker (T-096): the state lives here so a switch sticks. */
+const mockRepo = {
+  current: "fix/T-095-wrap-long-message-lines",
+  dirty: ["M src/components/ChatView.tsx", "M src/styles.css", "?? brain/work/tickets/T-096.md"],
+  branches: [
+    { name: "fix/T-095-wrap-long-message-lines", relation: "ahead", ahead: 2, lockedBy: null },
+    { name: "main", relation: "base", ahead: 0, lockedBy: null },
+    { name: "feat/T-089-part-5-charts", relation: "merged", ahead: 0, lockedBy: null },
+    { name: "feat/T-096-branch-picker", relation: "ahead", ahead: 1, lockedBy: null },
+    { name: "hub/job-142", relation: "ahead", ahead: 6, lockedBy: "job-142" },
+  ] as Omit<BranchInfo, "current">[],
+};
+const mockBranchList = (folder: string): BranchList =>
+  folder.toLowerCase().includes("notes")
+    ? { isRepo: false, current: null, base: null, branches: [], dirtyCount: 0, dirtyFiles: [] }
+    : {
+        isRepo: true,
+        current: mockRepo.current,
+        base: "main",
+        branches: mockRepo.branches.map((b) => ({ ...b, current: b.name === mockRepo.current })),
+        dirtyCount: mockRepo.dirty.length,
+        dirtyFiles: mockRepo.dirty.slice(0, 8),
+      };
+export const listBranches = (folder: string) => pause(mockBranchList(folder));
+export const switchBranch = (folder: string, branch: string, stash: boolean): Promise<SwitchResult> => {
+  const stashed = stash && mockRepo.dirty.length > 0;
+  if (stashed) mockRepo.dirty = [];
+  mockRepo.current = branch;
+  return pause({ list: mockBranchList(folder), stashed });
+};
+export const createBranch = (folder: string, name: string): Promise<BranchList> => {
+  if (mockRepo.branches.some((b) => b.name === name)) return Promise.reject(`A branch named "${name}" already exists.`);
+  mockRepo.branches.unshift({ name, relation: "same", ahead: 0, lockedBy: null });
+  mockRepo.current = name;
+  return pause(mockBranchList(folder));
+};
 
 /** A Claude Code chat sits in a repository, an Antigravity one in a plain folder, a hub chat in a clean repository (T-083). */
 export const getChatEnvironment = (tool: ChatTool, _id: string): Promise<ChatEnvironment> =>

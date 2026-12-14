@@ -95,6 +95,7 @@ Code artifacts (T-064) colour code with six tokens, each at least 4.5:1 on `bg`,
 - Radius: `radius-xs` 3 (bars, meters), `radius-sm` 6 (badges, kbd, menu items), `radius-md` 8 (buttons, inputs), `radius-lg` 12 (cards), `radius-xl` 14 (composer, dialogs).
 - Borders are 1px `line` or `line-strong`. No shadows on cards; only overlays get `shadow-overlay`. Group content with section headers and space, not cards inside cards.
 - Motion: `duration-fast` 120ms for hover and press, `duration-base` 200ms for panels and menus, `duration-chart` 300ms for data. Loops only where something is running (the running dot's glow, striped running segments), off when Windows "animation effects" is off.
+- Easing: `ease-exit` for something going away (gentle start), `ease-spring` for something coming back up with a small overshoot. Used by the changed-files bar and its lip (T-097).
 
 ## Logo and app icon
 The mark is an **orbit**: a core inside a ring, the orchestrator and the work it holds together, with one signal-blue satellite on the ring for the agent that is running. It reads cleanly at 16px. Files in `brand/logo/`. It is proposed to replace the current T-017 app icon once the owner approves; until then the current icon stays. Rules in [brand/BRAND.md](brand/BRAND.md#logo).

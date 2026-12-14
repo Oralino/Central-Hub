@@ -239,6 +239,8 @@
   --duration-fast: 120ms;
   --duration-base: 200ms;
   --duration-chart: 300ms;
+  --ease-exit: cubic-bezier(0.55, 0, 0.75, 0.2);
+  --ease-spring: cubic-bezier(0.34, 1.45, 0.6, 1);
 }
 
 /* Tailwind v4 utilities: bg-surface-card, text-text-muted, border-line, rounded-lg, shadow-overlay, font-mono ... */

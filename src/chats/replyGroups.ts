@@ -1,0 +1,177 @@
+// Groups a chat's messages into blocks for the transcript (T-097): the owner's messages, model
+// switch markers, and one block per reply. A reply is everything between two user messages. Its
+// thoughts and every assistant text but the last fold into one row; the last text is the answer.
+// Pure, so tests can run it without the UI. Two sources feed it: the saved history and the live
+// items of this session (which also carry the "worked" data the history doesn't hold, T-056).
+import type { Message } from "./api";
+import type { LiveItem } from "./liveRuns";
+import { formatElapsed, formatMb } from "../lib/format.ts";
+
+export type FoldStep =
+  { kind: "thought"; text: string; seconds: number | null; live: boolean } | { kind: "update"; text: string };
+
+export interface Worked {
+  seconds: number;
+  summary: string;
+  peakMb?: number;
+}
+
+/** Live items that stay visible in the chat after the answer: refusals, stops and failures. */
+export type ReplyNote = Extract<LiveItem, { kind: "refused" | "stopped" | "failed" | "notice" }>;
+
+export type Block =
+  | { kind: "user"; key: string; text: string }
+  | { kind: "switch"; key: string; message: Message }
+  | {
+      kind: "reply";
+      key: string;
+      /** Thoughts and progress texts, in order: what the fold holds. */
+      steps: FoldStep[];
+      /** The last text of the reply; null while the agent is still working before it. */
+      answer: { text: string; modelLabel?: string; live: boolean } | null;
+      worked: Worked | null;
+      /** The reply is being written right now. */
+      running: boolean;
+      notes: ReplyNote[];
+    };
+
+type Piece =
+  | { kind: "thought"; text: string; seconds: number | null; live: boolean }
+  | { kind: "text"; text: string; modelLabel?: string; live: boolean }
+  | { kind: "tool" };
+
+interface Turn {
+  pieces: Piece[];
+  worked: Worked | null;
+  notes: ReplyNote[];
+  /** Whether any live item (not history) belongs to this turn. */
+  live: boolean;
+}
+
+const emptyTurn = (): Turn => ({ pieces: [], worked: null, notes: [], live: false });
+
+/**
+ * `messages` is the saved history, `items` the live items of this session, `running` whether a
+ * reply is in progress. Live items that start with no user message of their own (the "worked"
+ * item kept after a history reload) join the last reply of the history.
+ */
+export function groupReplies(messages: readonly Message[], items: readonly LiveItem[], running: boolean): Block[] {
+  const blocks: Block[] = [];
+  let turn: Turn | null = null;
+  const flush = (isLast: boolean) => {
+    if (!turn) return;
+    const t = turn;
+    turn = null;
+    if (!t.pieces.length && !t.worked && !t.notes.length && !(isLast && running)) return;
+    blocks.push(replyBlock(`r${blocks.length}`, t, isLast && running));
+  };
+  const cur = () => (turn ??= emptyTurn());
+
+  for (const m of messages) {
+    if (m.role === "user") {
+      flush(false);
+      blocks.push({ kind: "user", key: `u${blocks.length}`, text: m.text });
+    } else if (m.role === "switch") {
+      flush(false);
+      blocks.push({ kind: "switch", key: `s${blocks.length}`, message: m });
+    } else if (m.role === "thinking") {
+      cur().pieces.push({ kind: "thought", text: m.text, seconds: m.thoughtSeconds ?? null, live: false });
+    } else if (m.role === "assistant") {
+      cur().pieces.push({ kind: "text", text: m.text, modelLabel: m.modelLabel, live: false });
+    }
+  }
+
+  for (const it of items) {
+    switch (it.kind) {
+      case "user":
+        flush(false);
+        blocks.push({ kind: "user", key: `u${blocks.length}`, text: it.text });
+        break;
+      case "text": {
+        const t = cur();
+        t.live = true;
+        t.pieces.push({ kind: "text", text: it.text, live: true });
+        break;
+      }
+      case "thinking": {
+        const t = cur();
+        t.live = true;
+        const live = it.endedAt === null;
+        t.pieces.push({
+          kind: "thought",
+          text: it.text,
+          seconds: live ? null : Math.max(1, (it.endedAt! - it.startedAt) / 1000),
+          live,
+        });
+        break;
+      }
+      case "tool":
+        cur().pieces.push({ kind: "tool" });
+        break;
+      case "worked":
+        cur().worked = { seconds: it.seconds, summary: it.summary, peakMb: it.peakMb };
+        break;
+      case "refused":
+      case "stopped":
+      case "failed":
+      case "notice": // a cost limit warning or stop (T-073)
+        cur().notes.push(it);
+        break;
+    }
+  }
+  // A reply that was just sent has no pieces yet: still show its (empty) running fold.
+  if (running && !turn && blocks[blocks.length - 1]?.kind === "user") turn = emptyTurn();
+  flush(true);
+  return blocks;
+}
+
+function replyBlock(key: string, t: Turn, running: boolean): Block {
+  const pieces = t.pieces;
+  // The last piece that is not a tool step decides whether a text is the answer: a text that a
+  // tool step or more thinking followed was a progress message, not the answer. History has no
+  // tool steps, so there the last text is always the answer.
+  let answerAt = -1;
+  for (let i = pieces.length - 1; i >= 0; i--) {
+    if (pieces[i].kind === "text") {
+      answerAt = i;
+      break;
+    }
+  }
+  // While the reply runs, a text followed by something else is still progress.
+  if (running && answerAt !== pieces.length - 1) answerAt = -1;
+  const steps: FoldStep[] = [];
+  let answer: Extract<Block, { kind: "reply" }>["answer"] = null;
+  pieces.forEach((p, i) => {
+    if (p.kind === "thought") steps.push({ kind: "thought", text: p.text, seconds: p.seconds, live: p.live });
+    else if (p.kind === "text") {
+      if (i === answerAt) answer = { text: p.text, modelLabel: p.modelLabel, live: p.live };
+      else steps.push({ kind: "update", text: p.text });
+    }
+  });
+  return { kind: "reply", key, steps, answer, worked: t.worked, running, notes: t.notes };
+}
+
+/** Whether a reply has a fold row at all: something to fold, a worked line, or live work. */
+export function hasFold(b: Extract<Block, { kind: "reply" }>, decided = 0): boolean {
+  return b.steps.length > 0 || b.worked !== null || decided > 0 || (b.running && b.answer === null);
+}
+
+/**
+ * The fold's header, built only from what is known: "Worked for 3m 12s · Thought 11s · Ran 12
+ * commands · 3 updates" for a reply that has its worked data, "Thought 11s · 3 updates" for one
+ * loaded from history.
+ */
+export function foldTitle(b: Extract<Block, { kind: "reply" }>): string {
+  const parts: string[] = [];
+  if (b.worked) parts.push(`Worked for ${formatElapsed(b.worked.seconds)}`);
+  const thoughts = b.steps.filter((s) => s.kind === "thought");
+  if (thoughts.length) {
+    const secs = thoughts.reduce((n, s) => n + (s.kind === "thought" ? (s.seconds ?? 0) : 0), 0);
+    parts.push(secs > 0 ? `Thought ${formatElapsed(secs)}` : "Thought");
+  }
+  if (b.worked?.summary) parts.push(b.worked.summary);
+  const updates = b.steps.filter((s) => s.kind === "update").length;
+  if (updates) parts.push(`${updates} ${updates === 1 ? "update" : "updates"}`);
+  if (b.worked?.peakMb) parts.push(`peak ${formatMb(b.worked.peakMb)} RAM`);
+  return parts.join(" · ");
+}

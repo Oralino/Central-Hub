@@ -4,9 +4,17 @@
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { useToast } from "../ui";
 import { api } from "./client";
-import { describeProviderEvent, formatTimeStamp, providerMeta, type Job, type JobEvent, type JobStatus } from "./api";
+import {
+  describeProviderEvent,
+  formatTimeStamp,
+  providerMeta,
+  type Job,
+  type JobEvent,
+  type JobStatus,
+  type ProviderEvent,
+} from "./api";
 import { isJobActive, isOrchestratorAgent, upsertJob } from "./display";
-import type { LogEntry } from "./LiveLog";
+import type { LogEntry, LogKind } from "./LiveLog";
 import { isEditTool, notifyFilesChanged } from "../artifacts/store";
 
 /** Task worktree by "jobId:taskId", so an agent's edit can reload artifacts open on it. */
@@ -17,63 +25,120 @@ const pendingTaskEdits = new Set<string>();
 
 const MAX_LOG_LINES = 500;
 
+function logKindOf(ev: ProviderEvent): LogKind {
+  switch (ev.kind) {
+    case "tool_use":
+      return "tool";
+    case "text_delta":
+      return "text";
+    case "refused":
+      return "refused";
+    case "failed":
+    case "cancelled":
+      return "failed";
+    case "done":
+      return "done";
+    default:
+      return "info";
+  }
+}
+
 const DEV_MOCK_INITIAL_LOGS: Record<string, LogEntry[]> = {
   "job-042": [
+    // Seeds are tool lines; the entries after them show the other kinds in the Terminals dock (T-094).
+    ...[
+      {
+        id: "seed-1",
+        ts: "14:20:04",
+        agentId: "orchestrator",
+        who: "Assistant",
+        textClass: "text-provider-claude",
+        text: "Created job branch hub/job-042 from HEAD (a84f2c1)",
+      },
+      {
+        id: "seed-2",
+        ts: "14:20:09",
+        agentId: "orchestrator",
+        who: "Assistant",
+        textClass: "text-provider-claude",
+        text: "assign_task t-01 -> Backend #1 (worktree hub/job-042/t-01)",
+      },
+      {
+        id: "seed-3",
+        ts: "14:21:12",
+        agentId: "a5",
+        who: "Local tester",
+        textClass: "text-provider-strata",
+        text: "run_command cargo test oauth_fixture -- 14 passed",
+      },
+      {
+        id: "seed-4",
+        ts: "14:21:40",
+        agentId: "orchestrator",
+        who: "Assistant",
+        textClass: "text-provider-claude",
+        text: "merge_task t-02 (mock OAuth fixture) -> hub/job-042 clean",
+      },
+      {
+        id: "seed-5",
+        ts: "14:22:08",
+        agentId: "a2",
+        who: "UI builder",
+        textClass: "text-provider-antigravity",
+        text: "write_file src/components/TokenExpiryBanner.tsx (+64 -4)",
+      },
+      {
+        id: "seed-6",
+        ts: "14:22:19",
+        agentId: "a1",
+        who: "Backend #1",
+        textClass: "text-provider-claude",
+        text: "run_command cargo test retry_queue -- running 6 tests",
+      },
+      {
+        id: "seed-7",
+        ts: "14:22:31",
+        agentId: "a3",
+        who: "Code reviewer",
+        textClass: "text-provider-claude",
+        text: "read_file src/auth/refresh_lock.rs (lines 1-140)",
+      },
+    ].map((e): LogEntry => ({ ...e, kind: "tool" })),
     {
-      id: "seed-1",
-      ts: "14:20:04",
-      agentId: "orchestrator",
-      who: "Assistant",
-      textClass: "text-provider-claude",
-      text: "Created job branch hub/job-042 from HEAD (a84f2c1)",
-    },
-    {
-      id: "seed-2",
-      ts: "14:20:09",
-      agentId: "orchestrator",
-      who: "Assistant",
-      textClass: "text-provider-claude",
-      text: "assign_task t-01 -> Backend #1 (worktree hub/job-042/t-01)",
-    },
-    {
-      id: "seed-3",
-      ts: "14:21:12",
-      agentId: "a5",
-      who: "Local tester",
-      textClass: "text-provider-strata",
-      text: "run_command cargo test oauth_fixture -- 14 passed",
-    },
-    {
-      id: "seed-4",
-      ts: "14:21:40",
-      agentId: "orchestrator",
-      who: "Assistant",
-      textClass: "text-provider-claude",
-      text: "merge_task t-02 (mock OAuth fixture) -> hub/job-042 clean",
-    },
-    {
-      id: "seed-5",
-      ts: "14:22:08",
-      agentId: "a2",
-      who: "UI builder",
-      textClass: "text-provider-antigravity",
-      text: "write_file src/components/TokenExpiryBanner.tsx (+64 -4)",
-    },
-    {
-      id: "seed-6",
-      ts: "14:22:19",
+      id: "seed-8",
+      kind: "text",
+      ts: "14:22:40",
       agentId: "a1",
       who: "Backend #1",
       textClass: "text-provider-claude",
-      text: "run_command cargo test retry_queue -- running 6 tests",
+      text: "The retry queue needs a cap on attempts. I will add max_attempts and test the cancel path.",
     },
     {
-      id: "seed-7",
-      ts: "14:22:31",
+      id: "seed-9",
+      kind: "refused",
+      ts: "14:22:51",
+      agentId: "a1",
+      who: "Backend #1",
+      textClass: "text-danger",
+      text: "refused Bash rm -rf target (outside the allowed commands)",
+    },
+    {
+      id: "seed-10",
+      kind: "tool",
+      ts: "14:23:02",
       agentId: "a3",
       who: "Code reviewer",
       textClass: "text-provider-claude",
-      text: "read_file src/auth/refresh_lock.rs (lines 1-140)",
+      text: "read_file src/auth/retry_queue.rs (lines 1-90)",
+    },
+    {
+      id: "seed-11",
+      kind: "done",
+      ts: "14:23:10",
+      agentId: "a5",
+      who: "Local tester",
+      textClass: "text-provider-strata",
+      text: "finished",
     },
   ],
 };
@@ -199,6 +264,7 @@ export function useJobFeed(): JobFeed {
                         jobBranch: event.jobBranch,
                         summary: event.summary,
                         error: event.error,
+                        blocked: event.blocked ?? null,
                       }
                     : j,
                 ),
@@ -267,6 +333,7 @@ export function useJobFeed(): JobFeed {
               who: meta.who,
               textClass: line.error ? "text-danger" : meta.textClass,
               text: line.text,
+              kind: logKindOf(event.event),
             },
             line.stream,
           );
@@ -293,6 +360,14 @@ export function useJobFeed(): JobFeed {
             textClass: "text-warning",
             text: `${event.reason}. The job stops when the limit is reached.`,
           });
+          break;
+        }
+        case "pr_updated": {
+          setJobs((prev) => prev.map((j) => (j.id === event.jobId ? { ...j, pr: event.pr, ci: event.ci } : j)));
+          break;
+        }
+        case "review_updated": {
+          setJobs((prev) => prev.map((j) => (j.id === event.jobId ? { ...j, review: event.review } : j)));
           break;
         }
         case "usage_updated": {

@@ -1,5 +1,5 @@
 //! Ephemeral per-job localhost Streamable HTTP MCP server (T-020).
-//! Exposes the six hub orchestration tools to a Claude Code CLI orchestrator via
+//! Exposes the seven hub orchestration tools to a Claude Code CLI orchestrator via
 //! `--mcp-config` + `--strict-mcp-config`, protected by a per-job 32-byte random
 //! bearer token (never logged) and automatically torn down on drop or cancellation.
 
@@ -720,9 +720,12 @@ mod tests {
                         effort: None,
                         harness: None,
                         tool: None,
+                        role_kind: None,
                     }],
                     auto_run: Some(false),
                     chat_id: None,
+                    review: None,
+                    qa: None,
                 },
                 sink,
             )
@@ -823,7 +826,7 @@ mod tests {
         assert_eq!(code, 202);
         assert!(body.is_empty());
 
-        // tools/list -> 6 tools including wait_for_task
+        // tools/list -> 7 tools including wait_for_task
         let (code, body) = post_mcp(
             port,
             Some(&token),
@@ -832,7 +835,7 @@ mod tests {
         assert_eq!(code, 200);
         let v: Value = serde_json::from_str(&body).unwrap();
         let tools = v["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 6);
+        assert_eq!(tools.len(), 7);
         let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
         assert_eq!(
             names,
@@ -842,6 +845,7 @@ mod tests {
                 "task_status",
                 "review_result",
                 "merge_task",
+                "report_blocked",
                 "finish_job"
             ]
         );
