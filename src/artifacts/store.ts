@@ -4,9 +4,30 @@
 // artifact body are lazy chunks that mount only while their tab is open, and closing a tab
 // drops its versions (owner, 2026-12-12: no RAM for artifacts nobody is looking at).
 import { useSyncExternalStore } from "react";
+import type { IconName } from "../ui";
+
+/** File artifacts (T-068, T-069): one file each, chosen by its extension (`fileKind`). */
+export type FileArtifactKind =
+  "data" | "sqlite" | "sheet" | "diagram" | "document" | "pdf" | "slides" | "image" | "tokens" | "canvas";
 
 export type ArtifactKind =
-  "code" | "file" | "diff" | "tree" | "terminal" | "git" | "component" | "browser" | "task" | "agentlog";
+  | "code"
+  | "file"
+  | "diff"
+  | "tree"
+  | "terminal"
+  | "git"
+  | "component"
+  | "browser"
+  | "task"
+  | "agentlog"
+  | FileArtifactKind;
+
+export interface FileSpec {
+  kind: FileArtifactKind;
+  root: string;
+  path: string;
+}
 
 export type ArtifactSpec =
   /** One file in `root`, viewed and edited. */
@@ -26,7 +47,9 @@ export type ArtifactSpec =
   /** A background command's output or a subagent's transcript (T-075): read only, refreshed while it runs. */
   | { kind: "task"; root: string; taskId: string; chatId: string; title: string; agent: boolean }
   /** One build-job agent's live log (T-084), read only. `root` is the job's repository. */
-  | { kind: "agentlog"; root: string; jobId: string; agentId: string; title: string };
+  | { kind: "agentlog"; root: string; jobId: string; agentId: string; title: string }
+  /** JSON/YAML tree, SQLite, spreadsheet, Mermaid (T-068); Markdown/Word, PDF, PowerPoint (T-069). */
+  | FileSpec;
 
 export type VersionSource = "opened" | "agent" | "owner" | "refresh";
 
@@ -100,6 +123,17 @@ export function artifactId(spec: ArtifactSpec): string {
       return `task:${spec.chatId}:${spec.taskId}`;
     case "agentlog":
       return `agentlog:${spec.jobId}:${spec.agentId}`;
+    case "data":
+    case "sqlite":
+    case "sheet":
+    case "diagram":
+    case "document":
+    case "pdf":
+    case "slides":
+    case "image":
+    case "tokens":
+    case "canvas":
+      return `${spec.kind}:${root}:${spec.path}`;
     default:
       return `${spec.kind}:${root}`;
   }
@@ -121,13 +155,69 @@ export function artifactTitle(spec: ArtifactSpec): string {
     case "git":
       return `Git · ${baseName(spec.root)}`;
     case "component":
+    case "data":
+    case "sqlite":
+    case "sheet":
+    case "diagram":
+    case "document":
+    case "pdf":
+    case "slides":
+    case "image":
+    case "tokens":
       return baseName(spec.path);
     case "browser":
       return "Browser";
+    case "canvas":
+      return baseName(spec.path).replace(/\.canvas\.json$/i, "");
     case "task":
     case "agentlog":
       return spec.title;
   }
+}
+
+/**
+ * The artifact that shows a file best: JSON and YAML as a tree, SQLite databases,
+ * spreadsheets and Mermaid diagrams (T-068), Markdown and Word documents, PDFs and
+ * PowerPoint decks (T-069), images, design tokens and design canvases (T-070) in their own views; everything else in the code editor.
+ */
+export function fileKind(path: string): "code" | FileArtifactKind {
+  const name = baseName(path).toLowerCase();
+  const ext = name.split(".").pop() ?? "";
+  // Design (T-070): checked by name first, since both are JSON underneath.
+  if (name.endsWith(".canvas.json")) return "canvas";
+  if (/(^|[.-])tokens\.(json|css)$/.test(name) || ext === "tokens") return "tokens";
+  if (["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "avif", "svg"].includes(ext)) return "image";
+  if (["json", "geojson", "yaml", "yml"].includes(ext)) return "data";
+  if (["db", "sqlite", "sqlite3", "db3"].includes(ext)) return "sqlite";
+  if (["csv", "tsv", "xlsx", "xlsm"].includes(ext)) return "sheet";
+  if (["mmd", "mermaid"].includes(ext)) return "diagram";
+  if (["md", "markdown", "docx"].includes(ext)) return "document";
+  if (ext === "pdf") return "pdf";
+  if (ext === "pptx") return "slides";
+  return "code";
+}
+
+/** Icon of the artifact a file opens in (T-068). */
+export const FILE_ICON: Record<"code" | FileArtifactKind, IconName> = {
+  code: "code",
+  data: "braces",
+  sqlite: "database",
+  sheet: "table",
+  diagram: "diagram",
+  document: "document",
+  pdf: "file",
+  slides: "slides",
+  image: "image",
+  tokens: "palette",
+  canvas: "canvas",
+};
+
+/** Opens a file in the artifact `fileKind` picks for it. */
+export function openFile(root: string, path: string, openedBy: "agent" | "owner" = "owner", line?: number) {
+  const kind = fileKind(path);
+  return kind === "code"
+    ? openArtifact({ kind: "code", root, path, line }, openedBy)
+    : openArtifact({ kind, root, path }, openedBy);
 }
 
 /** `localhost:5173` from a URL. */
@@ -224,10 +314,14 @@ export function notifyFilesChanged(root: string, paths: string[] | null, source:
   const open = state.open.map((a) => {
     if (!sameRoot(a.spec.root, root) && !isInside(a.spec.root, root)) return a;
     // Terminals and the browser don't reload: the page has its own hot reload.
+    // A canvas is left out of the per-file check on purpose: its screens are other files, so
+    // it reloads on any change under its folder.
     if (a.spec.kind === "terminal" || a.spec.kind === "browser" || a.spec.kind === "task" || a.spec.kind === "agentlog")
       return a;
     if (
-      (a.spec.kind === "code" || a.spec.kind === "file") &&
+      ["code", "file", "data", "sqlite", "sheet", "diagram", "document", "pdf", "slides", "image", "tokens"].includes(
+        a.spec.kind,
+      ) &&
       paths &&
       !paths.some((p) => samePath(p, a.spec.root, (a.spec as { path: string }).path))
     )

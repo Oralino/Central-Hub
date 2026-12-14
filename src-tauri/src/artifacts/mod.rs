@@ -6,10 +6,16 @@
 //! are refused. A reverted hunk is saved as a patch in the hub's data folder first, so the
 //! owner can put it back (`artifact_reapply_hunk`).
 
+pub mod data;
+#[cfg(test)]
+mod data_tests;
 pub mod preview;
 #[cfg(test)]
 mod preview_tests;
 pub mod repo;
+pub mod slides;
+#[cfg(test)]
+mod slides_tests;
 #[cfg(test)]
 mod tests;
 
@@ -984,6 +990,50 @@ pub fn artifact_download(
     file_name: String,
     text: String,
 ) -> Result<bool, String> {
+    save_as(&app, &file_name, text.as_bytes())
+}
+
+/// Like `artifact_download`, for binary exports (an image as PNG, T-070). The bytes are
+/// the raw request body; the suggested name is in the `x-file-name` header.
+#[tauri::command(async)]
+pub fn artifact_download_bytes(
+    app: tauri::AppHandle,
+    request: tauri::ipc::Request<'_>,
+) -> Result<bool, String> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("Expected the file's bytes.".into());
+    };
+    let name = request
+        .headers()
+        .get("x-file-name")
+        .and_then(|v| v.to_str().ok())
+        .map(percent_decode)
+        .unwrap_or_else(|| "export".into());
+    save_as(&app, &name, bytes)
+}
+
+/// `%XX` escapes back to bytes (the UI sends the name with encodeURIComponent).
+pub(crate) fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%'
+            && i + 2 < b.len()
+            && s.is_char_boundary(i + 3)
+            && let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16)
+        {
+            out.push(v);
+            i += 3;
+            continue;
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn save_as(app: &tauri::AppHandle, file_name: &str, bytes: &[u8]) -> Result<bool, String> {
     use tauri_plugin_dialog::DialogExt;
     let name: String = file_name
         .chars()
@@ -1001,7 +1051,7 @@ pub fn artifact_download(
     let path = picked
         .into_path()
         .map_err(|e| format!("That location can't be written: {e}"))?;
-    fs::write(&path, text).map_err(|e| format!("The file couldn't be saved: {e}"))?;
+    fs::write(&path, bytes).map_err(|e| format!("The file couldn't be saved: {e}"))?;
     Ok(true)
 }
 

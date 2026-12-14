@@ -495,8 +495,10 @@ pub fn provider_statuses_with(
     let anthropic_key = credentials::provider_key_status(store, "anthropic").ok();
     let openai_key = credentials::provider_key_status(store, "openai").ok();
     let freellm_key = credentials::provider_key_status(store, "freellm").ok();
-    let codex_installed = openai::find_codex().is_some()
-        || roots.is_some_and(|r| openai::is_codex_configured_dir(&r.codex_dir()));
+    // Workers run the codex program, so only a found program counts as installed (T-071).
+    let codex_installed = openai::find_codex().is_some();
+    let codex_signed_in = roots.is_some_and(|r| openai::codex_logged_in(&r.codex_dir()))
+        || openai_key.as_ref().is_some_and(|k| k.configured);
 
     let ollama_status = ollama::check_status(ollama_url, probe_timeout);
     let ollama_models = if ollama_status.running {
@@ -547,9 +549,15 @@ pub fn provider_statuses_with(
             label: "Codex CLI".into(),
             kind: ProviderKind::Cli,
             available: codex_installed,
-            configured: codex_installed,
+            configured: codex_installed && codex_signed_in,
             masked_key: None,
-            detail: (!codex_installed).then(|| "codex not found on PATH".into()),
+            detail: if !codex_installed {
+                Some("codex not found on PATH".into())
+            } else if !codex_signed_in {
+                Some("not signed in: run codex login or add an OpenAI key".into())
+            } else {
+                None
+            },
             models: Vec::new(),
         },
         ProviderStatus {

@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Badge, Button, Callout, EmptyState, Icon, ListRow, Segmented, inputClass } from "../ui";
 import { api } from "./client";
 import { BodyState, StatusLetter, SubHeader, TONE_TEXT, statusMark, useArtifactExport } from "./parts";
-import { baseName, isComponentFile, openArtifact, type ArtifactSpec } from "./store";
+import { FILE_ICON, baseName, fileKind, isComponentFile, openArtifact, openFile, type ArtifactSpec } from "./store";
 import type { BodyProps } from "./ArtifactPanel";
 import type { FileContent, TreeFile, TreeListing } from "./api";
 
@@ -161,7 +161,7 @@ export default function TreeArtifact({ artifact }: BodyProps) {
             selected={selected === c.path}
             title={c.path}
             onClick={() => setSelected(c.path)}
-            onDoubleClick={() => m.tone !== "del" && openArtifact({ kind: "code", root: spec.root, path: c.path })}
+            onDoubleClick={() => m.tone !== "del" && openFile(spec.root, c.path)}
             lead={
               <span className="flex items-center gap-1">
                 <span className="w-[11px]" />
@@ -278,12 +278,22 @@ export default function TreeArtifact({ artifact }: BodyProps) {
                   <div className="flex flex-wrap gap-2">
                     <Button
                       size="sm"
-                      icon="code"
+                      icon={FILE_ICON[fileKind(selectedFile.path)]}
                       disabled={selMark.tone === "del"}
-                      onClick={() => openArtifact({ kind: "code", root: spec.root, path: selectedFile.path })}
+                      onClick={() => openFile(spec.root, selectedFile.path)}
                     >
                       Open
                     </Button>
+                    {fileKind(selectedFile.path) !== "code" && !preview?.binary && selMark.tone !== "del" && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        icon="code"
+                        onClick={() => openArtifact({ kind: "code", root: spec.root, path: selectedFile.path })}
+                      >
+                        Open as text
+                      </Button>
+                    )}
                     {selectedFile.status && listing.isRepo && (
                       <Button
                         size="sm"

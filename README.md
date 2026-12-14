@@ -19,7 +19,7 @@ Requires Windows 10/11 (x64) with Microsoft Edge WebView2 Runtime (preinstalled 
 - **Agent Rosters:** Create and save team presets with an orchestrator row and worker rows by provider, model, effort, harness, and count.
 - **Build Jobs:** Each job gets its own `hub/job-<id>` branch and per-task git worktrees with a live task board, agent controls, and log stream.
 - **Usage & Limits:** SQLite usage ledger per job, agent, and chat; Claude Code and Antigravity quotas; and optional cost, token, and max-runtime limits.
-- **Providers & Settings:** Supports Claude Code CLI, Antigravity CLI, Anthropic and OpenAI APIs (keys stored in Windows Credential Manager), Ollama (with configurable context window), Strata (the hub can start and stop its models), and FreeLLMAPI; worker permission mode (`file edits only` default, `Full access` opt-in). Detects Codex CLI (OpenAI/Codex workers deferred).
+- **Providers & Settings:** Supports Claude Code CLI, Antigravity CLI, Anthropic and OpenAI APIs (keys stored in Windows Credential Manager), Ollama (with configurable context window), Strata (the hub can start and stop its models), and FreeLLMAPI; worker permission mode (`file edits only` default, `Full access` opt-in). Codex CLI runs as a build-job worker.
 - **App:** close to the system tray, and signed auto-updates from GitHub Releases.
 - **Design:** the Telemetry design system (dark by default, light, warm dark and Charcoal themes) and custom themes with an image, GIF or video background.
 
