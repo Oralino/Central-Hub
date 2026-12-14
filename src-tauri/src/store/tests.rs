@@ -839,6 +839,47 @@ fn auto_check_updates_defaults_true_and_roundtrips() {
 }
 
 #[test]
+fn notifications_default_on_and_old_settings_files_load() {
+    let def = AppSettings::default();
+    assert_eq!(
+        def.notifications,
+        NotificationSettings {
+            blocked: true,
+            finished: true,
+            failed: true
+        }
+    );
+    assert!(validate_settings(&def).is_ok());
+
+    // A settings.json from before T-090 has no field: everything stays on.
+    let old: AppSettings = serde_json::from_str(r#"{ "theme": "dark" }"#).unwrap();
+    assert_eq!(old.notifications, NotificationSettings::default());
+
+    // A partly written object keeps the rest on.
+    let partial: AppSettings =
+        serde_json::from_str(r#"{ "notifications": { "finished": false } }"#).unwrap();
+    assert!(partial.notifications.blocked && partial.notifications.failed);
+    assert!(!partial.notifications.finished);
+
+    // Off persists and round-trips with camelCase keys.
+    let off = AppSettings {
+        notifications: NotificationSettings {
+            blocked: false,
+            finished: true,
+            failed: false,
+        },
+        ..Default::default()
+    };
+    let wire = serde_json::to_value(&off).unwrap();
+    assert_eq!(
+        wire["notifications"],
+        serde_json::json!({ "blocked": false, "finished": true, "failed": false })
+    );
+    let roundtrip: AppSettings = serde_json::from_value(wire).unwrap();
+    assert_eq!(roundtrip.notifications, off.notifications);
+}
+
+#[test]
 fn approval_timeout_defaults_to_ten_minutes_and_allows_never() {
     use crate::store::model::ApprovalTimeoutMinutes;
     let def = AppSettings::default();

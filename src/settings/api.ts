@@ -111,6 +111,18 @@ export interface AppSettings {
   approvalTimeoutMinutes: number | null;
   /** Text size, fonts, line spacing and chat width (T-089). */
   text: TextSettings;
+  /** Which Windows notifications to show while the window is not focused (T-090). */
+  notifications: NotificationSettings;
+}
+
+/** Mirrors `NotificationSettings` in store/model.rs. All on by default. */
+export interface NotificationSettings {
+  /** A job or chat needs you (blocked, or waiting for an approval). */
+  blocked: boolean;
+  /** A job finished. */
+  finished: boolean;
+  /** A job failed. */
+  failed: boolean;
 }
 
 export interface ProviderStatus {

@@ -9,6 +9,8 @@ export function jobStatusBadge(status: JobStatus): { label: string; tone: Tone; 
   switch (status) {
     case "running":
       return { label: "Running", tone: "accent", dot: "running" };
+    case "blocked":
+      return { label: "Blocked", tone: "warning", dot: "blocked" };
     case "pending":
       return { label: "Pending", tone: "neutral", dot: "queued" };
     case "completed":
@@ -42,10 +44,12 @@ export const TASK_DOT: Record<TaskStatus, Status> = {
   review: "review",
   done: "done",
   failed: "failed",
+  blocked: "blocked",
 };
 
+/** A blocked job is still live: its workers wait for the owner. */
 export function isJobActive(job: Pick<Job, "status">): boolean {
-  return job.status === "running" || job.status === "pending";
+  return job.status === "running" || job.status === "pending" || job.status === "blocked";
 }
 
 export function isOrchestratorAgent(agent: Pick<AgentState, "id">): boolean {
@@ -56,13 +60,18 @@ export function isOrchestratorAgent(agent: Pick<AgentState, "id">): boolean {
 export type TaskBuckets = Record<TaskStatus, Task[]>;
 
 export function bucketTasks(tasks: Task[]): TaskBuckets {
-  const buckets: TaskBuckets = { queued: [], running: [], review: [], done: [], failed: [] };
+  const buckets: TaskBuckets = { queued: [], running: [], review: [], done: [], failed: [], blocked: [] };
   for (const task of tasks) buckets[task.status].push(task);
   return buckets;
 }
 
 /** Order of task segments in a job's progress strip: finished work first. */
-export const TASK_STATUS_ORDER: TaskStatus[] = ["done", "running", "review", "failed", "queued"];
+export const TASK_STATUS_ORDER: TaskStatus[] = ["done", "running", "review", "blocked", "failed", "queued"];
+
+/** Why a blocked job or task waits, in one line for lists; null when it is not blocked. */
+export function blockedReason(item: Pick<Job, "status" | "blocked">): string | null {
+  return item.status === "blocked" ? item.blocked?.reason || "Waiting for you." : null;
+}
 
 /** When the job started and when it ended (or now, while it runs), in Unix milliseconds. */
 export function jobSpan(job: Job, nowMs = Date.now()): { startMs: number; endMs: number } {

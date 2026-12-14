@@ -1,7 +1,7 @@
 // Jobs screen (T-013 / T-014, redesigned in T-021 after mockups/03-jobs.png): the job list on
 // the left; on the right the chosen job's metrics, timeline, task board, agents and live log.
 // Live state comes from useJobFeed; this file owns selection, filters and the job actions.
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Badge, Button, Callout, EmptyState, Icon } from "../ui";
 import { useNow } from "../lib/useNow";
 import { api } from "./client";
@@ -24,6 +24,8 @@ export interface JobFocusRequest {
   seq: number;
   job?: Job;
   focus?: boolean;
+  /** Also filter the log to this task's agent (a "Needs you" row or a toast for a task, T-090). */
+  taskId?: string;
 }
 
 export interface JobsViewProps {
@@ -56,12 +58,18 @@ export default function JobsView({
   const [startDialog, setStartDialog] = useState<{ goal: string; folder: string | null } | null>(null);
   const [cancellingJob, setCancellingJob] = useState(false);
   const [stoppingAgents, setStoppingAgents] = useState<Set<string>>(() => new Set());
+  const jobsRef = useRef(jobs);
+  jobsRef.current = jobs;
 
   useEffect(() => {
     if (!jobRequest) return;
     const started = jobRequest.job;
     if (started) setJobs((prev) => upsertJob(prev, started));
     if (jobRequest.focus !== false) selectJob(jobRequest.id);
+    const assignee = jobsRef.current
+      .find((j) => j.id === jobRequest.id)
+      ?.tasks.find((t) => t.id === jobRequest.taskId)?.assigneeId;
+    if (assignee) setFilterAgentId(assignee);
   }, [jobRequest, setJobs]);
 
   // The artifacts panel's agent log tabs read the logs and jobs from here (T-084).
@@ -70,7 +78,8 @@ export default function JobsView({
 
   useEffect(() => {
     onJobsChange?.(jobs);
-    onRunningCountChange?.(jobs.filter(isJobActive).length);
+    // A blocked job is live but not running: "N running" in the sidebar stays about blue work.
+    onRunningCountChange?.(jobs.filter((j) => isJobActive(j) && j.status !== "blocked").length);
   }, [jobs, onRunningCountChange, onJobsChange]);
 
   const activeJob = jobs.find((j) => j.id === selectedJobId) ?? jobs[0] ?? null;
@@ -196,6 +205,12 @@ export default function JobsView({
         />
 
         <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto px-6 py-5">
+          {activeJob.status === "blocked" && (
+            <Callout tone="warning" icon="pause" className="shrink-0">
+              <span className="font-medium">Blocked: </span>
+              {activeJob.blocked?.reason || "This job is waiting for you."}
+            </Callout>
+          )}
           {errorText && (
             <Callout tone="danger" className="shrink-0">
               {errorText}

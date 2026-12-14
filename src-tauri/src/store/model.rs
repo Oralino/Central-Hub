@@ -203,6 +203,29 @@ impl Default for TextSettings {
     }
 }
 
+/// Which Windows notifications the hub shows while its window is not focused (T-090).
+/// All on by default, also for a `settings.json` without the field or with only some of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct NotificationSettings {
+    /// A job or chat needs the owner (blocked, or waiting for an approval).
+    pub blocked: bool,
+    /// A job finished.
+    pub finished: bool,
+    /// A job failed.
+    pub failed: bool,
+}
+
+impl Default for NotificationSettings {
+    fn default() -> Self {
+        Self {
+            blocked: true,
+            finished: true,
+            failed: true,
+        }
+    }
+}
+
 /// A colour setting is a known keyword or exactly `#rrggbb`, nothing a stylesheet could be
 /// broken with.
 fn valid_color(value: &str) -> bool {
@@ -363,6 +386,9 @@ pub struct AppSettings {
     /// the whole settings file to quarantine.
     #[serde(default, deserialize_with = "lenient_text_settings")]
     pub text: TextSettings,
+    /// Which toasts to show while the window is not focused (T-090).
+    #[serde(default)]
+    pub notifications: NotificationSettings,
 }
 
 pub const MAX_CUSTOM_THEMES: usize = 20;

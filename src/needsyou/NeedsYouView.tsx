@@ -1,0 +1,79 @@
+// "Needs you" (T-090): everything waiting for the owner, longest first: blocked jobs and tasks and
+// approval requests. Each row says why, how long it has waited and opens the chat, job or task.
+// The list comes from the core (useNeedsYou), so it is the same after a restart.
+import { Badge, Button, Callout, EmptyState } from "../ui";
+import { useNow } from "../lib/useNow";
+import type { NeedsYouItem, NotifyTarget } from "./api";
+import { kindLabel, openLabel, waitingFor } from "./display";
+
+export default function NeedsYouView({
+  items,
+  loading,
+  error,
+  onOpen,
+}: {
+  items: NeedsYouItem[];
+  loading: boolean;
+  error: string | null;
+  onOpen: (target: NotifyTarget) => void;
+}) {
+  const now = useNow(30_000, items.length > 0);
+  return (
+    <main data-area="chat" className="flex min-h-0 flex-col bg-bg">
+      <header className="flex h-14 shrink-0 items-center justify-between border-b border-line px-6">
+        <h1 className="text-title text-text">Needs you</h1>
+        {items.length > 0 && (
+          <span className="font-mono text-[11px] text-text-muted tabular-nums">{items.length} waiting</span>
+        )}
+      </header>
+      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-6 py-5">
+        {error && (
+          <Callout tone="danger" className="shrink-0">
+            {error}
+          </Callout>
+        )}
+        {items.length === 0 ? (
+          loading ? (
+            <p className="px-2 py-3 text-[13px] text-text-muted">Loading…</p>
+          ) : (
+            <EmptyState icon="check" title="Nothing needs you">
+              Blocked jobs and tasks and approval requests show here, so you can find them without opening each chat or
+              job.
+            </EmptyState>
+          )
+        ) : (
+          <ul className="flex flex-col gap-2" aria-live="polite" aria-label="Items waiting for you">
+            {items.map((item) => (
+              <li
+                key={item.id}
+                className="flex items-start gap-4 rounded-lg border border-line bg-surface-card px-4 py-3"
+              >
+                <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+                  <div className="flex items-center gap-2">
+                    {item.kind === "approval" ? (
+                      <Badge tone="warning" icon="shield">
+                        {kindLabel(item.kind)}
+                      </Badge>
+                    ) : (
+                      <Badge tone="warning" dot="blocked">
+                        {kindLabel(item.kind)}
+                      </Badge>
+                    )}
+                    <span className="shrink-0 font-mono text-[11px] text-text-muted">
+                      {waitingFor(item.since, now)}
+                    </span>
+                  </div>
+                  <div className="text-[13px] font-medium text-text">{item.title}</div>
+                  <div className="text-[12px] break-words text-text-tertiary">{item.reason}</div>
+                </div>
+                <Button size="sm" icon="external" onClick={() => onOpen(item.target)}>
+                  {openLabel(item.target)}
+                </Button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </main>
+  );
+}
