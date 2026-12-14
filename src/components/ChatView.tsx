@@ -286,6 +286,18 @@ export default function ChatView({
     };
   }, [currentChatKey, live.doneCount, running]);
 
+  // The launch-time Claude Code reading lands a few seconds after the window opens.
+  useEffect(
+    () =>
+      usageApi.onClaudeQuotaUpdated(() => {
+        usageApi
+          .getProviderQuotas()
+          .then((q) => aliveRef.current && setQuotas(q))
+          .catch(() => {});
+      }),
+    [],
+  );
+
   useEffect(() => {
     if (!chat || waitingForNew) {
       setContextInfo(null);
@@ -1481,7 +1493,12 @@ export default function ChatView({
                   </>
                 )}
                 <div className="flex-1" />
-                <UsageDialButton quotas={quotas} />
+                <UsageDialButton
+                  quotas={quotas}
+                  tool={chat ? (pendingSwitch?.tool ?? chat.tool) : newChat.picks.tool}
+                  model={chat ? (pendingSwitch?.model ?? inferredModelForQuota) : newChat.picks.model}
+                  source={chat ? (pendingSwitch ? pendingSwitch.source : activeSource) : newChat.picks.source}
+                />
               </FitRow>
               {composer.chips}
               <textarea

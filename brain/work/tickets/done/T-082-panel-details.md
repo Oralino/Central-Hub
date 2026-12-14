@@ -1,8 +1,8 @@
 # T-082: Activity and side panel details (folded into the tickets that own them)
 
 - **Type:** change
-- **Status:** folded: each item ships inside the pull request that introduces the thing it touches, so none waits on another ticket
-- **Opened:** 2026-12-12 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-12 · **Closed:** 2026-12-14
 - **GitHub Issue:** -
 
 ## Summary

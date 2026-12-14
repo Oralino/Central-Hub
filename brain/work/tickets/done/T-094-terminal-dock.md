@@ -1,8 +1,8 @@
 # T-094: Terminals dock (live agent panes, design C)
 
 - **Type:** feature
-- **Status:** in progress
-- **Opened:** 2026-12-13 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-13 · **Closed:** 2026-12-14
 - **GitHub Issue:** -
 
 ## Summary

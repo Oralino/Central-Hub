@@ -1,8 +1,8 @@
 # T-096: Model menu gets an API tab
 
 - **Type:** change
-- **Status:** in progress
-- **Opened:** 2026-12-13 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-13 · **Closed:** 2026-12-14
 - **GitHub Issue:** -
 
 ## Summary

@@ -1,8 +1,8 @@
 # T-089: Chat upgrade: composer, reading, files, controls, approvals in the chat
 
 - **Type:** feature
-- **Status:** in progress
-- **Opened:** 2026-12-13 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-13 · **Closed:** 2026-12-14
 - **GitHub Issue:** -
 
 ## Summary
@@ -241,3 +241,7 @@ Dark theme, from the browser preview with sample data.
 - Part 5: `shots/T-089/chart-bar.png`, Bar chart
 - Part 5: `shots/T-089/chart-line.png`, Line chart
 - Part 5: `shots/T-089/chart-pie.png`, Pie chart in the six colours
+
+## Follow-ups (open when closed)
+- Table-to-chart on ordinary Markdown tables (only fenced chart blocks work).
+- Not yet tried in the installed app: speech recognition in WebView2, dropping files from Explorer, the real `save_chat_attachment` call, the skill list against the real `~/.claude`, permission and question cards against a live Hub run, Ctrl+K over a real history, PDF, audio and video viewers, Reveal in folder and Open, Ollama `num_ctx` and `keep_alive` against a live Ollama.

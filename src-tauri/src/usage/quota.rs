@@ -114,14 +114,78 @@ fn reset_windows(r: &ClaudeReading, now_s: i64) -> QuotaPool {
 /// Called by `claude_cli::Parser::line` for every hub run. Older versions send `{}`: that
 /// and any unreadable shape are ignored; a reading needs at least one window.
 pub fn note_claude_rate_limit(info: &serde_json::Value) {
-    if let Some(pool) = parse_claude_rate_limit(info) {
-        let resets = |key: &str| info["unifiedWindows"][key]["resetsAt"].as_i64();
-        *CLAUDE_READING.lock().unwrap_or_else(|e| e.into_inner()) = Some(ClaudeReading {
-            pool,
-            at_ms: super::now_ms(),
-            five_resets_s: resets("five_hour"),
-            week_resets_s: resets("seven_day"),
-        });
+    let at_ms = super::now_ms();
+    if let Some(reading) = reading_from(info, at_ms) {
+        *CLAUDE_READING.lock().unwrap_or_else(|e| e.into_inner()) = Some(reading);
+        save_claude_reading(info, at_ms);
+    }
+}
+
+/// Builds a reading from a `rate_limit_info` value; None when it has no window. Shared by
+/// `note_claude_rate_limit` and `load_claude_reading`.
+fn reading_from(info: &serde_json::Value, at_ms: u64) -> Option<ClaudeReading> {
+    let pool = parse_claude_rate_limit(info)?;
+    let resets = |key: &str| info["unifiedWindows"][key]["resetsAt"].as_i64();
+    Some(ClaudeReading {
+        pool,
+        at_ms,
+        five_resets_s: resets("five_hour"),
+        week_resets_s: resets("seven_day"),
+    })
+}
+
+/// Where the latest Claude Code reading is kept between launches (set by `load_claude_reading`).
+static CLAUDE_READING_FILE: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);
+
+/// Loads the reading saved by the last run, so the chat box's usage chip shows right after
+/// the app starts instead of waiting for the first Claude Code reply. Called once from
+/// `lib.rs` setup. A window that reset since then shows as full (`reset_windows`).
+pub fn load_claude_reading(data_dir: &Path) {
+    let file = data_dir.join("claude_quota.json");
+    if let Ok(text) = std::fs::read_to_string(&file)
+        && let Ok(v) = serde_json::from_str::<serde_json::Value>(&text)
+        && let Some(at_ms) = v["atMs"].as_u64()
+        && let Some(reading) = reading_from(&v["info"], at_ms)
+    {
+        let mut cur = CLAUDE_READING.lock().unwrap_or_else(|e| e.into_inner());
+        if cur.is_none() {
+            *cur = Some(reading);
+        }
+    }
+    *CLAUDE_READING_FILE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = Some(file);
+}
+
+/// Event the window listens for to re-read quotas after a launch-time reading.
+pub const CLAUDE_QUOTA_EVENT: &str = "claude-quota-updated";
+
+/// A reading younger than this is reused at launch instead of spending plan tokens on a probe.
+const LAUNCH_READING_MAX_AGE_MS: u64 = 5 * 60 * 1000;
+
+/// Takes a Claude Code reading at app start (one tiny probe, a few plan tokens) unless the
+/// saved one is under five minutes old. Returns true when a new reading was stored. Called on
+/// a background thread from `lib.rs` setup; every later chat reply refreshes the reading free.
+pub fn refresh_claude_at_launch(home: &Path) -> bool {
+    let fresh = claude_reading_at()
+        .is_some_and(|at| super::now_ms().saturating_sub(at) < LAUNCH_READING_MAX_AGE_MS);
+    if fresh || find_claude(home).is_none() {
+        return false;
+    }
+    check_claude_quota(home).status == QuotaStatus::Available
+}
+
+/// Saves the reading (best effort; holds only percentages and reset times, no secrets).
+fn save_claude_reading(info: &serde_json::Value, at_ms: u64) {
+    let file = CLAUDE_READING_FILE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    if let Some(file) = file {
+        let _ = std::fs::write(
+            file,
+            serde_json::json!({ "atMs": at_ms, "info": info }).to_string(),
+        );
     }
 }
 

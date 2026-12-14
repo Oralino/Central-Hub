@@ -1,8 +1,8 @@
 # T-097: Chat declutter: one fold per reply, changed-files bar behind the message box
 
 - **Type:** change
-- **Status:** in progress
-- **Opened:** 2026-12-14 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-14 · **Closed:** 2026-12-14
 - **GitHub Issue:** -
 
 ## Summary

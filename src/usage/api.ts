@@ -1,6 +1,7 @@
 // Contract between the Usage tab and the Rust `usage` module (T-015).
 // Mirrors src-tauri/src/usage/model.rs and src-tauri/src/usage/mod.rs.
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 
 export type UsagePeriod = "today" | "week" | "month" | "all";
 export type BillingKind = "plan" | "quota" | "apiBilled" | "local";
@@ -81,6 +82,12 @@ export const getUsageSeries = (period: UsagePeriod) =>
   invoke<UsageBucket[]>("get_usage_series", { period, todayStartMs: todayStartMs() });
 
 export const getProviderQuotas = () => invoke<ProviderQuota[]>("get_provider_quotas");
+
+/** Calls `cb` when the launch-time Claude Code reading lands (src-tauri usage::quota); returns the unlisten. */
+export const onClaudeQuotaUpdated = (cb: () => void) => {
+  const un = listen("claude-quota-updated", cb);
+  return () => void un.then((f) => f()).catch(() => {});
+};
 
 /** Runs a tiny Claude Code request for a fresh quota reading (spends a few plan tokens). */
 export const checkClaudeQuota = () => invoke<ProviderQuota>("check_claude_quota");

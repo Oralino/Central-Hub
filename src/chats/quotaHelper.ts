@@ -46,21 +46,24 @@ function isClaudeOrGptModel(modelId: string): boolean {
   return lower.startsWith("claude") || lower.includes("gpt");
 }
 
-/** Quota pool and tightest remaining window for a chat target; null for local/API models. */
-export function quotaForTarget(
+/**
+ * The plan pool a chat target runs on, with its display name; null for local/API models (source set)
+ * and for tools with no plan quota. Used by quotaForTarget and by the chat box's usage chip, so the
+ * chip follows the model picked (Claude Code, Antigravity Gemini, Antigravity Claude / GPT).
+ */
+export function poolForTarget(
   quotas: ProviderQuota[],
   tool: ChatTool,
   modelId: string,
   source: LocalSourceId | null,
-): TargetQuotaInfo | null {
+): { poolName: string; pool: QuotaPool } | null {
   if (source !== null) return null;
   if (tool === "claudeCode") {
     const prov = quotas.find(
       (q) => q.status === "available" && (q.provider === "claude_code" || q.provider === "claudeCode"),
     );
-    if (!prov) return null;
-    const pool = prov.pools.find((p) => p.name === "Claude" || p.name === "Claude Code") ?? prov.pools[0];
-    return pickPoolWindow("Claude", pool);
+    const pool = prov?.pools.find((p) => p.name === "Claude" || p.name === "Claude Code") ?? prov?.pools[0];
+    return pool ? { poolName: "Claude", pool } : null;
   }
   if (tool === "antigravity") {
     const prov = quotas.find((q) => q.status === "available" && q.provider === "antigravity");
@@ -70,15 +73,26 @@ export function quotaForTarget(
         const n = p.name.toLowerCase();
         return n === "claude / gpt" || n === "claude/gpt pool" || n.includes("claude");
       });
-      return pickPoolWindow("Claude / GPT", pool);
+      return pool ? { poolName: "Claude / GPT", pool } : null;
     }
     const pool = prov.pools.find((p) => {
       const n = p.name.toLowerCase();
       return n === "gemini" || n === "gemini pool" || n.includes("gemini");
     });
-    return pickPoolWindow("Gemini", pool);
+    return pool ? { poolName: "Gemini", pool } : null;
   }
   return null;
+}
+
+/** Quota pool and tightest remaining window for a chat target; null for local/API models. */
+export function quotaForTarget(
+  quotas: ProviderQuota[],
+  tool: ChatTool,
+  modelId: string,
+  source: LocalSourceId | null,
+): TargetQuotaInfo | null {
+  const hit = poolForTarget(quotas, tool, modelId, source);
+  return hit ? pickPoolWindow(hit.poolName, hit.pool) : null;
 }
 
 function defaultEffort(f: ModelFamily): Effort | null {
