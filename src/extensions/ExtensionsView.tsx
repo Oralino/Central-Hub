@@ -35,6 +35,17 @@ const KIND_CHIPS: { id: Kind | "all"; label: string }[] = [
   { id: "connector", label: "Connectors" },
 ];
 const TOOL_CHIPS: Tool[] = ["claudeCode", "antigravity", "claudeAi"];
+const COLLAPSED_KEY = "hub.extensions.collapsed";
+
+// Collapsed section ids saved from the last visit; a missing or broken entry means all open.
+function loadCollapsed(): Set<string> {
+  try {
+    const v = JSON.parse(localStorage.getItem(COLLAPSED_KEY) ?? "[]");
+    return new Set(Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
+  } catch {
+    return new Set();
+  }
+}
 
 // True when every word-less query string occurs in any searchable field of the row.
 function matches(e: Extension, q: string): boolean {
@@ -56,6 +67,7 @@ export default function ExtensionsView() {
   const [plan, setPlan] = useState<Plan | null>(null);
   const [backupsOpen, setBackupsOpen] = useState(false);
   const [form, setForm] = useState<FormMode | null>(null);
+  const [collapsed, setCollapsed] = useState<Set<string>>(loadCollapsed);
   const toast = useToast();
   const listRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -93,6 +105,22 @@ export default function ExtensionsView() {
   const filtering = q !== "" || kind !== "all" || tool !== "all";
   const missingTools = (inv?.tools ?? []).filter((t) => !t.installed);
   const codexInstalled = inv?.tools.find((t) => t.tool === "codex")?.installed ?? false;
+
+  // Opens or closes one type section; the effect below remembers the choice across restarts.
+  function toggleSection(id: string) {
+    setCollapsed((cur) => {
+      const next = new Set(cur);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+  }
+  useEffect(() => {
+    try {
+      localStorage.setItem(COLLAPSED_KEY, JSON.stringify([...collapsed]));
+    } catch {
+      /* storage unavailable: the choice lasts until the window closes */
+    }
+  }, [collapsed]);
 
   function clearFilters() {
     setQuery("");
@@ -184,7 +212,7 @@ export default function ExtensionsView() {
     const from = (ev.target as HTMLElement).closest<HTMLElement>("[data-ext]")?.dataset.ext;
     if (!from) return;
     ev.preventDefault();
-    const order = groups.flatMap((g) => g.items);
+    const order = groups.flatMap((g) => (isClosed(g) ? [] : g.items));
     const i = order.findIndex((e) => e.id === from);
     const next = order[Math.max(0, Math.min(order.length - 1, i + (ev.key === "ArrowDown" ? 1 : -1)))];
     if (next) listRef.current?.querySelector<HTMLElement>(`[data-ext="${CSS.escape(next.id)}"]`)?.focus();
@@ -198,6 +226,8 @@ export default function ExtensionsView() {
           .map((c) => ({ id: c.id, label: c.label, items: shown.filter((e) => e.kind === c.id) }))
           .filter((g) => g.items.length > 0)
       : [{ id: kind, label: "", items: shown }];
+  // A section is folded only when the owner folded it and no search is running, so a search never hides its matches.
+  const isClosed = (g: { id: string; label: string }) => g.label !== "" && q === "" && collapsed.has(g.id);
   const toggleSelected = (id: string) => (id === selectedId ? closeDrawer() : setSelectedId(id));
 
   return (
@@ -318,38 +348,56 @@ export default function ExtensionsView() {
             Try a tool name like Antigravity, or clear the filters.
           </EmptyState>
         ) : (
-          groups.map((g) => (
-            <section key={g.id} className="mb-5 last:mb-0">
-              {g.label && <SectionHeader title={g.label} meta={String(g.items.length)} className="mb-2.5" />}
-              {view === "grid" ? (
-                <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-3">
-                  {g.items.map((e) => (
-                    <ExtensionCard
-                      key={e.id}
-                      ext={e}
-                      q={query}
-                      selected={e.id === selectedId}
-                      onSelect={() => toggleSelected(e.id)}
-                      onAction={(a) => onAction(e, a)}
-                    />
-                  ))}
-                </div>
-              ) : (
-                <div className="overflow-hidden rounded-lg border border-line bg-surface-card">
-                  {g.items.map((e) => (
-                    <ExtensionRow
-                      key={e.id}
-                      ext={e}
-                      q={query}
-                      selected={e.id === selectedId}
-                      onSelect={() => toggleSelected(e.id)}
-                      onAction={(a) => onAction(e, a)}
-                    />
-                  ))}
-                </div>
-              )}
-            </section>
-          ))
+          groups.map((g) => {
+            const closed = isClosed(g);
+            return (
+              <section key={g.id} className="mb-5 last:mb-0">
+                {g.label && (
+                  <SectionHeader
+                    title={g.label}
+                    meta={String(g.items.length)}
+                    className={closed ? "" : "mb-2.5"}
+                    collapsed={closed}
+                    onToggle={() => toggleSection(g.id)}
+                    controls={`${panelId}-sec-${g.id}`}
+                  />
+                )}
+                {closed ? null : view === "grid" ? (
+                  <div
+                    id={`${panelId}-sec-${g.id}`}
+                    className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-3"
+                  >
+                    {g.items.map((e) => (
+                      <ExtensionCard
+                        key={e.id}
+                        ext={e}
+                        q={query}
+                        selected={e.id === selectedId}
+                        onSelect={() => toggleSelected(e.id)}
+                        onAction={(a) => onAction(e, a)}
+                      />
+                    ))}
+                  </div>
+                ) : (
+                  <div
+                    id={`${panelId}-sec-${g.id}`}
+                    className="overflow-hidden rounded-lg border border-line bg-surface-card"
+                  >
+                    {g.items.map((e) => (
+                      <ExtensionRow
+                        key={e.id}
+                        ext={e}
+                        q={query}
+                        selected={e.id === selectedId}
+                        onSelect={() => toggleSelected(e.id)}
+                        onAction={(a) => onAction(e, a)}
+                      />
+                    ))}
+                  </div>
+                )}
+              </section>
+            );
+          })
         )}
       </div>
 
