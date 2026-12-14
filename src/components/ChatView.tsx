@@ -72,7 +72,7 @@ import { useComposer, type HubAction } from "./composer/useComposer";
 import { CommandCards } from "./composer/CommandCards";
 import { addCard, updateCard } from "./composer/cards";
 import { ArtifactsMenu, ChangedFilesDock } from "../artifacts/ChatArtifacts";
-import { WorkingIndicator, currentActivity } from "./ActivityTrail";
+import { WorkingIndicator } from "./ActivityTrail";
 import { foldTitle, groupReplies, hasFold, type Block, type ReplyNote } from "../chats/replyGroups";
 import { adoptQuestions, dismissTimedOut, forgetUnscopedQuestions, useApprovals } from "../approvals/store";
 import { actionNoun, clock, shortAction } from "../approvals/describe";
@@ -1219,7 +1219,6 @@ export default function ChatView({
             {/* One fold per reply: its thoughts and progress texts; tool steps stay left out (T-026, T-062, T-097). */}
             <TranscriptBlocks
               blocks={blocks}
-              items={live.items}
               toolName={toolName}
               chatId={chat.id}
               runStartedAt={live.run?.startedAt ?? null}
@@ -1254,7 +1253,6 @@ export default function ChatView({
           <div className="hub-chat-column mx-auto flex flex-col gap-4" aria-live="polite">
             <TranscriptBlocks
               blocks={blocks}
-              items={live.items}
               toolName={TOOL_NAME[newChat.picks.tool]}
               chatId={null}
               runStartedAt={live.run?.startedAt ?? null}
@@ -1915,14 +1913,12 @@ function NoteLine({ item, toolName }: { item: ReplyNote; toolName: string }) {
 /** The transcript: the owner's messages, model switch markers and one block per reply (T-097). */
 function TranscriptBlocks({
   blocks,
-  items,
   toolName,
   chatId,
   runStartedAt,
   onViewHandoff,
 }: {
   blocks: Block[];
-  items: LiveItem[];
   toolName: string;
   chatId: string | null;
   runStartedAt: number | null;
@@ -1949,14 +1945,7 @@ function TranscriptBlocks({
             <span aria-hidden="true" className="h-px flex-1 bg-line-strong" />
           </div>
         ) : (
-          <ReplyView
-            key={b.key}
-            block={b}
-            items={items}
-            toolName={toolName}
-            chatId={chatId}
-            runStartedAt={runStartedAt}
-          />
+          <ReplyView key={b.key} block={b} toolName={toolName} chatId={chatId} runStartedAt={runStartedAt} />
         ),
       )}
     </>
@@ -1966,13 +1955,11 @@ function TranscriptBlocks({
 /** One reply: its fold (thoughts, progress texts, answered approvals), then the answer, then any refusal or failure. */
 function ReplyView({
   block,
-  items,
   toolName,
   chatId,
   runStartedAt,
 }: {
   block: Extract<Block, { kind: "reply" }>;
-  items: LiveItem[];
   toolName: string;
   chatId: string | null;
   runStartedAt: number | null;
@@ -1985,7 +1972,6 @@ function ReplyView({
           title={foldTitle(block)}
           items={block.steps}
           running={block.running}
-          activity={block.running ? currentActivity(items) : null}
           extra={decided.length > 0 ? <DecidedGroup records={decided} /> : undefined}
         />
       )}

@@ -3,8 +3,7 @@
 // with a live status row. Muted, set off by a rule, never the serif voice, so it never reads as the
 // answer. A reply with nothing to open (only a "Worked for" line) shows the row without a chevron.
 import { useEffect, useId, useState, type ReactNode } from "react";
-import { Icon, type IconName } from "./icons";
-import { Spinner } from "./Spinner";
+import { Icon } from "./icons";
 import { formatElapsed } from "../lib/format";
 
 export type FoldItem =
@@ -14,7 +13,6 @@ export function ReplyFold({
   title,
   items,
   running = false,
-  activity,
   extra,
 }: {
   /** The closed row's text: "Worked for 3m 12s · Thought 11s · 3 updates". */
@@ -22,8 +20,6 @@ export function ReplyFold({
   items: FoldItem[];
   /** The reply is being written: the fold is open and shows a status row. */
   running?: boolean;
-  /** What the agent is doing now ("Reading ChatView.tsx"), for the status row. */
-  activity?: { icon: IconName; text: string } | null;
   /** More rows at the end of the body, such as the decided approvals. */
   extra?: ReactNode;
 }) {
@@ -31,14 +27,12 @@ export function ReplyFold({
   const bodyId = useId();
   // The owner's choice holds for this run only: when the run ends the row closes again.
   useEffect(() => setManual(null), [running]);
-  const hasBody = items.length > 0 || running || extra != null;
-  const open = hasBody && (manual ?? running);
+  const hasBody = items.length > 0 || extra != null;
+  // Closed by default even while running: the working line above the composer is the live status.
+  const open = hasBody && (manual ?? false);
   const newest = [...items].reverse().find((i) => i.kind === "thought" && i.live);
   const header = running ? (
-    <span className="flex items-center gap-2">
-      <Spinner />
-      <span role="status">{newest ? "Thinking…" : (activity?.text ?? "Working…")}</span>
-    </span>
+    <span className="min-w-0 truncate">{newest ? "Thinking…" : "Steps so far"}</span>
   ) : (
     <span className="flex min-w-0 items-center gap-2">
       <Icon name="check" size={12} className="shrink-0" />
@@ -47,7 +41,7 @@ export function ReplyFold({
   );
   return (
     <div className="flex max-w-[680px] flex-col gap-1.5 font-sans">
-      {hasBody && !running ? (
+      {hasBody ? (
         <button
           type="button"
           onClick={() => setManual(!open)}
