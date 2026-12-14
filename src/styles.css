@@ -424,6 +424,127 @@ html[data-bg-panel] [data-area="panel"] .bg-surface-card {
   );
 }
 
+/* Document artifact (T-069): Word files arrive as sanitised HTML, so they get the page's
+   typography here instead of utility classes. */
+.doc-html :is(h1, h2, h3, h4) {
+  margin: 1.6em 0 0.6em;
+  font-family: var(--font-sans);
+  font-weight: 600;
+  color: var(--text);
+  line-height: 1.3;
+}
+.doc-html h1 {
+  font-size: 26px;
+}
+.doc-html h2 {
+  font-size: 21px;
+}
+.doc-html h3 {
+  font-size: 17px;
+}
+.doc-html :is(h1, h2, h3, h4):first-child {
+  margin-top: 0;
+}
+.doc-html p {
+  margin: 0.75em 0;
+}
+.doc-html :is(ul, ol) {
+  margin: 0.75em 0;
+  padding-left: 1.5em;
+}
+.doc-html ul {
+  list-style: disc;
+}
+.doc-html ol {
+  list-style: decimal;
+}
+.doc-html table {
+  margin: 1em 0;
+  border-collapse: collapse;
+  font-family: var(--font-sans);
+  font-size: 13px;
+}
+.doc-html :is(td, th) {
+  border: 1px solid var(--line);
+  padding: 6px 10px;
+  vertical-align: top;
+}
+.doc-html :is(td, th) p {
+  margin: 0;
+}
+.doc-html strong {
+  color: var(--text);
+}
+
+/* PDF artifact (T-069): pdf.js text layer, invisible but selectable, with search hits. */
+.pdf-text {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  line-height: 1;
+  text-align: initial;
+  transform-origin: 0 0;
+  --min-font-size: 1;
+  --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
+  --min-font-size-inv: calc(1 / var(--min-font-size));
+}
+.pdf-text :is(span, br) {
+  position: absolute;
+  color: transparent;
+  white-space: pre;
+  cursor: text;
+  transform-origin: 0% 0%;
+}
+.pdf-text > :not(.markedContent),
+.pdf-text .markedContent span:not(.markedContent) {
+  --font-height: 0;
+  --scale-x: 1;
+  --rotate: 0deg;
+  font-size: calc(var(--text-scale-factor) * var(--font-height));
+  transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));
+}
+.pdf-text .markedContent {
+  display: contents;
+}
+.pdf-text ::selection {
+  background: var(--accent-tint);
+}
+.pdf-text .pdf-hit {
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--warning) 40%, transparent);
+}
+.pdf-text .pdf-hit.current {
+  background: color-mix(in srgb, var(--accent) 50%, transparent);
+}
+
+/* Paper for PDF pages and slides (T-069): what the file draws assumes a white page, so it
+   stays white in every theme. */
+.artifact-paper {
+  background: white;
+  box-shadow:
+    0 0 0 1px var(--line),
+    var(--shadow-overlay);
+}
+
+/* Transparency checker behind images (T-070), in the theme's greys. */
+.bg-checker {
+  background-color: var(--surface-sunk);
+  background-image: conic-gradient(
+    var(--surface-raised) 25%,
+    transparent 0 50%,
+    var(--surface-raised) 0 75%,
+    transparent 0
+  );
+  background-size: 16px 16px;
+}
+
+/* Dotted canvas for design screens (T-070). */
+.bg-dots {
+  background-color: var(--bg);
+  background-image: radial-gradient(var(--line-strong) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+
 /* Mascots (T-081): twelve-frame pixel sprites played with steps(); the avatar is a round,
  * provider-tinted frame the creature stands in (hat and hammer may leave it past the top).
  * The circle is 36px (size-9); the sprite is centred in it. */
