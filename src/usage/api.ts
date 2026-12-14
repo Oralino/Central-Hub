@@ -85,8 +85,9 @@ export const getProviderQuotas = () => invoke<ProviderQuota[]>("get_provider_quo
 
 /** Calls `cb` when the launch-time Claude Code reading lands (src-tauri usage::quota); returns the unlisten. */
 export const onClaudeQuotaUpdated = (cb: () => void) => {
-  const un = listen("claude-quota-updated", cb);
-  return () => void un.then((f) => f()).catch(() => {});
+  // The browser dev mock has no Tauri runtime: listen() then rejects, and there is nothing to undo.
+  const un = listen("claude-quota-updated", cb).catch(() => null);
+  return () => void un.then((f) => f?.());
 };
 
 /** Runs a tiny Claude Code request for a fresh quota reading (spends a few plan tokens). */
