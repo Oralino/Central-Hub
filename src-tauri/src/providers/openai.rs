@@ -1520,7 +1520,13 @@ data: [DONE]
             None,
             "no codex.js next to the shim"
         );
-        let script = dir.path().join("node_modules/@openai/codex/bin");
+        // One component at a time, so the expected path uses Windows separators like the real one.
+        let script = dir
+            .path()
+            .join("node_modules")
+            .join("@openai")
+            .join("codex")
+            .join("bin");
         std::fs::create_dir_all(&script).unwrap();
         std::fs::write(script.join("codex.js"), "").unwrap();
         let direct = bypass_shim(&shim, node).unwrap();
