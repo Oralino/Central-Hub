@@ -648,6 +648,7 @@ impl Reviewer for LauncherReviewer {
             cancel: request.cancel.clone(),
             job_api_cost_usd: request.job_api_cost_usd,
             full_access: false,
+            runtime_limit_hit: Default::default(),
         })?;
         let (events, cancel_run) = running.into_parts();
         request.cancel.register(cancel_run);

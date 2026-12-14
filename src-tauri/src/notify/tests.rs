@@ -469,7 +469,8 @@ fn needs_you_wire_format() {
             "reason": "Bash: git push",
             "since": 100,
             "target": { "kind": "task", "jobId": "1-1", "taskId": "task-1" },
-            "blockKind": "approval"
+            "blockKind": "approval",
+            "liveAgentId": null
         })
     );
 }

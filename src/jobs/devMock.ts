@@ -398,6 +398,12 @@ let jobs: Job[] = [
     11.4,
   ),
   pastJob("job-037", "Migrate billing tables", "failed", 60 * 72, 22, ["done", "done", "failed", "queued"], 8.9),
+  // The owner cancelled the QA task: the job is failed, never done, and the error names the task.
+  {
+    ...pastJob("job-049", "Run the QA checks on invoice totals", "failed", 25, 14, ["done", "cancelled"], 0.31),
+    error: "Not finished: t-02 (Step 2 of run the qa checks on invoice totals) was cancelled.",
+    summary: "The first step is merged. The QA run was cancelled before it finished.",
+  },
   pastJob(
     "job-035",
     "Gym app onboarding flow",

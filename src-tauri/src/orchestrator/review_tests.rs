@@ -999,6 +999,13 @@ fn stopping_a_review_ends_the_round_without_a_verdict_and_it_can_be_run_again() 
     assert_eq!(job.status, JobStatus::Running);
     assert!(job.blocked.is_none());
     assert!(!rig.worker_cancelled());
+    // Stop review ends only the round: no task was cancelled or failed and the job did not end.
+    assert!(!job.status.is_terminal());
+    assert!(
+        job.tasks
+            .iter()
+            .all(|t| !matches!(t.status, TaskStatus::Cancelled | TaskStatus::Failed))
+    );
     // No approval, no override: the merge gate stays closed.
     assert!(review_gate(&job).is_err());
 

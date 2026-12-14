@@ -19,6 +19,9 @@ pub enum TaskStatus {
     Review,
     Done,
     Failed,
+    /// Stopped by the owner (Cancel task, Cancel job) or by a cost or token limit; the
+    /// summary says which. Never a task that failed on its own.
+    Cancelled,
     /// Waiting for the owner (T-090); see `Task::blocked` for why.
     Blocked,
 }

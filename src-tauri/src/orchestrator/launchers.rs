@@ -6,6 +6,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use super::driver::{
@@ -427,6 +428,7 @@ impl OrchestratorLauncher for RealLauncher {
 impl WorkerLauncher for RealLauncher {
     fn launch(&self, ctx: WorkerContext) -> Result<RunningTask, String> {
         let cancel = ctx.cancel.clone();
+        let limit_hit = Arc::clone(&ctx.runtime_limit_hit);
         let task = self.start(ctx)?;
         if let Some(minutes) = (self.mode)().max_minutes.filter(|m| *m > 0) {
             // The clock stops while the owner holds the worker (Take over, T-094).
@@ -436,6 +438,7 @@ impl WorkerLauncher for RealLauncher {
                 Duration::from_secs(minutes * 60),
                 Duration::from_secs(1),
                 move || procs.as_ref().is_some_and(|j| j.is_suspended()),
+                limit_hit,
             );
         }
         Ok(task)
@@ -446,12 +449,14 @@ impl WorkerLauncher for RealLauncher {
 /// runtime). The clock only counts the time `held` is false, so a worker the owner holds with
 /// Take over keeps its remaining time until Hand back (T-094). It checks every `tick` and ends
 /// as soon as the worker's token is cancelled, which also happens when the worker finishes (the
-/// engine releases it).
+/// engine releases it). Just before it cancels, it stores the limit in whole minutes (at least
+/// 1) in `limit_hit`, so the engine records a max-runtime stop as a failure, not an owner cancel.
 fn stop_after(
     cancel: crate::harness::cancel::CancelToken,
     limit: Duration,
     tick: Duration,
     held: impl Fn() -> bool + Send + 'static,
+    limit_hit: Arc<AtomicU64>,
 ) {
     std::thread::spawn(move || {
         let mut left = limit;
@@ -467,6 +472,11 @@ fn stop_after(
             }
             last = now;
         }
+        // A worker that ended in the last tick has its token cancelled already: no stop.
+        if cancel.is_cancelled() {
+            return;
+        }
+        limit_hit.store(limit.as_secs().div_ceil(60).max(1), Ordering::SeqCst);
         cancel.cancel();
     });
 }
@@ -768,6 +778,7 @@ mod tests {
             Duration::from_millis(300),
             Duration::from_millis(10),
             move || flag.load(Ordering::SeqCst),
+            Arc::default(),
         );
         // Held for well past the 300 ms deadline: still alive.
         std::thread::sleep(Duration::from_millis(900));
@@ -834,11 +845,49 @@ mod tests {
             Duration::from_millis(100),
             Duration::from_millis(10),
             || false,
+            Arc::default(),
         );
         let end = std::time::Instant::now() + Duration::from_secs(5);
         while !cancel.is_cancelled() && std::time::Instant::now() < end {
             std::thread::sleep(Duration::from_millis(10));
         }
         assert!(cancel.is_cancelled());
+    }
+
+    #[test]
+    fn the_max_runtime_stop_says_so_before_it_cancels() {
+        let cancel = crate::harness::cancel::CancelToken::new();
+        let hit = Arc::new(AtomicU64::new(0));
+        stop_after(
+            cancel.clone(),
+            Duration::from_millis(100),
+            Duration::from_millis(10),
+            || false,
+            Arc::clone(&hit),
+        );
+        let end = std::time::Instant::now() + Duration::from_secs(5);
+        while !cancel.is_cancelled() && std::time::Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(cancel.is_cancelled());
+        // The flag is set before the cancel, so whoever sees the cancel sees the limit.
+        assert_eq!(hit.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn a_worker_that_ends_first_is_not_recorded_as_a_max_runtime_stop() {
+        let cancel = crate::harness::cancel::CancelToken::new();
+        let hit = Arc::new(AtomicU64::new(0));
+        stop_after(
+            cancel.clone(),
+            Duration::from_millis(200),
+            Duration::from_millis(10),
+            || false,
+            Arc::clone(&hit),
+        );
+        // The engine releases the token when the worker ends.
+        cancel.cancel();
+        std::thread::sleep(Duration::from_millis(500));
+        assert_eq!(hit.load(Ordering::SeqCst), 0);
     }
 }

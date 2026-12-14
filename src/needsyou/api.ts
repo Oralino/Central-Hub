@@ -20,6 +20,8 @@ export interface NeedsYouItem {
   target: NotifyTarget;
   /** Why a blocked job or task waits, so the row offers the right actions; null for an approval request. */
   blockKind?: BlockKind | null;
+  /** The worker still running a blocked task, so the row offers Keep waiting and Cancel task, not Retry. */
+  liveAgentId?: string | null;
 }
 
 export const needsYouList = () => invoke<NeedsYouItem[]>("needs_you_list");

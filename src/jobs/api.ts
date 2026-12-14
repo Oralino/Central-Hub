@@ -5,7 +5,7 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type { ReviewState } from "../review/api";
 import type { RouteInfo } from "../settings/api";
 
-export type TaskStatus = "queued" | "running" | "review" | "done" | "failed" | "blocked";
+export type TaskStatus = "queued" | "running" | "review" | "done" | "failed" | "cancelled" | "blocked";
 export type JobStatus = "pending" | "running" | "blocked" | "completed" | "failed" | "cancelled";
 /** Why a job or task needs the owner (T-090). Mirrors `BlockKind` in orchestrator/model.rs. */
 export type BlockKind = "approval" | "stuck" | "reviewCap" | "permission" | "other";

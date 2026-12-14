@@ -66,6 +66,79 @@ pub fn is_blocked_refusal(message: &str) -> bool {
     message.starts_with(BLOCKED_PENDING)
 }
 
+/// Start of the text `finish_job` refuses with while a worker still runs.
+pub const RUNNING_PENDING: &str = "worker still running";
+
+/// Whether any task is `Queued` or `Running` (held ones included) or a task is being set up
+/// (`setting_up`: the job has an active worker entry).
+pub(super) fn has_live_work(job: &Job, setting_up: bool) -> bool {
+    setting_up
+        || job
+            .tasks
+            .iter()
+            .any(|t| matches!(t.status, TaskStatus::Queued | TaskStatus::Running))
+}
+
+/// Why `finish_job` must not end the job, if so: a worker still runs or a task is being set
+/// up. Only the owner stops a worker, so whatever the orchestrator wanted (Completed or
+/// Failed), the job stays live until every task has ended.
+pub(super) fn running_refusal(job: &Job, setting_up: bool) -> Option<String> {
+    if !has_live_work(job, setting_up) {
+        return None;
+    }
+    let task = job
+        .tasks
+        .iter()
+        .find(|t| matches!(t.status, TaskStatus::Queued | TaskStatus::Running));
+    let what = match task {
+        Some(t) => format!("task {}", t.id),
+        None => "a task".to_string(),
+    };
+    Some(format!(
+        "{RUNNING_PENDING}: {what} is still running, so the job cannot end yet. Keep waiting with wait_for_task (call it again, it returns when the task changes). If you believe the worker is stuck, call report_blocked with the task id and a short reason so the owner decides; only the owner can stop a worker. Do not call finish_job until every task has ended."
+    ))
+}
+
+/// Whether `message` is the refusal of `finish_job` for a job with a running worker.
+pub fn is_running_refusal(message: &str) -> bool {
+    message.starts_with(RUNNING_PENDING)
+}
+
+/// One line naming the tasks that ended without a result and were not replaced: cancelled, or
+/// failed and not retried. `None` when the job's work all went through. A task is replaced by
+/// a later one with the same title that is `Done` or `Review`, or by a retry ("Retried as ...").
+pub(super) fn not_finished_error(job: &Job) -> Option<String> {
+    let lines: Vec<String> = job
+        .tasks
+        .iter()
+        .enumerate()
+        .filter(|(i, t)| {
+            matches!(t.status, TaskStatus::Failed | TaskStatus::Cancelled)
+                && !t
+                    .summary
+                    .as_deref()
+                    .is_some_and(|s| s.starts_with("Retried as"))
+                && !job.tasks[i + 1..].iter().any(|later| {
+                    later.title == t.title
+                        && matches!(later.status, TaskStatus::Done | TaskStatus::Review)
+                })
+        })
+        .map(|(_, t)| {
+            let how = if t.status == TaskStatus::Cancelled {
+                "was cancelled"
+            } else {
+                "failed"
+            };
+            format!("{} ({}) {how}", t.id, shorten(&t.title, 60))
+        })
+        .collect();
+    if lines.is_empty() {
+        None
+    } else {
+        Some(format!("Not finished: {}.", lines.join("; ")))
+    }
+}
+
 /// One short line without secrets: whitespace collapsed, credentials redacted, length capped.
 pub fn clean_reason(reason: &str) -> String {
     let flat = reason.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -171,7 +244,7 @@ impl BlockBook {
                     .find(|t| t.id == id)
                     .ok_or_else(|| format!("task '{id}' not found"))?;
                 let finished = match task.status {
-                    TaskStatus::Done => true,
+                    TaskStatus::Done | TaskStatus::Cancelled => true,
                     TaskStatus::Failed => !ended_run,
                     _ => false,
                 };
@@ -411,6 +484,145 @@ mod tests {
             created_at: 1,
             updated_at: 1,
         }
+    }
+
+    fn titled(id: &str, title: &str, status: TaskStatus, summary: Option<&str>) -> Task {
+        Task {
+            title: title.into(),
+            summary: summary.map(Into::into),
+            ..task(id, status)
+        }
+    }
+
+    #[test]
+    fn a_queued_or_running_task_or_a_task_in_setup_refuses_the_finish() {
+        for status in [TaskStatus::Queued, TaskStatus::Running] {
+            let j = job(JobStatus::Running, vec![task("task-1", status)]);
+            let why = running_refusal(&j, false).unwrap();
+            assert!(is_running_refusal(&why), "{why}");
+            assert!(why.contains("task-1"), "{why}");
+        }
+        // No task is running yet, but one is being set up.
+        let j = job(JobStatus::Running, vec![task("task-1", TaskStatus::Done)]);
+        assert!(running_refusal(&j, true).is_some());
+        // Every task ended: nothing to wait for.
+        let j = job(
+            JobStatus::Running,
+            vec![
+                task("task-1", TaskStatus::Done),
+                task("task-2", TaskStatus::Review),
+                task("task-3", TaskStatus::Failed),
+                task("task-4", TaskStatus::Cancelled),
+            ],
+        );
+        assert!(running_refusal(&j, false).is_none());
+    }
+
+    #[test]
+    fn the_running_refusal_says_to_wait_or_report_blocked() {
+        let j = job(
+            JobStatus::Running,
+            vec![task("task-1", TaskStatus::Running)],
+        );
+        let why = running_refusal(&j, false).unwrap();
+        assert!(why.contains("wait_for_task") && why.contains("report_blocked"));
+        assert!(why.contains("only the owner can stop a worker"));
+        assert!(!is_blocked_refusal(&why));
+    }
+
+    #[test]
+    fn a_cancelled_or_unreplaced_failed_task_is_not_finished() {
+        let j = job(
+            JobStatus::Running,
+            vec![
+                titled("task-1", "QA run", TaskStatus::Cancelled, None),
+                titled("task-2", "Build", TaskStatus::Done, None),
+            ],
+        );
+        assert_eq!(
+            not_finished_error(&j).unwrap(),
+            "Not finished: task-1 (QA run) was cancelled."
+        );
+        let j = job(
+            JobStatus::Running,
+            vec![
+                titled("task-1", "Build", TaskStatus::Failed, Some("it broke")),
+                titled("task-2", "QA run", TaskStatus::Cancelled, None),
+            ],
+        );
+        let line = not_finished_error(&j).unwrap();
+        assert!(
+            line.contains("task-1 (Build) failed")
+                && line.contains("task-2 (QA run) was cancelled")
+        );
+    }
+
+    #[test]
+    fn a_retried_or_replaced_task_does_not_hold_the_job_back() {
+        // A retry from Needs you: the old task says so.
+        let j = job(
+            JobStatus::Running,
+            vec![
+                titled(
+                    "task-1",
+                    "Build",
+                    TaskStatus::Failed,
+                    Some("Retried as task-2"),
+                ),
+                titled("task-2", "Build", TaskStatus::Review, None),
+            ],
+        );
+        assert!(not_finished_error(&j).is_none());
+        // The orchestrator assigned the same work again and it got through.
+        let j = job(
+            JobStatus::Running,
+            vec![
+                titled("task-1", "Build", TaskStatus::Failed, Some("it broke")),
+                titled("task-2", "Build", TaskStatus::Done, None),
+            ],
+        );
+        assert!(not_finished_error(&j).is_none());
+        // A later task with the same title that also failed does not replace it.
+        let j = job(
+            JobStatus::Running,
+            vec![
+                titled("task-1", "Build", TaskStatus::Failed, Some("it broke")),
+                titled(
+                    "task-2",
+                    "Build",
+                    TaskStatus::Failed,
+                    Some("it broke again"),
+                ),
+            ],
+        );
+        assert!(
+            not_finished_error(&j)
+                .unwrap()
+                .contains("task-2 (Build) failed")
+        );
+        // An earlier Done task does not replace a later failed one.
+        let j = job(
+            JobStatus::Running,
+            vec![
+                titled("task-1", "Build", TaskStatus::Done, None),
+                titled("task-2", "Build", TaskStatus::Failed, Some("it broke")),
+            ],
+        );
+        assert!(not_finished_error(&j).is_some());
+    }
+
+    #[test]
+    fn a_cancelled_task_cannot_be_blocked() {
+        let mut book = BlockBook::default();
+        let mut j = job(
+            JobStatus::Running,
+            vec![task("task-1", TaskStatus::Cancelled)],
+        );
+        let c = book
+            .set_after_run(&mut j, "task-1", BlockKind::Permission, "refused", 5)
+            .unwrap();
+        assert!(c.task.is_none() && !c.job);
+        assert_eq!(j.tasks[0].status, TaskStatus::Cancelled);
     }
 
     #[test]

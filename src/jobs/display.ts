@@ -44,6 +44,7 @@ export const TASK_DOT: Record<TaskStatus, Status> = {
   review: "review",
   done: "done",
   failed: "failed",
+  cancelled: "failed",
   blocked: "blocked",
 };
 
@@ -60,13 +61,29 @@ export function isOrchestratorAgent(agent: Pick<AgentState, "id">): boolean {
 export type TaskBuckets = Record<TaskStatus, Task[]>;
 
 export function bucketTasks(tasks: Task[]): TaskBuckets {
-  const buckets: TaskBuckets = { queued: [], running: [], review: [], done: [], failed: [], blocked: [] };
+  const buckets: TaskBuckets = {
+    queued: [],
+    running: [],
+    review: [],
+    done: [],
+    failed: [],
+    cancelled: [],
+    blocked: [],
+  };
   for (const task of tasks) buckets[task.status].push(task);
   return buckets;
 }
 
 /** Order of task segments in a job's progress strip: finished work first. */
-export const TASK_STATUS_ORDER: TaskStatus[] = ["done", "running", "review", "blocked", "failed", "queued"];
+export const TASK_STATUS_ORDER: TaskStatus[] = [
+  "done",
+  "running",
+  "review",
+  "blocked",
+  "failed",
+  "cancelled",
+  "queued",
+];
 
 /** Why a blocked job or task waits, in one line for lists; null when it is not blocked. */
 export function blockedReason(item: Pick<Job, "status" | "blocked">): string | null {
