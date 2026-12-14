@@ -8,8 +8,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use rusqlite::{Connection, params};
 
 use super::model::{
-    AgentUsageTotals, BillingBreakdown, BillingKind, JobUsageTotals, ProviderUsageSummary,
-    TokenTotals, UsageBucket, UsageEntry, UsagePeriod, UsageSummary,
+    AgentUsageTotals, BillingBreakdown, BillingKind, ChatUsageEvent, JobUsageTotals,
+    ProviderUsageSummary, TokenTotals, UsageBucket, UsageEntry, UsagePeriod, UsageSummary,
 };
 
 const MS_PER_DAY: u64 = 86_400_000;
@@ -245,6 +245,39 @@ impl UsageLedger {
     }
 
     /// Returns aggregated token and API-cost totals for a single job.
+    /// Every usage event recorded for one chat, oldest first (T-072): time, provider, model,
+    /// tokens and the cost of API-billed events. Hub chats record theirs with the chat id.
+    pub fn chat_events(&self, chat_id: &str) -> Result<Vec<ChatUsageEvent>, String> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT timestamp_ms, provider, model, billing_kind,
+                        input_tokens, output_tokens, cache_read_tokens,
+                        CASE WHEN billing_kind = 'apiBilled' THEN cost_usd ELSE NULL END
+                 FROM usage_events
+                 WHERE chat_id = ?1
+                 ORDER BY timestamp_ms, id",
+            )
+            .map_err(|e| format!("prepare chat usage: {e}"))?;
+        let rows = stmt
+            .query_map(params![chat_id], |r| {
+                let n = |v: i64| v.max(0) as u64;
+                Ok(ChatUsageEvent {
+                    timestamp_ms: n(r.get(0)?),
+                    provider: r.get(1)?,
+                    model: r.get(2)?,
+                    api_billed: r.get::<_, String>(3)? == BillingKind::ApiBilled.as_str(),
+                    input_tokens: n(r.get(4)?),
+                    output_tokens: n(r.get(5)?),
+                    cache_read_tokens: n(r.get(6)?),
+                    cost_usd: r.get(7)?,
+                })
+            })
+            .map_err(|e| format!("query chat usage: {e}"))?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|e| format!("read chat usage: {e}"))
+    }
+
     pub fn job_totals(&self, job_id: &str) -> Result<JobUsageTotals, String> {
         let mut stmt = self
             .conn

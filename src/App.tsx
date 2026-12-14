@@ -3,10 +3,7 @@ import Sidebar, { type View } from "./components/Sidebar";
 import { syncModelOptions } from "./chats/modelOptions";
 import { useSidebarWidth } from "./components/SidebarResizer";
 import ChatView from "./components/ChatView";
-import { BackgroundTasksRow } from "./components/BackgroundTasksRow";
-import { SubagentsRow } from "./components/SubagentsRow";
-import { ChatConnectorsSection } from "./components/ChatConnectorsSection";
-import ContextPanel, { ChatContext } from "./components/ContextPanel";
+import ContextPanel from "./components/ContextPanel";
 import { NEW_CHAT_KEY, usePanel } from "./components/usePanel";
 import { ActivitySwitch, SideSwitch } from "./components/PanelSwitches";
 import { SidePanel } from "./components/SidePanel";
@@ -36,7 +33,7 @@ import { applyTextSettings } from "./settings/textStyle";
 import { DEFAULT_TEXT } from "./settings/api";
 import ThemeBackground from "./components/ThemeBackground";
 import type { AppSettings, CustomTheme } from "./settings/api";
-import { chatKey, type ChatSummary } from "./chats/api";
+import { chatKey, type ChatSummary, type PlanTask } from "./chats/api";
 import { useUpdater } from "./updater/useUpdater";
 import { ConfirmDialog, type ChromeTab } from "./ui";
 import { useBrowserOpenRequests } from "./artifacts/browserEvents";
@@ -103,6 +100,7 @@ export default function App() {
   const [pickedLocal, setPickedLocal] = useState<LocalModel | null>(null);
   // T-046: live chat context card state reported by ChatView.
   const [chatContext, setChatContext] = useState<ChatContextPanelState | null>(null);
+  const [chatTasks, setChatTasks] = useState<PlanTask[] | null>(null);
   // A new chat (T-011) starts in the folder of the chat the owner was last in.
   const [lastFolder, setLastFolder] = useState<string | null>(null);
   // /clear emptied the open chat: show an empty chat instead of the home overview (T-089).
@@ -439,6 +437,7 @@ export default function App() {
               onOpenJob={openJob}
               onPickedLocal={setPickedLocal}
               onChatContextChange={setChatContext}
+              onTasksChange={setChatTasks}
               headerExtra={
                 panel.side === "docked" ? <ActivitySwitch on={panel.activityOn} onClick={panel.toggleActivity} /> : null
               }
@@ -503,11 +502,15 @@ export default function App() {
                 <div className="flex flex-col gap-2 empty:hidden">
                   {thisPcModel && <ThisComputerCard local={thisPcModel} />}
                   {chat && chatContext && <ChatContextCard {...chatContext} />}
-                  {chat && <ChatPanelRows chat={{ tool: chat.tool, id: chat.id }} />}
-                  {chat && <ChatContext job={chatJob} onOpenJob={openJob} onOpenAgent={openAgentLog} />}
-                  {chat && <SubagentsRow chat={chat} />}
-                  {chat && <BackgroundTasksRow chat={chat} />}
-                  {chat && <ChatConnectorsSection chat={chat} />}
+                  {chat && (
+                    <ChatPanelRows
+                      chat={chat}
+                      tasks={chatTasks}
+                      job={chatJob}
+                      onOpenJob={openJob}
+                      onOpenAgent={openAgentLog}
+                    />
+                  )}
                 </div>
                 {!chat && (
                   <HomeSidePanel

@@ -125,6 +125,13 @@ impl UsageState {
             .series(since, SERIES_BUCKET_MS)
     }
 
+    pub fn chat_events(&self, chat_id: &str) -> Result<Vec<model::ChatUsageEvent>, String> {
+        self.ledger
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .chat_events(chat_id)
+    }
+
     pub fn job_totals(&self, job_id: &str) -> Result<JobUsageTotals, String> {
         self.ledger
             .lock()

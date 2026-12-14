@@ -670,3 +670,38 @@ fn parallel_workers_are_checked_against_the_cap_together() {
         LimitStatus::Exceeded { .. }
     ));
 }
+
+#[test]
+fn chat_events_return_one_chats_rows_in_order() {
+    let ledger = UsageLedger::open_in_memory().unwrap();
+    let usage = Usage {
+        input_tokens: 100,
+        output_tokens: 10,
+        cache_read_tokens: 0,
+        cache_write_tokens: 0,
+    };
+    let row = |ms: u64, chat: Option<&str>, billing: BillingKind, cost: Option<f64>| {
+        let mut e = UsageEntry::from_provider_usage(
+            ms,
+            "anthropicApi",
+            "claude-opus-5-5",
+            billing,
+            usage,
+            cost,
+        );
+        e.chat_id = chat.map(str::to_string);
+        ledger.record(&e).unwrap();
+    };
+    row(20, Some("hub-1"), BillingKind::ApiBilled, Some(0.5));
+    row(10, Some("hub-1"), BillingKind::Local, Some(9.0));
+    row(15, Some("hub-2"), BillingKind::ApiBilled, Some(1.0));
+    row(16, None, BillingKind::ApiBilled, Some(1.0));
+    let events = ledger.chat_events("hub-1").unwrap();
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[0].timestamp_ms, 10);
+    // Only API-billed rows carry a cost.
+    assert_eq!(events[0].cost_usd, None);
+    assert!(!events[0].api_billed);
+    assert_eq!(events[1].cost_usd, Some(0.5));
+    assert_eq!(events[1].input_tokens, 100);
+}

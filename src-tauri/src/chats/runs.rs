@@ -2984,7 +2984,7 @@ fn resolve_target_preview(
     Ok((target.tool, None, target.model.clone(), target.effort))
 }
 
-fn current_model_tuple(
+pub(crate) fn current_model_tuple(
     chats: &ChatsState,
     summary: &ChatSummary,
     thread: Option<&super::threads::Thread>,

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { ChatRef } from "../chats/api";
 import { useLiveChat } from "../chats/liveRuns";
-import { Button, Disclosure, Icon } from "../ui";
+import { Button, Icon, LedgerRow } from "../ui";
 import { ago, ItemsDialog, splitPath, WRITERS, type PanelItem } from "./chatPanelParts";
 
 const SHOWN = 3;
@@ -35,11 +35,11 @@ export function ChatOutputsSection({ chat }: { chat: ChatRef }) {
     };
   });
   return (
-    <Disclosure
-      id="panel.outputs"
-      title="Outputs"
+    <LedgerRow
       icon="file"
-      summary={files.length === 0 ? "None" : `${files.length} ${files.length === 1 ? "file" : "files"}`}
+      label="Outputs"
+      storageKey="hub.ledger.panel.outputs"
+      value={files.length === 0 ? "None" : `${files.length} ${files.length === 1 ? "file" : "files"}`}
     >
       {files.length === 0 ? (
         <p className="text-[12px] text-text-muted">Files the agent writes or edits in this chat show here.</p>
@@ -74,6 +74,6 @@ export function ChatOutputsSection({ chat }: { chat: ChatRef }) {
         description="Files the agent wrote or edited in this chat, newest first"
         items={items}
       />
-    </Disclosure>
+    </LedgerRow>
   );
 }
