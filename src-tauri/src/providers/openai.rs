@@ -13,8 +13,10 @@ use serde_json::{Value, json};
 use super::credentials::{CredentialStore, load_provider_key};
 use super::http::{CancelSlot, SseFeed, StreamOutcome, stream_lines};
 use super::process::CliCommand;
+use super::tasks::PlanTask;
 use super::{
-    PermissionMode, Provider, ProviderEvent, RunningTask, TaskRequest, Usage, shorten, tool_detail,
+    Effort, PermissionMode, Provider, ProviderEvent, RunningTask, TaskRequest, Usage, shorten,
+    tool_detail,
 };
 
 pub const DEFAULT_BASE_URL: &str = "https://api.openai.com/v1";
@@ -585,20 +587,120 @@ pub fn find_codex() -> Option<PathBuf> {
         .find_map(|name| dirs.iter().map(|d| d.join(name)).find(|p| p.is_file()))
 }
 
+/// How to start Codex: the program plus any arguments that go before `exec`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CodexProgram {
+    pub program: PathBuf,
+    pub prefix: Vec<std::ffi::OsString>,
+}
+
+/// The Codex program to run. npm installs only a `codex.cmd` shim, which `cmd.exe` parses,
+/// so it is bypassed when its Node script and a `node.exe` can be found: the run is then
+/// `node <dir>\node_modules\@openai\codex\bin\codex.js ...`, with no shell in between.
+pub fn find_codex_program() -> Option<CodexProgram> {
+    let found = find_codex()?;
+    let is_shim = found
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("cmd"));
+    if is_shim && let Some(direct) = bypass_shim(&found, find_node) {
+        return Some(direct);
+    }
+    Some(CodexProgram {
+        program: found,
+        prefix: Vec::new(),
+    })
+}
+
+fn bypass_shim(shim: &Path, node: impl Fn(&Path) -> Option<PathBuf>) -> Option<CodexProgram> {
+    let dir = shim.parent()?;
+    let script = dir
+        .join("node_modules")
+        .join("@openai")
+        .join("codex")
+        .join("bin")
+        .join("codex.js");
+    if !script.is_file() {
+        return None;
+    }
+    Some(CodexProgram {
+        program: node(dir)?,
+        prefix: vec![script.into_os_string()],
+    })
+}
+
+/// `node.exe` beside the npm shim (as npm's own shim looks for it first), else on PATH.
+fn find_node(shim_dir: &Path) -> Option<PathBuf> {
+    let local = shim_dir.join("node.exe");
+    if local.is_file() {
+        return Some(local);
+    }
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    std::env::split_paths(&path)
+        .map(|d| d.join("node.exe"))
+        .find(|p| p.is_file())
+}
+
+/// The Codex home: `CODEX_HOME` when set, else `~/.codex` (`default`).
+pub fn codex_home(default: &Path) -> PathBuf {
+    std::env::var_os("CODEX_HOME")
+        .filter(|h| !h.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| default.to_path_buf())
+}
+
+/// Whether the owner signed in to the Codex CLI itself (`codex login` writes `auth.json`
+/// in the Codex home). One check shared by the provider status and the job launcher.
+pub fn codex_logged_in(default_home: &Path) -> bool {
+    codex_home(default_home).join("auth.json").is_file()
+}
+
+/// Codex's documented reasoning levels stop at `xhigh` (none, minimal, low, medium, high,
+/// xhigh), so the hub's `max` is sent as `xhigh` rather than failing the run at start.
+fn codex_effort(effort: Effort) -> &'static str {
+    match effort {
+        Effort::Max => "xhigh",
+        other => other.word(),
+    }
+}
+
 /// Builds a `codex exec --json` command. Reads the prompt from stdin (`-`) so Windows
-/// argument quoting and length limits are avoided. Never edits `~/.codex/config.toml`.
+/// argument quoting and length limits are avoided. Never edits `~/.codex/config.toml`:
+/// the reasoning level goes in a one-run `-c` override, and `--ephemeral` keeps the run out
+/// of the owner's Codex session history.
 pub fn codex_command(
     program: PathBuf,
     cwd: PathBuf,
     prompt: &str,
     model: Option<&str>,
+    effort: Option<Effort>,
     mode: PermissionMode,
 ) -> CliCommand {
-    let mut args: Vec<std::ffi::OsString> = vec!["exec".into(), "--json".into()];
-    if let Some(m) = model.filter(|s| !s.trim().is_empty()) {
-        args.push("--model".into());
-        args.push(m.into());
+    let mut args: Vec<std::ffi::OsString> = vec![
+        "exec".into(),
+        "--json".into(),
+        "--ephemeral".into(),
+        "--skip-git-repo-check".into(),
+    ];
+    // `--model=<id>` keeps an id from being read as another flag; ids starting with `-`
+    // are dropped (Codex then uses its default model).
+    if let Some(m) = model
+        .map(str::trim)
+        .filter(|m| !m.is_empty() && !m.starts_with('-'))
+    {
+        args.push(format!("--model={m}").into());
     }
+    if let Some(e) = effort {
+        args.push("-c".into());
+        args.push(format!("model_reasoning_effort=\"{}\"", codex_effort(e)).into());
+    }
+    // Headless: never stop to ask (the owner's config.toml may say on-request). What the run
+    // may do is still bounded by `--sandbox`.
+    args.push("-c".into());
+    args.push("approval_policy=\"never\"".into());
+    // Keep variables named like credentials (`*KEY*`, `*SECRET*`, `*TOKEN*`, which covers
+    // `CODEX_API_KEY`) out of the commands the agent runs, whatever the owner's config says.
+    args.push("-c".into());
+    args.push("shell_environment_policy.ignore_default_excludes=false".into());
     let sandbox = match mode {
         PermissionMode::Ask | PermissionMode::Plan => "read-only",
         PermissionMode::AcceptEdits => "workspace-write",
@@ -620,6 +722,174 @@ pub fn codex_command(
     }
 }
 
+/// Adds a job's shared MCP servers (`{"mcpServers": {...}}` in Claude Code's format, from
+/// `extensions::share::worker_mcp_config`) to a Codex run as one-run `-c mcp_servers.*`
+/// overrides. Values that may be secrets (server env values, HTTP header values) never go on
+/// the command line: they go into the worker's own environment and Codex is told the
+/// variable names (`env_vars`, `env_http_headers`). Returns how many servers were added.
+///
+/// Codex's `env_vars` forwards a variable under its own name and can't rename it, so a
+/// stdio server's variables share one process environment. Two servers that need the same
+/// name with different values, or a name the worker itself depends on (`PATH`,
+/// `CODEX_HOME`, proxies, ...), are refused with an error rather than letting one server
+/// see another's credential or change how Codex runs.
+pub fn codex_mcp_overrides(cmd: &mut CliCommand, config: &Value) -> Result<usize, String> {
+    let Some(servers) = config["mcpServers"].as_object() else {
+        return Ok(0);
+    };
+    let mut args: Vec<std::ffi::OsString> = Vec::new();
+    let mut env: Vec<(String, String)> = Vec::new();
+    // Variable name (upper case, as Windows compares them) -> (server, value).
+    let mut owners: HashMap<String, (String, String)> = HashMap::new();
+    let mut keys: HashSet<String> = HashSet::new();
+    let mut added = 0;
+    for (index, (raw_name, server)) in servers.iter().enumerate() {
+        let base = mcp_key(raw_name);
+        if base.is_empty() {
+            continue;
+        }
+        // "my server" and "my_server" sanitize alike: keep each its own entry.
+        let mut name = base.clone();
+        let mut n = 2;
+        while !keys.insert(name.clone()) {
+            name = format!("{base}_{n}");
+            n += 1;
+        }
+        let mut set = |key: &str, value: String| {
+            args.push("-c".into());
+            args.push(format!("mcp_servers.{name}.{key}={value}").into());
+        };
+        if let Some(command) = server["command"].as_str() {
+            set("command", toml_string(command));
+            let list: Vec<String> = server["args"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|a| a.as_str().map(toml_string))
+                .collect();
+            set("args", format!("[{}]", list.join(",")));
+            let mut names = Vec::new();
+            for (k, v) in server["env"].as_object().into_iter().flatten() {
+                let Some(v) = v.as_str() else { continue };
+                if k.is_empty() || !k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+                    continue;
+                }
+                if reserved_env(k) {
+                    return Err(format!(
+                        "The MCP server \"{raw_name}\" sets {k}, which Codex workers can't pass to a server. Remove it from the server's settings."
+                    ));
+                }
+                match owners.get(&k.to_ascii_uppercase()) {
+                    Some((other, value)) if value != v => {
+                        return Err(format!(
+                            "The MCP servers \"{other}\" and \"{raw_name}\" both set {k} to different values, and Codex can't give each server its own value. Share only one of them with this job."
+                        ));
+                    }
+                    Some(_) => {}
+                    None => {
+                        owners.insert(k.to_ascii_uppercase(), (raw_name.clone(), v.to_string()));
+                        env.push((k.clone(), v.to_string()));
+                    }
+                }
+                names.push(toml_string(k));
+            }
+            if !names.is_empty() {
+                set("env_vars", format!("[{}]", names.join(",")));
+            }
+        } else if let Some(url) = server["url"].as_str() {
+            set("url", toml_string(url));
+            let mut headers = Vec::new();
+            for (i, (h, v)) in server["headers"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .enumerate()
+            {
+                let Some(v) = v.as_str() else { continue };
+                // Each header value gets its own variable, so servers never collide.
+                let var = format!("{MCP_ENV_PREFIX}{index}_H{i}");
+                env.push((var.clone(), v.to_string()));
+                headers.push(format!("{} = {}", toml_string(h), toml_string(&var)));
+            }
+            if !headers.is_empty() {
+                set("env_http_headers", format!("{{{}}}", headers.join(", ")));
+            }
+        } else {
+            continue;
+        }
+        added += 1;
+    }
+    // Overrides go before the trailing `-` (prompt on stdin).
+    let tail = cmd.args.pop();
+    cmd.args.extend(args);
+    cmd.args.extend(tail);
+    cmd.env.extend(env);
+    Ok(added)
+}
+
+/// Prefix of the variables that carry MCP header values into a Codex run.
+const MCP_ENV_PREFIX: &str = "CENTRAL_HUB_MCP_";
+
+/// Variables a shared MCP server may not set in a Codex worker's environment: the ones
+/// that decide where programs, homes, credentials and network traffic come from.
+fn reserved_env(name: &str) -> bool {
+    const RESERVED: &[&str] = &[
+        "PATH",
+        "PATHEXT",
+        "COMSPEC",
+        "SYSTEMROOT",
+        "WINDIR",
+        "HOME",
+        "USERPROFILE",
+        "APPDATA",
+        "LOCALAPPDATA",
+        "TEMP",
+        "TMP",
+        "CODEX_HOME",
+        "CODEX_API_KEY",
+        "OPENAI_API_KEY",
+        "OPENAI_BASE_URL",
+        "NODE_OPTIONS",
+        "NODE_PATH",
+        "NODE_EXTRA_CA_CERTS",
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "ALL_PROXY",
+        "NO_PROXY",
+        "SSL_CERT_FILE",
+        "SSL_CERT_DIR",
+        "LD_PRELOAD",
+        "LD_LIBRARY_PATH",
+    ];
+    let upper = name.to_ascii_uppercase();
+    RESERVED.contains(&upper.as_str())
+        || upper.starts_with(MCP_ENV_PREFIX)
+        || upper.starts_with("DYLD_")
+}
+
+/// A server name usable as one segment of a `-c` key path: Codex splits the path on dots.
+/// A leading `-` is replaced too, so the name can't look like a flag.
+fn mcp_key(name: &str) -> String {
+    name.chars()
+        .enumerate()
+        .map(|(i, c)| {
+            if c.is_ascii_alphanumeric() || c == '_' || (c == '-' && i > 0) {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect()
+}
+
+/// A TOML basic string. JSON string escapes are a subset of TOML's.
+fn toml_string(s: &str) -> String {
+    // TOML basic strings also forbid a raw DEL, which JSON leaves as is.
+    Value::String(s.to_string())
+        .to_string()
+        .replace('\u{7f}', "\\u007F")
+}
+
 /// Pure JSONL line parser for `codex exec --json` (`thread.started`, `turn.completed`,
 /// `turn.failed`, `item.*`, `error`).
 #[derive(Debug, Default)]
@@ -628,6 +898,8 @@ pub struct CodexParser {
     last_message: String,
     seen_tools: HashSet<String>,
     emitted_text_len: HashMap<String, usize>,
+    /// The last plan shown from a `todo_list` item, to report only changes.
+    tasks: Vec<PlanTask>,
     ended: bool,
 }
 
@@ -705,23 +977,37 @@ impl CodexParser {
                     return Vec::new();
                 };
                 self.last_message = text.to_string();
-                let prev = self.emitted_text_len.get(&id).copied().unwrap_or(0);
-                if text.len() > prev && text.is_char_boundary(prev) {
-                    let delta = &text[prev..];
-                    self.emitted_text_len.insert(id, text.len());
-                    if !delta.is_empty() {
-                        return vec![ProviderEvent::TextDelta {
-                            text: delta.to_string(),
-                        }];
-                    }
+                self.delta(id, text)
+                    .map(|text| vec![ProviderEvent::TextDelta { text }])
+                    .unwrap_or_default()
+            }
+            // Reasoning summaries show as the collapsible "Thought for..." block (T-062).
+            Some("reasoning") => {
+                let text = item["text"].as_str().unwrap_or_default();
+                self.delta(format!("r:{id}"), text)
+                    .map(|text| vec![ProviderEvent::ThinkingDelta { text }])
+                    .unwrap_or_default()
+            }
+            Some("todo_list") => {
+                let tasks = todo_tasks(&item["items"]);
+                if tasks == self.tasks {
+                    return Vec::new();
                 }
-                Vec::new()
+                self.tasks = tasks.clone();
+                vec![ProviderEvent::Tasks { tasks }]
             }
             Some("command_execution") => {
+                let detail = shorten(item["command"].as_str().unwrap_or_default(), 80);
+                // A command the sandbox or policy turned down.
+                if item["status"] == "declined" {
+                    return vec![ProviderEvent::Refused {
+                        tool: "command".into(),
+                        detail,
+                    }];
+                }
                 if !id.is_empty() && !self.seen_tools.insert(id) {
                     return Vec::new();
                 }
-                let detail = shorten(item["command"].as_str().unwrap_or_default(), 80);
                 vec![ProviderEvent::ToolUse {
                     tool: "command".into(),
                     detail,
@@ -731,15 +1017,19 @@ impl CodexParser {
                 if !id.is_empty() && !self.seen_tools.insert(id) {
                     return Vec::new();
                 }
-                let path = item["changes"]
-                    .as_array()
-                    .and_then(|c| c.first())
+                let changes = item["changes"].as_array().map_or(&[][..], |c| c.as_slice());
+                let path = changes
+                    .first()
                     .and_then(|c| c["path"].as_str())
                     .or_else(|| item["path"].as_str())
                     .unwrap_or_default();
+                let mut detail = shorten(path, 80);
+                if changes.len() > 1 {
+                    detail.push_str(&format!(" +{} more", changes.len() - 1));
+                }
                 vec![ProviderEvent::ToolUse {
                     tool: "file_change".into(),
-                    detail: shorten(path, 80),
+                    detail,
                 }]
             }
             Some("mcp_tool_call") => {
@@ -771,9 +1061,44 @@ impl CodexParser {
     }
 }
 
-/// Checks whether a directory looks like a Codex home (`~/.codex`).
-pub fn is_codex_configured_dir(codex_dir: &Path) -> bool {
-    codex_dir.is_dir()
+impl CodexParser {
+    /// The part of an item's text not shown yet; items repeat their whole text on update.
+    fn delta(&mut self, key: String, text: &str) -> Option<String> {
+        let prev = self.emitted_text_len.get(&key).copied().unwrap_or(0);
+        if text.len() <= prev || !text.is_char_boundary(prev) {
+            return None;
+        }
+        self.emitted_text_len.insert(key, text.len());
+        Some(text[prev..].to_string())
+    }
+}
+
+/// A Codex plan (`todo_list` items: `{text, completed}`) as the chat's task list. The first
+/// step not done yet shows as in progress.
+fn todo_tasks(items: &Value) -> Vec<PlanTask> {
+    let mut current = false;
+    items
+        .as_array()
+        .into_iter()
+        .flatten()
+        .enumerate()
+        .map(|(i, t)| {
+            let done = t["completed"].as_bool().unwrap_or(false);
+            let status = if done {
+                "completed"
+            } else if !current {
+                current = true;
+                "in_progress"
+            } else {
+                "pending"
+            };
+            PlanTask {
+                id: (i + 1).to_string(),
+                subject: t["text"].as_str().unwrap_or_default().to_string(),
+                status: status.into(),
+            }
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -927,12 +1252,13 @@ data: [DONE]
             "C:\\repo".into(),
             "fix bugs",
             Some("gpt-5-codex"),
+            Some(Effort::High),
             PermissionMode::AcceptEdits,
         );
         let args: Vec<_> = cmd.args.iter().map(|a| a.to_string_lossy()).collect();
         assert_eq!(
             args.join(" "),
-            "exec --json --model gpt-5-codex --sandbox workspace-write -C C:\\repo -"
+            "exec --json --ephemeral --skip-git-repo-check --model=gpt-5-codex -c model_reasoning_effort=\"high\" -c approval_policy=\"never\" -c shell_environment_policy.ignore_default_excludes=false --sandbox workspace-write -C C:\\repo -"
         );
         assert_eq!(cmd.stdin, b"fix bugs");
 
@@ -1001,6 +1327,215 @@ data: [DONE]
                 },
             ]
         );
+    }
+
+    #[test]
+    fn codex_reasoning_plans_and_declined_commands() {
+        let mut p = CodexParser::default();
+        let lines = [
+            r#"{"type":"item.started","item":{"id":"r1","type":"reasoning","text":"Look"}}"#,
+            r#"{"type":"item.completed","item":{"id":"r1","type":"reasoning","text":"Looking at tests"}}"#,
+            r#"{"type":"item.started","item":{"id":"t1","type":"todo_list","items":[{"text":"Read","completed":true},{"text":"Fix","completed":false},{"text":"Test","completed":false}]}}"#,
+            r#"{"type":"item.updated","item":{"id":"t1","type":"todo_list","items":[{"text":"Read","completed":true},{"text":"Fix","completed":false},{"text":"Test","completed":false}]}}"#,
+            r#"{"type":"item.started","item":{"id":"c1","type":"command_execution","command":"curl x","status":"in_progress"}}"#,
+            r#"{"type":"item.completed","item":{"id":"c1","type":"command_execution","command":"curl x","status":"declined"}}"#,
+            r#"{"type":"item.started","item":{"id":"f1","type":"file_change","changes":[{"path":"a.rs","kind":"update"},{"path":"b.rs","kind":"add"}]}}"#,
+        ];
+        let events: Vec<_> = lines.iter().flat_map(|l| p.line(l)).collect();
+        let task = |id: &str, subject: &str, status: &str| PlanTask {
+            id: id.into(),
+            subject: subject.into(),
+            status: status.into(),
+        };
+        assert_eq!(
+            events,
+            vec![
+                ProviderEvent::ThinkingDelta {
+                    text: "Look".into()
+                },
+                ProviderEvent::ThinkingDelta {
+                    text: "ing at tests".into()
+                },
+                ProviderEvent::Tasks {
+                    tasks: vec![
+                        task("1", "Read", "completed"),
+                        task("2", "Fix", "in_progress"),
+                        task("3", "Test", "pending"),
+                    ]
+                },
+                ProviderEvent::ToolUse {
+                    tool: "command".into(),
+                    detail: "curl x".into()
+                },
+                ProviderEvent::Refused {
+                    tool: "command".into(),
+                    detail: "curl x".into()
+                },
+                ProviderEvent::ToolUse {
+                    tool: "file_change".into(),
+                    detail: "a.rs +1 more".into()
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn codex_mcp_servers_keep_secrets_off_the_command_line() {
+        let mut cmd = codex_command(
+            "codex".into(),
+            "C:\\w".into(),
+            "",
+            None,
+            None,
+            PermissionMode::AcceptEdits,
+        );
+        let config = json!({"mcpServers": {
+            "docs": {"type": "stdio", "command": "npx", "args": ["-y", "docs-mcp"], "env": {"DOCS_TOKEN": "s3cret"}},
+            "my server": {"type": "http", "url": "https://mcp.example.com", "headers": {"Authorization": "Bearer t0ken"}},
+            "odd": {"type": "sse"}
+        }});
+        assert_eq!(codex_mcp_overrides(&mut cmd, &config), Ok(2));
+        let args: Vec<String> = cmd
+            .args
+            .iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(args.last().map(String::as_str), Some("-"));
+        let joined = args.join(" ");
+        assert!(!joined.contains("s3cret") && !joined.contains("t0ken"));
+        assert!(args.contains(&r#"mcp_servers.docs.command="npx""#.to_string()));
+        assert!(args.contains(&r#"mcp_servers.docs.args=["-y","docs-mcp"]"#.to_string()));
+        assert!(args.contains(&r#"mcp_servers.docs.env_vars=["DOCS_TOKEN"]"#.to_string()));
+        assert!(
+            args.contains(&r#"mcp_servers.my_server.url="https://mcp.example.com""#.to_string())
+        );
+        assert!(args.contains(
+            &r#"mcp_servers.my_server.env_http_headers={"Authorization" = "CENTRAL_HUB_MCP_1_H0"}"#
+                .to_string()
+        ));
+        assert!(cmd.env.contains(&("DOCS_TOKEN".into(), "s3cret".into())));
+        assert!(
+            cmd.env
+                .contains(&("CENTRAL_HUB_MCP_1_H0".into(), "Bearer t0ken".into()))
+        );
+    }
+
+    fn bare_codex() -> CliCommand {
+        codex_command(
+            "codex".into(),
+            "C:\\w".into(),
+            "",
+            None,
+            None,
+            PermissionMode::AcceptEdits,
+        )
+    }
+
+    #[test]
+    fn codex_mcp_servers_never_share_or_override_variables() {
+        // Same name, different values: one server would read the other's credential.
+        let mut cmd = bare_codex();
+        let clash = json!({"mcpServers": {
+            "a": {"command": "a", "env": {"API_KEY": "one"}},
+            "b": {"command": "b", "env": {"api_key": "two"}}
+        }});
+        let err = codex_mcp_overrides(&mut cmd, &clash).unwrap_err();
+        assert!(err.contains("different values"), "{err}");
+        assert!(cmd.env.is_empty(), "nothing is applied on error");
+        assert_eq!(cmd.args.len(), bare_codex().args.len());
+
+        // Same name and value is fine, and set once.
+        let mut cmd = bare_codex();
+        let same = json!({"mcpServers": {
+            "a": {"command": "a", "env": {"API_KEY": "one"}},
+            "b": {"command": "b", "env": {"API_KEY": "one"}}
+        }});
+        assert_eq!(codex_mcp_overrides(&mut cmd, &same), Ok(2));
+        assert_eq!(cmd.env, vec![("API_KEY".into(), "one".into())]);
+
+        for name in [
+            "PATH",
+            "Path",
+            "CODEX_HOME",
+            "NODE_OPTIONS",
+            "HTTPS_PROXY",
+            "CENTRAL_HUB_MCP_0_H0",
+        ] {
+            let mut cmd = bare_codex();
+            let config = json!({"mcpServers": {"x": {"command": "x", "env": {name: "v"}}}});
+            let err = codex_mcp_overrides(&mut cmd, &config).unwrap_err();
+            assert!(err.contains(name), "{name}: {err}");
+        }
+    }
+
+    #[test]
+    fn codex_mcp_keys_stay_unique_after_sanitizing() {
+        let mut cmd = bare_codex();
+        let config = json!({"mcpServers": {
+            "my server": {"command": "one"},
+            "my_server": {"command": "two"},
+            "my.server": {"command": "three"},
+            "-flag": {"command": "four"}
+        }});
+        assert_eq!(codex_mcp_overrides(&mut cmd, &config), Ok(4));
+        let args: Vec<String> = cmd
+            .args
+            .iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        let commands: HashSet<&str> = args
+            .iter()
+            .filter(|a| a.ends_with('"') && a.contains(".command="))
+            .map(|a| a.split(".command=").next().unwrap())
+            .collect();
+        assert_eq!(commands.len(), 4, "{commands:?}");
+        assert!(args.contains(&r#"mcp_servers._flag.command="four""#.to_string()));
+    }
+
+    #[test]
+    fn codex_effort_model_and_shim() {
+        let cmd = codex_command(
+            "codex".into(),
+            "C:\\w".into(),
+            "",
+            Some("--dangerously-bypass-approvals-and-sandbox"),
+            Some(Effort::Max),
+            PermissionMode::Plan,
+        );
+        let args: Vec<String> = cmd
+            .args
+            .iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert!(args.contains(&r#"model_reasoning_effort="xhigh""#.to_string()));
+        assert!(!args.iter().any(|a| a.contains("dangerously")));
+        assert_eq!(toml_string("a\u{7f}b"), r#""a\u007Fb""#);
+
+        let dir = tempfile::tempdir().unwrap();
+        let shim = dir.path().join("codex.cmd");
+        std::fs::write(&shim, "@echo off").unwrap();
+        let node = |_: &Path| Some(PathBuf::from("node.exe"));
+        assert_eq!(
+            bypass_shim(&shim, node),
+            None,
+            "no codex.js next to the shim"
+        );
+        // One component at a time, so the expected path uses Windows separators like the real one.
+        let script = dir
+            .path()
+            .join("node_modules")
+            .join("@openai")
+            .join("codex")
+            .join("bin");
+        std::fs::create_dir_all(&script).unwrap();
+        std::fs::write(script.join("codex.js"), "").unwrap();
+        let direct = bypass_shim(&shim, node).unwrap();
+        assert_eq!(direct.program, PathBuf::from("node.exe"));
+        assert_eq!(
+            direct.prefix,
+            vec![script.join("codex.js").into_os_string()]
+        );
+        assert_eq!(bypass_shim(&shim, |_: &Path| None), None, "no Node.js");
     }
 
     /// What an OpenAI-style provider sends for one earlier exchange plus a new prompt.

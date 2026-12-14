@@ -101,7 +101,7 @@ export const DEFAULT_ROSTER_PRESETS: RosterPresetOption[] = [
         model: "claude-opus-5-5",
         harness: "hubToolLoop",
       },
-      { id: "codex-1", role: "Test writer", provider: "codex", model: "gpt-5-codex", harness: "native" },
+      { id: "codex-1", role: "Test writer", provider: "codex", model: "gpt-6.3-astra", harness: "native" },
     ],
   },
 ];

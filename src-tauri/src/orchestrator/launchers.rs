@@ -1,5 +1,5 @@
 //! Real worker launchers for build jobs (T-012): turns a `WorkerContext` into a running
-//! worker inside its task worktree. CLI tools (Claude Code, Antigravity) run as child
+//! worker inside its task worktree. CLI tools (Claude Code, Antigravity, Codex) run as child
 //! processes in a Windows Job Object (`providers::process`); raw models (Anthropic API,
 //! Ollama, FreeLLMAPI, Strata) run in the hub's own tool loop (`harness::run_tool_loop`),
 //! confined to the worktree. Registered by `register_real_providers`, called from lib.rs.
@@ -24,7 +24,7 @@ use crate::providers::credentials::{CredentialStore, load_provider_key};
 use crate::providers::process::{self, CliCommand, Limits};
 use crate::providers::strata::{self, StrataHarness};
 use crate::providers::{
-    Effort, PermissionMode, RunningTask, antigravity, claude_cli, freellm, ollama,
+    Effort, PermissionMode, RunningTask, antigravity, claude_cli, freellm, ollama, openai,
 };
 
 /// Anthropic API root for raw-model workers.
@@ -37,6 +37,8 @@ pub enum LaunchPlan {
     ClaudeCli(Backend),
     /// `agy` in the worktree.
     AntigravityCli,
+    /// `codex exec` in the worktree (T-071).
+    CodexCli,
     /// The hub's tool loop driving a raw model.
     ToolLoop(Backend),
 }
@@ -61,8 +63,11 @@ pub fn plan_launch(provider: &str, harness: Option<&str>) -> Result<LaunchPlan, 
         "ollama" => Backend::Ollama,
         "freellmapi" | "freellm" => Backend::FreeLlm,
         "strata" => Backend::Strata,
-        "openai" | "codex" => {
-            return Err("OpenAI and Codex workers are not supported yet.".into());
+        "codex" | "codexcli" => return Ok(LaunchPlan::CodexCli),
+        "openai" => {
+            return Err(
+                "OpenAI API workers are not supported yet. Use Codex for OpenAI models.".into(),
+            );
         }
         other => return Err(format!("unknown provider '{other}'")),
     };
@@ -177,6 +182,42 @@ impl RealLauncher {
             self.store.as_ref(),
             Some(&ctx.model),
         )?;
+        Ok(cmd)
+    }
+
+    /// `codex exec` in the worktree, with the job's shared MCP servers and the owner's
+    /// worker permission as the Codex sandbox. Signs in with the owner's own Codex login
+    /// when there is one; otherwise with the saved OpenAI API key, set only in this
+    /// worker's environment (`CODEX_API_KEY`).
+    fn codex_command(&self, ctx: &WorkerContext) -> Result<CliCommand, String> {
+        let codex = openai::find_codex_program()
+            .ok_or_else(|| "The Codex CLI (codex) was not found on PATH.".to_string())?;
+        let model = ctx.model.trim();
+        let mut cmd = openai::codex_command(
+            codex.program,
+            ctx.worktree_path.clone(),
+            &ctx.prompt,
+            (!model.is_empty() && model != "default").then_some(model),
+            parse_effort(ctx.effort.as_deref()),
+            self.permission(),
+        );
+        // `node codex.js` when the npm shim was bypassed.
+        cmd.args.splice(0..0, codex.prefix);
+        if let Some(path) = &ctx.mcp_config_path {
+            let text = std::fs::read_to_string(path)
+                .map_err(|e| format!("Couldn't read the job's MCP servers: {e}."))?;
+            let config: serde_json::Value = serde_json::from_str(&text)
+                .map_err(|e| format!("The job's MCP server list is not valid JSON: {e}."))?;
+            openai::codex_mcp_overrides(&mut cmd, &config)?;
+        }
+        if !openai::codex_logged_in(&self.roots.codex_dir()) {
+            let key = load_provider_key(self.store.as_ref(), "openai")?.ok_or_else(|| {
+                "Codex isn't signed in. Run `codex login`, or add an OpenAI API key in Settings > Providers."
+                    .to_string()
+            })?;
+            cmd.env
+                .push(("CODEX_API_KEY".into(), key.expose().to_string()));
+        }
         Ok(cmd)
     }
 
@@ -438,6 +479,26 @@ impl RealLauncher {
                 process::start(cmd, Box::new(move |l| parser.line(l)), Limits::default())
                     .map_err(|e| format!("Couldn't start Antigravity: {e}."))
             }
+            LaunchPlan::CodexCli => {
+                let cmd = self.codex_command(&ctx)?;
+                let shim = cmd
+                    .program
+                    .extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("cmd"));
+                let mut parser = openai::CodexParser::with_model(ctx.model.trim());
+                process::start(cmd, Box::new(move |l| parser.line(l)), Limits::default())
+                    .map_err(|e| {
+                        if shim {
+                            // Rust won't pass some characters (`%`, line breaks) through
+                            // a .cmd shim, and Node.js wasn't found to run Codex directly.
+                            format!(
+                                "Couldn't start Codex through codex.cmd: {e}. Install Node.js on PATH or the native codex.exe so the hub can run Codex without the shim."
+                            )
+                        } else {
+                            format!("Couldn't start Codex: {e}.")
+                        }
+                    })
+            }
             LaunchPlan::ToolLoop(backend) => {
                 let model = self.raw_model(&ctx, backend)?;
                 let mut config = HarnessConfig::default();
@@ -472,6 +533,7 @@ pub fn register_real_providers(
     for name in [
         "claudeCode",
         "antigravity",
+        "codex",
         "anthropicApi",
         "ollama",
         "freeLlmApi",
@@ -546,6 +608,10 @@ mod tests {
         assert_eq!(
             plan_launch("strata", Some("hubToolLoop")).unwrap(),
             LaunchPlan::ToolLoop(Backend::Strata)
+        );
+        assert_eq!(
+            plan_launch("codex", Some("native")).unwrap(),
+            LaunchPlan::CodexCli
         );
         assert!(plan_launch("openAi", None).is_err());
         assert!(plan_launch("nope", None).is_err());
