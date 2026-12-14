@@ -1,7 +1,8 @@
 // One row of the extensions list plus its "…" action menu. Rendered by ExtensionsView; the
 // row is a button, the menu a sibling button (buttons cannot nest).
 import type { Extension } from "./api";
-import { Highlight, KindIcon, SourceChip, StatusDot } from "./ui";
+import { ExtensionSwitch } from "./ExtensionCard";
+import { Highlight, KindIcon, SourceChip } from "./ui";
 import { Button, Menu, MenuItem, MenuSeparator } from "../ui";
 
 export type RowAction = "edit" | "toggle" | "reveal" | "remove";
@@ -45,10 +46,10 @@ export default function ExtensionRow({
           )}
         </span>
         <SourceChip tool={ext.tool} />
-        <span className="w-9 shrink-0">
-          <StatusDot enabled={ext.enabled} />
-        </span>
       </button>
+      <span className="shrink-0 px-1.5">
+        <ExtensionSwitch ext={ext} onAction={onAction} />
+      </span>
       {hasMenu ? <RowMenu ext={ext} onAction={onAction} /> : <span className="w-8 shrink-0" />}
     </div>
   );
