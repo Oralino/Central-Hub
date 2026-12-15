@@ -294,6 +294,21 @@ const MOCK_QUOTAS: ProviderQuota[] = [
     message: null,
     asOfMs: null,
   },
+  {
+    provider: "codex",
+    status: "available",
+    pools: [
+      {
+        name: "Codex",
+        fiveHourRemainingPct: 74,
+        weeklyRemainingPct: 38,
+        fiveHourResets: "2026-12-15T18:40:00Z",
+        weeklyResets: "2026-12-19T09:00:00Z",
+      },
+    ],
+    message: null,
+    asOfMs: Date.now() - 2 * 60_000,
+  },
 ];
 
 function summarize(period: UsagePeriod, byProvider: ProviderUsageSummary[]): UsageSummary {
