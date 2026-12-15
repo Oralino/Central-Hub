@@ -309,6 +309,44 @@ impl ChatRuns {
     }
 
     /// Starts tracking a run's control channel (T-055).
+    /// Sends the owner's message into a reply that is still running (T-110). Only a Claude
+    /// Code reply takes one: its input stays open while it runs (T-055), and the message goes
+    /// in as a `priority: "next"` user line. Returns the message's id, which the run's
+    /// `SteerRead` event carries once Claude reads it. Any other run, or one whose reply has
+    /// ended, is refused with `NOT_STEERABLE`; the chat then queues the message for the next
+    /// turn. Called by `steer_chat_run`.
+    pub fn steer(&self, run_id: &str, text: &str) -> Result<String, String> {
+        if text.trim().is_empty() {
+            return Err("Type a message first.".into());
+        }
+        if text.chars().count() > MAX_PROMPT {
+            return Err("This message is too long to send.".into());
+        }
+        // Only while the reply runs: after it ends the CLI closes its input, and a message
+        // then goes out as a normal next turn.
+        if !self
+            .runs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains_key(run_id)
+        {
+            return Err(NOT_STEERABLE.into());
+        }
+        let control = self
+            .background
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(run_id)
+            .filter(|b| b.tool == Tool::ClaudeCode)
+            .map(|b| Arc::clone(&b.control))
+            .ok_or(NOT_STEERABLE)?;
+        let id = new_uuid();
+        control
+            .send_line(&claude_cli::steer_line(&id, text))
+            .map_err(|_| NOT_STEERABLE.to_string())?;
+        Ok(id)
+    }
+
     fn track_background(&self, run_id: &str, tool: Tool, chat_id: &str, control: Arc<Control>) {
         self.background
             .lock()
@@ -2280,6 +2318,49 @@ fn start_plain_chat(
             history: Vec::new(),
         }))
     })
+}
+
+/// Why a message can't go into a running reply (T-110): the composer queues it instead.
+pub const NOT_STEERABLE: &str = "This reply can't take a message while it runs.";
+
+/// A random version-4 UUID for a steered message's id (T-110): Claude Code echoes it back
+/// when it reads the message. Not for anything secret. Called by `ChatRuns::steer`.
+fn new_uuid() -> String {
+    use std::hash::{BuildHasher, Hasher};
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or_default();
+    let mut bytes = [0u8; 16];
+    for (i, chunk) in bytes.chunks_mut(8).enumerate() {
+        // Each RandomState is seeded from the OS, so two halves never repeat.
+        let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+        h.write_u128(nanos);
+        h.write_usize(i);
+        chunk.copy_from_slice(&h.finish().to_le_bytes());
+    }
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    format!(
+        "{}-{}-{}-{}-{}",
+        &hex[0..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..32]
+    )
+}
+
+/// Sends the owner's message into a running reply (T-110); see `ChatRuns::steer`. Returns
+/// the message's id, or `NOT_STEERABLE` when the chat should queue it instead.
+#[tauri::command(async)]
+pub fn steer_chat_run(
+    runs: State<'_, ChatRuns>,
+    run_id: String,
+    text: String,
+) -> Result<String, String> {
+    runs.steer(&run_id, &text)
 }
 
 /// Stops a run and everything it started. A run that already ended is not an error.
@@ -4412,6 +4493,60 @@ mod tests {
         let (runs, run_id) = (Arc::clone(runs), run_id.to_string());
         control.set_kill(Box::new(move || runs.untrack_background(&run_id)));
         (control, child)
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn only_a_running_claude_code_reply_takes_a_steer() {
+        let runs = Arc::new(ChatRuns::default());
+        let (control, mut child) = live_control(&runs, "run-1");
+        runs.track_background("run-1", Tool::ClaudeCode, "chat-a", control);
+        // The process is up but its reply has ended (no entry in `runs`): refused.
+        assert_eq!(
+            runs.steer("run-1", "skip the tests").unwrap_err(),
+            NOT_STEERABLE
+        );
+        let mark_replying = |id: &str, tool: Tool| {
+            runs.runs.lock().unwrap().insert(
+                id.to_string(),
+                Run {
+                    tool,
+                    chat_id: "chat-a".into(),
+                    ollama_model: None,
+                    cancel: None,
+                    cancel_requested: false,
+                },
+            );
+        };
+        mark_replying("run-1", Tool::ClaudeCode);
+        let id = runs.steer("run-1", "skip the tests").unwrap();
+        assert_eq!(id.len(), 36);
+        assert_eq!(&id[14..15], "4", "a version-4 UUID: {id}");
+        assert_ne!(
+            runs.steer("run-1", "again").unwrap(),
+            id,
+            "every message gets its own id"
+        );
+        assert!(
+            runs.steer("run-1", "   ")
+                .unwrap_err()
+                .contains("Type a message")
+        );
+        assert!(
+            runs.steer("run-1", &"x".repeat(MAX_PROMPT + 1))
+                .unwrap_err()
+                .contains("too long")
+        );
+        // A run that isn't Claude Code, or isn't known, can't take one.
+        mark_replying("run-2", Tool::Hub);
+        assert_eq!(runs.steer("run-2", "hi").unwrap_err(), NOT_STEERABLE);
+        assert_eq!(runs.steer("run-9", "hi").unwrap_err(), NOT_STEERABLE);
+        // Once the input is closed, the message is refused rather than lost.
+        runs.background.lock().unwrap()["run-1"]
+            .control
+            .close_stdin();
+        assert_eq!(runs.steer("run-1", "late").unwrap_err(), NOT_STEERABLE);
+        let _ = child.kill();
     }
 
     #[cfg(windows)]

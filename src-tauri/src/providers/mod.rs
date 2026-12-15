@@ -220,6 +220,13 @@ pub enum ProviderEvent {
         /// The window the CLI is running this model at (`maxTokens`), when it said.
         window_tokens: Option<u64>,
     },
+    /// A message the owner sent while the reply ran (T-110) has reached the model. Claude
+    /// Code echoes it back (`isReplay`) as it reads it; `id` is the one `steer_chat_run`
+    /// returned. May follow `Done` on an interactive run, when the message starts the CLI's
+    /// next turn.
+    SteerRead {
+        id: String,
+    },
     Done {
         response: String,
     },

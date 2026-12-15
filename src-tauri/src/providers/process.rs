@@ -317,6 +317,7 @@ fn start_inner(
                                 | ProviderEvent::Subagent(_)
                                 | ProviderEvent::McpServers { .. }
                                 | ProviderEvent::ContextUsage { .. }
+                                | ProviderEvent::SteerRead { .. }
                         )
                     {
                         continue; // between turns, an interactive run only reports its tasks,
@@ -422,12 +423,16 @@ fn start_inner(
 
 /// An event that only a turn of the agent sends: what it thinks, writes or runs. After the
 /// reply of an interactive run, one of these means the CLI started its own next turn (T-100).
+/// So does the echo of a message sent into the reply that Claude read only after it ended
+/// (T-110): Claude answers it as its next turn, so the run must end that turn with a terminal
+/// event even if the CLI dies first.
 fn starts_turn(event: &ProviderEvent) -> bool {
     matches!(
         event,
         ProviderEvent::TextDelta { .. }
             | ProviderEvent::ThinkingDelta { .. }
             | ProviderEvent::ToolUse { .. }
+            | ProviderEvent::SteerRead { .. }
     )
 }
 

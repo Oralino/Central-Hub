@@ -963,6 +963,15 @@ export const cancelChatRun = (runId: string) => {
   return Promise.resolve();
 };
 
+let mockSteers = 0;
+/** Takes a message into a running reply and reports it read two seconds later (T-110). */
+export const steerChatRun = (runId: string, _text: string) => {
+  if (!devRunningReplies.has(runId)) return Promise.reject("This reply can't take a message while it runs.");
+  const id = `mock-steer-${++mockSteers}`;
+  setTimeout(() => emit(runId, { kind: "steer_read", id }), 2000);
+  return Promise.resolve(id);
+};
+
 export const stopBackgroundTask = (runId: string, taskId: string) => {
   const left = (mockBackground.get(runId) ?? []).filter((t) => t.id !== taskId);
   mockBackground.set(runId, left);

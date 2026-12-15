@@ -6,6 +6,7 @@ import { api } from "./client";
 import { summarizeSteps } from "../components/ActivityTrail";
 import { splitAttached } from "../components/composer/attachedText";
 import { chatPeakMb } from "../ram/useRam";
+import { pauseFollowUps, queueFollowUpFirst } from "./followUps";
 import {
   chatKey,
   type ChatEvent,
@@ -26,7 +27,9 @@ import {
 } from "./api";
 
 export type LiveItem =
-  | { kind: "user"; text: string }
+  /** `steer` is set on a message sent into a running reply until the model reads it (T-110): `id`
+   * is null until the backend returned it. */
+  | { kind: "user"; text: string; steer?: { ref: number; id: string | null } }
   | { kind: "text"; text: string }
   | { kind: "thinking"; text: string; startedAt: number; endedAt: number | null }
   | { kind: "tool"; tool: string; detail: string; at?: number }
@@ -99,6 +102,10 @@ function rememberEnded(runId: string, key: string) {
  * CLI started its own next turn: a background subagent or command ended and the agent answers
  * its result (T-100). */
 const TURN_START = new Set<ProviderEvent["kind"]>(["text_delta", "thinking_delta", "tool_use"]);
+/** How long after a reply ends an unread steer may wait for Claude to read it (T-110). Claude
+ * reads one at once (about 0.1 s in tests); if it hasn't by then, the CLI ended without it, so
+ * the steer goes back to the front of the queue and the queue goes on. */
+const UNREAD_STEER_WAIT_MS = 15_000;
 /** Events that arrived before their run id was known */
 const early = new Map<string, ProviderEvent[]>();
 const listeners = new Set<() => void>();
@@ -149,7 +156,42 @@ function update(key: string, f: (c: LiveChat) => LiveChat) {
   listeners.forEach((l) => l());
 }
 
+/** The steered messages the model never read (still tagged) (T-110). A stopped or failed reply
+ * takes them out of the transcript; apply() puts them back in the held queue. */
+function unreadSteers(items: LiveItem[]): LiveItem[] {
+  return items.filter((i) => i.kind === "user" && i.steer);
+}
+function withoutUnreadSteers(items: LiveItem[]): LiveItem[] {
+  return items.filter((i) => !(i.kind === "user" && i.steer));
+}
+
+/** Takes the still-unread steers out of the chat's transcript and puts them at the front of its
+ * queue, in order (T-110). Called when a new send or switch detaches the old run: that run's
+ * process is ended, so an unread steer would be lost. */
+function restoreUnreadSteers(key: string) {
+  const unread = unreadSteers(chats.get(key)?.items ?? []);
+  if (unread.length === 0) return;
+  for (const i of unread.reverse()) if (i.kind === "user") queueFollowUpFirst(key, i.text);
+  update(key, (c) => ({ ...c, items: withoutUnreadSteers(c.items) }));
+}
+
+/** After a reply ends, returns any steer still unread once UNREAD_STEER_WAIT_MS has passed with
+ * the chat idle (T-110). Called by apply on "done". */
+function expireUnreadSteers(key: string) {
+  setTimeout(() => {
+    if (!chats.get(key)?.run) restoreUnreadSteers(key);
+  }, UNREAD_STEER_WAIT_MS);
+}
+
 function apply(key: string, ev: ProviderEvent) {
+  if (ev.kind === "done" && unreadSteers(chats.get(key)?.items ?? []).length > 0) expireUnreadSteers(key);
+  // A stopped or failed reply holds the chat's queued messages instead of sending them (T-110).
+  // Steers it never read go back to the front of the queue, in order, so they can be resent.
+  if (ev.kind === "failed" || ev.kind === "cancelled") {
+    const unread = unreadSteers(chats.get(key)?.items ?? []);
+    for (const i of unread.reverse()) if (i.kind === "user") queueFollowUpFirst(key, i.text);
+    pauseFollowUps(key, ev.kind === "failed" ? "failed" : "stopped");
+  }
   update(key, (c) => {
     const items = [...c.items];
     const run = c.run && { ...c.run };
@@ -200,9 +242,9 @@ function apply(key: string, ev: ProviderEvent) {
         return { ...c, items, run: null, doneCount: c.doneCount + 1 };
       }
       case "failed":
-        return { ...c, items: [...items, { kind: "failed", error: ev.error }], run: null };
+        return { ...c, items: [...withoutUnreadSteers(items), { kind: "failed", error: ev.error }], run: null };
       case "cancelled":
-        return { ...c, items: [...items, { kind: "stopped" }], run: null };
+        return { ...c, items: [...withoutUnreadSteers(items), { kind: "stopped" }], run: null };
       default:
         return c;
     }
@@ -235,6 +277,63 @@ function adopt(runId: string, oldKey: string, sessionId: string): string {
   return key;
 }
 
+/** Steer ids the model reported read before `steerMessage` knew them. */
+const readEarly = new Set<string>();
+let nextSteerRef = 0;
+
+/** Drops the "Steering" tag of the message with this id (T-110); remembers the id when the message
+ * isn't in the list yet. Called by onEvent on `steer_read`. */
+function markSteerRead(key: string, id: string) {
+  const items = chats.get(key)?.items ?? [];
+  if (!items.some((i) => i.kind === "user" && i.steer?.id === id)) {
+    // Only a steer still in flight (id not known yet) can be read before its id is; any other
+    // unknown id is Claude Code echoing a prompt of its own.
+    if (items.some((i) => i.kind === "user" && i.steer && i.steer.id === null)) readEarly.add(id);
+    return;
+  }
+  update(key, (c) => ({
+    ...c,
+    items: c.items.map((i) => {
+      if (i.kind !== "user" || i.steer?.id !== id) return i;
+      const { steer: _steer, ...rest } = i;
+      return rest;
+    }),
+  }));
+}
+
+/** Sends `text` into the chat's running reply and shows it in the transcript at once with a
+ * "Steering" tag (T-110). Resolves to null on success, or the reason it was refused (the message is
+ * then taken back out of the transcript, and the caller queues it). Called by ChatView's send. */
+export async function steerMessage(chat: ChatRef, text: string): Promise<string | null> {
+  const key = chatKey(chat);
+  const run = chats.get(key)?.run;
+  if (!run?.id) return api.NOT_STEERABLE;
+  const ref = ++nextSteerRef;
+  update(key, (c) => ({ ...c, items: [...c.items, { kind: "user", text, steer: { ref, id: null } }] }));
+  const patch = (f: (i: LiveItem) => LiveItem | null) =>
+    update(key, (c) => ({
+      ...c,
+      items: c.items.flatMap((i) => (i.kind === "user" && i.steer?.ref === ref ? (f(i) ?? []) : [i])),
+    }));
+  try {
+    const id = await api.steerChatRun(run.id, text);
+    if (readEarly.delete(id)) {
+      patch((i) => {
+        const { steer: _steer, ...rest } = i as Extract<LiveItem, { kind: "user" }>;
+        return rest;
+      });
+    } else patch((i) => ({ ...(i as Extract<LiveItem, { kind: "user" }>), steer: { ref, id } }));
+    return null;
+  } catch (e) {
+    // A Stop or failure while the steer was on its way has already put the message back in the
+    // held queue (see apply): report it handled, so the caller doesn't queue it a second time.
+    const stillShown = chats.get(key)?.items.some((i) => i.kind === "user" && i.steer?.ref === ref);
+    if (!stillShown) return null;
+    patch(() => null);
+    return typeof e === "string" ? e : "The message couldn't be sent into the reply.";
+  }
+}
+
 function onEvent({ runId, event }: ChatEvent) {
   let key = runToChat.get(runId);
   // These can arrive after the reply, once the run is no longer mapped to its chat.
@@ -243,12 +342,19 @@ function onEvent({ runId, event }: ChatEvent) {
     (event.kind === "background_tasks" ||
       event.kind === "subagent" ||
       event.kind === "mcp_servers" ||
-      event.kind === "context_usage")
+      event.kind === "context_usage" ||
+      event.kind === "steer_read")
   )
     key = endedRuns.get(runId);
   // The CLI's own next turn after the reply (T-100): it streams into the chat as a reply of its
   // own, with the working line, unless a newer message's reply is running there.
-  if (TURN_START.has(event.kind)) {
+  // A steer of ours read after the reply ended starts the CLI's next turn the same way (T-110):
+  // the chat shows it running at once, so its queue waits for the answer instead of stopping the
+  // CLI. An echo with an id the hub never gave out (the CLI's own prompt) doesn't.
+  const steerOfOurs =
+    event.kind === "steer_read" &&
+    [...chats.values()].some((c) => c.items.some((i) => i.kind === "user" && i.steer?.id === event.id));
+  if (TURN_START.has(event.kind) || steerOfOurs) {
     const target = key ?? endedRuns.get(runId);
     const live = target ? chats.get(target) : undefined;
     if (target && live && !live.run) {
@@ -257,6 +363,12 @@ function onEvent({ runId, event }: ChatEvent) {
       update(target, (c) => ({ ...c, run: { id: runId, startedAt: Date.now(), outputTokens: 0 } }));
       key = target;
     } else if (!key && target) return;
+  }
+  if (event.kind === "steer_read") {
+    // May arrive after "done", once the message started the CLI's next turn on the same run.
+    const target = key ?? endedRuns.get(runId);
+    if (target) markSteerRead(target, event.id);
+    return;
   }
   if (key && event.kind === "started" && key.startsWith("new:")) key = adopt(runId, key, event.session_id);
   if (event.kind === "started" && pendingSwitches.has(runId)) {
@@ -440,6 +552,8 @@ function detachOldRuns(key: string) {
 export async function sendMessage(chat: ChatRef, prompt: string, mode: PermissionMode) {
   const key = chatKey(chat);
   detachOldRuns(key);
+  restoreUnreadSteers(key);
+  pauseFollowUps(key, null);
   update(key, (c) => ({
     ...c,
     items: [...c.items, { kind: "user", text: prompt }],
@@ -484,6 +598,8 @@ export function switchChat(
   onFailed?: () => void,
 ): string {
   const oldKey = chatKey(chat);
+  restoreUnreadSteers(oldKey);
+  pauseFollowUps(oldKey, null);
   const title = chat.title ?? promptTitle(prompt);
   const folder = chat.folder ?? null;
   update(oldKey, (c) => ({
@@ -578,13 +694,16 @@ export function stopReply(chat: ChatRef | string) {
 }
 
 /** Drops the live items once the reloaded history shows them (Claude Code only). Does
- * nothing while a reply runs, since the history can't hold that reply yet. */
+ * nothing while a reply runs, since the history can't hold that reply yet. A steer Claude
+ * hasn't read yet stays (T-110): the history doesn't hold it, Claude answers it as its next
+ * turn, and the queue waits for it. */
 export function clearItems(chat: ChatRef) {
   // T-056: the newest "Worked for" line survives, since history doesn't hold it.
   update(chatKey(chat), (c) => {
     if (c.run) return c;
     const worked = c.items.filter((i) => i.kind === "worked").slice(-1);
-    return { ...c, items: worked };
+    const unread = c.items.filter((i) => i.kind === "user" && i.steer);
+    return { ...c, items: [...worked, ...unread] };
   });
 }
 

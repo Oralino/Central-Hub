@@ -302,6 +302,7 @@ pub fn run() {
             chats::composer::save_chat_attachment,
             chats::composer::delete_chat_attachment,
             chats::runs::cancel_chat_run,
+            chats::runs::steer_chat_run,
             chats::branches::list_branches,
             chats::branches::switch_branch,
             chats::branches::create_branch,
