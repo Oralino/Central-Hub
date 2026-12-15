@@ -301,10 +301,11 @@ fn parse_agy_usage_handles_not_signed_in_and_missing_cli() {
     assert_eq!(agy.status, QuotaStatus::NotInstalled);
 
     let all = read_provider_quotas(&roots);
-    assert_eq!(all.len(), 2);
+    assert_eq!(all.len(), 3);
     assert_eq!(all[0].provider, "antigravity");
     assert_eq!(all[0].status, QuotaStatus::NotInstalled);
     assert_eq!(all[1].provider, "claude_code");
+    assert_eq!(all[2].provider, "codex");
 }
 
 #[test]
@@ -704,4 +705,163 @@ fn chat_events_return_one_chats_rows_in_order() {
     assert!(!events[0].api_billed);
     assert_eq!(events[1].cost_usd, Some(0.5));
     assert_eq!(events[1].input_tokens, 100);
+}
+
+// ---- Codex plan quota (T-114) ----
+
+mod codex_quota {
+    use serde_json::json;
+
+    use super::tempdir;
+    use crate::usage::quota::{apply_resets, parse_codex_rate_limits, read_codex_session_quota};
+
+    const T: i64 = 1_800_000_000;
+
+    #[test]
+    fn snake_case_session_line() {
+        let v = json!({
+            "primary": {"used_percent": 12.0, "window_minutes": 300, "resets_at": T + 100},
+            "secondary": {"used_percent": 40.0, "window_minutes": 10080, "resets_at": T + 200},
+            "plan_type": "plus"
+        });
+        let (pool, five, week) = parse_codex_rate_limits(&v, T).unwrap();
+        assert_eq!(pool.name, "Codex");
+        assert_eq!(pool.five_hour_remaining_pct, Some(88.0));
+        assert_eq!(pool.weekly_remaining_pct, Some(60.0));
+        assert_eq!((five, week), (Some(T + 100), Some(T + 200)));
+        assert!(pool.five_hour_resets.is_some() && pool.weekly_resets.is_some());
+    }
+
+    #[test]
+    fn camel_case_app_server_shape() {
+        let v = json!({
+            "primary": {"usedPercent": 25, "windowDurationMins": 300, "resetsAt": T + 5},
+            "secondary": {"usedPercent": 50, "windowDurationMins": 10080, "resetsAt": T + 9}
+        });
+        let (pool, five, week) = parse_codex_rate_limits(&v, T).unwrap();
+        assert_eq!(pool.five_hour_remaining_pct, Some(75.0));
+        assert_eq!(pool.weekly_remaining_pct, Some(50.0));
+        assert_eq!((five, week), (Some(T + 5), Some(T + 9)));
+    }
+
+    #[test]
+    fn resets_in_seconds_is_added_to_taken_time() {
+        let v = json!({"primary": {"used_percent": 10.0, "window_minutes": 300, "resets_in_seconds": 600}});
+        let (_, five, week) = parse_codex_rate_limits(&v, T).unwrap();
+        assert_eq!((five, week), (Some(T + 600), None));
+    }
+
+    #[test]
+    fn one_window_only() {
+        let v = json!({"primary": {"used_percent": 3.0, "window_minutes": 43200, "resets_at": T}, "secondary": null});
+        let (pool, _, _) = parse_codex_rate_limits(&v, T).unwrap();
+        assert_eq!(pool.five_hour_remaining_pct, None);
+        assert_eq!(pool.weekly_remaining_pct, Some(97.0));
+    }
+
+    #[test]
+    fn percent_is_clamped() {
+        let v = json!({
+            "primary": {"used_percent": 150.0, "window_minutes": 300},
+            "secondary": {"used_percent": -20.0, "window_minutes": 10080}
+        });
+        let (pool, _, _) = parse_codex_rate_limits(&v, T).unwrap();
+        assert_eq!(pool.five_hour_remaining_pct, Some(0.0));
+        assert_eq!(pool.weekly_remaining_pct, Some(100.0));
+    }
+
+    #[test]
+    fn empty_and_null_are_ignored() {
+        assert!(parse_codex_rate_limits(&json!({}), T).is_none());
+        assert!(parse_codex_rate_limits(&json!(null), T).is_none());
+        assert!(parse_codex_rate_limits(&json!({"primary": null, "secondary": null}), T).is_none());
+    }
+
+    #[test]
+    fn windows_go_by_length_not_position() {
+        let v = json!({
+            "primary": {"used_percent": 40.0, "window_minutes": 10080},
+            "secondary": {"used_percent": 12.0, "window_minutes": 300}
+        });
+        let (pool, _, _) = parse_codex_rate_limits(&v, T).unwrap();
+        assert_eq!(pool.five_hour_remaining_pct, Some(88.0));
+        assert_eq!(pool.weekly_remaining_pct, Some(60.0));
+    }
+
+    #[test]
+    fn passed_reset_shows_full() {
+        let v = json!({
+            "primary": {"used_percent": 90.0, "window_minutes": 300, "resets_at": T - 1},
+            "secondary": {"used_percent": 40.0, "window_minutes": 10080, "resets_at": T + 1000}
+        });
+        let (pool, five, week) = parse_codex_rate_limits(&v, T).unwrap();
+        let shown = apply_resets(&pool, five, week, T);
+        assert_eq!(shown.five_hour_remaining_pct, Some(100.0));
+        assert_eq!(shown.five_hour_resets, None);
+        assert_eq!(shown.weekly_remaining_pct, Some(60.0));
+        assert!(shown.weekly_resets.is_some());
+    }
+
+    fn rollout(root: &std::path::Path, name: &str, body: &str, age_s: u64) {
+        let dir = root.join("2026").join("12").join("15");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(name);
+        std::fs::write(&path, body).unwrap();
+        let time = std::time::SystemTime::now() - std::time::Duration::from_secs(age_s);
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(time)
+            .unwrap();
+    }
+
+    fn token_line(ts: &str, used: f64) -> String {
+        format!(
+            "{{\"timestamp\":\"{ts}\",\"type\":\"event_msg\",\"payload\":{{\"type\":\"token_count\",\"info\":null,\"rate_limits\":{{\"primary\":{{\"used_percent\":{used},\"window_minutes\":300,\"resets_at\":4102444800}}}}}}}}\n"
+        )
+    }
+
+    #[test]
+    fn session_files_newest_with_a_reading_wins() {
+        let dir = tempdir().unwrap();
+        let sessions = dir.path();
+        assert!(read_codex_session_quota(sessions).is_none());
+        rollout(
+            sessions,
+            "rollout-a.jsonl",
+            &token_line("2026-12-15T01:00:00Z", 10.0),
+            300,
+        );
+        rollout(
+            sessions,
+            "rollout-b.jsonl",
+            &token_line("2026-12-15T02:00:00.500Z", 70.0),
+            200,
+        );
+        // Newest file has no rate limits: skipped.
+        rollout(
+            sessions,
+            "rollout-c.jsonl",
+            "{\"type\":\"session_meta\"}\n",
+            100,
+        );
+        let r = read_codex_session_quota(sessions).unwrap();
+        assert_eq!(r.pool.five_hour_remaining_pct, Some(30.0));
+        assert_eq!(r.at_ms, 1_797_300_000_000); // 2026-12-15T02:00:00Z
+        assert_eq!(r.five_resets_s, Some(4_102_444_800));
+    }
+
+    #[test]
+    fn last_reading_in_a_file_wins() {
+        let dir = tempdir().unwrap();
+        let body = format!(
+            "{}{}{{\"type\":\"event_msg\",\"payload\":{{\"type\":\"token_count\",\"rate_limits\":null}}}}\n",
+            token_line("2026-12-15T01:00:00Z", 10.0),
+            token_line("2026-12-15T01:05:00Z", 20.0),
+        );
+        rollout(dir.path(), "rollout-a.jsonl", &body, 10);
+        let r = read_codex_session_quota(dir.path()).unwrap();
+        assert_eq!(r.pool.five_hour_remaining_pct, Some(80.0));
+    }
 }

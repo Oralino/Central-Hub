@@ -9,7 +9,9 @@ Index of open and in-progress tickets. Closed ones: [DONE.md](DONE.md). Template
 - [T-110 Send a message while a chat is working](tickets/in-progress/T-110-send-while-working.md): Steer (Enter) or Queue (Ctrl+Enter) while a reply runs; Antigravity moves to `agy acp`, Codex to `codex app-server`
 - [T-111 A stopped Claude Code chat shows `<synthetic>` as its model](tickets/in-progress/T-111-synthetic-model.md): the transcript reader skips Claude Code's placeholder model
 - [T-112 Antigravity chats show "Antigravity" instead of their model's name](tickets/in-progress/T-112-antigravity-model-names.md): the model comes from the conversation file, named as in the picker
+- [T-114 Codex plan usage on the Usage tab and in the chat's usage chip](tickets/in-progress/T-114-codex-usage.md): `get_provider_quotas` returns a Codex entry read free from the session files and app-server updates; UI is a separate task
 
 ## Open
 - [T-113 Show Antigravity subagents in chats on `agy acp`](tickets/open/T-113-antigravity-acp-subagents.md) (owner): needs one real subagent run once Antigravity quota resets
+- [T-114 Codex plan usage in the Usage tab and chat chip](tickets/in-progress/T-114-codex-plan-usage.md): frontend done; live Codex quota reader not in this branch
 - [T-107 Choose the default team in the Roster tab](tickets/in-progress/T-107-default-team.md): Default team switch; Start job and Home start from it

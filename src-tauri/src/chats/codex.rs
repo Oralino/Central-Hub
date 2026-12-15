@@ -64,7 +64,7 @@ static CACHE: Mutex<Option<SummaryCache>> = Mutex::new(None);
 
 /// Every session file under `<sessions>/YYYY/MM/DD/`, newest folders first. Missing folders
 /// give an empty list.
-fn session_files(sessions: &Path) -> Vec<PathBuf> {
+pub(crate) fn session_files(sessions: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
     for year in sub_dirs(sessions) {
         for month in sub_dirs(&year) {

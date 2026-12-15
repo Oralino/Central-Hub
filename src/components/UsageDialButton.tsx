@@ -18,7 +18,7 @@ const used = (remaining: number | null) => (remaining === null ? null : Math.min
 
 /**
  * The dial and its window for the model now picked (poolForTarget in chats/quotaHelper.ts): Claude Code's
- * plan, Antigravity's Gemini pool or its Claude / GPT pool. Local and API models have no plan, so the
+ * plan, Codex's plan, Antigravity's Gemini pool or its Claude / GPT pool. Local and API models have no plan, so the
  * chip is hidden. Reads the quotas the chat already fetches after each reply.
  */
 export function UsageDialButton({

@@ -1,6 +1,7 @@
 //! Provider quota readers (T-015): runs `agy usage` via `providers::process::start`
 //! (Windows Job Object, no window, timeout) and parses 5-hour and weekly remaining %
-//! for Gemini and Claude/GPT pools.
+//! for Gemini and Claude/GPT pools. Claude Code's and Codex's plan quotas are read for free
+//! from what their own runs report (T-114: Codex's session files and app-server updates).
 
 use std::path::Path;
 use std::sync::Mutex;
@@ -43,7 +44,7 @@ pub fn read_provider_quotas(roots: &Roots) -> Vec<ProviderQuota> {
         }
     };
     drop(cache);
-    vec![agy, read_claude_quota(&roots.home)]
+    vec![agy, read_claude_quota(&roots.home), read_codex_quota(roots)]
 }
 
 /// The latest Claude Code quota reading: the pool and when it was taken (ms since epoch).
@@ -97,16 +98,248 @@ fn read_claude_quota(home: &Path) -> ProviderQuota {
 /// The reading's pool, with any window whose reset time has passed shown as full (100%,
 /// no reset time): usage starts again at zero then. Called by `read_claude_quota`.
 fn reset_windows(r: &ClaudeReading, now_s: i64) -> QuotaPool {
-    let mut pool = r.pool.clone();
-    if r.five_resets_s.is_some_and(|t| t <= now_s) {
+    apply_resets(&r.pool, r.five_resets_s, r.week_resets_s, now_s)
+}
+
+/// `reset_windows` for any pool: a window whose reset time (Unix seconds) has passed shows as
+/// full. Shared by Claude Code's and Codex's cards.
+pub(super) fn apply_resets(
+    pool: &QuotaPool,
+    five_resets_s: Option<i64>,
+    week_resets_s: Option<i64>,
+    now_s: i64,
+) -> QuotaPool {
+    let mut pool = pool.clone();
+    if five_resets_s.is_some_and(|t| t <= now_s) {
         pool.five_hour_remaining_pct = Some(100.0);
         pool.five_hour_resets = None;
     }
-    if r.week_resets_s.is_some_and(|t| t <= now_s) {
+    if week_resets_s.is_some_and(|t| t <= now_s) {
         pool.weekly_remaining_pct = Some(100.0);
         pool.weekly_resets = None;
     }
     pool
+}
+
+/// A Codex plan reading: the pool, when it was taken (ms since epoch) and each window's reset
+/// time (Unix seconds), to show a window that has since reset as full.
+#[derive(Debug, Clone)]
+pub(super) struct CodexReading {
+    pub(super) pool: QuotaPool,
+    pub(super) at_ms: u64,
+    pub(super) five_resets_s: Option<i64>,
+    pub(super) week_resets_s: Option<i64>,
+}
+
+/// The latest reading from a live `account/rateLimits/updated` notification (source B).
+static CODEX_LIVE: Mutex<Option<CodexReading>> = Mutex::new(None);
+
+/// How many of the newest Codex session files are searched for a reading.
+const CODEX_SESSION_FILES: usize = 5;
+
+/// How much of the end of a session file is read (the newest `token_count` is near the end).
+const CODEX_TAIL_BYTES: u64 = 512 * 1024;
+
+/// Records Codex's quota from an app-server `account/rateLimits/updated` notification's
+/// `rateLimits` value. Called by `codex_app_server::Parser::notification`; unreadable shapes
+/// are ignored. Free: the app-server sends it during a chat anyway.
+pub fn note_codex_rate_limits(rate_limits: &serde_json::Value) {
+    let at_ms = super::now_ms();
+    if let Some((pool, five, week)) = parse_codex_rate_limits(rate_limits, (at_ms / 1000) as i64) {
+        *CODEX_LIVE.lock().unwrap_or_else(|e| e.into_inner()) = Some(CodexReading {
+            pool,
+            at_ms,
+            five_resets_s: five,
+            week_resets_s: week,
+        });
+    }
+}
+
+/// Codex's quota card: the newer of the live reading and the last one in the session files,
+/// or a hint to send a chat message. Called by `read_provider_quotas`. Never errors.
+fn read_codex_quota(roots: &Roots) -> ProviderQuota {
+    let codex_dir = roots.codex_dir();
+    if crate::providers::openai::find_codex().is_none() && !codex_dir.exists() {
+        return ProviderQuota {
+            provider: "codex".into(),
+            status: QuotaStatus::NotInstalled,
+            pools: Vec::new(),
+            message: Some("Codex CLI isn't installed.".into()),
+            as_of_ms: None,
+        };
+    }
+    let live = CODEX_LIVE.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let from_files = read_codex_session_quota(&codex_dir.join("sessions"));
+    let newest = match (live, from_files) {
+        (Some(a), Some(b)) => Some(if a.at_ms >= b.at_ms { a } else { b }),
+        (a, b) => a.or(b),
+    };
+    match newest {
+        Some(r) => ProviderQuota {
+            provider: "codex".into(),
+            status: QuotaStatus::Available,
+            pools: vec![apply_resets(
+                &r.pool,
+                r.five_resets_s,
+                r.week_resets_s,
+                (super::now_ms() / 1000) as i64,
+            )],
+            message: None,
+            as_of_ms: Some(r.at_ms),
+        },
+        None => ProviderQuota {
+            provider: "codex".into(),
+            status: QuotaStatus::Unavailable,
+            pools: Vec::new(),
+            message: Some("No reading yet. Send a Codex chat message to get one.".into()),
+            as_of_ms: None,
+        },
+    }
+}
+
+/// The last plan reading in the newest Codex session files (source A): the last `token_count`
+/// line whose `rate_limits` has a window, from the newest file that has one. Reads only the
+/// tail of each file. Called by `read_codex_quota`.
+pub(super) fn read_codex_session_quota(sessions: &Path) -> Option<CodexReading> {
+    let mut files: Vec<(std::time::SystemTime, std::path::PathBuf)> =
+        crate::chats::codex::session_files(sessions)
+            .into_iter()
+            .filter_map(|p| Some((std::fs::metadata(&p).ok()?.modified().ok()?, p)))
+            .collect();
+    files.sort_by_key(|f| std::cmp::Reverse(f.0));
+    files
+        .into_iter()
+        .take(CODEX_SESSION_FILES)
+        .find_map(|(mtime, path)| {
+            let mtime_ms = mtime
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_millis() as u64);
+            codex_file_reading(&path, mtime_ms)
+        })
+}
+
+/// The last usable `rate_limits` reading in the final `CODEX_TAIL_BYTES` of one session file.
+/// Taken time is the line's timestamp, else `mtime_ms`.
+fn codex_file_reading(path: &Path, mtime_ms: u64) -> Option<CodexReading> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = std::fs::File::open(path).ok()?;
+    let len = file.metadata().ok()?.len();
+    let start = len.saturating_sub(CODEX_TAIL_BYTES);
+    file.seek(SeekFrom::Start(start)).ok()?;
+    let mut bytes = Vec::new();
+    file.take(CODEX_TAIL_BYTES).read_to_end(&mut bytes).ok()?;
+    let text = String::from_utf8_lossy(&bytes);
+    let mut lines = text.lines();
+    if start > 0 {
+        lines.next(); // starts mid-line
+    }
+    let lines: Vec<&str> = lines.collect();
+    lines.iter().rev().find_map(|line| {
+        if !line.contains("\"rate_limits\"") {
+            return None;
+        }
+        let v: serde_json::Value = serde_json::from_str(line).ok()?;
+        let payload = &v["payload"];
+        if payload["type"].as_str() != Some("token_count") {
+            return None;
+        }
+        let at_ms = v["timestamp"]
+            .as_str()
+            .and_then(parse_rfc3339_utc)
+            .map_or(mtime_ms, |s| (s.max(0) as u64) * 1000);
+        let (pool, five, week) =
+            parse_codex_rate_limits(&payload["rate_limits"], (at_ms / 1000) as i64)?;
+        Some(CodexReading {
+            pool,
+            at_ms,
+            five_resets_s: five,
+            week_resets_s: week,
+        })
+    })
+}
+
+/// Pure parser for a Codex `rate_limits` object (session files use snake_case, the app-server
+/// camelCase; both are accepted). Returns the pool named "Codex" plus each window's reset time
+/// in Unix seconds, or None when no window is readable. Windows go by `window_minutes`
+/// (<= 360 five-hour, >= 1440 weekly); with no length, primary is five-hour and secondary
+/// weekly. `taken_s` turns an older `resets_in_seconds` into an absolute time. Called by
+/// `note_codex_rate_limits` and `codex_file_reading`.
+pub(super) fn parse_codex_rate_limits(
+    v: &serde_json::Value,
+    taken_s: i64,
+) -> Option<(QuotaPool, Option<i64>, Option<i64>)> {
+    let first_f64 = |w: &serde_json::Value, keys: &[&str]| {
+        keys.iter()
+            .find_map(|k| w[*k].as_f64())
+            .filter(|n| n.is_finite())
+    };
+    let mut five: Option<(f64, Option<i64>)> = None;
+    let mut week: Option<(f64, Option<i64>)> = None;
+    for (idx, key) in ["primary", "secondary"].iter().enumerate() {
+        let w = &v[*key];
+        let Some(used) = first_f64(w, &["used_percent", "usedPercent"]) else {
+            continue;
+        };
+        let remaining = (100.0 - used).round().clamp(0.0, 100.0);
+        let resets = ["resets_at", "resetsAt"]
+            .iter()
+            .find_map(|k| w[*k].as_i64())
+            .or_else(|| {
+                first_f64(w, &["resets_in_seconds", "resetsInSeconds"])
+                    .map(|s| taken_s.saturating_add(s as i64))
+            });
+        let minutes = first_f64(
+            w,
+            &[
+                "window_minutes",
+                "windowDurationMins",
+                "windowDurationMinutes",
+            ],
+        );
+        let is_five = match minutes {
+            Some(m) if m <= 360.0 => true,
+            Some(m) if m >= 1440.0 => false,
+            _ => idx == 0,
+        };
+        let slot = if is_five { &mut five } else { &mut week };
+        if slot.is_none() {
+            *slot = Some((remaining, resets));
+        }
+    }
+    if five.is_none() && week.is_none() {
+        return None;
+    }
+    let pool = QuotaPool {
+        name: "Codex".into(),
+        five_hour_remaining_pct: five.map(|f| f.0),
+        weekly_remaining_pct: week.map(|w| w.0),
+        five_hour_resets: five.and_then(|f| f.1).map(rfc3339_utc),
+        weekly_resets: week.and_then(|w| w.1).map(rfc3339_utc),
+    };
+    Some((pool, five.and_then(|f| f.1), week.and_then(|w| w.1)))
+}
+
+/// Unix seconds of an RFC 3339 UTC timestamp ("2026-12-15T00:17:48.123Z"); None for any other
+/// shape (offsets are not handled). The inverse of `rfc3339_utc`, used by `codex_file_reading`.
+fn parse_rfc3339_utc(s: &str) -> Option<i64> {
+    let b = s.as_bytes();
+    if b.len() < 20 || !s.ends_with('Z') || b[10] != b'T' || b[4] != b'-' || b[7] != b'-' {
+        return None;
+    }
+    let num = |r: std::ops::Range<usize>| s.get(r)?.parse::<i64>().ok();
+    let (y, m, d) = (num(0..4)?, num(5..7)?, num(8..10)?);
+    let (hh, mm, ss) = (num(11..13)?, num(14..16)?, num(17..19)?);
+    if !(1..=12).contains(&m) || !(1..=31).contains(&d) {
+        return None;
+    }
+    let y = y - i64::from(m <= 2);
+    let era = y.div_euclid(400);
+    let yoe = y.rem_euclid(400);
+    let mp = (m + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    Some(days * 86_400 + hh * 3600 + mm * 60 + ss)
 }
 
 /// Records Claude Code's quota from the `rate_limit_info` of a `rate_limit_event` line
