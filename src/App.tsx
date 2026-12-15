@@ -569,10 +569,11 @@ export default function App() {
                 floatRight={panel.side === "docked" ? panel.sideWidth : 0}
                 onHide={panel.hideActivity}
               >
-                {/* Disclosure rows sit close together (T-053); Home's sections keep the panel's gap. */}
-                <div className="flex flex-col gap-2 empty:hidden">
+                {/* The Context leads, This computer follows for a local model, then the work tiles and
+                    the lines (T-122); Home's sections keep the panel's gap. */}
+                <div className="flex flex-col gap-5 empty:hidden">
+                  {chat && chatContext && <ChatContextCard {...chatContext} chat={{ tool: chat.tool, id: chat.id }} />}
                   {thisPcModel && <ThisComputerCard local={thisPcModel} />}
-                  {chat && chatContext && <ChatContextCard {...chatContext} />}
                   {chat && (
                     <ChatPanelRows
                       chat={chat}

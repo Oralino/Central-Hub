@@ -25,6 +25,7 @@ export { QuotaRing } from "./QuotaRing";
 export { UsageDial } from "./UsageDial";
 export { SectionHeader } from "./SectionHeader";
 export { StatCard } from "./StatCard";
+export { StatTile } from "./StatTile";
 export { Sparkline, SparkBars } from "./Sparkline";
 export { TokenBars, TokenBarsLegend, type TokenBucket } from "./TokenBars";
 export { Heatmap, heatStep } from "./Heatmap";

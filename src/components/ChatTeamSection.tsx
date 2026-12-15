@@ -1,8 +1,9 @@
 // The chat panel's Team row (T-084): the newest job started from this chat, its progress and one
-// line per agent. An agent line opens that agent's live log as a tab of the artifacts panel.
+// line per agent with its mascot (T-122). An agent line opens that agent's live log as a tab of the artifacts panel.
 import type { Job } from "../jobs/api";
+import { providerMeta } from "../jobs/api";
 import { agentStatusDot, isOrchestratorAgent } from "../jobs/display";
-import { Button, Icon, LedgerRow, ListRow, Meter, StatusDot } from "../ui";
+import { Button, Icon, LedgerRow, ListRow, MascotAvatar, Meter, creatureFor } from "../ui";
 
 export function ChatTeamSection({
   job,
@@ -14,13 +15,8 @@ export function ChatTeamSection({
   /** Shows an agent's live log in the artifacts panel. */
   onOpenAgent: (job: Job, agent: Job["agents"][number]) => void;
 }) {
-  if (!job) {
-    return (
-      <LedgerRow icon="roster" label="Team" value="Idle" storageKey="hub.ledger.panel.team">
-        <p>No job from this chat yet. Press Start build job and its team shows up here.</p>
-      </LedgerRow>
-    );
-  }
+  // Without a job from this chat there is no team to show, so the line hides (T-122).
+  if (!job) return null;
   const done = job.tasks.filter((t) => t.status === "done").length;
   // The lead first, then the workers in the order the job lists them.
   const agents = [...job.agents].sort((a, b) => Number(isOrchestratorAgent(b)) - Number(isOrchestratorAgent(a)));
@@ -53,7 +49,14 @@ export function ChatTeamSection({
                 <ListRow
                   pointer
                   title="Show its log in the panel"
-                  lead={<StatusDot status={dot.status} label={undefined} />}
+                  lead={
+                    <MascotAvatar
+                      creature={creatureFor(agent.provider, agent.model)}
+                      provider={agent.provider}
+                      status={dot.status}
+                      label={`${providerMeta(agent.provider).label}, ${dot.label}`}
+                    />
+                  }
                   detail={`${agent.role} · ${task?.title ?? "waiting for a task"}`}
                   onClick={() => onOpenAgent(job, agent)}
                 >

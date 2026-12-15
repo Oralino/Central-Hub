@@ -1,8 +1,10 @@
 import { useEffect, useId, useRef, useState } from "react";
-import type { ChatContextInfo } from "../chats/api";
+import type { ChatContextInfo, ChatRef } from "../chats/api";
+import { api } from "../chats/client";
 import { formatTokens } from "../lib/format";
 import { useLoaded } from "../lib/useLoaded";
 import { api as usageApi } from "../usage/client";
+import { useChatPanelData } from "./useChatPanelData";
 import { Badge, Button, Dialog, Icon, Meter, Menu, MenuItem } from "../ui";
 
 const OPEN_KEY = "hub.disclosure.panel.context";
@@ -170,7 +172,7 @@ function useOpen(attention: boolean): [boolean, () => void] {
   return [open, toggle];
 }
 
-/** One part of the window: its name, tokens and the neutral ink of its dot and bar segment. */
+/** One part of the window: its name, tokens and the chart colour of its dot and bar segment. */
 interface Slice {
   key: string;
   label: string;
@@ -199,13 +201,110 @@ function PlanLimits() {
   );
 }
 
+/** What the window's parts are coloured with when the Context is open: the chart series tokens,
+ * in order, since each part is a series of the same whole (DESIGN.md "Charts"), then two greys so
+ * a seventh or eighth part never repeats a colour. Claude Code reports up to seven parts. */
+const SERIES = [
+  "bg-chart-1",
+  "bg-chart-2",
+  "bg-chart-3",
+  "bg-chart-4",
+  "bg-chart-5",
+  "bg-chart-6",
+  "bg-text-secondary",
+  "bg-text-muted",
+];
+
+/** The folder's instruction files as small mono badges; a missing one is struck through. */
+function InstructionFiles({ files }: { files: { name: string; found: boolean }[] }) {
+  if (files.length === 0) return null;
+  return (
+    <ul className="flex flex-wrap gap-1.5" aria-label="Instruction files">
+      {files.map((f) => (
+        <li key={f.name}>
+          <Badge
+            mono
+            title={f.found ? "Found in this folder" : "Not in this folder"}
+            className={f.found ? "" : "bg-transparent text-text-muted line-through ring-1 ring-line ring-inset"}
+          >
+            {f.name}
+            <span className="sr-only">{f.found ? ", found" : ", not found"}</span>
+          </Badge>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 /**
- * The Context card of the chat's side panel (T-046, the one raised card since T-080). Closed it
- * shows only the share of the window used (the tokens used while the window is unknown) and one
- * thin neutral bar. Open, it adds the split of the window, its parts with shares and the free
- * space, the cache note, the plan limits and, behind a divider, Reset with handoff and a "more"
- * menu with Compact chat, View handoff and Refresh. Opens by itself once usage reaches 75%,
- * where Reset turns primary.
+ * Where the chat runs, inside the Context (T-122, was the Environment row of T-083). Closed: the
+ * folder path with its branch, and the instruction files under it. Open: the same facts as
+ * labelled lines under an "Environment" label. Renders nothing for a chat with no folder.
+ */
+function ContextEnvironment({ chat, open }: { chat: ChatRef; open: boolean }) {
+  const env = useChatPanelData(chat, api.getChatEnvironment);
+  if (!env || !env.folder) return null;
+  const branch = env.isRepo && env.branch ? env.branch : null;
+  const gone = !env.folderExists && (
+    <p className="flex items-center gap-2 text-[12px] text-warning">
+      <Icon name="alert" size={14} className="shrink-0" />
+      This folder is no longer on disk.
+    </p>
+  );
+  if (!open) {
+    return (
+      <div className="flex flex-col gap-2 border-t border-line pt-3">
+        <div className="flex min-w-0 items-center gap-2 text-[12px]">
+          <Icon name="folder" size={13} className="shrink-0 text-text-muted" />
+          <span className="min-w-0 flex-1 truncate font-mono text-text-secondary" title={env.folder}>
+            {env.folder}
+          </span>
+          {branch && (
+            <Badge mono icon="branch" title={branch} className="max-w-[45%] min-w-0 shrink-0 overflow-hidden">
+              <span className="min-w-0 truncate">{branch}</span>
+            </Badge>
+          )}
+        </div>
+        <InstructionFiles files={env.instructions} />
+        {gone}
+      </div>
+    );
+  }
+  return (
+    <div className="flex flex-col gap-2 border-t border-line pt-3 text-[12px]">
+      <span className="text-label text-text-tertiary">Environment</span>
+      <div className="flex items-baseline justify-between gap-3">
+        <span className="shrink-0 text-text-muted">Folder</span>
+        <span className="min-w-0 truncate font-mono text-text-secondary" title={env.folder}>
+          {env.folder}
+        </span>
+      </div>
+      <div className="flex items-baseline justify-between gap-3">
+        <span className="shrink-0 text-text-muted">Branch</span>
+        <span className="min-w-0 truncate font-mono text-text-secondary" title={branch ?? undefined}>
+          {branch ?? (env.folderExists ? "Not a git repository" : "Unknown")}
+        </span>
+      </div>
+      {env.instructions.length > 0 && (
+        <div className="flex items-start justify-between gap-3">
+          <span className="shrink-0 pt-0.5 text-text-muted">Instructions</span>
+          <InstructionFiles files={env.instructions} />
+        </div>
+      )}
+      {gone}
+    </div>
+  );
+}
+
+/**
+ * The Context of the chat's side panel (T-046; redesigned in T-122). It leads the panel: an
+ * uppercase "Context" label with a status word and a chevron, then the share of the window used
+ * as a large number (the tokens used while the window is unknown) over a thin bar. Closed, the
+ * bar is one colour, amber from 75% and red from 90%, and the folder, branch and instruction
+ * files sit under it. Open, the bar splits into the parts that fill the window, each in its own
+ * chart colour, listed with tokens and share, then the cache note, the plan limits and the full
+ * Environment. Reset with handoff and a "more" menu (Compact chat, View handoff, Refresh) end it
+ * either way. Opens by itself once usage reaches 75%, where Reset turns primary.
  */
 export function ChatContextCard({
   info,
@@ -217,7 +316,8 @@ export function ChatContextCard({
   onReset,
   onCompact,
   onViewHandoff,
-}: ChatContextPanelState) {
+  chat,
+}: ChatContextPanelState & { chat?: ChatRef }) {
   const pct = usagePct(info.usedTokens, info.windowTokens);
   const [open, toggle] = useOpen(pct >= 75);
   const busy = resetting || compacting;
@@ -226,95 +326,113 @@ export function ChatContextCard({
   const known = info.windowTokens > 0;
   const window = Math.max(1, info.windowTokens);
   // The parts Claude Code reported (T-074) when it did, else the hub's own two-part split.
-  const inks = ["bg-text-muted", "bg-text-secondary", "bg-text-tertiary", "bg-line-strong", "bg-text"];
   const slices: Slice[] = (
     info.categories && info.categories.length > 0
-      ? info.categories.map((c, i) => ({ key: c.name, label: c.name, tokens: c.tokens, ink: inks[i % inks.length] }))
+      ? info.categories.map((c, i) => ({
+          key: c.name,
+          label: c.name,
+          tokens: c.tokens,
+          ink: SERIES[i % SERIES.length],
+        }))
       : [
-          { key: "sys", label: "System and tools", tokens: info.systemTokens, ink: "bg-text-muted" },
-          { key: "msg", label: "Messages", tokens: info.messagesTokens, ink: "bg-text-secondary" },
+          { key: "sys", label: "System and tools", tokens: info.systemTokens, ink: SERIES[1] },
+          { key: "msg", label: "Messages", tokens: info.messagesTokens, ink: SERIES[0] },
         ]
   ).filter((s) => s.tokens > 0);
   const sliceTotal = slices.reduce((sum, s) => sum + s.tokens, 0);
   const free = Math.max(0, info.windowTokens - Math.max(info.usedTokens, sliceTotal));
-  const share = (t: number) => (known ? ` · ${((t / window) * 100).toFixed(1)}%` : "");
+  const share = (t: number) => (known ? formatShare(t, window) : "");
   const bodyId = useId();
   const resetTitle = running
     ? "Wait for the reply to finish"
     : !info.canReset
       ? "Send a message first before resetting"
       : "Start a fresh session on this model seeded with the handoff";
+  const status = !known ? null : pct >= 90 ? (
+    <Badge tone="danger" icon="alert">
+      Almost full
+    </Badge>
+  ) : pct >= 75 ? (
+    <Badge tone="warning" icon="alert">
+      Getting full
+    </Badge>
+  ) : (
+    <Badge>Plenty of room</Badge>
+  );
 
   return (
-    <section aria-label="Context" className="rounded-xl border border-line bg-surface-card p-4">
+    <section aria-label="Context" className="flex flex-col gap-3">
       <button
         type="button"
         aria-expanded={open}
         aria-controls={bodyId}
         onClick={toggle}
-        className="flex w-full cursor-pointer items-baseline gap-2 text-left"
+        className="-mx-1 flex cursor-pointer items-center gap-2 rounded-md px-1 text-left outline-none focus-visible:shadow-focus"
       >
-        <span className={`text-stat ${known ? pctToneClass(pct) : "text-text"}`}>
-          {known ? `${approx}${Math.round(pct)}%` : `${approx}${formatTokens(info.usedTokens)}`}
-        </span>
-        <span className="min-w-0 flex-1 truncate text-[12px] text-text-muted">
-          {known ? `of ${formatTokens(info.windowTokens)} tokens` : "tokens used"}
-        </span>
+        <span className="flex-1 text-label text-text-tertiary">Context</span>
+        {status}
         <Icon
           name="chev-r"
           size={12}
-          className={`shrink-0 self-center text-text-muted transition-transform duration-[120ms] motion-reduce:transition-none ${open ? "rotate-90" : ""}`}
+          className={`shrink-0 text-text-muted transition-transform duration-[120ms] motion-reduce:transition-none ${open ? "rotate-90" : ""}`}
         />
       </button>
-      {known && (
-        <div className="mt-3.5" title={`${info.exact ? "Last turn" : "Estimated"} · ${info.modelLabel}`}>
-          {open && slices.length > 0 ? (
-            <div
-              role="img"
-              aria-label={`Context window used: ${Math.round(pct)}%`}
-              className="flex h-1.5 gap-0.5 overflow-hidden rounded-full bg-surface-raised"
-            >
-              {slices.map((s) => (
-                <div key={s.key} className={`h-full ${s.ink}`} style={{ width: `${(s.tokens / window) * 100}%` }} />
-              ))}
-            </div>
+      <div
+        className="flex items-end justify-between gap-3"
+        title={`${info.exact ? "Last turn" : "Estimated"} · ${info.modelLabel}`}
+      >
+        <span
+          className={`text-[40px] leading-none font-light tracking-tight tabular-nums ${known ? pctToneClass(pct) : "text-text"}`}
+        >
+          {known ? (
+            <>
+              {approx}
+              {Math.round(pct)}
+              <span className="ml-0.5 text-[20px] text-text-tertiary">%</span>
+            </>
           ) : (
-            <Meter
-              value={info.usedTokens}
-              max={info.windowTokens}
-              warnAt={101}
-              dangerAt={101}
-              ariaLabel="Context window used"
-            />
+            `${approx}${formatTokens(info.usedTokens)}`
           )}
-        </div>
+        </span>
+        <span className="pb-1 font-mono text-[12px] whitespace-nowrap text-text-muted tabular-nums">
+          {known ? `${approx}${formatTokens(info.usedTokens)} of ${formatTokens(info.windowTokens)}` : "tokens used"}
+        </span>
+      </div>
+      {known ? (
+        open && slices.length > 0 ? (
+          <div
+            role="img"
+            aria-label={`Context window used: ${Math.round(pct)}%, split into ${slices.length} parts`}
+            className="flex h-2 gap-0.5 overflow-hidden rounded-full bg-surface-raised"
+          >
+            {slices.map((s) => (
+              <div key={s.key} className={`h-full ${s.ink}`} style={{ width: `${(s.tokens / window) * 100}%` }} />
+            ))}
+          </div>
+        ) : (
+          <Meter
+            value={info.usedTokens}
+            max={info.windowTokens}
+            warnAt={75}
+            dangerAt={90}
+            ariaLabel="Context window used"
+          />
+        )
+      ) : (
+        <span className="text-[11px] text-text-muted">The window size is known after the first reply.</span>
       )}
       <div id={bodyId} hidden={!open}>
         {open && (
-          <div className="mt-3.5 flex flex-col gap-3 border-t border-line pt-3.5 text-[12px] text-text-muted">
-            <div className="flex items-center gap-2">
-              <span className="tabular-nums">
-                {approx}
-                {formatTokens(info.usedTokens)}
-                {known ? ` of ${formatTokens(info.windowTokens)} tokens` : " tokens used"}
-              </span>
-              {pct >= 90 ? (
-                <Badge tone="danger" icon="alert">
-                  Nearly full
-                </Badge>
-              ) : pct >= 75 ? (
-                <Badge tone="warning" icon="alert">
-                  High
-                </Badge>
-              ) : null}
-            </div>
-            <ul className="flex flex-col gap-1.5 text-text-secondary">
+          <div className="flex flex-col gap-3 text-[12px] text-text-muted">
+            <ul className="flex flex-col gap-1.5 text-text-secondary" aria-label="What fills the window">
               {slices.map((s) => (
                 <li key={s.key} className="flex items-center gap-2">
-                  <span aria-hidden="true" className={`size-2 shrink-0 rounded-full ${s.ink}`} />
-                  {s.label}
-                  <span className="ml-auto font-mono text-[11px] text-text-muted tabular-nums">
+                  <span aria-hidden="true" className={`size-2.5 shrink-0 rounded-xs ${s.ink}`} />
+                  <span className="min-w-0 flex-1 truncate">{s.label}</span>
+                  <span className="font-mono text-[11px] text-text-secondary tabular-nums">
                     {formatTokens(s.tokens)}
+                  </span>
+                  <span className="w-9 text-right font-mono text-[11px] text-text-muted tabular-nums">
                     {share(s.tokens)}
                   </span>
                 </li>
@@ -323,13 +441,11 @@ export function ChatContextCard({
                 <li className="flex items-center gap-2 text-text-muted">
                   <span
                     aria-hidden="true"
-                    className="size-2 shrink-0 rounded-full bg-surface-raised ring-1 ring-line-strong ring-inset"
+                    className="size-2.5 shrink-0 rounded-xs bg-surface-raised ring-1 ring-line-strong ring-inset"
                   />
-                  Free space
-                  <span className="ml-auto font-mono text-[11px] tabular-nums">
-                    {formatTokens(free)}
-                    {share(free)}
-                  </span>
+                  <span className="min-w-0 flex-1">Free space</span>
+                  <span className="font-mono text-[11px] tabular-nums">{formatTokens(free)}</span>
+                  <span className="w-9 text-right font-mono text-[11px] tabular-nums">{share(free)}</span>
                 </li>
               )}
             </ul>
@@ -337,42 +453,48 @@ export function ChatContextCard({
               <p className="text-[11px]">{formatTokens(info.cachedTokens)} tokens came from the prompt cache.</p>
             )}
             <PlanLimits />
-            <div className="flex gap-1.5 border-t border-line pt-3.5">
-              <Button
-                size="sm"
-                variant={pct >= 75 ? "primary" : "secondary"}
-                icon="refresh"
-                busy={busy}
-                disabled={running || busy || !info.canReset}
-                title={resetTitle}
-                className="flex-1 justify-center"
-                onClick={onReset}
-              >
-                {resetting ? "Resetting…" : compacting ? "Compacting chat…" : "Reset with handoff"}
-              </Button>
-              <Menu
-                label="Context actions"
-                placement="bottom-end"
-                width={184}
-                trigger={(props) => (
-                  <Button {...props} variant="ghost" size="sm" iconOnly icon="more" aria-label="More context actions" />
-                )}
-              >
-                {info.canCompact && (
-                  <MenuItem icon="collapse" disabled={running || busy} onSelect={onCompact}>
-                    Compact chat
-                  </MenuItem>
-                )}
-                <MenuItem icon="file" disabled={!info.handoffText} onSelect={onViewHandoff}>
-                  View handoff
-                </MenuItem>
-                <MenuItem icon="refresh" disabled={refreshing} onSelect={onRefresh}>
-                  {refreshing ? "Refreshing…" : "Refresh"}
-                </MenuItem>
-              </Menu>
-            </div>
           </div>
         )}
+      </div>
+      {pct >= 75 && (
+        <p className="text-[12px] text-text-secondary">
+          {pct >= 90 ? "The agent will start forgetting early messages soon." : "Over three quarters full."} A handoff
+          starts a fresh chat with a summary of this one.
+        </p>
+      )}
+      {chat && <ContextEnvironment chat={chat} open={open} />}
+      <div className="flex gap-1.5">
+        <Button
+          size="sm"
+          variant={pct >= 75 ? "primary" : "secondary"}
+          icon="refresh"
+          busy={busy}
+          disabled={running || busy || !info.canReset}
+          title={resetTitle}
+          onClick={onReset}
+        >
+          {resetting ? "Resetting…" : compacting ? "Compacting chat…" : "Reset with handoff"}
+        </Button>
+        <Menu
+          label="Context actions"
+          placement="bottom-end"
+          width={184}
+          trigger={(props) => (
+            <Button {...props} variant="ghost" size="sm" iconOnly icon="more" aria-label="More context actions" />
+          )}
+        >
+          {info.canCompact && (
+            <MenuItem icon="collapse" disabled={running || busy} onSelect={onCompact}>
+              Compact chat
+            </MenuItem>
+          )}
+          <MenuItem icon="file" disabled={!info.handoffText} onSelect={onViewHandoff}>
+            View handoff
+          </MenuItem>
+          <MenuItem icon="refresh" disabled={refreshing} onSelect={onRefresh}>
+            {refreshing ? "Refreshing…" : "Refresh"}
+          </MenuItem>
+        </Menu>
       </div>
     </section>
   );

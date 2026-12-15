@@ -4,18 +4,18 @@ import { useLiveChat, type LiveItem } from "../chats/liveRuns";
 import { formatElapsed } from "../lib/format";
 import { formatDuration } from "../lib/time";
 import { useNow } from "../lib/useNow";
-import { Icon, LedgerRow, StatusDot, type IconName } from "../ui";
+import { Icon, Spinner, type IconName } from "../ui";
 import { currentActivity, liveThought, stepLine } from "./ActivityTrail";
+import type { WorkTile } from "./ChatWorkTiles";
 
 /**
- * What the agent is doing and has done in the open chat (T-083 Steps, with T-072's live line).
- * Closed, the line says "Working 0:42" while a reply runs, or how many tool calls the chat made.
- * Open, it leads with the current step (or how long the last reply took), then every tool call
- * since the app opened the chat, scrolling, newest at the bottom. It opens by itself while a
- * reply runs, until the owner opens or closes it.
+ * What the agent is doing and has done in the open chat (T-083 Steps, with T-072's live line), as
+ * the Steps tile (T-122). The tile shows how many tool calls the chat made, with a spinner and
+ * "working 0:42" while a reply runs. Its detail leads with the current step (or how long the last
+ * reply took), then every tool call since the app opened the chat, scrolling, newest at the bottom.
  */
-export function ChatStepsSection({ chat }: { chat: ChatRef }) {
-  // The live chat changes on every streamed delta; the row gets only what it shows, as values
+export function useStepsTile(chat: ChatRef): WorkTile {
+  // The live chat changes on every streamed delta; the detail gets only what it shows, as values
   // that stay equal between deltas, so it re-renders on a new step or when a reply starts or ends.
   const live = useLiveChat(chat);
   const running = !!live.run;
@@ -23,17 +23,35 @@ export function ChatStepsSection({ chat }: { chat: ChatRef }) {
   // Between steps the agent is thinking or writing; only a live thought says "Thinking…" (T-116).
   const thinking = running && !activity && liveThought(live.items) !== null;
   const worked = running ? null : lastWorked(live.items);
-  return (
-    <StepsRow
-      steps={live.steps}
-      running={running}
-      startedAt={live.run?.startedAt ?? null}
-      activityIcon={activity?.icon ?? null}
-      activityText={activity?.text ?? (running ? (thinking ? "Thinking…" : "Working…") : null)}
-      workedSeconds={worked?.seconds ?? null}
-      workedAt={worked?.at ?? null}
-    />
-  );
+  const steps = live.steps ?? [];
+  const startedAt = live.run?.startedAt ?? null;
+  return {
+    key: "steps",
+    label: "Steps",
+    value: (
+      <>
+        {running && <Spinner size={13} />}
+        {steps.length === 0 && !running ? <span className="text-text-muted">0</span> : steps.length}
+      </>
+    ),
+    sub: running ? <WorkingFor startedAt={startedAt} /> : steps.length === 1 ? "tool call" : "tool calls",
+    body: (
+      <StepsBody
+        steps={live.steps}
+        running={running}
+        activityIcon={activity?.icon ?? null}
+        activityText={activity?.text ?? (running ? (thinking ? "Thinking…" : "Working…") : null)}
+        workedSeconds={worked?.seconds ?? null}
+        workedAt={worked?.at ?? null}
+      />
+    ),
+  };
+}
+
+/** "working 0:42", ticking each second. */
+function WorkingFor({ startedAt }: { startedAt: number | null }) {
+  const now = useNow(1000);
+  return <>working{startedAt ? ` ${formatElapsed(Math.floor((now - startedAt) / 1000))}` : ""}</>;
 }
 
 /** The last "worked" line, scanning back without copying the list. */
@@ -45,10 +63,9 @@ function lastWorked(items: LiveItem[]): { seconds: number; at?: number } | null 
   return null;
 }
 
-const StepsRow = memo(function StepsRow({
+const StepsBody = memo(function StepsBody({
   steps: liveSteps,
   running,
-  startedAt,
   activityIcon,
   activityText,
   workedSeconds,
@@ -56,7 +73,6 @@ const StepsRow = memo(function StepsRow({
 }: {
   steps: { tool: string; detail: string; at: number }[] | undefined;
   running: boolean;
-  startedAt: number | null;
   activityIcon: IconName | null;
   activityText: string | null;
   workedSeconds: number | null;
@@ -70,18 +86,8 @@ const StepsRow = memo(function StepsRow({
     if (el) el.scrollTop = el.scrollHeight;
   }, [steps.length]);
 
-  const calls = steps.length === 0 ? "None yet" : `${steps.length} ${steps.length === 1 ? "call" : "calls"}`;
-  const value = running ? (
-    <>
-      <StatusDot status="running" />
-      <span>Working{startedAt ? ` ${formatElapsed(Math.floor((now - startedAt) / 1000))}` : ""}</span>
-    </>
-  ) : (
-    calls
-  );
-
   return (
-    <LedgerRow icon="tool" label="Steps" value={value} autoOpen={running} storageKey="hub.ledger.panel.steps">
+    <>
       {running ? (
         <div className="flex min-w-0 items-center gap-2 text-[13px] text-text">
           <Icon name={activityIcon ?? "sparkle"} size={14} className="shrink-0 text-text-tertiary" />
@@ -124,6 +130,6 @@ const StepsRow = memo(function StepsRow({
           })}
         </ul>
       )}
-    </LedgerRow>
+    </>
   );
 });
