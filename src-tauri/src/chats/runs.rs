@@ -24,7 +24,7 @@ use crate::providers::credentials::{CredentialStore, WindowsCredentialStore};
 use crate::providers::process::{self, CliCommand, Control, Limits, LineParser};
 use crate::providers::{
     ChatTurn, ContextCategory, Effort, PermissionMode, Provider, ProviderEvent, RunningTask,
-    TaskRequest, TurnRole, antigravity, antigravity_acp, claude_cli, openai,
+    TaskRequest, TurnRole, antigravity, antigravity_acp, claude_cli, codex_app_server, openai,
 };
 
 /// Longest prompt the hub sends (characters); far above anything typed by hand.
@@ -308,10 +308,10 @@ impl ChatRuns {
         replying + waiting
     }
 
-    /// Starts tracking a run's control channel (T-055).
     /// Sends the owner's message into a reply that is still running (T-110). A Claude Code
     /// reply takes it as a `priority: "next"` user line on its open input (T-055); an
-    /// Antigravity reply (`agy acp`) as a second `session/prompt`. Returns the message's id,
+    /// Antigravity reply (`agy acp`) as a second `session/prompt`; a Codex reply (`codex
+    /// app-server`) as `turn/steer`. Returns the message's id,
     /// which the run's `SteerRead` event carries once the agent takes it. Any other run, or
     /// one whose reply has ended, is refused with `NOT_STEERABLE`; the chat then queues the
     /// message for the next turn. Called by `steer_chat_run`.
@@ -337,13 +337,20 @@ impl ChatRuns {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .get(run_id)
-            .filter(|b| matches!(b.tool, Tool::ClaudeCode | Tool::Antigravity))
+            .filter(|b| matches!(b.tool, Tool::ClaudeCode | Tool::Antigravity | Tool::Codex))
             .map(|b| (b.tool, b.chat_id.clone(), Arc::clone(&b.control)))
             .ok_or(NOT_STEERABLE)?;
         let id = new_uuid();
         if tool == Tool::Antigravity {
             // The session id is known once the run reported it (`Started`).
             if !crate::providers::antigravity_acp::steer(&chat_id, &id, text, |l| {
+                control.send_line(l)
+            }) {
+                return Err(NOT_STEERABLE.into());
+            }
+        } else if tool == Tool::Codex {
+            // `turn/steer` names the running turn, known once `turn/start` answered.
+            if !crate::providers::codex_app_server::steer(&chat_id, &id, text, |l| {
                 control.send_line(l)
             }) {
                 return Err(NOT_STEERABLE.into());
@@ -356,6 +363,8 @@ impl ChatRuns {
         Ok(id)
     }
 
+    /// Starts tracking a run's control channel (T-055): Claude Code's background tasks and, for
+    /// Claude Code, Antigravity and Codex runs, where `steer` writes (T-110).
     fn track_background(&self, run_id: &str, tool: Tool, chat_id: &str, control: Arc<Control>) {
         self.background
             .lock()
@@ -668,13 +677,21 @@ pub fn plan_run(
                         .into(),
                 );
             };
-            // No model or effort on a reply: Codex keeps the ones the chat was saved with, so
-            // the usage is labelled with the last turn's model. The session's running total
-            // is taken off what the resumed run reports.
+            // No model or effort on a reply: Codex keeps the ones the chat was saved with; the
+            // last turn's model labels the reply until the thread reports its own. The
+            // session's running total is taken off what the turn ends with.
             let (model, baseline) = super::codex::resume_state(&session);
-            let cmd = codex_run(roots, store, cwd, prompt, None, None, mode, Some(&chat.id))?;
-            let mut parser = openai::CodexParser::with_model(model).with_baseline(baseline);
-            Ok((cmd, Box::new(move |l: &str| parser.line(l))))
+            let model = Some(model.as_str()).filter(|m| !m.is_empty());
+            codex_run(
+                roots,
+                store,
+                cwd,
+                prompt,
+                model,
+                None,
+                mode,
+                Some((&chat.id, baseline)),
+            )
         }
         other => Err(format!(
             "Continuing {} chats from the hub isn't supported.",
@@ -852,9 +869,9 @@ fn cli_start(
             None if interactive => {
                 process::start_interactive(cmd, parser, Limits::default()).map_err(failed)
             }
-            // An Antigravity chat runs `agy acp` (T-110): JSON-RPC both ways while it replies,
-            // so a message can be steered into it.
-            None if tool == Tool::Antigravity => {
+            // An Antigravity chat runs `agy acp`, a Codex chat `codex app-server` (T-110):
+            // JSON-RPC both ways while it replies, so a message can be steered into it.
+            None if matches!(tool, Tool::Antigravity | Tool::Codex) => {
                 process::start_interactive_plain(cmd, parser, Limits::default()).map_err(failed)
             }
             None => process::start(cmd, parser, Limits::default()).map_err(failed),
@@ -2027,11 +2044,12 @@ pub fn local_sources(statuses: &[crate::providers::ProviderStatus]) -> Vec<Local
     ]
 }
 
-/// A Codex chat run (new, or a reply with `resume`): the program (through `node` when the npm
-/// shim can be bypassed), the owner's sign-in, and Codex's own history so the chat can be
-/// listed and continued (T-108). Signs in with the owner's Codex login when there is one,
-/// else with the saved OpenAI API key, set only in this run's environment. Called by
-/// `plan_run` and `plan_new_codex`.
+/// A Codex chat run over `codex app-server` (T-110): the program (through `node` when the npm
+/// shim can be bypassed), the owner's sign-in, and the parser that opens or resumes the thread
+/// and runs one turn. The thread is saved to Codex's own history, so the chat is listed and
+/// continued as in T-108. Signs in with the owner's Codex login when there is one, else with
+/// the saved OpenAI API key, set only in this run's environment. Called by `plan_run`,
+/// `plan_new_codex` and `build_resume_switch_cmd`.
 #[allow(clippy::too_many_arguments)]
 fn codex_run(
     roots: &Roots,
@@ -2041,27 +2059,45 @@ fn codex_run(
     model: Option<&str>,
     effort: Option<Effort>,
     mode: PermissionMode,
-    resume: Option<&str>,
-) -> Result<CliCommand, String> {
+    resume: Option<(&str, (u64, u64, u64))>,
+) -> Result<(CliCommand, LineParser), String> {
+    // The id goes to Codex as the thread to resume: only a plain id.
+    if resume.is_some_and(|(id, _)| !valid_id(id)) {
+        return Err("This chat's id isn't one the hub can continue.".into());
+    }
     let codex = openai::find_codex_program()
         .ok_or("The Codex CLI isn't installed where the hub can find it (codex on PATH).")?;
-    let mut cmd =
-        openai::codex_chat_command(codex.program, cwd, prompt, model, effort, mode, resume)?;
-    // `node codex.js` when the npm shim was bypassed.
-    cmd.args.splice(0..0, codex.prefix);
-    if !openai::codex_logged_in(&roots.codex_dir()) {
+    let model = model
+        .map(str::trim)
+        .filter(|m| !m.is_empty())
+        .map(str::to_string);
+    let (open, baseline) = match resume {
+        Some((id, baseline)) => (
+            codex_app_server::Open::Resume {
+                thread_id: id.to_string(),
+            },
+            baseline,
+        ),
+        None => (codex_app_server::Open::New, (0, 0, 0)),
+    };
+    let mut parser =
+        codex_app_server::Parser::new(open, &cwd, model, effort, mode, baseline, prompt);
+    // app-server ignores `CODEX_API_KEY`: an owner not signed in to Codex is logged in with
+    // the saved key over stdin, kept in memory only (see `codex_app_server`).
+    let key_login = !openai::codex_logged_in(&roots.codex_dir());
+    if key_login {
         let key = crate::providers::credentials::load_provider_key(store, "openai")?.ok_or(
             "Codex isn't signed in. Run `codex login`, or add an OpenAI API key in Settings > Providers.",
         )?;
-        cmd.env
-            .push(("CODEX_API_KEY".into(), key.expose().to_string()));
+        parser = parser.with_api_key(key);
     }
-    Ok(cmd)
+    let cmd = codex_app_server::command(codex, cwd, key_login);
+    Ok((cmd, Box::new(move |l: &str| parser.line(l))))
 }
 
 /// Builds a new Codex chat (T-108). The model must be one `codex debug models` lists now and
 /// the level one that model offers, so nothing from the UI can be read as a flag. The chat's
-/// id arrives with the run's `thread.started` line.
+/// id arrives with the run's `Started` event, when `thread/start` answers (T-110).
 #[allow(clippy::too_many_arguments)]
 pub fn plan_new_codex(
     roots: &Roots,
@@ -2081,9 +2117,7 @@ pub fn plan_new_codex(
     if effort.is_some_and(|e| !family.efforts.contains(&e)) {
         return Err("Pick a thinking level this model offers.".into());
     }
-    let cmd = codex_run(roots, store, cwd, prompt, Some(model), effort, mode, None)?;
-    let mut parser = openai::CodexParser::with_model(model);
-    Ok((cmd, Box::new(move |l: &str| parser.line(l))))
+    codex_run(roots, store, cwd, prompt, Some(model), effort, mode, None)
 }
 
 /// Reads Codex's model list (`codex debug models`, about 0.3 s, no quota) and keeps it for ten
@@ -3849,7 +3883,15 @@ fn build_resume_switch_cmd(
             if !valid_model(model) {
                 return Err("Pick a Codex model from the list.".into());
             }
-            let cmd = codex_run(
+            // The thread's running total so far is taken off what the turn ends with. Without
+            // the file there is no total, and Codex couldn't resume it.
+            let baseline =
+                super::codex::find_file(&super::codex_sessions(&chats.roots), session_id)
+                    .map(|p| super::codex::resume_state(&p).1)
+                    .ok_or(
+                        "This Codex chat's saved history can't be found, so it can't be continued.",
+                    )?;
+            let (cmd, parser) = codex_run(
                 &chats.roots,
                 &WindowsCredentialStore,
                 cwd,
@@ -3857,22 +3899,9 @@ fn build_resume_switch_cmd(
                 Some(model),
                 effort,
                 mode,
-                Some(session_id),
+                Some((session_id, baseline)),
             )?;
-            // The resumed run reports the whole session's tokens; its running total so far
-            // is taken off. Without the file there is no total, and Codex couldn't resume it.
-            let baseline =
-                super::codex::find_file(&super::codex_sessions(&chats.roots), session_id)
-                    .map(|p| super::codex::resume_state(&p).1)
-                    .ok_or(
-                        "This Codex chat's saved history can't be found, so it can't be continued.",
-                    )?;
-            let mut parser = openai::CodexParser::with_model(model).with_baseline(baseline);
-            Ok((
-                cmd,
-                Box::new(move |l: &str| parser.line(l)),
-                BackendUpdate::Keep,
-            ))
+            Ok((cmd, parser, BackendUpdate::Keep))
         }
         _ => Err("Resuming this tool isn't supported.".into()),
     }

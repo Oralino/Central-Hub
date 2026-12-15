@@ -7,6 +7,7 @@ pub mod antigravity;
 pub mod antigravity_acp;
 pub mod claude_backend;
 pub mod claude_cli;
+pub mod codex_app_server;
 pub mod credentials;
 pub mod freellm;
 pub mod mock;

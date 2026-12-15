@@ -220,10 +220,11 @@ export default function ChatView({
   const newChat = useNewChatPicks(defaultFolder);
   const live = useLiveChat(chat ?? pendingKey);
   const running = live.run !== null;
-  // T-110: Claude Code and Antigravity (`agy acp`) take a message into a running reply; every
-  // other tool queues. In a switched chat the reply runs on the active segment's tool.
+  // T-110: Claude Code, Antigravity (`agy acp`) and Codex (`codex app-server`) take a message
+  // into a running reply; every other tool queues. In a switched chat the reply runs on the
+  // active segment's tool.
   const steerTool = transcript?.tool ?? chat?.tool;
-  const canSteer = steerTool === "claudeCode" || steerTool === "antigravity";
+  const canSteer = steerTool === "claudeCode" || steerTool === "antigravity" || steerTool === "codex";
   const followUps = useFollowUps(currentChatKey);
   // A chat the hub just started isn't in the index until its first reply finishes.
   const waitingForNew = !!chat?.isNew && live.doneCount === 0;
