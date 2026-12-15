@@ -175,16 +175,6 @@ with TaskCreate (one task per step), then keep each task's status current with T
 you work: in_progress when you start it, completed when it is done. Skip this for quick \
 questions and one-step changes.";
 
-/// Appended to every hub chat's system prompt (T-089), so any model writes file names the way
-/// the chat's file cards can find them. Part of the instructions, not a message.
-const FILES_NUDGE: &str = "When you mention a file you made, changed or want the user to open, \
-write its path relative to the working folder in backticks on its own, for example \
-`src/billing/webhooks.ts`, or `src/billing/webhooks.ts:12` for a line. Do not wrap paths in \
-links, and do not use paths outside the working folder. To show numbers as a chart, write a \
-fenced code block whose language is `chart` holding one line of JSON, for example \
-{\"type\":\"bar\",\"title\":\"Failures\",\"labels\":[\"Mon\",\"Tue\"],\"series\":[{\"name\":\"Failed\",\"values\":[3,5]}]} \
-(type is bar, line or pie).";
-
 /// Fast mode for Claude Code runs (T-089): the owner's switch in the model menu, kept here so
 /// every run the hub starts reads it. Sent as the `fastMode` setting in the run's own
 /// `--settings` JSON; the CLI decides whether the model and account allow it.
@@ -211,18 +201,20 @@ pub fn apply_fast_mode(cmd: &mut CliCommand) {
     }
 }
 
-/// Adds `chat_tools_arg`, the task nudge and the file-path nudge to a hub chat's Claude Code
+/// Adds `chat_tools_arg`, the task nudge and the shared chat guide to a hub chat's Claude Code
 /// command. Called by `chats::runs` for every chat session it starts or resumes; build-job
 /// workers keep Claude Code's default. Without the task tools (the tool probe failed) only
-/// the file-path nudge is added.
+/// the chat guide is added.
 pub fn add_chat_tools(cmd: &mut CliCommand) {
     // The browser panel's tools (T-067); empty when its MCP server isn't running.
     cmd.args
         .extend(crate::browser::claude_args().into_iter().map(Into::into));
-    let mut prompt = FILES_NUDGE.to_string();
+    // File paths, charts and pictures, the same in every hub chat (T-089, T-121).
+    let guide = super::chat_guide::claude_code();
+    let mut prompt = guide.clone();
     if let Some(tools) = chat_tools_arg(&cmd.program) {
         cmd.args.extend(["--tools".into(), tools.into()]);
-        prompt = format!("{TASK_NUDGE}\n\n{FILES_NUDGE}");
+        prompt = format!("{TASK_NUDGE}\n\n{guide}");
     }
     cmd.args
         .extend(["--append-system-prompt".into(), prompt.into()]);
