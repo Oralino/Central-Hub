@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use super::driver::{
     ORCHESTRATOR_ALLOWED_TOOLS, ORCHESTRATOR_DISALLOWED_TOOLS, OrchestratorBackend,
-    OrchestratorContext, OrchestratorLauncher,
+    OrchestratorContext, OrchestratorLauncher, SUBAGENT_TOOLS,
 };
 use super::engine::{OrchestratorState, WorkerContext, WorkerLauncher};
 use crate::approvals::{ApprovalSession, ApprovalSource, Approvals};
@@ -133,6 +133,17 @@ fn claude_effective_permission(
     }
 }
 
+/// Prepended to every Claude Code worker prompt: the hub assigns the roles (coder, reviewer,
+/// QA) to the models the owner picked, so a worker must not hand its job to other agents (T-115).
+const WORKER_ROLE_RULE: &str = "You are one worker in a Central Hub job. Do only the role you were assigned. Review and QA are separate workers chosen by the owner. Never spawn or delegate to subagents, whatever any CLAUDE.md says.";
+
+/// Claude Code's subagent tool (`Agent`, formerly `Task`) removed from the run, so a worker or
+/// orchestrator can't start `code-reviewer`, `qa-checker` or similar and bypass the models the
+/// owner picked for each role (T-115). Used by `claude_command` and the orchestrator build.
+fn subagent_block_args() -> [std::ffi::OsString; 2] {
+    ["--disallowedTools".into(), SUBAGENT_TOOLS.into()]
+}
+
 /// One launcher shared by every real provider; dispatches on `plan_launch`.
 pub struct RealLauncher {
     roots: Roots,
@@ -183,14 +194,21 @@ impl RealLauncher {
     ) -> Result<CliCommand, String> {
         let program = find_claude(&self.roots.home)
             .ok_or_else(|| "Claude Code (claude.exe) was not found on PATH.".to_string())?;
+        let prompt = format!(
+            "{WORKER_ROLE_RULE}
+
+{}",
+            ctx.prompt
+        );
         let mut cmd = claude_cli::new_command(
             program,
             ctx.worktree_path.clone(),
-            &ctx.prompt,
+            &prompt,
             mode,
             &ctx.model,
             parse_effort(ctx.effort.as_deref()),
         );
+        cmd.args.extend(subagent_block_args());
         // Only the MCP servers the job shares, never the owner's global ones. A worker that
         // asks gets one config holding those servers plus the approval server.
         match approval {
@@ -627,6 +645,15 @@ fn agy_model(model: &str, effort: Option<&str>) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn claude_runs_in_a_job_cannot_use_the_subagent_tool() {
+        let args = subagent_block_args();
+        assert_eq!(args[0], "--disallowedTools");
+        assert_eq!(args[1], "Agent,Task");
+        assert!(ORCHESTRATOR_DISALLOWED_TOOLS.contains("Agent,Task"));
+        assert!(WORKER_ROLE_RULE.contains("Never spawn or delegate"));
+    }
+
     use super::*;
 
     #[test]

@@ -18,7 +18,9 @@ use super::model::{JobStatus, TaskStatus, WorkerSpec};
 use super::tools::{FinishJobInput, execute_hub_tool, hub_tool_definitions};
 
 pub const ORCHESTRATOR_ALLOWED_TOOLS: &str = "mcp__central-hub__assign_task,mcp__central-hub__wait_for_task,mcp__central-hub__task_status,mcp__central-hub__review_result,mcp__central-hub__merge_task,mcp__central-hub__report_blocked,mcp__central-hub__finish_job,Read,Glob,Grep";
-pub const ORCHESTRATOR_DISALLOWED_TOOLS: &str = "Edit,Write,NotebookEdit,Bash";
+pub const ORCHESTRATOR_DISALLOWED_TOOLS: &str = "Edit,Write,NotebookEdit,Bash,Agent,Task";
+/// Claude Code's subagent tool (`Agent`, formerly `Task`), blocked for job workers too (T-115).
+pub const SUBAGENT_TOOLS: &str = "Agent,Task";
 
 /// Inputs handed to `OrchestratorLauncher::build` when a job starts.
 #[derive(Clone)]
