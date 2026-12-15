@@ -748,7 +748,9 @@ export default function ChatView({
         ? (newChat.catalog?.antigravity[0]?.id ?? "gemini-4-hydrogen")
         : activeTool === "claudeCode"
           ? (newChat.catalog?.claude[0]?.id ?? "sonnet")
-          : "";
+          : activeTool === "codex"
+            ? (newChat.catalog?.codex[0]?.id ?? "")
+            : "";
     const model = activeModel || fallbackModel;
     if (!model) return;
     const agyFam =

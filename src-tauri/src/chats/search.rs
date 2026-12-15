@@ -193,7 +193,20 @@ impl ChatsState {
             .flat_map(|f| f.tools.iter().flat_map(|t| t.chats.iter().cloned()))
             .chain(index.loose.iter().cloned())
             .collect();
+        // Codex files are found by walking the sessions folder, so it is walked once per
+        // search, and only when a Codex chat is reached.
+        let codex_files = std::cell::OnceCell::new();
         scan(chats, &words, &index.via, LIMITS, cancelled, &|chat| {
+            if chat.tool == Tool::Codex {
+                let files = codex_files
+                    .get_or_init(|| super::codex::files_by_id(&super::codex_sessions(&self.roots)));
+                let path = files.get(&chat.id)?;
+                if !small_enough(path, MAX_CLAUDE_BYTES) {
+                    return None;
+                }
+                let (messages, _) = super::codex::read_transcript_full(path).ok()?;
+                return Some(messages.into_iter().map(|m| (m.role, m.text)).collect());
+            }
             if !self.readable(chat) {
                 return None;
             }
@@ -202,11 +215,10 @@ impl ChatsState {
         })
     }
 
-    /// Whether a chat's messages are worth reading for a search: Codex has no history here, and a
-    /// big chat file (any tool) is left to its title.
+    /// Whether a chat's messages are worth reading for a search: a big chat file (any tool) is
+    /// left to its title. Codex chats are checked in `search` itself, from one folder walk.
     fn readable(&self, chat: &ChatSummary) -> bool {
         let path = match chat.tool {
-            Tool::Codex => return false,
             Tool::ClaudeCode => self.claude_path(&chat.id),
             Tool::Hub => self.hub.file_path(&chat.id),
             Tool::Antigravity => super::agy_conversation_file(&self.roots, &chat.id),
@@ -217,9 +229,13 @@ impl ChatsState {
         } else {
             MAX_FILE_BYTES
         };
-        path.and_then(|p| std::fs::metadata(p).ok())
-            .is_some_and(|m| m.len() <= cap)
+        path.is_some_and(|p| small_enough(&p, cap))
     }
+}
+
+/// Whether a chat file exists and is at most `cap` bytes, so a search may read it.
+fn small_enough(path: &std::path::Path, cap: u64) -> bool {
+    std::fs::metadata(path).is_ok_and(|m| m.len() <= cap)
 }
 
 /// Which search is the newest. Each Ctrl+K query takes a number; an older one sees it is no longer

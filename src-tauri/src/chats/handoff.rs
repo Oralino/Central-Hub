@@ -381,6 +381,7 @@ pub fn context_window_tokens(
             // Only a budget for sizing handoffs: the context meter shows the window Claude Code
             // reports (`ChatRuns::context_windows`), never this.
             Tool::ClaudeCode => 200_000,
+            Tool::Codex => 200_000,
             Tool::Antigravity => {
                 if lower.starts_with("claude-") {
                     200_000
@@ -1217,6 +1218,13 @@ pub(crate) fn build_initial_segment(
             }
         }
         Tool::Antigravity => (String::new(), "Antigravity".into(), None, None),
+        // Codex's own model id (from the session's last turn) is also its label.
+        Tool::Codex => (
+            claude_raw_model.unwrap_or_default().to_string(),
+            claude_raw_model.unwrap_or("Codex").to_string(),
+            None,
+            None,
+        ),
         other => (String::new(), other.label().to_string(), None, None),
     };
     Segment {

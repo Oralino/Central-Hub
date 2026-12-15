@@ -7,4 +7,6 @@ Index of open and in-progress tickets. Closed ones: [DONE.md](DONE.md). Template
 
 ## Open
 
+- [T-108 Codex as a chat model](tickets/in-progress/T-108-codex-chats.md): start, continue, list and read Codex chats; Codex group in the picker
+- [T-109 Codex usage counts cached input twice](tickets/in-progress/T-109-codex-cached-input.md): input tokens now exclude cached input, for workers and chats
 - [T-107 Choose the default team in the Roster tab](tickets/in-progress/T-107-default-team.md): Default team switch; Start job and Home start from it
