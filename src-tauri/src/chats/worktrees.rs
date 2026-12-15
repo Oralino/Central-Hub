@@ -364,6 +364,19 @@ impl WorktreeStore {
             Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
             Err(std::sync::TryLockError::WouldBlock) => return,
         };
+        self.reconcile_locked();
+    }
+
+    /// `reconcile` that waits for the write lock instead of skipping: tests run many worktree
+    /// writes in parallel, and on a busy machine (CI) the lock can stay taken for a long time.
+    #[cfg(test)]
+    fn reconcile_waiting(&self) {
+        let _guard = write_lock();
+        self.reconcile_locked();
+    }
+
+    /// The work of `reconcile`, with the write lock held by the caller.
+    fn reconcile_locked(&self) {
         let gone: Vec<ChatWorktree> = self
             .lock()
             .worktrees
@@ -2008,13 +2021,7 @@ mod tests {
         let (t, repo, store) = setup();
         let w = create(&store, &s(&repo), "main", "moved").unwrap().worktree;
         std::fs::rename(&repo, t.path().join("moved-repo")).unwrap();
-        for _ in 0..600 {
-            store.reconcile();
-            if store.get(&w.path).unwrap().removed {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        }
+        store.reconcile_waiting();
         let r = store.get(&w.path).unwrap();
         assert!(r.removed && r.note.unwrap().contains("moved or deleted"));
     }
@@ -2036,15 +2043,7 @@ mod tests {
         run(&repo, &["worktree", "add", "-q", "-b", "mine", &s(&mine)]);
         std::fs::remove_dir_all(&mine).unwrap();
         std::fs::remove_dir_all(&w.path).unwrap();
-        // Reconcile skips while any write holds the lock (other tests run in parallel); the
-        // app simply checks again on the next sidebar refresh.
-        for _ in 0..600 {
-            store.reconcile();
-            if store.get(&w.path).unwrap().removed {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        }
+        store.reconcile_waiting();
         let r = store.get(&w.path).unwrap();
         assert!(r.removed && !r.branch_deleted);
         assert!(branch_exists(&repo, &w.branch));
