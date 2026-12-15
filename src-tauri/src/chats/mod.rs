@@ -1111,9 +1111,10 @@ pub async fn load_transcript(
                 .and_then(|p| crate::providers::antigravity_acp::last_model(&p))
         {
             let (model, effort, label) =
-                runs::agy_model_named(&chats.roots, &app.state::<runs::ChatRuns>(), &raw);
+                runs::agy_model_named(&app.state::<runs::ChatRuns>(), &raw);
             t.model = Some(model);
-            t.effort = t.effort.or(effort);
+            // The level in the model's own id is the one that matches it.
+            t.effort = effort.or(t.effort);
             t.model_label = Some(label);
         }
         Ok(t)

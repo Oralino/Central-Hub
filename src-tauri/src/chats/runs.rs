@@ -1724,22 +1724,29 @@ fn reply_hub(
 /// Splits a full Antigravity model id as a conversation records it (`gemini-4-neon-low`)
 /// into the picker's family id, level and label ("Gemini 4 Neon (Low)", as `agy models`
 /// names it), so a chat shows its model's name (T-112). Without the model list, the level
-/// comes from the id's suffix and the label from the id itself. Called by `load_transcript`.
-pub fn agy_model_named(
-    roots: &Roots,
-    runs: &ChatRuns,
-    raw: &str,
-) -> (String, Option<Effort>, String) {
-    let level = |e: Effort| {
-        let mut w = e.word().to_string();
-        if let Some(first) = w.get_mut(0..1) {
-            first.make_ascii_uppercase();
+/// comes from the id's suffix and the label from the id itself. Uses the model list only once
+/// it is cached, so opening a chat never waits on `agy models`. Called by `load_transcript`.
+pub fn agy_model_named(runs: &ChatRuns, raw: &str) -> (String, Option<Effort>, String) {
+    // Levels as `agy models` writes them ("Low", "XHigh").
+    let level = |e: Effort| match e {
+        Effort::Xhigh => "XHigh".to_string(),
+        _ => {
+            let mut w = e.word().to_string();
+            if let Some(first) = w.get_mut(0..1) {
+                first.make_ascii_uppercase();
+            }
+            w
         }
-        w
     };
-    if let Ok(families) = agy_models(roots, runs) {
+    // Only a list already read: opening a chat never waits on `agy models` (the picker reads it).
+    let cached = runs
+        .agy_models
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    if let Some(families) = cached {
         for f in &families {
-            if f.id == raw && f.efforts.is_empty() {
+            if f.id == raw {
                 return (f.id.clone(), None, f.label.clone());
             }
             if let Some(&e) = f
@@ -1763,7 +1770,7 @@ pub fn agy_model_named(
     let mut name = String::new();
     let mut prev_digit = false;
     for w in family.split('-').filter(|w| !w.is_empty()) {
-        let digit = w.bytes().all(|b| b.is_ascii_digit());
+        let digit = w.len() <= 2 && w.bytes().all(|b| b.is_ascii_digit());
         if !name.is_empty() {
             name.push(if digit && prev_digit { '.' } else { ' ' });
         }
@@ -1771,7 +1778,8 @@ pub fn agy_model_named(
         if let Some(f) = c.next() {
             name.extend(f.to_uppercase().chain(c));
         }
-        prev_digit = digit;
+        // Only short parts are a version ("4-6"); a date ("20250514") stands apart.
+        prev_digit = digit && w.len() <= 2;
     }
     if let Some(e) = effort {
         name = format!("{name} ({})", level(e));
@@ -4024,12 +4032,10 @@ mod tests {
 
     #[test]
     fn an_antigravity_model_is_named_as_in_the_picker() {
-        let home = tempfile::tempdir().unwrap();
-        let roots = Roots::new(home.path().to_path_buf());
         let runs = ChatRuns::default();
-        // No agy.exe here, so the list can't be read: the name comes from the id.
+        // No list read yet: the name comes from the id.
         assert_eq!(
-            agy_model_named(&roots, &runs, "gemini-4-neon-low"),
+            agy_model_named(&runs, "gemini-4-neon-low"),
             (
                 "gemini-4-neon".to_string(),
                 Some(Effort::Low),
@@ -4037,11 +4043,11 @@ mod tests {
             )
         );
         assert_eq!(
-            agy_model_named(&roots, &runs, "claude-opus-5-5-xhigh").1,
+            agy_model_named(&runs, "claude-opus-5-5-xhigh").1,
             Some(Effort::Xhigh)
         );
         assert_eq!(
-            agy_model_named(&roots, &runs, "gemini-pro-orchestrator"),
+            agy_model_named(&runs, "gemini-pro-orchestrator"),
             (
                 "gemini-pro-orchestrator".to_string(),
                 None,
@@ -4049,11 +4055,21 @@ mod tests {
             )
         );
         assert_eq!(
-            agy_model_named(&roots, &runs, "claude-sonnet-4-6").2,
+            agy_model_named(&runs, "claude-sonnet-4-6").2,
             "Claude Sonnet 4.6"
         );
         assert_eq!(
-            agy_model_named(&roots, &runs, "claude-opus-5-5-high").2,
+            agy_model_named(&runs, "gemini-4-neon-xhigh").2,
+            "Gemini 4 Neon (XHigh)",
+            "as agy writes it"
+        );
+        assert_eq!(
+            agy_model_named(&runs, "claude-sonnet-4-20250514").2,
+            "Claude Sonnet 4 20250514",
+            "a date isn't a version"
+        );
+        assert_eq!(
+            agy_model_named(&runs, "claude-opus-5-5-high").2,
             "Claude Opus 5.5 (High)"
         );
         // With the list, its own labels win.
@@ -4070,7 +4086,7 @@ mod tests {
             },
         ]);
         assert_eq!(
-            agy_model_named(&roots, &runs, "gemini-4-neon-high"),
+            agy_model_named(&runs, "gemini-4-neon-high"),
             (
                 "gemini-4-neon".to_string(),
                 Some(Effort::High),
@@ -4078,8 +4094,16 @@ mod tests {
             )
         );
         assert_eq!(
-            agy_model_named(&roots, &runs, "gemini-pro-orchestrator").2,
+            agy_model_named(&runs, "gemini-pro-orchestrator").2,
             "Orchestrator (Carbon)"
+        );
+        assert_eq!(
+            agy_model_named(&runs, "gemini-4-neon"),
+            (
+                "gemini-4-neon".to_string(),
+                None,
+                "Gemini 4 Neon".to_string()
+            )
         );
     }
 
