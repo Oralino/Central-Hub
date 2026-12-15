@@ -120,7 +120,7 @@ export function useNewChatPicks(defaultFolder: string | null) {
           ? (s.effort as Effort)
           : "medium";
     return {
-      tool: s.tool === "antigravity" ? "antigravity" : "claudeCode",
+      tool: s.tool === "antigravity" || s.tool === "codex" ? s.tool : "claudeCode",
       model: typeof s.model === "string" ? s.model : "opus",
       effort,
       folder: "folder" in s ? (typeof s.folder === "string" ? s.folder : null) : (defaultFolder ?? null),
@@ -170,7 +170,9 @@ export function useNewChatPicks(defaultFolder: string | null) {
         ? catalog.claudeInstalled
           ? catalog.claude
           : []
-        : catalog.antigravity
+        : picks.tool === "codex"
+          ? catalog.codex
+          : catalog.antigravity
     ).find((f) => f.id === picks.model);
   const effort = family ? fitEffort(family, picks.effort) : picks.effort;
   // The engine the source can run: the remembered one, else its first.

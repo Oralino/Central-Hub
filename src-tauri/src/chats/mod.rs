@@ -9,6 +9,7 @@ pub mod archives;
 pub mod backends;
 pub mod branches;
 pub mod claude;
+pub mod codex;
 pub mod composer;
 pub mod handoff;
 pub mod hub;
@@ -127,6 +128,7 @@ impl ChatsState {
         };
 
         chats.extend(antigravity::scan(&[&app_db, &cli_db], &mut warnings));
+        chats.extend(codex::scan(&codex_sessions(&self.roots), &mut warnings));
         chats.extend(hub_chats.iter().map(hub::HubChat::summary));
 
         let mut archived_keys = hub_archived.clone();
@@ -166,8 +168,6 @@ impl ChatsState {
 
         // Fold switched threads BEFORE `build_index` so only each thread's active segment appears.
         let chats = self.threads.fold_summaries(chats);
-        // Codex keeps sessions in ~/.codex/sessions/; not installed on this PC yet, so
-        // there is no scanner. It would add its chats here.
         let tools = vec![
             status(Tool::ClaudeCode, self.roots.claude_dir().is_dir(), &chats),
             status(
@@ -272,6 +272,12 @@ impl ChatsState {
             scanner.scan_archived(&self.roots.claude_projects(), &thread_claude_ids)
         };
         chats.extend(agy_archived_chats);
+        // Codex chats archived in the hub (T-108): Codex itself has no archive to read.
+        chats.extend(
+            codex::scan(&codex_sessions(&self.roots), &mut Vec::new())
+                .into_iter()
+                .filter(|c| archived_keys.contains(&archives::archive_key(Tool::Codex, &c.id))),
+        );
         if !thread_agy_ids.is_empty() {
             let app_db = self.roots.agy_app_db();
             let cli_db = self.roots.agy_cli_db();
@@ -545,6 +551,12 @@ impl ChatsState {
                 let msgs = agy_history::read_transcript_full(&path)?;
                 Ok((msgs, None))
             }
+            Tool::Codex => {
+                let path = codex::find_file(&codex_sessions(&self.roots), id)
+                    .ok_or("This chat's file is gone. Refresh and try again.")?;
+                codex::read_transcript_full(&path)
+                    .map_err(|e| format!("Couldn't read this chat's history: {e}."))
+            }
             _ => Err("History is not available for this tool.".into()),
         }
     }
@@ -658,6 +670,17 @@ impl ChatsState {
                 let (alias, label) = runs::normalize_claude_model(&m);
                 transcript.model = Some(alias);
                 transcript.model_label = Some(label);
+            }
+        } else if tool == Tool::Codex {
+            // Unreadable or missing history keeps the "stays in Codex" note rather than failing.
+            if let Some(path) = codex::find_file(&codex_sessions(&self.roots), id)
+                && let Ok((messages, truncated, model)) = codex::read_transcript(&path)
+            {
+                transcript.history_available = true;
+                transcript.messages = messages;
+                transcript.truncated = truncated;
+                transcript.model_label = model.clone();
+                transcript.model = model;
             }
         } else if tool == Tool::Antigravity
             && let Some(path) = agy_conversation_file(&self.roots, id)
@@ -813,6 +836,11 @@ pub(crate) fn push_clean_user_assistant(raw: &[Message], out: &mut Vec<Message>)
     }
 }
 
+/// Codex's chat folder: `<codex home>/sessions` (`CODEX_HOME` when set, else `~/.codex`).
+pub fn codex_sessions(roots: &Roots) -> std::path::PathBuf {
+    crate::providers::openai::codex_home(&roots.codex_dir()).join("sessions")
+}
+
 /// Whether the hub can reply in a chat. `agy` only continues chats in its own folder
 /// (checked 2026-12-10: an app chat fails with "trajectory not found"); an app chat
 /// becomes continuable once `copy_app_chat` has put a copy there (T-024).
@@ -820,6 +848,8 @@ pub fn can_continue(roots: &Roots, tool: Tool, id: &str) -> bool {
     match tool {
         Tool::ClaudeCode | Tool::Hub => true,
         Tool::Antigravity => runs::valid_id(id) && roots.agy_cli_conversation(id).is_file(),
+        // `codex exec resume` continues any saved Codex chat, including ones started in the CLI (T-108).
+        Tool::Codex => runs::valid_id(id),
         _ => false,
     }
 }

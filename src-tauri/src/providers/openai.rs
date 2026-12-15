@@ -677,12 +677,66 @@ pub fn codex_command(
     effort: Option<Effort>,
     mode: PermissionMode,
 ) -> CliCommand {
-    let mut args: Vec<std::ffi::OsString> = vec![
-        "exec".into(),
-        "--json".into(),
-        "--ephemeral".into(),
-        "--skip-git-repo-check".into(),
-    ];
+    codex_exec(program, cwd, prompt, model, effort, mode, ChatRun::Worker)
+}
+
+/// How a `codex exec` run relates to the owner's Codex history (T-108).
+#[derive(Debug, Clone, Copy)]
+enum ChatRun<'a> {
+    /// A job worker: `--ephemeral`, so it never appears in the owner's Codex history.
+    Worker,
+    /// A new chat: saved to Codex's own history so it can be listed, opened and resumed.
+    New,
+    /// A reply: `codex exec resume <id>`.
+    Resume(&'a str),
+}
+
+/// Builds a `codex exec --json` command for a new chat (saved in Codex's history) or, with
+/// `resume`, a reply in an existing chat (T-108). Called by `chats::runs` (`plan_new_codex`,
+/// `plan_run`). Unlike a worker it passes the effort as the model's own level (the picker
+/// only offers levels `codex debug models` lists, so `max` stays `max`).
+pub fn codex_chat_command(
+    program: PathBuf,
+    cwd: PathBuf,
+    prompt: &str,
+    model: Option<&str>,
+    effort: Option<Effort>,
+    mode: PermissionMode,
+    resume: Option<&str>,
+) -> Result<CliCommand, String> {
+    // The id goes into argv: refuse anything that could be read as a flag or isn't a plain id.
+    if resume.is_some_and(|id| {
+        !(1..=100).contains(&id.len())
+            || id.starts_with('-')
+            || !id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    }) {
+        return Err("This chat's id isn't one the hub can continue.".into());
+    }
+    let run = resume.map_or(ChatRun::New, ChatRun::Resume);
+    Ok(codex_exec(program, cwd, prompt, model, effort, mode, run))
+}
+
+/// Shared builder behind `codex_command` (workers) and `codex_chat_command` (chats).
+fn codex_exec(
+    program: PathBuf,
+    cwd: PathBuf,
+    prompt: &str,
+    model: Option<&str>,
+    effort: Option<Effort>,
+    mode: PermissionMode,
+    run: ChatRun<'_>,
+) -> CliCommand {
+    let mut args: Vec<std::ffi::OsString> = vec!["exec".into()];
+    if let ChatRun::Resume(_) = run {
+        args.push("resume".into());
+    }
+    args.push("--json".into());
+    if matches!(run, ChatRun::Worker) {
+        args.push("--ephemeral".into());
+    }
+    args.push("--skip-git-repo-check".into());
     // `--model=<id>` keeps an id from being read as another flag; ids starting with `-`
     // are dropped (Codex then uses its default model).
     if let Some(m) = model
@@ -692,11 +746,16 @@ pub fn codex_command(
         args.push(format!("--model={m}").into());
     }
     if let Some(e) = effort {
+        let word = if matches!(run, ChatRun::Worker) {
+            codex_effort(e)
+        } else {
+            e.word()
+        };
         args.push("-c".into());
-        args.push(format!("model_reasoning_effort=\"{}\"", codex_effort(e)).into());
+        args.push(format!("model_reasoning_effort=\"{word}\"").into());
     }
     // Headless: never stop to ask (the owner's config.toml may say on-request). What the run
-    // may do is still bounded by `--sandbox`.
+    // may do is still bounded by the sandbox below.
     args.push("-c".into());
     args.push("approval_policy=\"never\"".into());
     // Keep variables named like credentials (`*KEY*`, `*SECRET*`, `*TOKEN*`, which covers
@@ -708,10 +767,26 @@ pub fn codex_command(
         PermissionMode::AcceptEdits => "workspace-write",
         PermissionMode::FullAccess => "danger-full-access",
     };
-    args.push("--sandbox".into());
-    args.push(sandbox.into());
-    args.push("-C".into());
-    args.push(cwd.as_os_str().to_os_string());
+    if let ChatRun::Resume(id) = run {
+        // `exec resume` has no `--sandbox` or `-C`, and it keeps the sandbox the chat was
+        // saved with: `-c sandbox_mode=...` is silently ignored there (checked against
+        // codex 0.177.4), so a chat started with edits allowed would stay writable after
+        // the owner switched to Ask. `default_permissions` with a built-in profile does
+        // apply on resume. The folder is the process's working directory.
+        let profile = match mode {
+            PermissionMode::Ask | PermissionMode::Plan => ":read-only",
+            PermissionMode::AcceptEdits => ":workspace",
+            PermissionMode::FullAccess => ":danger-full-access",
+        };
+        args.push("-c".into());
+        args.push(format!("default_permissions=\"{profile}\"").into());
+        args.push(id.into());
+    } else {
+        args.push("--sandbox".into());
+        args.push(sandbox.into());
+        args.push("-C".into());
+        args.push(cwd.as_os_str().to_os_string());
+    }
     args.push("-".into());
 
     CliCommand {
@@ -722,6 +797,100 @@ pub fn codex_command(
         env_remove: Vec::new(),
         env: Vec::new(),
     }
+}
+
+/// The models the new-chat picker offers for Codex, from the JSON `codex debug models`
+/// prints (T-108). Only models Codex lists for people (`visibility` = `list`) are kept, in
+/// Codex's own order (`priority`, then the printed order). A model's levels are the ones the
+/// hub has a name for; Codex's `none`, `minimal` and `ultra` are left out. Pure, so the shape
+/// is testable. Called by `list_codex_models`.
+pub fn parse_codex_models(json: &str) -> Vec<super::antigravity::ModelFamily> {
+    let Ok(root) = serde_json::from_str::<Value>(json) else {
+        return Vec::new();
+    };
+    let mut rows: Vec<(i64, super::antigravity::ModelFamily)> = Vec::new();
+    for m in root["models"].as_array().into_iter().flatten() {
+        let Some(id) = m["slug"].as_str().filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        if m["visibility"].as_str() != Some("list") {
+            continue;
+        }
+        let efforts = m["supported_reasoning_levels"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|l| match l["effort"].as_str()? {
+                "low" => Some(Effort::Low),
+                "medium" => Some(Effort::Medium),
+                "high" => Some(Effort::High),
+                "xhigh" => Some(Effort::Xhigh),
+                "max" => Some(Effort::Max),
+                _ => None,
+            })
+            .collect();
+        rows.push((
+            m["priority"].as_i64().unwrap_or(i64::MAX),
+            super::antigravity::ModelFamily {
+                id: id.to_string(),
+                label: m["display_name"].as_str().unwrap_or(id).to_string(),
+                efforts,
+            },
+        ));
+    }
+    rows.sort_by_key(|(p, _)| *p);
+    rows.into_iter().map(|(_, f)| f).collect()
+}
+
+/// Asks the installed Codex for its model catalog (`codex debug models`, about 0.3 s and no
+/// network or quota). Runs without a console window. Called by `chats::runs` for the picker.
+pub fn list_codex_models(
+    codex: &CodexProgram,
+) -> Result<Vec<super::antigravity::ModelFamily>, String> {
+    let mut cmd = std::process::Command::new(&codex.program);
+    cmd.args(&codex.prefix)
+        .args(["debug", "models"])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    let child = cmd
+        .spawn()
+        .map_err(|e| format!("Couldn't run codex debug models: {e}."))?;
+    let pid = child.id();
+    // The listing normally takes 0.3 s; a stuck shim must not hold the picker, so it is waited
+    // for on another thread and its whole process tree is killed after the limit.
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        let _ = tx.send(child.wait_with_output());
+    });
+    let out = match rx.recv_timeout(Duration::from_secs(10)) {
+        Ok(Ok(out)) => out,
+        Ok(Err(e)) => return Err(format!("Couldn't run codex debug models: {e}.")),
+        Err(_) => {
+            let system = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
+            let mut kill = std::process::Command::new(
+                PathBuf::from(system).join("System32").join("taskkill.exe"),
+            );
+            kill.args(["/PID", &pid.to_string(), "/T", "/F"]);
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                kill.creation_flags(0x0800_0000);
+            }
+            let _ = kill.output();
+            return Err("Codex took too long to list its models.".into());
+        }
+    };
+    let models = parse_codex_models(&String::from_utf8_lossy(&out.stdout));
+    if models.is_empty() {
+        return Err("Codex didn't list any models. Check that it is up to date.".into());
+    }
+    Ok(models)
 }
 
 /// Adds a job's shared MCP servers (`{"mcpServers": {...}}` in Claude Code's format, from
@@ -893,10 +1062,15 @@ fn toml_string(s: &str) -> String {
 }
 
 /// Pure JSONL line parser for `codex exec --json` (`thread.started`, `turn.completed`,
-/// `turn.failed`, `item.*`, `error`).
+/// `turn.failed`, `item.*`, `error`). Usage follows the ledger's convention: input excludes
+/// cached input, which Codex counts inside `input_tokens` (T-109).
 #[derive(Debug, Default)]
 pub struct CodexParser {
     model: String,
+    /// The session's running token totals (input, cached input, output) before this run. A
+    /// resumed session's `turn.completed` reports the whole session, so these are taken off
+    /// to leave this reply's own usage (T-108).
+    baseline: (u64, u64, u64),
     last_message: String,
     seen_tools: HashSet<String>,
     emitted_text_len: HashMap<String, usize>,
@@ -911,6 +1085,14 @@ impl CodexParser {
             model: model.into(),
             ..Self::default()
         }
+    }
+
+    /// For a resumed session: `(input, cached input, output)` as the session file's last
+    /// `total_token_usage` reported them (`chats::codex::resume_state`). Called by the chat
+    /// reply and switch paths in `chats::runs`.
+    pub fn with_baseline(mut self, baseline: (u64, u64, u64)) -> Self {
+        self.baseline = baseline;
+        self
     }
 
     pub fn line(&mut self, line: &str) -> Vec<ProviderEvent> {
@@ -934,10 +1116,14 @@ impl CodexParser {
             Some("item.started" | "item.updated" | "item.completed") => self.on_item(&v["item"]),
             Some("turn.completed") => {
                 let u = &v["usage"];
+                let get = |k: &str| u[k].as_u64().unwrap_or(0);
+                let (b_in, b_cached, b_out) = self.baseline;
+                let input = get("input_tokens").saturating_sub(b_in);
+                let cached = get("cached_input_tokens").saturating_sub(b_cached);
                 let usage = Usage {
-                    input_tokens: u["input_tokens"].as_u64().unwrap_or(0),
-                    output_tokens: u["output_tokens"].as_u64().unwrap_or(0),
-                    cache_read_tokens: u["cached_input_tokens"].as_u64().unwrap_or(0),
+                    input_tokens: input.saturating_sub(cached),
+                    output_tokens: get("output_tokens").saturating_sub(b_out),
+                    cache_read_tokens: cached,
                     cache_write_tokens: 0,
                 };
                 self.ended = true;
@@ -1287,7 +1473,7 @@ data: [DONE]
                     text: "green.".into()
                 },
                 ProviderEvent::Usage(Usage {
-                    input_tokens: 100,
+                    input_tokens: 60,
                     output_tokens: 20,
                     cache_read_tokens: 40,
                     cache_write_tokens: 0,
@@ -1332,6 +1518,27 @@ data: [DONE]
                     error: "codex fatal".into(),
                 },
             ]
+        );
+    }
+
+    #[test]
+    fn a_resumed_codex_reply_counts_only_its_own_tokens() {
+        // The resumed run reports the session's totals; the totals before it are taken off,
+        // then cached input is taken out of input.
+        let line = r#"{"type":"turn.completed","usage":{"input_tokens":58401,"cached_input_tokens":54950,"output_tokens":917}}"#;
+        let mut p = CodexParser::with_model("gpt-6-luna").with_baseline((42634, 39659, 912));
+        let usage = p.line(line).into_iter().find_map(|e| match e {
+            ProviderEvent::Usage(u) => Some(u),
+            _ => None,
+        });
+        assert_eq!(
+            usage,
+            Some(Usage {
+                input_tokens: 476,
+                output_tokens: 5,
+                cache_read_tokens: 15291,
+                cache_write_tokens: 0,
+            })
         );
     }
 
@@ -1496,6 +1703,114 @@ data: [DONE]
             .collect();
         assert_eq!(commands.len(), 4, "{commands:?}");
         assert!(args.contains(&r#"mcp_servers._flag.command="four""#.to_string()));
+    }
+
+    fn args_of(cmd: &CliCommand) -> Vec<String> {
+        cmd.args
+            .iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect()
+    }
+
+    #[test]
+    fn codex_chats_are_saved_and_replies_resume_with_the_modes_own_profile() {
+        let new = codex_chat_command(
+            "codex".into(),
+            r"C:\w".into(),
+            "hi",
+            Some("gpt-6-luna"),
+            Some(Effort::Max),
+            PermissionMode::Ask,
+            None,
+        )
+        .unwrap();
+        let a = args_of(&new);
+        assert!(
+            !a.contains(&"--ephemeral".to_string()),
+            "a chat is kept in Codex's history"
+        );
+        assert!(!a.contains(&"resume".to_string()));
+        assert!(a.contains(&"--model=gpt-6-luna".to_string()));
+        assert!(
+            a.contains(&r#"model_reasoning_effort="max""#.to_string()),
+            "max stays max for chats"
+        );
+        let sandbox = a.iter().position(|x| x == "--sandbox").unwrap();
+        assert_eq!(a[sandbox + 1], "read-only");
+        assert_eq!(a.last().unwrap(), "-");
+        assert_eq!(new.stdin, b"hi");
+
+        // Resume has no --sandbox or -C; the profile comes from default_permissions.
+        for (mode, profile) in [
+            (PermissionMode::Plan, ":read-only"),
+            (PermissionMode::AcceptEdits, ":workspace"),
+            (PermissionMode::FullAccess, ":danger-full-access"),
+        ] {
+            let reply = codex_chat_command(
+                "codex".into(),
+                r"C:\w".into(),
+                "next",
+                None,
+                None,
+                mode,
+                Some("01a27714-6d11-72b2-a874-f5765c5ebdd6"),
+            )
+            .unwrap();
+            let a = args_of(&reply);
+            assert_eq!(&a[..2], ["exec", "resume"]);
+            assert!(!a.contains(&"--sandbox".to_string()) && !a.contains(&"-C".to_string()));
+            assert!(a.contains(&format!("default_permissions=\"{profile}\"")));
+            assert!(a.contains(&r#"approval_policy="never""#.to_string()));
+            assert!(
+                a.iter().all(|x| !x.contains("sandbox_mode")),
+                "sandbox_mode is ignored on resume"
+            );
+            assert_eq!(
+                &a[a.len() - 2..],
+                ["01a27714-6d11-72b2-a874-f5765c5ebdd6", "-"]
+            );
+        }
+        // An id that could be read as a flag never reaches argv.
+        for bad in ["--last", "-c", "a b", "", "x;y"] {
+            let r = codex_chat_command(
+                "codex".into(),
+                r"C:\w".into(),
+                "p",
+                None,
+                None,
+                PermissionMode::Ask,
+                Some(bad),
+            );
+            assert!(r.is_err(), "{bad:?} must be refused");
+        }
+        // Workers stay ephemeral.
+        let worker = codex_command(
+            "codex".into(),
+            r"C:\w".into(),
+            "",
+            None,
+            None,
+            PermissionMode::Ask,
+        );
+        assert!(args_of(&worker).contains(&"--ephemeral".to_string()));
+    }
+
+    #[test]
+    fn codex_model_catalog_keeps_listed_models_in_priority_order_with_known_levels() {
+        let json = r#"{"models":[
+          {"slug":"hidden","display_name":"Hidden","visibility":"hide","priority":0,"supported_reasoning_levels":[{"effort":"low"}]},
+          {"slug":"b-model","display_name":"B Model","visibility":"list","priority":5,
+           "supported_reasoning_levels":[{"effort":"minimal"},{"effort":"low"},{"effort":"xhigh"},{"effort":"max"},{"effort":"ultra"}]},
+          {"slug":"a-model","visibility":"list","priority":1,"supported_reasoning_levels":[]},
+          {"slug":"","visibility":"list"}
+        ]}"#;
+        let models = parse_codex_models(json);
+        let ids: Vec<&str> = models.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, ["a-model", "b-model"]);
+        assert_eq!(models[0].label, "a-model", "falls back to the id");
+        assert_eq!(models[1].label, "B Model");
+        assert_eq!(models[1].efforts, [Effort::Low, Effort::Xhigh, Effort::Max]);
+        assert!(parse_codex_models("not json").is_empty());
     }
 
     #[test]

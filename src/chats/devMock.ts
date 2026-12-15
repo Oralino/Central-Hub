@@ -791,6 +791,11 @@ export const listModels = (): Promise<ModelCatalog> =>
         { id: "claude-opus-5-5", label: "Claude Opus 5.5", efforts: ["low", "medium", "high"] },
       ],
       antigravityError: null,
+      codex: [
+        { id: "gpt-6-luna", label: "GPT-6-Luna", efforts: ["low", "medium", "high", "xhigh", "max"] },
+        { id: "gpt-5.6-luna", label: "GPT-5.6-Luna", efforts: ["low", "medium", "high", "xhigh", "max"] },
+      ],
+      codexError: null,
       local: [
         {
           id: "ollama",

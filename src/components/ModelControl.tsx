@@ -69,8 +69,8 @@ export const OPEN_SETTINGS_EVENT = "hub:open-settings";
 export const openSettings = (section: string) =>
   window.dispatchEvent(new CustomEvent<string>(OPEN_SETTINGS_EVENT, { detail: section }));
 
-/** The group that is open: a hosted agent ("claudeCode", "antigravity") or a local provider id. */
-type GroupId = "claudeCode" | "antigravity" | LocalSourceId;
+/** The group that is open: a hosted agent ("claudeCode", "antigravity", "codex") or a local provider id. */
+type GroupId = "claudeCode" | "antigravity" | "codex" | LocalSourceId;
 
 /** One line of a provider's status, and whether it is usable. */
 function sourceStatus(s: LocalSource): { on: boolean; text: string } {
@@ -118,14 +118,16 @@ function familyOf(catalog: ModelCatalog | null, pick: ModelPick | null): ModelFa
         : []
       : pick.tool === "antigravity"
         ? catalog.antigravity
-        : [];
+        : pick.tool === "codex"
+          ? catalog.codex
+          : [];
   return list.find((f) => sameModelId(f.id, pick.model)) ?? null;
 }
 
 /** The group that holds the picked model, so the menu opens with it showing. */
 function groupOf(pick: ModelPick | null): GroupId {
   if (pick?.source) return pick.source;
-  return pick?.tool === "antigravity" ? "antigravity" : "claudeCode";
+  return pick?.tool === "antigravity" || pick?.tool === "codex" ? pick.tool : "claudeCode";
 }
 
 export function ModelControl(props: ModelControlProps) {
@@ -354,7 +356,7 @@ function OptionsTitle({ children }: { children: ReactNode }) {
 /** "N models", or "1 model". */
 const countLabel = (n: number) => `${n} ${n === 1 ? "model" : "models"}`;
 
-/** The Model tab: Claude Code and Antigravity groups, then options for the picked model. */
+/** The Model tab: Claude Code, Antigravity and Codex groups, then options for the picked model. */
 function ModelTab({
   catalog,
   family,
@@ -374,6 +376,7 @@ function ModelTab({
   const opts = useModelOptions();
   const inClaude = !!value && !value.source && value.tool === "claudeCode";
   const inAgy = !!value && !value.source && value.tool === "antigravity";
+  const inCodex = !!value && !value.source && value.tool === "codex";
   const effortValue = family ? fitEffort(family, effort) : null;
   const claudeCurrent =
     !!currentTarget &&
@@ -420,7 +423,25 @@ function ModelTab({
           />
         ))}
       </ProviderGroup>
-      {family && (inClaude || inAgy) && (
+      <ProviderGroup
+        provider="codex"
+        title="Codex"
+        subtitle={catalog.codexError ?? countLabel(catalog.codex.length)}
+        hint={open !== "codex" && inCodex ? "current" : undefined}
+        open={open === "codex"}
+        disabled={catalog.codex.length === 0}
+        onToggle={() => toggle("codex")}
+      >
+        {catalog.codex.map((f) => (
+          <ModelRow
+            key={f.id}
+            title={f.label}
+            checked={inCodex && sameModelId(value.model, f.id)}
+            onSelect={() => onPickModel("codex", f)}
+          />
+        ))}
+      </ProviderGroup>
+      {family && (inClaude || inAgy || inCodex) && (
         <div className="sticky bottom-0 mt-1 border-t border-line bg-surface-overlay">
           <OptionsTitle>Options for {family.label}</OptionsTitle>
           {inClaude && (

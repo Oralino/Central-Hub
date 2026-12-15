@@ -25,7 +25,7 @@ use crate::providers::credentials::{CredentialStore, WindowsCredentialStore};
 use crate::providers::process::{self, CliCommand, Control, Limits, LineParser};
 use crate::providers::{
     ChatTurn, ContextCategory, Effort, PermissionMode, Provider, ProviderEvent, RunningTask,
-    TaskRequest, TurnRole, antigravity, claude_cli,
+    TaskRequest, TurnRole, antigravity, claude_cli, openai,
 };
 
 /// Longest prompt the hub sends (characters); far above anything typed by hand.
@@ -206,12 +206,18 @@ pub fn normalize_claude_model(raw: &str) -> (String, String) {
     (alias, claude_model_label(trimmed))
 }
 
+/// One `codex debug models` result and when it was read (T-108).
+type CodexModelsRead = (std::time::Instant, Result<Vec<ModelFamily>, String>);
+
 /// Runs in flight, by run id, plus the Antigravity model list once read (T-011).
 #[derive(Default)]
 pub struct ChatRuns {
     runs: Mutex<HashMap<String, Run>>,
     next: AtomicU64,
     agy_models: Mutex<Option<Vec<ModelFamily>>>,
+    /// The last `codex debug models` result and when it was read (T-108). A failure is kept
+    /// too, briefly, so a hung Codex doesn't make every picker open wait for the timeout.
+    codex_models: Mutex<Option<CodexModelsRead>>,
     /// Last finished turn's reported usage and source id for Hub (Plain) chats (T-046).
     last_usage: Mutex<HashMap<(Tool, String), (crate::providers::Usage, String)>>,
     /// Claude Code runs whose process may outlive its reply because of background tasks, by
@@ -245,6 +251,10 @@ pub struct ModelCatalog {
     pub antigravity: Vec<ModelFamily>,
     /// Why Antigravity's list is empty (not installed, or `agy models` failed).
     pub antigravity_error: Option<String>,
+    /// Codex's models, from `codex debug models` (T-108); empty when it isn't installed.
+    pub codex: Vec<ModelFamily>,
+    /// Why Codex's list is empty (not installed, not signed in, or the listing failed).
+    pub codex_error: Option<String>,
     /// Ollama, Strata, FreeLLMAPI and the paid APIs, in that order (T-033).
     pub local: Vec<LocalSource>,
 }
@@ -571,6 +581,42 @@ pub fn plan_run(
                     parser.line(l)
                 }),
             ))
+        }
+        Tool::Codex => {
+            let cwd = match (&chat.folder, folder) {
+                // Edits in the home folder would cover all of it: only a read-only reply is safe.
+                (None, _) if !matches!(mode, PermissionMode::Ask | PermissionMode::Plan) => {
+                    return Err(
+                        "This Codex chat has no folder, so it can only be continued in Ask or Plan mode."
+                            .into(),
+                    );
+                }
+                (None, _) => roots.home.clone(),
+                (Some(_), Some(f)) => f,
+                (Some(_), None) => {
+                    return Err(
+                        "This chat's folder is gone, and Codex can only continue a chat from its own folder."
+                            .into(),
+                    );
+                }
+            };
+            // The id is checked before the sessions folder is walked for its file.
+            let session = super::can_continue(roots, Tool::Codex, &chat.id)
+                .then(|| super::codex::find_file(&super::codex_sessions(roots), &chat.id))
+                .flatten();
+            let Some(session) = session else {
+                return Err(
+                    "This Codex chat's saved history can't be found, so it can't be continued."
+                        .into(),
+                );
+            };
+            // No model or effort on a reply: Codex keeps the ones the chat was saved with, so
+            // the usage is labelled with the last turn's model. The session's running total
+            // is taken off what the resumed run reports.
+            let (model, baseline) = super::codex::resume_state(&session);
+            let cmd = codex_run(roots, store, cwd, prompt, None, None, mode, Some(&chat.id))?;
+            let mut parser = openai::CodexParser::with_model(model).with_baseline(baseline);
+            Ok((cmd, Box::new(move |l: &str| parser.line(l))))
         }
         other => Err(format!(
             "Continuing {} chats from the hub isn't supported.",
@@ -1687,11 +1733,17 @@ pub fn list_models(chats: State<'_, ChatsState>, runs: State<'_, ChatRuns>) -> M
         Ok(m) => (m, None),
         Err(e) => (Vec::new(), Some(e)),
     };
+    let (codex, codex_error) = match codex_models(&runs, true) {
+        Ok(m) => (m, None),
+        Err(e) => (Vec::new(), Some(e)),
+    };
     ModelCatalog {
         claude,
         claude_installed: find_claude(&chats.roots.home).is_some(),
         antigravity,
         antigravity_error,
+        codex,
+        codex_error,
         local: current_local_sources(&chats.roots),
     }
 }
@@ -1845,6 +1897,94 @@ pub fn local_sources(statuses: &[crate::providers::ProviderStatus]) -> Vec<Local
             vec![Engine::Plain],
         ),
     ]
+}
+
+/// A Codex chat run (new, or a reply with `resume`): the program (through `node` when the npm
+/// shim can be bypassed), the owner's sign-in, and Codex's own history so the chat can be
+/// listed and continued (T-108). Signs in with the owner's Codex login when there is one,
+/// else with the saved OpenAI API key, set only in this run's environment. Called by
+/// `plan_run` and `plan_new_codex`.
+#[allow(clippy::too_many_arguments)]
+fn codex_run(
+    roots: &Roots,
+    store: &dyn CredentialStore,
+    cwd: PathBuf,
+    prompt: &str,
+    model: Option<&str>,
+    effort: Option<Effort>,
+    mode: PermissionMode,
+    resume: Option<&str>,
+) -> Result<CliCommand, String> {
+    let codex = openai::find_codex_program()
+        .ok_or("The Codex CLI isn't installed where the hub can find it (codex on PATH).")?;
+    let mut cmd =
+        openai::codex_chat_command(codex.program, cwd, prompt, model, effort, mode, resume)?;
+    // `node codex.js` when the npm shim was bypassed.
+    cmd.args.splice(0..0, codex.prefix);
+    if !openai::codex_logged_in(&roots.codex_dir()) {
+        let key = crate::providers::credentials::load_provider_key(store, "openai")?.ok_or(
+            "Codex isn't signed in. Run `codex login`, or add an OpenAI API key in Settings > Providers.",
+        )?;
+        cmd.env
+            .push(("CODEX_API_KEY".into(), key.expose().to_string()));
+    }
+    Ok(cmd)
+}
+
+/// Builds a new Codex chat (T-108). The model must be one `codex debug models` lists now and
+/// the level one that model offers, so nothing from the UI can be read as a flag. The chat's
+/// id arrives with the run's `thread.started` line.
+#[allow(clippy::too_many_arguments)]
+pub fn plan_new_codex(
+    roots: &Roots,
+    store: &dyn CredentialStore,
+    models: &[ModelFamily],
+    model: &str,
+    effort: Option<Effort>,
+    folder: Option<&str>,
+    prompt: &str,
+    mode: PermissionMode,
+) -> Result<(CliCommand, LineParser), String> {
+    let cwd = chat_cwd(roots, folder)?;
+    let family = models
+        .iter()
+        .find(|f| f.id == model && valid_model(&f.id))
+        .ok_or("Pick a Codex model from the list.")?;
+    if effort.is_some_and(|e| !family.efforts.contains(&e)) {
+        return Err("Pick a thinking level this model offers.".into());
+    }
+    let cmd = codex_run(roots, store, cwd, prompt, Some(model), effort, mode, None)?;
+    let mut parser = openai::CodexParser::with_model(model);
+    Ok((cmd, Box::new(move |l: &str| parser.line(l))))
+}
+
+/// Reads Codex's model list (`codex debug models`, about 0.3 s, no quota) and keeps it for ten
+/// minutes. A failure is kept for one minute for the picker (`for_picker`), which asks on every
+/// open while the listing can take its full 10 s timeout; starting a chat or a switch asks
+/// Codex again instead, so it isn't refused by an old error once Codex works.
+fn codex_models(runs: &ChatRuns, for_picker: bool) -> Result<Vec<ModelFamily>, String> {
+    /// A Codex upgrade can add models; the list is read again after this long.
+    const MAX_AGE: std::time::Duration = std::time::Duration::from_secs(600);
+    /// How long a failed listing is reported before Codex is asked again.
+    const FAILED_AGE: std::time::Duration = std::time::Duration::from_secs(60);
+    if let Some((at, result)) = runs
+        .codex_models
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        && (result.is_ok() || for_picker)
+        && at.elapsed() < if result.is_ok() { MAX_AGE } else { FAILED_AGE }
+    {
+        return result.clone();
+    }
+    let result = match openai::find_codex_program() {
+        // Not installed is cheap to check, so it isn't kept: an install shows up at once.
+        None => return Err("The Codex CLI isn't installed.".into()),
+        Some(codex) => openai::list_codex_models(&codex),
+    };
+    *runs.codex_models.lock().unwrap_or_else(|e| e.into_inner()) =
+        Some((std::time::Instant::now(), result.clone()));
+    result
 }
 
 /// Builds the run for a new chat. When a folder is given, it must be an existing absolute
@@ -2063,6 +2203,26 @@ pub fn start_chat(
             String::new(),
             Launch::New(Some(backend)),
             cli_start(&app, Tool::ClaudeCode, cmd, parser, mode, None),
+        );
+    }
+    if tool == Tool::Codex {
+        let (cmd, parser) = plan_new_codex(
+            &chats.roots,
+            &WindowsCredentialStore,
+            &codex_models(&runs, false)?,
+            &model,
+            effort,
+            folder.as_deref(),
+            &prompt,
+            mode,
+        )?;
+        return launch(
+            &app,
+            &runs,
+            tool,
+            String::new(),
+            Launch::New(None),
+            cli_start(&app, tool, cmd, parser, mode, None),
         );
     }
     let agy = if tool == Tool::Antigravity {
@@ -2727,10 +2887,10 @@ pub fn switch_chat_model(
         });
     }
 
-    // 3. Same-tool Full history (Claude Code -> Claude Code with Carry::Full): resume in place.
+    // 3. Same-tool Full history (Claude Code or Codex, same tool with Carry::Full): resume in place.
     if !is_reset
-        && tool == Tool::ClaudeCode
-        && validated.tool == Tool::ClaudeCode
+        && matches!(tool, Tool::ClaudeCode | Tool::Codex)
+        && validated.tool == tool
         && carry == SwitchCarry::Full
     {
         let collected = chats.collect_thread_messages(tool, &id)?;
@@ -2742,7 +2902,7 @@ pub fn switch_chat_model(
         let (cmd, parser, backend_update) = build_resume_switch_cmd(
             &app,
             &chats,
-            Tool::ClaudeCode,
+            tool,
             &id,
             &validated.model,
             validated.source.as_deref(),
@@ -2752,7 +2912,7 @@ pub fn switch_chat_model(
             mode,
         )?;
         let next_segment = Segment {
-            tool: Tool::ClaudeCode,
+            tool,
             chat_id: id.clone(),
             model: validated.model,
             model_label: validated.label,
@@ -2771,7 +2931,7 @@ pub fn switch_chat_model(
             &app,
             &runs,
             Some(&mut pending_guard),
-            Tool::ClaudeCode,
+            tool,
             id.clone(),
             Launch::SwitchResume {
                 backend_update,
@@ -2781,12 +2941,12 @@ pub fn switch_chat_model(
                     next_segment,
                 },
             },
-            cli_start(&app, Tool::ClaudeCode, cmd, parser, mode, Some(id.clone())),
+            cli_start(&app, tool, cmd, parser, mode, Some(id.clone())),
         )?;
         return Ok(SwitchChatResult {
             run_id,
             thread_id: thread.id,
-            active_tool: Tool::ClaudeCode,
+            active_tool: tool,
             active_id: Some(id),
             active_via,
         });
@@ -2904,6 +3064,18 @@ pub fn switch_chat_model(
             add_budget(&app, &mut cmd, tool, &id);
         }
         (cmd, parser, Some(backend))
+    } else if validated.tool == Tool::Codex {
+        let (cmd, parser) = plan_new_codex(
+            &chats.roots,
+            &WindowsCredentialStore,
+            &validated.codex_models,
+            &validated.model,
+            validated.effort,
+            folder.as_deref(),
+            &wrapped,
+            mode,
+        )?;
+        (cmd, parser, None)
     } else {
         let (cmd, parser) = plan_new(
             &chats.roots,
@@ -2969,6 +3141,8 @@ struct ValidatedTarget {
     effort: Option<Effort>,
     local_sources: Vec<LocalSource>,
     agy_models: Vec<ModelFamily>,
+    /// Codex's model list when the target is a Codex model (T-108).
+    codex_models: Vec<ModelFamily>,
 }
 
 fn resolve_target_preview(
@@ -3062,6 +3236,7 @@ fn validate_switch_target(
             effort: None,
             local_sources: sources,
             agy_models: Vec::new(),
+            codex_models: Vec::new(),
         });
     }
 
@@ -3089,6 +3264,7 @@ fn validate_switch_target(
                 effort: target.effort,
                 local_sources: Vec::new(),
                 agy_models: Vec::new(),
+                codex_models: Vec::new(),
             })
         }
         Tool::Antigravity => {
@@ -3124,6 +3300,31 @@ fn validate_switch_target(
                 effort: target.effort,
                 local_sources: Vec::new(),
                 agy_models: agy,
+                codex_models: Vec::new(),
+            })
+        }
+        Tool::Codex => {
+            if target.engine.is_some_and(|e| e != Engine::ClaudeCode) {
+                return Err("Codex models run through Codex.".into());
+            }
+            let models = codex_models(runs, false)?;
+            let family = models
+                .iter()
+                .find(|f| f.id == target.model)
+                .ok_or("Pick a Codex model from the list.")?;
+            if target.effort.is_some_and(|e| !family.efforts.contains(&e)) {
+                return Err("Pick a thinking level this model offers.".into());
+            }
+            Ok(ValidatedTarget {
+                tool: Tool::Codex,
+                model: target.model.clone(),
+                label: family.label.clone(),
+                source: None,
+                engine: None,
+                effort: target.effort,
+                local_sources: Vec::new(),
+                agy_models: Vec::new(),
+                codex_models: models.clone(),
             })
         }
         _ => Err("Switching to this tool isn't supported.".into()),
@@ -3142,7 +3343,12 @@ fn find_switch_back_candidate(
     target_source: Option<&str>,
     target_effort: Option<Effort>,
 ) -> Option<SwitchBackMatch> {
-    if thread.segments.len() < 2 || !matches!(target_tool, Tool::ClaudeCode | Tool::Antigravity) {
+    if thread.segments.len() < 2
+        || !matches!(
+            target_tool,
+            Tool::ClaudeCode | Tool::Antigravity | Tool::Codex
+        )
+    {
         return None;
     }
     let active = thread.segments.last()?;
@@ -3160,6 +3366,11 @@ fn find_switch_back_candidate(
             continue;
         }
         if seg.tool == Tool::ClaudeCode && chats.claude_path(&seg.chat_id).is_none() {
+            continue;
+        }
+        if seg.tool == Tool::Codex
+            && super::codex::find_file(&super::codex_sessions(&chats.roots), &seg.chat_id).is_none()
+        {
             continue;
         }
         return Some(SwitchBackMatch {
@@ -3365,6 +3576,14 @@ fn build_resume_switch_cmd(
     mode: PermissionMode,
 ) -> Result<(CliCommand, LineParser, BackendUpdate), String> {
     let folder_buf = folder.map(PathBuf::from).filter(|p| p.is_dir());
+    // A chat whose folder was deleted must not fall back to the home folder like a chat that
+    // never had one: Codex refuses it here as `plan_run` does for a plain reply.
+    if tool == Tool::Codex && folder.is_some() && folder_buf.is_none() {
+        return Err(
+            "This chat's folder is gone, and Codex can only continue a chat from its own folder."
+                .into(),
+        );
+    }
     match tool {
         Tool::ClaudeCode => {
             let cwd = folder_buf
@@ -3420,6 +3639,49 @@ fn build_resume_switch_cmd(
                     let _ = &browser_guard;
                     parser.line(l)
                 }),
+                BackendUpdate::Keep,
+            ))
+        }
+        Tool::Codex => {
+            // The model and level of this reply go on the command; the sandbox follows `mode`.
+            // A chat with no folder resumes read-only in the home folder, as `plan_run` does.
+            let cwd = match folder_buf {
+                Some(f) => f,
+                None if matches!(mode, PermissionMode::Ask | PermissionMode::Plan) => {
+                    chats.roots.home.clone()
+                }
+                None => {
+                    return Err(
+                        "This Codex chat has no folder, so it can only continue in Ask or Plan mode."
+                            .into(),
+                    );
+                }
+            };
+            if !valid_model(model) {
+                return Err("Pick a Codex model from the list.".into());
+            }
+            let cmd = codex_run(
+                &chats.roots,
+                &WindowsCredentialStore,
+                cwd,
+                prompt,
+                Some(model),
+                effort,
+                mode,
+                Some(session_id),
+            )?;
+            // The resumed run reports the whole session's tokens; its running total so far
+            // is taken off. Without the file there is no total, and Codex couldn't resume it.
+            let baseline =
+                super::codex::find_file(&super::codex_sessions(&chats.roots), session_id)
+                    .map(|p| super::codex::resume_state(&p).1)
+                    .ok_or(
+                        "This Codex chat's saved history can't be found, so it can't be continued.",
+                    )?;
+            let mut parser = openai::CodexParser::with_model(model).with_baseline(baseline);
+            Ok((
+                cmd,
+                Box::new(move |l: &str| parser.line(l)),
                 BackendUpdate::Keep,
             ))
         }

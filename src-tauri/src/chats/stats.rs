@@ -335,6 +335,17 @@ pub fn combine(
     claude: impl Fn(&str) -> Option<SessionTotals>,
     hub: impl Fn(&str) -> Vec<ChatUsageEvent>,
 ) -> ChatStats {
+    combine_with(parts, claude, |_| None, hub)
+}
+
+/// `combine` with a reader for Codex sessions too (T-108); a Codex part is read like a Claude
+/// Code one but is never billed per token here.
+pub fn combine_with(
+    parts: &[Part],
+    claude: impl Fn(&str) -> Option<SessionTotals>,
+    codex: impl Fn(&str) -> Option<SessionTotals>,
+    hub: impl Fn(&str) -> Vec<ChatUsageEvent>,
+) -> ChatStats {
     let mut stats = ChatStats {
         complete: true,
         ..ChatStats::default()
@@ -348,9 +359,19 @@ pub fn combine(
         }
         let bill = billing(part.tool, part.source.as_deref());
         match part.tool {
-            Tool::ClaudeCode => {
-                let Some(s) = claude(&part.chat_id) else {
-                    unreported(&mut stats, "Claude Code");
+            Tool::ClaudeCode | Tool::Codex => {
+                let name = if part.tool == Tool::Codex {
+                    "Codex"
+                } else {
+                    "Claude Code"
+                };
+                let read = if part.tool == Tool::Codex {
+                    codex(&part.chat_id)
+                } else {
+                    claude(&part.chat_id)
+                };
+                let Some(s) = read else {
+                    unreported(&mut stats, name);
                     continue;
                 };
                 add(&mut total, s.usage);
@@ -359,7 +380,7 @@ pub fn combine(
                 // by the one it arrived in.
                 let mut segments: Vec<&Part> = parts
                     .iter()
-                    .filter(|p| p.tool == Tool::ClaudeCode && p.chat_id == part.chat_id)
+                    .filter(|p| p.tool == part.tool && p.chat_id == part.chat_id)
                     .collect();
                 segments.sort_by_key(|p| p.started_ms);
                 let mut rows: Vec<(usize, String, u32, Usage)> = Vec::new();
@@ -429,12 +450,11 @@ pub fn combine(
                     push_model(&mut stats.models, part, model, turns, u, c, bill);
                 }
             }
-            Tool::Antigravity | Tool::Codex | Tool::ClaudeAi => {
+            Tool::Antigravity | Tool::ClaudeAi => {
                 unreported(
                     &mut stats,
                     match part.tool {
                         Tool::Antigravity => "Antigravity",
-                        Tool::Codex => "Codex",
                         _ => "Claude",
                     },
                 );
@@ -543,9 +563,13 @@ pub fn get_chat_stats(
             }]
         }
     };
-    Ok(combine(
+    Ok(combine_with(
         &parts,
         |cid| chats.claude_path(cid).and_then(|p| read_claude_session(&p)),
+        |cid| {
+            super::codex::find_file(&super::codex_sessions(&chats.roots), cid)
+                .and_then(|p| super::codex::read_session_totals(&p))
+        },
         |cid| usage.chat_events(cid).unwrap_or_default(),
     ))
 }
