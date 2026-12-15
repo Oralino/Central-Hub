@@ -42,6 +42,13 @@ pub struct Limits {
     /// included. For command output shown to a model (`harness::sandbox`); CLI JSON
     /// streams leave it off and get trimmed, non-blank lines.
     pub raw_lines: bool,
+    /// Also send each stderr line as a `TextDelta`, so a tool that reports on stderr (npm,
+    /// PowerShell, winget) shows progress live. Only tool setup installers turn it on (T-116);
+    /// stderr still feeds the failure text either way.
+    /// Lines end at a line feed or a carriage return (progress bars redraw with the latter).
+    /// stderr output does not reset the `idle` timer, so a caller with a short `idle`
+    /// must not rely on it for progress.
+    pub stderr_lines: bool,
 }
 
 impl Default for Limits {
@@ -50,6 +57,7 @@ impl Default for Limits {
             idle: Duration::from_secs(30 * 60),
             grace: Duration::from_secs(10),
             raw_lines: false,
+            stderr_lines: false,
         }
     }
 }
@@ -240,20 +248,51 @@ fn start_inner(
         None
     };
 
+    let (tx, rx) = mpsc::channel();
     let stderr_tail = Arc::new(Mutex::new(Vec::new()));
     let stderr_thread = child.stderr.take().map(|mut pipe| {
         let tail = Arc::clone(&stderr_tail);
+        // Only held when `limits.stderr_lines` is on; dropping it at thread end lets the
+        // channel close once the stdout reader is done too.
+        let lines_tx = limits.stderr_lines.then(|| tx.clone());
         thread::spawn(move || {
             let mut buf = [0u8; 1024];
+            let mut pending: Vec<u8> = Vec::new();
             while let Ok(n) = pipe.read(&mut buf) {
                 if n == 0 {
                     break;
                 }
-                let mut t = tail.lock().unwrap_or_else(|e| e.into_inner());
-                t.extend_from_slice(&buf[..n]);
-                if t.len() > STDERR_CAP {
-                    let cut = t.len() - STDERR_CAP;
-                    t.drain(..cut);
+                {
+                    let mut t = tail.lock().unwrap_or_else(|e| e.into_inner());
+                    t.extend_from_slice(&buf[..n]);
+                    if t.len() > STDERR_CAP {
+                        let cut = t.len() - STDERR_CAP;
+                        t.drain(..cut);
+                    }
+                }
+                if let Some(lines_tx) = &lines_tx {
+                    pending.extend_from_slice(&buf[..n]);
+                    while let Some(nl) = pending.iter().position(|b| matches!(*b, b'\n' | b'\r')) {
+                        let line: Vec<u8> = pending.drain(..=nl).collect();
+                        let text = String::from_utf8_lossy(&line);
+                        let text = text.trim();
+                        if !text.is_empty() {
+                            let _ = lines_tx.send(ProviderEvent::TextDelta {
+                                text: text.to_string(),
+                            });
+                        }
+                    }
+                    if pending.len() > MAX_LINE {
+                        pending.clear(); // a runaway line without a newline
+                    }
+                }
+            }
+            if let Some(lines_tx) = &lines_tx {
+                let text = String::from_utf8_lossy(&pending);
+                if !text.trim().is_empty() {
+                    let _ = lines_tx.send(ProviderEvent::TextDelta {
+                        text: text.trim().to_string(),
+                    });
                 }
             }
         })
@@ -281,7 +320,6 @@ fn start_inner(
         limits,
     );
 
-    let (tx, rx) = mpsc::channel();
     let stdout = child.stdout.take();
     let program = cmd
         .program
@@ -597,6 +635,7 @@ pub fn run_collect_cancellable(
         idle: timeout,
         grace: Duration::from_secs(2),
         raw_lines: true,
+        stderr_lines: false,
     };
     let task = start(cmd, parser, limits).map_err(|e| format!("Could not run {what}: {e}"))?;
     let (events, stop) = task.into_parts();
@@ -650,7 +689,7 @@ pub fn run_collect_cancellable(
     // These commands never print a hub "result", so a clean exit arrives as exit code 0.
     match outcome {
         Some(e) if is_idle_stop(&e, program) => Err(format!("Timed out waiting for {what}.")),
-        Some(e) if !e.contains("(exit code 0)") => Err(e),
+        Some(e) if !exited_cleanly(&e) => Err(e),
         _ => Ok(stdout),
     }
 }
@@ -768,6 +807,18 @@ pub fn run_keeping_job_cancellable(
         message.push_str(stdout.trim());
     }
     Err(message)
+}
+
+/// True when `msg` is `exit_message` text for exit code 0. Called by `run_collect` and tool
+/// setup (T-116). The text is "{program} stopped (exit code N): {last stderr line}" or
+/// "... (exit code N) without a reply"; only the part before the first ':' is checked, so a
+/// stderr line containing "(exit code 0)" cannot turn a failure into a success. `program` is a
+/// file stem, so it has no ':'.
+pub fn exited_cleanly(msg: &str) -> bool {
+    let head = msg.split(':').next().unwrap_or(msg).trim_end();
+    head.strip_suffix(" without a reply")
+        .unwrap_or(head)
+        .ends_with("(exit code 0)")
 }
 
 /// True when `error` is the idle-watchdog stop of the process started from `program`
@@ -1446,6 +1497,7 @@ mod tests {
                 idle: Duration::from_millis(800),
                 grace: Duration::from_secs(10),
                 raw_lines: false,
+                stderr_lines: false,
             },
         )
         .unwrap();
@@ -1470,6 +1522,7 @@ mod tests {
                 idle: Duration::from_secs(60),
                 grace: Duration::from_millis(500),
                 raw_lines: false,
+                stderr_lines: false,
             },
         )
         .unwrap();
@@ -1573,6 +1626,7 @@ process.stdin.on("data", (d) => {
             idle: Duration::from_secs(60),
             grace: Duration::from_millis(400),
             raw_lines: false,
+            stderr_lines: false,
         }
     }
 

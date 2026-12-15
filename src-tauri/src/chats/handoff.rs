@@ -1422,6 +1422,7 @@ fn run_haiku_writer(roots: &Roots, prompt: &str) -> Result<(String, String), Str
         idle: Duration::from_secs(60),
         grace: Duration::from_secs(5),
         raw_lines: false,
+        stderr_lines: false,
     };
     let task =
         process::start(cmd, parse, limits).map_err(|e| format!("Couldn't start Haiku: {e}."))?;
@@ -1540,6 +1541,7 @@ fn run_chat_model_writer(
                 idle: Duration::from_secs(60),
                 grace: Duration::from_secs(5),
                 raw_lines: false,
+                stderr_lines: false,
             };
             let task = process::start(cmd, parse, limits)
                 .map_err(|e| format!("Couldn't start Claude Code: {e}."))?;
@@ -1590,6 +1592,7 @@ fn run_chat_model_writer(
                 idle: Duration::from_secs(60),
                 grace: Duration::from_secs(5),
                 raw_lines: false,
+                stderr_lines: false,
             };
             let task = process::start(cmd, parse, limits)
                 .map_err(|e| format!("Couldn't start Antigravity: {e}."))?;

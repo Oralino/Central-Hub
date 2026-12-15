@@ -639,6 +639,7 @@ impl WorktreeSandbox {
             idle: self.config.command_idle_timeout,
             grace: self.config.command_grace_timeout,
             raw_lines: true,
+            stderr_lines: false,
         };
 
         let running =

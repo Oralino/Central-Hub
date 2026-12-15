@@ -1838,6 +1838,7 @@ fn agy_models(roots: &Roots, runs: &ChatRuns) -> Result<Vec<ModelFamily>, String
         idle: std::time::Duration::from_secs(60),
         grace: std::time::Duration::from_secs(5),
         raw_lines: false,
+        stderr_lines: false,
     };
     let task = process::start(cmd, parser, limits)
         .map_err(|e| format!("Couldn't run agy models: {e}."))?;

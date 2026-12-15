@@ -111,6 +111,7 @@ fn read_default_tools(program: PathBuf) -> Option<Vec<String>> {
         idle: Duration::from_secs(30),
         grace: Duration::from_secs(1),
         raw_lines: false,
+        stderr_lines: false,
     };
     let task = super::process::start(cmd, parser, limits).ok()?;
     let (events, stop) = task.into_parts();

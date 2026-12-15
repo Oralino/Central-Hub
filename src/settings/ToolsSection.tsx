@@ -1,6 +1,6 @@
 // Settings > Tools: inspect installed CLIs and install or locate their executables.
 // Installer output is announced as it arrives so setup remains keyboard and screen reader friendly.
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { api } from "./client";
 import { errorText, type ToolId, type ToolInstallEvent, type ToolSetupStatus } from "./api";
@@ -20,7 +20,9 @@ export function ToolsSection() {
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<ToolSetupStatus | null>(null);
-  const [logs, setLogs] = useState<Record<ToolId, string[]>>({} as Record<ToolId, string[]>);
+  // Each line gets a running id so list keys stay stable once old lines are dropped.
+  const [logs, setLogs] = useState<Partial<Record<ToolId, { id: number; text: string }[]>>>({});
+  const lineId = useRef(0);
 
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -44,7 +46,10 @@ export function ToolsSection() {
     const receive = (event: ToolInstallEvent) => {
       if (!active) return;
       if (event.line)
-        setLogs((current) => ({ ...current, [event.id]: [...(current[event.id] ?? []), event.line!].slice(-200) }));
+        setLogs((current) => ({
+          ...current,
+          [event.id]: [...(current[event.id] ?? []), { id: lineId.current++, text: event.line! }].slice(-200),
+        }));
       if (event.done) {
         if (event.ok) setSuccess(`${TOOL_LABELS[event.id]} installed.`);
         else if (event.error) setError(event.error);
@@ -174,17 +179,23 @@ export function ToolsSection() {
                   <Button
                     size="sm"
                     icon="download"
+                    aria-label={`${tool.install.kind === "url" ? "Get download page for" : "Install"} ${tool.label}`}
                     disabled={tool.installing}
                     onClick={() => (tool.install?.kind === "command" ? setConfirm(tool) : void install(tool))}
                   >
                     {tool.install.kind === "url" ? "Get download page" : "Install…"}
                   </Button>
                 )}
-                <Button size="sm" onClick={() => void locate(tool.id)}>
+                <Button size="sm" aria-label={`Locate ${tool.label}`} onClick={() => void locate(tool.id)}>
                   Locate…
                 </Button>
                 {tool.source === "custom" && (
-                  <Button size="sm" variant="ghost" onClick={() => void clearPath(tool.id)}>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    aria-label={`Use auto-detect for ${tool.label}`}
+                    onClick={() => void clearPath(tool.id)}
+                  >
                     Use auto-detect
                   </Button>
                 )}
@@ -195,36 +206,46 @@ export function ToolsSection() {
                 Strata has no public installer; point the app at strata.exe or strata.cmd.
               </p>
             )}
-            {tool.installing && (
-              <div className="space-y-2">
-                <pre
-                  aria-live="polite"
-                  className="max-h-40 overflow-auto rounded-md border border-line bg-surface-sunk p-2 font-mono text-[11px] whitespace-pre-wrap text-text-secondary"
-                >
-                  {(logs[tool.id] ?? []).join("\n") || "Waiting for installer output…"}
-                </pre>
-                <Button
-                  size="sm"
-                  variant="danger"
-                  onClick={async () => {
-                    try {
-                      await api.toolInstallCancel(tool.id);
-                    } catch (e) {
-                      setError(errorText(e));
-                    }
-                  }}
-                >
-                  Cancel install
-                </Button>
-              </div>
+            {tool.id === "ollama" && (
+              <p className="text-[11px] text-text-muted">
+                The hub talks to Ollama over its local server, so a located file only changes what is shown here.
+              </p>
             )}
-            {(logs[tool.id]?.length ?? 0) > 0 && !tool.installing && (
-              <pre
-                aria-live="polite"
+            {(tool.installing || logs[tool.id] !== undefined) && (
+              // One live region per tool, mounted as soon as an install is requested and kept after it
+              // ends, with one child per line so a screen reader announces only the new line.
+              <div
+                role="log"
+                tabIndex={0}
+                // Keep the newest line in view as output arrives.
+                ref={(el) => {
+                  if (el) el.scrollTop = el.scrollHeight;
+                }}
+                aria-label={`${tool.label} installer output`}
                 className="max-h-40 overflow-auto rounded-md border border-line bg-surface-sunk p-2 font-mono text-[11px] whitespace-pre-wrap text-text-secondary"
               >
-                {logs[tool.id].join("\n")}
-              </pre>
+                {(logs[tool.id] ?? []).length === 0 ? (
+                  <div>{tool.installing ? "Waiting for installer output…" : "The installer printed nothing."}</div>
+                ) : (
+                  (logs[tool.id] ?? []).map((line) => <div key={line.id}>{line.text}</div>)
+                )}
+              </div>
+            )}
+            {tool.installing && (
+              <Button
+                size="sm"
+                variant="danger"
+                aria-label={`Cancel ${tool.label} install`}
+                onClick={async () => {
+                  try {
+                    await api.toolInstallCancel(tool.id);
+                  } catch (e) {
+                    setError(errorText(e));
+                  }
+                }}
+              >
+                Cancel install
+              </Button>
             )}
           </div>
         ))}

@@ -74,6 +74,11 @@ let mockTools: ToolSetupStatus[] = [
   },
 ];
 const mockInstallTimers = new Map<ToolId, number[]>();
+// What auto-detect finds per tool, so clearing a custom path falls back to it like the real command does.
+type MockDetected = Pick<ToolSetupStatus, "installed" | "path" | "source" | "version">;
+const mockDetected = new Map<ToolId, MockDetected>(
+  mockTools.map(({ id, installed, path, source, version }) => [id, { installed, path, source, version }]),
+);
 
 function emitToolInstall(event: ToolInstallEvent) {
   window.dispatchEvent(new CustomEvent<ToolInstallEvent>("tool-install", { detail: event }));
@@ -413,15 +418,15 @@ export async function toolSetPath(id: ToolId, path: string): Promise<ToolSetupSt
 }
 
 export async function toolClearPath(id: ToolId): Promise<ToolSetupStatus> {
-  mockTools = mockTools.map((tool) =>
-    tool.id === id ? { ...tool, installed: false, path: null, source: null } : tool,
-  );
+  const detected = mockDetected.get(id) ?? { installed: false, path: null, source: null, version: null };
+  mockTools = mockTools.map((tool) => (tool.id === id ? { ...tool, ...detected } : tool));
   return { ...mockTools.find((tool) => tool.id === id)! };
 }
 
 export async function toolInstall(id: ToolId): Promise<void> {
   const tool = mockTools.find((item) => item.id === id);
   if (!tool) throw new Error("Unknown tool.");
+  if (tool.installed) throw new Error(`${tool.label} is already installed.`);
   if (tool.install?.kind === "url") {
     window.open(tool.install.url, "_blank", "noopener,noreferrer");
     return;
@@ -443,6 +448,7 @@ export async function toolInstall(id: ToolId): Promise<void> {
             }
           : item,
       );
+      mockDetected.set(id, { installed: true, path: `C:\\Tools\\${id}.exe`, source: "detected", version: "1.0.0" });
       emitToolInstall({ id, line: "Installation complete", done: true, ok: true });
       mockInstallTimers.delete(id);
     }, 1000),

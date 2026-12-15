@@ -7,7 +7,7 @@
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf, Prefix};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock, mpsc};
 use std::time::{Duration, Instant};
@@ -84,13 +84,18 @@ fn overrides() -> &'static RwLock<BTreeMap<ToolId, PathBuf>> {
     OVERRIDES.get_or_init(|| RwLock::new(BTreeMap::new()))
 }
 
-/// Reads `tool-paths.json` from `dir`. A missing or unreadable file means no overrides.
+/// Reads `tool-paths.json` from `dir`. A missing or unreadable file means no overrides; an
+/// entry that fails `check_shape` (a hand-edited file) is dropped, so the file can't point a
+/// finder at a network share or a differently named program.
 fn read_paths_file(dir: &Path) -> BTreeMap<ToolId, PathBuf> {
     std::fs::read(dir.join(PATHS_FILE_NAME))
         .ok()
         .and_then(|bytes| serde_json::from_slice::<PathsFile>(&bytes).ok())
         .map(|f| f.paths)
         .unwrap_or_default()
+        .into_iter()
+        .filter(|(id, p)| check_shape(*id, p).is_ok())
+        .collect()
 }
 
 /// Writes the overrides atomically (temp file + rename) to `tool-paths.json` in `dir`.
@@ -109,26 +114,31 @@ pub fn load(data_dir: &Path) {
     *overrides().write().unwrap_or_else(|e| e.into_inner()) = read_paths_file(data_dir);
 }
 
-/// The owner's chosen exe for `id`, only while that file still exists. Called first by every
-/// finder so a "Locate…" choice wins over auto-detection.
+/// The owner's chosen exe for `id`, only while that file still exists and still passes
+/// `check_shape`. Called first by every finder so a "Locate…" choice wins over auto-detection.
 pub fn override_for(id: ToolId) -> Option<PathBuf> {
     overrides()
         .read()
         .unwrap_or_else(|e| e.into_inner())
         .get(&id)
-        .filter(|p| p.is_file())
+        .filter(|p| check_shape(id, p).is_ok() && p.is_file())
         .cloned()
 }
 
-/// Checks that `path` is an absolute, existing .exe/.cmd file whose name matches the tool.
-/// Called by `tool_set_path`; nothing else may reach the override map.
-fn validate_path(id: ToolId, path: &str) -> Result<PathBuf, String> {
-    let p = PathBuf::from(path.trim());
+/// Checks the shape of `p` without touching the disk: a local drive path (no network share,
+/// `\\?\` or device path) to an .exe/.cmd file whose name matches the tool. Called by
+/// `validate_path`, `read_paths_file` and `override_for`, so a saved path is re-checked every
+/// time it is used.
+fn check_shape(id: ToolId, p: &Path) -> Result<(), String> {
     if !p.is_absolute() {
         return Err("Choose the full path to the file.".into());
     }
-    if !p.is_file() {
-        return Err("That file doesn't exist.".into());
+    let local_drive = matches!(
+        p.components().next(),
+        Some(Component::Prefix(pre)) if matches!(pre.kind(), Prefix::Disk(_))
+    );
+    if !local_drive {
+        return Err("Choose a file on a local drive, such as one under C:\\.".into());
     }
     let ext = p
         .extension()
@@ -148,23 +158,39 @@ fn validate_path(id: ToolId, path: &str) -> Result<PathBuf, String> {
             id.exe_stem()
         ));
     }
+    Ok(())
+}
+
+/// Checks that `path` is a local, existing .exe/.cmd file whose name matches the tool.
+/// Called by `tool_set_path`; nothing else may reach the override map.
+fn validate_path(id: ToolId, path: &str) -> Result<PathBuf, String> {
+    let p = PathBuf::from(path.trim());
+    check_shape(id, &p)?;
+    if !p.is_file() {
+        return Err("That file doesn't exist.".into());
+    }
     Ok(p)
 }
 
 /// Saves (or, with `None`, removes) one override in memory and on disk. The map is only
-/// changed when the write succeeds.
+/// changed when the write succeeds. `SAVE` serialises saves; the map's write lock is taken
+/// only for the final swap, so finders never wait on the disk write.
 fn store_override(id: ToolId, path: Option<PathBuf>) -> Result<(), String> {
+    static SAVE: Mutex<()> = Mutex::new(());
     let dir = PATHS_FILE
         .get()
         .ok_or("The hub's data folder isn't ready yet.")?;
-    let mut guard = overrides().write().unwrap_or_else(|e| e.into_inner());
-    let mut next = guard.clone();
+    let _saving = SAVE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut next = overrides()
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
     match path {
         Some(p) => next.insert(id, p),
         None => next.remove(&id),
     };
     write_paths_file(dir, &next)?;
-    *guard = next;
+    *overrides().write().unwrap_or_else(|e| e.into_inner()) = next;
     Ok(())
 }
 
@@ -186,7 +212,8 @@ fn env_path(var: &str) -> Option<PathBuf> {
 }
 
 /// Ollama's exe: the override, else `ollama.exe` on PATH, else its per-user install folder.
-/// Called by tool setup; Ollama's chats still talk to it over HTTP.
+/// Called by tool setup only: the hub never launches Ollama, its chats talk to it over HTTP,
+/// so a located path changes detection here and nothing else (the UI says so).
 pub fn find_ollama() -> Option<PathBuf> {
     if let Some(p) = override_for(ToolId::Ollama) {
         return Some(p);
@@ -483,7 +510,7 @@ pub enum InstallEvent {
 
 /// Runs one install command to the end (or to cancel / the time limit), sending each output
 /// line to `emit`. Runs inside `process::start`'s Job Object, so cancel and timeout kill the
-/// whole tree. Returns Err with the reason on failure. Stderr only reaches the error text.
+/// whole tree. Returns Err with the reason on failure. Stdout and stderr lines both reach `emit`.
 fn run_install(
     program: &Path,
     args: Vec<OsString>,
@@ -509,6 +536,7 @@ fn run_install(
         idle: timeout,
         grace: Duration::from_secs(2),
         raw_lines: false,
+        stderr_lines: true,
     };
     let task = process::start(cmd, parser, limits)
         .map_err(|e| format!("Couldn't start the installer: {e}"))?;
@@ -539,20 +567,23 @@ fn run_install(
         Some(e) if process::is_idle_stop(&e, program) => {
             Err("The installer stopped printing and was ended.".into())
         }
-        Some(e) if !exited_cleanly(&e) => Err(e),
+        Some(e) if !process::exited_cleanly(&e) => Err(e),
         _ => Ok(()),
     }
 }
 
-/// True when `msg` is `process::exit_message` text for exit code 0. Called by `run_install`.
-/// The text is "{program} stopped (exit code N): {last stderr line}" or "... (exit code N) without
-/// a reply"; only the part before the first ':' is checked, so a stderr line that contains
-/// "(exit code 0)" cannot turn a failure into a success.
-fn exited_cleanly(msg: &str) -> bool {
-    let head = msg.split(':').next().unwrap_or(msg).trim_end();
-    head.strip_suffix(" without a reply")
-        .unwrap_or(head)
-        .ends_with("(exit code 0)")
+/// After an installer exits cleanly, checks the hub can now find the tool. Called by
+/// `tool_install`; an installer that wrote outside the searched folders would otherwise be
+/// reported as a success and then show "Not found".
+fn verify_installed(id: ToolId) -> Result<(), String> {
+    if detect(id).is_some() {
+        Ok(())
+    } else {
+        Err(format!(
+            "The installer finished but {} wasn't found. Use Locate… to choose its file.",
+            id.label()
+        ))
+    }
 }
 
 /// Removes the tool's entry from `INSTALLS` when dropped, however the install ends.
@@ -571,6 +602,9 @@ impl Drop for InstallGuard {
 /// result arrive as `tool-install` events. Rejects a second install of the same tool.
 #[tauri::command(async)]
 pub fn tool_install(app: AppHandle, id: ToolId) -> Result<(), String> {
+    if detect(id).is_some() {
+        return Err(format!("{} is already installed.", id.label()));
+    }
     let plan = plan(id)?.ok_or_else(|| format!("{} can't be installed from here.", id.label()))?;
     let cancel = Arc::new(AtomicBool::new(false));
     {
@@ -602,7 +636,8 @@ pub fn tool_install(app: AppHandle, id: ToolId) -> Result<(), String> {
                 let emit = |ev: InstallEvent| {
                     let _ = app.emit(INSTALL_EVENT, ev);
                 };
-                let result = run_install(&program, args, id, &cancel, INSTALL_TIMEOUT, &emit);
+                let result = run_install(&program, args, id, &cancel, INSTALL_TIMEOUT, &emit)
+                    .and_then(|()| verify_installed(id));
                 drop(guard);
                 emit(done(result));
             });

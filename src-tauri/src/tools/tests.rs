@@ -35,6 +35,36 @@ fn validate_rejects_bad_paths() {
 }
 
 #[test]
+fn validate_rejects_network_and_device_paths() {
+    for bad in [
+        r"\\host\share\claude.exe",
+        r"\\?\C:\tools\claude.exe",
+        r"\\.\pipe\claude.exe",
+    ] {
+        assert!(
+            validate_path(ToolId::Claude, bad)
+                .unwrap_err()
+                .contains("local drive"),
+            "{bad}"
+        );
+    }
+}
+
+#[test]
+fn paths_file_drops_entries_that_fail_the_shape_check() {
+    let dir = tempfile::tempdir().unwrap();
+    let good = dir.path().join("claude.exe");
+    let mut map = BTreeMap::new();
+    map.insert(ToolId::Claude, good.clone());
+    map.insert(ToolId::Codex, PathBuf::from(r"\\host\share\codex.exe"));
+    map.insert(ToolId::Strata, dir.path().join("notepad.exe"));
+    write_paths_file(dir.path(), &map).unwrap();
+    let loaded = read_paths_file(dir.path());
+    assert_eq!(loaded.len(), 1);
+    assert_eq!(loaded.get(&ToolId::Claude), Some(&good));
+}
+
+#[test]
 fn validate_accepts_matching_file() {
     let dir = tempfile::tempdir().unwrap();
     let good = touch(dir.path(), "Claude.EXE");
@@ -139,6 +169,17 @@ fn run_install_streams_output_reports_failure_and_cancels() {
     );
     assert!(ok.is_ok(), "{ok:?}");
     assert!(lines.lock().unwrap().iter().any(|l| l == "hello"));
+    // stderr lines reach the log too, and a clean exit with stderr output is still a success.
+    let err_ok = run_install(
+        &cmd,
+        os_args(&["/C", "echo warned 1>&2"]),
+        ToolId::Claude,
+        &AtomicBool::new(false),
+        Duration::from_secs(20),
+        &emit,
+    );
+    assert!(err_ok.is_ok(), "{err_ok:?}");
+    assert!(lines.lock().unwrap().iter().any(|l| l == "warned"));
     let bad = run_install(
         &cmd,
         os_args(&["/C", "exit 3"]),
@@ -161,11 +202,13 @@ fn run_install_streams_output_reports_failure_and_cancels() {
 
 #[test]
 fn exited_cleanly_checks_only_the_prefix() {
-    assert!(exited_cleanly("x stopped (exit code 0)"));
-    assert!(exited_cleanly("x stopped (exit code 0) without a reply"));
-    assert!(exited_cleanly("x stopped (exit code 0): note"));
-    assert!(!exited_cleanly(
+    assert!(process::exited_cleanly("x stopped (exit code 0)"));
+    assert!(process::exited_cleanly(
+        "x stopped (exit code 0) without a reply"
+    ));
+    assert!(process::exited_cleanly("x stopped (exit code 0): note"));
+    assert!(!process::exited_cleanly(
         "x stopped (exit code 1): child (exit code 0)"
     ));
-    assert!(!exited_cleanly("x stopped (exit code 1)"));
+    assert!(!process::exited_cleanly("x stopped (exit code 1)"));
 }
