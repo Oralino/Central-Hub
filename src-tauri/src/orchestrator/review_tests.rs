@@ -265,6 +265,10 @@ fn legacy_role_text_maps_to_role_kinds() {
     assert_eq!(RoleKind::resolve(None, "Code reviewer"), RoleKind::Reviewer);
     assert_eq!(RoleKind::resolve(None, "QA checker"), RoleKind::Qa);
     assert_eq!(RoleKind::resolve(None, "Builder"), RoleKind::Writer);
+    assert_eq!(RoleKind::resolve(None, "Preview builder"), RoleKind::Writer);
+    assert_eq!(RoleKind::resolve(None, "Aqua artist"), RoleKind::Writer);
+    assert_eq!(RoleKind::resolve(None, "QA"), RoleKind::Qa);
+    assert_eq!(RoleKind::resolve(None, "Reviewers"), RoleKind::Reviewer);
     // An explicit kind wins over the text.
     assert_eq!(
         RoleKind::resolve(Some(RoleKind::Writer), "Code reviewer"),

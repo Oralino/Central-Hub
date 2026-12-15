@@ -68,6 +68,9 @@ pub struct WorkerContext {
     /// One-shot full access for this run only ("Allow and retry" on a permission block). The
     /// saved worker setting is never changed by it. False for every other run.
     pub full_access: bool,
+    /// Reviewer and QA workers never get write access, whatever the saved permission or the
+    /// one-shot full access says. Each launcher removes its edit tools or sandboxes writes.
+    pub read_only: bool,
     /// Set (to the limit in minutes) by the launcher's max-runtime watchdog just before it
     /// cancels `cancel`, so the engine can tell that stop from the owner's cancel. Zero while
     /// the limit has not been reached.
@@ -1581,7 +1584,8 @@ impl OrchestratorState {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .api_cost_usd,
-            full_access,
+            full_access: full_access && worker_spec.kind() == RoleKind::Writer,
+            read_only: worker_spec.kind() != RoleKind::Writer,
             runtime_limit_hit: Arc::clone(&runtime_limit_hit),
         };
 

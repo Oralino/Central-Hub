@@ -2317,6 +2317,17 @@ fn permission_rig(
     mode: Option<crate::providers::PermissionMode>,
     script: Vec<ProviderEvent>,
 ) -> PermRig {
+    permission_rig_kind(tmp, repo, mode, script, crate::store::RoleKind::Writer)
+}
+
+/// `permission_rig` with the worker's role kind chosen.
+fn permission_rig_kind(
+    tmp: &TempDir,
+    repo: &std::path::Path,
+    mode: Option<crate::providers::PermissionMode>,
+    script: Vec<ProviderEvent>,
+    kind: crate::store::RoleKind,
+) -> PermRig {
     use crate::providers::PermissionMode;
     let state = make_state(tmp);
     let seen = Arc::new(Mutex::new(Vec::new()));
@@ -2352,7 +2363,9 @@ fn permission_rig(
                     effort: None,
                     harness: None,
                     tool: None,
-                    role_kind: None,
+                    // The label says QA, but this rig's worker writes: only writers can be
+                    // given full access, and reviewer or QA workers are always read-only.
+                    role_kind: Some(kind),
                 }],
                 auto_run: Some(false),
                 chat_id: None,
@@ -2683,6 +2696,29 @@ fn retry_runs_the_task_again_and_lifts_the_block() {
             .is_err()
     );
     rig.state.cancel_job(&rig.job_id).unwrap();
+}
+
+#[test]
+fn reviewer_and_qa_workers_are_read_only_even_with_allow_and_retry() {
+    use crate::providers::PermissionMode;
+    use crate::store::RoleKind;
+    for kind in [RoleKind::Reviewer, RoleKind::Qa] {
+        let (tmp, repo) = init_temp_repo();
+        let rig = permission_rig_kind(
+            &tmp,
+            &repo,
+            Some(PermissionMode::AcceptEdits),
+            refused_script(),
+            kind,
+        );
+        rig.state
+            .retry_blocked_task(&rig.job_id, &rig.task_id, true)
+            .unwrap();
+        rig.idle();
+        let seen = rig.seen.lock().unwrap().clone();
+        assert!(!seen.is_empty());
+        assert!(seen.iter().all(|c| c.read_only && !c.full_access));
+    }
 }
 
 #[test]
