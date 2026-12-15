@@ -579,6 +579,9 @@ fn extract_responses_text(resp: &Value) -> String {
 
 /// Locates `codex.exe` / `codex.cmd` on PATH (or `%APPDATA%\npm`).
 pub fn find_codex() -> Option<PathBuf> {
+    if let Some(custom) = crate::tools::override_for(crate::tools::ToolId::Codex) {
+        return Some(custom);
+    }
     let path = std::env::var_os("PATH").unwrap_or_default();
     let mut dirs: Vec<PathBuf> = std::env::split_paths(&path).collect();
     if let Some(appdata) = std::env::var_os("APPDATA") {
