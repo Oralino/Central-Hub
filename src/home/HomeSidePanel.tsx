@@ -8,7 +8,7 @@ import { formatDuration } from "../lib/time";
 import { useLoaded } from "../lib/useLoaded";
 import { useNow } from "../lib/useNow";
 import { api as usageApi } from "../usage/client";
-import type { ProviderQuota } from "../usage/api";
+import { longWindowName, type ProviderQuota } from "../usage/api";
 import {
   Button,
   MascotAvatar,
@@ -171,7 +171,7 @@ function quotaRings(quotas: ProviderQuota[]): { key: string; left: number; label
           pool.weeklyRemainingPct !== null && {
             key: `${q.provider}:${pool.name}:week`,
             left: pool.weeklyRemainingPct,
-            label: `${prefix} week`,
+            label: `${prefix} ${longWindowName(pool) === "monthly" ? "month" : "week"}`,
             detail: pool.weeklyResets ?? undefined,
           },
         ].filter((ring): ring is { key: string; left: number; label: string; detail: string | undefined } => !!ring);

@@ -52,7 +52,13 @@ export interface QuotaPool {
   weeklyRemainingPct: number | null;
   fiveHourResets: string | null;
   weeklyResets: string | null;
+  /** "monthly" when the long window is 30 days (Codex's free plan); absent or null means weekly. */
+  longWindow?: string | null;
 }
+
+/** What the long window is called: "weekly" or "monthly". */
+export const longWindowName = (pool: Pick<QuotaPool, "longWindow">): "weekly" | "monthly" =>
+  pool.longWindow === "monthly" ? "monthly" : "weekly";
 
 export interface ProviderQuota {
   provider: string;
