@@ -1,21 +1,18 @@
 import type { ChatSummary, PlanTask } from "../chats/api";
 import type { Job } from "../jobs/api";
-import { BackgroundTasksRow } from "./BackgroundTasksRow";
-import { ChatChangesSection } from "./ChatChangesSection";
 import { ChatConnectorsSection } from "./ChatConnectorsSection";
-import { ChatEnvironmentRow } from "./ChatEnvironmentRow";
 import { ChatTotals } from "./ChatTotalsSection";
-import { ChatOutputsSection } from "./ChatOutputsSection";
 import { ChatPlanSection } from "./ChatPlanSection";
-import { ChatStepsSection } from "./ChatStepsSection";
 import { ChatTeamSection } from "./ChatTeamSection";
+import { ChatWorkTiles } from "./ChatWorkTiles";
 import { SubagentsRow } from "./SubagentsRow";
 
 /**
- * The open chat's rows below the Context card, as lines of one list (T-080): what it is doing
- * (Steps, T-083 with T-072's live line), its subagents (T-087), what it left running (Background tasks, T-073), its plan, the files it wrote and what changed (T-083),
- * what it cost (This chat, T-072), where it runs (Environment, T-083), its connectors (T-074) and the job it started
- * (Team, T-084). Each line remembers whether the owner opened it.
+ * The open chat's parts below the Context (T-122): Changes, Steps and Outputs as three tiles,
+ * then one list of lines: its subagents and background work (T-087, T-055), the job it started
+ * (Team, T-084), its plan, what it cost (This chat, T-072) and its connectors (T-074). Where it
+ * runs (folder, branch, instruction files) is part of the Context since T-122. Lines that do not
+ * apply hide themselves. Each line remembers whether the owner opened it.
  */
 export function ChatPanelRows({
   chat,
@@ -33,17 +30,16 @@ export function ChatPanelRows({
 }) {
   const ref = { tool: chat.tool, id: chat.id };
   return (
-    <div className="flex flex-col">
-      <ChatStepsSection chat={ref} />
-      <SubagentsRow chat={ref} />
-      <BackgroundTasksRow chat={ref} />
-      <ChatPlanSection chat={ref} saved={tasks} />
-      <ChatChangesSection chat={ref} />
-      <ChatOutputsSection chat={ref} />
-      <ChatTotals chat={chat} />
-      <ChatEnvironmentRow chat={ref} />
-      <ChatConnectorsSection chat={chat} />
-      <ChatTeamSection job={job} onOpenJob={onOpenJob} onOpenAgent={onOpenAgent} />
+    <div className="flex flex-col gap-4">
+      {/* Keyed by chat so open dialogs, Stop and error states never carry over to another chat. */}
+      <ChatWorkTiles key={`tiles:${chat.tool}:${chat.id}`} chat={ref} />
+      <div className="flex flex-col">
+        <SubagentsRow key={`subs:${chat.tool}:${chat.id}`} chat={ref} />
+        <ChatTeamSection job={job} onOpenJob={onOpenJob} onOpenAgent={onOpenAgent} />
+        <ChatPlanSection chat={ref} saved={tasks} />
+        <ChatTotals chat={chat} />
+        <ChatConnectorsSection chat={chat} />
+      </div>
     </div>
   );
 }

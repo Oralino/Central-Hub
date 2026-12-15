@@ -333,6 +333,18 @@ One headline number with its label, change and trend; the home screen's top row 
 type StatCardProps = { label: string; icon?: IconName; value: string; delta?: DeltaProps; sub?: string; trend?: number[] }
 ```
 
+### StatTile
+
+`src/ui/StatTile.tsx` (T-122, mockup `mockups/activity-panel.html`). A small pressable number, three to a row, that opens its detail below the row: the Activity panel's Changes, Steps and Outputs.
+
+- Label in the `label` style (uppercase, `--text-tertiary`), the value at 22px weight 300 with tabular figures, one muted 11px line under it. Value and line clip instead of wrapping, so a narrow panel never spills a tile into its neighbour; callers shorten large counts ("+1.2k").
+- `--surface-card` with a `--line` border and `--radius-lg`; hover takes `--line-strong`; pressed takes `--surface-raised` and a `--text-muted` border. The whole tile is a button with `aria-pressed` and, while pressed, `aria-controls` naming the detail.
+- One tile open at a time; pressing it again closes it. The row (`src/components/ChatWorkTiles.tsx`) remembers which one is open.
+
+```ts
+type StatTileProps = { label: string; value: ReactNode; sub?: ReactNode; pressed: boolean; controls?: string; onClick: () => void }
+```
+
 ### FileCard
 
 `src/ui/FileCard.tsx` (T-089, mockup `mockups/chat-rendering-proposal.html` scene 1, shot `mockups/shots-chat-rendering/a.png`). One file a reply mentions: a 32px tile with the type in two to four mono letters, the name in `--text` 14px, one muted 12px line (folder, size, line number) and the action on the right ("Open" for code and text, "View" for the rest, "Find" for a missing file).

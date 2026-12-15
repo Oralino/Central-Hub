@@ -25,58 +25,56 @@ export function ChatPlanSection({ chat, saved }: { chat: ChatRef; saved?: PlanTa
   // and must not keep spinning.
   const running = !!live.run;
   const done = tasks.filter((t) => t.status === "completed").length;
+  // No task list, no line (T-122): rows that do not apply hide themselves.
+  if (tasks.length === 0) return null;
   return (
     <LedgerRow
       icon="layers"
       label="Plan"
-      value={tasks.length === 0 ? "None" : `${done} of ${tasks.length}`}
-      autoOpen={tasks.length > 0 && done < tasks.length}
+      value={`${done} of ${tasks.length}`}
+      autoOpen={done < tasks.length}
       storageKey="hub.ledger.panel.plan"
     >
-      {tasks.length === 0 ? (
-        <p className="text-[12px] text-text-muted">No plan yet. Claude Code's task list shows here while it works.</p>
-      ) : (
-        <>
-          <Meter value={done} max={tasks.length} progress label="Steps done" format={(v, m) => `${v} of ${m}`} />
-          <ul className="flex flex-col gap-1.5">
-            {tasks.map((t) => (
-              <li key={t.id} className="flex items-start gap-2.5 text-[13px] leading-5">
-                <Tooltip content={hintFor(t.status, running)}>
-                  <span className="mt-0.5 flex size-4 shrink-0 items-center justify-center">
-                    {t.status === "completed" ? (
-                      <span className="flex size-3.5 items-center justify-center rounded-sm bg-success text-bg">
-                        <Icon name="check" size={10} label="Done" />
-                      </span>
-                    ) : t.status === "in_progress" ? (
-                      running ? (
-                        <Spinner size={13} />
-                      ) : (
-                        <span aria-hidden="true" className="size-3.5 rounded-sm border border-warning" />
-                      )
+      <>
+        <Meter value={done} max={tasks.length} progress label="Steps done" format={(v, m) => `${v} of ${m}`} />
+        <ul className="flex flex-col gap-1.5">
+          {tasks.map((t) => (
+            <li key={t.id} className="flex items-start gap-2.5 text-[13px] leading-5">
+              <Tooltip content={hintFor(t.status, running)}>
+                <span className="mt-0.5 flex size-4 shrink-0 items-center justify-center">
+                  {t.status === "completed" ? (
+                    <span className="flex size-3.5 items-center justify-center rounded-sm bg-success text-bg">
+                      <Icon name="check" size={10} label="Done" />
+                    </span>
+                  ) : t.status === "in_progress" ? (
+                    running ? (
+                      <Spinner size={13} />
                     ) : (
-                      <span aria-hidden="true" className="size-3.5 rounded-sm border border-line-strong" />
-                    )}
-                  </span>
-                </Tooltip>
-                <span
-                  className={
-                    t.status === "completed"
-                      ? "text-text-muted line-through"
-                      : t.status === "in_progress"
-                        ? "text-text"
-                        : "text-text-secondary"
-                  }
-                >
-                  {t.subject}
-                  {t.status === "in_progress" && (
-                    <span className="sr-only">{running ? " (in progress)" : " (not marked done)"}</span>
+                      <span aria-hidden="true" className="size-3.5 rounded-sm border border-warning" />
+                    )
+                  ) : (
+                    <span aria-hidden="true" className="size-3.5 rounded-sm border border-line-strong" />
                   )}
                 </span>
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
+              </Tooltip>
+              <span
+                className={
+                  t.status === "completed"
+                    ? "text-text-muted line-through"
+                    : t.status === "in_progress"
+                      ? "text-text"
+                      : "text-text-secondary"
+                }
+              >
+                {t.subject}
+                {t.status === "in_progress" && (
+                  <span className="sr-only">{running ? " (in progress)" : " (not marked done)"}</span>
+                )}
+              </span>
+            </li>
+          ))}
+        </ul>
+      </>
     </LedgerRow>
   );
 }
