@@ -78,10 +78,12 @@ impl RoleKind {
         if let Some(kind) = kind {
             return kind;
         }
+        // Whole words only: "Reviewer-fixer" is a reviewer, "Preview builder" and "Aqua" are not.
         let role = role.to_ascii_lowercase();
-        if role.contains("review") {
+        let mut words = role.split(|c: char| !c.is_ascii_alphanumeric());
+        if words.clone().any(|w| w.starts_with("review")) {
             RoleKind::Reviewer
-        } else if role.contains("qa") {
+        } else if words.any(|w| w == "qa") {
             RoleKind::Qa
         } else {
             RoleKind::Writer

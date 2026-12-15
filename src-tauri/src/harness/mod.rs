@@ -156,6 +156,8 @@ pub struct HarnessConfig {
     pub sandbox: SandboxConfig,
     pub max_turns: usize,
     pub system_prompt: Option<String>,
+    /// Reviewer and QA workers: `write_file` is not offered and is refused if called anyway.
+    pub read_only: bool,
 }
 
 impl Default for HarnessConfig {
@@ -164,6 +166,7 @@ impl Default for HarnessConfig {
             sandbox: SandboxConfig::default(),
             max_turns: DEFAULT_MAX_TURNS,
             system_prompt: None,
+            read_only: false,
         }
     }
 }
@@ -318,7 +321,10 @@ pub fn run_tool_loop(
             return;
         }
 
-        let tools = harness_tool_definitions();
+        let mut tools = harness_tool_definitions();
+        if config.read_only {
+            tools.retain(|t| t.name != "write_file");
+        }
         let mut messages = Vec::new();
         if let Some(sys) = config.system_prompt {
             messages.push(HarnessMessage::System { content: sys });
@@ -405,7 +411,17 @@ pub fn run_tool_loop(
                             detail: detail.clone(),
                         });
 
-                        let outcome = execute_tool_call(&sandbox, &call, &loop_cancel);
+                        let outcome = if config.read_only && call.name == "write_file" {
+                            ExecutedTool {
+                                content: "write_file is not available: this worker is read-only"
+                                    .into(),
+                                is_error: true,
+                                refused: Some("read-only worker cannot write files".into()),
+                                cancelled: false,
+                            }
+                        } else {
+                            execute_tool_call(&sandbox, &call, &loop_cancel)
+                        };
                         if outcome.cancelled || loop_cancel.is_cancelled() {
                             let _ = tx.send(ProviderEvent::Cancelled);
                             return;
