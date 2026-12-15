@@ -1,7 +1,8 @@
 // The table and chart blocks of a Markdown reply (T-089), plugged into ui/Markdown.tsx. A table
 // is drawn in a TableFrame (wrapping cells, right-aligned numbers, sticky header, sideways scroll
 // inside its frame, Copy table and Download CSV). A ```chart fence becomes a Chart, or, when its
-// data is invalid, the table it could read and a short note.
+// data is invalid, the table it could read and a short note. A ```question fence becomes a
+// question card (T-121), and a Mermaid xychart a Chart.
 import {
   Children,
   cloneElement,
@@ -25,7 +26,8 @@ import { Chart } from "../ui/Chart";
 import { TableFrame, Td as UiTd, Th as UiTh } from "../ui/TableFrame";
 import { useToast } from "../ui/Toast";
 import { api } from "../artifacts/client";
-import { parseChart } from "./charts";
+import { mermaidChart, parseChart } from "./charts";
+import { QuestionFence } from "./QuestionFence";
 import { columnCount, csvFileName, numericColumns, toCsv, toTsv } from "./tables";
 
 interface HastNode {
@@ -131,6 +133,14 @@ export function PreBlock({ children, plain }: { children?: ReactNode; plain: (ch
     const props = only.props as { className?: string; children?: ReactNode };
     if (props.className === "language-chart")
       return <ChartBlock source={String(props.children ?? "").trim()} plain={plain(children)} />;
+    // A question card (T-121), whichever model asked.
+    if (props.className === "language-question")
+      return <QuestionBlock source={String(props.children ?? "").trim()} plain={plain(children)} />;
+    // A Mermaid xychart some models write for a chart (T-121): drawn like a ```chart block.
+    if (props.className === "language-mermaid") {
+      const chart = mermaidChart(String(props.children ?? ""));
+      if (chart?.ok) return <Chart spec={chart.spec} />;
+    }
     const lang = /^language-(.+)$/.exec(props.className ?? "")?.[1]?.toLowerCase() ?? "";
     const code = String(props.children ?? "").replace(/\n$/, "");
     if (code.trim())
@@ -236,6 +246,11 @@ function RunConfirm({ onRun }: { onRun: () => void }) {
       </div>
     </div>
   );
+}
+
+function QuestionBlock({ source, plain }: { source: string; plain: ReactNode }) {
+  const streaming = useContext(StreamingReply);
+  return <QuestionFence source={source} streaming={streaming} plain={plain} />;
 }
 
 function ChartBlock({ source, plain }: { source: string; plain: ReactNode }) {

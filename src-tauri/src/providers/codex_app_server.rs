@@ -244,6 +244,8 @@ pub struct Parser {
     quiet: super::QuietThinking,
     steers: Option<Arc<Mutex<SteerState>>>,
     seen_tools: HashSet<String>,
+    /// Async question messages (T-121): their streamed text is left out, the card shows them.
+    question_items: HashSet<String>,
     tasks: Vec<PlanTask>,
     text: String,
     ended: bool,
@@ -280,6 +282,7 @@ impl Parser {
             quiet: super::QuietThinking::default(),
             steers: None,
             seen_tools: HashSet::new(),
+            question_items: HashSet::new(),
             tasks: Vec::new(),
             text: String::new(),
             ended: false,
@@ -339,6 +342,8 @@ impl Parser {
             "sandbox": sandbox(self.mode),
             "approvalPolicy": "never",
             "config": { "shell_environment_policy.ignore_default_excludes": false },
+            // Charts, file paths and questions the way every hub chat shows them (T-121).
+            "developerInstructions": super::chat_guide::codex(),
         });
         if let Some(m) = &self.model {
             p["model"] = json!(m);
@@ -523,7 +528,10 @@ impl Parser {
             }
             "item/agentMessage/delta" => {
                 let d = p["delta"].as_str().unwrap_or_default();
-                if d.is_empty() {
+                let question = p["itemId"]
+                    .as_str()
+                    .is_some_and(|i| self.question_items.contains(i));
+                if d.is_empty() || question {
                     return Vec::new();
                 }
                 self.text.push_str(d);
@@ -639,6 +647,24 @@ impl Parser {
                     .to_string();
                 let detail = tool_detail(&item["arguments"]);
                 self.tool_once(id, &tool, detail)
+            }
+            // A question asked with `request_user_input_async` (T-121): an async agent message
+            // whose `questions` the chat draws as a question card, the same block a plain model
+            // writes. Its text repeats the question as a list, so only the block is shown.
+            Some("agentMessage") if item["delivery"] == "async" => {
+                let questions = super::chat_guide::codex_questions(item);
+                if questions.is_empty() {
+                    return Vec::new();
+                }
+                if !id.is_empty() {
+                    self.question_items.insert(id.clone());
+                }
+                if !id.is_empty() && !self.seen_tools.insert(id) {
+                    return Vec::new();
+                }
+                let block = super::chat_guide::question_block(&questions);
+                self.text.push_str(&block);
+                vec![ProviderEvent::TextDelta { text: block }]
             }
             Some("webSearch") => {
                 let detail = shorten(item["query"].as_str().unwrap_or_default(), 80);
@@ -1160,6 +1186,60 @@ mod tests {
         );
         // It is no longer waited for, so a message with its id isn't read.
         assert!(p.line(r#"{"method":"item/completed","params":{"threadId":"t-steer-2","item":{"type":"userMessage","clientId":"u-r"}}}"#).is_empty());
+    }
+
+    #[test]
+    fn an_async_question_becomes_one_question_block_without_its_list_text() {
+        let mut p = running(Open::New, "t-q-1", "turn-1", PermissionMode::Ask);
+        let item = r#"{"type":"agentMessage","id":"call_1","text":"Which?\n- Bar\n- Line","delivery":"async","questions":[{"title":"Which?","options":["Bar","Line"]}]}"#;
+        let ev = p.line(&format!(
+            r#"{{"method":"item/started","params":{{"threadId":"t-q-1","item":{item}}}}}"#
+        ));
+        let text: String = ev
+            .iter()
+            .filter_map(|e| match e {
+                ProviderEvent::TextDelta { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert!(text.contains("```question\n{\"questions\":[{\"question\":\"Which?\",\"options\":[\"Bar\",\"Line\"]}]}\n```"));
+        // Its streamed list text and its completion add nothing more.
+        assert!(p.line(r#"{"method":"item/agentMessage/delta","params":{"threadId":"t-q-1","itemId":"call_1","delta":"Which?"}}"#).is_empty());
+        assert!(
+            p.line(&format!(
+                r#"{{"method":"item/completed","params":{{"threadId":"t-q-1","item":{item}}}}}"#
+            ))
+            .iter()
+            .all(|e| !matches!(e, ProviderEvent::TextDelta { .. }))
+        );
+    }
+
+    #[test]
+    fn an_async_message_without_questions_keeps_its_streamed_text() {
+        let mut p = running(Open::New, "t-q-2", "turn-1", PermissionMode::Ask);
+        let item = r#"{"type":"agentMessage","id":"m-2","text":"Heads up","delivery":"async"}"#;
+        assert!(
+            p.line(&format!(
+                r#"{{"method":"item/started","params":{{"threadId":"t-q-2","item":{item}}}}}"#
+            ))
+            .is_empty()
+        );
+        assert_eq!(
+            p.line(r#"{"method":"item/agentMessage/delta","params":{"threadId":"t-q-2","itemId":"m-2","delta":"Heads up"}}"#),
+            vec![ProviderEvent::TextDelta { text: "Heads up".into() }]
+        );
+    }
+
+    #[test]
+    fn every_thread_gets_the_chat_guide() {
+        let p = running(Open::New, "t-g-1", "turn-1", PermissionMode::Ask);
+        let guide = p.thread_params()["developerInstructions"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
+        assert!(
+            guide.contains("language is `chart`") && guide.contains("request_user_input_async")
+        );
     }
 
     #[test]

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api } from "../chats/client";
 import { INSERT_INTO_COMPOSER, type InsertIntoComposer } from "../chats/composerEvents";
 import { useFindInChat } from "../chats/findInChat";
@@ -82,6 +82,9 @@ import { adoptQuestions, dismissTimedOut, forgetUnscopedQuestions, useApprovals 
 import { actionNoun, clock, shortAction } from "../approvals/describe";
 import { FolderColumn, useChatFolder } from "../files/folderContext";
 import { StreamingReply } from "../files/MarkdownBlocks";
+import { ReplyQuestion } from "../files/QuestionFence";
+import { cleanEmbeds, fenceBareQuestions } from "../files/directives";
+import { lastQuestionSource, parseQuestions } from "../files/questions";
 import { ReplyWithFiles } from "../files/ReplyFiles";
 import { formatTokens } from "../lib/format";
 import { formatAge, toTimestampMs } from "../lib/time";
@@ -855,6 +858,24 @@ ${d}`
     void sendTextChecked(text, local, false, (t) => void sendMessage(chat, t, mode), local !== null);
   };
 
+  /** A question card's answer (T-121) goes out as the owner's next message: steered into the
+   * reply while it runs (queued when the tool can't take a steer), sent normally after it ends. */
+  const answerQuestion = async (text: string) => {
+    if (!chat || !currentChatKey) throw "This chat isn't open any more.";
+    if (running) {
+      if (canSteer) await steerOrQueue(text);
+      else queueFollowUp(currentChatKey, text);
+      return;
+    }
+    if (retryBlocked !== null) throw retryBlocked;
+    await sendTextChecked(text, activePcLocal, false, (t) => void sendMessage(chat, t, mode), activePcLocal !== null);
+  };
+  const canAnswer = !(transcript && !transcript.canContinue);
+  // One function for the whole life of the view, so the newest reply's question context stays put.
+  const answerRef = useRef(answerQuestion);
+  answerRef.current = answerQuestion;
+  const stableAnswer = useCallback((text: string) => answerRef.current(text), []);
+
   const start = async () => {
     if (!draft.trim()) return;
     if (composer.interceptSend()) return;
@@ -1397,6 +1418,7 @@ ${d}`
               onViewHandoff={setViewHandoff}
               stepsRequest={stepsRequest}
               onNewestFoldOpen={setNewestFoldOpen}
+              onAnswerQuestion={canAnswer ? stableAnswer : undefined}
             />
             <QuestionCards chatId={chat.id} runStartedAt={live.run?.startedAt ?? null} foldAnswered />
             <ApprovalCards chatId={chat.id} runStartedAt={live.run?.startedAt ?? null} foldDecided />
@@ -1964,12 +1986,16 @@ function UserBubble({ text, steering = false }: { text: string; steering?: boole
   );
 }
 
+/** A reply's text as the chat draws it (T-121): Codex embed lines become file paths, and a bare
+ * question object a model wrote without its fence becomes a question block. */
+const replyText = (text: string) => fenceBareQuestions(cleanEmbeds(text), (json) => parseQuestions(json) !== null);
+
 /** An agent's reply, rendered as Markdown (T-026) in the serif voice. */
 function Reply({ text, live = false }: { text: string; live?: boolean }) {
   const root = useChatFolder();
   return (
     <StreamingReply.Provider value={live}>
-      <ReplyWithFiles text={text} root={root} className="hub-leading font-voice text-[16px] text-text" />
+      <ReplyWithFiles text={replyText(text)} root={root} className="hub-leading font-voice text-[16px] text-text" />
     </StreamingReply.Provider>
   );
 }
@@ -2168,6 +2194,7 @@ function TranscriptBlocks({
   onViewHandoff,
   stepsRequest,
   onNewestFoldOpen,
+  onAnswerQuestion,
 }: {
   blocks: Block[];
   toolName: string;
@@ -2178,11 +2205,18 @@ function TranscriptBlocks({
   stepsRequest: number;
   /** Told whether the newest reply's fold is open (T-119). */
   onNewestFoldOpen: (open: boolean) => void;
+  /** Sends a question card's answer (T-121); absent when the chat can't take a message. */
+  onAnswerQuestion?: (text: string) => Promise<void>;
 }) {
   const newestKey = [...blocks].reverse().find((b) => b.kind === "reply")?.key;
+  /** The owner's message after the reply at `i` (model switch markers skipped): its questions' answer. */
+  const answerAfter = (i: number): string | null => {
+    const next = blocks.slice(i + 1).find((b) => b.kind !== "switch");
+    return next?.kind === "user" ? next.text : null;
+  };
   return (
     <>
-      {blocks.map((b) =>
+      {blocks.map((b, i) =>
         b.kind === "user" ? (
           <UserBubble key={b.key} text={b.text} steering={b.steering} />
         ) : b.kind === "switch" ? (
@@ -2210,6 +2244,8 @@ function TranscriptBlocks({
             newest={b.key === newestKey}
             stepsRequest={b.key === newestKey ? stepsRequest : 0}
             onFoldOpen={b.key === newestKey ? onNewestFoldOpen : undefined}
+            questionAnswer={answerAfter(i)}
+            onAnswerQuestion={b.key === newestKey ? onAnswerQuestion : undefined}
           />
         ),
       )}
@@ -2227,6 +2263,8 @@ function ReplyView({
   newest,
   stepsRequest,
   onFoldOpen,
+  questionAnswer,
+  onAnswerQuestion,
 }: {
   block: Extract<Block, { kind: "reply" }>;
   toolName: string;
@@ -2235,7 +2273,15 @@ function ReplyView({
   newest: boolean;
   stepsRequest: number;
   onFoldOpen?: (open: boolean) => void;
+  /** The owner's message after this reply, which answers a question card in it (T-121). */
+  questionAnswer: string | null;
+  onAnswerQuestion?: (text: string) => Promise<void>;
 }) {
+  const answerText = block.answer?.text ?? "";
+  const question = useMemo(
+    () => ({ answer: questionAnswer, onAnswer: onAnswerQuestion, last: lastQuestionSource(replyText(answerText)) }),
+    [questionAnswer, onAnswerQuestion, answerText],
+  );
   const decided = useDecided(chatId, block.running ? runStartedAt : null);
   const answered = useAnsweredQuestions(chatId, block.running ? runStartedAt : null);
   const extra =
@@ -2265,7 +2311,9 @@ function ReplyView({
       {block.answer && (
         <div className="flex flex-col gap-0.5">
           {block.answer.modelLabel && <span className="text-[11px] text-text-muted">{block.answer.modelLabel}</span>}
-          <Reply text={block.answer.text} live={block.answer.live && block.running} />
+          <ReplyQuestion.Provider value={question}>
+            <Reply text={block.answer.text} live={block.answer.live && block.running} />
+          </ReplyQuestion.Provider>
         </div>
       )}
       {block.notes.map((n, i) => (
