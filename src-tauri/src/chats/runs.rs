@@ -1917,8 +1917,11 @@ fn codex_run(
 ) -> Result<CliCommand, String> {
     let codex = openai::find_codex_program()
         .ok_or("The Codex CLI isn't installed where the hub can find it (codex on PATH).")?;
+    // The next-message instruction (T-101) rides at the end of the message: `codex exec` takes
+    // no separate system text from the hub. The history reader removes it again.
+    let prompt = next_prompt::for_prompt(prompt);
     let mut cmd =
-        openai::codex_chat_command(codex.program, cwd, prompt, model, effort, mode, resume)?;
+        openai::codex_chat_command(codex.program, cwd, &prompt, model, effort, mode, resume)?;
     // `node codex.js` when the npm shim was bypassed.
     cmd.args.splice(0..0, codex.prefix);
     if !openai::codex_logged_in(&roots.codex_dir()) {
