@@ -437,6 +437,11 @@ impl Parser {
             return Vec::new();
         }
         match method {
+            // Plan limits (T-114): stored for the Usage tab; no threadId, no chat event.
+            "account/rateLimits/updated" => {
+                crate::usage::quota::note_codex_rate_limits(&p["rateLimits"]);
+                Vec::new()
+            }
             "turn/started" => {
                 self.turn_started = true;
                 if let (Some(state), Some(turn)) = (&self.steers, p["turn"]["id"].as_str()) {
