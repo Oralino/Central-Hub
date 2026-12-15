@@ -90,16 +90,27 @@ const PAST: Record<Kind, string> = {
   other: "Used",
 };
 
+/** What a folded section counts its steps as (T-119): "2 commands · 1 file". */
+const NOUN: Record<Kind, [string, string]> = {
+  read: ["file", "files"],
+  edit: ["edit", "edits"],
+  command: ["command", "commands"],
+  search: ["search", "searches"],
+  web: ["web fetch", "web fetches"],
+  task: ["task update", "task updates"],
+  other: ["other step", "other steps"],
+};
+
 /** A step as a row of the reply's fold (T-116): "Running npm test" while it runs, "Ran npm test" after.
  * The detail is whole, line breaks kept: the fold shows its first line and opens to the rest. */
 export function foldStepLine(
   tool: string,
   detail: string,
   running: boolean,
-): { icon: IconName; verb: string; detail: string } {
+): { icon: IconName; verb: string; detail: string; noun: [string, string] } {
   const kind = kindOf(tool);
   const whole = detail.trim() || (kind === "other" ? shortToolName(tool) : "");
-  return { icon: ICONS[kind], verb: (running ? PRESENT : PAST)[kind], detail: whole };
+  return { icon: ICONS[kind], verb: (running ? PRESENT : PAST)[kind], detail: whole, noun: NOUN[kind] };
 }
 
 /** A finished tool step as a short line: "npm test", "Read client.ts" (T-072 context panel). */
@@ -129,6 +140,9 @@ export function summarizeSteps(items: LiveItem[]): string {
   return parts.join(" · ");
 }
 
+/** Steps a reply takes before the Working row offers "Jump to steps" (T-119, owner 2026-12-15). */
+const JUMP_AFTER_STEPS = 5;
+
 /** Spinner, what the agent is doing (thinking, a step, waiting for an answer), elapsed time and RAM,
  * above the composer while a reply runs. While it thinks, the newest lines of the thought show
  * under it (T-116): the reply's fold may have scrolled out of view, so this is where the owner looks. */
@@ -138,6 +152,7 @@ export function WorkingIndicator({
   runId,
   waiting = false,
   onShowSteps,
+  foldOpen = false,
 }: {
   startedAt: number;
   items: LiveItem[];
@@ -145,8 +160,10 @@ export function WorkingIndicator({
   runId?: string;
   /** A question or permission request in this chat waits for the owner. */
   waiting?: boolean;
-  /** Scrolls to the reply's fold and opens it. */
+  /** Scrolls to the top of the reply's fold. */
   onShowSteps?: () => void;
+  /** The reply's fold is open. Folded, its header sits right above this row and opens it itself (T-119). */
+  foldOpen?: boolean;
 }) {
   const [now, setNow] = useState(Date.now());
   const ram = chatRam(useRamNow(), runId ?? "");
@@ -159,15 +176,9 @@ export function WorkingIndicator({
   const activity = waiting || thought ? null : currentActivity(items);
   const label = waiting ? "Waiting for your answer" : thought ? "Thinking…" : "Working…";
   const peek = thought?.text.trim();
-  // The fold has something to open once the reply has a finished thought or a progress text: a text
-  // that something came after (the trailing text is the answer, outside the fold), as in replyGroups.
-  const turn = currentTurn(items);
-  const hasSteps = turn.some(
-    (it, n) =>
-      it.kind === "tool" ||
-      (it.kind === "thinking" && it.endedAt !== null && it.text.trim() !== "") ||
-      (it.kind === "text" && n < turn.length - 1),
-  );
+  // "Jump to steps" once the reply has taken a few steps, and only while its fold is open (T-119).
+  const stepsTaken = currentTurn(items).filter((it) => it.kind === "tool").length;
+  const showJump = foldOpen && stepsTaken >= JUMP_AFTER_STEPS;
   return (
     <div className="flex min-w-0 flex-col gap-1">
       <p className="flex min-w-0 items-center gap-2 text-[12px] text-text-muted" role="status">
@@ -205,16 +216,9 @@ export function WorkingIndicator({
           <div>{peek}</div>
         </div>
       )}
-      {onShowSteps && hasSteps && (
-        <Button
-          variant="ghost"
-          size="sm"
-          icon="chev-u"
-          className="self-start"
-          aria-label="Show the steps so far"
-          onClick={onShowSteps}
-        >
-          Steps so far
+      {onShowSteps && showJump && (
+        <Button variant="ghost" size="sm" icon="chev-u" className="self-start" onClick={onShowSteps}>
+          Jump to steps
         </Button>
       )}
     </div>

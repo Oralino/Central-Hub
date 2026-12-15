@@ -5,16 +5,34 @@
 // or closed by hand. The thought still being written is left out: the Working row shows it (T-116).
 // Muted, set off by a rule, never the serif voice, so it never reads as the answer. A reply with
 // nothing to open (only a "Worked for" line) shows the row without a chevron.
-import { useEffect, useId, useState, type ReactNode } from "react";
+// T-119 (mockup `fold-a-live.html`): while open, the header sticks to the top of the chat and a
+// "Collapse steps" row closes it from the bottom; each progress text or thought heads a section of
+// the steps after it, folded by default to a count ("2 commands · 1 file").
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Icon, type IconName } from "./icons";
 import { Spinner } from "./Spinner";
+import { Button } from "./Button";
 import { formatElapsed } from "../lib/format";
+import { foldSections, stepCount } from "../chats/foldSections";
 
 export type FoldItem =
   | { kind: "thought"; text: string; seconds: number | null; live: boolean }
   | { kind: "update"; text: string }
-  /** A tool step (T-116): "Ran npm test", or "Running npm test" with a spinner while it runs. */
-  | { kind: "step"; icon: IconName; verb: string; detail: string; running: boolean };
+  /** A tool step (T-116): "Ran npm test", or "Running npm test" with a spinner while it runs. `noun`
+   * names it in a folded section's count, singular and plural: ["command", "commands"] (T-119). */
+  | { kind: "step"; icon: IconName; verb: string; detail: string; running: boolean; noun: [string, string] };
+
+type Step = Extract<FoldItem, { kind: "step" }>;
+type Head = Exclude<FoldItem, Step>;
+
+/** The element that scrolls `el`: the chat's transcript. */
+function scroller(el: HTMLElement | null): HTMLElement | null {
+  for (let p = el?.parentElement ?? null; p; p = p.parentElement) {
+    const y = getComputedStyle(p).overflowY;
+    if (y === "auto" || y === "scroll") return p;
+  }
+  return null;
+}
 
 export function ReplyFold({
   title,
@@ -24,6 +42,7 @@ export function ReplyFold({
   openRequest = 0,
   id,
   extra,
+  onOpenChange,
 }: {
   /** The closed row's text: "Worked for 3m 12s · Thought 11s · 3 updates". */
   title: string;
@@ -37,9 +56,16 @@ export function ReplyFold({
   id?: string;
   /** More rows at the end of the body, such as the decided approvals. */
   extra?: ReactNode;
+  /** Told whether the fold is open, so the Working row shows "Jump to steps" only then (T-119). */
+  onOpenChange?: (open: boolean) => void;
 }) {
   const [manual, setManual] = useState<boolean | null>(null);
+  // Sections the owner opened (all start folded); keyed by position, which new steps never shift.
+  const [openSections, setOpenSections] = useState<ReadonlySet<number>>(() => new Set());
   const bodyId = useId();
+  const headRef = useRef<HTMLButtonElement>(null);
+  // "Collapse steps" at the bottom: where it was on screen, so the closed row lands there (T-119).
+  const anchorY = useRef<number | null>(null);
   // The owner's choice holds for this run only: when the run ends the row goes back to its default (closed).
   useEffect(() => setManual(null), [running]);
   useEffect(() => {
@@ -51,6 +77,33 @@ export function ReplyFold({
   const hasBody = shown.length > 0 || extra != null;
   // Open by default while the reply runs and, for the newest reply, after it; the owner can fold it.
   const open = hasBody && (manual ?? (running || defaultOpen));
+  useEffect(() => onOpenChange?.(open), [open, onOpenChange]);
+  // Gone, or no longer the newest reply's fold: it isn't open for the Working row any more. Cleanups run
+  // before the next fold reports, so the new newest fold's state wins.
+  useEffect(() => () => onOpenChange?.(false), [onOpenChange]);
+  // After a collapse from the bottom, scroll so the header sits where the owner clicked, instead of
+  // the whole reply jumping off the top, and give it focus.
+  useLayoutEffect(() => {
+    const y = anchorY.current;
+    const head = headRef.current;
+    if (y === null || open || !head) return;
+    anchorY.current = null;
+    const box = scroller(head);
+    if (box) box.scrollTop += head.getBoundingClientRect().top - y;
+    head.focus({ preventScroll: true });
+  }, [open]);
+  const collapseFromBottom = (e: React.MouseEvent<HTMLButtonElement>) => {
+    anchorY.current = e.currentTarget.getBoundingClientRect().top;
+    setManual(false);
+  };
+  const toggleSection = (n: number) =>
+    setOpenSections((prev) => {
+      const next = new Set(prev);
+      if (next.has(n)) next.delete(n);
+      else next.add(n);
+      return next;
+    });
+  const sections = foldSections(shown);
   const header = running ? (
     <span className="min-w-0 truncate">Steps so far</span>
   ) : (
@@ -62,20 +115,25 @@ export function ReplyFold({
   return (
     <div id={id} className="flex max-w-[680px] scroll-mt-4 flex-col gap-1.5 font-sans">
       {hasBody ? (
-        <button
-          type="button"
-          onClick={() => setManual(!open)}
-          aria-expanded={open}
-          aria-controls={bodyId}
-          className="flex w-fit max-w-full items-center gap-2 rounded-xs text-[12px] text-text-tertiary transition-colors duration-[120ms] hover:text-text-secondary"
-        >
-          {header}
-          <Icon
-            name="chev-r"
-            size={12}
-            className={`shrink-0 transition-transform duration-[120ms] motion-reduce:transition-none ${open ? "rotate-90" : ""}`}
-          />
-        </button>
+        // Open, the header sticks to the top of the chat so the fold can be closed from anywhere in it.
+        // `-top-6` matches the transcript's `pt-6`/`py-6` (ChatView), so it pins at the very top.
+        <div className={open ? "sticky -top-6 z-10 -my-1.5 border-b border-line bg-bg py-1.5" : ""}>
+          <button
+            ref={headRef}
+            type="button"
+            onClick={() => setManual(!open)}
+            aria-expanded={open}
+            aria-controls={bodyId}
+            className="flex w-fit max-w-full items-center gap-2 rounded-xs text-[12px] text-text-tertiary transition-colors duration-[120ms] hover:text-text-secondary"
+          >
+            {header}
+            <Icon
+              name="chev-r"
+              size={12}
+              className={`shrink-0 transition-transform duration-[120ms] motion-reduce:transition-none ${open ? "rotate-90" : ""}`}
+            />
+          </button>
+        </div>
       ) : (
         <p className="flex w-fit max-w-full items-center text-[12px] text-text-tertiary">{header}</p>
       )}
@@ -85,25 +143,83 @@ export function ReplyFold({
         className="ml-[5px] flex flex-col gap-2 border-l border-line-strong pl-3.5 text-[13px] leading-relaxed"
       >
         {open &&
-          shown.map((it, i) =>
-            it.kind === "thought" ? (
-              <div key={i} className="flex flex-col gap-0.5">
-                <span className="flex items-center gap-1.5 text-[12px] text-text-tertiary">
-                  <Icon name="sparkle" size={12} />
-                  {it.seconds ? `Thought for ${formatElapsed(it.seconds)}` : "Thought"}
-                </span>
-                {/* A short thought can end with no summary: then only its label shows. */}
-                {it.text.trim() && <div className="whitespace-pre-wrap text-text-muted">{it.text.trim()}</div>}
-              </div>
-            ) : it.kind === "step" ? (
-              <StepRow key={i} step={it} />
+          sections.map((sec, n) =>
+            sec.head === null ? (
+              sec.steps.map((st, i) => <StepRow key={`s${i}`} step={st} />)
             ) : (
-              <p key={i} className="m-0 text-[13px] whitespace-pre-wrap text-text-secondary">
-                {it.text.trim()}
-              </p>
+              <FoldSection
+                key={n}
+                head={sec.head}
+                steps={sec.steps}
+                open={openSections.has(n)}
+                onToggle={() => toggleSection(n)}
+              />
             ),
           )}
         {open && extra}
+        {open && (
+          <Button variant="ghost" size="sm" icon="chev-u" className="-ml-2.5 self-start" onClick={collapseFromBottom}>
+            Collapse steps
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** A progress text or thought and the steps after it (T-119). Folded, it shows a count of its steps,
+ * with a spinner while one of them runs; a text with no steps after it has nothing to fold. */
+function FoldSection({
+  head,
+  steps,
+  open,
+  onToggle,
+}: {
+  head: Head;
+  steps: Step[];
+  open: boolean;
+  onToggle: () => void;
+}) {
+  const bodyId = useId();
+  const text = head.text.trim();
+  const label =
+    head.kind === "thought" ? (
+      <span className="flex min-w-0 flex-col gap-0.5">
+        <span className="flex items-center gap-1.5 text-[12px] text-text-tertiary">
+          <Icon name="sparkle" size={12} />
+          {head.seconds ? `Thought for ${formatElapsed(head.seconds)}` : "Thought"}
+        </span>
+        {text && <span className="whitespace-pre-wrap text-text-muted">{text}</span>}
+      </span>
+    ) : (
+      <span className="min-w-0 text-[13px] whitespace-pre-wrap text-text-secondary">{text || "Update"}</span>
+    );
+  if (steps.length === 0) return <div className="flex min-w-0 flex-col">{label}</div>;
+  const runningHere = steps.some((s) => s.running);
+  return (
+    <div className="flex min-w-0 flex-col gap-2">
+      <button
+        type="button"
+        onClick={onToggle}
+        aria-expanded={open}
+        aria-controls={bodyId}
+        className="group flex w-full min-w-0 items-start gap-1.5 rounded-xs text-left"
+      >
+        <Icon
+          name="chev-r"
+          size={12}
+          className={`mt-1 shrink-0 text-text-muted transition-transform duration-[120ms] group-hover:text-text-secondary motion-reduce:transition-none ${open ? "rotate-90" : ""}`}
+        />
+        <span className="min-w-0 flex-1">{label}</span>
+        {!open && (
+          <span className="mt-0.5 flex shrink-0 items-center gap-1.5 pl-2 font-mono text-[11px] whitespace-nowrap text-text-muted">
+            {runningHere && <Spinner />}
+            {stepCount(steps)}
+          </span>
+        )}
+      </button>
+      <div id={bodyId} hidden={!open} className="ml-[5px] flex flex-col gap-2 border-l border-line pl-3">
+        {open && steps.map((st, i) => <StepRow key={i} step={st} />)}
       </div>
     </div>
   );
