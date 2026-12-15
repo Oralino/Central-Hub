@@ -4,6 +4,7 @@
 
 pub mod anthropic_api;
 pub mod antigravity;
+pub mod antigravity_acp;
 pub mod claude_backend;
 pub mod claude_cli;
 pub mod credentials;
@@ -226,6 +227,13 @@ pub enum ProviderEvent {
     /// next turn.
     SteerRead {
         id: String,
+    },
+    /// A line the parser needs written to the process's input (T-110): the next request of a
+    /// JSON-RPC handshake or an answer to the agent's question (`antigravity_acp`). Written by
+    /// `process::start_interactive_plain` and never forwarded, so never serialized.
+    #[serde(skip)]
+    Write {
+        line: String,
     },
     Done {
         response: String,

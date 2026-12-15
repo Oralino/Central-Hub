@@ -24,7 +24,7 @@ use crate::providers::credentials::{CredentialStore, WindowsCredentialStore};
 use crate::providers::process::{self, CliCommand, Control, Limits, LineParser};
 use crate::providers::{
     ChatTurn, ContextCategory, Effort, PermissionMode, Provider, ProviderEvent, RunningTask,
-    TaskRequest, TurnRole, antigravity, claude_cli, openai,
+    TaskRequest, TurnRole, antigravity, antigravity_acp, claude_cli, openai,
 };
 
 /// Longest prompt the hub sends (characters); far above anything typed by hand.
@@ -309,12 +309,12 @@ impl ChatRuns {
     }
 
     /// Starts tracking a run's control channel (T-055).
-    /// Sends the owner's message into a reply that is still running (T-110). Only a Claude
-    /// Code reply takes one: its input stays open while it runs (T-055), and the message goes
-    /// in as a `priority: "next"` user line. Returns the message's id, which the run's
-    /// `SteerRead` event carries once Claude reads it. Any other run, or one whose reply has
-    /// ended, is refused with `NOT_STEERABLE`; the chat then queues the message for the next
-    /// turn. Called by `steer_chat_run`.
+    /// Sends the owner's message into a reply that is still running (T-110). A Claude Code
+    /// reply takes it as a `priority: "next"` user line on its open input (T-055); an
+    /// Antigravity reply (`agy acp`) as a second `session/prompt`. Returns the message's id,
+    /// which the run's `SteerRead` event carries once the agent takes it. Any other run, or
+    /// one whose reply has ended, is refused with `NOT_STEERABLE`; the chat then queues the
+    /// message for the next turn. Called by `steer_chat_run`.
     pub fn steer(&self, run_id: &str, text: &str) -> Result<String, String> {
         if text.trim().is_empty() {
             return Err("Type a message first.".into());
@@ -332,18 +332,27 @@ impl ChatRuns {
         {
             return Err(NOT_STEERABLE.into());
         }
-        let control = self
+        let (tool, chat_id, control) = self
             .background
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .get(run_id)
-            .filter(|b| b.tool == Tool::ClaudeCode)
-            .map(|b| Arc::clone(&b.control))
+            .filter(|b| matches!(b.tool, Tool::ClaudeCode | Tool::Antigravity))
+            .map(|b| (b.tool, b.chat_id.clone(), Arc::clone(&b.control)))
             .ok_or(NOT_STEERABLE)?;
         let id = new_uuid();
-        control
-            .send_line(&claude_cli::steer_line(&id, text))
-            .map_err(|_| NOT_STEERABLE.to_string())?;
+        if tool == Tool::Antigravity {
+            // The session id is known once the run reported it (`Started`).
+            if !crate::providers::antigravity_acp::steer(&chat_id, &id, text, |l| {
+                control.send_line(l)
+            }) {
+                return Err(NOT_STEERABLE.into());
+            }
+        } else {
+            control
+                .send_line(&claude_cli::steer_line(&id, text))
+                .map_err(|_| NOT_STEERABLE.to_string())?;
+        }
         Ok(id)
     }
 
@@ -608,11 +617,23 @@ pub fn plan_run(
                 return Err(APP_CHAT.into());
             }
             let cwd = folder.unwrap_or_else(|| roots.home.clone());
-            let mut parser = antigravity::Parser::default();
+            // `session/resume` takes the default model, so the reply sets the one the
+            // conversation last ran on (T-110).
+            let model = super::agy_conversation_file(roots, &chat.id)
+                .and_then(|p| antigravity_acp::last_model(&p));
+            let mut parser = antigravity_acp::Parser::new(
+                antigravity_acp::Open::Resume {
+                    session_id: chat.id.clone(),
+                },
+                &cwd,
+                model,
+                mode,
+                prompt,
+            );
             // The browser tools reach `agy` through the folder's workspace config for this reply (T-067).
             let browser_guard = crate::browser::agy::guard(&cwd);
             Ok((
-                antigravity::command(exe, &chat.id, cwd, prompt, mode),
+                antigravity_acp::command(exe, cwd, mode),
                 Box::new(move |l: &str| {
                     let _ = &browser_guard;
                     parser.line(l)
@@ -830,6 +851,11 @@ fn cli_start(
             }
             None if interactive => {
                 process::start_interactive(cmd, parser, Limits::default()).map_err(failed)
+            }
+            // An Antigravity chat runs `agy acp` (T-110): JSON-RPC both ways while it replies,
+            // so a message can be steered into it.
+            None if tool == Tool::Antigravity => {
+                process::start_interactive_plain(cmd, parser, Limits::default()).map_err(failed)
             }
             None => process::start(cmd, parser, Limits::default()).map_err(failed),
         }
@@ -2062,11 +2088,17 @@ pub fn plan_new(
             let id = family
                 .model_id(effort)
                 .ok_or("Pick a thinking level this model offers.")?;
-            let mut parser = antigravity::Parser::default();
+            let mut parser = antigravity_acp::Parser::new(
+                antigravity_acp::Open::New,
+                &cwd,
+                Some(id),
+                mode,
+                prompt,
+            );
             // The browser tools reach `agy` through the folder's workspace config for this reply (T-067).
             let browser_guard = crate::browser::agy::guard(&cwd);
             Ok((
-                antigravity::new_command(roots.agy_exe(), &id, cwd, prompt, mode),
+                antigravity_acp::command(roots.agy_exe(), cwd, mode),
                 Box::new(move |l: &str| {
                     let _ = &browser_guard;
                     parser.line(l)
@@ -3703,11 +3735,29 @@ fn build_resume_switch_cmd(
                 );
             }
             let cwd = folder_buf.unwrap_or_else(|| chats.roots.home.clone());
-            let mut parser = antigravity::Parser::default();
+            // The segment's model and level, else the one the conversation last ran on:
+            // `session/resume` alone would take the default model (T-110).
+            let picked = agy_models(&chats.roots, &app.state::<ChatRuns>())
+                .ok()
+                .and_then(|m| m.into_iter().find(|f| f.id == model))
+                .and_then(|f| f.model_id(effort));
+            let model_id = picked.or_else(|| {
+                super::agy_conversation_file(&chats.roots, session_id)
+                    .and_then(|p| antigravity_acp::last_model(&p))
+            });
+            let mut parser = antigravity_acp::Parser::new(
+                antigravity_acp::Open::Resume {
+                    session_id: session_id.to_string(),
+                },
+                &cwd,
+                model_id,
+                mode,
+                prompt,
+            );
             // The browser tools reach `agy` through the folder's workspace config for this reply (T-067).
             let browser_guard = crate::browser::agy::guard(&cwd);
             Ok((
-                antigravity::command(exe, session_id, cwd, prompt, mode),
+                antigravity_acp::command(exe, cwd, mode),
                 Box::new(move |l: &str| {
                     let _ = &browser_guard;
                     parser.line(l)
@@ -3983,7 +4033,8 @@ mod tests {
             Some(&dir),
         )
         .unwrap();
-        assert_eq!(a.args[0], "--model=gemini-4-neon-high");
+        // `agy acp` (T-110): the model goes in as `session/set_model` (antigravity_acp tests).
+        assert_eq!(a.args, vec!["acp"]);
         let a_no_folder =
             plan(Tool::Antigravity, "gemini-4-neon", Some(Effort::Low), None).unwrap();
         assert_eq!(a_no_folder.cwd, home.path());

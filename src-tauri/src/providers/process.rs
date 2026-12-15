@@ -144,7 +144,7 @@ impl Control {
 /// Starts `cmd` in a fresh job and streams parsed events. The stream always ends with
 /// exactly one of `Done`, `Failed` or `Cancelled`. `cancel` terminates the whole job.
 pub fn start(cmd: CliCommand, parse: LineParser, limits: Limits) -> io::Result<RunningTask> {
-    start_inner(cmd, parse, limits, false, None)
+    start_inner(cmd, parse, limits, Input::Closed, None)
 }
 
 /// Like `start`, for a CLI that takes control lines on stdin while it runs (T-055). `cmd.stdin`
@@ -161,7 +161,30 @@ pub fn start_interactive(
     parse: LineParser,
     limits: Limits,
 ) -> io::Result<RunningTask> {
-    start_inner(cmd, parse, limits, true, None)
+    start_inner(cmd, parse, limits, Input::Claude, None)
+}
+
+/// `start_interactive` for a CLI that speaks JSON-RPC on stdin (T-110, `agy acp`): the input
+/// stays open while the reply runs, the parser's `ProviderEvent::Write` lines are written to
+/// it, and it closes when the reply ends so the CLI exits. Nothing Claude Code specific (no
+/// context usage request). Called by `chats::runs` for Antigravity chats.
+pub fn start_interactive_plain(
+    cmd: CliCommand,
+    parse: LineParser,
+    limits: Limits,
+) -> io::Result<RunningTask> {
+    start_inner(cmd, parse, limits, Input::Plain, None)
+}
+
+/// How a run's stdin is used.
+#[derive(Clone, Copy, PartialEq)]
+enum Input {
+    /// Written once, then closed: the CLI reads the whole prompt and starts.
+    Closed,
+    /// Kept open for Claude Code's control lines (T-055); asks for context usage at the end.
+    Claude,
+    /// Kept open for a JSON-RPC client (T-110); closed when the reply ends.
+    Plain,
 }
 
 /// `start`, where the idle limit doesn't count while `hold` is above zero: the CLI is waiting
@@ -173,7 +196,7 @@ pub fn start_with_hold(
     limits: Limits,
     hold: Option<Arc<std::sync::atomic::AtomicUsize>>,
 ) -> io::Result<RunningTask> {
-    start_inner(cmd, parse, limits, false, hold)
+    start_inner(cmd, parse, limits, Input::Closed, hold)
 }
 
 /// `start_interactive` with the same `hold` as `start_with_hold`.
@@ -183,16 +206,17 @@ pub fn start_interactive_with_hold(
     limits: Limits,
     hold: Option<Arc<std::sync::atomic::AtomicUsize>>,
 ) -> io::Result<RunningTask> {
-    start_inner(cmd, parse, limits, true, hold)
+    start_inner(cmd, parse, limits, Input::Claude, hold)
 }
 
 fn start_inner(
     cmd: CliCommand,
     parse: LineParser,
     limits: Limits,
-    interactive: bool,
+    input_kind: Input,
     hold: Option<Arc<std::sync::atomic::AtomicUsize>>,
 ) -> io::Result<RunningTask> {
+    let interactive = input_kind != Input::Closed;
     let (job, mut child) = spawn_in_job(&cmd)?;
     let job = Arc::new(job);
 
@@ -303,6 +327,14 @@ fn start_inner(
                         }]
                     });
                 for event in events {
+                    // A line the parser wants written (a JSON-RPC client's next request or
+                    // answer, T-110): written, never forwarded.
+                    if let ProviderEvent::Write { line } = &event {
+                        if let Some(ctl) = &ctl {
+                            let _ = ctl.send_line(line);
+                        }
+                        continue;
+                    }
                     if ended && ctl.is_some() && reply_done && starts_turn(&event) {
                         // The CLI's own next turn after the reply (T-100): a background
                         // subagent or command ended and the agent answers its result. It is a
@@ -355,6 +387,7 @@ fn start_inner(
                             // Before the input closes, a finished reply asks for its context
                             // usage (T-074) and waits a moment for the answer.
                             let asked = done
+                                && input_kind == Input::Claude
                                 && ctl.send_line(&super::claude_cli::context_request()).is_ok();
                             if !(done && ctl.tasks_active()) {
                                 ctl.tasks_active.store(false, Ordering::SeqCst);
