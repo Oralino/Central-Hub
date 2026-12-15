@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use cancel::CancelToken;
 use sandbox::{SandboxConfig, SandboxError, WorktreeSandbox};
 
-use crate::providers::{ProviderEvent, RunningTask, Usage, tool_detail};
+use crate::providers::{ProviderEvent, RunningTask, Usage, tool_detail_line};
 
 /// Default tool-loop turn cap: 0 means none, like Claude Code and Antigravity. A run is
 /// bounded by the owner's job limits, cancel, and the provider's own errors instead.
@@ -405,7 +405,7 @@ pub fn run_tool_loop(
                             let _ = tx.send(ProviderEvent::Cancelled);
                             return;
                         }
-                        let detail = tool_detail(&call.arguments);
+                        let detail = tool_detail_line(&call.arguments);
                         let _ = tx.send(ProviderEvent::ToolUse {
                             tool: call.name.clone(),
                             detail: detail.clone(),

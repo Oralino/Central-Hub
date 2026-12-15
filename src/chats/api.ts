@@ -122,6 +122,8 @@ export interface Message {
   handoffTokens?: number;
   /** How long a `thinking` message took, when known (T-062). */
   thoughtSeconds?: number;
+  /** For a tool step, what it worked on (a file, a command), when the transcript keeps it (T-116). */
+  detail?: string;
 }
 
 export interface Transcript {
@@ -262,6 +264,8 @@ export type ProviderEvent =
   | { kind: "started"; model: string; session_id: string }
   | { kind: "text_delta"; text: string }
   | { kind: "thinking_delta"; text: string }
+  // The model began a thinking block, before any of its text (T-116).
+  | { kind: "thinking_started" }
   | { kind: "tool_use"; tool: string; detail: string }
   | { kind: "refused"; tool: string; detail: string }
   | ({ kind: "usage" } & Usage)

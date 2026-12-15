@@ -12,6 +12,7 @@ Index of open and in-progress tickets. Closed ones: [DONE.md](DONE.md). Template
 - [T-114 Codex plan usage on the Usage tab and in the chat's usage chip](tickets/in-progress/T-114-codex-usage.md): `get_provider_quotas` returns a Codex entry read free from the session files and app-server updates; UI is a separate task
 - [T-117 Reviewer and QA workers never get write access](tickets/in-progress/T-117-read-only-reviewer-qa.md): read-only by role kind in every launcher; not yet tested in the dev app
 - [T-116 Tool setup in Settings](tickets/in-progress/T-116-tool-setup.md): a "Tools" section shows each CLI tool's status, installs it from the app, or locates an existing exe; located paths in `tool-paths.json`
+- [T-116 Users can't see that the agent is thinking, and the steps vanish when a reply ends](tickets/in-progress/T-116-live-thinking.md): "Thinking…" in the Working row from the thought's start; the newest reply's steps stay open
 
 ## Open
 - [T-113 Show Antigravity subagents in chats on `agy acp`](tickets/open/T-113-antigravity-acp-subagents.md) (owner): needs one real subagent run once Antigravity quota resets

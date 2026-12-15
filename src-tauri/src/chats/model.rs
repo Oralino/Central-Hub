@@ -141,6 +141,10 @@ pub struct Message {
     /// How long a `Thinking` message took, when the transcript's timestamps tell (T-062).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub thought_seconds: Option<u64>,
+    /// For a `Tool` step, what it worked on (a file, a command), when the transcript keeps it:
+    /// listed in the reply's fold (T-116).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
 }
 
 impl Message {
@@ -153,7 +157,15 @@ impl Message {
             handoff_text: None,
             handoff_tokens: None,
             thought_seconds: None,
+            detail: None,
         }
+    }
+
+    /// A tool step with what it worked on (T-116); an empty detail is left out.
+    pub fn tool(name: impl Into<String>, detail: String) -> Self {
+        let mut m = Self::new(Role::Tool, name);
+        m.detail = (!detail.trim().is_empty()).then_some(detail);
+        m
     }
 }
 

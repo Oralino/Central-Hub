@@ -5,16 +5,36 @@
 import { useState } from "react";
 import { askedQuestions, type ApprovalRequest } from "../approvals/api";
 import { answer, useApprovals, type QuestionRecord } from "../approvals/store";
-import { Button, Card, QuestionCard } from "../ui";
+import { Button, Card, Icon, QuestionCard } from "../ui";
 
-/** `chatId` null shows the questions of a chat that has no id yet (its first reply). `running` is whether
- * a reply is in progress: the quiet lines of answered questions show only then, because once the reply
- * is over the saved transcript holds the question itself. */
-export function QuestionCards({ chatId, running }: { chatId: string | null; running: boolean }) {
-  const { pending, questions } = useApprovals();
-  const mine = (r: ApprovalRequest) => r.kind === "question" && r.source.kind === "chat" && r.source.chatId === chatId;
-  const waiting = pending.filter(mine);
-  const done = running ? questions.filter((q) => mine(q.request)) : [];
+const isMine = (r: ApprovalRequest, chatId: string | null) =>
+  r.kind === "question" && r.source.kind === "chat" && r.source.chatId === chatId;
+
+/** The questions this chat answered (or skipped) during the reply in progress, asked since `runStartedAt`;
+ * none when no reply runs (null), because once the reply is over the saved transcript holds the question. */
+export function useAnsweredQuestions(chatId: string | null, runStartedAt: number | null): QuestionRecord[] {
+  const { questions } = useApprovals();
+  return runStartedAt === null
+    ? []
+    : questions.filter((q) => isMine(q.request, chatId) && q.request.createdAtMs >= runStartedAt);
+}
+
+/** `chatId` null shows the questions of a chat that has no id yet (its first reply). `runStartedAt`: when the
+ * reply in progress began (null when none); the quiet lines of its answered questions show only then. `foldAnswered`: leave the
+ * answered ones out, because the reply's fold lists them (T-116). */
+export function QuestionCards({
+  chatId,
+  runStartedAt,
+  foldAnswered = false,
+}: {
+  chatId: string | null;
+  runStartedAt: number | null;
+  foldAnswered?: boolean;
+}) {
+  const { pending } = useApprovals();
+  const waiting = pending.filter((r) => isMine(r, chatId));
+  const answered = useAnsweredQuestions(chatId, runStartedAt);
+  const done = foldAnswered ? [] : answered;
   if (waiting.length === 0 && done.length === 0) return null;
   return (
     <>
@@ -60,6 +80,45 @@ function Pending({ request }: { request: ApprovalRequest }) {
       busy={busy}
       error={error}
     />
+  );
+}
+
+/** One compact row for the questions answered during a running reply ("Answered 2 questions"), which
+ * opens to the questions and answers. Sits inside the reply's fold, like the answered permissions (T-116). */
+export function AnsweredGroup({ records }: { records: QuestionRecord[] }) {
+  const [open, setOpen] = useState(false);
+  if (records.length === 0) return null;
+  const count = (o: QuestionRecord["outcome"]) =>
+    records.filter((r) => r.outcome === o).reduce((n, r) => n + (askedQuestions(r.request.input).length || 1), 0);
+  const plural = (n: number) => `${n} ${n === 1 ? "question" : "questions"}`;
+  const answered = count("answered");
+  const skipped = count("skipped");
+  const missed = count("timedOut");
+  const label = [
+    answered > 0 && `Answered ${plural(answered)}`,
+    skipped > 0 && `Skipped ${plural(skipped)}`,
+    missed > 0 && `${plural(missed)} with no answer`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  return (
+    <div className="flex flex-col gap-1.5">
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
+        className="flex w-fit items-center gap-2 rounded-xs text-[12px] text-text-tertiary transition-colors duration-[120ms] hover:text-text-secondary"
+      >
+        <Icon name="comment" size={12} />
+        <span>{label}</span>
+        <Icon
+          name="chev-r"
+          size={12}
+          className={`transition-transform duration-[120ms] motion-reduce:transition-none ${open ? "rotate-90" : ""}`}
+        />
+      </button>
+      {open && records.map((r) => <AnsweredQuestion key={r.request.id} record={r} />)}
+    </div>
   );
 }
 

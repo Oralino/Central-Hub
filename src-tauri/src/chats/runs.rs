@@ -1337,6 +1337,9 @@ fn launch_with_reservation(
                 if let ProviderEvent::ThinkingDelta { text } = &event {
                     thinking.push_str(text);
                     thought_from.get_or_insert_with(std::time::Instant::now);
+                } else if matches!(event, ProviderEvent::ThinkingStarted) {
+                    // The thought's time counts from its start, not from its first text (T-116).
+                    thought_from.get_or_insert_with(std::time::Instant::now);
                 } else if let Some(from) = thought_from.take() {
                     thought_for += from.elapsed();
                 }

@@ -3,7 +3,7 @@ import { api } from "../chats/client";
 import { INSERT_INTO_COMPOSER, type InsertIntoComposer } from "../chats/composerEvents";
 import { useFindInChat } from "../chats/findInChat";
 import { ApprovalCards, DecidedGroup, useDecided } from "../approvals/ApprovalCards";
-import { QuestionCards } from "./QuestionCards";
+import { AnsweredGroup, QuestionCards, useAnsweredQuestions } from "./QuestionCards";
 import { ReadingLayer } from "./ReadingLayer";
 import {
   chatKey,
@@ -76,7 +76,7 @@ import { useComposer, type HubAction } from "./composer/useComposer";
 import { CommandCards } from "./composer/CommandCards";
 import { addCard, updateCard } from "./composer/cards";
 import { ArtifactsMenu, ChangedFilesDock } from "../artifacts/ChatArtifacts";
-import { WorkingIndicator } from "./ActivityTrail";
+import { foldStepLine, WorkingIndicator } from "./ActivityTrail";
 import { foldTitle, groupReplies, hasFold, type Block, type ReplyNote } from "../chats/replyGroups";
 import { adoptQuestions, dismissTimedOut, forgetUnscopedQuestions, useApprovals } from "../approvals/store";
 import { actionNoun, clock, shortAction } from "../approvals/describe";
@@ -99,6 +99,7 @@ import {
   MenuSeparator,
   ProviderMark,
   ReplyFold,
+  type FoldItem,
   Segmented,
   useMenuClose,
   type IconName,
@@ -478,9 +479,34 @@ export default function ChatView({
 
   // Braces matter: newer Chromium returns a Promise from scrollIntoView, and React treats an
   // effect's return value as its cleanup.
+  // Follows the end only while the owner is there (T-116): reading up, or after "Steps so far", the
+  // view stays put. Sending a message or opening another chat follows the end again.
+  const follow = useRef(true);
   useEffect(() => {
-    end.current?.scrollIntoView({ block: "end" });
+    follow.current = true;
+  }, [currentChatKey]);
+  useEffect(() => {
+    if (live.items[live.items.length - 1]?.kind === "user") follow.current = true;
+    if (follow.current) end.current?.scrollIntoView({ block: "end" });
   }, [transcript, live.items, chatJobs.length]);
+  const onFeedScroll = (e: React.UIEvent) => {
+    const box = e.target as HTMLElement;
+    if (end.current && box.contains(end.current))
+      follow.current = box.scrollHeight - box.scrollTop - box.clientHeight < 120;
+  };
+  // "Steps so far" in the Working row: open the running reply's fold and bring it into view.
+  const [stepsRequest, setStepsRequest] = useState(0);
+  useEffect(() => setStepsRequest(0), [currentChatKey]);
+  const showSteps = () => {
+    follow.current = false;
+    setStepsRequest((n) => n + 1);
+    requestAnimationFrame(() =>
+      document.getElementById(NEWEST_FOLD_ID)?.scrollIntoView({
+        block: "start",
+        behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+      }),
+    );
+  };
 
   // T-097: the changed-files bar covers the bottom of the transcript and the column gets extra
   // padding for it. When the owner was reading the end, follow it up so the last answer stays in
@@ -1268,7 +1294,7 @@ ${d}`
   });
 
   return (
-    <main data-area="chat" className="relative flex min-h-0 flex-col bg-bg">
+    <main data-area="chat" className="relative flex min-h-0 flex-col bg-bg" onScrollCapture={onFeedScroll}>
       {find.open && (
         <FindBar
           className="absolute top-16 right-5 z-20"
@@ -1346,10 +1372,19 @@ ${d}`
               chatId={chat.id}
               runStartedAt={live.run?.startedAt ?? null}
               onViewHandoff={setViewHandoff}
+              stepsRequest={stepsRequest}
             />
-            <QuestionCards chatId={chat.id} running={live.run !== null} />
+            <QuestionCards chatId={chat.id} runStartedAt={live.run?.startedAt ?? null} foldAnswered />
             <ApprovalCards chatId={chat.id} runStartedAt={live.run?.startedAt ?? null} foldDecided />
-            {live.run && <WorkingIndicator startedAt={live.run.startedAt} items={live.items} runId={live.run.id} />}
+            {live.run && (
+              <WorkingIndicator
+                startedAt={live.run.startedAt}
+                items={live.items}
+                runId={live.run.id}
+                waiting={asked}
+                onShowSteps={showSteps}
+              />
+            )}
             <TimedOutLines
               chatId={chat.id}
               retryBlocked={retryBlocked}
@@ -1380,10 +1415,19 @@ ${d}`
               chatId={null}
               runStartedAt={live.run?.startedAt ?? null}
               onViewHandoff={setViewHandoff}
+              stepsRequest={stepsRequest}
             />
-            <QuestionCards chatId={null} running={live.run !== null} />
+            <QuestionCards chatId={null} runStartedAt={live.run?.startedAt ?? null} foldAnswered />
             <ApprovalCards chatId={null} runStartedAt={live.run?.startedAt ?? null} foldDecided />
-            {live.run && <WorkingIndicator startedAt={live.run.startedAt} items={live.items} runId={live.run.id} />}
+            {live.run && (
+              <WorkingIndicator
+                startedAt={live.run.startedAt}
+                items={live.items}
+                runId={live.run.id}
+                waiting={asked}
+                onShowSteps={showSteps}
+              />
+            )}
             <TimedOutLines
               chatId={null}
               retryBlocked="Retry once this chat has its first reply."
@@ -2085,6 +2129,9 @@ function NoteLine({ item, toolName }: { item: ReplyNote; toolName: string }) {
   }
 }
 
+/** The newest reply's fold, which "Steps so far" scrolls to (T-116). */
+const NEWEST_FOLD_ID = "reply-fold-newest";
+
 /** The transcript: the owner's messages, model switch markers and one block per reply (T-097). */
 function TranscriptBlocks({
   blocks,
@@ -2092,13 +2139,17 @@ function TranscriptBlocks({
   chatId,
   runStartedAt,
   onViewHandoff,
+  stepsRequest,
 }: {
   blocks: Block[];
   toolName: string;
   chatId: string | null;
   runStartedAt: number | null;
   onViewHandoff: (h: { text: string; tokens?: number }) => void;
+  /** Bumped by "Steps so far" in the Working row: opens the newest reply's fold. */
+  stepsRequest: number;
 }) {
+  const newestKey = [...blocks].reverse().find((b) => b.kind === "reply")?.key;
   return (
     <>
       {blocks.map((b) =>
@@ -2120,34 +2171,61 @@ function TranscriptBlocks({
             <span aria-hidden="true" className="h-px flex-1 bg-line-strong" />
           </div>
         ) : (
-          <ReplyView key={b.key} block={b} toolName={toolName} chatId={chatId} runStartedAt={runStartedAt} />
+          <ReplyView
+            key={b.key}
+            block={b}
+            toolName={toolName}
+            chatId={chatId}
+            runStartedAt={runStartedAt}
+            newest={b.key === newestKey}
+            stepsRequest={b.key === newestKey ? stepsRequest : 0}
+          />
         ),
       )}
     </>
   );
 }
 
-/** One reply: its fold (thoughts, progress texts, answered approvals), then the answer, then any refusal or failure. */
+/** One reply: its fold (thoughts, progress texts, answered approvals and questions), then the answer, then
+ * any refusal or failure. The newest reply's fold stays open once it is done (T-116). */
 function ReplyView({
   block,
   toolName,
   chatId,
   runStartedAt,
+  newest,
+  stepsRequest,
 }: {
   block: Extract<Block, { kind: "reply" }>;
   toolName: string;
   chatId: string | null;
   runStartedAt: number | null;
+  newest: boolean;
+  stepsRequest: number;
 }) {
   const decided = useDecided(chatId, block.running ? runStartedAt : null);
+  const answered = useAnsweredQuestions(chatId, block.running ? runStartedAt : null);
+  const extra =
+    decided.length > 0 || answered.length > 0 ? (
+      <>
+        {answered.length > 0 && <AnsweredGroup records={answered} />}
+        {decided.length > 0 && <DecidedGroup records={decided} />}
+      </>
+    ) : undefined;
   return (
     <>
-      {hasFold(block, decided.length) && (
+      {hasFold(block, decided.length + answered.length) && (
         <ReplyFold
+          id={newest ? NEWEST_FOLD_ID : undefined}
           title={foldTitle(block)}
-          items={block.steps}
+          items={block.steps.map((s): FoldItem => {
+            if (s.kind !== "step") return s;
+            return { kind: "step", running: s.running, ...foldStepLine(s.tool, s.detail, s.running) };
+          })}
           running={block.running}
-          extra={decided.length > 0 ? <DecidedGroup records={decided} /> : undefined}
+          defaultOpen={newest}
+          openRequest={stepsRequest}
+          extra={extra}
         />
       )}
       {block.answer && (

@@ -466,6 +466,9 @@ export const sendChatMessage = (tool: ChatTool, id: string, prompt: string, mode
   const script: ProviderEvent[] = [
     { kind: "started", model: tool === "claudeCode" ? "claude-opus-5-5" : "", session_id: "" },
     ...(tool === "claudeCode" ? [{ kind: "mcp_servers", servers: mockMcp(false) } as ProviderEvent] : []),
+    // The thought starts about 3 s before its summary text arrives, as on Claude 5 models (T-116).
+    { kind: "thinking_started" },
+    ...Array.from({ length: 15 }, (): ProviderEvent => ({ kind: "thinking_delta", text: "" })),
     ...THINKING.split(" ").map((w): ProviderEvent => ({ kind: "thinking_delta", text: w + " " })),
     { kind: "tool_use", tool: "Read", detail: "src\\components\\ChatView.tsx" },
     ...words.map((w): ProviderEvent => ({ kind: "text_delta", text: w + " " })),
