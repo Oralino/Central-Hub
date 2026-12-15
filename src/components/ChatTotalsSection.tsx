@@ -65,20 +65,34 @@ const ChatTotalsRow = memo(function ChatTotalsRow({
     const t = setInterval(() => setPoll((n) => n + 1), 10_000);
     return () => clearInterval(t);
   }, [running]);
+  // A chat the hub just started has no totals until its first reply ends. `chat.isNew` stays set for
+  // the rest of that session, so the first finished reply (tick > 0) is what ends the wait.
+  const waitingForNew = chat.isNew === true && tick === 0;
   useEffect(() => {
-    if (chat.isNew) {
+    if (waitingForNew) {
       setStats(null);
       return;
     }
     let alive = true;
-    api
-      .getChatStats(chat.tool, chat.id)
-      .then((s) => alive && setStats(s))
-      .catch(() => alive && setStats(null));
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    // A chat the hub just started can reach the chat list a moment after its first reply ends, and
+    // the first read then fails ("no longer in the list"): retry briefly rather than stay empty.
+    const load = (retriesLeft: number) => {
+      api
+        .getChatStats(chat.tool, chat.id)
+        .then((s) => alive && setStats(s))
+        .catch(() => {
+          if (!alive) return;
+          if (retriesLeft > 0) timer = setTimeout(() => load(retriesLeft - 1), 1000);
+          else setStats(null);
+        });
+    };
+    load(chat.isNew ? 6 : 0);
     return () => {
       alive = false;
+      clearTimeout(timer);
     };
-  }, [chat.isNew, chat.tool, chat.id, tick, running, poll]);
+  }, [waitingForNew, chat.tool, chat.id, chat.isNew, tick, running, poll]);
   const ramNow = useRamNow();
   const ram = running ? chatRam(ramNow, runId) : undefined;
   const peakMb = ram?.peakMb ?? lastPeakMb;
@@ -88,12 +102,12 @@ const ChatTotalsRow = memo(function ChatTotalsRow({
       <LedgerRow
         icon="usage"
         label="This chat"
-        value={chat.isNew ? "—" : "…"}
+        value={waitingForNew ? "—" : "…"}
         autoOpen
         storageKey="hub.ledger.panel.chat"
       >
         <span className="text-[12px] text-text-muted">
-          {chat.isNew ? "Totals show after the first reply." : "Reading totals…"}
+          {waitingForNew ? "Totals show after the first reply." : "Reading totals…"}
         </span>
       </LedgerRow>
     );

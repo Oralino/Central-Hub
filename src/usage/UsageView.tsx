@@ -15,7 +15,7 @@ import type {
   UsageSummary,
 } from "./api";
 import { buildUsageCharts, WEEKDAY_LABELS, WEEKDAY_NAMES, type UsageCharts } from "./series";
-import { errorText } from "./api";
+import { errorText, longWindowName } from "./api";
 import { api } from "./client";
 import { formatTokens, formatUsd } from "../lib/format";
 import {
@@ -130,8 +130,13 @@ function planTile(quota: ProviderQuota | null, signInHint: string): { value: str
   const five = clampPct(pool.fiveHourRemainingPct);
   const week = clampPct(pool.weeklyRemainingPct);
   return {
-    value: five !== null ? `${five}% left` : week !== null ? `${week}% weekly` : "Available",
-    sub: week !== null ? `5-hour window · ${week}% weekly` : (formatReset(pool.fiveHourResets) ?? "5-hour window"),
+    value: five !== null ? `${five}% left` : week !== null ? `${week}% left` : "Available",
+    sub:
+      five !== null && week !== null
+        ? `5-hour window · ${week}% ${longWindowName(pool)}`
+        : five === null && week !== null
+          ? `${longWindowName(pool) === "monthly" ? "Monthly" : "Weekly"} window`
+          : (formatReset(pool.fiveHourResets) ?? "5-hour window"),
     warn: five !== null && five <= 20,
   };
 }
@@ -255,7 +260,7 @@ function QuotaPoolCard({ quota, pool, check }: { quota: ProviderQuota; pool: Quo
         warnLow
       />
       <QuotaMeter
-        label="Weekly window"
+        label={longWindowName(pool) === "monthly" ? "Monthly window" : "Weekly window"}
         pct={pool.weeklyRemainingPct}
         resetText={pool.weeklyResets}
         barClass={visual.barClass}

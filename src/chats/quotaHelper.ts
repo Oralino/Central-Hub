@@ -1,6 +1,6 @@
 // Helpers for mapping chat targets to provider quota pools and picking fallback models (T-046).
 import type { ChatTool, Effort, LocalSourceId, ModelCatalog, ModelFamily, SwitchTarget } from "./api";
-import type { ProviderQuota, QuotaPool } from "../usage/api";
+import { longWindowName, type ProviderQuota, type QuotaPool } from "../usage/api";
 
 const QUOTA_ERROR_RE = /usage limit|rate.?limit|too many requests|\b429\b|resource_exhausted|quota|5-hour limit/i;
 
@@ -28,7 +28,7 @@ function pickPoolWindow(poolName: string, pool: QuotaPool | undefined): TargetQu
   const wk = pool.weeklyRemainingPct;
   if (h5 !== null && wk !== null) {
     if (wk < h5) {
-      return { poolName, windowLabel: "weekly limit", remainingPct: wk, resetsAt: pool.weeklyResets };
+      return { poolName, windowLabel: `${longWindowName(pool)} limit`, remainingPct: wk, resetsAt: pool.weeklyResets };
     }
     return { poolName, windowLabel: "5-hour limit", remainingPct: h5, resetsAt: pool.fiveHourResets };
   }
@@ -36,7 +36,7 @@ function pickPoolWindow(poolName: string, pool: QuotaPool | undefined): TargetQu
     return { poolName, windowLabel: "5-hour limit", remainingPct: h5, resetsAt: pool.fiveHourResets };
   }
   if (wk !== null) {
-    return { poolName, windowLabel: "weekly limit", remainingPct: wk, resetsAt: pool.weeklyResets };
+    return { poolName, windowLabel: `${longWindowName(pool)} limit`, remainingPct: wk, resetsAt: pool.weeklyResets };
   }
   return null;
 }

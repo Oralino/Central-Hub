@@ -168,6 +168,7 @@ fn read_codex_quota(roots: &Roots) -> ProviderQuota {
             as_of_ms: None,
         };
     }
+    probe_codex_live();
     let live = CODEX_LIVE.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let from_files = read_codex_session_quota(&codex_dir.join("sessions"));
     let newest = match (live, from_files) {
@@ -195,6 +196,86 @@ fn read_codex_quota(roots: &Roots) -> ProviderQuota {
             as_of_ms: None,
         },
     }
+}
+
+/// How long a live Codex reading is reused before the next `account/rateLimits/read`.
+const CODEX_PROBE_CACHE: Duration = Duration::from_secs(30);
+
+/// Asks Codex for its current plan quota (`account/rateLimits/read` on a short-lived
+/// `codex app-server`) and stores it like a live notification, so the card matches the Codex
+/// app instead of the last chat's session file (T-119). Called by `read_codex_quota`. Free: no
+/// model request. Rate limited to one per `CODEX_PROBE_CACHE`; overlapping calls wait for the
+/// running one. Any failure (no Codex, not signed in, timeout) is ignored: the session-file
+/// reading is the fallback. The process tree is ended through `RunningTask::cancel`.
+fn probe_codex_live() {
+    // Tests must not start the real Codex or write the global reading.
+    if cfg!(test) {
+        return;
+    }
+    static LAST: Mutex<Option<Instant>> = Mutex::new(None);
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if last.is_some_and(|t| t.elapsed() < CODEX_PROBE_CACHE) {
+        return;
+    }
+    *last = Some(Instant::now());
+    let Some(codex) = crate::providers::openai::find_codex_program() else {
+        return;
+    };
+    let mut args = codex.prefix;
+    args.push("app-server".into());
+    let lines = [
+        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"central-hub","version":"quota"}}}"#,
+        r#"{"jsonrpc":"2.0","method":"initialized"}"#,
+        r#"{"jsonrpc":"2.0","id":2,"method":"account/rateLimits/read"}"#,
+    ];
+    let cmd = CliCommand {
+        program: codex.program,
+        args,
+        cwd: std::env::temp_dir(),
+        stdin: format!("{}\n", lines.join("\n")).into_bytes(),
+        env_remove: Vec::new(),
+        env: Vec::new(),
+    };
+    // Set on any reply to request 2 (result or error), so a signed-out account doesn't wait
+    // out the whole deadline.
+    let answered = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let answered_by_parser = answered.clone();
+    let parse: LineParser = Box::new(move |line: &str| {
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(line)
+            && v["id"] == 2
+        {
+            note_codex_rate_limits(&v["result"]["rateLimits"]);
+            answered_by_parser.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+        Vec::new()
+    });
+    let limits = Limits {
+        idle: Duration::from_secs(10),
+        grace: Duration::from_secs(2),
+        raw_lines: false,
+        stderr_lines: false,
+    };
+    let Ok(task) = process::start_interactive_plain(cmd, parse, limits) else {
+        return;
+    };
+    let started = super::now_ms();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < deadline {
+        let at = CODEX_LIVE
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .map(|r| r.at_ms);
+        if at.is_some_and(|t| t >= started) || answered.load(std::sync::atomic::Ordering::SeqCst) {
+            break;
+        }
+        if let Err(std::sync::mpsc::RecvTimeoutError::Disconnected) =
+            task.events.recv_timeout(Duration::from_millis(100))
+        {
+            break;
+        }
+    }
+    task.cancel();
 }
 
 /// The last plan reading in the newest Codex session files (source A): the last `token_count`
@@ -275,6 +356,7 @@ pub(super) fn parse_codex_rate_limits(
     };
     let mut five: Option<(f64, Option<i64>)> = None;
     let mut week: Option<(f64, Option<i64>)> = None;
+    let mut week_minutes: Option<f64> = None;
     for (idx, key) in ["primary", "secondary"].iter().enumerate() {
         let w = &v[*key];
         let Some(used) = first_f64(w, &["used_percent", "usedPercent"]) else {
@@ -304,6 +386,9 @@ pub(super) fn parse_codex_rate_limits(
         let slot = if is_five { &mut five } else { &mut week };
         if slot.is_none() {
             *slot = Some((remaining, resets));
+            if !is_five {
+                week_minutes = minutes;
+            }
         }
     }
     if five.is_none() && week.is_none() {
@@ -315,6 +400,10 @@ pub(super) fn parse_codex_rate_limits(
         weekly_remaining_pct: week.map(|w| w.0),
         five_hour_resets: five.and_then(|f| f.1).map(rfc3339_utc),
         weekly_resets: week.and_then(|w| w.1).map(rfc3339_utc),
+        // A long window of two weeks or more (the free plan's 30 days) is monthly.
+        long_window: week_minutes
+            .filter(|m| *m >= 20160.0)
+            .map(|_| "monthly".to_string()),
     };
     Some((pool, five.and_then(|f| f.1), week.and_then(|w| w.1)))
 }
@@ -446,6 +535,7 @@ pub fn parse_claude_rate_limit(info: &serde_json::Value) -> Option<QuotaPool> {
         weekly_remaining_pct: week_pct,
         five_hour_resets: five_resets.flatten(),
         weekly_resets: week_resets.flatten(),
+        long_window: None,
     })
 }
 

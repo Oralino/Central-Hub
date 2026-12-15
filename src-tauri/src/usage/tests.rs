@@ -757,6 +757,10 @@ mod codex_quota {
         let (pool, _, _) = parse_codex_rate_limits(&v, T).unwrap();
         assert_eq!(pool.five_hour_remaining_pct, None);
         assert_eq!(pool.weekly_remaining_pct, Some(97.0));
+        // A 30-day window is monthly; a 7-day one stays weekly (None).
+        assert_eq!(pool.long_window.as_deref(), Some("monthly"));
+        let w = json!({"primary": {"used_percent": 3.0, "window_minutes": 300}, "secondary": {"used_percent": 4.0, "window_minutes": 10080}});
+        assert_eq!(parse_codex_rate_limits(&w, T).unwrap().0.long_window, None);
     }
 
     #[test]
