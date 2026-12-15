@@ -828,9 +828,23 @@ pub fn pr_number(text: &str) -> Option<u64> {
     })
 }
 
-/// Runs `gh` in `dir`, windowless and with a timeout.
-fn gh(dir: &Path, args: &[&str]) -> Result<GitOutput, String> {
+/// The GitHub account the owner set for a repository folder (T-091), looked up by the caller.
+pub type AccountFor<'a> = &'a dyn Fn(&str) -> Option<String>;
+
+/// Runs `gh` in `dir`, windowless and with a timeout. With an `account` (the owner's choice for
+/// this repo in Settings, T-091) its token goes into this child's `GH_TOKEN`, read now and never
+/// kept; without one, an inherited `GH_TOKEN` is dropped so `gh` uses its own login, as the job
+/// PR flow does.
+fn gh(dir: &Path, account: Option<&str>, args: &[&str]) -> Result<GitOutput, String> {
     let mut cmd = Command::new("gh");
+    match account {
+        Some(a) => {
+            cmd.env("GH_TOKEN", crate::github::GhCli::token(a)?);
+        }
+        None => {
+            cmd.env_remove("GH_TOKEN").env_remove("GITHUB_TOKEN");
+        }
+    }
     cmd.args(args)
         .current_dir(dir)
         .env("GH_PROMPT_DISABLED", "1")
@@ -850,7 +864,11 @@ fn gh(dir: &Path, args: &[&str]) -> Result<GitOutput, String> {
 
 /// Pushes the worktree's branch and opens a PR into its start branch on `origin`'s GitHub repo,
 /// or pushes new commits to the PR it already has. Returns the PR number.
-pub fn create_pr(store: &WorktreeStore, path: &str) -> Result<PrResult, String> {
+pub fn create_pr(
+    store: &WorktreeStore,
+    path: &str,
+    account_for: AccountFor<'_>,
+) -> Result<PrResult, String> {
     // No write lock: it only pushes this worktree's own branch, and the network can be slow.
     let w = store.record(path)?;
     let dir = PathBuf::from(&w.path);
@@ -870,8 +888,10 @@ pub fn create_pr(store: &WorktreeStore, path: &str) -> Result<PrResult, String> 
             created: false,
         });
     }
+    let account = account_for(&w.repo);
     let out = gh(
         &dir,
+        account.as_deref(),
         &[
             "pr", "create", "--repo", &repo, "--base", &w.base, "--head", &w.branch, "--fill",
         ],
@@ -1166,20 +1186,26 @@ pub fn merge_to(store: &WorktreeStore, path: &str, target: &str) -> Result<Strin
 /// Whether removing would delete the branch, and why. Deleting needs proof the work is safe:
 /// every commit is in the start branch, or GitHub says the PR is merged and its head is the
 /// branch's exact tip (squash and rebase merges, which git can't see).
-pub fn branch_fate(store: &WorktreeStore, path: &str) -> Result<BranchFate, String> {
+pub fn branch_fate(
+    store: &WorktreeStore,
+    path: &str,
+    account_for: AccountFor<'_>,
+) -> Result<BranchFate, String> {
     let w = store.record(path)?;
     let dir = repo_dir(&w.repo).unwrap_or_else(|_| PathBuf::from(&w.path));
     let repo = origin_repo(&dir);
+    let account = account_for(&w.repo);
     Ok(fate_of(&dir, &w, |n| {
-        pr_merged_head(&dir, repo.as_deref(), n)
+        pr_merged_head(&dir, repo.as_deref(), account.as_deref(), n)
     }))
 }
 
 /// The PR's head commit when GitHub says it's merged (on `origin`'s repo).
-fn pr_merged_head(dir: &Path, repo: Option<&str>, n: u64) -> Option<String> {
+fn pr_merged_head(dir: &Path, repo: Option<&str>, account: Option<&str>, n: u64) -> Option<String> {
     let repo = repo?;
     let out = gh(
         dir,
+        account,
         &[
             "pr",
             "view",
@@ -1290,14 +1316,19 @@ fn still_registered(repo: &Path, path: &str) -> bool {
 
 /// Removes the worktree folder (never forced) and deletes the branch only when `branch_fate`
 /// proves its work is safe. The record stays, marked removed, so the chat goes read-only.
-pub fn remove(store: &WorktreeStore, path: &str) -> Result<BranchFate, String> {
+pub fn remove(
+    store: &WorktreeStore,
+    path: &str,
+    account_for: AccountFor<'_>,
+) -> Result<BranchFate, String> {
     let w = store.record(path)?;
     let repo = repo_dir(&w.repo)
         .map_err(|_| "The repo folder this worktree belongs to is gone.".to_string())?;
     // GitHub is asked before taking the write lock (it can take up to two minutes).
     let gh_repo = origin_repo(&repo);
+    let account = account_for(&w.repo);
     let merged_head =
-        w.pr.and_then(|n| pr_merged_head(&repo, gh_repo.as_deref(), n));
+        w.pr.and_then(|n| pr_merged_head(&repo, gh_repo.as_deref(), account.as_deref(), n));
     let _guard = write_lock();
     let w = store.record(path)?;
     if let Ok(dirty) = dirty_status(Path::new(&w.path))
@@ -1561,10 +1592,21 @@ pub fn chat_worktree_status(
 
 #[tauri::command(async)]
 pub fn chat_worktree_create_pr(
+    app: tauri::AppHandle,
     chats: State<'_, ChatsState>,
     path: String,
 ) -> Result<PrResult, String> {
-    create_pr(&chats.worktrees, &path)
+    create_pr(&chats.worktrees, &path, &|repo| github_account(&app, repo))
+}
+
+/// The GitHub account set for `repo` in Settings (T-091), if any.
+fn github_account(app: &tauri::AppHandle, repo: &str) -> Option<String> {
+    use tauri::Manager;
+    app.state::<crate::store::StoreState>()
+        .get_settings()
+        .github_accounts
+        .get(&crate::github::repo_key(repo))
+        .cloned()
 }
 
 #[tauri::command(async)]
@@ -1586,18 +1628,20 @@ pub fn chat_worktree_merge(
 
 #[tauri::command(async)]
 pub fn chat_worktree_branch_fate(
+    app: tauri::AppHandle,
     chats: State<'_, ChatsState>,
     path: String,
 ) -> Result<BranchFate, String> {
-    branch_fate(&chats.worktrees, &path)
+    branch_fate(&chats.worktrees, &path, &|repo| github_account(&app, repo))
 }
 
 #[tauri::command(async)]
 pub fn remove_chat_worktree(
+    app: tauri::AppHandle,
     chats: State<'_, ChatsState>,
     path: String,
 ) -> Result<BranchFate, String> {
-    remove(&chats.worktrees, &path)
+    remove(&chats.worktrees, &path, &|repo| github_account(&app, repo))
 }
 
 #[tauri::command(async)]
@@ -1737,7 +1781,7 @@ mod tests {
         let a = create(&store, &s(&repo), "main", "same title")
             .unwrap()
             .worktree;
-        let fate = remove(&store, &a.path).unwrap();
+        let fate = remove(&store, &a.path, &|_| None).unwrap();
         assert!(fate.delete, "no commits of its own, so the branch goes");
         let b = create(&store, &s(&repo), "main", "same title")
             .unwrap()
@@ -1784,7 +1828,7 @@ mod tests {
             .unwrap()
             .worktree;
         commit_in(Path::new(&a.path), "x.txt");
-        let fate = remove(&store, &a.path).unwrap();
+        let fate = remove(&store, &a.path, &|_| None).unwrap();
         assert!(!fate.delete);
         assert!(branch_exists(&repo, &a.branch));
         assert!(!Path::new(&a.path).exists());
@@ -1795,7 +1839,7 @@ mod tests {
             .worktree;
         commit_in(Path::new(&b.path), "y.txt");
         run(&repo, &["merge", "-q", "--no-ff", "--no-edit", &b.branch]);
-        let fate = remove(&store, &b.path).unwrap();
+        let fate = remove(&store, &b.path, &|_| None).unwrap();
         assert!(fate.delete);
         assert!(!branch_exists(&repo, &b.branch));
     }
@@ -1818,7 +1862,7 @@ mod tests {
         let (_t, repo, store) = setup();
         let w = create(&store, &s(&repo), "main", "dirty").unwrap().worktree;
         std::fs::write(Path::new(&w.path).join("new.txt"), "x").unwrap();
-        assert!(remove(&store, &w.path).is_err());
+        assert!(remove(&store, &w.path, &|_| None).is_err());
         assert!(Path::new(&w.path).join("new.txt").is_file());
     }
 
@@ -1979,7 +2023,7 @@ mod tests {
     fn paths_the_store_did_not_create_are_refused() {
         let (_t, repo, store) = setup();
         assert!(status(&store, &s(&repo)).is_err());
-        assert!(remove(&store, &s(&repo)).is_err());
+        assert!(remove(&store, &s(&repo), &|_| None).is_err());
         assert!(merge_to(&store, &s(&repo), "main").is_err());
     }
 
