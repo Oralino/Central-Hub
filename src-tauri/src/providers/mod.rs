@@ -4,8 +4,10 @@
 
 pub mod anthropic_api;
 pub mod antigravity;
+pub mod antigravity_acp;
 pub mod claude_backend;
 pub mod claude_cli;
+pub mod codex_app_server;
 pub mod credentials;
 pub mod freellm;
 pub mod mock;
@@ -219,6 +221,20 @@ pub enum ProviderEvent {
         categories: Vec<ContextCategory>,
         /// The window the CLI is running this model at (`maxTokens`), when it said.
         window_tokens: Option<u64>,
+    },
+    /// A message the owner sent while the reply ran (T-110) has reached the model. Claude
+    /// Code echoes it back (`isReplay`) as it reads it; `id` is the one `steer_chat_run`
+    /// returned. May follow `Done` on an interactive run, when the message starts the CLI's
+    /// next turn.
+    SteerRead {
+        id: String,
+    },
+    /// A line the parser needs written to the process's input (T-110): the next request of a
+    /// JSON-RPC handshake or an answer to the agent's question (`antigravity_acp`). Written by
+    /// `process::start_interactive_plain` and never forwarded, so never serialized.
+    #[serde(skip)]
+    Write {
+        line: String,
     },
     Done {
         response: String,

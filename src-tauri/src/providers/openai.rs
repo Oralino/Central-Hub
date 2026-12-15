@@ -658,7 +658,7 @@ pub fn codex_logged_in(default_home: &Path) -> bool {
 
 /// Codex's documented reasoning levels stop at `xhigh` (none, minimal, low, medium, high,
 /// xhigh), so the hub's `max` is sent as `xhigh` rather than failing the run at start.
-fn codex_effort(effort: Effort) -> &'static str {
+pub(crate) fn codex_effort(effort: Effort) -> &'static str {
     match effort {
         Effort::Max => "xhigh",
         other => other.word(),

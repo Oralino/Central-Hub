@@ -735,7 +735,9 @@ fn read_transcript_inner(
                     .and_then(|m| m.get("model"))
                     .and_then(Value::as_str)
                     .map(str::trim)
-                    .filter(|s| !s.is_empty())
+                    // `<synthetic>` marks Claude Code's own placeholder replies (such as "No
+                    // response requested." after a stopped turn), not the chat's model (T-111).
+                    .filter(|s| !s.is_empty() && *s != "<synthetic>")
                 {
                     last_model = Some(m.to_string());
                 }

@@ -30,11 +30,14 @@ import {
   savedMode,
   sendMessage,
   startNewChat,
+  steerMessage,
   stopReply,
   switchChat,
   useLiveChat,
   type LiveItem,
 } from "../chats/liveRuns";
+import { queueFollowUp, queueFollowUpFirst, removeFollowUp, useFollowUps, type FollowUp } from "../chats/followUps";
+import { FollowUpList } from "./FollowUpList";
 import { FolderPicker, fitEffort, sameModelId, useNewChatPicks } from "./NewChatControls";
 import { ChatFolderMenu } from "./ChatFolderMenu";
 import { BranchPicker } from "./BranchPicker";
@@ -217,6 +220,12 @@ export default function ChatView({
   const newChat = useNewChatPicks(defaultFolder);
   const live = useLiveChat(chat ?? pendingKey);
   const running = live.run !== null;
+  // T-110: Claude Code, Antigravity (`agy acp`) and Codex (`codex app-server`) take a message
+  // into a running reply; every other tool queues. In a switched chat the reply runs on the
+  // active segment's tool.
+  const steerTool = transcript?.tool ?? chat?.tool;
+  const canSteer = steerTool === "claudeCode" || steerTool === "antigravity" || steerTool === "codex";
+  const followUps = useFollowUps(currentChatKey);
   // A chat the hub just started isn't in the index until its first reply finishes.
   const waitingForNew = !!chat?.isNew && live.doneCount === 0;
   const end = useRef<HTMLDivElement>(null);
@@ -643,10 +652,104 @@ export default function ChatView({
     composer.restoreAttachments();
   };
 
-  const send = async () => {
+  /** A message sent while a reply runs (T-110): "steer" puts it into the reply (Claude Code chats),
+   * "queue", or a tool that can't steer, holds it until the reply ends. Called by `send`. */
+  const sendWhileRunning = async (how: "steer" | "queue") => {
+    if (!chat || !currentChatKey) return;
+    if (composer.hasAttachments || pendingSwitch) {
+      setNote("Files and a model change can't join a running reply. Send them once it has finished.");
+      return;
+    }
+    const text = draft.trim();
+    setDraft("");
+    setNote(null);
+    if (how === "steer" && canSteer) await steerOrQueue(text);
+    else queueFollowUp(currentChatKey, text);
+  };
+
+  /** Steers `text` into the running reply; when the backend refuses, queues it (at the front when it
+   * came from the queue) and says so. Called by `sendWhileRunning` and "Steer now". */
+  const steerOrQueue = async (text: string, fromQueue = false) => {
+    if (!chat || !currentChatKey) return;
+    const key = currentChatKey;
+    const err = await steerMessage(chat, text);
+    if (err === null) return;
+    if (fromQueue) queueFollowUpFirst(key, text);
+    else queueFollowUp(key, text);
+    if (activeChatKeyRef.current === key) {
+      setNote(
+        err === api.NOT_STEERABLE
+          ? "This reply can't take a message now. It is queued and sent when the reply ends."
+          : `${err.replace(/\.$/, "")}. The message is queued instead.`,
+      );
+    }
+  };
+
+  const activePcLocal =
+    activeSource && ON_THIS_PC.includes(activeSource) && activeModel
+      ? { source: activeSource, model: activeModel }
+      : null;
+
+  // T-110: once the reply has ended, the first queued message goes out through the normal send
+  // path (it is removed from the queue only when it really starts). A Stop or failure holds the
+  // list (followUps.paused); so does a pending model switch or a message waiting for its model.
+  const drainNext = () => {
+    const next = followUps.items[0];
+    if (!chat || !currentChatKey || !next || drainingRef.current === next.id) return;
+    drainingRef.current = next.id;
+    const key = currentChatKey;
+    const sendMode = mode;
+    void sendTextChecked(
+      next.text,
+      activePcLocal,
+      false,
+      (t) => {
+        // The model may have taken a while to load: this chat may not be the open one any more.
+        if (activeChatKeyRef.current !== key) {
+          drainingRef.current = null;
+          return;
+        }
+        removeFollowUp(key, next.id);
+        void sendMessage(chat, t, sendMode);
+      },
+      activePcLocal !== null,
+    );
+  };
+  const drainNextRef = useRef(drainNext);
+  drainNextRef.current = drainNext;
+  const drainingRef = useRef<number | null>(null);
+  // An unread steer is answered by the CLI as its own next turn: sending now would end that process.
+  const steerUnread = live.items.some((i) => i.kind === "user" && i.steer);
+  const drainId =
+    chat && !running && !pendingSwitch && !waitingHere && !followUps.paused && !steerUnread
+      ? (followUps.items[0]?.id ?? null)
+      : null;
+  useEffect(() => {
+    if (running) drainingRef.current = null;
+    if (drainId !== null) drainNextRef.current();
+  }, [drainId, running]);
+
+  const editFollowUp = (item: FollowUp) => {
+    if (!currentChatKey) return;
+    removeFollowUp(currentChatKey, item.id);
+    setDraft((d) =>
+      d
+        ? `${item.text}
+
+${d}`
+        : item.text,
+    );
+  };
+  const steerFollowUpNow = (item: FollowUp) => {
+    if (!currentChatKey) return;
+    removeFollowUp(currentChatKey, item.id);
+    void steerOrQueue(item.text, true);
+  };
+
+  const send = async (how: "steer" | "queue" = "steer") => {
     if (!chat || !draft.trim()) return;
     if (composer.interceptSend()) return;
-    if (running) return;
+    if (running) return sendWhileRunning(how);
     if (waitingHere) return setNote("A message is already waiting for the model to load.");
     if (pendingSwitch) {
       const target = pendingSwitch;
@@ -674,10 +777,6 @@ export default function ChatView({
       );
       return;
     }
-    const activePcLocal =
-      activeSource && ON_THIS_PC.includes(activeSource) && activeModel
-        ? { source: activeSource, model: activeModel }
-        : null;
     await sendChecked(
       activePcLocal,
       (text) => void sendMessage(chat, composer.outgoing(text), mode),
@@ -1445,123 +1544,156 @@ export default function ChatView({
               {`Replying in ${toolName} chats from the hub isn't available yet. Continue it in ${toolName}.`}
             </p>
           ) : (
-            <div
-              className="relative rounded-xl border border-line-strong bg-surface-card px-3 pt-3 pb-2.5 transition-[border-color,box-shadow] duration-[120ms] focus-within:border-accent focus-within:shadow-focus"
-              {...composer.dropProps}
-            >
-              {composer.popup}
-              {/* Where and how (T-096, layout A): folder, branch, permission and plan usage. The row shortens
-                its text, then turns labels into icons, so nothing is ever cut mid-word. */}
-              <FitRow
-                max={TOP_ROW.max}
-                className="mb-2 hidden items-center gap-1 border-b border-line pb-2 has-[button]:flex"
-              >
-                {chat ? (
-                  <>
-                    {chat.folder && (
-                      <ChatFolderMenu
-                        folder={chat.folder}
-                        label={chat.tool === "hub" && !pendingSwitch ? "Filed under" : "Runs in"}
-                      />
-                    )}
-                    {/* Only where the chat really runs in the folder: a Hub chat is just filed under it, and
-                      switching its branch would change files the chat never touches. */}
-                    {chat.folder && (pendingSwitch ? pendingEngine !== "plain" : chat.tool !== "hub") && (
-                      <BranchPicker folder={chat.folder} disabled={running} refreshKey={live.doneCount} />
-                    )}
-                    {/* A Hub chat is plain text, so there is nothing to permit (T-035). */}
-                    {(pendingSwitch ? pendingEngine !== "plain" : chat.tool !== "hub") && (
-                      <PermissionPicker
-                        mode={mode}
-                        tool={pendingSwitch ? pendingSwitch.tool : (transcript?.tool ?? chat.tool)}
-                        onChange={(m) => {
-                          setMode(m);
-                          saveMode(chat, m);
-                        }}
-                      />
-                    )}
-                  </>
-                ) : (
-                  <>
-                    <FolderPicker
-                      folder={newChat.picks.folder}
-                      onChange={(f) => newChat.setPicks((p) => ({ ...p, folder: f }))}
-                    />
-                    {newChat.picks.folder && <BranchPicker folder={newChat.picks.folder} disabled={running} />}
-                    {/* Plain chat has no tools, so nothing to permit (T-033). */}
-                    {newChat.engine !== "plain" && (
-                      <PermissionPicker mode={mode} tool={newChat.picks.tool} onChange={setMode} />
-                    )}
-                  </>
-                )}
-                <div className="flex-1" />
-                <UsageDialButton
-                  quotas={quotas}
-                  tool={chat ? (pendingSwitch?.tool ?? chat.tool) : newChat.picks.tool}
-                  model={chat ? (pendingSwitch?.model ?? inferredModelForQuota) : newChat.picks.model}
-                  source={chat ? (pendingSwitch ? pendingSwitch.source : activeSource) : newChat.picks.source}
+            <>
+              {chat && (
+                <FollowUpList
+                  items={followUps.items}
+                  paused={followUps.paused}
+                  canSteerNow={canSteer && running}
+                  onEdit={editFollowUp}
+                  onRemove={(item) => currentChatKey && removeFollowUp(currentChatKey, item.id)}
+                  onSteerNow={steerFollowUpNow}
                 />
-              </FitRow>
-              {composer.chips}
-              <textarea
-                ref={composer.textareaRef}
-                rows={1}
-                value={draft}
-                onChange={(e) => {
-                  composer.onChange(e);
-                  setDraft(e.target.value);
-                  setNote(null);
-                }}
-                onSelect={composer.onCaret}
-                onPaste={composer.onPaste}
-                onKeyDown={(e) => {
-                  if (composer.onKeyDown(e)) return;
-                  if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-                    e.preventDefault();
-                    void (chat ? send() : start());
-                  }
-                }}
-                placeholder={
-                  asked
-                    ? "Waiting for your answer…"
-                    : chat
-                      ? `Reply in this ${toolName} chat`
-                      : "Reply to your assistant"
-                }
-                aria-label={chat ? `Reply in this ${toolName} chat` : "Reply to your assistant"}
-                className="max-h-60 min-h-8 w-full resize-none overflow-y-auto bg-transparent px-1 py-1 text-[14px] text-text outline-none placeholder:text-text-muted focus-visible:shadow-none!"
-              />
-              {composer.listening}
-              <FitRow max={BOTTOM_ROW.max} className="mt-1.5 flex items-center gap-1">
-                {composer.attachButtons}
-                <div className="flex-1" />
-                <ModelControl {...modelControlProps} />
-                {stopKey && live.run ? (
-                  <>
-                    <span
-                      className="px-1.5 font-mono text-[11px] text-text-muted tabular-nums"
-                      data-fit-hide={BOTTOM_ROW.modelIcon}
-                    >
-                      {formatTokens(live.run.outputTokens)} tokens
-                    </span>
-                    <Button size="lg" icon="stop" onClick={() => stopReply(stopKey)}>
-                      Stop
-                    </Button>
-                  </>
-                ) : (
-                  <Button
-                    variant="primary"
-                    size="lg"
-                    iconOnly
-                    icon="send"
-                    aria-label="Send"
-                    title="Send (Enter)"
-                    disabled={!draft.trim()}
-                    onClick={() => void (chat ? send() : start())}
+              )}
+              <div
+                className="relative rounded-xl border border-line-strong bg-surface-card px-3 pt-3 pb-2.5 transition-[border-color,box-shadow] duration-[120ms] focus-within:border-accent focus-within:shadow-focus"
+                {...composer.dropProps}
+              >
+                {composer.popup}
+                {/* Where and how (T-096, layout A): folder, branch, permission and plan usage. The row shortens
+                its text, then turns labels into icons, so nothing is ever cut mid-word. */}
+                <FitRow
+                  max={TOP_ROW.max}
+                  className="mb-2 hidden items-center gap-1 border-b border-line pb-2 has-[button]:flex"
+                >
+                  {chat ? (
+                    <>
+                      {chat.folder && (
+                        <ChatFolderMenu
+                          folder={chat.folder}
+                          label={chat.tool === "hub" && !pendingSwitch ? "Filed under" : "Runs in"}
+                        />
+                      )}
+                      {/* Only where the chat really runs in the folder: a Hub chat is just filed under it, and
+                      switching its branch would change files the chat never touches. */}
+                      {chat.folder && (pendingSwitch ? pendingEngine !== "plain" : chat.tool !== "hub") && (
+                        <BranchPicker folder={chat.folder} disabled={running} refreshKey={live.doneCount} />
+                      )}
+                      {/* A Hub chat is plain text, so there is nothing to permit (T-035). */}
+                      {(pendingSwitch ? pendingEngine !== "plain" : chat.tool !== "hub") && (
+                        <PermissionPicker
+                          mode={mode}
+                          tool={pendingSwitch ? pendingSwitch.tool : (transcript?.tool ?? chat.tool)}
+                          onChange={(m) => {
+                            setMode(m);
+                            saveMode(chat, m);
+                          }}
+                        />
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      <FolderPicker
+                        folder={newChat.picks.folder}
+                        onChange={(f) => newChat.setPicks((p) => ({ ...p, folder: f }))}
+                      />
+                      {newChat.picks.folder && <BranchPicker folder={newChat.picks.folder} disabled={running} />}
+                      {/* Plain chat has no tools, so nothing to permit (T-033). */}
+                      {newChat.engine !== "plain" && (
+                        <PermissionPicker mode={mode} tool={newChat.picks.tool} onChange={setMode} />
+                      )}
+                    </>
+                  )}
+                  <div className="flex-1" />
+                  <UsageDialButton
+                    quotas={quotas}
+                    tool={chat ? (pendingSwitch?.tool ?? chat.tool) : newChat.picks.tool}
+                    model={chat ? (pendingSwitch?.model ?? inferredModelForQuota) : newChat.picks.model}
+                    source={chat ? (pendingSwitch ? pendingSwitch.source : activeSource) : newChat.picks.source}
                   />
+                </FitRow>
+                {composer.chips}
+                <textarea
+                  ref={composer.textareaRef}
+                  rows={1}
+                  value={draft}
+                  onChange={(e) => {
+                    composer.onChange(e);
+                    setDraft(e.target.value);
+                    setNote(null);
+                  }}
+                  onSelect={composer.onCaret}
+                  onPaste={composer.onPaste}
+                  onKeyDown={(e) => {
+                    if (composer.onKeyDown(e)) return;
+                    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                      e.preventDefault();
+                      // Ctrl+Enter queues while a reply runs (T-110); otherwise it sends like Enter.
+                      void (chat ? send(e.ctrlKey || e.metaKey ? "queue" : "steer") : start());
+                    }
+                  }}
+                  placeholder={
+                    asked
+                      ? "Waiting for your answer…"
+                      : chat && running
+                        ? `Message ${toolName} while it works…`
+                        : chat
+                          ? `Reply in this ${toolName} chat`
+                          : "Reply to your assistant"
+                  }
+                  aria-label={chat ? `Reply in this ${toolName} chat` : "Reply to your assistant"}
+                  className="max-h-60 min-h-8 w-full resize-none overflow-y-auto bg-transparent px-1 py-1 text-[14px] text-text outline-none placeholder:text-text-muted focus-visible:shadow-none!"
+                />
+                {composer.listening}
+                {chat && running && (
+                  <p className="px-1 text-[11px] text-text-muted">
+                    {canSteer
+                      ? "Enter to steer · Ctrl+Enter to queue"
+                      : `${toolName} reads messages after this reply · Enter to queue`}
+                  </p>
                 )}
-              </FitRow>
-            </div>
+                <FitRow max={BOTTOM_ROW.max} className="mt-1.5 flex items-center gap-1">
+                  {composer.attachButtons}
+                  <div className="flex-1" />
+                  <ModelControl {...modelControlProps} />
+                  {stopKey && live.run ? (
+                    <>
+                      <span
+                        className="px-1.5 font-mono text-[11px] text-text-muted tabular-nums"
+                        data-fit-hide={BOTTOM_ROW.modelIcon}
+                      >
+                        {formatTokens(live.run.outputTokens)} tokens
+                      </span>
+                      <Button size="lg" icon="stop" onClick={() => stopReply(stopKey)}>
+                        Stop
+                      </Button>
+                      {chat && draft.trim() && (
+                        <Button
+                          variant="primary"
+                          size="lg"
+                          icon="send"
+                          tooltip={canSteer ? "Steer: the reply reads it at its next step (Enter)" : "Queue (Enter)"}
+                          onClick={() => void send("steer")}
+                        >
+                          {canSteer ? "Steer" : "Queue"}
+                        </Button>
+                      )}
+                    </>
+                  ) : (
+                    <Button
+                      variant="primary"
+                      size="lg"
+                      iconOnly
+                      icon="send"
+                      aria-label="Send"
+                      title="Send (Enter)"
+                      disabled={!draft.trim()}
+                      onClick={() => void (chat ? send() : start())}
+                    />
+                  )}
+                </FitRow>
+              </div>
+            </>
           )}
         </ChangedFilesDock>
       </div>
@@ -1724,28 +1856,40 @@ function trimInFlightTranscript(t: Transcript, liveItems: LiveItem[]): Transcrip
   return t;
 }
 
-/** A sent message. The file list the hub adds for Claude Code (`withAttachments`) is shown as file
+/** A sent message, with a "Steering" status while a message sent into a running reply is unread (T-110). The file list the hub adds for Claude Code (`withAttachments`) is shown as file
  * chips, not as the instruction text the agent reads. */
-function UserBubble({ text }: { text: string }) {
+function UserBubble({ text, steering = false }: { text: string; steering?: boolean }) {
   const { text: typed, files } = splitAttached(text);
   return (
-    <div className="max-w-[80%] self-end rounded-xl border border-line-strong bg-surface-raised px-4 py-2.5 text-[14px] break-words text-text">
-      {typed && <div className="whitespace-pre-wrap">{typed}</div>}
-      {files.length > 0 && (
-        <div className={`flex flex-wrap gap-1.5 ${typed ? "mt-2" : ""}`}>
-          {files.map((f) => (
-            <span
-              key={f.path}
-              title={f.path}
-              className="inline-flex h-7 max-w-full items-center gap-1.5 rounded-md border border-line bg-surface-card px-2 text-[12px] text-text-secondary"
-            >
-              <Icon name={/\.(png|jpe?g|webp|gif)$/i.test(f.name) ? "image" : "file"} size={12} className="shrink-0" />
-              <span className="truncate">{f.name}</span>
-            </span>
-          ))}
-        </div>
+    <>
+      <div className="max-w-[80%] self-end rounded-xl border border-line-strong bg-surface-raised px-4 py-2.5 text-[14px] break-words text-text">
+        {typed && <div className="whitespace-pre-wrap">{typed}</div>}
+        {files.length > 0 && (
+          <div className={`flex flex-wrap gap-1.5 ${typed ? "mt-2" : ""}`}>
+            {files.map((f) => (
+              <span
+                key={f.path}
+                title={f.path}
+                className="inline-flex h-7 max-w-full items-center gap-1.5 rounded-md border border-line bg-surface-card px-2 text-[12px] text-text-secondary"
+              >
+                <Icon
+                  name={/\.(png|jpe?g|webp|gif)$/i.test(f.name) ? "image" : "file"}
+                  size={12}
+                  className="shrink-0"
+                />
+                <span className="truncate">{f.name}</span>
+              </span>
+            ))}
+          </div>
+        )}
+      </div>
+      {steering && (
+        <p className="flex items-center gap-1 self-end text-[11px] text-text-muted">
+          <Icon name="clock" size={12} className="shrink-0" />
+          Steering · read after the current step
+        </p>
       )}
-    </div>
+    </>
   );
 }
 
@@ -1959,7 +2103,7 @@ function TranscriptBlocks({
     <>
       {blocks.map((b) =>
         b.kind === "user" ? (
-          <UserBubble key={b.key} text={b.text} />
+          <UserBubble key={b.key} text={b.text} steering={b.steering} />
         ) : b.kind === "switch" ? (
           <div key={b.key} className="my-1 flex items-center gap-2.5 text-[11px] text-text-muted">
             <span aria-hidden="true" className="h-px flex-1 bg-line-strong" />

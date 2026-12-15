@@ -20,7 +20,12 @@ export interface Worked {
 export type ReplyNote = Extract<LiveItem, { kind: "refused" | "stopped" | "failed" | "notice" }>;
 
 export type Block =
-  | { kind: "user"; key: string; text: string }
+  | {
+      kind: "user";
+      key: string;
+      text: string;
+      /** Sent into a running reply, not read yet (T-110). */ steering?: boolean;
+    }
   | { kind: "switch"; key: string; message: Message }
   | {
       kind: "reply";
@@ -85,7 +90,7 @@ export function groupReplies(messages: readonly Message[], items: readonly LiveI
     switch (it.kind) {
       case "user":
         flush(false);
-        blocks.push({ kind: "user", key: `u${blocks.length}`, text: it.text });
+        blocks.push({ kind: "user", key: `u${blocks.length}`, text: it.text, steering: !!it.steer });
         break;
       case "text": {
         const t = cur();

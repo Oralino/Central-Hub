@@ -285,11 +285,29 @@ pub fn make_interactive(cmd: &mut CliCommand) {
         .position(|a| a == "--settings")
         .or_else(|| cmd.args.iter().position(|a| a == "--output-format"));
     if let Some(at) = before {
+        // The CLI echoes each user line back as it reads it, so a message sent while the
+        // reply runs (T-110) is known to have reached Claude.
+        cmd.args.insert(at, "--replay-user-messages".into());
         cmd.args.insert(at, "stream-json".into());
         cmd.args.insert(at, "--input-format".into());
         let prompt = String::from_utf8_lossy(&cmd.stdin).into_owned();
         cmd.stdin = interactive_input(&prompt);
     }
+}
+
+/// The line that sends the owner's message into a running reply (T-110), for
+/// `Control::send_line`. `priority: "next"` has Claude read it as soon as the running tool
+/// calls finish, in the same turn; if the turn ends first, it starts the next turn. `id` is a
+/// UUID; the CLI echoes it back (`--replay-user-messages`) when Claude reads the message.
+pub fn steer_line(id: &str, text: &str) -> String {
+    serde_json::json!({
+        "type": "user",
+        "uuid": id,
+        "priority": "next",
+        "parent_tool_use_id": null,
+        "message": { "role": "user", "content": text },
+    })
+    .to_string()
 }
 
 /// The line that stops one background task, for `Control::send_line` (T-055). The CLI answers
@@ -456,7 +474,8 @@ fn build(
     let mut args = vec!["-p"];
     args.extend_from_slice(extra);
     if interactive {
-        args.extend(["--input-format", "stream-json"]);
+        // `--replay-user-messages`: see `make_interactive` (T-110).
+        args.extend(["--input-format", "stream-json", "--replay-user-messages"]);
     }
     args.extend([
         // Current models stream their thinking with empty text unless summaries are asked
@@ -604,6 +623,14 @@ impl Parser {
                 }
                 out
             }
+            // A user line echoed back as Claude reads it (`--replay-user-messages`): for a
+            // message sent while the reply runs (T-110), the hub clears its "Steering" tag.
+            // The prompt's own echo carries an id the hub never gave out; the chat ignores it.
+            Some("user") if v["isReplay"] == true => v["uuid"]
+                .as_str()
+                .map(|id| ProviderEvent::SteerRead { id: id.to_string() })
+                .into_iter()
+                .collect(),
             Some("user") => self.subagent_results(&v),
             Some("result") => {
                 // The empty result that answers a resume notice isn't the reply (T-055).
@@ -1406,7 +1433,7 @@ not json at all
         let joined: Vec<_> = cmd.args.iter().map(|a| a.to_string_lossy()).collect();
         assert_eq!(
             joined.join(" "),
-            "-p --resume s1 --input-format stream-json --settings {\"showThinkingSummaries\":true} --output-format stream-json --verbose --include-partial-messages --permission-mode acceptEdits"
+            "-p --resume s1 --input-format stream-json --replay-user-messages --settings {\"showThinkingSummaries\":true} --output-format stream-json --verbose --include-partial-messages --permission-mode acceptEdits"
         );
         let text = String::from_utf8(cmd.stdin).unwrap();
         let lines: Vec<Value> = text
@@ -1430,7 +1457,7 @@ not json at all
         let joined: Vec<_> = new.args.iter().map(|a| a.to_string_lossy()).collect();
         assert_eq!(
             joined.join(" "),
-            "-p --model opus --effort high --input-format stream-json --settings {\"showThinkingSummaries\":true} --output-format stream-json --verbose --include-partial-messages --permission-mode plan"
+            "-p --model opus --effort high --input-format stream-json --replay-user-messages --settings {\"showThinkingSummaries\":true} --output-format stream-json --verbose --include-partial-messages --permission-mode plan"
         );
     }
 
@@ -1516,6 +1543,51 @@ not json at all
     }
 
     /// Shapes recorded from the real CLI (2026-12-12): the `mcp_servers` of `system/init`.
+    #[test]
+    fn a_steer_line_and_its_echo() {
+        let line: Value = serde_json::from_str(&steer_line("u-1", "skip the tests")).unwrap();
+        assert_eq!(line["type"], "user");
+        assert_eq!(line["uuid"], "u-1");
+        assert_eq!(line["priority"], "next");
+        assert_eq!(line["message"]["content"], "skip the tests");
+        let mut p = Parser::default();
+        // Claude reads it: the CLI echoes the line back with the same uuid.
+        assert_eq!(
+            p.line(r#"{"type":"user","isReplay":true,"uuid":"u-1","message":{"role":"user","content":"skip the tests"}}"#),
+            vec![ProviderEvent::SteerRead { id: "u-1".into() }]
+        );
+        // A tool result is not an echo.
+        assert!(
+            !p.line(r#"{"type":"user","uuid":"u-2","message":{"content":[{"type":"tool_result","tool_use_id":"t9"}]},"parent_tool_use_id":null}"#)
+                .iter()
+                .any(|e| matches!(e, ProviderEvent::SteerRead { .. }))
+        );
+    }
+
+    #[test]
+    fn an_interactive_run_echoes_user_lines() {
+        let mut cmd = CliCommand {
+            program: "claude".into(),
+            args: vec!["-p".into(), "--output-format".into(), "stream-json".into()],
+            cwd: ".".into(),
+            stdin: b"hello".to_vec(),
+            env_remove: Vec::new(),
+            env: Vec::new(),
+        };
+        make_interactive(&mut cmd);
+        let args: Vec<String> = cmd
+            .args
+            .iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        let at = args.iter().position(|a| a == "--input-format").unwrap();
+        assert_eq!(args[at + 1], "stream-json");
+        assert!(
+            args.contains(&"--replay-user-messages".to_string()),
+            "{args:?}"
+        );
+    }
+
     const INIT_WITH_MCP: &str = r#"{"type":"system","subtype":"init","model":"claude-haiku-5-5","session_id":"s1","mcp_servers":[{"name":"files","status":"connected","source":"user"},{"name":"badone","status":"failed","source":"dynamic"},{"name":"mail","status":"needs-auth","source":"claudeai"},{"name":"slow","status":"pending","source":"user"}]}"#;
 
     #[test]

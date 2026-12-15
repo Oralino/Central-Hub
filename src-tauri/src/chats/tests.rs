@@ -1212,6 +1212,37 @@ fn claude_transcript_reads_last_assistant_model() {
 }
 
 #[test]
+fn a_synthetic_placeholder_reply_is_not_the_chats_model() {
+    // After a stopped turn Claude Code writes "No response requested." as model
+    // `<synthetic>`; the chat's model stays the last real one (T-111).
+    let h = home();
+    let reply = |model: &str, text: &str| {
+        serde_json::json!({
+            "type": "assistant",
+            "cwd": CWD,
+            "message": { "model": model, "role": "assistant", "content": [{"type": "text", "text": text}] }
+        })
+        .to_string()
+    };
+    let p = session(
+        h.path(),
+        "p",
+        "m2",
+        &[
+            user(CWD, "hi"),
+            reply("claude-haiku-5-5", "hello"),
+            reply("<synthetic>", "No response requested."),
+        ],
+    );
+    let (msgs, _, model) = claude::read_transcript_with_model(&p).unwrap();
+    assert_eq!(model.as_deref(), Some("claude-haiku-5-5"));
+    assert!(
+        msgs.last().unwrap().text.contains("No response requested."),
+        "the placeholder's text still shows"
+    );
+}
+
+#[test]
 fn multi_segment_thread_folds_sidebar_and_stitches_transcript_with_switch_markers() {
     let h = home();
     let data = tempfile::tempdir().unwrap();

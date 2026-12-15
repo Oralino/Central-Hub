@@ -24,7 +24,7 @@ use crate::providers::credentials::{CredentialStore, WindowsCredentialStore};
 use crate::providers::process::{self, CliCommand, Control, Limits, LineParser};
 use crate::providers::{
     ChatTurn, ContextCategory, Effort, PermissionMode, Provider, ProviderEvent, RunningTask,
-    TaskRequest, TurnRole, antigravity, claude_cli, openai,
+    TaskRequest, TurnRole, antigravity, antigravity_acp, claude_cli, codex_app_server, openai,
 };
 
 /// Longest prompt the hub sends (characters); far above anything typed by hand.
@@ -308,7 +308,63 @@ impl ChatRuns {
         replying + waiting
     }
 
-    /// Starts tracking a run's control channel (T-055).
+    /// Sends the owner's message into a reply that is still running (T-110). A Claude Code
+    /// reply takes it as a `priority: "next"` user line on its open input (T-055); an
+    /// Antigravity reply (`agy acp`) as a second `session/prompt`; a Codex reply (`codex
+    /// app-server`) as `turn/steer`. Returns the message's id,
+    /// which the run's `SteerRead` event carries once the agent takes it. Any other run, or
+    /// one whose reply has ended, is refused with `NOT_STEERABLE`; the chat then queues the
+    /// message for the next turn. Called by `steer_chat_run`.
+    pub fn steer(&self, run_id: &str, text: &str) -> Result<String, String> {
+        if text.trim().is_empty() {
+            return Err("Type a message first.".into());
+        }
+        if text.chars().count() > MAX_PROMPT {
+            return Err("This message is too long to send.".into());
+        }
+        // Only while the reply runs: after it ends the CLI closes its input, and a message
+        // then goes out as a normal next turn.
+        if !self
+            .runs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains_key(run_id)
+        {
+            return Err(NOT_STEERABLE.into());
+        }
+        let (tool, chat_id, control) = self
+            .background
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(run_id)
+            .filter(|b| matches!(b.tool, Tool::ClaudeCode | Tool::Antigravity | Tool::Codex))
+            .map(|b| (b.tool, b.chat_id.clone(), Arc::clone(&b.control)))
+            .ok_or(NOT_STEERABLE)?;
+        let id = new_uuid();
+        if tool == Tool::Antigravity {
+            // The session id is known once the run reported it (`Started`).
+            if !crate::providers::antigravity_acp::steer(&chat_id, &id, text, |l| {
+                control.send_line(l)
+            }) {
+                return Err(NOT_STEERABLE.into());
+            }
+        } else if tool == Tool::Codex {
+            // `turn/steer` names the running turn, known once `turn/start` answered.
+            if !crate::providers::codex_app_server::steer(&chat_id, &id, text, |l| {
+                control.send_line(l)
+            }) {
+                return Err(NOT_STEERABLE.into());
+            }
+        } else {
+            control
+                .send_line(&claude_cli::steer_line(&id, text))
+                .map_err(|_| NOT_STEERABLE.to_string())?;
+        }
+        Ok(id)
+    }
+
+    /// Starts tracking a run's control channel (T-055): Claude Code's background tasks and, for
+    /// Claude Code, Antigravity and Codex runs, where `steer` writes (T-110).
     fn track_background(&self, run_id: &str, tool: Tool, chat_id: &str, control: Arc<Control>) {
         self.background
             .lock()
@@ -570,11 +626,23 @@ pub fn plan_run(
                 return Err(APP_CHAT.into());
             }
             let cwd = folder.unwrap_or_else(|| roots.home.clone());
-            let mut parser = antigravity::Parser::default();
+            // `session/resume` takes the default model, so the reply sets the one the
+            // conversation last ran on (T-110).
+            let model = super::agy_conversation_file(roots, &chat.id)
+                .and_then(|p| antigravity_acp::last_model(&p));
+            let mut parser = antigravity_acp::Parser::new(
+                antigravity_acp::Open::Resume {
+                    session_id: chat.id.clone(),
+                },
+                &cwd,
+                model,
+                mode,
+                prompt,
+            );
             // The browser tools reach `agy` through the folder's workspace config for this reply (T-067).
             let browser_guard = crate::browser::agy::guard(&cwd);
             Ok((
-                antigravity::command(exe, &chat.id, cwd, prompt, mode),
+                antigravity_acp::command(exe, cwd, mode),
                 Box::new(move |l: &str| {
                     let _ = &browser_guard;
                     parser.line(l)
@@ -609,13 +677,21 @@ pub fn plan_run(
                         .into(),
                 );
             };
-            // No model or effort on a reply: Codex keeps the ones the chat was saved with, so
-            // the usage is labelled with the last turn's model. The session's running total
-            // is taken off what the resumed run reports.
+            // No model or effort on a reply: Codex keeps the ones the chat was saved with; the
+            // last turn's model labels the reply until the thread reports its own. The
+            // session's running total is taken off what the turn ends with.
             let (model, baseline) = super::codex::resume_state(&session);
-            let cmd = codex_run(roots, store, cwd, prompt, None, None, mode, Some(&chat.id))?;
-            let mut parser = openai::CodexParser::with_model(model).with_baseline(baseline);
-            Ok((cmd, Box::new(move |l: &str| parser.line(l))))
+            let model = Some(model.as_str()).filter(|m| !m.is_empty());
+            codex_run(
+                roots,
+                store,
+                cwd,
+                prompt,
+                model,
+                None,
+                mode,
+                Some((&chat.id, baseline)),
+            )
         }
         other => Err(format!(
             "Continuing {} chats from the hub isn't supported.",
@@ -792,6 +868,11 @@ fn cli_start(
             }
             None if interactive => {
                 process::start_interactive(cmd, parser, Limits::default()).map_err(failed)
+            }
+            // An Antigravity chat runs `agy acp`, a Codex chat `codex app-server` (T-110):
+            // JSON-RPC both ways while it replies, so a message can be steered into it.
+            None if matches!(tool, Tool::Antigravity | Tool::Codex) => {
+                process::start_interactive_plain(cmd, parser, Limits::default()).map_err(failed)
             }
             None => process::start(cmd, parser, Limits::default()).map_err(failed),
         }
@@ -1657,6 +1738,72 @@ fn reply_hub(
 }
 
 /// Reads `agy models` once (about 3 s, it asks Antigravity's servers) and keeps the result.
+/// Splits a full Antigravity model id as a conversation records it (`gemini-4-neon-low`)
+/// into the picker's family id, level and label ("Gemini 4 Neon (Low)", as `agy models`
+/// names it), so a chat shows its model's name (T-112). Without the model list, the level
+/// comes from the id's suffix and the label from the id itself. Uses the model list only once
+/// it is cached, so opening a chat never waits on `agy models`. Called by `load_transcript`.
+pub fn agy_model_named(runs: &ChatRuns, raw: &str) -> (String, Option<Effort>, String) {
+    // Levels as `agy models` writes them ("Low", "XHigh").
+    let level = |e: Effort| match e {
+        Effort::Xhigh => "XHigh".to_string(),
+        _ => {
+            let mut w = e.word().to_string();
+            if let Some(first) = w.get_mut(0..1) {
+                first.make_ascii_uppercase();
+            }
+            w
+        }
+    };
+    // Only a list already read: opening a chat never waits on `agy models` (the picker reads it).
+    let cached = runs
+        .agy_models
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    if let Some(families) = cached {
+        for f in &families {
+            if f.id == raw {
+                return (f.id.clone(), None, f.label.clone());
+            }
+            if let Some(&e) = f
+                .efforts
+                .iter()
+                .find(|e| f.model_id(Some(**e)).as_deref() == Some(raw))
+            {
+                return (f.id.clone(), Some(e), format!("{} ({})", f.label, level(e)));
+            }
+        }
+    }
+    // Not in the list (or the list couldn't be read): name it from the id.
+    let (family, effort) = Effort::ALL
+        .iter()
+        .find_map(|e| {
+            raw.strip_suffix(&format!("-{}", e.word()))
+                .map(|f| (f, Some(*e)))
+        })
+        .unwrap_or((raw, None));
+    // Words are capitalized; a version split by dashes joins with dots ("sonnet-4-6" is "Sonnet 4.6").
+    let mut name = String::new();
+    let mut prev_digit = false;
+    for w in family.split('-').filter(|w| !w.is_empty()) {
+        let digit = w.len() <= 2 && w.bytes().all(|b| b.is_ascii_digit());
+        if !name.is_empty() {
+            name.push(if digit && prev_digit { '.' } else { ' ' });
+        }
+        let mut c = w.chars();
+        if let Some(f) = c.next() {
+            name.extend(f.to_uppercase().chain(c));
+        }
+        // Only short parts are a version ("4-6"); a date ("20250514") stands apart.
+        prev_digit = digit && w.len() <= 2;
+    }
+    if let Some(e) = effort {
+        name = format!("{name} ({})", level(e));
+    }
+    (family.to_string(), effort, name)
+}
+
 fn agy_models(roots: &Roots, runs: &ChatRuns) -> Result<Vec<ModelFamily>, String> {
     if let Some(m) = runs
         .agy_models
@@ -1897,11 +2044,12 @@ pub fn local_sources(statuses: &[crate::providers::ProviderStatus]) -> Vec<Local
     ]
 }
 
-/// A Codex chat run (new, or a reply with `resume`): the program (through `node` when the npm
-/// shim can be bypassed), the owner's sign-in, and Codex's own history so the chat can be
-/// listed and continued (T-108). Signs in with the owner's Codex login when there is one,
-/// else with the saved OpenAI API key, set only in this run's environment. Called by
-/// `plan_run` and `plan_new_codex`.
+/// A Codex chat run over `codex app-server` (T-110): the program (through `node` when the npm
+/// shim can be bypassed), the owner's sign-in, and the parser that opens or resumes the thread
+/// and runs one turn. The thread is saved to Codex's own history, so the chat is listed and
+/// continued as in T-108. Signs in with the owner's Codex login when there is one, else with
+/// the saved OpenAI API key, set only in this run's environment. Called by `plan_run`,
+/// `plan_new_codex` and `build_resume_switch_cmd`.
 #[allow(clippy::too_many_arguments)]
 fn codex_run(
     roots: &Roots,
@@ -1911,27 +2059,45 @@ fn codex_run(
     model: Option<&str>,
     effort: Option<Effort>,
     mode: PermissionMode,
-    resume: Option<&str>,
-) -> Result<CliCommand, String> {
+    resume: Option<(&str, (u64, u64, u64))>,
+) -> Result<(CliCommand, LineParser), String> {
+    // The id goes to Codex as the thread to resume: only a plain id.
+    if resume.is_some_and(|(id, _)| !valid_id(id)) {
+        return Err("This chat's id isn't one the hub can continue.".into());
+    }
     let codex = openai::find_codex_program()
         .ok_or("The Codex CLI isn't installed where the hub can find it (codex on PATH).")?;
-    let mut cmd =
-        openai::codex_chat_command(codex.program, cwd, prompt, model, effort, mode, resume)?;
-    // `node codex.js` when the npm shim was bypassed.
-    cmd.args.splice(0..0, codex.prefix);
-    if !openai::codex_logged_in(&roots.codex_dir()) {
+    let model = model
+        .map(str::trim)
+        .filter(|m| !m.is_empty())
+        .map(str::to_string);
+    let (open, baseline) = match resume {
+        Some((id, baseline)) => (
+            codex_app_server::Open::Resume {
+                thread_id: id.to_string(),
+            },
+            baseline,
+        ),
+        None => (codex_app_server::Open::New, (0, 0, 0)),
+    };
+    let mut parser =
+        codex_app_server::Parser::new(open, &cwd, model, effort, mode, baseline, prompt);
+    // app-server ignores `CODEX_API_KEY`: an owner not signed in to Codex is logged in with
+    // the saved key over stdin, kept in memory only (see `codex_app_server`).
+    let key_login = !openai::codex_logged_in(&roots.codex_dir());
+    if key_login {
         let key = crate::providers::credentials::load_provider_key(store, "openai")?.ok_or(
             "Codex isn't signed in. Run `codex login`, or add an OpenAI API key in Settings > Providers.",
         )?;
-        cmd.env
-            .push(("CODEX_API_KEY".into(), key.expose().to_string()));
+        parser = parser.with_api_key(key);
     }
-    Ok(cmd)
+    let cmd = codex_app_server::command(codex, cwd, key_login);
+    Ok((cmd, Box::new(move |l: &str| parser.line(l))))
 }
 
 /// Builds a new Codex chat (T-108). The model must be one `codex debug models` lists now and
 /// the level one that model offers, so nothing from the UI can be read as a flag. The chat's
-/// id arrives with the run's `thread.started` line.
+/// id arrives with the run's `Started` event, when `thread/start` answers (T-110).
 #[allow(clippy::too_many_arguments)]
 pub fn plan_new_codex(
     roots: &Roots,
@@ -1951,9 +2117,7 @@ pub fn plan_new_codex(
     if effort.is_some_and(|e| !family.efforts.contains(&e)) {
         return Err("Pick a thinking level this model offers.".into());
     }
-    let cmd = codex_run(roots, store, cwd, prompt, Some(model), effort, mode, None)?;
-    let mut parser = openai::CodexParser::with_model(model);
-    Ok((cmd, Box::new(move |l: &str| parser.line(l))))
+    codex_run(roots, store, cwd, prompt, Some(model), effort, mode, None)
 }
 
 /// Reads Codex's model list (`codex debug models`, about 0.3 s, no quota) and keeps it for ten
@@ -2024,11 +2188,17 @@ pub fn plan_new(
             let id = family
                 .model_id(effort)
                 .ok_or("Pick a thinking level this model offers.")?;
-            let mut parser = antigravity::Parser::default();
+            let mut parser = antigravity_acp::Parser::new(
+                antigravity_acp::Open::New,
+                &cwd,
+                Some(id),
+                mode,
+                prompt,
+            );
             // The browser tools reach `agy` through the folder's workspace config for this reply (T-067).
             let browser_guard = crate::browser::agy::guard(&cwd);
             Ok((
-                antigravity::new_command(roots.agy_exe(), &id, cwd, prompt, mode),
+                antigravity_acp::command(roots.agy_exe(), cwd, mode),
                 Box::new(move |l: &str| {
                     let _ = &browser_guard;
                     parser.line(l)
@@ -2280,6 +2450,49 @@ fn start_plain_chat(
             history: Vec::new(),
         }))
     })
+}
+
+/// Why a message can't go into a running reply (T-110): the composer queues it instead.
+pub const NOT_STEERABLE: &str = "This reply can't take a message while it runs.";
+
+/// A random version-4 UUID for a steered message's id (T-110): Claude Code echoes it back
+/// when it reads the message. Not for anything secret. Called by `ChatRuns::steer`.
+fn new_uuid() -> String {
+    use std::hash::{BuildHasher, Hasher};
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or_default();
+    let mut bytes = [0u8; 16];
+    for (i, chunk) in bytes.chunks_mut(8).enumerate() {
+        // Each RandomState is seeded from the OS, so two halves never repeat.
+        let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+        h.write_u128(nanos);
+        h.write_usize(i);
+        chunk.copy_from_slice(&h.finish().to_le_bytes());
+    }
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    format!(
+        "{}-{}-{}-{}-{}",
+        &hex[0..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..32]
+    )
+}
+
+/// Sends the owner's message into a running reply (T-110); see `ChatRuns::steer`. Returns
+/// the message's id, or `NOT_STEERABLE` when the chat should queue it instead.
+#[tauri::command(async)]
+pub fn steer_chat_run(
+    runs: State<'_, ChatRuns>,
+    run_id: String,
+    text: String,
+) -> Result<String, String> {
+    runs.steer(&run_id, &text)
 }
 
 /// Stops a run and everything it started. A run that already ended is not an error.
@@ -3622,11 +3835,29 @@ fn build_resume_switch_cmd(
                 );
             }
             let cwd = folder_buf.unwrap_or_else(|| chats.roots.home.clone());
-            let mut parser = antigravity::Parser::default();
+            // The segment's model and level, else the one the conversation last ran on:
+            // `session/resume` alone would take the default model (T-110).
+            let picked = agy_models(&chats.roots, &app.state::<ChatRuns>())
+                .ok()
+                .and_then(|m| m.into_iter().find(|f| f.id == model))
+                .and_then(|f| f.model_id(effort));
+            let model_id = picked.or_else(|| {
+                super::agy_conversation_file(&chats.roots, session_id)
+                    .and_then(|p| antigravity_acp::last_model(&p))
+            });
+            let mut parser = antigravity_acp::Parser::new(
+                antigravity_acp::Open::Resume {
+                    session_id: session_id.to_string(),
+                },
+                &cwd,
+                model_id,
+                mode,
+                prompt,
+            );
             // The browser tools reach `agy` through the folder's workspace config for this reply (T-067).
             let browser_guard = crate::browser::agy::guard(&cwd);
             Ok((
-                antigravity::command(exe, session_id, cwd, prompt, mode),
+                antigravity_acp::command(exe, cwd, mode),
                 Box::new(move |l: &str| {
                     let _ = &browser_guard;
                     parser.line(l)
@@ -3652,7 +3883,15 @@ fn build_resume_switch_cmd(
             if !valid_model(model) {
                 return Err("Pick a Codex model from the list.".into());
             }
-            let cmd = codex_run(
+            // The thread's running total so far is taken off what the turn ends with. Without
+            // the file there is no total, and Codex couldn't resume it.
+            let baseline =
+                super::codex::find_file(&super::codex_sessions(&chats.roots), session_id)
+                    .map(|p| super::codex::resume_state(&p).1)
+                    .ok_or(
+                        "This Codex chat's saved history can't be found, so it can't be continued.",
+                    )?;
+            let (cmd, parser) = codex_run(
                 &chats.roots,
                 &WindowsCredentialStore,
                 cwd,
@@ -3660,22 +3899,9 @@ fn build_resume_switch_cmd(
                 Some(model),
                 effort,
                 mode,
-                Some(session_id),
+                Some((session_id, baseline)),
             )?;
-            // The resumed run reports the whole session's tokens; its running total so far
-            // is taken off. Without the file there is no total, and Codex couldn't resume it.
-            let baseline =
-                super::codex::find_file(&super::codex_sessions(&chats.roots), session_id)
-                    .map(|p| super::codex::resume_state(&p).1)
-                    .ok_or(
-                        "This Codex chat's saved history can't be found, so it can't be continued.",
-                    )?;
-            let mut parser = openai::CodexParser::with_model(model).with_baseline(baseline);
-            Ok((
-                cmd,
-                Box::new(move |l: &str| parser.line(l)),
-                BackendUpdate::Keep,
-            ))
+            Ok((cmd, parser, BackendUpdate::Keep))
         }
         _ => Err("Resuming this tool isn't supported.".into()),
     }
@@ -3834,6 +4060,83 @@ mod tests {
     }
 
     #[test]
+    fn an_antigravity_model_is_named_as_in_the_picker() {
+        let runs = ChatRuns::default();
+        // No list read yet: the name comes from the id.
+        assert_eq!(
+            agy_model_named(&runs, "gemini-4-neon-low"),
+            (
+                "gemini-4-neon".to_string(),
+                Some(Effort::Low),
+                "Gemini 4 Neon (Low)".to_string()
+            )
+        );
+        assert_eq!(
+            agy_model_named(&runs, "claude-opus-5-5-xhigh").1,
+            Some(Effort::Xhigh)
+        );
+        assert_eq!(
+            agy_model_named(&runs, "gemini-pro-orchestrator"),
+            (
+                "gemini-pro-orchestrator".to_string(),
+                None,
+                "Gemini Pro Orchestrator".to_string()
+            )
+        );
+        assert_eq!(
+            agy_model_named(&runs, "claude-sonnet-4-6").2,
+            "Claude Sonnet 4.6"
+        );
+        assert_eq!(
+            agy_model_named(&runs, "gemini-4-neon-xhigh").2,
+            "Gemini 4 Neon (XHigh)",
+            "as agy writes it"
+        );
+        assert_eq!(
+            agy_model_named(&runs, "claude-sonnet-4-20250514").2,
+            "Claude Sonnet 4 20250514",
+            "a date isn't a version"
+        );
+        assert_eq!(
+            agy_model_named(&runs, "claude-opus-5-5-high").2,
+            "Claude Opus 5.5 (High)"
+        );
+        // With the list, its own labels win.
+        *runs.agy_models.lock().unwrap() = Some(vec![
+            ModelFamily {
+                id: "gemini-4-neon".into(),
+                label: "Gemini 4 Neon".into(),
+                efforts: vec![Effort::Low, Effort::High],
+            },
+            ModelFamily {
+                id: "gemini-pro-orchestrator".into(),
+                label: "Orchestrator (Carbon)".into(),
+                efforts: Vec::new(),
+            },
+        ]);
+        assert_eq!(
+            agy_model_named(&runs, "gemini-4-neon-high"),
+            (
+                "gemini-4-neon".to_string(),
+                Some(Effort::High),
+                "Gemini 4 Neon (High)".to_string()
+            )
+        );
+        assert_eq!(
+            agy_model_named(&runs, "gemini-pro-orchestrator").2,
+            "Orchestrator (Carbon)"
+        );
+        assert_eq!(
+            agy_model_named(&runs, "gemini-4-neon"),
+            (
+                "gemini-4-neon".to_string(),
+                None,
+                "Gemini 4 Neon".to_string()
+            )
+        );
+    }
+
+    #[test]
     fn new_chats_check_folder_and_model() {
         let home = tempfile::tempdir().unwrap();
         let roots = Roots::new(home.path().to_path_buf());
@@ -3902,7 +4205,8 @@ mod tests {
             Some(&dir),
         )
         .unwrap();
-        assert_eq!(a.args[0], "--model=gemini-4-neon-high");
+        // `agy acp` (T-110): the model goes in as `session/set_model` (antigravity_acp tests).
+        assert_eq!(a.args, vec!["acp"]);
         let a_no_folder =
             plan(Tool::Antigravity, "gemini-4-neon", Some(Effort::Low), None).unwrap();
         assert_eq!(a_no_folder.cwd, home.path());
@@ -4412,6 +4716,60 @@ mod tests {
         let (runs, run_id) = (Arc::clone(runs), run_id.to_string());
         control.set_kill(Box::new(move || runs.untrack_background(&run_id)));
         (control, child)
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn only_a_running_claude_code_reply_takes_a_steer() {
+        let runs = Arc::new(ChatRuns::default());
+        let (control, mut child) = live_control(&runs, "run-1");
+        runs.track_background("run-1", Tool::ClaudeCode, "chat-a", control);
+        // The process is up but its reply has ended (no entry in `runs`): refused.
+        assert_eq!(
+            runs.steer("run-1", "skip the tests").unwrap_err(),
+            NOT_STEERABLE
+        );
+        let mark_replying = |id: &str, tool: Tool| {
+            runs.runs.lock().unwrap().insert(
+                id.to_string(),
+                Run {
+                    tool,
+                    chat_id: "chat-a".into(),
+                    ollama_model: None,
+                    cancel: None,
+                    cancel_requested: false,
+                },
+            );
+        };
+        mark_replying("run-1", Tool::ClaudeCode);
+        let id = runs.steer("run-1", "skip the tests").unwrap();
+        assert_eq!(id.len(), 36);
+        assert_eq!(&id[14..15], "4", "a version-4 UUID: {id}");
+        assert_ne!(
+            runs.steer("run-1", "again").unwrap(),
+            id,
+            "every message gets its own id"
+        );
+        assert!(
+            runs.steer("run-1", "   ")
+                .unwrap_err()
+                .contains("Type a message")
+        );
+        assert!(
+            runs.steer("run-1", &"x".repeat(MAX_PROMPT + 1))
+                .unwrap_err()
+                .contains("too long")
+        );
+        // A run that isn't Claude Code, or isn't known, can't take one.
+        mark_replying("run-2", Tool::Hub);
+        assert_eq!(runs.steer("run-2", "hi").unwrap_err(), NOT_STEERABLE);
+        assert_eq!(runs.steer("run-9", "hi").unwrap_err(), NOT_STEERABLE);
+        // Once the input is closed, the message is refused rather than lost.
+        runs.background.lock().unwrap()["run-1"]
+            .control
+            .close_stdin();
+        assert_eq!(runs.steer("run-1", "late").unwrap_err(), NOT_STEERABLE);
+        let _ = child.kill();
     }
 
     #[cfg(windows)]

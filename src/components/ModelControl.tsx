@@ -141,12 +141,20 @@ export function ModelControl(props: ModelControlProps) {
   const baseLabel = triggerLabel ?? (family ? family.label : catalog ? "Pick a model" : "Models…");
   // The label is the model, then what qualifies it (a local source, or the effort). The chat box's
   // bottom row (composer/fitRow.ts) drops the second part first, then shows only an icon.
-  const main = source ? baseLabel.replace(/ via .*$/, "") : baseLabel;
   const qualifier = source
     ? source.label.replace("FreeLLMAPI", "FreeLLM")
     : family && family.efforts.length > 0 && effort
       ? EFFORT_LABEL[effort]
       : null;
+  // A label that already names the level the qualifier adds ("Gemini 4 Neon (Medium)", T-112) drops it; agy
+  // writes some levels its own way ("XHigh" for "Extra high"), so they compare without case or spaces.
+  const flat = (t: string) => t.toLowerCase().replace(/\s+/g, "");
+  const levelInLabel = !source && qualifier && effort ? / \(([^)]+)\)$/.exec(baseLabel) : null;
+  const named =
+    levelInLabel && [flat(qualifier ?? ""), effort ?? ""].includes(flat(levelInLabel[1]))
+      ? baseLabel.slice(0, levelInLabel.index)
+      : baseLabel;
+  const main = source ? baseLabel.replace(/ via .*$/, "") : named;
   const label = qualifier ? `${main} · ${qualifier}` : main;
 
   /** Opens a group (closing the one that was open), or closes it when it is the open one. */

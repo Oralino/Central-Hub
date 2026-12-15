@@ -277,6 +277,9 @@ export type ProviderEvent =
   | { kind: "mcp_servers"; servers: McpServerStatus[] }
   // What fills the context window; arrives after "done" (T-074).
   | { kind: "context_usage"; categories: ContextCategory[] }
+  // A message sent while the reply ran reached the model; `id` is what steerChatRun returned.
+  // May arrive after "done", when the message starts the CLI's next turn (T-110).
+  | { kind: "steer_read"; id: string }
   | { kind: "done"; response: string }
   | { kind: "failed"; error: string }
   | { kind: "cancelled" };
@@ -366,6 +369,14 @@ export const pickFolder = async () => {
 
 /** Stops a run and everything it started. */
 export const cancelChatRun = (runId: string) => invoke<void>("cancel_chat_run", { runId });
+
+/** The backend's refusal text when a running reply can't take a message; the composer then queues it (T-110). */
+export const NOT_STEERABLE = "This reply can't take a message while it runs.";
+
+/** Sends a message into a running reply (T-110). Resolves to the message's id, which a later
+ * "steer_read" event carries once the model reads it; rejects with NOT_STEERABLE when the
+ * run can't take one (not Claude Code, or its reply just ended), so the caller queues it. */
+export const steerChatRun = (runId: string, text: string) => invoke<string>("steer_chat_run", { runId, text });
 
 /** Where a chat runs (T-083). Mirrors src-tauri/src/chats/workspace_info.rs. */
 export interface ChatEnvironment {
