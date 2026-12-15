@@ -377,6 +377,7 @@ pub fn run() {
             system::list_system_fonts,
             system::model_memory_need,
             system::ollama_loaded,
+            system::ollama_loaded_models,
             system::ollama_set_loaded,
             system::unload_other_local_models,
             providers::strata_runtime::strata_models,

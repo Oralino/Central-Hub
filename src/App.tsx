@@ -589,6 +589,10 @@ export default function App() {
                     jobs={jobs}
                     team={rosters?.[0]}
                     onOpenJob={openJob}
+                    onOpenChat={(c) => {
+                      setChat(c);
+                      setView("chat");
+                    }}
                     onEditTeam={() => setView("roster")}
                   />
                 )}

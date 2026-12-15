@@ -735,6 +735,24 @@ export function useRunningChatKeys(): ReadonlySet<string> {
   return useSyncExternalStore(subscribe, runningKeys);
 }
 
+/** Keys of the chats with work going on (T-123): a reply running, or background tasks it left. */
+const activeSnapshot = { keys: new Set<string>() };
+const isActive = (c: LiveChat) => !!c.run || (c.backgroundTasks?.length ?? 0) > 0;
+function activeKeys(): ReadonlySet<string> {
+  const same =
+    [...chats].every(([k, c]) => !isActive(c) || activeSnapshot.keys.has(k)) &&
+    [...activeSnapshot.keys].every((k) => {
+      const c = chats.get(k);
+      return !!c && isActive(c);
+    });
+  if (!same) activeSnapshot.keys = new Set([...chats].filter(([, c]) => isActive(c)).map(([k]) => k));
+  return activeSnapshot.keys;
+}
+
+export function useActiveChatKeys(): ReadonlySet<string> {
+  return useSyncExternalStore(subscribe, activeKeys);
+}
+
 const MODE_KEY = "hub.chatPermission";
 
 /** The owner's last permission choice for a chat; "acceptEdits" by default. */
