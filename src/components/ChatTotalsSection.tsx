@@ -92,7 +92,7 @@ const ChatTotalsRow = memo(function ChatTotalsRow({
       alive = false;
       clearTimeout(timer);
     };
-  }, [waitingForNew, chat.tool, chat.id, tick, running, poll]);
+  }, [waitingForNew, chat.tool, chat.id, chat.isNew, tick, running, poll]);
   const ramNow = useRamNow();
   const ram = running ? chatRam(ramNow, runId) : undefined;
   const peakMb = ram?.peakMb ?? lastPeakMb;
