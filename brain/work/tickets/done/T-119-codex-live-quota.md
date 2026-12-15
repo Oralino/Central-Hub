@@ -1,8 +1,8 @@
 # T-119: Codex quota card lags behind the Codex app
 
 - **Type:** bug
-- **Status:** in progress
-- **Opened:** 2026-12-15
+- **Status:** done
+- **Opened:** 2026-12-15 · **Closed:** 2026-12-15
 - **GitHub Issue:** -
 
 ## Summary
@@ -18,7 +18,7 @@ T-114 reads Codex's quota only from session files and `account/rateLimits/update
 ## Changes
 - `src-tauri/src/usage/quota.rs`, `model.rs`, `tests.rs`
 - `src/usage/api.ts` (`longWindowName`), `UsageView.tsx`, `src/components/UsageDialButton.tsx`, `src/home/HomeSidePanel.tsx`, `src/chats/quotaHelper.ts`
-- Branch `fix/T-119-codex-live-quota` (no PR yet).
+- Branch `fix/T-119-codex-live-quota`; commit `476c59c` fix: read Codex quota live and label the free plan's 30-day window monthly (T-119). Shipped in one PR with T-120.
 
 ## Verification
 - Dev app (`dev:debug`): `get_provider_quotas` returned 89% with `longWindow: "monthly"`, matching the Codex app; a repeat call came from the cache. Usage tab tile and Codex card show "Monthly window".

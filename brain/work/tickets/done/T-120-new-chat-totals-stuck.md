@@ -1,8 +1,8 @@
 # T-120: "This chat" totals stay empty after a new chat's first reply
 
 - **Type:** bug
-- **Status:** in progress
-- **Opened:** 2026-12-15
+- **Status:** done
+- **Opened:** 2026-12-15 · **Closed:** 2026-12-15
 - **GitHub Issue:** -
 
 ## Summary
@@ -16,7 +16,7 @@ A chat is "waiting for its first reply" only while `chat.isNew && tick === 0` (`
 
 ## Changes
 - `src/components/ChatTotalsSection.tsx`
-- Branch `fix/T-119-codex-live-quota` (no PR yet; owner asked to keep fixing on it).
+- Branch `fix/T-119-codex-live-quota`; commit `42a3d19` fix: load a new chat's totals once its first reply ends (T-120). Shipped in one PR with T-119.
 
 ## Verification
 - Dev app (`dev:debug`): before the fix a new Claude Code (Haiku) chat kept "Totals show after the first reply" after the reply; after the fix the row showed "47.2k tok · 1 turn · on plan" without switching chats. Re-run after adding the retry: same result.

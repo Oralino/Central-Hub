@@ -3,6 +3,8 @@
 Closed tickets and releases, newest first. Open work: [TASKS.md](TASKS.md).
 
 
+- 2026-12-15: [T-120 "This chat" totals stay empty after a new chat's first reply](tickets/done/T-120-new-chat-totals-stuck.md)
+- 2026-12-15: [T-119 Codex quota card lags behind the Codex app](tickets/done/T-119-codex-live-quota.md)
 - 2026-12-15: [T-118 Delete Antigravity and Codex chats](tickets/done/T-118-delete-antigravity-codex-chats.md)
 - 2026-12-14: [T-106 Collapsible sections in the Extensions tab](tickets/done/T-106-collapsible-extension-sections.md), PR #100
 - 2026-12-14: [T-105 Stop the dev app without killing the release app](tickets/done/T-105-dev-app-stop.md), PR #99
