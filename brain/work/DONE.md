@@ -2,6 +2,8 @@
 
 Closed tickets and releases, newest first. Open work: [TASKS.md](TASKS.md).
 
+
+- 2026-12-15: [T-118 Delete Antigravity and Codex chats](tickets/done/T-118-delete-antigravity-codex-chats.md)
 - 2026-12-14: [T-106 Collapsible sections in the Extensions tab](tickets/done/T-106-collapsible-extension-sections.md), PR #100
 - 2026-12-14: [T-105 Stop the dev app without killing the release app](tickets/done/T-105-dev-app-stop.md), PR #99
 - 2026-12-14: [T-103 Extensions tab redesign: cards, type tabs and a details drawer](tickets/done/T-103-extensions-redesign.md), PR #97

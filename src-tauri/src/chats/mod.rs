@@ -430,31 +430,39 @@ impl ChatsState {
             .summary(tool, id)
             .map(|s| s.title)
             .unwrap_or_else(|| id.to_string());
-        if !matches!(tool, Tool::Hub | Tool::ClaudeCode) {
+        if !matches!(
+            tool,
+            Tool::Hub | Tool::ClaudeCode | Tool::Antigravity | Tool::Codex
+        ) {
             return Ok(DeletePreview {
                 title,
                 tool,
                 can_delete: false,
                 files: Vec::new(),
                 archived_segments: 0,
-                reason: Some(
-                    "Antigravity and Codex chats can only be archived from Central Hub.".into(),
-                ),
+                reason: Some("This kind of chat can only be archived from Central Hub.".into()),
             });
         }
         let segments = self.threads.thread_segments(tool, id);
         let mut files = Vec::new();
         let mut archived_segments = 0usize;
         for (seg_tool, seg_id) in segments {
-            let path = match seg_tool {
-                Tool::Hub => self.hub.file_path(&seg_id),
-                Tool::ClaudeCode => self.claude_path(&seg_id),
-                Tool::Antigravity | Tool::Codex | Tool::ClaudeAi => {
+            let paths: Vec<std::path::PathBuf> = match seg_tool {
+                Tool::Hub => self.hub.file_path(&seg_id).into_iter().collect(),
+                Tool::ClaudeCode => self.claude_path(&seg_id).into_iter().collect(),
+                Tool::Antigravity => agy_conversation_files(&self.roots, &seg_id)
+                    .into_iter()
+                    .map(|(p, _)| p)
+                    .collect(),
+                Tool::Codex => codex::find_file(&codex_sessions(&self.roots), &seg_id)
+                    .into_iter()
+                    .collect(),
+                Tool::ClaudeAi => {
                     archived_segments += 1;
-                    None
+                    Vec::new()
                 }
             };
-            if let Some(p) = path {
+            for p in paths {
                 let s = p.to_string_lossy().into_owned();
                 if !files.contains(&s) {
                     files.push(s);
@@ -471,20 +479,24 @@ impl ChatsState {
         })
     }
 
-    /// Permanently deletes Hub/Claude Code session files for `(tool, id)` (and its thread segments),
-    /// while archiving any non-deletable segments in a mixed thread and clearing thread/archive state.
+    /// Permanently deletes the session files (Hub, Claude Code, Antigravity, Codex) for `(tool, id)`
+    /// and its thread segments, archiving any non-deletable segments and clearing thread/archive state.
     pub fn delete_chat(&self, tool: Tool, id: &str) -> Result<(), String> {
         if !runs::valid_id(id) {
             return Err("This chat's id isn't valid.".into());
         }
-        if !matches!(tool, Tool::Hub | Tool::ClaudeCode) {
-            return Err("Only Hub and Claude Code chats can be permanently deleted.".into());
+        if !matches!(
+            tool,
+            Tool::Hub | Tool::ClaudeCode | Tool::Antigravity | Tool::Codex
+        ) {
+            return Err("This kind of chat can't be permanently deleted.".into());
         }
         if self.archives.is_read_only() || self.threads.is_read_only() {
             return Err("Saved chat metadata is read-only right now. Restart the app before deleting chats.".into());
         }
         let segments = self.threads.thread_segments(tool, id);
         let mut archive_cleanup = Vec::new();
+        let mut first_error: Option<String> = None;
         let mut seen = HashSet::new();
         for (seg_tool, seg_id) in &segments {
             if !seen.insert((*seg_tool, seg_id.clone())) {
@@ -508,12 +520,35 @@ impl ChatsState {
                     let _ = self.backends.remove(seg_id);
                     archive_cleanup.push(archives::archive_key(Tool::ClaudeCode, seg_id));
                 }
-                Tool::Antigravity | Tool::Codex | Tool::ClaudeAi => {
-                    // External tools whose files aren't deleted get hidden in Hub if part of a mixed thread.
+                Tool::Antigravity => {
+                    // Keep going after a locked file so the rest is removed; a retry then
+                    // finds the leftovers (a missing file counts as deleted).
+                    for (path, root) in agy_conversation_files(&self.roots, seg_id) {
+                        if let Err(e) = delete_chat_file(&path, &root, &["db", "db-wal", "db-shm"])
+                        {
+                            first_error.get_or_insert(e);
+                        }
+                    }
+                    archive_cleanup.push(archives::archive_key(Tool::Antigravity, seg_id));
+                }
+                Tool::Codex => {
+                    let sessions = codex_sessions(&self.roots);
+                    if let Some(path) = codex::find_file(&sessions, seg_id) {
+                        delete_chat_file(&path, &sessions, &["jsonl"])?;
+                    }
+                    archive_cleanup.push(archives::archive_key(Tool::Codex, seg_id));
+                }
+                Tool::ClaudeAi => {
+                    // Claude.ai chats aren't ours to delete; hide them if part of a mixed thread.
                     let key = archives::archive_key(*seg_tool, seg_id);
                     let _ = self.archives.archive(&[key]);
                 }
             }
+        }
+        if let Some(e) = first_error {
+            return Err(format!(
+                "Some of this chat's files could not be deleted; close the tool and try again. {e}"
+            ));
         }
         self.archives.unarchive(&archive_cleanup)?;
         self.threads.remove_thread_for(tool, id)?;
@@ -879,6 +914,74 @@ fn agy_conversation_file(roots: &Roots, id: &str) -> Option<std::path::PathBuf> 
     ]
     .into_iter()
     .find(|p| p.is_file())
+}
+
+/// Every on-disk file of one Antigravity chat as `(file, folder it must sit in)`: the CLI's and
+/// the app's `.db`, with any SQLite `-wal`/`-shm` files listed before their `.db` so a failed
+/// delete never strands a wal. The folder comes from `roots`, not from the file. Called by
+/// `preview_delete` and `delete_chat`; empty for a bad id.
+fn agy_conversation_files(
+    roots: &Roots,
+    id: &str,
+) -> Vec<(std::path::PathBuf, std::path::PathBuf)> {
+    if !runs::valid_id(id) {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for db in [
+        roots.agy_cli_conversation(id),
+        roots.agy_app_conversation(id),
+    ] {
+        let Some(root) = db.parent().map(|p| p.to_path_buf()) else {
+            continue;
+        };
+        for suffix in ["-wal", "-shm"] {
+            let mut side = db.clone().into_os_string();
+            side.push(suffix);
+            let side = std::path::PathBuf::from(side);
+            if std::fs::symlink_metadata(&side).is_ok() {
+                out.push((side, root.clone()));
+            }
+        }
+        if db.is_file() {
+            out.push((db, root));
+        }
+    }
+    out
+}
+
+/// Deletes one chat file owned by another tool (Antigravity `.db`, Codex `.jsonl`). Refuses a
+/// symlink, a wrong extension, or anything that resolves outside `root` (same checks as
+/// `claude::delete_session_file`). A file that is already gone counts as deleted.
+fn delete_chat_file(
+    path: &std::path::Path,
+    root: &std::path::Path,
+    exts: &[&str],
+) -> Result<(), String> {
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
+        return Ok(());
+    };
+    if meta.file_type().is_symlink() {
+        return Err("Refused: chat file is a symlink.".into());
+    }
+    if std::fs::symlink_metadata(root).is_ok_and(|m| m.file_type().is_symlink()) {
+        return Err("Refused: chat folder is a symlink.".into());
+    }
+    let canon_root =
+        std::fs::canonicalize(root).map_err(|e| format!("The chat folder is missing ({e})."))?;
+    let canon_file = std::fs::canonicalize(path)
+        .map_err(|e| format!("Couldn't resolve this chat's file ({e})."))?;
+    if !canon_file.starts_with(&canon_root)
+        || canon_file
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_none_or(|e| !exts.contains(&e))
+    {
+        return Err("Refused: not a chat file inside its tool's folder.".into());
+    }
+    std::fs::remove_file(&canon_file).map_err(|e| {
+        format!("Couldn't delete this chat's file (is the tool still using it?): {e}.")
+    })
 }
 
 /// Copies an Antigravity app chat into the `agy` CLI's conversations folder so the hub can
