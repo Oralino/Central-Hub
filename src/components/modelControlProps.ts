@@ -70,9 +70,12 @@ export function buildModelControlProps(a: {
   const currentTarget = { tool: chat.tool, model: a.activeModel, source: a.activeSource };
   const family =
     newChat.catalog && !a.activeSource
-      ? ((chat.tool === "antigravity" ? newChat.catalog.antigravity : newChat.catalog.claude).find((f) =>
-          sameModelId(f.id, a.activeModel),
-        ) ?? null)
+      ? ((chat.tool === "antigravity"
+          ? newChat.catalog.antigravity
+          : chat.tool === "codex"
+            ? newChat.catalog.codex
+            : newChat.catalog.claude
+        ).find((f) => sameModelId(f.id, a.activeModel)) ?? null)
       : null;
   const activeEngine: Engine | null = a.activeSource ? (chat.tool === "hub" ? "plain" : "claudeCode") : null;
   return {
@@ -85,7 +88,7 @@ export function buildModelControlProps(a: {
     effort: pendingSwitch ? pendingSwitch.effort : (a.transcript?.effort ?? null),
     onEffort: (e) => {
       if (pendingSwitch) setPendingSwitch({ ...pendingSwitch, effort: e });
-      else if (family && (chat.tool === "claudeCode" || chat.tool === "antigravity")) {
+      else if (family && (chat.tool === "claudeCode" || chat.tool === "antigravity" || chat.tool === "codex")) {
         setPendingSwitch({ tool: chat.tool, model: family.id, effort: e, source: null, engine: null });
       }
     },

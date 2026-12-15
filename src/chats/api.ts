@@ -306,6 +306,10 @@ export interface ModelCatalog {
   antigravity: ModelFamily[];
   /** Why the Antigravity list is empty */
   antigravityError: string | null;
+  /** Codex's models, from `codex debug models` (T-108); empty when it isn't installed */
+  codex: ModelFamily[];
+  /** Why the Codex list is empty */
+  codexError: string | null;
   /** Local · API sources (T-033): Ollama, Strata, FreeLLMAPI, Anthropic API, OpenAI API */
   local: LocalSource[];
 }
