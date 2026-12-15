@@ -23,10 +23,13 @@ let mockTools: ToolSetupStatus[] = [
     id: "claude",
     label: "Claude Code",
     installed: true,
-    path: "C:\\Users\\noora\\.local\\bin\\claude.exe",
+    path: "C:\\Users\\you\\.local\\bin\\claude.exe",
     source: "detected",
     version: "2.1.3",
-    install: { kind: "command", display: "irm https://claude.ai/install.ps1 | iex" },
+    install: {
+      kind: "command",
+      display: 'powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "irm https://claude.ai/install.ps1 | iex"',
+    },
     installing: false,
   },
   {
