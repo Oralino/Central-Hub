@@ -180,20 +180,20 @@ export const unarchiveChat = (tool: ChatTool, id: string): Promise<ArchiveResult
 
 export const previewDeleteChat = (tool: ChatTool, id: string): Promise<DeletePreview> => {
   const found = allMockChats().find((c) => c.tool === tool && c.id === id);
-  const canDelete = tool === "hub" || tool === "claudeCode";
+  const canDelete = tool === "hub" || tool === "claudeCode" || tool === "antigravity" || tool === "codex";
+  const mockFiles: Record<string, string> = {
+    hub: `C:\\Users\\demo\\AppData\\Roaming\\Central Hub\\hub-chats\\${id}.json`,
+    claudeCode: `C:\\Users\\demo\\.claude\\projects\\C--Documents-Script-Central-Hub\\${id}.jsonl`,
+    antigravity: `C:\\Users\\demo\\.gemini\\antigravity-cli\\conversations\\${id}.db`,
+    codex: `C:\\Users\\demo\\.codex\\sessions\\2026\\12\\15\\rollout-2026-12-15T10-00-00-${id}.jsonl`,
+  };
   return pause({
     title: found?.title ?? id,
     tool,
     canDelete,
-    files: canDelete
-      ? [
-          tool === "hub"
-            ? `C:\\Users\\demo\\AppData\\Roaming\\Central Hub\\hub-chats\\${id}.json`
-            : `C:\\Users\\demo\\.claude\\projects\\C--Documents-Script-Central-Hub\\${id}.jsonl`,
-        ]
-      : [],
+    files: canDelete ? [mockFiles[tool]] : [],
     archivedSegments: 0,
-    reason: canDelete ? null : "Antigravity and Codex chats can only be archived from Central Hub.",
+    reason: canDelete ? null : "This kind of chat can only be archived from Central Hub.",
   });
 };
 

@@ -44,7 +44,8 @@ export const TOOL_NAME: Record<ChatTool, string> = {
   hub: "Hub",
 };
 
-const canDeleteChat = (tool: ChatTool) => tool === "hub" || tool === "claudeCode";
+const canDeleteChat = (tool: ChatTool) =>
+  tool === "hub" || tool === "claudeCode" || tool === "antigravity" || tool === "codex";
 
 /** Ids of the chats waiting for the owner (T-090): a pending approval or a blocked linked job. */
 const NO_CHATS: ReadonlySet<string> = new Set();

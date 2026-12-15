@@ -1621,10 +1621,13 @@ fn delete_session_file_guards_paths_and_deletes_valid_threads() {
         )
         .unwrap();
 
-    // Antigravity cannot be deleted.
+    // Claude.ai chats cannot be deleted; Antigravity and Codex can (no file here, so nothing to remove).
+    let ai_preview = state.preview_delete(Tool::ClaudeAi, "a_1").unwrap();
+    assert!(!ai_preview.can_delete);
+    assert!(state.delete_chat(Tool::ClaudeAi, "a_1").is_err());
     let agy_preview = state.preview_delete(Tool::Antigravity, "a_1").unwrap();
-    assert!(!agy_preview.can_delete);
-    assert!(state.delete_chat(Tool::Antigravity, "a_1").is_err());
+    assert!(agy_preview.can_delete);
+    assert!(agy_preview.files.is_empty());
 
     // Thread preview lists both the Hub chat file and the Claude Code session file.
     let preview = state.preview_delete(Tool::ClaudeCode, "c_del").unwrap();
@@ -1727,4 +1730,24 @@ fn stitched_transcript_loads_before_switched_segment_flushes() {
     assert_eq!(t.messages[0].text, "first task");
     assert_eq!(t.messages[1].text, "working");
     assert_eq!(t.messages[2].role, Role::Switch);
+}
+
+// Deleting an Antigravity/Codex file removes only a file of the right type inside its folder.
+#[test]
+fn delete_chat_file_checks_folder_and_extension() {
+    let dir = std::env::temp_dir().join(format!("hub-del-{}", std::process::id()));
+    let sub = dir.join("sessions");
+    std::fs::create_dir_all(&sub).unwrap();
+    let ok = sub.join("a.jsonl");
+    let wrong_ext = sub.join("a.txt");
+    let outside = dir.join("b.jsonl");
+    for p in [&ok, &wrong_ext, &outside] {
+        std::fs::write(p, "x").unwrap();
+    }
+    assert!(super::delete_chat_file(&wrong_ext, &sub, &["jsonl"]).is_err());
+    assert!(super::delete_chat_file(&outside, &sub, &["jsonl"]).is_err());
+    super::delete_chat_file(&ok, &sub, &["jsonl"]).unwrap();
+    assert!(!ok.exists() && wrong_ext.exists() && outside.exists());
+    super::delete_chat_file(&ok, &sub, &["jsonl"]).unwrap(); // already gone is fine
+    let _ = std::fs::remove_dir_all(&dir);
 }
