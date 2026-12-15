@@ -23,7 +23,7 @@ Owner chose option A from `brain/design/mockups/live-thinking-proposal.html` (co
 Rejected: a live card at the bottom, the fold following the reply, a status tab on the message box, a pinned header (all in the proposal mockup); turning on thinking for Claude 4.x API models (adds cost) and showing build-job workers' thinking (owner: not needed).
 
 ## Changes
-Branch `fix/T-116-live-thinking`.
+Branch `fix/T-116-live-thinking`, PR https://github.com/Oralino/Central-Hub/pull/108. Commits: `147aa47` fix: show thinking from its start and list each step in the reply fold (T-116); `6790286` docs: add T-116 UI screenshots from the browser mock (T-116). Screenshots: `brain/design/evidence/T-116-*.png`. Also merged into the private build.
 - `src-tauri/src/providers/mod.rs`, `anthropic_api.rs`, `claude_cli.rs`, `codex_app_server.rs`, `process.rs`, `src-tauri/src/chats/runs.rs`: the event, its three sources, turn start, thought timer.
 - `src/chats/api.ts`, `src/jobs/api.ts`, `src/chats/liveRuns.ts`, `src/chats/devMock.ts`: the event in the front end; the mock thinks 3 s before its text.
 - `src/components/ActivityTrail.tsx`, `src/ui/ReplyFold.tsx`, `src/components/QuestionCards.tsx`, `src/components/ChatView.tsx`: the UI.
