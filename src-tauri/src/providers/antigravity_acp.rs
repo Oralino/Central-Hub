@@ -172,6 +172,9 @@ pub struct Parser {
     odd_stop: Option<String>,
     steers: Option<Arc<Mutex<SteerState>>>,
     seen_tools: HashSet<String>,
+    /// "Thinking…" from the prompt's start and after its steps: at a low thinking level
+    /// Antigravity often sends no thought at all (probe, 2026-12-15) (T-116).
+    quiet: super::QuietThinking,
     tasks: super::tasks::TaskBoard,
     text: String,
     usage: Usage,
@@ -203,6 +206,7 @@ impl Parser {
             odd_stop: None,
             steers: None,
             seen_tools: HashSet::new(),
+            quiet: super::QuietThinking::default(),
             tasks: super::tasks::TaskBoard::default(),
             text: String::new(),
             usage: Usage::default(),
@@ -224,7 +228,7 @@ impl Parser {
         {
             state.lock().unwrap_or_else(|e| e.into_inner()).prompt_sent = true;
         }
-        match (v.get("method").and_then(Value::as_str), v.get("id")) {
+        let events = match (v.get("method").and_then(Value::as_str), v.get("id")) {
             (Some("session/update"), None) => self.update(&v["params"]["update"]),
             (Some("session/request_permission"), Some(id)) => self.permission(id, &v["params"]),
             // Another request from the agent (file or terminal access the hub didn't offer):
@@ -234,7 +238,8 @@ impl Parser {
             )],
             (None, Some(id)) => self.response(id, &v),
             _ => Vec::new(),
-        }
+        };
+        self.quiet.filter(events)
     }
 
     /// The answer to one of the hub's requests.
@@ -384,9 +389,10 @@ impl Parser {
                 if id == PROMPT {
                     self.prompt_open = true;
                     self.prompt_written = true;
-                } else {
-                    self.awaiting = Some(id);
+                    // Antigravity works out its first step from here (`QuietThinking`, T-116).
+                    return vec![write_line(line), ProviderEvent::ThinkingStarted];
                 }
+                self.awaiting = Some(id);
                 vec![write_line(line)]
             }
             None => Vec::new(),
@@ -515,7 +521,7 @@ impl Parser {
                 tasks: self.tasks.tasks(),
             });
         }
-        if self.seen_tools.insert(id) {
+        if self.seen_tools.insert(id.clone()) {
             out.insert(
                 0,
                 ProviderEvent::ToolUse {
@@ -523,6 +529,14 @@ impl Parser {
                     detail: tool_detail(args),
                 },
             );
+        }
+        // The last running step ended: Antigravity works out its next one (T-116).
+        match u["status"].as_str() {
+            Some("completed" | "failed") => out.extend(self.quiet.step_ended(&id)),
+            Some("pending" | "in_progress") => self.quiet.step_started(&id),
+            // A new call with no status, or one this version doesn't know, is running too.
+            _ if u["sessionUpdate"] == "tool_call" => self.quiet.step_started(&id),
+            _ => {}
         }
         out
     }
@@ -685,6 +699,8 @@ mod tests {
         // No model and Ask mode: straight to the prompt.
         let ev = p.line(r#"{"jsonrpc":"2.0","id":2,"result":{"sessionId":"s-old"}}"#);
         assert_eq!(writes(&ev)[0]["method"], "session/prompt");
+        // Antigravity works out its first step once the prompt is on its way (T-116).
+        assert!(ev.contains(&ProviderEvent::ThinkingStarted));
         let up = |u: &str| {
             format!(
                 r#"{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"s-old","update":{u}}}}}"#
@@ -701,6 +717,16 @@ mod tests {
             p.line(&up(&call.replace("tool_call\"", "tool_call_update\"")))
                 .is_empty(),
             "shown once"
+        );
+        // The step ended: "thinking" about the next one, once (T-116).
+        let done = call
+            .replace("tool_call\"", "tool_call_update\"")
+            .replace("in_progress", "completed");
+        assert_eq!(p.line(&up(&done)), vec![ProviderEvent::ThinkingStarted]);
+        assert_eq!(
+            p.line(&up(r#"{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"Next."}}"#)),
+            vec![ProviderEvent::ThinkingDelta { text: "Next.".into() }],
+            "its text joins the open thought"
         );
         assert_eq!(
             p.line(&up(r#"{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"PELICAN"},"messageId":"step-8"}"#)),

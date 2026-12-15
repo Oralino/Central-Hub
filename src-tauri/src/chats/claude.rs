@@ -757,7 +757,11 @@ fn read_transcript_inner(
                         }
                         Some("tool_use") => {
                             let name = part.get("name").and_then(Value::as_str).unwrap_or("tool");
-                            push(&mut out, Message::new(Role::Tool, name));
+                            let detail = part
+                                .get("input")
+                                .map(crate::providers::tool_detail)
+                                .unwrap_or_default();
+                            push(&mut out, Message::tool(name, detail));
                         }
                         // Empty unless Claude Code ran with thinking summaries on.
                         Some("thinking") => {

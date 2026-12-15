@@ -742,6 +742,7 @@ impl ChatsState {
                     handoff_text: seg.handoff_text.clone(),
                     handoff_tokens: seg.handoff_tokens,
                     thought_seconds: None,
+                    detail: None,
                 });
             }
 

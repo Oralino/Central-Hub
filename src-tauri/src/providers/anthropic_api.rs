@@ -279,6 +279,10 @@ impl AnthropicSseParser {
                 },
             );
         }
+        // The summary of a thought arrives seconds after it starts, or not at all (T-116).
+        if block["type"] == "thinking" {
+            return vec![ProviderEvent::ThinkingStarted];
+        }
         Vec::new()
     }
 
@@ -484,6 +488,7 @@ data: {\"type\":\"message_stop\"}
                     model: "claude-sonnet-5-5".into(),
                     session_id: "msg_01".into(),
                 },
+                ProviderEvent::ThinkingStarted,
                 ProviderEvent::ThinkingDelta {
                     text: "secret thought".into(),
                 },
@@ -622,7 +627,7 @@ data: {\"type\":\"message_stop\"}
         });
         let events: Vec<_> = task.events.iter().collect();
         server.join().unwrap();
-        assert_eq!(events.len(), 7);
+        assert_eq!(events.len(), 8);
         assert_eq!(
             events.last(),
             Some(&ProviderEvent::Done {

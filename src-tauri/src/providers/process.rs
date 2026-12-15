@@ -464,6 +464,7 @@ fn starts_turn(event: &ProviderEvent) -> bool {
         event,
         ProviderEvent::TextDelta { .. }
             | ProviderEvent::ThinkingDelta { .. }
+            | ProviderEvent::ThinkingStarted
             | ProviderEvent::ToolUse { .. }
             | ProviderEvent::SteerRead { .. }
     )

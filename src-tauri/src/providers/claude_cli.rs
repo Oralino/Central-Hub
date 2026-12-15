@@ -872,6 +872,10 @@ impl Parser {
                     _ => Vec::new(),
                 }
             }
+            // Said at once: the thought's summary can lag by seconds or never come (T-116).
+            Some("content_block_start") if e["content_block"]["type"] == "thinking" => {
+                vec![ProviderEvent::ThinkingStarted]
+            }
             // Readable only with `showThinkingSummaries` (see `build`); empty text otherwise.
             Some("content_block_delta") if e["delta"]["type"] == "thinking_delta" => {
                 match e["delta"]["thinking"].as_str() {
@@ -1110,6 +1114,7 @@ not json at all
                     session_id: "s1".into()
                 },
                 ProviderEvent::Billing { api_key: true },
+                ProviderEvent::ThinkingStarted,
                 ProviderEvent::ThinkingDelta { text: "hmm".into() },
                 ProviderEvent::ToolUse {
                     tool: "Glob".into(),

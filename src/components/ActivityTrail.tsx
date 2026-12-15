@@ -4,7 +4,7 @@
 // look the same. Tool steps stay hidden in the transcript (T-026); this is the compact view.
 import { useEffect, useState } from "react";
 import type { LiveItem } from "../chats/liveRuns";
-import { Icon, Spinner, type IconName } from "../ui";
+import { Button, Icon, Spinner, type IconName } from "../ui";
 import { formatMb } from "../lib/format";
 import { chatRam, useRamNow } from "../ram/useRam";
 
@@ -58,17 +58,48 @@ function shortDetail(kind: Kind, tool: string, detail: string): string {
   return kind === "other" ? `${shortToolName(tool)} ${cut}` : cut;
 }
 
-/** What the agent is doing now, from the newest tool step of the current reply (null before any). */
+/** What the agent is doing now: the step it is running, which is the newest item while nothing came
+ * after it. A step followed by text or thinking has ended, so it isn't named any more (T-116). */
 export function currentActivity(items: LiveItem[]): { icon: IconName; text: string } | null {
-  for (let i = items.length - 1; i >= 0; i--) {
-    const it = items[i];
-    if (it.kind === "user") return null;
-    if (it.kind === "tool") {
-      const kind = kindOf(it.tool);
-      return { icon: ICONS[kind], text: `${PRESENT[kind]} ${shortDetail(kind, it.tool, it.detail)}`.trim() };
-    }
-  }
-  return null;
+  const it = items[items.length - 1];
+  if (it?.kind !== "tool") return null;
+  const kind = kindOf(it.tool);
+  return { icon: ICONS[kind], text: `${PRESENT[kind]} ${shortDetail(kind, it.tool, it.detail)}`.trim() };
+}
+
+/** The items since the owner's last message: the reply in progress. */
+function currentTurn(items: LiveItem[]): LiveItem[] {
+  for (let i = items.length - 1; i >= 0; i--) if (items[i].kind === "user") return items.slice(i + 1);
+  return items;
+}
+
+/** The thought the agent is in right now, if any: the newest item, still open (T-116). Its text may
+ * be empty: the summary of a thought arrives after it starts, or never. */
+export function liveThought(items: LiveItem[]): Extract<LiveItem, { kind: "thinking" }> | null {
+  const it = items[items.length - 1];
+  return it?.kind === "thinking" && it.endedAt === null ? it : null;
+}
+
+const PAST: Record<Kind, string> = {
+  read: "Read",
+  edit: "Edited",
+  command: "Ran",
+  search: "Searched",
+  web: "Fetched",
+  task: "Updated tasks",
+  other: "Used",
+};
+
+/** A step as a row of the reply's fold (T-116): "Running npm test" while it runs, "Ran npm test" after.
+ * The detail is whole, line breaks kept: the fold shows its first line and opens to the rest. */
+export function foldStepLine(
+  tool: string,
+  detail: string,
+  running: boolean,
+): { icon: IconName; verb: string; detail: string } {
+  const kind = kindOf(tool);
+  const whole = detail.trim() || (kind === "other" ? shortToolName(tool) : "");
+  return { icon: ICONS[kind], verb: (running ? PRESENT : PAST)[kind], detail: whole };
 }
 
 /** A finished tool step as a short line: "npm test", "Read client.ts" (T-072 context panel). */
@@ -98,16 +129,24 @@ export function summarizeSteps(items: LiveItem[]): string {
   return parts.join(" · ");
 }
 
-/** Spinner, "Working…", elapsed time and the current step, above the composer while a reply runs. */
+/** Spinner, what the agent is doing (thinking, a step, waiting for an answer), elapsed time and RAM,
+ * above the composer while a reply runs. While it thinks, the newest lines of the thought show
+ * under it (T-116): the reply's fold may have scrolled out of view, so this is where the owner looks. */
 export function WorkingIndicator({
   startedAt,
   items,
   runId,
+  waiting = false,
+  onShowSteps,
 }: {
   startedAt: number;
   items: LiveItem[];
   /** Shows the RAM of the reply's processes when it has any (T-063). */
   runId?: string;
+  /** A question or permission request in this chat waits for the owner. */
+  waiting?: boolean;
+  /** Scrolls to the reply's fold and opens it. */
+  onShowSteps?: () => void;
 }) {
   const [now, setNow] = useState(Date.now());
   const ram = chatRam(useRamNow(), runId ?? "");
@@ -116,32 +155,68 @@ export function WorkingIndicator({
     return () => clearInterval(t);
   }, []);
   const s = Math.max(0, Math.floor((now - startedAt) / 1000));
-  const activity = currentActivity(items);
+  const thought = waiting ? null : liveThought(items);
+  const activity = waiting || thought ? null : currentActivity(items);
+  const label = waiting ? "Waiting for your answer" : thought ? "Thinking…" : "Working…";
+  const peek = thought?.text.trim();
+  // The fold has something to open once the reply has a finished thought or a progress text: a text
+  // that something came after (the trailing text is the answer, outside the fold), as in replyGroups.
+  const turn = currentTurn(items);
+  const hasSteps = turn.some(
+    (it, n) =>
+      it.kind === "tool" ||
+      (it.kind === "thinking" && it.endedAt !== null && it.text.trim() !== "") ||
+      (it.kind === "text" && n < turn.length - 1),
+  );
   return (
-    <p className="flex min-w-0 items-center gap-2 text-[12px] text-text-muted" role="status">
-      <Spinner />
-      <span className="shrink-0">Working…</span>
-      <span className="shrink-0 font-mono text-[11px] tabular-nums">
-        {Math.floor(s / 60)}:{String(s % 60).padStart(2, "0")}
-      </span>
-      {activity && (
-        <>
-          <span aria-hidden="true" className="shrink-0 text-text-tertiary">
-            ·
-          </span>
-          <Icon name={activity.icon} size={12} className="shrink-0" />
-          <span className="min-w-0 truncate font-mono text-[11px]">{activity.text}</span>
-        </>
-      )}
-      {ram?.running && ram.mb > 0 && (
-        <span
-          className="ml-auto flex shrink-0 items-center gap-1.5 font-mono text-[11px] tabular-nums"
-          aria-label={`This reply's agent uses ${formatMb(ram.mb)} of RAM`}
-        >
-          <Icon name="cpu" size={12} />
-          {formatMb(ram.mb)}
+    <div className="flex min-w-0 flex-col gap-1">
+      <p className="flex min-w-0 items-center gap-2 text-[12px] text-text-muted" role="status">
+        <Spinner />
+        <span className={`shrink-0 ${thought || waiting ? "text-text-secondary" : ""}`}>{label}</span>
+        <span className="shrink-0 font-mono text-[11px] tabular-nums">
+          {Math.floor(s / 60)}:{String(s % 60).padStart(2, "0")}
         </span>
+        {activity && (
+          <>
+            <span aria-hidden="true" className="shrink-0 text-text-tertiary">
+              ·
+            </span>
+            <Icon name={activity.icon} size={12} className="shrink-0" />
+            <span className="min-w-0 truncate font-mono text-[11px]">{activity.text}</span>
+          </>
+        )}
+        {ram?.running && ram.mb > 0 && (
+          <span
+            className="ml-auto flex shrink-0 items-center gap-1.5 font-mono text-[11px] tabular-nums"
+            aria-label={`This reply's agent uses ${formatMb(ram.mb)} of RAM`}
+          >
+            <Icon name="cpu" size={12} />
+            {formatMb(ram.mb)}
+          </span>
+        )}
+      </p>
+      {peek && (
+        // The newest two lines of the thought; the start of a long one scrolls off the top. Not in
+        // the status text, so a screen reader hears "Thinking…" once, not every word.
+        <div
+          aria-hidden="true"
+          className="ml-[5px] flex max-h-10 flex-col-reverse overflow-hidden border-l border-line-strong pl-3.5 text-[13px] leading-5 whitespace-pre-wrap text-text-muted"
+        >
+          <div>{peek}</div>
+        </div>
       )}
-    </p>
+      {onShowSteps && hasSteps && (
+        <Button
+          variant="ghost"
+          size="sm"
+          icon="chev-u"
+          className="self-start"
+          aria-label="Show the steps so far"
+          onClick={onShowSteps}
+        >
+          Steps so far
+        </Button>
+      )}
+    </div>
   );
 }
