@@ -1721,6 +1721,64 @@ fn reply_hub(
 }
 
 /// Reads `agy models` once (about 3 s, it asks Antigravity's servers) and keeps the result.
+/// Splits a full Antigravity model id as a conversation records it (`gemini-4-neon-low`)
+/// into the picker's family id, level and label ("Gemini 4 Neon (Low)", as `agy models`
+/// names it), so a chat shows its model's name (T-112). Without the model list, the level
+/// comes from the id's suffix and the label from the id itself. Called by `load_transcript`.
+pub fn agy_model_named(
+    roots: &Roots,
+    runs: &ChatRuns,
+    raw: &str,
+) -> (String, Option<Effort>, String) {
+    let level = |e: Effort| {
+        let mut w = e.word().to_string();
+        if let Some(first) = w.get_mut(0..1) {
+            first.make_ascii_uppercase();
+        }
+        w
+    };
+    if let Ok(families) = agy_models(roots, runs) {
+        for f in &families {
+            if f.id == raw && f.efforts.is_empty() {
+                return (f.id.clone(), None, f.label.clone());
+            }
+            if let Some(&e) = f
+                .efforts
+                .iter()
+                .find(|e| f.model_id(Some(**e)).as_deref() == Some(raw))
+            {
+                return (f.id.clone(), Some(e), format!("{} ({})", f.label, level(e)));
+            }
+        }
+    }
+    // Not in the list (or the list couldn't be read): name it from the id.
+    let (family, effort) = Effort::ALL
+        .iter()
+        .find_map(|e| {
+            raw.strip_suffix(&format!("-{}", e.word()))
+                .map(|f| (f, Some(*e)))
+        })
+        .unwrap_or((raw, None));
+    // Words are capitalized; a version split by dashes joins with dots ("sonnet-4-6" is "Sonnet 4.6").
+    let mut name = String::new();
+    let mut prev_digit = false;
+    for w in family.split('-').filter(|w| !w.is_empty()) {
+        let digit = w.bytes().all(|b| b.is_ascii_digit());
+        if !name.is_empty() {
+            name.push(if digit && prev_digit { '.' } else { ' ' });
+        }
+        let mut c = w.chars();
+        if let Some(f) = c.next() {
+            name.extend(f.to_uppercase().chain(c));
+        }
+        prev_digit = digit;
+    }
+    if let Some(e) = effort {
+        name = format!("{name} ({})", level(e));
+    }
+    (family.to_string(), effort, name)
+}
+
 fn agy_models(roots: &Roots, runs: &ChatRuns) -> Result<Vec<ModelFamily>, String> {
     if let Some(m) = runs
         .agy_models
@@ -3961,6 +4019,67 @@ mod tests {
         assert!(
             run(Some(&bad)).is_err(),
             "a model that looks like a flag is refused"
+        );
+    }
+
+    #[test]
+    fn an_antigravity_model_is_named_as_in_the_picker() {
+        let home = tempfile::tempdir().unwrap();
+        let roots = Roots::new(home.path().to_path_buf());
+        let runs = ChatRuns::default();
+        // No agy.exe here, so the list can't be read: the name comes from the id.
+        assert_eq!(
+            agy_model_named(&roots, &runs, "gemini-4-neon-low"),
+            (
+                "gemini-4-neon".to_string(),
+                Some(Effort::Low),
+                "Gemini 4 Neon (Low)".to_string()
+            )
+        );
+        assert_eq!(
+            agy_model_named(&roots, &runs, "claude-opus-5-5-xhigh").1,
+            Some(Effort::Xhigh)
+        );
+        assert_eq!(
+            agy_model_named(&roots, &runs, "gemini-pro-orchestrator"),
+            (
+                "gemini-pro-orchestrator".to_string(),
+                None,
+                "Gemini Pro Orchestrator".to_string()
+            )
+        );
+        assert_eq!(
+            agy_model_named(&roots, &runs, "claude-sonnet-4-6").2,
+            "Claude Sonnet 4.6"
+        );
+        assert_eq!(
+            agy_model_named(&roots, &runs, "claude-opus-5-5-high").2,
+            "Claude Opus 5.5 (High)"
+        );
+        // With the list, its own labels win.
+        *runs.agy_models.lock().unwrap() = Some(vec![
+            ModelFamily {
+                id: "gemini-4-neon".into(),
+                label: "Gemini 4 Neon".into(),
+                efforts: vec![Effort::Low, Effort::High],
+            },
+            ModelFamily {
+                id: "gemini-pro-orchestrator".into(),
+                label: "Orchestrator (Carbon)".into(),
+                efforts: Vec::new(),
+            },
+        ]);
+        assert_eq!(
+            agy_model_named(&roots, &runs, "gemini-4-neon-high"),
+            (
+                "gemini-4-neon".to_string(),
+                Some(Effort::High),
+                "Gemini 4 Neon (High)".to_string()
+            )
+        );
+        assert_eq!(
+            agy_model_named(&roots, &runs, "gemini-pro-orchestrator").2,
+            "Orchestrator (Carbon)"
         );
     }
 

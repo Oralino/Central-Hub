@@ -8,6 +8,7 @@ Index of open and in-progress tickets. Closed ones: [DONE.md](DONE.md). Template
 - [T-109 Codex usage counts cached input twice](tickets/in-progress/T-109-codex-cached-input.md): input tokens now exclude cached input, for workers and chats
 - [T-110 Send a message while a chat is working](tickets/in-progress/T-110-send-while-working.md): Steer (Enter) or Queue (Ctrl+Enter) while a reply runs; Antigravity moves to `agy acp`, Codex to `codex app-server`
 - [T-111 A stopped Claude Code chat shows `<synthetic>` as its model](tickets/in-progress/T-111-synthetic-model.md): the transcript reader skips Claude Code's placeholder model
+- [T-112 Antigravity chats show "Antigravity" instead of their model's name](tickets/in-progress/T-112-antigravity-model-names.md): the model comes from the conversation file, named as in the picker
 
 ## Open
 - [T-107 Choose the default team in the Roster tab](tickets/in-progress/T-107-default-team.md): Default team switch; Start job and Home start from it

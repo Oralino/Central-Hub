@@ -1100,9 +1100,26 @@ pub async fn load_transcript(
     id: String,
 ) -> Result<Transcript, String> {
     use tauri::Manager;
-    tauri::async_runtime::spawn_blocking(move || app.state::<ChatsState>().transcript(tool, &id))
-        .await
-        .map_err(|e| format!("Loading the chat stopped unexpectedly: {e}."))?
+    tauri::async_runtime::spawn_blocking(move || {
+        let chats = app.state::<ChatsState>();
+        let mut t = chats.transcript(tool, &id)?;
+        // An Antigravity chat that never switched models has no segment to name its model, so
+        // it comes from the conversation file, named as in the model picker (T-112).
+        if tool == Tool::Antigravity
+            && t.model.is_none()
+            && let Some(raw) = agy_conversation_file(&chats.roots, &id)
+                .and_then(|p| crate::providers::antigravity_acp::last_model(&p))
+        {
+            let (model, effort, label) =
+                runs::agy_model_named(&chats.roots, &app.state::<runs::ChatRuns>(), &raw);
+            t.model = Some(model);
+            t.effort = t.effort.or(effort);
+            t.model_label = Some(label);
+        }
+        Ok(t)
+    })
+    .await
+    .map_err(|e| format!("Loading the chat stopped unexpectedly: {e}."))?
 }
 
 /// "Continue a copy in the hub" on an Antigravity app chat (T-024): copies it for `agy`,
