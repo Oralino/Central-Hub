@@ -35,8 +35,8 @@ const SIZE: Record<Creature, [number, number]> = {
   terminal: [38, 38],
 };
 
-/** How much a sprite is scaled inside the circle (creatures are drawn large, the terminal is not). */
-const SCALE: Partial<Record<Creature, number>> = { terminal: 1 };
+/** How much a sprite is scaled inside the circle: creatures at 0.66 so they fill it (T-123, was 0.5), the taller llama at 0.6 so its feet stay in, the terminal at its own size. */
+const SCALE: Partial<Record<Creature, number>> = { terminal: 1, ollama: 0.6 };
 
 const TINT: Record<Creature, string> = {
   claude: "var(--provider-claude)",
@@ -117,7 +117,7 @@ export function MascotAvatar({
     "--w": w,
     "--h": h,
     "--tint": TINT[creature],
-    "--s": SCALE[creature] ?? 0.5,
+    "--s": SCALE[creature] ?? 0.66,
     "--img": `url(${sheet(creature, MOOD[status])})`,
   } as CSSProperties;
   const sprite = { backgroundImage: "var(--img)" };

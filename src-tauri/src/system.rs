@@ -173,6 +173,13 @@ pub fn ollama_loaded(model: String) -> Option<bool> {
     ollama::is_loaded(ollama::DEFAULT_BASE_URL, &model, Duration::from_millis(800)).ok()
 }
 
+/// Tauri command (T-123): the models Ollama has in memory now, for Home's "This computer";
+/// `None` when Ollama didn't answer (not installed or not running). Read only.
+#[tauri::command(async)]
+pub fn ollama_loaded_models() -> Option<Vec<String>> {
+    ollama::loaded_models(ollama::DEFAULT_BASE_URL, Duration::from_millis(800)).ok()
+}
+
 /// Tauri command (T-041): loads or unloads `model` in Ollama for the card's Load switch and
 /// returns once done. A load reads the whole model into memory, so it may take a minute.
 #[tauri::command(async)]

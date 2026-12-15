@@ -1,0 +1,248 @@
+<!doctype html>
+<html lang="en" class="dark charcoal">
+<head>
+<meta charset="utf-8">
+<title>Central Hub: Home side panel, rethought (interactive mockup, proposal)</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="../brand/tokens.css">
+<style>
+:root{--font-sans:"Geist","Segoe UI",system-ui,sans-serif;--font-mono:"Geist Mono","Cascadia Mono",Consolas,monospace}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#0d0d0d;padding:16px 20px 40px;font:13px/20px var(--font-sans);color:var(--text)}
+html:not(.dark) body{background:#e9e9ec}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;text-align:left}
+.mono{font-family:var(--font-mono)}.muted{color:var(--text-muted)}.warn{color:var(--warning)}.bad{color:var(--danger)}
+
+.bar{display:flex;align-items:center;gap:10px 12px;max-width:1300px;margin:0 auto 10px;flex-wrap:wrap}
+.bar h1{font:600 15px var(--font-sans);margin-right:6px}
+.seg{display:inline-flex;padding:3px;gap:2px;border-radius:999px;background:var(--surface-sunk);border:1px solid var(--line);flex-wrap:wrap}
+.seg button{height:26px;padding:0 11px;border-radius:999px;color:var(--text-tertiary);font-size:12px}
+.seg button[aria-pressed=true]{background:var(--surface-raised);color:var(--text);box-shadow:inset 0 0 0 1px var(--line-strong)}
+.lbl{font-size:11px;color:var(--text-muted)}
+.notes{max-width:1300px;margin:0 auto 16px;display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.note{border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:var(--surface-card);color:var(--text-secondary);font-size:12px;line-height:18px}
+.note b{display:block;color:var(--text);font-weight:500;margin-bottom:3px}
+.cols{max-width:1300px;margin:0 auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,360px));gap:26px 16px;justify-content:center}
+.col h3{font:500 13px var(--font-sans);margin:0 0 2px 2px}
+.col p.why{font-size:12px;line-height:17px;color:var(--text-muted);margin:0 0 10px 2px;min-height:51px}
+.panel{height:860px;display:flex;flex-direction:column;background:var(--surface-sunk);border:1px solid var(--line-strong);border-radius:12px;overflow:hidden}
+.ph{height:52px;flex-shrink:0;display:flex;align-items:center;padding:0 18px;border-bottom:1px solid var(--line)}
+.ph h2{font:500 13px var(--font-sans)}
+.pb{flex:1;overflow-y:auto;overflow-x:hidden;padding:16px 18px 24px;display:flex;flex-direction:column;gap:20px}
+.pb>*{flex-shrink:0}
+
+.sh{display:flex;align-items:center;gap:10px;font:500 11px/14px var(--font-sans);letter-spacing:.04em;text-transform:uppercase;color:var(--text-tertiary);margin-bottom:10px}
+.sh::after{content:"";order:1;flex:1;height:1px;background:var(--line)}
+.sh .m{order:2;text-transform:none;letter-spacing:0;font-weight:400;color:var(--text-muted)}
+.sh .act{order:3;text-transform:none;letter-spacing:0;font-weight:400;color:var(--text-secondary);font-size:12px}
+.empty{font-size:12px;color:var(--text-muted)}
+.dot{width:6px;height:6px;border-radius:50%;display:inline-block;flex-shrink:0}
+.dot.run{background:var(--accent);box-shadow:var(--shadow-live);animation:pulse 1.6s infinite}.dot.rev{background:var(--warning)}.dot.ok{background:var(--success)}.dot.idle{box-shadow:inset 0 0 0 1px var(--text-muted)}
+@keyframes pulse{50%{opacity:.45}}
+.row{display:flex;align-items:center;gap:10px;padding:6px 8px;margin:0 -8px;border-radius:9px;width:calc(100% + 16px)}
+button.row:hover{background:var(--surface-raised)}
+.row .bd{flex:1;min-width:0;display:flex;flex-direction:column}
+.row .t{display:flex;align-items:center;gap:6px;min-width:0;color:var(--text)}
+.row .t span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row .s{font-size:11.5px;color:var(--text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row .r{font:11.5px var(--font-mono);color:var(--text-muted);flex-shrink:0}
+.badge{display:inline-flex;align-items:center;height:16px;padding:0 6px;border-radius:5px;font:500 10.5px var(--font-sans);background:var(--surface-raised);color:var(--text-secondary);flex-shrink:0;margin-right:4px}
+.badge.a{background:var(--accent-tint);color:var(--accent)}
+.ghost{font-size:12px;color:var(--text-secondary)}.ghost:hover{color:var(--text)}
+.kv{display:flex;justify-content:space-between;gap:10px;font-size:12px;color:var(--text-secondary)}
+.kv>span:last-child{font-family:var(--font-mono);color:var(--text-muted);font-size:11.5px}
+.thin{height:4px;border-radius:2px;background:var(--surface-raised);overflow:hidden}
+.thin i{display:block;height:100%;border-radius:2px;background:var(--text-tertiary)}
+
+/* ---------- combined plan meter ---------- */
+.plan{display:flex;flex-direction:column;gap:6px;width:100%}
+.plan .hd{display:flex;align-items:center;gap:8px;min-width:0}
+.plan .hd .nm{flex:1;min-width:0;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.plan .hd .v{font:12px var(--font-mono);color:var(--text-secondary);flex-shrink:0}.plan .hd .v.warn{color:var(--warning)}
+.plan .sub{font-size:11px;color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.f{background:var(--text)}.f.w{background:var(--warning)}.f.d{background:var(--danger)}
+/* M1: two lines */
+.two{display:grid;grid-template-columns:38px 1fr 34px;gap:3px 6px;align-items:center;font:10.5px var(--font-mono);color:var(--text-muted)}
+.two .tr{height:4px;border-radius:2px;background:var(--surface-raised);overflow:hidden}.two .tr i{display:block;height:100%;border-radius:2px}
+.two .pc{text-align:right}
+/* M2: nested */
+.nest{position:relative;height:10px;border-radius:3px;background:var(--surface-raised);overflow:hidden}
+.nest .wk{position:absolute;left:0;top:0;bottom:0;border-radius:3px;opacity:.28}
+.nest .h5{position:absolute;left:0;bottom:0;height:4px;border-radius:2px}
+.nlegend{display:flex;gap:12px;font-size:10.5px;color:var(--text-muted)}
+.nlegend i{display:inline-block;width:10px;height:6px;border-radius:2px;margin-right:4px;vertical-align:0}
+/* M3: what limits you */
+.lim .big{font:300 26px/28px var(--font-sans);font-variant-numeric:tabular-nums}
+.lim .big small{font-size:13px;color:var(--text-tertiary)}
+.lim .tr{height:4px;border-radius:2px;background:var(--surface-raised);overflow:hidden;margin:4px 0 2px}.lim .tr i{display:block;height:100%;border-radius:2px}
+.lim .other{font:11px var(--font-mono);color:var(--text-muted)}
+
+/* cards and tiles */
+.card{border:1px solid var(--line);border-radius:12px;background:var(--surface-card);padding:12px;display:flex;flex-direction:column;gap:10px}
+.card .top{display:flex;align-items:center;gap:10px}
+.card .top .n{flex:1;min-width:0}.card .top .n b{font-weight:500;display:block}.card .top .n span{font-size:11.5px;color:var(--text-muted)}
+.tiles{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.tile{display:flex;flex-direction:column;gap:6px;padding:10px 11px;border:1px solid var(--line);border-radius:10px;background:var(--surface-card);min-width:0}
+.tile:hover{border-color:var(--line-strong)}.tile[aria-pressed=true]{border-color:var(--text-muted);background:var(--surface-raised)}
+.tile .l{font:500 10px var(--font-sans);letter-spacing:.04em;text-transform:uppercase;color:var(--text-tertiary);display:flex;align-items:center;gap:6px}
+.tile .v{font:300 22px/26px var(--font-sans);font-variant-numeric:tabular-nums;display:flex;align-items:center;gap:6px}
+.tile .s{font-size:11px;color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.detail{border-left:1px solid var(--line-strong);padding-left:12px;display:flex;flex-direction:column;gap:6px}
+.stack{display:inline-flex}.stack .mav+.mav{margin-left:-7px}.stack .mav{box-shadow:0 0 0 2px var(--surface-card)}
+
+/* mascots (same sprites and look as src/ui/Mascot.tsx) */
+@keyframes mascot-play{to{background-position-x:calc(var(--w) * -12px)}}
+.mav{--box:30;position:relative;width:calc(var(--box)*1px);height:calc(var(--box)*1px);flex-shrink:0;border-radius:50%;
+  background:radial-gradient(circle at 50% 82%,color-mix(in srgb,var(--tint) 42%,transparent),color-mix(in srgb,var(--tint) 10%,var(--surface-raised)) 72%);
+  box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--tint) 38%,var(--line))}
+.mav .clip{position:absolute;inset:0;overflow:hidden;border-radius:50%}
+.mav .top{position:absolute;inset:0;clip-path:inset(-40px -40px 46% -40px)}
+.spr{position:absolute;left:50%;bottom:calc((var(--box) * 1px - var(--h) * var(--s) * 1px) / 2);width:calc(var(--w)*1px);height:calc(var(--h)*1px);
+  margin-left:calc(var(--w)*-.5px);background-image:var(--img);background-size:calc(var(--w)*12px) 100%;background-repeat:no-repeat;
+  image-rendering:pixelated;transform:scale(var(--s));transform-origin:50% 100%;animation:mascot-play 1.2s steps(12) infinite}
+@media (prefers-reduced-motion:reduce){.spr,.dot.run{animation:none}}
+.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--surface-overlay);border:1px solid var(--line-strong);box-shadow:var(--shadow-overlay);border-radius:10px;padding:8px 14px;font-size:12px;opacity:0;transition:opacity .2s;pointer-events:none}
+.toast.on{opacity:1}
+</style>
+</head>
+<body>
+<div class="bar">
+  <h1>Home side panel, rethought</h1>
+  <span class="lbl">Account</span><div class="seg" id="acct"></div>
+</div>
+<div class="bar">
+  <span class="lbl">5h + week meter</span><div class="seg" id="meter"></div>
+  <span class="lbl">Moment</span><div class="seg" id="moment"></div>
+  <span class="lbl">Theme</span><div class="seg" id="theme"></div>
+</div>
+<div class="notes">
+  <div class="note"><b>Not repeated (already on Home)</b>Kept from the old panel: the Live job card. Left out because Home already shows them: tokens today, API spend, tasks merged, the recent chats list, the jobs-running count in the greeting, the Needs you and Jobs counts in the sidebar. None of these appear in the panel.</div>
+  <div class="note"><b>Only what you have connected</b>A provider shows only when its plan is signed in. A missing window is left out (Antigravity on some tiers reports only a week; Codex free has a month). Local models show under This computer only when you have one.</div>
+  <div class="note"><b>One meter for 5 hours and the week</b>Two lines: both windows, stacked. Nested: the week as a pale bar with the five hours as a solid line inside it. What limits you: the lower of the two as the number, the other in small text.</div>
+</div>
+<div class="cols" id="cols"></div>
+<div class="toast" id="toast"></div>
+
+<script>
+const NAMES=["claude","claude-opus","claude-sonnet","claude-haiku","gemini","ollama","codex","strata","freellm","terminal"];
+const SIZE={claude:[70,44],"claude-opus":[70,53],"claude-sonnet":[70,45],"claude-haiku":[70,46],gemini:[68,51],ollama:[58,58],codex:[70,49],strata:[66,49],freellm:[70,49],terminal:[38,38]};
+const TINT={claude:"--provider-claude","claude-opus":"--provider-claude","claude-sonnet":"--provider-claude","claude-haiku":"--provider-claude",gemini:"--provider-antigravity",ollama:"--provider-ollama",codex:"--provider-codex",strata:"--provider-strata",freellm:"--provider-freellm",terminal:"--text-muted"};
+const MOOD={run:"work",ok:"happy",rev:"wait",idle:"sleep"};
+const IMG=null; // sprites load from src/assets/mascots (serve the repo root over http)
+function mascot(c,st="run",box=30){const [w,h]=SIZE[c];const mood=c==="terminal"?"work":MOOD[st];const s=c==="terminal"?box/40:box/70;
+  const url=IMG?(IMG[c+"-"+mood]||IMG[c+"-work"]):`../../../src/assets/mascots/${c}-${mood}.png`;
+  return `<span class="mav" role="img" aria-label="${c}" style="--box:${box};--w:${w};--h:${h};--s:${s};--tint:var(${TINT[c]});--img:url(${url})"><span class="clip"><span class="spr"></span></span><span class="top"><span class="spr"></span></span></span>`}
+const tone=l=>l<10?"d":l<25?"w":"";
+const T0=Date.now(); const dur=ms=>{const s=Math.max(0,Math.round(ms/1000));return s<3600?`${Math.floor(s/60)}:${String(s%60).padStart(2,"0")}`:`${Math.floor(s/3600)}h ${Math.floor(s%3600/60)}m`};
+
+/* ---------- accounts (sample content) ---------- */
+const PROV={
+  claude:{name:"Claude Code",c:"claude",h5:[77,"1:20 PM"],wk:[81,"Mon"],long:"week"},
+  codex:{name:"Codex",c:"codex",h5:[99,"11:42 AM"],wk:[98,"Mon"],long:"week"},
+  codexFree:{name:"Codex",c:"codex",h5:[40,"2:05 PM"],wk:[12,"Jan 3"],long:"month"},
+  agy:{name:"Antigravity",c:"gemini",h5:null,wk:[78,"Mon"],long:"week",group:"Gemini models"},
+  agyLow:{name:"Antigravity",c:"gemini",h5:null,wk:[22,"Mon"],long:"week",group:"Gemini models"},
+};
+const LOCAL={ollama:["qwen3:8b","Ollama",true,"ollama"],strata:["qwen38-27b-64k","Strata",false,"strata"]};
+const ACCTS={
+  all:{label:"Everything connected",plans:["claude","codex","agy"],local:["ollama"]},
+  claude:{label:"Claude only",plans:["claude"],local:[]},
+  agy:{label:"Antigravity weekly only + local",plans:["agyLow"],local:["ollama","strata"]},
+  codex:{label:"Codex free (monthly)",plans:["codexFree"],local:[]},
+  local:{label:"Local models only",plans:[],local:["ollama","strata"]},
+};
+/* what is running across projects, by provider */
+function liveFor(a,busy){ if(!busy) return [];
+  const L=[];
+  if(a.plans.some(p=>p.startsWith("claude"))) L.push({p:"claude",kind:"chat",c:"claude-opus",t:"Add search to settings",proj:"my-app",s:"editing Search.tsx",since:T0-134e3},{p:"claude",kind:"bg",c:"terminal",t:"npm run dev",proj:"my-app",s:"ready on localhost:5173",since:T0-1800e3},{p:"claude",kind:"job",c:"claude-sonnet",t:"Add CSV export",proj:"landing",s:"step 3 of 7, 3 agents",since:T0-2040e3});
+  if(a.plans.some(p=>p.startsWith("agy"))) L.push({p:"agy",kind:"chat",c:"gemini",t:"Refactor the router",proj:"notes-site",s:"waiting for your answer",since:T0-420e3,state:"rev"});
+  if(a.plans.some(p=>p.startsWith("codex"))) L.push({p:"codex",kind:"chat",c:"codex",t:"Trim memory use",proj:"landing",s:"running tests",since:T0-61e3});
+  if(a.local.length) L.push({p:"local",kind:"chat",c:"ollama",t:"Explain this regex",proj:"scratch",s:"writing the reply",since:T0-9e3});
+  return L;
+}
+const TEAM=[["claude-opus","opus","lead"],["claude-sonnet","sonnet ×2","workers"]];
+
+let acct="all", meter="two", busy=true, tileOpen=null;
+const el=id=>document.getElementById(id);
+function toast(t){const e=el("toast");e.textContent=t;e.classList.add("on");clearTimeout(toast.h);toast.h=setTimeout(()=>e.classList.remove("on"),1800)}
+const sh=(t,m="",act="")=>`<div class="sh">${t}${m?`<span class="m">${m}</span>`:""}${act?`<button class="act" data-toast="Opens ${t.toLowerCase()}">${act}</button>`:""}</div>`;
+
+/* ---------- the combined meter, three ways ---------- */
+function windows(p){const w=[];if(p.h5)w.push({k:"5h",left:p.h5[0],at:p.h5[1]});if(p.wk)w.push({k:p.long==="month"?"month":"week",left:p.wk[0],at:p.wk[1]});return w}
+function planMeter(p,style=meter){
+  const w=windows(p), low=w.reduce((m,x)=>!m||x.left<m.left?x:m,null);
+  const head=(v)=>`<div class="hd">${mascot(p.c,"idle",22)}<span class="nm">${p.name}</span><span class="v ${low.left<25?"warn":""}">${v}</span></div>`;
+  if(style==="two") return `<div class="plan">${head(`${low.left}% left`)}<div class="two">${w.map(x=>`<span>${x.k}</span><span class="tr"><i class="f ${tone(x.left)}" style="width:${x.left}%"></i></span><span class="pc">${x.left}%</span>`).join("")}</div><div class="sub">${w.map(x=>`${x.k} resets ${x.at}`).join(" · ")}</div></div>`;
+  if(style==="nest"){const h=w.find(x=>x.k==="5h"),l=w.find(x=>x.k!=="5h");
+    return `<div class="plan">${head(`${low.left}% left`)}<div class="nest">${l?`<i class="wk f ${tone(l.left)}" style="width:${l.left}%"></i>`:""}${h?`<i class="h5 f ${tone(h.left)}" style="width:${h.left}%"></i>`:""}</div><div class="nlegend">${h?`<span><i class="f ${tone(h.left)}"></i>5h ${h.left}%, resets ${h.at}</span>`:""}${l?`<span><i class="f ${tone(l.left)}" style="opacity:.35"></i>${l.k} ${l.left}%</span>`:""}</div></div>`;}
+  const other=w.filter(x=>x!==low);
+  return `<div class="plan lim"><div class="hd">${mascot(p.c,"idle",22)}<span class="nm">${p.name}</span></div><div><span class="big ${low.left<25?"warn":""}">${low.left}<small>%</small></span> <span class="muted" style="font-size:12px">left · ${w.length>1?`the ${low.k} limit is closer`:`${low.k} limit`}</span></div><div class="tr"><i class="f ${tone(low.left)}" style="width:${low.left}%"></i></div><div class="other">resets ${low.at}${other.map(x=>` · ${x.k} ${x.left}%`).join("")}${p.group?` · ${p.group}`:""}</div></div>`;
+}
+
+/* ---------- shared blocks ---------- */
+const plansOf=a=>a.plans.map(k=>PROV[k]);
+const liveRow=x=>`<button class="row" data-toast="Opens ${x.t}">${mascot(x.c,x.state||"run",30)}<span class="bd"><span class="t"><span class="dot ${x.state||"run"}"></span><span>${x.t}</span></span><span class="s">${x.kind==="bg"?'<span class="badge">Background</span>':x.kind==="job"?'<span class="badge a">Job</span>':""}${x.proj} · ${x.s}</span></span><span class="r" data-since="${x.since}">${dur(Date.now()-x.since)}</span></button>`;
+function runningBlock(L,title="Running now"){L=L.filter(x=>x.kind!=="job");return `<section>${sh(title,L.length?`${L.length} across your projects`:"")}${L.length?L.map(liveRow).join(""):`<p class="empty">No chat or background task is running.</p>`}</section>`}
+/* the original Home's live job card: title, timer, one segment per task, counts */
+function liveJobBlock(L){const job=L.find(x=>x.kind==="job");
+  const segs=["success","success","success","accent","accent","warning","line-strong"];
+  return `<section>${sh("Live job",job?`<span data-since="${job.since}">${dur(Date.now()-job.since)}</span>`:"")}${job?`<button class="card" style="width:100%;gap:9px" data-toast="Opens the job in Jobs">
+    <span style="display:flex;align-items:center;gap:8px;min-width:0"><span class="dot run"></span><b style="font-weight:500;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${job.t}</b><span class="mono muted" style="font-size:11px">hub/job-042</span></span>
+    <span style="display:flex;gap:3px">${segs.map(c=>`<i style="height:3px;flex:1;border-radius:2px;background:var(--${c})"></i>`).join("")}</span>
+    <span style="font-size:12px;color:var(--text-tertiary)">3 done · 2 running · 1 in review · 1 queued</span>
+    <span class="stack">${["claude-opus","claude-sonnet","claude-sonnet"].map(c=>mascot(c,"run",22)).join("")}</span></button>`:`<p class="empty">No job running. Ask the assistant to build something.</p>`}</section>`}
+function plansBlock(a){const P=plansOf(a);if(!P.length)return "";return `<section>${sh("Plans",P.length>1?`${P.length} connected`:"")}<div style="display:flex;flex-direction:column;gap:16px">${P.map(p=>planMeter(p)).join("")}</div></section>`}
+function pcBlock(a){if(!a.local.length)return "";const loaded=a.local.filter(k=>LOCAL[k][2]).length;
+  return `<section>${sh("This computer",loaded?`${loaded} loaded`:"nothing loaded")}${a.local.map(k=>{const [m,src,on,c]=LOCAL[k];return `<div class="row">${mascot(c,on?"ok":"idle",28)}<span class="bd"><span class="t mono" style="font-size:12px"><span>${m}</span></span><span class="s">${src} · ${on?"loaded":"not loaded"}</span></span><button class="ghost" data-toast="${on?"Unloads":"Loads"} ${m}">${on?"Unload":"Load"}</button></div>`}).join("")}
+    <div style="display:flex;flex-direction:column;gap:5px;margin-top:6px"><div class="kv"><span>Graphics memory</span><span>${loaded?"6.1":"0.4"} / 12 GB</span></div><div class="thin"><i style="width:${loaded?51:3}%"></i></div><div class="kv"><span>RAM</span><span>18.4 / 32 GB</span></div><div class="thin"><i style="width:57%"></i></div></div></section>`}
+const teamBlock=()=>`<section>${sh("Default team","","Edit")}${TEAM.map(([c,n,r])=>`<div class="row">${mascot(c,"idle",28)}<span class="bd"><span class="t mono" style="font-size:12px"><span>${n}</span></span></span><span class="r" style="font-family:var(--font-sans)">${r}</span></div>`).join("")}</section>`;
+
+/* ---------- directions ---------- */
+const DIRS=[
+ {k:"A",title:"A. Plans, then what is running (chosen)",why:"Your connected plans first (two lines each: 5h and week), This computer right under them, then the live job, everything running across your projects and the team.",
+  f:(a,L)=>plansBlock(a)+pcBlock(a)+liveJobBlock(L)+runningBlock(L)+teamBlock()},
+ {k:"B",title:"B. Running first",why:"What is happening now leads; plans follow as compact meters; local models after. Best when you work in many chats at once.",
+  f:(a,L)=>liveJobBlock(L)+runningBlock(L)+plansBlock(a)+pcBlock(a)},
+ {k:"C",title:"C. One card per provider",why:"Each connected provider is a card: its mascot, its combined meter and the work running on it right now. Local models get their own card.",
+  f:(a,L)=>{let h=`<section>${sh("Your providers")}<div style="display:flex;flex-direction:column;gap:10px">`;
+    for(const k of a.plans){const p=PROV[k],mine=L.filter(x=>x.kind!=="job"&&x.p===k.replace(/Low|Free/,""));
+      h+=`<div class="card">${planMeter(p)}${mine.length?`<div style="border-top:1px solid var(--line);padding-top:8px">${mine.map(liveRow).join("")}</div>`:`<div class="empty">Idle</div>`}</div>`;}
+    if(a.local.length){const mine=L.filter(x=>x.p==="local");h+=`<div class="card">${pcBlock(a).replace("<section>","<div>").replace("</section>","</div>")}${mine.length?`<div style="border-top:1px solid var(--line);padding-top:8px">${mine.map(liveRow).join("")}</div>`:""}</div>`;}
+    if(!a.plans.length&&!a.local.length)h+=`<p class="empty">No provider is connected. Add one in Settings.</p>`;
+    return h+`</div></section>`+liveJobBlock(L)+teamBlock();}},
+ {k:"D",title:"D. Tiles",why:"One tile per connected plan with its combined meter, plus Running and This computer tiles. Click a tile to open its detail below, like the chat panel's tiles.",
+  f:(a,L)=>{const tiles=[];
+    for(const k of a.plans){const p=PROV[k],w=windows(p),low=w.reduce((m,x)=>!m||x.left<m.left?x:m,null);tiles.push({key:k,l:`${mascot(p.c,"idle",16)}${p.name}`,v:`<span class="${low.left<25?"warn":""}">${low.left}%</span>`,s:w.length>1?`${low.k} limit is closer`:`${low.k} limit`,bar:w,detail:planMeter(p,"two")});}
+    const R=L.filter(x=>x.kind!=="job");tiles.push({key:"run",l:"Running",v:`${R.length?'<span class="dot run"></span>':""}${R.length}`,s:R.length?"chats and tasks":"nothing now",detail:R.length?R.map(liveRow).join(""):`<p class="empty">Nothing is running.</p>`});
+    if(a.local.length){const n=a.local.filter(k=>LOCAL[k][2]).length;tiles.push({key:"pc",l:"This computer",v:`${n}`,s:n?"model loaded":"nothing loaded",detail:pcBlock(a).replace(/<div class="sh">.*?<\/div>/,"")});}
+    const open=tiles.find(t=>t.key===tileOpen);
+    let h=`<section><div class="tiles">${tiles.map(t=>`<button class="tile" data-tile="${t.key}" aria-pressed="${open===t}"><span class="l">${t.l}</span><span class="v">${t.v}</span><span class="s">${t.s}</span>${t.bar?`<span style="display:flex;flex-direction:column;gap:2px">${t.bar.map(x=>`<span class="thin" style="height:3px"><i class="f ${tone(x.left)}" style="width:${x.left}%"></i></span>`).join("")}</span>`:""}</button>`).join("")}</div></section>`;
+    if(open)h+=`<section class="detail">${open.detail}</section>`;
+    return h+liveJobBlock(L)+teamBlock();}},
+];
+
+/* the panel as it was this morning, for comparison */
+function before(a,L){
+  const ring=(left,label)=>{const r=27,C=2*Math.PI*r,t=left<=20?"var(--warning)":"var(--text)";return `<figure style="display:flex;flex-direction:column;align-items:center;gap:6px;min-width:0"><div style="position:relative;width:60px;height:60px"><svg width="60" height="60" style="transform:rotate(-90deg)"><circle cx="30" cy="30" r="${r}" fill="none" stroke-width="6" stroke="var(--surface-raised)"/><circle cx="30" cy="30" r="${r}" fill="none" stroke-width="6" stroke-linecap="round" stroke="${t}" stroke-dasharray="${C}" stroke-dashoffset="${C*(1-left/100)}"/></svg><span style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-weight:500;color:${t}">${left}%</span></div><figcaption style="font-size:12px;color:var(--text-secondary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%">${label}</figcaption></figure>`};
+  const rings=[];for(const p of plansOf(a)){if(p.h5)rings.push([p.h5[0],`${p.name} 5h`]);}for(const p of plansOf(a)){if(p.wk)rings.push([p.wk[0],`${p.name} ${p.long}`]);}
+  let h=`<section>${sh("Quota left")}${rings.length?`<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px">${rings.slice(0,3).map(r=>ring(...r)).join("")}</div>`:`<p class="empty">No plan or quota is signed in.</p>`}</section>`;
+  const job=L.find(x=>x.kind==="job");
+  h+=`<section>${sh("Live job")}${job?`<div class="card"><span style="display:flex;gap:8px;align-items:center"><span class="dot run"></span><b style="font-weight:500;flex:1">${job.t}</b><span class="mono muted" style="font-size:11px">34:00</span></span><span style="display:flex;gap:3px">${["success","success","success","accent","accent","warning","line-strong"].map(c=>`<i style="height:3px;flex:1;border-radius:2px;background:var(--${c})"></i>`).join("")}</span><span class="muted" style="font-size:12px">3 done · 2 running · 1 in review · 1 queued</span></div>`:`<p class="empty">No job running. Ask the assistant to build something.</p>`}</section>`;
+  return h+teamBlock();
+}
+
+function render(){
+  const a=ACCTS[acct],L=liveFor(a,busy);
+  el("cols").innerHTML=[{k:"Z",title:"Before: the panel until today",why:"For comparison: three rings (five hours first), the live job card and the team. Rings for a missing window or provider simply don't appear."},...DIRS].map(d=>`<div class="col"><h3>${d.title}</h3><p class="why">${d.why}</p><aside class="panel"><div class="ph"><h2>Activity</h2></div><div class="pb">${d.k==="Z"?before(a,L):d.f(a,L)}</div></aside></div>`).join("");
+}
+function seg(id,items,get,set){const box=el(id);box.innerHTML=items.map(([v,l])=>`<button data-v="${v}">${l}</button>`).join("");const sync=()=>box.querySelectorAll("button").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.v===String(get()))));box.onclick=e=>{const b=e.target.closest("button");if(!b)return;set(b.dataset.v);sync()};sync()}
+seg("acct",Object.entries(ACCTS).map(([k,v])=>[k,v.label]),()=>acct,v=>{acct=v;tileOpen=null;render()});
+seg("meter",[["limit","What limits you"],["two","Two lines"],["nest","Nested"]],()=>meter,v=>{meter=v;render()});
+seg("moment",[["true","Busy"],["false","Quiet"]],()=>busy,v=>{busy=v==="true";render()});
+let theme="charcoal";seg("theme",[["charcoal","Charcoal"],["dark","Black"],["light","Light"]],()=>theme,v=>{theme=v;document.documentElement.className=v==="light"?"":v==="dark"?"dark":"dark "+v});
+document.addEventListener("click",e=>{const tl=e.target.closest("[data-tile]");if(tl){tileOpen=tileOpen===tl.dataset.tile?null:tl.dataset.tile;render();return}const t=e.target.closest("[data-toast]");if(t)toast(t.dataset.toast)});
+setInterval(()=>document.querySelectorAll("[data-since]").forEach(s=>s.textContent=dur(Date.now()-+s.dataset.since)),1000);
+render();
+</script>
+</body>
+</html>

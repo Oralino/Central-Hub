@@ -29,6 +29,7 @@ const sameModel = (a: string, b: string) => a.replace(/:latest$/, "") === b.repl
 let inMemory: string | null = null;
 export const ollamaLoaded = (model: string): Promise<boolean | null> =>
   Promise.resolve(inMemory !== null && sameModel(inMemory, model));
+export const ollamaLoadedModels = (): Promise<string[] | null> => Promise.resolve(inMemory ? [inMemory] : []);
 export const ollamaSetLoaded = (model: string, loaded: boolean): Promise<void> =>
   new Promise((done) =>
     setTimeout(
