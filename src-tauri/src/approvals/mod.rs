@@ -917,7 +917,7 @@ fn rule_for(tool: &str, input: &Value, cwd: &Path) -> (RequestKind, String, Resu
     }
     (
         RequestKind::Other,
-        crate::providers::tool_detail(input),
+        crate::providers::tool_detail_line(input),
         Err("Only an exact command or file path can be saved; allow this once.".into()),
     )
 }

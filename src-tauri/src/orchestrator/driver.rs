@@ -9,7 +9,7 @@ use std::sync::Arc;
 use crate::harness::cancel::CancelToken;
 use crate::harness::{HarnessMessage, ModelStep, RawModel, ToolDefinition};
 use crate::providers::process::{self, CliCommand, Limits, LineParser};
-use crate::providers::{ProviderEvent, Usage, antigravity, claude_cli, tool_detail};
+use crate::providers::{ProviderEvent, Usage, antigravity, claude_cli, tool_detail_line};
 
 use super::blocked::{clean_reason, finish_refusal, not_finished_error};
 use super::engine::OrchestratorState;
@@ -235,7 +235,7 @@ pub fn run_raw_model_orchestrator(
                         None,
                         ProviderEvent::ToolUse {
                             tool: call.name.clone(),
-                            detail: tool_detail(&call.arguments),
+                            detail: tool_detail_line(&call.arguments),
                         },
                     );
 
