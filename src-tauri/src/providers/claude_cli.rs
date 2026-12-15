@@ -210,7 +210,8 @@ pub fn apply_fast_mode(cmd: &mut CliCommand) {
     }
 }
 
-/// Adds `chat_tools_arg`, the task nudge and the file-path nudge to a hub chat's Claude Code
+/// Adds `chat_tools_arg`, the task nudge, the file-path nudge and (when on) the next-message
+/// instruction to a hub chat's Claude Code
 /// command. Called by `chats::runs` for every chat session it starts or resumes; build-job
 /// workers keep Claude Code's default. Without the task tools (the tool probe failed) only
 /// the file-path nudge is added.
@@ -222,6 +223,10 @@ pub fn add_chat_tools(cmd: &mut CliCommand) {
     if let Some(tools) = chat_tools_arg(&cmd.program) {
         cmd.args.extend(["--tools".into(), tools.into()]);
         prompt = format!("{TASK_NUDGE}\n\n{FILES_NUDGE}");
+    }
+    // The next-message suggestion (T-101), written inline by the chat's own model.
+    if crate::chats::next_prompt::enabled() {
+        prompt = format!("{prompt}\n\n{}", crate::chats::next_prompt::INSTRUCTION);
     }
     cmd.args
         .extend(["--append-system-prompt".into(), prompt.into()]);

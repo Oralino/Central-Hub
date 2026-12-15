@@ -526,18 +526,6 @@ export const chatWorktreeSettings = (folder: string) => invoke<WorktreeSettings>
 export const setChatWorktreeSetup = (folder: string, command: string) =>
   invoke<void>("set_chat_worktree_setup", { folder, command });
 
-/** A likely next message after a reply (T-101), or null. Never fails loudly. */
-/** `tool`, `source` and `model` describe the chat: Haiku only sees Claude Code plan chats, a local
- * chat guesses with its own model, and other chats get no suggestion (owner decision, privacy). */
-export const suggestNextMessage = (
-  lastUser: string,
-  reply: string,
-  tool: ChatTool,
-  chatId: string | null,
-  source: string | null,
-  model: string | null,
-) => invoke<string | null>("suggest_next_message", { lastUser, reply, tool, chatId, source, model });
-
 export const getChatEnvironment = (tool: ChatTool, id: string) =>
   invoke<ChatEnvironment>("get_chat_environment", { tool, id });
 export const getChatChanges = (tool: ChatTool, id: string) => invoke<ChatChanges>("get_chat_changes", { tool, id });

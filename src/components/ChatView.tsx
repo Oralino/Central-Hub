@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api } from "../chats/client";
 import { INSERT_INTO_COMPOSER, type InsertIntoComposer } from "../chats/composerEvents";
 import { useFindInChat } from "../chats/findInChat";
+import { nextPromptOf, stripHubNote, stripNextPrompt } from "../chats/nextPrompt";
 import { ApprovalCards } from "../approvals/ApprovalCards";
 import { QuestionCards } from "./QuestionCards";
 import { ReadingLayer } from "./ReadingLayer";
@@ -226,8 +227,15 @@ export default function ChatView({
   useEffect(() => {
     if (running) setSuggestion(null);
   }, [running]);
+  // Off in Settings means no instruction is sent at all (`chats/next_prompt.rs`); a tag a model still
+  // writes by habit is ignored too.
   const ghost =
-    suggestion && suggestion.key === (chat ? `${chat.tool}:${chat.id}` : "") && !draft && !running && !chatWt?.removed
+    appSettings?.promptSuggestions !== false &&
+    suggestion &&
+    suggestion.key === (chat ? `${chat.tool}:${chat.id}` : "") &&
+    !draft &&
+    !running &&
+    !chatWt?.removed
       ? suggestion.text
       : null;
   // A chat the hub just started isn't in the index until its first reply finishes.
@@ -255,9 +263,6 @@ export default function ChatView({
     ? (transcript?.source ?? chatViaLocal?.source ?? chat.pendingSource ?? null)
     : null;
   const activeModel = chat ? (transcript?.model ?? chatViaLocal?.model ?? chat.pendingModel ?? "") : "";
-  // What the suggestion writer may see depends on where the chat runs (T-101, privacy).
-  const suggestCtxRef = useRef({ source: activeSource as string | null, model: activeModel });
-  suggestCtxRef.current = { source: activeSource, model: activeModel };
   const activeModelLabel = chat
     ? (transcript?.modelLabel ?? chat.via ?? chat.pendingModel ?? TOOL_NAME[chat.tool])
     : "";
@@ -449,26 +454,12 @@ export default function ChatView({
         const lastKind = liveItemsRef.current[liveItemsRef.current.length - 1]?.kind;
         const keepLive = lastKind === "failed" || lastKind === "stopped";
         if (keepLive) return;
-        // T-101: after a reply this view saw finish cleanly, ask for a likely next message.
+        // T-101: after a reply this view saw finish cleanly, its own <next-prompt> line is the suggestion.
         const lastMsg = t.messages[t.messages.length - 1];
         if (lastMsg?.role === "assistant" && live.doneCount > (suggestedDoneRef.current[key] ?? 0)) {
           suggestedDoneRef.current[key] = live.doneCount;
-          const lastUser = [...t.messages].reverse().find((m) => m.role === "user")?.text ?? "";
-          void api
-            .suggestNextMessage(
-              lastUser,
-              lastMsg.text,
-              t.tool,
-              chatId,
-              // The transcript just loaded knows the chat's current source (a model switch);
-              // the last render's values may be older. The backend also checks its own record.
-              t.source ?? suggestCtxRef.current.source,
-              t.model ?? (suggestCtxRef.current.model || null),
-            )
-            .then((s) => {
-              if (s && alive && !runningRef.current) setSuggestion({ key, text: s });
-            })
-            .catch(() => undefined);
+          const next = nextPromptOf(lastMsg.text);
+          if (next) setSuggestion({ key, text: next });
         }
         // Only once the history holds the reply: a brand-new chat's file may not have it yet, and
         // clearing then would leave the chat blank until it is reopened.
@@ -1832,7 +1823,7 @@ function trimInFlightTranscript(t: Transcript, liveItems: LiveItem[]): Transcrip
 /** A sent message. The file list the hub adds for Claude Code (`withAttachments`) is shown as file
  * chips, not as the instruction text the agent reads. */
 function UserBubble({ text }: { text: string }) {
-  const { text: typed, files } = splitAttached(text);
+  const { text: typed, files } = splitAttached(stripHubNote(text));
   return (
     <div className="max-w-[80%] self-end rounded-xl border border-line-strong bg-surface-raised px-4 py-2.5 text-[14px] break-words text-text">
       {typed && <div className="whitespace-pre-wrap">{typed}</div>}
@@ -1859,7 +1850,11 @@ function Reply({ text, live = false }: { text: string; live?: boolean }) {
   const root = useChatFolder();
   return (
     <StreamingReply.Provider value={live}>
-      <ReplyWithFiles text={text} root={root} className="hub-leading font-voice text-[16px] text-text" />
+      <ReplyWithFiles
+        text={stripNextPrompt(text, live)}
+        root={root}
+        className="hub-leading font-voice text-[16px] text-text"
+      />
     </StreamingReply.Provider>
   );
 }

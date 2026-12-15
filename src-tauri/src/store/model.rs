@@ -142,16 +142,6 @@ impl Default for PromptSuggestions {
     }
 }
 
-/// Which model guesses the next message (T-101): Haiku through Claude Code on the owner's
-/// plan (default), or a local Ollama model.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum SuggestionWriter {
-    #[default]
-    Haiku,
-    Local,
-}
-
 /// Whether Central Hub checks GitHub Releases automatically on startup and every 4 hours (T-054).
 /// Own type so both `AppSettings::default()` and legacy `settings.json` default to `true`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -385,12 +375,10 @@ pub struct AppSettings {
     /// the whole settings file to quarantine.
     #[serde(default, deserialize_with = "lenient_text_settings")]
     pub text: TextSettings,
-    /// Suggest a next message after each reply, Tab to accept (T-101). Default on.
+    /// Suggest a next message after each reply, Tab to accept (T-101). Default on. The chat's
+    /// own model writes it inline (`chats::next_prompt`).
     #[serde(default)]
     pub prompt_suggestions: PromptSuggestions,
-    /// Which model makes that guess (T-101). Default Haiku.
-    #[serde(default)]
-    pub suggestion_writer: SuggestionWriter,
 }
 
 pub const MAX_CUSTOM_THEMES: usize = 20;

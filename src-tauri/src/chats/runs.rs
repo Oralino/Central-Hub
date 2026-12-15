@@ -16,6 +16,7 @@ use super::ChatsState;
 use super::backends::ChatBackend;
 use super::hub::{StoredMessage, StoredRole};
 use super::model::{ChatSummary, Tool};
+use super::next_prompt;
 use crate::approvals::{ApprovalSource, Approvals};
 use crate::extensions::roots::Roots;
 use crate::providers::antigravity::ModelFamily;
@@ -564,7 +565,7 @@ pub fn plan_run(
             // The browser tools reach `agy` through the folder's workspace config for this reply (T-067).
             let browser_guard = crate::browser::agy::guard(&cwd);
             Ok((
-                antigravity::command(exe, &chat.id, cwd, prompt, mode),
+                antigravity::command(exe, &chat.id, cwd, &next_prompt::for_prompt(prompt), mode),
                 Box::new(move |l: &str| {
                     let _ = &browser_guard;
                     parser.line(l)
@@ -1399,7 +1400,8 @@ fn hub_request(mut history: Vec<ChatTurn>, prompt: String, model: String) -> Tas
         _ => prompt,
     };
     TaskRequest {
-        prompt,
+        // The owner's text is already saved; only the copy sent to the model gets the note.
+        prompt: next_prompt::for_prompt(&prompt),
         model,
         history,
     }
@@ -1751,7 +1753,13 @@ pub fn plan_new(
             // The browser tools reach `agy` through the folder's workspace config for this reply (T-067).
             let browser_guard = crate::browser::agy::guard(&cwd);
             Ok((
-                antigravity::new_command(roots.agy_exe(), &id, cwd, prompt, mode),
+                antigravity::new_command(
+                    roots.agy_exe(),
+                    &id,
+                    cwd,
+                    &next_prompt::for_prompt(prompt),
+                    mode,
+                ),
                 Box::new(move |l: &str| {
                     let _ = &browser_guard;
                     parser.line(l)
@@ -1978,7 +1986,7 @@ fn start_plain_chat(
     let model = model.to_string();
     launch(app, runs, Tool::Hub, chat.id, Launch::HubNew(hub), || {
         Ok(provider.start(TaskRequest {
-            prompt,
+            prompt: next_prompt::for_prompt(&prompt),
             model,
             history: Vec::new(),
         }))
@@ -2715,7 +2723,7 @@ pub fn switch_chat_model(
             Launch::HubNew(hub_run),
             || {
                 Ok(provider.start(TaskRequest {
-                    prompt: wrapped,
+                    prompt: next_prompt::for_prompt(&wrapped),
                     model: run_model,
                     history: Vec::new(),
                 }))
@@ -3269,7 +3277,7 @@ fn build_resume_switch_cmd(
             // The browser tools reach `agy` through the folder's workspace config for this reply (T-067).
             let browser_guard = crate::browser::agy::guard(&cwd);
             Ok((
-                antigravity::command(exe, session_id, cwd, prompt, mode),
+                antigravity::command(exe, session_id, cwd, &next_prompt::for_prompt(prompt), mode),
                 Box::new(move |l: &str| {
                     let _ = &browser_guard;
                     parser.line(l)
@@ -3654,7 +3662,7 @@ mod tests {
         assert_eq!(h[2].text, "two\n\nthree");
         let req = hub_request(h, "four".into(), "m".into());
         assert_eq!(req.history.len(), 2);
-        assert_eq!(req.prompt, "two\n\nthree\n\nfour");
+        assert_eq!(next_prompt::strip_note(&req.prompt), "two\n\nthree\n\nfour");
         assert_eq!(req.history.last().unwrap().role, TurnRole::Assistant);
     }
 

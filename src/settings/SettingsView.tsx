@@ -11,7 +11,6 @@ import { createPortal } from "react-dom";
 import type {
   AppSettings,
   HandoffWriter,
-  SuggestionWriter,
   ProviderStatus,
   SwitchCarrySetting,
   ThemePreference,
@@ -371,7 +370,6 @@ export default function SettingsView({
     approvalTimeoutMinutes: 10,
     text: DEFAULT_TEXT,
     promptSuggestions: true,
-    suggestionWriter: "haiku",
   });
   // The newest settings (also while a save is running), the last saved ones, and a chain that
   // runs saves one at a time, so no edit is built from, or overwritten by, an older state.
@@ -867,8 +865,8 @@ export default function SettingsView({
                     <div>
                       <div className="text-[13px] text-text">Suggest my next message</div>
                       <div className="text-[11px] text-text-muted">
-                        After a reply finishes, the empty message box shows a likely next message in faint text. Press
-                        Tab to use it. It is never sent by itself.
+                        Each chat's own model ends its reply with a likely next message, which the empty message box
+                        shows in faint text. Press Tab to use it. It is never sent by itself. No extra model call.
                       </div>
                     </div>
                     <div className="flex shrink-0 items-center gap-2">
@@ -885,32 +883,6 @@ export default function SettingsView({
                       />
                     </div>
                   </div>
-                  {settings.promptSuggestions && (
-                    <div className="flex items-center justify-between gap-4 rounded-lg border border-line bg-surface-card p-3.5">
-                      <div>
-                        <div className="text-[13px] text-text">Model that makes the guess</div>
-                        <div className="text-[11px] text-text-muted">
-                          Haiku runs through Claude Code on your plan (about 750 tokens a guess). A local model costs no
-                          plan tokens; it uses the handoff model set under Model switching.
-                        </div>
-                      </div>
-                      <Segmented
-                        size="sm"
-                        aria-label="Model that makes the guess"
-                        options={[
-                          { value: "haiku", label: "Haiku" },
-                          { value: "local", label: "Local model" },
-                        ]}
-                        value={settings.suggestionWriter}
-                        onChange={(suggestionWriter) =>
-                          void persistSettings({
-                            ...latestRef.current,
-                            suggestionWriter: suggestionWriter as SuggestionWriter,
-                          })
-                        }
-                      />
-                    </div>
-                  )}
 
                   {updater && (
                     <div className="space-y-3 rounded-lg border border-line bg-surface-card p-3.5">

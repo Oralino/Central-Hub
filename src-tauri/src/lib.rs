@@ -232,7 +232,6 @@ pub fn run() {
             chats::branches::switch_branch,
             chats::branches::create_branch,
             chats::worktrees::list_chat_worktrees,
-            chats::suggest::suggest_next_message,
             chats::worktrees::create_chat_worktree,
             chats::worktrees::chat_worktree_status,
             chats::worktrees::chat_worktree_create_pr,

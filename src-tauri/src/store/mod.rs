@@ -65,6 +65,7 @@ impl StoreState {
                 Ok(s) => (s.unwrap_or_default(), None),
                 Err(e) => (AppSettings::default(), Some(e)),
             };
+        crate::chats::next_prompt::set_enabled(settings.prompt_suggestions.0);
 
         Self {
             data_dir,
@@ -191,6 +192,7 @@ impl StoreState {
         let before = backgrounds::referenced_files(&guard);
         *guard = settings.clone();
         drop(guard);
+        crate::chats::next_prompt::set_enabled(settings.prompt_suggestions.0);
         // Backgrounds no saved theme uses any more (T-030), only when the used set changed.
         if before != backgrounds::referenced_files(&settings) {
             backgrounds::cleanup_unreferenced(&self.backgrounds_dir(), &settings);

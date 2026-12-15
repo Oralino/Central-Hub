@@ -902,14 +902,6 @@ export const setChatWorktreeSetup = (folder: string, command: string) => {
   mockSetup[folder.toLowerCase()] = command.trim();
   return pause(undefined);
 };
-export const suggestNextMessage = (
-  _lastUser: string,
-  reply: string,
-  _tool: ChatTool,
-  _chatId: string | null,
-  _source: string | null,
-  _model: string | null,
-): Promise<string | null> => pause(reply.trim() ? "Yes, run the tests and fix anything that fails" : null);
 
 /** A Claude Code chat sits in a repository, an Antigravity one in a plain folder, a hub chat in a clean repository (T-083). */
 export const getChatEnvironment = (tool: ChatTool, _id: string): Promise<ChatEnvironment> =>
