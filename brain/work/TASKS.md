@@ -10,6 +10,7 @@ Index of open and in-progress tickets. Closed ones: [DONE.md](DONE.md). Template
 - [T-111 A stopped Claude Code chat shows `<synthetic>` as its model](tickets/in-progress/T-111-synthetic-model.md): the transcript reader skips Claude Code's placeholder model
 - [T-112 Antigravity chats show "Antigravity" instead of their model's name](tickets/in-progress/T-112-antigravity-model-names.md): the model comes from the conversation file, named as in the picker
 - [T-114 Codex plan usage on the Usage tab and in the chat's usage chip](tickets/in-progress/T-114-codex-usage.md): `get_provider_quotas` returns a Codex entry read free from the session files and app-server updates; UI is a separate task
+- [T-116 Tool setup in Settings](tickets/in-progress/T-116-tool-setup.md): a "Tools" section shows each CLI tool's status, installs it from the app, or locates an existing exe; located paths in `tool-paths.json`
 
 ## Open
 - [T-113 Show Antigravity subagents in chats on `agy acp`](tickets/open/T-113-antigravity-acp-subagents.md) (owner): needs one real subagent run once Antigravity quota resets
