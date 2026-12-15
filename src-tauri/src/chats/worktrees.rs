@@ -241,7 +241,7 @@ impl WorktreeStore {
         };
         Self {
             file,
-            default_root: data_dir.join("worktrees").join("chats"),
+            default_root: real_path_lenient(&data_dir.join("worktrees").join("chats")),
             data: Mutex::new(data),
         }
     }
@@ -1426,6 +1426,26 @@ fn real_path(path: &Path) -> Result<PathBuf, String> {
     Ok(PathBuf::from(plain))
 }
 
+/// `real_path` for a folder that may not exist yet: the nearest existing parent is resolved and the
+/// rest joined on, so a data folder reached through a Windows short name (`RUNNER~1`) is stored
+/// the way git writes it. Unchanged when nothing on the way can be resolved.
+fn real_path_lenient(path: &Path) -> PathBuf {
+    let mut rest = Vec::new();
+    let mut cur = path;
+    loop {
+        if let Ok(real) = real_path(cur) {
+            return rest.iter().rev().fold(real, |acc, part| acc.join(part));
+        }
+        match (cur.parent(), cur.file_name()) {
+            (Some(parent), Some(name)) => {
+                rest.push(name.to_os_string());
+                cur = parent;
+            }
+            _ => return path.to_path_buf(),
+        }
+    }
+}
+
 /// Refuses a folder that is, or might be, inside a git repository: a worktree nested there would
 /// be swept away by `git clean`. Only git saying "not a git repository" lets it through; any other
 /// failure (git missing, a timeout, "dubious ownership") is a refusal too.
@@ -2011,7 +2031,13 @@ mod tests {
         assert!(store.record(&first.worktree.path).is_ok());
         // New ones go to the new folder.
         let second = create(&store, &s(&repo), "main", "second chat").unwrap();
-        assert!(second.worktree.path.starts_with(&s(&new_root)));
+        // Stored as its real path (a short `RUNNER~1` temp folder on CI reads back long).
+        assert!(
+            second
+                .worktree
+                .path
+                .starts_with(&s(&real_path(&new_root).unwrap()))
+        );
         // Back to the default.
         let f = set_folder(&store, None).unwrap();
         assert!(f.is_default);
