@@ -180,7 +180,8 @@ export function useAgentEdits(
         pendingEdit.current = true;
         const rel = !it.detail.endsWith("…") ? toRelative(folder, it.detail) : null;
         if (rel) edited.push(rel);
-      } else if (isShellTool(it.tool) && it.detail && !it.detail.endsWith("…")) {
+      } else if (isShellTool(it.tool) && it.detail && !it.detail.endsWith("…") && !it.detail.includes("\n")) {
+        // A multi-line script isn't a command to list or to look for a dev server in (T-116).
         pushAgentCommand(folder, it.detail);
         if (isDevServerCommand(it.detail)) findServers(it.detail);
       }

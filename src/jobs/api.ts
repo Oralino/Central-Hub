@@ -155,6 +155,7 @@ export type ProviderEvent =
   | { kind: "started"; model: string; session_id: string }
   | { kind: "text_delta"; text: string }
   | { kind: "thinking_delta"; text: string }
+  | { kind: "thinking_started" }
   | { kind: "tool_use"; tool: string; detail: string }
   | { kind: "refused"; tool: string; detail: string }
   | { kind: "usage"; input_tokens: number; output_tokens: number; cache_read_tokens: number }
@@ -237,9 +238,9 @@ export function describeProviderEvent(ev: ProviderEvent): { text: string; error?
     case "text_delta":
       return { text: ev.text, stream: true };
     case "tool_use":
-      return { text: ev.detail ? `${ev.tool} ${ev.detail}` : ev.tool };
+      return { text: ev.detail ? `${ev.tool} ${logLine(ev.detail)}` : ev.tool };
     case "refused":
-      return { text: `refused ${ev.tool} ${ev.detail}`.trim(), error: true };
+      return { text: `refused ${ev.tool} ${logLine(ev.detail)}`.trim(), error: true };
     case "done":
       return { text: "finished" };
     case "failed":
@@ -252,8 +253,15 @@ export function describeProviderEvent(ev: ProviderEvent): { text: string; error?
     case "billing":
     case "cost":
     case "thinking_delta":
+    case "thinking_started":
       return null;
   }
+}
+
+/** A step's detail as one log line: a whole script is kept in chat folds, cut here (T-116). */
+function logLine(detail: string): string {
+  const flat = detail.replace(/\s+/g, " ").trim();
+  return flat.length > 120 ? `${flat.slice(0, 119)}…` : flat;
 }
 
 /** The job's API-key spend: the live figure the hub keeps (T-073), else what usage carried. */

@@ -90,6 +90,71 @@ fn sandbox(mode: PermissionMode) -> &'static str {
     }
 }
 
+/// The command Codex ran, without the shell it wraps every command in on Windows
+/// (`"C:\\...\\powershell.exe" -Command 'ping -n 4 127.0.0.1'`), so the chat names the command
+/// itself (T-116). Only a wrapper at the very start is taken off; other commands pass through.
+fn unwrap_shell(cmd: &str) -> String {
+    let trimmed = cmd.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    // The shell program, quoted or not, then its "run this" flag.
+    let wrappers: [(&str, &str, bool); 5] = [
+        ("powershell.exe", " -command ", true),
+        ("pwsh.exe", " -command ", true),
+        ("powershell", " -command ", true),
+        ("cmd.exe", " /c ", false),
+        ("bash", " -lc ", false),
+    ];
+    for (program, flag, powershell) in wrappers {
+        let Some(at) = lower.find(program) else {
+            continue;
+        };
+        let head = &lower[..at];
+        // The program comes first: nothing before it but an opening quote and a folder path.
+        let head_is_path = head
+            .trim_start_matches('"')
+            .chars()
+            .all(|c| !c.is_whitespace());
+        let after = at + program.len();
+        let after = if lower[after..].starts_with('"') {
+            after + 1
+        } else {
+            after
+        };
+        if !head_is_path || !lower[after..].starts_with(flag) {
+            continue;
+        }
+        let inner = trimmed[after + flag.len()..].trim();
+        // One quoted string: drop its quotes (a cut command may have lost its closing one).
+        let unquoted = ["'", "\""].iter().find_map(|q| {
+            let body = inner.strip_prefix(q)?;
+            let body = body.strip_suffix(q).unwrap_or(body);
+            // A quote of the same kind left inside means more than one string: keep it whole.
+            let escaped = if *q == "'" && powershell {
+                body.replace("''", "")
+            } else {
+                body.to_string()
+            };
+            (!escaped.contains(q)).then_some(body)
+        });
+        let inner = unquoted.unwrap_or(inner);
+        return if powershell {
+            inner.replace("''", "'")
+        } else {
+            inner.to_string()
+        };
+    }
+    trimmed.to_string()
+}
+
+/// An item the chat shows as a step (see `Parser::item`): after it Codex decides what to do next.
+/// Other items (compaction, review mode, hooks...) say nothing about thinking.
+fn is_step(item: &Value) -> bool {
+    matches!(
+        item["type"].as_str(),
+        Some("commandExecution" | "fileChange" | "mcpToolCall" | "webSearch")
+    )
+}
+
 // ---- steering (T-110)
 
 /// One thread's running turn, shared by its parser and `steer` (which
@@ -175,6 +240,8 @@ pub struct Parser {
     /// The newest running total the server reported, and whether the turn had started then.
     total: Option<(u64, u64, u64)>,
     turn_started: bool,
+    /// "Thinking…" from the turn's start and after its steps (T-116).
+    quiet: super::QuietThinking,
     steers: Option<Arc<Mutex<SteerState>>>,
     seen_tools: HashSet<String>,
     tasks: Vec<PlanTask>,
@@ -210,6 +277,7 @@ impl Parser {
             baseline,
             total: None,
             turn_started: false,
+            quiet: super::QuietThinking::default(),
             steers: None,
             seen_tools: HashSet::new(),
             tasks: Vec::new(),
@@ -253,12 +321,13 @@ impl Parser {
         let Ok(v) = serde_json::from_str::<Value>(line) else {
             return Vec::new();
         };
-        match (v.get("method").and_then(Value::as_str), v.get("id")) {
+        let events = match (v.get("method").and_then(Value::as_str), v.get("id")) {
             (Some(method), Some(id)) => self.server_request(method, id, &v["params"]),
             (Some(method), None) => self.notification(method, &v["params"]),
             (None, Some(id)) => self.response(id, &v),
             _ => Vec::new(),
-        }
+        };
+        self.quiet.filter(events)
     }
 
     /// The thread's options, the same on start and resume: the sandbox follows the mode, the
@@ -382,6 +451,9 @@ impl Parser {
         if let Some(e) = self.effort {
             turn["effort"] = json!(super::openai::codex_effort(e));
         }
+        // Without it Codex sends no reasoning at all unless the owner's config asks for summaries, so
+        // the chat could never say "Thinking…" or show a thought (T-116). Costs nothing extra.
+        turn["summary"] = json!("auto");
         self.awaiting = Some(TURN);
         vec![
             ProviderEvent::Started {
@@ -447,7 +519,7 @@ impl Parser {
                 if let (Some(state), Some(turn)) = (&self.steers, p["turn"]["id"].as_str()) {
                     state.lock().unwrap_or_else(|e| e.into_inner()).turn = Some(turn.to_string());
                 }
-                Vec::new()
+                vec![ProviderEvent::ThinkingStarted]
             }
             "item/agentMessage/delta" => {
                 let d = p["delta"].as_str().unwrap_or_default();
@@ -464,7 +536,28 @@ impl Parser {
                 }
                 vec![ProviderEvent::ThinkingDelta { text: d.into() }]
             }
-            "item/started" | "item/completed" => self.item(&p["item"]),
+            // Its summary text comes later, or not at all for a short thought (T-116).
+            "item/started" if p["item"]["type"] == "reasoning" => {
+                vec![ProviderEvent::ThinkingStarted]
+            }
+            "item/started" => {
+                if is_step(&p["item"]) {
+                    self.quiet
+                        .step_started(p["item"]["id"].as_str().unwrap_or_default());
+                }
+                self.item(&p["item"])
+            }
+            // The last running step ended: Codex works out its next one (`QuietThinking`).
+            "item/completed" => {
+                let mut out = self.item(&p["item"]);
+                if is_step(&p["item"]) {
+                    out.extend(
+                        self.quiet
+                            .step_ended(p["item"]["id"].as_str().unwrap_or_default()),
+                    );
+                }
+                out
+            }
             "turn/plan/updated" => self.plan(&p["plan"]),
             "thread/tokenUsage/updated" => {
                 let t = &p["tokenUsage"]["total"];
@@ -514,7 +607,8 @@ impl Parser {
                 }
             }
             Some("commandExecution") => {
-                let detail = shorten(item["command"].as_str().unwrap_or_default(), 80);
+                let detail =
+                    super::clip(&unwrap_shell(item["command"].as_str().unwrap_or_default()));
                 if item["status"] == "declined" {
                     return vec![ProviderEvent::Refused {
                         tool: "command".into(),
@@ -841,6 +935,35 @@ mod tests {
         assert_eq!(turn["params"]["threadId"], "t-new-1");
         assert_eq!(turn["params"]["input"][0]["text"], "Reply OK.");
         assert_eq!(turn["params"]["effort"], "xhigh", "max is sent as xhigh");
+        assert_eq!(
+            turn["params"]["summary"], "auto",
+            "asks for reasoning summaries (T-116)"
+        );
+    }
+
+    #[test]
+    fn a_command_is_named_without_the_shell_around_it() {
+        assert_eq!(
+            unwrap_shell(
+                r#""C:\WINDOWS\System32\WindowsPowerShell\v1.0\powershell.exe" -Command 'ping -n 4 127.0.0.1'"#
+            ),
+            "ping -n 4 127.0.0.1"
+        );
+        assert_eq!(unwrap_shell("bash -lc 'npm test'"), "npm test");
+        assert_eq!(unwrap_shell("npm test"), "npm test");
+        // A wrapper named inside a command is part of the command.
+        assert_eq!(unwrap_shell("echo cmd.exe /c x"), "echo cmd.exe /c x");
+        // Two quoted strings stay as they are; PowerShell's '' is a quote.
+        assert_eq!(
+            unwrap_shell(r#"powershell.exe -Command 'a'; Write-Host 'b'"#),
+            "'a'; Write-Host 'b'"
+        );
+        assert_eq!(unwrap_shell(r#"pwsh.exe -Command 'it''s'"#), "it's");
+        // Cut before its closing quote.
+        assert_eq!(
+            unwrap_shell(r#"powershell.exe -Command 'Get-Item a.md | Sel…"#),
+            "Get-Item a.md | Sel…"
+        );
     }
 
     #[test]
@@ -869,9 +992,20 @@ mod tests {
         // Real lines (codex 0.177.4): on resume the server restates the thread's total first.
         p.line(r#"{"method":"thread/tokenUsage/updated","params":{"threadId":"t-res-1","turnId":"x","tokenUsage":{"total":{"totalTokens":13248,"inputTokens":13241,"cachedInputTokens":11008,"outputTokens":7,"reasoningOutputTokens":0},"last":{"totalTokens":13248,"inputTokens":13241,"cachedInputTokens":11008,"outputTokens":7,"reasoningOutputTokens":0}}}}"#);
         p.line(r#"{"id":3,"result":{"turn":{"id":"turn-1","status":"inProgress"}}}"#);
-        p.line(
-            r#"{"method":"turn/started","params":{"threadId":"t-res-1","turn":{"id":"turn-1"}}}"#,
+        // Codex works out its first step from the turn's start, so the chat says "thinking" (T-116).
+        assert_eq!(
+            p.line(
+                r#"{"method":"turn/started","params":{"threadId":"t-res-1","turn":{"id":"turn-1"}}}"#,
+            ),
+            vec![ProviderEvent::ThinkingStarted]
         );
+        // A reasoning item in the same gap doesn't open a second thought; its end says nothing.
+        assert!(p
+            .line(r#"{"method":"item/started","params":{"threadId":"t-res-1","item":{"type":"reasoning","id":"r1","summary":[],"content":[]}}}"#)
+            .is_empty());
+        assert!(p
+            .line(r#"{"method":"item/completed","params":{"threadId":"t-res-1","item":{"type":"reasoning","id":"r1","summary":["thinking"],"content":[]}}}"#)
+            .is_empty());
         assert_eq!(
             p.line(r#"{"method":"item/reasoning/summaryTextDelta","params":{"threadId":"t-res-1","delta":"thinking"}}"#),
             vec![ProviderEvent::ThinkingDelta {
@@ -885,11 +1019,28 @@ mod tests {
                 detail: "ping -n 6 127.0.0.1".into()
             }]
         );
-        assert!(
-            p.line(r#"{"method":"item/completed","params":{"threadId":"t-res-1","item":{"type":"commandExecution","id":"c1","command":"ping -n 6 127.0.0.1","status":"completed"}}}"#)
-                .is_empty(),
-            "a step shows once"
+        assert_eq!(
+            p.line(r#"{"method":"item/completed","params":{"threadId":"t-res-1","item":{"type":"commandExecution","id":"c1","command":"ping -n 6 127.0.0.1","status":"completed"}}}"#),
+            vec![ProviderEvent::ThinkingStarted],
+            "a step shows once; after it Codex thinks about its next one"
         );
+        // Two steps at once: "thinking" only once the last one ends; a compaction item says nothing.
+        p.line(r#"{"method":"item/started","params":{"threadId":"t-res-1","item":{"type":"commandExecution","id":"c2","command":"a","status":"inProgress"}}}"#);
+        p.line(r#"{"method":"item/started","params":{"threadId":"t-res-1","item":{"type":"commandExecution","id":"c3","command":"b","status":"inProgress"}}}"#);
+        assert!(p
+            .line(r#"{"method":"item/completed","params":{"threadId":"t-res-1","item":{"type":"commandExecution","id":"c2","command":"a","status":"completed"}}}"#)
+            .is_empty());
+        assert!(p
+            .line(r#"{"method":"item/completed","params":{"threadId":"t-res-1","item":{"type":"contextCompaction","id":"x1"}}}"#)
+            .is_empty());
+        assert_eq!(
+            p.line(r#"{"method":"item/completed","params":{"threadId":"t-res-1","item":{"type":"commandExecution","id":"c3","command":"b","status":"completed"}}}"#),
+            vec![ProviderEvent::ThinkingStarted]
+        );
+        // A reasoning item right after doesn't open a second thought.
+        assert!(p
+            .line(r#"{"method":"item/started","params":{"threadId":"t-res-1","item":{"type":"reasoning","id":"r2","summary":[],"content":[]}}}"#)
+            .is_empty());
         assert_eq!(
             p.line(r#"{"method":"item/agentMessage/delta","params":{"threadId":"t-res-1","itemId":"m1","delta":"APPOK"}}"#),
             vec![ProviderEvent::TextDelta {

@@ -101,7 +101,7 @@ function rememberEnded(runId: string, key: string) {
 /** Events only a turn of the agent sends. One from a run whose reply already ended means the
  * CLI started its own next turn: a background subagent or command ended and the agent answers
  * its result (T-100). */
-const TURN_START = new Set<ProviderEvent["kind"]>(["text_delta", "thinking_delta", "tool_use"]);
+const TURN_START = new Set<ProviderEvent["kind"]>(["text_delta", "thinking_delta", "thinking_started", "tool_use"]);
 /** How long after a reply ends an unread steer may wait for Claude to read it (T-110). Claude
  * reads one at once (about 0.1 s in tests); if it hasn't by then, the CLI ended without it, so
  * the steer goes back to the front of the queue and the queue goes on. */
@@ -195,7 +195,7 @@ function apply(key: string, ev: ProviderEvent) {
   update(key, (c) => {
     const items = [...c.items];
     const run = c.run && { ...c.run };
-    // A thinking block ends when anything else arrives.
+    // A thinking block ends when anything else arrives, a new block's start included.
     const lastItem = items[items.length - 1];
     if (ev.kind !== "thinking_delta" && lastItem?.kind === "thinking" && lastItem.endedAt === null) {
       items[items.length - 1] = { ...lastItem, endedAt: Date.now() };
@@ -208,6 +208,10 @@ function apply(key: string, ev: ProviderEvent) {
         else items.push({ kind: "thinking", text: ev.text, startedAt: Date.now(), endedAt: null });
         return { ...c, items };
       }
+      // Said before the thought's text, which can lag by seconds or never come (T-116).
+      case "thinking_started":
+        items.push({ kind: "thinking", text: "", startedAt: Date.now(), endedAt: null });
+        return { ...c, items };
       case "text_delta": {
         const last = items[items.length - 1];
         if (last?.kind === "text") items[items.length - 1] = { kind: "text", text: last.text + ev.text };

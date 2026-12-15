@@ -1,0 +1,382 @@
+<!doctype html>
+<html lang="en" class="dark">
+<head>
+<meta charset="utf-8" />
+<title>Live thinking: today vs the fix (side by side)</title>
+<link rel="icon" href="data:," />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&family=Newsreader:opsz,wght@6..72,400&display=swap" rel="stylesheet" />
+<style>
+  /* Telemetry dark tokens, from brain/design/brand/tokens.css. Mockup only. */
+  :root {
+    --bg: #000000; --surface-sunk: #0a0a0a; --surface-card: #0e0e0e; --surface-raised: #161616;
+    --line: #1c1c1c; --line-strong: #2a2a2a;
+    --text: #ededed; --text-secondary: #b5b5b5; --text-tertiary: #a1a1a1; --text-muted: #808080;
+    --primary: #ededed; --on-primary: #000000;
+    --accent: #3b9eff; --accent-tint: rgba(59,158,255,0.12); --success: #3fcf6e; --danger: #ff6b6b;
+    --sans: "Geist", "Segoe UI", system-ui, sans-serif;
+    --mono: "Geist Mono", "Cascadia Mono", Consolas, monospace;
+    --serif: "Newsreader", Georgia, serif;
+    --shadow-focus: 0 0 0 3px rgba(59,158,255,0.25);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--surface-sunk); color: var(--text); font-family: var(--sans); }
+  button, textarea, select { font-family: inherit; }
+  button:focus-visible, textarea:focus-visible, select:focus-visible { outline: none; box-shadow: var(--shadow-focus); }
+  svg.i { flex-shrink: 0; display: block; }
+  code { font: 12px var(--mono); }
+
+  .page { max-width: 1400px; margin: 0 auto; padding: 22px 24px 40px; }
+  .page h1 { font-size: 18px; font-weight: 600; margin: 0 0 6px; letter-spacing: -0.01em; }
+  .lede { margin: 0 0 14px; color: var(--text-tertiary); font-size: 13px; line-height: 1.55; max-width: 900px; }
+  .bar { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; font-size: 12px; color: var(--text-tertiary); margin-bottom: 12px; }
+  .bar label { display: inline-flex; align-items: center; gap: 6px; }
+  .bar select { background: var(--surface-raised); color: var(--text); border: 1px solid var(--line-strong); border-radius: 6px; padding: 3px 6px; font-size: 12px; }
+  .bar button { font-size: 12px; color: var(--text-secondary); background: var(--surface-raised); border: 1px solid var(--line-strong); border-radius: 6px; padding: 4px 9px; cursor: pointer; }
+  .bar .ph { font: 11px var(--mono); color: var(--text-muted); margin-left: auto; }
+
+  .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  @media (max-width: 980px) { .pair { grid-template-columns: 1fr; } }
+  .label { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; margin: 0 0 8px; }
+  .tag { font: 500 10px var(--mono); border-radius: 4px; padding: 1px 6px; }
+  .tag.old { color: var(--text-tertiary); background: var(--surface-raised); }
+  .tag.new { color: var(--accent); background: var(--accent-tint); }
+
+  .app { display: flex; flex-direction: column; height: 700px; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--bg); }
+  .head { display: flex; align-items: center; gap: 10px; padding: 10px 18px; border-bottom: 1px solid var(--line); font-size: 13px; flex-shrink: 0; }
+  .head .sub { color: var(--text-muted); font: 11px var(--mono); margin-left: auto; }
+  .scroll { flex: 1; overflow-y: auto; }
+  .scroll::-webkit-scrollbar { width: 8px; } .scroll::-webkit-scrollbar-thumb { background: var(--line-strong); border-radius: 4px; }
+  .col { padding: 18px 20px 12px; display: flex; flex-direction: column; gap: 14px; }
+
+  .user { align-self: flex-end; background: var(--surface-raised); border-radius: 14px; padding: 9px 14px; font-size: 14px; line-height: 1.5; max-width: 85%; white-space: pre-wrap; }
+  .answer { font-family: var(--serif); font-size: 15.5px; line-height: 1.65; margin: 0; }
+  .answer p { margin: 0 0 10px; } .answer p:last-child { margin: 0; }
+
+  .fold { display: flex; flex-direction: column; gap: 6px; border-radius: 6px; }
+  .fold-row { display: inline-flex; width: fit-content; max-width: 100%; align-items: center; gap: 8px; font-size: 12px; color: var(--text-tertiary); background: none; border: 0; padding: 0; cursor: pointer; border-radius: 4px; text-align: left; }
+  .fold-row:hover { color: var(--text-secondary); }
+  .fold-row.static { cursor: default; margin: 0; }
+  .chev { transition: transform 120ms; }
+  [aria-expanded="true"] > .chev { transform: rotate(90deg); }
+  .fold-body { margin-left: 5px; padding-left: 14px; border-left: 1px solid var(--line-strong); display: flex; flex-direction: column; gap: 9px; font-size: 13px; line-height: 1.6; }
+  .tl { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-tertiary); }
+  .tt { color: var(--text-muted); white-space: pre-wrap; }
+  .up { color: var(--text-secondary); margin: 0; }
+  .live-thought { color: var(--text-muted); max-height: 64px; overflow: hidden; display: flex; flex-direction: column-reverse; }
+  .sub-row { display: inline-flex; width: fit-content; align-items: center; gap: 8px; font-size: 12px; color: var(--text-tertiary); background: none; border: 0; padding: 0; cursor: pointer; border-radius: 4px; }
+  .sub-row:hover { color: var(--text-secondary); }
+  .qa { font-size: 13px; color: var(--text-muted); display: flex; gap: 8px; align-items: baseline; }
+  .qa b { color: var(--text-secondary); font-weight: 500; }
+  .flash { animation: flash 1.2s ease-out; }
+  @keyframes flash { 0% { background: var(--accent-tint); } 100% { background: transparent; } }
+
+  .qcard { border: 1px solid var(--line-strong); background: var(--surface-card); border-radius: 12px; font-size: 13px; line-height: 1.55; overflow: hidden; }
+  .qcard.done { padding: 10px 14px; color: var(--text-muted); }
+  .qcard.done b { color: var(--text); font-weight: 500; }
+  .qhead { display: flex; align-items: center; gap: 8px; padding: 9px 14px; background: var(--surface-raised); border-bottom: 1px solid var(--line); font-size: 13.5px; font-weight: 500; }
+  .qbody { padding: 10px 14px 12px; display: flex; flex-direction: column; gap: 6px; }
+  .opt { display: flex; flex-direction: column; gap: 2px; text-align: left; background: transparent; border: 1px solid var(--line-strong); border-radius: 8px; padding: 8px 11px; color: var(--text); font-size: 13px; cursor: pointer; }
+  .opt:hover { background: var(--surface-raised); }
+  .opt small { color: var(--text-muted); font-size: 12px; }
+  .opt .r { font: 10px var(--mono); color: var(--accent); margin-left: 6px; }
+
+  .working-wrap { display: flex; flex-direction: column; gap: 4px; }
+  .working { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-muted); min-width: 0; margin: 0; }
+  .working .t { font: 11px var(--mono); font-variant-numeric: tabular-nums; flex-shrink: 0; }
+  .working .act { font: 11px var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .working .ram { margin-left: auto; display: flex; align-items: center; gap: 6px; font: 11px var(--mono); flex-shrink: 0; }
+  .working .lbl.on { color: var(--text-secondary); }
+  .spin { width: 11px; height: 11px; border: 1.5px solid var(--line-strong); border-top-color: var(--text-secondary); border-radius: 50%; animation: s .8s linear infinite; flex-shrink: 0; }
+  @keyframes s { to { transform: rotate(360deg); } }
+  .peek { margin: 2px 0 0 5px; padding-left: 14px; border-left: 1px solid var(--line-strong); font-size: 13px; line-height: 1.6; color: var(--text-muted); max-height: 42px; overflow: hidden; display: flex; flex-direction: column-reverse; -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 16px); mask-image: linear-gradient(to bottom, transparent 0, #000 16px); }
+  .note { font-size: 13px; color: var(--text-muted); display: flex; align-items: center; gap: 8px; margin: 0; }
+
+  .composer { margin: 6px 14px 14px; border: 1px solid var(--line-strong); border-radius: 14px; background: var(--surface-card); flex-shrink: 0; }
+  .composer:focus-within { border-color: var(--text-muted); }
+  .c-top { display: flex; align-items: center; gap: 12px; padding: 8px 12px; border-bottom: 1px solid var(--line); font-size: 12px; color: var(--text-secondary); white-space: nowrap; overflow: hidden; }
+  .chip { display: inline-flex; align-items: center; gap: 6px; } .chip.dim { color: var(--text-muted); }
+  textarea.box { display: block; width: 100%; resize: none; border: 0; background: transparent; color: var(--text); font-size: 14px; line-height: 1.5; padding: 10px 12px 2px; min-height: 44px; }
+  textarea.box::placeholder { color: var(--text-muted); }
+  textarea.box:focus-visible { box-shadow: none; }
+  .c-bot { display: flex; align-items: center; gap: 10px; padding: 6px 8px 8px 12px; color: var(--text-tertiary); font-size: 13px; white-space: nowrap; }
+  .c-bot .sp { flex: 1; }
+  .tok { font: 11px var(--mono); color: var(--text-muted); }
+  .btn { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line-strong); background: var(--surface-raised); color: var(--text); border-radius: 8px; padding: 5px 11px; font-size: 13px; cursor: pointer; }
+  .btn.primary { background: var(--primary); color: var(--on-primary); border-color: var(--primary); }
+  .btn:disabled { opacity: .45; cursor: default; }
+
+  .diff { margin-top: 18px; display: grid; grid-template-columns: 1fr 1fr; gap: 16px; font-size: 13px; line-height: 1.55; color: var(--text-secondary); }
+  @media (max-width: 980px) { .diff { grid-template-columns: 1fr; } }
+  .diff ul { margin: 0; padding-left: 18px; } .diff li { margin-bottom: 6px; }
+  .diff h2 { font-size: 13px; margin: 0 0 8px; color: var(--text); font-weight: 600; }
+  .moments { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 0 0 12px; font-size: 12px; color: var(--text-tertiary); }
+  .moments button { font-size: 12px; color: var(--text-secondary); background: transparent; border: 1px solid var(--line-strong); border-radius: 8px; padding: 5px 10px; cursor: pointer; }
+  .moments button[aria-pressed="true"] { background: var(--surface-raised); color: var(--text); border-color: var(--text-muted); }
+  .moments .n { font: 500 10px var(--mono); color: var(--text-muted); margin-right: 4px; }
+  .hl { position: relative; border-radius: 8px; padding: 22px 8px 6px; margin: 0 -8px; }
+  .hl::before { content: attr(data-cap); position: absolute; top: 4px; left: 8px; font: 500 10px var(--mono); letter-spacing: .01em; }
+  .hl.bad { outline: 1px dashed var(--danger); } .hl.bad::before { color: var(--danger); }
+  .hl.good { outline: 1px dashed var(--accent); } .hl.good::before { color: var(--accent); }
+  @media (prefers-reduced-motion: reduce) { .spin { animation: none; } .flash { animation: none; } .chev { transition: none; } }
+</style>
+</head>
+<body>
+<div class="page">
+  <h1>Today vs the fix, side by side</h1>
+  <p class="lede">Press Send in either chat and the same reply plays out in both: the agent thinks (its summary arrives a few seconds after it starts), works, asks you a question, then answers. Answer the question in either chat. Watch what happens during the reply and after it ends. Both chats have an older reply above, closed.</p>
+  <div class="bar">
+    <label>Thinking summary arrives after <select id="lag"><option value="0">no delay</option><option value="1500">1.5 s</option><option value="3500" selected>3.5 s</option><option value="6000">6 s</option></select></label>
+    <label>Speed <select id="speed"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option></select></label>
+    <button id="pause">Pause</button><button id="reset">Start over</button>
+    <label><input type="checkbox" id="hlOn" checked /> Highlight what's different</label>
+    <span class="ph">Now: <span id="phase">waiting for your message</span></span>
+  </div>
+  <div class="moments" role="group" aria-label="Jump to a moment">
+    Jump to a moment:
+    <button data-m="1"><span class="n">1</span>Thinking starts</button>
+    <button data-m="2"><span class="n">2</span>Summary arrives</button>
+    <button data-m="3"><span class="n">3</span>Agent asks a question</button>
+    <button data-m="4"><span class="n">4</span>Thinking again, after you answered</button>
+    <button data-m="5"><span class="n">5</span>Reply ended</button>
+  </div>
+
+  <div class="pair">
+    <div><p class="label">Today <span class="tag old">current</span></p><div class="app" data-side="today"></div></div>
+    <div><p class="label">The fix <span class="tag new">proposed</span></p><div class="app" data-side="fix"></div></div>
+  </div>
+
+  <div class="diff">
+    <div><h2>Today</h2><ul>
+      <li>While the model starts thinking, nothing says so: "Steps so far" with no dropdown, and the bottom row still names the last step.</li>
+      <li>When the summary comes, it shows as grey text with no label, inside the fold at the top of the reply.</li>
+      <li>Answered questions stay as full cards until the reply ends.</li>
+      <li><b>When the reply ends, the fold closes on its own.</b> The thoughts and progress messages disappear behind "✓ Worked for…".</li></ul></div>
+    <div><h2>The fix</h2><ul>
+      <li>"Thinking…" shows in the bottom row the moment the model starts thinking.</li>
+      <li>The newest lines of the summary show under the bottom row. When the thought ends it goes into the fold as "Thought for 4s".</li>
+      <li>The bottom row names a step only while it runs, and says "Waiting for your answer" during a question.</li>
+      <li>Answered questions fold into one "Answered 1 question" row. "Steps so far ↑" jumps to the fold.</li>
+      <li><b>When the reply ends, its steps stay open.</b> Only the newest reply stays open; older replies are closed, and any fold can be opened or closed by hand.</li></ul></div>
+  </div>
+</div>
+
+<script>
+const P = {
+  sparkle: '<path d="M12 3.5c.6 4.3 2.2 6.7 6.5 7.5-4.3.8-5.9 3.2-6.5 7.5-.6-4.3-2.2-6.7-6.5-7.5 4.3-.8 5.9-3.2 6.5-7.5z"/>',
+  "chev-r": '<path d="M9.5 6l6 6-6 6"/>', "chev-u": '<path d="M6 14.5l6-6 6 6"/>',
+  terminal: '<path d="M4 5h16v14H4zM8 10l2.5 2L8 14M13 14.5h3"/>', file: '<path d="M6 3.5h8l4 4v13H6zM14 3.5v4h4"/>',
+  search: '<path d="M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13zM15.5 15.5L20 20"/>',
+  cpu: '<path d="M7.5 7.5h9v9h-9zM10 3.5v4M14 3.5v4M10 16.5v4M14 16.5v4M3.5 10h4M3.5 14h4M16.5 10h4M16.5 14h4"/>',
+  check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>', x: '<path d="M6 6l12 12M18 6L6 18"/>',
+  folder: '<path d="M3.5 7.5A1.5 1.5 0 0 1 5 6h4l2 2h8a1.5 1.5 0 0 1 1.5 1.5v8A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5z"/>',
+  branch: '<path d="M7 4.5v10M7 19.5a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM17 8.5a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM17 8.5c0 4.5-10 3.5-10 7"/>',
+  shield: '<path d="M12 3.5l7 2.8v5.4c0 4.2-2.9 7.3-7 8.8-4.1-1.5-7-4.6-7-8.8V6.3z"/>',
+  paperclip: '<path d="M20 11.5l-8.2 8.2a5 5 0 0 1-7-7l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4L15 7.5"/>',
+  stop: '<path d="M7.5 7.5h9v9h-9z"/>', send: '<path d="M12 19V5M6 11l6-6 6 6"/>',
+  comment: '<path d="M4 5h16v11h-9.5L6 19.5V16H4z"/>',
+};
+const I = (n, s = 12, cls = "") => `<svg class="i ${cls}" width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${P[n]}</svg>`;
+const spin = () => `<span class="spin" style="animation-delay:-${performance.now() % 800}ms"></span>`;
+const esc = s => s.replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
+const fmt = ms => { const s = Math.floor(ms / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
+let hlOn = true;
+const hl = (html, cap, kind) => hlOn && html ? `<div class="hl ${kind}" data-cap="${cap}">${html}</div>` : html;
+const DEFAULT_MSG = "Add offline caching to the forecast screen, so it still shows the last forecast with no connection.";
+
+/* an older reply, already in the chat (sample content) */
+const OLD = {
+  user: "Show the hourly forecast as a small chart under the current temperature.",
+  title: "Worked for 2m 10s · Thought 14s · Edited 2 files · Ran 1 command · 2 updates",
+  steps: [["t", 9, "The hourly data is already in the forecast response. A small line chart with 12 points fits under the temperature without pushing the daily list down."], ["u", "Added HourlyChart.tsx and placed it under the temperature."], ["t", 5, "The chart needs a min and max label, or the line means nothing."], ["u", "Added labels and ran the tests: 11 passed."]],
+  answer: "<p>The forecast screen now shows the next 12 hours as a small line chart under the current temperature, with the high and low marked. Tests: 11 passed.</p>",
+};
+
+/* the scripted reply (sample content) */
+const SCRIPT = [
+  { k: "think", secs: 6, text: "The forecast screen fetches on mount, shows a spinner, then an error when the fetch fails. To work offline it needs a stored copy of the last good forecast and a way to say how old it is." },
+  { k: "tool", icon: "file", verb: "Reading", what: "src/screens/Forecast.tsx", ms: 1400 },
+  { k: "tool", icon: "search", verb: "Searching", what: "fetchForecast", ms: 1000 },
+  { k: "update", text: "The screen calls fetchForecast() directly. I'll put the cache inside that helper, so every screen that shows a forecast gets it." },
+  { k: "think", secs: 4, text: "How long a saved forecast stays usable is the owner's call. I'll ask instead of guessing." },
+  { k: "ask", q: "How long should a saved forecast stay usable offline?", opts: [["6 hours", "Covers a day out without signal", true], ["24 hours", "Older data, but always something to show"], ["Until a new one loads", "Never expires"]] },
+  { k: "think", secs: 3, text: "" },
+  { k: "tool", icon: "file", verb: "Editing", what: "src/lib/forecastCache.ts", ms: 1600 },
+  { k: "update", text: "Cache layer is in. Running the forecast tests next." },
+  { k: "tool", icon: "terminal", verb: "Running", what: "npm test -- forecast", ms: 2600 },
+  { k: "think", secs: 5, text: "Two tests fail because they mock fetch but not IndexedDB. A fake IndexedDB in the test setup fixes both." },
+  { k: "tool", icon: "file", verb: "Editing", what: "src/test/setup.ts", ms: 1200 },
+  { k: "tool", icon: "terminal", verb: "Running", what: "npm test", ms: 2200 },
+  { k: "answer", text: "<p>The forecast screen now works offline. The last good forecast is saved by <code>fetchForecast()</code>, so the screen paints it at once and shows “Last updated 2 h ago” with no connection. A saved forecast stays usable for <b>{ANS}</b>.</p><p>Tests: 14 passed.</p>" },
+];
+
+/* ---------- one shared run ---------- */
+let speed = 1, lag = 3500, paused = false, S = null;
+function newRun(text) { S = { user: text, i: -1, items: [], asks: [], pending: null, clock: 0, step: null, done: false, stopped: false, answer: null, tokens: 0 }; sides.forEach(v => { v.foldOpen = null; v.qOpen = false; v.stick = true; }); next(); }
+function next() {
+  S.i++; const st = SCRIPT[S.i]; if (!st) return;
+  if (st.k === "think") { const it = { k: "think", text: "", full: st.text, secs: st.secs, t0: S.clock, live: true }; S.items.push(it); S.step = it; }
+  else if (st.k === "tool") { const it = { k: "tool", ...st, t0: S.clock }; S.items.push(it); S.step = it; }
+  else if (st.k === "update") { const it = { k: "update", text: "", full: st.text }; S.items.push(it); S.step = it; }
+  else if (st.k === "ask") { S.pending = st; S.step = null; }
+  else if (st.k === "answer") { S.answer = { text: "", full: st.text.replace("{ANS}", S.asks[0]?.a || "6 hours") }; S.step = S.answer; }
+}
+function tick(dt) {
+  S.clock += dt; S.tokens += Math.round(dt * 0.04);
+  const st = S.step; if (!st) return;
+  if (st.k === "think") {
+    const age = S.clock - st.t0, hasText = !!st.full;
+    if (hasText && age > lag) st.text = st.full.slice(0, Math.floor((age - lag) / 18));
+    const textDone = !hasText || st.text.length >= st.full.length;
+    if (textDone && age > (hasText ? lag : 0) + st.secs * 1000 * (hasText ? 0.35 : 0.5)) { st.live = false; st.text = st.full; next(); }
+  } else if (st.k === "tool") { if (S.clock - st.t0 > st.ms) next(); }
+  else if (st.k === "update") { st.text = st.full.slice(0, st.text.length + Math.ceil(dt / 10)); if (st.text.length >= st.full.length) next(); }
+  else if (st === S.answer) { st.text = st.full.slice(0, st.text.length + Math.ceil(dt / 6)); if (st.text.length >= st.full.length) { S.done = true; sides.forEach(v => v.foldOpen = null); } }
+}
+const running = () => S && !S.done && !S.stopped;
+const liveThought = () => { const s = S && S.step; return running() && s && s.k === "think" && s.live ? s : null; };
+const lastTool = () => { for (let j = S.items.length - 1; j >= 0; j--) if (S.items[j].k === "tool") return S.items[j]; return null; };
+const curTool = () => { const s = S && S.step; return running() && s && s.k === "tool" ? s : null; };
+function foldTitle() {
+  const th = S.items.filter(x => x.k === "think"), secs = th.reduce((n, x) => n + x.secs, 0);
+  const cmds = S.items.filter(x => x.k === "tool" && x.verb === "Running").length;
+  const edits = new Set(S.items.filter(x => x.k === "tool" && x.verb === "Editing").map(x => x.what)).size;
+  const ups = S.items.filter(x => x.k === "update").length;
+  return [`Worked for ${fmt(S.clock)}`, th.length && `Thought ${secs}s`, edits && `Edited ${edits} files`, cmds && `Ran ${cmds} commands`, ups && `${ups} updates`].filter(Boolean).join(" · ");
+}
+
+/* ---------- the two chats ---------- */
+const sides = [...document.querySelectorAll(".app")].map(el => {
+  const v = { el, fix: el.dataset.side === "fix", foldOpen: null, oldOpen: false, qOpen: false, stick: true };
+  el.innerHTML = `<div class="head"><span>Offline forecast cache</span><span class="sub">Anthropic API · Opus 5.5</span></div>
+    <div class="scroll"><div class="col"></div></div>
+    <div class="composer"><div class="c-top"><span class="chip">${I("folder", 13)}weather-app</span><span class="chip dim">${I("branch", 13)}main</span><span class="chip">${I("shield", 13)}Full access</span></div>
+      <textarea class="box" rows="2" aria-label="Reply" placeholder="Reply in this chat">${DEFAULT_MSG}</textarea>
+      <div class="c-bot">${I("paperclip", 16)}<span class="sp"></span><span>Opus 5.5</span><span class="tok"></span><span class="slot"></span></div></div>`;
+  v.scroll = el.querySelector(".scroll"); v.col = el.querySelector(".col"); v.box = el.querySelector(".box");
+  v.scroll.addEventListener("scroll", () => { v.stick = v.scroll.scrollHeight - v.scroll.scrollTop - v.scroll.clientHeight < 40; });
+  v.box.addEventListener("input", () => { sides.forEach(o => { if (o !== v) o.box.value = v.box.value; }); renderAll(); });
+  v.box.addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(v.box.value); } });
+  return v;
+});
+
+function oldReply(v) {
+  const body = OLD.steps.map(s => s[0] === "t" ? `<div><div class="tl">${I("sparkle")}Thought for ${s[1]}s</div><div class="tt">${s[2]}</div></div>` : `<p class="up">${s[1]}</p>`).join("");
+  return `<div class="user">${OLD.user}</div><div class="fold"><button class="fold-row" data-a="old" aria-expanded="${v.oldOpen}">${I("check")}<span>${OLD.title}</span>${I("chev-r", 12, "chev")}</button>${v.oldOpen ? `<div class="fold-body">${body}</div>` : ""}</div><div class="answer">${OLD.answer}</div>`;
+}
+
+function hlWrap(h, c, k) { return hl(h, c, k); }
+function render(v) {
+  const run = running(), fix = v.fix;
+  v.el.querySelector(".tok").textContent = `${S ? (S.tokens / 1000).toFixed(1) : "0.0"}k tokens`;
+  v.el.querySelector(".slot").innerHTML = run
+    ? `<button class="btn" data-a="stop">${I("stop", 14)}Stop</button>`
+    : `<button class="btn primary" data-a="send" ${v.box.value.trim() ? "" : "disabled"}>${I("send", 14)}Send</button>`;
+  let html = oldReply(v);
+  if (S) {
+    const lt = liveThought();
+    // newest reply: open while running; after it ends, Today closes it and the fix keeps it open
+    const open = v.foldOpen ?? (run ? true : fix);
+    const steps = [];
+    for (const it of S.items) {
+      if (it.k === "think") {
+        if (it.live) { if (!fix && it.text) steps.push(hl(`<div class="live-thought"><div>${esc(it.text)}</div></div>`, "thinking text with no label", "bad")); }
+        else steps.push(`<div><div class="tl">${I("sparkle")}Thought for ${it.secs}s</div>${it.text ? `<div class="tt">${esc(it.text)}</div>` : ""}</div>`);
+      } else if (it.k === "update") steps.push(`<p class="up">${esc(it.text)}</p>`);
+    }
+    if (fix && S.asks.length) steps.push(hlWrap(`<div><button class="sub-row" data-a="q" aria-expanded="${v.qOpen}">${I("comment")}Answered ${S.asks.length} question${I("chev-r", 12, "chev")}</button>${v.qOpen ? `<div style="margin-top:6px">${S.asks.map(q => `<div class="qa">${I("check")}<span>${esc(q.q)} <b>${esc(q.a)}</b></span></div>`).join("")}</div>` : ""}</div>`, "answered question folded away", "good"));
+    const thinkingHeader = !fix && lt && lt.text; // today: the header says Thinking… once text exists; the fix says it in the bottom row
+    const header = run ? `<span>${thinkingHeader ? "Thinking…" : "Steps so far"}</span>` : `${I("check")}<span>${S.stopped ? "Stopped · " : ""}${foldTitle()}</span>`;
+    let fold = `<div class="fold">${steps.length
+      ? `<button class="fold-row" data-a="fold" aria-expanded="${open}">${header}${I("chev-r", 12, "chev")}</button>${open ? `<div class="fold-body">${steps.join("")}</div>` : ""}`
+      : `<p class="fold-row static">${header}</p>`}</div>`;
+    if (run && !fix && lt && !lt.text) fold = hl(fold, "model is thinking: no “Thinking…”, no dropdown", "bad");
+    if (!run && S.done) fold = fix ? (open ? hl(fold, "steps stay open after the reply", "good") : fold) : (open ? fold : hl(fold, "steps closed on their own: messages gone", "bad"));
+    const cards = (!fix && run ? hl(S.asks.map(q => `<div class="qcard done">${esc(q.q)} <b>${esc(q.a)}</b></div>`).join(""), "answered question stays as a card", "bad") : "") +
+      (S.pending && run ? `<div class="qcard" role="group" aria-label="${esc(S.pending.q)}"><div class="qhead">${I("comment", 15)}${esc(S.pending.q)}</div><div class="qbody">${S.pending.opts.map((o, j) => `<button class="opt" data-a="opt" data-j="${j}"><span>${esc(o[0])}${o[2] ? '<span class="r">recommended</span>' : ""}</span><small>${esc(o[1])}</small></button>`).join("")}</div></div>` : "");
+    let working = "";
+    if (run) {
+      const t = `<span class="t">${fmt(S.clock)}</span>`, ram = `<span class="ram">${I("cpu")}612 MB</span>`;
+      const jump = fix ? `<div><button class="sub-row" data-a="jump">${I("chev-u")}Steps so far</button></div>` : "";
+      if (fix && lt) working = `<p class="working" role="status">${spin()}<span class="lbl on">Thinking…</span>${t}${ram}</p>${lt.text ? `<div class="peek"><div>${esc(lt.text)}</div></div>` : ""}${jump}`;
+      else {
+        const tool = fix ? curTool() : lastTool();
+        const act = tool && !(fix && S.pending) ? `<span aria-hidden="true">·</span>${I(tool.icon)}<span class="act">${tool.verb} ${esc(tool.what)}</span>` : "";
+        working = `<p class="working" role="status">${spin()}<span class="lbl">${fix && S.pending ? "Waiting for your answer" : "Working…"}</span>${t}${act}${ram}</p>${jump}`;
+      }
+    }
+    if (run) {
+      if (fix && lt) working = hl(working, lt.text ? "“Thinking…” + newest lines, where you look" : "“Thinking…” from the first second", "good");
+      else if (fix && S.pending) working = hl(working, "says it's waiting for you", "good");
+      else if (!fix && lt) working = hl(working, lastTool() ? "doesn't say thinking: names a step that already ended" : "doesn't say it's thinking", "bad");
+      else if (!fix && S.pending) working = hl(working, "doesn't say it's waiting for you", "bad");
+    }
+    const answer = S.answer && S.answer.text ? `<div class="answer">${S.answer.text}</div>` : "";
+    const stopped = S.stopped ? `<p class="note">${I("x")}Stopped.</p>` : "";
+    html += `<div class="user">${esc(S.user)}</div>${fold}${answer}${cards}${stopped}<div class="working-wrap">${working}</div>`;
+  }
+  v.col.innerHTML = html;
+  if (v.stick) v.scroll.scrollTop = v.scroll.scrollHeight;
+}
+function renderAll() {
+  document.getElementById("phase").textContent = !S ? "waiting for your message" : S.stopped ? "stopped" : S.done ? "done: compare the two chats" : paused ? "paused" : S.pending ? "waiting for your answer" : liveThought() ? (liveThought().text ? "thinking, summary streaming" : "thinking, no summary yet") : curTool() ? "running a step" : "writing";
+  sides.forEach(render);
+}
+
+/* ---------- events ---------- */
+function send(text) { text = text.trim(); if (!text || running()) return; newRun(text); sides.forEach(v => v.box.value = ""); renderAll(); }
+// The chats redraw several times a second: act on press so a click can't land on a replaced element.
+function act(e) {
+  const b = e.target.closest("[data-a]"); if (!b || b.disabled) return;
+  if (e.type === "pointerdown") { if (e.button !== 0) return; e.preventDefault(); } else if (e.detail !== 0) return;
+  const v = sides.find(s => s.el.contains(b)); const a = b.dataset.a;
+  if (a === "send") send(v.box.value);
+  else if (a === "stop") { S.stopped = true; S.pending = null; sides.forEach(s => s.foldOpen = null); }
+  else if (a === "fold") { const cur = v.foldOpen ?? (running() ? true : v.fix); v.foldOpen = !cur; }
+  else if (a === "old") v.oldOpen = !v.oldOpen;
+  else if (a === "q") v.qOpen = !v.qOpen;
+  else if (a === "opt") { const o = S.pending.opts[+b.dataset.j]; S.asks.push({ q: S.pending.q, a: o[0] }); S.pending = null; next(); }
+  else if (a === "jump") {
+    v.foldOpen = true; v.stick = false; render(v);
+    const folds = v.col.querySelectorAll(".fold"), f = folds[folds.length - 1];
+    v.scroll.scrollTo({ top: f.offsetTop - 12, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    f.classList.remove("flash"); void f.offsetWidth; f.classList.add("flash"); return;
+  }
+  renderAll();
+}
+document.addEventListener("pointerdown", act);
+document.addEventListener("click", act);
+document.getElementById("lag").onchange = e => lag = +e.target.value;
+document.getElementById("speed").onchange = e => speed = +e.target.value;
+document.getElementById("pause").onclick = e => { document.querySelectorAll(".moments button").forEach(b => b.setAttribute("aria-pressed", "false")); paused = !paused; e.currentTarget.textContent = paused ? "Play" : "Pause"; renderAll(); };
+document.getElementById("reset").onclick = () => { S = null; sides.forEach(v => { v.box.value = DEFAULT_MSG; v.oldOpen = false; v.stick = true; }); renderAll(); };
+
+function jump(m) {
+  newRun(DEFAULT_MSG); sides.forEach(v => v.box.value = "");
+  const thinkIdx = () => S.items.filter(x => x.k === "think").length;
+  const done = {
+    1: () => liveThought() && thinkIdx() === 1,
+    2: () => liveThought() && thinkIdx() === 1 && liveThought().text.length > 90,
+    3: () => !!S.pending,
+    4: () => S.asks.length && liveThought() && thinkIdx() >= 3 && !S.pending,
+    5: () => S.done,
+  }[m];
+  for (let n = 0; n < 20000 && !done(); n++) {
+    if (S.pending) { if (m === 3) break; S.asks.push({ q: S.pending.q, a: S.pending.opts[0][0] }); S.pending = null; next(); continue; }
+    tick(40);
+  }
+  paused = true;
+  document.getElementById("pause").textContent = paused ? "Play" : "Pause";
+  document.querySelectorAll(".moments button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.m === String(m))));
+  sides.forEach(v => { v.stick = true; v.scroll.scrollTop = 0; });
+  renderAll();
+}
+document.querySelectorAll(".moments button").forEach(b => b.onclick = () => jump(+b.dataset.m));
+document.getElementById("hlOn").onchange = e => { hlOn = e.target.checked; renderAll(); };
+
+let last = performance.now();
+setInterval(() => { const now = performance.now(), dt = (now - last) * speed; last = now; if (running() && !paused && !S.pending) { tick(dt); renderAll(); } }, 80);
+renderAll();
+</script>
+</body>
+</html>

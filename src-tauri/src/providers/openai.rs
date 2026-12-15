@@ -465,6 +465,19 @@ impl ResponsesParser {
                 }
                 _ => Vec::new(),
             },
+            // Reasoning (T-116): Strata's local models stream it as text, OpenAI as a summary.
+            "response.reasoning_summary_text.delta" | "response.reasoning_text.delta" => {
+                match v["delta"].as_str() {
+                    Some(t) if !t.is_empty() => vec![ProviderEvent::ThinkingDelta {
+                        text: t.to_string(),
+                    }],
+                    _ => Vec::new(),
+                }
+            }
+            // A reasoning item says "Thinking…" before any of its text (T-116).
+            "response.output_item.added" if v["item"]["type"] == "reasoning" => {
+                vec![ProviderEvent::ThinkingStarted]
+            }
             "response.output_item.added" => {
                 let item = &v["item"];
                 if item["type"] == "function_call"
@@ -1358,6 +1371,25 @@ data: [DONE]
             out.extend(parser.feed(&ev, &data));
         }
         out
+    }
+
+    #[test]
+    fn responses_reasoning_says_thinking_then_streams_its_text() {
+        let raw = "event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"item\":{\"type\":\"reasoning\",\"id\":\"rs_1\"}}\n\n\
+event: response.reasoning_summary_text.delta\ndata: {\"type\":\"response.reasoning_summary_text.delta\",\"delta\":\"Checking\"}\n\n\
+event: response.reasoning_text.delta\ndata: {\"type\":\"response.reasoning_text.delta\",\"delta\":\" the file\"}\n\n";
+        assert_eq!(
+            parse_sse(raw, OpenAiApiMode::Responses),
+            vec![
+                ProviderEvent::ThinkingStarted,
+                ProviderEvent::ThinkingDelta {
+                    text: "Checking".into()
+                },
+                ProviderEvent::ThinkingDelta {
+                    text: " the file".into()
+                },
+            ]
+        );
     }
 
     #[test]

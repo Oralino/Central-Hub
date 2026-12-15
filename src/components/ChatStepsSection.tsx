@@ -5,7 +5,7 @@ import { formatElapsed } from "../lib/format";
 import { formatDuration } from "../lib/time";
 import { useNow } from "../lib/useNow";
 import { Icon, LedgerRow, StatusDot, type IconName } from "../ui";
-import { currentActivity, stepLine } from "./ActivityTrail";
+import { currentActivity, liveThought, stepLine } from "./ActivityTrail";
 
 /**
  * What the agent is doing and has done in the open chat (T-083 Steps, with T-072's live line).
@@ -20,6 +20,8 @@ export function ChatStepsSection({ chat }: { chat: ChatRef }) {
   const live = useLiveChat(chat);
   const running = !!live.run;
   const activity = running ? currentActivity(live.items) : null;
+  // Between steps the agent is thinking or writing; only a live thought says "Thinking…" (T-116).
+  const thinking = running && !activity && liveThought(live.items) !== null;
   const worked = running ? null : lastWorked(live.items);
   return (
     <StepsRow
@@ -27,7 +29,7 @@ export function ChatStepsSection({ chat }: { chat: ChatRef }) {
       running={running}
       startedAt={live.run?.startedAt ?? null}
       activityIcon={activity?.icon ?? null}
-      activityText={activity?.text ?? null}
+      activityText={activity?.text ?? (running ? (thinking ? "Thinking…" : "Working…") : null)}
       workedSeconds={worked?.seconds ?? null}
       workedAt={worked?.at ?? null}
     />
