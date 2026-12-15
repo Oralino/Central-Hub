@@ -11,4 +11,5 @@ Index of open and in-progress tickets. Closed ones: [DONE.md](DONE.md). Template
 - [T-112 Antigravity chats show "Antigravity" instead of their model's name](tickets/in-progress/T-112-antigravity-model-names.md): the model comes from the conversation file, named as in the picker
 
 ## Open
+- [T-113 Show Antigravity subagents in chats on `agy acp`](tickets/open/T-113-antigravity-acp-subagents.md) (owner): needs one real subagent run once Antigravity quota resets
 - [T-107 Choose the default team in the Roster tab](tickets/in-progress/T-107-default-team.md): Default team switch; Start job and Home start from it
