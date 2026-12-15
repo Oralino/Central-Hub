@@ -15,12 +15,14 @@ pub mod handoff;
 pub mod hub;
 pub mod model;
 pub mod model_options;
+pub mod next_prompt;
 pub mod runs;
 pub mod search;
 pub mod stats;
 pub mod task_output;
 pub mod threads;
 pub mod workspace_info;
+pub mod worktrees;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
@@ -48,6 +50,8 @@ pub struct ChatsState {
     pub hub: hub::HubStore,
     /// Multi-model chat threads and cached handoffs (T-046), kept in `<app data>/chat-threads.json`.
     pub threads: threads::ThreadStore,
+    /// Chat worktrees (T-101), kept in `<app data>/chat-worktrees.json`.
+    pub worktrees: worktrees::WorktreeStore,
     /// Hub-side archived chat keys (T-050), kept in `<app data>/chat-archives.json`.
     pub archives: archives::ArchiveStore,
     /// Background worker queue updating chat handoffs (T-046).
@@ -93,6 +97,7 @@ impl ChatsState {
             backends: backends::Backends::load(data_dir),
             hub: hub::HubStore::new(data_dir),
             threads: threads::ThreadStore::load(data_dir),
+            worktrees: worktrees::WorktreeStore::load(data_dir),
             archives: archives::ArchiveStore::load(data_dir),
             handoffs: handoff::HandoffManager::new(),
         }
@@ -173,7 +178,8 @@ impl ChatsState {
             status(Tool::Codex, self.roots.codex_dir().is_dir(), &chats),
         ];
         *self.last.lock().unwrap_or_else(|e| e.into_inner()) = chats.clone();
-        let mut index = build_index(chats, tools, warnings);
+        self.worktrees.reconcile();
+        let mut index = build_index_with(chats, tools, warnings, |f| self.worktrees.repo_of(f));
         index.via = self.backends.labels();
         index.via.extend(hub_chats.iter().map(|c| {
             let backend = backends::ChatBackend {
@@ -1010,6 +1016,17 @@ pub fn build_index(
     tools: Vec<ChatToolStatus>,
     warnings: Vec<String>,
 ) -> ChatIndex {
+    build_index_with(chats, tools, warnings, |_| None)
+}
+
+/// `build_index`, filing a chat whose folder is a hub chat worktree (T-101) under the repo
+/// folder `repo_of` returns, so it sits with the other chats of that repo.
+pub fn build_index_with(
+    chats: Vec<ChatSummary>,
+    tools: Vec<ChatToolStatus>,
+    warnings: Vec<String>,
+    repo_of: impl Fn(&str) -> Option<String>,
+) -> ChatIndex {
     let mut folders: HashMap<String, (String, Vec<ChatSummary>)> = HashMap::new();
     let mut loose = Vec::new();
     for chat in chats {
@@ -1018,7 +1035,7 @@ pub fn build_index(
             // Hub chats are the hub's own: never hidden, whatever folder they're filed in.
             Some(f) if is_scratch_folder(f) && chat.group() != Tool::Hub => continue,
             Some(f) => {
-                let (key, display) = folder_key(f);
+                let (key, display) = folder_key(&repo_of(f).unwrap_or_else(|| f.to_string()));
                 folders
                     .entry(key)
                     .or_insert_with(|| (display, Vec::new()))
@@ -1039,7 +1056,7 @@ pub fn build_index(
             chats.sort_by(newest_first);
             // Show the path as the newest chat wrote it (case can differ between tools).
             if let Some(f) = chats.first().and_then(|c| c.folder.as_deref()) {
-                display = folder_key(f).1;
+                display = folder_key(&repo_of(f).unwrap_or_else(|| f.to_string())).1;
             }
             let updated_ms = chats.first().map_or(0, |c| c.updated_ms);
             let tools = TOOL_ORDER

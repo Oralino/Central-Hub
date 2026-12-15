@@ -46,6 +46,7 @@ import { formatBytes } from "../updater/api";
 import type { UpdaterController } from "../updater/useUpdater";
 import { CustomThemes, addTheme, newThemeId, type SettingsUpdate } from "./CustomThemes";
 import { TextSettingsPage } from "./TextSettings";
+import { WorktreeFolderCard } from "./WorktreeFolderCard";
 import { GithubAccountsCard } from "./GithubAccountsCard";
 import { RoutingRules } from "./RoutingRules";
 
@@ -379,6 +380,7 @@ export default function SettingsView({
     autoCheckUpdates: true,
     approvalTimeoutMinutes: 10,
     text: DEFAULT_TEXT,
+    promptSuggestions: true,
     notifications: { blocked: true, finished: true, failed: true, prReady: true },
     githubAccounts: {},
     routing: { rules: [], defaultAgent: null },
@@ -877,6 +879,29 @@ export default function SettingsView({
                     </div>
                   </div>
 
+                  <div className="flex items-center justify-between gap-4 rounded-lg border border-line bg-surface-card p-3.5">
+                    <div>
+                      <div className="text-[13px] text-text">Suggest my next message</div>
+                      <div className="text-[11px] text-text-muted">
+                        Each chat's own model ends its reply with a likely next message, which the empty message box
+                        shows in faint text. Press Tab to use it. It is never sent by itself. No extra model call.
+                      </div>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-2">
+                      <span
+                        className={`text-[12px] ${settings.promptSuggestions ? "text-success" : "text-text-muted"}`}
+                      >
+                        {settings.promptSuggestions ? "On" : "Off"}
+                      </span>
+                      <Toggle
+                        status
+                        checked={settings.promptSuggestions}
+                        aria-label="Suggest my next message"
+                        onChange={(next) => persistSettings({ ...latestRef.current, promptSuggestions: next })}
+                      />
+                    </div>
+                  </div>
+
                   <div className="space-y-3 rounded-lg border border-line bg-surface-card p-3.5">
                     <div>
                       <div className="text-[13px] text-text">Notifications</div>
@@ -1064,6 +1089,9 @@ export default function SettingsView({
                       </div>
                     </div>
                   )}
+
+                  <SectionHeader title="Worktrees" />
+                  <WorktreeFolderCard />
                 </section>
               )}
 

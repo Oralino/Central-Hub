@@ -197,7 +197,7 @@ fn summarize(path: &Path) -> std::io::Result<Option<ChatSummary>> {
                     .map(str::to_string);
             }
         } else if let Some(text) = message_text(&v, "UserMessage") {
-            title = shorten(text.trim(), 120);
+            title = shorten(super::next_prompt::strip_note(&text).trim(), 120);
             break;
         }
     }
@@ -287,7 +287,8 @@ fn read_inner(
             continue;
         }
         let msg = if let Some(t) = message_text(&v, "UserMessage") {
-            Message::new(Role::User, t.trim())
+            // A message the hub sent carries the next-message note (T-101); show what was typed.
+            Message::new(Role::User, super::next_prompt::strip_note(&t).trim())
         } else if let Some(t) = message_text(&v, "AgentMessage") {
             Message::new(Role::Assistant, t.trim())
         } else if let Some(name) = tool_name(&v) {

@@ -16,6 +16,7 @@ use super::ChatsState;
 use super::backends::ChatBackend;
 use super::hub::{StoredMessage, StoredRole};
 use super::model::{ChatSummary, Tool};
+use super::next_prompt;
 use crate::approvals::{ApprovalSource, Approvals};
 use crate::extensions::roots::Roots;
 use crate::providers::antigravity::ModelFamily;
@@ -574,7 +575,7 @@ pub fn plan_run(
             // The browser tools reach `agy` through the folder's workspace config for this reply (T-067).
             let browser_guard = crate::browser::agy::guard(&cwd);
             Ok((
-                antigravity::command(exe, &chat.id, cwd, prompt, mode),
+                antigravity::command(exe, &chat.id, cwd, &next_prompt::for_prompt(prompt), mode),
                 Box::new(move |l: &str| {
                     let _ = &browser_guard;
                     parser.line(l)
@@ -1582,7 +1583,8 @@ fn hub_request(mut history: Vec<ChatTurn>, prompt: String, model: String) -> Tas
         _ => prompt,
     };
     TaskRequest {
-        prompt,
+        // The owner's text is already saved; only the copy sent to the model gets the note.
+        prompt: next_prompt::for_prompt(&prompt),
         model,
         history,
     }
@@ -1915,8 +1917,11 @@ fn codex_run(
 ) -> Result<CliCommand, String> {
     let codex = openai::find_codex_program()
         .ok_or("The Codex CLI isn't installed where the hub can find it (codex on PATH).")?;
+    // The next-message instruction (T-101) rides at the end of the message: `codex exec` takes
+    // no separate system text from the hub. The history reader removes it again.
+    let prompt = next_prompt::for_prompt(prompt);
     let mut cmd =
-        openai::codex_chat_command(codex.program, cwd, prompt, model, effort, mode, resume)?;
+        openai::codex_chat_command(codex.program, cwd, &prompt, model, effort, mode, resume)?;
     // `node codex.js` when the npm shim was bypassed.
     cmd.args.splice(0..0, codex.prefix);
     if !openai::codex_logged_in(&roots.codex_dir()) {
@@ -2028,7 +2033,13 @@ pub fn plan_new(
             // The browser tools reach `agy` through the folder's workspace config for this reply (T-067).
             let browser_guard = crate::browser::agy::guard(&cwd);
             Ok((
-                antigravity::new_command(roots.agy_exe(), &id, cwd, prompt, mode),
+                antigravity::new_command(
+                    roots.agy_exe(),
+                    &id,
+                    cwd,
+                    &next_prompt::for_prompt(prompt),
+                    mode,
+                ),
                 Box::new(move |l: &str| {
                     let _ = &browser_guard;
                     parser.line(l)
@@ -2275,7 +2286,7 @@ fn start_plain_chat(
     let model = model.to_string();
     launch(app, runs, Tool::Hub, chat.id, Launch::HubNew(hub), || {
         Ok(provider.start(TaskRequest {
-            prompt,
+            prompt: next_prompt::for_prompt(&prompt),
             model,
             history: Vec::new(),
         }))
@@ -3012,7 +3023,7 @@ pub fn switch_chat_model(
             Launch::HubNew(hub_run),
             || {
                 Ok(provider.start(TaskRequest {
-                    prompt: wrapped,
+                    prompt: next_prompt::for_prompt(&wrapped),
                     model: run_model,
                     history: Vec::new(),
                 }))
@@ -3626,7 +3637,7 @@ fn build_resume_switch_cmd(
             // The browser tools reach `agy` through the folder's workspace config for this reply (T-067).
             let browser_guard = crate::browser::agy::guard(&cwd);
             Ok((
-                antigravity::command(exe, session_id, cwd, prompt, mode),
+                antigravity::command(exe, session_id, cwd, &next_prompt::for_prompt(prompt), mode),
                 Box::new(move |l: &str| {
                     let _ = &browser_guard;
                     parser.line(l)
@@ -4054,7 +4065,7 @@ mod tests {
         assert_eq!(h[2].text, "two\n\nthree");
         let req = hub_request(h, "four".into(), "m".into());
         assert_eq!(req.history.len(), 2);
-        assert_eq!(req.prompt, "two\n\nthree\n\nfour");
+        assert_eq!(next_prompt::strip_note(&req.prompt), "two\n\nthree\n\nfour");
         assert_eq!(req.history.last().unwrap().role, TurnRole::Assistant);
     }
 

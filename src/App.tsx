@@ -51,6 +51,7 @@ import { KIND_ICON } from "./artifacts/kinds";
 const ArtifactPanel = lazy(() => import("./artifacts/ArtifactPanel"));
 const ArtifactHost = lazy(() => import("./artifacts/ArtifactPanel").then((m) => ({ default: m.ArtifactHost })));
 import { ApprovalHost } from "./approvals/ApprovalHost";
+import { useWorktrees, worktreeFor } from "./chats/worktrees";
 import { ChatSearchHost } from "./components/ChatSearch";
 import { useApprovals } from "./approvals/store";
 
@@ -171,9 +172,12 @@ export default function App() {
     };
   }, []);
 
+  // A chat in its own worktree (T-101) counts as its repo: New chat must never start inside
+  // another chat's worktree.
+  const worktrees = useWorktrees();
   useEffect(() => {
-    if (chat?.folder) setLastFolder(chat.folder);
-  }, [chat]);
+    if (chat?.folder) setLastFolder(worktreeFor(worktrees, chat.folder)?.repo ?? chat.folder);
+  }, [chat, worktrees]);
 
   // Shows a job on the Jobs screen; `startedJob` lets it appear before the core lists it.
   function openJob(jobId: string, startedJob?: Job, taskId?: string) {

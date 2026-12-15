@@ -97,6 +97,18 @@ pub fn run_command(mut cmd: Command, label: &str, timeout: Duration) -> Result<G
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
 
+    run_command_with_timeout(cmd, label, timeout)
+}
+
+/// Runs a prepared command (stdin null, stdout and stderr piped) in a Windows Job Object with
+/// no console window, and kills it with every child it started if it runs past `timeout`.
+/// Shared by git and the chat worktree helpers (setup command, `gh`), T-101. `label` names the
+/// program in error messages.
+pub fn run_command_with_timeout(
+    mut cmd: Command,
+    label: &str,
+    timeout: Duration,
+) -> Result<GitOutput, String> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

@@ -38,6 +38,7 @@ export {
   MenuButton,
   MenuGroup,
   MenuItem,
+  MenuSwitch,
   MenuNote,
   MenuSeparator,
   useMenuClose,

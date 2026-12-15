@@ -1,6 +1,12 @@
 // Stand-in for the chat commands so `npm run dev` in a plain browser shows the sidebar tree
 // and a transcript. Chosen by client.ts only when __TAURI_INTERNALS__ is absent.
 import type {
+  BranchFate,
+  ChatWorktree,
+  CreateWorktreeResult,
+  MergeTarget,
+  WorktreeSettings,
+  WorktreeStatus,
   ArchiveResult,
   ArchivedChats,
   BranchInfo,
@@ -903,6 +909,97 @@ export const createBranch = (folder: string, name: string): Promise<BranchList> 
   mockRepo.branches.unshift({ name, relation: "same", ahead: 0, lockedBy: null });
   mockRepo.current = name;
   return pause(mockBranchList(folder));
+};
+
+// ---- Chat worktrees and suggestions (T-101) ----
+const mockWorktrees: ChatWorktree[] = [];
+const mockSetup: Record<string, string> = {};
+export const listChatWorktrees = () => pause([...mockWorktrees]);
+export const createChatWorktree = (folder: string, base: string, title: string): Promise<CreateWorktreeResult> => {
+  const slug =
+    title
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter(Boolean)
+      .slice(0, 4)
+      .join("-") || "chat";
+  const worktree: ChatWorktree = {
+    path: `C:\\Users\\you\\AppData\\Roaming\\com.oralino.centralhub\\worktrees\\chats\\${slug}`,
+    repo: folder,
+    branch: `hub/${slug}`,
+    base,
+    createdMs: Date.now(),
+    pr: null,
+    removed: false,
+    branchDeleted: false,
+    note: null,
+  };
+  mockWorktrees.push(worktree);
+  const command = mockSetup[folder.toLowerCase()] ?? "";
+  return pause({
+    worktree,
+    copied: [".env.local"],
+    skipped: 0,
+    hasIncludeFile: true,
+    setup: command ? { command, ok: true, seconds: 38, tail: "" } : null,
+  });
+};
+const findWt = (path: string) => mockWorktrees.find((w) => w.path === path);
+export const chatWorktreeStatus = (path: string): Promise<WorktreeStatus> => {
+  const w = findWt(path);
+  if (!w) return Promise.reject("This isn't a worktree the hub made.");
+  return pause({
+    worktree: { ...w },
+    exists: !w.removed,
+    baseExists: true,
+    ahead: 2,
+    unpushed: w.pr ? 0 : 2,
+    dirtyCount: 0,
+    sizeMb: 412,
+    sizePartial: false,
+  });
+};
+export const chatWorktreeCreatePr = (path: string) => {
+  const w = findWt(path);
+  if (!w) return Promise.reject("This isn't a worktree the hub made.");
+  const created = w.pr === null;
+  w.pr = w.pr ?? 88;
+  return pause({ number: w.pr, created });
+};
+export const chatWorktreeMergeTargets = (_path: string): Promise<MergeTarget[]> =>
+  pause([
+    { branch: "main", folder: "C:\\Code\\acme-shop", blocked: null },
+    { branch: "feat/T-096-branch-picker", folder: null, blocked: null },
+    { branch: "hub/job-142", folder: "C:\\…\\worktrees\\job-142", blocked: "used by a build job" },
+  ]);
+export const chatWorktreeMerge = (path: string, target: string) =>
+  pause(`Merged ${findWt(path)?.branch ?? "the branch"} into ${target}. Nothing was pushed.`);
+export const chatWorktreeBranchFate = (path: string): Promise<BranchFate> =>
+  pause(
+    findWt(path)?.pr
+      ? { delete: true, reason: "PR #88 is merged on GitHub and has exactly this branch's last commit" }
+      : { delete: false, reason: "2 commits are not in main" },
+  );
+export const removeChatWorktree = (path: string): Promise<BranchFate> => {
+  const w = findWt(path);
+  if (!w) return Promise.reject("This isn't a worktree the hub made.");
+  const del = !!w.pr;
+  w.removed = true;
+  w.branchDeleted = del;
+  w.note = del
+    ? `Branch ${w.branch} was deleted because PR #88 is merged.`
+    : `Branch ${w.branch} is kept because 2 commits are not in main.`;
+  return pause({ delete: del, reason: w.note });
+};
+export const chatWorktreeSettings = (folder: string): Promise<WorktreeSettings> =>
+  pause({
+    setupCommand: mockSetup[folder.toLowerCase()] ?? "",
+    include: [".env.local"],
+    location: "C:\\Users\\you\\AppData\\Roaming\\com.oralino.centralhub\\worktrees\\chats",
+  });
+export const setChatWorktreeSetup = (folder: string, command: string) => {
+  mockSetup[folder.toLowerCase()] = command.trim();
+  return pause(undefined);
 };
 
 /** A Claude Code chat sits in a repository, an Antigravity one in a plain folder, a hub chat in a clean repository (T-083). */

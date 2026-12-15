@@ -6,9 +6,9 @@ import { TOP_ROW } from "./composer/fitRow";
 // because the files under a running agent must not change.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../chats/client";
-import type { BranchInfo, BranchList } from "../chats/api";
+import type { BranchInfo, BranchList, WorktreeSettings } from "../chats/api";
 import { Button, Dialog, FormField, Icon, Tooltip, inputClass, useToast } from "../ui";
-import { Menu, MenuItem, MenuNote, MenuSeparator } from "../ui/Menu";
+import { Menu, MenuItem, MenuNote, MenuSeparator, MenuSwitch } from "../ui/Menu";
 
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
@@ -26,16 +26,28 @@ export function branchNote(b: BranchInfo, base: string | null, dirty: number): s
 
 const reason = (e: unknown) => (typeof e === "string" ? e : e instanceof Error ? e.message : "Something went wrong.");
 
+/** The Worktree option of a new chat (T-101): owned by the chat view, which makes the worktree
+ * when the first message is sent. `base` null means the folder's current branch. */
+export interface WorktreeChoice {
+  on: boolean;
+  base: string | null;
+  onToggle: () => void;
+  onBase: (branch: string) => void;
+}
+
 export function BranchPicker({
   folder,
   disabled = false,
   refreshKey = 0,
+  worktree,
 }: {
   folder: string;
   /** True while a reply is running in this chat. */
   disabled?: boolean;
   /** Changes when something may have changed the repository (a reply finished): reads again. */
   refreshKey?: number;
+  /** Only for a new chat, before its first message. */
+  worktree?: WorktreeChoice;
 }) {
   const toast = useToast();
   const [list, setList] = useState<BranchList | null>(null);
@@ -45,6 +57,9 @@ export function BranchPicker({
   const [newName, setNewName] = useState("");
   const [createError, setCreateError] = useState<string | undefined>();
   const [busy, setBusy] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [setupCmd, setSetupCmd] = useState("");
+  const [settings, setSettings] = useState<WorktreeSettings | null>(null);
   const folderRef = useRef(folder);
   folderRef.current = folder;
 
@@ -67,9 +82,15 @@ export function BranchPicker({
   }, [load, refreshKey]);
 
   if (!list?.isRepo) return null;
-  const name = list.current ?? "Detached HEAD";
+  const wtOn = !!worktree?.on;
+  const wtBase = worktree?.base ?? list.current ?? list.base ?? "main";
+  const name = wtOn ? `new worktree from ${wtBase}` : (list.current ?? "Detached HEAD");
   const dirty = list.dirtyCount;
-  const label = dirty > 0 ? `Branch: ${name}, ${plural(dirty, "uncommitted change")}` : `Branch: ${name}`;
+  const label = wtOn
+    ? `Worktree: a separate copy on a new branch from ${wtBase}`
+    : dirty > 0
+      ? `Branch: ${name}, ${plural(dirty, "uncommitted change")}`
+      : `Branch: ${name}`;
 
   if (disabled) {
     // A disabled button gets no pointer events, so the hint sits on a wrapper: the owner can still
@@ -120,6 +141,9 @@ export function BranchPicker({
       .finally(() => setBusy(false));
   };
   const pick = (b: BranchInfo) => {
+    // With Worktree on, the list picks the start point: nothing is switched, and a branch
+    // checked out elsewhere is fine to start from.
+    if (worktree?.on) return worktree.onBase(b.name);
     if (b.current || b.lockedBy) return;
     if (dirty > 0) setConfirmTo(b.name);
     else doSwitch(b.name, false);
@@ -159,7 +183,7 @@ export function BranchPicker({
             {...trigger}
             variant="ghost"
             size="sm"
-            icon="branch"
+            icon={wtOn ? "layers" : "branch"}
             tooltip={label}
             aria-label={label}
             className="min-w-0 shrink!"
@@ -169,7 +193,7 @@ export function BranchPicker({
             <span className="fit-name font-mono text-[12px]" data-fit-hide={TOP_ROW.branchIcon}>
               {name}
             </span>
-            {dirty > 0 && <span className="size-1.5 shrink-0 rounded-full bg-warning" aria-hidden />}
+            {dirty > 0 && !wtOn && <span className="size-1.5 shrink-0 rounded-full bg-warning" aria-hidden />}
             <span className="inline-flex shrink-0" data-fit-hide={TOP_ROW.branchIcon}>
               <Icon name="chev-d" size={12} className="text-text-muted" />
             </span>
@@ -186,31 +210,131 @@ export function BranchPicker({
             className={inputClass({ size: "sm" })}
           />
         </div>
+        {wtOn && <MenuNote>Start the worktree from</MenuNote>}
         {shown.length === 0 && <MenuNote>No branch matches “{query.trim()}”.</MenuNote>}
         {shown.map((b) => (
           <MenuItem
             key={b.name}
-            checked={b.current}
-            disabled={!!b.lockedBy || busy}
-            description={branchNote(b, list.base, dirty)}
+            checked={wtOn ? b.name === wtBase : b.current}
+            disabled={(wtOn ? b.name.startsWith("hub/job-") : !!b.lockedBy) || busy}
+            description={branchNote(b, list.base, wtOn ? 0 : dirty)}
             onSelect={() => pick(b)}
           >
             <span className="font-mono text-[12px]">{b.name}</span>
           </MenuItem>
         ))}
         <MenuSeparator />
-        <MenuItem
-          icon="plus"
-          description={`From ${name}`}
-          onSelect={() => {
-            setNewName("");
-            setCreateError(undefined);
-            setCreating(true);
-          }}
-        >
-          Create new branch…
-        </MenuItem>
+        {!wtOn && (
+          <MenuItem
+            icon="plus"
+            description={`From ${name}`}
+            onSelect={() => {
+              setNewName("");
+              setCreateError(undefined);
+              setCreating(true);
+            }}
+          >
+            Create new branch…
+          </MenuItem>
+        )}
+        {wtOn && (
+          <MenuItem
+            icon="settings"
+            description="Setup command and files to copy"
+            onSelect={() => {
+              setSettings(null);
+              setSettingsOpen(true);
+              const asked = folder;
+              api
+                .chatWorktreeSettings(asked)
+                .then((s) => {
+                  if (folderRef.current !== asked) return;
+                  setSettings(s);
+                  setSetupCmd(s.setupCommand);
+                })
+                .catch((e) => toast.show({ tone: "danger", message: reason(e) }));
+            }}
+          >
+            Worktree settings…
+          </MenuItem>
+        )}
+        {worktree && (
+          <MenuSwitch
+            icon="layers"
+            checked={wtOn}
+            onChange={worktree.onToggle}
+            description={
+              wtOn ? `A separate copy on a new branch from ${wtBase}` : "Off: this chat works in the folder itself"
+            }
+          >
+            Worktree
+          </MenuSwitch>
+        )}
       </Menu>
+
+      <Dialog
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        closeDisabled={busy}
+        title="Worktree settings"
+        description="Saved for this repo. They apply to each new worktree made from it."
+        onSubmit={() => {
+          const asked = folder;
+          setBusy(true);
+          api
+            .setChatWorktreeSetup(asked, setupCmd)
+            .then(() => {
+              setSettingsOpen(false);
+              toast.show({
+                tone: "success",
+                message: setupCmd.trim() ? "Setup command saved" : "Setup command cleared",
+              });
+            })
+            .catch((e) => toast.show({ tone: "danger", message: reason(e) }))
+            .finally(() => setBusy(false));
+        }}
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setSettingsOpen(false)} disabled={busy}>
+              Cancel
+            </Button>
+            <Button variant="primary" type="submit" busy={busy} disabled={!settings}>
+              Save settings
+            </Button>
+          </>
+        }
+      >
+        <div className="flex flex-col gap-3">
+          <FormField
+            label="Setup command"
+            hint="Runs inside each new worktree before the chat starts, so the agent can build and test. Files it makes should be ignored by git (.gitignore), or they count as uncommitted changes and block Remove. Leave it empty for none."
+          >
+            {(control) => (
+              <input
+                {...control}
+                autoFocus
+                value={setupCmd}
+                onChange={(e) => setSetupCmd(e.target.value)}
+                placeholder="npm install"
+                className={inputClass({ mono: true })}
+              />
+            )}
+          </FormField>
+          <p className="text-[12px] text-text-secondary">
+            Ignored files such as <span className="font-mono">.env</span> are copied when the repo's{" "}
+            <span className="font-mono">.worktreeinclude</span> lists them (the same file Claude Code uses).{" "}
+            {settings &&
+              (settings.include?.length
+                ? `This repo lists: ${settings.include.join(", ")}.`
+                : "This repo has none, so nothing is copied.")}
+          </p>
+          {settings && (
+            <p className="text-[12px] text-text-secondary">
+              Worktrees are kept in <span className="font-mono break-all">{settings.location}</span>
+            </p>
+          )}
+        </div>
+      </Dialog>
 
       <Dialog
         open={confirmTo !== null}

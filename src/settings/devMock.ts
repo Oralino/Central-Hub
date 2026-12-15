@@ -13,6 +13,7 @@ import {
   type RoutingRule,
   type RoutingWorker,
   type ThemeBackground,
+  type WorktreeFolder,
 } from "./api";
 
 // Sample rules for the browser preview; the ids are those of the mock "Default Team" roster.
@@ -73,6 +74,7 @@ let mockSettings: AppSettings = {
   autoCheckUpdates: true,
   approvalTimeoutMinutes: 10,
   text: { ...DEFAULT_TEXT },
+  promptSuggestions: true,
   notifications: { blocked: true, finished: true, failed: true, prReady: true },
   githubAccounts: {},
   routing: { rules: sampleRules, defaultAgent: null },
@@ -211,6 +213,7 @@ export async function saveSettings(settings: AppSettings): Promise<AppSettings> 
     autoCheckUpdates: settings.autoCheckUpdates,
     approvalTimeoutMinutes: settings.approvalTimeoutMinutes,
     text: { ...settings.text },
+    promptSuggestions: settings.promptSuggestions,
     notifications: { ...settings.notifications },
     githubAccounts: { ...settings.githubAccounts },
     routing: cloneRouting(settings.routing),
@@ -410,3 +413,18 @@ export async function deleteThemeBackground(file: string): Promise<void> {
 export async function themeBackgroundUrl(file: string): Promise<string> {
   return mockBackgrounds.get(file) ?? SAMPLE_GRADIENT;
 }
+
+const MOCK_DEFAULT_WORKTREE_FOLDER = "C:\\Users\\you\\AppData\\Roaming\\com.oralino.centralhub\\worktrees\\chats";
+let mockWorktreeFolder: string | null = null;
+const mockFolderState = (): WorktreeFolder => ({
+  path: mockWorktreeFolder ?? MOCK_DEFAULT_WORKTREE_FOLDER,
+  defaultPath: MOCK_DEFAULT_WORKTREE_FOLDER,
+  isDefault: mockWorktreeFolder === null,
+  inUse: 3,
+});
+export const getWorktreeFolder = async (): Promise<WorktreeFolder> => mockFolderState();
+export const setWorktreeFolder = async (path: string | null): Promise<WorktreeFolder> => {
+  mockWorktreeFolder = path && path.trim() ? path.trim() : null;
+  return mockFolderState();
+};
+export const pickWorktreeFolder = async (): Promise<string | null> => "D:\\Projects\\_worktrees";
