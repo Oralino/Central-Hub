@@ -5,7 +5,7 @@ import { formatTokens } from "../lib/format";
 import { useLoaded } from "../lib/useLoaded";
 import { api as usageApi } from "../usage/client";
 import { useChatPanelData } from "./useChatPanelData";
-import { Badge, Button, Dialog, Icon, Meter, Menu, MenuItem } from "../ui";
+import { Badge, Button, Dialog, Icon, Meter, Menu, MenuItem, toProvider } from "../ui";
 
 const OPEN_KEY = "hub.disclosure.panel.context";
 
@@ -184,7 +184,8 @@ interface Slice {
 function PlanLimits() {
   const [quotas] = useLoaded(() => usageApi.getProviderQuotas());
   if (quotas.status !== "ready") return null;
-  const pool = quotas.value.find((q) => q.provider === "claudeCode" && q.status === "available")?.pools[0];
+  // The quota command names providers in snake case ("claude_code"), so compare normalised ids.
+  const pool = quotas.value.find((q) => toProvider(q.provider) === "claudeCode" && q.status === "available")?.pools[0];
   if (!pool) return null;
   const limits = [
     { key: "5h", label: "5-hour", left: pool.fiveHourRemainingPct },

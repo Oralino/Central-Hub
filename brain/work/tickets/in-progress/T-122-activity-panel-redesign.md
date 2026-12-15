@@ -19,7 +19,8 @@ The owner settled the design over nine rounds of mockups, ending with `brain/des
 - Changes, Steps and Outputs are three tiles (new `StatTile`) that open their detail below.
 - One Subagents line joins both lists (`src/chats/subagentLines.ts`), with a mascot per subagent (the terminal creature for commands) and Stop for background work. A task is matched to a background subagent by its description, because the CLI's task list carries no id shared with the spawn call. Two background subagents with the same description are paired in list order.
 - Lines that do not apply hide themselves: Team without a job, Plan without a task list, Subagents with nothing spawned.
-- Left out because the app does not collect them yet: Git status, remote and permission mode in the Environment (in the mockup only). Home's panel keeps its current layout.
+- Home follows in the same style (owner, 2026-12-15, after the first install). The owner asked for Claude usage first, so Claude Code's five-hour window leads, then its week, then the other providers.
+- Left out because the app does not collect them yet: Git status, remote and permission mode in the Environment (in the mockup only).
 
 ## Changes
 Branch `feat/T-122-activity-panel-redesign`.
@@ -28,7 +29,9 @@ Branch `feat/T-122-activity-panel-redesign`.
 - `src/ui/StatTile.tsx` (new), `src/components/ChatWorkTiles.tsx` (new). Changes, Steps and Outputs sections become tile hooks.
 - `src/chats/subagentLines.ts` (new, `tests/chats/subagentLines.test.ts`), `src/components/SubagentsRow.tsx`. `BackgroundTasksRow.tsx` and `ChatEnvironmentRow.tsx` are removed.
 - `ChatTeamSection` (mascots, hidden without a job), `ChatPlanSection` (hidden without a plan), `ChatPanelRows` (new order, keyed per chat).
-- Docs: DESIGN.md "Activity layout", COMPONENTS.md "StatTile".
+- `src/home/HomeSidePanel.tsx`: quota headline (Claude first) with thin bars and readable reset times instead of rings, live job with agent mascots.
+- Fix found on the way: the Context's plan limits and Home compared the quota provider with `claudeCode`, but `get_provider_quotas` returns `claude_code`, so the 5-hour and week bars never showed in a real chat. Both now compare through `toProvider`.
+- Docs: DESIGN.md "Activity layout" (with Home), COMPONENTS.md "StatTile".
 
 ## Verification
 - Checks: typecheck, lint, format check, build and `npm test` (79 pass, 8 new for the subagent join). No Rust changed.
@@ -51,4 +54,6 @@ Branch `feat/T-122-activity-panel-redesign`.
   - Fixed: tile overflow (counts shortened, value clipped); "Show all" dialog state carrying over (dialogs moved out of the detail, tiles and Subagents keyed per chat); a failed subagent shown as running; the state drawn twice on subagent lines; an unused return value; the missing COMPONENTS.md entry. Fixes re-tested in the dev app and the mock.
   - Kept: the open Context bar uses part colours instead of amber or red, as designed (the number and badge carry the warning); a pre-existing impure state updater.
   - Documented: the description match limit.
+- Home, dev app with real quotas: Claude Code 5h leads (77%, "Resets in 3h 25m · today at 1:20 PM"), then Claude Code week, then Codex 5h, Antigravity week and Codex week. A real chat's open Context now shows the plan limits (5-hour 23%, Week 19%). Mock: the live job with seven agent mascots, the lead window amber at 18% left.
+- Home review (`code-reviewer`), 9 findings. Fixed: a long branch crowding the job title; the window list cut before the lead was chosen; values outside 0..100 or not numbers; reset times only in a tooltip (now also read to screen readers); bars read twice; sorting by the label text. Kept: the clock re-render and an uncapped agent list (cheap, rare). QA: all checks passed.
 - Not tested: the amber and red Context states in a live chat (no test chat near the limit; they reuse `Meter`'s thresholds and the badge logic); This computer under the Context in a live local-model chat (a JSX order change); Antigravity subagents with the star mascot; a window under 1200px.

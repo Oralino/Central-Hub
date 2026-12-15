@@ -1,9 +1,11 @@
-// Home's right column (mockups/01-home.png): subscription quota left, the job running now,
-// and the default team that a new job starts with.
+// Home's right column (T-122, mockups/activity-panel.html "Home"): the quota left in the most
+// pressing window as the headline, the other windows as thin bars, the job running now with its
+// agents' mascots, and the default team that a new job starts with.
 import type { Job } from "../jobs/api";
 import type { RosterPresetOption } from "../jobs/StartJobDialog";
-import { bucketTasks, isJobActive, jobSpan } from "../jobs/display";
-import { TaskStrip } from "../jobs/TaskStrip";
+import { providerMeta } from "../jobs/api";
+import { agentStatusDot, bucketTasks, isJobActive, isOrchestratorAgent, jobSpan } from "../jobs/display";
+import { formatResetTime } from "../lib/format";
 import { formatDuration } from "../lib/time";
 import { useLoaded } from "../lib/useLoaded";
 import { useNow } from "../lib/useNow";
@@ -11,16 +13,17 @@ import { api as usageApi } from "../usage/client";
 import { longWindowName, type ProviderQuota } from "../usage/api";
 import {
   Button,
+  Icon,
+  ListRow,
   MascotAvatar,
-  QuotaRing,
+  Meter,
   SectionHeader,
-  StatusDot,
   creatureFor,
   providerName,
   toProvider,
 } from "../ui";
 
-const MAX_RINGS = 3;
+const MAX_WINDOWS = 6;
 
 export function HomeSidePanel({
   jobs,
@@ -37,42 +40,99 @@ export function HomeSidePanel({
   return (
     <>
       <QuotaSection />
-      <section className="flex flex-col gap-2.5">
-        <SectionHeader title="Live job" />
-        {liveJob ? (
-          <LiveJobCard job={liveJob} onOpen={() => onOpenJob(liveJob.id)} />
-        ) : (
+      {liveJob ? (
+        <LiveJobSection job={liveJob} onOpen={() => onOpenJob(liveJob.id)} />
+      ) : (
+        <section className="flex flex-col gap-2.5">
+          <SectionHeader title="Live job" />
           <p className="text-[12px] text-text-muted">No job running. Ask the assistant to build something.</p>
-        )}
-      </section>
+        </section>
+      )}
       {team && <TeamSection team={team} onEdit={onEditTeam} />}
     </>
   );
 }
 
+/** The fill of a "left" bar: neutral, amber under 25% left, red under 10%. */
+function leftTone(left: number): { ink: string; text: string } {
+  if (left < 10) return { ink: "bg-danger", text: "text-danger" };
+  if (left < 25) return { ink: "bg-warning", text: "text-warning" };
+  return { ink: "bg-text", text: "text-text" };
+}
+
+/** A thin bar filled to the share left. */
+function LeftBar({ left }: { left: number }) {
+  const pct = Math.max(0, Math.min(100, left));
+  // The share is written next to every bar, so the bar itself is decoration for screen readers.
+  return (
+    <div aria-hidden="true" className="h-1 overflow-hidden rounded-full bg-surface-raised">
+      <div className={`h-full rounded-full ${leftTone(pct).ink}`} style={{ width: `${pct}%` }} />
+    </div>
+  );
+}
+
+/**
+ * Quota left (T-122): Claude Code's five-hour window leads as a large number over a thin bar
+ * with when it resets (its week, or the window with the least left, when that is all there is);
+ * the other windows follow as one line and a thin bar each, Claude's first. Amber under 25%
+ * left, red under 10%.
+ */
 function QuotaSection() {
   const [quotas] = useLoaded(() => usageApi.getProviderQuotas());
-  const rings = quotas.status === "ready" ? quotaRings(quotas.value).slice(0, MAX_RINGS) : [];
+  const now = useNow(60_000);
+  const windows = quotas.status === "ready" ? quotaWindows(quotas.value) : [];
+  // Claude Code leads (its five hours, else its week); without it, the window with the least left.
+  const lead =
+    windows.find(isClaude) ?? windows.reduce<QuotaWindow | null>((m, w) => (!m || w.left < m.left ? w : m), null);
+  const rest = windows.filter((w) => w !== lead).slice(0, MAX_WINDOWS - 1);
   return (
-    <section className="flex flex-col gap-3">
+    <section aria-label="Quota left" className="flex flex-col gap-3">
       <SectionHeader title="Quota left" />
       {quotas.status === "loading" && <p className="text-[12px] text-text-muted">Checking quotas…</p>}
       {quotas.status === "failed" && <p className="text-[12px] text-text-muted">Couldn't check quotas.</p>}
-      {quotas.status === "ready" && rings.length === 0 && (
+      {quotas.status === "ready" && !lead && (
         <p className="text-[12px] text-text-muted">No plan or quota is signed in.</p>
       )}
-      {rings.length > 0 && (
-        <div className="grid grid-cols-3 gap-2">
-          {rings.map((ring) => (
-            <QuotaRing key={ring.key} percentLeft={ring.left} label={ring.label} detail={ring.detail} size={60} />
-          ))}
-        </div>
+      {lead && (
+        <>
+          <div className="flex items-end justify-between gap-3">
+            <span
+              className={`text-[40px] leading-none font-light tracking-tight tabular-nums ${leftTone(lead.left).text}`}
+            >
+              {Math.round(lead.left)}
+              <span className="ml-0.5 text-[20px] text-text-tertiary">%</span>
+            </span>
+            <span className="min-w-0 truncate pb-1 text-right text-[12px] text-text-secondary">{lead.label} left</span>
+          </div>
+          <LeftBar left={lead.left} />
+          {lead.resets && (
+            <span className="-mt-1 truncate text-[11px] text-text-muted">{formatResetTime(lead.resets, now)}</span>
+          )}
+          {rest.length > 0 && (
+            <ul className="flex flex-col gap-2.5 border-t border-line pt-3">
+              {rest.map((w) => (
+                <li key={w.key} className="flex flex-col gap-1" title={formatResetTime(w.resets, now) ?? undefined}>
+                  <span className="flex items-baseline justify-between gap-2 text-[12px]">
+                    <span className="min-w-0 truncate text-text-secondary">{w.label}</span>
+                    <span className={`shrink-0 font-mono text-[11px] tabular-nums ${leftTone(w.left).text}`}>
+                      {Math.round(w.left)}% left
+                    </span>
+                    {w.resets && <span className="sr-only">, {formatResetTime(w.resets, now)}</span>}
+                  </span>
+                  <LeftBar left={w.left} />
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
       )}
     </section>
   );
 }
 
-function LiveJobCard({ job, onOpen }: { job: Job; onOpen: () => void }) {
+/** The job running now (T-122): its title, branch and tasks done, then one line per agent with its
+ * mascot (the lead first), each opening the job; "Open in Jobs" ends it. */
+function LiveJobSection({ job, onOpen }: { job: Job; onOpen: () => void }) {
   const now = useNow(1000);
   const { startMs } = jobSpan(job, now);
   const tasks = bucketTasks(job.tasks);
@@ -82,22 +142,54 @@ function LiveJobCard({ job, onOpen }: { job: Job; onOpen: () => void }) {
     tasks.review.length > 0 ? `${tasks.review.length} in review` : null,
     tasks.queued.length > 0 ? `${tasks.queued.length} queued` : null,
   ].filter(Boolean);
+  const agents = [...job.agents].sort((a, b) => Number(isOrchestratorAgent(b)) - Number(isOrchestratorAgent(a)));
   return (
-    <button
-      type="button"
-      onClick={onOpen}
-      className="flex flex-col gap-2.5 rounded-lg border border-line bg-surface-card p-3 text-left transition-colors hover:border-line-strong"
-    >
-      <span className="flex items-center gap-2">
-        <StatusDot status="running" />
-        <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-text">{job.title}</span>
-        <span className="shrink-0 font-mono text-[11px] text-text-muted tabular-nums">
-          {formatDuration(now - startMs)}
+    <section aria-label="Live job" className="flex flex-col gap-2.5">
+      <SectionHeader title="Live job" meta={formatDuration(now - startMs)} />
+      <div className="flex items-baseline justify-between gap-2">
+        <span className="min-w-0 truncate text-[13px] font-medium text-text" title={job.title}>
+          {job.title}
         </span>
-      </span>
-      <TaskStrip tasks={job.tasks} label={parts.join(", ")} />
+        <span className="max-w-[45%] min-w-0 truncate font-mono text-[11px] text-text-muted" title={job.jobBranch}>
+          {job.jobBranch}
+        </span>
+      </div>
+      <Meter value={tasks.done.length} max={Math.max(1, job.tasks.length)} ariaLabel="Tasks done" />
       <span className="text-[12px] text-text-tertiary">{parts.join(" · ")}</span>
-    </button>
+      <ul className="flex flex-col">
+        {agents.map((agent) => {
+          const dot = agentStatusDot(agent.status);
+          const task = job.tasks.find((t) => t.id === agent.currentTaskId);
+          return (
+            <li key={agent.id}>
+              <ListRow
+                pointer
+                title="Open the job"
+                lead={
+                  <MascotAvatar
+                    creature={creatureFor(agent.provider, agent.model)}
+                    provider={agent.provider}
+                    status={dot.status}
+                    label={`${providerMeta(agent.provider).label}, ${dot.label}`}
+                  />
+                }
+                detail={`${agent.role} · ${task?.title ?? "waiting for a task"}`}
+                onClick={onOpen}
+              >
+                <span className="sr-only">{dot.label}: </span>
+                {agent.model}
+              </ListRow>
+            </li>
+          );
+        })}
+      </ul>
+      <div>
+        <Button variant="ghost" size="sm" onClick={onOpen}>
+          Open in Jobs
+          <Icon name="chev-r" size={12} />
+        </Button>
+      </div>
+    </section>
   );
 }
 
@@ -151,9 +243,26 @@ function TeamSection({ team, onEdit }: { team: RosterPresetOption; onEdit: () =>
   );
 }
 
-/** One ring per known window (five hours first, then weekly) of every signed-in provider. */
-function quotaRings(quotas: ProviderQuota[]): { key: string; left: number; label: string; detail?: string }[] {
-  return quotas
+/** One quota window of a signed-in provider, with the share left clamped to 0..100. */
+interface QuotaWindow {
+  key: string;
+  provider: string;
+  kind: "5h" | "long";
+  left: number;
+  label: string;
+  resets: string | null;
+}
+
+// The quota command names providers in snake case ("claude_code"); toProvider normalises it.
+const isClaude = (w: QuotaWindow) => toProvider(w.provider) === "claudeCode";
+
+/**
+ * Every known window of every signed-in provider, Claude Code first (the owner reads its usage
+ * first), then the others; within each, five hours before weekly or monthly. Values that are
+ * not numbers are skipped.
+ */
+function quotaWindows(quotas: ProviderQuota[]): QuotaWindow[] {
+  const windows = quotas
     .filter((q) => q.status === "available")
     .flatMap((q) => {
       const provider = toProvider(q.provider);
@@ -161,21 +270,27 @@ function quotaRings(quotas: ProviderQuota[]): { key: string; left: number; label
       return q.pools.flatMap((pool) => {
         // Several pools (Antigravity): name the pool, not the provider: "Gemini 5h".
         const prefix = q.pools.length > 1 ? pool.name.replace(/\s*pool$/i, "") : name;
+        const long = longWindowName(pool) === "monthly" ? "month" : "week";
+        const make = (kind: "5h" | "long", left: number | null, resets: string | null): QuotaWindow[] =>
+          left === null || !Number.isFinite(left)
+            ? []
+            : [
+                {
+                  key: `${q.provider}:${pool.name}:${kind}`,
+                  provider: q.provider,
+                  kind,
+                  left: Math.max(0, Math.min(100, left)),
+                  label: `${prefix} ${kind === "5h" ? "5h" : long}`,
+                  resets,
+                },
+              ];
         return [
-          pool.fiveHourRemainingPct !== null && {
-            key: `${q.provider}:${pool.name}:5h`,
-            left: pool.fiveHourRemainingPct,
-            label: `${prefix} 5h`,
-            detail: pool.fiveHourResets ?? undefined,
-          },
-          pool.weeklyRemainingPct !== null && {
-            key: `${q.provider}:${pool.name}:week`,
-            left: pool.weeklyRemainingPct,
-            label: `${prefix} ${longWindowName(pool) === "monthly" ? "month" : "week"}`,
-            detail: pool.weeklyResets ?? undefined,
-          },
-        ].filter((ring): ring is { key: string; left: number; label: string; detail: string | undefined } => !!ring);
+          ...make("5h", pool.fiveHourRemainingPct, pool.fiveHourResets),
+          ...make("long", pool.weeklyRemainingPct, pool.weeklyResets),
+        ];
       });
-    })
-    .sort((a, b) => Number(b.label.endsWith("5h")) - Number(a.label.endsWith("5h")));
+    });
+  const rank = (w: QuotaWindow) => (isClaude(w) ? 0 : 2) + (w.kind === "5h" ? 0 : 1);
+  // A stable sort keeps the providers' own order inside each rank.
+  return windows.sort((a, b) => rank(a) - rank(b));
 }
