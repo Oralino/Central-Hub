@@ -46,10 +46,10 @@ export function ToolsSection() {
       if (event.line)
         setLogs((current) => ({ ...current, [event.id]: [...(current[event.id] ?? []), event.line!].slice(-200) }));
       if (event.done) {
-        if (event.ok) {
-          setSuccess(`${TOOL_LABELS[event.id]} installed.`);
-          void refresh();
-        } else if (event.error) setError(event.error);
+        if (event.ok) setSuccess(`${TOOL_LABELS[event.id]} installed.`);
+        else if (event.error) setError(event.error);
+        // Any end (success, failure, cancel) clears the row's "installing" state from the backend.
+        void refresh();
       }
     };
     if ("__TAURI_INTERNALS__" in window) {
@@ -77,7 +77,8 @@ export function ToolsSection() {
     try {
       await api.toolInstall(tool.id);
       if (tool.install?.kind === "url") setSuccess("Download page opened. After installing, click Rescan.");
-      else setTools((current) => current.map((item) => (item.id === tool.id ? { ...item, installing: true } : item)));
+      // The backend reports `installing` itself; a local flag could outlive a `done` that already arrived.
+      else void refresh();
     } catch (e) {
       setError(errorText(e));
     }
@@ -217,7 +218,7 @@ export function ToolsSection() {
                 </Button>
               </div>
             )}
-            {logs[tool.id]?.length && !tool.installing && (
+            {(logs[tool.id]?.length ?? 0) > 0 && !tool.installing && (
               <pre
                 aria-live="polite"
                 className="max-h-40 overflow-auto rounded-md border border-line bg-surface-sunk p-2 font-mono text-[11px] whitespace-pre-wrap text-text-secondary"

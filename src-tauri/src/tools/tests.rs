@@ -158,3 +158,14 @@ fn run_install_streams_output_reports_failure_and_cancels() {
     );
     assert_eq!(cancelled.unwrap_err(), "The install was cancelled.");
 }
+
+#[test]
+fn exited_cleanly_checks_only_the_prefix() {
+    assert!(exited_cleanly("x stopped (exit code 0)"));
+    assert!(exited_cleanly("x stopped (exit code 0) without a reply"));
+    assert!(exited_cleanly("x stopped (exit code 0): note"));
+    assert!(!exited_cleanly(
+        "x stopped (exit code 1): child (exit code 0)"
+    ));
+    assert!(!exited_cleanly("x stopped (exit code 1)"));
+}

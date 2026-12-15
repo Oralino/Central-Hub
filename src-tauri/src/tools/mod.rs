@@ -539,9 +539,20 @@ fn run_install(
         Some(e) if process::is_idle_stop(&e, program) => {
             Err("The installer stopped printing and was ended.".into())
         }
-        Some(e) if !e.contains("(exit code 0)") => Err(e),
+        Some(e) if !exited_cleanly(&e) => Err(e),
         _ => Ok(()),
     }
+}
+
+/// True when `msg` is `process::exit_message` text for exit code 0. Called by `run_install`.
+/// The text is "{program} stopped (exit code N): {last stderr line}" or "... (exit code N) without
+/// a reply"; only the part before the first ':' is checked, so a stderr line that contains
+/// "(exit code 0)" cannot turn a failure into a success.
+fn exited_cleanly(msg: &str) -> bool {
+    let head = msg.split(':').next().unwrap_or(msg).trim_end();
+    head.strip_suffix(" without a reply")
+        .unwrap_or(head)
+        .ends_with("(exit code 0)")
 }
 
 /// Removes the tool's entry from `INSTALLS` when dropped, however the install ends.
