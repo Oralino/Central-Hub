@@ -49,7 +49,7 @@ function isClaudeOrGptModel(modelId: string): boolean {
 /**
  * The plan pool a chat target runs on, with its display name; null for local/API models (source set)
  * and for tools with no plan quota. Used by quotaForTarget and by the chat box's usage chip, so the
- * chip follows the model picked (Claude Code, Antigravity Gemini, Antigravity Claude / GPT).
+ * chip follows the model picked (Claude Code, Codex plan, Antigravity Gemini, Antigravity Claude / GPT).
  */
 export function poolForTarget(
   quotas: ProviderQuota[],
@@ -64,6 +64,11 @@ export function poolForTarget(
     );
     const pool = prov?.pools.find((p) => p.name === "Claude" || p.name === "Claude Code") ?? prov?.pools[0];
     return pool ? { poolName: "Claude", pool } : null;
+  }
+  if (tool === "codex") {
+    const prov = quotas.find((q) => q.status === "available" && q.provider === "codex");
+    const pool = prov?.pools.find((p) => p.name === "Codex") ?? prov?.pools[0];
+    return pool ? { poolName: "Codex", pool } : null;
   }
   if (tool === "antigravity") {
     const prov = quotas.find((q) => q.status === "available" && q.provider === "antigravity");
@@ -119,6 +124,19 @@ export function pickBestFallback(
         remainingPct: q.remainingPct,
         target: { tool: "claudeCode", model: model.id, effort: defaultEffort(model), source: null, engine: null },
         label: model.label,
+      });
+    }
+  }
+
+  if (!catalog.codexError && catalog.codex.length > 0 && currentPool !== "Codex") {
+    const model = catalog.codex[0];
+    const q = quotaForTarget(quotas, "codex", model.id, null);
+    if (q && q.remainingPct > 0) {
+      candidates.push({
+        poolName: q.poolName,
+        remainingPct: q.remainingPct,
+        target: { tool: "codex", model: model.id, effort: defaultEffort(model), source: null, engine: null },
+        label: `${model.label} · Codex`,
       });
     }
   }
