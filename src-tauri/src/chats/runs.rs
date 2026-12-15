@@ -703,6 +703,9 @@ pub fn plan_run(
 /// `claude.exe` on PATH, else the native installer's `~\.local\bin`. A `claude.cmd`
 /// (npm install) is the last resort; std runs it through cmd.exe.
 pub fn find_claude(home: &Path) -> Option<PathBuf> {
+    if let Some(custom) = crate::tools::override_for(crate::tools::ToolId::Claude) {
+        return Some(custom);
+    }
     let path = std::env::var_os("PATH").unwrap_or_default();
     let dirs: Vec<PathBuf> = std::env::split_paths(&path).collect();
     let local = home.join(".local").join("bin");

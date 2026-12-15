@@ -87,6 +87,9 @@ impl StrataConnect {
 
 /// Locates `strata.exe` / `strata.cmd` on PATH or under `H:\Strata`.
 pub fn find_strata() -> Option<PathBuf> {
+    if let Some(custom) = crate::tools::override_for(crate::tools::ToolId::Strata) {
+        return Some(custom);
+    }
     let path = std::env::var_os("PATH").unwrap_or_default();
     let dirs: Vec<PathBuf> = std::env::split_paths(&path).collect();
     for name in ["strata.exe", "strata.cmd", "strata"] {
