@@ -13,7 +13,68 @@ import {
   type RoutingRule,
   type RoutingWorker,
   type ThemeBackground,
+  type ToolId,
+  type ToolInstallEvent,
+  type ToolSetupStatus,
 } from "./api";
+
+let mockTools: ToolSetupStatus[] = [
+  {
+    id: "claude",
+    label: "Claude Code",
+    installed: true,
+    path: "C:\\Users\\noora\\.local\\bin\\claude.exe",
+    source: "detected",
+    version: "2.1.3",
+    install: { kind: "command", display: "irm https://claude.ai/install.ps1 | iex" },
+    installing: false,
+  },
+  {
+    id: "codex",
+    label: "Codex CLI",
+    installed: false,
+    path: null,
+    source: null,
+    version: null,
+    install: { kind: "command", display: "npm install -g @openai/codex" },
+    installing: false,
+  },
+  {
+    id: "antigravity",
+    label: "Antigravity",
+    installed: false,
+    path: null,
+    source: null,
+    version: null,
+    install: { kind: "url", url: "https://antigravity.google/download" },
+    installing: false,
+  },
+  {
+    id: "ollama",
+    label: "Ollama",
+    installed: true,
+    path: "C:\\Program Files\\Ollama\\ollama.exe",
+    source: "detected",
+    version: "0.5.7",
+    install: { kind: "url", url: "https://ollama.com/download" },
+    installing: false,
+  },
+  {
+    id: "strata",
+    label: "Strata",
+    installed: false,
+    path: null,
+    source: null,
+    version: null,
+    install: null,
+    installing: false,
+  },
+];
+const mockInstallTimers = new Map<ToolId, number[]>();
+
+function emitToolInstall(event: ToolInstallEvent) {
+  window.dispatchEvent(new CustomEvent<ToolInstallEvent>("tool-install", { detail: event }));
+}
 
 // Sample rules for the browser preview; the ids are those of the mock "Default Team" roster.
 const sampleRules: RoutingRule[] = [
@@ -337,6 +398,60 @@ export async function listSystemFonts(): Promise<string[]> {
 
 export async function providerStatuses(): Promise<ProviderStatus[]> {
   return mockProviders.map((p) => ({ ...p, models: [...p.models] }));
+}
+
+export async function toolSetupStatuses(): Promise<ToolSetupStatus[]> {
+  return mockTools.map((tool) => ({ ...tool }));
+}
+
+export async function toolSetPath(id: ToolId, path: string): Promise<ToolSetupStatus> {
+  mockTools = mockTools.map((tool) => (tool.id === id ? { ...tool, installed: true, path, source: "custom" } : tool));
+  return { ...mockTools.find((tool) => tool.id === id)! };
+}
+
+export async function toolClearPath(id: ToolId): Promise<ToolSetupStatus> {
+  mockTools = mockTools.map((tool) =>
+    tool.id === id ? { ...tool, installed: false, path: null, source: null } : tool,
+  );
+  return { ...mockTools.find((tool) => tool.id === id)! };
+}
+
+export async function toolInstall(id: ToolId): Promise<void> {
+  const tool = mockTools.find((item) => item.id === id);
+  if (!tool) throw new Error("Unknown tool.");
+  if (tool.install?.kind === "url") {
+    window.open(tool.install.url, "_blank", "noopener,noreferrer");
+    return;
+  }
+  mockTools = mockTools.map((item) => (item.id === id ? { ...item, installing: true } : item));
+  const lines = [`Starting ${tool.label} installer`, "Downloading official installer", "Running installer"];
+  const timers = lines.map((line, index) => window.setTimeout(() => emitToolInstall({ id, line }), 250 * (index + 1)));
+  timers.push(
+    window.setTimeout(() => {
+      mockTools = mockTools.map((item) =>
+        item.id === id
+          ? {
+              ...item,
+              installed: true,
+              installing: false,
+              path: `C:\\Tools\\${id}.exe`,
+              source: "detected",
+              version: "1.0.0",
+            }
+          : item,
+      );
+      emitToolInstall({ id, line: "Installation complete", done: true, ok: true });
+      mockInstallTimers.delete(id);
+    }, 1000),
+  );
+  mockInstallTimers.set(id, timers);
+}
+
+export async function toolInstallCancel(id: ToolId): Promise<void> {
+  mockInstallTimers.get(id)?.forEach((timer) => window.clearTimeout(timer));
+  mockInstallTimers.delete(id);
+  mockTools = mockTools.map((item) => (item.id === id ? { ...item, installing: false } : item));
+  emitToolInstall({ id, done: true, ok: false, error: "Installation cancelled." });
 }
 
 export async function setProviderKey(provider: string, key: string): Promise<KeyStatus> {

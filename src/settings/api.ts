@@ -231,6 +231,26 @@ export interface ProviderStatus {
   models: string[];
 }
 
+export type ToolId = "claude" | "codex" | "antigravity" | "ollama" | "strata";
+export type InstallRecipe = { kind: "command"; display: string } | { kind: "url"; url: string };
+export interface ToolSetupStatus {
+  id: ToolId;
+  label: string;
+  installed: boolean;
+  path: string | null;
+  source: "custom" | "detected" | null;
+  version: string | null;
+  install: InstallRecipe | null;
+  installing: boolean;
+}
+export interface ToolInstallEvent {
+  id: ToolId;
+  line?: string;
+  done?: boolean;
+  ok?: boolean;
+  error?: string | null;
+}
+
 export interface KeyStatus {
   provider: string;
   configured: boolean;
@@ -268,6 +288,11 @@ export async function themeBackgroundUrl(file: string): Promise<string> {
 export const listSystemFonts = () => invoke<string[]>("list_system_fonts");
 
 export const providerStatuses = () => invoke<ProviderStatus[]>("provider_statuses");
+export const toolSetupStatuses = () => invoke<ToolSetupStatus[]>("tool_setup_statuses");
+export const toolSetPath = (id: ToolId, path: string) => invoke<ToolSetupStatus>("tool_set_path", { id, path });
+export const toolClearPath = (id: ToolId) => invoke<ToolSetupStatus>("tool_clear_path", { id });
+export const toolInstall = (id: ToolId) => invoke<void>("tool_install", { id });
+export const toolInstallCancel = (id: ToolId) => invoke<void>("tool_install_cancel", { id });
 
 export const setProviderKey = (provider: string, key: string) =>
   invoke<KeyStatus>("set_provider_key", { provider, key });
