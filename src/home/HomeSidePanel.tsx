@@ -85,10 +85,10 @@ interface Plan {
   windows: PlanWindow[];
 }
 
-/** Amber under 25% left, red under 10%. */
-function leftTone(left: number): { ink: string; text: string } {
-  if (left < 10) return { ink: "bg-danger", text: "text-danger" };
-  if (left < 25) return { ink: "bg-warning", text: "text-warning" };
+/** Amber from 75% used, red from 90%. */
+function usedTone(used: number): { ink: string; text: string } {
+  if (used >= 90) return { ink: "bg-danger", text: "text-danger" };
+  if (used >= 75) return { ink: "bg-warning", text: "text-warning" };
   return { ink: "bg-text", text: "text-text-secondary" };
 }
 
@@ -145,9 +145,10 @@ function plansOf(quotas: ProviderQuota[]): Plan[] {
 }
 
 /**
- * Plans (T-123): one block per connected plan, its logo and name with the share left in the
- * window that is closer to running out, then one thin line per window ("5h", "week") with its
- * share, and when each resets. Hidden when no plan is signed in.
+ * Plans (T-123): one block per connected plan, its logo and name with the share used in the
+ * window that is closer to its limit, then one thin line per window ("5h", "week") that fills
+ * as the plan is used, with its share used, and when each resets. Shown as used, like the
+ * composer's usage chip, so both read the same way. Hidden when no plan is signed in.
  */
 function PlansSection() {
   const [quotas, reload] = useLoaded(() => usageApi.getProviderQuotas());
@@ -174,7 +175,9 @@ function PlansSection() {
         <p className="text-[12px] text-text-muted">Couldn't check your plans.</p>
       )}
       {plans.map((plan) => {
+        // The window closest to its limit is the one with the least left.
         const low = plan.windows.reduce((m, w) => (w.left < m.left ? w : m));
+        const lowUsed = 100 - low.left;
         const provider = toProvider(plan.provider);
         const resets = plan.windows
           .map((w) => {
@@ -188,8 +191,8 @@ function PlansSection() {
             <div className="flex min-w-0 items-center gap-2">
               {provider && <ProviderMark provider={provider} size="sm" />}
               <span className="min-w-0 flex-1 truncate text-[13px] text-text">{plan.name}</span>
-              <span className={`shrink-0 font-mono text-[12px] tabular-nums ${leftTone(low.left).text}`}>
-                {Math.round(low.left)}% left
+              <span className={`shrink-0 font-mono text-[12px] tabular-nums ${usedTone(lowUsed).text}`}>
+                {Math.round(lowUsed)}% used
               </span>
             </div>
             <ul className="grid grid-cols-[40px_minmax(0,1fr)_36px] items-center gap-x-2 gap-y-1">
@@ -198,12 +201,12 @@ function PlansSection() {
                   <span className="font-mono text-[11px] text-text-muted">{w.label}</span>
                   <span aria-hidden="true" className="h-1 overflow-hidden rounded-full bg-surface-raised">
                     <span
-                      className={`block h-full rounded-full ${leftTone(w.left).ink}`}
-                      style={{ width: `${w.left}%` }}
+                      className={`block h-full rounded-full ${usedTone(100 - w.left).ink}`}
+                      style={{ width: `${100 - w.left}%` }}
                     />
                   </span>
                   <span className="text-right font-mono text-[11px] text-text-muted tabular-nums">
-                    {Math.round(w.left)}%<span className="sr-only"> left in the {w.label} window</span>
+                    {Math.round(100 - w.left)}%<span className="sr-only"> used in the {w.label} window</span>
                   </span>
                 </li>
               ))}

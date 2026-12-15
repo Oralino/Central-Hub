@@ -172,7 +172,7 @@ function windows(p){const w=[];if(p.h5)w.push({k:"5h",left:p.h5[0],at:p.h5[1]});
 function planMeter(p,style=meter){
   const w=windows(p), low=w.reduce((m,x)=>!m||x.left<m.left?x:m,null);
   const head=(v)=>`<div class="hd">${mascot(p.c,"idle",22)}<span class="nm">${p.name}</span><span class="v ${low.left<25?"warn":""}">${v}</span></div>`;
-  if(style==="two") return `<div class="plan">${head(`${low.left}% left`)}<div class="two">${w.map(x=>`<span>${x.k}</span><span class="tr"><i class="f ${tone(x.left)}" style="width:${x.left}%"></i></span><span class="pc">${x.left}%</span>`).join("")}</div><div class="sub">${w.map(x=>`${x.k} resets ${x.at}`).join(" · ")}</div></div>`;
+  if(style==="two") return `<div class="plan">${head(`${100-low.left}% used`)}<div class="two">${w.map(x=>`<span>${x.k}</span><span class="tr"><i class="f ${tone(x.left)}" style="width:${100-x.left}%"></i></span><span class="pc">${100-x.left}%</span>`).join("")}</div><div class="sub">${w.map(x=>`${x.k} resets ${x.at}`).join(" · ")}</div></div>`;
   if(style==="nest"){const h=w.find(x=>x.k==="5h"),l=w.find(x=>x.k!=="5h");
     return `<div class="plan">${head(`${low.left}% left`)}<div class="nest">${l?`<i class="wk f ${tone(l.left)}" style="width:${l.left}%"></i>`:""}${h?`<i class="h5 f ${tone(h.left)}" style="width:${h.left}%"></i>`:""}</div><div class="nlegend">${h?`<span><i class="f ${tone(h.left)}"></i>5h ${h.left}%, resets ${h.at}</span>`:""}${l?`<span><i class="f ${tone(l.left)}" style="opacity:.35"></i>${l.k} ${l.left}%</span>`:""}</div></div>`;}
   const other=w.filter(x=>x!==low);
@@ -199,7 +199,7 @@ const teamBlock=()=>`<section>${sh("Default team","","Edit")}${TEAM.map(([c,n,r]
 
 /* ---------- directions ---------- */
 const DIRS=[
- {k:"A",title:"A. Plans, then what is running (chosen)",why:"Your connected plans first (two lines each: 5h and week), This computer right under them, then the live job, everything running across your projects and the team.",
+ {k:"A",title:"A. Plans, then what is running (chosen)",why:"Your connected plans first (two lines each: 5h and week, shown as used like the composer chip), This computer right under them, then the live job, everything running across your projects and the team.",
   f:(a,L)=>plansBlock(a)+pcBlock(a)+liveJobBlock(L)+runningBlock(L)+teamBlock()},
  {k:"B",title:"B. Running first",why:"What is happening now leads; plans follow as compact meters; local models after. Best when you work in many chats at once.",
   f:(a,L)=>liveJobBlock(L)+runningBlock(L)+plansBlock(a)+pcBlock(a)},
