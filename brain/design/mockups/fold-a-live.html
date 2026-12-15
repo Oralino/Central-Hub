@@ -1,0 +1,308 @@
+<!doctype html>
+<html lang="en" class="dark">
+<head>
+<meta charset="utf-8" />
+<title>Reply fold A, live: sections folded, Jump to steps after a few steps</title>
+<link rel="icon" href="data:," />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&family=Newsreader:opsz,wght@6..72,400&display=swap" rel="stylesheet" />
+<style>
+  /* Charcoal dark tokens, from brain/design/brand/tokens.css. Mockup only. */
+  :root {
+    --bg: #191919; --surface-solid: #222222; --surface-card: #303030; --surface-raised: rgba(255,255,255,0.05);
+    --line: rgba(255,255,255,0.1); --line-strong: rgba(255,255,255,0.2);
+    --text: rgba(255,255,255,0.93); --text-secondary: rgba(255,255,255,0.7);
+    --text-tertiary: rgba(255,255,255,0.57); --text-muted: rgba(255,255,255,0.45);
+    --accent: #3b9eff; --accent-tint: rgba(59,158,255,0.12);
+    --sans: "Geist", "Segoe UI", system-ui, sans-serif;
+    --mono: "Geist Mono", "Cascadia Mono", Consolas, monospace;
+    --serif: "Newsreader", Georgia, serif;
+    --focus: 0 0 0 3px rgba(59,158,255,0.25);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: #141414; color: var(--text); font-family: var(--sans); }
+  button { font-family: inherit; background: none; border: 0; padding: 0; color: inherit; cursor: pointer; }
+  button:focus-visible { outline: none; box-shadow: var(--focus); border-radius: 4px; }
+  svg.i { flex-shrink: 0; display: block; }
+
+  .page { max-width: 860px; margin: 0 auto; padding: 20px 22px 40px; }
+  h1 { font-size: 18px; font-weight: 600; margin: 0 0 6px; }
+  .lede { margin: 0 0 14px; color: var(--text-tertiary); font-size: 13px; line-height: 1.55; }
+  .bar { display: flex; flex-wrap: wrap; gap: 12px 16px; align-items: center; font-size: 12px; color: var(--text-tertiary); margin-bottom: 12px;
+    padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
+  .bar label { display: inline-flex; align-items: center; gap: 6px; }
+  .bar select { background: var(--surface-solid); color: var(--text); border: 1px solid var(--line-strong); border-radius: 6px; padding: 3px 6px; font-size: 12px; }
+  .btn { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-secondary); padding: 4px 10px; border-radius: 6px; border: 1px solid var(--line-strong); }
+  .btn:hover { background: var(--surface-raised); color: var(--text); }
+  .status { margin-left: auto; font: 11px var(--mono); color: var(--text-muted); }
+
+  .pane { position: relative; height: 560px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); overflow: hidden; }
+  .scroll { height: 100%; overflow-y: auto; padding: 18px 20px 24px; }
+  .scroll::-webkit-scrollbar { width: 8px; } .scroll::-webkit-scrollbar-thumb { background: var(--line-strong); border-radius: 4px; }
+
+  .user { margin-left: auto; width: fit-content; max-width: 80%; background: var(--surface-card); border-radius: 10px; padding: 8px 12px; font-size: 13px; margin-bottom: 16px; }
+  .answer { font-family: var(--serif); font-size: 16px; line-height: 1.6; margin-top: 14px; }
+
+  .fold { display: flex; flex-direction: column; gap: 6px; font-size: 13px; max-width: 680px; }
+  .fhead { display: flex; align-items: center; gap: 8px; width: fit-content; max-width: 100%; font-size: 12px; color: var(--text-tertiary); transition: color .12s; }
+  .fhead:hover { color: var(--text-secondary); }
+  .fhead .t { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .chev { transition: transform .12s; }
+  .rot { transform: rotate(90deg); }
+  .stickwrap { position: sticky; top: -18px; z-index: 3; background: var(--bg); padding: 6px 0; margin: -6px 0; box-shadow: 0 1px 0 var(--line); }
+  .body { margin-left: 5px; border-left: 1px solid var(--line-strong); padding-left: 14px; display: flex; flex-direction: column; gap: 8px; line-height: 1.6; }
+
+  .step { display: flex; align-items: flex-start; gap: 8px; font-size: 12px; color: var(--text-tertiary); min-width: 0; }
+  .step .ic { margin-top: 3px; }
+  .step code { font: 11px/20px var(--mono); color: var(--text-secondary); min-width: 0; flex: 1; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; word-break: break-all; }
+
+  .sec { display: flex; flex-direction: column; gap: 8px; }
+  .shead { display: flex; align-items: flex-start; gap: 6px; text-align: left; color: var(--text-secondary); font-size: 13px; line-height: 1.6; width: 100%; }
+  .shead:hover .stext { color: var(--text); }
+  .shead .chev { margin-top: 6px; color: var(--text-muted); }
+  .shead .count { margin-left: auto; padding-left: 10px; white-space: nowrap; font-size: 11px; color: var(--text-muted); font-family: var(--mono); padding-top: 2px; display: inline-flex; align-items: center; gap: 6px; }
+  .shead .stext { min-width: 0; }
+  .thoughtlbl { font-size: 12px; color: var(--text-muted); display: inline-flex; align-items: center; gap: 5px; vertical-align: -1px; }
+  .sbody { display: flex; flex-direction: column; gap: 8px; margin-left: 5px; border-left: 1px solid var(--line); padding-left: 12px; }
+
+  .foot button { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-tertiary); }
+  .foot button:hover { color: var(--text-secondary); }
+
+  .working { display: flex; flex-direction: column; gap: 4px; margin-top: 12px; }
+  .wrow { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-muted); min-width: 0; }
+  .wrow .clock { font: 11px var(--mono); font-variant-numeric: tabular-nums; }
+  .wrow .act { font: 11px var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .ghost { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-tertiary); padding: 4px 8px; border-radius: 6px; width: fit-content; }
+  .ghost.appear { animation: fadein .2s ease-out; }
+  .ghost:hover { background: var(--surface-raised); color: var(--text-secondary); }
+  @keyframes fadein { from { opacity: 0; transform: translateY(2px); } }
+  .spin { width: 12px; height: 12px; border-radius: 50%; border: 1.5px solid var(--line-strong); border-top-color: var(--text-secondary); animation: sp 0.8s linear infinite; flex-shrink: 0; }
+  .spin.sm { width: 10px; height: 10px; }
+  @keyframes sp { to { transform: rotate(360deg); } }
+  .new { animation: fadein .25s ease-out; }
+  .flash { animation: fl 0.9s ease-out; }
+  @keyframes fl { from { background: var(--accent-tint); } to { background: transparent; } }
+  @media (prefers-reduced-motion: reduce) { .spin { animation: none; } .chev { transition: none; } .ghost, .new { animation: none; } }
+
+  .notes { margin-top: 14px; font-size: 12px; color: var(--text-tertiary); line-height: 1.6; }
+  .notes b { color: var(--text-secondary); font-weight: 500; }
+</style>
+</head>
+<body>
+<div class="page">
+  <h1>Reply fold A, live</h1>
+  <p class="lede">The reply below plays itself out. Every section starts folded, with only its header and a count; click a header to open it. “Jump to steps” only shows up once the reply has taken a few steps. The fold header stays pinned while you scroll, and “Collapse steps” at the end folds it from the bottom. Sample content only.</p>
+
+  <div class="bar">
+    <button class="btn" id="play" type="button">Pause</button>
+    <button class="btn" id="restart" type="button">Restart</button>
+    <label>Speed
+      <select id="speed"><option value="1400">Slow</option><option value="800" selected>Normal</option><option value="300">Fast</option></select>
+    </label>
+    <label>“Jump to steps” after
+      <select id="thresh"><option value="3">3 steps</option><option value="5" selected>5 steps</option><option value="8">8 steps</option></select>
+    </label>
+    <span class="status" id="status"></span>
+  </div>
+
+  <div class="pane"><div class="scroll" id="pane"></div></div>
+
+  <div class="notes">
+    <p><b>Sections.</b> Every section, including the one being worked on, starts folded. Its count updates live, and a small spinner shows next to it while one of its steps is running. The Working row underneath still names the current step, so nothing is hidden from you. Opening a section by hand keeps it open for the rest of the reply.</p>
+    <p><b>Jump to steps.</b> Hidden until the reply has taken the chosen number of steps (5 by default), so a short reply never gets it, and only while the steps are open: folded, the “Steps so far” header sits right above the Working row and opens them itself. It scrolls to the top of the steps.</p>
+  </div>
+</div>
+
+<script>
+const ICONS = {
+  chev: '<path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>',
+  up: '<path d="M4 10l4-4 4 4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>',
+  term: '<rect x="2" y="3" width="12" height="10" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M5 7l2 1.5L5 10" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>',
+  file: '<path d="M4 2h5l3 3v9H4z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/>',
+  edit: '<path d="M3 13l1-3 7-7 2 2-7 7z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/>',
+  agent: '<circle cx="8" cy="6" r="2.5" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M3 14c.5-3 2.5-4 5-4s4.5 1 5 4" fill="none" stroke="currentColor" stroke-width="1.2"/>',
+  sparkle: '<path d="M8 2l1.3 4.7L14 8l-4.7 1.3L8 14l-1.3-4.7L2 8l4.7-1.3z" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/>',
+  check: '<path d="M3 8.5l3 3 7-7" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>',
+};
+const ic = (n, s = 12, cls = '') => `<svg class="i ${cls}" width="${s}" height="${s}" viewBox="0 0 16 16" aria-hidden="true">${ICONS[n]}</svg>`;
+const esc = t => t.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+
+// The script the reply plays: steps, and texts/thoughts that start a new section.
+const st = (icon, verb, detail) => ({ t: 'step', icon, verb, detail });
+const SCRIPT = [
+  st('term', 'Ran', 'git status --short && git diff --stat'),
+  st('file', 'Read', 'src/lib/parse.ts'),
+  { t: 'head', kind: 'update', text: 'The list splitter lives in parse.ts. Checking the tests and who calls it.' },
+  st('file', 'Read', 'src/lib/parse.test.ts'),
+  st('term', 'Ran', 'grep -rn "splitList" src | head -20'),
+  st('term', 'Ran', 'npm test -- parse --reporter=dot 2>&1 | tail -15'),
+  { t: 'head', kind: 'update', text: 'Tests pass. Now check the empty-input and emoji cases by hand.' },
+  st('term', 'Ran', 'node scripts/check.mjs --input "" --expect "[]"'),
+  st('term', 'Ran', 'node scripts/check.mjs --input "a,😀,b" --expect "[\\"a\\",\\"😀\\",\\"b\\"]"'),
+  st('term', 'Ran', 'node scripts/check.mjs --input "   ,  ," --trim --expect "[]" && echo ok'),
+  { t: 'head', kind: 'thought', secs: 6, text: 'The emoji case comes back split in two: the slice counts UTF-16 units, so it should walk code points instead.' },
+  st('edit', 'Edited', 'src/lib/parse.ts'),
+  st('term', 'Ran', 'npm test -- parse 2>&1 | tail -8'),
+  st('agent', 'Used', 'Review parser diff'),
+  { t: 'head', kind: 'update', text: 'The fix holds. Re-running the full suite and the build before I write it up.' },
+  st('term', 'Ran', 'npm test 2>&1 | tail -12'),
+  st('term', 'Ran', 'npm run build 2>&1 | tail -6'),
+  st('term', 'Ran', 'npm run typecheck'),
+  { t: 'answer', text: 'Fixed: the parser now walks code points, so emoji stay whole. The full suite and the build pass.' },
+];
+
+let pos, running, playing, timer, startedAt, elapsed, foldOpen, secManual, follow, jumpShown;
+const pane = document.getElementById('pane');
+
+function reset() {
+  clearTimeout(timer);
+  pos = 0; running = true; playing = true; elapsed = 0; startedAt = Date.now();
+  foldOpen = null; secManual = {}; follow = true; jumpShown = false;
+  document.getElementById('play').textContent = 'Pause';
+  pane.scrollTop = 0;
+  render(); schedule();
+}
+function schedule() {
+  clearTimeout(timer);
+  if (!playing || !running) return;
+  timer = setTimeout(() => { advance(); schedule(); }, +document.getElementById('speed').value);
+}
+function advance() {
+  pos++;
+  if (SCRIPT[pos - 1].t === 'answer') { running = false; window._doneAt = Date.now(); document.getElementById('play').textContent = 'Play again'; }
+  render(true);
+}
+
+// Build the reply so far into sections.
+function model() {
+  const sections = [{ head: null, steps: [] }];
+  let answer = null;
+  SCRIPT.slice(0, pos).forEach((e, n) => {
+    if (e.t === 'head') sections.push({ head: e, steps: [], idx: sections.length });
+    else if (e.t === 'step') sections[sections.length - 1].steps.push({ ...e, n });
+    else answer = e;
+  });
+  const steps = sections.reduce((a, s) => a + s.steps.length, 0);
+  // While running, the newest step is still going.
+  let last = null;
+  if (running && pos > 0 && SCRIPT[pos - 1].t === 'step') last = pos - 1;
+  return { sections, steps, answer, last };
+}
+
+function countLine(steps) {
+  const c = {}; steps.forEach(s => { const k = s.verb === 'Read' ? 'file' : s.verb === 'Edited' ? 'edit' : s.verb === 'Used' ? 'agent' : 'command'; c[k] = (c[k] || 0) + 1; });
+  return Object.entries(c).map(([k, n]) => `${n} ${k}${n > 1 ? 's' : ''}`).join(' · ') || 'no steps yet';
+}
+function stepHtml(s, last, fresh) {
+  const live = s.n === last;
+  const verb = live ? { Ran: 'Running', Read: 'Reading', Edited: 'Editing', Used: 'Using' }[s.verb] : s.verb;
+  return `<div class="step ${fresh ? 'new' : ''}">${live ? '<span class="spin ic"></span>' : `<span class="ic">${ic(s.icon)}</span>`}<span style="flex-shrink:0">${verb}</span><code>${esc(s.detail)}</code></div>`;
+}
+function headText(h) {
+  if (h.kind === 'thought') return `<span class="stext"><span class="thoughtlbl">${ic('sparkle')}Thought ${h.secs}s</span> <span style="color:var(--text-muted)">${esc(h.text)}</span></span>`;
+  return `<span class="stext">${esc(h.text)}</span>`;
+}
+
+function render(fresh = false) {
+  const m = model();
+  const open = foldOpen ?? true; // open while running and once done (newest reply)
+  const secs = elapsed ? Math.floor(elapsed / 1000) : 0;
+  const totalS = Math.floor(((running ? Date.now() : (window._doneAt || Date.now())) - startedAt) / 1000);
+  const title = running ? 'Steps so far'
+    : `Worked for ${Math.floor(totalS / 60) ? Math.floor(totalS / 60) + 'm ' : ''}${totalS % 60}s · ${countLine(m.sections.flatMap(s => s.steps)).replace(/ · /g, ' · ')}`;
+  const hasBody = m.steps > 0 || m.sections.length > 1;
+
+  let html = `<div class="user">Can you fix the parser so emoji in a list don't get split?</div>`;
+  if (hasBody) {
+    const head = `<button type="button" class="fhead ${fresh && pos === 1 ? 'new' : ''}" data-act="fold" aria-expanded="${open}">${running ? '' : ic('check')}<span class="t">${esc(title)}</span>${ic('chev', 12, 'chev' + (open ? ' rot' : ''))}</button>`;
+    let body = '';
+    if (open) {
+      body = m.sections.map((sec, i) => {
+        const isNewest = i === m.sections.length - 1;
+        const steps = sec.steps.map(s => stepHtml(s, m.last, fresh && s.n === pos - 1)).join('');
+        if (!sec.head) return steps;
+        const o = secManual[i] ?? false; // folded by default
+        const liveHere = sec.steps.some(s => s.n === m.last);
+        const count = `<span class="count">${liveHere ? '<span class="spin sm"></span>' : ''}${countLine(sec.steps)}</span>`;
+        const fh = fresh && SCRIPT[pos - 1] === sec.head;
+        return `<div class="sec ${fh ? 'new' : ''}"><button type="button" class="shead" data-act="sec" data-i="${i}" aria-expanded="${o}">${ic('chev', 12, 'chev' + (o ? ' rot' : ''))}${headText(sec.head)}${o ? '' : count}</button>${o && steps ? `<div class="sbody">${steps}</div>` : ''}</div>`;
+      }).join('');
+      body += `<div class="foot"><button type="button" data-act="fold-bottom">${ic('up')}Collapse steps</button></div>`;
+    }
+    html += `<div class="fold" data-fold><div class="${open ? 'stickwrap' : ''}">${head}</div>${open ? `<div class="body">${body}</div>` : ''}</div>`;
+  }
+  if (running) {
+    const lastE = pos ? SCRIPT[pos - 1] : null;
+    const thinking = !lastE || lastE.t === 'head';
+    const act = lastE && lastE.t === 'step' ? `<span>·</span>${ic(lastE.icon)}<span class="act">${esc(lastE.detail)}</span>` : '';
+    const thresh = +document.getElementById('thresh').value;
+    // Fade in only the first time it appears, not on every re-render.
+    // Only while the fold is open: folded, its header sits right above this row and opens it.
+    const show = open && m.steps >= thresh, first = show && !jumpShown;
+    jumpShown = show;
+    const jump = show ? `<button type="button" class="ghost${first ? ' appear' : ''}" data-act="jump">${ic('up')}Jump to steps</button>` : '';
+    html += `<div class="working"><div class="wrow" role="status"><span class="spin"></span><span>${thinking ? 'Thinking…' : 'Working…'}</span><span class="clock">${Math.floor(totalS / 60)}:${String(totalS % 60).padStart(2, '0')}</span>${act}</div>${jump}</div>`;
+  } else if (m.answer) {
+    html += `<div class="answer new">${esc(m.answer.text)}</div>`;
+  }
+  html += `<div style="height:40px"></div>`;
+
+  const keep = pane.scrollTop;
+  pane.innerHTML = html;
+  pane.scrollTop = follow ? pane.scrollHeight : keep;
+  const th = +document.getElementById('thresh').value;
+  document.getElementById('status').textContent =
+    `${m.steps} step${m.steps === 1 ? '' : 's'} · ${running ? (m.steps >= th ? 'Jump to steps shown' : `Jump to steps at ${th}`) : 'done'}`;
+}
+
+// Follow the end only while the owner is at the bottom.
+pane.addEventListener('scroll', () => { follow = pane.scrollHeight - pane.scrollTop - pane.clientHeight < 30; });
+
+pane.addEventListener('click', e => {
+  const b = e.target.closest('[data-act]'); if (!b) return;
+  const act = b.dataset.act;
+  if (act === 'fold') { foldOpen = !(foldOpen ?? true); follow = false; render(); return; }
+  if (act === 'fold-bottom') {
+    const y = b.getBoundingClientRect().top;
+    foldOpen = false; follow = false; render();
+    const nh = pane.querySelector('.fhead');
+    pane.scrollTop += nh.getBoundingClientRect().top - y;
+    nh.focus({ preventScroll: true }); nh.classList.add('flash');
+    return;
+  }
+  if (act === 'sec') {
+    const i = +b.dataset.i; const y = b.getBoundingClientRect().top;
+    secManual[i] = !(secManual[i] ?? false); follow = false; render();
+    const h = pane.querySelector(`[data-act="sec"][data-i="${i}"]`);
+    if (h) { pane.scrollTop += h.getBoundingClientRect().top - y; h.focus({ preventScroll: true }); }
+    return;
+  }
+  if (act === 'jump') {
+    foldOpen = true; follow = false; render();
+    const f = pane.querySelector('[data-fold]');
+    pane.scrollTo({ top: f.offsetTop - 12, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+    const nh = pane.querySelector('.fhead'); nh.focus({ preventScroll: true }); nh.classList.add('flash');
+  }
+});
+
+document.getElementById('play').addEventListener('click', e => {
+  if (!running) { reset(); return; }
+  playing = !playing; e.target.textContent = playing ? 'Pause' : 'Play'; schedule();
+});
+document.getElementById('restart').addEventListener('click', reset);
+document.getElementById('speed').addEventListener('change', schedule);
+document.getElementById('thresh').addEventListener('change', () => render());
+
+// Tick the clock without re-rendering the whole pane.
+setInterval(() => {
+  if (!running) { if (!window._doneAt) window._doneAt = Date.now(); return; }
+  window._doneAt = null;
+  const c = pane.querySelector('.clock'); if (!c) return;
+  const s = Math.floor((Date.now() - startedAt) / 1000);
+  c.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}, 1000);
+
+reset();
+</script>
+</body>
+</html>

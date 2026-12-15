@@ -695,9 +695,11 @@ type ThoughtProps = { text: string; seconds?: number | null; live?: boolean }
 - Running: open, header "Steps so far", with the finished thoughts and progress texts so far, one "Answered 2 questions" row and one "Allowed 12 commands" row (both expandable) for what the owner answered during the run. The thought still being written is left out: the Working row shows it (T-116). Pending approval and question cards stay outside, full size.
 - Done (T-116, owner 2026-12-15): the chat's **newest** reply stays open, so what the agent did stays in view; older replies start closed. Any fold can be opened or closed by hand.
 - A short thought that ended with no summary shows only its "Thought for 3s" label.
+- Fold from the top and the bottom (T-119, mockup `mockups/fold-a-live.html`, owner 2026-12-15): while open, the header sticks to the top of the chat (`bg-bg`, a `line` rule under it), and a ghost "Collapse steps" button (`chev-u`) ends the body. Collapsing from the bottom scrolls so the closed header lands where the button was and focuses it.
+- Sections (T-119): each progress text or thought heads the steps after it, up to the next text (`src/chats/foldSections.ts`). Every section starts folded, the running one too: a `chev-r`, the text, and a count in 11px mono `text-muted` on the right ("2 commands · 1 file"), with a spinner while one of its steps runs. Open, its steps sit behind a `line` rule. Steps before the first text are listed as they are; a text with no steps after it has no chevron.
 
 ```ts
-type ReplyFoldProps = { title: string; items: FoldItem[]; running?: boolean; defaultOpen?: boolean; openRequest?: number; id?: string; extra?: ReactNode }
+type ReplyFoldProps = { title: string; items: FoldItem[]; running?: boolean; defaultOpen?: boolean; openRequest?: number; id?: string; extra?: ReactNode; onOpenChange?: (open: boolean) => void }
 ```
 
 #### Working row (T-056, T-116)
@@ -705,7 +707,7 @@ type ReplyFoldProps = { title: string; items: FoldItem[]; running?: boolean; def
 - "Thinking…" (`text-secondary`) from the moment a thought starts, before any of its text: the summary of a Claude 5 thought lags by seconds or never comes. The newest two lines of the thought show under it, behind a `line-strong` rule, 13px `text-muted`; they are `aria-hidden`, so a screen reader hears "Thinking…" once.
 - "Working… · Running npm test" names a step only while it is the newest event; once text or thinking follows, the step has ended and is not named.
 - "Waiting for your answer" while a question or permission card in this chat waits.
-- A ghost "Steps so far" button (`chev-u`) opens the newest reply's fold and scrolls to it. The chat follows the end only while the owner is at the bottom, so the view stays there.
+- A ghost "Jump to steps" button (`chev-u`, T-119) scrolls to the top of the newest reply's fold. It shows once the reply has taken 5 steps and only while that fold is open: folded, the fold's header sits right above this row. The chat follows the end only while the owner is at the bottom, and ignores scroll events until the jump's smooth scroll ends, so the view stays there.
 
 #### Changed-files bar (T-097, motion S3)
 Docked on the top edge of the message box (`ChangedFilesDock` in `src/artifacts/ChatArtifacts.tsx`): "N files edited +A −D" toggle (opens the file list; the files the agent edited in this chat, kept per chat in localStorage `hub.agentEdits` until git no longer shows them as changed; Review shows the whole folder's diff), a previews button or menu, Review, and a hide button. Hidden by default (a lip on the right of the box's top edge: "N files +A −D", a pulsing accent dot after new edits); the choice is kept per chat in localStorage `hub.changedBar`. The transcript gets bottom padding equal to the shown bar's height, so the bar never covers it. It slides behind the opaque box inside clip windows (`.hub-dock-clip` in `styles.css`), moving only by `transform`, with the `ease-exit` and `ease-spring` tokens; no motion with reduced motion. Nothing shows for a chat where the agent edited nothing and started nothing.
