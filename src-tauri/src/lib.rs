@@ -20,6 +20,7 @@ pub mod ram;
 pub mod store;
 pub mod system;
 pub mod terminal;
+pub mod tools;
 mod tray;
 pub mod updater;
 pub mod usage;
@@ -40,6 +41,7 @@ pub fn run() {
             let roots = extensions::roots::Roots::from_env().ok_or("USERPROFILE is not set")?;
             let data_dir = app.path().app_data_dir()?;
             usage::quota::load_claude_reading(&data_dir);
+            tools::load(&data_dir);
             // Take a fresh Claude Code reading at launch so the chat box's usage chip is current
             // without a visit to the Usage page; tell the window when it lands.
             {
@@ -366,6 +368,11 @@ pub fn run() {
             usage::get_provider_quotas,
             usage::check_claude_quota,
             providers::provider_statuses,
+            tools::tool_setup_statuses,
+            tools::tool_set_path,
+            tools::tool_clear_path,
+            tools::tool_install,
+            tools::tool_install_cancel,
             system::system_memory,
             system::list_system_fonts,
             system::model_memory_need,

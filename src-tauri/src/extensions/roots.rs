@@ -59,6 +59,9 @@ impl Roots {
         self.gemini_config().join("config.json")
     }
     pub fn agy_exe(&self) -> PathBuf {
+        if let Some(custom) = crate::tools::override_for(crate::tools::ToolId::Antigravity) {
+            return custom;
+        }
         self.home.join(".gemini").join("bin").join("agy.exe")
     }
     /// Claude Code session history, one folder per project (T-009).

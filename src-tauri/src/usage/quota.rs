@@ -531,6 +531,7 @@ pub fn check_claude_quota(home: &Path) -> ProviderQuota {
         idle: Duration::from_secs(60),
         grace: Duration::from_secs(5),
         raw_lines: false,
+        stderr_lines: false,
     };
     let task = match process::start(cmd, parse, limits) {
         Ok(t) => t,
@@ -589,6 +590,7 @@ pub fn read_agy_quota(agy_exe: &Path, cwd: &Path) -> ProviderQuota {
         idle: Duration::from_secs(15),
         grace: Duration::from_secs(5),
         raw_lines: false,
+        stderr_lines: false,
     };
 
     let task = match process::start(cmd, parser, limits) {
