@@ -131,7 +131,7 @@ function planTile(quota: ProviderQuota | null, signInHint: string): { value: str
   const week = clampPct(pool.weeklyRemainingPct);
   return {
     value: five !== null ? `${five}% left` : week !== null ? `${week}% weekly` : "Available",
-    sub: week !== null ? `5-hour window · ${week}% weekly` : (pool.fiveHourResets ?? "5-hour window"),
+    sub: week !== null ? `5-hour window · ${week}% weekly` : (formatReset(pool.fiveHourResets) ?? "5-hour window"),
     warn: five !== null && five <= 20,
   };
 }
@@ -235,7 +235,7 @@ function QuotaPoolCard({ quota, pool, check }: { quota: ProviderQuota; pool: Quo
     pool.name && pool.name.toLowerCase() !== visual.label.toLowerCase()
       ? `${visual.label} · ${pool.name}`
       : visual.label;
-  const isPlan = quota.provider.toLowerCase().includes("claude");
+  const isPlan = ["claude", "codex"].some((p) => quota.provider.toLowerCase().includes(p));
 
   return (
     <div className="space-y-2.5 rounded-lg border border-line bg-surface-card p-3">
@@ -449,7 +449,7 @@ export default function UsageView() {
         {summaryError && <Callout tone="warning">Could not load usage summary: {summaryError}</Callout>}
         {summary?.warning && <Callout tone="warning">{summary.warning}</Callout>}
 
-        <section className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5" aria-label="Usage summary">
+        <section className="grid grid-cols-2 gap-3 lg:grid-cols-4 2xl:grid-cols-5" aria-label="Usage summary">
           <StatCard
             label="Total tokens"
             value={loadingSummary && !summary ? "…" : formatTokens(summary?.tokens.totalTokens ?? 0)}
