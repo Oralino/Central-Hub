@@ -1,0 +1,398 @@
+<!doctype html>
+<html lang="en" class="dark">
+<head>
+<meta charset="utf-8" />
+<title>Reply fold: fold from top and bottom, sections, naming</title>
+<link rel="icon" href="data:," />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&family=Newsreader:opsz,wght@6..72,400&display=swap" rel="stylesheet" />
+<style>
+  /* Charcoal dark tokens, from brain/design/brand/tokens.css. Mockup only. */
+  :root {
+    --bg: #191919; --surface-sunk: #1f1f1f; --surface-card: #303030; --surface-raised: rgba(255,255,255,0.05);
+    --surface-solid: #222222;
+    --line: rgba(255,255,255,0.1); --line-strong: rgba(255,255,255,0.2);
+    --text: rgba(255,255,255,0.93); --text-secondary: rgba(255,255,255,0.7);
+    --text-tertiary: rgba(255,255,255,0.57); --text-muted: rgba(255,255,255,0.45);
+    --accent: #3b9eff; --accent-tint: rgba(59,158,255,0.12);
+    --sans: "Geist", "Segoe UI", system-ui, sans-serif;
+    --mono: "Geist Mono", "Cascadia Mono", Consolas, monospace;
+    --serif: "Newsreader", Georgia, serif;
+    --focus: 0 0 0 3px rgba(59,158,255,0.25);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: #141414; color: var(--text); font-family: var(--sans); }
+  button { font-family: inherit; background: none; border: 0; padding: 0; color: inherit; cursor: pointer; }
+  button:focus-visible { outline: none; box-shadow: var(--focus); border-radius: 4px; }
+  svg.i { flex-shrink: 0; display: block; }
+
+  .page { max-width: 1500px; margin: 0 auto; padding: 20px 22px 40px; }
+  h1 { font-size: 18px; font-weight: 600; margin: 0 0 6px; }
+  .lede { margin: 0 0 14px; color: var(--text-tertiary); font-size: 13px; line-height: 1.55; max-width: 1000px; }
+  .bar { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; font-size: 12px; color: var(--text-tertiary); margin-bottom: 14px;
+    padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
+  .bar label { display: inline-flex; align-items: center; gap: 6px; }
+  .bar select { background: var(--surface-solid); color: var(--text); border: 1px solid var(--line-strong); border-radius: 6px; padding: 3px 6px; font-size: 12px; }
+  .seg { display: inline-flex; border: 1px solid var(--line-strong); border-radius: 6px; overflow: hidden; }
+  .seg button { padding: 4px 10px; font-size: 12px; color: var(--text-tertiary); }
+  .seg button[aria-pressed="true"] { background: var(--surface-card); color: var(--text); }
+
+  .grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+  @media (max-width: 1200px) { .grid { grid-template-columns: 1fr; } }
+  .col h2 { font-size: 13px; font-weight: 600; margin: 0 0 4px; }
+  .col .how { font-size: 12px; color: var(--text-tertiary); line-height: 1.5; margin: 0 0 8px; min-height: 54px; }
+  .pane { position: relative; height: 520px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); overflow: hidden; }
+  .scroll { height: 100%; overflow-y: auto; padding: 18px 18px 24px; scroll-behavior: auto; }
+  .scroll::-webkit-scrollbar { width: 8px; } .scroll::-webkit-scrollbar-thumb { background: var(--line-strong); border-radius: 4px; }
+
+  /* chat bits */
+  .user { margin-left: auto; width: fit-content; max-width: 80%; background: var(--surface-card); border-radius: 10px; padding: 8px 12px; font-size: 13px; color: var(--text); margin-bottom: 16px; }
+  .answer { font-family: var(--serif); font-size: 16px; line-height: 1.6; color: var(--text); margin-top: 14px; }
+  .muted { color: var(--text-muted); }
+
+  /* fold */
+  .fold { display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+  .fhead { display: flex; align-items: center; gap: 8px; width: fit-content; max-width: 100%; font-size: 12px; color: var(--text-tertiary); transition: color .12s; }
+  .fhead:hover { color: var(--text-secondary); }
+  .fhead .t { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .chev { transition: transform .12s; }
+  .open > .chev, .chev.rot { transform: rotate(90deg); }
+  .sticky { position: sticky; top: -18px; z-index: 3; background: var(--bg); padding: 6px 0; margin: -6px 0; width: 100%; box-shadow: 0 1px 0 var(--line); }
+  .body { margin-left: 5px; border-left: 1px solid var(--line-strong); padding-left: 14px; display: flex; flex-direction: column; gap: 8px; line-height: 1.6; }
+
+  .step { display: flex; align-items: flex-start; gap: 8px; font-size: 12px; color: var(--text-tertiary); min-width: 0; }
+  .step .ic { margin-top: 3px; }
+  .step code { font: 11px/20px var(--mono); color: var(--text-secondary); min-width: 0; flex: 1; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; word-break: break-all; }
+  .update { margin: 0; color: var(--text-secondary); font-size: 13px; }
+  .thought .lbl { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-tertiary); }
+  .thought .txt { color: var(--text-muted); }
+
+  /* section (a progress text or thought acting as header) */
+  .sec { display: flex; flex-direction: column; gap: 8px; }
+  .shead { display: flex; align-items: flex-start; gap: 6px; text-align: left; color: var(--text-secondary); font-size: 13px; line-height: 1.6; width: 100%; }
+  .shead:hover .stext { color: var(--text); }
+  .shead .chev { margin-top: 6px; color: var(--text-muted); }
+  .shead .count { margin-left: auto; padding-left: 10px; white-space: nowrap; font-size: 11px; color: var(--text-muted); font-family: var(--mono); padding-top: 2px; }
+  .shead .stext { min-width: 0; }
+  .sbody { display: flex; flex-direction: column; gap: 8px; }
+  .sbody.indent { margin-left: 5px; border-left: 1px solid var(--line); padding-left: 12px; }
+  .summary { font-size: 12px; color: var(--text-muted); display: flex; align-items: center; gap: 6px; }
+  .summary:hover { color: var(--text-secondary); }
+
+  /* bottom controls */
+  .foot { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-muted); padding-top: 2px; }
+  .foot button { display: inline-flex; align-items: center; gap: 6px; color: var(--text-tertiary); }
+  .foot button:hover { color: var(--text-secondary); }
+  .endcap { display: flex; align-items: center; gap: 10px; margin-left: 5px; font-size: 12px; color: var(--text-muted); }
+  .endcap::before { content: ""; width: 10px; border-top: 1px solid var(--line-strong); margin-left: -5px; }
+  .endcap button { display: inline-flex; align-items: center; gap: 6px; color: var(--text-tertiary); }
+  .endcap button:hover { color: var(--text-secondary); }
+
+  /* B: clickable rail */
+  .railwrap { position: relative; }
+  .rail { position: absolute; left: 0; top: 0; bottom: 0; width: 11px; cursor: pointer; z-index: 1; }
+  .rail::after { content: ""; position: absolute; left: 5px; top: 0; bottom: 0; width: 1px; background: var(--line-strong); transition: background .12s, width .12s, left .12s; }
+  .rail:hover::after { background: var(--accent); width: 3px; left: 4px; }
+  .rail.small::after { background: var(--line); }
+  .rail.small:hover::after { background: var(--accent); }
+  .railwrap > .body { border-left: 0; padding-left: 19px; margin-left: 0; }
+  .railwrap > .sbody { border-left: 0; padding-left: 17px; margin-left: 0; }
+  .railtip { position: absolute; left: 14px; font-size: 11px; color: var(--accent); background: var(--surface-solid); border: 1px solid var(--line-strong); border-radius: 4px; padding: 1px 6px; pointer-events: none; display: none; z-index: 4; white-space: nowrap; }
+
+  /* C: floating pill */
+  .pill { position: absolute; top: 10px; left: 50%; transform: translateX(-50%) translateY(-8px); opacity: 0; pointer-events: none;
+    display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-secondary); background: var(--surface-card);
+    border: 1px solid var(--line-strong); border-radius: 999px; padding: 5px 12px; box-shadow: 0 6px 20px rgba(0,0,0,.4); transition: opacity .15s, transform .15s; z-index: 5; white-space: nowrap; max-width: 90%; }
+  .pill.show { opacity: 1; transform: translateX(-50%); pointer-events: auto; }
+  .pill .sep { color: var(--text-muted); }
+  .pill button { display: inline-flex; align-items: center; gap: 4px; color: var(--text); }
+
+  /* working row */
+  .working { display: flex; flex-direction: column; gap: 4px; margin-top: 12px; }
+  .wrow { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-muted); min-width: 0; }
+  .wrow .clock { font: 11px var(--mono); }
+  .wrow .act { font: 11px var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .ghost { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-tertiary); padding: 4px 8px; border-radius: 6px; width: fit-content; }
+  .ghost:hover { background: var(--surface-raised); color: var(--text-secondary); }
+  .spin { width: 12px; height: 12px; border-radius: 50%; border: 1.5px solid var(--line-strong); border-top-color: var(--text-secondary); animation: sp 0.8s linear infinite; flex-shrink: 0; }
+  @keyframes sp { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .spin { animation: none; } .chev, .pill { transition: none; } }
+
+  .notes { margin-top: 16px; font-size: 12px; color: var(--text-tertiary); line-height: 1.6; max-width: 1000px; }
+  .notes b { color: var(--text-secondary); font-weight: 500; }
+  .flash { animation: fl 0.9s ease-out; }
+  @keyframes fl { from { background: var(--accent-tint); } to { background: transparent; } }
+</style>
+</head>
+<body>
+<div class="page">
+  <h1>Reply fold: fold from top and bottom, section folds, one name per control</h1>
+  <p class="lede">Three ways to fold the steps without scrolling back up, each with section folds: a progress text or a thought becomes the header of the steps that follow it. Click any section header to fold it. Collapsing from the bottom keeps the fold's row under your pointer, so the chat doesn't jump. Sample content only.</p>
+
+  <div class="bar">
+    <label>Reply <span class="seg" id="state"><button aria-pressed="true" data-v="running">Running</button><button aria-pressed="false" data-v="done">Done</button></span></label>
+    <label>Names
+      <select id="names">
+        <option value="0">Fold “Steps so far” · Working row “Jump to steps”</option>
+        <option value="1">Fold “Live steps · 21” · Working row “Show steps”</option>
+        <option value="2">Fold “Working · 21 steps” · Working row “Back to the steps”</option>
+        <option value="3">Fold “Steps so far” · no Working row button (fold always reachable)</option>
+      </select>
+    </label>
+    <label>Older sections <span class="seg" id="secdef"><button aria-pressed="true" data-v="fold">Folded</button><button aria-pressed="false" data-v="open">Open</button></span></label>
+    <button class="ghost" id="reset" type="button">Reset all</button>
+  </div>
+
+  <div class="grid">
+    <div class="col">
+      <h2>A. Sticky header + Collapse row at the end</h2>
+      <p class="how">The fold's header pins to the top of the chat while you scroll through its steps, and a “Collapse steps” row closes it from the bottom. Sections fold under an indented rule.</p>
+      <div class="pane"><div class="scroll" id="paneA"></div></div>
+    </div>
+    <div class="col">
+      <h2>B. Click the side rule</h2>
+      <p class="how">The thin line down the left of the steps is the fold control: hover it anywhere and it lights up, click it to fold the whole thing (or a section's shorter line to fold just that section). Small “Collapse” at the end too.</p>
+      <div class="pane"><div class="scroll" id="paneB"></div></div>
+    </div>
+    <div class="col">
+      <h2>C. Floating pill + end cap</h2>
+      <p class="how">When the fold's header scrolls off the top, a pill floats over the chat with the title and “Collapse”. The fold ends with a short end cap that collapses it too. Folded sections read as one summary line.</p>
+      <div class="pane"><div class="scroll" id="paneC"></div><div class="pill" id="pillC"></div></div>
+    </div>
+  </div>
+
+  <div class="notes">
+    <p><b>The two “Steps so far”.</b> Today the fold's header and the Working row button share the name. The button only scrolls to the fold, so it should say where it goes (“Jump to steps”, “Show steps”), or go away entirely in option 4 once A, B or C make the fold reachable from anywhere. It could also hide while the fold is on screen.</p>
+    <p><b>Sections.</b> A progress text (“Tests pass. Now check…”) or a thought becomes a header; the steps after it, up to the next text, fold under it with a count (“3 commands · 1 file”). The newest section stays open while the reply runs; older ones can start folded or open (toggle above). Steps before the first text have no header and stay as they are.</p>
+  </div>
+</div>
+
+<script>
+const ICONS = {
+  chev: '<path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>',
+  up: '<path d="M4 10l4-4 4 4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>',
+  term: '<rect x="2" y="3" width="12" height="10" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M5 7l2 1.5L5 10" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>',
+  file: '<path d="M4 2h5l3 3v9H4z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/>',
+  edit: '<path d="M3 13l1-3 7-7 2 2-7 7z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/>',
+  agent: '<circle cx="8" cy="6" r="2.5" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M3 14c.5-3 2.5-4 5-4s4.5 1 5 4" fill="none" stroke="currentColor" stroke-width="1.2"/>',
+  sparkle: '<path d="M8 2l1.3 4.7L14 8l-4.7 1.3L8 14l-1.3-4.7L2 8l4.7-1.3z" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/>',
+  check: '<path d="M3 8.5l3 3 7-7" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>',
+};
+const ic = (n, s = 12, cls = '') => `<svg class="i ${cls}" width="${s}" height="${s}" viewBox="0 0 16 16" aria-hidden="true">${ICONS[n]}</svg>`;
+
+// Sample reply: a lead group (no header), then sections headed by a progress text or a thought.
+const S = (icon, verb, detail) => ({ icon, verb, detail });
+const DATA = [
+  { head: null, steps: [
+    S('term', 'Ran', 'git status --short && git diff --stat'),
+    S('file', 'Read', 'README.md'),
+    S('term', 'Ran', 'git log --oneline -8 -- src/lib'),
+    S('file', 'Read', 'src/lib/parse.test.ts'),
+    S('term', 'Ran', 'grep -rn "splitList" src | head -20'),
+    S('term', 'Ran', 'npm run lint 2>&1 | tail -20'),
+    S('file', 'Read', 'src/lib/parse.ts'),
+    S('agent', 'Used', 'Review parser diff'),
+    S('term', 'Ran', 'npm test -- parse --reporter=dot 2>&1 | tail -15'),
+  ]},
+  { head: { kind: 'update', text: 'Lint and tests pass. Now check the empty-input and emoji cases by hand.' }, steps: [
+    S('term', 'Ran', 'node scripts/check.mjs --input "" --expect "[]"'),
+    S('term', 'Ran', 'node scripts/check.mjs --input "a,😀,b" --expect "[\\"a\\",\\"😀\\",\\"b\\"]"'),
+    S('term', 'Ran', 'node scripts/check.mjs --input "   ,  ," --trim --expect "[]" && echo ok'),
+  ]},
+  { head: { kind: 'thought', secs: 6, text: 'The emoji case comes back split in two: the slice counts UTF-16 units, so it should walk code points instead.' }, steps: [
+    S('file', 'Read', 'src/lib/parse.ts'),
+    S('edit', 'Edited', 'src/lib/parse.ts'),
+    S('term', 'Ran', 'npm test -- parse 2>&1 | tail -8'),
+  ]},
+  { head: { kind: 'update', text: 'The fix holds. Re-running the full suite and the build before I write it up.' }, steps: [
+    S('term', 'Ran', 'npm test 2>&1 | tail -12'),
+    S('term', 'Ran', 'npm run build 2>&1 | tail -6'),
+    S('term', 'Ran', 'npm run lint 2>&1 | tail -6'),
+    S('term', 'Ran', 'git diff --stat && git diff src/lib/parse.ts | head -60'),
+    S('file', 'Read', 'CHANGELOG.md'),
+    S('term', 'Running', 'npm run typecheck'),
+  ]},
+];
+const TOTAL = DATA.reduce((n, s) => n + s.steps.length, 0);
+const NAMES = [
+  { fold: 'Steps so far', btn: 'Jump to steps' },
+  { fold: `Live steps · ${TOTAL}`, btn: 'Show steps' },
+  { fold: `Working · ${TOTAL} steps`, btn: 'Back to the steps' },
+  { fold: 'Steps so far', btn: null },
+];
+const DONE_TITLE = 'Worked for 2m 57s · Read 6 files · Ran 15 commands · 1 edit · 2 updates';
+
+function countLine(steps) {
+  const c = {}; steps.forEach(s => { const k = s.verb === 'Read' ? 'file' : s.verb === 'Edited' ? 'edit' : s.verb === 'Used' ? 'agent' : 'command'; c[k] = (c[k] || 0) + 1; });
+  return Object.entries(c).map(([k, n]) => `${n} ${k}${n > 1 ? 's' : ''}`).join(' · ');
+}
+function summaryLine(steps) {
+  const c = {}; steps.forEach(s => { const v = s.verb === 'Running' ? 'Ran' : s.verb; c[v] = (c[v] || 0) + 1; });
+  const w = { Ran: ['command', 'commands'], Read: ['file', 'files'], Edited: ['file', 'files'], Used: ['agent', 'agents'] };
+  return Object.entries(c).map(([v, n]) => `${v} ${n} ${w[v][n > 1 ? 1 : 0]}`).join(', ');
+}
+
+let state = { running: true, names: 0, olderFolded: true };
+const panes = {};
+function initPane(id) {
+  panes[id] = { open: true, sec: {} };
+  DATA.forEach((_, i) => { if (i > 0) panes[id].sec[i] = null; });
+}
+['A', 'B', 'C'].forEach(initPane);
+
+function secOpen(p, i) {
+  const v = panes[p].sec[i];
+  if (v !== null && v !== undefined) return v;
+  const newest = i === DATA.length - 1;
+  return newest ? true : !state.olderFolded;
+}
+
+function stepHtml(s, idx, last) {
+  const running = s.verb === 'Running' && state.running;
+  const verb = s.verb === 'Running' && !state.running ? 'Ran' : s.verb;
+  return `<div class="step">${running ? '<span class="spin ic"></span>' : `<span class="ic">${ic(s.icon)}</span>`}<span style="flex-shrink:0">${verb}</span><code>${esc(s.detail)}</code></div>`;
+}
+const esc = t => t.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+function headText(h) {
+  if (h.kind === 'thought') return `<span class="stext"><span class="muted" style="font-size:12px;display:inline-flex;align-items:center;gap:5px;vertical-align:-1px">${ic('sparkle')}Thought ${h.secs}s</span> <span class="muted">${esc(h.text)}</span></span>`;
+  return `<span class="stext">${esc(h.text)}</span>`;
+}
+
+function foldTitle() { return state.running ? NAMES[state.names].fold : DONE_TITLE; }
+function headBtn(p, extraCls = '') {
+  const o = panes[p].open;
+  const t = foldTitle();
+  return `<button type="button" class="fhead ${o ? 'open' : ''} ${extraCls}" data-act="fold" aria-expanded="${o}">${state.running ? '' : ic('check')}<span class="t">${esc(t)}</span>${ic('chev', 12, 'chev')}</button>`;
+}
+
+function sectionsHtml(p, variant) {
+  return DATA.map((sec, i) => {
+    const steps = sec.steps.map(stepHtml).join('');
+    if (!sec.head) return steps;
+    const o = secOpen(p, i);
+    if (variant === 'C') {
+      const hd = sec.head.kind === 'thought'
+        ? `<div class="thought"><div class="lbl">${ic('sparkle')}Thought for ${sec.head.secs}s</div><div class="txt">${esc(sec.head.text)}</div></div>`
+        : `<p class="update">${esc(sec.head.text)}</p>`;
+      return `<div class="sec">${hd}${o
+        ? `<div class="sbody">${steps}<button type="button" class="summary" data-act="sec" data-i="${i}" aria-expanded="true">${ic('up')}Fold these ${sec.steps.length}</button></div>`
+        : `<button type="button" class="summary" data-act="sec" data-i="${i}" aria-expanded="false">${ic('chev')}${summaryLine(sec.steps)}</button>`}</div>`;
+    }
+    const head = `<button type="button" class="shead" data-act="sec" data-i="${i}" aria-expanded="${o}">${ic('chev', 12, 'chev' + (o ? ' rot' : ''))}${headText(sec.head)}${o ? '' : `<span class="count">${countLine(sec.steps)}</span>`}</button>`;
+    if (!o) return `<div class="sec">${head}</div>`;
+    if (variant === 'B') return `<div class="sec">${head}<div class="railwrap"><div class="rail small" data-act="sec" data-i="${i}" title="Fold this section"></div><div class="sbody indent">${steps}</div></div></div>`;
+    return `<div class="sec">${head}<div class="sbody indent">${steps}</div></div>`;
+  }).join('');
+}
+
+function workingHtml(p) {
+  if (!state.running) return `<div class="answer">Fixed: the parser now walks code points, so emoji stay whole. The full suite and the build pass.</div>`;
+  const n = NAMES[state.names];
+  return `<div class="working"><div class="wrow"><span class="spin"></span><span>Working…</span><span class="clock">1:02</span><span>·</span>${ic('term')}<span class="act">npm run typecheck</span></div>${n.btn ? `<button type="button" class="ghost" data-act="jump">${ic('up')}${n.btn}</button>` : ''}</div>`;
+}
+
+function render(p) {
+  const el = document.getElementById('pane' + p);
+  const o = panes[p].open;
+  let fold;
+  if (p === 'A') {
+    fold = `<div class="fold" data-fold>${headBtn(p, o ? 'sticky' : '')}${o ? `<div class="body">${sectionsHtml(p, 'A')}<div class="foot"><button type="button" data-act="fold-bottom">${ic('up')}Collapse steps</button></div></div>` : ''}</div>`;
+  } else if (p === 'B') {
+    fold = `<div class="fold" data-fold>${headBtn(p)}${o ? `<div class="railwrap"><div class="rail" data-act="fold-rail" title="Collapse steps"></div><div class="railtip">Collapse steps</div><div class="body">${sectionsHtml(p, 'B')}<div class="foot"><button type="button" data-act="fold-bottom">${ic('up')}Collapse</button></div></div></div>` : ''}</div>`;
+  } else {
+    fold = `<div class="fold" data-fold>${headBtn(p)}${o ? `<div class="body">${sectionsHtml(p, 'C')}</div><div class="endcap"><span>End of steps</span><button type="button" data-act="fold-bottom">${ic('up')}Collapse</button></div>` : ''}</div>`;
+  }
+  el.innerHTML = `<div class="user">Can you fix the parser so emoji in a list don't get split?</div>${fold}${workingHtml(p)}<div style="height:${state.running ? 40 : 120}px"></div>`;
+  if (p === 'C') updatePill();
+}
+function renderAll() { ['A', 'B', 'C'].forEach(render); }
+
+// Keep the element the owner clicked at the same height on screen after the fold changes.
+function anchored(p, target, fn) {
+  const sc = document.getElementById('pane' + p);
+  const head = sc.querySelector('[data-fold] .fhead');
+  const before = target.getBoundingClientRect().top;
+  fn();
+  const nh = sc.querySelector('[data-fold] .fhead');
+  const after = nh.getBoundingClientRect().top;
+  sc.scrollTop += after - before;
+  nh.focus({ preventScroll: true });
+  nh.classList.add('flash');
+}
+
+document.querySelectorAll('.scroll').forEach(sc => {
+  const p = sc.id.slice(4);
+  sc.addEventListener('click', e => {
+    const b = e.target.closest('[data-act]'); if (!b) return;
+    const act = b.dataset.act;
+    if (act === 'fold') { panes[p].open = !panes[p].open; render(p); return; }
+    if (act === 'fold-bottom' || act === 'fold-rail') {
+      // The collapsed row lands where the pointer was, not off the top.
+      const y = act === 'fold-rail' ? e.clientY : b.getBoundingClientRect().top;
+      panes[p].open = false; render(p);
+      const nh = sc.querySelector('[data-fold] .fhead');
+      sc.scrollTop += nh.getBoundingClientRect().top - y;
+      nh.focus({ preventScroll: true }); nh.classList.add('flash');
+      if (p === 'C') updatePill();
+      return;
+    }
+    if (act === 'sec') {
+      const i = +b.dataset.i;
+      const y = b.getBoundingClientRect().top;
+      const wasOpen = secOpen(p, i);
+      panes[p].sec[i] = !wasOpen; render(p);
+      // Keep the section header under the pointer.
+      const h = sc.querySelector(`[data-act="sec"][data-i="${i}"]:not(.rail)`);
+      const fromBelow = b.classList.contains('rail') || (b.classList.contains('summary') && wasOpen);
+      if (h && fromBelow) sc.scrollTop += h.getBoundingClientRect().top - (b.classList.contains('rail') ? e.clientY : y);
+      return;
+    }
+    if (act === 'jump') {
+      panes[p].open = true; render(p);
+      const f = sc.querySelector('[data-fold]');
+      sc.scrollTo({ top: f.offsetTop - 12, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+    }
+  });
+  if (p === 'B') {
+    sc.addEventListener('mousemove', e => {
+      const tip = sc.querySelector('.railtip'); if (!tip) return;
+      const r = e.target.closest('.rail:not(.small)');
+      if (r) { const wrap = r.parentElement.getBoundingClientRect(); tip.style.display = 'block'; tip.style.top = (e.clientY - wrap.top - 9) + 'px'; }
+      else tip.style.display = 'none';
+    });
+  }
+  if (p === 'C') sc.addEventListener('scroll', updatePill);
+});
+
+function updatePill() {
+  const sc = document.getElementById('paneC'), pill = document.getElementById('pillC');
+  const f = sc.querySelector('[data-fold]'); if (!f) return;
+  const head = f.querySelector('.fhead');
+  const scR = sc.getBoundingClientRect(), hR = head.getBoundingClientRect(), fR = f.getBoundingClientRect();
+  const show = panes.C.open && hR.bottom < scR.top + 4 && fR.bottom > scR.top + 60;
+  pill.classList.toggle('show', show);
+  pill.innerHTML = `${state.running ? '<span class="spin"></span>' : ic('check')}<span style="overflow:hidden;text-overflow:ellipsis">${esc(state.running ? NAMES[state.names].fold : 'Worked for 2m 57s')}</span><span class="sep">·</span><button type="button" id="pillBtn">${ic('up')}Collapse</button>`;
+  pill.querySelector('#pillBtn').onclick = () => {
+    panes.C.open = false; render('C');
+    const nh = sc.querySelector('[data-fold] .fhead');
+    sc.scrollTop += nh.getBoundingClientRect().top - (scR.top + 14);
+    nh.focus({ preventScroll: true }); nh.classList.add('flash'); updatePill();
+  };
+}
+
+function seg(id, fn) {
+  const el = document.getElementById(id);
+  el.addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return;
+    el.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b)); fn(b.dataset.v); });
+}
+seg('state', v => { state.running = v === 'running'; renderAll(); });
+seg('secdef', v => { state.olderFolded = v === 'fold'; ['A', 'B', 'C'].forEach(p => Object.keys(panes[p].sec).forEach(k => panes[p].sec[k] = null)); renderAll(); });
+document.getElementById('names').addEventListener('change', e => { state.names = +e.target.value; renderAll(); });
+document.getElementById('reset').addEventListener('click', () => { ['A', 'B', 'C'].forEach(initPane); renderAll(); document.querySelectorAll('.scroll').forEach(s => s.scrollTop = 0); });
+
+renderAll();
+// Start each pane scrolled to the bottom, where the owner usually is when they want to fold.
+requestAnimationFrame(() => document.querySelectorAll('.scroll').forEach(s => { s.scrollTop = s.scrollHeight; }));
+</script>
+</body>
+</html>
