@@ -1,7 +1,8 @@
 //! Build job orchestrator (T-013): job lifecycle engine, task board, hub tools
-//! (`assign_task`, `task_status`, `review_result`, `merge_task`, `finish_job`), worker
+//! (`assign_task`, `task_status`, `review_result`, `merge_task`, `report_blocked`, `finish_job`), worker
 //! dispatch, Job Object cancellation, and Tauri IPC commands.
 
+pub mod blocked;
 pub mod driver;
 pub mod engine;
 pub mod history;
@@ -9,8 +10,14 @@ pub mod hub_mcp;
 pub mod launchers;
 pub mod mcp;
 pub mod model;
+pub mod review;
+pub mod routing;
 pub mod tools;
 
+#[cfg(test)]
+mod review_tests;
+#[cfg(test)]
+mod routing_tests;
 #[cfg(test)]
 mod tests;
 
@@ -25,12 +32,18 @@ pub use engine::{
 pub use hub_mcp::HubMcpServer;
 pub use mcp::WorkerMcpGuard;
 pub use model::{
-    AgentState, AgentStatus, Job, JobEvent, JobStatus, StartJobRequest, Task, TaskStatus,
+    AgentState, AgentStatus, BlockKind, Blocked, CheckState, CiCheck, CiOverall, CiSummary,
+    Delivery, Job, JobEvent, JobStatus, PrState, PrStatus, StartJobRequest, Task, TaskStatus,
     WorkerSpec,
 };
+pub use review::{
+    QaRunner, ReviewComment, ReviewConfig, ReviewState, ReviewVerdict, Reviewer, gate_task,
+    review_gate,
+};
+pub use routing::{RouteInfo, RouteSource, RoutingConfig, RoutingRule, TaskKind};
 pub use tools::{
-    AssignTaskInput, FinishJobInput, HubToolDefinition, MergeTaskInput, ReviewResultInput,
-    TaskStatusInput, WaitForTaskInput, execute_hub_tool, hub_tool_definitions,
+    AssignTaskInput, FinishJobInput, HubToolDefinition, MergeTaskInput, ReportBlockedInput,
+    ReviewResultInput, TaskStatusInput, WaitForTaskInput, execute_hub_tool, hub_tool_definitions,
 };
 
 /// Tauri event name emitted for every live `JobEvent`.
@@ -68,6 +81,29 @@ pub fn cancel_job(state: State<'_, OrchestratorState>, job_id: String) -> Result
     state.cancel_job(&job_id)
 }
 
+/// Owner action: runs a blocked task again with the current settings. `allow_full_access`
+/// ("Allow and retry") gives the new worker full access for this one run; it is valid only
+/// for a permission block and never changes the saved setting. Not a hub tool.
+#[tauri::command(async)]
+pub fn retry_blocked_task(
+    state: State<'_, OrchestratorState>,
+    job_id: String,
+    task_id: String,
+    allow_full_access: bool,
+) -> Result<Task, String> {
+    state.retry_blocked_task(&job_id, &task_id, allow_full_access)
+}
+
+/// Owner action: lifts a task's block (not an approval) and puts the task back. Not a hub tool.
+#[tauri::command(async)]
+pub fn dismiss_blocked_task(
+    state: State<'_, OrchestratorState>,
+    job_id: String,
+    task_id: String,
+) -> Result<Task, String> {
+    state.dismiss_blocked_task(&job_id, &task_id)
+}
+
 /// Cancels a single running worker agent inside a job without cancelling the entire job.
 #[tauri::command(async)]
 pub fn cancel_agent(
@@ -76,4 +112,25 @@ pub fn cancel_agent(
     agent_id: String,
 ) -> Result<Job, String> {
     state.cancel_agent(&job_id, &agent_id)
+}
+
+/// Holds a running worker's processes and returns its task, so the owner can work in the
+/// task's folder (T-094).
+#[tauri::command(async)]
+pub fn job_take_over(
+    state: State<'_, OrchestratorState>,
+    job_id: String,
+    task_id: String,
+) -> Result<Task, String> {
+    state.take_over(&job_id, &task_id)
+}
+
+/// Lets a held worker run again (T-094). Does nothing when it is not held.
+#[tauri::command(async)]
+pub fn job_hand_back(
+    state: State<'_, OrchestratorState>,
+    job_id: String,
+    task_id: String,
+) -> Result<Task, String> {
+    state.hand_back(&job_id, &task_id)
 }

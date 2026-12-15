@@ -46,6 +46,7 @@ let presets: RosterPreset[] = [
       {
         id: "code-reviewer",
         role: "Code reviewer",
+        roleKind: "reviewer",
         provider: "anthropicApi",
         model: "claude-opus-5-5",
         effort: "high",
@@ -74,7 +75,7 @@ let presets: RosterPreset[] = [
         id: "codex-worker",
         role: "Codex worker",
         provider: "codex",
-        model: "codex-5",
+        model: "gpt-6.3-astra",
         effort: "medium",
         harness: "native",
         count: 1,
@@ -107,6 +108,7 @@ let presets: RosterPreset[] = [
       {
         id: "qa-checker",
         role: "QA checker",
+        roleKind: "qa",
         provider: "antigravity",
         model: "gemini-4-carbon",
         effort: "high",
@@ -196,7 +198,7 @@ const mockStatuses: ProviderStatus[] = [
     configured: false,
     maskedKey: null,
     detail: "Not installed",
-    models: ["codex-5", "codex-5-mini"],
+    models: ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna"],
   },
 ];
 

@@ -6,7 +6,7 @@ import { Badge, Button, Kbd, NavItem, StatusDot, Wordmark } from "../ui";
 // Left sidebar (DESIGN.md v2 "Layout", mockups/02-chat.png): logo, new chat, nav, projects with
 // their chats, loose chats, settings. Projects and chats come from other tools' history
 // (ProjectsTree, T-009). Its width is set by dragging the right edge (SidebarResizer, T-022).
-export type View = "chat" | "jobs" | "roster" | "extensions" | "usage" | "explore" | "claude-artifacts";
+export type View = "chat" | "jobs" | "needsyou" | "roster" | "extensions" | "usage" | "explore" | "claude-artifacts";
 
 export default function Sidebar({
   view,
@@ -15,6 +15,9 @@ export default function Sidebar({
   onSelect,
   onChatRemoved,
   runningJobsCount = 0,
+  waitingJobsCount = 0,
+  needsYouCount = 0,
+  blockedChatIds,
   width,
   onWidth,
   settingsOpen = false,
@@ -30,6 +33,12 @@ export default function Sidebar({
   onSelect: (c: ChatSummary | null) => void;
   onChatRemoved?: (c: ChatSummary) => void;
   runningJobsCount?: number;
+  /** Jobs that wait on a review or QA prompt; the amber count shows beside the running count, hidden at 0. */
+  waitingJobsCount?: number;
+  /** Things waiting for the owner (T-090); the count is hidden at 0. */
+  needsYouCount?: number;
+  /** Ids of chats that wait for the owner; their rows show Blocked. */
+  blockedChatIds?: ReadonlySet<string>;
   width: number;
   onWidth: (w: number) => void;
   /** Settings is a pop-up (T-027), not a view. */
@@ -64,18 +73,47 @@ export default function Sidebar({
           <Kbd>ctrl n</Kbd>
         </Button>
         <NavItem
+          icon="alert"
+          label="Needs you"
+          current={view === "needsyou"}
+          onClick={() => onView("needsyou")}
+          title={needsYouCount > 0 ? `${needsYouCount} waiting for you` : undefined}
+          badge={
+            needsYouCount > 0 ? (
+              <Badge tone="warning" mono>
+                {needsYouCount}
+              </Badge>
+            ) : undefined
+          }
+        />
+        <NavItem
           icon="jobs"
           label="Jobs"
           current={view === "jobs"}
           onClick={() => onView("jobs")}
           title={
-            runningJobsCount > 0 ? `${runningJobsCount} running job${runningJobsCount === 1 ? "" : "s"}` : undefined
+            [
+              runningJobsCount > 0 ? `${runningJobsCount} running job${runningJobsCount === 1 ? "" : "s"}` : null,
+              waitingJobsCount > 0 ? `${waitingJobsCount} waiting for you` : null,
+            ]
+              .filter(Boolean)
+              .join(", ") || undefined
           }
           badge={
-            runningJobsCount > 0 ? (
-              <span className="inline-flex items-center gap-1.5 font-mono text-[11px] text-accent tabular-nums">
-                <StatusDot status="running" />
-                {runningJobsCount} running
+            runningJobsCount > 0 || waitingJobsCount > 0 ? (
+              <span className="inline-flex items-center gap-2">
+                {runningJobsCount > 0 && (
+                  <span className="inline-flex items-center gap-1.5 font-mono text-[11px] text-accent tabular-nums">
+                    <StatusDot status="running" />
+                    {runningJobsCount} running
+                  </span>
+                )}
+                {waitingJobsCount > 0 && (
+                  <Badge tone="warning" dot="blocked" mono>
+                    {waitingJobsCount}
+                    <span className="sr-only"> waiting for you</span>
+                  </Badge>
+                )}
               </span>
             ) : undefined
           }
@@ -101,6 +139,7 @@ export default function Sidebar({
       <div data-sidebar-box className="flex min-h-0 flex-1 flex-col">
         <ProjectsTree
           selected={view === "chat" ? selected : null}
+          blockedChatIds={blockedChatIds}
           onSelect={(c) => {
             onSelect(c);
             onView("chat");

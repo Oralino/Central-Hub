@@ -5,7 +5,7 @@
 // T-050 adds row Archive / Delete actions (hover/focus `···` & right-click menu), a Delete
 // confirmation Dialog, and an Archived sidebar view to inspect and unarchive chats.
 import { refreshWorktrees, useWorktrees, worktreeFor } from "./worktrees";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { api } from "./client";
 import { useRunningChatKeys } from "./liveRuns";
 import {
@@ -46,6 +46,10 @@ export const TOOL_NAME: Record<ChatTool, string> = {
 };
 
 const canDeleteChat = (tool: ChatTool) => tool === "hub" || tool === "claudeCode";
+
+/** Ids of the chats waiting for the owner (T-090): a pending approval or a blocked linked job. */
+const NO_CHATS: ReadonlySet<string> = new Set();
+const BlockedChats = createContext<ReadonlySet<string>>(NO_CHATS);
 
 function folderName(folder: string | null): string {
   if (!folder) return "No folder";
@@ -108,6 +112,23 @@ function useChatsOpen() {
 }
 
 export default function ProjectsTree({
+  blockedChatIds,
+  ...props
+}: {
+  selected: ChatRef | null;
+  onSelect: (c: ChatSummary) => void;
+  onChatRemoved?: (c: ChatSummary) => void;
+  /** Ids of chats that wait for the owner; their rows show Blocked. */
+  blockedChatIds?: ReadonlySet<string>;
+}) {
+  return (
+    <BlockedChats.Provider value={blockedChatIds ?? NO_CHATS}>
+      <ProjectsTreeBody {...props} />
+    </BlockedChats.Provider>
+  );
+}
+
+function ProjectsTreeBody({
   selected,
   onSelect,
   onChatRemoved,
@@ -702,6 +723,7 @@ function ChatList({
   label: string;
 }) {
   const running = useRunningChatKeys();
+  const blockedIds = useContext(BlockedChats);
   const [count, setCount] = useState(CHATS_FIRST);
   const more = chats.length - count;
   return (
@@ -717,6 +739,7 @@ function ChatList({
             chat={c}
             selected={sel}
             running={isRunning}
+            blocked={blockedIds.has(c.id)}
             busy={busy}
             indent={indent}
             showDot={showDot}
@@ -756,6 +779,7 @@ function ChatRow({
   chat,
   selected,
   running,
+  blocked,
   busy,
   indent,
   showDot,
@@ -766,6 +790,8 @@ function ChatRow({
   chat: ChatSummary;
   selected: boolean;
   running: boolean;
+  /** Waiting for the owner (T-090). */
+  blocked: boolean;
   busy: boolean;
   indent: string;
   showDot?: boolean;
@@ -806,10 +832,18 @@ function ChatRow({
             worktree
           </Badge>
         )}
-        {running && (
-          <span role="img" aria-label="Running" title="Running" className="ml-auto flex">
-            <StatusDot status="running" />
+        {blocked ? (
+          <span className="ml-auto shrink-0" title="Waiting for you">
+            <Badge tone="warning" dot="blocked">
+              Blocked
+            </Badge>
           </span>
+        ) : (
+          running && (
+            <span role="img" aria-label="Running" title="Running" className="ml-auto flex">
+              <StatusDot status="running" />
+            </span>
+          )
         )}
       </button>
       <div className="pointer-events-none absolute right-0.5 flex items-center opacity-0 transition-opacity group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100 has-[[aria-expanded=true]]:pointer-events-auto has-[[aria-expanded=true]]:opacity-100">

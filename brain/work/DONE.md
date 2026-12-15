@@ -2,6 +2,31 @@
 
 Closed tickets and releases, newest first. Open work: [TASKS.md](TASKS.md).
 
+- 2026-12-14: [T-106 Collapsible sections in the Extensions tab](tickets/done/T-106-collapsible-extension-sections.md), PR #100
+- 2026-12-14: [T-105 Stop the dev app without killing the release app](tickets/done/T-105-dev-app-stop.md), PR #99
+- 2026-12-14: [T-103 Extensions tab redesign: cards, type tabs and a details drawer](tickets/done/T-103-extensions-redesign.md), PR #97
+- 2026-12-14: [T-099 A blocked task no longer lets the job finish](tickets/done/T-099-blocked-task-resume.md), PR #90
+- 2026-12-14: [T-098 "Waiting for you" prompts for review and QA](tickets/done/T-098-review-qa-prompts.md), PR #90
+- 2026-12-14: [T-102 Usage chip follows the picked model, Claude Code usage loads at launch](tickets/done/T-102-usage-chip-per-provider.md), PR #96
+- 2026-12-14: [T-082 Activity and side panel details](tickets/done/T-082-panel-details.md), folded into the tickets that own each item
+- 2026-12-14: [T-089 Chat upgrade: composer, reading, files, controls, approvals in the chat](tickets/done/T-089-chat-upgrade.md), PR #79 (carries parts 1 to 5)
+- 2026-12-14: [T-068 Data artifacts: JSON/YAML, SQLite, spreadsheets and Mermaid diagrams (phase 3a)](tickets/done/T-068-artifacts-data.md), PR #53
+- 2026-12-14: [T-069 Document artifacts: Markdown and Word, PDF and PowerPoint (phase 3b)](tickets/done/T-069-artifacts-documents.md), PR #53
+- 2026-12-14: [T-070 Design artifacts: images and SVG, design system, design canvas (phase 4)](tickets/done/T-070-artifacts-design.md), PR #53
+- 2026-12-14: [T-071 Codex CLI as a build-job worker](tickets/done/T-071-codex-workers.md), PR #54
+- 2026-12-14: [T-072 Live chat context panel](tickets/done/T-072-live-chat-context-panel.md), PR #69
+- 2026-12-14: [T-073 Count real API spend everywhere and enforce the cost limit per job and per chat](tickets/done/T-073-api-cost-tracking.md), PR #56
+- 2026-12-14: [T-090 Blocked status and Windows notifications](tickets/done/T-090-blocked-notifications.md), PR #80
+- 2026-12-14: [T-091 PR and CI loop](tickets/done/T-091-pr-ci-loop.md), PR #81
+- 2026-12-14: [T-092 Reviewer and QA gates](tickets/done/T-092-review-qa-gates.md), PR #82
+- 2026-12-14: [T-093 Rule-based routing](tickets/done/T-093-routing-rules.md), PR #83
+- 2026-12-14: [T-094 Terminals dock (live agent panes, design C)](tickets/done/T-094-terminal-dock.md), PR #84
+- 2026-12-14: [T-096 Model menu gets an API tab](tickets/done/T-096-model-menu-api-tab.md), PR #86
+- 2026-12-14: [T-096 Branch picker and a two-row chat box](tickets/done/T-096-branch-picker.md), PR #87
+- 2026-12-14: [T-097 Chat declutter: one fold per reply, changed-files bar behind the message box](tickets/done/T-097-chat-declutter.md), PR #91
+- 2026-12-14: [T-100 The agent's answer after a background subagent never shows](tickets/done/T-100-reply-after-background-subagent.md), PR #88
+- 2026-12-13: [T-045 Chat titles can start with a `<wake` system prefix](tickets/done/T-045-wake-prefix-in-chat-titles.md), PR #52
+- 2026-12-13: [T-073 Claude Code background tasks with a Stop button per task](tickets/done/T-073-background-tasks.md), PR #59
 - 2026-12-13: [T-095 Long lines spill out of the sent message box](tickets/done/T-095-wrap-long-message-lines.md), PR #85
 - 2026-12-13: [T-088 Explore and Claude artifacts in the sidebar](tickets/done/T-088-explore-claude-artifacts.md), PR #73
 - 2026-12-13: [T-084 Team row with the chat's job, and a tab with each agent's live log](tickets/done/T-084-team-row-agent-logs.md), PR #67

@@ -9,9 +9,26 @@ export type HarnessKind = "native" | "claudeCode" | "hubToolLoop" | "agyCli";
 
 export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 
+/** What an agent does in a build job (T-092). The free-text `role` stays as its label. */
+export type RoleKind = "writer" | "reviewer" | "qa";
+
+export const ROLE_KIND_LABELS: Record<RoleKind, string> = {
+  writer: "Writer",
+  reviewer: "Reviewer",
+  qa: "QA",
+};
+
+/** The kind the core assumes for a roster saved before role kinds existed (mirrors `RoleKind::resolve`). */
+export function guessRoleKind(role: string): RoleKind {
+  const r = role.toLowerCase();
+  return r.includes("review") ? "reviewer" : r.includes("qa") ? "qa" : "writer";
+}
+
 export interface AgentSpec {
   id: string;
   role: string;
+  /** Writer, reviewer or QA; absent in rosters saved before T-092. */
+  roleKind?: RoleKind | null;
   provider: ProviderKind;
   model: string;
   effort: Effort | null;
@@ -120,7 +137,7 @@ export const PROVIDER_META: Record<ProviderKind, ProviderMeta> = {
     billed: false,
     defaultHarness: "native",
     harnesses: ["native"],
-    fallbackModels: ["codex-5", "codex-5-mini"],
+    fallbackModels: ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna"],
   },
 };
 

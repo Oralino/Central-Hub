@@ -644,7 +644,7 @@ pub fn send_chat_message(
         &WindowsCredentialStore,
     )?;
     if backend.as_ref().is_some_and(|b| b.source == "anthropic") {
-        add_budget(&app, &mut cmd);
+        add_budget(&app, &mut cmd, tool, &id);
     }
     let start = cli_start(&app, tool, cmd, parser, mode, Some(id.clone()));
     launch(&app, &runs, tool, id, Launch::Reply, start)
@@ -753,15 +753,25 @@ fn cli_start(
     }
 }
 
-/// Real API spend in a chat stops at Settings > Job limits' cost limit, as workers do (T-034).
-fn add_budget(app: &AppHandle, cmd: &mut CliCommand) {
+/// Real API spend in a chat stops at Settings > Job limits' cost limit, counted per chat
+/// (T-034, T-073): Claude Code gets what is left of it for the conversation `chat_id` belongs
+/// to (empty for a new one) as its own budget, and the hub's meter stops the reply at the cap
+/// as well. Claude Code counts only the run's own spend against it, not a resumed session's.
+fn add_budget(app: &AppHandle, cmd: &mut CliCommand, tool: Tool, chat_id: &str) {
     let limit = app
         .state::<crate::store::StoreState>()
         .get_settings()
         .cost_limit_usd;
-    if let Some(limit) = limit.filter(|l| *l > 0.0) {
+    let spent = if chat_id.is_empty() {
+        0.0
+    } else {
+        app.state::<crate::usage::UsageState>()
+            .chat_api_cost(&cost_cap_ids(app, tool, chat_id))
+            .unwrap_or(f64::NAN)
+    };
+    if let Some(budget) = crate::orchestrator::launchers::remaining_budget(limit, spent) {
         cmd.args.push("--max-budget-usd".into());
-        cmd.args.push(format!("{limit}").into());
+        cmd.args.push(budget.into());
     }
 }
 
@@ -884,6 +894,56 @@ fn launch_with_reservation(
             })
             .flatten()
         });
+    // Who pays for this reply, for its usage meter and the chat's cost limit (T-073).
+    let source = if let Some(h) = &hub {
+        Some(h.source.clone())
+    } else if let Some(b) = &backend {
+        Some(b.source.clone())
+    } else {
+        match resume_switch.as_ref().map(|(u, _)| u) {
+            Some(BackendUpdate::Set(b)) => Some(b.source.clone()),
+            Some(BackendUpdate::Remove) => None,
+            _ if new_chat => None,
+            _ => app
+                .state::<ChatsState>()
+                .backends
+                .get(&chat_id)
+                .map(|b| b.source),
+        }
+    };
+    let model = hub
+        .as_ref()
+        .map(|h| h.model.clone())
+        .or_else(|| backend.as_ref().map(|b| b.model.clone()))
+        .unwrap_or_default();
+    let mut meter = chat_meter(tool, source.as_deref(), model);
+    if !new_chat && tool == Tool::ClaudeCode && !chat_id.is_empty() {
+        let baseline = app
+            .state::<crate::usage::UsageState>()
+            .session_baseline(&chat_id);
+        meter = meter.resuming(chat_id.clone(), baseline);
+    }
+    let cost_limit = app
+        .state::<crate::store::StoreState>()
+        .get_settings()
+        .cost_limit_usd
+        .filter(|l| l.is_finite() && *l > 0.0);
+    // A chat at its cost limit doesn't start another reply that would be API-billed; one on
+    // the plan or a local model costs nothing and may go on.
+    if let Some(max) = cost_limit
+        && !new_chat
+        && meter.billing() == crate::usage::BillingKind::ApiBilled
+        && let crate::usage::LimitStatus::Exceeded { reason, .. } = crate::usage::chat_limit_status(
+            &app.state::<crate::usage::UsageState>(),
+            max,
+            &cost_cap_ids(app, tool, &chat_id),
+            0.0,
+        )
+    {
+        return Err(format!(
+            "{reason}. This chat is at its API cost limit; raise it in Settings > Job limits to continue."
+        ));
+    }
     let run_id = {
         let mut map = runs.runs.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(id) = reserve.and_then(|g| g.run_id.take()) {
@@ -1015,12 +1075,9 @@ fn launch_with_reservation(
         let mut thinking = String::new();
         let mut thought_from: Option<std::time::Instant> = None;
         let mut thought_for = std::time::Duration::ZERO;
-        // The running usage totals a Hub run's provider has reported so far.
-        let mut seen = crate::providers::Usage {
-            input_tokens: 0,
-            output_tokens: 0,
-            cache_read_tokens: 0,
-        };
+        // Whether this reply already warned about, or was stopped at, the cost limit.
+        let mut limit_warned = false;
+        let mut limit_tripped = false;
         // A Hub run says which chat it is before anything else; the provider's own
         // `Started` (no chat id) is dropped.
         let announce = hub.as_ref().map(|h| ProviderEvent::Started {
@@ -1147,31 +1204,33 @@ fn launch_with_reservation(
                 app.state::<ChatRuns>()
                     .record_context(active, categories, *window_tokens);
             }
-            if let Some(h) = &hub {
+            if hub.is_some() {
                 if let ProviderEvent::ThinkingDelta { text } = &event {
                     thinking.push_str(text);
                     thought_from.get_or_insert_with(std::time::Instant::now);
                 } else if let Some(from) = thought_from.take() {
                     thought_for += from.elapsed();
                 }
-                match &event {
-                    ProviderEvent::TextDelta { text } => reply.push_str(text),
-                    // Providers report running totals: record only what's new since the last.
-                    ProviderEvent::Usage(u) => {
-                        let delta = crate::providers::Usage {
-                            input_tokens: u.input_tokens.saturating_sub(seen.input_tokens),
-                            output_tokens: u.output_tokens.saturating_sub(seen.output_tokens),
-                            cache_read_tokens: u
-                                .cache_read_tokens
-                                .saturating_sub(seen.cache_read_tokens),
-                        };
-                        seen = *u;
-                        if delta.input_tokens + delta.output_tokens + delta.cache_read_tokens > 0 {
-                            record_chat_usage(&app, h, delta);
-                        }
-                    }
-                    _ => {}
+                if let ProviderEvent::TextDelta { text } = &event {
+                    reply.push_str(text);
                 }
+            }
+            if let Some(delta) = meter.observe(&event) {
+                let active = created_id.as_deref().unwrap_or(&initial_chat_id);
+                let status = crate::usage::record_chat_usage(
+                    &app.state::<crate::usage::UsageState>(),
+                    cost_limit,
+                    active,
+                    &cost_cap_ids(&app, tool, active),
+                    &delta,
+                );
+                enforce_chat_limit(
+                    &app,
+                    &forward_id,
+                    status,
+                    &mut limit_warned,
+                    &mut limit_tripped,
+                );
             }
             // Free the chat as soon as its reply ends, so a quick follow-up isn't refused
             // while the CLI spends its grace period exiting (that tree is still closed).
@@ -1194,9 +1253,8 @@ fn launch_with_reservation(
                     if let Err(e) = app.state::<ChatsState>().hub.append_message(&h.id, message) {
                         eprintln!("central-hub: couldn't save a Hub chat's reply ({e})");
                     }
-                    if is_done
-                        && seen.input_tokens + seen.cache_read_tokens + seen.output_tokens > 0
-                    {
+                    let seen = meter.seen();
+                    if is_done && !seen.is_zero() {
                         app.state::<ChatRuns>()
                             .last_usage
                             .lock()
@@ -1232,7 +1290,18 @@ fn launch_with_reservation(
                 }
             }
         }
-        // The stream closed: the process tree is gone (process::start ends the job).
+        // The stream closed: the process tree is gone (process::start ends the job). A cost
+        // the tool never reported (stopped, crashed) is recorded as estimated.
+        if let Some(delta) = meter.finish() {
+            let active = created_id.as_deref().unwrap_or(&initial_chat_id);
+            crate::usage::record_chat_usage(
+                &app.state::<crate::usage::UsageState>(),
+                None,
+                active,
+                &[],
+                &delta,
+            );
+        }
         free();
         app.state::<ChatRuns>().untrack_background(&forward_id);
         if let Some(event) = held_terminal {
@@ -1266,17 +1335,85 @@ fn maybe_enqueue_handoff(app: &AppHandle, tool: Tool, chat_id: &str) {
     }
 }
 
-/// Records one usage delta of a Hub run in the ledger so Usage shows chat spend (T-035). The
-/// cost is set only for API-billed sources, as for workers; there's no job id.
-fn record_chat_usage(app: &AppHandle, hub: &HubRun, delta: crate::providers::Usage) {
-    use crate::usage::{UsageEntry, now_ms, pricing};
-    let billing = pricing::billing_for(&hub.source);
-    let cost = (billing == crate::usage::model::BillingKind::ApiBilled)
-        .then(|| pricing::api_cost_usd(&hub.model, delta));
-    let entry =
-        UsageEntry::from_provider_usage(now_ms(), &hub.source, &hub.model, billing, delta, cost);
-    if let Err(e) = app.state::<crate::usage::UsageState>().record(&entry) {
-        eprintln!("central-hub: couldn't record a chat's usage ({e})");
+/// The usage meter for one chat reply (T-035, T-073). `source` is the chat's Local · API
+/// source when it has one. Claude Code on the owner's sign-in or the saved Anthropic key lets
+/// Claude Code's own report settle who pays, so a key in Windows' environment is billed.
+fn chat_meter(tool: Tool, source: Option<&str>, model: String) -> crate::usage::RunMeter {
+    use crate::usage::{BillingKind, RunMeter, pricing};
+    match (tool, source) {
+        (Tool::Hub, Some(src)) => RunMeter::new(src, model, pricing::billing_for(src), false),
+        (Tool::ClaudeCode, Some("anthropic")) => {
+            RunMeter::new("claudeCode", model, BillingKind::ApiBilled, true)
+        }
+        (Tool::ClaudeCode, Some(src)) => {
+            RunMeter::new(src, model, pricing::billing_for(src), false)
+        }
+        (Tool::ClaudeCode, None) => RunMeter::new("claudeCode", model, BillingKind::Plan, true),
+        (Tool::Antigravity, _) => RunMeter::new("antigravity", model, BillingKind::Quota, false),
+        (Tool::Codex, _) => RunMeter::new("codex", model, BillingKind::Plan, false),
+        (Tool::ClaudeAi | Tool::Hub, _) => RunMeter::new("claude", model, BillingKind::Plan, false),
+    }
+}
+
+/// Every session id of the conversation `chat_id` belongs to (its segments across model
+/// switches), so the cost limit counts the whole chat (T-073); just `chat_id` outside a thread.
+fn cost_cap_ids(app: &AppHandle, tool: Tool, chat_id: &str) -> Vec<String> {
+    if chat_id.is_empty() {
+        return Vec::new();
+    }
+    let mut ids: Vec<String> = app
+        .state::<ChatsState>()
+        .threads
+        .find_by_chat(tool, chat_id)
+        .map(|t| t.segments.into_iter().map(|s| s.chat_id).collect())
+        .unwrap_or_default();
+    if !ids.iter().any(|id| id == chat_id) {
+        ids.push(chat_id.to_string());
+    }
+    ids.sort();
+    ids.dedup();
+    ids
+}
+
+/// Acts on where a reply stands against the chat's cost limit (T-073): one notice at 80%, and
+/// at the cap a notice and a stop of the run and everything it started.
+fn enforce_chat_limit(
+    app: &AppHandle,
+    run_id: &str,
+    status: crate::usage::LimitStatus,
+    warned: &mut bool,
+    tripped: &mut bool,
+) {
+    use crate::usage::LimitStatus;
+    let text = match status {
+        LimitStatus::NearLimit { reason, .. } if !*warned => {
+            *warned = true;
+            format!("{reason}. This chat stops at the limit set in Settings > Job limits.")
+        }
+        LimitStatus::Exceeded { reason, .. } if !*tripped => {
+            *tripped = true;
+            format!(
+                "Stopped: {reason}. Raise the limit in Settings > Job limits to continue this chat."
+            )
+        }
+        _ => return,
+    };
+    let _ = app.emit(
+        "chat-event",
+        ChatEvent {
+            run_id: run_id.to_string(),
+            event: ProviderEvent::Notice { text },
+        },
+    );
+    if *tripped {
+        let runs = app.state::<ChatRuns>();
+        let mut map = runs.runs.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(run) = map.get_mut(run_id) {
+            match &run.cancel {
+                Some(cancel) => cancel(),
+                None => run.cancel_requested = true,
+            }
+        }
     }
 }
 
@@ -1917,7 +2054,7 @@ pub fn start_chat(
             &WindowsCredentialStore,
         )?;
         if backend.source == "anthropic" {
-            add_budget(&app, &mut cmd);
+            add_budget(&app, &mut cmd, Tool::ClaudeCode, "");
         }
         return launch(
             &app,
@@ -2762,8 +2899,9 @@ pub fn switch_chat_model(
             mode,
             &WindowsCredentialStore,
         )?;
+        // The new session continues this conversation, so it gets what is left of its cap.
         if backend.source == "anthropic" {
-            add_budget(&app, &mut cmd);
+            add_budget(&app, &mut cmd, tool, &id);
         }
         (cmd, parser, Some(backend))
     } else {
@@ -2854,7 +2992,7 @@ fn resolve_target_preview(
     Ok((target.tool, None, target.model.clone(), target.effort))
 }
 
-fn current_model_tuple(
+pub(crate) fn current_model_tuple(
     chats: &ChatsState,
     summary: &ChatSummary,
     thread: Option<&super::threads::Thread>,
@@ -3249,7 +3387,7 @@ fn build_resume_switch_cmd(
                     .ok_or("This chat's model settings can't be read.")?;
                 claude_backend::apply(&mut cmd, b_enum, &WindowsCredentialStore, Some(model))?;
                 if src == "anthropic" {
-                    add_budget(app, &mut cmd);
+                    add_budget(app, &mut cmd, tool, session_id);
                 }
                 BackendUpdate::Set(ChatBackend {
                     source: src.to_string(),

@@ -2,6 +2,7 @@
 // Matches the approved chat_job_card_mockup.html / jobs-mockup.html card and DESIGN.md rules (T-020).
 import type { Job } from "./api";
 import { Button, Icon } from "../ui";
+import { gateBlock } from "./display";
 
 export interface ChatJobCardProps {
   job: Job;
@@ -14,7 +15,7 @@ export default function ChatJobCard({ job, onOpenJob, onCancel, cancelling = fal
   const totalTasks = job.tasks.length;
   const doneTasks = job.tasks.filter((t) => t.status === "done").length;
   const activeWorkers = job.agents.filter((a) => a.status === "running").length;
-  const isActive = job.status === "running" || job.status === "pending";
+  const isActive = job.status === "running" || job.status === "pending" || job.status === "blocked";
 
   const pct =
     totalTasks > 0 ? Math.min(100, Math.round((doneTasks / totalTasks) * 100)) : job.status === "completed" ? 100 : 0;
@@ -23,10 +24,19 @@ export default function ChatJobCard({ job, onOpenJob, onCancel, cancelling = fal
   let barClass = "bg-accent";
   let dotClass = "bg-accent run-dot";
   let statusText = "";
+  const gate = gateBlock(job) !== null;
 
   switch (job.status) {
     case "running":
       statusText = `Running on ${job.jobBranch} · ${activeWorkers} active ${activeWorkers === 1 ? "worker" : "workers"}`;
+      break;
+    case "blocked":
+      iconClass = "text-warning";
+      barClass = "bg-warning";
+      dotClass = "bg-warning";
+      statusText = gate
+        ? `Waiting for you on ${job.jobBranch}: ${job.blocked?.reason || "review or QA"}`
+        : `Blocked on ${job.jobBranch}: ${job.blocked?.reason || "waiting for you"}`;
       break;
     case "pending":
       dotClass = "bg-text-muted";

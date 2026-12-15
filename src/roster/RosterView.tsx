@@ -15,7 +15,8 @@ import {
 import { api } from "./client";
 import { AgentModal } from "./AgentModal";
 import { SavePresetDialog } from "./SavePresetDialog";
-import { Badge, Button, Callout, Menu, MenuItem, MenuSeparator, ProviderChip, useToast } from "../ui";
+import { api as settingsApi } from "../settings/client";
+import { Badge, Button, Callout, Menu, MenuItem, MenuSeparator, ProviderChip, Switch, useToast } from "../ui";
 
 export function RosterView() {
   const [presets, setPresets] = useState<RosterPreset[]>([]);
@@ -26,6 +27,8 @@ export function RosterView() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Id of the default team (app setting); null until set, or when settings can't be read.
+  const [defaultRosterId, setDefaultRosterId] = useState<string | null>(null);
 
   const [agentModalOpen, setAgentModalOpen] = useState(false);
   const [editingAgent, setEditingAgent] = useState<AgentSpec | null>(null);
@@ -46,13 +49,18 @@ export function RosterView() {
       setLoading(true);
       setError(null);
       try {
-        const [loadedPresets, loadedStatuses] = await Promise.all([
+        const [loadedPresets, loadedStatuses, loadedDefault] = await Promise.all([
           api.listRosters(),
           api.providerStatuses().catch(() => [] as ProviderStatus[]),
+          settingsApi.getSettings().then(
+            (s) => s.defaultRosterId,
+            () => null,
+          ),
         ]);
         if (!current()) return;
         setPresets(loadedPresets);
         setStatuses(loadedStatuses);
+        setDefaultRosterId(loadedDefault);
 
         const target =
           (selectPresetId && loadedPresets.find((p) => p.id === selectPresetId)) || loadedPresets[0] || null;
@@ -217,6 +225,25 @@ export function RosterView() {
     }
   }
 
+  // The team new jobs start from: the saved id if that preset still exists, else the first one.
+  const effectiveDefaultId = presets.find((p) => p.id === defaultRosterId)?.id ?? presets[0]?.id ?? null;
+
+  // Turning the switch on makes the active preset the default; it can't be switched off, only
+  // replaced by choosing another team (one team is always the default). Re-reads settings first
+  // so no other setting is overwritten.
+  async function handleSetDefault(next: boolean) {
+    if (!next || !activePreset) return;
+    setError(null);
+    try {
+      const current = await settingsApi.getSettings();
+      await settingsApi.saveSettings({ ...current, defaultRosterId: activePreset.id });
+      setDefaultRosterId(activePreset.id);
+      showToast(`"${activePreset.name}" is now the default team.`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  }
+
   async function handleDeletePreset() {
     if (!activePreset || activePreset.builtIn) return;
     setError(null);
@@ -268,6 +295,14 @@ export function RosterView() {
         </div>
 
         <div className="flex shrink-0 items-center gap-2">
+          {activePreset && (
+            <Switch
+              label="Default team"
+              checked={activePreset.id === effectiveDefaultId}
+              disabled={loading || activePreset.id === effectiveDefaultId}
+              onChange={(v) => void handleSetDefault(v)}
+            />
+          )}
           <Button
             variant="ghost"
             size="sm"

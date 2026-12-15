@@ -249,8 +249,9 @@ impl AnthropicSseParser {
     fn on_message_start(&mut self, v: &Value) -> Vec<ProviderEvent> {
         let msg = &v["message"];
         let u = &msg["usage"];
-        self.usage.input_tokens = u["input_tokens"].as_u64().unwrap_or(0)
-            + u["cache_creation_input_tokens"].as_u64().unwrap_or(0);
+        let write = u["cache_creation_input_tokens"].as_u64().unwrap_or(0);
+        self.usage.input_tokens = u["input_tokens"].as_u64().unwrap_or(0) + write;
+        self.usage.cache_write_tokens = write;
         self.usage.cache_read_tokens = u["cache_read_input_tokens"].as_u64().unwrap_or(0);
         if let Some(out) = u["output_tokens"].as_u64() {
             self.usage.output_tokens = out;
@@ -338,7 +339,9 @@ impl AnthropicSseParser {
             self.usage.output_tokens = out;
         }
         if let Some(inp) = u["input_tokens"].as_u64() {
-            self.usage.input_tokens = inp + u["cache_creation_input_tokens"].as_u64().unwrap_or(0);
+            let write = u["cache_creation_input_tokens"].as_u64().unwrap_or(0);
+            self.usage.input_tokens = inp + write;
+            self.usage.cache_write_tokens = write;
         }
         if let Some(cache) = u["cache_read_input_tokens"].as_u64() {
             self.usage.cache_read_tokens = cache;
@@ -498,6 +501,7 @@ data: {\"type\":\"message_stop\"}
                     input_tokens: 20,
                     output_tokens: 15,
                     cache_read_tokens: 100,
+                    cache_write_tokens: 8,
                 }),
                 ProviderEvent::Done {
                     response: "All done.".into(),

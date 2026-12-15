@@ -11,7 +11,7 @@ The catalogue of Central Hub's base components (v2 "Telemetry", T-021). **Build 
 - **Inputs:** [Field](#field), [Toggle](#toggle), [Slider](#slider), [Menu](#menu), [MenuFlyout](#menuflyout), [Suggest](#suggest), [AttachChip](#attachchip), [Composer](#composer)
 - **Layout:** [SectionHeader](#sectionheader), [StatCard](#statcard), [DataTable](#datatable), [JobCard](#jobcard), [NavItem](#navitem), [Disclosure](#disclosure), [LedgerRow](#ledgerrow), [FileCard](#filecard), [TableFrame](#tableframe)
 - **Status:** [Badge](#badge), [StatusDot](#statusdot), [ProviderMark](#providermark), [MascotAvatar](#mascotavatar), [Meter](#meter)
-- **Feedback:** [Dialog](#dialog), [Toast](#toast), [Callout](#callout), [Tooltip](#tooltip), [EmptyState](#emptystate), [Message](#message), [Markdown](#markdown), [Thought](#thought), [FindBar](#findbar), [Palette](#palette), [QuestionCard](#questioncard), [SelectionBar](#selectionbar), [ImageViewer](#imageviewer)
+- **Feedback:** [Dialog](#dialog), [Toast](#toast), [Callout](#callout), [GatePrompt](#gateprompt), [Tooltip](#tooltip), [EmptyState](#emptystate), [Message](#message), [Markdown](#markdown), [Thought](#thought), [ReplyFold](#replyfold), [FindBar](#findbar), [Palette](#palette), [QuestionCard](#questioncard), [SelectionBar](#selectionbar), [ImageViewer](#imageviewer)
 - **Charts:** [Sparkline](#sparkline), [TokenBars](#tokenbars), [Heatmap](#heatmap), [Timeline](#timeline), [QuotaRing](#quotaring), [UsageDial](#usagedial)
 
 ## Actions
@@ -57,9 +57,10 @@ Use it for time ranges (24h, 7d, 30d, All) above charts and for view modes (Time
 
 #### Props
 ```ts
-type SegmentedProps<T extends string> = { options: { value: T; label: string }[]; value: T; onChange: (v: T) => void; size?: "md" | "sm"; fill?: boolean; "aria-label": string }
+type SegmentedProps<T extends string> = { options: { value: T; label: string; marker?: { icon: IconName; label: string } }[]; value: T; onChange: (v: T) => void; size?: "md" | "sm"; fill?: boolean; "aria-label": string }
 // fill stretches it to its container, the options sharing the width equally: the model menu's Claude and Local tabs (T-089).
 ```
+An option's `marker` is a 12px amber icon after the label with a screen-reader word (`label`), for a tab that holds something the owner must act on: the Review tab shows a pause icon while a review or QA prompt waits. Use it only for "waiting for you"; the icon is never the only signal because the word is read out.
 
 ### Chip
 
@@ -232,12 +233,15 @@ A 6px dot that tells an agent's or job's state at a glance; always next to its w
 | Failed | `ch-dot--failed` | `--danger` |
 | Idle | `ch-dot--idle` | hollow, `--text-muted` ring |
 | Queued | `ch-dot` | `--text-muted` |
+| Blocked (T-090) | the `pause` icon, 12px | `--warning` |
+
+Blocked means "needs the owner" (an approval waits, the orchestrator is stuck, a review cap was hit). It is the one state drawn as an icon rather than a dot, so it never reads as a plain warning dot, and it always comes with the word "Blocked" (Badge `tone="warning" dot="blocked"`, or `label`). It is never blue.
 
 These state colours are reserved: never use them for a provider, a chart series or decoration.
 
 #### Props
 ```ts
-type Status = "running" | "review" | "done" | "failed" | "idle" | "queued"
+type Status = "running" | "review" | "done" | "failed" | "idle" | "queued" | "blocked"
 type StatusDotProps = { status: Status; label?: string }  // label shown next to the dot unless the row already says it
 ```
 
@@ -308,9 +312,11 @@ An uppercase label with a hairline rule that opens each block of a screen.
 
 11px, weight 500, `.04em` tracking, `--text-tertiary`, followed by a 1px `--line` rule to the edge and optional meta text in `--text-muted`. Use it instead of boxed panels: Central Hub groups by rules and space, not by nested cards.
 
+**Collapsible (T-106):** pass `onToggle` and the title becomes a button with a 12px `chev-d` (open) or `chev-r` (collapsed) before it, `aria-expanded` and `aria-controls` (`controls` = the id of the body it hides). Hover lifts the title to `--text`; focus shows the focus ring. The caller owns the state and hides the body; the Extensions tab keeps it per section in localStorage. Without `onToggle` the header is plain text as before.
+
 #### Props
 ```ts
-type SectionHeaderProps = { title: string; meta?: ReactNode; action?: ReactNode }
+type SectionHeaderProps = { title: string; meta?: ReactNode; action?: ReactNode; collapsed?: boolean; onToggle?: () => void; controls?: string }
 ```
 
 ### StatCard
@@ -456,6 +462,21 @@ type TabItem = { id: string; label: string; icon?: IconName; meta?: string; titl
 type TabStripProps = { tabs: TabItem[]; activeId: string | null; onSelect: (id: string) => void; onClose?: (id: string) => void; "aria-label": string }
 ```
 
+### Tabs
+
+A row of text tabs for switching the kind of thing a page lists, with a count after each label (T-103, the Extensions screen).
+
+- 13px medium label, `text-tertiary` at rest and `text` when chosen, with a 2px `text` underline that sits on the row's bottom hairline. The count is 11px mono `text-muted`.
+- `role="tablist"` with roving focus: Left/Right/Home/End move and select. The row scrolls sideways when it overflows.
+- The page marks the list it filters `role="tabpanel"` with `id={panelId}` and `aria-labelledby="{panelId}-{activeId}"`.
+- Not for open documents: those are [TabStrip](#tabstrip) (closable, with markers).
+
+#### Props
+```ts
+type TabsItem = { id: string; label: string; count?: number }
+type TabsProps = { tabs: TabsItem[]; activeId: string; onSelect: (id: string) => void; panelId: string; "aria-label": string }
+```
+
 ### ChromeTabs
 
 The side panel's tab strip (T-077; screenshots in `work/tickets/shots/T-077/`, no reference image in `components/img/` yet): the tabs of the open artifacts drawn like a browser's. Use it only for the side panel; the artifacts drawer in Jobs keeps [TabStrip](#tabstrip).
@@ -575,6 +596,40 @@ An inline notice inside a screen or dialog: a failed load, a skipped file, a lim
 type CalloutProps = { tone: "danger" | "warning" | "success" | "info"; icon?: IconName | null; className?: string; children: ReactNode }
 ```
 
+### GatePrompt
+
+No reference image: the approved design is the "Waiting for you" mockup (`ch_review_prompt_mockup`, states 1 to 6), kept in the owner's workspace.
+
+The banner on a job that says what the review and QA gate wants of the owner, with the job's steps and the actions. It has the Callout look and replaces the plain "Blocked" notice while a review or QA prompt waits. One component serves every prompt and running state; the words and buttons come from the caller (`src/review/GateBanner.tsx`).
+
+#### Variants
+| `tone` | Look | Use |
+|---|---|---|
+| `waiting` | `--warning-tint` fill, `--warning` border at 40% | The job waits for the owner: Run review, Run QA, QA failed, changes requested, round limit. |
+| `running` | `--surface-card` fill, `--line` border | A reviewer or QA really runs. Blue appears only as the running dot of the step and the tag, never as the box. |
+
+#### Parts
+- Header: an optional icon, the title (14px, medium), a `Badge` tag ("Ready for review", "QA failed") and on the right how long it has waited ("Waiting 7m", mono, amber, with a clock icon).
+- Sentence under the title in `--text-secondary`.
+- `GateStepper`: Work, Review, QA, Finish in one row, each with an icon and a word. Step states: `done` (check, green), `current` (pause, amber, "waiting for you"), `running` (blue dot), `problem` (alert, amber), `failed` (alert, red), `skipped` (x, muted), `later` (hollow dot, muted). Every amber or red step carries its icon and its word.
+- `detail` slot: a `Meter` for the rounds, the rounds list, the failing check with its log tail, or the read-only check list.
+- Action row: one primary `Button`, the others secondary, "Open Review tab" ghost. Buttons are verb + object ("Run review", "Skip review for this task").
+- Hint in `--text-muted` under the buttons.
+
+#### States
+Static: it has no hover or focus state of its own; its buttons have theirs. A busy action shows the Button's busy state. Disabled actions say why in the hint. The region is `aria-live="polite"`, so a step that changes is announced once.
+
+#### Props
+```ts
+type GateStepState = "done" | "current" | "running" | "problem" | "failed" | "skipped" | "later"
+type GateStepItem = { label: string; state: GateStepState; note?: string }
+type GatePromptProps = { tone: "waiting" | "running"; label: string; icon?: ReactNode; title: ReactNode; tag?: ReactNode; aside?: ReactNode; steps?: GateStepItem[]; detail?: ReactNode; actions?: ReactNode; hint?: ReactNode; className?: string; children?: ReactNode }
+type GateStepperProps = { steps: GateStepItem[]; className?: string }
+```
+
+#### Accessibility
+The region is named by `label`. The stepper is an ordered list named "Job steps"; the step the job is at carries `aria-current="step"`. Colour never stands alone: icon plus word on every step.
+
 ### Tooltip
 
 ![Tooltip](components/img/Tooltip.png)
@@ -633,6 +688,21 @@ type AssistantMessageProps = { children: ReactNode }  // serif voice
 ```ts
 type ThoughtProps = { text: string; seconds?: number | null; live?: boolean }
 ```
+
+### ReplyFold
+
+`src/ui/ReplyFold.tsx` (T-097, mockup option B approved 2026-12-14). One row per reply that folds everything on the way to the answer: every thought and every progress text except the last one (the answer stays outside, full size). Grouping is `src/chats/replyGroups.ts`; Thought's row is now used inside the fold's body, not on its own in the chat.
+
+- Closed row: check icon, "Worked for 3m 12s · Thought 11s · Ran 12 commands · 3 updates" (12px `text-tertiary`) and a `chev-r` that turns down when open. History replies show only what is known ("Thought 11s · 3 updates"). With nothing to open the row has no chevron.
+- Open body: after a `line-strong` rule, each thought (sparkle, "Thought for 7s", text in `text-muted`) and each progress text (13px `text-secondary`), in order.
+- Running: open, with a spinner and "Thinking…" or the current step, the newest thinking lines, the progress texts so far, and one "Allowed 12 commands" row (expandable) for approvals answered during the run. It closes when the run ends. Pending approval and question cards stay outside, full size.
+
+```ts
+type ReplyFoldProps = { title: string; items: FoldItem[]; running?: boolean; activity?: { icon: IconName; text: string } | null; extra?: ReactNode }
+```
+
+#### Changed-files bar (T-097, motion S3)
+Docked on the top edge of the message box (`ChangedFilesDock` in `src/artifacts/ChatArtifacts.tsx`): "N files edited +A −D" toggle (opens the file list; the files the agent edited in this chat, kept per chat in localStorage `hub.agentEdits` until git no longer shows them as changed; Review shows the whole folder's diff), a previews button or menu, Review, and a hide button. Hidden by default (a lip on the right of the box's top edge: "N files +A −D", a pulsing accent dot after new edits); the choice is kept per chat in localStorage `hub.changedBar`. The transcript gets bottom padding equal to the shown bar's height, so the bar never covers it. It slides behind the opaque box inside clip windows (`.hub-dock-clip` in `styles.css`), moving only by `transform`, with the `ease-exit` and `ease-spring` tokens; no motion with reduced motion. Nothing shows for a chat where the agent edited nothing and started nothing.
 
 ### Markdown
 

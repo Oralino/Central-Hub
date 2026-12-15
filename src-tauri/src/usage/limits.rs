@@ -42,11 +42,11 @@ pub fn check_limits(job_usage: &JobUsageTotals, config: &LimitConfig) -> LimitSt
             (used / max_cost) * 100.0
         };
         if pct >= 100.0 || (max_cost <= 0.0 && used > 0.0) {
-            let msg = format!("API cost limit reached (${used:.4} / ${max_cost:.4})");
+            let msg = format!("API cost limit reached (${used:.2} of ${max_cost:.2})");
             pick_max(&mut worst_exceeded, pct, msg);
         } else if pct >= NEAR_LIMIT_PCT {
             let msg =
-                format!("Approaching API cost limit (${used:.4} / ${max_cost:.4}, {pct:.0}%)");
+                format!("Approaching API cost limit (${used:.2} of ${max_cost:.2}, {pct:.0}%)");
             pick_max(&mut worst_near, pct, msg);
         }
     }

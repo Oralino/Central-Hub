@@ -109,6 +109,102 @@ export interface CommitDetail {
   files: CommitFile[];
 }
 
+// Data artifacts (T-068, data.rs).
+export interface SqliteColumn {
+  name: string;
+  declType: string;
+  pk: boolean;
+  notNull: boolean;
+  references: string | null;
+}
+
+export interface SqliteTable {
+  name: string;
+  kind: "table" | "view";
+  rows: number | null;
+  columns: SqliteColumn[];
+}
+
+export interface SqliteSchema {
+  sqliteVersion: string;
+  size: number;
+  tables: SqliteTable[];
+}
+
+export type Cell = string | number | boolean | null;
+
+export interface QueryResult {
+  columns: string[];
+  rows: Cell[][];
+  truncated: boolean;
+  ms: number;
+}
+
+export interface Sheet {
+  name: string;
+  rows: Cell[][];
+  /** `[row, col, "=SUM(B2:B3)"]`. */
+  formulas: [number, number, string][];
+  truncated: boolean;
+}
+
+export interface Workbook {
+  sheets: Sheet[];
+  size: number;
+}
+
+// Documents (T-069, slides.rs).
+export interface SlideRun {
+  text: string;
+  size: number | null;
+  bold: boolean;
+  italic: boolean;
+  color: string | null;
+}
+
+export interface SlideParagraph {
+  level: number;
+  align: string | null;
+  bullet: boolean;
+  runs: SlideRun[];
+}
+
+interface Frame {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export type SlideShape =
+  | (Frame & {
+      kind: "text";
+      fill: string | null;
+      placeholder: string | null;
+      paragraphs: SlideParagraph[];
+      anchor: string | null;
+    })
+  | (Frame & { kind: "picture"; media: string })
+  | (Frame & { kind: "table"; rows: string[][] })
+  | (Frame & { kind: "other"; label: string });
+
+export interface Slide {
+  index: number;
+  title: string;
+  background: string | null;
+  shapes: SlideShape[];
+  notes: string;
+  hidden: boolean;
+}
+
+export interface Deck {
+  width: number;
+  height: number;
+  slides: Slide[];
+  textColor: string;
+  size: number;
+}
+
 export const artifactsApi = {
   tree: (root: string) => invoke<TreeListing>("artifact_tree", { root }),
   readFile: (root: string, path: string) => invoke<FileContent>("artifact_read_file", { root, path }),
@@ -123,6 +219,9 @@ export const artifactsApi = {
   commitDiff: (root: string, sha: string) => invoke<DiffResult>("artifact_commit_diff", { root, sha }),
   /** Save dialog, then write; false when the owner cancelled. */
   download: (fileName: string, text: string) => invoke<boolean>("artifact_download", { fileName, text }),
+  /** Save dialog for a binary export (PNG, ICO); false when the owner cancelled. */
+  downloadBytes: (fileName: string, bytes: Uint8Array) =>
+    invoke<boolean>("artifact_download_bytes", bytes, { headers: { "x-file-name": encodeURIComponent(fileName) } }),
   openExternal: (root: string, path: string | null) => invoke<void>("artifact_open_external", { root, path }),
   /** The folder's github.com page, or null when it has none. */
   repoUrl: (root: string) => invoke<string | null>("artifact_repo_url", { root }),
@@ -153,4 +252,14 @@ export const artifactsApi = {
   /** Dev servers answering on this PC now, as `http://localhost:<port>`. */
   previewPorts: () => invoke<string[]>("artifact_preview_ports"),
   sandboxUrl: () => invoke<string>("artifact_sandbox_url"),
+  // Data artifacts (T-068, data.rs). The database is opened read-only for every call.
+  sqliteSchema: (root: string, path: string) => invoke<SqliteSchema>("artifact_sqlite_schema", { root, path }),
+  sqliteQuery: (root: string, path: string, sql: string) =>
+    invoke<QueryResult>("artifact_sqlite_query", { root, path, sql }),
+  readWorkbook: (root: string, path: string) => invoke<Workbook>("artifact_read_workbook", { root, path }),
+  // Documents (T-069, slides.rs). Bytes come back as an ArrayBuffer.
+  readBytes: (root: string, path: string) => invoke<ArrayBuffer>("artifact_read_bytes", { root, path }),
+  readDeck: (root: string, path: string) => invoke<Deck>("artifact_read_deck", { root, path }),
+  pptxMedia: (root: string, path: string, name: string) =>
+    invoke<ArrayBuffer>("artifact_pptx_media", { root, path, name }),
 };

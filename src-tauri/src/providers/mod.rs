@@ -27,14 +27,62 @@ use std::sync::mpsc::Receiver;
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Usage {
+    /// Uncached input tokens, cache writes included.
     pub input_tokens: u64,
     pub output_tokens: u64,
     pub cache_read_tokens: u64,
+    /// The part of `input_tokens` that wrote the prompt cache (Anthropic bills it at 1.25x
+    /// the input rate). Zero for providers that don't report it.
+    pub cache_write_tokens: u64,
 }
 
 impl Usage {
     pub fn total(&self) -> u64 {
         self.input_tokens + self.output_tokens
+    }
+
+    /// True when no token of any kind was counted.
+    pub fn is_zero(&self) -> bool {
+        self.input_tokens == 0
+            && self.output_tokens == 0
+            && self.cache_read_tokens == 0
+            && self.cache_write_tokens == 0
+    }
+
+    /// Adds `delta`, saturating rather than wrapping.
+    pub fn add(&mut self, delta: Usage) {
+        self.input_tokens = self.input_tokens.saturating_add(delta.input_tokens);
+        self.output_tokens = self.output_tokens.saturating_add(delta.output_tokens);
+        self.cache_read_tokens = self
+            .cache_read_tokens
+            .saturating_add(delta.cache_read_tokens);
+        self.cache_write_tokens = self
+            .cache_write_tokens
+            .saturating_add(delta.cache_write_tokens);
+    }
+
+    /// What `self`, a running total, added since `prev`; a count that went down adds nothing.
+    pub fn since(self, prev: Usage) -> Usage {
+        Usage {
+            input_tokens: self.input_tokens.saturating_sub(prev.input_tokens),
+            output_tokens: self.output_tokens.saturating_sub(prev.output_tokens),
+            cache_read_tokens: self
+                .cache_read_tokens
+                .saturating_sub(prev.cache_read_tokens),
+            cache_write_tokens: self
+                .cache_write_tokens
+                .saturating_sub(prev.cache_write_tokens),
+        }
+    }
+
+    /// The larger of each count.
+    pub fn max(self, other: Usage) -> Usage {
+        Usage {
+            input_tokens: self.input_tokens.max(other.input_tokens),
+            output_tokens: self.output_tokens.max(other.output_tokens),
+            cache_read_tokens: self.cache_read_tokens.max(other.cache_read_tokens),
+            cache_write_tokens: self.cache_write_tokens.max(other.cache_write_tokens),
+        }
     }
 }
 
@@ -130,6 +178,23 @@ pub enum ProviderEvent {
         detail: String,
     },
     Usage(Usage),
+    /// Who pays for the run, as the tool itself reports it (T-073): Claude Code's
+    /// `apiKeySource`. `api_key` is true when an API key, billed per token, signs the run;
+    /// false for the owner's subscription sign-in.
+    Billing {
+        api_key: bool,
+    },
+    /// The run's USD spend as the tool reports it (T-073): Claude Code's `total_cost_usd`, a
+    /// running total for this process. `session_total` is true when it also counts the
+    /// resumed session's earlier spend (Claude Code 2.1.277 and later).
+    Cost {
+        total_usd: f64,
+        session_total: bool,
+    },
+    /// A line for the owner beside the reply, such as a cost limit warning (T-073).
+    Notice {
+        text: String,
+    },
     /// Claude Code's task list after a `TaskCreate` or `TaskUpdate` changed it (T-048).
     Tasks {
         tasks: Vec<tasks::PlanTask>,
@@ -430,8 +495,10 @@ pub fn provider_statuses_with(
     let anthropic_key = credentials::provider_key_status(store, "anthropic").ok();
     let openai_key = credentials::provider_key_status(store, "openai").ok();
     let freellm_key = credentials::provider_key_status(store, "freellm").ok();
-    let codex_installed = openai::find_codex().is_some()
-        || roots.is_some_and(|r| openai::is_codex_configured_dir(&r.codex_dir()));
+    // Workers run the codex program, so only a found program counts as installed (T-071).
+    let codex_installed = openai::find_codex().is_some();
+    let codex_signed_in = roots.is_some_and(|r| openai::codex_logged_in(&r.codex_dir()))
+        || openai_key.as_ref().is_some_and(|k| k.configured);
 
     let ollama_status = ollama::check_status(ollama_url, probe_timeout);
     let ollama_models = if ollama_status.running {
@@ -482,9 +549,15 @@ pub fn provider_statuses_with(
             label: "Codex CLI".into(),
             kind: ProviderKind::Cli,
             available: codex_installed,
-            configured: codex_installed,
+            configured: codex_installed && codex_signed_in,
             masked_key: None,
-            detail: (!codex_installed).then(|| "codex not found on PATH".into()),
+            detail: if !codex_installed {
+                Some("codex not found on PATH".into())
+            } else if !codex_signed_in {
+                Some("not signed in: run codex login or add an OpenAI key".into())
+            } else {
+                None
+            },
             models: Vec::new(),
         },
         ProviderStatus {

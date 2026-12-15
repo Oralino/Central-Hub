@@ -86,8 +86,18 @@ where
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    run_command(cmd, "git", timeout)
+}
 
-    run_command_with_timeout(cmd, "git", timeout)
+/// Runs a prepared command windowless inside a Job Object (so its whole process tree dies
+/// with it), with stdin closed, output drained on threads and a time limit. `label` names
+/// the program in error messages. Callers set the arguments and environment (T-091: `gh`).
+pub fn run_command(mut cmd: Command, label: &str, timeout: Duration) -> Result<GitOutput, String> {
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+
+    run_command_with_timeout(cmd, label, timeout)
 }
 
 /// Runs a prepared command (stdin null, stdout and stderr piped) in a Windows Job Object with

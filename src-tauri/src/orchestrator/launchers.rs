@@ -1,11 +1,12 @@
 //! Real worker launchers for build jobs (T-012): turns a `WorkerContext` into a running
-//! worker inside its task worktree. CLI tools (Claude Code, Antigravity) run as child
+//! worker inside its task worktree. CLI tools (Claude Code, Antigravity, Codex) run as child
 //! processes in a Windows Job Object (`providers::process`); raw models (Anthropic API,
 //! Ollama, FreeLLMAPI, Strata) run in the hub's own tool loop (`harness::run_tool_loop`),
 //! confined to the worktree. Registered by `register_real_providers`, called from lib.rs.
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use super::driver::{
@@ -24,7 +25,7 @@ use crate::providers::credentials::{CredentialStore, load_provider_key};
 use crate::providers::process::{self, CliCommand, Limits};
 use crate::providers::strata::{self, StrataHarness};
 use crate::providers::{
-    Effort, PermissionMode, RunningTask, antigravity, claude_cli, freellm, ollama,
+    Effort, PermissionMode, RunningTask, antigravity, claude_cli, freellm, ollama, openai,
 };
 
 /// Anthropic API root for raw-model workers.
@@ -37,6 +38,8 @@ pub enum LaunchPlan {
     ClaudeCli(Backend),
     /// `agy` in the worktree.
     AntigravityCli,
+    /// `codex exec` in the worktree (T-071).
+    CodexCli,
     /// The hub's tool loop driving a raw model.
     ToolLoop(Backend),
 }
@@ -61,8 +64,11 @@ pub fn plan_launch(provider: &str, harness: Option<&str>) -> Result<LaunchPlan, 
         "ollama" => Backend::Ollama,
         "freellmapi" | "freellm" => Backend::FreeLlm,
         "strata" => Backend::Strata,
-        "openai" | "codex" => {
-            return Err("OpenAI and Codex workers are not supported yet.".into());
+        "codex" | "codexcli" => return Ok(LaunchPlan::CodexCli),
+        "openai" => {
+            return Err(
+                "OpenAI API workers are not supported yet. Use Codex for OpenAI models.".into(),
+            );
         }
         other => return Err(format!("unknown provider '{other}'")),
     };
@@ -71,6 +77,20 @@ pub fn plan_launch(provider: &str, harness: Option<&str>) -> Result<LaunchPlan, 
     } else {
         LaunchPlan::ToolLoop(backend)
     })
+}
+
+/// What is left of the job's cost limit for one more Claude Code worker, as its
+/// `--max-budget-usd` (T-073); `None` without a limit. Claude Code counts only its own run,
+/// so it gets the rest of the job's cap, not the whole cap. Never below a cent: a job at its
+/// limit is stopped by the hub, and a zero budget would read as no budget.
+pub fn remaining_budget(limit: Option<f64>, spent: f64) -> Option<String> {
+    let limit = limit.filter(|l| l.is_finite() && *l > 0.0)?;
+    let spent = if spent.is_finite() {
+        spent.max(0.0)
+    } else {
+        limit
+    };
+    Some(format!("{:.2}", (limit - spent).max(0.01)))
 }
 
 /// The owner's worker settings, read fresh at each launch.
@@ -88,6 +108,30 @@ pub struct WorkerSettings {
 
 /// Reads the current `WorkerSettings` (installed by lib.rs from the settings store).
 pub type WorkerMode = Arc<dyn Fn() -> WorkerSettings + Send + Sync>;
+
+/// The mode a worker runs in: the saved one, except that `full_access_once` ("Allow and
+/// retry" on a permission block) grants full access for that one run and never touches the
+/// saved setting. Anything that is not full access runs as accept edits.
+fn effective_permission(saved: PermissionMode, full_access_once: bool) -> PermissionMode {
+    if full_access_once || saved == PermissionMode::FullAccess {
+        PermissionMode::FullAccess
+    } else {
+        PermissionMode::AcceptEdits
+    }
+}
+
+/// `effective_permission` for Claude Code, which can ask the owner when the saved mode is
+/// "Ask every time" and an approval broker exists. A one-shot full access skips the asking.
+fn claude_effective_permission(
+    saved: PermissionMode,
+    full_access_once: bool,
+    can_ask: bool,
+) -> PermissionMode {
+    match saved {
+        PermissionMode::Ask if can_ask && !full_access_once => PermissionMode::Ask,
+        _ => effective_permission(saved, full_access_once),
+    }
+}
 
 /// One launcher shared by every real provider; dispatches on `plan_launch`.
 pub struct RealLauncher {
@@ -113,22 +157,21 @@ impl RealLauncher {
         }
     }
 
-    /// File edits only unless the owner opted in to full access in Settings. Antigravity and
-    /// the hub's tool loop can't ask, so "Ask every time" keeps them on file edits.
-    fn permission(&self) -> PermissionMode {
-        match (self.mode)().permissions {
-            PermissionMode::FullAccess => PermissionMode::FullAccess,
-            _ => PermissionMode::AcceptEdits,
-        }
+    /// File edits only unless the owner opted in to full access in Settings, or allowed it for
+    /// this one run (`full_access_once`). Antigravity and the hub's tool loop can't ask, so
+    /// "Ask every time" keeps them on file edits.
+    fn permission(&self, full_access_once: bool) -> PermissionMode {
+        effective_permission((self.mode)().permissions, full_access_once)
     }
 
     /// `permission`, except that Claude Code workers in "Ask every time" ask the owner
     /// through the approval broker (T-065).
-    fn claude_permission(&self) -> PermissionMode {
-        match (self.mode)().permissions {
-            PermissionMode::Ask if self.approvals.is_some() => PermissionMode::Ask,
-            _ => self.permission(),
-        }
+    fn claude_permission(&self, full_access_once: bool) -> PermissionMode {
+        claude_effective_permission(
+            (self.mode)().permissions,
+            full_access_once,
+            self.approvals.is_some(),
+        )
     }
 
     fn claude_command(
@@ -162,12 +205,15 @@ impl RealLauncher {
             }
         }
         cmd.args.push("--strict-mcp-config".into());
-        // Real API spend: Claude Code also stops itself at the job's cost limit.
+        // Real API spend: Claude Code also stops itself once it has spent what is left of
+        // the job's cost limit. Only on the saved key: on the owner's sign-in Claude Code
+        // can still find a key in the environment, which the hub's meter catches instead.
         if backend == Backend::AnthropicApi
-            && let Some(limit) = (self.mode)().cost_limit_usd.filter(|l| *l > 0.0)
+            && let Some(budget) =
+                remaining_budget((self.mode)().cost_limit_usd, ctx.job_api_cost_usd)
         {
             cmd.args.push("--max-budget-usd".into());
-            cmd.args.push(format!("{limit}").into());
+            cmd.args.push(budget.into());
         }
         // Worker-only environment (shared with chats, T-034): the owner's Claude Code
         // settings are never touched.
@@ -177,6 +223,42 @@ impl RealLauncher {
             self.store.as_ref(),
             Some(&ctx.model),
         )?;
+        Ok(cmd)
+    }
+
+    /// `codex exec` in the worktree, with the job's shared MCP servers and the owner's
+    /// worker permission as the Codex sandbox. Signs in with the owner's own Codex login
+    /// when there is one; otherwise with the saved OpenAI API key, set only in this
+    /// worker's environment (`CODEX_API_KEY`).
+    fn codex_command(&self, ctx: &WorkerContext) -> Result<CliCommand, String> {
+        let codex = openai::find_codex_program()
+            .ok_or_else(|| "The Codex CLI (codex) was not found on PATH.".to_string())?;
+        let model = ctx.model.trim();
+        let mut cmd = openai::codex_command(
+            codex.program,
+            ctx.worktree_path.clone(),
+            &ctx.prompt,
+            (!model.is_empty() && model != "default").then_some(model),
+            parse_effort(ctx.effort.as_deref()),
+            self.permission(ctx.full_access),
+        );
+        // `node codex.js` when the npm shim was bypassed.
+        cmd.args.splice(0..0, codex.prefix);
+        if let Some(path) = &ctx.mcp_config_path {
+            let text = std::fs::read_to_string(path)
+                .map_err(|e| format!("Couldn't read the job's MCP servers: {e}."))?;
+            let config: serde_json::Value = serde_json::from_str(&text)
+                .map_err(|e| format!("The job's MCP server list is not valid JSON: {e}."))?;
+            openai::codex_mcp_overrides(&mut cmd, &config)?;
+        }
+        if !openai::codex_logged_in(&self.roots.codex_dir()) {
+            let key = load_provider_key(self.store.as_ref(), "openai")?.ok_or_else(|| {
+                "Codex isn't signed in. Run `codex login`, or add an OpenAI API key in Settings > Providers."
+                    .to_string()
+            })?;
+            cmd.env
+                .push(("CODEX_API_KEY".into(), key.expose().to_string()));
+        }
         Ok(cmd)
     }
 
@@ -346,26 +428,55 @@ impl OrchestratorLauncher for RealLauncher {
 impl WorkerLauncher for RealLauncher {
     fn launch(&self, ctx: WorkerContext) -> Result<RunningTask, String> {
         let cancel = ctx.cancel.clone();
+        let limit_hit = Arc::clone(&ctx.runtime_limit_hit);
         let task = self.start(ctx)?;
         if let Some(minutes) = (self.mode)().max_minutes.filter(|m| *m > 0) {
-            stop_after(cancel, Duration::from_secs(minutes * 60));
+            // The clock stops while the owner holds the worker (Take over, T-094).
+            let procs = task.job();
+            stop_after(
+                cancel,
+                Duration::from_secs(minutes * 60),
+                Duration::from_secs(1),
+                move || procs.as_ref().is_some_and(|j| j.is_suspended()),
+                limit_hit,
+            );
         }
         Ok(task)
     }
 }
 
-/// Cancels a worker that is still running after `limit` (the owner's optional max runtime).
-/// The thread ends as soon as the worker's token is cancelled, which also happens when the
-/// worker finishes (the engine releases it), checking once a second.
-fn stop_after(cancel: crate::harness::cancel::CancelToken, limit: Duration) {
+/// Cancels a worker that is still running after `limit` of run time (the owner's optional max
+/// runtime). The clock only counts the time `held` is false, so a worker the owner holds with
+/// Take over keeps its remaining time until Hand back (T-094). It checks every `tick` and ends
+/// as soon as the worker's token is cancelled, which also happens when the worker finishes (the
+/// engine releases it). Just before it cancels, it stores the limit in whole minutes (at least
+/// 1) in `limit_hit`, so the engine records a max-runtime stop as a failure, not an owner cancel.
+fn stop_after(
+    cancel: crate::harness::cancel::CancelToken,
+    limit: Duration,
+    tick: Duration,
+    held: impl Fn() -> bool + Send + 'static,
+    limit_hit: Arc<AtomicU64>,
+) {
     std::thread::spawn(move || {
-        let deadline = std::time::Instant::now() + limit;
-        while std::time::Instant::now() < deadline {
+        let mut left = limit;
+        let mut last = std::time::Instant::now();
+        while !left.is_zero() {
             if cancel.is_cancelled() {
                 return;
             }
-            std::thread::sleep(Duration::from_secs(1));
+            std::thread::sleep(tick);
+            let now = std::time::Instant::now();
+            if !held() {
+                left = left.saturating_sub(now - last);
+            }
+            last = now;
         }
+        // A worker that ended in the last tick has its token cancelled already: no stop.
+        if cancel.is_cancelled() {
+            return;
+        }
+        limit_hit.store(limit.as_secs().div_ceil(60).max(1), Ordering::SeqCst);
         cancel.cancel();
     });
 }
@@ -374,7 +485,7 @@ impl RealLauncher {
     fn start(&self, ctx: WorkerContext) -> Result<RunningTask, String> {
         match plan_launch(&ctx.provider, ctx.harness.as_deref())? {
             LaunchPlan::ClaudeCli(backend) => {
-                let mode = self.claude_permission();
+                let mode = self.claude_permission(ctx.full_access);
                 let approval = match &self.approvals {
                     Some(a) if claude_cli::asks_owner(mode) => Some(a.open(
                         ApprovalSource::Job {
@@ -412,16 +523,36 @@ impl RealLauncher {
                     &agy_model(&ctx.model, ctx.effort.as_deref()),
                     ctx.worktree_path.clone(),
                     &ctx.prompt,
-                    self.permission(),
+                    self.permission(ctx.full_access),
                 );
                 let mut parser = antigravity::Parser::default();
                 process::start(cmd, Box::new(move |l| parser.line(l)), Limits::default())
                     .map_err(|e| format!("Couldn't start Antigravity: {e}."))
             }
+            LaunchPlan::CodexCli => {
+                let cmd = self.codex_command(&ctx)?;
+                let shim = cmd
+                    .program
+                    .extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("cmd"));
+                let mut parser = openai::CodexParser::with_model(ctx.model.trim());
+                process::start(cmd, Box::new(move |l| parser.line(l)), Limits::default())
+                    .map_err(|e| {
+                        if shim {
+                            // Rust won't pass some characters (`%`, line breaks) through
+                            // a .cmd shim, and Node.js wasn't found to run Codex directly.
+                            format!(
+                                "Couldn't start Codex through codex.cmd: {e}. Install Node.js on PATH or the native codex.exe so the hub can run Codex without the shim."
+                            )
+                        } else {
+                            format!("Couldn't start Codex: {e}.")
+                        }
+                    })
+            }
             LaunchPlan::ToolLoop(backend) => {
                 let model = self.raw_model(&ctx, backend)?;
                 let mut config = HarnessConfig::default();
-                if self.permission() == PermissionMode::FullAccess {
+                if self.permission(ctx.full_access) == PermissionMode::FullAccess {
                     // Opt-in: any program, not only the build/test allowlist. File tools
                     // stay confined to the worktree.
                     config.sandbox.allowlist = CommandAllowlist::unrestricted();
@@ -452,6 +583,7 @@ pub fn register_real_providers(
     for name in [
         "claudeCode",
         "antigravity",
+        "codex",
         "anthropicApi",
         "ollama",
         "freeLlmApi",
@@ -498,6 +630,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_worker_gets_what_is_left_of_the_job_budget() {
+        assert_eq!(remaining_budget(None, 1.0), None);
+        assert_eq!(remaining_budget(Some(0.0), 1.0), None);
+        assert_eq!(remaining_budget(Some(5.0), 0.0).as_deref(), Some("5.00"));
+        assert_eq!(remaining_budget(Some(5.0), 3.254).as_deref(), Some("1.75"));
+        assert_eq!(remaining_budget(Some(5.0), 7.0).as_deref(), Some("0.01"));
+        assert_eq!(
+            remaining_budget(Some(5.0), f64::NAN).as_deref(),
+            Some("0.01")
+        );
+    }
+
+    #[test]
     fn launch_plans_follow_provider_and_harness() {
         assert_eq!(
             plan_launch("claudeCode", Some("claudeCode")).unwrap(),
@@ -526,6 +671,10 @@ mod tests {
         assert_eq!(
             plan_launch("strata", Some("hubToolLoop")).unwrap(),
             LaunchPlan::ToolLoop(Backend::Strata)
+        );
+        assert_eq!(
+            plan_launch("codex", Some("native")).unwrap(),
+            LaunchPlan::CodexCli
         );
         assert!(plan_launch("openAi", None).is_err());
         assert!(plan_launch("nope", None).is_err());
@@ -614,5 +763,131 @@ mod tests {
             }
             _ => panic!("expected AgyCli backend"),
         }
+    }
+
+    #[test]
+    fn the_runtime_clock_stops_while_a_worker_is_held() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let cancel = crate::harness::cancel::CancelToken::new();
+        let held = Arc::new(AtomicBool::new(true));
+        let flag = Arc::clone(&held);
+        stop_after(
+            cancel.clone(),
+            Duration::from_millis(300),
+            Duration::from_millis(10),
+            move || flag.load(Ordering::SeqCst),
+            Arc::default(),
+        );
+        // Held for well past the 300 ms deadline: still alive.
+        std::thread::sleep(Duration::from_millis(900));
+        assert!(
+            !cancel.is_cancelled(),
+            "a held worker must not be cancelled"
+        );
+        // Handed back: the full 300 ms still apply, then the limit ends it.
+        held.store(false, Ordering::SeqCst);
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(!cancel.is_cancelled(), "the remaining time still applies");
+        let end = std::time::Instant::now() + Duration::from_secs(5);
+        while !cancel.is_cancelled() && std::time::Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(cancel.is_cancelled(), "after Hand back the limit applies");
+    }
+
+    #[test]
+    fn the_one_shot_flag_grants_full_access_without_changing_the_saved_mode() {
+        use PermissionMode::{AcceptEdits, Ask, FullAccess, Plan};
+        // Without the flag the saved setting decides, as before.
+        assert_eq!(effective_permission(AcceptEdits, false), AcceptEdits);
+        assert_eq!(effective_permission(Plan, false), AcceptEdits);
+        assert_eq!(effective_permission(Ask, false), AcceptEdits);
+        assert_eq!(effective_permission(FullAccess, false), FullAccess);
+        // With it, the run is full access whatever the saved mode says.
+        for saved in [AcceptEdits, Plan, Ask, FullAccess] {
+            assert_eq!(effective_permission(saved, true), FullAccess);
+            assert_eq!(claude_effective_permission(saved, true, true), FullAccess);
+        }
+        // Claude Code still asks in "Ask every time" when nothing was allowed.
+        assert_eq!(claude_effective_permission(Ask, false, true), Ask);
+        assert_eq!(claude_effective_permission(Ask, false, false), AcceptEdits);
+        assert_eq!(
+            claude_effective_permission(AcceptEdits, false, true),
+            AcceptEdits
+        );
+
+        // The launcher reads the saved mode live: AcceptEdits stays what `mode()` says while
+        // the one-shot run is full access.
+        let dir = tempfile::tempdir().unwrap();
+        let launcher = RealLauncher::new(
+            Roots::new(dir.path().to_path_buf()),
+            Arc::new(crate::providers::credentials::WindowsCredentialStore),
+            Arc::new(|| WorkerSettings {
+                permissions: AcceptEdits,
+                ..WorkerSettings::default()
+            }),
+            None,
+        );
+        assert_eq!(launcher.permission(false), AcceptEdits);
+        assert_eq!(launcher.permission(true), FullAccess);
+        assert_eq!(launcher.claude_permission(false), AcceptEdits);
+        assert_eq!(launcher.claude_permission(true), FullAccess);
+        assert_eq!((launcher.mode)().permissions, AcceptEdits);
+    }
+
+    #[test]
+    fn a_worker_that_is_never_held_is_cancelled_at_its_deadline() {
+        let cancel = crate::harness::cancel::CancelToken::new();
+        stop_after(
+            cancel.clone(),
+            Duration::from_millis(100),
+            Duration::from_millis(10),
+            || false,
+            Arc::default(),
+        );
+        let end = std::time::Instant::now() + Duration::from_secs(5);
+        while !cancel.is_cancelled() && std::time::Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(cancel.is_cancelled());
+    }
+
+    #[test]
+    fn the_max_runtime_stop_says_so_before_it_cancels() {
+        let cancel = crate::harness::cancel::CancelToken::new();
+        let hit = Arc::new(AtomicU64::new(0));
+        stop_after(
+            cancel.clone(),
+            Duration::from_millis(100),
+            Duration::from_millis(10),
+            || false,
+            Arc::clone(&hit),
+        );
+        let end = std::time::Instant::now() + Duration::from_secs(5);
+        while !cancel.is_cancelled() && std::time::Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(cancel.is_cancelled());
+        // The flag is set before the cancel, so whoever sees the cancel sees the limit.
+        assert_eq!(hit.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn a_worker_that_ends_first_is_not_recorded_as_a_max_runtime_stop() {
+        let cancel = crate::harness::cancel::CancelToken::new();
+        let hit = Arc::new(AtomicU64::new(0));
+        stop_after(
+            cancel.clone(),
+            Duration::from_millis(200),
+            Duration::from_millis(10),
+            || false,
+            Arc::clone(&hit),
+        );
+        // The engine releases the token when the worker ends.
+        cancel.cancel();
+        std::thread::sleep(Duration::from_millis(500));
+        assert_eq!(hit.load(Ordering::SeqCst), 0);
     }
 }

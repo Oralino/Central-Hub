@@ -10,8 +10,10 @@ pub mod chats;
 pub mod claude_web;
 pub mod extensions;
 pub mod files;
+pub mod github;
 pub mod harness;
 mod memory;
+pub mod notify;
 pub mod orchestrator;
 pub mod providers;
 pub mod ram;
@@ -25,6 +27,8 @@ pub mod workspace;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // A hub started by an agent chat (a dev app) must not pass that chat's session on to its CLIs (T-104).
+    providers::process::scrub_parent_session_env();
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         // Folder picker for new chats (T-011); only `open` is allowed in capabilities.
@@ -35,6 +39,19 @@ pub fn run() {
             use tauri::Manager;
             let roots = extensions::roots::Roots::from_env().ok_or("USERPROFILE is not set")?;
             let data_dir = app.path().app_data_dir()?;
+            usage::quota::load_claude_reading(&data_dir);
+            // Take a fresh Claude Code reading at launch so the chat box's usage chip is current
+            // without a visit to the Usage page; tell the window when it lands.
+            {
+                use tauri::Emitter;
+                let handle = app.handle().clone();
+                let home = roots.home.clone();
+                std::thread::spawn(move || {
+                    if usage::quota::refresh_claude_at_launch(&home) {
+                        let _ = handle.emit(usage::quota::CLAUDE_QUOTA_EVENT, ());
+                    }
+                });
+            }
             app.manage(chats::ChatsState::new(roots.clone(), &data_dir));
             // Read Claude Code's default tools once, so chats can add its task tools (T-048).
             if let Some(exe) = chats::runs::find_claude(&roots.home) {
@@ -60,14 +77,38 @@ pub fn run() {
             }
             // Hidden pages are suspended, then discarded, so they stop costing memory (T-079).
             browser::start_memory_rules(app.handle().clone());
+            // Windows toasts (T-090): shown only for what needs the owner, finished or failed
+            // jobs, while the hub window is not the focused one.
+            let notifier = std::sync::Arc::new(notify::Notifier::new(
+                std::sync::Arc::new(notify::WindowsToasts::new(app.handle().clone())),
+                {
+                    let handle = app.handle().clone();
+                    std::sync::Arc::new(move || {
+                        handle
+                            .state::<store::StoreState>()
+                            .get_settings()
+                            .notifications
+                    })
+                },
+                {
+                    let handle = app.handle().clone();
+                    std::sync::Arc::new(move || notify::window_focused(&handle))
+                },
+            ));
             // "Ask every time" approvals (T-065): requests go to the UI as events; the
-            // timeout is read from Settings for each request.
+            // timeout is read from Settings for each request. A build-job worker's request
+            // also blocks its task and job while it waits (T-090).
             let approvals = {
                 use tauri::Emitter;
                 let emitter = app.handle().clone();
                 let settings = app.handle().clone();
+                let broker_notifier = std::sync::Arc::clone(&notifier);
                 let broker = approvals::Broker::new(
                     std::sync::Arc::new(move |event| {
+                        if let Some(jobs) = emitter.try_state::<orchestrator::OrchestratorState>() {
+                            orchestrator::blocked::sync_with_approval(&jobs, &event);
+                        }
+                        broker_notifier.broker_event(&event);
                         let _ = match event {
                             approvals::BrokerEvent::Requested(request) => {
                                 emitter.emit("approval-requested", request)
@@ -120,6 +161,23 @@ pub fn run() {
                 },
                 Some(approvals),
             );
+            // The owner's routing rules are read live from the settings at each assign (T-093).
+            {
+                let handle = app.handle().clone();
+                jobs.set_routing_source(std::sync::Arc::new(move || {
+                    handle.state::<store::StoreState>().get_settings().routing
+                }));
+            }
+            // The saved worker permission mode, read when a worker run ends with refused steps.
+            {
+                let handle = app.handle().clone();
+                jobs.set_permission_source(std::sync::Arc::new(move || {
+                    handle
+                        .state::<store::StoreState>()
+                        .get_settings()
+                        .worker_permissions
+                }));
+            }
             // Every worker usage delta is recorded and checked against the owner's limits;
             // a limit that is reached stops the job.
             let handle = app.handle().clone();
@@ -140,15 +198,24 @@ pub fn run() {
                 usage::record_job_usage(
                     &handle.state::<usage::UsageState>(),
                     &limits,
-                    &usage::JobUsageReport {
-                        job_id: u.job_id,
-                        agent_id: u.agent_id,
-                        provider: u.provider,
-                        model: u.model,
-                        delta: u.delta,
-                    },
+                    u.job_id,
+                    u.agent_id,
+                    u.delta,
+                    u.job_api_cost_usd,
                 )
             }));
+            // A job turning blocked, finished or failed may deserve a toast (T-090).
+            let pr_notifier = std::sync::Arc::clone(&notifier);
+            jobs.set_status_hook(std::sync::Arc::new(move |job, status| {
+                notifier.job_status(job, status);
+            }));
+            // The pull request loop (T-091): push, open the PR, watch its checks, merge.
+            let github = github::setup(
+                app.handle(),
+                jobs.clone(),
+                std::sync::Arc::new(move |job, notice| pr_notifier.pr_notice(job, notice)),
+            );
+            app.manage(github);
             app.manage(jobs);
             app.manage(updater::UpdaterState::new(
                 app.package_info().version.to_string(),
@@ -170,6 +237,7 @@ pub fn run() {
             artifacts::artifact_commit,
             artifacts::artifact_commit_diff,
             artifacts::artifact_download,
+            artifacts::artifact_download_bytes,
             artifacts::artifact_open_external,
             artifacts::repo::artifact_repo_url,
             artifacts::repo::artifact_open_repo,
@@ -197,6 +265,12 @@ pub fn run() {
             browser::browser_dev_drain,
             browser::browser_dev_cmd,
             browser::browser_agent_pause,
+            artifacts::data::artifact_sqlite_schema,
+            artifacts::data::artifact_sqlite_query,
+            artifacts::data::artifact_read_workbook,
+            artifacts::slides::artifact_read_deck,
+            artifacts::slides::artifact_pptx_media,
+            artifacts::slides::artifact_read_bytes,
             claude_web::claude_web_open,
             claude_web::claude_web_bounds,
             claude_web::claude_web_go,
@@ -254,6 +328,7 @@ pub fn run() {
             chats::model_options::ollama_apply_keep_alive,
             chats::runs::get_chat_handoff,
             chats::runs::get_chat_context,
+            chats::stats::get_chat_stats,
             chats::runs::refresh_chat_handoff,
             chats::runs::switch_chat_model,
             ram::ram_overview,
@@ -269,7 +344,34 @@ pub fn run() {
             orchestrator::get_job,
             orchestrator::list_jobs,
             orchestrator::cancel_job,
+            orchestrator::retry_blocked_task,
+            orchestrator::dismiss_blocked_task,
             orchestrator::cancel_agent,
+            orchestrator::job_take_over,
+            orchestrator::job_hand_back,
+            orchestrator::routing::routing_preview,
+            orchestrator::review::get_review_state,
+            orchestrator::review::set_review_config,
+            orchestrator::review::start_review,
+            orchestrator::review::stop_review,
+            orchestrator::review::add_review_comment,
+            orchestrator::review::dismiss_review_comment,
+            orchestrator::review::override_review_verdict,
+            orchestrator::review::start_qa,
+            orchestrator::review::skip_review,
+            orchestrator::review::skip_qa,
+            orchestrator::review::send_qa_failure_to_worker,
+            orchestrator::review::complete_job_after_review,
+            github::get_github_account,
+            github::set_github_account,
+            github::build_pr_draft,
+            github::create_pr,
+            github::refresh_pr_checks,
+            github::pr_check_log,
+            github::send_ci_failure_to_worker,
+            github::send_diff_comments_to_worker,
+            github::merge_pr,
+            github::job_diff,
             usage::get_usage_summary,
             usage::get_usage_series,
             usage::get_provider_quotas,
@@ -293,6 +395,7 @@ pub fn run() {
             updater::install_update,
             approvals::list_approvals,
             approvals::answer_approval,
+            notify::needs_you_list,
         ])
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {

@@ -65,6 +65,7 @@ const MOOD: Record<Status, Mood> = {
   idle: "sleep",
   queued: "sleep",
   failed: "wait",
+  blocked: "wait",
 };
 
 /** Which creature stands for an agent: Claude Code by model tier, Antigravity the star, Ollama the llama. */

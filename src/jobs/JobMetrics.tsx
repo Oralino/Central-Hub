@@ -1,7 +1,7 @@
 // The four headline cards above a job: tasks, tokens, API cost against its limit, agents.
 import { Button, StatCard } from "../ui";
-import { formatTokens, formatUsd, normalizeUsage, type Job } from "./api";
-import type { TaskBuckets } from "./display";
+import { formatTokens, formatUsd, jobCostUsd, normalizeUsage, type Job } from "./api";
+import { gateBlock, type TaskBuckets } from "./display";
 
 export interface JobLimitConfig {
   costLimitUsd?: number | null;
@@ -19,7 +19,7 @@ export function JobMetrics({
   limits?: JobLimitConfig;
   onOpenSettings?: () => void;
 }) {
-  const usage = normalizeUsage(job.totalUsage);
+  const usage = { ...normalizeUsage(job.totalUsage), apiCostUsd: jobCostUsd(job) };
   const total = job.tasks.length;
   const activeAgents = job.agents.filter((a) => a.status === "running").length;
   const limit = jobLimit(usage, limits);
@@ -33,6 +33,7 @@ export function JobMetrics({
         sub={
           <>
             {buckets.running.length} running · {buckets.review.length} review · {buckets.queued.length} queued
+            {buckets.blocked.length > 0 && <span className="text-warning"> · {buckets.blocked.length} blocked</span>}
             {buckets.failed.length > 0 && <span className="text-danger"> · {buckets.failed.length} failed</span>}
           </>
         }
@@ -68,7 +69,15 @@ export function JobMetrics({
         label="Agents"
         value={`${activeAgents} / ${job.agents.length}`}
         bar={{ pct: job.agents.length > 0 ? (activeAgents / job.agents.length) * 100 : 0, tone: "accent" }}
-        sub={limit ? `${job.agents.length - activeAgents} not running` : "Stops at provider quota or 30m idle"}
+        // While a review or QA prompt waits there is no countdown to claim: only the owner moves the job.
+        // The "30m idle" text is a hint only; the backend does not enforce an idle limit.
+        sub={
+          gateBlock(job)
+            ? "Waiting for you"
+            : limit
+              ? `${job.agents.length - activeAgents} not running`
+              : "Stops at provider quota or 30m idle"
+        }
       />
     </section>
   );

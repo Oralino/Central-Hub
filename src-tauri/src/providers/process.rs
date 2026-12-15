@@ -273,6 +273,9 @@ fn start_inner(
         let watch = run_watch;
         let ctl = run_control;
         let mut ended = false;
+        // The last reply ended with `Done` (not a failure or a stop), so the CLI may still
+        // start its own next turn (T-100).
+        let mut reply_done = false;
         let mut had_tasks = false;
         if let Some(out) = stdout {
             let mut reader = BufReader::new(out);
@@ -300,6 +303,13 @@ fn start_inner(
                         }]
                     });
                 for event in events {
+                    if ended && ctl.is_some() && reply_done && starts_turn(&event) {
+                        // The CLI's own next turn after the reply (T-100): a background
+                        // subagent or command ended and the agent answers its result. It is a
+                        // reply like the first: forwarded, and the grace timer waits for its end.
+                        ended = false;
+                        *watch.finished_at.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                    }
                     if ended
                         && !matches!(
                             event,
@@ -309,7 +319,7 @@ fn start_inner(
                                 | ProviderEvent::ContextUsage { .. }
                         )
                     {
-                        continue; // after the reply, an interactive run only reports its tasks,
+                        continue; // between turns, an interactive run only reports its tasks,
                         // its connectors and the context usage it was asked for
                     }
                     if let (Some(ctl), ProviderEvent::ContextUsage { .. }) = (&ctl, &event) {
@@ -334,6 +344,7 @@ fn start_inner(
                     }
                     if terminal {
                         ended = true;
+                        reply_done = done;
                         *watch.finished_at.lock().unwrap_or_else(|e| e.into_inner()) =
                             Some(Instant::now());
                         if let Some(ctl) = &ctl {
@@ -409,6 +420,17 @@ fn start_inner(
     Ok(task.with_job(held))
 }
 
+/// An event that only a turn of the agent sends: what it thinks, writes or runs. After the
+/// reply of an interactive run, one of these means the CLI started its own next turn (T-100).
+fn starts_turn(event: &ProviderEvent) -> bool {
+    matches!(
+        event,
+        ProviderEvent::TextDelta { .. }
+            | ProviderEvent::ThinkingDelta { .. }
+            | ProviderEvent::ToolUse { .. }
+    )
+}
+
 struct Watch {
     cancelled: AtomicBool,
     timed_out: AtomicBool,
@@ -471,10 +493,12 @@ fn spawn_watchdog(watch: Arc<Watch>, job: Arc<Job>, control: Option<Arc<Control>
                 job.terminate();
                 return;
             }
-            if watch
-                .hold
-                .as_ref()
-                .is_some_and(|h| h.load(Ordering::SeqCst) > 0)
+            // A run the owner holds (T-094) prints nothing because it cannot run, not because it is stuck.
+            if job.is_suspended()
+                || watch
+                    .hold
+                    .as_ref()
+                    .is_some_and(|h| h.load(Ordering::SeqCst) > 0)
             {
                 // Waiting on the owner counts as activity: the idle clock starts again after.
                 *watch.last_output.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
@@ -736,6 +760,44 @@ fn exit_message(program: &str, status: Option<ExitStatus>, stderr: &[u8]) -> Str
     }
 }
 
+/// Variables a Claude Code session sets for the programs it starts: its id, the socket and token
+/// it uses to talk to them, and the "this is a child session" flags. A hub started from inside such
+/// a session (a dev app that an agent launched) inherits them, and every CLI the hub then starts
+/// would claim to be a child of that session. The hub's CLIs are never children of another session,
+/// so they are dropped from every spawn (T-104).
+pub const PARENT_SESSION_ENV: &[&str] = &[
+    "CLAUDECODE",
+    "CLAUDE_CODE_ENTRYPOINT",
+    "CLAUDE_CODE_SESSION_ID",
+    "CLAUDE_CODE_MESSAGING_SOCKET",
+    "CLAUDE_CODE_MESSAGING_TOKEN",
+    "CLAUDE_CODE_CHILD_SESSION",
+    "CLAUDE_CODE_CHILD_NOTES_DIR",
+    "CLAUDE_CODE_SESSION_ATTENDED",
+    "CLAUDE_CODE_AUTO_MODE_SERVER",
+    "CLAUDE_PID",
+];
+
+/// Removes `PARENT_SESSION_ENV` from the hub's own environment, so nothing the hub starts (an agent
+/// CLI, `gh`, git, an extension's CLI, a QA command) inherits another session's variables. Called
+/// first thing in `run()`, before any thread exists, which is what makes `remove_var` sound (T-104).
+pub fn scrub_parent_session_env() {
+    for key in PARENT_SESSION_ENV {
+        // SAFETY: called from the start of `run()`, before the hub creates any thread, so nothing
+        // else can be reading or writing the process environment.
+        unsafe { std::env::remove_var(key) };
+    }
+}
+
+/// Removes `PARENT_SESSION_ENV` from a command's environment. Called by `spawn_in_job` before the
+/// command's own `env_remove` and `env`, so a provider can still set one of them on purpose. The startup
+/// scrub already empties these for the hub; this keeps an agent CLI clean if something sets one later.
+fn drop_parent_session_env(command: &mut Command) {
+    for key in PARENT_SESSION_ENV {
+        command.env_remove(key);
+    }
+}
+
 /// Spawns suspended with no console window, puts the process in a new kill-on-close job,
 /// then resumes it, so no grandchild can start outside the job.
 fn spawn_in_job(cmd: &CliCommand) -> io::Result<(Job, Child)> {
@@ -747,6 +809,7 @@ fn spawn_in_job(cmd: &CliCommand) -> io::Result<(Job, Child)> {
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    drop_parent_session_env(&mut command);
     for key in &cmd.env_remove {
         command.env_remove(key);
     }
@@ -783,6 +846,7 @@ mod win {
     use std::io;
     use std::os::windows::io::AsRawHandle;
     use std::process::Child;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{
@@ -795,13 +859,14 @@ mod win {
         SetInformationJobObject, TerminateJobObject,
     };
     use windows_sys::Win32::System::Threading::{
-        OpenProcess, OpenThread, PROCESS_SET_QUOTA, PROCESS_TERMINATE, ResumeThread,
+        OpenProcess, OpenThread, PROCESS_SET_QUOTA, PROCESS_TERMINATE, ResumeThread, SuspendThread,
         THREAD_SUSPEND_RESUME,
     };
 
     /// A Windows Job Object with kill-on-close: closing the last handle kills every
-    /// process in it, including when the hub itself dies.
-    pub struct Job(HANDLE);
+    /// process in it, including when the hub itself dies. The flag says the owner holds it
+    /// (`suspend`, T-094).
+    pub struct Job(HANDLE, AtomicBool);
 
     // The handle is a kernel object id; the Win32 calls used on it are thread-safe.
     unsafe impl Send for Job {}
@@ -814,7 +879,7 @@ mod win {
             if handle.is_null() {
                 return Err(io::Error::last_os_error());
             }
-            let job = Job(handle);
+            let job = Job(handle, AtomicBool::new(false));
             // SAFETY: a zeroed limit struct is valid; only the kill-on-close flag is set.
             let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
             info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
@@ -868,6 +933,39 @@ mod win {
             unsafe { TerminateJobObject(self.0, 1) };
         }
 
+        /// Holds every process in the job: all their threads stop until `resume_all`. The run
+        /// stays alive, and `terminate` still ends it. Does nothing when already held (T-094).
+        pub fn suspend(&self) -> io::Result<()> {
+            if self.1.swap(true, Ordering::SeqCst) {
+                return Ok(());
+            }
+            // SAFETY: the handle is a valid thread handle for the call.
+            let done = for_threads(&self.pids(), |t| unsafe {
+                SuspendThread(t);
+            });
+            if let Err(e) = done {
+                self.1.store(false, Ordering::SeqCst);
+                return Err(e);
+            }
+            Ok(())
+        }
+
+        /// Lets a held job run again. Does nothing when it is not held (T-094).
+        pub fn resume_all(&self) -> io::Result<()> {
+            if !self.1.swap(false, Ordering::SeqCst) {
+                return Ok(());
+            }
+            // SAFETY: the handle is a valid thread handle for the call.
+            for_threads(&self.pids(), |t| unsafe {
+                ResumeThread(t);
+            })
+        }
+
+        /// True while `suspend` holds the job.
+        pub fn is_suspended(&self) -> bool {
+            self.1.load(Ordering::SeqCst)
+        }
+
         /// The ids of the processes in the job now (T-063: their RAM). Read-only; empty when
         /// the list can't be read.
         pub fn pids(&self) -> Vec<u32> {
@@ -911,6 +1009,36 @@ mod win {
             // SAFETY: closed exactly once; kill-on-close ends anything still running.
             unsafe { CloseHandle(self.0) };
         }
+    }
+
+    /// Runs `op` on an open handle of every thread that belongs to one of `pids`.
+    fn for_threads(pids: &[u32], op: impl Fn(HANDLE)) -> io::Result<()> {
+        // SAFETY: plain snapshot call; the handle is closed below.
+        let snap = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) };
+        if snap == INVALID_HANDLE_VALUE {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: a zeroed THREADENTRY32 with dwSize set is what Thread32First expects.
+        let mut entry: THREADENTRY32 = unsafe { std::mem::zeroed() };
+        entry.dwSize = size_of::<THREADENTRY32>() as u32;
+        // SAFETY: `snap` is a valid snapshot and `entry` is initialised as required.
+        let mut more = unsafe { Thread32First(snap, &mut entry) } != 0;
+        while more {
+            if pids.contains(&entry.th32OwnerProcessID) {
+                // SAFETY: OpenThread returns null on failure, checked before use.
+                let thread = unsafe { OpenThread(THREAD_SUSPEND_RESUME, 0, entry.th32ThreadID) };
+                if !thread.is_null() {
+                    op(thread);
+                    // SAFETY: valid thread handle, closed once.
+                    unsafe { CloseHandle(thread) };
+                }
+            }
+            // SAFETY: same snapshot and entry as above.
+            more = unsafe { Thread32Next(snap, &mut entry) } != 0;
+        }
+        // SAFETY: closed exactly once.
+        unsafe { CloseHandle(snap) };
+        Ok(())
     }
 
     /// Resumes the threads of a process started with CREATE_SUSPENDED. `std` doesn't
@@ -963,10 +1091,23 @@ mod other {
     use std::io;
     use std::process::Child;
 
-    pub struct Job;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    pub struct Job(AtomicBool);
     impl Job {
         pub fn new() -> io::Result<Self> {
-            Ok(Job)
+            Ok(Job(AtomicBool::new(false)))
+        }
+        pub fn suspend(&self) -> io::Result<()> {
+            self.0.store(true, Ordering::SeqCst);
+            Ok(())
+        }
+        pub fn resume_all(&self) -> io::Result<()> {
+            self.0.store(false, Ordering::SeqCst);
+            Ok(())
+        }
+        pub fn is_suspended(&self) -> bool {
+            self.0.load(Ordering::SeqCst)
         }
         pub fn assign(&self, _child: &Child) -> io::Result<()> {
             Ok(())
@@ -984,6 +1125,28 @@ mod other {
 #[cfg(all(test, windows))]
 mod tests {
     use super::*;
+
+    /// T-104: a hub started inside a Claude Code session must not pass that session on to its CLIs.
+    #[test]
+    fn spawns_drop_the_parent_session_variables() {
+        let mut command = Command::new("cli");
+        command.env("KEEP_ME", "1");
+        drop_parent_session_env(&mut command);
+        let envs: std::collections::HashMap<_, _> = command
+            .get_envs()
+            .map(|(k, v)| {
+                (
+                    k.to_string_lossy().into_owned(),
+                    v.map(|v| v.to_string_lossy().into_owned()),
+                )
+            })
+            .collect();
+        for key in PARENT_SESSION_ENV {
+            assert_eq!(envs.get(*key), Some(&None), "{key} must be removed");
+        }
+        assert_eq!(envs.get("KEEP_ME"), Some(&Some("1".to_string())));
+        assert!(PARENT_SESSION_ENV.contains(&"CLAUDE_CODE_MESSAGING_SOCKET"));
+    }
 
     #[cfg(windows)]
     #[test]
@@ -1124,6 +1287,62 @@ mod tests {
     }
 
     #[test]
+    fn a_suspended_job_stops_running_until_it_is_resumed() {
+        // ping prints a line a second; the lines counted stop while the job is held.
+        let p = ping();
+        let (job, mut child) = spawn_in_job(&cmd(&[&p, "-n", "30", "127.0.0.1"])).unwrap();
+        let out = child.stdout.take().unwrap();
+        let lines = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = Arc::clone(&lines);
+        thread::spawn(move || {
+            for line in BufReader::new(out).lines() {
+                if line.is_err() {
+                    break;
+                }
+                counter.fetch_add(1, Ordering::SeqCst);
+            }
+        });
+        let count = || lines.load(Ordering::SeqCst);
+        let wait_for = |what: &str, ok: &dyn Fn() -> bool| {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while !ok() {
+                assert!(Instant::now() < deadline, "timed out waiting for {what}");
+                thread::sleep(Duration::from_millis(50));
+            }
+        };
+        wait_for("the first lines", &|| count() >= 2);
+
+        job.suspend().unwrap();
+        assert!(job.is_suspended());
+        job.suspend().unwrap(); // holding twice changes nothing
+        thread::sleep(Duration::from_millis(400)); // a line already on its way may still land
+        let held_at = count();
+        thread::sleep(Duration::from_millis(2500));
+        assert_eq!(count(), held_at, "the job printed while it was held");
+
+        job.resume_all().unwrap();
+        assert!(!job.is_suspended());
+        job.resume_all().unwrap(); // letting go twice changes nothing
+        wait_for("output after resuming", &|| count() > held_at);
+
+        job.terminate();
+        let _ = child.wait();
+    }
+
+    #[test]
+    fn a_held_job_can_still_be_terminated() {
+        let p = ping();
+        let (job, mut child) = spawn_in_job(&cmd(&[&p, "-n", "30", "127.0.0.1"])).unwrap();
+        job.suspend().unwrap();
+        job.terminate();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while child.try_wait().unwrap().is_none() {
+            assert!(Instant::now() < deadline, "the held process survived");
+            thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    #[test]
     fn stdin_reaches_the_process() {
         let task = start(
             CliCommand {
@@ -1230,7 +1449,9 @@ mod tests {
 
     /// Modes: "tasks" lists one task, replies, then waits; a line containing `stop_task`
     /// clears the list. "plain" replies and nothing else. "late" lists a task, replies, then
-    /// clears the list at once. The script exits when its stdin closes.
+    /// clears the list at once. "followup" lists a task, replies, then a moment later clears
+    /// the list and answers in a turn of its own, as the CLI does when a background subagent
+    /// ends (T-100). The script exits when its stdin closes.
     const FAKE_CLI: &str = r#"
 const mode = process.argv[2];
 const out = (o) => process.stdout.write(JSON.stringify(o) + "\n");
@@ -1247,6 +1468,12 @@ process.stdin.on("data", (d) => {
       if (mode !== "plain") tasks([{ task_id: "t1", task_type: "local_bash", description: "sleep" }]);
       out({ type: "result", subtype: "success" });
       if (mode === "late") tasks([]);
+      if (mode === "followup")
+        setTimeout(() => {
+          tasks([]);
+          out({ type: "text", text: "follow" });
+          out({ type: "result", subtype: "success" });
+        }, 300);
     } else if (line.includes("stop_task")) {
       tasks([]);
     }
@@ -1289,6 +1516,10 @@ process.stdin.on("data", (d) => {
                     })
                     .collect();
                 vec![ProviderEvent::BackgroundTasks { tasks }]
+            } else if v["type"] == "text" {
+                vec![ProviderEvent::TextDelta {
+                    text: v["text"].as_str().unwrap_or_default().into(),
+                }]
             } else if v["type"] == "result" {
                 vec![ProviderEvent::Done {
                     response: "ok".into(),
@@ -1432,6 +1663,39 @@ process.stdin.on("data", (d) => {
             Err(mpsc::RecvTimeoutError::Disconnected)
         ));
         assert!(!control.is_open());
+        let _ = std::fs::remove_file(script);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_clis_own_next_turn_after_a_task_ends_is_forwarded() {
+        let (cmd, script) = fake_cli("followup", "followup");
+        let task = start_interactive(cmd, fake_parser(), fast()).unwrap();
+        assert_eq!(recv(&task).unwrap(), one_task());
+        assert_eq!(recv(&task).unwrap(), done());
+        // The subagent ended and the agent answers it: that turn reaches the chat with its end.
+        assert_eq!(recv(&task).unwrap(), no_tasks());
+        assert_eq!(
+            recv(&task).unwrap(),
+            ProviderEvent::TextDelta {
+                text: "follow".into()
+            }
+        );
+        assert_eq!(recv(&task).unwrap(), done());
+        assert!(matches!(
+            task.events.recv_timeout(Duration::from_secs(10)),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        ));
+        let _ = std::fs::remove_file(script);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_one_shot_run_drops_a_turn_after_its_reply() {
+        let (cmd, script) = fake_cli("oneshot-followup", "followup");
+        let task = start(cmd, fake_parser(), fast()).unwrap();
+        let events = collect(&task, Duration::from_secs(10));
+        assert_eq!(events, vec![one_task(), done()]);
         let _ = std::fs::remove_file(script);
     }
 

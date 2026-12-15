@@ -121,7 +121,9 @@ const BAR_STYLE: Record<Exclude<TaskStatus, "queued">, string> = {
   done: "border-transparent bg-text-muted text-bg",
   running: "border-transparent bg-accent bg-hatched text-on-primary",
   review: "border-warning bg-warning-tint text-warning",
+  blocked: "border-warning bg-warning-tint text-warning",
   failed: "border-danger bg-danger-tint text-danger",
+  cancelled: "border-danger bg-danger-tint text-danger",
 };
 
 function TaskBar({ task, leftPct, widthPct }: { task: Task; leftPct: number; widthPct: number }) {
@@ -148,6 +150,7 @@ function Legend() {
     { label: "done", swatch: "bg-text-muted" },
     { label: "running", swatch: "bg-accent bg-hatched" },
     { label: "review", swatch: "border border-warning" },
+    { label: "blocked", swatch: "border border-dashed border-warning" },
     { label: "failed", swatch: "border border-danger" },
   ];
   return (
@@ -171,7 +174,8 @@ function barsFor(
     .filter((task) => task.assigneeId === agent.id && task.status !== "queued")
     .map((task) => {
       const from = Math.max(startMs, toTimestampMs(task.createdAt) || startMs);
-      const to = task.status === "running" ? nowMs : Math.max(from, toTimestampMs(task.updatedAt));
+      const to =
+        task.status === "running" || task.status === "blocked" ? nowMs : Math.max(from, toTimestampMs(task.updatedAt));
       const leftPct = pct(from);
       return { task, leftPct, widthPct: Math.max(MIN_BAR_PCT, Math.min(100 - leftPct, pct(to) - leftPct)) };
     });

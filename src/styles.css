@@ -242,6 +242,8 @@
   --duration-fast: 120ms;
   --duration-base: 200ms;
   --duration-chart: 300ms;
+  --ease-exit: cubic-bezier(0.55, 0, 0.75, 0.2);
+  --ease-spring: cubic-bezier(0.34, 1.45, 0.6, 1);
 }
 
 /* Tailwind v4 utilities: bg-surface-card, text-text-muted, border-line, rounded-lg, shadow-overlay, font-mono ... */
@@ -413,6 +415,22 @@ html[data-bg-panel] [data-area="panel"] .bg-surface-card {
   }
 }
 
+/* Details drawer of the Extensions screen (T-103): slides in once from the right. */
+@keyframes drawer-in {
+  from {
+    transform: translateX(24px);
+    opacity: 0;
+  }
+}
+.drawer-in {
+  animation: drawer-in 180ms var(--ease-spring, ease-out);
+}
+@media (prefers-reduced-motion: reduce) {
+  .drawer-in {
+    animation: none;
+  }
+}
+
 /* Diagonal stripes over a chart mark: work still running (Jobs timeline). */
 @utility bg-hatched {
   background-image: repeating-linear-gradient(
@@ -420,6 +438,127 @@ html[data-bg-panel] [data-area="panel"] .bg-surface-card {
     transparent 0 5px,
     color-mix(in srgb, var(--bg) 35%, transparent) 5px 9px
   );
+}
+
+/* Document artifact (T-069): Word files arrive as sanitised HTML, so they get the page's
+   typography here instead of utility classes. */
+.doc-html :is(h1, h2, h3, h4) {
+  margin: 1.6em 0 0.6em;
+  font-family: var(--font-sans);
+  font-weight: 600;
+  color: var(--text);
+  line-height: 1.3;
+}
+.doc-html h1 {
+  font-size: 26px;
+}
+.doc-html h2 {
+  font-size: 21px;
+}
+.doc-html h3 {
+  font-size: 17px;
+}
+.doc-html :is(h1, h2, h3, h4):first-child {
+  margin-top: 0;
+}
+.doc-html p {
+  margin: 0.75em 0;
+}
+.doc-html :is(ul, ol) {
+  margin: 0.75em 0;
+  padding-left: 1.5em;
+}
+.doc-html ul {
+  list-style: disc;
+}
+.doc-html ol {
+  list-style: decimal;
+}
+.doc-html table {
+  margin: 1em 0;
+  border-collapse: collapse;
+  font-family: var(--font-sans);
+  font-size: 13px;
+}
+.doc-html :is(td, th) {
+  border: 1px solid var(--line);
+  padding: 6px 10px;
+  vertical-align: top;
+}
+.doc-html :is(td, th) p {
+  margin: 0;
+}
+.doc-html strong {
+  color: var(--text);
+}
+
+/* PDF artifact (T-069): pdf.js text layer, invisible but selectable, with search hits. */
+.pdf-text {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  line-height: 1;
+  text-align: initial;
+  transform-origin: 0 0;
+  --min-font-size: 1;
+  --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
+  --min-font-size-inv: calc(1 / var(--min-font-size));
+}
+.pdf-text :is(span, br) {
+  position: absolute;
+  color: transparent;
+  white-space: pre;
+  cursor: text;
+  transform-origin: 0% 0%;
+}
+.pdf-text > :not(.markedContent),
+.pdf-text .markedContent span:not(.markedContent) {
+  --font-height: 0;
+  --scale-x: 1;
+  --rotate: 0deg;
+  font-size: calc(var(--text-scale-factor) * var(--font-height));
+  transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));
+}
+.pdf-text .markedContent {
+  display: contents;
+}
+.pdf-text ::selection {
+  background: var(--accent-tint);
+}
+.pdf-text .pdf-hit {
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--warning) 40%, transparent);
+}
+.pdf-text .pdf-hit.current {
+  background: color-mix(in srgb, var(--accent) 50%, transparent);
+}
+
+/* Paper for PDF pages and slides (T-069): what the file draws assumes a white page, so it
+   stays white in every theme. */
+.artifact-paper {
+  background: white;
+  box-shadow:
+    0 0 0 1px var(--line),
+    var(--shadow-overlay);
+}
+
+/* Transparency checker behind images (T-070), in the theme's greys. */
+.bg-checker {
+  background-color: var(--surface-sunk);
+  background-image: conic-gradient(
+    var(--surface-raised) 25%,
+    transparent 0 50%,
+    var(--surface-raised) 0 75%,
+    transparent 0
+  );
+  background-size: 16px 16px;
+}
+
+/* Dotted canvas for design screens (T-070). */
+.bg-dots {
+  background-color: var(--bg);
+  background-image: radial-gradient(var(--line-strong) 1px, transparent 1px);
+  background-size: 20px 20px;
 }
 
 /* Mascots (T-081): twelve-frame pixel sprites played with steps(); the avatar is a round,
@@ -606,4 +745,75 @@ html.hub-file-drag iframe {
 }
 [data-stepped="1"] .fit-name {
   max-width: var(--fit-floor);
+}
+
+/* Changed-files bar behind the message box (T-097, motion S3 of chat-tray-motion.html). The bar and
+ * its lip each live in a clip window whose bottom edge sits --tuck below the message box's top edge,
+ * so when they slide down they are cut there and read as going behind the opaque box. Only
+ * transform moves: no fades, no height animation, and the box never moves. */
+.hub-dock-tray {
+  --tuck: 12px;
+}
+.hub-dock-clip {
+  position: absolute;
+  bottom: calc(100% - var(--tuck));
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 1;
+}
+.hub-dock-clip > * {
+  pointer-events: auto;
+}
+.hub-dock-clip--bar {
+  left: 10px;
+  right: 10px;
+  height: 340px;
+}
+.hub-dock-clip--lip {
+  right: 18px;
+  width: 280px;
+  height: 60px;
+}
+.hub-bar {
+  position: absolute;
+  inset: auto 0 0 0;
+  padding-bottom: var(--tuck);
+  will-change: transform;
+  transform: translateY(0);
+  transition: transform 0.55s var(--ease-spring) 0.12s;
+}
+.hub-lip {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  height: calc(22px + var(--tuck));
+  padding: 0 12px var(--tuck);
+  border-radius: 9px 9px 0 0;
+  border-bottom-width: 0;
+  will-change: transform;
+  transform: translateY(100%);
+  transition: transform 0.16s var(--ease-exit);
+}
+.hub-dock-tray[data-tray="hidden"] .hub-bar {
+  transform: translateY(100%);
+  transition: transform 0.36s var(--ease-exit);
+}
+.hub-dock-tray[data-tray="hidden"] .hub-lip {
+  transform: translateY(0);
+  /* Starts once the bar (0.36s) is fully behind the box. */
+  transition: transform 0.45s var(--ease-spring) 0.38s;
+}
+/* Just mounted: both wait behind the box, with no transition, for their first move. */
+.hub-dock-tray[data-tray="away"] .hub-bar,
+.hub-dock-tray[data-tray="away"] .hub-lip {
+  transform: translateY(100%);
+  transition: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .hub-bar,
+  .hub-lip,
+  .hub-dock-tray[data-tray="hidden"] .hub-bar,
+  .hub-dock-tray[data-tray="hidden"] .hub-lip {
+    transition: none;
+  }
 }

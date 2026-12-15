@@ -391,6 +391,44 @@ function startSubagents(runId: string) {
   });
 }
 
+/** A prompt with "follow-up" moves its subagent to the background: the reply ends while it works,
+ * and when it ends the CLI starts its own next turn to report the result (T-100). */
+function startFollowUp(runId: string, afterMs: number, state: { messages: Message[]; modelLabel: string }) {
+  const sub: Subagent = {
+    id: "sa-bg",
+    agentType: "general-purpose",
+    description: "Audit the webhook handlers",
+    status: "running",
+    startedMs: Date.now(),
+    activity: "Read src/api/handlers.rs",
+    background: true,
+  };
+  const task: BackgroundTask = {
+    id: "bg-sa",
+    kind: "local_agent",
+    description: sub.description,
+    status: "running",
+    startedMs: sub.startedMs,
+    outputFile: null,
+  };
+  const text = "The audit is back: two handlers skip the signature check. I fixed both and added tests.";
+  const at = (ms: number, ev: ProviderEvent) => setTimeout(() => emit(runId, ev), ms);
+  at(250, { kind: "subagent", ...sub });
+  at(260, { kind: "background_tasks", tasks: [task] });
+  const end = afterMs + 2500;
+  at(end, { kind: "subagent", ...sub, status: "done", activity: "" });
+  at(end + 10, { kind: "background_tasks", tasks: [] });
+  at(end + 200, { kind: "tool_use", tool: "Edit", detail: "src\\api\\handlers.rs" });
+  text.split(" ").forEach((w, i) => at(end + 400 + i * 120, { kind: "text_delta", text: w + " " }));
+  setTimeout(
+    () => {
+      state.messages.push({ role: "assistant", text, modelLabel: state.modelLabel });
+      emit(runId, { kind: "done", response: text });
+    },
+    end + 400 + text.split(" ").length * 120 + 200,
+  );
+}
+
 /** The parts a mock Claude Code chat reports for its window (T-074). */
 const MOCK_CONTEXT_PARTS = [
   { name: "System prompt", tokens: 3_500 },
@@ -442,11 +480,26 @@ export const sendChatMessage = (tool: ChatTool, id: string, prompt: string, mode
     // A prompt with "background" leaves a command and a subagent running (T-055).
     ...(prompt.toLowerCase().includes("background") ? [backgroundScript(runId)] : []),
     { kind: "usage", input_tokens: 1200, output_tokens: 340, cache_read_tokens: 9000 },
-    prompt.toLowerCase().includes("quota fail")
-      ? { kind: "failed", error: "Claude Code usage limit reached (429): 5-hour limit exceeded" }
-      : prompt.includes("fail")
-        ? { kind: "failed", error: "Claude Code stopped (exit code 1): No conversation found" }
-        : { kind: "done", response: "" },
+    // A prompt with "cost limit" shows the chat's API cost limit stopping a reply (T-073).
+    ...(prompt.toLowerCase().includes("cost limit")
+      ? [
+          {
+            kind: "notice",
+            text: "Approaching API cost limit ($4.12 of $5.00, 82%). This chat stops at the limit set in Settings > Job limits.",
+          } as ProviderEvent,
+          {
+            kind: "notice",
+            text: "Stopped: API cost limit reached ($5.02 of $5.00). Raise the limit in Settings > Job limits to continue this chat.",
+          } as ProviderEvent,
+        ]
+      : []),
+    prompt.toLowerCase().includes("cost limit")
+      ? { kind: "cancelled" }
+      : prompt.toLowerCase().includes("quota fail")
+        ? { kind: "failed", error: "Claude Code usage limit reached (429): 5-hour limit exceeded" }
+        : prompt.includes("fail")
+          ? { kind: "failed", error: "Claude Code stopped (exit code 1): No conversation found" }
+          : { kind: "done", response: "" },
   ];
   // Claude Code reports what fills the window right after a reply (T-074).
   if (tool === "claudeCode" && script[script.length - 1].kind === "done")
@@ -477,7 +530,8 @@ export const sendChatMessage = (tool: ChatTool, id: string, prompt: string, mode
     steps.forEach((ev, i) => script.splice(1 + i * (gap + 1), 0, ev));
   }
   devRunningReplies.set(runId, { chatId: id, tool });
-  if (prompt.toLowerCase().includes("subagent")) startSubagents(runId);
+  if (prompt.toLowerCase().includes("follow-up")) startFollowUp(runId, 300 + script.length * 180, state);
+  else if (prompt.toLowerCase().includes("subagent")) startSubagents(runId);
   timers.set(
     runId,
     script.map((ev, i) =>
@@ -562,6 +616,46 @@ export const getChatContext = (tool: ChatTool, id: string) => {
       ...(tool === "claudeCode" && mockWindowKnown.has(`${tool}:${id}`) ? { categories: MOCK_CONTEXT_PARTS } : {}),
     },
     60,
+  );
+};
+
+/** Sample totals for the context panel (T-072): nine turns, a model switch to a local model. */
+export const getChatStats = (tool: ChatTool, _id: string) => {
+  const tokens = [18_400, 22_100, 41_000, 36_300, 52_800, 47_200, 63_900, 58_100, 71_400];
+  const start = Date.now() - 40 * 60_000;
+  return pause(
+    {
+      turns: tokens.map((t, i) => ({ tokens: t, startedMs: start + i * 240_000, busyMs: 60_000 + i * 15_000 })),
+      turnCount: tokens.length,
+      inputTokens: 380_400,
+      outputTokens: 32_100,
+      cacheReadTokens: 290_700,
+      costUsd: tool === "hub" ? null : 0.84,
+      busyMs: 18 * 60_000,
+      models: [
+        {
+          tool: "claudeCode" as const,
+          source: "anthropicApi",
+          model: "claude-opus-5-5",
+          turns: 7,
+          tokens: 352_000,
+          costUsd: 0.84,
+          billing: "api" as const,
+        },
+        {
+          tool: "claudeCode" as const,
+          source: "ollama",
+          model: "qwen4-coder:30b",
+          turns: 2,
+          tokens: 60_500,
+          costUsd: null,
+          billing: "local" as const,
+        },
+      ],
+      complete: true,
+      unreported: [],
+    },
+    80,
   );
 };
 

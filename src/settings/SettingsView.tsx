@@ -34,6 +34,7 @@ import {
   Segmented,
   Spinner,
   StatusDot,
+  Switch,
   Toggle,
   inputClass,
   useToast,
@@ -46,6 +47,8 @@ import type { UpdaterController } from "../updater/useUpdater";
 import { CustomThemes, addTheme, newThemeId, type SettingsUpdate } from "./CustomThemes";
 import { TextSettingsPage } from "./TextSettings";
 import { WorktreeFolderCard } from "./WorktreeFolderCard";
+import { GithubAccountsCard } from "./GithubAccountsCard";
+import { RoutingRules } from "./RoutingRules";
 
 export type SettingsSection = "general" | "appearance" | "workers" | "limits" | "switching" | "providers";
 
@@ -82,6 +85,14 @@ export interface SettingsViewProps {
   /** Live auto-updater controller for the Updates card in General (T-054). */
   updater?: UpdaterController;
 }
+
+/** The toasts Settings turns on or off (T-090); keys match `NotificationSettings`. */
+const NOTIFICATION_ROWS: { key: keyof AppSettings["notifications"]; label: string; hint: string }[] = [
+  { key: "blocked", label: "Blocked", hint: "A job or chat needs you, or waits for an approval." },
+  { key: "finished", label: "Finished", hint: "A build job finished." },
+  { key: "failed", label: "Failed", hint: "A build job failed." },
+  { key: "prReady", label: "PR ready to merge", hint: "Every check of a pull request passed." },
+];
 
 const DEFAULT_COST_LIMIT_USD = 5.0;
 const DEFAULT_TOKEN_LIMIT = 500_000;
@@ -370,6 +381,10 @@ export default function SettingsView({
     approvalTimeoutMinutes: 10,
     text: DEFAULT_TEXT,
     promptSuggestions: true,
+    notifications: { blocked: true, finished: true, failed: true, prReady: true },
+    githubAccounts: {},
+    routing: { rules: [], defaultAgent: null },
+    defaultRosterId: null,
   });
   // The newest settings (also while a save is running), the last saved ones, and a chain that
   // runs saves one at a time, so no edit is built from, or overwritten by, an older state.
@@ -550,13 +565,16 @@ export default function SettingsView({
 
   function handleToggleCostLimit() {
     if (settings.costLimitUsd !== null) {
-      persistSettings({ ...settings, costLimitUsd: null }, "Per-job API cost limit turned off.");
+      persistSettings({ ...settings, costLimitUsd: null }, "API cost limit turned off.");
       return;
     }
     const parsed = Number.parseFloat(costDraft);
     const nextVal = Number.isFinite(parsed) && parsed >= 0.5 ? parsed : DEFAULT_COST_LIMIT_USD;
     setCostDraft(nextVal.toFixed(2));
-    persistSettings({ ...settings, costLimitUsd: nextVal }, `Per-job API cost limit set to $${nextVal.toFixed(2)}.`);
+    persistSettings(
+      { ...settings, costLimitUsd: nextVal },
+      `API cost limit set to $${nextVal.toFixed(2)} per job and per chat.`,
+    );
   }
 
   function commitCostDraft() {
@@ -884,6 +902,39 @@ export default function SettingsView({
                     </div>
                   </div>
 
+                  <div className="space-y-3 rounded-lg border border-line bg-surface-card p-3.5">
+                    <div>
+                      <div className="text-[13px] text-text">Notifications</div>
+                      <div className="text-[11px] text-text-muted">
+                        Windows notifications show only while Central Hub is not the window you are looking at.
+                      </div>
+                    </div>
+                    {NOTIFICATION_ROWS.map((row) => (
+                      <Switch
+                        key={row.key}
+                        checked={settings.notifications[row.key]}
+                        label={row.label}
+                        hint={row.hint}
+                        onChange={(next) =>
+                          persistSettings(
+                            {
+                              ...latestRef.current,
+                              notifications: { ...latestRef.current.notifications, [row.key]: next },
+                            },
+                            next ? `${row.label} notifications turned on.` : `${row.label} notifications turned off.`,
+                          )
+                        }
+                      />
+                    ))}
+                  </div>
+
+                  <GithubAccountsCard
+                    accounts={settings.githubAccounts}
+                    onChange={(next, message) =>
+                      persistSettings({ ...latestRef.current, githubAccounts: next }, message)
+                    }
+                  />
+
                   {updater && (
                     <div className="space-y-3 rounded-lg border border-line bg-surface-card p-3.5">
                       <div className="flex items-center justify-between gap-4">
@@ -1191,6 +1242,10 @@ export default function SettingsView({
                       )}
                     </div>
                   </div>
+                  <RoutingRules
+                    routing={settings.routing}
+                    onChange={(next, message) => persistSettings({ ...latestRef.current, routing: next }, message)}
+                  />
                 </section>
               )}
 
@@ -1207,22 +1262,24 @@ export default function SettingsView({
                     <div className="space-y-2.5 p-3.5">
                       <div className="flex items-center justify-between gap-4">
                         <div>
-                          <div className="text-[13px] text-text">Per-job API cost limit</div>
+                          <div className="text-[13px] text-text">API cost limit per job and chat</div>
                           <div className="text-[11px] text-text-muted">
-                            Optional cap in USD. Warns in the job log at 80% and stops the job when reached. Maps to{" "}
-                            <span className="font-mono">--max-budget-usd</span> for Claude Code workers on your API key.
+                            Optional cap in USD on what each job, and each chat, spends through an API key. Warns at 80%
+                            and stops the job or reply when reached; Claude Code also gets what is left as{" "}
+                            <span className="font-mono">--max-budget-usd</span>. Usage on your plan costs nothing and
+                            never counts.
                           </div>
                         </div>
                         <Toggle
                           checked={costEnabled}
-                          aria-label="Enable per-job API cost limit"
+                          aria-label="Enable API cost limit"
                           onChange={handleToggleCostLimit}
                         />
                       </div>
                       {costEnabled && (
                         <div className="flex items-center gap-2 pt-1">
                           <label htmlFor="costLimitInput" className="text-[11px] text-text-muted">
-                            Maximum per job (USD)
+                            Maximum per job or chat (USD)
                           </label>
                           <div className="relative w-32">
                             <span className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-[12px] text-text-muted">

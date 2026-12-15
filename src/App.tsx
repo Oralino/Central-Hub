@@ -1,12 +1,9 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import Sidebar, { type View } from "./components/Sidebar";
 import { syncModelOptions } from "./chats/modelOptions";
 import { useSidebarWidth } from "./components/SidebarResizer";
 import ChatView from "./components/ChatView";
-import { BackgroundTasksRow } from "./components/BackgroundTasksRow";
-import { SubagentsRow } from "./components/SubagentsRow";
-import { ChatConnectorsSection } from "./components/ChatConnectorsSection";
-import ContextPanel, { ChatContext } from "./components/ContextPanel";
+import ContextPanel from "./components/ContextPanel";
 import { NEW_CHAT_KEY, usePanel } from "./components/usePanel";
 import { ActivitySwitch, SideSwitch } from "./components/PanelSwitches";
 import { SidePanel } from "./components/SidePanel";
@@ -21,12 +18,18 @@ import ExploreView from "./claudeweb/ExploreView";
 import type { ChatSeed } from "./claudeweb/seed";
 import ExtensionsView from "./extensions/ExtensionsView";
 import JobsView, { type JobFocusRequest, type JobLimitConfig } from "./jobs/JobsView";
+import { mockInitialView } from "./jobs/mockGate";
 import type { Job } from "./jobs/api";
 import { toTimestampMs } from "./lib/time";
 import type { RosterPresetOption } from "./jobs/StartJobDialog";
 import { api as rosterApi } from "./roster/client";
 import { isOrchestratorAgent, type RosterPreset } from "./roster/api";
 import { api as chatsApi } from "./chats/client";
+import NeedsYouView from "./needsyou/NeedsYouView";
+import { api as needsYouApi } from "./needsyou/client";
+import type { NotifyTarget } from "./needsyou/api";
+import { blockedChatIds } from "./needsyou/display";
+import { useNeedsYou } from "./needsyou/useNeedsYou";
 import RosterView from "./roster/RosterView";
 import UsageView from "./usage/UsageView";
 import SettingsView, { type SettingsFocus, type SettingsSection } from "./settings/SettingsView";
@@ -36,7 +39,7 @@ import { applyTextSettings } from "./settings/textStyle";
 import { DEFAULT_TEXT } from "./settings/api";
 import ThemeBackground from "./components/ThemeBackground";
 import type { AppSettings, CustomTheme } from "./settings/api";
-import { chatKey, type ChatSummary } from "./chats/api";
+import { chatKey, type ChatSummary, type PlanTask } from "./chats/api";
 import { useUpdater } from "./updater/useUpdater";
 import { ConfirmDialog, type ChromeTab } from "./ui";
 import { useBrowserOpenRequests } from "./artifacts/browserEvents";
@@ -50,6 +53,7 @@ const ArtifactHost = lazy(() => import("./artifacts/ArtifactPanel").then((m) => 
 import { ApprovalHost } from "./approvals/ApprovalHost";
 import { useWorktrees, worktreeFor } from "./chats/worktrees";
 import { ChatSearchHost } from "./components/ChatSearch";
+import { useApprovals } from "./approvals/store";
 
 // Turns a saved roster into what the Start job dialog takes: the Assistant row becomes the
 // orchestrator, and a worker row with count N becomes N workers with their own ids.
@@ -81,7 +85,8 @@ function rosterToOption(r: RosterPreset): RosterPresetOption {
 // right-hand panel: Activity or the side panel (T-077). Below 1200px window width a panel slides over the chat.
 export default function App() {
   const { closeTabs, dialog: closeDialog } = useCloseArtifacts();
-  const [view, setView] = useState<View>("chat");
+  // `?mock=<state>` (plain-browser dev mock only) opens the screen of a "Waiting for you" state.
+  const [view, setView] = useState<View>(() => mockInitialView() ?? "chat");
   const [sidebarWidth, setSidebarWidth] = useSidebarWidth();
   const updater = useUpdater();
   // Settings is a pop-up over the current view (T-027); null when closed.
@@ -104,6 +109,7 @@ export default function App() {
   const [pickedLocal, setPickedLocal] = useState<LocalModel | null>(null);
   // T-046: live chat context card state reported by ChatView.
   const [chatContext, setChatContext] = useState<ChatContextPanelState | null>(null);
+  const [chatTasks, setChatTasks] = useState<PlanTask[] | null>(null);
   // A new chat (T-011) starts in the folder of the chat the owner was last in.
   const [lastFolder, setLastFolder] = useState<string | null>(null);
   // /clear emptied the open chat: show an empty chat instead of the home overview (T-089).
@@ -112,6 +118,7 @@ export default function App() {
     if (chat || view !== "chat") setCleared(false);
   }, [chat, view]);
   const [runningJobsCount, setRunningJobsCount] = useState(0);
+  const [waitingJobsCount, setWaitingJobsCount] = useState(0);
   const [jobs, setJobs] = useState<Job[]>([]);
   const [jobFocus, setJobFocus] = useState<JobFocusRequest | null>(null);
   const jobFocusSeq = useRef(0);
@@ -173,10 +180,56 @@ export default function App() {
   }, [chat, worktrees]);
 
   // Shows a job on the Jobs screen; `startedJob` lets it appear before the core lists it.
-  function openJob(jobId: string, startedJob?: Job) {
-    setJobFocus({ id: jobId, seq: ++jobFocusSeq.current, job: startedJob, focus: true });
+  function openJob(jobId: string, startedJob?: Job, taskId?: string) {
+    setJobFocus({ id: jobId, seq: ++jobFocusSeq.current, job: startedJob, focus: true, taskId });
     setView("jobs");
   }
+
+  // What waits for the owner (T-090): the "Needs you" screen, the sidebar count and the chats marked Blocked.
+  const needsYou = useNeedsYou();
+  const approvals = useApprovals();
+  const blockedChats = useMemo(
+    () => blockedChatIds(jobs, approvals.pending, needsYou.items),
+    [jobs, approvals.pending, needsYou.items],
+  );
+
+  // Jumps to the chat, job or task a "Needs you" row or a clicked toast is about.
+  function openTarget(target: NotifyTarget) {
+    if (target.kind === "job") openJob(target.jobId);
+    else if (target.kind === "task") openJob(target.jobId, undefined, target.taskId);
+    else {
+      setView("chat");
+      const wanted = target.chatId;
+      if (!wanted) return;
+      chatsApi
+        .listChats()
+        .then((index) => {
+          const all = [...index.loose, ...index.folders.flatMap((f) => f.tools.flatMap((t) => t.chats))];
+          const found = all.find((c) => c.id === wanted);
+          if (found) setChat(found);
+        })
+        .catch(() => {});
+    }
+  }
+  const openTargetRef = useRef(openTarget);
+  openTargetRef.current = openTarget;
+
+  // A clicked toast brings the window up (the core does that) and names what to open.
+  useEffect(() => {
+    let unlisten: (() => void) | null = null;
+    let disposed = false;
+    needsYouApi
+      .onNotifyOpen((target) => openTargetRef.current(target))
+      .then((fn) => {
+        if (disposed) fn();
+        else unlisten = fn;
+      })
+      .catch(() => {});
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, []);
 
   // The newest job started from the open chat, for the panel's Team row (T-084).
   const chatJob = chat
@@ -267,9 +320,20 @@ export default function App() {
   useEffect(() => {
     if (view !== "jobs" && view !== "chat") return;
     let alive = true;
-    rosterApi
-      .listRosters()
-      .then((list) => alive && setRosters(list.map(rosterToOption)))
+    // The default team (set in the Roster tab) goes first: StartJobDialog and the Home panel
+    // both start from the first entry. A missing or deleted id leaves the order unchanged.
+    Promise.all([
+      rosterApi.listRosters(),
+      settingsApi.getSettings().then(
+        (s) => s.defaultRosterId,
+        () => null,
+      ),
+    ])
+      .then(([list, defaultId]) => {
+        if (!alive) return;
+        const def = list.find((r) => r.id === defaultId);
+        setRosters((def ? [def, ...list.filter((r) => r !== def)] : list).map(rosterToOption));
+      })
       .catch(() => alive && setRosters(undefined));
     chatsApi
       .listChats()
@@ -396,6 +460,9 @@ export default function App() {
             });
           }}
           runningJobsCount={runningJobsCount}
+          waitingJobsCount={waitingJobsCount}
+          needsYouCount={needsYou.items.length}
+          blockedChatIds={blockedChats}
           width={sidebarWidth}
           onWidth={setSidebarWidth}
           settingsOpen={settingsSection !== null}
@@ -414,7 +481,9 @@ export default function App() {
             projectFolders={projectFolders}
             limitConfig={limitConfig}
             onOpenSettings={() => setSettingsSection("limits")}
+            onOpenWorkerSettings={() => setSettingsSection("workers")}
             onRunningCountChange={setRunningJobsCount}
+            onWaitingCountChange={setWaitingJobsCount}
             onJobsChange={setJobs}
             visible={view === "jobs"}
           />
@@ -443,6 +512,7 @@ export default function App() {
               onOpenJob={openJob}
               onPickedLocal={setPickedLocal}
               onChatContextChange={setChatContext}
+              onTasksChange={setChatTasks}
               headerExtra={
                 panel.side === "docked" ? <ActivitySwitch on={panel.activityOn} onClick={panel.toggleActivity} /> : null
               }
@@ -507,11 +577,15 @@ export default function App() {
                 <div className="flex flex-col gap-2 empty:hidden">
                   {thisPcModel && <ThisComputerCard local={thisPcModel} />}
                   {chat && chatContext && <ChatContextCard {...chatContext} />}
-                  {chat && <ChatPanelRows chat={{ tool: chat.tool, id: chat.id }} />}
-                  {chat && <ChatContext job={chatJob} onOpenJob={openJob} onOpenAgent={openAgentLog} />}
-                  {chat && <SubagentsRow chat={chat} />}
-                  {chat && <BackgroundTasksRow chat={chat} />}
-                  {chat && <ChatConnectorsSection chat={chat} />}
+                  {chat && (
+                    <ChatPanelRows
+                      chat={chat}
+                      tasks={chatTasks}
+                      job={chatJob}
+                      onOpenJob={openJob}
+                      onOpenAgent={openAgentLog}
+                    />
+                  )}
                 </div>
                 {!chat && (
                   <HomeSidePanel
@@ -524,7 +598,15 @@ export default function App() {
               </ContextPanel>
             )}{" "}
           </>
-        ) : view === "jobs" ? null : view === "roster" ? (
+        ) : view === "jobs" ? null : view === "needsyou" ? (
+          <NeedsYouView
+            items={needsYou.items}
+            loading={needsYou.loading}
+            error={needsYou.error}
+            onOpen={openTarget}
+            onOpenWorkerSettings={() => setSettingsSection("workers")}
+          />
+        ) : view === "roster" ? (
           <RosterView />
         ) : view === "extensions" ? (
           <ExtensionsView />

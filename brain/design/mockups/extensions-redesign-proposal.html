@@ -1,0 +1,366 @@
+<!doctype html>
+<html lang="en" class="dark"><head><meta charset="utf-8"><title>Central Hub: Extensions redesign (interactive mockup)</title>
+<link rel="stylesheet" href="../brand/tokens.css">
+<style>
+@font-face{font-family:"Geist Variable";src:url("../../../node_modules/@fontsource-variable/geist/files/geist-latin-wght-normal.woff2") format("woff2");font-weight:100 900}
+:root{--font-sans:"Geist Variable",Geist,"Segoe UI",system-ui,sans-serif;--font-mono:"Geist Mono",Consolas,monospace}
+*{box-sizing:border-box;margin:0}
+body{background:#050505;color:var(--text);font:400 13px/20px var(--font-sans);padding:16px}
+html:not(.dark) body{background:#e9e9e9}
+button,input{font:inherit;color:inherit}
+button{background:none;border:0;cursor:pointer;text-align:left}
+svg.i{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0}
+svg.i.s{width:14px;height:14px}
+:focus-visible{outline:none;box-shadow:var(--shadow-focus)}
+.demo{max-width:1120px;margin:0 auto 10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;color:var(--text-secondary);font-size:12px}
+html:not(.dark) .demo{color:#444}
+.demo b{font-weight:600;font-size:14px;margin-right:6px;color:var(--text)}
+html:not(.dark) .demo b{color:#111}
+.demo .sp{flex:1}
+.pill{height:26px;padding:0 10px;border-radius:999px;border:1px solid var(--line-strong);color:var(--text-secondary);font-size:12px}
+.pill:hover{background:var(--surface-raised);color:var(--text)}
+.app{max-width:1120px;height:700px;margin:0 auto;border:1px solid var(--line);border-radius:14px;background:var(--bg);overflow:hidden;position:relative;display:flex;flex-direction:column}
+/* header */
+.hd{height:64px;padding:0 24px;display:flex;align-items:center;gap:12px;flex-shrink:0}
+.hd h1{font-size:20px;line-height:28px;font-weight:600;letter-spacing:-.01em}
+.hd .sub{color:var(--text-muted);font-size:12px}
+.hd .sp{flex:1}
+.btn{height:32px;padding:0 12px;border-radius:var(--radius-md,8px);display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line-strong);color:var(--text);font-weight:500}
+.btn:hover{background:var(--surface-raised)}
+.btn.primary{background:var(--primary);color:var(--on-primary);border-color:transparent}
+.btn.primary:hover{opacity:.9;background:var(--primary)}
+.btn.ghost{border-color:transparent;color:var(--text-secondary)}
+.btn.ghost:hover{background:var(--surface-raised);color:var(--text)}
+.btn.icon{width:32px;padding:0;justify-content:center}
+.btn.danger{color:var(--danger);border-color:transparent}
+.btn.danger:hover{background:var(--danger-tint)}
+/* toolbar */
+.tb{padding:0 24px 0;display:flex;gap:10px;align-items:center;flex-shrink:0}
+.search{position:relative;flex:1;max-width:520px}
+.search svg{position:absolute;left:10px;top:9px;color:var(--text-muted)}
+.search input{width:100%;height:34px;border-radius:var(--radius-md,8px);border:1px solid var(--line-strong);background:var(--surface-sunk);padding:0 40px 0 34px;outline:none}
+.search input::placeholder{color:var(--text-muted)}
+.search input:focus{box-shadow:var(--shadow-focus)}
+.search kbd{position:absolute;right:8px;top:7px;font:11px var(--font-mono);color:var(--text-muted);border:1px solid var(--line-strong);border-radius:5px;padding:0 5px;line-height:18px}
+.sp{flex:1}
+.from{display:flex;gap:6px;align-items:center}
+.fchip{height:30px;padding:0 10px 0 8px;border-radius:999px;border:1px solid var(--line-strong);display:inline-flex;align-items:center;gap:6px;color:var(--text-secondary);font-size:12px}
+.fchip:hover{background:var(--surface-raised);color:var(--text)}
+.fchip[aria-pressed=true]{background:var(--surface-raised);color:var(--text);border-color:var(--text-muted)}
+.fchip img{width:14px;height:14px}
+.fchip.off{opacity:.55}
+.seg{display:inline-flex;border:1px solid var(--line-strong);border-radius:8px;overflow:hidden}
+.seg button{width:32px;height:30px;display:flex;align-items:center;justify-content:center;color:var(--text-muted)}
+.seg button[aria-pressed=true]{background:var(--surface-raised);color:var(--text)}
+/* tabs */
+.tabs{display:flex;gap:2px;padding:12px 24px 0;border-bottom:1px solid var(--line);flex-shrink:0}
+.tab{padding:6px 10px 10px;color:var(--text-secondary);position:relative;display:flex;gap:6px;align-items:baseline;font-weight:500}
+.tab:hover{color:var(--text)}
+.tab .n{font:11px var(--font-mono);color:var(--text-muted)}
+.tab[aria-selected=true]{color:var(--text)}
+.tab[aria-selected=true]::after{content:"";position:absolute;left:6px;right:6px;bottom:-1px;height:2px;border-radius:2px;background:var(--text)}
+/* body */
+.body{flex:1;overflow:auto;padding:16px 24px 24px;position:relative}
+.sec{display:flex;align-items:center;gap:8px;margin:18px 0 10px;color:var(--text-muted);font-size:11px;letter-spacing:.04em;text-transform:uppercase}
+.sec:first-child{margin-top:0}
+.sec::after{content:"";flex:1;height:1px;background:var(--line)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px}
+.card{border:1px solid var(--line);background:var(--surface-card);border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:10px;cursor:pointer;min-height:132px;position:relative;transition:border-color .12s,background .12s}
+.card:hover{border-color:var(--line-strong);background:var(--surface-raised)}
+.card[aria-current=true]{border-color:var(--text-muted)}
+.card.isoff .name,.card.isoff .desc{color:var(--text-muted)}
+.ctop{display:flex;gap:10px;align-items:flex-start}
+.tile{width:34px;height:34px;border-radius:9px;background:var(--surface-sunk);border:1px solid var(--line);display:flex;align-items:center;justify-content:center;color:var(--text-secondary);flex-shrink:0}
+.ct{flex:1;min-width:0}
+.name{font-weight:550;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kind{font-size:12px;color:var(--text-muted);display:flex;gap:6px;align-items:center;white-space:nowrap;overflow:hidden}
+.desc{color:var(--text-secondary);font-size:13px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;flex:1}
+.cfoot{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--text-muted)}
+.cfoot img{width:14px;height:14px}
+.cfoot .t{color:var(--text-secondary)}
+.cfoot .sp{flex:1}
+.tag{font:11px var(--font-mono);border:1px solid var(--line);border-radius:6px;padding:0 6px;line-height:18px;color:var(--text-secondary);white-space:nowrap}
+.offw{font-size:11px;color:var(--text-muted);border:1px solid var(--line);border-radius:999px;padding:0 7px;line-height:18px}
+.lock{display:flex;align-items:center;gap:4px;font-size:11px;color:var(--text-muted)}
+/* switch */
+.sw{width:34px;height:20px;border-radius:999px;background:var(--surface-sunk);border:1px solid var(--line-strong);position:relative;flex-shrink:0;transition:background .12s}
+.sw::after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:var(--text-muted);transition:transform .14s var(--ease-spring,ease),background .12s}
+.sw[aria-checked=true]{background:var(--success);border-color:transparent}
+.sw[aria-checked=true]::after{transform:translateX(14px);background:#fff}
+.sw[disabled]{opacity:.45;cursor:not-allowed}
+/* list view */
+.list{border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--surface-card)}
+.row{display:flex;align-items:center;gap:12px;padding:9px 14px;border-bottom:1px solid var(--line);cursor:pointer}
+.row:last-child{border-bottom:0}
+.row:hover{background:var(--surface-raised)}
+.row[aria-current=true]{background:var(--surface-raised)}
+.row .tile{width:28px;height:28px;border-radius:8px}
+.row .ct{display:flex;gap:10px;align-items:baseline;min-width:0;flex:1}
+.row .desc{display:block;-webkit-line-clamp:1;flex:1;min-width:0;white-space:nowrap;text-overflow:ellipsis}
+.row .prov{display:flex;gap:6px;align-items:center;width:130px;font-size:12px;color:var(--text-secondary)}
+.row .prov img{width:14px;height:14px}
+/* highlight */
+mark{background:var(--warning-tint);color:var(--text);border-radius:3px}
+/* empty */
+.empty{text-align:center;padding:64px 0;color:var(--text-secondary)}
+.empty .tile{margin:0 auto 12px;width:44px;height:44px}
+.empty .m{color:var(--text-muted);margin-top:4px}
+/* drawer */
+.scrim{position:absolute;inset:0;background:transparent;display:none}
+.scrim.on{display:block}
+.drawer{position:absolute;top:0;right:0;bottom:0;width:400px;background:var(--surface-card);border-left:1px solid var(--line);transform:translateX(102%);transition:transform .22s var(--ease-spring,ease);display:flex;flex-direction:column;z-index:5;box-shadow:var(--shadow-overlay)}
+.drawer.on{transform:none}
+.dh{padding:16px 16px 12px;display:flex;gap:12px;align-items:flex-start}
+.dh .tile{width:40px;height:40px;border-radius:10px}
+.dh h2{font-size:16px;line-height:22px;font-weight:600;overflow-wrap:anywhere}
+.dsc{padding:0 16px 14px;color:var(--text-secondary)}
+.db{flex:1;overflow:auto;padding:0 16px 16px;display:flex;flex-direction:column;gap:16px}
+.blk h3{font-size:11px;font-weight:500;color:var(--text-muted);letter-spacing:.04em;text-transform:uppercase;margin-bottom:6px}
+.status{display:flex;align-items:center;gap:10px;border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+.status .sp{flex:1}
+.status b{font-weight:550}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--success)}
+.dot.off{background:var(--text-muted)}
+.path{display:flex;align-items:center;gap:6px;border:1px solid var(--line);background:var(--surface-sunk);border-radius:8px;padding:6px 8px;font:12px var(--font-mono);color:var(--text-secondary)}
+.path span{flex:1;overflow-wrap:anywhere}
+.prov-li{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:4px;color:var(--text-secondary)}
+.prov-li li{display:flex;gap:8px;align-items:center}
+.prov-li li::before{content:"";width:4px;height:4px;border-radius:50%;background:var(--text-muted)}
+.share{display:flex;align-items:center;gap:10px;padding:7px 0;border-bottom:1px solid var(--line)}
+.share:last-child{border:0}
+.share img{width:16px;height:16px}
+.share .sp{flex:1}
+.share small{color:var(--text-muted);font-size:11px}
+.note{display:flex;gap:8px;border:1px solid var(--line);background:var(--surface-sunk);border-radius:10px;padding:10px 12px;color:var(--text-secondary)}
+.df{padding:12px 16px;border-top:1px solid var(--line);display:flex;gap:8px;align-items:center}
+/* dialog */
+.modal{position:absolute;inset:0;background:rgba(0,0,0,.5);display:none;align-items:center;justify-content:center;z-index:20}
+.modal.on{display:flex}
+.dlg{width:520px;background:var(--surface-overlay,var(--surface-card));border:1px solid var(--line-strong);border-radius:14px;box-shadow:var(--shadow-overlay);overflow:hidden}
+.dlg header{padding:16px 18px 4px}
+.dlg h2{font-size:16px;font-weight:600}
+.dlg .ds{padding:2px 18px 12px;color:var(--text-secondary)}
+.diff{margin:0 18px;border:1px solid var(--line);border-radius:8px;background:var(--surface-sunk);font:12px/18px var(--font-mono);overflow:hidden}
+.diff .f{padding:6px 10px;border-bottom:1px solid var(--line);color:var(--text-muted)}
+.diff .l{padding:0 10px;white-space:pre;color:var(--text-secondary)}
+.diff .l.a{background:var(--success-tint);color:var(--text)}
+.diff .l.d{background:var(--danger-tint);color:var(--text)}
+.dlg .bk{display:flex;gap:8px;align-items:center;margin:12px 18px 0;color:var(--text-muted);font-size:12px}
+.dlg footer{padding:14px 18px;display:flex;justify-content:flex-end;gap:8px}
+/* menu */
+.menu{position:absolute;z-index:30;min-width:220px;background:var(--surface-overlay,var(--surface-card));border:1px solid var(--line-strong);border-radius:10px;box-shadow:var(--shadow-overlay);padding:4px;display:none}
+.menu.on{display:block}
+.menu button{display:flex;gap:10px;align-items:center;width:100%;padding:7px 10px;border-radius:7px}
+.menu button:hover{background:var(--surface-raised)}
+.menu small{display:block;color:var(--text-muted);font-size:11px;line-height:14px}
+/* toast */
+.toast{position:absolute;left:50%;bottom:20px;transform:translate(-50%,20px);opacity:0;pointer-events:none;transition:all .2s;background:var(--surface-overlay,var(--surface-card));border:1px solid var(--line-strong);border-radius:10px;padding:8px 8px 8px 14px;display:flex;gap:12px;align-items:center;box-shadow:var(--shadow-overlay);z-index:40}
+.toast.on{opacity:1;transform:translate(-50%,0);pointer-events:auto}
+.toast .ck{color:var(--success)}
+.notes{max-width:1120px;margin:14px auto 0;color:var(--text-secondary);font-size:12px;display:grid;grid-template-columns:1fr 1fr;gap:16px}
+html:not(.dark) .notes{color:#444}
+.notes h4{font-size:12px;color:var(--text);margin-bottom:4px}
+html:not(.dark) .notes h4{color:#111}
+.notes ul{padding-left:16px}
+.on-light{display:none}html:not(.dark) .on-dark{display:none}html:not(.dark) .on-light{display:inline}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style></head>
+<body>
+<div class="demo"><b>Extensions, redesign</b>
+ <span>Try: search, the type tabs, the From chips, the grid and list switch, click a card for details, flip a switch (it previews the change first), Add. Press <span class="tag">/</span> to search, <span class="tag">Esc</span> to close.</span>
+ <span class="sp"></span>
+ <button class="pill" id="theme">Light theme</button>
+ <button class="pill" id="reset">Reset demo</button></div>
+
+<div class="app" id="app">
+ <div class="hd">
+  <h1>Extensions</h1><span class="sub" id="sub"></span>
+  <span class="sp"></span>
+  <button class="btn ghost icon" id="bk" aria-label="Backups" title="Backups"><svg class="i"><use href="#clock"/></svg></button>
+  <button class="btn ghost icon" id="rescan" aria-label="Rescan" title="Rescan"><svg class="i" id="rescanI"><use href="#refresh"/></svg></button>
+  <button class="btn primary" id="add" aria-haspopup="menu"><svg class="i s"><use href="#plus"/></svg>Add</button>
+ </div>
+ <div class="tb">
+  <div class="search"><svg class="i"><use href="#search"/></svg><input id="q" placeholder="Search extensions" aria-label="Search extensions" autocomplete="off"><kbd>/</kbd></div>
+  <span class="sp"></span>
+  <div class="from" role="group" aria-label="From" id="from"></div>
+  <div class="seg" role="group" aria-label="View"><button id="vg" aria-pressed="true" aria-label="Grid" title="Grid"><svg class="i"><use href="#grid"/></svg></button><button id="vl" aria-pressed="false" aria-label="List" title="List"><svg class="i"><use href="#list"/></svg></button></div>
+ </div>
+ <div class="tabs" role="tablist" id="tabs"></div>
+ <div class="body" id="body"></div>
+
+ <div class="scrim" id="scrim"></div>
+ <aside class="drawer" id="drawer" aria-label="Details"></aside>
+ <div class="menu" id="addmenu" role="menu">
+  <button role="menuitem" data-add="mcp"><svg class="i"><use href="#plug"/></svg><span>MCP server<small>Add to Claude Code or Antigravity</small></span></button>
+  <button role="menuitem" data-add="plugin"><svg class="i"><use href="#extensions"/></svg><span>Plugin<small>Install from a marketplace</small></span></button>
+ </div>
+ <div class="modal" id="modal"><div class="dlg" role="dialog" aria-modal="true" id="dlg"></div></div>
+ <div class="toast" id="toast" role="status"></div>
+</div>
+
+<div class="notes">
+ <div><h4>What changed from today's tab</h4><ul>
+  <li>Two rows of chips and a count line become one search bar, one row of type tabs with counts, and provider chips with their logos.</li>
+  <li>Cards say what an extension does in two lines; list view keeps the dense scan for people with many.</li>
+  <li>On/off is a switch on the card, not a menu item. Read-only items show a lock and the reason instead of a dead control.</li>
+  <li>The 240 px details column is a drawer, so the list gets the full width until you ask for details.</li>
+ </ul></div>
+ <div><h4>Unchanged on purpose</h4><ul>
+  <li>Every write still shows a preview with the file and a diff, makes a backup first, and offers Undo (T-005 rules).</li>
+  <li>Sharing with hub agents is a hub setting and saves without a preview.</li>
+  <li>Same data: MCP servers, plugins and mods, skills, agents, connectors from Claude Code, Antigravity, Codex and claude.ai.</li>
+ </ul></div>
+</div>
+
+<svg width="0" height="0" style="position:absolute"><defs>
+<symbol id="plug" viewBox="0 0 24 24"><path d="M9 3.5V8M15 3.5V8M6.5 8h11v3a5.5 5.5 0 0 1-11 0zM12 16.5v4"/></symbol>
+<symbol id="extensions" viewBox="0 0 24 24"><path d="M4 9V5h4a2 2 0 1 1 4 0h4v4a2 2 0 1 1 0 4v4h-4a2 2 0 1 0-4 0H4v-4a2 2 0 1 0 0-4z"/></symbol>
+<symbol id="bolt" viewBox="0 0 24 24"><path d="M13 3.5 5.5 13.5h5.5l-1 7 7.5-10H12z"/></symbol>
+<symbol id="robot" viewBox="0 0 24 24"><path d="M6 8.5h12v9.5H6zM12 5v3.5M3.5 12v3M20.5 12v3"/><path d="M9.5 13h.01M14.5 13h.01" stroke-width="3"/></symbol>
+<symbol id="cloud" viewBox="0 0 24 24"><path d="M7.5 18.5a4 4 0 0 1-.6-8A5.8 5.8 0 0 1 18 11.5a3.5 3.5 0 0 1-.5 7z"/></symbol>
+<symbol id="search" viewBox="0 0 24 24"><path d="M10.5 17.5a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4.5-4.5"/></symbol>
+<symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+<symbol id="more" viewBox="0 0 24 24"><path d="M6 12h.01M12 12h.01M18 12h.01" stroke-width="3"/></symbol>
+<symbol id="clock" viewBox="0 0 24 24"><path d="M12 20.5a8.5 8.5 0 1 0 0-17 8.5 8.5 0 0 0 0 17zM12 7.5V12l3 2"/></symbol>
+<symbol id="refresh" viewBox="0 0 24 24"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.5v4.5H15"/></symbol>
+<symbol id="copy" viewBox="0 0 24 24"><path d="M9 9h10v10H9zM5 15V5h10"/></symbol>
+<symbol id="x" viewBox="0 0 24 24"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></symbol>
+<symbol id="trash" viewBox="0 0 24 24"><path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l.9 13h9.2l.9-13M10 11v5.5M14 11v5.5"/></symbol>
+<symbol id="folder" viewBox="0 0 24 24"><path d="M3.5 7.5A1.5 1.5 0 0 1 5 6h4l2 2h8a1.5 1.5 0 0 1 1.5 1.5v8A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5z"/></symbol>
+<symbol id="shield" viewBox="0 0 24 24"><path d="M12 3.5l7 2.8v5.4c0 4.2-2.9 7.3-7 8.8-4.1-1.5-7-4.6-7-8.8V6.3z"/></symbol>
+<symbol id="check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+<symbol id="undo" viewBox="0 0 24 24"><path d="M9 14 4.5 9.5 9 5M4.5 9.5h10a5.5 5.5 0 0 1 0 11h-3"/></symbol>
+<symbol id="list" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11"/><path d="M4 6h.01M4 12h.01M4 18h.01" stroke-width="3"/></symbol>
+<symbol id="grid" viewBox="0 0 24 24"><path d="M4.5 4.5h6v6h-6zM13.5 4.5h6v6h-6zM4.5 13.5h6v6h-6zM13.5 13.5h6v6h-6z"/></symbol>
+<symbol id="info" viewBox="0 0 24 24"><path d="M12 20.5a8.5 8.5 0 1 0 0-17 8.5 8.5 0 0 0 0 17zM12 11v5"/><path d="M12 8h.01" stroke-width="3"/></symbol>
+<symbol id="lock" viewBox="0 0 24 24"><path d="M6.5 11h11v8h-11zM9 11V8a3 3 0 0 1 6 0v3"/></symbol>
+</defs></svg>
+
+<script>
+const $=s=>document.querySelector(s);
+const ic=(n,c='')=>`<svg class="i ${c}"><use href="#${n}"/></svg>`;
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const KIND={mcp:['MCP server','plug'],plugin:['Plugin','extensions'],skill:['Skill','bolt'],agent:['Agent','robot'],connector:['Connector','cloud']};
+const KINDS=[['all','All'],['mcp','MCP servers'],['plugin','Plugins and mods'],['skill','Skills'],['agent','Agents'],['connector','Connectors']];
+const TOOLS={claudeCode:{l:'Claude Code',img:'../brand/providers/claude-code.svg'},antigravity:{l:'Antigravity',img:'../brand/providers/antigravity.svg'},claudeAi:{l:'claude.ai',img:'../brand/providers/claude.svg'},codex:{l:'Codex'}};
+const logo=(t,cls='')=>t==='codex'?`<img class="on-dark" src="../brand/providers/codex-on-dark.svg" alt=""><img class="on-light" src="../brand/providers/codex-on-light.svg" alt="">`:`<img src="${TOOLS[t].img}" alt="">`;
+const SEED=[
+ {id:'1',name:'github',kind:'mcp',tool:'claudeCode',on:1,desc:'Search repositories, read issues and open pull requests from a chat.',path:'~/.claude.json',prov:['Command: npx','Package: @modelcontextprotocol/server-github','12 tools'],share:['antigravity'],edit:1,rm:1,reveal:1},
+ {id:'2',name:'postgres',kind:'mcp',tool:'claudeCode',on:1,desc:'Run read-only SQL against a local Postgres database.',path:'~/.claude.json',prov:['Command: node','Env: DATABASE_URL (kept in Credential Manager)','4 tools'],share:[],edit:1,rm:1,reveal:1},
+ {id:'3',name:'playwright',kind:'mcp',tool:'antigravity',on:0,desc:'Drive a real browser to test pages and take screenshots.',path:'~/.gemini/antigravity/mcp_config.json',prov:['Command: npx','Package: @playwright/mcp','21 tools'],share:['claudeCode'],edit:1,rm:1,reveal:1},
+ {id:'4',name:'mumo',kind:'mcp',tool:'antigravity',on:1,desc:'Project memory server for long-running work.',path:'~/.gemini/antigravity/mcp_config.json',prov:['Command: node','7 tools'],share:[],edit:1,rm:1,reveal:1},
+ {id:'5',name:'superpowers',kind:'plugin',tool:'claudeCode',on:1,desc:'A set of workflow skills: brainstorming, planning, debugging and review.',path:'~/.claude/plugins/superpowers',prov:['14 skills','3 agents','Version 4.2.1'],share:[],edit:0,rm:1,reveal:1,uninstall:1},
+ {id:'6',name:'vercel',kind:'plugin',tool:'claudeCode',on:1,desc:'Deploy, inspect and roll back projects on Vercel.',path:'~/.claude/plugins/vercel',prov:['9 skills','2 agents','Version 1.8.0'],share:[],edit:0,rm:1,reveal:1,uninstall:1},
+ {id:'7',name:'Gemini themes',kind:'plugin',tool:'antigravity',on:0,desc:'Extra editor colour themes for the Antigravity app.',path:'~/.gemini/antigravity/extensions/themes',prov:['6 themes'],share:[],edit:0,rm:1,reveal:1,uninstall:1},
+ {id:'8',name:'brainstorming',kind:'skill',tool:'claudeCode',parent:'superpowers',on:1,desc:'Turns a rough idea into a design before any code is written.',path:'~/.claude/plugins/superpowers/skills/brainstorming',prov:['SKILL.md','2 reference files'],share:[],ro:'Part of the superpowers plugin. Turn the plugin off to turn this off.',reveal:1},
+ {id:'9',name:'systematic-debugging',kind:'skill',tool:'claudeCode',parent:'superpowers',on:1,desc:'A fixed order for finding a root cause before proposing a fix.',path:'~/.claude/plugins/superpowers/skills/systematic-debugging',prov:['SKILL.md'],share:[],ro:'Part of the superpowers plugin. Turn the plugin off to turn this off.',reveal:1},
+ {id:'10',name:'deploy-check',kind:'skill',tool:'claudeCode',on:1,desc:'Checks the build, env vars and domains before a deploy.',path:'~/.claude/skills/deploy-check',prov:['SKILL.md','1 script'],share:[],edit:1,rm:1,reveal:1},
+ {id:'11',name:'resume-tailor',kind:'skill',tool:'antigravity',on:1,desc:'Rewrites a resume bullet list to match a job posting.',path:'~/.gemini/antigravity/skills/resume-tailor',prov:['SKILL.md'],share:[],edit:1,rm:1,reveal:1},
+ {id:'12',name:'code-reviewer',kind:'agent',tool:'claudeCode',on:1,desc:'Read-only reviewer that ranks bugs and security problems by severity.',path:'~/.claude/agents/code-reviewer.md',prov:['Model: Sonnet','Tools: Read, Glob, Grep'],share:[],edit:1,rm:1,reveal:1},
+ {id:'13',name:'qa-checker',kind:'agent',tool:'claudeCode',on:1,desc:'Runs lint, tests and builds, and reports what failed.',path:'~/.claude/agents/qa-checker.md',prov:['Model: Haiku','Tools: Bash, Read'],share:[],edit:1,rm:1,reveal:1},
+ {id:'14',name:'senior-engineer',kind:'agent',tool:'claudeCode',on:0,desc:'Opus implementer for hard and high-risk coding tasks.',path:'~/.claude/agents/senior-engineer.md',prov:['Model: Opus'],share:[],edit:1,rm:1,reveal:1},
+ {id:'15',name:'Gmail',kind:'connector',tool:'claudeAi',on:1,desc:'Search and read your mail from a chat.',path:'claude.ai account',prov:['Connected as your claude.ai account'],share:[],ro:'Connectors are managed in claude.ai, so the hub only shows them.'},
+ {id:'16',name:'Google Calendar',kind:'connector',tool:'claudeAi',on:1,desc:'Look up events and free time.',path:'claude.ai account',prov:['Connected as your claude.ai account'],share:[],ro:'Connectors are managed in claude.ai, so the hub only shows them.'}
+];
+let S;const fresh=()=>({q:'',kind:'all',from:new Set(),view:'grid',sel:null,data:JSON.parse(JSON.stringify(SEED)),pending:null,undo:null});
+S=fresh();
+const hl=(t,q)=>{t=esc(t);if(!q)return t;const i=t.toLowerCase().indexOf(q.toLowerCase());return i<0?t:t.slice(0,i)+'<mark>'+t.slice(i,i+q.length)+'</mark>'+t.slice(i+q.length)};
+const match=(e,q)=>!q||[e.name,e.desc,KIND[e.kind][0],TOOLS[e.tool].l,e.parent||'',...e.prov].some(f=>f.toLowerCase().includes(q));
+const swhtml=(e,id)=>`<button class="sw" role="switch" aria-checked="${!!e.on}" aria-label="${esc(e.name)} ${e.on?'on':'off'}" data-sw="${id}" ${e.ro?'disabled':''}></button>`;
+function base(){const q=S.q.trim().toLowerCase();return S.data.filter(e=>(S.from.size===0||S.from.has(e.tool))&&match(e,q))}
+function render(){
+ const q=S.q.trim(),b=base(),shown=b.filter(e=>S.kind==='all'||e.kind===S.kind);
+ $('#sub').textContent=(q||S.kind!=='all'||S.from.size)?`${shown.length} of ${S.data.length} match`:`${S.data.length} extensions across 3 tools`;
+ $('#from').innerHTML=['claudeCode','antigravity','claudeAi'].map(t=>`<button class="fchip" aria-pressed="${S.from.has(t)}" data-from="${t}">${logo(t)}${TOOLS[t].l}</button>`).join('')+`<span class="fchip off" title="Codex CLI is not installed" style="cursor:default">${logo('codex')}Codex · not installed</span>`;
+ $('#tabs').innerHTML=KINDS.map(([k,l])=>`<button class="tab" role="tab" aria-selected="${S.kind===k}" data-kind="${k}">${l}<span class="n">${k==='all'?b.length:b.filter(e=>e.kind===k).length}</span></button>`).join('');
+ $('#vg').setAttribute('aria-pressed',S.view==='grid');$('#vl').setAttribute('aria-pressed',S.view==='list');
+ let h='';
+ if(!shown.length){h=`<div class="empty"><div class="tile">${ic('search')}</div><div>${q?`No extensions match “${esc(q)}”`:'No extensions found'}</div><div class="m">Try a tool name like Antigravity, or clear the filters.</div><div style="margin-top:14px"><button class="btn" id="clr">Clear filters</button></div></div>`}
+ else{
+  const groups=S.kind==='all'?KINDS.slice(1).map(([k,l])=>[l,shown.filter(e=>e.kind===k)]).filter(g=>g[1].length):[[null,shown]];
+  for(const [title,items] of groups){
+   if(title)h+=`<div class="sec">${title}<span class="tag" style="text-transform:none;letter-spacing:0">${items.length}</span></div>`;
+   h+=S.view==='grid'?`<div class="grid">${items.map(card).join('')}</div>`:`<div class="list">${items.map(row).join('')}</div>`;
+  }
+ }
+ $('#body').innerHTML=h;
+ drawer();
+}
+const lockOrSwitch=e=>e.ro&&e.kind==='connector'?`<span class="lock">${ic('lock','s')}Read-only</span>`:swhtml(e,e.id);
+function card(e){const q=S.q.trim();return `<div class="card ${e.on?'':'isoff'}" tabindex="0" data-id="${e.id}" aria-current="${S.sel===e.id}">
+ <div class="ctop"><div class="tile">${ic(KIND[e.kind][1])}</div><div class="ct"><div class="name">${hl(e.name,q)}</div><div class="kind">${KIND[e.kind][0]}${e.parent?` · in ${esc(e.parent)}`:''}</div></div>${lockOrSwitch(e)}</div>
+ <div class="desc">${hl(e.desc,q)}</div>
+ <div class="cfoot">${logo(e.tool)}<span class="t">${TOOLS[e.tool].l}</span>${e.share&&e.share.length?`<span class="tag" title="Shared with hub agents on ${e.share.map(t=>TOOLS[t].l).join(', ')}">+${e.share.length} shared</span>`:''}<span class="sp"></span>${e.on?'':'<span class="offw">Off</span>'}</div></div>`}
+function row(e){const q=S.q.trim();return `<div class="row" tabindex="0" data-id="${e.id}" aria-current="${S.sel===e.id}"><div class="tile">${ic(KIND[e.kind][1],'s')}</div><div class="ct"><span class="name" style="max-width:220px">${hl(e.name,q)}</span><span class="desc">${hl(e.desc,q)}</span></div><div class="prov">${logo(e.tool)}${TOOLS[e.tool].l}</div><span style="width:46px">${e.on?'':'<span class="offw">Off</span>'}</span>${lockOrSwitch(e)}</div>`}
+function drawer(){
+ const e=S.data.find(x=>x.id===S.sel),d=$('#drawer');$('#scrim').classList.toggle('on',!!e);d.classList.toggle('on',!!e);
+ if(!e)return;
+ const sh=['claudeCode','antigravity','codex'];
+ d.innerHTML=`<div class="dh"><div class="tile">${ic(KIND[e.kind][1])}</div><div style="flex:1;min-width:0"><h2>${esc(e.name)}</h2><div class="kind" style="margin-top:2px">${KIND[e.kind][0]} · ${logo(e.tool)} ${TOOLS[e.tool].l}${e.parent?` · in ${esc(e.parent)}`:''}</div></div><button class="btn ghost icon" data-close aria-label="Close details">${ic('x')}</button></div>
+ <div class="dsc">${esc(e.desc)}</div>
+ <div class="db">
+  ${e.kind==='connector'?'':`<div class="status"><span class="dot ${e.on?'':'off'}"></span><b>${e.on?'On':'Off'}</b><span style="color:var(--text-muted)">${e.on?'Agents can use it':'Agents cannot use it'}</span><span class="sp"></span>${swhtml(e,'d'+e.id)}</div>`}
+  <div class="blk"><h3>Defined in</h3><div class="path"><span>${esc(e.path)}</span>${e.kind==='connector'?'':`<button class="btn ghost icon" style="width:24px;height:24px" data-copy aria-label="Copy path">${ic('copy','s')}</button>`}</div></div>
+  <div class="blk"><h3>Provides</h3><ul class="prov-li">${e.prov.map(p=>`<li>${esc(p)}</li>`).join('')}</ul></div>
+  ${e.kind==='mcp'?`<div class="blk"><h3>Available to hub agents on</h3>${sh.map(t=>{const own=t===e.tool,disabled=own||t==='codex';return `<div class="share">${logo(t)}<span>${TOOLS[t].l}</span>${own?'<small>native</small>':t==='codex'?'<small>not installed</small>':''}<span class="sp"></span><button class="sw" role="switch" aria-checked="${own||e.share.includes(t)}" data-share="${t}" ${disabled?'disabled':''} aria-label="Share with ${TOOLS[t].l}"></button></div>`}).join('')}<div style="color:var(--text-muted);font-size:12px;margin-top:6px">A hub setting. It never writes to the other tool's config.</div></div>`:''}
+  ${e.ro?`<div class="note">${ic('lock')}<span>${esc(e.ro)}</span></div>`:''}
+ </div>
+ <div class="df">${e.edit?`<button class="btn" data-act="edit">Edit</button>`:''}${e.reveal?`<button class="btn" data-act="reveal">${ic('folder','s')}Show in folder</button>`:''}<span class="sp"></span>${e.rm?`<button class="btn danger" data-act="remove">${ic('trash','s')}${e.uninstall?'Uninstall':'Remove'}</button>`:''}</div>`;
+}
+/* preview dialog: every write goes through here */
+function diffFor(e,kind){
+ const f=e.path.includes('.json')?e.path:e.path.endsWith('.md')?e.path:e.path+'/…';
+ if(kind==='remove')return [f,[`d|-  "${e.name}": {`,`d|-    …`,`d|-  }`]];
+ return [f,[` |   "${e.name}": {`,`d|-    "disabled": ${e.on?'false':'true'}`,`a|+    "disabled": ${e.on?'true':'false'}`,` |   }`]]
+}
+function openPreview(e,kind){
+ S.pending={id:e.id,kind};
+ const [f,lines]=diffFor(e,kind),title=kind==='remove'?`${e.uninstall?'Uninstall':'Remove'} ${esc(e.name)}?`:`Turn ${e.on?'off':'on'} ${esc(e.name)}?`;
+ $('#dlg').innerHTML=`<header><h2>${title}</h2></header><div class="ds">${kind==='remove'?`This deletes it from ${TOOLS[e.tool].l}'s config. Nothing else changes.`:`${TOOLS[e.tool].l} reads this setting the next time it starts.`}</div>
+ <div class="diff"><div class="f">${esc(f)}</div>${lines.map(l=>{const [c,t]=l.split(/\|(.*)/s);return `<div class="l ${c==='a'?'a':c==='d'?'d':''}">${esc(t||'')}</div>`}).join('')}</div>
+ <div class="bk">${ic('shield','s')}A backup is saved first. You can undo this from the toast or Backups.</div>
+ <footer><button class="btn" data-cancel>Cancel</button><button class="btn ${kind==='remove'?'':'primary'}" ${kind==='remove'?'style="background:var(--danger);color:#fff;border-color:transparent"':''} data-apply>${kind==='remove'?(e.uninstall?'Uninstall':'Remove'):'Apply change'}</button></footer>`;
+ $('#modal').classList.add('on');$('#dlg').querySelector('[data-apply]').focus();
+}
+const closeModal=()=>{$('#modal').classList.remove('on');S.pending=null};
+let tt;function toast(msg,undo){const t=$('#toast');t.innerHTML=`<span class="ck">${ic('check')}</span><span>${msg}</span>${undo?`<button class="btn" style="height:26px" data-undo>${ic('undo','s')}Undo</button>`:''}`;t.classList.add('on');clearTimeout(tt);tt=setTimeout(()=>t.classList.remove('on'),5000)}
+function apply(){
+ const {id,kind}=S.pending,e=S.data.find(x=>x.id===id),was={...e};closeModal();
+ if(kind==='remove'){S.data=S.data.filter(x=>x.id!==id);if(S.sel===id)S.sel=null;S.undo=()=>{S.data.push(was);S.data.sort((a,b)=>+a.id-+b.id)};toast(`${e.uninstall?'Uninstalled':'Removed'} ${esc(e.name)}. Backup kept.`,1)}
+ else{e.on=e.on?0:1;S.undo=()=>{e.on=was.on};toast(`${esc(e.name)} turned ${e.on?'on':'off'}. Backup kept.`,1)}
+ render();
+}
+/* events */
+document.addEventListener('click',ev=>{
+ const t=ev.target,c=s=>t.closest(s);
+ if(!c('#addmenu')&&!c('#add'))$('#addmenu').classList.remove('on');
+ let m;
+ if(m=c('[data-sw]')){ev.stopPropagation();const id=m.dataset.sw.replace(/^d/,'');const e=S.data.find(x=>x.id===id);if(e&&!e.ro)openPreview(e,'toggle');return}
+ if(m=c('[data-share]')){const e=S.data.find(x=>x.id===S.sel),k=m.dataset.share;e.share=e.share.includes(k)?e.share.filter(x=>x!==k):[...e.share,k];toast(`Saved. ${esc(e.name)} ${e.share.includes(k)?'is now':'is no longer'} available to ${TOOLS[k].l} agents.`);render();return}
+ if(c('[data-close]')||c('#scrim')){S.sel=null;render();return}
+ if(c('[data-copy]')){toast('Path copied');return}
+ if(m=c('[data-act]')){const e=S.data.find(x=>x.id===S.sel),a=m.dataset.act;if(a==='remove')openPreview(e,'remove');else if(a==='edit')toast(`Opens the edit form for ${esc(e.name)} (mock)`);else toast(`Opens ${esc(e.path)} in Explorer (mock)`);return}
+ if(c('[data-cancel]')||(c('#modal')&&!c('#dlg'))){closeModal();return}
+ if(c('[data-apply]')){apply();return}
+ if(c('[data-undo]')){S.undo&&S.undo();S.undo=null;$('#toast').classList.remove('on');render();return}
+ if(m=c('[data-kind]')){S.kind=m.dataset.kind;render();return}
+ if(m=c('[data-from]')){const k=m.dataset.from;S.from.has(k)?S.from.delete(k):S.from.add(k);render();return}
+ if(c('#vg')){S.view='grid';render();return}if(c('#vl')){S.view='list';render();return}
+ if(c('#clr')){S.q='';$('#q').value='';S.kind='all';S.from.clear();render();return}
+ if(c('#add')){const r=$('#add').getBoundingClientRect(),a=$('#app').getBoundingClientRect(),mn=$('#addmenu');mn.style.top=(r.bottom-a.top+6)+'px';mn.style.right=(a.right-r.right)+'px';mn.classList.toggle('on');return}
+ if(m=c('[data-add]')){$('#addmenu').classList.remove('on');toast(m.dataset.add==='mcp'?'Opens the Add MCP server form (mock)':'Opens the plugin installer (mock)');return}
+ if(c('#rescan')){$('#rescanI').animate([{transform:'rotate(0)'},{transform:'rotate(360deg)'}],{duration:600});toast('Scanned 3 tools. Nothing new.');return}
+ if(c('#bk')){toast('Opens Backups: 14 saved changes (mock)');return}
+ if(c('#theme')){document.documentElement.classList.toggle('dark');$('#theme').textContent=document.documentElement.classList.contains('dark')?'Light theme':'Dark theme';return}
+ if(c('#reset')){S=fresh();$('#q').value='';render();return}
+ if(m=c('[data-id]')){S.sel=S.sel===m.dataset.id?null:m.dataset.id;render();return}
+});
+$('#q').addEventListener('input',e=>{S.q=e.target.value;render()});
+document.addEventListener('keydown',e=>{
+ if(e.key==='/'&&document.activeElement.tagName!=='INPUT'){e.preventDefault();$('#q').focus()}
+ else if(e.key==='Escape'){if($('#modal').classList.contains('on'))closeModal();else if(S.sel){S.sel=null;render()}else if(S.q){S.q='';$('#q').value='';render()}}
+ else if((e.key==='Enter'||e.key===' ')&&document.activeElement.dataset&&document.activeElement.dataset.id){e.preventDefault();const id=document.activeElement.dataset.id;S.sel=id;render()}
+});
+render();
+</script></body></html>

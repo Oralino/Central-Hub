@@ -1,13 +1,17 @@
 // Jobs screen (T-013 / T-014, redesigned in T-021 after mockups/03-jobs.png): the job list on
 // the left; on the right the chosen job's metrics, timeline, task board, agents and live log.
 // Live state comes from useJobFeed; this file owns selection, filters and the job actions.
-import { useEffect, useMemo, useState } from "react";
-import { Badge, Button, Callout, EmptyState, Icon } from "../ui";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { Badge, Button, Callout, EmptyState, Icon, Segmented } from "../ui";
+import { ReviewTab } from "../review/ReviewTab";
+import { GateBanner } from "../review/GateBanner";
+import type { ReviewState } from "../review/api";
+import { gateMode } from "../review/display";
 import { useNow } from "../lib/useNow";
 import { api } from "./client";
 import type { AgentState, Job, Task } from "./api";
 import { AgentPanel } from "./AgentPanel";
-import { bucketTasks, isJobActive, jobStatusBadge, upsertJob } from "./display";
+import { bucketTasks, gateBlock, isJobActive, jobStatusBadge, upsertJob, waitingJobCount } from "./display";
 import { JobList } from "./JobList";
 import { JobMetrics, type JobLimitConfig } from "./JobMetrics";
 import { JobTimeline } from "./JobTimeline";
@@ -17,6 +21,9 @@ import { TaskBoard } from "./TaskBoard";
 import { publishJobLogs, publishJobs } from "./logStore";
 import { useJobFeed } from "./useJobFeed";
 
+// Loaded on first use, so xterm stays out of the main bundle (T-094).
+const TerminalsDock = lazy(() => import("./TerminalsDock").then((m) => ({ default: m.TerminalsDock })));
+
 export type { JobLimitConfig };
 
 export interface JobFocusRequest {
@@ -24,6 +31,8 @@ export interface JobFocusRequest {
   seq: number;
   job?: Job;
   focus?: boolean;
+  /** Also filter the log to this task's agent (a "Needs you" row or a toast for a task, T-090). */
+  taskId?: string;
 }
 
 export interface JobsViewProps {
@@ -32,7 +41,11 @@ export interface JobsViewProps {
   rosters?: RosterPresetOption[];
   limitConfig?: JobLimitConfig;
   onOpenSettings?: () => void;
+  /** Opens Settings on Build-job workers, for a permission block. */
+  onOpenWorkerSettings?: () => void;
   onRunningCountChange?: (count: number) => void;
+  /** How many jobs wait on a review or QA prompt (the amber count on the sidebar's Jobs row). */
+  onWaitingCountChange?: (count: number) => void;
   onJobsChange?: (jobs: Job[]) => void;
   /** False while another view is shown; JobsView stays mounted so logs and live updates
    * survive leaving the tab (App keeps it mounted and hidden). */
@@ -45,7 +58,9 @@ export default function JobsView({
   rosters,
   limitConfig,
   onOpenSettings,
+  onOpenWorkerSettings,
   onRunningCountChange,
+  onWaitingCountChange,
   onJobsChange,
   visible = true,
 }: JobsViewProps) {
@@ -54,14 +69,21 @@ export default function JobsView({
   const [filterAgentId, setFilterAgentId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [startDialog, setStartDialog] = useState<{ goal: string; folder: string | null } | null>(null);
+  const [jobTab, setJobTab] = useState<"overview" | "review">("overview");
   const [cancellingJob, setCancellingJob] = useState(false);
   const [stoppingAgents, setStoppingAgents] = useState<Set<string>>(() => new Set());
+  const jobsRef = useRef(jobs);
+  jobsRef.current = jobs;
 
   useEffect(() => {
     if (!jobRequest) return;
     const started = jobRequest.job;
     if (started) setJobs((prev) => upsertJob(prev, started));
     if (jobRequest.focus !== false) selectJob(jobRequest.id);
+    const assignee = jobsRef.current
+      .find((j) => j.id === jobRequest.id)
+      ?.tasks.find((t) => t.id === jobRequest.taskId)?.assigneeId;
+    if (assignee) setFilterAgentId(assignee);
   }, [jobRequest, setJobs]);
 
   // The artifacts panel's agent log tabs read the logs and jobs from here (T-084).
@@ -70,8 +92,10 @@ export default function JobsView({
 
   useEffect(() => {
     onJobsChange?.(jobs);
-    onRunningCountChange?.(jobs.filter(isJobActive).length);
-  }, [jobs, onRunningCountChange, onJobsChange]);
+    // A blocked job is live but not running: "N running" in the sidebar stays about blue work.
+    onRunningCountChange?.(jobs.filter((j) => isJobActive(j) && j.status !== "blocked").length);
+    onWaitingCountChange?.(waitingJobCount(jobs));
+  }, [jobs, onRunningCountChange, onWaitingCountChange, onJobsChange]);
 
   const activeJob = jobs.find((j) => j.id === selectedJobId) ?? jobs[0] ?? null;
   const now = useNow(1000, visible && activeJob !== null && isJobActive(activeJob));
@@ -124,6 +148,12 @@ export default function JobsView({
       return next;
     });
   }
+
+  // A task returned by take over or hand back (T-094); the task_updated event says the same.
+  const replaceTask = (jobId: string, task: Task) =>
+    setJobs((prev) =>
+      prev.map((j) => (j.id === jobId ? { ...j, tasks: j.tasks.map((t) => (t.id === task.id ? task : t)) } : j)),
+    );
 
   const toggleAgentFilter = (agentId: string) => setFilterAgentId((prev) => (prev === agentId ? null : agentId));
 
@@ -182,6 +212,10 @@ export default function JobsView({
   const filterAgent = filterAgentId ? (agentsById.get(filterAgentId) ?? null) : null;
   const logs = logsByJob[activeJob.id] ?? [];
   const errorText = actionError || liveError || activeJob.error;
+  // A review or QA prompt has its own banner; any other block keeps the plain "Blocked" notice.
+  const gateWaiting = gateBlock(activeJob) !== null && gateMode(activeJob) !== null;
+  const setReview = (review: ReviewState) =>
+    setJobs((prev) => prev.map((j) => (j.id === activeJob.id ? { ...j, review } : j)));
 
   return (
     <main data-area="chat" className="grid min-h-0 grid-cols-[264px_minmax(0,1fr)] bg-bg">
@@ -195,7 +229,53 @@ export default function JobsView({
           onRestart={() => openStartDialog(activeJob.goal, activeJob.repoPath)}
         />
 
-        <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto px-6 py-5">
+        <div className="flex shrink-0 items-center px-6 pt-3">
+          <Segmented
+            aria-label="Job view"
+            value={jobTab}
+            onChange={setJobTab}
+            options={[
+              { value: "overview", label: "Overview" },
+              {
+                value: "review",
+                label: "Review",
+                marker: gateWaiting ? { icon: "pause", label: "waiting for you" } : undefined,
+              },
+            ]}
+          />
+        </div>
+
+        {jobTab === "review" && (
+          <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-6 py-5">
+            {errorText && (
+              <Callout tone="danger" className="shrink-0">
+                {errorText}
+              </Callout>
+            )}
+            <ReviewTab
+              job={activeJob}
+              visible={visible}
+              onJobChange={(updated) => setJobs((prev) => upsertJob(prev, updated))}
+            />
+          </div>
+        )}
+
+        <div
+          className={`${jobTab === "review" ? "hidden" : "flex"} min-h-0 flex-1 flex-col gap-6 overflow-y-auto px-6 py-5`}
+        >
+          {activeJob.status === "blocked" && !gateWaiting && (
+            <Callout tone="warning" icon="pause" className="shrink-0">
+              <span className="font-medium">Blocked: </span>
+              {activeJob.blocked?.reason || "This job is waiting for you."}
+            </Callout>
+          )}
+          <GateBanner
+            job={activeJob}
+            onState={setReview}
+            onOpenReviewTab={() => setJobTab("review")}
+            onCancelJob={() => void cancelJob(activeJob)}
+            cancelling={cancellingJob}
+          />
           {errorText && (
             <Callout tone="danger" className="shrink-0">
               {errorText}
@@ -210,8 +290,12 @@ export default function JobsView({
           <JobMetrics job={activeJob} buckets={buckets} limits={limitConfig} onOpenSettings={onOpenSettings} />
           <JobTimeline job={activeJob} nowMs={now} />
           <TaskBoard
+            jobId={activeJob.id}
+            onTaskChange={(task) => replaceTask(activeJob.id, task)}
+            onOpenWorkerSettings={onOpenWorkerSettings}
             repoPath={activeJob.repoPath}
             jobBranch={activeJob.jobBranch}
+            skips={activeJob.review?.skips}
             buckets={buckets}
             total={activeJob.tasks.length}
             agentsById={agentsById}
@@ -238,6 +322,10 @@ export default function JobsView({
             />
           </section>
         </div>
+
+        <Suspense fallback={null}>
+          <TerminalsDock job={activeJob} logs={logs} onTaskChange={replaceTask} />
+        </Suspense>
       </div>
 
       {startJobDialog}
@@ -256,7 +344,7 @@ function JobHeader({
   onCancel: () => void;
   onRestart: () => void;
 }) {
-  const badge = jobStatusBadge(job.status);
+  const badge = jobStatusBadge(job.status, job.blocked?.kind);
   return (
     <header className="flex shrink-0 items-center justify-between gap-4 border-b border-line px-6 py-3">
       <div className="min-w-0">

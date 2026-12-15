@@ -1,6 +1,8 @@
 import { TOP_ROW } from "./composer/fitRow";
 import { formatResetTime } from "../lib/format";
-import type { ProviderQuota, QuotaPool } from "../usage/api";
+import type { ChatTool, LocalSourceId } from "../chats/api";
+import { poolForTarget } from "../chats/quotaHelper";
+import type { ProviderQuota } from "../usage/api";
 import { Button, Menu, Meter, MenuItem, MenuSeparator, UsageDial } from "../ui";
 
 // The usage chip next to the model button (T-089, mockup option D): "5h 32% · wk 19%", the share of
@@ -12,19 +14,27 @@ export const OPEN_VIEW_EVENT = "hub:open-view";
 export const openView = (view: string) =>
   window.dispatchEvent(new CustomEvent<string>(OPEN_VIEW_EVENT, { detail: view }));
 
-/** The Claude Code plan's pool: the limits a Claude Code chat runs on. */
-export function claudePool(quotas: ProviderQuota[]): QuotaPool | null {
-  const q = quotas.find(
-    (p) => p.status === "available" && (p.provider === "claude_code" || p.provider === "claudeCode"),
-  );
-  return q?.pools[0] ?? null;
-}
-
 const used = (remaining: number | null) => (remaining === null ? null : Math.min(100, Math.max(0, 100 - remaining)));
 
-/** The dial and its window, from the quotas the chat already reads after each reply. */
-export function UsageDialButton({ quotas }: { quotas: ProviderQuota[] }) {
-  const pool = claudePool(quotas);
+/**
+ * The dial and its window for the model now picked (poolForTarget in chats/quotaHelper.ts): Claude Code's
+ * plan, Antigravity's Gemini pool or its Claude / GPT pool. Local and API models have no plan, so the
+ * chip is hidden. Reads the quotas the chat already fetches after each reply.
+ */
+export function UsageDialButton({
+  quotas,
+  tool,
+  model,
+  source,
+}: {
+  quotas: ProviderQuota[];
+  tool: ChatTool;
+  model: string;
+  source: LocalSourceId | null;
+}) {
+  const hit = poolForTarget(quotas, tool, model, source);
+  const pool = hit?.pool ?? null;
+  const poolName = hit?.poolName ?? "Plan";
   const five = pool ? used(pool.fiveHourRemainingPct) : null;
   const week = pool ? used(pool.weeklyRemainingPct) : null;
   if (!pool || (five === null && week === null)) return null;
@@ -36,7 +46,7 @@ export function UsageDialButton({ quotas }: { quotas: ProviderQuota[] }) {
     .join(", ");
   return (
     <Menu
-      label="Plan usage"
+      label={`${poolName} usage`}
       placement="top-end"
       width={300}
       trigger={(trigger) => (
@@ -44,8 +54,8 @@ export function UsageDialButton({ quotas }: { quotas: ProviderQuota[] }) {
           {...trigger}
           variant="ghost"
           size="sm"
-          aria-label={`Plan usage: ${words}`}
-          tooltip={`Plan usage: ${words}`}
+          aria-label={`${poolName} usage: ${words}`}
+          tooltip={`${poolName} usage: ${words}`}
           className="gap-1.5 font-mono tabular-nums"
         >
           {/* In the chat box's top row (composer/fitRow.ts) the weekly share goes first, then the
@@ -68,7 +78,7 @@ export function UsageDialButton({ quotas }: { quotas: ProviderQuota[] }) {
         </Button>
       )}
     >
-      <p className="px-2 pt-1.5 pb-1 text-[12px] font-medium text-text">Plan usage</p>
+      <p className="px-2 pt-1.5 pb-1 text-[12px] font-medium text-text">{poolName} usage</p>
       {five !== null && <Limit title="5-hour limit" usedPct={five} resets={pool.fiveHourResets} />}
       {week !== null && <Limit title="Weekly limit" usedPct={week} resets={pool.weeklyResets} />}
       <MenuSeparator />

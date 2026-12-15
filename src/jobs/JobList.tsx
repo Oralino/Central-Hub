@@ -4,8 +4,8 @@
 import { useState } from "react";
 import { Button, Segmented, StatusDot } from "../ui";
 import { formatAge, formatDuration, toTimestampMs } from "../lib/time";
-import { formatUsd, normalizeUsage, type Job } from "./api";
-import { bucketTasks, isJobActive, jobSpan, jobStatusBadge } from "./display";
+import { formatUsd, jobCostUsd, type Job } from "./api";
+import { blockedSummary, bucketTasks, isJobActive, jobSpan, jobStatusBadge } from "./display";
 import { TaskStrip } from "./TaskStrip";
 
 type JobFilter = "all" | "live" | "done" | "failed";
@@ -66,11 +66,13 @@ export function JobList({
 
 function JobListItem({ job, selected, onSelect }: { job: Job; selected: boolean; onSelect: () => void }) {
   const tasks = bucketTasks(job.tasks);
-  const badge = jobStatusBadge(job.status);
+  const badge = jobStatusBadge(job.status, job.blocked?.kind);
   const { startMs, endMs } = jobSpan(job);
-  const cost = normalizeUsage(job.totalUsage).apiCostUsd;
+  const cost = jobCostUsd(job);
   const progress = `${tasks.done.length} of ${job.tasks.length}`;
+  const waiting = blockedSummary(job);
   const detail = [
+    waiting,
     progress,
     cost > 0 ? formatUsd(cost) : null,
     isJobActive(job) ? formatDuration(endMs - startMs) : null,
@@ -94,7 +96,9 @@ function JobListItem({ job, selected, onSelect }: { job: Job; selected: boolean;
         </span>
       </span>
       <TaskStrip tasks={job.tasks} label={`${progress} tasks done, ${badge.label.toLowerCase()}`} />
-      <span className="truncate text-[12px] text-text-tertiary">{detail.join(" · ")}</span>
+      <span className={`truncate text-[12px] ${waiting ? "text-warning" : "text-text-tertiary"}`}>
+        {detail.join(" · ")}
+      </span>
     </button>
   );
 }

@@ -441,6 +441,7 @@ fn result(r: &Value) -> Vec<ProviderEvent> {
         input_tokens: n("input_tokens"),
         output_tokens: n("output_tokens"),
         cache_read_tokens: n("cache_read_tokens"),
+        cache_write_tokens: 0,
     })];
     for d in r["denied_actions"].as_array().into_iter().flatten() {
         out.push(ProviderEvent::Refused {
@@ -605,7 +606,8 @@ mod tests {
                 ProviderEvent::Usage(Usage {
                     input_tokens: 48660,
                     output_tokens: 115,
-                    cache_read_tokens: 20171
+                    cache_read_tokens: 20171,
+                    cache_write_tokens: 0,
                 }),
                 ProviderEvent::Refused {
                     tool: "command".into(),
