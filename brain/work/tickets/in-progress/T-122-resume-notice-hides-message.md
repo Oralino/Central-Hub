@@ -23,7 +23,7 @@ Evidence: the owner's session file showed a "stopped" task notice about 1 s befo
 - Codex and Antigravity checked, not affected: only Claude Code's parser reports background tasks, which is the only thing that keeps a process alive after its reply (`process.rs`). Codex and Antigravity runs end with their reply, so a resume never finds a killed task. Their end event comes only from their own turn (`turn/completed` filtered to the run's thread; the answer to prompt id 100).
 
 ## Changes
-Branch `fix/T-122-resume-notice`.
+Branch `fix/T-122-resume-notice`, PR #118 (https://github.com/Oralino/Central-Hub/pull/118). Commits: fix: keep a message sent after idle on screen by recognising Claude Code's new resume notice (T-122).
 - `src-tauri/src/providers/claude_cli.rs`: `init_seen` flag; the resume notice is matched by `reason` or by arriving before `init`; the skip ends when the turn streams. Three tests, built from the real 2.1.334 output.
 - Also closes T-121 (moved to `done/`, indexes updated) and opens T-123.
 
