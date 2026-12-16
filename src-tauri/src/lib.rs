@@ -263,6 +263,7 @@ pub fn run() {
             browser::browser_bounds,
             browser::browser_go,
             browser::browser_close,
+            browser::browser_set_owner,
             browser::browser_capture,
             browser::browser_dev_drain,
             browser::browser_dev_cmd,

@@ -370,6 +370,7 @@ export const browserOpen = () => pause(undefined);
 export const browserBounds = () => pause(undefined);
 export const browserGo = () => pause(undefined);
 export const browserClose = () => pause(undefined);
+export const browserSetOwner = () => pause(undefined);
 export const onBrowserState = () => Promise.resolve(() => {});
 export const onBrowserOpen = () => Promise.resolve(() => {});
 export const browserDevDrain = () => pause([]);

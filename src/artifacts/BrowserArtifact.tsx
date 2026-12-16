@@ -59,6 +59,10 @@ const oneLine = (t: string, n: number) =>
     .trim()
     .slice(0, n);
 
+// Where a browser out of sight is created (another chat's, or a tab not in front): the panel's
+// last size, so its agent gets a page laid out at a usable size, not 1x1 (T-124).
+let lastPanelRect: BrowserRect = { x: 0, y: 0, w: 1280, h: 800 };
+
 const isDevHost = (url: string) => /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/i.test(url);
 
 export default function BrowserArtifact({ artifact, active }: BodyProps) {
@@ -68,6 +72,9 @@ export default function BrowserArtifact({ artifact, active }: BodyProps) {
   const host = useRef<HTMLDivElement>(null);
   const created = useRef(false);
   const lastUrl = useRef(spec.url);
+  // The chat this browser belongs to (T-124); a new chat's moves to the chat once it exists.
+  const ownerRef = useRef(artifact.owner);
+  ownerRef.current = artifact.owner;
   // The webview is created on the first address; until then the tab shows the start page.
   const [started, setStarted] = useState(!!spec.url);
   const [live, setLive] = useState(false);
@@ -101,15 +108,17 @@ export default function BrowserArtifact({ artifact, active }: BodyProps) {
     if (!started) return;
     const r = rect();
     const visible = active && !!r && !stillShown;
-    if (r)
+    if (r) {
+      lastPanelRect = r;
       setSize((o) =>
         o.w === Math.round(r.w) && o.h === Math.round(r.h) ? o : { w: Math.round(r.w), h: Math.round(r.h) },
       );
+    }
     if (!created.current) {
       // Created even while out of sight (agent asked, panel hidden), then hidden.
       created.current = true;
       api
-        .browserOpen(id, lastUrl.current ?? "", r ?? { x: 0, y: 0, w: 1, h: 1 }, visible)
+        .browserOpen(id, lastUrl.current ?? "", r ?? lastPanelRect, visible, ownerRef.current)
         .then(() => setLive(true))
         .catch((e) => {
           created.current = false;
@@ -259,7 +268,7 @@ export default function BrowserArtifact({ artifact, active }: BodyProps) {
 
   const pauseAgent = useCallback(
     (paused: boolean) => {
-      void api.browserAgentPause(paused).catch(() => {});
+      void api.browserAgentPause(id, paused).catch(() => {});
       setAgent((a) => (a ? { ...a, paused } : a));
       if (paused) void api.browserDevCmd(id, "unmark").catch(() => {});
     },
@@ -278,6 +287,8 @@ export default function BrowserArtifact({ artifact, active }: BodyProps) {
     let gone = false;
     void api
       .onBrowserAgent((e: BrowserAgentEvent) => {
+        // Another chat's agent working its own browser (T-124).
+        if (e.id && e.id !== id) return;
         clearTimeout(idleTimer.current);
         if (e.paused) {
           setAgent((a) => ({ text: a?.text ?? "waiting", step: a?.step ?? 0, paused: true }));
@@ -297,10 +308,18 @@ export default function BrowserArtifact({ artifact, active }: BodyProps) {
       off?.();
       clearTimeout(idleTimer.current);
     };
-  }, [addAgentLine]);
+  }, [addAgentLine, id]);
+
+  // Tells the core when the browser moves to another chat, so that chat's agent finds it.
+  const ownerSent = useRef(artifact.owner);
+  useEffect(() => {
+    if (!live || ownerSent.current === artifact.owner) return;
+    ownerSent.current = artifact.owner;
+    void api.browserSetOwner(id, artifact.owner).catch(() => {});
+  }, [live, id, artifact.owner]);
 
   // A pause the owner left behind must not outlive the tab.
-  useEffect(() => () => void api.browserAgentPause(false).catch(() => {}), []);
+  useEffect(() => () => void api.browserAgentPause(id, false).catch(() => {}), [id]);
 
   const { picking, stopPick } = dev;
   useEffect(() => {

@@ -62,7 +62,13 @@ export interface ArtifactVersion {
 }
 
 export interface Artifact {
+  /** Unique among open artifacts; the same file open in two chats is two artifacts. */
   id: string;
+  /** What it shows (`artifactId` of its spec): one artifact per key and owner. */
+  key: string;
+  /** The chat it belongs to (the panel's chat key, `NEW_CHAT_OWNER` for a new chat) or
+   * `JOBS_OWNER` for the Jobs drawer (T-124). It shows only there. */
+  owner: string;
   spec: ArtifactSpec;
   title: string;
   /** Who opened it: the agent's edit card or the owner. */
@@ -83,6 +89,22 @@ interface PanelState {
 /** Old versions kept per artifact. */
 const MAX_VERSIONS = 20;
 
+/** The owner of artifacts opened in a new chat; they move to the chat once it exists. */
+export const NEW_CHAT_OWNER = "new";
+/** The owner of artifacts opened from the Jobs screen. */
+export const JOBS_OWNER = "jobs";
+
+// The chat (or Jobs) in front: what an artifact opened without an owner belongs to. App sets it.
+let frontOwner = NEW_CHAT_OWNER;
+
+export function setFrontOwner(owner: string) {
+  frontOwner = owner;
+}
+
+export function getFrontOwner() {
+  return frontOwner;
+}
+
 let state: PanelState = { open: [], activeId: null, fullscreen: false, focus: 0 };
 const listeners = new Set<() => void>();
 
@@ -98,6 +120,11 @@ function subscribe(l: () => void) {
 
 export function useArtifacts(): PanelState {
   return useSyncExternalStore(subscribe, () => state);
+}
+
+/** The panel state now, outside React. */
+export function artifactsSnapshot(): PanelState {
+  return state;
 }
 
 export const baseName = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() ?? p;
@@ -117,7 +144,7 @@ export function artifactId(spec: ArtifactSpec): string {
     case "file":
       return `file:${root}:${spec.path.toLowerCase()}`;
     case "browser":
-      // The agent's browser is the one without a `tab`; the owner can open more (T-078).
+      // A chat's agent browser is the one without a `tab`; the owner can open more (T-078).
       return spec.tab ? `browser:${spec.tab}` : "browser";
     case "task":
       return `task:${spec.chatId}:${spec.taskId}`;
@@ -233,11 +260,15 @@ export function openBrowserTab(url?: string): string {
   return openArtifact({ kind: "browser", root: "", tab: `t${browserSeq}`, ...(url ? { url } : {}) }, "owner");
 }
 
-/** Opens (or focuses) an artifact. A code artifact asked for at a line moves to it. */
-export function openArtifact(spec: ArtifactSpec, openedBy: "agent" | "owner" = "owner") {
-  const id = artifactId(spec);
-  const existing = state.open.find((a) => a.id === id);
+/**
+ * Opens (or focuses) an artifact of `owner`, by default the chat in front (T-124). A code
+ * artifact asked for at a line moves to it.
+ */
+export function openArtifact(spec: ArtifactSpec, openedBy: "agent" | "owner" = "owner", owner = frontOwner) {
+  const key = artifactId(spec);
+  const existing = state.open.find((a) => a.owner === owner && a.key === key);
   if (existing) {
+    const id = existing.id;
     set({
       ...state,
       activeId: id,
@@ -246,13 +277,23 @@ export function openArtifact(spec: ArtifactSpec, openedBy: "agent" | "owner" = "
     });
     return id;
   }
-  // Browsers after the first are numbered, so their tabs can be told apart.
-  const browsers = state.open.filter((a) => a.spec.kind === "browser").length;
+  // Browsers after the first in a chat are numbered, so their tabs can be told apart.
+  const browsers = state.open.filter((a) => a.owner === owner && a.spec.kind === "browser").length;
   const base = artifactTitle(spec);
   const title = spec.kind === "browser" && browsers > 0 ? `${base} ${browsers + 1}` : base;
-  const art: Artifact = { id, spec, title, openedBy, versions: [], rev: 0 };
+  // The key keeps its kind prefix (the close check looks for `terminal:`); the owner makes it
+  // unique, and a counter covers a key reopened in a new chat after the first moved on.
+  let id = `${key}@${owner}`;
+  for (let n = 2; state.open.some((a) => a.id === id); n++) id = `${key}@${owner}#${n}`;
+  const art: Artifact = { id, key, owner, spec, title, openedBy, versions: [], rev: 0 };
   set({ ...state, open: [...state.open, art], activeId: id, focus: state.focus + 1 });
   return id;
+}
+
+/** A new chat became a real one: its artifacts move to it, ids unchanged (T-124). */
+export function moveArtifacts(from: string, to: string) {
+  if (from === to || !state.open.some((a) => a.owner === from)) return;
+  set({ ...state, open: state.open.map((a) => (a.owner === from ? { ...a, owner: to } : a)) });
 }
 
 const closeHooks = new Set<(id: string) => void>();
@@ -275,6 +316,16 @@ export function closeArtifact(id: string) {
 export function closeAllArtifacts() {
   state.open.forEach((a) => closeHooks.forEach((h) => h(a.id)));
   set({ ...state, open: [], activeId: null, fullscreen: false });
+}
+
+/** Closes every artifact of a chat that was deleted or archived (T-124). */
+export function closeArtifactsOf(owner: string) {
+  const gone = state.open.filter((a) => a.owner === owner);
+  if (!gone.length) return;
+  gone.forEach((a) => closeHooks.forEach((h) => h(a.id)));
+  const open = state.open.filter((a) => a.owner !== owner);
+  const activeId = open.some((a) => a.id === state.activeId) ? state.activeId : (open[open.length - 1]?.id ?? null);
+  set({ ...state, open, activeId, fullscreen: open.length ? state.fullscreen : false });
 }
 
 export function setActiveArtifact(id: string) {

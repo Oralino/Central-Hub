@@ -12,7 +12,7 @@ use std::thread;
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 
 use crate::orchestrator::hub_mcp::{
     ReadError, generate_hex_token, json_rpc_error, read_http_request, write_http_response,
@@ -22,6 +22,13 @@ use crate::orchestrator::hub_mcp::{
 const SERVER: &str = "hub-browser";
 
 static CONFIG: OnceLock<PathBuf> = OnceLock::new();
+/// Refusals for a call that can't be tied to a chat (T-124).
+const UNKNOWN_RUN: &str = "The browser couldn't tell which chat this call is from: the reply has ended or the chat is still starting. Try again in the chat's next message.";
+const UNTIED_CALL: &str = "The browser couldn't tell which chat this call is from: it works for one Antigravity chat at a time, and none or several are replying now.";
+
+/// The variable a chat process carries its run id in; the config sends it as `X-Hub-Run`.
+pub const RUN_ENV: &str = "CENTRAL_HUB_RUN";
+
 /// The server's URL and bearer token, for tools that cannot take a config file (Antigravity).
 static ENDPOINT: OnceLock<(String, String)> = OnceLock::new();
 
@@ -58,7 +65,12 @@ pub fn start(app: AppHandle, dir: &Path) -> Result<(), String> {
     let cfg = json!({ "mcpServers": { SERVER: {
         "type": "http",
         "url": format!("http://127.0.0.1:{port}/mcp"),
-        "headers": { "Authorization": format!("Bearer {token}") }
+        // Claude Code fills `${RUN_ENV}` from each chat process's environment, so every call
+        // names the run, and so the chat, it came from (T-124). Empty when unset.
+        "headers": {
+            "Authorization": format!("Bearer {token}"),
+            "X-Hub-Run": format!("${{{RUN_ENV}:-}}")
+        }
     }}});
     std::fs::write(&path, serde_json::to_vec(&cfg).map_err(|e| e.to_string())?)
         .map_err(|e| format!("write config: {e}"))?;
@@ -119,7 +131,13 @@ fn handle(mut stream: TcpStream, app: &AppHandle, token: &str) {
         return;
     };
     let params = msg.get("params").cloned().unwrap_or(Value::Null);
-    let reply = respond(app, id, msg["method"].as_str().unwrap_or(""), &params);
+    let reply = respond(
+        app,
+        id,
+        msg["method"].as_str().unwrap_or(""),
+        &params,
+        req.hub_run.as_deref(),
+    );
     let _ = write_http_response(
         &mut stream,
         200,
@@ -129,7 +147,7 @@ fn handle(mut stream: TcpStream, app: &AppHandle, token: &str) {
     );
 }
 
-fn respond(app: &AppHandle, id: Value, method: &str, params: &Value) -> Value {
+fn respond(app: &AppHandle, id: Value, method: &str, params: &Value, run: Option<&str>) -> Value {
     let result = match method {
         "initialize" => json!({
             "protocolVersion": "2025-03-26",
@@ -146,7 +164,19 @@ fn respond(app: &AppHandle, id: Value, method: &str, params: &Value) -> Value {
                 .get("arguments")
                 .cloned()
                 .unwrap_or_else(|| json!({}));
-            let (content, is_error) = match super::agent_call(app, name, &args) {
+            // A call names its chat run; an Antigravity one names none (its config is per
+            // folder), and is tied to a chat only while one Antigravity reply runs (T-124). A
+            // call that can't be tied to a chat is refused: guessing is how one chat's agent
+            // ended up in another chat's browser.
+            let owner = app
+                .state::<crate::chats::runs::ChatRuns>()
+                .browser_owner(run);
+            let result = match (owner, run) {
+                (Some(caller), _) => super::agent_call(app, name, &args, &caller),
+                (None, Some(_)) => Err(UNKNOWN_RUN.to_string()),
+                (None, None) => Err(UNTIED_CALL.to_string()),
+            };
+            let (content, is_error) = match result {
                 Ok(c) => (c, false),
                 Err(e) => (vec![json!({ "type": "text", "text": e })], true),
             };

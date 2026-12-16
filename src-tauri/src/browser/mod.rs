@@ -40,8 +40,29 @@ pub(crate) static OPENED: std::sync::atomic::AtomicBool = std::sync::atomic::Ato
 /// Reports console, network and picker data from the page (devtools.js); the panel drains it.
 const DEVTOOLS_JS: &str = include_str!("devtools.js");
 
-/// Set while the owner has paused the agent's browser tools; a call then waits.
-static AGENT_PAUSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Browsers (artifact ids) whose agent the owner has paused; a call on one waits (T-124: per
+/// browser, so pausing one chat's agent doesn't hold another's).
+static AGENT_PAUSED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+fn is_paused(id: &str) -> bool {
+    AGENT_PAUSED
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .any(|p| p == id)
+}
+
+fn set_paused(id: &str, paused: bool) {
+    let mut list = AGENT_PAUSED.lock().unwrap_or_else(|e| e.into_inner());
+    list.retain(|p| p != id);
+    if paused {
+        list.push(id.to_string());
+    }
+}
+
+/// Where a browser that isn't in sight is created: off-screen size of a typical panel, so the
+/// agent of a chat that isn't in front still gets a page laid out at a usable size (T-124).
+const HIDDEN_RECT: (f64, f64, f64, f64) = (0.0, 0.0, 1280.0, 800.0);
 static AGENT_STEP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 /// The longest an agent call waits for the owner to resume.
 const PAUSE_WAIT: Duration = Duration::from_secs(90);
@@ -62,8 +83,10 @@ pub struct BrowserState {
 struct Inner {
     /// Open browsers by artifact id.
     pages: HashMap<String, Page>,
-    /// The one the agent drives: the last that was visible in the panel.
-    active: Option<String>,
+    /// The chat each browser belongs to (`<tool>:<chat id>`, the panel's chat key), by artifact
+    /// id. An agent call from a chat only ever drives that chat's browsers (T-124). Kept apart
+    /// from `pages` so a discarded page keeps its chat.
+    owners: HashMap<String, String>,
     /// Pages whose webview was closed to save memory, by artifact id (T-079). The address is
     /// kept; the page loads again when its tab is shown.
     discarded: HashMap<String, String>,
@@ -172,9 +195,6 @@ impl BrowserState {
     /// Closes a hidden page's webview but keeps its address, so its tab can load it again.
     fn discard_page(&self, app: &AppHandle, id: &str) {
         let label = self.with(|i| {
-            if i.active.as_deref() == Some(id) {
-                i.active = None;
-            }
             i.pages.remove(id).map(|p| {
                 i.discarded.insert(id.to_string(), p.url);
                 p.label
@@ -211,10 +231,10 @@ impl BrowserState {
         }
     }
 
-    /// The browser the agent should drive, if one is open and its webview exists (a page
-    /// whose webview is still being created doesn't count).
-    fn current(&self, app: &AppHandle) -> Option<(String, String)> {
-        let found = self.current_page(app)?;
+    /// The browser an agent call from `owner`'s chat drives: of that chat's browsers whose
+    /// webview exists (one still being created doesn't count), the one shown last.
+    fn current(&self, app: &AppHandle, owner: &str) -> Option<(String, String)> {
+        let found = self.current_page(app, owner)?;
         // A suspended page can't run the agent's scripts.
         let was_suspended = self.with(|i| {
             i.pages
@@ -227,21 +247,41 @@ impl BrowserState {
         Some(found)
     }
 
-    fn current_page(&self, app: &AppHandle) -> Option<(String, String)> {
+    fn current_page(&self, app: &AppHandle, owner: &str) -> Option<(String, String)> {
         self.with(|i| {
             let ready = |id: &String| {
                 i.pages
                     .get(id)
                     .is_some_and(|p| app.get_webview(&p.label).is_some())
             };
-            let id = i
-                .active
-                .clone()
-                .filter(ready)
-                .or_else(|| i.pages.keys().find(|k| ready(k)).cloned())?;
+            let id = pick_owned(&i.pages, &i.owners, owner, ready)?;
             Some((id.clone(), i.pages[&id].label.clone()))
         })
     }
+
+    /// A discarded page of `owner`'s, which has to load again before its chat's agent can use it.
+    fn discarded_of(&self, owner: &str) -> Option<String> {
+        self.with(|i| {
+            i.discarded
+                .keys()
+                .find(|id| i.owners.get(*id).is_some_and(|o| o == owner))
+                .cloned()
+        })
+    }
+}
+
+/// Of `owner`'s pages that are `ready`, the one shown last.
+fn pick_owned(
+    pages: &HashMap<String, Page>,
+    owners: &HashMap<String, String>,
+    owner: &str,
+    ready: impl Fn(&String) -> bool,
+) -> Option<String> {
+    pages
+        .iter()
+        .filter(|(id, _)| owners.get(*id).is_some_and(|o| o == owner) && ready(id))
+        .max_by_key(|(_, p)| p.last_shown)
+        .map(|(id, _)| id.clone())
 }
 
 /// A webview label for an artifact id (labels allow only a few characters).
@@ -316,16 +356,17 @@ pub async fn browser_open(
     w: f64,
     h: f64,
     visible: bool,
+    owner: Option<String>,
 ) -> Result<(), String> {
     let _turn = gate().lock().await;
     let state = app.state::<BrowserState>();
+    set_owner(&state, &id, owner);
     if let Some(label) = state.label_of(&id) {
         if let Some(wv) = app.get_webview(&label) {
             wv.set_bounds(rect(x, y, w, h)).map_err(|e| e.to_string())?;
             if visible {
                 wv.show().map_err(|e| e.to_string())?;
                 state.mark_shown(&app, &id);
-                state.with(|i| i.active = Some(id));
             } else {
                 state.mark_hidden(&id);
             }
@@ -334,6 +375,24 @@ pub async fn browser_open(
         state.with(|i| i.pages.remove(&id));
     }
     create_page(&app, id, url, (x, y, w, h), visible)
+}
+
+/// Records which chat a browser belongs to (none: no chat, so no chat's agent drives it).
+fn set_owner(state: &BrowserState, id: &str, owner: Option<String>) {
+    state.with(|i| match owner.filter(|o| !o.is_empty()) {
+        Some(o) => {
+            i.owners.insert(id.to_string(), o);
+        }
+        None => {
+            i.owners.remove(id);
+        }
+    });
+}
+
+/// The panel moved a browser to another chat: a new chat's tab once the chat exists (T-124).
+#[tauri::command]
+pub fn browser_set_owner(app: AppHandle, id: String, owner: Option<String>) {
+    set_owner(&app.state::<BrowserState>(), &id, owner);
 }
 
 /// Builds the page's webview (the second half of `browser_open`, also used to bring back a
@@ -420,9 +479,6 @@ fn create_page(
                 last_shown: Instant::now(),
             },
         );
-        if visible {
-            i.active = Some(id.clone());
-        }
     });
     let added = window.add_child(
         builder,
@@ -558,10 +614,10 @@ pub async fn browser_dev_cmd(app: AppHandle, id: String, cmd: String) -> Result<
     .map_err(|e| e.to_string())?
 }
 
-/// The owner pauses or resumes the agent's browser tools (the agent strip's buttons).
+/// The owner pauses or resumes the agent on one browser (its agent strip's buttons).
 #[tauri::command]
-pub fn browser_agent_pause(paused: bool) {
-    AGENT_PAUSED.store(paused, std::sync::atomic::Ordering::Relaxed);
+pub fn browser_agent_pause(id: String, paused: bool) {
+    set_paused(&id, paused);
 }
 
 /// `dir/name`, or `dir/name (2)`, `(3)`... when that exists, so a download never overwrites.
@@ -624,7 +680,6 @@ pub async fn browser_bounds(
         wv.set_bounds(rect(x, y, w, h)).map_err(|e| e.to_string())?;
         wv.show().map_err(|e| e.to_string())?;
         state.mark_shown(&app, &id);
-        state.with(|i| i.active = Some(id));
     } else {
         wv.hide().map_err(|e| e.to_string())?;
         state.mark_hidden(&id);
@@ -661,14 +716,12 @@ pub async fn browser_go(
 #[tauri::command]
 pub async fn browser_close(app: AppHandle, id: String) -> Result<(), String> {
     // A pause the owner left behind must not hold the next agent call.
-    AGENT_PAUSED.store(false, std::sync::atomic::Ordering::Relaxed);
+    set_paused(&id, false);
     let _turn = gate().lock().await;
     let state = app.state::<BrowserState>();
     let label = state.with(|i| {
         i.discarded.remove(&id);
-        if i.active.as_deref() == Some(id.as_str()) {
-            i.active = None;
-        }
+        i.owners.remove(&id);
         i.pages.remove(&id).map(|p| p.label)
     });
     if let Some(wv) = label.and_then(|l| app.get_webview(&l)) {
@@ -715,10 +768,27 @@ fn eval_json(_: &AppHandle, _: &str, _: String) -> Result<Value, String> {
     Err("The browser is available on Windows only.".into())
 }
 
-/// The browser an agent call acts on. With none open it asks the panel to open one at `url`
-/// (event `browser://open`) and waits for it.
-fn ensure_browser(app: &AppHandle, url: Option<&str>) -> Result<(String, String, bool), String> {
+/// The chat an agent call came from (T-124): the panel's chat key, `<tool>:<chat id>`.
+pub type Caller = String;
+
+/// The browser an agent call acts on. With none open for the calling chat it asks the panel
+/// to open one at `url` for that chat (event `browser://open`) and waits for it.
+fn ensure_browser(
+    app: &AppHandle,
+    url: Option<&str>,
+    owner: &str,
+) -> Result<(String, String, bool), String> {
     let state = app.state::<BrowserState>();
+    // A page of this chat's that was closed to save memory loads again, hidden, where it was:
+    // its tab may be out of sight in another chat, where nothing would bring it back.
+    if state.current(app, owner).is_none()
+        && let Some(id) = state.discarded_of(owner)
+    {
+        let _turn = tauri::async_runtime::block_on(gate().lock());
+        if state.with(|i| i.discarded.contains_key(&id)) {
+            create_page(app, id, String::new(), HIDDEN_RECT, false)?;
+        }
+    }
     // The panel gets the address only when it has to create the browser; an open one is
     // just brought to the front and navigated by the caller.
     // A hidden or minimized window doesn't run the panel's code, so bring it back (without
@@ -729,12 +799,12 @@ fn ensure_browser(app: &AppHandle, url: Option<&str>) -> Result<(String, String,
         let _ = w.show();
         let _ = w.unminimize();
     }
-    let existed = state.current(app).is_some();
+    let existed = state.current(app, owner).is_some();
     let url = url.filter(|_| !existed);
-    let _ = app.emit("browser://open", json!({ "url": url }));
+    let _ = app.emit("browser://open", json!({ "url": url, "owner": owner }));
     let deadline = Instant::now() + OPEN_WAIT;
     loop {
-        if let Some(found) = state.current(app) {
+        if let Some(found) = state.current(app, owner) {
             return Ok((found.0, found.1, !existed));
         }
         if Instant::now() > deadline {
@@ -757,44 +827,54 @@ fn wait_loaded(app: &AppHandle, id: &str) {
 }
 
 /// One MCP tool call from an agent, run on the MCP server's connection thread. Returns text
-/// for the model: the page as it is after the action.
-pub fn agent_call(app: &AppHandle, tool: &str, args: &Value) -> Result<Vec<Value>, String> {
-    wait_while_paused(app)?;
-    let step = AGENT_STEP.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
-    // Clicks and typing announce themselves once the page has named the element.
-    if !matches!(tool, "browser_click" | "browser_type") {
-        let _ = app.emit(
-            "browser://agent",
-            json!({ "step": step, "tool": tool, "target": args["url"].as_str(), "paused": false }),
-        );
+/// for the model: the page as it is after the action. `caller` is the chat it came from.
+pub fn agent_call(
+    app: &AppHandle,
+    tool: &str,
+    args: &Value,
+    caller: &Caller,
+) -> Result<Vec<Value>, String> {
+    let owner = caller.as_str();
+    // Waits before taking a turn, so a paused browser doesn't hold other chats' calls.
+    if let Some((id, _)) = app.state::<BrowserState>().current(app, owner) {
+        wait_while_paused(app, &id)?;
     }
+    let step = AGENT_STEP.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
     if tool == "browser_screenshot" {
         let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
-        let (_, label) = app
+        let (id, label) = app
             .state::<BrowserState>()
-            .current(app)
+            .current(app, owner)
             .ok_or("No browser is open. Call browser_navigate with a URL first.")?;
+        announce(app, &id, step, tool, None);
         let png = capture::capture_png(app, &label)?;
         return Ok(vec![
             json!({ "type": "text", "text": "Screenshot of the browser panel (untrusted web content)." }),
             json!({ "type": "image", "data": capture::base64(&png), "mimeType": "image/png" }),
         ]);
     }
-    agent_text(app, tool, args).map(|t| vec![json!({ "type": "text", "text": t })])
+    agent_text(app, tool, args, owner, step).map(|t| vec![json!({ "type": "text", "text": t })])
 }
 
-/// Holds an agent call while the owner has the agent paused; the panel shows the strip.
-fn wait_while_paused(app: &AppHandle) -> Result<(), String> {
-    use std::sync::atomic::Ordering::Relaxed;
-    if !AGENT_PAUSED.load(Relaxed) {
+/// Shows an agent step on the strip of the browser it acts on (`id`); other browsers ignore it.
+fn announce(app: &AppHandle, id: &str, step: u64, tool: &str, target: Option<&str>) {
+    let _ = app.emit(
+        "browser://agent",
+        json!({ "id": id, "step": step, "tool": tool, "target": target, "paused": false }),
+    );
+}
+
+/// Holds an agent call while the owner has the agent on browser `id` paused; its strip says so.
+fn wait_while_paused(app: &AppHandle, id: &str) -> Result<(), String> {
+    if !is_paused(id) {
         return Ok(());
     }
     let _ = app.emit(
         "browser://agent",
-        json!({ "paused": true, "tool": "paused" }),
+        json!({ "id": id, "paused": true, "tool": "paused" }),
     );
     let deadline = Instant::now() + PAUSE_WAIT;
-    while AGENT_PAUSED.load(Relaxed) {
+    while is_paused(id) {
         if Instant::now() > deadline {
             return Err("The owner kept the browser paused, so the call was cancelled.".into());
         }
@@ -806,12 +886,19 @@ fn wait_while_paused(app: &AppHandle) -> Result<(), String> {
 /// One call at a time: concurrent ones would renumber the page's elements under each other.
 static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
-fn agent_text(app: &AppHandle, tool: &str, args: &Value) -> Result<String, String> {
+fn agent_text(
+    app: &AppHandle,
+    tool: &str,
+    args: &Value,
+    owner: &str,
+    step: u64,
+) -> Result<String, String> {
     let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
     let state = app.state::<BrowserState>();
     if tool == "browser_navigate" {
         let url = parse_url(args["url"].as_str().unwrap_or_default())?;
-        let (id, label, created) = ensure_browser(app, Some(url.as_str()))?;
+        let (id, label, created) = ensure_browser(app, Some(url.as_str()), owner)?;
+        announce(app, &id, step, tool, Some(url.as_str()));
         // A browser the panel just created already opens at this address.
         if !created {
             state.update(app, &id, |p| p.loading = true);
@@ -828,8 +915,12 @@ fn agent_text(app: &AppHandle, tool: &str, args: &Value) -> Result<String, Strin
         return snapshot(app, &label);
     }
     let (id, label) = state
-        .current(app)
+        .current(app, owner)
         .ok_or("No browser is open. Call browser_navigate with a URL first.")?;
+    // Clicks and typing announce themselves once the page has named the element.
+    if !matches!(tool, "browser_click" | "browser_type") {
+        announce(app, &id, step, tool, None);
+    }
     let acted = match tool {
         "browser_read" => None,
         "browser_click" => Some(scripts::click(index_arg(args)?)),
@@ -849,11 +940,8 @@ fn agent_text(app: &AppHandle, tool: &str, args: &Value) -> Result<String, Strin
         if let Some(e) = r["error"].as_str() {
             return Err(e.to_string());
         }
-        if let Some(label) = r["label"].as_str().map(|l| tidy(&Value::from(l), 80)) {
-            let _ = app.emit(
-                "browser://agent",
-                json!({ "step": AGENT_STEP.load(std::sync::atomic::Ordering::Relaxed), "tool": tool, "target": label, "paused": false }),
-            );
+        if let Some(target) = r["label"].as_str().map(|l| tidy(&Value::from(l), 80)) {
+            announce(app, &id, step, tool, Some(&target));
         }
         // A click or Enter may start a navigation: give it a moment to begin, then wait.
         std::thread::sleep(Duration::from_millis(500));
@@ -946,6 +1034,56 @@ pub fn tool_definitions() -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pause_holds_only_its_own_browser() {
+        set_paused("browser@claudeCode:a", true);
+        assert!(is_paused("browser@claudeCode:a"));
+        assert!(!is_paused("browser@claudeCode:b"));
+        set_paused("browser@claudeCode:a", true);
+        set_paused("browser@claudeCode:a", false);
+        assert!(!is_paused("browser@claudeCode:a"));
+    }
+
+    #[test]
+    fn a_chat_finds_only_its_own_browsers_newest_first() {
+        let page = |shown: Instant| Page {
+            label: String::new(),
+            url: String::new(),
+            title: String::new(),
+            loading: false,
+            hidden_since: None,
+            suspended: false,
+            last_shown: shown,
+        };
+        let now = Instant::now();
+        let pages = HashMap::from([
+            ("a1".to_string(), page(now)),
+            ("a2".to_string(), page(now + Duration::from_secs(1))),
+            ("b1".to_string(), page(now + Duration::from_secs(2))),
+            ("free".to_string(), page(now + Duration::from_secs(3))),
+        ]);
+        let owners = HashMap::from([
+            ("a1".to_string(), "claudeCode:a".to_string()),
+            ("a2".to_string(), "claudeCode:a".to_string()),
+            ("b1".to_string(), "claudeCode:b".to_string()),
+        ]);
+        let all = |_: &String| true;
+        assert_eq!(
+            pick_owned(&pages, &owners, "claudeCode:a", all).as_deref(),
+            Some("a2")
+        );
+        assert_eq!(
+            pick_owned(&pages, &owners, "claudeCode:b", all).as_deref(),
+            Some("b1")
+        );
+        // A page without an owner is no chat's; a chat with no ready page has none.
+        assert_eq!(pick_owned(&pages, &owners, "claudeCode:c", all), None);
+        assert_eq!(
+            pick_owned(&pages, &owners, "claudeCode:a", |id: &String| id == "a1").as_deref(),
+            Some("a1")
+        );
+    }
 
     #[test]
     fn dev_messages_from_a_page_are_checked_and_bounded() {
