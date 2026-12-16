@@ -1,4 +1,4 @@
-/* Central Hub design tokens, v2 "Telemetry".
+/* Central design tokens, v2 "Telemetry".
  * GENERATED from brain/design/brand/tokens.json. Do not edit by hand: change tokens.json and regenerate.
  * Paste into src/styles.css (replacing the v1 :root/.dark blocks) when T-021 is implemented.
  * Light values live on :root, dark on .dark, matching src/theme.ts. Dark is the default theme in v2. */

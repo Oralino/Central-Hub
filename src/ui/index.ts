@@ -1,4 +1,4 @@
-// Central Hub UI kit (T-021). Build screens from these; rules in brain/design/UI-RULES.md,
+// Central UI kit (T-021). Build screens from these; rules in brain/design/UI-RULES.md,
 // specs in brain/design/COMPONENTS.md.
 export { Icon, ICON_NAMES, type IconName } from "./icons";
 export { Button, Kbd, buttonClass, type ButtonProps, type ButtonVariant } from "./Button";

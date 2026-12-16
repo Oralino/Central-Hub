@@ -1,4 +1,4 @@
-# Measures the idle memory of Central Hub: the Rust process plus every WebView2 process it starts.
+# Measures the idle memory of Central: the Rust process plus every WebView2 process it starts.
 # Release check (CLAUDE.md "Release checks") and the T-006 trimming work. Launches the exe,
 # waits, samples a few times, prints per-process and total numbers, then closes only the app it started.
 # "Private WS" (private working set) is the honest total: it does not double-count memory the

@@ -1,4 +1,4 @@
-# Central Hub
+# Central
 
 A lightweight Windows desktop app for running a team of AI coding agents. Set up an agent roster, launch isolated build jobs where each worker runs in its own git worktree, review changes, and merge into a dedicated job branch.
 
@@ -46,7 +46,7 @@ cargo test             # Rust unit tests
 
 ## Releases and auto-updates
 
-Central Hub checks standard GitHub Releases (`releases/latest/download/latest.json`) on startup and every 4 hours, downloads and verifies Ed25519-signed NSIS installers in the background, and prompts to restart when ready (configurable in **Settings > General**).
+Central checks standard GitHub Releases (`releases/latest/download/latest.json`) on startup and every 4 hours, downloads and verifies Ed25519-signed NSIS installers in the background, and prompts to restart when ready (configurable in **Settings > General**).
 
 To publish a new auto-updating release:
 1. Ensure the `TAURI_SIGNING_PRIVATE_KEY` secret is configured in GitHub repository **Settings > Secrets and variables > Actions** (matching `plugins.updater.pubkey` in `src-tauri/tauri.conf.json`).

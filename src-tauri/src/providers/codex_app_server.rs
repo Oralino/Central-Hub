@@ -494,7 +494,7 @@ impl Parser {
             _ => vec![write(json!({
                 "jsonrpc": "2.0",
                 "id": id,
-                "error": { "code": -32601, "message": "Not supported by Central Hub" },
+                "error": { "code": -32601, "message": "Not supported by Central" },
             }))],
         }
     }

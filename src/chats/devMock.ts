@@ -193,7 +193,7 @@ export const previewDeleteChat = (tool: ChatTool, id: string): Promise<DeletePre
     canDelete,
     files: canDelete ? [mockFiles[tool]] : [],
     archivedSegments: 0,
-    reason: canDelete ? null : "This kind of chat can only be archived from Central Hub.",
+    reason: canDelete ? null : "This kind of chat can only be archived from Central.",
   });
 };
 

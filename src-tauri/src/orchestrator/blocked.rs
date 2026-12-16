@@ -63,7 +63,7 @@ pub(super) fn finish_refusal(job: &Job) -> Option<String> {
         .map(|b| b.reason.as_str())
         .unwrap_or("no reason given");
     Some(format!(
-        "{BLOCKED_PENDING}: {what} is blocked and waits for the owner ({reason}). The owner has to resume or dismiss the block in Central Hub, or cancel the job; the job stays open. Stop now and do not call finish_job again."
+        "{BLOCKED_PENDING}: {what} is blocked and waits for the owner ({reason}). The owner has to resume or dismiss the block in Central, or cancel the job; the job stays open. Stop now and do not call finish_job again."
     ))
 }
 

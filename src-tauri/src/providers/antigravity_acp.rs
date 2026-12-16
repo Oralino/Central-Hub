@@ -234,7 +234,7 @@ impl Parser {
             // Another request from the agent (file or terminal access the hub didn't offer):
             // refused, so it never waits on an answer.
             (Some(_), Some(id)) => vec![write(
-                json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32601, "message": "Not supported by Central Hub" } }),
+                json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32601, "message": "Not supported by Central" } }),
             )],
             (None, Some(id)) => self.response(id, &v),
             _ => Vec::new(),

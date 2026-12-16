@@ -150,7 +150,7 @@ impl Default for QuotaWarnPct {
     }
 }
 
-/// Whether clicking the window close button (X) hides Central Hub to the system tray (T-052).
+/// Whether clicking the window close button (X) hides Central to the system tray (T-052).
 /// Own type so both `AppSettings::default()` and legacy `settings.json` default to `true`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -162,7 +162,7 @@ impl Default for CloseToTray {
     }
 }
 
-/// Whether Central Hub checks GitHub Releases automatically on startup and every 4 hours (T-054).
+/// Whether Central checks GitHub Releases automatically on startup and every 4 hours (T-054).
 /// Own type so both `AppSettings::default()` and legacy `settings.json` default to `true`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
