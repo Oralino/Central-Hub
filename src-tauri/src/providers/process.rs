@@ -5,7 +5,7 @@
 
 use std::ffi::OsString;
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
@@ -888,6 +888,34 @@ fn drop_parent_session_env(command: &mut Command) {
     }
 }
 
+/// Variables every launch of `program` gets, whoever starts it (T-123). Antigravity's `agy`
+/// starts its own background updater as a detached process with no console, and the updater
+/// runs `agy --version`, which then opens a new console window: a Terminal window flashes on
+/// screen. `AGY_CLI_DISABLE_AUTO_UPDATE=true` stops that updater (agy logs "Auto-update
+/// disabled via environment variable"; `1` is not accepted). agy still updates itself when the
+/// owner runs it outside the hub. Set only on that process, never in the owner's environment.
+/// Called by `add_tool_env`.
+fn tool_env(program: &Path) -> &'static [(&'static str, &'static str)] {
+    let is_agy = program
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .is_some_and(|s| s.eq_ignore_ascii_case("agy"));
+    if is_agy {
+        &[("AGY_CLI_DISABLE_AUTO_UPDATE", "true")]
+    } else {
+        &[]
+    }
+}
+
+/// Puts `tool_env` for `program` on `command` (T-123). The one place both launchers set it, so a
+/// test of the command covers what reaches the process. Called by `spawn_in_job` and
+/// `extensions::writer::run_cli`.
+pub fn add_tool_env(command: &mut Command, program: &Path) {
+    for (key, value) in tool_env(program) {
+        command.env(key, value);
+    }
+}
+
 /// Spawns suspended with no console window, puts the process in a new kill-on-close job,
 /// then resumes it, so no grandchild can start outside the job.
 fn spawn_in_job(cmd: &CliCommand) -> io::Result<(Job, Child)> {
@@ -900,6 +928,7 @@ fn spawn_in_job(cmd: &CliCommand) -> io::Result<(Job, Child)> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     drop_parent_session_env(&mut command);
+    add_tool_env(&mut command, &cmd.program);
     for key in &cmd.env_remove {
         command.env_remove(key);
     }
@@ -1215,6 +1244,45 @@ mod other {
 #[cfg(all(test, windows))]
 mod tests {
     use super::*;
+
+    /// T-123: every agy the hub starts has its background updater (and its window) turned off;
+    /// no other program gets the variable.
+    #[test]
+    fn only_agy_gets_its_updater_turned_off() {
+        let off = [("AGY_CLI_DISABLE_AUTO_UPDATE", "true")];
+        assert_eq!(tool_env(Path::new(r"C:\Users\u\.gemini\bin\agy.exe")), &off);
+        assert_eq!(tool_env(Path::new("AGY.EXE")), &off);
+        assert_eq!(tool_env(Path::new("agy")), &off);
+        assert!(tool_env(Path::new(r"C:\Users\u\.local\bin\claude.exe")).is_empty());
+        assert!(tool_env(Path::new("agy-helper.exe")).is_empty());
+        assert!(tool_env(Path::new("codex.cmd")).is_empty());
+    }
+
+    /// T-123: the variable reaches the command the launchers build, for agy only.
+    #[test]
+    fn launchers_put_the_updater_switch_on_agy_only() {
+        let env_of = |c: &Command| -> std::collections::HashMap<String, Option<String>> {
+            c.get_envs()
+                .map(|(k, v)| {
+                    (
+                        k.to_string_lossy().into_owned(),
+                        v.map(|v| v.to_string_lossy().into_owned()),
+                    )
+                })
+                .collect()
+        };
+        let agy = Path::new("C:/Users/u/.gemini/bin/agy.exe");
+        let mut command = Command::new(agy);
+        add_tool_env(&mut command, agy);
+        assert_eq!(
+            env_of(&command).get("AGY_CLI_DISABLE_AUTO_UPDATE"),
+            Some(&Some("true".to_string()))
+        );
+        let claude = Path::new("claude.exe");
+        let mut command = Command::new(claude);
+        add_tool_env(&mut command, claude);
+        assert!(env_of(&command).is_empty());
+    }
 
     /// T-104: a hub started inside a Claude Code session must not pass that session on to its CLIs.
     #[test]

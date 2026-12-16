@@ -5,6 +5,7 @@
 
 use std::path::Path;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::chats::runs::find_claude;
@@ -15,36 +16,112 @@ use crate::providers::process::{self, CliCommand, Limits, LineParser};
 
 use super::model::{ProviderQuota, QuotaPool, QuotaStatus};
 
-/// How long a quota reading is reused before `agy usage` runs again.
-const QUOTA_CACHE: Duration = Duration::from_secs(30);
+/// The shortest gap between two `agy usage` runs or two Codex probes, even when a refresh is
+/// asked for: a view that asks twice in a row (React effects in dev) starts one, not two.
+const REFRESH_MIN_GAP: Duration = Duration::from_secs(5);
+/// The shortest gap between two re-reads because a reset time passed, so a reading whose reset
+/// time stays in the past (a slow server) doesn't run `agy usage` on every request.
+const RESET_RECHECK_GAP: Duration = Duration::from_secs(300);
 
-/// Reads quotas for all supported plan/quota providers.
-/// Missing or unauthenticated CLIs produce a graceful unavailable entry rather than an error.
-/// The `agy usage` reading is reused for `QUOTA_CACHE`, and calls that overlap wait for the
-/// one already running instead of each starting `agy usage` (the Usage tab asks on every
-/// visit). Claude Code's entry is never cached: it is the in-memory latest reading, cheap
-/// to build, and a fresh one must show at once.
-pub fn read_provider_quotas(roots: &Roots) -> Vec<ProviderQuota> {
-    type Reading = (std::path::PathBuf, Instant, ProviderQuota);
-    static CACHE: Mutex<Option<Reading>> = Mutex::new(None);
-    let key = roots.agy_exe();
-    let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
-    let agy = match cache.as_ref() {
-        Some((for_exe, at, quota)) if *for_exe == key && at.elapsed() < QUOTA_CACHE => {
-            quota.clone()
-        }
-        _ => {
-            let quota = read_agy_quota(&key, &roots.home);
-            // Only good readings are reused: right after the owner signs in or installs agy,
-            // the next visit should try again rather than show a stale "unavailable".
-            if quota.status != QuotaStatus::Unavailable {
-                *cache = Some((key, Instant::now(), quota.clone()));
-            }
-            quota
-        }
+/// Reads quotas for all supported plan/quota providers (T-124: only when they can have changed).
+/// Programs run only for the providers named in `refresh` ("antigravity", "codex"), for one
+/// never read yet (the app's first request, at startup), after an Antigravity run ended
+/// anywhere (`note_agy_used`), and for an Antigravity reading whose reset time has passed.
+/// Everything else is the last reading, so switching chats or a Claude Code reply starts
+/// neither `agy` (with its MCP servers) nor `codex app-server`. Claude Code's
+/// entry never runs anything: it is the latest reading its runs reported. Missing or
+/// unauthenticated CLIs produce a graceful entry rather than an error. Overlapping calls wait
+/// for the `agy usage` already running. Called by `get_provider_quotas`.
+pub fn read_provider_quotas(roots: &Roots, refresh: &[String]) -> Vec<ProviderQuota> {
+    let wants = |p: &str| refresh.iter().any(|r| r == p);
+    vec![
+        agy_quota(roots, wants("antigravity")),
+        read_claude_quota(&roots.home),
+        read_codex_quota(roots, wants("codex")),
+    ]
+}
+
+/// An Antigravity reading: the agy program it came from, when it was taken, and the card.
+pub(super) type AgyReading = (std::path::PathBuf, Instant, ProviderQuota);
+/// The last `agy usage` reading, reused until `agy_stale` says otherwise.
+static AGY_CACHE: Mutex<Option<AgyReading>> = Mutex::new(None);
+/// Set when an Antigravity run ended (a chat reply or a job worker), so the next quota request
+/// reads `agy usage` again (T-124). Set by `note_agy_used`.
+static AGY_USED: AtomicBool = AtomicBool::new(false);
+/// How long a reading that isn't `Available` (not signed in, a failed run) is reused, so a
+/// sign-in shows up without a visit to the Usage tab.
+const AGY_RETRY_GAP: Duration = Duration::from_secs(60);
+
+/// Records that an Antigravity run just ended, so its quota may have changed. Called by the
+/// Antigravity parsers (`antigravity_acp`, `antigravity`) as a reply ends; cheap.
+pub fn note_agy_used() {
+    AGY_USED.store(true, Ordering::SeqCst);
+}
+
+/// Whether `cached` must be read again: none for this agy, asked for (`wants`), an Antigravity
+/// run ended since (`used`), a failed reading past `AGY_RETRY_GAP`, or a reset time passed
+/// (`RESET_RECHECK_GAP`). Asked-for and used re-reads wait `REFRESH_MIN_GAP`, so back-to-back
+/// requests start one run. Called by `agy_quota`; pure, so tests pass `used` in.
+pub(super) fn agy_stale(
+    cached: Option<&AgyReading>,
+    exe: &Path,
+    wants: bool,
+    used: bool,
+    now_s: i64,
+) -> bool {
+    let Some((_, at, quota)) = cached.filter(|c| c.0 == exe) else {
+        return true;
     };
-    drop(cache);
-    vec![agy, read_claude_quota(&roots.home), read_codex_quota(roots)]
+    let age = at.elapsed();
+    (age >= REFRESH_MIN_GAP && (wants || used))
+        || (quota.status != QuotaStatus::Available && age >= AGY_RETRY_GAP)
+        || (age >= RESET_RECHECK_GAP && agy_reset_passed(quota, now_s))
+}
+
+/// Antigravity's card for `read_provider_quotas`. The cache lock is held only to decide, so a
+/// request that needs no run answers at once while `agy usage` runs for another; a second lock
+/// lets only one run go at a time, and a caller that waited on it reuses that run's reading.
+fn agy_quota(roots: &Roots, wants: bool) -> ProviderQuota {
+    static RUN: Mutex<()> = Mutex::new(());
+    let exe = roots.agy_exe();
+    let now_s = (super::now_ms() / 1000) as i64;
+    {
+        let cache = AGY_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(c) = cache.as_ref()
+            && !agy_stale(Some(c), &exe, wants, AGY_USED.load(Ordering::SeqCst), now_s)
+        {
+            return c.2.clone();
+        }
+    }
+    let _run = RUN.lock().unwrap_or_else(|e| e.into_inner());
+    // Another caller may have read it while this one waited for `RUN`.
+    {
+        let cache = AGY_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((for_exe, at, quota)) = cache.as_ref()
+            && *for_exe == exe
+            && at.elapsed() < REFRESH_MIN_GAP
+        {
+            return quota.clone();
+        }
+    }
+    // Cleared before the run, so a run that ends while this one reads still counts next time.
+    AGY_USED.store(false, Ordering::SeqCst);
+    let quota = read_agy_quota(&exe, &roots.home);
+    *AGY_CACHE.lock().unwrap_or_else(|e| e.into_inner()) =
+        Some((exe, Instant::now(), quota.clone()));
+    quota
+}
+
+/// Whether a window of an Antigravity reading has reset since it was taken (its reset time,
+/// RFC 3339, is past), so the reading is stale. Called by `agy_stale`.
+pub(super) fn agy_reset_passed(quota: &ProviderQuota, now_s: i64) -> bool {
+    quota.pools.iter().any(|p| {
+        [&p.five_hour_resets, &p.weekly_resets]
+            .into_iter()
+            .flatten()
+            .filter_map(|t| parse_rfc3339_utc(t))
+            .any(|t| t <= now_s)
+    })
 }
 
 /// The latest Claude Code quota reading: the pool and when it was taken (ms since epoch).
@@ -156,8 +233,9 @@ pub fn note_codex_rate_limits(rate_limits: &serde_json::Value) {
 }
 
 /// Codex's quota card: the newer of the live reading and the last one in the session files,
-/// or a hint to send a chat message. Called by `read_provider_quotas`. Never errors.
-fn read_codex_quota(roots: &Roots) -> ProviderQuota {
+/// or a hint to send a chat message. Asks Codex itself only when `refresh` is set or it never
+/// has (T-124). Called by `read_provider_quotas`. Never errors.
+fn read_codex_quota(roots: &Roots, refresh: bool) -> ProviderQuota {
     let codex_dir = roots.codex_dir();
     if crate::providers::openai::find_codex().is_none() && !codex_dir.exists() {
         return ProviderQuota {
@@ -168,7 +246,7 @@ fn read_codex_quota(roots: &Roots) -> ProviderQuota {
             as_of_ms: None,
         };
     }
-    probe_codex_live();
+    probe_codex_live(refresh);
     let live = CODEX_LIVE.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let from_files = read_codex_session_quota(&codex_dir.join("sessions"));
     let newest = match (live, from_files) {
@@ -198,23 +276,21 @@ fn read_codex_quota(roots: &Roots) -> ProviderQuota {
     }
 }
 
-/// How long a live Codex reading is reused before the next `account/rateLimits/read`.
-const CODEX_PROBE_CACHE: Duration = Duration::from_secs(30);
-
 /// Asks Codex for its current plan quota (`account/rateLimits/read` on a short-lived
 /// `codex app-server`) and stores it like a live notification, so the card matches the Codex
 /// app instead of the last chat's session file (T-119). Called by `read_codex_quota`. Free: no
-/// model request. Rate limited to one per `CODEX_PROBE_CACHE`; overlapping calls wait for the
-/// running one. Any failure (no Codex, not signed in, timeout) is ignored: the session-file
+/// model request. Runs only when `refresh` is set or no probe ran yet (T-124: a Codex chat
+/// reports its quota as it goes), at most once per `REFRESH_MIN_GAP`; overlapping calls wait
+/// for the running one. Any failure (no Codex, not signed in, timeout) is ignored: the session-file
 /// reading is the fallback. The process tree is ended through `RunningTask::cancel`.
-fn probe_codex_live() {
+fn probe_codex_live(refresh: bool) {
     // Tests must not start the real Codex or write the global reading.
     if cfg!(test) {
         return;
     }
     static LAST: Mutex<Option<Instant>> = Mutex::new(None);
     let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
-    if last.is_some_and(|t| t.elapsed() < CODEX_PROBE_CACHE) {
+    if last.is_some_and(|t| !refresh || t.elapsed() < REFRESH_MIN_GAP) {
         return;
     }
     *last = Some(Instant::now());
@@ -245,7 +321,7 @@ fn probe_codex_live() {
             && v["id"] == 2
         {
             note_codex_rate_limits(&v["result"]["rateLimits"]);
-            answered_by_parser.store(true, std::sync::atomic::Ordering::SeqCst);
+            answered_by_parser.store(true, Ordering::SeqCst);
         }
         Vec::new()
     });
@@ -266,7 +342,7 @@ fn probe_codex_live() {
             .unwrap_or_else(|e| e.into_inner())
             .as_ref()
             .map(|r| r.at_ms);
-        if at.is_some_and(|t| t >= started) || answered.load(std::sync::atomic::Ordering::SeqCst) {
+        if at.is_some_and(|t| t >= started) || answered.load(Ordering::SeqCst) {
             break;
         }
         if let Err(std::sync::mpsc::RecvTimeoutError::Disconnected) =
