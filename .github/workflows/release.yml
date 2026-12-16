@@ -1,7 +1,7 @@
 # Signed Windows release workflow for auto-updates (T-054).
 # Pushing a `v*` tag (or publishing a new tag in GitHub Releases) builds the signed NSIS
 # installer, generates `latest.json`, and publishes the GitHub Release so installed copies
-# of Central Hub pick up the update automatically.
+# of Central pick up the update automatically.
 name: Release
 
 on:
@@ -83,7 +83,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           tagName: v__VERSION__
-          releaseName: 'Central Hub v__VERSION__'
+          releaseName: 'Central v__VERSION__'
           releaseBody: ${{ inputs.release_notes || 'Windows x64 NSIS installer. Existing installations download and verify updates automatically from GitHub Releases.' }}
           releaseDraft: false
           prerelease: false

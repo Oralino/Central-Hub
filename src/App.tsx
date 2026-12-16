@@ -649,7 +649,7 @@ export default function App() {
         {closeDialog}
         <ConfirmDialog
           open={updater.confirmWork !== null}
-          title={`Restart to install Central Hub v${updater.snapshot.availableVersion ?? ""}?`}
+          title={`Restart to install Central v${updater.snapshot.availableVersion ?? ""}?`}
           tone="danger"
           cancelLabel="Keep working"
           confirmLabel="Restart to update"

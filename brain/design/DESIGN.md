@@ -1,6 +1,6 @@
 # Design
 
-Owns: how Central Hub looks: layout, colour, type, components and states. What each screen must do: [REQUIREMENTS.md](../product/REQUIREMENTS.md). Stack (React + Tailwind CSS): [ARCHITECTURE.md](../engineering/ARCHITECTURE.md).
+Owns: how Central looks: layout, colour, type, components and states. What each screen must do: [REQUIREMENTS.md](../product/REQUIREMENTS.md). Stack (React + Tailwind CSS): [ARCHITECTURE.md](../engineering/ARCHITECTURE.md).
 
 Status: **v2 "Telemetry", proposed in T-021 (2026-12-11), pending owner approval.** v1 was approved on 2026-12-09 from mockups v3 (chat-first with project folders) and the missing-instructions panel (T-002). v2 keeps v1's structure and screen behaviour (Layout and Screens below) and replaces the look: direction, tokens, type, icons and components. Nothing in `src/` changes until the owner approves; the migration is follow-up work in T-021. Any UI change that departs from this file gets a mockup shown to the owner first.
 

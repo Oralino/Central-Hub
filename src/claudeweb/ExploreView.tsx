@@ -1,7 +1,7 @@
 // Explore (T-088): Claude's public gallery as native hub screens. The core reads the page's data
 // in a hidden private web view (`claude_explore_read`, no Claude login involved) and this view
 // draws Explore's own groupings as cards, with search, a detail panel, "View code" and "Start
-// chat in Central Hub", which hands a prepared first message to the new-chat screen through
+// chat in Central", which hands a prepared first message to the new-chat screen through
 // `onStart`. When the data can't be read (the page changed), it offers the claude.ai page itself.
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
@@ -266,7 +266,7 @@ function Detail({
       </dl>
       <Callout tone="warning">Written by another person. Its code is shown to a model as untrusted text.</Callout>
       <Button variant="primary" icon="chat" className="w-full justify-center" onClick={onStart}>
-        Start chat in Central Hub
+        Start chat in Central
       </Button>
       <div className="flex flex-wrap gap-2">
         <Button size="sm" icon="eye" onClick={onCode}>

@@ -1,6 +1,6 @@
 # Design
 
-Everything about how Central Hub looks and how UI is built. Start with **[UI-RULES.md](UI-RULES.md)** if you are about to write UI.
+Everything about how Central looks and how UI is built. Start with **[UI-RULES.md](UI-RULES.md)** if you are about to write UI.
 
 | Document | What it is for |
 |---|---|

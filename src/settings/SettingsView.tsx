@@ -855,8 +855,8 @@ export default function SettingsView({
                     <div>
                       <div className="text-[13px] text-text">Close to system tray</div>
                       <div className="text-[11px] text-text-muted">
-                        When you click X, hide Central Hub to the Windows system tray instead of quitting. Click the
-                        tray icon to reopen, or right-click it to quit.
+                        When you click X, hide Central to the Windows system tray instead of quitting. Click the tray
+                        icon to reopen, or right-click it to quit.
                       </div>
                     </div>
                     <div className="flex shrink-0 items-center gap-2">
@@ -870,9 +870,7 @@ export default function SettingsView({
                         onChange={(next) =>
                           persistSettings(
                             { ...latestRef.current, closeToTray: next },
-                            next
-                              ? "Closing the window hides to the system tray"
-                              : "Closing the window quits Central Hub",
+                            next ? "Closing the window hides to the system tray" : "Closing the window quits Central",
                           )
                         }
                       />
@@ -883,7 +881,7 @@ export default function SettingsView({
                     <div>
                       <div className="text-[13px] text-text">Notifications</div>
                       <div className="text-[11px] text-text-muted">
-                        Windows notifications show only while Central Hub is not the window you are looking at.
+                        Windows notifications show only while Central is not the window you are looking at.
                       </div>
                     </div>
                     {NOTIFICATION_ROWS.map((row) => (
@@ -936,7 +934,7 @@ export default function SettingsView({
                               persistSettings(
                                 { ...latestRef.current, autoCheckUpdates: next },
                                 next
-                                  ? "Central Hub will check for updates automatically."
+                                  ? "Central will check for updates automatically."
                                   : "Automatic update checks turned off.",
                               )
                             }

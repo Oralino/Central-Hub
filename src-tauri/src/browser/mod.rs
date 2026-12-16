@@ -738,7 +738,7 @@ fn ensure_browser(app: &AppHandle, url: Option<&str>) -> Result<(String, String,
             return Ok((found.0, found.1, !existed));
         }
         if Instant::now() > deadline {
-            return Err("The hub window didn't open the browser. Is Central Hub showing?".into());
+            return Err("The hub window didn't open the browser. Is Central showing?".into());
         }
         std::thread::sleep(Duration::from_millis(100));
     }
@@ -907,7 +907,7 @@ pub fn tool_definitions() -> Value {
     json!([
         {
             "name": "browser_navigate",
-            "description": "Open a web page in the Central Hub browser panel (visible to the user) and return its text and clickable elements. Opens the panel if it is closed. Only http and https.",
+            "description": "Open a web page in the Central browser panel (visible to the user) and return its text and clickable elements. Opens the panel if it is closed. Only http and https.",
             "inputSchema": { "type": "object", "properties": { "url": { "type": "string" } }, "required": ["url"] }
         },
         {

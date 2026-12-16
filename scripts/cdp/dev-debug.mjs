@@ -1,5 +1,5 @@
 // `npm run dev:debug`: starts the dev app (`tauri dev`) with the WebView2 debug port open (9223) and its own
-// WebView2 profile folder, so it runs beside an installed or release Central Hub without clashing with it
+// WebView2 profile folder, so it runs beside an installed or release Central without clashing with it
 // (two apps cannot share one WebView2 profile with different arguments). Drive it with cdp.mjs.
 // Ctrl-C (or killing this process) stops the whole tree: npm, cargo, the app and its WebView2 processes.
 // Started in the background (for example by an agent)? Stop it with `npm run dev:debug:stop`, which reads the

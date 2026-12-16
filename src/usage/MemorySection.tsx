@@ -124,7 +124,7 @@ function rowsOf(now: RamNow): Row[] {
     key: "app",
     provider: "hub",
     name: "Hub app",
-    what: "Central Hub (window and WebView2)",
+    what: "Central (window and WebView2)",
     mb: now.sample.appMb,
     peak: now.appPeakMb,
     running: true,

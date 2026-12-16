@@ -1,4 +1,4 @@
-// "Start chat in Central Hub" for an Explore artifact (T-088). Asks what the owner wants to do,
+// "Start chat in Central" for an Explore artifact (T-088). Asks what the owner wants to do,
 // whether to include the artifact's code (public artifacts only, fetched and trimmed by the
 // core) and whether to run in "Ask every time" mode, then hands a prepared first message to the
 // new-chat screen through `onStart`. Opened from ExploreView's detail panel.

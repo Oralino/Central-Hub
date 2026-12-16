@@ -3,6 +3,7 @@
 Index of open and in-progress tickets. Closed ones: [DONE.md](DONE.md). Template: [tickets/_TEMPLATE.md](tickets/_TEMPLATE.md).
 
 ## In progress
+- [T-121 Rename the app to Central](tickets/in-progress/T-121-rename-central.md): display name only; identifiers, saved keys, data folder and repo URL unchanged
 - [T-104 A dev app started from an agent chat carries that chat's session variables](tickets/in-progress/T-104-session-env-leak.md): the hub drops the parent session's variables from every CLI it spawns; owner to confirm the stuck "working" symptom is gone
 - [T-108 Codex as a chat model](tickets/in-progress/T-108-codex-chats.md): start, continue, list and read Codex chats; Codex group in the picker
 - [T-109 Codex usage counts cached input twice](tickets/in-progress/T-109-codex-cached-input.md): input tokens now exclude cached input, for workers and chats

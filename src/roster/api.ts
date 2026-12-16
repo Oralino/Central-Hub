@@ -151,7 +151,7 @@ export const HARNESS_LABELS: Record<HarnessKind, string> = {
 export const HARNESS_HINTS: Record<HarnessKind, string> = {
   native: "Uses the provider CLI's own tool loop directly inside the worker's git worktree.",
   claudeCode: "Harness A: runs Claude Code CLI pointed at the provider's endpoint via worker env vars.",
-  hubToolLoop: "Harness B: Central Hub's built-in read/write/run loop scoped strictly to the worktree.",
+  hubToolLoop: "Harness B: Central's built-in read/write/run loop scoped strictly to the worktree.",
   agyCli: "Runs Antigravity headless via agy.exe inside the worker's git worktree.",
 };
 

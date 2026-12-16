@@ -401,7 +401,7 @@ impl ChatsState {
                             if !archived {
                                 return Err(e);
                             }
-                            notes.push(format!("Hidden in Central Hub only ({e})"));
+                            notes.push(format!("Hidden in Central only ({e})"));
                         }
                     }
                 }
@@ -440,7 +440,7 @@ impl ChatsState {
                 can_delete: false,
                 files: Vec::new(),
                 archived_segments: 0,
-                reason: Some("This kind of chat can only be archived from Central Hub.".into()),
+                reason: Some("This kind of chat can only be archived from Central.".into()),
             });
         }
         let segments = self.threads.thread_segments(tool, id);

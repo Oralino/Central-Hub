@@ -1,6 +1,6 @@
-# Central Hub
+# Central
 
-Central Hub is a Windows desktop app where one orchestrator model plans software work and hands it to other agents (Claude Code, Antigravity, Ollama, Strata, the Anthropic API, FreeLLM), each in its own git worktree. The brand is called **Telemetry**: the app should feel like an instrument panel for a team of agents. Black, quiet, exact, with colour only where something is alive.
+Central is a Windows desktop app where one orchestrator model plans software work and hands it to other agents (Claude Code, Antigravity, Ollama, Strata, the Anthropic API, FreeLLM), each in its own git worktree. The brand is called **Telemetry**: the app should feel like an instrument panel for a team of agents. Black, quiet, exact, with colour only where something is alive.
 
 This book is the source of truth for the look of the app. Tokens live in `tokens.json`; components are plain CSS classes (prefix `ch-`) in `components.css`, each with a live preview and guidelines.
 
@@ -21,11 +21,11 @@ The mark is an **orbit**: a core with a ring around it, the orchestrator and the
 | `logo/mark-on-dark.svg` | Sidebar header, about screen, on `--bg` or `--surface-sunk`. |
 | `logo/mark-on-light.svg` | On white, in docs and the light theme. |
 | `logo/app-icon.svg` | Windows taskbar, installer, Start menu. Black tile, 14/64 corner radius. |
-| `logo/wordmark-on-dark.svg`, `wordmark-on-light.svg` | Mark plus "Central Hub" in Geist 600, for the README, installer and splash. |
+| `logo/wordmark-on-dark.svg`, `wordmark-on-light.svg` | Mark plus "Central" in Geist 600, for the README, installer and splash. |
 
 - Minimum size 16px for the mark. Smaller than that, use the app icon instead.
 - Clear space around the mark equals the satellite's diameter.
-- Never recolour the satellite or the ring, move the satellite, add a glow, put the mark on a photo, or set "Central Hub" in another typeface.
+- Never recolour the satellite or the ring, move the satellite, add a glow, put the mark on a photo, or set "Central" in another typeface.
 - The wordmark's text is live Geist; outline it before using it outside the app.
 
 ## Colour
@@ -91,7 +91,7 @@ Numbers use tabular figures everywhere they line up.
 
 ## Iconography
 
-44 interface icons in `icons/`, drawn for Central Hub on a 24px grid: 1.6px stroke, round caps and joins, no fills. Use them at 16px in navigation, 14px in buttons and 12 to 13px in dense rows, coloured with the text ink of their context (the SVG files ship in #8F8F8F; inline them with `stroke="currentColor"` in the app).
+44 interface icons in `icons/`, drawn for Central on a 24px grid: 1.6px stroke, round caps and joins, no fills. Use them at 16px in navigation, 14px in buttons and 12 to 13px in dense rows, coloured with the text ink of their context (the SVG files ship in #8F8F8F; inline them with `stroke="currentColor"` in the app).
 
 Providers are shown with their **official logos** (`providers/`): Claude Code, Claude, Anthropic, Antigravity, Ollama and OpenAI Codex, taken from Lobe Icons (MIT). They are trademarks of their owners and only identify the integration. Show them on a neutral tile (ProviderMark), never recoloured. Strata and FreeLLM publish no logo, so they use a hub monogram in their provider colour until they do.
 

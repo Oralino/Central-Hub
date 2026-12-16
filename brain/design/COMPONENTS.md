@@ -1,6 +1,6 @@
 # Components
 
-The catalogue of Central Hub's base components (v2 "Telemetry", T-021). **Build UI from these; do not invent new ones.** If a screen needs something missing, add it here first (spec, image, props) in the same PR, following [UI-RULES.md](UI-RULES.md).
+The catalogue of Central's base components (v2 "Telemetry", T-021). **Build UI from these; do not invent new ones.** If a screen needs something missing, add it here first (spec, image, props) in the same PR, following [UI-RULES.md](UI-RULES.md).
 
 - Look and class names: [brand/components.css](brand/components.css) (`ch-` classes). In React they live in `src/ui/` with the props below.
 - Props are the proposed API for `src/ui/`. `IconName` is a key of the hub icon set ([brand/icons/](brand/icons/)); `Provider` and `Status` are defined under ProviderMark and StatusDot.
@@ -308,7 +308,7 @@ type StepMeterProps = { steps: ("done" | "current" | "todo")[] }
 
 An uppercase label with a hairline rule that opens each block of a screen.
 
-11px, weight 500, `.04em` tracking, `--text-tertiary`, followed by a 1px `--line` rule to the edge and optional meta text in `--text-muted`. Use it instead of boxed panels: Central Hub groups by rules and space, not by nested cards.
+11px, weight 500, `.04em` tracking, `--text-tertiary`, followed by a 1px `--line` rule to the edge and optional meta text in `--text-muted`. Use it instead of boxed panels: Central groups by rules and space, not by nested cards.
 
 **Collapsible (T-106):** pass `onToggle` and the title becomes a button with a 12px `chev-d` (open) or `chev-r` (collapsed) before it, `aria-expanded` and `aria-controls` (`controls` = the id of the body it hides). Hover lifts the title to `--text`; focus shows the focus ring. The caller owns the state and hides the body; the Extensions tab keeps it per section in localStorage. Without `onToggle` the header is plain text as before.
 
