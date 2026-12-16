@@ -6,10 +6,12 @@ use crate::providers::Usage;
 use super::ledger::{UsageLedger, period_start_ms};
 use super::limits::check_limits;
 use super::model::{
-    BillingKind, JobUsageTotals, LimitConfig, LimitStatus, QuotaStatus, TokenTotals, UsageBucket,
-    UsageEntry, UsagePeriod,
+    BillingKind, JobUsageTotals, LimitConfig, LimitStatus, ProviderQuota, QuotaPool, QuotaStatus,
+    TokenTotals, UsageBucket, UsageEntry, UsagePeriod,
 };
-use super::quota::{parse_agy_usage, read_agy_quota, read_provider_quotas};
+use super::quota::{
+    agy_reset_passed, agy_stale, parse_agy_usage, read_agy_quota, read_provider_quotas,
+};
 
 const DAY_MS: u64 = 86_400_000;
 
@@ -300,7 +302,7 @@ fn parse_agy_usage_handles_not_signed_in_and_missing_cli() {
     let agy = read_agy_quota(&roots.agy_exe(), &roots.home);
     assert_eq!(agy.status, QuotaStatus::NotInstalled);
 
-    let all = read_provider_quotas(&roots);
+    let all = read_provider_quotas(&roots, &[]);
     assert_eq!(all.len(), 3);
     assert_eq!(all[0].provider, "antigravity");
     assert_eq!(all[0].status, QuotaStatus::NotInstalled);
@@ -868,4 +870,91 @@ mod codex_quota {
         let r = read_codex_session_quota(dir.path()).unwrap();
         assert_eq!(r.pool.five_hour_remaining_pct, Some(80.0));
     }
+}
+
+/// T-124: an Antigravity reading is stale once a window's reset time has passed, and only then.
+#[test]
+fn an_agy_reading_is_stale_once_a_reset_time_passes() {
+    let reading = |five: Option<&str>, week: Option<&str>| ProviderQuota {
+        provider: "antigravity".into(),
+        status: QuotaStatus::Available,
+        pools: vec![QuotaPool {
+            name: "Gemini".into(),
+            five_hour_remaining_pct: Some(50.0),
+            weekly_remaining_pct: Some(0.0),
+            five_hour_resets: five.map(str::to_string),
+            weekly_resets: week.map(str::to_string),
+            long_window: None,
+        }],
+        message: None,
+        as_of_ms: None,
+    };
+    // 2026-12-17T00:15:41Z
+    let reset = 1_797_466_541;
+    let q = reading(None, Some("2026-12-17T00:15:41Z"));
+    assert!(!agy_reset_passed(&q, reset - 1));
+    assert!(agy_reset_passed(&q, reset));
+    // No reset times, or ones that can't be read: never stale on their own.
+    assert!(!agy_reset_passed(&reading(None, None), reset));
+    assert!(!agy_reset_passed(&reading(Some("disabled"), None), reset));
+}
+
+/// T-124: when the cached Antigravity reading is reused and when `agy usage` runs again.
+#[test]
+fn an_agy_reading_is_reread_only_when_it_can_have_changed() {
+    use std::path::PathBuf;
+    use std::time::{Duration, Instant};
+    let exe = PathBuf::from("C:/agy.exe");
+    let quota = |status: QuotaStatus| ProviderQuota {
+        provider: "antigravity".into(),
+        status,
+        pools: Vec::new(),
+        message: None,
+        as_of_ms: None,
+    };
+    let aged = |secs: u64, status: QuotaStatus| {
+        let at = Instant::now()
+            .checked_sub(Duration::from_secs(secs))
+            .unwrap_or_else(Instant::now);
+        (exe.clone(), at, quota(status))
+    };
+    let now_s = 1_797_466_541;
+    let fresh = aged(0, QuotaStatus::Available);
+    let older = aged(10, QuotaStatus::Available);
+    // Never read, or read for another agy: read.
+    assert!(agy_stale(None, &exe, false, false, now_s));
+    assert!(agy_stale(
+        Some(&older),
+        &PathBuf::from("D:/agy.exe"),
+        false,
+        false,
+        now_s
+    ));
+    // Nothing changed: reuse, however old (no timer).
+    assert!(!agy_stale(
+        Some(&aged(86_400, QuotaStatus::Available)),
+        &exe,
+        false,
+        false,
+        now_s
+    ));
+    // Asked for, or Antigravity was used: read, but not twice within the minimum gap.
+    assert!(agy_stale(Some(&older), &exe, true, false, now_s));
+    assert!(agy_stale(Some(&older), &exe, false, true, now_s));
+    assert!(!agy_stale(Some(&fresh), &exe, true, true, now_s));
+    // A reading that isn't available is retried after a minute.
+    assert!(!agy_stale(
+        Some(&aged(10, QuotaStatus::NotSignedIn)),
+        &exe,
+        false,
+        false,
+        now_s
+    ));
+    assert!(agy_stale(
+        Some(&aged(61, QuotaStatus::NotSignedIn)),
+        &exe,
+        false,
+        false,
+        now_s
+    ));
 }

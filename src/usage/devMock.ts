@@ -1,5 +1,13 @@
 // In-memory mock for browser preview (npm run dev). Real usage data comes from Rust.
-import type { ProviderQuota, ProviderUsageSummary, TokenTotals, UsageBucket, UsagePeriod, UsageSummary } from "./api";
+import type {
+  ProviderQuota,
+  ProviderUsageSummary,
+  QuotaRefresh,
+  TokenTotals,
+  UsageBucket,
+  UsagePeriod,
+  UsageSummary,
+} from "./api";
 import { todayStartMs } from "./api";
 
 const MOCK_PROVIDERS: Record<UsagePeriod, ProviderUsageSummary[]> = {
@@ -365,7 +373,7 @@ export async function getUsageSummary(period: UsagePeriod): Promise<UsageSummary
   return summarize(period, MOCK_PROVIDERS[period]);
 }
 
-export async function getProviderQuotas(): Promise<ProviderQuota[]> {
+export async function getProviderQuotas(_refresh: QuotaRefresh[] = []): Promise<ProviderQuota[]> {
   return MOCK_QUOTAS.map((q) => ({
     ...q,
     pools: q.pools.map((p) => ({ ...p })),
