@@ -21,6 +21,7 @@ import { useCloseArtifacts } from "./useCloseArtifacts";
 import {
   exportKey,
   getExport,
+  JOBS_OWNER,
   setActiveArtifact,
   setFullscreen,
   subscribeExports,
@@ -204,7 +205,13 @@ export function ArtifactHost({
 
 /** The drawer over the Jobs screen's right side, where there is no side panel (T-064). */
 export default function ArtifactPanel({ width, onWidth }: { width: number; onWidth: (w: number) => void }) {
-  const { open, activeId, fullscreen } = useArtifacts();
+  const artifacts = useArtifacts();
+  const { fullscreen } = artifacts;
+  // Only what was opened from Jobs: the chats' artifacts stay in their chats (T-125).
+  const open = artifacts.open.filter((a) => a.owner === JOBS_OWNER);
+  const activeId = open.some((a) => a.id === artifacts.activeId)
+    ? artifacts.activeId
+    : (open[open.length - 1]?.id ?? null);
   const { closeTabs, dialog } = useCloseArtifacts();
   if (!open.length) return null;
   return (

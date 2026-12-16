@@ -8,6 +8,7 @@
 // each chat keeps its own open or closed state for this session, and it is always closed when the
 // app starts, so it never opens by itself.
 import { useCallback, useEffect, useRef, useState } from "react";
+import { NEW_CHAT_OWNER } from "../artifacts/store";
 
 const ACTIVITY_KEY = "hub.panel.open";
 const ACTIVITY_WIDTH_KEY = "hub.panel.width";
@@ -66,7 +67,7 @@ export interface PanelState {
 }
 
 /** The key a chat with no id yet (a new chat) uses; its state moves to the chat once it exists. */
-export const NEW_CHAT_KEY = "new";
+export const NEW_CHAT_KEY = NEW_CHAT_OWNER;
 
 export function usePanel(chatKey: string): PanelState {
   const [activityOpen, setActivityOpen] = useState(() => read(ACTIVITY_KEY, true, (r) => r === "1"));

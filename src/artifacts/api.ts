@@ -32,6 +32,8 @@ export type DevMessage =
 
 /** An agent browser tool call, or the owner's pause being honoured (`browser://agent`). */
 export interface BrowserAgentEvent {
+  /** The browser (artifact id) the step or pause is about; other browsers ignore it. */
+  id?: string;
   step?: number;
   tool: string;
   target?: string | null;
@@ -226,8 +228,10 @@ export const artifactsApi = {
   /** The folder's github.com page, or null when it has none. */
   repoUrl: (root: string) => invoke<string | null>("artifact_repo_url", { root }),
   openRepo: (root: string) => invoke<void>("artifact_open_repo", { root }),
-  browserOpen: (id: string, url: string, r: BrowserRect, visible: boolean) =>
-    invoke<void>("browser_open", { id, url, x: r.x, y: r.y, w: r.w, h: r.h, visible }),
+  /** `owner` is the chat the browser belongs to: only that chat's agent drives it (T-125). */
+  browserOpen: (id: string, url: string, r: BrowserRect, visible: boolean, owner: string) =>
+    invoke<void>("browser_open", { id, url, x: r.x, y: r.y, w: r.w, h: r.h, visible, owner }),
+  browserSetOwner: (id: string, owner: string) => invoke<void>("browser_set_owner", { id, owner }),
   browserBounds: (id: string, r: BrowserRect, visible: boolean) =>
     invoke<void>("browser_bounds", { id, x: r.x, y: r.y, w: r.w, h: r.h, visible }),
   browserGo: (id: string, action: "go" | "back" | "forward" | "reload" | "stop", url?: string) =>
@@ -237,7 +241,8 @@ export const artifactsApi = {
   /** What the page's devtools script collected since the last call (console, requests, picks). */
   browserDevDrain: (id: string) => invoke<DevMessage[]>("browser_dev_drain", { id }),
   browserDevCmd: (id: string, cmd: "pick" | "unpick" | "unmark") => invoke<void>("browser_dev_cmd", { id, cmd }),
-  browserAgentPause: (paused: boolean) => invoke<void>("browser_agent_pause", { paused }),
+  /** Pauses or resumes the agent on one browser (T-125). */
+  browserAgentPause: (id: string, paused: boolean) => invoke<void>("browser_agent_pause", { id, paused }),
   onBrowserAgent: (cb: (e: BrowserAgentEvent) => void): Promise<UnlistenFn> =>
     listen<BrowserAgentEvent>("browser://agent", (e) => cb(e.payload)),
   browserCapture: (id: string) => invoke<string>("browser_capture", { id }),
@@ -245,9 +250,10 @@ export const artifactsApi = {
     listen<{ path: string | null; success: boolean }>("browser://download", (e) => cb(e.payload)),
   onBrowserState: (cb: (e: BrowserState) => void): Promise<UnlistenFn> =>
     listen<BrowserState>("browser://state", (e) => cb(e.payload)),
-  /** The agent asked for the browser; `url` is set only when none is open yet. */
-  onBrowserOpen: (cb: (url: string | null) => void): Promise<UnlistenFn> =>
-    listen<{ url: string | null }>("browser://open", (e) => cb(e.payload.url)),
+  /** A chat's agent asked for its browser; `url` is set only when it has none open yet. `owner`
+   * is that chat's key (T-125). */
+  onBrowserOpen: (cb: (url: string | null, owner: string) => void): Promise<UnlistenFn> =>
+    listen<{ url: string | null; owner: string }>("browser://open", (e) => cb(e.payload.url, e.payload.owner)),
   // Web artifacts (T-066, preview.rs).
   /** Dev servers answering on this PC now, as `http://localhost:<port>`. */
   previewPorts: () => invoke<string[]>("artifact_preview_ports"),

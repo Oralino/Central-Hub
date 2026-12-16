@@ -1,4 +1,14 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+} from "react";
 import Sidebar, { type View } from "./components/Sidebar";
 import { syncModelOptions } from "./chats/modelOptions";
 import { useSidebarWidth } from "./components/SidebarResizer";
@@ -43,7 +53,16 @@ import { chatKey, type ChatSummary, type PlanTask } from "./chats/api";
 import { useUpdater } from "./updater/useUpdater";
 import { ConfirmDialog, type ChromeTab } from "./ui";
 import { useBrowserOpenRequests } from "./artifacts/browserEvents";
-import { openArtifact, openBrowserTab, sameRoot, setActiveArtifact, useArtifacts } from "./artifacts/store";
+import {
+  closeArtifactsOf,
+  JOBS_OWNER,
+  moveArtifacts,
+  openArtifact,
+  openBrowserTab,
+  setActiveArtifact,
+  setFrontOwner,
+  useArtifacts,
+} from "./artifacts/store";
 import { useCloseArtifacts } from "./artifacts/useCloseArtifacts";
 import { KIND_ICON } from "./artifacts/kinds";
 
@@ -345,32 +364,27 @@ export default function App() {
   const panelKey = chat ? chatKey(chat) : NEW_CHAT_KEY;
   const panel = usePanel(panelKey);
   const [front, setFront] = useFrontTab(panelKey);
-  // Code, changes, files, history, terminal and component artifacts of the chat's folder open as
-  // tabs of the side panel. A browser belongs to the chat that opened it (the agent's browser tools
-  // and the + menu both open one in the chat in front) and shows only there; the other chats'
-  // browsers stay mounted, hidden, so their pages keep running. Artifacts live in their own
-  // store; in Jobs they open as a drawer instead.
+  // Every artifact belongs to the chat it was opened in (T-125): code, changes, files, history,
+  // terminals, browsers, task output and agent logs show as tabs of that chat's side panel only,
+  // even when two chats share a folder. A chat's agent opens its browser in its own chat, whichever
+  // chat is in front. Other chats' browsers stay mounted, hidden, so their pages keep running and
+  // their agents can use them. Artifacts live in their own store; in Jobs they open as a drawer.
   const artifacts = useArtifacts();
   useBrowserOpenRequests();
   const chatFolder = chat?.folder ?? null;
-  const [browserOwner, setBrowserOwner] = useState<Record<string, string>>({});
-  // A browser, a background task's output and an agent's log belong to the chat that opened them
-  // (a task has no folder, an agent log's is the job's repository); the rest belong to the chat's folder.
-  const ownedByChat = (kind: string) => kind === "browser" || kind === "task" || kind === "agentlog";
-  const belongsHere = (a: (typeof artifacts.open)[number]) =>
-    ownedByChat(a.spec.kind) ? browserOwner[a.id] === panelKey : !!chatFolder && sameRoot(a.spec.root, chatFolder);
-  const mine = artifacts.open.filter(belongsHere);
-  const hostIds = artifacts.open.filter((a) => belongsHere(a) || a.spec.kind === "browser").map((a) => a.id);
-  // A new chat that becomes a real one keeps its browsers.
-  const previousPanelKey = useRef(panelKey);
-  useEffect(() => {
-    const was = previousPanelKey.current;
-    previousPanelKey.current = panelKey;
-    if (was === panelKey || was !== NEW_CHAT_KEY) return;
-    setBrowserOwner((m) =>
-      Object.fromEntries(Object.entries(m).map(([id, key]) => [id, key === was ? panelKey : key])),
-    );
-  }, [panelKey]);
+  // What an artifact opened from here belongs to (the store reads it when no owner is given).
+  const frontOwner = view === "jobs" ? JOBS_OWNER : panelKey;
+  useLayoutEffect(() => setFrontOwner(frontOwner), [frontOwner]);
+  const mine = artifacts.open.filter((a) => a.owner === panelKey);
+  const hostIds = artifacts.open.filter((a) => a.owner === panelKey || a.spec.kind === "browser").map((a) => a.id);
+  // Off the chat screen the side panel is gone: other chats' browsers wait in a hidden host
+  // instead (in Jobs, the drawer holds Jobs' own).
+  const parkedBrowsers =
+    view === "chat"
+      ? []
+      : artifacts.open
+          .filter((a) => a.spec.kind === "browser" && !(view === "jobs" && a.owner === JOBS_OWNER))
+          .map((a) => a.id);
   const artifactTabs: ChromeTab[] = mine.map((a) => ({
     id: a.id,
     label: a.title,
@@ -388,19 +402,31 @@ export default function App() {
     if (kind === "browser") openBrowserTab();
     else if (chatFolder) openArtifact({ kind, root: chatFolder });
   };
-  // Something asked for an artifact (the Artifacts menu, an edit card, a diff comment): show it.
+  // Something asked for an artifact (the Artifacts menu, an edit card, a diff comment, an agent's
+  // browser call): show it. One for a chat that isn't in front waits until that chat is opened.
   const lastFocus = useRef(artifacts.focus);
+  const waitingToShow = useRef<Record<string, string>>({});
   useEffect(() => {
     if (artifacts.focus === lastFocus.current) return;
     lastFocus.current = artifacts.focus;
     const wanted = artifacts.open.find((a) => a.id === artifacts.activeId);
-    if (!wanted || view !== "chat") return;
-    if (ownedByChat(wanted.spec.kind))
-      setBrowserOwner((m) => (m[wanted.id] === panelKey ? m : { ...m, [wanted.id]: panelKey }));
-    else if (!(chatFolder && sameRoot(wanted.spec.root, chatFolder))) return;
+    if (!wanted || wanted.owner === JOBS_OWNER) return;
+    if (view !== "chat" || wanted.owner !== panelKey) {
+      waitingToShow.current[wanted.owner] = wanted.id;
+      return;
+    }
     setFront(wanted.id);
     panel.showSide();
-  }, [artifacts.focus, artifacts.open, artifacts.activeId, view, chatFolder, panelKey, panel, setFront]);
+  }, [artifacts.focus, artifacts.open, artifacts.activeId, view, panelKey, panel, setFront]);
+  useEffect(() => {
+    if (view !== "chat") return;
+    const id = waitingToShow.current[panelKey];
+    if (!id) return;
+    delete waitingToShow.current[panelKey];
+    if (!artifacts.open.some((a) => a.id === id && a.owner === panelKey)) return;
+    setFront(id);
+    panel.showSide();
+  }, [view, panelKey, artifacts.open, panel, setFront]);
   // Ctrl+Shift+B opens the browser and Ctrl+` a terminal in the side panel.
   const openLauncherRef = useRef(openLauncher);
   openLauncherRef.current = openLauncher;
@@ -448,6 +474,8 @@ export default function App() {
             setChat(c);
           }}
           onChatRemoved={(removed) => {
+            // A deleted or archived chat's tabs close, its browsers with them (T-125).
+            closeArtifactsOf(chatKey(removed));
             setChat((cur) => {
               if (!cur) return cur;
               if (cur.tool === removed.tool && cur.id === removed.id) return null;
@@ -484,10 +512,17 @@ export default function App() {
             visible={view === "jobs"}
           />
         </div>
-        {view === "jobs" && artifacts.open.length > 0 && (
+        {view === "jobs" && artifacts.open.some((a) => a.owner === JOBS_OWNER) && (
           <Suspense fallback={null}>
             <ArtifactPanel width={drawerWidth} onWidth={setDrawerWidth} />
           </Suspense>
+        )}
+        {parkedBrowsers.length > 0 && (
+          <div hidden>
+            <Suspense fallback={null}>
+              <ArtifactHost ids={parkedBrowsers} activeId={null} visible={false} onClose={() => {}} />
+            </Suspense>
+          </div>
         )}
         {view === "chat" ? (
           <>
@@ -498,6 +533,9 @@ export default function App() {
               defaultFolder={lastFolder}
               onOpenChat={(c) => {
                 if (c) setCleared(false);
+                // The new chat being written got its id: its artifacts go with it (T-125). Only
+                // then: opening another chat leaves the new chat's tabs where they are.
+                if (c?.isNew && !chat) moveArtifacts(NEW_CHAT_KEY, chatKey(c));
                 setChat(c);
               }}
               blank={cleared}
