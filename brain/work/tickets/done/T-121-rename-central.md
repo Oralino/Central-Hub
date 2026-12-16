@@ -1,8 +1,8 @@
 # T-121: Rename the app from "Central Hub" to "Central"
 
 - **Type:** change
-- **Status:** in progress
-- **Opened:** 2026-12-15 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-15 · **Closed:** 2026-12-16
 - **GitHub Issue:** -
 
 ## Summary
@@ -19,7 +19,7 @@ Display name only. Kept on purpose, because changing them would break existing i
 Known side effect (also flagged by the reviewer): `productName` feeds the NSIS installer's install folder, Start menu shortcut and uninstall entry. An existing "Central Hub" install that auto-updates gets "Central" installed next to it, not over it, leaving the old folder, shortcut and uninstall entry. Not tested with a real v0.1.4 to renamed update. Fine for the single beta owner (remove the old entry by hand); revisit with an NSIS cleanup hook before wider release.
 
 ## Changes
-Branch `feat/T-121-rename-central`. About 50 files: `src-tauri/tauri.conf.json`, tray, Rust user-facing strings and agent prompts, React strings, `index.html`, wordmark SVGs, docs, scripts' messages, release workflow's release name.
+Branch `feat/T-121-rename-central`, PR #117 (merge `934883f`), commit `5010353` chore: rename the app from Central Hub to Central (T-121). About 50 files: `src-tauri/tauri.conf.json`, tray, Rust user-facing strings and agent prompts, React strings, `index.html`, wordmark SVGs, docs, scripts' messages, release workflow's release name.
 
 ## Verification
 Run on 2026-12-16 on branch `feat/T-121-rename-central`:
