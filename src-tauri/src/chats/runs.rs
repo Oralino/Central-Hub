@@ -277,7 +277,7 @@ impl ChatRuns {
             .collect()
     }
 
-    /// The chat a browser tool call belongs to (T-124), as the panel's chat key
+    /// The chat a browser tool call belongs to (T-125), as the panel's chat key
     /// (`<tool>:<chat id>`). `run` is the call's `X-Hub-Run`: a reply in flight, or one whose
     /// process still waits on background tasks. With no run (Antigravity, whose MCP config is
     /// per folder), the only Antigravity reply running, if exactly one does. `None` when the
@@ -876,7 +876,7 @@ fn cli_start(
     move |run_id: &str| {
         let failed = |e: std::io::Error| format!("Couldn't start {}: {e}.", tool.label());
         // The browser tools' config sends this back with every call, so the hub knows which
-        // chat's browser the agent means (T-124).
+        // chat's browser the agent means (T-125).
         cmd.env
             .push((crate::browser::mcp::RUN_ENV.into(), run_id.to_string()));
         // A Claude Code chat runs with its input open, so a background task can be listed and

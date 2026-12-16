@@ -40,7 +40,7 @@ pub(crate) static OPENED: std::sync::atomic::AtomicBool = std::sync::atomic::Ato
 /// Reports console, network and picker data from the page (devtools.js); the panel drains it.
 const DEVTOOLS_JS: &str = include_str!("devtools.js");
 
-/// Browsers (artifact ids) whose agent the owner has paused; a call on one waits (T-124: per
+/// Browsers (artifact ids) whose agent the owner has paused; a call on one waits (T-125: per
 /// browser, so pausing one chat's agent doesn't hold another's).
 static AGENT_PAUSED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
@@ -61,7 +61,7 @@ fn set_paused(id: &str, paused: bool) {
 }
 
 /// Where a browser that isn't in sight is created: off-screen size of a typical panel, so the
-/// agent of a chat that isn't in front still gets a page laid out at a usable size (T-124).
+/// agent of a chat that isn't in front still gets a page laid out at a usable size (T-125).
 const HIDDEN_RECT: (f64, f64, f64, f64) = (0.0, 0.0, 1280.0, 800.0);
 static AGENT_STEP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 /// The longest an agent call waits for the owner to resume.
@@ -84,7 +84,7 @@ struct Inner {
     /// Open browsers by artifact id.
     pages: HashMap<String, Page>,
     /// The chat each browser belongs to (`<tool>:<chat id>`, the panel's chat key), by artifact
-    /// id. An agent call from a chat only ever drives that chat's browsers (T-124). Kept apart
+    /// id. An agent call from a chat only ever drives that chat's browsers (T-125). Kept apart
     /// from `pages` so a discarded page keeps its chat.
     owners: HashMap<String, String>,
     /// Pages whose webview was closed to save memory, by artifact id (T-079). The address is
@@ -389,7 +389,7 @@ fn set_owner(state: &BrowserState, id: &str, owner: Option<String>) {
     });
 }
 
-/// The panel moved a browser to another chat: a new chat's tab once the chat exists (T-124).
+/// The panel moved a browser to another chat: a new chat's tab once the chat exists (T-125).
 #[tauri::command]
 pub fn browser_set_owner(app: AppHandle, id: String, owner: Option<String>) {
     set_owner(&app.state::<BrowserState>(), &id, owner);
@@ -768,7 +768,7 @@ fn eval_json(_: &AppHandle, _: &str, _: String) -> Result<Value, String> {
     Err("The browser is available on Windows only.".into())
 }
 
-/// The chat an agent call came from (T-124): the panel's chat key, `<tool>:<chat id>`.
+/// The chat an agent call came from (T-125): the panel's chat key, `<tool>:<chat id>`.
 pub type Caller = String;
 
 /// The browser an agent call acts on. With none open for the calling chat it asks the panel

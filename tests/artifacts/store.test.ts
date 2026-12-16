@@ -12,7 +12,7 @@ import {
 
 const open = () => artifactsSnapshot().open;
 
-test("the same file opened in two chats is two artifacts, each in its own chat (T-124)", () => {
+test("the same file opened in two chats is two artifacts, each in its own chat (T-125)", () => {
   closeAllArtifacts();
   setFrontOwner("claudeCode:a");
   const a = openArtifact({ kind: "code", root: "D:\\repo", path: "src/x.ts" });

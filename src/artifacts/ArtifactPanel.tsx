@@ -207,7 +207,7 @@ export function ArtifactHost({
 export default function ArtifactPanel({ width, onWidth }: { width: number; onWidth: (w: number) => void }) {
   const artifacts = useArtifacts();
   const { fullscreen } = artifacts;
-  // Only what was opened from Jobs: the chats' artifacts stay in their chats (T-124).
+  // Only what was opened from Jobs: the chats' artifacts stay in their chats (T-125).
   const open = artifacts.open.filter((a) => a.owner === JOBS_OWNER);
   const activeId = open.some((a) => a.id === artifacts.activeId)
     ? artifacts.activeId

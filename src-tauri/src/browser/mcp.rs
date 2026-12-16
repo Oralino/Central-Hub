@@ -22,7 +22,7 @@ use crate::orchestrator::hub_mcp::{
 const SERVER: &str = "hub-browser";
 
 static CONFIG: OnceLock<PathBuf> = OnceLock::new();
-/// Refusals for a call that can't be tied to a chat (T-124).
+/// Refusals for a call that can't be tied to a chat (T-125).
 const UNKNOWN_RUN: &str = "The browser couldn't tell which chat this call is from: the reply has ended or the chat is still starting. Try again in the chat's next message.";
 const UNTIED_CALL: &str = "The browser couldn't tell which chat this call is from: it works for one Antigravity chat at a time, and none or several are replying now.";
 
@@ -66,7 +66,7 @@ pub fn start(app: AppHandle, dir: &Path) -> Result<(), String> {
         "type": "http",
         "url": format!("http://127.0.0.1:{port}/mcp"),
         // Claude Code fills `${RUN_ENV}` from each chat process's environment, so every call
-        // names the run, and so the chat, it came from (T-124). Empty when unset.
+        // names the run, and so the chat, it came from (T-125). Empty when unset.
         "headers": {
             "Authorization": format!("Bearer {token}"),
             "X-Hub-Run": format!("${{{RUN_ENV}:-}}")
@@ -165,7 +165,7 @@ fn respond(app: &AppHandle, id: Value, method: &str, params: &Value, run: Option
                 .cloned()
                 .unwrap_or_else(|| json!({}));
             // A call names its chat run; an Antigravity one names none (its config is per
-            // folder), and is tied to a chat only while one Antigravity reply runs (T-124). A
+            // folder), and is tied to a chat only while one Antigravity reply runs (T-125). A
             // call that can't be tied to a chat is refused: guessing is how one chat's agent
             // ended up in another chat's browser.
             let owner = app

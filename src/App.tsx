@@ -364,7 +364,7 @@ export default function App() {
   const panelKey = chat ? chatKey(chat) : NEW_CHAT_KEY;
   const panel = usePanel(panelKey);
   const [front, setFront] = useFrontTab(panelKey);
-  // Every artifact belongs to the chat it was opened in (T-124): code, changes, files, history,
+  // Every artifact belongs to the chat it was opened in (T-125): code, changes, files, history,
   // terminals, browsers, task output and agent logs show as tabs of that chat's side panel only,
   // even when two chats share a folder. A chat's agent opens its browser in its own chat, whichever
   // chat is in front. Other chats' browsers stay mounted, hidden, so their pages keep running and
@@ -474,7 +474,7 @@ export default function App() {
             setChat(c);
           }}
           onChatRemoved={(removed) => {
-            // A deleted or archived chat's tabs close, its browsers with them (T-124).
+            // A deleted or archived chat's tabs close, its browsers with them (T-125).
             closeArtifactsOf(chatKey(removed));
             setChat((cur) => {
               if (!cur) return cur;
@@ -533,7 +533,7 @@ export default function App() {
               defaultFolder={lastFolder}
               onOpenChat={(c) => {
                 if (c) setCleared(false);
-                // The new chat being written got its id: its artifacts go with it (T-124). Only
+                // The new chat being written got its id: its artifacts go with it (T-125). Only
                 // then: opening another chat leaves the new chat's tabs where they are.
                 if (c?.isNew && !chat) moveArtifacts(NEW_CHAT_KEY, chatKey(c));
                 setChat(c);

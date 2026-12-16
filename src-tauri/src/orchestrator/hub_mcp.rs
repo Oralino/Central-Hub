@@ -228,7 +228,7 @@ pub(crate) struct ParsedRequest {
     pub(crate) method: String,
     pub(crate) path: String,
     pub(crate) body: Vec<u8>,
-    /// The `X-Hub-Run` header: the chat run a browser tool call came from (T-124).
+    /// The `X-Hub-Run` header: the chat run a browser tool call came from (T-125).
     pub(crate) hub_run: Option<String>,
 }
 

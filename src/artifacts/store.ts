@@ -67,7 +67,7 @@ export interface Artifact {
   /** What it shows (`artifactId` of its spec): one artifact per key and owner. */
   key: string;
   /** The chat it belongs to (the panel's chat key, `NEW_CHAT_OWNER` for a new chat) or
-   * `JOBS_OWNER` for the Jobs drawer (T-124). It shows only there. */
+   * `JOBS_OWNER` for the Jobs drawer (T-125). It shows only there. */
   owner: string;
   spec: ArtifactSpec;
   title: string;
@@ -261,7 +261,7 @@ export function openBrowserTab(url?: string): string {
 }
 
 /**
- * Opens (or focuses) an artifact of `owner`, by default the chat in front (T-124). A code
+ * Opens (or focuses) an artifact of `owner`, by default the chat in front (T-125). A code
  * artifact asked for at a line moves to it.
  */
 export function openArtifact(spec: ArtifactSpec, openedBy: "agent" | "owner" = "owner", owner = frontOwner) {
@@ -290,7 +290,7 @@ export function openArtifact(spec: ArtifactSpec, openedBy: "agent" | "owner" = "
   return id;
 }
 
-/** A new chat became a real one: its artifacts move to it, ids unchanged (T-124). */
+/** A new chat became a real one: its artifacts move to it, ids unchanged (T-125). */
 export function moveArtifacts(from: string, to: string) {
   if (from === to || !state.open.some((a) => a.owner === from)) return;
   set({ ...state, open: state.open.map((a) => (a.owner === from ? { ...a, owner: to } : a)) });
@@ -318,7 +318,7 @@ export function closeAllArtifacts() {
   set({ ...state, open: [], activeId: null, fullscreen: false });
 }
 
-/** Closes every artifact of a chat that was deleted or archived (T-124). */
+/** Closes every artifact of a chat that was deleted or archived (T-125). */
 export function closeArtifactsOf(owner: string) {
   const gone = state.open.filter((a) => a.owner === owner);
   if (!gone.length) return;

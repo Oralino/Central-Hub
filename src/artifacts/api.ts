@@ -228,7 +228,7 @@ export const artifactsApi = {
   /** The folder's github.com page, or null when it has none. */
   repoUrl: (root: string) => invoke<string | null>("artifact_repo_url", { root }),
   openRepo: (root: string) => invoke<void>("artifact_open_repo", { root }),
-  /** `owner` is the chat the browser belongs to: only that chat's agent drives it (T-124). */
+  /** `owner` is the chat the browser belongs to: only that chat's agent drives it (T-125). */
   browserOpen: (id: string, url: string, r: BrowserRect, visible: boolean, owner: string) =>
     invoke<void>("browser_open", { id, url, x: r.x, y: r.y, w: r.w, h: r.h, visible, owner }),
   browserSetOwner: (id: string, owner: string) => invoke<void>("browser_set_owner", { id, owner }),
@@ -241,7 +241,7 @@ export const artifactsApi = {
   /** What the page's devtools script collected since the last call (console, requests, picks). */
   browserDevDrain: (id: string) => invoke<DevMessage[]>("browser_dev_drain", { id }),
   browserDevCmd: (id: string, cmd: "pick" | "unpick" | "unmark") => invoke<void>("browser_dev_cmd", { id, cmd }),
-  /** Pauses or resumes the agent on one browser (T-124). */
+  /** Pauses or resumes the agent on one browser (T-125). */
   browserAgentPause: (id: string, paused: boolean) => invoke<void>("browser_agent_pause", { id, paused }),
   onBrowserAgent: (cb: (e: BrowserAgentEvent) => void): Promise<UnlistenFn> =>
     listen<BrowserAgentEvent>("browser://agent", (e) => cb(e.payload)),
@@ -251,7 +251,7 @@ export const artifactsApi = {
   onBrowserState: (cb: (e: BrowserState) => void): Promise<UnlistenFn> =>
     listen<BrowserState>("browser://state", (e) => cb(e.payload)),
   /** A chat's agent asked for its browser; `url` is set only when it has none open yet. `owner`
-   * is that chat's key (T-124). */
+   * is that chat's key (T-125). */
   onBrowserOpen: (cb: (url: string | null, owner: string) => void): Promise<UnlistenFn> =>
     listen<{ url: string | null; owner: string }>("browser://open", (e) => cb(e.payload.url, e.payload.owner)),
   // Web artifacts (T-066, preview.rs).

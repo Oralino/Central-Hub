@@ -60,7 +60,7 @@ const oneLine = (t: string, n: number) =>
     .slice(0, n);
 
 // Where a browser out of sight is created (another chat's, or a tab not in front): the panel's
-// last size, so its agent gets a page laid out at a usable size, not 1x1 (T-124).
+// last size, so its agent gets a page laid out at a usable size, not 1x1 (T-125).
 let lastPanelRect: BrowserRect = { x: 0, y: 0, w: 1280, h: 800 };
 
 const isDevHost = (url: string) => /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/i.test(url);
@@ -72,7 +72,7 @@ export default function BrowserArtifact({ artifact, active }: BodyProps) {
   const host = useRef<HTMLDivElement>(null);
   const created = useRef(false);
   const lastUrl = useRef(spec.url);
-  // The chat this browser belongs to (T-124); a new chat's moves to the chat once it exists.
+  // The chat this browser belongs to (T-125); a new chat's moves to the chat once it exists.
   const ownerRef = useRef(artifact.owner);
   ownerRef.current = artifact.owner;
   // The webview is created on the first address; until then the tab shows the start page.
@@ -287,7 +287,7 @@ export default function BrowserArtifact({ artifact, active }: BodyProps) {
     let gone = false;
     void api
       .onBrowserAgent((e: BrowserAgentEvent) => {
-        // Another chat's agent working its own browser (T-124).
+        // Another chat's agent working its own browser (T-125).
         if (e.id && e.id !== id) return;
         clearTimeout(idleTimer.current);
         if (e.paused) {
