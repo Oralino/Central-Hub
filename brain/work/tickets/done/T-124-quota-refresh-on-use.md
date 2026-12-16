@@ -1,8 +1,8 @@
 # T-124: Check a provider's quota only when it was used
 
 - **Type:** change
-- **Status:** in progress
-- **Opened:** 2026-12-16 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-16 · **Closed:** 2026-12-16
 - **GitHub Issue:** -
 
 ## Summary
@@ -29,7 +29,7 @@ Goal (owner, 2026-12-16): check quotas when they can have changed, and only for 
 - Rejected after review: deciding in `ChatView` from the chat's tool. It missed model-switched threads, a new chat whose key changes, a reply that ended while another chat was open, and job workers. A timer (every few minutes) was rejected by the owner: check when it can have changed instead.
 
 ## Changes
-Branch `feat/T-124-quota-refresh-on-use`.
+Branch `feat/T-124-quota-refresh-on-use`, PR #119 (merged as `b037851`). Commits: `9fbcbe6` docs: open T-124 for quota checks only on use (T-124); `73bad32` feat: check a provider's quota only when it can have changed (T-124); `14ec89c` docs: close T-122 and note agy's background updater in T-123 (T-123).
 - `src-tauri/src/usage/quota.rs`: `read_provider_quotas(roots, refresh)`, `agy_quota`, `agy_stale`, `agy_reset_passed`, `note_agy_used`; Codex probe only on request or first use. Removed `QUOTA_CACHE` and `CODEX_PROBE_CACHE` (30 s).
 - `src-tauri/src/usage/mod.rs`: `get_provider_quotas` takes `refresh`.
 - `src-tauri/src/providers/antigravity_acp.rs`, `antigravity.rs`: call `note_agy_used` as a reply ends.
