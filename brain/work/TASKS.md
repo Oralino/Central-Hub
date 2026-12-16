@@ -3,7 +3,7 @@
 Index of open and in-progress tickets. Closed ones: [DONE.md](DONE.md). Template: [tickets/_TEMPLATE.md](tickets/_TEMPLATE.md).
 
 ## In progress
-- [T-122 A message sent after idle vanishes until the chat is reopened](tickets/in-progress/T-122-resume-notice-hides-message.md): Claude Code 2.1.334's resume notice has no `reason`, so its empty result ended the reply early
+- [T-124 Check a provider's quota only when it was used](tickets/in-progress/T-124-quota-refresh-on-use.md): startup, after that provider's reply, at reset times and on manual refresh; no `agy`/Codex from Claude Code chats
 - [T-104 A dev app started from an agent chat carries that chat's session variables](tickets/in-progress/T-104-session-env-leak.md): the hub drops the parent session's variables from every CLI it spawns; owner to confirm the stuck "working" symptom is gone
 - [T-108 Codex as a chat model](tickets/in-progress/T-108-codex-chats.md): start, continue, list and read Codex chats; Codex group in the picker
 - [T-109 Codex usage counts cached input twice](tickets/in-progress/T-109-codex-cached-input.md): input tokens now exclude cached input, for workers and chats

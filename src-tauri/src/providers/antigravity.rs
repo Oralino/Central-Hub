@@ -435,6 +435,8 @@ impl Parser {
 
 /// The final `result`: usage, refused steps, then exactly one Done or Failed.
 fn result(r: &Value) -> Vec<ProviderEvent> {
+    // The run spent Antigravity quota: the next quota request reads it again (T-124).
+    crate::usage::quota::note_agy_used();
     let u = &r["usage"];
     let n = |k: &str| u[k].as_u64().unwrap_or(0);
     let mut out = vec![ProviderEvent::Usage(Usage {

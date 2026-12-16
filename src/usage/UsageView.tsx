@@ -337,7 +337,8 @@ export default function UsageView() {
       setRefreshingQuotas(true);
       setQuotaError(null);
       try {
-        const next = await api.getProviderQuotas();
+        // The Usage tab is where the owner wants current numbers: ask every provider (T-124).
+        const next = await api.getProviderQuotas(api.ALL_QUOTA_REFRESH);
         if (!current()) return;
         setQuotas(next);
         setCheckedAt(new Date());
