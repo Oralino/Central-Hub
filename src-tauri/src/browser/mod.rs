@@ -835,13 +835,9 @@ pub fn agent_call(
     caller: &Caller,
 ) -> Result<Vec<Value>, String> {
     let owner = caller.as_str();
-    // Waits before taking a turn, so a paused browser doesn't hold other chats' calls.
-    if let Some((id, _)) = app.state::<BrowserState>().current(app, owner) {
-        wait_while_paused(app, &id)?;
-    }
+    let _turn = take_turn(app, owner)?;
     let step = AGENT_STEP.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
     if tool == "browser_screenshot" {
-        let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
         let (id, label) = app
             .state::<BrowserState>()
             .current(app, owner)
@@ -854,6 +850,23 @@ pub fn agent_call(
         ]);
     }
     agent_text(app, tool, args, owner, step).map(|t| vec![json!({ "type": "text", "text": t })])
+}
+
+/// Takes the browser turn for a call from `owner`'s chat. While that chat's page is paused
+/// it waits with the turn released, so other chats' calls go on, and it checks again once it
+/// holds the turn: a pause (the owner's click, a phone touch) that lands just before the
+/// turn still stops the call, whose element numbers may no longer match the page.
+fn take_turn(app: &AppHandle, owner: &str) -> Result<std::sync::MutexGuard<'static, ()>, String> {
+    loop {
+        let turn = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+        match app.state::<BrowserState>().current(app, owner) {
+            Some((id, _)) if is_paused(&id) => {
+                drop(turn);
+                wait_while_paused(app, &id)?;
+            }
+            _ => return Ok(turn),
+        }
+    }
 }
 
 /// Shows an agent step on the strip of the browser it acts on (`id`); other browsers ignore it.
@@ -884,6 +897,7 @@ fn wait_while_paused(app: &AppHandle, id: &str) -> Result<(), String> {
 }
 
 /// One call at a time: concurrent ones would renumber the page's elements under each other.
+/// Agent calls take it through `take_turn`.
 static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
 fn agent_text(
@@ -893,7 +907,7 @@ fn agent_text(
     owner: &str,
     step: u64,
 ) -> Result<String, String> {
-    let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    // The caller holds the turn (`take_turn`).
     let state = app.state::<BrowserState>();
     if tool == "browser_navigate" {
         let url = parse_url(args["url"].as_str().unwrap_or_default())?;

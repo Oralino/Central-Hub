@@ -32,7 +32,7 @@ export type DevMessage =
 
 /** An agent browser tool call, or the owner's pause being honoured (`browser://agent`). */
 export interface BrowserAgentEvent {
-  /** The browser (artifact id) the step acts on; absent for the pause, which is for all. */
+  /** The browser (artifact id) the step or pause is about; other browsers ignore it. */
   id?: string;
   step?: number;
   tool: string;
