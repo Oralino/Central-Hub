@@ -5,6 +5,7 @@ Index of open and in-progress tickets. Closed ones: [DONE.md](DONE.md). Template
 ## In progress
 - [T-125 Artifacts belong to the chat that opened them](tickets/in-progress/T-125-per-chat-artifacts.md): browser tool calls name their chat run, one browser per chat in the core, every side panel tab owned by its chat
 - [T-121 Rename the app to Central](tickets/in-progress/T-121-rename-central.md): display name only; identifiers, saved keys, data folder and repo URL unchanged
+- [T-122 A message sent after idle vanishes until the chat is reopened](tickets/in-progress/T-122-resume-notice-hides-message.md): Claude Code 2.1.334's resume notice has no `reason`, so its empty result ended the reply early
 - [T-104 A dev app started from an agent chat carries that chat's session variables](tickets/in-progress/T-104-session-env-leak.md): the hub drops the parent session's variables from every CLI it spawns; owner to confirm the stuck "working" symptom is gone
 - [T-108 Codex as a chat model](tickets/in-progress/T-108-codex-chats.md): start, continue, list and read Codex chats; Codex group in the picker
 - [T-109 Codex usage counts cached input twice](tickets/in-progress/T-109-codex-cached-input.md): input tokens now exclude cached input, for workers and chats
@@ -18,6 +19,7 @@ Index of open and in-progress tickets. Closed ones: [DONE.md](DONE.md). Template
 - [T-119 The reply fold can only be closed from its top, and long folds bury their progress texts](tickets/in-progress/T-119-fold-controls.md): sticky header and "Collapse steps"; sections folded under each progress text; "Jump to steps" after 5 steps while the fold is open
 
 ## Open
+- [T-123 A console window flashes open and shut](tickets/open/T-123-console-window-flash.md) (owner): program not identified; run the console watcher and report the time of a flash
 - [T-113 Show Antigravity subagents in chats on `agy acp`](tickets/open/T-113-antigravity-acp-subagents.md) (owner): needs one real subagent run once Antigravity quota resets
 - [T-114 Codex plan usage in the Usage tab and chat chip](tickets/in-progress/T-114-codex-plan-usage.md): frontend done; live Codex quota reader not in this branch
 - [T-107 Choose the default team in the Roster tab](tickets/in-progress/T-107-default-team.md): Default team switch; Start job and Home start from it

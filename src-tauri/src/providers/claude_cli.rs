@@ -527,11 +527,13 @@ pub struct Parser {
     tasks: super::tasks::TaskBoard,
     /// The background tasks last reported (T-055), so an unchanged list isn't sent again.
     background: Vec<BackgroundTask>,
-    /// A resumed session told us a task from the earlier session never finished
-    /// (`task_notification` with reason `unfinished_at_resume`). The CLI answers that notice with
-    /// an empty `result` (no turns, no usage) before it starts the prompt's own turn, so that
-    /// one result is not the end of the reply (T-055).
+    /// A resumed session told us a task from the earlier session never finished (T-055). The CLI
+    /// answers that notice with an empty `result` (no turns, no usage) before it starts the
+    /// prompt's own turn, so that one result is not the end of the reply.
     skip_empty_result: bool,
+    /// The first `system/init` line arrived. A `task_notification` before it is the resume notice
+    /// (T-122): Claude Code 2.1.334 dropped its `reason: "unfinished_at_resume"` field.
+    init_seen: bool,
     /// Subagents spawned through the `Agent` tool, by tool-call id (T-087).
     subagents: std::collections::HashMap<String, Subagent>,
     /// Background subagents seen in a `background_tasks_changed` list; one that later leaves
@@ -564,6 +566,7 @@ impl Parser {
         }
         match v["type"].as_str() {
             Some("system") if v["subtype"] == "init" => {
+                self.init_seen = true;
                 self.session_cost = v["claude_code_version"]
                     .as_str()
                     .is_some_and(counts_session_cost);
@@ -589,14 +592,23 @@ impl Parser {
             Some("system") if v["subtype"] == "background_tasks_changed" => {
                 self.background_tasks(&v)
             }
+            // The resume notice: named by older CLIs, and the only notice that comes before
+            // `init` in newer ones, which no longer name it (T-122). A task ending later in the
+            // run is reported after `init` and must not hide that run's real end.
             Some("system")
-                if v["subtype"] == "task_notification" && v["reason"] == "unfinished_at_resume" =>
+                if v["subtype"] == "task_notification"
+                    && (v["reason"] == "unfinished_at_resume" || !self.init_seen) =>
             {
                 self.skip_empty_result = true;
                 Vec::new()
             }
-            Some("stream_event") => self.stream_event(&v["event"]),
+            Some("stream_event") => {
+                // The turn has started: a resume notice's empty result can't come any more.
+                self.skip_empty_result = false;
+                self.stream_event(&v["event"])
+            }
             Some("assistant") => {
+                self.skip_empty_result = false;
                 let mut out = Vec::new();
                 let mut tasks_changed = false;
                 for b in v["message"]["content"]
@@ -1524,6 +1536,65 @@ not json at all
             events
                 .iter()
                 .any(|e| matches!(e, ProviderEvent::TextDelta { text } if text == "two"))
+        );
+    }
+
+    /// Shapes copied from a real resume on Claude Code 2.1.334 (2026-12-16, T-122): two killed
+    /// background tasks, each reported before `init` and without a `reason`, then one empty
+    /// result, then the prompt's turn.
+    const RESUME_RUN_2_1_334: &str = r#"{"type":"system","subtype":"task_notification","task_id":"bqk8ofjey","tool_use_id":"toolu_1","status":"stopped","output_file":"","summary":"Background shell command didn't finish before the previous session ended","session_id":"s1"}
+{"type":"system","subtype":"task_notification","task_id":"b4az850w7","tool_use_id":"toolu_2","status":"stopped","output_file":"","summary":"Background shell command didn't finish before the previous session ended","session_id":"s1"}
+{"type":"system","subtype":"init","model":"claude-haiku-5-5","session_id":"s1","tools":["Bash"]}
+{"type":"result","subtype":"success","is_error":false,"num_turns":0,"result":"","usage":{"input_tokens":0,"output_tokens":0},"permission_denials":[]}
+{"type":"system","subtype":"init","model":"claude-haiku-5-5","session_id":"s1","tools":["Bash"]}
+{"type":"user","isReplay":true,"uuid":"u-1","message":{"role":"user","content":"Reply with the single word hello."},"parent_tool_use_id":null}
+{"type":"assistant","message":{"content":[{"type":"text","text":"hello"}]},"parent_tool_use_id":null}
+{"type":"result","subtype":"success","is_error":false,"num_turns":1,"result":"hello","usage":{"input_tokens":3,"output_tokens":4},"permission_denials":[]}"#;
+
+    #[test]
+    fn a_resume_notice_without_a_reason_is_still_recognised() {
+        let events = parse_all(RESUME_RUN_2_1_334);
+        let dones: Vec<&ProviderEvent> = events
+            .iter()
+            .filter(|e| matches!(e, ProviderEvent::Done { .. }))
+            .collect();
+        assert_eq!(
+            dones,
+            vec![&ProviderEvent::Done {
+                response: "hello".into()
+            }],
+            "{events:?}"
+        );
+    }
+
+    #[test]
+    fn a_resume_notice_with_no_empty_result_does_not_hide_the_end() {
+        // If a CLI ever stops answering the notice with an empty result, the skip ends once the
+        // turn streams, so the turn's own end (here a zero-turn one) still ends the run.
+        let events = parse_all(
+            r#"{"type":"system","subtype":"task_notification","task_id":"b1","status":"stopped","summary":"x"}
+{"type":"system","subtype":"init","model":"m","session_id":"s1","tools":[]}
+{"type":"assistant","message":{"content":[{"type":"text","text":"ok"}]},"parent_tool_use_id":null}
+{"type":"result","subtype":"success","is_error":false,"num_turns":0,"result":"","usage":{},"permission_denials":[]}"#,
+        );
+        assert!(
+            matches!(events.last(), Some(ProviderEvent::Done { .. })),
+            "{events:?}"
+        );
+    }
+
+    #[test]
+    fn a_task_ending_after_init_does_not_hide_a_zero_turn_end() {
+        // A background task that ends during the run is reported after `init`: it is not the
+        // resume notice, so a later zero-turn result (a local slash command) still ends the run.
+        let events = parse_all(
+            r#"{"type":"system","subtype":"init","model":"m","session_id":"s1","tools":[]}
+{"type":"system","subtype":"task_notification","task_id":"b1","status":"completed","summary":"done"}
+{"type":"result","subtype":"success","is_error":false,"num_turns":0,"result":"ok","usage":{},"permission_denials":[]}"#,
+        );
+        assert!(
+            matches!(events.last(), Some(ProviderEvent::Done { response }) if response == "ok"),
+            "{events:?}"
         );
     }
 

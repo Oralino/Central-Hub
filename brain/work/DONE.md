@@ -3,6 +3,7 @@
 Closed tickets and releases, newest first. Open work: [TASKS.md](TASKS.md).
 
 
+- 2026-12-16: [T-121 Rename the app to Central](tickets/done/T-121-rename-central.md), PR #117
 - 2026-12-15: [T-120 "This chat" totals stay empty after a new chat's first reply](tickets/done/T-120-new-chat-totals-stuck.md)
 - 2026-12-15: [T-119 Codex quota card lags behind the Codex app](tickets/done/T-119-codex-live-quota.md)
 - 2026-12-15: [T-118 Delete Antigravity and Codex chats](tickets/done/T-118-delete-antigravity-codex-chats.md)
