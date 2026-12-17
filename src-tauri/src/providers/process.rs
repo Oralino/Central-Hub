@@ -67,8 +67,14 @@ const CONTEXT_WAIT: Duration = Duration::from_secs(4);
 /// How long an interactive run stays up after its last background task ended past the reply,
 /// for the CLI's own next turn to start (T-126). That turn first sends the model the task's
 /// result, and a slow model on a long chat can take well over the normal `grace` to answer; a
-/// CLI with nothing more to do exits by itself long before this.
+/// CLI with nothing more to do exits by itself long before this. It only bounds the wait for
+/// the turn's start: Claude Code opens that turn with a new `system/init` (a `Started` event,
+/// see `follow_up_starts`), and from then on only the `idle` limit applies, as in any turn.
+#[cfg(not(test))]
 const FOLLOW_UP_GRACE: Duration = Duration::from_secs(120);
+/// Short in tests, so the fallback and the `init` rule can be shown without a two-minute wait.
+#[cfg(test)]
+const FOLLOW_UP_GRACE: Duration = Duration::from_secs(2);
 /// After the started process exits, output it wrote is read until the pipe has been quiet this
 /// long, or `EXIT_DRAIN_MAX` has passed; then whatever it left behind is ended (T-126).
 const EXIT_DRAIN_QUIET: Duration = Duration::from_secs(1);
@@ -362,6 +368,9 @@ fn start_inner(
         // start its own next turn (T-100).
         let mut reply_done = false;
         let mut had_tasks = false;
+        // The CLI's own next turn was started by its `init` alone, with nothing of the turn shown
+        // yet (T-126). If the CLI then ends without one, the chat never saw a turn: no end event.
+        let mut init_only = false;
         if let Some(out) = stdout {
             let mut reader = BufReader::new(out);
             while let Ok(Some(bytes)) = read_capped_line(&mut reader, MAX_LINE) {
@@ -396,13 +405,21 @@ fn start_inner(
                         }
                         continue;
                     }
-                    if ended && ctl.is_some() && reply_done && starts_turn(&event) {
+                    if ended
+                        && ctl.is_some()
+                        && reply_done
+                        && (starts_turn(&event) || follow_up_starts(&watch, &event))
+                    {
+                        init_only = !starts_turn(&event);
                         // The CLI's own next turn after the reply (T-100): a background
                         // subagent or command ended and the agent answers its result. It is a
                         // reply like the first: forwarded, and the grace timer waits for its end.
                         ended = false;
                         watch.follow_up.store(false, Ordering::SeqCst);
                         *watch.finished_at.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                    }
+                    if starts_turn(&event) {
+                        init_only = false;
                     }
                     if ended
                         && !matches!(
@@ -489,7 +506,7 @@ fn start_inner(
         if let Some(t) = stderr_thread {
             let _ = t.join();
         }
-        if !ended {
+        if !ended && !init_only {
             let event = if watch.cancelled.load(Ordering::SeqCst) {
                 ProviderEvent::Cancelled
             } else if watch.timed_out.load(Ordering::SeqCst) {
@@ -535,6 +552,14 @@ fn starts_turn(event: &ProviderEvent) -> bool {
             | ProviderEvent::ToolUse { .. }
             | ProviderEvent::SteerRead { .. }
     )
+}
+
+/// During the follow-up wait (the last background task ended after the reply, so only Claude
+/// Code), a `Started` event is the CLI's new `system/init`: its own next turn has begun, before
+/// the model's first token, which can take long on a slow model (T-126). Only then: other
+/// providers send `Started` at other times, and it must not keep their runs up.
+fn follow_up_starts(watch: &Watch, event: &ProviderEvent) -> bool {
+    watch.follow_up.load(Ordering::SeqCst) && matches!(event, ProviderEvent::Started { .. })
 }
 
 struct Watch {
@@ -1731,15 +1756,37 @@ process.stdin.on("data", (d) => {
       if (mode !== "plain") tasks([{ task_id: "t1", task_type: "local_bash", description: "sleep" }]);
       out({ type: "result", subtype: "success" });
       if (mode === "late") tasks([]);
-      // T-126: the next turn starts well after the run's grace, as with a slow model.
+      // T-126: the next turn opens with init at once, then its first token comes well after
+      // FOLLOW_UP_GRACE (2 s in tests), as with a slow model.
       if (mode === "slowfollow")
+        setTimeout(() => {
+          tasks([]);
+          out({ type: "system", subtype: "init" });
+          setTimeout(() => {
+            out({ type: "text", text: "follow" });
+            out({ type: "result", subtype: "success" });
+          }, 3500);
+        }, 300);
+      // T-126: an older CLI without the init: the turn may start within FOLLOW_UP_GRACE...
+      if (mode === "noinitfollow")
         setTimeout(() => {
           tasks([]);
           setTimeout(() => {
             out({ type: "text", text: "follow" });
             out({ type: "result", subtype: "success" });
-          }, 1500);
+          }, 1000);
         }, 300);
+      // T-126: the next turn's init, then the CLI exits without the turn.
+      if (mode === "initonly")
+        setTimeout(() => {
+          tasks([]);
+          out({ type: "system", subtype: "init" });
+        }, 300);
+      // ...and a CLI that never starts it (stuck) is ended after FOLLOW_UP_GRACE.
+      if (mode === "stuckfollow") {
+        setTimeout(() => tasks([]), 300);
+        setInterval(() => {}, 1000); // hung: stays up after its input closes
+      }
       if (mode === "followup")
         setTimeout(() => {
           tasks([]);
@@ -1788,6 +1835,11 @@ process.stdin.on("data", (d) => {
                     })
                     .collect();
                 vec![ProviderEvent::BackgroundTasks { tasks }]
+            } else if v["subtype"] == "init" {
+                vec![ProviderEvent::Started {
+                    model: String::new(),
+                    session_id: String::new(),
+                }]
             } else if v["type"] == "text" {
                 vec![ProviderEvent::TextDelta {
                     text: v["text"].as_str().unwrap_or_default().into(),
@@ -1871,9 +1923,10 @@ process.stdin.on("data", (d) => {
         let _ = std::fs::remove_file(script);
     }
 
-    /// T-126: after the last background task ends past the reply, the CLI's own next turn may
-    /// take longer than `grace` to start (the model reads the task's result first). The run waits
-    /// for it instead of ending the process and losing that answer.
+    /// T-126: after the last background task ends past the reply, the CLI's own next turn opens
+    /// with `init` at once, but its first token may come long after (the model reads the task's
+    /// result first), here after `FOLLOW_UP_GRACE`. The init counts as the turn's start, so the
+    /// run waits for the answer instead of ending the process and losing it.
     #[cfg(windows)]
     #[test]
     fn a_slow_follow_up_turn_after_the_last_task_is_not_cut_off() {
@@ -1882,6 +1935,10 @@ process.stdin.on("data", (d) => {
         assert_eq!(recv(&task).unwrap(), one_task());
         assert_eq!(recv(&task).unwrap(), done());
         assert_eq!(recv(&task).unwrap(), no_tasks());
+        assert!(matches!(
+            recv(&task).unwrap(),
+            ProviderEvent::Started { .. }
+        ));
         assert_eq!(
             recv(&task).unwrap(),
             ProviderEvent::TextDelta {
@@ -1894,6 +1951,74 @@ process.stdin.on("data", (d) => {
             task.events.recv_timeout(Duration::from_secs(10)),
             Err(mpsc::RecvTimeoutError::Disconnected)
         ));
+        let _ = std::fs::remove_file(script);
+    }
+
+    /// T-126: a CLI without the follow-up `init` still gets its next turn within
+    /// `FOLLOW_UP_GRACE`, past the normal `grace`.
+    #[cfg(windows)]
+    #[test]
+    fn a_follow_up_turn_without_init_within_the_follow_up_grace_is_kept() {
+        let (cmd, script) = fake_cli("noinitfollow", "noinitfollow");
+        let task = start_interactive(cmd, fake_parser(), fast()).unwrap();
+        assert_eq!(recv(&task).unwrap(), one_task());
+        assert_eq!(recv(&task).unwrap(), done());
+        assert_eq!(recv(&task).unwrap(), no_tasks());
+        assert_eq!(
+            recv(&task).unwrap(),
+            ProviderEvent::TextDelta {
+                text: "follow".into()
+            }
+        );
+        assert_eq!(recv(&task).unwrap(), done());
+        assert!(matches!(
+            task.events.recv_timeout(Duration::from_secs(10)),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        ));
+        let _ = std::fs::remove_file(script);
+    }
+
+    /// T-126: a follow-up `init` with no turn after it, then the CLI exits: the chat saw no turn,
+    /// so the run ends without a `Failed` ("stopped without a reply") on a finished chat.
+    #[cfg(windows)]
+    #[test]
+    fn a_follow_up_init_without_a_turn_ends_quietly() {
+        let (cmd, script) = fake_cli("initonly", "initonly");
+        let task = start_interactive(cmd, fake_parser(), fast()).unwrap();
+        assert_eq!(recv(&task).unwrap(), one_task());
+        assert_eq!(recv(&task).unwrap(), done());
+        assert_eq!(recv(&task).unwrap(), no_tasks());
+        assert!(matches!(
+            recv(&task).unwrap(),
+            ProviderEvent::Started { .. }
+        ));
+        assert!(matches!(
+            task.events.recv_timeout(Duration::from_secs(10)),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        ));
+        let _ = std::fs::remove_file(script);
+    }
+
+    /// T-126: a CLI that never starts its next turn (and never exits) is ended once
+    /// `FOLLOW_UP_GRACE` has passed, with no event after the cleared list.
+    #[cfg(windows)]
+    #[test]
+    fn a_follow_up_turn_that_never_starts_is_ended_after_the_follow_up_grace() {
+        let (cmd, script) = fake_cli("stuckfollow", "stuckfollow");
+        let task = start_interactive(cmd, fake_parser(), fast()).unwrap();
+        assert_eq!(recv(&task).unwrap(), one_task());
+        assert_eq!(recv(&task).unwrap(), done());
+        let cleared = Instant::now();
+        assert_eq!(recv(&task).unwrap(), no_tasks());
+        assert!(matches!(
+            task.events.recv_timeout(Duration::from_secs(10)),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        ));
+        let waited = cleared.elapsed();
+        assert!(
+            waited >= Duration::from_millis(1900) && waited < Duration::from_secs(8),
+            "ended after {waited:?}"
+        );
         let _ = std::fs::remove_file(script);
     }
 
