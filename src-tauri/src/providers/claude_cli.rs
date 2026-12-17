@@ -539,6 +539,10 @@ pub struct Parser {
     /// Background subagents seen in a `background_tasks_changed` list; one that later leaves
     /// the list has finished (T-087).
     bg_listed: std::collections::HashSet<String>,
+    /// Task ids from `task_started`, by the tool-call id that started the task (T-126). A
+    /// subagent's task ends with a `task_notification` naming that call: the exact end signal,
+    /// where `bg_listed` has to match on the description.
+    task_ids: std::collections::HashMap<String, String>,
 }
 
 impl Parser {
@@ -601,6 +605,14 @@ impl Parser {
             {
                 self.skip_empty_result = true;
                 Vec::new()
+            }
+            Some("system") if v["subtype"] == "task_started" => self.task_started(&v),
+            Some("system") if v["subtype"] == "task_updated" => self.task_updated(&v),
+            Some("system") if v["subtype"] == "task_notification" => {
+                match v["tool_use_id"].as_str() {
+                    Some(call) => self.task_ended(call, v["status"].as_str().unwrap_or_default()),
+                    None => Vec::new(),
+                }
             }
             Some("stream_event") => {
                 // The turn has started: a resume notice's empty result can't come any more.
@@ -710,6 +722,57 @@ impl Parser {
         let mut out = self.background_subagents(&list);
         out.push(ProviderEvent::BackgroundTasks { tasks: list });
         out
+    }
+
+    /// `system/task_started`: remembers which task a tool call started, and a subagent started
+    /// in the background is a background one from now on (T-126).
+    fn task_started(&mut self, v: &Value) -> Vec<ProviderEvent> {
+        let (Some(task), Some(call)) = (v["task_id"].as_str(), v["tool_use_id"].as_str()) else {
+            return Vec::new();
+        };
+        self.task_ids.insert(call.to_string(), task.to_string());
+        if v["is_backgrounded"] == true {
+            return self.change_subagent(call, |s| s.background = true);
+        }
+        Vec::new()
+    }
+
+    /// `system/task_updated`: a patch to a started task. A subagent's call moved to the
+    /// background keeps it running past its tool result; a final status ends it (T-126).
+    fn task_updated(&mut self, v: &Value) -> Vec<ProviderEvent> {
+        let Some(task) = v["task_id"].as_str() else {
+            return Vec::new();
+        };
+        let Some(call) = self
+            .task_ids
+            .iter()
+            .find(|(_, t)| t.as_str() == task)
+            .map(|(c, _)| c.clone())
+        else {
+            return Vec::new();
+        };
+        let patch = &v["patch"];
+        let mut out = Vec::new();
+        if patch["is_backgrounded"] == true {
+            out.extend(self.change_subagent(&call, |s| s.background = true));
+        }
+        if let Some(status) = patch["status"].as_str() {
+            out.extend(self.task_ended(&call, status));
+        }
+        out
+    }
+
+    /// A task started by the tool call `call` ended with `status` (`task_notification`, or a
+    /// final status in `task_updated`). For a subagent this is its exact end: done when
+    /// completed, failed when it failed or was stopped. Other statuses change nothing (T-126).
+    fn task_ended(&mut self, call: &str, status: &str) -> Vec<ProviderEvent> {
+        let end = match status {
+            "completed" => "done",
+            "failed" | "killed" | "stopped" | "cancelled" | "error" => "failed",
+            _ => return Vec::new(),
+        };
+        self.bg_listed.remove(call);
+        self.change_subagent(call, |s| s.status = end.into())
     }
 
     /// Records a new subagent from an `Agent` tool call and reports it as "spawning" (T-087).
@@ -842,10 +905,17 @@ impl Parser {
             .collect();
         let mut out = Vec::new();
         for (id, description) in ids {
+            let task = self.task_ids.get(&id);
             let listed = list.iter().any(|t| {
-                t.kind == "local_agent"
-                    && shorten(t.description.lines().next().unwrap_or_default().trim(), 80)
-                        == description
+                // By its task id when `task_started` named it (T-126), else by description.
+                match task {
+                    Some(task) => t.id == *task,
+                    None => {
+                        t.kind == "local_agent"
+                            && shorten(t.description.lines().next().unwrap_or_default().trim(), 80)
+                                == description
+                    }
+                }
             });
             if listed {
                 out.extend(self.change_subagent(&id, |s| s.background = true));
@@ -1335,6 +1405,55 @@ not json at all
             p.line(r#"{"type":"system","subtype":"background_tasks_changed","tasks":[]}"#),
         );
         assert_eq!((end[0].id.as_str(), end[0].status.as_str()), ("b", "done"));
+    }
+
+    /// T-126: shapes from a real Claude Code 2.1.341 run (2026-12-17), ids and text replaced.
+    /// The list's descriptions differ from the calls' on purpose: the end comes from
+    /// `task_notification`, matched by the call id, not from the description.
+    #[test]
+    fn background_subagents_end_on_their_task_notification() {
+        let mut p = Parser::default();
+        p.line(r#"{"type":"system","subtype":"init","model":"m","session_id":"s"}"#);
+        p.line(r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"tu1","name":"Agent","input":{"description":"probe one","run_in_background":true,"prompt":"x"}}]},"parent_tool_use_id":null}"#);
+        p.line(r#"{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"a1","task_type":"local_agent","description":"Probe the first thing"}]}"#);
+        p.line(r#"{"type":"system","subtype":"task_started","task_id":"a1","tool_use_id":"tu1","description":"probe one","is_backgrounded":true,"task_type":"local_agent"}"#);
+        p.line(r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"tu2","name":"Agent","input":{"description":"probe two","run_in_background":true,"prompt":"y"}}]},"parent_tool_use_id":null}"#);
+        p.line(r#"{"type":"system","subtype":"task_started","task_id":"a2","tool_use_id":"tu2","description":"probe two","is_backgrounded":true,"task_type":"local_agent"}"#);
+        p.line(r#"{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"a1","task_type":"local_agent","description":"Probe the first thing"},{"task_id":"a2","task_type":"local_agent","description":"Probe the second thing"}]}"#);
+        p.line(r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tu1","content":"Async agent launched"},{"type":"tool_result","tool_use_id":"tu2","content":"Async agent launched"}]},"parent_tool_use_id":null}"#);
+        // A shell task a subagent owns ends: its call id is no subagent's, so nothing changes.
+        assert!(subagents(p.line(r#"{"type":"system","subtype":"task_notification","task_id":"b9","owned_by_subagent":true,"tool_use_id":"inner","status":"completed"}"#)).is_empty());
+        let two = subagents(p.line(r#"{"type":"system","subtype":"task_notification","task_id":"a2","tool_use_id":"tu2","status":"completed","summary":"OK"}"#));
+        assert_eq!(
+            (two[0].id.as_str(), two[0].status.as_str()),
+            ("tu2", "done")
+        );
+        // Its later list change doesn't report it again.
+        assert!(subagents(p.line(r#"{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"a1","task_type":"local_agent","description":"Probe the first thing"}]}"#)).is_empty());
+        let one = subagents(p.line(r#"{"type":"system","subtype":"task_updated","task_id":"a1","patch":{"status":"failed","end_time":1}}"#));
+        assert_eq!(
+            (one[0].id.as_str(), one[0].status.as_str()),
+            ("tu1", "failed")
+        );
+        // A repeated end (the notification after the patch) changes nothing.
+        assert!(subagents(p.line(r#"{"type":"system","subtype":"task_notification","task_id":"a1","tool_use_id":"tu1","status":"completed"}"#)).is_empty());
+    }
+
+    /// T-126: a background subagent whose list entry never matched its description still ends
+    /// when its task leaves the list, matched by the task id `task_started` gave.
+    #[test]
+    fn a_background_subagent_leaving_the_list_ends_by_its_task_id() {
+        let mut p = Parser::default();
+        p.line(r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"tu1","name":"Agent","input":{"description":"short","run_in_background":true}}]},"parent_tool_use_id":null}"#);
+        p.line(r#"{"type":"system","subtype":"task_started","task_id":"a1","tool_use_id":"tu1","is_backgrounded":true,"task_type":"local_agent"}"#);
+        p.line(r#"{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"a1","task_type":"local_agent","description":"A much longer rewrite"}]}"#);
+        let gone = subagents(
+            p.line(r#"{"type":"system","subtype":"background_tasks_changed","tasks":[]}"#),
+        );
+        assert_eq!(
+            (gone[0].id.as_str(), gone[0].status.as_str()),
+            ("tu1", "done")
+        );
     }
 
     #[test]
@@ -1841,10 +1960,17 @@ not json at all
             matches!(e, ProviderEvent::BackgroundTasks { tasks } if tasks.is_empty())
         }
 
+        /// The stream closes within 20 s. Events before that are fine: since Claude Code
+        /// 2.1.341 the CLI's own next turn starts with a new `init` (connectors, billing) (T-126).
         fn ends(task: &RunningTask) {
-            match task.events.recv_timeout(Duration::from_secs(20)) {
-                Err(RecvTimeoutError::Disconnected) => {}
-                other => panic!("the run should have ended, got {other:?}"),
+            let deadline = Instant::now() + Duration::from_secs(20);
+            loop {
+                let left = deadline.saturating_duration_since(Instant::now());
+                match task.events.recv_timeout(left) {
+                    Err(RecvTimeoutError::Disconnected) => return,
+                    Err(RecvTimeoutError::Timeout) => panic!("the run should have ended"),
+                    Ok(_) => {}
+                }
             }
         }
 

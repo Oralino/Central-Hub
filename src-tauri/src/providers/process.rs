@@ -64,6 +64,15 @@ impl Default for Limits {
 
 /// How long a finished interactive reply waits for its context usage answer (T-074).
 const CONTEXT_WAIT: Duration = Duration::from_secs(4);
+/// How long an interactive run stays up after its last background task ended past the reply,
+/// for the CLI's own next turn to start (T-126). That turn first sends the model the task's
+/// result, and a slow model on a long chat can take well over the normal `grace` to answer; a
+/// CLI with nothing more to do exits by itself long before this.
+const FOLLOW_UP_GRACE: Duration = Duration::from_secs(120);
+/// After the started process exits, output it wrote is read until the pipe has been quiet this
+/// long, or `EXIT_DRAIN_MAX` has passed; then whatever it left behind is ended (T-126).
+const EXIT_DRAIN_QUIET: Duration = Duration::from_secs(1);
+const EXIT_DRAIN_MAX: Duration = Duration::from_secs(3);
 
 /// Keep this much of stderr for the failure message.
 const STDERR_CAP: usize = 4096;
@@ -304,6 +313,8 @@ fn start_inner(
         exited: AtomicBool::new(false),
         last_output: Mutex::new(Instant::now()),
         finished_at: Mutex::new(None),
+        follow_up: AtomicBool::new(false),
+        child_exited_at: Mutex::new(None),
         hold,
     });
     if let Some(control) = &control {
@@ -321,6 +332,18 @@ fn start_inner(
     );
 
     let stdout = child.stdout.take();
+    // The process is waited on by its own thread, so its exit is seen even while something it
+    // left behind still holds its output pipe open (T-126); the watchdog then ends the run.
+    let (exit_tx, exit_rx) = mpsc::channel();
+    let exit_watch = Arc::clone(&watch);
+    thread::spawn(move || {
+        let status = child.wait();
+        *exit_watch
+            .child_exited_at
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+        let _ = exit_tx.send(status);
+    });
     let program = cmd
         .program
         .file_stem()
@@ -378,6 +401,7 @@ fn start_inner(
                         // subagent or command ended and the agent answers its result. It is a
                         // reply like the first: forwarded, and the grace timer waits for its end.
                         ended = false;
+                        watch.follow_up.store(false, Ordering::SeqCst);
                         *watch.finished_at.lock().unwrap_or_else(|e| e.into_inner()) = None;
                     }
                     if ended
@@ -406,6 +430,8 @@ fn start_inner(
                             // The last task ended after the reply: let the CLI exit, and
                             // start its grace period now.
                             ctl.close_stdin();
+                            // Only a reply that ended well gets the CLI's own next turn (T-100).
+                            watch.follow_up.store(reply_done, Ordering::SeqCst);
                             *watch.finished_at.lock().unwrap_or_else(|e| e.into_inner()) =
                                 Some(Instant::now());
                         }
@@ -416,6 +442,7 @@ fn start_inner(
                     if terminal {
                         ended = true;
                         reply_done = done;
+                        watch.follow_up.store(false, Ordering::SeqCst);
                         *watch.finished_at.lock().unwrap_or_else(|e| e.into_inner()) =
                             Some(Instant::now());
                         if let Some(ctl) = &ctl {
@@ -446,7 +473,9 @@ fn start_inner(
                 }
             }
         }
-        let status = child.wait();
+        let status = exit_rx
+            .recv()
+            .unwrap_or_else(|_| Err(io::Error::other("the process wait ended")));
         watch.exited.store(true, Ordering::SeqCst);
         job.terminate(); // anything the run started and left behind
         if let Some(ctl) = &ctl {
@@ -515,6 +544,12 @@ struct Watch {
     last_output: Mutex<Instant>,
     /// When the parser reported the reply done or failed.
     finished_at: Mutex<Option<Instant>>,
+    /// The last background task ended after the reply: the CLI may now start its own next turn
+    /// to answer it, so the wait before the run is ended is `FOLLOW_UP_GRACE`, not `grace` (T-126).
+    follow_up: AtomicBool,
+    /// When the started process itself exited. Output may still be in flight, but a process it
+    /// left behind holding the pipe must not keep the run open (T-126).
+    child_exited_at: Mutex<Option<Instant>>,
     /// Approval requests the run is waiting on; while above zero the run isn't idle.
     hold: Option<Arc<std::sync::atomic::AtomicUsize>>,
 }
@@ -566,9 +601,36 @@ fn spawn_watchdog(watch: Arc<Watch>, job: Arc<Job>, control: Option<Arc<Control>
             // The grace period is paused while background tasks run (T-055); it starts again
             // when the last one ends.
             let tasks_running = control.as_ref().is_some_and(|c| c.tasks_active());
-            if !tasks_running && finished.is_some_and(|t| t.elapsed() >= limits.grace) {
+            let grace = if watch.follow_up.load(Ordering::SeqCst) {
+                FOLLOW_UP_GRACE.max(limits.grace)
+            } else {
+                limits.grace
+            };
+            if !tasks_running && finished.is_some_and(|t| t.elapsed() >= grace) {
                 job.terminate();
                 return;
+            }
+            // The process itself has exited, but its output pipe is still open: something it
+            // started holds it (a server, `start /b`). End that once the output has gone quiet,
+            // so the run ends with the process and not with its leftovers (T-126).
+            let exited_at = *watch
+                .child_exited_at
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if let Some(at) = exited_at {
+                let quiet = watch
+                    .last_output
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .elapsed();
+                let since = at.elapsed();
+                if (since >= EXIT_DRAIN_QUIET && quiet >= EXIT_DRAIN_QUIET)
+                    || since >= EXIT_DRAIN_MAX
+                {
+                    job.terminate();
+                    return;
+                }
+                continue;
             }
             // A run the owner holds (T-094) prints nothing because it cannot run, not because it is stuck.
             if job.is_suspended()
@@ -1306,6 +1368,47 @@ mod tests {
         assert!(PARENT_SESSION_ENV.contains(&"CLAUDE_CODE_MESSAGING_SOCKET"));
     }
 
+    /// T-126: a command that leaves a process behind holding its output pipe (a server started
+    /// with `start /b`) still ends when the command itself exits, not when the leftover does.
+    #[cfg(windows)]
+    #[test]
+    fn a_leftover_process_holding_the_pipe_does_not_hold_the_run() {
+        let cmd = CliCommand {
+            program: "cmd.exe".into(),
+            args: vec![
+                "/c".into(),
+                "start /b ping -n 30 127.0.0.1 >nul & echo hi".into(),
+            ],
+            cwd: std::env::temp_dir(),
+            stdin: Vec::new(),
+            env_remove: Vec::new(),
+            env: Vec::new(),
+        };
+        let parser: LineParser = Box::new(|l: &str| {
+            vec![ProviderEvent::TextDelta {
+                text: l.to_string(),
+            }]
+        });
+        let started = Instant::now();
+        let task = start(cmd, parser, Limits::default()).unwrap();
+        let mut text = String::new();
+        let end = loop {
+            match task.events.recv_timeout(Duration::from_secs(15)) {
+                Ok(ProviderEvent::TextDelta { text: t }) => text.push_str(&t),
+                Ok(e) if e.is_terminal() => break Some(e),
+                Ok(_) => {}
+                Err(_) => break None,
+            }
+        };
+        assert!(end.is_some(), "the run never ended");
+        assert!(text.contains("hi"), "{text:?}");
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "ended only after {:?}",
+            started.elapsed()
+        );
+    }
+
     #[cfg(windows)]
     #[test]
     fn cancelling_ends_a_long_step_at_once() {
@@ -1628,6 +1731,15 @@ process.stdin.on("data", (d) => {
       if (mode !== "plain") tasks([{ task_id: "t1", task_type: "local_bash", description: "sleep" }]);
       out({ type: "result", subtype: "success" });
       if (mode === "late") tasks([]);
+      // T-126: the next turn starts well after the run's grace, as with a slow model.
+      if (mode === "slowfollow")
+        setTimeout(() => {
+          tasks([]);
+          setTimeout(() => {
+            out({ type: "text", text: "follow" });
+            out({ type: "result", subtype: "success" });
+          }, 1500);
+        }, 300);
       if (mode === "followup")
         setTimeout(() => {
           tasks([]);
@@ -1756,6 +1868,32 @@ process.stdin.on("data", (d) => {
         ));
         assert!(!control.is_open());
         assert!(control.send_line(STOP_T1).is_err());
+        let _ = std::fs::remove_file(script);
+    }
+
+    /// T-126: after the last background task ends past the reply, the CLI's own next turn may
+    /// take longer than `grace` to start (the model reads the task's result first). The run waits
+    /// for it instead of ending the process and losing that answer.
+    #[cfg(windows)]
+    #[test]
+    fn a_slow_follow_up_turn_after_the_last_task_is_not_cut_off() {
+        let (cmd, script) = fake_cli("slowfollow", "slowfollow");
+        let task = start_interactive(cmd, fake_parser(), fast()).unwrap();
+        assert_eq!(recv(&task).unwrap(), one_task());
+        assert_eq!(recv(&task).unwrap(), done());
+        assert_eq!(recv(&task).unwrap(), no_tasks());
+        assert_eq!(
+            recv(&task).unwrap(),
+            ProviderEvent::TextDelta {
+                text: "follow".into()
+            }
+        );
+        assert_eq!(recv(&task).unwrap(), done());
+        // Its input is closed, so the CLI exits by itself once that turn is done.
+        assert!(matches!(
+            task.events.recv_timeout(Duration::from_secs(10)),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        ));
         let _ = std::fs::remove_file(script);
     }
 
