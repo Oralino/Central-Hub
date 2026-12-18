@@ -21,6 +21,7 @@ Index of open and in-progress tickets. Closed ones: [DONE.md](DONE.md). Template
 - [T-119 The reply fold can only be closed from its top, and long folds bury their progress texts](tickets/in-progress/T-119-fold-controls.md): sticky header and "Collapse steps"; sections folded under each progress text; "Jump to steps" after 5 steps while the fold is open
 
 ## Open
+- [T-127 A new message ends a chat's background workers without asking](tickets/open/T-127-next-message-ends-workers.md) (owner): options written up (ask first, send into the live process, queue); not decided
 - [T-113 Show Antigravity subagents in chats on `agy acp`](tickets/open/T-113-antigravity-acp-subagents.md) (owner): needs one real subagent run once Antigravity quota resets
 - [T-114 Codex plan usage in the Usage tab and chat chip](tickets/in-progress/T-114-codex-plan-usage.md): frontend done; live Codex quota reader not in this branch
 - [T-107 Choose the default team in the Roster tab](tickets/in-progress/T-107-default-team.md): Default team switch; Start job and Home start from it
