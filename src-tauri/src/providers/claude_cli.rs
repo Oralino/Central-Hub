@@ -343,6 +343,13 @@ pub fn interrupt_request() -> String {
     .to_string()
 }
 
+/// Whether a `Failed` error is how the parser reports an interrupted turn: a `result` of
+/// subtype `error_during_execution` with no text (see `result`). Only that failure becomes a
+/// stop after a hub interrupt (T-127); any other one keeps its message.
+pub fn is_interrupted_result(error: &str) -> bool {
+    error == "Claude Code ended with error_during_execution"
+}
+
 /// Request id of the `get_context_usage` line the hub sends as a reply ends (T-074).
 const CONTEXT_REQUEST_ID: &str = "hub-context";
 /// Request id of the `mcp_status` line sent after a reconnect (T-074).
@@ -1349,6 +1356,20 @@ not json at all
             }
         );
         assert!(matches!(events.last(), Some(ProviderEvent::Done { .. })));
+    }
+
+    /// T-127: the parser's failure for an interrupted turn is the one the reader turns into a
+    /// stop, and an ordinary failure is not.
+    #[test]
+    fn an_interrupted_turn_is_recognised() {
+        let line =
+            r#"{"type":"result","subtype":"error_during_execution","is_error":true,"usage":{}}"#;
+        let Some(ProviderEvent::Failed { error }) = Parser::default().line(line).pop() else {
+            panic!("an interrupted turn fails");
+        };
+        assert!(is_interrupted_result(&error));
+        assert!(!is_interrupted_result("Claude Code reached its turn limit"));
+        assert!(!is_interrupted_result("API Error: 529 overloaded"));
     }
 
     #[test]

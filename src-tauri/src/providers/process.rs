@@ -492,7 +492,10 @@ fn start_inner(
                         && ctl
                             .as_ref()
                             .is_some_and(|c| c.interrupting.swap(false, Ordering::SeqCst));
-                    let event = if interrupted && matches!(event, ProviderEvent::Failed { .. }) {
+                    let event = if interrupted
+                        && matches!(&event, ProviderEvent::Failed { error }
+                            if super::claude_cli::is_interrupted_result(error))
+                    {
                         ProviderEvent::Cancelled
                     } else {
                         event
