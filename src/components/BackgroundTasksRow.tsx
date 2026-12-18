@@ -11,7 +11,7 @@ import { Button, Icon, LedgerRow, StatusDot } from "../ui";
  * Background tasks of the open chat (T-055): the commands and subagents Claude Code left
  * running after its reply, each with how long it has run and its own Stop. With none it says
  * nothing is running. The list comes from the live run (`useLiveChat`), the stop from the run that
- * listed the tasks. A new message in the chat ends them (this version), and the row says so.
+ * listed the tasks. A new message goes to Claude alongside them (T-127), and the row says so.
  */
 export function BackgroundTasksRow({ chat }: { chat: ChatRef }) {
   const live = useLiveChat(chat);
@@ -97,7 +97,9 @@ export function BackgroundTasksRow({ chat }: { chat: ChatRef }) {
             ))}
           </ul>
           {error && <p className="text-[12px] text-danger">{error}</p>}
-          <p className="text-[11px] text-text-muted">Sending the next message in this chat ends them.</p>
+          <p className="text-[11px] text-text-muted">
+            They keep running when you send a message. Claude reads it alongside them.
+          </p>
         </div>
       )}
     </LedgerRow>

@@ -54,6 +54,10 @@ struct Line {
     /// Set on the CLI's own "This session is being continued..." summary after a compaction.
     #[serde(rename = "isCompactSummary", default)]
     is_compact_summary: bool,
+    /// Set on the "[Request interrupted by user]" line the CLI writes when a turn is
+    /// interrupted (T-127: Stop during an answer given while background tasks run).
+    #[serde(rename = "interruptedByCancel", default)]
+    interrupted_by_cancel: bool,
     message: Option<Value>,
     #[serde(rename = "customTitle")]
     custom_title: Option<String>,
@@ -597,13 +601,14 @@ fn contains(hay: &[u8], needle: &[u8]) -> bool {
     hay.windows(needle.len()).any(|w| w == needle)
 }
 
-/// Text of a real user prompt: not meta, not a subagent line, not a tool result, and not
-/// a command or system wrapper (`WRAPPERS`).
+/// Text of a real user prompt: not meta, not a subagent line, not a tool result, not the
+/// CLI's interrupt marker, and not a command or system wrapper (`WRAPPERS`).
 fn prompt_text(line: &Line) -> Option<String> {
     if line.kind.as_deref() != Some("user")
         || line.is_meta
         || line.is_sidechain
         || line.is_compact_summary
+        || line.interrupted_by_cancel
     {
         return None;
     }
@@ -943,6 +948,39 @@ mod tests {
             }
         );
         assert_eq!(u.total_context(), 670);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// T-127: the line the CLI writes when the hub interrupts a turn is not a typed prompt.
+    #[test]
+    fn the_interrupt_marker_is_not_a_prompt() {
+        let dir = std::env::temp_dir().join(format!(
+            "hub-claude-interrupt-{}",
+            std::time::SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("sess.jsonl");
+        let content = concat!(
+            r#"{"type":"user","message":{"role":"user","content":"write a story"}}"#,
+            "\n",
+            r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Once"}]}}"#,
+            "\n",
+            r#"{"type":"user","message":{"role":"user","content":[{"type":"text","text":"[Request interrupted by user]"}]},"rowSource":"harness","interruptedByCancel":true}"#,
+            "\n",
+            r#"{"type":"user","message":{"role":"user","content":"is it done?"}}"#,
+            "\n"
+        );
+        std::fs::write(&file, content).unwrap();
+        let (messages, _) = read_transcript(&file).unwrap();
+        let users: Vec<&str> = messages
+            .iter()
+            .filter(|m| m.role == Role::User)
+            .map(|m| m.text.as_str())
+            .collect();
+        assert_eq!(users, ["write a story", "is it done?"]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

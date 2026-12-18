@@ -3,6 +3,7 @@
 Index of open and in-progress tickets. Closed ones: [DONE.md](DONE.md). Template: [tickets/_TEMPLATE.md](tickets/_TEMPLATE.md).
 
 ## In progress
+- [T-127 A new message ends a chat's background workers without asking](tickets/in-progress/T-127-next-message-ends-workers.md): the message is steered into the process still running them, so they keep going; Stop interrupts only that answer; files, a model or mode change ask first
 - [T-126 Chats keep "working" after a subagent or a command is done](tickets/in-progress/T-126-hang-detection.md): subagents end on the CLI's exact task notice, the answer after a background task isn't cut off, a run ends with its process instead of its leftovers
 - [T-125 Artifacts belong to the chat that opened them](tickets/in-progress/T-125-per-chat-artifacts.md): browser tool calls name their chat run, one browser per chat in the core, every side panel tab owned by its chat
 - [T-121 Rename the app to Central](tickets/in-progress/T-121-rename-central.md): display name only; identifiers, saved keys, data folder and repo URL unchanged
@@ -21,7 +22,6 @@ Index of open and in-progress tickets. Closed ones: [DONE.md](DONE.md). Template
 - [T-119 The reply fold can only be closed from its top, and long folds bury their progress texts](tickets/in-progress/T-119-fold-controls.md): sticky header and "Collapse steps"; sections folded under each progress text; "Jump to steps" after 5 steps while the fold is open
 
 ## Open
-- [T-127 A new message ends a chat's background workers without asking](tickets/open/T-127-next-message-ends-workers.md) (owner): options written up (ask first, send into the live process, queue); not decided
 - [T-113 Show Antigravity subagents in chats on `agy acp`](tickets/open/T-113-antigravity-acp-subagents.md) (owner): needs one real subagent run once Antigravity quota resets
 - [T-114 Codex plan usage in the Usage tab and chat chip](tickets/in-progress/T-114-codex-plan-usage.md): frontend done; live Codex quota reader not in this branch
 - [T-107 Choose the default team in the Roster tab](tickets/in-progress/T-107-default-team.md): Default team switch; Start job and Home start from it
