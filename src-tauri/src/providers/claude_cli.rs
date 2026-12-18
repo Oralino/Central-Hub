@@ -185,6 +185,16 @@ fenced code block whose language is `chart` holding one line of JSON, for exampl
 {\"type\":\"bar\",\"title\":\"Failures\",\"labels\":[\"Mon\",\"Tue\"],\"series\":[{\"name\":\"Failed\",\"values\":[3,5]}]} \
 (type is bar, line or pie).";
 
+/// Appended to every hub chat's system prompt (T-126). Models waiting on their own background
+/// work sometimes started Monitors that only sleep, many a minute, each a live row in the chat's
+/// Subagents list, and stopping them mid-turn is what used to leave a chat "Working". The CLI
+/// wakes the agent itself when a task ends, so no timer is needed. Part of the instructions.
+const WAIT_NUDGE: &str = "To wait for your own background command, subagent or test run, end \
+your turn: you are woken when it finishes. Or read its output once. Never start a Monitor or \
+background command that only sleeps (such as `sleep 300; echo done`), and never keep starting \
+new ones; a Monitor is for real events, such as a log line or a file change. When you brief a \
+subagent, tell it the same.";
+
 /// Fast mode for Claude Code runs (T-089): the owner's switch in the model menu, kept here so
 /// every run the hub starts reads it. Sent as the `fastMode` setting in the run's own
 /// `--settings` JSON; the CLI decides whether the model and account allow it.
@@ -211,18 +221,18 @@ pub fn apply_fast_mode(cmd: &mut CliCommand) {
     }
 }
 
-/// Adds `chat_tools_arg`, the task nudge and the file-path nudge to a hub chat's Claude Code
-/// command. Called by `chats::runs` for every chat session it starts or resumes; build-job
-/// workers keep Claude Code's default. Without the task tools (the tool probe failed) only
-/// the file-path nudge is added.
+/// Adds `chat_tools_arg`, the task nudge, the file-path nudge and the waiting nudge to a hub
+/// chat's Claude Code command. Called by `chats::runs` for every chat session it starts or
+/// resumes; build-job workers keep Claude Code's default. Without the task tools (the tool
+/// probe failed) the task nudge is left out.
 pub fn add_chat_tools(cmd: &mut CliCommand) {
     // The browser panel's tools (T-067); empty when its MCP server isn't running.
     cmd.args
         .extend(crate::browser::claude_args().into_iter().map(Into::into));
-    let mut prompt = FILES_NUDGE.to_string();
+    let mut prompt = format!("{FILES_NUDGE}\n\n{WAIT_NUDGE}");
     if let Some(tools) = chat_tools_arg(&cmd.program) {
         cmd.args.extend(["--tools".into(), tools.into()]);
-        prompt = format!("{TASK_NUDGE}\n\n{FILES_NUDGE}");
+        prompt = format!("{TASK_NUDGE}\n\n{prompt}");
     }
     cmd.args
         .extend(["--append-system-prompt".into(), prompt.into()]);
@@ -1122,6 +1132,31 @@ fn result(v: &Value, session_cost: bool) -> Vec<ProviderEvent> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// T-126: every hub chat is told to wait for its tasks' end, not to start sleep timers,
+    /// whether or not the task tools could be read. The missing program makes the tool probe
+    /// fail, which marks the shared `DEFAULT_TOOLS` cache as failed for a minute; no other
+    /// test reads that cache.
+    #[test]
+    fn every_chat_prompt_says_how_to_wait() {
+        let mut cmd = CliCommand {
+            program: "missing-claude-for-test.exe".into(),
+            args: Vec::new(),
+            cwd: std::env::temp_dir(),
+            stdin: Vec::new(),
+            env_remove: Vec::new(),
+            env: Vec::new(),
+        };
+        add_chat_tools(&mut cmd);
+        let at = cmd
+            .args
+            .iter()
+            .position(|a| a == "--append-system-prompt")
+            .expect("a prompt is appended");
+        let prompt = cmd.args[at + 1].to_string_lossy();
+        assert!(prompt.contains(WAIT_NUDGE), "{prompt}");
+        assert!(prompt.contains(FILES_NUDGE));
+    }
 
     #[test]
     fn input_tokens_are_reported_as_each_call_starts() {
