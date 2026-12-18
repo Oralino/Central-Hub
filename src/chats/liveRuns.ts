@@ -444,7 +444,10 @@ function onEvent({ runId, event }: ChatEvent) {
             : c.subagents,
       };
     });
-    if (event.tasks.length === 0 && finishedRuns.delete(runId)) {
+    // Not while the CLI's own next turn of this run is live in the chat (the agent stopped its
+    // last task itself): that turn's `done` is still to come and must find the chat, or the chat
+    // stays "Working" and drops the rest of the run (T-126). Its `done` releases the run instead.
+    if (event.tasks.length === 0 && finishedRuns.delete(runId) && chats.get(target)?.run?.id !== runId) {
       runToChat.delete(runId);
       // Still found by its chat: the agent may now answer what the task left (T-100).
       rememberEnded(runId, target);
@@ -715,8 +718,22 @@ export function switchChat(
 export function stopReply(chat: ChatRef | string) {
   const key = typeof chat === "string" ? chat : chatKey(chat);
   const run = chats.get(key)?.run;
-  if (run?.id) void api.cancelChatRun(run.id);
-  else if (run) stopWhenStarted.add(key);
+  if (run?.id) {
+    const runId = run.id;
+    void api.cancelChatRun(runId).then((live) => {
+      // The hub no longer holds the run, so no "cancelled" will come: end the reply here, or
+      // the chat shows "Working" forever and the next message can't be sent (T-126).
+      if (live || chats.get(key)?.run?.id !== runId) return;
+      // Ended the way a real "cancelled" ends it (switch and new-chat bookkeeping included),
+      // then released even if a stale task list would keep it mapped.
+      finishedRuns.delete(runId);
+      runToChat.set(runId, key);
+      onEvent({ runId, event: { kind: "cancelled" } });
+      finishedRuns.delete(runId);
+      runToChat.delete(runId);
+      rememberEnded(runId, key);
+    });
+  } else if (run) stopWhenStarted.add(key);
 }
 
 /** Drops the live items once the reloaded history shows them (Claude Code only). Does
