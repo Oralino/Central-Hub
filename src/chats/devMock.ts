@@ -961,9 +961,9 @@ export const getChatChanges = (tool: ChatTool, _id: string): Promise<ChatChanges
 export const cancelChatRun = (runId: string) => {
   (timers.get(runId) ?? []).forEach(clearTimeout);
   timers.delete(runId);
-  devRunningReplies.delete(runId);
-  setTimeout(() => emit(runId, { kind: "cancelled" }), 150);
-  return Promise.resolve();
+  const live = devRunningReplies.delete(runId);
+  if (live) setTimeout(() => emit(runId, { kind: "cancelled" }), 150);
+  return Promise.resolve(live);
 };
 
 let mockSteers = 0;
