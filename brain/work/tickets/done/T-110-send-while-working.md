@@ -1,14 +1,14 @@
 # T-110: Send a message while a chat is working
 
 - **Type:** feature
-- **Status:** in progress
-- **Opened:** 2026-12-14 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-14 · **Closed:** 2026-12-15
 - **GitHub Issue:** -
 
 ## Summary
 Today a send while a reply runs is refused ("This chat is still replying"). The owner wants what the Claude, Antigravity and Codex apps do: a message sent while the agent works is read during the work, so it can change or add to the task in progress, or is answered right after it.
 
-Builds on [T-108](../in-progress/T-108-codex-chats.md) (PR #103); work starts on a fresh branch once that merges (owner, 2026-12-14).
+Builds on [T-108](../done/T-108-codex-chats.md) (PR #103); work starts on a fresh branch once that merges (owner, 2026-12-14).
 
 ## Decision
 - **Codex (owner, 2026-12-14):** move Codex chats from `codex exec` to `codex app-server` (JSON-RPC over stdio), which has real mid-turn steering (`turn/steer`). Rejected: queue for the next turn; stop and resend.
@@ -44,6 +44,7 @@ Three PRs on top of each other, each with its own dev-app test, `qa-checker` and
 - Codex move to app-server: process lifetime per chat (one server per running chat or one shared), approvals over JSON-RPC instead of `approval_policy=never`, history and usage from notifications instead of the session file, and Codex job workers (stay on `exec` or move too).
 
 ## Changes
+- Merged in PR #104 (2026-12-15).
 **PR 1** (branch `feat/T-110-send-while-working`, not committed yet):
 - Backend: `ChatRuns::steer` and the `steer_chat_run` command, `NOT_STEERABLE`, `new_uuid` (`src-tauri/src/chats/runs.rs`); `ProviderEvent::SteerRead` (`providers/mod.rs`), let through between turns (`providers/process.rs`); `claude_cli::steer_line`, `--replay-user-messages` on interactive runs and the echo turned into `SteerRead` (`providers/claude_cli.rs`); `lib.rs` registration.
 - Frontend (`engineer`): `src/chats/followUps.ts` (per-chat queue, held after Stop or failure), `src/components/FollowUpList.tsx` (Queued panel: Edit, Steer now, delete), `src/chats/liveRuns.ts` (`steerMessage`, `steer_read`, unread steers back to the queue on Stop, failure or a new send), `src/chats/replyGroups.ts`, `src/components/ChatView.tsx` (Enter steers, Ctrl+Enter queues, hint line, Steering tag, queue drain), `src/components/composer/useComposer.tsx`, `src/chats/api.ts`, `src/chats/devMock.ts`.

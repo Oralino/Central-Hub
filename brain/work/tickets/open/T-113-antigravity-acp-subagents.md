@@ -6,7 +6,7 @@
 - **GitHub Issue:** -
 
 ## Summary
-Since [T-110](../in-progress/T-110-send-while-working.md) moved Antigravity chats to `agy acp`, a reply that spawns subagents no longer shows them as subagent rows (T-087) in the chat and the Activity panel. The launch still shows as an ordinary tool step, so nothing breaks, but the rows with each subagent's role, status and activity are missing.
+Since [T-110](../done/T-110-send-while-working.md) moved Antigravity chats to `agy acp`, a reply that spawns subagents no longer shows them as subagent rows (T-087) in the chat and the Activity panel. The launch still shows as an ordinary tool step, so nothing breaks, but the rows with each subagent's role, status and activity are missing.
 
 ## Cause
 In print mode the hub read subagents from `step_update` events of type `subagent` (`subagent_info.subagents`: role, type_name, initial_prompt, conversation_id, log_uri; see `providers/antigravity.rs` `subagent_step`). The ACP adapter (`providers/antigravity_acp.rs`) has no equivalent: over ACP a launch is a `tool_call` named `invoke_subagent` (tool names pass through, as `run_command` does), but the exact shape of its arguments and of the `tool_call_update` that follows is not known yet.

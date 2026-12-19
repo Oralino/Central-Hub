@@ -1,8 +1,8 @@
 # T-125: Artifacts belong to the chat that opened them
 
 - **Type:** bug
-- **Status:** in progress
-- **Opened:** 2026-12-16 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-16 · **Closed:** 2026-12-16
 - **GitHub Issue:** -
 
 ## Summary
@@ -26,6 +26,7 @@ So an agent in chat B either opened its page in chat A's panel or navigated chat
 - **Known limits:** a chat that switched models (T-046) is a new chat key per segment, as the sidebar row and the side panel's open state already are, so tabs opened before a switch stay with the earlier segment. A browser the owner opened by hand in a new chat moves to the chat when it gets its id; an agent call in that first reply that lands before the move opens a second browser (reviewer, unsure, not fixed). Parking a browser (leaving the chat screen) unmounts its tab and so resumes a paused agent, as closing it did before.
 
 ## Changes
+- Merged in PR #120 (2026-12-16).
 Branch `fix/T-125-per-chat-artifacts`.
 - `src-tauri/src/browser/mcp.rs`, `orchestrator/hub_mcp.rs`: `X-Hub-Run` header in the config, parsed into `ParsedRequest.hub_run`, resolved to a caller.
 - `src-tauri/src/chats/runs.rs`: `ChatRuns::browser_owner`; `launch` passes the run id to `start`; `cli_start` sets `CENTRAL_HUB_RUN`; test `a_browser_call_belongs_to_its_runs_chat`.

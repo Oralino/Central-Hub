@@ -1,8 +1,8 @@
 # T-114: Codex plan usage on the Usage tab and in the chat's usage chip
 
 - **Type:** feature
-- **Status:** in progress
-- **Opened:** 2026-12-15 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-15 · **Closed:** 2026-12-15
 - **GitHub Issue:** -
 
 ## Summary
@@ -15,6 +15,7 @@ Show the owner's Codex (ChatGPT) plan usage, the 5-hour and weekly remaining % a
 - Seen on this PC: a free plan reports one window of 43200 minutes, shown in the weekly slot.
 
 ## Changes
+- Merged in PR #105 (2026-12-15).
 `src-tauri/src/usage/quota.rs`, `src-tauri/src/usage/tests.rs`, `src-tauri/src/chats/codex.rs` (`session_files` is `pub(crate)`), `src-tauri/src/providers/codex_app_server.rs`. Branch `hub/job-1797313197-1-task-3`.
 
 ## Verification

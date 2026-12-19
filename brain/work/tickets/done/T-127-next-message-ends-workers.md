@@ -1,8 +1,8 @@
 # T-127: A new message ends a chat's background workers without asking
 
 - **Type:** change
-- **Status:** in progress
-- **Opened:** 2026-12-18 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-18 · **Closed:** 2026-12-19
 - **GitHub Issue:** -
 
 ## Summary
@@ -19,6 +19,7 @@ Options that were weighed: ask first only; queue until the workers finish; keep 
 Facts checked against the real CLI (Claude Code, stream-json input) before building: a `priority: "next"` user line written after the reply, while a background task runs, starts the CLI's next turn on the same process; a `control_request` of subtype `interrupt` ends only that turn (`result` `error_during_execution`), and the process, its input and the background task survive, so a later message is still answered. The CLI then writes a `[Request interrupted by user]` user line (`interruptedByCancel: true`) to the session.
 
 ## Changes
+- Merged in PR #123 (2026-12-19).
 - `ChatRuns::steer` also takes a Claude Code run whose reply ended while it still runs background tasks with its input open (`workers_listening`); otherwise `NOT_STEERABLE` as before (`src-tauri/src/chats/runs.rs`).
 - `cancel_chat_run` on such a run sends `interrupt` (`Control::interrupt`, `claude_cli::interrupt_request`) instead of ending the tree, so Stop on an answer given beside the workers spares them. A second Stop while an interrupt is out ends the tree. Between turns nothing is sent.
 - `process.rs`: the end of an interrupted turn is `Cancelled`, not `Failed`; the run keeps its input open while tasks run and follows its next turn (`reply_done`). `turn_open` tracks whether a turn runs, and a new turn clears a stale interrupt.

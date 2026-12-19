@@ -1,8 +1,8 @@
 # T-123: A console window flashes open and shut
 
 - **Type:** bug
-- **Status:** in progress
-- **Opened:** 2026-12-16 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-16 · **Closed:** 2026-12-16
 - **GitHub Issue:** -
 
 ## Summary
@@ -28,6 +28,7 @@ Every `agy` the hub starts gets `AGY_CLI_DISABLE_AUTO_UPDATE=true` in its own en
 - Rejected: changing Windows' default terminal (a console window would still flash); editing agy's `last_check.timestamp` (writes another tool's state); fewer `agy` runs alone (T-124 helps, but the first run after the check is due would still flash).
 
 ## Changes
+- Merged in PR #121 (2026-12-16).
 Branch `fix/T-123-agy-updater-flash`.
 - `src-tauri/src/providers/process.rs`: `tool_env` (the variable for `agy` only) and `add_tool_env`, which puts it on a `Command`; `spawn_in_job` calls it. Tests `only_agy_gets_its_updater_turned_off` and `launchers_put_the_updater_switch_on_agy_only`.
 - `src-tauri/src/extensions/writer.rs`: `run_cli` calls `add_tool_env` too.

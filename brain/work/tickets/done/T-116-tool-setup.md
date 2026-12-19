@@ -1,8 +1,8 @@
 # T-116: Tool setup in Settings: install or locate the CLI tools
 
 - **Type:** feature
-- **Status:** in progress
-- **Opened:** 2026-12-15 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-15 · **Closed:** 2026-12-15
 - **GitHub Issue:** -
 
 ## Summary
@@ -21,6 +21,7 @@ Installers run in a Job Object, stream their output to the UI, can be cancelled,
 Rejected: bundling installers in the app (size, staleness); silent auto-install (owner must approve each run).
 
 ## Changes
+- Merged in PR #108 (2026-12-15).
 New `src-tauri/src/tools/` module with commands `tool_setup_statuses`, `tool_set_path`, `tool_clear_path`, `tool_install`, `tool_install_cancel`; finders updated in `chats/runs.rs`, `providers/openai.rs`, `providers/strata.rs`, `extensions/roots.rs`; UI in `src/settings/ToolsSection.tsx`, `api.ts`, `devMock.ts`, `SettingsView.tsx`. Branch `hub/job-1797317974-1`. Commits: TBD.
 
 ## Verification
