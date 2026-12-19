@@ -3,6 +3,7 @@
 Index of open and in-progress tickets. Closed ones: [DONE.md](DONE.md). Template: [tickets/_TEMPLATE.md](tickets/_TEMPLATE.md).
 
 ## In progress
+- [T-128 A message shows twice in Codex and Antigravity chats](tickets/in-progress/T-128-doubled-live-messages.md): the reloaded history now leaves out the turns the live view still shows
 - [T-125 Artifacts belong to the chat that opened them](tickets/in-progress/T-125-per-chat-artifacts.md): browser tool calls name their chat run, one browser per chat in the core, every side panel tab owned by its chat
 - [T-121 Rename the app to Central](tickets/in-progress/T-121-rename-central.md): display name only; identifiers, saved keys, data folder and repo URL unchanged
 - [T-122 A message sent after idle vanishes until the chat is reopened](tickets/in-progress/T-122-resume-notice-hides-message.md): Claude Code 2.1.334's resume notice has no `reason`, so its empty result ended the reply early

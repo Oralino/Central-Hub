@@ -34,7 +34,6 @@ import {
   stopReply,
   switchChat,
   useLiveChat,
-  type LiveItem,
 } from "../chats/liveRuns";
 import { queueFollowUp, queueFollowUpFirst, removeFollowUp, useFollowUps, type FollowUp } from "../chats/followUps";
 import { FollowUpList } from "./FollowUpList";
@@ -78,6 +77,7 @@ import { addCard, updateCard } from "./composer/cards";
 import { ArtifactsMenu, ChangedFilesDock } from "../artifacts/ChatArtifacts";
 import { foldStepLine, WorkingIndicator } from "./ActivityTrail";
 import { foldTitle, groupReplies, hasFold, type Block, type ReplyNote } from "../chats/replyGroups";
+import { trimShownByLive } from "../chats/liveTranscript";
 import { adoptQuestions, dismissTimedOut, forgetUnscopedQuestions, useApprovals } from "../approvals/store";
 import { actionNoun, clock, shortAction } from "../approvals/describe";
 import { FolderColumn, useChatFolder } from "../files/folderContext";
@@ -447,17 +447,18 @@ export default function ChatView({
         if (!alive) return;
         const stillRunning = runningRef.current;
         transcriptLoadedKeyRef.current = key;
-        setTranscript(stillRunning ? trimInFlightTranscript(t, liveItemsRef.current) : t);
         setError(null);
-        if (stillRunning) return;
         // agy writes the reply to its file as it ends; clear only once the file shows it.
         // A failed or stopped run keeps its live item: the error and quota callout stay visible.
-        const lastKind = liveItemsRef.current[liveItemsRef.current.length - 1]?.kind;
-        const keepLive = lastKind === "failed" || lastKind === "stopped";
-        if (keepLive) return;
         // Only once the history holds the reply: a brand-new chat's file may not have it yet, and
         // clearing then would leave the chat blank until it is reopened.
-        if (t.messages[t.messages.length - 1]?.role === "assistant") clearItems({ tool: chatTool, id: chatId });
+        const lastKind = liveItemsRef.current[liveItemsRef.current.length - 1]?.kind;
+        const keepLive = stillRunning || lastKind === "failed" || lastKind === "stopped";
+        const clear = !keepLive && t.messages[t.messages.length - 1]?.role === "assistant";
+        // Whenever the live items stay, the history leaves out the turns they show, or the prompt
+        // and its reply appear twice (T-128).
+        setTranscript(clear ? t : trimShownByLive(t, liveItemsRef.current));
+        if (clear) clearItems({ tool: chatTool, id: chatId });
       })
       .catch((e) => alive && setError(typeof e === "string" ? e : "Couldn't load this chat."));
     return () => {
@@ -1907,24 +1908,6 @@ ${d}`
 function formatAgeAgo(ms: number): string {
   const age = formatAge(ms);
   return age === "now" ? "just now" : `${age} ago`;
-}
-
-// Strips the trailing in-flight turn from a transcript loaded mid-run (called by ChatView's
-// transcript effect when reopening a running chat) so live.items doesn't duplicate the prompt
-// or partial reply that the tool's session file already flushed.
-function trimInFlightTranscript(t: Transcript, liveItems: LiveItem[]): Transcript {
-  const firstUser = liveItems.find((it) => it.kind === "user");
-  if (!firstUser || firstUser.kind !== "user") return t;
-  const msgs = t.messages;
-  const last = msgs[msgs.length - 1];
-  const prev = msgs[msgs.length - 2];
-  if (last?.role === "user" && last.text === firstUser.text) {
-    return { ...t, messages: msgs.slice(0, -1) };
-  }
-  if (last?.role === "assistant" && prev?.role === "user" && prev.text === firstUser.text) {
-    return { ...t, messages: msgs.slice(0, -2) };
-  }
-  return t;
 }
 
 /** A sent message, with a "Steering" status while a message sent into a running reply is unread (T-110). The file list the hub adds for Claude Code (`withAttachments`) is shown as file
