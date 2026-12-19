@@ -1,8 +1,8 @@
 # T-109: Codex usage counts cached input twice
 
 - **Type:** bug
-- **Status:** in progress
-- **Opened:** 2026-12-14 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-14 · **Closed:** 2026-12-15
 - **GitHub Issue:** -
 
 ## Summary
@@ -15,6 +15,7 @@ Codex's `turn.completed` usage counts cached input inside `input_tokens`. `Codex
 `CodexParser` takes cached input out of input when it reports usage, so job workers and chats both follow the ledger's convention. Billing is plan for Codex, so no dollar cost was affected. Rows already in the ledger are left as they are.
 
 ## Changes
+- Merged in PR #103 (2026-12-15).
 `src-tauri/src/providers/openai.rs` (`CodexParser` usage and its fixture test). Branch `feat/T-108-codex-chats`, together with T-108. Not committed yet.
 
 ## Verification

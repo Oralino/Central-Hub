@@ -1,8 +1,8 @@
 # T-104: A dev app started from an agent chat carries that chat's session variables
 
 - **Type:** bug
-- **Status:** in progress
-- **Opened:** 2026-12-14 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-14 · **Closed:** 2026-12-14
 - **GitHub Issue:** -
 
 ## Summary

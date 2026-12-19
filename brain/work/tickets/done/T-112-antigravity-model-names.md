@@ -1,8 +1,8 @@
 # T-112: Antigravity chats show "Antigravity" instead of their model's name
 
 - **Type:** bug
-- **Status:** in progress
-- **Opened:** 2026-12-14 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-14 · **Closed:** 2026-12-15
 - **GitHub Issue:** -
 
 ## Summary
@@ -15,6 +15,7 @@ An Antigravity chat that never switched models showed "Antigravity" in the model
 `load_transcript` reads the model an Antigravity conversation last ran on from its `.db` (`antigravity_acp::last_model`, added in T-110) and names it as the picker does: `runs::agy_model_named` splits the full id (`gemini-4-neon-low`) into the family, the level and the `agy models` label ("Gemini 4 Neon (Low)"). A model no longer in the list is named from its id ("claude-sonnet-4-6" is "Claude Sonnet 4.6"). A conversation that never ran a model (no metadata) keeps "Antigravity". The model picker drops a level already in the label before adding its own " · Medium", so it reads "Gemini 4 Neon · Medium" (this also fixes the doubled level after a model switch, whose segment labels carry the level).
 
 ## Changes
+- Merged in PR #104 (2026-12-15).
 `src-tauri/src/chats/mod.rs` (`load_transcript`), `src-tauri/src/chats/runs.rs` (`agy_model_named`, test), `src/components/ModelControl.tsx` (level not doubled). Branch `feat/T-110-send-while-working`.
 
 ## Verification

@@ -1,8 +1,8 @@
 # T-119: The reply fold can only be closed from its top, and long folds bury their progress texts
 
 - **Type:** change
-- **Status:** in progress
-- **Opened:** 2026-12-15 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-15 · **Closed:** 2026-12-15
 - **GitHub Issue:** -
 
 ## Summary
@@ -16,6 +16,7 @@ Owner chose option A from `brain/design/mockups/fold-controls-proposal.html`, re
 Rejected: a clickable side rule (option B) and a floating pill with an end cap (option C), both in the proposal mockup; the other button names ("Show steps", "Back to the steps").
 
 ## Changes
+- Merged in PR #111, #112 (2026-12-15).
 Branch `fix/T-119-fold-controls`, PR https://github.com/Oralino/Central-Hub/pull/112. Commits: `52d8fe7` feat: fold the reply's steps from the bottom and by section (T-119); `dd6b0fa` docs: add T-119 screenshots from the dev app (T-119). Also merged into the private build.
 - `src/ui/ReplyFold.tsx`: sticky header, "Collapse steps", `FoldSection`, `onOpenChange`.
 - `src/chats/foldSections.ts` (new): grouping and the count line; `tests/chats/foldSections.test.ts`.

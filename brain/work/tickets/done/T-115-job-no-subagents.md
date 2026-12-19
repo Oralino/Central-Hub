@@ -1,8 +1,8 @@
 # T-115: Job workers must not spawn their own subagents
 
 - **Type:** bug
-- **Status:** in progress
-- **Opened:** 2026-12-15 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-15 · **Closed:** 2026-12-15
 - **GitHub Issue:** -
 
 ## Summary
@@ -16,6 +16,7 @@ Block `Agent,Task` with `--disallowedTools` on every Claude Code worker, and add
 Owner waived the QA/reviewer subagents for this change (2026-12-15); the coder still tests it in the dev app.
 
 ## Changes
+- Merged in PR #106 (2026-12-15).
 `src-tauri/src/orchestrator/launchers.rs`, `driver.rs`. Branch `fix/T-115-job-no-subagents`.
 
 ## Verification

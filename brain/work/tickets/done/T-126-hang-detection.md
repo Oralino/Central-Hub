@@ -1,8 +1,8 @@
 # T-126: Chats keep "working" after a subagent or a command is done
 
 - **Type:** bug
-- **Status:** in progress
-- **Opened:** 2026-12-17 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-17 · **Closed:** 2026-12-19
 - **GitHub Issue:** -
 
 ## Summary
@@ -34,6 +34,7 @@ Three separate gaps, all found by reading the code and confirmed with real Claud
 - Separate, not in this ticket: the Subagents row says "Working" while its subagent waits on an approval (the sidebar says Blocked); after Stop in a new chat, the prompt was drawn twice in the window although Claude Code's session holds it once.
 
 ## Changes
+- Merged in PR #122 (2026-12-19).
 Branch `fix/T-126-hang-detection`.
 - `src-tauri/src/providers/process.rs`: exit-watcher thread, `child_exited_at` and `follow_up` in `Watch`, `FOLLOW_UP_GRACE`, `EXIT_DRAIN_QUIET`, `EXIT_DRAIN_MAX`; tests `a_leftover_process_holding_the_pipe_does_not_hold_the_run`, `a_slow_follow_up_turn_after_the_last_task_is_not_cut_off` (both fail without the fix).
 - `src-tauri/src/providers/claude_cli.rs`: `task_ids`, `task_started`, `task_updated`, `task_ended`; task-id match in `background_subagents`; tests `background_subagents_end_on_their_task_notification`, `a_background_subagent_leaving_the_list_ends_by_its_task_id`.

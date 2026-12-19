@@ -1,8 +1,8 @@
 # T-116: Users can't see that the agent is thinking, and the steps vanish when a reply ends
 
 - **Type:** bug
-- **Status:** in progress
-- **Opened:** 2026-12-15 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-15 · **Closed:** 2026-12-15
 - **GitHub Issue:** -
 
 ## Summary

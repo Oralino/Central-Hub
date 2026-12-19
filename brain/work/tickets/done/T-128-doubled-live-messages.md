@@ -1,8 +1,8 @@
 # T-128: A message shows twice in Codex and Antigravity chats
 
 - **Type:** bug
-- **Status:** in progress
-- **Opened:** 2026-12-19 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-19 · **Closed:** 2026-12-19
 - **GitHub Issue:** -
 
 Owns this bug. Neighbours: [T-110](T-110-send-while-working.md) (live items while a reply runs), [T-056](../done/T-056-activity-trail.md) (the kept "Worked for" line).
@@ -17,6 +17,7 @@ When a reply ends, `ChatView` reloads the chat's history. It clears the live ite
 `trimShownByLive` (`src/chats/liveTranscript.ts`) runs whenever the live items stay: it cuts the history at the user message that matches the first live prompt, but only when every user message after it is one of the following live prompts, in order, so an earlier identical prompt is never cut. It replaces the mid-run trim. Rejected: clearing the live items whenever a run ends (loses the stop and error notes, and blanks a reply Antigravity hasn't written yet); de-duplicating while drawing in `groupReplies` (would need to match pieces, not just prompts).
 
 ## Changes
+- Merged in PR #124 (2026-12-19).
 - `src/chats/liveTranscript.ts` (new), `src/components/ChatView.tsx` (transcript effect; old helper removed), `tests/chats/liveTranscript.test.ts` (new).
 - Branch `fix/T-128-doubled-live-messages`.
 

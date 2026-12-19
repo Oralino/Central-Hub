@@ -1,8 +1,8 @@
 # T-108: Codex as a chat model
 
 - **Type:** feature
-- **Status:** in progress
-- **Opened:** 2026-12-14 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-14 · **Closed:** 2026-12-15
 - **GitHub Issue:** -
 
 ## Summary
@@ -22,6 +22,7 @@ Codex becomes a chat tool next to Claude Code and Antigravity, using the owner's
 - Rejected: using `--ephemeral` and storing chats in the hub (chats started in the Codex CLI would not show, a second copy of history); a fixed model list (goes stale).
 
 ## Changes
+- Merged in PR #103 (2026-12-15).
 `src-tauri/src/chats/{codex.rs (new),mod.rs,runs.rs,handoff.rs,stats.rs,search.rs}`, `src-tauri/src/providers/openai.rs`, `src/chats/{api.ts,devMock.ts}`, `src/components/{ModelControl.tsx,NewChatControls.tsx,modelControlProps.ts,ChatView.tsx}`. Branch `feat/T-108-codex-chats`. Not committed yet.
 
 ## Verification
