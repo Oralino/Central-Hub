@@ -29,6 +29,14 @@ const TITLE_CHARS: usize = 60;
 /// never holds a big line (pasted files, snapshots) in memory.
 pub const LINE_CAP: usize = 256 * 1024;
 /// Text a Claude Code wrapper line starts with; such user lines are not typed prompts.
+/// The lines Claude Code writes as a user message when a turn is interrupted (T-127). Newer CLIs
+/// also flag them `interruptedByCancel`; 2.1.334 writes only the text (with `rowSource: harness`),
+/// so `prompt_text` matches the exact text too.
+const INTERRUPT_MARKERS: [&str; 2] = [
+    "[Request interrupted by user]",
+    "[Request interrupted by user for tool use]",
+];
+
 const WRAPPERS: [&str; 9] = [
     "<command-",
     "<local-command",
@@ -616,7 +624,8 @@ fn prompt_text(line: &Line) -> Option<String> {
     let trimmed = text.trim();
     // Fallback for transcripts (local-model runs) that lack the isCompactSummary flag.
     let wrapper = WRAPPERS.iter().any(|w| trimmed.starts_with(w))
-        || trimmed.starts_with("This session is being continued from a previous conversation");
+        || trimmed.starts_with("This session is being continued from a previous conversation")
+        || INTERRUPT_MARKERS.contains(&trimmed);
     (!trimmed.is_empty() && !wrapper).then(|| trimmed.to_string())
 }
 
@@ -969,6 +978,11 @@ mod tests {
             r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Once"}]}}"#,
             "\n",
             r#"{"type":"user","message":{"role":"user","content":[{"type":"text","text":"[Request interrupted by user]"}]},"rowSource":"harness","interruptedByCancel":true}"#,
+            "\n",
+            // Claude Code 2.1.334 writes the marker without the flag.
+            r#"{"type":"user","message":{"role":"user","content":[{"type":"text","text":"[Request interrupted by user]"}]},"rowSource":"harness"}"#,
+            "\n",
+            r#"{"type":"user","message":{"role":"user","content":"[Request interrupted by user for tool use]"}}"#,
             "\n",
             r#"{"type":"user","message":{"role":"user","content":"is it done?"}}"#,
             "\n"

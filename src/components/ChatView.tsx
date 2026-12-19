@@ -239,9 +239,18 @@ export default function ChatView({
   // a model change) would end them, and that asks first.
   const workers =
     !running && steerTool === "claudeCode" && live.backgroundRunId ? (live.backgroundTasks?.length ?? 0) : 0;
-  const [endWorkersAsk, setEndWorkersAsk] = useState(false);
+  // What the "End running workers?" dialog would go on to do: the send, or a reset with handoff.
+  const [endWorkersAsk, setEndWorkersAsk] = useState<null | "send" | "reset">(null);
+  // The dialog keeps its last wording while it closes, so a confirmed reset never flashes "send".
+  const lastAsk = useRef<"send" | "reset">("send");
+  if (endWorkersAsk) lastAsk.current = endWorkersAsk;
+  const askMode = endWorkersAsk ?? lastAsk.current;
   // The workers' process runs in the mode it started with; a message in another mode can't join it.
   const modeChanged = workers > 0 && !!live.runMode && live.runMode !== mode;
+  // Workers that end while the dialog is open leave nothing to ask about: close it (draft kept).
+  useEffect(() => {
+    if (workers === 0) setEndWorkersAsk(null);
+  }, [workers]);
   const followUps = useFollowUps(currentChatKey);
   // A chat the hub just started isn't in the index until its first reply finishes.
   const waitingForNew = !!chat?.isNew && live.doneCount === 0;
@@ -852,7 +861,7 @@ ${d}`
     if (workers > 0 && !endWorkers) {
       // Files, a model change and another permission mode need a new process, which ends the
       // tasks: ask first.
-      if (composer.hasAttachments || pendingSwitch || modeChanged) return setEndWorkersAsk(true);
+      if (composer.hasAttachments || pendingSwitch || modeChanged) return setEndWorkersAsk("send");
       const text = draft.trim();
       setDraft("");
       setNote(null);
@@ -944,8 +953,11 @@ ${d}`
       pcLocal !== null,
     );
   };
-  const handleResetWithHandoff = async () => {
+  /** Starts the chat over in a new session with a handoff. A new session ends the old process's
+   * background workers, so with any running it asks first (T-127); `endWorkers` once confirmed. */
+  const handleResetWithHandoff = async (endWorkers = false) => {
     if (!chat || running || !contextInfo?.canReset) return;
+    if (workers > 0 && !endWorkers) return setEndWorkersAsk("reset");
     const activeTool = transcript?.tool ?? chat.tool;
     const src = activeSource;
     const engine: Engine | null = src ? (transcript?.engine ?? (activeTool === "hub" ? "plain" : "claudeCode")) : null;
@@ -1135,6 +1147,8 @@ ${d}`
               ? "This chat can't be carried over from here."
               : null,
           run: () => {
+            // With workers running the reset asks first (T-127); the card only once it really starts.
+            if (workers > 0) return void handleResetWithHandoff();
             addCard(chatKey(chat), {
               tone: "info",
               command: "/handoff",
@@ -1874,24 +1888,30 @@ ${d}`
         }
       />
       <Dialog
-        open={endWorkersAsk}
-        onClose={() => setEndWorkersAsk(false)}
+        open={endWorkersAsk !== null}
+        onClose={() => setEndWorkersAsk(null)}
         size="sm"
         title={workers === 1 ? "End 1 running worker?" : `End ${workers} running workers?`}
-        description={`${pendingSwitch ? "A model change" : modeChanged ? "A permission change" : "Files"} can't join while background workers run. Sending this starts a new reply, and that ends:`}
+        description={
+          askMode === "reset"
+            ? "A reset starts a new session, and that ends:"
+            : `${pendingSwitch ? "A model change" : modeChanged ? "A permission change" : "Files"} can't join while background workers run. Sending this starts a new reply, and that ends:`
+        }
         footer={
           <>
-            <Button variant="ghost" autoFocus onClick={() => setEndWorkersAsk(false)}>
+            <Button variant="ghost" autoFocus onClick={() => setEndWorkersAsk(null)}>
               Wait
             </Button>
             <Button
               variant="danger"
               onClick={() => {
-                setEndWorkersAsk(false);
-                void send("steer", true);
+                const then = endWorkersAsk;
+                setEndWorkersAsk(null);
+                if (then === "reset") void handleResetWithHandoff(true);
+                else void send("steer", true);
               }}
             >
-              End them and send
+              {askMode === "reset" ? "End them and reset" : "End them and send"}
             </Button>
           </>
         }

@@ -3006,6 +3006,10 @@ pub fn switch_chat_model(
     {
         r.ollama_model = Some(validated.model.clone());
     }
+    // A switch starts a new session, so `launch_with_reservation` doesn't stop this chat's old
+    // process still waiting on background tasks; it would run on beside the new one. The owner
+    // confirmed ending those workers before a switch could start (T-127's dialog).
+    runs.stop_background_of(tool, &id);
     let (_, raw_model) = chats
         .read_raw_messages(tool, &id)
         .unwrap_or((Vec::new(), None));

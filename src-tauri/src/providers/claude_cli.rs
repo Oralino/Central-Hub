@@ -195,6 +195,14 @@ background command that only sleeps (such as `sleep 300; echo done`), and never 
 new ones; a Monitor is for real events, such as a log line or a file change. When you brief a \
 subagent, tell it the same.";
 
+/// Seen with Haiku (T-127): after Stop interrupted an answer while a background task ran, the
+/// CLI's own next turn (woken by the task's end) carried out the stopped request anyway. The hub
+/// cannot add text to a turn the CLI starts itself, so the instructions say it. Part of them.
+const INTERRUPT_NUDGE: &str = "A user message reading \"[Request interrupted by user]\" means \
+the user stopped the request before it: treat that request as cancelled. In later turns, also \
+when a background task or subagent wakes you, do not carry it out or continue it unless the user \
+asks for it again; only deal with what woke you.";
+
 /// Fast mode for Claude Code runs (T-089): the owner's switch in the model menu, kept here so
 /// every run the hub starts reads it. Sent as the `fastMode` setting in the run's own
 /// `--settings` JSON; the CLI decides whether the model and account allow it.
@@ -229,7 +237,7 @@ pub fn add_chat_tools(cmd: &mut CliCommand) {
     // The browser panel's tools (T-067); empty when its MCP server isn't running.
     cmd.args
         .extend(crate::browser::claude_args().into_iter().map(Into::into));
-    let mut prompt = format!("{FILES_NUDGE}\n\n{WAIT_NUDGE}");
+    let mut prompt = format!("{FILES_NUDGE}\n\n{WAIT_NUDGE}\n\n{INTERRUPT_NUDGE}");
     if let Some(tools) = chat_tools_arg(&cmd.program) {
         cmd.args.extend(["--tools".into(), tools.into()]);
         prompt = format!("{TASK_NUDGE}\n\n{prompt}");
@@ -1173,6 +1181,7 @@ mod tests {
             .expect("a prompt is appended");
         let prompt = cmd.args[at + 1].to_string_lossy();
         assert!(prompt.contains(WAIT_NUDGE), "{prompt}");
+        assert!(prompt.contains(INTERRUPT_NUDGE));
         assert!(prompt.contains(FILES_NUDGE));
     }
 
