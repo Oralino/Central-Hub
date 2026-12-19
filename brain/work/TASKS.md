@@ -4,6 +4,8 @@ Index of open and in-progress tickets. Closed ones: [DONE.md](DONE.md). Template
 
 ## In progress
 - [T-128 A message shows twice in Codex and Antigravity chats](tickets/in-progress/T-128-doubled-live-messages.md): the reloaded history now leaves out the turns the live view still shows
+- [T-127 A new message ends a chat's background workers without asking](tickets/in-progress/T-127-next-message-ends-workers.md): the message is steered into the process still running them, so they keep going; Stop interrupts only that answer; files, a model or mode change ask first
+- [T-126 Chats keep "working" after a subagent or a command is done](tickets/in-progress/T-126-hang-detection.md): subagents end on the CLI's exact task notice, the answer after a background task isn't cut off, a run ends with its process instead of its leftovers
 - [T-125 Artifacts belong to the chat that opened them](tickets/in-progress/T-125-per-chat-artifacts.md): browser tool calls name their chat run, one browser per chat in the core, every side panel tab owned by its chat
 - [T-121 Rename the app to Central](tickets/in-progress/T-121-rename-central.md): display name only; identifiers, saved keys, data folder and repo URL unchanged
 - [T-122 A message sent after idle vanishes until the chat is reopened](tickets/in-progress/T-122-resume-notice-hides-message.md): Claude Code 2.1.334's resume notice has no `reason`, so its empty result ended the reply early

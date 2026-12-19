@@ -1498,6 +1498,36 @@ mod tests {
         assert!(res.stdout.len() <= 32);
     }
 
+    /// T-126: a command that starts something which keeps printing on the same output (a dev
+    /// server) and then exits returns with the command, not when the server stops (never).
+    #[cfg(windows)]
+    #[test]
+    fn run_command_returns_when_the_command_exits_even_if_a_child_keeps_printing() {
+        let tmp = TempDir::new().unwrap();
+        let wt = tmp.path().join("wt");
+        std::fs::create_dir_all(&wt).unwrap();
+        let sb = WorktreeSandbox::new(&wt, SandboxConfig::default()).unwrap();
+        let cancel = CancelToken::new();
+        let started = std::time::Instant::now();
+        let res = sb
+            .run_command(
+                "python",
+                &[
+                    "-c".into(),
+                    "import subprocess, sys; subprocess.Popen([sys.executable, '-c', 'import time; [(print(i, flush=True), time.sleep(0.25)) for i in range(120)]']); print('server started', flush=True)".into(),
+                ],
+                &cancel,
+            )
+            .unwrap();
+        assert!(res.success, "{res:?}");
+        assert!(res.stdout.contains("server started"), "{res:?}");
+        assert!(
+            started.elapsed() < Duration::from_secs(15),
+            "the command only returned after {:?}",
+            started.elapsed()
+        );
+    }
+
     #[cfg(windows)]
     #[test]
     fn run_command_cancels_via_job_object_promptly() {

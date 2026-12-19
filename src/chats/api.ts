@@ -371,8 +371,8 @@ export const pickFolder = async () => {
   return typeof r === "string" ? r : null;
 };
 
-/** Stops a run and everything it started. */
-export const cancelChatRun = (runId: string) => invoke<void>("cancel_chat_run", { runId });
+/** Stops a run and everything it started. False when the hub no longer held it, so no `cancelled` event will come (T-126). */
+export const cancelChatRun = (runId: string) => invoke<boolean>("cancel_chat_run", { runId });
 
 /** The backend's refusal text when a running reply can't take a message; the composer then queues it (T-110). */
 export const NOT_STEERABLE = "This reply can't take a message while it runs.";

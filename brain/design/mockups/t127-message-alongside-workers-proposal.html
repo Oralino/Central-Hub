@@ -1,0 +1,98 @@
+<!doctype html><html lang="en" class="dark"><head><meta charset="utf-8"><title>Central Hub: messages go in alongside background workers (T-127, mockup, proposal)</title>
+<link rel="stylesheet" href="../brand/tokens.css"><style>
+@font-face{font-family:"Geist Variable";src:url("../../../node_modules/@fontsource-variable/geist/files/geist-latin-wght-normal.woff2") format("woff2");font-weight:100 900}
+@font-face{font-family:"Geist Mono Variable";src:url("../../../node_modules/@fontsource-variable/geist-mono/files/geist-mono-latin-wght-normal.woff2") format("woff2");font-weight:100 900}
+*{box-sizing:border-box;margin:0}body{background:#050505;color:var(--text);font:14px/20px "Geist Variable","Segoe UI",sans-serif;padding:20px}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}svg{fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0}
+h1{font-size:15px;font-weight:600;max-width:900px;margin:0 auto 6px}.lead{max-width:900px;margin:0 auto 16px;color:var(--text-secondary);font-size:12px}
+section{max-width:900px;margin:0 auto 26px}h2{font-size:13px;font-weight:600;margin-bottom:2px}section>p{color:var(--text-muted);font-size:12px;margin-bottom:8px}
+.st{position:relative;background:var(--bg);border:1px solid var(--line);border-radius:14px;padding:16px 24px 20px;display:flex;flex-direction:column;gap:14px}
+.msg{align-self:flex-end;max-width:70%;background:var(--color-bubble);border-radius:16px;padding:8px 14px}
+.tag{display:inline-flex;align-items:center;gap:5px;font-size:11px;color:var(--text-muted);margin-top:4px;justify-content:flex-end;width:100%}
+.reply{color:var(--text-secondary);max-width:80%}.done{font-size:11px;color:var(--text-muted)}
+.ledger{border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:var(--surface-sunk)}
+.lrow{display:flex;align-items:center;gap:8px;font-size:12px}.lrow .sp{flex:1}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--success);box-shadow:0 0 0 3px var(--success-tint)}
+.task{display:flex;align-items:center;gap:8px;font-size:12px;padding:4px 0 0 22px;color:var(--text-secondary)}.task .m{color:var(--text-muted)}
+.stop{height:24px;padding:0 8px;border-radius:6px;font-size:11px;color:var(--text-secondary);border:1px solid var(--line-strong)}
+.hint{font-size:11px;color:var(--text-muted);padding:6px 4px 0 22px}
+.comp{background:var(--surface-card);border:1px solid var(--line-strong);border-radius:20px;padding:12px 14px 10px}
+.in{color:var(--text);padding:2px 4px 6px}.ph{color:var(--text-muted)}
+.sub{font-size:11px;color:var(--text-muted);padding:0 4px 4px;display:flex;align-items:center;gap:6px}
+.sub b{color:var(--text-secondary);font-weight:500}
+.row{display:flex;align-items:center;gap:6px}.sp{flex:1}
+.b{height:40px;min-width:40px;padding:0 12px;border-radius:10px;display:inline-flex;align-items:center;gap:8px;color:var(--text-secondary);font-weight:500;font-size:14px}
+.b svg{width:20px;height:20px}.ib{padding:0;justify-content:center;width:40px}
+.prim{background:var(--primary);color:var(--on-primary)}
+.chip{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border-radius:8px;background:var(--surface-raised);font-size:12px;color:var(--text-secondary)}
+.m{font:500 12px "Geist Mono Variable",Consolas,monospace;font-variant-numeric:tabular-nums}
+.scrim{position:absolute;inset:0;background:rgba(0,0,0,.55);border-radius:14px;display:grid;place-items:center}
+.dlg{width:420px;background:var(--surface-overlay);border:1px solid var(--line-strong);border-radius:16px;padding:18px 20px;box-shadow:var(--shadow-overlay)}
+.dlg h3{font-size:15px;font-weight:600;margin-bottom:6px}.dlg p{font-size:13px;color:var(--text-secondary);margin-bottom:6px}
+.dlg ul{font-size:12px;color:var(--text-muted);margin:4px 0 14px 18px}
+.acts{display:flex;justify-content:flex-end;gap:8px}
+.danger{background:var(--danger-tint);color:var(--danger)}
+.note{font-size:12px;color:var(--text-muted);padding-bottom:6px}
+.cmp{display:grid;grid-template-columns:1fr 1fr;gap:12px}.cmp>div{border:1px dashed var(--line-strong);border-radius:10px;padding:10px 12px;font-size:12px;color:var(--text-secondary)}.cmp b{display:block;margin-bottom:4px;color:var(--text)}
+</style></head><body>
+<h1>T-127: a message sent while workers still run goes in alongside them</h1>
+<p class="lead">Proposal. Today, sending after a reply ends any background workers (subagents, long commands) without asking. With this change, the message is steered into the same Claude Code process, so the workers keep running, and the composer says so. Only sends that need a new process (files attached, a model change) can still end them, and those ask first. Sample content only.</p>
+
+<section>
+<h2>1. Reply done, workers still running: the composer says where the message goes</h2>
+<p>A line above the input says where the message goes. No new list in the chat: the running workers stay in the side panel's Background tasks row, whose old "Sending the next message ends them" line changes to "They keep running when you send a message." Enter sends as usual.</p>
+<div class="st">
+  <div class="msg">Run the full test suite and the screenshot checks, then tell me what failed.</div>
+  <div class="reply">I started two workers in the background: one runs the unit tests, the other the screenshot checks. I'll report back when they finish.<div class="done">Reply finished · 41 s</div></div>
+  <div class="comp">
+    <div class="sub"><span class="dot" style="width:6px;height:6px"></span><b>2 workers still running.</b> Your message goes to Claude alongside them.</div>
+    <div class="in">is it done?</div>
+    <div class="row"><button class="b ib"><svg viewBox="0 0 24 24"><path d="M21 12.5 12.5 21a5 5 0 0 1-7-7L14 5.5a3.3 3.3 0 0 1 4.7 4.7L10.2 18.7a1.7 1.7 0 0 1-2.4-2.4l7.8-7.8"/></svg></button><span class="sp"></span><span class="chip">Opus 5.5</span><button class="b ib prim" aria-label="Send"><svg viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button></div>
+  </div>
+</div>
+</section>
+
+<section>
+<h2>2. After sending: the message shows "Steering" until Claude reads it, then the answer streams in</h2>
+<p>The same tag a steered message gets during a reply (T-110). The workers keep running (side panel), and the answer is a normal reply with a Stop button. Stop ends only the answer, not the workers.</p>
+<div class="st">
+  <div class="msg">is it done?<div class="tag"><svg width="12" height="12" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg>Steering · Claude reads it at its next step</div></div>
+  <div class="reply">Not yet. The unit tests finished (all passed). The screenshot checks are about two-thirds through. I'll post the result as soon as they finish.</div>
+</div>
+</section>
+
+<section>
+<h2>3. A send that would end them asks first</h2>
+<p>Attached files and a model change need a new process, so they can't go in alongside the workers. Instead of ending the workers without asking, the hub asks. "Wait" is the default (Esc and Enter). It keeps the draft and files, and the message can go out once the list is empty.</p>
+<div class="st" style="min-height:300px">
+  <div class="comp" style="margin-top:auto">
+    <div class="sub"><span class="dot" style="width:6px;height:6px"></span><b>2 workers still running.</b> Your message goes to Claude alongside them.</div>
+    <div class="in">here's the error screenshot</div>
+    <div class="row"><span class="chip">error.png</span><span class="sp"></span><span class="chip">Opus 5.5</span><button class="b ib prim"><svg viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button></div>
+  </div>
+  <div class="scrim"><div class="dlg" role="dialog">
+    <h3>End 2 running workers?</h3>
+    <p>Files can't join while background workers run. Sending this starts a new reply, and that ends:</p>
+    <ul><li>Run screenshot checks (14m)</li><li>npm test (3m)</li></ul>
+    <div class="acts"><button class="b">Wait</button><button class="b danger">End them and send</button></div>
+  </div></div>
+</div>
+</section>
+
+<section>
+<h2>4. Edge case: the last worker ends just as you send</h2>
+<p>Then the process has closed its input and can't take the message. Nothing is lost: it goes out as a normal next reply, with a short note.</p>
+<div class="st">
+  <div class="note" role="status">The workers had just finished, so this went out as a new reply.</div>
+  <div class="msg">is it done?</div>
+</div>
+</section>
+
+<section>
+<h2>Scope</h2>
+<div class="cmp">
+  <div><b>Changes</b>Claude Code chats only (the only tool whose process outlives its reply). The hub can steer into a finished reply's process while it lists background tasks. The new composer line and confirm dialog. The hint text in the side panel's Background tasks row.</div>
+  <div><b>Stays the same</b>Steer and Queue during a running reply (T-110). The Background tasks list stays in the side panel only. The Stop button on each task. Archiving or deleting a chat still ends its workers. Antigravity, Codex and local chats.</div>
+</div>
+</section>
+</body></html>

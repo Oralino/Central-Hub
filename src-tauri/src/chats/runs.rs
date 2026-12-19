@@ -361,16 +361,11 @@ impl ChatRuns {
         if text.chars().count() > MAX_PROMPT {
             return Err("This message is too long to send.".into());
         }
-        // Only while the reply runs: after it ends the CLI closes its input, and a message
-        // then goes out as a normal next turn.
-        if !self
+        let replying = self
             .runs
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .contains_key(run_id)
-        {
-            return Err(NOT_STEERABLE.into());
-        }
+            .contains_key(run_id);
         let (tool, chat_id, control) = self
             .background
             .lock()
@@ -379,6 +374,13 @@ impl ChatRuns {
             .filter(|b| matches!(b.tool, Tool::ClaudeCode | Tool::Antigravity | Tool::Codex))
             .map(|b| (b.tool, b.chat_id.clone(), Arc::clone(&b.control)))
             .ok_or(NOT_STEERABLE)?;
+        // While the reply runs, or (T-127) after a Claude Code reply whose process still runs
+        // background tasks with its input open: the message then starts the CLI's next turn on
+        // that process, so the tasks keep going. Any other ended reply has closed its input, and
+        // the message goes out as a normal next turn.
+        if !replying && !(tool == Tool::ClaudeCode && workers_listening(&control)) {
+            return Err(NOT_STEERABLE.into());
+        }
         let id = new_uuid();
         if tool == Tool::Antigravity {
             // The session id is known once the run reported it (`Started`).
@@ -2552,29 +2554,59 @@ pub fn steer_chat_run(
     runs.steer(&run_id, &text)
 }
 
-/// Stops a run and everything it started. A run that already ended is not an error.
+/// Stops a run and everything it started. A run that already ended is not an error. Returns
+/// whether the run was still live here: when it was not, no `cancelled` event will come, so the
+/// chat ends the reply itself rather than show "Working" forever (T-126).
 #[tauri::command(async)]
-pub fn cancel_chat_run(runs: State<'_, ChatRuns>, run_id: String) {
-    {
+pub fn cancel_chat_run(runs: State<'_, ChatRuns>, run_id: String) -> bool {
+    cancel_run(&runs, &run_id)
+}
+
+fn cancel_run(runs: &ChatRuns, run_id: &str) -> bool {
+    let replying = {
         let mut map = runs.runs.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(run) = map.get_mut(&run_id) {
-            if let Some(cancel) = &run.cancel {
-                cancel();
-            } else {
-                run.cancel_requested = true;
+        match map.get_mut(run_id) {
+            Some(run) => {
+                if let Some(cancel) = &run.cancel {
+                    cancel();
+                } else {
+                    run.cancel_requested = true;
+                }
+                true
             }
+            None => false,
         }
-    }
+    };
     // A run whose reply is done but that still waits on background tasks (T-055).
-    let control = runs
+    let found = runs
         .background
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .get(&run_id)
-        .map(|b| Arc::clone(&b.control));
-    if let Some(control) = control {
-        control.kill();
+        .get(run_id)
+        .map(|b| (b.tool, Arc::clone(&b.control)));
+    let Some((tool, control)) = found else {
+        return replying;
+    };
+    // Stop during the CLI's own next turn (a steered message or a finished task's answer,
+    // T-100/T-127) while background tasks still run: interrupt only that turn, so the tasks
+    // keep going (T-127). Anything else ends the whole process tree.
+    // With no turn running there is nothing to stop and no `cancelled` will come: not live.
+    if !replying
+        && tool == Tool::ClaudeCode
+        && workers_listening(&control)
+        && let Ok(sent) = control.interrupt()
+    {
+        return sent;
     }
+    control.kill();
+    true
+}
+
+/// Whether a Claude Code run whose reply has ended can still take a line on its input: it is
+/// waiting on background tasks and its input is open (T-127). Called by `ChatRuns::steer` and
+/// `cancel_run`.
+fn workers_listening(control: &Control) -> bool {
+    control.tasks_active() && control.is_open()
 }
 
 /// Stops one background task of a chat's run, such as a long command or a subagent (T-055).
@@ -2974,6 +3006,10 @@ pub fn switch_chat_model(
     {
         r.ollama_model = Some(validated.model.clone());
     }
+    // A switch starts a new session, so `launch_with_reservation` doesn't stop this chat's old
+    // process still waiting on background tasks; it would run on beside the new one. The owner
+    // confirmed ending those workers before a switch could start (T-127's dialog).
+    runs.stop_background_of(tool, &id);
     let (_, raw_model) = chats
         .read_raw_messages(tool, &id)
         .unwrap_or((Vec::new(), None));
@@ -4880,6 +4916,36 @@ mod tests {
             .control
             .close_stdin();
         assert_eq!(runs.steer("run-1", "late").unwrap_err(), NOT_STEERABLE);
+        let _ = child.kill();
+    }
+
+    /// T-126: Stop on a run the hub no longer holds says so, so the chat can end the reply
+    /// itself; a replying run or one still waiting on background tasks is stopped.
+    #[cfg(windows)]
+    #[test]
+    fn cancel_says_whether_the_run_was_still_live() {
+        let runs = Arc::new(ChatRuns::default());
+        assert!(!cancel_run(&runs, "run-9"), "an unknown run is not live");
+        runs.runs.lock().unwrap().insert(
+            "run-1".into(),
+            Run {
+                tool: Tool::ClaudeCode,
+                chat_id: "chat-a".into(),
+                ollama_model: None,
+                cancel: None,
+                cancel_requested: false,
+            },
+        );
+        assert!(cancel_run(&runs, "run-1"));
+        assert!(runs.runs.lock().unwrap()["run-1"].cancel_requested);
+        let (control, mut child) = live_control(&runs, "run-2");
+        runs.track_background("run-2", Tool::ClaudeCode, "chat-a", control);
+        assert!(
+            cancel_run(&runs, "run-2"),
+            "a run waiting on its tasks is live"
+        );
+        // Its kill forgets it, so a second Stop finds nothing.
+        assert!(!cancel_run(&runs, "run-2"));
         let _ = child.kill();
     }
 
