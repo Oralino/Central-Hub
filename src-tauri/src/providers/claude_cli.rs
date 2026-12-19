@@ -195,6 +195,14 @@ background command that only sleeps (such as `sleep 300; echo done`), and never 
 new ones; a Monitor is for real events, such as a log line or a file change. When you brief a \
 subagent, tell it the same.";
 
+/// Seen with Haiku (T-127): after Stop interrupted an answer while a background task ran, the
+/// CLI's own next turn (woken by the task's end) carried out the stopped request anyway. The hub
+/// cannot add text to a turn the CLI starts itself, so the instructions say it. Part of them.
+const INTERRUPT_NUDGE: &str = "A user message reading \"[Request interrupted by user]\" means \
+the user stopped the request before it: treat that request as cancelled. In later turns, also \
+when a background task or subagent wakes you, do not carry it out or continue it unless the user \
+asks for it again; only deal with what woke you.";
+
 /// Fast mode for Claude Code runs (T-089): the owner's switch in the model menu, kept here so
 /// every run the hub starts reads it. Sent as the `fastMode` setting in the run's own
 /// `--settings` JSON; the CLI decides whether the model and account allow it.
@@ -229,7 +237,7 @@ pub fn add_chat_tools(cmd: &mut CliCommand) {
     // The browser panel's tools (T-067); empty when its MCP server isn't running.
     cmd.args
         .extend(crate::browser::claude_args().into_iter().map(Into::into));
-    let mut prompt = format!("{FILES_NUDGE}\n\n{WAIT_NUDGE}");
+    let mut prompt = format!("{FILES_NUDGE}\n\n{WAIT_NUDGE}\n\n{INTERRUPT_NUDGE}");
     if let Some(tools) = chat_tools_arg(&cmd.program) {
         cmd.args.extend(["--tools".into(), tools.into()]);
         prompt = format!("{TASK_NUDGE}\n\n{prompt}");
@@ -330,6 +338,24 @@ pub fn stop_request(task_id: &str) -> String {
         "request": { "subtype": "stop_task", "task_id": task_id },
     })
     .to_string()
+}
+
+/// The line that interrupts the CLI's running turn without ending its process (T-127), so Stop
+/// on an answer given while background tasks run spares those tasks. Sent by `cancel_chat_run`.
+pub fn interrupt_request() -> String {
+    serde_json::json!({
+        "type": "control_request",
+        "request_id": "hub-interrupt",
+        "request": { "subtype": "interrupt" },
+    })
+    .to_string()
+}
+
+/// Whether a `Failed` error is how the parser reports an interrupted turn: a `result` of
+/// subtype `error_during_execution` with no text (see `result`). Only that failure becomes a
+/// stop after a hub interrupt (T-127); any other one keeps its message.
+pub fn is_interrupted_result(error: &str) -> bool {
+    error == "Claude Code ended with error_during_execution"
 }
 
 /// Request id of the `get_context_usage` line the hub sends as a reply ends (T-074).
@@ -1155,6 +1181,7 @@ mod tests {
             .expect("a prompt is appended");
         let prompt = cmd.args[at + 1].to_string_lossy();
         assert!(prompt.contains(WAIT_NUDGE), "{prompt}");
+        assert!(prompt.contains(INTERRUPT_NUDGE));
         assert!(prompt.contains(FILES_NUDGE));
     }
 
@@ -1338,6 +1365,20 @@ not json at all
             }
         );
         assert!(matches!(events.last(), Some(ProviderEvent::Done { .. })));
+    }
+
+    /// T-127: the parser's failure for an interrupted turn is the one the reader turns into a
+    /// stop, and an ordinary failure is not.
+    #[test]
+    fn an_interrupted_turn_is_recognised() {
+        let line =
+            r#"{"type":"result","subtype":"error_during_execution","is_error":true,"usage":{}}"#;
+        let Some(ProviderEvent::Failed { error }) = Parser::default().line(line).pop() else {
+            panic!("an interrupted turn fails");
+        };
+        assert!(is_interrupted_result(&error));
+        assert!(!is_interrupted_result("Claude Code reached its turn limit"));
+        assert!(!is_interrupted_result("API Error: 529 overloaded"));
     }
 
     #[test]
@@ -2052,6 +2093,64 @@ not json at all
             control.send_line(&stop_request(&id)).unwrap();
             until(&task, 30, "the task list to clear", no_tasks);
             ends(&task);
+        }
+
+        /// T-127: after the reply, a message steered into the process while a background task
+        /// runs starts the CLI's next turn; Stop (an interrupt) ends only that turn, as a
+        /// `Cancelled`, and the process, its input and the task survive for the next message.
+        #[test]
+        #[ignore = "calls the real Claude Code (about $0.02)"]
+        fn real_cli_steer_and_interrupt_after_the_reply_spare_the_task() {
+            let cmd = capped(new_command_interactive(
+                program(),
+                work_dir("steer-workers"),
+                "Use the Bash tool with run_in_background set to true to run exactly: sleep 120\nThen reply with the single word started. Do not wait for the command.",
+                PermissionMode::FullAccess,
+                "haiku",
+                None,
+            ));
+            let task = process::start_interactive(
+                cmd,
+                Box::new({
+                    let mut p = Parser::default();
+                    move |l| p.line(l)
+                }),
+                Limits::default(),
+            )
+            .unwrap();
+            let control = task.control().unwrap();
+            until(&task, 90, "a background task", has_tasks);
+            until(&task, 90, "the reply", |e| {
+                matches!(e, ProviderEvent::Done { .. })
+            });
+            let long = steer_line(
+                "11111111-1111-4111-8111-111111111111",
+                "Write a 400-word story about a lighthouse. Do not use tools.",
+            );
+            control.send_line(&long).unwrap();
+            until(&task, 60, "the steered turn to start", |e| {
+                matches!(e, ProviderEvent::TextDelta { .. })
+            });
+            control.interrupt().unwrap();
+            until(&task, 30, "the turn to stop", |e| {
+                assert!(
+                    !matches!(e, ProviderEvent::Failed { .. }),
+                    "an interrupt is a stop"
+                );
+                matches!(e, ProviderEvent::Cancelled)
+            });
+            std::thread::sleep(Duration::from_secs(2));
+            assert!(control.is_open(), "the task's process must keep its input");
+            assert!(control.tasks_active(), "the task must still run");
+            let short = steer_line(
+                "22222222-2222-4222-8222-222222222222",
+                "Reply with the single word here.",
+            );
+            control.send_line(&short).unwrap();
+            until(&task, 60, "the next answer", |e| {
+                matches!(e, ProviderEvent::Done { .. })
+            });
+            control.kill();
         }
 
         #[test]

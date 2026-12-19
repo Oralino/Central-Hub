@@ -102,6 +102,12 @@ pub struct Control {
     /// A `get_context_usage` request is out and its answer is the last thing the run waits
     /// for before closing its input (T-074).
     context_pending: AtomicBool,
+    /// An `interrupt` request is out for the CLI's running turn (T-127): that turn's end is a
+    /// stop, and the run keeps its input open while background tasks still run.
+    interrupting: AtomicBool,
+    /// A turn of the CLI is running (the first reply, or its own next turn, T-100): only then
+    /// does an interrupt have something to stop (T-127).
+    turn_open: AtomicBool,
     /// Ends the whole process tree, as `RunningTask::cancel` does; set once the run is up.
     kill: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>>,
 }
@@ -113,6 +119,8 @@ impl Control {
             tasks_active: AtomicBool::new(false),
             tasks_seen: AtomicU64::new(0),
             context_pending: AtomicBool::new(false),
+            interrupting: AtomicBool::new(false),
+            turn_open: AtomicBool::new(true),
             kill: std::sync::OnceLock::new(),
         }
     }
@@ -177,6 +185,22 @@ impl Control {
         if self.context_pending.swap(false, Ordering::SeqCst) && !self.tasks_active() {
             self.close_stdin();
         }
+    }
+
+    /// Interrupts the CLI's running turn but keeps its process and background tasks (T-127).
+    /// Fails when the input is closed or an interrupt is already out (a second Stop then ends
+    /// the whole tree). Called by `cancel_chat_run`.
+    /// Between turns there is nothing to stop: nothing is sent and it returns false.
+    pub fn interrupt(&self) -> io::Result<bool> {
+        if !self.turn_open.load(Ordering::SeqCst) {
+            return Ok(false);
+        }
+        if self.interrupting.swap(true, Ordering::SeqCst) {
+            return Err(io::Error::other("an interrupt is already out"));
+        }
+        self.send_line(&super::claude_cli::interrupt_request())
+            .inspect_err(|_| self.interrupting.store(false, Ordering::SeqCst))?;
+        Ok(true)
     }
 
     /// True while the last `BackgroundTasks` event listed a task.
@@ -438,6 +462,11 @@ fn start_inner(
                         ended = false;
                         watch.follow_up.store(false, Ordering::SeqCst);
                         *watch.finished_at.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                        if let Some(ctl) = &ctl {
+                            // A new turn: an interrupt meant for an earlier one is stale (T-127).
+                            ctl.interrupting.store(false, Ordering::SeqCst);
+                            ctl.turn_open.store(true, Ordering::SeqCst);
+                        }
                     }
                     if starts_turn(&event) {
                         init_only = false;
@@ -458,6 +487,19 @@ fn start_inner(
                     if let (Some(ctl), ProviderEvent::ContextUsage { .. }) = (&ctl, &event) {
                         ctl.finish_context_wait();
                     }
+                    // The end of a turn the hub interrupted (T-127): a stop, not a failure.
+                    let interrupted = event.is_terminal()
+                        && ctl
+                            .as_ref()
+                            .is_some_and(|c| c.interrupting.swap(false, Ordering::SeqCst));
+                    let event = if interrupted
+                        && matches!(&event, ProviderEvent::Failed { error }
+                            if super::claude_cli::is_interrupted_result(error))
+                    {
+                        ProviderEvent::Cancelled
+                    } else {
+                        event
+                    };
                     let terminal = event.is_terminal();
                     let done = matches!(event, ProviderEvent::Done { .. });
                     if let (Some(ctl), ProviderEvent::BackgroundTasks { tasks }) = (&ctl, &event) {
@@ -485,11 +527,14 @@ fn start_inner(
                     }
                     if terminal {
                         ended = true;
-                        reply_done = done;
+                        // An interrupted turn leaves the CLI waiting as a finished reply does,
+                        // so its next turn (a task's answer, a steer) is followed too (T-127).
+                        reply_done = done || interrupted;
                         watch.follow_up.store(false, Ordering::SeqCst);
                         *watch.finished_at.lock().unwrap_or_else(|e| e.into_inner()) =
                             Some(Instant::now());
                         if let Some(ctl) = &ctl {
+                            ctl.turn_open.store(false, Ordering::SeqCst);
                             // A reply that finished with tasks still listed keeps the process
                             // up for them. Any other end closes its input so the CLI exits,
                             // as a one-shot run's does.
@@ -498,7 +543,7 @@ fn start_inner(
                             let asked = done
                                 && input_kind == Input::Claude
                                 && ctl.send_line(&super::claude_cli::context_request()).is_ok();
-                            if !(done && ctl.tasks_active()) {
+                            if !((done || interrupted) && ctl.tasks_active()) {
                                 ctl.tasks_active.store(false, Ordering::SeqCst);
                                 if asked {
                                     ctl.context_pending.store(true, Ordering::SeqCst);
