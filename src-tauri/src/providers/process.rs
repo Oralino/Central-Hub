@@ -7,7 +7,7 @@ use std::ffi::OsString;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -75,6 +75,14 @@ const FOLLOW_UP_GRACE: Duration = Duration::from_secs(120);
 /// Short in tests, so the fallback and the `init` rule can be shown without a two-minute wait.
 #[cfg(test)]
 const FOLLOW_UP_GRACE: Duration = Duration::from_secs(2);
+/// How long the task list must stay empty after the reply before the run's input is closed
+/// (T-126). When a background subagent's own background command ends, Claude Code sends an
+/// empty list and, in the same instant, lists the subagent again as it wakes to read the result.
+/// Closing the input on that empty moment makes the CLI exit and kills the waking subagent.
+#[cfg(not(test))]
+const EMPTY_LIST_SETTLE: Duration = Duration::from_secs(3);
+#[cfg(test)]
+const EMPTY_LIST_SETTLE: Duration = Duration::from_millis(500);
 /// After the started process exits, output it wrote is read until the pipe has been quiet this
 /// long, or `EXIT_DRAIN_MAX` has passed; then whatever it left behind is ended (T-126).
 const EXIT_DRAIN_QUIET: Duration = Duration::from_secs(1);
@@ -89,6 +97,8 @@ const STDERR_CAP: usize = 4096;
 pub struct Control {
     stdin: Mutex<Option<ChildStdin>>,
     tasks_active: AtomicBool,
+    /// Counts `BackgroundTasks` events, so a delayed close can tell the list changed since.
+    tasks_seen: AtomicU64,
     /// A `get_context_usage` request is out and its answer is the last thing the run waits
     /// for before closing its input (T-074).
     context_pending: AtomicBool,
@@ -101,6 +111,7 @@ impl Control {
         Self {
             stdin: Mutex::new(stdin),
             tasks_active: AtomicBool::new(false),
+            tasks_seen: AtomicU64::new(0),
             context_pending: AtomicBool::new(false),
             kill: std::sync::OnceLock::new(),
         }
@@ -140,6 +151,16 @@ impl Control {
     /// Ends the process's input (EOF), which lets the CLI exit once its work is done.
     pub fn close_stdin(&self) {
         self.stdin.lock().unwrap_or_else(|e| e.into_inner()).take();
+    }
+
+    /// Closes the input if no `BackgroundTasks` event came since the empty one counted as
+    /// `seen` and no task runs (T-126). Checked while holding the input, so a list that arrives
+    /// as the settle ends either keeps the input open or finds it already closed.
+    fn close_stdin_if_still_empty(&self, seen: u64) {
+        let mut stdin = self.stdin.lock().unwrap_or_else(|e| e.into_inner());
+        if self.tasks_seen.load(Ordering::SeqCst) == seen && !self.tasks_active() {
+            stdin.take();
+        }
     }
 
     /// True while the input is still open.
@@ -443,10 +464,16 @@ fn start_inner(
                         let active = !tasks.is_empty();
                         had_tasks = active;
                         ctl.tasks_active.store(active, Ordering::SeqCst);
+                        let seen = ctl.tasks_seen.fetch_add(1, Ordering::SeqCst) + 1;
                         if ended && !active {
-                            // The last task ended after the reply: let the CLI exit, and
-                            // start its grace period now.
-                            ctl.close_stdin();
+                            // The last task ended after the reply: let the CLI exit once the
+                            // list has stayed empty for `EMPTY_LIST_SETTLE` (a waking subagent
+                            // is listed again at once), and start its grace period now.
+                            let settle = Arc::clone(ctl);
+                            thread::spawn(move || {
+                                thread::sleep(EMPTY_LIST_SETTLE);
+                                settle.close_stdin_if_still_empty(seen);
+                            });
                             // Only a reply that ended well gets the CLI's own next turn (T-100).
                             watch.follow_up.store(reply_done, Ordering::SeqCst);
                             *watch.finished_at.lock().unwrap_or_else(|e| e.into_inner()) =
@@ -1793,6 +1820,22 @@ process.stdin.on("data", (d) => {
           out({ type: "text", text: "follow" });
           out({ type: "result", subtype: "success" });
         }, 300);
+      // T-126: a background subagent's own command ends: an empty list, the subagent listed
+      // again at once as it wakes, its answer a while later, then the CLI's own next turn. Like
+      // the real CLI, it exits as soon as its input closes.
+      if (mode === "relist") {
+        process.stdin.on("end", () => process.exit(0));
+        setTimeout(() => {
+          tasks([]);
+          tasks([{ task_id: "a1", task_type: "local_agent", description: "worker" }]);
+          setTimeout(() => {
+            tasks([]);
+            out({ type: "system", subtype: "init" });
+            out({ type: "text", text: "follow" });
+            out({ type: "result", subtype: "success" });
+          }, 1500);
+        }, 300);
+      }
     } else if (line.includes("stop_task")) {
       tasks([]);
     }
@@ -1947,6 +1990,40 @@ process.stdin.on("data", (d) => {
         );
         assert_eq!(recv(&task).unwrap(), done());
         // Its input is closed, so the CLI exits by itself once that turn is done.
+        assert!(matches!(
+            task.events.recv_timeout(Duration::from_secs(10)),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        ));
+        let _ = std::fs::remove_file(script);
+    }
+
+    /// T-126: the empty list a waking subagent's CLI sends just before listing it again does not
+    /// close the input (the CLI would exit and kill the subagent); the subagent's answer and the
+    /// CLI's next turn still come, and the input closes once the list stays empty.
+    #[cfg(windows)]
+    #[test]
+    fn a_subagent_listed_again_at_once_keeps_the_run_up() {
+        let (cmd, script) = fake_cli("relist", "relist");
+        let task = start_interactive(cmd, fake_parser(), fast()).unwrap();
+        assert_eq!(recv(&task).unwrap(), one_task());
+        assert_eq!(recv(&task).unwrap(), done());
+        assert_eq!(recv(&task).unwrap(), no_tasks());
+        assert!(matches!(
+            recv(&task).unwrap(),
+            ProviderEvent::BackgroundTasks { tasks } if tasks.len() == 1 && tasks[0].id == "a1"
+        ));
+        assert_eq!(recv(&task).unwrap(), no_tasks());
+        assert!(matches!(
+            recv(&task).unwrap(),
+            ProviderEvent::Started { .. }
+        ));
+        assert_eq!(
+            recv(&task).unwrap(),
+            ProviderEvent::TextDelta {
+                text: "follow".into()
+            }
+        );
+        assert_eq!(recv(&task).unwrap(), done());
         assert!(matches!(
             task.events.recv_timeout(Duration::from_secs(10)),
             Err(mpsc::RecvTimeoutError::Disconnected)

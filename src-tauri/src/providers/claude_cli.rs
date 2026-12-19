@@ -2088,6 +2088,54 @@ not json at all
             ends(&task);
         }
 
+        /// T-126: a background subagent waits on its own background command and ends its turn.
+        /// When that command ends, the CLI sends an empty task list and lists the subagent again
+        /// at once; the run must stay up, so the subagent answers and the CLI's own next turn
+        /// reports it, and only then does the run end by itself.
+        #[test]
+        #[ignore = "calls the real Claude Code (about $0.02)"]
+        fn real_cli_a_subagent_waiting_on_its_own_command_is_not_cut_off() {
+            let cmd = capped(new_command_interactive(
+                program(),
+                work_dir("agent-waits"),
+                "Use the Agent tool with run_in_background set to true and model haiku to launch one subagent with this exact prompt: 'Use the Bash tool with run_in_background set to true to run: sleep 25 && echo finished. Then end your turn immediately without waiting. When you are notified it finished, reply with the single word PINEAPPLE.' After launching it, reply only 'launched' and end your turn.",
+                PermissionMode::FullAccess,
+                "haiku",
+                None,
+            ));
+            let task = process::start_interactive(
+                cmd,
+                Box::new({
+                    let mut p = Parser::default();
+                    move |l| p.line(l)
+                }),
+                Limits::default(),
+            )
+            .unwrap();
+            until(&task, 90, "the reply", |e| {
+                matches!(e, ProviderEvent::Done { .. })
+            });
+            let kinds = |e: &ProviderEvent| match e {
+                ProviderEvent::BackgroundTasks { tasks } => {
+                    tasks.iter().map(|t| t.kind.clone()).collect::<Vec<_>>()
+                }
+                _ => vec!["-".into()],
+            };
+            // The subagent ends its turn: only its own command is listed.
+            until(&task, 90, "the subagent waiting on its command", |e| {
+                kinds(e) == ["local_bash"]
+            });
+            // About 25 s later the command ends: an empty list, then the subagent again, at once.
+            // The bug closed the input on that empty list, so the CLI exited here.
+            until(&task, 90, "the subagent listed again", |e| {
+                kinds(e) == ["local_agent"]
+            });
+            until(&task, 120, "the CLI's own answer after the subagent", |e| {
+                matches!(e, ProviderEvent::Done { .. })
+            });
+            ends(&task);
+        }
+
         /// The app's own command: `new_command` / `command`, then the chat tools, then
         /// `make_interactive`, in Accept edits, two replies in a row like a user would send.
         #[test]
