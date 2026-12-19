@@ -1,7 +1,7 @@
 // `npm run dev:debug:stop`: stops the dev app started by `npm run dev:debug`, and nothing else.
 // It kills only the process tree of the dev-debug.mjs process recorded in the pid file, after checking that
 // the pid is still a node process running scripts/cdp/dev-debug.mjs. NEVER stop the dev app by image name
-// (`taskkill /IM central-hub.exe`, `pkill central-hub`): that also kills an installed or release Central Hub.
+// (`taskkill /IM central-hub.exe`, `pkill central-hub`): that also kills an installed or release Central.
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -47,4 +47,4 @@ try {
   // It exited between the check and the kill.
 }
 rmSync(pidFile, { force: true });
-console.log(`Stopped the dev app (process tree of pid ${pid}). Other Central Hub processes were not touched.`);
+console.log(`Stopped the dev app (process tree of pid ${pid}). Other Central processes were not touched.`);

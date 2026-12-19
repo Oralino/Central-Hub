@@ -26,15 +26,15 @@ pub(crate) fn is_exit_allowed_for_update() -> bool {
     ALLOW_EXIT_FOR_UPDATE.load(Ordering::SeqCst)
 }
 
-/// Registers the Central Hub tray icon, tooltip, and Open/Quit menu during app startup.
+/// Registers the Central tray icon, tooltip, and Open/Quit menu during app startup.
 /// Left-clicking the icon or selecting Open calls `show_main_window`; Quit exits the process.
 pub fn setup_tray(app: &App) -> tauri::Result<()> {
-    let open = MenuItem::with_id(app, "open", "Open Central Hub", true, None::<&str>)?;
+    let open = MenuItem::with_id(app, "open", "Open Central", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&open, &quit])?;
 
     let mut builder = TrayIconBuilder::with_id("main-tray")
-        .tooltip("Central Hub")
+        .tooltip("Central")
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id.as_ref() {
@@ -62,7 +62,7 @@ pub fn setup_tray(app: &App) -> tauri::Result<()> {
 }
 
 /// Restores, shows, and focuses the main hub window and returns WebView2 to normal memory.
-/// Called from tray left-click and the tray context menu's "Open Central Hub" item.
+/// Called from tray left-click and the tray context menu's "Open Central" item.
 pub fn show_main_window(app: &AppHandle) {
     let win = app
         .get_webview_window("main")

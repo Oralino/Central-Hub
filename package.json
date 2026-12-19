@@ -74,5 +74,5 @@
     "typescript-eslint": "^8.75.0",
     "vite": "^8.0.16"
   },
-  "description": "Central Hub: an orchestrator agent that delegates work to other AI coding agents"
+  "description": "Central: an orchestrator agent that delegates work to other AI coding agents"
 }

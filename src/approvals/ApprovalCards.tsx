@@ -211,7 +211,7 @@ function PendingCard({ request, first, more }: { request: ApprovalRequest; first
                 <code className="rounded-sm border border-line-strong bg-surface-raised px-1.5 py-0.5 font-mono text-[11px] break-all text-text-secondary">
                   {short(request.rule, 120)}
                 </code>
-                , exact {request.kind === "command" ? "command" : "path"} only, until Central Hub closes.
+                , exact {request.kind === "command" ? "command" : "path"} only, until Central closes.
               </>
             ) : (
               <>This request can only be allowed once.{request.ruleBlocked ? ` ${request.ruleBlocked}` : ""}</>

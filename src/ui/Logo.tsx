@@ -30,7 +30,7 @@ export function Wordmark() {
   return (
     <span className="inline-flex items-center gap-2.5">
       <LogoMark size={22} />
-      <span className="text-[14px] font-semibold tracking-[-.01em] text-text">Central Hub</span>
+      <span className="text-[14px] font-semibold tracking-[-.01em] text-text">Central</span>
     </span>
   );
 }

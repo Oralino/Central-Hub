@@ -234,7 +234,7 @@ impl Parser {
             // Another request from the agent (file or terminal access the hub didn't offer):
             // refused, so it never waits on an answer.
             (Some(_), Some(id)) => vec![write(
-                json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32601, "message": "Not supported by Central Hub" } }),
+                json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32601, "message": "Not supported by Central" } }),
             )],
             (None, Some(id)) => self.response(id, &v),
             _ => Vec::new(),
@@ -455,6 +455,8 @@ impl Parser {
 
     /// Ends the reply with `Done`, or `Failed` when it stopped early with no text at all.
     fn finish(&mut self, mut out: Vec<ProviderEvent>) -> Vec<ProviderEvent> {
+        // The reply spent Antigravity quota: the next quota request reads it again (T-124).
+        crate::usage::quota::note_agy_used();
         self.ended = true;
         self.close();
         let response = self.text.trim().to_string();
@@ -468,6 +470,7 @@ impl Parser {
     }
 
     fn fail(&mut self, error: String) -> Vec<ProviderEvent> {
+        crate::usage::quota::note_agy_used();
         self.ended = true;
         self.close();
         vec![ProviderEvent::Failed { error }]

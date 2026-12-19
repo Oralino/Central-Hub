@@ -472,7 +472,7 @@ pub fn get_active_work_counts(
     }
 }
 
-/// Installs the already-downloaded, signature-verified update and restarts Central Hub.
+/// Installs the already-downloaded, signature-verified update and restarts Central.
 /// Disables `close_to_tray` before invoking Windows NSIS so the installer can close cleanly.
 #[tauri::command]
 pub async fn install_update(app: AppHandle) -> Result<(), String> {

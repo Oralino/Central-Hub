@@ -342,10 +342,14 @@ pub fn get_usage_series(
     state.series(period, today_start_ms)
 }
 
-/// Reads remaining 5-hour and weekly quotas for installed plan/quota providers.
+/// Reads remaining 5-hour and weekly quotas for installed plan/quota providers. `refresh` names
+/// the providers to ask afresh ("antigravity", "codex"); the rest are the last readings (T-124).
 #[tauri::command(async)]
-pub fn get_provider_quotas(state: State<'_, UsageState>) -> Vec<ProviderQuota> {
-    read_provider_quotas(&state.roots)
+pub fn get_provider_quotas(
+    state: State<'_, UsageState>,
+    refresh: Option<Vec<String>>,
+) -> Vec<ProviderQuota> {
+    read_provider_quotas(&state.roots, &refresh.unwrap_or_default())
 }
 
 /// Runs a tiny Claude Code request for a fresh 5-hour and weekly reading (Usage tab "Check

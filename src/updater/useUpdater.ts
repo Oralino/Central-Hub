@@ -74,7 +74,7 @@ export function useUpdater(): UpdaterController {
         toastedVersionRef.current = next.availableVersion;
         toast.show({
           tone: "info",
-          message: `Central Hub v${next.availableVersion} is ready to install.`,
+          message: `Central v${next.availableVersion} is ready to install.`,
           action: {
             label: "Restart to update",
             onClick: () => {

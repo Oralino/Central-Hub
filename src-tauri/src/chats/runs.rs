@@ -277,6 +277,45 @@ impl ChatRuns {
             .collect()
     }
 
+    /// The chat a browser tool call belongs to (T-125), as the panel's chat key
+    /// (`<tool>:<chat id>`). `run` is the call's `X-Hub-Run`: a reply in flight, or one whose
+    /// process still waits on background tasks. With no run (Antigravity, whose MCP config is
+    /// per folder), the only Antigravity reply running, if exactly one does. `None` when the
+    /// run is unknown, its chat has no id yet, or the call can't be tied to one chat.
+    pub fn browser_owner(&self, run: Option<&str>) -> Option<String> {
+        // One lock at a time: `active_run_count` takes `background` before `runs`.
+        let found = match run {
+            Some(run) => {
+                let replying = self
+                    .runs
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .get(run)
+                    .map(|r| (r.tool, r.chat_id.clone()));
+                replying.or_else(|| {
+                    self.background
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .get(run)
+                        .map(|b| (b.tool, b.chat_id.clone()))
+                })
+            }
+            None => {
+                let map = self.runs.lock().unwrap_or_else(|e| e.into_inner());
+                let mut agy = map
+                    .values()
+                    .filter(|r| r.tool == Tool::Antigravity && !r.chat_id.is_empty());
+                match (agy.next(), agy.next()) {
+                    (Some(r), None) => Some((r.tool, r.chat_id.clone())),
+                    _ => None,
+                }
+            }
+        };
+        let (tool, chat_id) = found.filter(|(_, id)| !id.is_empty())?;
+        let tool = serde_json::to_value(tool).ok()?;
+        Some(format!("{}:{chat_id}", tool.as_str()?))
+    }
+
     /// True if any in-flight run belongs to `(tool, chat_id)`.
     pub fn is_chat_running(&self, tool: Tool, chat_id: &str) -> bool {
         self.runs
@@ -820,7 +859,7 @@ fn cli_start(
     parser: LineParser,
     mode: PermissionMode,
     chat_id: Option<String>,
-) -> impl FnOnce() -> Result<RunningTask, String> {
+) -> impl FnOnce(&str) -> Result<RunningTask, String> {
     let all_approvals =
         (tool == Tool::ClaudeCode).then(|| app.state::<Approvals>().inner().clone());
     // A chat sent in Plan or Full access has left the modes that ask: its saved "Allow for this
@@ -834,8 +873,12 @@ fn cli_start(
     // Every Claude Code chat gets the approval server: in Accept edits it carries what the CLI
     // would ask about, in Full access only the agent's questions (cards).
     let approvals = all_approvals;
-    move || {
+    move |run_id: &str| {
         let failed = |e: std::io::Error| format!("Couldn't start {}: {e}.", tool.label());
+        // The browser tools' config sends this back with every call, so the hub knows which
+        // chat's browser the agent means (T-125).
+        cmd.env
+            .push((crate::browser::mcp::RUN_ENV.into(), run_id.to_string()));
         // A Claude Code chat runs with its input open, so a background task can be listed and
         // stopped on its own while the process outlives the reply (T-055). Everything else is
         // a one-shot run.
@@ -949,7 +992,7 @@ fn launch(
     tool: Tool,
     chat_id: String,
     kind: Launch,
-    start: impl FnOnce() -> Result<RunningTask, String>,
+    start: impl FnOnce(&str) -> Result<RunningTask, String>,
 ) -> Result<String, String> {
     launch_with_reservation(app, runs, None, tool, chat_id, kind, start)
 }
@@ -961,7 +1004,7 @@ fn launch_with_reservation(
     tool: Tool,
     chat_id: String,
     kind: Launch,
-    start: impl FnOnce() -> Result<RunningTask, String>,
+    start: impl FnOnce(&str) -> Result<RunningTask, String>,
 ) -> Result<String, String> {
     let (new_chat, backend, hub, mut pending_switch, resume_switch) = match kind {
         Launch::Reply => (false, None, None, None, None),
@@ -1116,7 +1159,7 @@ fn launch_with_reservation(
     } else {
         None
     };
-    let task = match start() {
+    let task = match start(&run_id) {
         Ok(task) => task,
         Err(e) => {
             runs.runs
@@ -1757,7 +1800,7 @@ fn reply_hub(
         Tool::Hub,
         id.to_string(),
         Launch::HubReply(hub),
-        || {
+        |_: &str| {
             let chat = chats.hub.append(id, StoredRole::User, &prompt)?;
             let earlier = &chat.messages[..chat.messages.len().saturating_sub(1)];
             let history = if let Some((start_idx, seed)) = handoff_slice {
@@ -2482,13 +2525,20 @@ fn start_plain_chat(
         model: model.to_string(),
     };
     let model = model.to_string();
-    launch(app, runs, Tool::Hub, chat.id, Launch::HubNew(hub), || {
-        Ok(provider.start(TaskRequest {
-            prompt,
-            model,
-            history: Vec::new(),
-        }))
-    })
+    launch(
+        app,
+        runs,
+        Tool::Hub,
+        chat.id,
+        Launch::HubNew(hub),
+        |_: &str| {
+            Ok(provider.start(TaskRequest {
+                prompt,
+                model,
+                history: Vec::new(),
+            }))
+        },
+    )
 }
 
 /// Why a message can't go into a running reply (T-110): the composer queues it instead.
@@ -3262,7 +3312,7 @@ pub fn switch_chat_model(
             Tool::Hub,
             hub_chat.id,
             Launch::HubNew(hub_run),
-            || {
+            |_: &str| {
                 Ok(provider.start(TaskRequest {
                     prompt: wrapped,
                     model: run_model,
@@ -3950,6 +4000,60 @@ fn build_resume_switch_cmd(
 mod tests {
     use super::*;
     use crate::providers::credentials::MemoryCredentialStore;
+
+    fn running(tool: Tool, chat_id: &str) -> Run {
+        Run {
+            tool,
+            chat_id: chat_id.into(),
+            ollama_model: None,
+            cancel: None,
+            cancel_requested: false,
+        }
+    }
+
+    #[test]
+    fn a_browser_call_belongs_to_its_runs_chat() {
+        let runs = ChatRuns::default();
+        runs.runs
+            .lock()
+            .unwrap()
+            .insert("run-1".into(), running(Tool::ClaudeCode, "abc"));
+        runs.runs
+            .lock()
+            .unwrap()
+            .insert("run-2".into(), running(Tool::ClaudeCode, ""));
+        // The key is the panel's chat key, `<tool>:<chat id>`.
+        assert_eq!(
+            runs.browser_owner(Some("run-1")).as_deref(),
+            Some("claudeCode:abc")
+        );
+        // A new chat with no id yet, or an unknown run, is no chat.
+        assert_eq!(runs.browser_owner(Some("run-2")), None);
+        assert_eq!(runs.browser_owner(Some("run-9")), None);
+        // A reply that ended but still runs background tasks keeps its chat.
+        runs.track_background(
+            "run-3",
+            Tool::ClaudeCode,
+            "def",
+            Arc::new(Control::new(None)),
+        );
+        assert_eq!(
+            runs.browser_owner(Some("run-3")).as_deref(),
+            Some("claudeCode:def")
+        );
+        // Antigravity names no run: tied to a chat only while exactly one Antigravity reply runs.
+        assert_eq!(runs.browser_owner(None), None);
+        runs.runs
+            .lock()
+            .unwrap()
+            .insert("run-4".into(), running(Tool::Antigravity, "g1"));
+        assert_eq!(runs.browser_owner(None).as_deref(), Some("antigravity:g1"));
+        runs.runs
+            .lock()
+            .unwrap()
+            .insert("run-5".into(), running(Tool::Antigravity, "g2"));
+        assert_eq!(runs.browser_owner(None), None);
+    }
 
     /// `plan_run` for a chat with no Local · API model (shadows the glob import).
     fn plan_run(

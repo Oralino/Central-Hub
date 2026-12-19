@@ -1278,6 +1278,8 @@ pub fn apply(
 /// process tree. Only the last line of its error output is shown (never the full output).
 fn run_cli(program: &Path, args: &[String], cwd: &Path) -> Result<(), String> {
     let mut cmd = Command::new(program);
+    // Keeps agy's background updater, and the console window it flashes, from starting (T-123).
+    crate::providers::process::add_tool_env(&mut cmd, program);
     cmd.args(args)
         .current_dir(cwd)
         .stdin(Stdio::null())

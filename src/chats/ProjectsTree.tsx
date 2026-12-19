@@ -523,7 +523,7 @@ function ProjectsTreeBody({
           )}
           {deletePreview && !deletePreview.canDelete && (
             <p className="text-[12px] text-text-muted">
-              {deletePreview.reason ?? "This chat can only be archived from Central Hub."}
+              {deletePreview.reason ?? "This chat can only be archived from Central."}
             </p>
           )}
         </div>

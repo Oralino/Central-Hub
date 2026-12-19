@@ -1,4 +1,4 @@
-//! Central Hub core. Modules follow brain/engineering/ARCHITECTURE.md: `providers` (event
+//! Central core. Modules follow brain/engineering/ARCHITECTURE.md: `providers` (event
 //! contract and mock provider) and `extensions` (the Extensions tab, T-005)
 //! and `chats` (sidebar import of other tools' chats, T-009, continued from the hub in
 //! T-010 through the Claude Code and Antigravity CLI adapters) have code so far.
@@ -263,6 +263,7 @@ pub fn run() {
             browser::browser_bounds,
             browser::browser_go,
             browser::browser_close,
+            browser::browser_set_owner,
             browser::browser_capture,
             browser::browser_dev_drain,
             browser::browser_dev_cmd,
