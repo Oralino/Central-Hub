@@ -277,12 +277,13 @@ export default function ChatView({
   // a model change) would end them, and that asks first.
   const workers =
     !running && steerTool === "claudeCode" && live.backgroundRunId ? (live.backgroundTasks?.length ?? 0) : 0;
-  // What the "End running workers?" dialog would go on to do: the send, or a reset with handoff.
-  const [endWorkersAsk, setEndWorkersAsk] = useState<null | "send" | "reset">(null);
+  // What the "End running workers?" dialog would go on to do: the send, a reset, or a compact.
+  type EndWorkersAsk = { kind: "send" } | { kind: "reset" | "compact"; fromSlash?: boolean };
+  const [endWorkersAsk, setEndWorkersAsk] = useState<EndWorkersAsk | null>(null);
   // The dialog keeps its last wording while it closes, so a confirmed reset never flashes "send".
-  const lastAsk = useRef<"send" | "reset">("send");
-  if (endWorkersAsk) lastAsk.current = endWorkersAsk;
-  const askMode = endWorkersAsk ?? lastAsk.current;
+  const lastAsk = useRef<EndWorkersAsk["kind"]>("send");
+  if (endWorkersAsk) lastAsk.current = endWorkersAsk.kind;
+  const askMode = endWorkersAsk?.kind ?? lastAsk.current;
   // The workers' process runs in the mode it started with; a message in another mode can't join it.
   const modeChanged = workers > 0 && !!live.runMode && live.runMode !== mode;
   // Workers that end while the dialog is open leave nothing to ask about: close it (draft kept).
@@ -472,6 +473,7 @@ export default function ChatView({
     setContextDialogOpen(false);
     setClearOpen(false);
     setClearError(null);
+    setEndWorkersAsk(null);
     setContextRefreshing(false);
     setSwitchCarry(appSettings?.switchCarry ?? "handoff");
     pendingKeyRef.current = null;
@@ -910,7 +912,7 @@ ${d}`
     if (workers > 0 && !endWorkers) {
       // Files, a model change and another permission mode need a new process, which ends the
       // tasks: ask first.
-      if (composer.hasAttachments || pendingSwitch || modeChanged) return setEndWorkersAsk("send");
+      if (composer.hasAttachments || pendingSwitch || modeChanged) return setEndWorkersAsk({ kind: "send" });
       const text = draft.trim();
       setDraft("");
       setNote(null);
@@ -1059,9 +1061,9 @@ ${d}`
   };
   /** Starts the chat over in a new session with a handoff. A new session ends the old process's
    * background workers, so with any running it asks first (T-127); `endWorkers` once confirmed. */
-  const handleResetWithHandoff = async (endWorkers = false) => {
-    if (!chat || running || !contextInfo?.canReset) return;
-    if (workers > 0 && !endWorkers) return setEndWorkersAsk("reset");
+  const handleResetWithHandoff = async (endWorkers = false, fromSlash = false) => {
+    if (!chat || running || chatWt?.removed || !contextInfo?.canReset) return;
+    if (workers > 0 && !endWorkers) return setEndWorkersAsk({ kind: "reset", fromSlash });
     const activeTool = transcript?.tool ?? chat.tool;
     const src = activeSource;
     const engine: Engine | null = src ? (transcript?.engine ?? (activeTool === "hub" ? "plain" : "claudeCode")) : null;
@@ -1099,6 +1101,13 @@ ${d}`
       Boolean(typedDraft),
       (text) => {
         started = true;
+        if (fromSlash) {
+          addCard(chatKey(chat), {
+            tone: "info",
+            command: "/handoff",
+            text: "Carrying this chat into a new one with a handoff summary.",
+          });
+        }
         setPendingSwitch(null);
         void switchChat(
           chat,
@@ -1118,8 +1127,10 @@ ${d}`
   };
 
   // Goes through sendTextChecked like a normal send (in-flight guard, Ollama/Strata readiness).
-  const handleCompactContext = async () => {
-    if (!chat || running || !contextInfo?.canCompact) return;
+  // Sending `/compact` starts a new turn, so with background workers running it asks first (T-127).
+  const handleCompactContext = async (endWorkers = false, fromSlash = false) => {
+    if (!chat || running || chatWt?.removed || !contextInfo?.canCompact) return;
+    if (workers > 0 && !endWorkers) return setEndWorkersAsk({ kind: "compact", fromSlash });
     const local =
       activeSource && ON_THIS_PC.includes(activeSource) && activeModel
         ? { source: activeSource, model: activeModel }
@@ -1132,6 +1143,16 @@ ${d}`
       false,
       (text) => {
         started = true;
+        setContextBusy("compact");
+        if (fromSlash) {
+          const id = addCard(chatKey(chat), {
+            tone: "info",
+            command: "/compact",
+            text: "Compacting this chat's context. Claude Code summarises the earlier turns.",
+            running: true,
+          });
+          compactCardRef.current = { id, before: contextInfo?.usedTokens ?? 0, seen: true };
+        }
         void sendMessage(chat, text, mode);
       },
       local !== null,
@@ -1173,6 +1194,9 @@ ${d}`
     },
   };
 
+  // A chat whose worktree was removed is read-only (T-101).
+  const readOnlyReason = chatWt?.removed ? "This chat's worktree was removed, so it can't continue." : null;
+
   const onChatContextRef = useRef(onChatContextChange);
   onChatContextRef.current = onChatContextChange;
   useEffect(() => {
@@ -1190,12 +1214,13 @@ ${d}`
       refreshing: contextRefreshing,
       resetting: contextBusy === "reset",
       compacting: contextBusy === "compact",
+      readOnlyReason,
       onRefresh: () => forThisChat(() => contextHandlersRef.current.refresh()),
       onReset: () => forThisChat(() => contextHandlersRef.current.reset()),
       onCompact: () => forThisChat(() => contextHandlersRef.current.compact()),
       onViewHandoff: () => forThisChat(() => contextHandlersRef.current.viewHandoff()),
     });
-  }, [chat, contextInfo, running, contextRefreshing, contextBusy]);
+  }, [chat, contextInfo, running, contextRefreshing, contextBusy, readOnlyReason]);
 
   useEffect(() => () => onChatContextRef.current?.(null), []);
 
@@ -1230,36 +1255,22 @@ ${d}`
         compact: {
           blocked: running
             ? "Wait for the reply to finish, then try again."
-            : !contextInfo?.canCompact
-              ? "This chat can't be compacted from here."
-              : null,
-          run: () => {
-            const id = addCard(chatKey(chat), {
-              tone: "info",
-              command: "/compact",
-              text: "Compacting this chat's context. Claude Code summarises the earlier turns.",
-              running: true,
-            });
-            compactCardRef.current = { id, before: contextInfo?.usedTokens ?? 0, seen: false };
-            void handleCompactContext();
-          },
+            : chatWt?.removed
+              ? "This chat's worktree was removed, so it can't continue."
+              : !contextInfo?.canCompact
+                ? "This chat can't be compacted from here."
+                : null,
+          run: () => void handleCompactContext(false, true),
         },
         handoff: {
           blocked: running
             ? "Wait for the reply to finish, then try again."
-            : !contextInfo?.canReset
-              ? "This chat can't be carried over from here."
-              : null,
-          run: () => {
-            // With workers running the reset asks first (T-127); the card only once it really starts.
-            if (workers > 0) return void handleResetWithHandoff();
-            addCard(chatKey(chat), {
-              tone: "info",
-              command: "/handoff",
-              text: "Carrying this chat into a new one with a handoff summary.",
-            });
-            void handleResetWithHandoff();
-          },
+            : chatWt?.removed
+              ? "This chat's worktree was removed, so it can't continue."
+              : !contextInfo?.canReset
+                ? "This chat can't be carried over from here."
+                : null,
+          run: () => void handleResetWithHandoff(false, true),
         },
         clear: {
           blocked: running
@@ -1306,6 +1317,7 @@ ${d}`
           refreshing: contextRefreshing,
           resetting: contextBusy === "reset",
           compacting: contextBusy === "compact",
+          readOnlyReason,
           onRefresh: () => contextHandlersRef.current.refresh(),
           onReset: () => contextHandlersRef.current.reset(),
           onCompact: () => contextHandlersRef.current.compact(),
@@ -1920,7 +1932,15 @@ ${d}`
                     disabled={!!chatWt?.removed}
                     onKeyDown={(e) => {
                       // T-101: Tab takes the suggestion into the box (never sends it); Esc hides it.
-                      if (ghost && e.key === "Tab" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                      if (
+                        ghost &&
+                        e.key === "Tab" &&
+                        !e.shiftKey &&
+                        !e.ctrlKey &&
+                        !e.altKey &&
+                        !e.metaKey &&
+                        !e.nativeEvent.isComposing
+                      ) {
                         e.preventDefault();
                         setDraft(ghost);
                         setSuggestion(null);
@@ -1955,12 +1975,17 @@ ${d}`
                   />
                   {ghost && (
                     <div className="pointer-events-none absolute inset-x-1 top-1 flex items-center gap-2 text-[14px] text-text-muted">
-                      <span className="truncate">{ghost}</span>
-                      <kbd className="shrink-0 rounded-sm border border-line-strong bg-surface-sunk px-1.5 font-mono text-[11px] text-text-secondary">
+                      <span aria-hidden="true" className="truncate">
+                        {ghost}
+                      </span>
+                      <kbd
+                        aria-hidden="true"
+                        className="shrink-0 rounded-sm border border-line-strong bg-surface-sunk px-1.5 font-mono text-[11px] text-text-secondary"
+                      >
                         Tab
                       </kbd>
                       <span id="chat-suggestion" className="sr-only">
-                        Suggested reply: {ghost}. Press Tab to use it.
+                        Suggested reply: {ghost}. Press Tab to use it, or Escape to dismiss.
                       </span>
                     </div>
                   )}
@@ -2062,7 +2087,9 @@ ${d}`
         description={
           askMode === "reset"
             ? "A reset starts a new session, and that ends:"
-            : `${pendingSwitch ? "A model change" : modeChanged ? "A permission change" : "Files"} can't join while background workers run. Sending this starts a new reply, and that ends:`
+            : askMode === "compact"
+              ? "Compacting sends a new turn, and that ends:"
+              : `${pendingSwitch ? "A model change" : modeChanged ? "A permission change" : "Files"} can't join while background workers run. Sending this starts a new reply, and that ends:`
         }
         footer={
           <>
@@ -2074,11 +2101,16 @@ ${d}`
               onClick={() => {
                 const then = endWorkersAsk;
                 setEndWorkersAsk(null);
-                if (then === "reset") void handleResetWithHandoff(true);
-                else void send("steer", true);
+                if (then?.kind === "reset") void handleResetWithHandoff(true, then.fromSlash);
+                else if (then?.kind === "compact") void handleCompactContext(true, then.fromSlash);
+                else if (then?.kind === "send") void send("steer", true);
               }}
             >
-              {askMode === "reset" ? "End them and reset" : "End them and send"}
+              {askMode === "reset"
+                ? "End them and reset"
+                : askMode === "compact"
+                  ? "End them and compact"
+                  : "End them and send"}
             </Button>
           </>
         }

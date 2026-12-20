@@ -13,6 +13,8 @@ export interface ChatContextPanelState {
   refreshing: boolean;
   resetting: boolean;
   compacting: boolean;
+  /** Non-null when the chat is read-only (for example its worktree was removed, T-101). */
+  readOnlyReason?: string | null;
   onRefresh: () => void;
   onReset: () => void;
   onCompact: () => void;
@@ -213,6 +215,7 @@ export function ChatContextCard({
   refreshing,
   resetting,
   compacting,
+  readOnlyReason,
   onRefresh,
   onReset,
   onCompact,
@@ -241,9 +244,11 @@ export function ChatContextCard({
   const bodyId = useId();
   const resetTitle = running
     ? "Wait for the reply to finish"
-    : !info.canReset
-      ? "Send a message first before resetting"
-      : "Start a fresh session on this model seeded with the handoff";
+    : readOnlyReason
+      ? readOnlyReason
+      : !info.canReset
+        ? "Send a message first before resetting"
+        : "Start a fresh session on this model seeded with the handoff";
 
   return (
     <section aria-label="Context" className="rounded-xl border border-line bg-surface-card p-4">
@@ -343,7 +348,7 @@ export function ChatContextCard({
                 variant={pct >= 75 ? "primary" : "secondary"}
                 icon="refresh"
                 busy={busy}
-                disabled={running || busy || !info.canReset}
+                disabled={running || busy || !!readOnlyReason || !info.canReset}
                 title={resetTitle}
                 className="flex-1 justify-center"
                 onClick={onReset}
@@ -358,7 +363,7 @@ export function ChatContextCard({
                   <Button {...props} variant="ghost" size="sm" iconOnly icon="more" aria-label="More context actions" />
                 )}
               >
-                {info.canCompact && (
+                {info.canCompact && !readOnlyReason && (
                   <MenuItem icon="collapse" disabled={running || busy} onSelect={onCompact}>
                     Compact chat
                   </MenuItem>
@@ -389,7 +394,18 @@ export function ChatContextDialog({
   state: ChatContextPanelState | null;
 }) {
   if (!state) return null;
-  const { info, running, resetting, compacting, onRefresh, onReset, onCompact, onViewHandoff, refreshing } = state;
+  const {
+    info,
+    running,
+    resetting,
+    compacting,
+    readOnlyReason,
+    onRefresh,
+    onReset,
+    onCompact,
+    onViewHandoff,
+    refreshing,
+  } = state;
   const pct = usagePct(info.usedTokens, info.windowTokens);
   const busy = resetting || compacting;
 
@@ -417,7 +433,7 @@ export function ChatContextDialog({
           >
             View handoff
           </Button>
-          {info.canCompact && (
+          {info.canCompact && !readOnlyReason && (
             <Button
               variant="secondary"
               size="sm"
@@ -437,7 +453,8 @@ export function ChatContextDialog({
             size="sm"
             icon="refresh"
             busy={resetting}
-            disabled={running || busy || !info.canReset}
+            disabled={running || busy || !!readOnlyReason || !info.canReset}
+            title={readOnlyReason ?? undefined}
             onClick={() => {
               onClose();
               onReset();

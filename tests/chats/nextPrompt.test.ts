@@ -25,6 +25,10 @@ test("quotes are removed and the last tag wins", () => {
 test("a tag still streaming in is hidden only while live, also half of the opening tag", () => {
   assert.equal(stripNextPrompt("Working on it.\n\n<next-prompt>Yes, run", true), "Working on it.");
   assert.equal(stripNextPrompt("Working on it.\n\n<next-pr", true), "Working on it.");
+  assert.equal(stripNextPrompt("Working on it.\n\n<next-prompt", true), "Working on it.");
+  assert.equal(stripNextPrompt("Working on it. <", true), "Working on it.");
+  assert.equal(stripNextPrompt("<b>ok</b> <next", true), "<b>ok</b>");
+  assert.equal(stripNextPrompt("<b>ok</b> <div", true), "<b>ok</b> <div");
   assert.equal(stripNextPrompt("a < b is true", true), "a < b is true");
   assert.equal(stripNextPrompt("plain text"), "plain text");
 });

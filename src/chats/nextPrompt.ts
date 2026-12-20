@@ -4,18 +4,27 @@
 
 const TAG = /<next-prompt>([\s\S]*?)<\/next-prompt>/g;
 /** While a reply streams: a tag not closed yet, or its opening still arriving (`<next-pr`). */
+const OPEN_TAG = "<next-prompt>";
 const OPEN_TAIL = /<next-prompt>(?![\s\S]*<\/next-prompt>)[\s\S]*$/;
-const PARTIAL_OPEN = /<(?:n(?:e(?:x(?:t(?:-(?:p(?:r(?:o(?:m(?:p(?:t)?)?)?)?)?)?)?)?)?)?)?$/;
 const MAX_CHARS = 160;
 const NOTE_OPEN = "<hub-note>";
 const NOTE_CLOSE = "</hub-note>";
+
+/** Strips a partial `<next-prompt>` opening tag at the end of a streaming reply (e.g. `<next-pr`).
+ * Called by `stripNextPrompt` only while `live` is true. */
+function stripPartialOpen(text: string): string {
+  const lt = text.lastIndexOf("<");
+  if (lt === -1) return text;
+  const tail = text.slice(lt);
+  return tail.length < OPEN_TAG.length && OPEN_TAG.startsWith(tail) ? text.slice(0, lt) : text;
+}
 
 /** The reply as shown, without its `<next-prompt>` lines. A finished reply loses only complete tags,
  * so a reply that merely mentions the tag keeps its text; a live one also hides a tag still arriving. */
 export function stripNextPrompt(text: string, live = false): string {
   if (!text.includes("<")) return text;
   let out = text.replace(TAG, "");
-  if (live) out = out.replace(OPEN_TAIL, "").replace(PARTIAL_OPEN, "");
+  if (live) out = stripPartialOpen(out.replace(OPEN_TAIL, ""));
   return out === text ? text : out.trimEnd();
 }
 
