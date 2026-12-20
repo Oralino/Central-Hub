@@ -30,7 +30,7 @@ Three separate gaps, all found by reading the code and confirmed with real Claud
 - The chat window's rules only touch subagents of the event's own run: a stop or failure ends them only when no other run is live in the chat, and an empty list only when that run listed the chat's background tasks (review).
 - `follow_up` is set only after a reply that ended well; after a failed one the CLI starts no next turn, so the normal `grace` applies (review).
 - Left as is (review, minor): a subagent that ended can't be reopened by a later `task_started` for the same call (as before T-126, an ended row stays ended); `task_ids` is not pruned (one entry per task of one process).
-- Providers: the process-end fix is in the shared runner (every provider, the Hub shell tool, build workers, quota checks). Window cleanup is provider-agnostic (Antigravity's print-mode subagents too). The follow-up wait and the `task_*` parsing are Claude Code only (and Claude-driven Ollama/FreeLLM chats). Antigravity `agy acp` and Codex send no subagents yet (T-113).
+- Providers: the process-end fix is in the shared runner (every provider, the Hub shell tool, build workers, quota checks). Window cleanup is provider-agnostic (Antigravity's print-mode subagents too). The follow-up wait and the `task_*` parsing are Claude Code only (and Claude-driven Ollama/FreeLLM chats). Antigravity `agy acp` and Codex sent no subagents then (since T-113 and T-129 they do).
 - Separate, not in this ticket: the Subagents row says "Working" while its subagent waits on an approval (the sidebar says Blocked); after Stop in a new chat, the prompt was drawn twice in the window although Claude Code's session holds it once.
 
 ## Changes
