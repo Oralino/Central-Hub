@@ -20,7 +20,7 @@ Probe first (`codex app-server`, codex-cli 0.177.4, 2026-12-20, one prompt that 
 Rejected: reading the subagent's rollout file for activity (the live notifications already carry it).
 
 ## Changes
-Branch `fix/T-129-codex-subagents`. Commits: `703af6a` fix: show Codex subagents in the Subagents row (T-129); the docs and tickets commit closes it (`git log --grep=T-129`).
+Branch `fix/T-129-codex-subagents`, PR https://github.com/Oralino/Central-Hub/pull/126. Commits: `703af6a` fix: show Codex subagents in the Subagents row (T-129); the docs and tickets commit closes it (`git log --grep=T-129`).
 - `src-tauri/src/providers/codex_app_server.rs`: `subagent_activity`, `collab_call`, `ensure_subagent`, `change_subagent`, `subagent_notification`; `completed` ends live subagents; three tests from the probe's lines.
 - `src-tauri/src/providers/mod.rs`, `src/chats/api.ts`, `src/components/SubagentsRow.tsx`: comments name Codex.
 - `brain/engineering/ARCHITECTURE.md`: the Codex adapter's subagent mapping.

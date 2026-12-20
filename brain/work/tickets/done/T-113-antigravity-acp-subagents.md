@@ -35,7 +35,7 @@ So `antigravity_acp.rs` now:
 Rejected: guessing "done" from gaps in the `step-N` message ids (tool steps and report steps both leave gaps); reading the subagent's own transcript for activity (ACP gives no path; the row shows no activity line for Antigravity).
 
 ## Changes
-Branch `fix/T-129-codex-subagents`. Commits: `90487a8` fix: show Antigravity subagents in agy acp chats (T-113); the docs and tickets commit closes it (`git log --grep=T-113`).
+Branch `fix/T-129-codex-subagents`, PR https://github.com/Oralino/Central-Hub/pull/126. Commits: `90487a8` fix: show Antigravity subagents in agy acp chats (T-113); the docs and tickets commit closes it (`git log --grep=T-113`).
 - `src-tauri/src/providers/antigravity_acp.rs`: `AcpSubagent`, `last_step`, `Report`, `subagent_reports`, `report`, `with_conversations`, `subagent_call`, `check_subagents`; `finish` ends live rows; four tests.
 - `src-tauri/src/extensions/roots.rs`: `agy_cli_conversations`. `src-tauri/src/chats/runs.rs`: the three `agy acp` parsers get it.
 - `brain/engineering/ARCHITECTURE.md`: the ACP adapter's subagent mapping.

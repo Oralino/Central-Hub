@@ -3,8 +3,8 @@
 Closed tickets and releases, newest first. Open work: [TASKS.md](TASKS.md).
 
 
-- 2026-12-20: [T-129 Codex chats show no subagents in the Activity panel](tickets/done/T-129-codex-subagents.md), PR (pending)
-- 2026-12-20: [T-113 Show Antigravity subagents in chats on `agy acp`](tickets/done/T-113-antigravity-acp-subagents.md), PR (pending)
+- 2026-12-20: [T-129 Codex chats show no subagents in the Activity panel](tickets/done/T-129-codex-subagents.md), PR #126
+- 2026-12-20: [T-113 Show Antigravity subagents in chats on `agy acp`](tickets/done/T-113-antigravity-acp-subagents.md), PR #126
 - 2026-12-19: [T-128 A message shows twice in Codex and Antigravity chats](tickets/done/T-128-doubled-live-messages.md), PR #124
 - 2026-12-19: [T-127 A new message ends a chat's background workers without asking](tickets/done/T-127-next-message-ends-workers.md), PR #123
 - 2026-12-19: [T-126 Chats keep "working" after a subagent or a command is done](tickets/done/T-126-hang-detection.md), PR #122
