@@ -941,13 +941,16 @@ export const createChatWorktree = (folder: string, base: string, title: string):
     copied: [".env.local"],
     skipped: 0,
     hasIncludeFile: true,
+    copyWarning: null,
     setup: command ? { command, ok: true, seconds: 38, tail: "" } : null,
   });
 };
 const findWt = (path: string) => mockWorktrees.find((w) => w.path === path);
-export const chatWorktreeStatus = (path: string): Promise<WorktreeStatus> => {
+const mockSizeMeasured = new Set<string>();
+export const chatWorktreeStatus = (path: string, includeSize = true): Promise<WorktreeStatus> => {
   const w = findWt(path);
   if (!w) return Promise.reject("This isn't a worktree the hub made.");
+  if (includeSize) mockSizeMeasured.add(path);
   return pause({
     worktree: { ...w },
     exists: !w.removed,
@@ -955,7 +958,7 @@ export const chatWorktreeStatus = (path: string): Promise<WorktreeStatus> => {
     ahead: 2,
     unpushed: w.pr ? 0 : 2,
     dirtyCount: 0,
-    sizeMb: 412,
+    sizeMb: includeSize || mockSizeMeasured.has(path) ? 412 : null,
     sizePartial: false,
   });
 };

@@ -228,14 +228,22 @@ export default function ChatView({
   const chatWt = chat ? worktreeFor(worktrees, chat.folder) : null;
   const [wtChoice, setWtChoice] = useState<{ on: boolean; base: string | null }>({ on: false, base: null });
   const [wtBusy, setWtBusy] = useState(false);
+  const wtBusyRef = useRef(false);
+  const newFolderRef = useRef(newChat.picks.folder);
+  newFolderRef.current = newChat.picks.folder;
   // A worktree made for this new chat whose first send didn't go through yet (T-101).
-  const wtReadyRef = useRef<{ repo: string; path: string } | null>(null);
-  useEffect(() => setWtChoice({ on: false, base: null }), [newChat.picks.folder]);
+  const wtReadyRef = useRef<{ repo: string; base: string; path: string } | null>(null);
+  useEffect(() => {
+    wtReadyRef.current = null;
+    setWtChoice({ on: false, base: null });
+  }, [newChat.picks.folder]);
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
   const [suggestion, setSuggestion] = useState<{ key: string; text: string } | null>(null);
   const suggestedDoneRef = useRef<Record<string, number>>({});
   useEffect(() => {
-    if (running) setSuggestion(null);
-  }, [running]);
+    if (running || draft) setSuggestion(null);
+  }, [running, draft]);
   // Off in Settings means no instruction is sent at all (`chats/next_prompt.rs`); a tag a model still
   // writes by habit is ignored too.
   const ghost =
@@ -412,6 +420,7 @@ export default function ChatView({
       transcriptLoadedKeyRef.current = null;
       setTranscript(null);
       setDraft("");
+      setSuggestion(null);
       setContextBusy(null);
     }
     setError(null);
@@ -480,7 +489,7 @@ export default function ChatView({
         if (lastMsg?.role === "assistant" && live.doneCount > (suggestedDoneRef.current[key] ?? 0)) {
           suggestedDoneRef.current[key] = live.doneCount;
           const next = nextPromptOf(lastMsg.text);
-          if (next) setSuggestion({ key, text: next });
+          if (!draftRef.current && next) setSuggestion({ key, text: next });
         }
         // Only once the history holds the reply: a brand-new chat's file may not have it yet, and
         // clearing then would leave the chat blank until it is reopened.
@@ -747,7 +756,7 @@ export default function ChatView({
   };
 
   const start = async () => {
-    if (!draft.trim()) return;
+    if (!draft.trim() || wtBusyRef.current) return;
     setSuggestion(null);
     if (composer.interceptSend()) return;
     if (running) return;
@@ -759,44 +768,50 @@ export default function ChatView({
     const pcLocal = source && ON_THIS_PC.includes(source.id) ? { source: source.id, model: picks.model } : null;
     // T-101: with Worktree on, the chat starts in a new worktree on its own branch.
     let folder = picks.folder;
-    const ready = wtReadyRef.current;
-    if (wtChoice.on && picks.folder && engine !== "plain" && ready?.repo === picks.folder) {
-      // Made on an earlier Enter whose send didn't go through: use it, don't make another.
-      folder = ready.path;
-    } else if (wtChoice.on && picks.folder && engine !== "plain") {
-      if (wtBusy) return;
+    if (wtChoice.on && picks.folder && engine !== "plain") {
+      wtBusyRef.current = true;
       setWtBusy(true);
-      setNote("Setting up the worktree…");
       try {
         const base = wtChoice.base ?? (await api.listBranches(picks.folder)).current;
+        if (newFolderRef.current !== picks.folder) return;
         if (!base) throw "This folder isn't on a branch. Open the branch button and pick the branch to start from.";
-        const r = await api.createChatWorktree(picks.folder, base, draft);
-        folder = r.worktree.path;
-        wtReadyRef.current = { repo: picks.folder, path: r.worktree.path };
-        void refreshWorktrees();
-        const copied = r.copied.length
-          ? `, copied ${r.copied.length === 1 ? r.copied[0] : `${r.copied.length} files`}`
-          : "";
-        const skipped = r.skipped ? ` (${r.skipped} listed files skipped: over the copy limit)` : "";
-        setNote(null);
-        // A toast, not the note: the view moves to the new chat, which starts with no note.
-        toast.show(
-          r.setup && !r.setup.ok
-            ? {
-                tone: "danger",
-                message: `Worktree ready on ${r.worktree.branch}${copied}, but the setup command failed: ${r.setup.tail.slice(-300)}`,
-              }
-            : {
-                tone: "success",
-                message: `Worktree ready on ${r.worktree.branch}${copied}${skipped}${r.setup ? `, ran ${r.setup.command} (${r.setup.seconds} s)` : ""}`,
-              },
-        );
+        const ready = wtReadyRef.current;
+        if (ready?.repo === picks.folder && ready.base === base) {
+          // Made on an earlier Enter whose send didn't go through: reuse only when repo and base match.
+          folder = ready.path;
+        } else {
+          setNote("Setting up the worktree…");
+          const r = await api.createChatWorktree(picks.folder, base, draft);
+          void refreshWorktrees();
+          if (newFolderRef.current !== picks.folder) return;
+          folder = r.worktree.path;
+          wtReadyRef.current = { repo: picks.folder, base, path: r.worktree.path };
+          const copied = r.copied.length
+            ? `, copied ${r.copied.length === 1 ? r.copied[0] : `${r.copied.length} files`}`
+            : "";
+          const skipped = r.skipped ? ` (${r.skipped} listed files skipped: over the copy limit)` : "";
+          const warn = r.copyWarning ? ` (warning: ${r.copyWarning})` : "";
+          setNote(null);
+          // A toast, not the note: the view moves to the new chat, which starts with no note.
+          toast.show(
+            r.setup && !r.setup.ok
+              ? {
+                  tone: "danger",
+                  message: `Worktree ready on ${r.worktree.branch}${copied}${skipped}${warn}, but the setup command failed: ${r.setup.tail.slice(-300)}`,
+                }
+              : {
+                  tone: r.copyWarning ? "danger" : "success",
+                  message: `Worktree ready on ${r.worktree.branch}${copied}${skipped}${warn}${r.setup ? `, ran ${r.setup.command} (${r.setup.seconds} s)` : ""}`,
+                },
+          );
+        }
       } catch (e) {
         setNote(
           `Couldn't set up the worktree: ${typeof e === "string" ? e : e instanceof Error ? e.message : "unknown error"}`,
         );
         return;
       } finally {
+        wtBusyRef.current = false;
         setWtBusy(false);
       }
     }
@@ -1557,7 +1572,12 @@ export default function ChatView({
                     {chat.folder &&
                       (pendingSwitch ? pendingEngine !== "plain" : chat.tool !== "hub") &&
                       (chatWt ? (
-                        <WorktreeMenu worktree={chatWt} disabled={running} refreshKey={live.doneCount} />
+                        <WorktreeMenu
+                          key={chatWt.path}
+                          worktree={chatWt}
+                          disabled={running}
+                          refreshKey={live.doneCount}
+                        />
                       ) : (
                         <BranchPicker folder={chat.folder} disabled={running} refreshKey={live.doneCount} />
                       ))}
@@ -1577,7 +1597,10 @@ export default function ChatView({
                   <>
                     <FolderPicker
                       folder={newChat.picks.folder}
-                      onChange={(f) => newChat.setPicks((p) => ({ ...p, folder: f }))}
+                      onChange={(f) => {
+                        if (wtBusyRef.current) return;
+                        newChat.setPicks((p) => ({ ...p, folder: f }));
+                      }}
                     />
                     {newChat.picks.folder && (
                       <BranchPicker
@@ -1590,7 +1613,10 @@ export default function ChatView({
                                 on: wtChoice.on,
                                 base: wtChoice.base,
                                 onToggle: () => setWtChoice((c) => ({ ...c, on: !c.on })),
-                                onBase: (b) => setWtChoice({ on: true, base: b }),
+                                onBase: (b) => {
+                                  if (wtReadyRef.current && wtReadyRef.current.base !== b) wtReadyRef.current = null;
+                                  setWtChoice({ on: true, base: b });
+                                },
                               }
                         }
                       />
@@ -1619,7 +1645,7 @@ export default function ChatView({
                     composer.onChange(e);
                     setDraft(e.target.value);
                     setNote(null);
-                    if (e.target.value) setSuggestion(null);
+                    setSuggestion(null);
                   }}
                   onSelect={composer.onCaret}
                   onPaste={composer.onPaste}
@@ -1694,7 +1720,7 @@ export default function ChatView({
                     icon="send"
                     aria-label="Send"
                     title="Send (Enter)"
-                    disabled={!draft.trim()}
+                    disabled={!draft.trim() || wtBusy}
                     onClick={() => void (chat ? send() : start())}
                   />
                 )}

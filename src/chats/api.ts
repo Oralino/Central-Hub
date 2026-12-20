@@ -475,6 +475,8 @@ export interface CreateWorktreeResult {
   copied: string[];
   skipped: number;
   hasIncludeFile: boolean;
+  /** Non-null when listing or copying `.worktreeinclude` files hit an error or timeout. */
+  copyWarning: string | null;
   setup: WorktreeSetupOutcome | null;
 }
 
@@ -488,7 +490,8 @@ export interface WorktreeStatus {
   /** Commits not on GitHub yet. */
   unpushed: number;
   dirtyCount: number;
-  sizeMb: number;
+  /** Folder size in MB when measured or cached; null when not requested yet or unavailable. */
+  sizeMb: number | null;
   sizePartial: boolean;
 }
 
@@ -516,7 +519,8 @@ export const listChatWorktrees = () => invoke<ChatWorktree[]>("list_chat_worktre
  * files and runs the repo's setup command. */
 export const createChatWorktree = (folder: string, base: string, title: string) =>
   invoke<CreateWorktreeResult>("create_chat_worktree", { folder, base, title });
-export const chatWorktreeStatus = (path: string) => invoke<WorktreeStatus>("chat_worktree_status", { path });
+export const chatWorktreeStatus = (path: string, includeSize = true) =>
+  invoke<WorktreeStatus>("chat_worktree_status", { path, includeSize });
 /** Pushes the worktree's branch and opens a PR into its start branch (or pushes to the PR it has). */
 /** `created` is false for a push to the PR it had, or a PR already open on GitHub that was linked. */
 export const chatWorktreeCreatePr = (path: string) =>

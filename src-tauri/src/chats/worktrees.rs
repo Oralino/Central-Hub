@@ -9,15 +9,16 @@
 //! - Always a new branch (`git worktree add -b`), never an existing one; names are checked, and
 //!   every ref is passed as a full `refs/heads/...` name so a tag can't shadow a branch.
 //! - Nothing is forced: no `--force`, no `reset`, no `clean`. `git worktree remove` without
-//!   `--force` refuses a worktree with uncommitted changes, and the hub reports that.
+//!   `--force` refuses a worktree with tracked or untracked uncommitted changes (git-ignored files
+//!   are removed with the folder), and the hub reports that.
 //! - A branch is deleted only when its work is provably elsewhere: every commit is in its start
 //!   branch, or GitHub says its PR is merged and the PR's head is exactly the branch's tip. The
 //!   delete itself is `update-ref -d <ref> <tip>`, so it fails if the branch moved meanwhile.
 //! - Merges are checked for conflicts first (`git merge-tree`), so a conflicting merge never
 //!   touches a folder; they run only into a clean folder with no unfinished operation, and a
-//!   merge that fails or is killed half way is undone (`merge --abort`, or `reset --merge` when
-//!   git wrote the files but not the commit), which puts that clean folder back as it was; when
-//!   that isn't possible the owner is told which folder to check.
+//!   merge that stops with `MERGE_HEAD` is undone with `merge --abort`. `reset --merge` only runs
+//!   when git was killed/timed out or in our temporary worktree, never after a normal refusal in
+//!   an owner's folder; when undoing isn't possible the owner is told which folder to check.
 //! - Only the hub's own worktree records are ever pruned, never the owner's other worktrees.
 //! - Pushes are plain `git push -u origin <branch>`, only for the worktree's own `hub/` branch;
 //!   `gh` always gets `--repo` for `origin`, so a clone with an `upstream` remote can't open a
@@ -40,8 +41,12 @@ use crate::workspace::git::{GitOutput, run_command_with_timeout, run_git_with_ti
 
 /// Longest a read may wait for git.
 const READ_WAIT: Duration = Duration::from_secs(8);
+/// Longest listing `.worktreeinclude` files may wait for git.
+const COPY_WAIT: Duration = Duration::from_secs(30);
 /// Longest a `worktree add`, merge or removal may take (a big checkout on a slow disk).
 const WRITE_WAIT: Duration = Duration::from_secs(180);
+/// How long a measured worktree folder size is reused before walking the disk again.
+const SIZE_CACHE_TTL: Duration = Duration::from_secs(60);
 /// Longest a push or a `gh` call may take.
 const NET_WAIT: Duration = Duration::from_secs(120);
 /// Longest the owner's setup command may run (`npm install` on a cold cache).
@@ -138,6 +143,8 @@ pub struct WorktreeStore {
     /// `<app data>/worktrees/chats`, used unless the owner chose another folder.
     default_root: PathBuf,
     data: Mutex<Data>,
+    /// Cached `(measured_at, bytes, partial)` per `same_path_key` so status calls skip repeated walks.
+    size_cache: Mutex<HashMap<String, (Instant, u64, bool)>>,
 }
 
 /// What `create` did, for the "Worktree ready" message.
@@ -150,6 +157,9 @@ pub struct CreateResult {
     /// Matching files not copied because a limit was reached.
     pub skipped: usize,
     pub has_include_file: bool,
+    /// Non-empty when listing or copying `.worktreeinclude` files hit an error or timeout.
+    #[serde(default)]
+    pub copy_warning: Option<String>,
     pub setup: Option<SetupOutcome>,
 }
 
@@ -177,7 +187,8 @@ pub struct WorktreeStatus {
     /// Commits not on GitHub yet (all of `ahead` when the branch was never pushed).
     pub unpushed: u32,
     pub dirty_count: u32,
-    pub size_mb: u64,
+    /// Folder size in MB when measured or cached; `None` when not requested yet or unavailable.
+    pub size_mb: Option<u64>,
     pub size_partial: bool,
 }
 
@@ -243,6 +254,7 @@ impl WorktreeStore {
             file,
             default_root: real_path_lenient(&data_dir.join("worktrees").join("chats")),
             data: Mutex::new(data),
+            size_cache: Mutex::new(HashMap::new()),
         }
     }
 
@@ -375,30 +387,37 @@ impl WorktreeStore {
         self.reconcile_locked();
     }
 
-    /// The work of `reconcile`, with the write lock held by the caller.
+    /// The work of `reconcile`, with the write lock held by the caller. Only folders confirmed
+    /// deleted (volume reachable, parent folder present, OS reports missing) are marked removed.
     fn reconcile_locked(&self) {
-        let gone: Vec<ChatWorktree> = self
+        let gone: Vec<(ChatWorktree, bool)> = self
             .lock()
             .worktrees
             .iter()
-            .filter(|w| {
-                !w.removed && (!Path::new(&w.path).exists() || !Path::new(&w.repo).is_dir())
+            .filter_map(|w| {
+                if w.removed {
+                    return None;
+                }
+                let repo_missing = is_definitely_missing(Path::new(&w.repo));
+                (is_definitely_missing(Path::new(&w.path)) || repo_missing)
+                    .then(|| (w.clone(), repo_missing))
             })
-            .cloned()
             .collect();
         if gone.is_empty() {
             return;
         }
-        for w in &gone {
+        for (w, _) in &gone {
             if let Ok(dir) = repo_dir(&w.repo) {
                 forget_worktree(&dir, &w.path);
             }
         }
         let mut data = self.lock();
         for w in data.worktrees.iter_mut() {
-            if !w.removed && gone.iter().any(|g| g.path == w.path) {
+            if !w.removed
+                && let Some((_, repo_missing)) = gone.iter().find(|(g, _)| g.path == w.path)
+            {
                 w.removed = true;
-                w.note = Some(if !Path::new(&w.repo).is_dir() {
+                w.note = Some(if *repo_missing {
                     format!(
                         "The repo folder {} was moved or deleted, so this worktree can't be used any more. The worktree folder {} is left as it was.",
                         w.repo, w.path
@@ -415,12 +434,34 @@ impl WorktreeStore {
     }
 }
 
+/// True when the volume root (drive letter, UNC share, or `/`) of `path` is reachable.
+/// Called by `is_definitely_missing` so an unplugged drive never looks like a deleted folder.
+fn volume_available(path: &Path) -> bool {
+    let mut root = PathBuf::new();
+    for c in path.components() {
+        match c {
+            std::path::Component::Prefix(p) => root.push(p.as_os_str()),
+            std::path::Component::RootDir => root.push(c.as_os_str()),
+            _ => break,
+        }
+    }
+    root.as_os_str().is_empty() || std::fs::metadata(&root).is_ok()
+}
+
+/// True only when `path` is confirmed deleted: its volume and parent exist and the OS reports it
+/// missing. Unplugged drives, missing parent roots and I/O errors return false.
+fn is_definitely_missing(path: &Path) -> bool {
+    volume_available(path)
+        && path.parent().is_some_and(Path::is_dir)
+        && matches!(path.try_exists(), Ok(false))
+}
+
 /// Deletes git's administrative entry (`<common dir>/worktrees/<id>`) of the one worktree whose
-/// `gitdir` points at `worktree_path`, when that folder no longer exists. A targeted
+/// `gitdir` points at `worktree_path`, when that folder is confirmed deleted. A targeted
 /// `git worktree prune`: other missing worktrees of the repo (on an unplugged drive, say) keep
 /// their entries.
 fn forget_worktree(repo: &Path, worktree_path: &str) {
-    if Path::new(worktree_path).exists() {
+    if !is_definitely_missing(Path::new(worktree_path)) {
         return;
     }
     let Some(common) = git(repo, &["rev-parse", "--git-common-dir"], READ_WAIT)
@@ -445,7 +486,40 @@ fn forget_worktree(repo: &Path, worktree_path: &str) {
     }
 }
 
-/// `<four words of the title>`, lower case, letters and digits only.
+/// True when `s` is a reserved Windows device name (`con`, `prn`, `aux`, `nul`, `com0`-`com9`,
+/// `lpt0`-`lpt9`), which cannot be used as a folder name on Windows. Called by `slug`.
+fn is_windows_reserved(s: &str) -> bool {
+    matches!(
+        s,
+        "con"
+            | "prn"
+            | "aux"
+            | "nul"
+            | "com0"
+            | "com1"
+            | "com2"
+            | "com3"
+            | "com4"
+            | "com5"
+            | "com6"
+            | "com7"
+            | "com8"
+            | "com9"
+            | "lpt0"
+            | "lpt1"
+            | "lpt2"
+            | "lpt3"
+            | "lpt4"
+            | "lpt5"
+            | "lpt6"
+            | "lpt7"
+            | "lpt8"
+            | "lpt9"
+    )
+}
+
+/// `<four words of the title>`, lower case, letters and digits only. Prefixes `chat-` for
+/// build-job names (`hub/job-*`) and reserved Windows device names.
 pub fn slug(title: &str) -> String {
     let words: Vec<String> = title
         .to_lowercase()
@@ -459,8 +533,8 @@ pub fn slug(title: &str) -> String {
     let s = s.trim_matches('-').to_string();
     if s.is_empty() {
         "chat".into()
-    } else if s == "job" || s.starts_with("job-") {
-        // `hub/job-*` names belong to build jobs.
+    } else if s == "job" || s.starts_with("job-") || is_windows_reserved(&s) {
+        // `hub/job-*` names belong to build jobs; reserved device names can't be folders on Windows.
         format!("chat-{s}")
     } else {
         s
@@ -542,7 +616,7 @@ pub fn create(
     // Copying and the setup command run without the write lock: setup can take minutes, and
     // nothing else touches this new folder.
     let path = PathBuf::from(&record.path);
-    let (copied, skipped, has_include_file) = copy_included(&dir, &path);
+    let (copied, skipped, has_include_file, copy_warning) = copy_included(&dir, &path);
     let command = store.setup_command(folder);
     let setup = (!command.is_empty()).then(|| run_setup(&path, &command));
     Ok(CreateResult {
@@ -550,6 +624,7 @@ pub fn create(
         copied,
         skipped,
         has_include_file,
+        copy_warning,
         setup,
     })
 }
@@ -631,10 +706,10 @@ fn add_worktree(
 }
 
 /// Copies the ignored, untracked files `.worktreeinclude` lists (gitignore syntax, the same
-/// file Claude Code uses) from the repo into the new worktree. Git does the matching:
-/// files git ignores, intersected with files matching the include patterns. Symlinks and
-/// anything resolving outside either folder are skipped.
-fn copy_included(repo: &Path, dest: &Path) -> (Vec<String>, usize, bool) {
+/// file Claude Code uses) from the repo into the new worktree. Uses `check-ignore` for short
+/// lists to stay fast, and reports listing or copy failures in the warning string instead of
+/// dropping files silently. Symlinks and paths outside either folder are skipped.
+fn copy_included(repo: &Path, dest: &Path) -> (Vec<String>, usize, bool, Option<String>) {
     let top = git(repo, &["rev-parse", "--show-toplevel"], READ_WAIT)
         .ok()
         .filter(|o| o.success())
@@ -642,28 +717,125 @@ fn copy_included(repo: &Path, dest: &Path) -> (Vec<String>, usize, bool) {
         .unwrap_or_else(|| repo.to_path_buf());
     let include = top.join(".worktreeinclude");
     if !include.is_file() {
-        return (Vec::new(), 0, false);
+        return (Vec::new(), 0, false, None);
     }
-    let list = |extra: &[&str]| -> Vec<String> {
-        let mut args = vec!["ls-files", "--others", "--ignored", "-z"];
-        args.extend_from_slice(extra);
-        git(&top, &args, READ_WAIT)
-            .ok()
-            .filter(|o| o.success())
-            .map(|o| {
-                o.stdout
-                    .split('\0')
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_string)
-                    .collect()
-            })
-            .unwrap_or_default()
+    let split_nul = |out: &str| -> Vec<String> {
+        out.split('\0')
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .collect()
     };
     let include_s = include.to_string_lossy().to_string();
-    let matching = list(&["--exclude-from", &include_s]);
-    let ignored: std::collections::HashSet<String> =
-        list(&["--exclude-standard"]).into_iter().collect();
-    let (mut copied, mut skipped, mut bytes) = (Vec::new(), 0usize, 0u64);
+    let matching = match git(
+        &top,
+        &[
+            "ls-files",
+            "--others",
+            "--ignored",
+            "-z",
+            "--exclude-from",
+            &include_s,
+        ],
+        COPY_WAIT,
+    ) {
+        Ok(o) if o.success() => split_nul(&o.stdout),
+        Ok(o) => {
+            return (
+                Vec::new(),
+                0,
+                true,
+                Some(format!(
+                    "couldn't list .worktreeinclude files ({})",
+                    o.combined_error().trim()
+                )),
+            );
+        }
+        Err(e) => {
+            return (
+                Vec::new(),
+                0,
+                true,
+                Some(format!("couldn't list .worktreeinclude files ({e})")),
+            );
+        }
+    };
+    if matching.is_empty() {
+        return (Vec::new(), 0, true, None);
+    }
+    let fast_safe = matching.len() <= 100
+        && matching.iter().map(|p| p.len() + 3).sum::<usize>() <= 8_000
+        && matching
+            .iter()
+            .all(|p| !p.contains(['"', '\\']) && !p.chars().any(char::is_control));
+    let ignored: std::collections::HashSet<String> = if fast_safe {
+        let mut args = vec!["-c", "core.quotepath=false", "check-ignore", "--"];
+        args.extend(matching.iter().map(String::as_str));
+        match git(&top, &args, COPY_WAIT) {
+            // `check-ignore` exits 0 when some paths match and 1 when none do.
+            Ok(o) if o.code == Some(0) || o.code == Some(1) => o
+                .stdout
+                .lines()
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .collect(),
+            Ok(o) => {
+                return (
+                    Vec::new(),
+                    0,
+                    true,
+                    Some(format!(
+                        "couldn't check ignored .worktreeinclude files ({})",
+                        o.combined_error().trim()
+                    )),
+                );
+            }
+            Err(e) => {
+                return (
+                    Vec::new(),
+                    0,
+                    true,
+                    Some(format!(
+                        "couldn't check ignored .worktreeinclude files ({e})"
+                    )),
+                );
+            }
+        }
+    } else {
+        match git(
+            &top,
+            &[
+                "ls-files",
+                "--others",
+                "--ignored",
+                "--exclude-standard",
+                "-z",
+            ],
+            COPY_WAIT,
+        ) {
+            Ok(o) if o.success() => split_nul(&o.stdout).into_iter().collect(),
+            Ok(o) => {
+                return (
+                    Vec::new(),
+                    0,
+                    true,
+                    Some(format!(
+                        "couldn't list .worktreeinclude files ({})",
+                        o.combined_error().trim()
+                    )),
+                );
+            }
+            Err(e) => {
+                return (
+                    Vec::new(),
+                    0,
+                    true,
+                    Some(format!("couldn't list .worktreeinclude files ({e})")),
+                );
+            }
+        }
+    };
+    let (mut copied, mut skipped, mut failed_copies, mut bytes) =
+        (Vec::new(), 0usize, 0usize, 0u64);
     for rel in matching.into_iter().filter(|r| ignored.contains(r)) {
         let safe = !rel.contains("..") && !Path::new(&rel).is_absolute();
         let src = top.join(&rel);
@@ -678,29 +850,49 @@ fn copy_included(repo: &Path, dest: &Path) -> (Vec<String>, usize, bool) {
             continue;
         }
         let to = dest.join(&rel);
-        if let Some(parent) = to.parent()
-            && std::fs::create_dir_all(parent).is_ok()
-            && std::fs::copy(&src, &to).is_ok()
-        {
+        let ok = to
+            .parent()
+            .is_some_and(|parent| std::fs::create_dir_all(parent).is_ok())
+            && std::fs::copy(&src, &to).is_ok();
+        if ok {
             bytes += meta.len();
             copied.push(rel.replace('\\', "/"));
+        } else {
+            failed_copies += 1;
         }
     }
-    (copied, skipped, true)
+    let warning = (failed_copies > 0).then(|| {
+        format!(
+            "{failed_copies} listed file{} couldn't be copied",
+            if failed_copies == 1 { "" } else { "s" }
+        )
+    });
+    (copied, skipped, true, warning)
 }
 
 /// Runs the owner's setup command in the worktree through `cmd.exe`, windowless, killed with
-/// its whole process tree after `SETUP_WAIT`. A failure keeps the worktree.
+/// its whole process tree after `SETUP_WAIT`. Resolves `System32\cmd.exe` and sets
+/// `NoDefaultCurrentDirectoryInExePath=1` so a repo-committed `npm.cmd` can't shadow PATH tools.
 fn run_setup(dir: &Path, command: &str) -> SetupOutcome {
     let started = Instant::now();
-    let mut cmd = Command::new("cmd");
     #[cfg(windows)]
-    {
+    let mut cmd = {
         use std::os::windows::process::CommandExt;
-        cmd.raw_arg(format!("/D /S /C \"{command}\""));
-    }
+        let shell = std::env::var_os("SystemRoot")
+            .map(|r| PathBuf::from(r).join("System32").join("cmd.exe"))
+            .filter(|p| p.is_file())
+            .unwrap_or_else(|| PathBuf::from("cmd.exe"));
+        let mut c = Command::new(shell);
+        c.env("NoDefaultCurrentDirectoryInExePath", "1");
+        c.raw_arg(format!("/D /S /C \"{command}\""));
+        c
+    };
     #[cfg(not(windows))]
-    cmd.arg("/C").arg(command);
+    let mut cmd = {
+        let mut c = Command::new("cmd");
+        c.arg("/C").arg(command);
+        c
+    };
     cmd.current_dir(dir)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -755,7 +947,20 @@ fn dir_size(dir: &Path) -> (u64, bool) {
     (total, false)
 }
 
+/// Reads a worktree's status, measuring its folder size when asked (and caching it).
+/// Called by `status_with_size` callers and tests that want an up-to-date measurement.
+#[cfg(test)]
 pub fn status(store: &WorktreeStore, path: &str) -> Result<WorktreeStatus, String> {
+    status_with_size(store, path, true)
+}
+
+/// Reads a worktree's status; when `include_size` is false it skips walking the disk and returns
+/// any previously cached size (or `None`). Called by the `chat_worktree_status` command and `status`.
+pub fn status_with_size(
+    store: &WorktreeStore,
+    path: &str,
+    include_size: bool,
+) -> Result<WorktreeStatus, String> {
     let w = store
         .get(path)
         .ok_or("This isn't a worktree the hub made.")?;
@@ -769,7 +974,7 @@ pub fn status(store: &WorktreeStore, path: &str) -> Result<WorktreeStatus, Strin
             ahead: 0,
             unpushed: 0,
             dirty_count: 0,
-            size_mb: 0,
+            size_mb: None,
             size_partial: false,
         });
     }
@@ -788,7 +993,32 @@ pub fn status(store: &WorktreeStore, path: &str) -> Result<WorktreeStatus, Strin
         None => ahead,
     };
     let dirty_count = dirty_status(&dir).map(|d| d.len() as u32).unwrap_or(0);
-    let (bytes, size_partial) = dir_size(&dir);
+    let key = same_path_key(&w.path);
+    let cached = store
+        .size_cache
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&key)
+        .copied();
+    let (size_mb, size_partial) = if include_size {
+        if let Some((at, bytes, partial)) = cached
+            && at.elapsed() < SIZE_CACHE_TTL
+        {
+            (Some(bytes / (1024 * 1024)), partial)
+        } else {
+            let (bytes, partial) = dir_size(&dir);
+            store
+                .size_cache
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(key, (Instant::now(), bytes, partial));
+            (Some(bytes / (1024 * 1024)), partial)
+        }
+    } else if let Some((_, bytes, partial)) = cached {
+        (Some(bytes / (1024 * 1024)), partial)
+    } else {
+        (None, false)
+    };
     Ok(WorktreeStatus {
         worktree: w,
         exists,
@@ -796,7 +1026,7 @@ pub fn status(store: &WorktreeStore, path: &str) -> Result<WorktreeStatus, Strin
         ahead,
         unpushed,
         dirty_count,
-        size_mb: bytes / (1024 * 1024),
+        size_mb,
         size_partial,
     })
 }
@@ -957,6 +1187,7 @@ fn checked_out(dir: &Path) -> Vec<(String, String)> {
 }
 
 /// Local branches the worktree's branch can be merged into, with where the merge would run.
+/// Uses full `refs/heads/...` names so a tag sharing a branch name never turns it into `heads/<name>`.
 pub fn merge_targets(store: &WorktreeStore, path: &str) -> Result<Vec<MergeTarget>, String> {
     let w = store.record(path)?;
     let dir = PathBuf::from(&w.path);
@@ -966,7 +1197,7 @@ pub fn merge_targets(store: &WorktreeStore, path: &str) -> Result<Vec<MergeTarge
             &[
                 "for-each-ref",
                 "--sort=-committerdate",
-                "--format=%(refname:short)",
+                "--format=%(refname)",
                 "refs/heads",
             ],
             READ_WAIT,
@@ -984,7 +1215,7 @@ pub fn merge_targets(store: &WorktreeStore, path: &str) -> Result<Vec<MergeTarge
     Ok(refs
         .stdout
         .lines()
-        .map(str::trim)
+        .filter_map(|l| l.trim().strip_prefix("refs/heads/"))
         .filter(|b| !b.is_empty() && *b != w.branch)
         .take(60)
         .map(|b| {
@@ -1057,12 +1288,20 @@ fn head(dir: &Path) -> Option<String> {
     .map(|o| o.stdout.trim().to_string())
 }
 
-/// Puts `dir` back the way it was after a merge that failed or was killed (a timeout, say,
-/// while a merge hook ran). The folder was checked clean just before, so this loses nothing:
-/// `merge --abort` when git stopped with `MERGE_HEAD`; `reset --merge` when git had already
-/// written the merged files but not the commit (no `MERGE_HEAD` yet). Returns a warning naming
-/// the folder when it couldn't, or when the merge commit may have been made after all.
-fn undo_failed_merge(dir: &Path, before: Option<&str>) -> Option<String> {
+/// Full ref name that `HEAD` points at (e.g. `refs/heads/main`), or `None` when detached.
+/// Called by `merge_to` to confirm a merge runs on the target branch itself, never a detached HEAD.
+fn symbolic_ref_head(dir: &Path) -> Option<String> {
+    git(dir, &["symbolic-ref", "--quiet", "HEAD"], READ_WAIT)
+        .ok()
+        .filter(|o| o.success())
+        .map(|o| o.stdout.trim().to_string())
+}
+
+/// Puts `dir` back the way it was after a merge that failed or was killed. `merge --abort` runs
+/// whenever `MERGE_HEAD` exists; `reset --merge` runs only when `allow_reset` is true (a timeout
+/// or kill, or our own temporary worktree), so a normal refusal in an owner's folder never
+/// discards staged changes. Returns a warning naming the folder when undoing fails.
+fn undo_failed_merge(dir: &Path, before: Option<&str>, allow_reset: bool) -> Option<String> {
     let now = head(dir);
     if now.as_deref() != before {
         return Some(format!(
@@ -1073,7 +1312,7 @@ fn undo_failed_merge(dir: &Path, before: Option<&str>) -> Option<String> {
     let dirty = |d: &Path| dirty_status(d).map(|f| !f.is_empty()).unwrap_or(true);
     if unfinished_operation(dir) == Some("merge") {
         let _ = git(dir, &["merge", "--abort"], WRITE_WAIT);
-    } else if dirty(dir) {
+    } else if allow_reset && dirty(dir) {
         let _ = git(dir, &["reset", "--merge"], WRITE_WAIT);
     } else {
         return None;
@@ -1086,12 +1325,26 @@ fn undo_failed_merge(dir: &Path, before: Option<&str>) -> Option<String> {
     })
 }
 
+/// Removes a temporary merge worktree and returns a warning suffix if cleanup failed.
+fn cleanup_temp_worktree(dir: &Path, tmp: &str) -> Option<String> {
+    let removed = git(dir, &["worktree", "remove", tmp], WRITE_WAIT)
+        .map(|o| o.success())
+        .unwrap_or(false);
+    (!removed).then(|| {
+        format!(
+            " The temporary worktree {tmp} couldn't be removed; delete it after closing anything using it."
+        )
+    })
+}
+
 /// Merges the worktree's branch into `target` (a merge commit, nothing pushed). Runs in the
-/// folder where `target` is checked out, or in a temporary worktree removed afterwards.
+/// folder where `target` is checked out, or in a temporary worktree attached explicitly to
+/// `refs/heads/<target>` and removed afterwards. Verifies `HEAD` and that `target` advanced.
 pub fn merge_to(store: &WorktreeStore, path: &str, target: &str) -> Result<String, String> {
     let _guard = write_lock();
     let w = store.record(path)?;
     let dir = PathBuf::from(&w.path);
+    check_name(&dir, target)?;
     let t = merge_targets(store, path)?
         .into_iter()
         .find(|t| t.branch == target)
@@ -1117,22 +1370,48 @@ pub fn merge_to(store: &WorktreeStore, path: &str, target: &str) -> Result<Strin
         None => {
             let tmp = store.root().join(format!("_merge-{}", now_ms()));
             let tmp_s = tmp.to_string_lossy().to_string();
-            let added = git(&dir, &["worktree", "add", &tmp_s, target], WRITE_WAIT)
-                .and_then(|o| ok_or_err(o, "Couldn't prepare the merge"));
+            // Detach at the unambiguous ref first, then `git switch --no-guess` (which only attaches
+            // local branches, never tags or remote DWIM branches) so a tag can't detach the merge.
+            let added = git(
+                &dir,
+                &["worktree", "add", "--detach", &tmp_s, &heads(target)],
+                WRITE_WAIT,
+            )
+            .and_then(|o| ok_or_err(o, "Couldn't prepare the merge"))
+            .and_then(|_| {
+                git(&tmp, &["switch", "--no-guess", target], WRITE_WAIT)
+                    .and_then(|o| ok_or_err(o, "Couldn't prepare the merge"))
+            });
             if let Err(e) = added {
-                let cleaned = git(&dir, &["worktree", "remove", &tmp_s], WRITE_WAIT)
-                    .map(|o| o.success())
-                    .unwrap_or(false);
-                return Err(if cleaned || !tmp.exists() {
-                    e
+                let warn = if tmp.exists() {
+                    cleanup_temp_worktree(&dir, &tmp_s).unwrap_or_default()
                 } else {
-                    format!("{e} The temporary worktree {tmp_s} was left behind; delete it.")
-                });
+                    String::new()
+                };
+                return Err(format!("{e}{warn}"));
             }
             (tmp, Some(tmp_s))
         }
     };
+    let target_ref = heads(target);
+    if symbolic_ref_head(&merge_dir).as_deref() != Some(target_ref.as_str()) {
+        let msg = if temp.is_some() {
+            format!("Not merged: couldn't check out {target} in the temporary worktree.")
+        } else {
+            format!(
+                "Not merged: {target} isn't checked out in {} any more.",
+                merge_dir.display()
+            )
+        };
+        let warn = temp
+            .as_deref()
+            .and_then(|tmp| cleanup_temp_worktree(&dir, tmp))
+            .unwrap_or_default();
+        return Err(format!("{msg}{warn}"));
+    }
     let before = head(&merge_dir);
+    let target_before = tip(&dir, target);
+    let was_ancestor = is_ancestor(&dir, &w.branch, target);
     let merged = git(
         &merge_dir,
         &[
@@ -1145,9 +1424,20 @@ pub fn merge_to(store: &WorktreeStore, path: &str, target: &str) -> Result<Strin
         WRITE_WAIT,
     );
     let mut result = match merged {
-        Ok(o) if o.success() => Ok(()),
+        Ok(o) if o.success() => {
+            if is_ancestor(&dir, &w.branch, target)
+                && (was_ancestor || tip(&dir, target).is_some_and(|now| Some(now) != target_before))
+            {
+                Ok(())
+            } else {
+                Err(format!(
+                    "Not merged: git reported success, but {target} didn't change."
+                ))
+            }
+        }
         Ok(o) => {
-            let warn = undo_failed_merge(&merge_dir, before.as_deref()).unwrap_or_default();
+            let warn = undo_failed_merge(&merge_dir, before.as_deref(), temp.is_some())
+                .unwrap_or_default();
             let detail = format!("{}{}", o.stdout, o.stderr);
             Err(if detail.contains("CONFLICT") {
                 format!(
@@ -1158,30 +1448,28 @@ pub fn merge_to(store: &WorktreeStore, path: &str, target: &str) -> Result<Strin
                 format!("Not merged: {}{warn}", o.combined_error().trim())
             })
         }
-        // A timeout kills git part way: undo whatever it left behind.
-        Err(e) => Err(format!(
-            "Not merged: {e}.{}",
-            undo_failed_merge(&merge_dir, before.as_deref()).unwrap_or_default()
-        )),
-    };
-    if let Some(tmp) = temp {
-        let removed = git(&dir, &["worktree", "remove", &tmp], WRITE_WAIT)
-            .map(|o| o.success())
-            .unwrap_or(false);
-        if !removed {
-            let warn = format!(
-                " The temporary worktree {tmp} couldn't be removed; delete it after closing anything using it."
-            );
-            result = match result {
-                Ok(()) => {
-                    return Ok(format!(
-                        "Merged {} into {target}. Nothing was pushed.{warn}",
-                        w.branch
-                    ));
-                }
-                Err(e) => Err(format!("{e}{warn}")),
-            };
+        // Only reset when git actually ran and may have been killed mid-flight (or in our temp worktree).
+        Err(e) => {
+            let allow_reset =
+                temp.is_some() || e.contains("timed out") || e.contains("failed to wait");
+            Err(format!(
+                "Not merged: {e}.{}",
+                undo_failed_merge(&merge_dir, before.as_deref(), allow_reset).unwrap_or_default()
+            ))
         }
+    };
+    if let Some(tmp) = temp
+        && let Some(warn) = cleanup_temp_worktree(&dir, &tmp)
+    {
+        result = match result {
+            Ok(()) => {
+                return Ok(format!(
+                    "Merged {} into {target}. Nothing was pushed.{warn}",
+                    w.branch
+                ));
+            }
+            Err(e) => Err(format!("{e}{warn}")),
+        };
     }
     result?;
     Ok(match t.folder {
@@ -1348,7 +1636,7 @@ pub fn remove(
         && !dirty.is_empty()
     {
         return Err(format!(
-            "Not removed: the worktree has {} uncommitted change{} ({}). The hub never deletes uncommitted work: ask the agent to commit it, or open the folder and deal with it.",
+            "Not removed: the worktree has {} uncommitted change{} ({}). The hub never deletes uncommitted tracked or untracked work (only git-ignored files are removed with the folder): ask the agent to commit it, or open the folder and deal with it.",
             dirty.len(),
             if dirty.len() == 1 { "" } else { "s" },
             dirty.iter().take(3).cloned().collect::<Vec<_>>().join(", ")
@@ -1403,6 +1691,11 @@ pub fn remove(
         r.branch_deleted = deleted;
         r.note = Some(note.clone());
     })?;
+    store
+        .size_cache
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(&same_path_key(&w.path));
     Ok(BranchFate {
         delete: deleted,
         reason: note,
@@ -1599,8 +1892,9 @@ pub fn create_chat_worktree(
 pub fn chat_worktree_status(
     chats: State<'_, ChatsState>,
     path: String,
+    include_size: Option<bool>,
 ) -> Result<WorktreeStatus, String> {
-    status(&chats.worktrees, &path)
+    status_with_size(&chats.worktrees, &path, include_size.unwrap_or(true))
 }
 
 #[tauri::command(async)]
@@ -1991,7 +2285,7 @@ mod tests {
             .output();
         assert_eq!(unfinished_operation(&repo), Some("merge"));
         let before = head(&repo);
-        assert!(undo_failed_merge(&repo, before.as_deref()).is_none());
+        assert!(undo_failed_merge(&repo, before.as_deref(), true).is_none());
         assert!(unfinished_operation(&repo).is_none());
         assert_eq!(std::fs::read_to_string(repo.join("a.txt")).unwrap(), "main");
     }
@@ -2003,8 +2297,151 @@ mod tests {
         // What a killed `git merge` can leave: merged changes in the folder, HEAD unmoved.
         std::fs::write(repo.join("a.txt"), "merged").unwrap();
         run(&repo, &["add", "a.txt"]);
-        assert!(undo_failed_merge(&repo, before.as_deref()).is_none());
+        assert!(undo_failed_merge(&repo, before.as_deref(), true).is_none());
         assert_eq!(std::fs::read_to_string(repo.join("a.txt")).unwrap(), "a");
+    }
+
+    #[test]
+    fn normal_failed_merge_keeps_staged_changes_intact() {
+        let (_t, repo, _store) = setup();
+        let before = head(&repo);
+        std::fs::write(repo.join("a.txt"), "staged work").unwrap();
+        run(&repo, &["add", "a.txt"]);
+        assert!(undo_failed_merge(&repo, before.as_deref(), false).is_none());
+        assert_eq!(
+            std::fs::read_to_string(repo.join("a.txt")).unwrap(),
+            "staged work"
+        );
+        let status = git(&repo, &["status", "--porcelain"], READ_WAIT).unwrap();
+        assert!(status.stdout.contains("M  a.txt"), "{}", status.stdout);
+    }
+
+    #[test]
+    fn merge_works_when_a_tag_shares_the_target_branch_name() {
+        let (_t, repo, store) = setup();
+        run(&repo, &["branch", "release"]);
+        let release_base = tip(&repo, "release").unwrap();
+        let w = create(&store, &s(&repo), "main", "tagged merge")
+            .unwrap()
+            .worktree;
+        commit_in(Path::new(&w.path), "feat.txt");
+        let feat_tip = tip(&repo, &w.branch).unwrap();
+        // A tag with the same name as `release` makes short ref names ambiguous (`heads/release`).
+        run(&repo, &["tag", "release", &feat_tip]);
+        let targets = merge_targets(&store, &w.path).unwrap();
+        let rel = targets.iter().find(|t| t.branch == "release").unwrap();
+        assert!(rel.folder.is_none() && rel.blocked.is_none());
+        assert!(!targets.iter().any(|t| t.branch == "heads/release"));
+        merge_to(&store, &w.path, "release").unwrap();
+        assert!(is_ancestor(&repo, &w.branch, "release"));
+        assert_ne!(tip(&repo, "release").unwrap(), release_base);
+
+        // Also works when the branch is checked out in the main repo folder.
+        run(&repo, &["switch", "-q", "release"]);
+        let w2 = create(&store, &s(&repo), "main", "tagged checked out")
+            .unwrap()
+            .worktree;
+        commit_in(Path::new(&w2.path), "feat2.txt");
+        let targets2 = merge_targets(&store, &w2.path).unwrap();
+        let rel2 = targets2.iter().find(|t| t.branch == "release").unwrap();
+        assert!(rel2.folder.is_some() && rel2.blocked.is_none());
+        merge_to(&store, &w2.path, "release").unwrap();
+        assert!(is_ancestor(&repo, &w2.branch, "release"));
+    }
+
+    #[test]
+    fn reconcile_keeps_record_when_parent_or_drive_is_unavailable() {
+        let (t, repo, store) = setup();
+        let ext = t.path().join("ext").join("wt");
+        set_folder(&store, Some(&s(&ext))).unwrap();
+        let w = create(&store, &s(&repo), "main", "unplugged")
+            .unwrap()
+            .worktree;
+        std::fs::remove_dir_all(t.path().join("ext")).unwrap();
+        store.reconcile_waiting();
+        let r = store.get(&w.path).unwrap();
+        assert!(!r.removed);
+        assert!(branch_exists(&repo, &w.branch));
+    }
+
+    #[test]
+    fn slug_avoids_reserved_windows_names() {
+        assert_eq!(slug("nul"), "chat-nul");
+        assert_eq!(slug("CON"), "chat-con");
+        assert_eq!(slug("com1"), "chat-com1");
+        assert_eq!(slug("lpt9"), "chat-lpt9");
+        assert_eq!(slug("con fix"), "con-fix");
+        let (_t, repo, store) = setup();
+        let r = create(&store, &s(&repo), "main", "nul").unwrap();
+        assert_eq!(r.worktree.branch, "hub/chat-nul");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn setup_command_ignores_executable_in_repo_root() {
+        let (_t, repo, store) = setup();
+        std::fs::write(repo.join("where.cmd"), "@echo HIJACKED & exit /b 99\r\n").unwrap();
+        commit_in(&repo, "where.cmd");
+        store.set_setup_command(&s(&repo), "where cmd").unwrap();
+        let r = create(&store, &s(&repo), "main", "safe setup").unwrap();
+        let outcome = r.setup.unwrap();
+        assert!(outcome.ok, "tail: {}", outcome.tail);
+        assert!(!outcome.tail.contains("HIJACKED"));
+    }
+
+    #[test]
+    fn status_caches_dir_size_and_skips_walk_when_not_requested() {
+        let (_t, repo, store) = setup();
+        let w = create(&store, &s(&repo), "main", "size cache")
+            .unwrap()
+            .worktree;
+        let first = status_with_size(&store, &w.path, false).unwrap();
+        assert_eq!(first.size_mb, None);
+        std::fs::write(
+            Path::new(&w.path).join("big1.bin"),
+            vec![0u8; 2 * 1024 * 1024],
+        )
+        .unwrap();
+        let measured = status_with_size(&store, &w.path, true).unwrap();
+        assert_eq!(measured.size_mb, Some(2));
+        std::fs::write(
+            Path::new(&w.path).join("big2.bin"),
+            vec![0u8; 2 * 1024 * 1024],
+        )
+        .unwrap();
+        let cached = status_with_size(&store, &w.path, true).unwrap();
+        assert_eq!(cached.size_mb, Some(2));
+        let cached_no_walk = status_with_size(&store, &w.path, false).unwrap();
+        assert_eq!(cached_no_walk.size_mb, Some(2));
+    }
+
+    #[test]
+    fn worktreeinclude_handles_ignored_and_unignored_matches_via_check_ignore() {
+        let (_t, repo, store) = setup();
+        std::fs::write(
+            repo.join(".gitignore"),
+            ".env.local\nsub/keep.cfg\nsub/with space.cfg\n",
+        )
+        .unwrap();
+        std::fs::write(
+            repo.join(".worktreeinclude"),
+            ".env.local\nsub/*.cfg\nplain.cfg\n",
+        )
+        .unwrap();
+        commit_in(&repo, "b.txt");
+        std::fs::write(repo.join(".env.local"), "K=1").unwrap();
+        std::fs::create_dir_all(repo.join("sub")).unwrap();
+        std::fs::write(repo.join("sub").join("keep.cfg"), "ok").unwrap();
+        std::fs::write(repo.join("sub").join("with space.cfg"), "ok").unwrap();
+        std::fs::write(repo.join("sub").join("other.cfg"), "no").unwrap();
+        std::fs::write(repo.join("plain.cfg"), "no").unwrap();
+        let r = create(&store, &s(&repo), "main", "include check").unwrap();
+        assert_eq!(r.copy_warning, None);
+        assert!(r.copied.contains(&".env.local".to_string()));
+        assert!(r.copied.contains(&"sub/keep.cfg".to_string()));
+        assert!(r.copied.contains(&"sub/with space.cfg".to_string()));
+        assert!(!Path::new(&r.worktree.path).join("sub/other.cfg").exists());
+        assert!(!Path::new(&r.worktree.path).join("plain.cfg").exists());
     }
 
     #[test]

@@ -20,6 +20,7 @@ import { createPortal } from "react-dom";
 import { Button } from "./Button";
 import { Icon, type IconName } from "./icons";
 import { ProviderMark, type Provider } from "./ProviderMark";
+import { SwitchTrack } from "./Switch";
 
 /** Props the trigger element must spread so the menu can open from it and stay in sync. */
 export type MenuTriggerProps = {
@@ -355,18 +356,7 @@ export function MenuSwitch({
         <span className="block truncate">{children}</span>
         {description && <span className="block text-[11px] text-text-muted">{description}</span>}
       </span>
-      <span
-        aria-hidden="true"
-        className={`relative h-[18px] w-8 shrink-0 rounded-full border transition-colors duration-[120ms] ${
-          checked ? "border-primary bg-primary" : "border-line-strong bg-surface-raised"
-        } ${disabled ? "opacity-50" : ""}`}
-      >
-        <span
-          className={`absolute top-[2px] left-[2px] size-3 rounded-full transition-transform duration-[120ms] ${
-            checked ? "translate-x-[14px] bg-on-primary" : "bg-text-muted"
-          }`}
-        />
-      </span>
+      <SwitchTrack checked={checked} disabled={disabled} />
     </button>
   );
 }

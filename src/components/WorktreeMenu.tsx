@@ -34,20 +34,43 @@ export function WorktreeMenu({
   const [targets, setTargets] = useState<MergeTarget[] | null>(null);
   const [target, setTarget] = useState("");
   const [fate, setFate] = useState<BranchFate | null>(null);
+  const [fateError, setFateError] = useState<string | null>(null);
   // Error toasts stay until dismissed: once a retry works, close the errors it resolved.
   const errorIds = useRef<number[]>([]);
   const path = worktree.path;
+  const pathRef = useRef(path);
+  pathRef.current = path;
+  // Sequence counters drop stale responses after switching chats or reopening a dialog.
+  const statusSeqRef = useRef(0);
+  const dialogSeqRef = useRef(0);
 
   const load = useCallback(
-    () =>
-      api
-        .chatWorktreeStatus(path)
-        .then(setStatus)
-        .catch(() => undefined),
+    (includeSize = false) => {
+      const asked = path;
+      const seq = ++statusSeqRef.current;
+      return api
+        .chatWorktreeStatus(asked, includeSize)
+        .then((next) => {
+          if (pathRef.current === asked && statusSeqRef.current === seq) setStatus(next);
+        })
+        .catch(() => undefined);
+    },
     [path],
   );
+  // Switching to another worktree resets all state so actions never read the previous chat's counts.
   useEffect(() => {
-    if (!worktree.removed) void load();
+    statusSeqRef.current += 1;
+    dialogSeqRef.current += 1;
+    setStatus(null);
+    setOpen(null);
+    setBusy(false);
+    setTargets(null);
+    setTarget("");
+    setFate(null);
+    setFateError(null);
+  }, [path]);
+  useEffect(() => {
+    if (!worktree.removed) void load(false);
   }, [load, refreshKey, worktree.removed]);
 
   const removed = worktree.removed;
@@ -90,48 +113,71 @@ export function WorktreeMenu({
     );
   }
 
-  const done = (message: string) => {
+  const closeDialog = () => {
+    dialogSeqRef.current += 1;
+    setOpen(null);
+  };
+  const done = (asked: string, message: string) => {
     errorIds.current.forEach((id) => toast.dismiss(id));
     errorIds.current = [];
     toast.show({ tone: "success", message });
-    setOpen(null);
-    void load();
+    if (pathRef.current === asked) {
+      closeDialog();
+      void load(false);
+    }
     void refreshWorktrees();
   };
   const run = (p: Promise<string>) => {
+    const asked = path;
     setBusy(true);
-    p.then(done)
+    p.then((message) => done(asked, message))
       .catch((e) => errorIds.current.push(toast.show({ tone: "danger", message: reason(e) })))
-      .finally(() => setBusy(false));
+      .finally(() => {
+        if (pathRef.current === asked) setBusy(false);
+      });
   };
 
   const openMerge = () => {
+    const asked = path;
+    const seq = ++dialogSeqRef.current;
     setTargets(null);
     setOpen("merge");
     api
-      .chatWorktreeMergeTargets(path)
+      .chatWorktreeMergeTargets(asked)
       .then((t) => {
+        if (pathRef.current !== asked || dialogSeqRef.current !== seq) return;
         setTargets(t);
         // Only the start branch is picked for the owner; never another branch by surprise.
         const start = t.find((x) => x.branch === worktree.base && !x.blocked);
         setTarget(start?.branch ?? "");
       })
       .catch((e) => {
+        if (pathRef.current !== asked || dialogSeqRef.current !== seq) return;
         setOpen(null);
         toast.show({ tone: "danger", message: reason(e) });
       });
   };
   const openRemove = () => {
+    const asked = path;
+    const seq = ++dialogSeqRef.current;
     setFate(null);
+    setFateError(null);
     setOpen("remove");
     api
-      .chatWorktreeBranchFate(path)
-      .then(setFate)
-      .catch((e) => setFate({ delete: false, reason: reason(e) }));
+      .chatWorktreeBranchFate(asked)
+      .then((f) => {
+        if (pathRef.current !== asked || dialogSeqRef.current !== seq) return;
+        setFate(f);
+      })
+      .catch((e) => {
+        if (pathRef.current !== asked || dialogSeqRef.current !== seq) return;
+        setFateError(reason(e));
+      });
   };
   const picked = targets?.find((t) => t.branch === target) ?? null;
   const ahead = status?.ahead ?? 0;
   const baseGone = status ? !status.baseExists : false;
+  const unavailable = !removed && status !== null && !status.exists;
   const pr = status?.worktree.pr ?? worktree.pr;
 
   return (
@@ -140,7 +186,7 @@ export function WorktreeMenu({
         label="Worktree"
         placement="top-start"
         width={340}
-        onOpen={() => void load()}
+        onOpen={() => void load(true)}
         trigger={(trigger) => button({ ...trigger, tooltip: label })}
       >
         {removed ? (
@@ -152,25 +198,38 @@ export function WorktreeMenu({
               <span className="font-mono">{worktree.base}</span>
               {pr ? ` · PR #${pr}` : ""}
               {status &&
-                ` · ${baseGone ? `${worktree.base} no longer exists · ` : ""}${ahead ? plural(ahead, "commit") + " ahead" : "no commits yet"}${dirty ? ` · ${plural(dirty, "uncommitted change")}` : ""} · ${status.sizePartial ? "over " : ""}${status.sizeMb} MB`}
+                !unavailable &&
+                ` · ${baseGone ? `${worktree.base} no longer exists · ` : ""}${ahead ? plural(ahead, "commit") + " ahead" : "no commits yet"}${dirty ? ` · ${plural(dirty, "uncommitted change")}` : ""}${status.sizeMb !== null ? ` · ${status.sizePartial ? "over " : ""}${status.sizeMb} MB` : ""}`}
             </MenuNote>
+            {unavailable && (
+              <MenuNote>This worktree's folder isn't available right now (the drive may be unplugged).</MenuNote>
+            )}
             <MenuNote>
               <span className="font-mono break-all">{path}</span>
             </MenuNote>
             <MenuSeparator />
             <MenuItem
               icon="send"
-              disabled={!status || baseGone || (pr ? unsent === 0 : ahead === 0)}
+              disabled={!status || unavailable || baseGone || (pr ? unsent === 0 : ahead === 0)}
               description={baseGone ? `${worktree.base} no longer exists` : `Into ${worktree.base}`}
-              onSelect={() => setOpen("pr")}
+              onSelect={() => {
+                dialogSeqRef.current += 1;
+                setOpen("pr");
+              }}
             >
               {pr ? `Push to PR #${pr}…` : "Create PR…"}
             </MenuItem>
-            <MenuItem icon="merge" disabled={!status} description="Into a local branch" onSelect={openMerge}>
+            <MenuItem
+              icon="merge"
+              disabled={!status || unavailable}
+              description="Into a local branch"
+              onSelect={openMerge}
+            >
               Merge to…
             </MenuItem>
             <MenuItem
               icon="folder"
+              disabled={unavailable}
               onSelect={() =>
                 void artifactApi
                   .openExternal(path, null)
@@ -179,7 +238,7 @@ export function WorktreeMenu({
             >
               Open folder
             </MenuItem>
-            <MenuItem icon="trash" onSelect={openRemove}>
+            <MenuItem icon="trash" disabled={unavailable} onSelect={openRemove}>
               Remove worktree…
             </MenuItem>
           </>
@@ -188,7 +247,7 @@ export function WorktreeMenu({
 
       <Dialog
         open={open === "pr"}
-        onClose={() => setOpen(null)}
+        onClose={closeDialog}
         closeDisabled={busy}
         title={pr ? `Push to PR #${pr}?` : `Create a PR from ${worktree.branch}?`}
         description={
@@ -198,7 +257,7 @@ export function WorktreeMenu({
         }
         footer={
           <>
-            <Button variant="ghost" onClick={() => setOpen(null)} disabled={busy}>
+            <Button variant="ghost" onClick={closeDialog} disabled={busy}>
               Cancel
             </Button>
             <Button
@@ -230,13 +289,13 @@ export function WorktreeMenu({
 
       <Dialog
         open={open === "merge"}
-        onClose={() => setOpen(null)}
+        onClose={closeDialog}
         closeDisabled={busy}
         title={`Merge ${worktree.branch} into…`}
         description="For local work: the merge stays on this PC and nothing is pushed."
         footer={
           <>
-            <Button variant="ghost" onClick={() => setOpen(null)} disabled={busy}>
+            <Button variant="ghost" onClick={closeDialog} disabled={busy}>
               Cancel
             </Button>
             <Button
@@ -288,19 +347,19 @@ export function WorktreeMenu({
 
       <Dialog
         open={open === "remove"}
-        onClose={() => setOpen(null)}
+        onClose={closeDialog}
         closeDisabled={busy}
         title="Remove this worktree?"
-        description={`Deletes the folder${status ? ` and frees ${status.sizeMb} MB` : ""}, including ignored files such as node_modules and copied .env files. Refused if it has uncommitted changes; the hub never forces it. Close programs using the folder first. This chat becomes read-only.`}
+        description={`Deletes the folder${status?.sizeMb != null ? ` and frees ${status.sizePartial ? "over " : ""}${status.sizeMb} MB` : ""}, including git-ignored files such as node_modules and .env files (even if edited here). Refused if it has uncommitted tracked or untracked changes; the hub never forces it. Close programs using the folder first. This chat becomes read-only.`}
         footer={
           <>
-            <Button variant="ghost" onClick={() => setOpen(null)} disabled={busy}>
+            <Button variant="ghost" onClick={closeDialog} disabled={busy}>
               Cancel
             </Button>
             <Button
               variant="danger"
               busy={busy}
-              disabled={!fate || dirty > 0}
+              disabled={!status || !status.exists || !fate || !!fateError || dirty > 0}
               onClick={() => run(api.removeChatWorktree(path).then((f) => `Worktree removed. ${f.reason}`))}
             >
               Remove worktree
@@ -314,13 +373,19 @@ export function WorktreeMenu({
             open the folder and deal with them.
           </p>
         )}
-        <p className="text-[13px] text-text-secondary">
-          {fate === null
-            ? "Checking whether the branch is fully merged…"
-            : fate.delete
-              ? `The branch ${worktree.branch} will be deleted because ${fate.reason}.`
-              : `The branch ${worktree.branch} will be kept because ${fate.reason}. Its commits stay safe on it.`}
-        </p>
+        {fateError ? (
+          <p className="text-[13px] text-danger" role="alert">
+            Couldn't check whether the branch is merged: {fateError} Close this dialog and try again.
+          </p>
+        ) : (
+          <p className="text-[13px] text-text-secondary">
+            {fate === null
+              ? "Checking whether the branch is fully merged…"
+              : fate.delete
+                ? `The branch ${worktree.branch} will be deleted because ${fate.reason}.`
+                : `The branch ${worktree.branch} will be kept because ${fate.reason}. Its commits stay safe on it.`}
+          </p>
+        )}
       </Dialog>
     </>
   );
