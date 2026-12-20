@@ -135,10 +135,18 @@ export interface SubagentSettings {
   maxRunning: number;
   /** Token budget per chat, 10 000 to 5 000 000. */
   budgetTokens: number;
+  /** Apply a finished worktree writer's changes to the chat's folder by itself (default on). */
+  autoMerge: boolean;
   models: Record<string, SubagentAccess>;
 }
 
-export const DEFAULT_SUBAGENTS: SubagentSettings = { enabled: false, maxRunning: 3, budgetTokens: 400_000, models: {} };
+export const DEFAULT_SUBAGENTS: SubagentSettings = {
+  enabled: false,
+  maxRunning: 3,
+  budgetTokens: 400_000,
+  autoMerge: true,
+  models: {},
+};
 
 /** One model a chat's agent could start as a subagent (T-130), from `list_subagent_models`. */
 export interface SubagentModel {

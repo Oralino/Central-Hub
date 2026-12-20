@@ -969,6 +969,9 @@ pub struct SubagentSettings {
     pub max_running: u8,
     /// Tokens all of one chat's subagents may use together.
     pub budget_tokens: u64,
+    /// Apply a finished worktree writer's changes to the chat's folder by itself (owner,
+    /// 2026-12-20); off, the card's "Merge into chat" button does it.
+    pub auto_merge: bool,
     pub models: std::collections::BTreeMap<String, SubagentAccess>,
 }
 
@@ -978,6 +981,7 @@ impl Default for SubagentSettings {
             enabled: false,
             max_running: 3,
             budget_tokens: 400_000,
+            auto_merge: true,
             models: Default::default(),
         }
     }

@@ -19,6 +19,8 @@ struct Harness {
     runs: Senders,
     emitted: Arc<Mutex<Vec<(String, Value)>>>,
     settings: Arc<Mutex<SubagentSettings>>,
+    /// Merges the fake merge refuses before it works again.
+    fail_merges: Arc<std::sync::atomic::AtomicUsize>,
     _dir: tempfile::TempDir,
 }
 
@@ -51,7 +53,13 @@ fn harness() -> Harness {
     let launches: Arc<Mutex<Vec<(String, PathBuf, bool)>>> = Default::default();
     let worktrees: Arc<Mutex<Vec<String>>> = Default::default();
     let merges: Arc<Mutex<Vec<(String, PathBuf, String)>>> = Default::default();
-    let (l, w, mg) = (launches.clone(), worktrees.clone(), merges.clone());
+    let fail_merges: Arc<std::sync::atomic::AtomicUsize> = Default::default();
+    let (l, w, mg, fm) = (
+        launches.clone(),
+        worktrees.clone(),
+        merges.clone(),
+        fail_merges.clone(),
+    );
     let subs = Subagents::with(
         dir.path().to_path_buf(),
         Box::new(move || s.lock().unwrap().clone()),
@@ -108,6 +116,10 @@ fn harness() -> Harness {
             ))
         }),
         Box::new(move |path, folder, start| {
+            if fm.load(std::sync::atomic::Ordering::SeqCst) > 0 {
+                fm.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+                return Err("the patch doesn't apply".into());
+            }
             mg.lock()
                 .unwrap()
                 .push((path.to_string(), folder.to_path_buf(), start.to_string()));
@@ -123,6 +135,7 @@ fn harness() -> Harness {
         merges,
         emitted,
         settings,
+        fail_merges,
         _dir: dir,
     }
 }
@@ -535,6 +548,7 @@ fn writers_need_write_access_and_a_chat_that_may_edit() {
 #[test]
 fn a_second_writer_gets_its_own_worktree_and_the_owner_merges_it() {
     let h = harness();
+    h.settings.lock().unwrap().auto_merge = false;
     h.parent("run-1", "t1");
     let first = writer(&h, "t1", "claude:sonnet").unwrap();
     assert!(first.contains("editing in this chat's folder"), "{first}");
@@ -612,4 +626,244 @@ fn session_labels_keep_the_newest() {
     assert!(!labels.contains_key("t130-label-0"), "the oldest went");
     assert!(labels.contains_key(&format!("t130-label-{}", MAX_SESSION_LABELS + 4)));
     assert!(labels.len() <= MAX_SESSION_LABELS);
+}
+
+#[test]
+fn auto_merge_waits_for_the_chat_folder_writer_then_merges_once() {
+    let h = harness();
+    h.parent("run-1", "t1");
+    writer(&h, "t1", "claude:sonnet").unwrap();
+    let id = Harness::id_of(&writer(&h, "t1", "agy:gemini").unwrap());
+    h.finish("agy:gemini", done("Fixed it"));
+    h.wait("t1", &id, 5);
+    let hub = |h: &Harness| {
+        h.subs.state().subs[&id]
+            .info
+            .hub
+            .as_deref()
+            .cloned()
+            .unwrap()
+    };
+    // The first writer still edits the chat's folder: nothing is applied yet.
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(hub(&h).merge, "ready");
+    assert!(h.merges.lock().unwrap().is_empty());
+    h.finish("claude:sonnet", done("ok"));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while hub(&h).merge != "merged" && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(hub(&h).merge, "merged");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while hub(&h).merge_note.is_none() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(hub(&h).merge_note.as_deref(), Some("Merged automatically."));
+    assert_eq!(h.merges.lock().unwrap().len(), 1, "merged once");
+}
+
+#[test]
+fn a_failed_auto_merge_says_so_and_a_later_manual_merge_clears_it() {
+    let h = harness();
+    h.parent("run-1", "t1");
+    writer(&h, "t1", "claude:sonnet").unwrap();
+    let id = Harness::id_of(&writer(&h, "t1", "agy:gemini").unwrap());
+    h.fail_merges.store(1, std::sync::atomic::Ordering::SeqCst);
+    h.finish("agy:gemini", done("Fixed it"));
+    h.finish("claude:sonnet", done("ok"));
+    let hub = |h: &Harness| {
+        h.subs.state().subs[&id]
+            .info
+            .hub
+            .as_deref()
+            .cloned()
+            .unwrap()
+    };
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !hub(&h).merge_failed && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let failed = hub(&h);
+    assert!(failed.merge_failed);
+    assert_eq!(failed.merge, "ready", "the button stays");
+    assert!(
+        failed
+            .merge_note
+            .unwrap()
+            .starts_with("Not merged automatically")
+    );
+    // The owner merges by hand: the old failure note goes.
+    assert_eq!(h.subs.merge_into_chat(&id).unwrap(), "merged");
+    let after = hub(&h);
+    assert_eq!(after.merge, "merged");
+    assert!(after.merge_note.is_none() && !after.merge_failed);
+}
+
+#[test]
+fn auto_merge_applies_two_waiting_writers_one_after_the_other() {
+    let h = harness();
+    h.parent("run-1", "t1");
+    writer(&h, "t1", "claude:sonnet").unwrap();
+    let a = Harness::id_of(&writer(&h, "t1", "agy:gemini").unwrap());
+    let b = Harness::id_of(&writer(&h, "t1", "local:ollama:a").unwrap());
+    h.finish("agy:gemini", done("A"));
+    h.finish("local:ollama:a", done("B"));
+    h.wait("t1", &a, 5);
+    h.wait("t1", &b, 5);
+    assert!(
+        h.merges.lock().unwrap().is_empty(),
+        "the folder is still busy"
+    );
+    h.finish("claude:sonnet", done("ok"));
+    let merged = |id: &str| {
+        h.subs.state().subs[id]
+            .info
+            .hub
+            .as_deref()
+            .is_some_and(|x| x.merge == "merged")
+    };
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !(merged(&a) && merged(&b)) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(merged(&a) && merged(&b));
+    assert_eq!(h.merges.lock().unwrap().len(), 2, "each merged once");
+}
+
+#[test]
+fn writers_in_another_chat_on_the_same_folder_get_a_worktree_and_wait() {
+    let h = harness();
+    h.parent("run-1", "t1");
+    h.parent("run-2", "t2");
+    writer(&h, "t1", "claude:sonnet").unwrap();
+    // Different parent token, same chat folder: must still get its own worktree and wait.
+    let second = writer(&h, "t2", "agy:gemini").unwrap();
+    assert!(second.contains("in its own worktree"), "{second}");
+    let id = Harness::id_of(&second);
+    h.finish("agy:gemini", done("Done"));
+    h.wait("t2", &id, 5);
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(
+        h.merges.lock().unwrap().is_empty(),
+        "must not merge while another chat's writer is editing the same folder"
+    );
+    h.finish("claude:sonnet", done("ok"));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while h.subs.state().subs[&id]
+        .info
+        .hub
+        .as_deref()
+        .is_none_or(|x| x.merge != "merged")
+        && Instant::now() < deadline
+    {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(
+        h.subs.state().subs[&id].info.hub.as_deref().unwrap().merge,
+        "merged"
+    );
+}
+
+#[test]
+fn evict_ended_keeps_unmerged_writers_and_saved_log_records_auto_merge() {
+    let h = harness();
+    h.settings.lock().unwrap().auto_merge = false;
+    h.parent("run-1", "t1");
+    writer(&h, "t1", "claude:sonnet").unwrap();
+    let ready_id = Harness::id_of(&writer(&h, "t1", "agy:gemini").unwrap());
+    h.finish("agy:gemini", done("Ready"));
+    h.wait("t1", &ready_id, 5);
+    h.finish("claude:sonnet", done("First done"));
+    // Fill past MAX_ENDED_IN_MEMORY with read-only reviewers.
+    for i in 0..(MAX_ENDED_IN_MEMORY + 5) {
+        let out = h
+            .subs
+            .call(
+                "t1",
+                "hub_start_subagent",
+                &json!({ "model": "claude:sonnet", "role": "reviewer", "task": format!("r{i}") }),
+            )
+            .unwrap();
+        let rid = Harness::id_of(&out);
+        h.finish("claude:sonnet", done("ok"));
+        h.wait("t1", &rid, 5);
+    }
+    assert!(
+        h.subs.state().subs.contains_key(&ready_id),
+        "ready worktree writer must not be evicted before it merges"
+    );
+    // Turning auto-merge back on and finishing one more subagent merges it and updates the saved log.
+    h.settings.lock().unwrap().auto_merge = true;
+    let out = h
+        .subs
+        .call(
+            "t1",
+            "hub_start_subagent",
+            &json!({ "model": "claude:sonnet", "role": "reviewer", "task": "trigger" }),
+        )
+        .unwrap();
+    let tid = Harness::id_of(&out);
+    h.finish("claude:sonnet", done("ok"));
+    h.wait("t1", &tid, 5);
+    let path = h._dir.path().join(format!("{ready_id}.json"));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut persisted_merged = false;
+    while Instant::now() < deadline {
+        if let Ok(bytes) = std::fs::read(&path)
+            && let Ok(v) = serde_json::from_slice::<Value>(&bytes)
+            && let Some(log) = saved_log(v)
+            && log.subagent.hub.as_deref().is_some_and(|x| {
+                x.merge == "merged" && x.merge_note.as_deref() == Some("Merged automatically.")
+            })
+        {
+            persisted_merged = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    assert!(
+        persisted_merged,
+        "saved log should record merged state and mergeNote"
+    );
+}
+
+#[test]
+fn stopping_a_queued_chat_writer_triggers_auto_merge() {
+    let h = harness();
+    h.parent("run-1", "t1");
+    // A GPU reviewer holds the single GPU slot; a GPU writer takes the chat folder and queues.
+    h.subs
+        .call(
+            "t1",
+            "hub_start_subagent",
+            &json!({ "model": "local:ollama:a", "role": "reviewer", "task": "hold gpu" }),
+        )
+        .unwrap();
+    let queued_w = Harness::id_of(&writer(&h, "t1", "local:ollama:b").unwrap());
+    assert!(!h.subs.state().subs[&queued_w].launched, "waiting on GPU");
+    // A non-GPU writer gets a worktree because queued_w owns the chat folder, and finishes first.
+    let wt = Harness::id_of(&writer(&h, "t1", "agy:gemini").unwrap());
+    h.finish("agy:gemini", done("WT done"));
+    h.wait("t1", &wt, 5);
+    std::thread::sleep(Duration::from_millis(80));
+    assert!(
+        h.merges.lock().unwrap().is_empty(),
+        "still waiting on queued chat-folder writer"
+    );
+    // Cancelling the queued writer ends it in stop() synchronously and must trigger auto_merge.
+    assert!(h.subs.cancel_by_owner(&queued_w));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while h.subs.state().subs[&wt]
+        .info
+        .hub
+        .as_deref()
+        .is_none_or(|x| x.merge != "merged")
+        && Instant::now() < deadline
+    {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(
+        h.subs.state().subs[&wt].info.hub.as_deref().unwrap().merge,
+        "merged"
+    );
 }

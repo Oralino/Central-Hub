@@ -203,6 +203,21 @@ export function SubagentsSettings({
           </div>
           <span className="shrink-0 text-[11px] text-text-muted">Fixed</span>
         </div>
+
+        <div className="flex items-center justify-between gap-4 p-3.5">
+          <div className="min-w-0 flex-1">
+            <div className="text-[13px] text-text">Merge parallel writers automatically</div>
+            <div className="text-[11px] text-text-muted">
+              When a writer that worked in its own worktree finishes, its changes go into the chat's folder as
+              uncommitted changes once no other writer is editing there. Off: use "Merge into chat" on its card.
+            </div>
+          </div>
+          <Toggle
+            checked={value.autoMerge}
+            aria-label="Merge parallel writers automatically"
+            onChange={(autoMerge) => onChange({ ...value, autoMerge })}
+          />
+        </div>
       </div>
     </section>
   );

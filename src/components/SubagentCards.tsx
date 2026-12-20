@@ -2,7 +2,7 @@
 // subagent with its model, state and brief, and Open for its tab; a finished writer that worked in its
 // own worktree also gets "Merge into chat" (the owner's action only). Drawn under the reply by ChatView;
 // they come from the live run, so a reloaded transcript shows only the plain tool step.
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { ChatRef, Subagent } from "../chats/api";
 import { api } from "../chats/client";
 import { chatKey } from "../chats/api";
@@ -64,8 +64,22 @@ function MergeLine({ sub }: { sub: Subagent }) {
   const hub = sub.hub;
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ text: string; failed: boolean } | null>(null);
+  // Clear a local click result once the core reports a newer merge note, or once a merge succeeds
+  // after an earlier failed click (e.g. clicking while the folder was busy, then auto-merge lands).
+  useEffect(() => {
+    setNote((prev) => {
+      if (!prev) return null;
+      if (hub?.mergeNote) return null;
+      if (hub?.merge === "merged" && prev.failed) return null;
+      return prev;
+    });
+  }, [hub?.merge, hub?.mergeNote]);
   if (!hub) return null;
   const merged = hub.merge === "merged";
+  const failed = note ? note.failed : !!hub.mergeFailed;
+  const text = note?.text ?? hub.mergeNote ?? "";
+  const statusText = !failed ? text : "";
+  const alertText = failed ? text : "";
   const merge = () => {
     setBusy(true);
     setNote(null);
@@ -98,9 +112,12 @@ function MergeLine({ sub }: { sub: Subagent }) {
           )
         )}
       </div>
-      {/* Kept mounted, so the result is announced when it arrives; a failure is an alert. */}
-      <p role={note?.failed ? "alert" : "status"} className={note?.failed ? "text-danger" : "text-text-muted"}>
-        {note?.text ?? ""}
+      {/* Kept mounted with stable roles so screen readers announce updates; sr-only when empty avoids extra gap. */}
+      <p role="status" className={statusText ? "text-text-muted" : "sr-only"}>
+        {statusText}
+      </p>
+      <p role="alert" className={alertText ? "text-danger" : "sr-only"}>
+        {alertText}
       </p>
     </div>
   );

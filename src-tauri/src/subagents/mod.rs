@@ -108,6 +108,49 @@ struct Inner {
     worktree: WorktreeFn,
     merge: MergeFn,
     discard: DiscardFn,
+    /// Held by the one auto-merge pass at a time, so automatic merges never overlap.
+    auto_lock: Mutex<()>,
+    /// Serializes background log saves and tracks the highest saved `seq` per subagent id so
+    /// a later merge update never races with or loses to `finish_locked`'s write.
+    save_lock: Mutex<HashMap<String, u64>>,
+}
+
+/// Why a merge into the chat's folder must wait (auto-merge retries on these).
+const BUSY_WRITER: &str =
+    "Another writer is still editing the chat's folder. Merge once it has finished.";
+const BUSY_MERGE: &str =
+    "Another merge into the chat's folder is running. Merge once it has finished.";
+const ALREADY_MERGED: &str = "Its changes were already merged.";
+const ALREADY_MERGING: &str = "A merge of these changes is already running.";
+
+/// Normalizes a folder path so writers and merges from different chats or replies on the same
+/// working tree still see each other (case- and separator-insensitive on Windows).
+fn folder_key(p: &Path) -> String {
+    let s = p.to_string_lossy().replace('\\', "/");
+    let trimmed = s.trim_end_matches('/');
+    if cfg!(windows) {
+        trimmed.to_ascii_lowercase()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+/// Whether `folder` currently has a writer editing it, or another writer (not `except`) being
+/// merged into it. Used by `start`, `merge_once` and `auto_merge`.
+fn folder_busy(st: &State, folder: &Path, except: &str) -> Option<&'static str> {
+    let key = folder_key(folder);
+    for (id, s) in &st.subs {
+        if folder_key(&s.chat_folder) != key {
+            continue;
+        }
+        if s.write && s.worktree_start.is_none() && !s.ended {
+            return Some(BUSY_WRITER);
+        }
+        if id != except && s.info.hub.as_deref().is_some_and(|h| h.merge == "merging") {
+            return Some(BUSY_MERGE);
+        }
+    }
+    None
 }
 
 #[derive(Default)]
@@ -159,6 +202,8 @@ struct Sub {
     chat_folder: PathBuf,
     /// For a writer in its own worktree: the worktree's start commit.
     worktree_start: Option<String>,
+    /// Auto-merge has already tried this writer.
+    auto_tried: bool,
 }
 
 impl Subagents {
@@ -238,6 +283,8 @@ impl Subagents {
                 worktree,
                 merge,
                 discard,
+                auto_lock: Mutex::new(()),
+                save_lock: Mutex::new(HashMap::new()),
             }),
         }
     }
@@ -480,15 +527,10 @@ impl Subagents {
             "hub-{}",
             &crate::orchestrator::hub_mcp::generate_hex_token()?[..12]
         );
-        // The first writer works in the chat's folder; one started while another writer there is
-        // still running gets its own worktree (made off the lock: it can take a while).
-        let chat_writer_busy = |st: &State| {
-            st.subs.values().any(|s| {
-                s.parent_token == token && s.write && s.worktree_start.is_none() && !s.ended
-            })
-        };
-        // The parent's own limits first, so no worktree is made for a start that would fail.
-        {
+        // The first writer works in the chat's folder; one started while another writer or merge
+        // is touching that folder gets its own worktree (made off the lock: it can take a while).
+        // Check the parent's own limits first, so no worktree is made for a start that would fail.
+        let (chat_folder, need_worktree) = {
             let st = self.state();
             let p = st
                 .parents
@@ -502,16 +544,14 @@ impl Subagents {
                     "This reply has already started {MAX_SUBS_PER_PARENT} subagents, the most one reply may."
                 ));
             }
-        }
+            (
+                p.cwd.clone(),
+                write && folder_busy(&st, &p.cwd, "").is_some(),
+            )
+        };
         let mut worktree: Option<(PathBuf, String, String)> = None;
-        if write && chat_writer_busy(&self.state()) {
-            let folder = self
-                .state()
-                .parents
-                .get(token)
-                .map(|p| p.cwd.clone())
-                .ok_or("This chat's reply has ended.")?;
-            worktree = Some((self.inner.worktree)(&folder, &title).map_err(|e| {
+        if need_worktree {
+            worktree = Some((self.inner.worktree)(&chat_folder, &title).map_err(|e| {
                 format!("Another writer is already working in this chat's folder, and a separate worktree couldn't be made: {e} Wait for that writer to finish, then start this one.")
             })?);
         }
@@ -522,36 +562,22 @@ impl Subagents {
             }
             Err(e)
         };
-        let checked: Result<(), String> = {
-            let st = self.state();
-            match st.parents.get(token) {
-                None => Err("This chat's reply has ended.".into()),
-                Some(p) if p.tokens >= settings.budget_tokens => {
-                    Err("This chat's subagent token budget is used up.".into())
-                }
-                Some(p) if p.started >= MAX_SUBS_PER_PARENT => Err(format!(
-                    "This reply has already started {MAX_SUBS_PER_PARENT} subagents, the most one reply may."
-                )),
-                Some(_) => Ok(()),
-            }
-        };
-        if let Err(e) = checked {
-            return fail(e);
-        }
         let queued_behind = {
             let mut st = self.state();
-            if write && worktree.is_none() && chat_writer_busy(&st) {
-                return Err("Another writer just started in this chat's folder. Start this writer again: it will get its own worktree.".into());
+            if write && worktree.is_none() && folder_busy(&st, &chat_folder, "").is_some() {
+                return fail("Another writer just started in this chat's folder. Start this writer again: it will get its own worktree.".into());
             }
-            let parent = st
-                .parents
-                .get_mut(token)
-                .ok_or("This chat's reply has ended.")?;
+            let Some(parent) = st.parents.get_mut(token) else {
+                drop(st);
+                return fail("This chat's reply has ended.".into());
+            };
             if parent.tokens >= settings.budget_tokens {
-                return Err("This chat's subagent token budget is used up.".into());
+                drop(st);
+                return fail("This chat's subagent token budget is used up.".into());
             }
             if parent.started >= MAX_SUBS_PER_PARENT {
-                return Err(format!(
+                drop(st);
+                return fail(format!(
                     "This reply has already started {MAX_SUBS_PER_PARENT} subagents, the most one reply may."
                 ));
             }
@@ -589,6 +615,8 @@ impl Subagents {
                     brief: task.to_string(),
                     branch,
                     merge: "none".into(),
+                    merge_note: None,
+                    merge_failed: false,
                 })),
             };
             let prompt = brief(role, task);
@@ -616,6 +644,7 @@ impl Subagents {
                     write,
                     chat_folder,
                     worktree_start,
+                    auto_tried: false,
                 },
             );
             st.queue.push_back(id.clone());
@@ -708,28 +737,34 @@ impl Subagents {
     /// Stops a subagent: a queued one ends at once, a running one is cancelled and ends when
     /// its process tree has gone.
     fn stop(&self, id: &str, why: &str) {
-        let mut st = self.state();
-        let queued = st.queue.iter().position(|q| q == id);
-        let Some(s) = st.subs.get_mut(id) else {
-            return;
+        let ended_here = {
+            let mut st = self.state();
+            let queued = st.queue.iter().position(|q| q == id);
+            let Some(s) = st.subs.get_mut(id) else {
+                return;
+            };
+            // One that has already answered keeps its answer; its process ends by itself.
+            if s.ended || s.answer.is_some() {
+                return;
+            }
+            s.stop_reason.get_or_insert_with(|| why.to_string());
+            if let Some(cancel) = &s.cancel {
+                cancel();
+                return;
+            }
+            if s.launched {
+                // Still starting: `run` cancels it as soon as it has its process.
+                return;
+            }
+            if let Some(i) = queued {
+                st.queue.remove(i);
+            }
+            self.finish_locked(&mut st, id);
+            true
         };
-        // One that has already answered keeps its answer; its process ends by itself.
-        if s.ended || s.answer.is_some() {
-            return;
+        if ended_here {
+            self.auto_merge();
         }
-        s.stop_reason.get_or_insert_with(|| why.to_string());
-        if let Some(cancel) = &s.cancel {
-            cancel();
-            return;
-        }
-        if s.launched {
-            // Still starting: `run` cancels it as soon as it has its process.
-            return;
-        }
-        if let Some(i) = queued {
-            st.queue.remove(i);
-        }
-        self.finish_locked(&mut st, id);
     }
 
     /// Starts queued subagents while their chat has a free slot and, for GPU models, no other
@@ -796,6 +831,7 @@ impl Subagents {
                 self.finish_locked(&mut st, id);
                 drop(st);
                 self.pump();
+                self.auto_merge();
                 return;
             }
         };
@@ -823,6 +859,7 @@ impl Subagents {
                         self.0.finish_locked(&mut st, &self.1);
                     }
                     self.0.pump();
+                    self.0.auto_merge();
                 }
             }
             let _end = End(this.clone(), id.clone());
@@ -958,20 +995,38 @@ impl Subagents {
                 "It ended without an answer.".into()
             });
         }
+        // Its text is in the answer and the log now; the prompt is no longer needed.
+        s.text = String::new();
+        s.prompt = String::new();
+        self.upsert(st, id);
+        self.save_log_async(st, id);
+        self.inner.changed.notify_all();
+        evict_ended(st);
+    }
+
+    /// Writes a subagent's current log off the state lock, serialized by `save_lock` and ordered
+    /// by `seq` so merge-state updates never race with or lose to `finish_locked`'s write.
+    fn save_log_async(&self, st: &State, id: &str) {
+        let Some(s) = st.subs.get(id) else { return };
         let log = SubagentLog {
             subagent: s.info.clone(),
             events: events_json(&s.events),
             seq: s.seq,
         };
-        // Its text is in the answer and the log now; the prompt is no longer needed.
-        s.text = String::new();
-        s.prompt = String::new();
-        // Written off the lock, so a slow disk never holds up other subagents or tool calls.
-        let (dir, sid) = (self.inner.dir.clone(), id.to_string());
-        std::thread::spawn(move || save_log(&dir, &sid, &log));
-        self.upsert(st, id);
-        self.inner.changed.notify_all();
-        evict_ended(st);
+        let this = self.clone();
+        let sid = id.to_string();
+        std::thread::spawn(move || {
+            let mut saved = this
+                .inner
+                .save_lock
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if saved.get(&sid).is_some_and(|&prev| log.seq < prev) {
+                return;
+            }
+            save_log(&this.inner.dir, &sid, &log);
+            saved.insert(sid, log.seq);
+        });
     }
 
     /// Sends the subagent's row to its parent chat (the Subagents row and the card), and to its
@@ -1017,9 +1072,107 @@ impl Subagents {
         saved_log(v).ok_or_else(|| "This subagent's log can't be read.".to_string())
     }
 
-    /// Merges a finished worktree writer's changes into its chat's folder, once (owner only:
-    /// `merge_subagent`; the agents' tools can't reach it).
+    /// With Settings › Subagents' auto-merge on, merges each finished worktree writer once its
+    /// chat's folder is free (called when a subagent ends and after a manual merge). One pass runs
+    /// at a time and merges one by one; each writer is tried once, and one that doesn't apply keeps
+    /// its "Merge into chat" button and says why on its card.
+    fn auto_merge(&self) {
+        if !(self.inner.settings)().auto_merge {
+            return;
+        }
+        {
+            let st = self.state();
+            let any_ready = st.subs.iter().any(|(id, s)| {
+                !s.auto_tried
+                    && s.info.hub.as_deref().is_some_and(|h| h.merge == "ready")
+                    && folder_busy(&st, &s.chat_folder, id).is_none()
+            });
+            if !any_ready {
+                return;
+            }
+        }
+        let this = self.clone();
+        std::thread::spawn(move || {
+            let _pass = this
+                .inner
+                .auto_lock
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            loop {
+                if !(this.inner.settings)().auto_merge {
+                    break;
+                }
+                let next = {
+                    let mut st = this.state();
+                    let id = st
+                        .subs
+                        .iter()
+                        .find(|(id, s)| {
+                            !s.auto_tried
+                                && s.info.hub.as_deref().is_some_and(|h| h.merge == "ready")
+                                && folder_busy(&st, &s.chat_folder, id).is_none()
+                        })
+                        .map(|(id, _)| id.clone());
+                    if let Some(s) = id.as_ref().and_then(|id| st.subs.get_mut(id)) {
+                        s.auto_tried = true;
+                    }
+                    id
+                };
+                let Some(id) = next else { break };
+                let result = this.merge_once(&id);
+                let mut st = this.state();
+                let Some(s) = st.subs.get_mut(&id) else {
+                    continue;
+                };
+                let note = match &result {
+                    Ok(msg) => {
+                        let text = match msg.find("Its worktree folder couldn't be removed") {
+                            Some(i) => format!("Merged automatically. {}", &msg[i..]),
+                            None => "Merged automatically.".to_string(),
+                        };
+                        Some((text, false))
+                    }
+                    // The folder got busy (a writer started, or the owner is merging another
+                    // writer): try again when that ends.
+                    Err(e) if e == BUSY_WRITER || e == BUSY_MERGE => {
+                        s.auto_tried = false;
+                        None
+                    }
+                    // The owner merged, or is merging, this one by hand: that outcome stands.
+                    Err(e)
+                        if e == ALREADY_MERGED
+                            || e == ALREADY_MERGING
+                            || s.info.hub.as_deref().is_some_and(|h| h.merge != "ready") =>
+                    {
+                        None
+                    }
+                    Err(e) => Some((format!("Not merged automatically: {e}"), true)),
+                };
+                if let (Some((text, failed)), Some(h)) = (note, s.info.hub.as_mut()) {
+                    h.merge_note = Some(text);
+                    h.merge_failed = failed;
+                    this.upsert(&mut st, &id);
+                    this.save_log_async(&st, &id);
+                }
+                evict_ended(&mut st);
+            }
+        });
+    }
+
+    /// The card's "Merge into chat" (owner only: `merge_subagent`; the agents' tools can't reach
+    /// it). Afterwards auto-merge gets another go, as writers it skipped may now be mergeable.
     pub fn merge_into_chat(&self, id: &str) -> Result<String, String> {
+        let result = self.merge_once(id);
+        if result.is_ok() {
+            evict_ended(&mut self.state());
+        }
+        self.auto_merge();
+        result
+    }
+
+    /// Merges a finished worktree writer's changes into its chat's folder, once. Refuses while
+    /// the folder is busy (`folder_busy`). Called by `merge_into_chat` and `auto_merge`.
+    fn merge_once(&self, id: &str) -> Result<String, String> {
         let (path, folder, start) = {
             let mut st = self.state();
             let s = st.subs.get_mut(id).ok_or(
@@ -1028,18 +1181,15 @@ impl Subagents {
             let merge_state = s.info.hub.as_deref().map(|h| h.merge.clone());
             match merge_state.as_deref() {
                 Some("ready") => {}
-                Some("merged") => return Err("Its changes were already merged.".into()),
-                Some("merging") => {
-                    return Err("A merge of these changes is already running.".into());
-                }
+                Some("merged") => return Err(ALREADY_MERGED.into()),
+                Some("merging") => return Err(ALREADY_MERGING.into()),
                 _ => return Err("Only a finished writer in its own worktree can be merged.".into()),
             }
-            let (token, chat_folder) = (s.parent_token.clone(), s.chat_folder.clone());
-            // A writer still editing the chat's folder could be half-way through a file.
-            if st.subs.values().any(|o| {
-                o.parent_token == token && o.write && o.worktree_start.is_none() && !o.ended
-            }) {
-                return Err("Another writer is still editing the chat's folder. Merge once it has finished.".into());
+            let chat_folder = s.chat_folder.clone();
+            // A writer still editing the chat's folder could be half-way through a file, and two
+            // merges at once would apply over each other.
+            if let Some(why) = folder_busy(&st, &chat_folder, id) {
+                return Err(why.into());
             }
             let s = st.subs.get_mut(id).ok_or("This subagent is gone.")?;
             if let Some(h) = s.info.hub.as_mut() {
@@ -1064,8 +1214,16 @@ impl Subagents {
                 let mut st = self.subs.state();
                 if let Some(h) = st.subs.get_mut(self.id).and_then(|s| s.info.hub.as_mut()) {
                     h.merge = if self.merged { "merged" } else { "ready" }.into();
+                    if self.merged {
+                        // An older "Not merged automatically" no longer holds.
+                        h.merge_note = None;
+                        h.merge_failed = false;
+                    }
                 }
                 self.subs.upsert(&mut st, self.id);
+                if self.merged {
+                    self.subs.save_log_async(&st, self.id);
+                }
             }
         }
         let mut settle = Settle {
@@ -1093,12 +1251,20 @@ impl Subagents {
 const MAX_ENDED_IN_MEMORY: usize = 30;
 
 /// Drops the oldest ended subagents beyond `MAX_ENDED_IN_MEMORY`, so a long session doesn't
-/// keep every subagent's events (the app's idle RAM target).
+/// keep every subagent's events (the app's idle RAM target). Never evicts a worktree writer
+/// whose merge is still pending (`ready`) or running (`merging`).
 fn evict_ended(st: &mut State) {
     let mut ended: Vec<(Instant, String)> = st
         .subs
         .iter()
-        .filter(|(_, s)| s.ended)
+        .filter(|(_, s)| {
+            s.ended
+                && !s
+                    .info
+                    .hub
+                    .as_deref()
+                    .is_some_and(|h| matches!(h.merge.as_str(), "ready" | "merging"))
+        })
         .map(|(id, s)| (s.started_at, id.clone()))
         .collect();
     if ended.len() > MAX_ENDED_IN_MEMORY {
@@ -1271,6 +1437,8 @@ fn subagent_from_json(v: &Value) -> Option<Subagent> {
                     } else {
                         "none".into()
                     },
+                    merge_note: hub["mergeNote"].as_str().map(str::to_string),
+                    merge_failed: hub["mergeFailed"].as_bool().unwrap_or(false),
                 }
             })
         }),

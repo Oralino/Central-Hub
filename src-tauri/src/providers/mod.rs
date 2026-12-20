@@ -150,6 +150,10 @@ pub struct HubSubagentInfo {
     pub branch: Option<String>,
     /// "none", "ready" (a finished worktree writer the owner can merge), "merging" or "merged".
     pub merge: String,
+    /// What the last merge said ("Merged automatically.", or why it couldn't be).
+    pub merge_note: Option<String>,
+    /// The note is a failure (an automatic merge that didn't apply).
+    pub merge_failed: bool,
 }
 
 /// Milliseconds since the Unix epoch, for `Subagent::started_ms`.

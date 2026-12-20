@@ -265,6 +265,10 @@ export interface HubSubagentInfo {
   branch?: string | null;
   /** "ready": a finished worktree writer the owner can merge into the chat's folder. */
   merge?: "none" | "ready" | "merging" | "merged";
+  /** What the last merge said, e.g. "Merged automatically." or why it couldn't be. */
+  mergeNote?: string | null;
+  /** The note says a merge didn't apply. */
+  mergeFailed?: boolean;
 }
 
 export type SubagentRole = "reviewer" | "qa" | "coder" | "writer";
