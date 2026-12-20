@@ -231,7 +231,7 @@ export interface BackgroundTask {
   outputFile: string | null;
 }
 
-/** One subagent the main agent spawned (T-087): Claude Code's Agent tool or Antigravity's invoke_subagent. */
+/** One subagent the main agent spawned (T-087): Claude Code's Agent tool, Antigravity's invoke_subagent or Codex's spawn (T-129). */
 export interface Subagent {
   /** Stable for the subagent's life; events for the same id update one row. */
   id: string;

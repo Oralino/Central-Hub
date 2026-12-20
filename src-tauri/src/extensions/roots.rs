@@ -119,11 +119,15 @@ impl Roots {
     }
     /// A conversation the `agy` CLI can continue: only its own, never the app's (T-010).
     pub fn agy_cli_conversation(&self, id: &str) -> PathBuf {
+        self.agy_cli_conversations().join(format!("{id}.db"))
+    }
+
+    /// The folder of the `agy` CLI's conversation files; `agy acp` sessions are written here.
+    pub fn agy_cli_conversations(&self) -> PathBuf {
         self.home
             .join(".gemini")
             .join("antigravity-cli")
             .join("conversations")
-            .join(format!("{id}.db"))
     }
     /// A conversation file of the Antigravity app, read for its history (T-024).
     pub fn agy_app_conversation(&self, id: &str) -> PathBuf {

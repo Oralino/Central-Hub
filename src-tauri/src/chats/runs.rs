@@ -680,7 +680,8 @@ pub fn plan_run(
                 model,
                 mode,
                 prompt,
-            );
+            )
+            .with_conversations(roots.agy_cli_conversations());
             // The browser tools reach `agy` through the folder's workspace config for this reply (T-067).
             let browser_guard = crate::browser::agy::guard(&cwd);
             Ok((
@@ -2285,7 +2286,8 @@ pub fn plan_new(
                 Some(id),
                 mode,
                 prompt,
-            );
+            )
+            .with_conversations(roots.agy_cli_conversations());
             // The browser tools reach `agy` through the folder's workspace config for this reply (T-067).
             let browser_guard = crate::browser::agy::guard(&cwd);
             Ok((
@@ -3993,7 +3995,8 @@ fn build_resume_switch_cmd(
                 model_id,
                 mode,
                 prompt,
-            );
+            )
+            .with_conversations(chats.roots.agy_cli_conversations());
             // The browser tools reach `agy` through the folder's workspace config for this reply (T-067).
             let browser_guard = crate::browser::agy::guard(&cwd);
             Ok((
