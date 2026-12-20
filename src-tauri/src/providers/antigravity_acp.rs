@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex};
 use serde_json::{Value, json};
 
 use super::process::CliCommand;
-use super::{PermissionMode, ProviderEvent, Usage, shorten, tool_detail};
+use super::{PermissionMode, ProviderEvent, Subagent, Usage, now_ms, shorten, tool_detail};
 
 const INITIALIZE: u64 = 1;
 const OPEN: u64 = 2;
@@ -176,9 +176,122 @@ pub struct Parser {
     /// Antigravity often sends no thought at all (probe, 2026-12-15) (T-116).
     quiet: super::QuietThinking,
     tasks: super::tasks::TaskBoard,
+    /// Subagents started with `invoke_subagent` in this reply, in launch order (T-129).
+    subagents: Vec<AcpSubagent>,
+    /// Where `agy` keeps conversation files; the session's `.db` shows when a subagent reports
+    /// back. None leaves subagents running until the reply ends.
+    conversations: Option<PathBuf>,
+    /// The session's last step index before this reply's first subagent: only reports after it
+    /// count. Read when the first subagent is seen.
+    report_baseline: Option<i64>,
+    /// When the conversation file was last read for reports, so a busy stream doesn't re-read it.
+    last_check: Option<std::time::Instant>,
     text: String,
     usage: Usage,
     ended: bool,
+}
+
+/// A subagent this reply started (T-129) and the sender line its report carries in the
+/// conversation file: `Message from <Role> (<TypeName>)`.
+#[derive(Debug)]
+struct AcpSubagent {
+    sub: Subagent,
+    sender: String,
+    /// The subagent's own id once a report was matched to this row; kept, so a later pass
+    /// never gives the row away again.
+    agent: Option<String>,
+}
+
+/// How long a read of the conversation file waits on agy's lock. It runs on the stdout reader
+/// thread, so it stays short: a locked file reads as "no reports yet" and is tried again.
+const DB_WAIT: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// The step index the conversation file at `db` ends at: -1 when it has no steps or doesn't
+/// exist yet (a new session), None when it exists but can't be read now (locked).
+fn last_step(db: &Path) -> Option<i64> {
+    if !db.is_file() {
+        return Some(-1);
+    }
+    let conn = rusqlite::Connection::open_with_flags(
+        db,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .ok()?;
+    conn.busy_timeout(DB_WAIT).ok()?;
+    conn.query_row("SELECT COALESCE(MAX(idx), -1) FROM steps", [], |r| r.get(0))
+        .ok()
+}
+
+/// One subagent report in the conversation file: the subagent's own conversation id, and the
+/// `<Role> (<TypeName>)` it signed with when it sent a message (none when it went idle).
+#[derive(Debug, PartialEq)]
+struct Report {
+    agent: String,
+    sender: Option<String>,
+}
+
+/// The subagent reports after step `after`, in order. `agy` writes a step of type 101 when a
+/// subagent sends its result (`sender=<id>` ... `Message from <Role> (<TypeName>)`) and when
+/// it goes idle (`sender=system` ... `Subagent <id> has gone idle`) (probes, agy acp,
+/// 2026-12-20); `agy acp` itself sends no event for either. Empty when the file can't be read.
+fn subagent_reports(db: &Path, after: i64) -> Vec<Report> {
+    let Ok(conn) = rusqlite::Connection::open_with_flags(
+        db,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    ) else {
+        return Vec::new();
+    };
+    let _ = conn.busy_timeout(DB_WAIT);
+    let Ok(mut stmt) = conn
+        .prepare("SELECT step_payload FROM steps WHERE step_type = 101 AND idx > ?1 ORDER BY idx")
+    else {
+        return Vec::new();
+    };
+    let Ok(rows) = stmt.query_map([after], |r| r.get::<_, Vec<u8>>(0)) else {
+        return Vec::new();
+    };
+    rows.filter_map(Result::ok)
+        .filter_map(|p| report(&p))
+        .collect()
+}
+
+/// The text after `mark` in `payload`, up to the first byte `stop` matches (at most `max`).
+fn field_after(
+    payload: &[u8],
+    mark: &[u8],
+    max: usize,
+    stop: impl Fn(u8) -> bool,
+) -> Option<String> {
+    let at = payload.windows(mark.len()).position(|w| w == mark)? + mark.len();
+    let rest = &payload[at..];
+    let end = rest
+        .iter()
+        .take(max)
+        .position(|&b| stop(b))
+        .unwrap_or(rest.len().min(max));
+    // A cut inside a multi-byte character loses only that character.
+    Some(String::from_utf8_lossy(&rest[..end]).into_owned())
+}
+
+/// A report from one type-101 step payload; None for other system messages.
+fn report(payload: &[u8]) -> Option<Report> {
+    let id = |b: u8| !(b.is_ascii_alphanumeric() || b == b'-');
+    let sender = field_after(payload, b"sender=", 64, id)?;
+    if sender == "system" {
+        let agent = field_after(payload, b"content=Subagent ", 64, id)?;
+        let rest = field_after(payload, format!("Subagent {agent} ").as_bytes(), 20, |_| {
+            false
+        })?;
+        return (rest.starts_with("has gone idle") && !agent.is_empty()).then(|| Report {
+            agent: agent.to_string(),
+            sender: None,
+        });
+    }
+    let label = field_after(payload, b"Message from ", 200, |b| b == b')')?;
+    Some(Report {
+        agent: sender.to_string(),
+        sender: Some(format!("{label})")),
+    })
 }
 
 impl Parser {
@@ -208,10 +321,169 @@ impl Parser {
             seen_tools: HashSet::new(),
             quiet: super::QuietThinking::default(),
             tasks: super::tasks::TaskBoard::default(),
+            subagents: Vec::new(),
+            conversations: None,
+            report_baseline: None,
+            last_check: None,
             text: String::new(),
             usage: Usage::default(),
             ended: false,
         }
+    }
+
+    /// Reads subagent reports from the session's file in `dir` (T-129). Called by
+    /// `chats::runs` with `Roots::agy_cli_conversations`.
+    pub fn with_conversations(mut self, dir: PathBuf) -> Self {
+        self.conversations = Some(dir);
+        self
+    }
+
+    /// The session's conversation file, once the session is known.
+    fn conversation_db(&self) -> Option<PathBuf> {
+        let dir = self.conversations.as_ref()?;
+        let valid = !self.session.is_empty()
+            && self
+                .session
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-');
+        valid.then(|| dir.join(format!("{}.db", self.session)))
+    }
+
+    /// An `invoke_subagent` call (T-129): listed as spawning when the call comes, running once
+    /// the call completes (agy has launched it and it runs on its own), failed if the call fails.
+    /// Called by `tool`.
+    fn subagent_call(
+        &mut self,
+        id: &str,
+        args: &Value,
+        status: Option<&str>,
+    ) -> Vec<ProviderEvent> {
+        let mut out = Vec::new();
+        if !self.subagents.iter().any(|a| a.sub.id == id) {
+            if self.report_baseline.is_none() {
+                self.report_baseline = match self.conversation_db() {
+                    Some(db) => last_step(&db),
+                    None => Some(-1),
+                };
+            }
+            let role = args["Role"].as_str().map(str::trim).unwrap_or_default();
+            let type_name = args["TypeName"].as_str().map(str::trim).unwrap_or_default();
+            let prompt = args["Prompt"].as_str().unwrap_or_default().trim();
+            let description = if role.is_empty() {
+                prompt
+                    .lines()
+                    .next()
+                    .filter(|l| !l.trim().is_empty())
+                    .unwrap_or("Subagent")
+            } else {
+                role
+            };
+            let sub = Subagent {
+                id: id.to_string(),
+                agent_type: type_name.to_string(),
+                description: shorten(description.trim(), 80),
+                status: "spawning".into(),
+                started_ms: now_ms(),
+                activity: String::new(),
+                background: false,
+            };
+            out.push(ProviderEvent::Subagent(sub.clone()));
+            self.subagents.push(AcpSubagent {
+                sub,
+                sender: format!("{role} ({type_name})"),
+                agent: None,
+            });
+        }
+        let next = match status {
+            Some("completed") => "running",
+            Some("failed") => "failed",
+            _ => return out,
+        };
+        if let Some(a) = self.subagents.iter_mut().find(|a| a.sub.id == id)
+            && a.sub.status == "spawning"
+        {
+            a.sub.status = next.into();
+            out.push(ProviderEvent::Subagent(a.sub.clone()));
+        }
+        out
+    }
+
+    /// Marks running subagents done once their report is in the conversation file, reading
+    /// it at most about once a second unless `force`. Reports are matched to subagents by
+    /// sender, in launch order. Called by `line` and `finish` (T-129).
+    fn check_subagents(&mut self, force: bool) -> Vec<ProviderEvent> {
+        if !self.subagents.iter().any(|a| a.sub.status == "running") {
+            return Vec::new();
+        }
+        let now = std::time::Instant::now();
+        if !force
+            && self
+                .last_check
+                .is_some_and(|t| now.duration_since(t) < std::time::Duration::from_millis(900))
+        {
+            return Vec::new();
+        }
+        self.last_check = Some(now);
+        let Some(db) = self.conversation_db() else {
+            return Vec::new();
+        };
+        // The baseline couldn't be read when the first subagent came (file locked): read it
+        // now, or wait, rather than count an earlier reply's reports.
+        if self.report_baseline.is_none() {
+            self.report_baseline = last_step(&db);
+        }
+        let Some(baseline) = self.report_baseline else {
+            return Vec::new();
+        };
+        let reports = subagent_reports(&db, baseline);
+        // Each report's agent id belongs to one row. A signed message binds its id to the first
+        // unbound row with that sender, in launch order. An idle notice names only the id: it
+        // ends the row bound to that id, or binds when exactly one row is still unbound, since
+        // it can't tell two unbound subagents apart. Failed rows take no report. Bindings from
+        // earlier passes are kept, so a finished row never counts as unbound again.
+        let mut agents: Vec<Option<String>> =
+            self.subagents.iter().map(|a| a.agent.clone()).collect();
+        let open = |i: usize, agents: &[Option<String>], subs: &[AcpSubagent]| {
+            agents[i].is_none() && subs[i].sub.status != "failed"
+        };
+        for r in reports.iter().filter(|r| r.sender.is_some()) {
+            if agents
+                .iter()
+                .any(|a| a.as_deref() == Some(r.agent.as_str()))
+            {
+                continue;
+            }
+            if let Some(i) = (0..self.subagents.len()).find(|&i| {
+                open(i, &agents, &self.subagents)
+                    && r.sender.as_deref() == Some(self.subagents[i].sender.as_str())
+            }) {
+                agents[i] = Some(r.agent.clone());
+            }
+        }
+        for r in reports.iter().filter(|r| r.sender.is_none()) {
+            if agents
+                .iter()
+                .any(|a| a.as_deref() == Some(r.agent.as_str()))
+            {
+                continue;
+            }
+            let unbound: Vec<usize> = (0..self.subagents.len())
+                .filter(|&i| open(i, &agents, &self.subagents))
+                .collect();
+            if let [i] = unbound[..] {
+                agents[i] = Some(r.agent.clone());
+            }
+        }
+        let mut out = Vec::new();
+        for (a, agent) in self.subagents.iter_mut().zip(agents) {
+            let reported = agent.is_some();
+            a.agent = agent;
+            if reported && a.sub.status == "running" {
+                a.sub.status = "done".into();
+                out.push(ProviderEvent::Subagent(a.sub.clone()));
+            }
+        }
+        out
     }
 
     /// One stdout line to events. Malformed or unknown lines give none; nothing follows the
@@ -239,7 +511,11 @@ impl Parser {
             (None, Some(id)) => self.response(id, &v),
             _ => Vec::new(),
         };
-        self.quiet.filter(events)
+        let mut events = self.quiet.filter(events);
+        if !self.ended {
+            events.extend(self.check_subagents(false));
+        }
+        events
     }
 
     /// The answer to one of the hub's requests.
@@ -468,6 +744,18 @@ impl Parser {
 
     /// Ends the reply with `Done`, or `Failed` when it stopped early with no text at all.
     fn finish(&mut self, mut out: Vec<ProviderEvent>) -> Vec<ProviderEvent> {
+        // A subagent that reported back is done; any other ends with the run, since the
+        // `agy acp` process exits with the reply (T-129).
+        out.extend(self.check_subagents(true));
+        for a in self
+            .subagents
+            .iter_mut()
+            .filter(|a| a.sub.status == "spawning" || a.sub.status == "running")
+        {
+            a.sub.status = "failed".into();
+            a.sub.activity = "stopped when the reply ended".into();
+            out.push(ProviderEvent::Subagent(a.sub.clone()));
+        }
         // The reply spent Antigravity quota: the next quota request reads it again (T-124).
         crate::usage::quota::note_agy_used();
         self.ended = true;
@@ -553,6 +841,9 @@ impl Parser {
             return vec![ProviderEvent::TextDelta { text: block }];
         }
         let mut out = Vec::new();
+        if name == "invoke_subagent" {
+            out.extend(self.subagent_call(&id, args, u["status"].as_str()));
+        }
         if name == "update_steps" && self.tasks.apply_steps(&args["steps"]) {
             out.push(ProviderEvent::Tasks {
                 tasks: self.tasks.tasks(),
@@ -1092,5 +1383,250 @@ mod tests {
         assert!(steer("s-drop", "u", "x", |_| Ok(())));
         drop(p);
         assert!(!steer("s-drop", "u2", "x", |_| Ok(())));
+    }
+
+    fn subs(events: Vec<ProviderEvent>) -> Vec<Subagent> {
+        events
+            .into_iter()
+            .filter_map(|e| match e {
+                ProviderEvent::Subagent(s) => Some(s),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// A conversation file with the given (idx, step_type, payload) steps.
+    fn conversation(dir: &Path, session: &str, steps: &[(i64, i64, &[u8])]) {
+        let conn = rusqlite::Connection::open(dir.join(format!("{session}.db"))).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS steps (idx INTEGER, step_type INTEGER, step_payload BLOB)",
+        )
+        .unwrap();
+        for (idx, t, payload) in steps {
+            conn.execute(
+                "INSERT INTO steps VALUES (?1, ?2, ?3)",
+                rusqlite::params![idx, t, payload],
+            )
+            .unwrap();
+        }
+    }
+
+    const SUB_CALL: &str = r#"{"sessionUpdate":"tool_call","toolCallId":"call_1","name":"invoke_subagent","args":{"Model":"inherit","Prompt":"List the files\nand count them","Role":"File Counter","TypeName":"self"},"status":"in_progress","kind":"other"}"#;
+
+    fn update(session: &str, u: &str) -> String {
+        format!(
+            r#"{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"{session}","update":{u}}}}}"#
+        )
+    }
+
+    /// The lines a real `agy acp` run sent (probe 2026-12-20), and the report step it wrote.
+    #[test]
+    fn a_subagent_is_listed_launched_and_done_once_it_reports_back() {
+        let tmp = tempfile::tempdir().unwrap();
+        // A report from an earlier reply must not count.
+        conversation(
+            tmp.path(),
+            "s-sub-1",
+            &[(
+                0,
+                101,
+                b"sender=old-1 content=x Message from File Counter (self)R",
+            )],
+        );
+        let mut p = opened(Open::New, "s-sub-1", PermissionMode::FullAccess);
+        p.conversations = Some(tmp.path().to_path_buf());
+        let s = subs(p.line(&update("s-sub-1", SUB_CALL)));
+        assert_eq!(s.len(), 1);
+        assert_eq!(s[0].description, "File Counter");
+        assert_eq!(s[0].agent_type, "self");
+        assert_eq!(s[0].status, "spawning");
+        let launched = subs(
+            p.line(&update(
+                "s-sub-1",
+                &SUB_CALL
+                    .replace("\"tool_call\"", "\"tool_call_update\"")
+                    .replace("in_progress", "completed"),
+            )),
+        );
+        assert_eq!(launched.last().unwrap().status, "running");
+        conversation(
+            tmp.path(),
+            "s-sub-1",
+            &[
+                (1, 132, b"invoke_subagent"),
+                (
+                    2,
+                    101,
+                    b"[Message] sender=new-1 content=2\x01Message from File Counter (self)R",
+                ),
+            ],
+        );
+        let end = subs(p.line(r#"{"jsonrpc":"2.0","id":100,"result":{"stopReason":"end_turn"}}"#));
+        assert_eq!(end.len(), 1);
+        assert_eq!(end[0].status, "done");
+    }
+
+    #[test]
+    fn a_subagent_that_never_reported_ends_with_the_reply() {
+        let tmp = tempfile::tempdir().unwrap();
+        conversation(tmp.path(), "s-sub-2", &[]);
+        let mut p = opened(Open::New, "s-sub-2", PermissionMode::FullAccess);
+        p.conversations = Some(tmp.path().to_path_buf());
+        p.line(&update(
+            "s-sub-2",
+            &SUB_CALL.replace("in_progress", "completed"),
+        ));
+        let end = subs(p.line(r#"{"jsonrpc":"2.0","id":100,"result":{"stopReason":"end_turn"}}"#));
+        assert_eq!(end[0].status, "failed");
+        assert_eq!(end[0].activity, "stopped when the reply ended");
+    }
+
+    #[test]
+    fn reports_are_read_from_messages_and_idle_notices() {
+        assert_eq!(
+            report(b"\x01[Message] timestamp=x sender=7530-ab priority=HIGH content=2 files.\x02 Message from File Counter (self)R\x02"),
+            Some(Report { agent: "7530-ab".into(), sender: Some("File Counter (self)".into()) })
+        );
+        assert_eq!(
+            report(b"[Message] sender=system priority=HIGH content=Subagent 28d2-fb has gone idle. This was"),
+            Some(Report { agent: "28d2-fb".into(), sender: None })
+        );
+        assert_eq!(
+            report(b"[Message] sender=system content=Context compacted."),
+            None
+        );
+        assert_eq!(report(b"no report here"), None);
+    }
+
+    #[test]
+    fn an_idle_subagent_is_done_and_one_agent_never_ends_two_rows() {
+        let tmp = tempfile::tempdir().unwrap();
+        conversation(tmp.path(), "s-sub-3", &[]);
+        let mut p = opened(Open::New, "s-sub-3", PermissionMode::FullAccess);
+        p.conversations = Some(tmp.path().to_path_buf());
+        let second = SUB_CALL
+            .replace("call_1", "call_2")
+            .replace("File Counter", "Other");
+        p.line(&update(
+            "s-sub-3",
+            &SUB_CALL.replace("in_progress", "completed"),
+        ));
+        p.line(&update(
+            "s-sub-3",
+            &second.replace("in_progress", "completed"),
+        ));
+        // The first sends a message, then goes idle: only it is done.
+        conversation(
+            tmp.path(),
+            "s-sub-3",
+            &[
+                (
+                    1,
+                    101,
+                    b"[Message] sender=aa-1 content=x Message from File Counter (self)R",
+                ),
+                (
+                    2,
+                    101,
+                    b"[Message] sender=system content=Subagent aa-1 has gone idle.",
+                ),
+            ],
+        );
+        let end = subs(p.line(r#"{"jsonrpc":"2.0","id":100,"result":{"stopReason":"end_turn"}}"#));
+        assert_eq!(end.len(), 2);
+        assert_eq!(
+            (end[0].id.as_str(), end[0].status.as_str()),
+            ("call_1", "done")
+        );
+        assert_eq!(
+            (end[1].id.as_str(), end[1].status.as_str()),
+            ("call_2", "failed")
+        );
+    }
+
+    #[test]
+    fn an_idle_notice_never_ends_the_wrong_one_of_two() {
+        let tmp = tempfile::tempdir().unwrap();
+        conversation(tmp.path(), "s-sub-4", &[]);
+        let mut p = opened(Open::New, "s-sub-4", PermissionMode::FullAccess);
+        p.conversations = Some(tmp.path().to_path_buf());
+        let second = SUB_CALL
+            .replace("call_1", "call_2")
+            .replace("File Counter", "Other");
+        p.line(&update(
+            "s-sub-4",
+            &SUB_CALL.replace("in_progress", "completed"),
+        ));
+        p.line(&update(
+            "s-sub-4",
+            &second.replace("in_progress", "completed"),
+        ));
+        // B goes idle first: with two unbound rows it can't be told apart, so nothing ends.
+        conversation(
+            tmp.path(),
+            "s-sub-4",
+            &[(
+                1,
+                101,
+                b"[Message] sender=system content=Subagent bb-2 has gone idle.",
+            )],
+        );
+        p.last_check = None;
+        assert!(subs(p.check_subagents(true)).is_empty());
+        // A signs its message: A is done, and B's idle notice now binds to the one left.
+        conversation(
+            tmp.path(),
+            "s-sub-4",
+            &[(
+                2,
+                101,
+                b"[Message] sender=aa-1 content=x Message from File Counter (self)R",
+            )],
+        );
+        let done = subs(p.check_subagents(true));
+        assert_eq!(done.len(), 2);
+        assert!(done.iter().all(|s| s.status == "done"));
+    }
+
+    #[test]
+    fn a_row_ended_by_an_idle_notice_stays_bound_for_the_next_subagent() {
+        let tmp = tempfile::tempdir().unwrap();
+        conversation(tmp.path(), "s-sub-5", &[]);
+        let mut p = opened(Open::New, "s-sub-5", PermissionMode::FullAccess);
+        p.conversations = Some(tmp.path().to_path_buf());
+        p.line(&update(
+            "s-sub-5",
+            &SUB_CALL.replace("in_progress", "completed"),
+        ));
+        conversation(
+            tmp.path(),
+            "s-sub-5",
+            &[(
+                1,
+                101,
+                b"[Message] sender=system content=Subagent aa-1 has gone idle.",
+            )],
+        );
+        assert_eq!(subs(p.check_subagents(true))[0].status, "done");
+        // A second one with the same sender, ended by its own idle notice.
+        let second = SUB_CALL.replace("call_1", "call_2");
+        p.line(&update(
+            "s-sub-5",
+            &second.replace("in_progress", "completed"),
+        ));
+        conversation(
+            tmp.path(),
+            "s-sub-5",
+            &[(
+                2,
+                101,
+                b"[Message] sender=system content=Subagent bb-2 has gone idle.",
+            )],
+        );
+        let done = subs(p.check_subagents(true));
+        assert_eq!(
+            (done[0].id.as_str(), done[0].status.as_str()),
+            ("call_2", "done")
+        );
     }
 }
