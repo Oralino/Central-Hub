@@ -236,6 +236,22 @@ fn message_text(v: &Value, kind: &str) -> Option<String> {
     (!text.trim().is_empty()).then_some(text)
 }
 
+/// A finished question asked with `request_user_input_async` (T-121), as the ` ```question `
+/// block the chat draws as a card, the same as during the reply; `None` for any other line.
+fn question_message(v: &Value) -> Option<String> {
+    if v["type"] != "event_msg" || v["payload"]["type"] != "item_completed" {
+        return None;
+    }
+    let item = &v["payload"]["item"];
+    if item["type"] != "AgentMessage" || item["delivery"] != "async" {
+        return None;
+    }
+    let block = crate::providers::chat_guide::question_block(
+        &crate::providers::chat_guide::codex_questions(item),
+    );
+    (!block.is_empty()).then_some(block)
+}
+
 /// A tool call's name (`exec`, `apply_patch`, ...) from a `response_item` line.
 fn tool_name(v: &Value) -> Option<&str> {
     if v["type"] != "response_item" {
@@ -361,6 +377,8 @@ fn read_inner(
         let msg = if let Some(t) = message_text(&v, "UserMessage") {
             // A message the hub sent carries the next-message note (T-101); show what was typed.
             Message::new(Role::User, super::next_prompt::strip_note(&t).trim())
+        } else if let Some(block) = question_message(&v) {
+            Message::new(Role::Assistant, block.trim())
         } else if let Some(t) = message_text(&v, "AgentMessage") {
             Message::new(Role::Assistant, t.trim())
         } else if let Some(name) = tool_name(&v) {
@@ -812,6 +830,20 @@ mod tests {
         assert_eq!(next_line(&mut reader, &mut buf).unwrap(), Some(true));
         assert_eq!(buf, b"last\n");
         assert_eq!(next_line(&mut reader, &mut buf).unwrap(), None);
+    }
+
+    #[test]
+    fn an_async_question_reads_back_as_a_question_block() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = write(
+            dir.path(),
+            "019e0000-0000-0000-0000-00000000q001",
+            r#"{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"AgentMessage","id":"call_1","content":[{"type":"Text","text":"Which?\n- Bar"}],"delivery":"async","questions":[{"title":"Which?","options":["Bar","Line"]}]}}}"#,
+        );
+        let (msgs, _, _) = read_transcript(&path).unwrap();
+        assert_eq!(msgs.len(), 1);
+        assert!(msgs[0].text.starts_with("```question\n"));
+        assert!(msgs[0].text.contains("\"options\":[\"Bar\",\"Line\"]"));
     }
 
     #[test]

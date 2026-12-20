@@ -127,6 +127,47 @@ export function parseChart(source: string): ChartParse {
   };
 }
 
+/** Splits a Mermaid list `[a, "b, c", 3]` into its items, quotes removed. */
+function mermaidList(raw: string): string[] {
+  const out: string[] = [];
+  const re = /\s*("([^"]*)"|[^,]+)\s*(,|$)/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(raw)) && m[0] !== "") out.push((m[2] ?? m[1]).trim());
+  return out;
+}
+
+/**
+ * A Mermaid `xychart-beta` (T-121), which some models write for a chart, read as a ```chart spec so
+ * every chat draws charts the same way. Bars and lines become series (a chart with any bar is a bar
+ * chart). Null when it isn't an xychart with an x-axis list and at least one series.
+ */
+export function mermaidChart(source: string): ChartParse | null {
+  const lines = source
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l && !l.startsWith("%%"));
+  if (!lines.length || !/^xychart(-beta)?\b/i.test(lines[0])) return null;
+  let title: string | undefined;
+  let labels: string[] | null = null;
+  let hasBar = false;
+  const series: { name: string; values: unknown[] }[] = [];
+  for (const l of lines.slice(1)) {
+    const t = /^title\s+"?([^"]*)"?$/i.exec(l);
+    if (t) title = t[1].trim();
+    const x = /^x-axis\b.*\[(.*)\]\s*$/i.exec(l);
+    if (x) labels = mermaidList(x[1]);
+    const s = /^(bar|line)\b(?:\s+"([^"]*)")?\s*\[(.*)\]\s*$/i.exec(l);
+    if (s) {
+      if (s[1].toLowerCase() === "bar") hasBar = true;
+      series.push({ name: s[2] ?? `Series ${series.length + 1}`, values: mermaidList(s[3]) });
+    }
+  }
+  if (!labels || !series.length) return null;
+  // One unnamed series: "Value", as a ```chart block's `data` form names it.
+  if (series.length === 1 && /^Series \d+$/.test(series[0].name)) series[0].name = "Value";
+  return parseChart(JSON.stringify({ type: hasBar ? "bar" : "line", title, labels, series }));
+}
+
 // ---------------------------------------------------------------------------------------
 // Geometry
 

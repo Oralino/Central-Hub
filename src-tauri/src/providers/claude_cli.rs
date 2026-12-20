@@ -175,16 +175,6 @@ with TaskCreate (one task per step), then keep each task's status current with T
 you work: in_progress when you start it, completed when it is done. Skip this for quick \
 questions and one-step changes.";
 
-/// Appended to every hub chat's system prompt (T-089), so any model writes file names the way
-/// the chat's file cards can find them. Part of the instructions, not a message.
-const FILES_NUDGE: &str = "When you mention a file you made, changed or want the user to open, \
-write its path relative to the working folder in backticks on its own, for example \
-`src/billing/webhooks.ts`, or `src/billing/webhooks.ts:12` for a line. Do not wrap paths in \
-links, and do not use paths outside the working folder. To show numbers as a chart, write a \
-fenced code block whose language is `chart` holding one line of JSON, for example \
-{\"type\":\"bar\",\"title\":\"Failures\",\"labels\":[\"Mon\",\"Tue\"],\"series\":[{\"name\":\"Failed\",\"values\":[3,5]}]} \
-(type is bar, line or pie).";
-
 /// Appended to every hub chat's system prompt (T-126). Models waiting on their own background
 /// work sometimes started Monitors that only sleep, many a minute, each a live row in the chat's
 /// Subagents list, and stopping them mid-turn is what used to leave a chat "Working". The CLI
@@ -202,7 +192,6 @@ const INTERRUPT_NUDGE: &str = "A user message reading \"[Request interrupted by 
 the user stopped the request before it: treat that request as cancelled. In later turns, also \
 when a background task or subagent wakes you, do not carry it out or continue it unless the user \
 asks for it again; only deal with what woke you.";
-
 /// Fast mode for Claude Code runs (T-089): the owner's switch in the model menu, kept here so
 /// every run the hub starts reads it. Sent as the `fastMode` setting in the run's own
 /// `--settings` JSON; the CLI decides whether the model and account allow it.
@@ -229,16 +218,18 @@ pub fn apply_fast_mode(cmd: &mut CliCommand) {
     }
 }
 
-/// Adds `chat_tools_arg`, the task nudge, the file-path nudge, the waiting and interrupt nudges,
-/// and (when on) the next-message instruction to a hub chat's Claude Code command. Called by
-/// `chats::runs` for every chat session it starts or resumes; build-job workers keep Claude Code's
-/// default. Without the task tools (the tool probe failed) the task nudge is left out.
-pub fn add_chat_tools(cmd: &mut CliCommand) {
+/// Pure helper for `add_chat_tools`: appends browser flags, optional `--tools`, the shared chat
+/// guide, waiting/interrupt nudges, and (when on) the next-message instruction without probing
+/// the CLI or touching the global `DEFAULT_TOOLS` cache.
+fn add_chat_tools_with(cmd: &mut CliCommand, tools: Option<String>) {
     // The browser panel's tools (T-067); empty when its MCP server isn't running.
     cmd.args
         .extend(crate::browser::claude_args().into_iter().map(Into::into));
-    let mut prompt = format!("{FILES_NUDGE}\n\n{WAIT_NUDGE}\n\n{INTERRUPT_NUDGE}");
-    if let Some(tools) = chat_tools_arg(&cmd.program) {
+    // File paths, charts and pictures, the same in every hub chat (T-089, T-121), plus the
+    // waiting and interrupt rules for Claude Code's background tasks (T-126, T-127).
+    let guide = super::chat_guide::claude_code();
+    let mut prompt = format!("{guide}\n\n{WAIT_NUDGE}\n\n{INTERRUPT_NUDGE}");
+    if let Some(tools) = tools {
         cmd.args.extend(["--tools".into(), tools.into()]);
         prompt = format!("{TASK_NUDGE}\n\n{prompt}");
     }
@@ -248,6 +239,15 @@ pub fn add_chat_tools(cmd: &mut CliCommand) {
     }
     cmd.args
         .extend(["--append-system-prompt".into(), prompt.into()]);
+}
+
+/// Adds `chat_tools_arg`, the task nudge, the shared chat guide, the waiting and interrupt
+/// nudges, and (when on) the next-message instruction to a hub chat's Claude Code command.
+/// Called by `chats::runs` for every chat session it starts or resumes; build-job workers keep
+/// Claude Code's default. Without the task tools (the tool probe failed) the task nudge is left out.
+pub fn add_chat_tools(cmd: &mut CliCommand) {
+    let tools = chat_tools_arg(&cmd.program);
+    add_chat_tools_with(cmd, tools);
 }
 
 /// `claude -p --resume <id> ...` with the prompt on stdin, run in the chat's own folder.
@@ -1164,29 +1164,46 @@ mod tests {
     use super::*;
 
     /// T-126: every hub chat is told to wait for its tasks' end, not to start sleep timers,
-    /// whether or not the task tools could be read. The missing program makes the tool probe
-    /// fail, which marks the shared `DEFAULT_TOOLS` cache as failed for a minute; no other
-    /// test reads that cache.
+    /// whether or not the task tools could be read. Exercises `add_chat_tools_with` directly so
+    /// the test never spawns a probe or mutates the process-global `DEFAULT_TOOLS` cache.
     #[test]
     fn every_chat_prompt_says_how_to_wait() {
-        let mut cmd = CliCommand {
-            program: "missing-claude-for-test.exe".into(),
+        let blank_cmd = || CliCommand {
+            program: "claude.exe".into(),
             args: Vec::new(),
             cwd: std::env::temp_dir(),
             stdin: Vec::new(),
             env_remove: Vec::new(),
             env: Vec::new(),
         };
-        add_chat_tools(&mut cmd);
-        let at = cmd
+
+        let mut without_tools = blank_cmd();
+        add_chat_tools_with(&mut without_tools, None);
+        assert!(!without_tools.args.iter().any(|a| a == "--tools"));
+        let at = without_tools
             .args
             .iter()
             .position(|a| a == "--append-system-prompt")
             .expect("a prompt is appended");
-        let prompt = cmd.args[at + 1].to_string_lossy();
+        let prompt = without_tools.args[at + 1].to_string_lossy();
         assert!(prompt.contains(WAIT_NUDGE), "{prompt}");
         assert!(prompt.contains(INTERRUPT_NUDGE));
-        assert!(prompt.contains(FILES_NUDGE));
+        assert!(prompt.contains(&crate::providers::chat_guide::claude_code()));
+        assert!(!prompt.contains(TASK_NUDGE));
+
+        let mut with_tools = blank_cmd();
+        add_chat_tools_with(&mut with_tools, Some("Read,TaskCreate".into()));
+        assert!(with_tools.args.iter().any(|a| a == "--tools"));
+        let at = with_tools
+            .args
+            .iter()
+            .position(|a| a == "--append-system-prompt")
+            .expect("a prompt is appended");
+        let prompt = with_tools.args[at + 1].to_string_lossy();
+        assert!(prompt.contains(TASK_NUDGE), "{prompt}");
+        assert!(prompt.contains(WAIT_NUDGE), "{prompt}");
+        assert!(prompt.contains(INTERRUPT_NUDGE));
+        assert!(prompt.contains(&crate::providers::chat_guide::claude_code()));
     }
 
     #[test]

@@ -1000,6 +1000,39 @@ fn tool_step(name: &str, output_len: usize) -> (i64, Vec<u8>) {
 }
 
 #[test]
+fn agy_history_reads_an_ask_question_step_as_a_question_block() {
+    let h = home();
+    let db = h.path().join("q.db");
+    let args = br#"{"questions":[{"is_multi_select":false,"options":["Bar","Line"],"question":"Which chart?"}]}"#;
+    let meta = pb_bytes(
+        4,
+        &[
+            pb_bytes(1, b"call_9"),
+            pb_bytes(2, b"ask_question"),
+            pb_bytes(3, args),
+        ]
+        .concat(),
+    );
+    agy_conversation(
+        &db,
+        &[
+            user_step("ask me"),
+            reply_step("One question first."),
+            (132, pb_bytes(5, &meta)),
+        ],
+    );
+    let (msgs, _) = super::agy_history::read_transcript(&db).unwrap();
+    assert_eq!(msgs.len(), 2);
+    assert_eq!(msgs[1].role, Role::Assistant);
+    assert!(
+        msgs[1]
+            .text
+            .starts_with("One question first.\n\n```question\n")
+    );
+    assert!(msgs[1].text.contains("\"question\":\"Which chart?\""));
+}
+
+#[test]
 fn agy_history_maps_steps_to_messages() {
     let h = home();
     let db = h.path().join("c.db");

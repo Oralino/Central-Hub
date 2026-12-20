@@ -6,6 +6,7 @@
 import type { Message } from "./api";
 import type { LiveItem } from "./liveRuns";
 import { formatElapsed, formatMb } from "../lib/format.ts";
+import { stripNextPrompt } from "./nextPrompt.ts";
 
 export type FoldStep =
   | { kind: "thought"; text: string; seconds: number | null; live: boolean }
@@ -149,17 +150,34 @@ function replyBlock(key: string, t: Turn, running: boolean): Block {
   // While the reply runs, a text followed by something else is still progress.
   if (running && answerAt !== pieces.length - 1) answerAt = -1;
   const steps: FoldStep[] = [];
-  let answer: Extract<Block, { kind: "reply" }>["answer"] = null;
+  // A text with a chart, a question or a picture is never just progress (T-121): it joins the
+  // answer, in order, so it shows whichever model wrote it before another step.
+  const parts: Extract<Piece, { kind: "text" }>[] = [];
   pieces.forEach((p, i) => {
     if (p.kind === "thought") steps.push({ kind: "thought", text: p.text, seconds: p.seconds, live: p.live });
     else if (p.kind === "tool")
       steps.push({ kind: "step", tool: p.tool, detail: p.detail, running: running && i === pieces.length - 1 });
     else if (p.kind === "text") {
-      if (i === answerAt) answer = { text: p.text, modelLabel: p.modelLabel, live: p.live };
+      if (i === answerAt || hasRichContent(p.text)) parts.push(p);
       else steps.push({ kind: "update", text: p.text });
     }
   });
+  const last = parts[parts.length - 1];
+  const answer: Extract<Block, { kind: "reply" }>["answer"] = last
+    ? { text: parts.map((p) => p.text).join("\n\n"), modelLabel: last.modelLabel, live: last.live }
+    : null;
   return { kind: "reply", key, steps, answer, worked: t.worked, running, notes: t.notes };
+}
+
+/** A chart, question or Mermaid fence, a bare question line, or a Markdown picture: content the
+ * owner must see. */
+export function hasRichContent(text: string): boolean {
+  const clean = stripNextPrompt(text);
+  return (
+    /^[ \t]*(?:>[ \t]*)*(?:(?:[-*+]|\d+[.)])[ \t]+)?(?:```|~~~)(chart|question|mermaid)\b/m.test(clean) ||
+    /^[ \t]*\{(?=[^\n]*"questions?"\s*:)(?=[^\n]*"options"\s*:\s*\[[^\]]*\S[^\]]*\])[^\n]*\}[ \t]*$/m.test(clean) ||
+    /!\[[^\]]*\]\([^)\s]+\)/.test(clean)
+  );
 }
 
 /** Whether a reply has a fold row at all: something to fold, a worked line, or live work. */
