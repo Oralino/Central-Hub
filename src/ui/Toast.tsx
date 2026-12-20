@@ -30,7 +30,12 @@ const TONE: Record<ToastOptions["tone"], { icon: IconName; className: string }> 
   info: { icon: "info", className: "text-text-tertiary" },
 };
 
-const ToastContext = createContext<{ show: (options: ToastOptions) => void } | null>(null);
+const ToastContext = createContext<{
+  /** Shows a toast; returns its id for `dismiss`. */
+  show: (options: ToastOptions) => number;
+  /** Closes a toast early (e.g. an error that a later retry resolved). */
+  dismiss: (id: number) => void;
+} | null>(null);
 
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<ToastEntry[]>([]);
@@ -41,8 +46,9 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     nextId.current += 1;
     const entry = { ...options, id: nextId.current };
     setToasts((list) => [...list, entry].slice(-MAX_VISIBLE));
+    return entry.id;
   }, []);
-  const api = useMemo(() => ({ show }), [show]);
+  const api = useMemo(() => ({ show, dismiss }), [show, dismiss]);
 
   return (
     <ToastContext.Provider value={api}>

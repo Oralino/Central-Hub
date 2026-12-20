@@ -16,6 +16,7 @@ use super::ChatsState;
 use super::backends::ChatBackend;
 use super::hub::{StoredMessage, StoredRole};
 use super::model::{ChatSummary, Tool};
+use super::next_prompt;
 use crate::approvals::{ApprovalSource, Approvals};
 use crate::extensions::roots::Roots;
 use crate::providers::antigravity::ModelFamily;
@@ -1594,6 +1595,12 @@ fn enforce_chat_limit(
     }
 }
 
+/// System message for a Plain chat: the shared chat guide (T-121), plus the next-message
+/// suggestion instruction (T-101) when `suggest` is on. Called by `plain_provider`.
+fn plain_system_prompt(suggest: bool) -> String {
+    next_prompt::append_to_system_when(crate::providers::chat_guide::plain(), suggest)
+}
+
 /// The provider that answers a Plain chat on `source` (T-035). The sources are the picker's;
 /// keys are read by the providers from `store` at send time. Strata's address comes from
 /// `strata connect`, falling back to its default. Called by `start_chat` and `reply_hub`.
@@ -1601,13 +1608,13 @@ pub(crate) fn plain_provider(
     source: &str,
     store: Arc<dyn CredentialStore>,
 ) -> Result<Box<dyn Provider>, String> {
-    // A Plain chat's system message: charts, file paths and question cards the way every hub
-    // chat shows them (T-121).
+    // A Plain chat's system message: charts, file paths, question cards (T-121), and (when on)
+    // the next-message suggestion instruction (T-101).
     build_plain_provider(
         source,
         store,
         None,
-        Some(crate::providers::chat_guide::plain()),
+        Some(plain_system_prompt(next_prompt::enabled())),
     )
 }
 
@@ -4546,7 +4553,12 @@ mod tests {
         let req = hub_request(h, "four".into(), "m".into());
         assert_eq!(req.history.len(), 2);
         assert_eq!(req.prompt, "two\n\nthree\n\nfour");
+        assert!(!req.prompt.contains("<hub-note>"));
         assert_eq!(req.history.last().unwrap().role, TurnRole::Assistant);
+        let on = plain_system_prompt(true);
+        assert!(on.contains("language is `question`") && on.contains(next_prompt::INSTRUCTION));
+        let off = plain_system_prompt(false);
+        assert!(off.contains("language is `question`") && !off.contains("<next-prompt>"));
     }
 
     #[test]

@@ -311,11 +311,17 @@ impl Parser {
                 };
                 params["cwd"] = json!(self.cwd);
                 params["mcpServers"] = json!([]);
-                // Charts, file paths and questions the way every hub chat shows them (T-121),
-                // added to Antigravity's own system prompt (`systemPrompt.append` in its
+                // Charts, file paths and questions (T-121) plus next-message suggestion when on
+                // (T-101), added to Antigravity's own system prompt (`systemPrompt.append` in its
                 // `initialize` capabilities; found by probe, agy 1.5.30).
                 params["_meta"] = json!({
-                    "antigravity": { "systemPrompt": { "append": super::chat_guide::antigravity() } }
+                    "antigravity": {
+                        "systemPrompt": {
+                            "append": Self::system_prompt_append(
+                                crate::chats::next_prompt::enabled(),
+                            )
+                        }
+                    }
                 });
                 self.awaiting = Some(OPEN);
                 vec![write_line(request(OPEN, method, params))]
@@ -323,6 +329,13 @@ impl Parser {
             Some(OPEN) => self.opened(result),
             _ => self.next_request(),
         }
+    }
+
+    /// Appended system prompt for the ACP session: the shared chat guide (T-121), plus the
+    /// next-message suggestion instruction (T-101) when enabled. Called on `session/new` and
+    /// `session/resume`.
+    fn system_prompt_append(suggest: bool) -> String {
+        crate::chats::next_prompt::append_to_system_when(super::chat_guide::antigravity(), suggest)
     }
 
     /// The session is open: announce it, then set the model and mode and send the prompt.
@@ -679,6 +692,10 @@ mod tests {
             .unwrap_or_default()
             .to_string();
         assert!(append.contains("language is `chart`") && append.contains("ask_question"));
+        let on = Parser::system_prompt_append(true);
+        assert!(on.contains("ask_question") && on.contains(crate::chats::next_prompt::INSTRUCTION));
+        let off = Parser::system_prompt_append(false);
+        assert!(off.contains("ask_question") && !off.contains("<next-prompt>"));
         let mut p = opened(Open::New, "s", PermissionMode::Ask);
         let call = r#"{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"tool_call","toolCallId":"c1","name":"ask_question","args":{"questions":[{"is_multi_select":false,"options":["Bar chart","Line chart"],"question":"Which?"}]},"status":"pending"}}}"#;
         let ev = p.line(call);

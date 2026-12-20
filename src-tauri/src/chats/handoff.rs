@@ -175,7 +175,7 @@ pub fn find_recent_handoff_file(
             let txt = if m.role == Role::User {
                 strip_seeded_prompt(&m.text)
             } else {
-                m.text.as_str()
+                super::next_prompt::strip_reply(&m.text)
             }
             .trim();
             (!txt.is_empty()).then(|| txt.to_string())
@@ -500,7 +500,7 @@ pub fn render_handoff(
             let txt = if m.role == Role::User {
                 strip_seeded_prompt(&m.text)
             } else {
-                m.text.as_str()
+                super::next_prompt::strip_reply(&m.text)
             }
             .trim();
             (!txt.is_empty()).then_some((m.role, txt))
@@ -657,7 +657,7 @@ fn format_turns_newest_first(messages: &[Message], budget_chars: usize) -> Strin
         let txt = if m.role == Role::User {
             strip_seeded_prompt(&m.text)
         } else {
-            m.text.as_str()
+            super::next_prompt::strip_reply(&m.text)
         }
         .trim();
         if txt.is_empty() {
@@ -1285,7 +1285,7 @@ fn format_turns_oldest_first(messages: &[Message], budget_chars: usize) -> (Stri
         let txt = if m.role == Role::User {
             strip_seeded_prompt(&m.text)
         } else {
-            m.text.as_str()
+            super::next_prompt::strip_reply(&m.text)
         }
         .trim();
         if txt.is_empty() {

@@ -337,6 +337,12 @@ impl Parser {
         self.quiet.filter(events)
     }
 
+    /// Developer instructions for the thread: the shared chat guide (T-121), plus the
+    /// next-message suggestion instruction (T-101) when enabled. Called by `thread_params`.
+    fn developer_instructions(suggest: bool) -> String {
+        crate::chats::next_prompt::append_to_system_when(super::chat_guide::codex(), suggest)
+    }
+
     /// The thread's options, the same on start and resume: the sandbox follows the mode, the
     /// hub never stops to ask (as T-108's `approval_policy="never"`), and credential-named
     /// variables stay out of the agent's commands.
@@ -346,8 +352,10 @@ impl Parser {
             "sandbox": sandbox(self.mode),
             "approvalPolicy": "never",
             "config": { "shell_environment_policy.ignore_default_excludes": false },
-            // Charts, file paths and questions the way every hub chat shows them (T-121).
-            "developerInstructions": super::chat_guide::codex(),
+            // Charts, file paths and questions (T-121), plus next-message suggestion when on (T-101).
+            "developerInstructions": Self::developer_instructions(
+                crate::chats::next_prompt::enabled(),
+            ),
         });
         if let Some(m) = &self.model {
             p["model"] = json!(m);
@@ -1348,6 +1356,12 @@ mod tests {
         assert!(
             guide.contains("language is `chart`") && guide.contains("request_user_input_async")
         );
+        let on = Parser::developer_instructions(true);
+        assert!(on.contains("request_user_input_async"));
+        assert!(on.contains(crate::chats::next_prompt::INSTRUCTION));
+        let off = Parser::developer_instructions(false);
+        assert!(off.contains("request_user_input_async"));
+        assert!(!off.contains("<next-prompt>"));
     }
 
     #[test]

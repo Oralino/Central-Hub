@@ -6,6 +6,7 @@
 import type { Message } from "./api";
 import type { LiveItem } from "./liveRuns";
 import { formatElapsed, formatMb } from "../lib/format.ts";
+import { stripNextPrompt } from "./nextPrompt.ts";
 
 export type FoldStep =
   | { kind: "thought"; text: string; seconds: number | null; live: boolean }
@@ -171,10 +172,11 @@ function replyBlock(key: string, t: Turn, running: boolean): Block {
 /** A chart, question or Mermaid fence, a bare question line, or a Markdown picture: content the
  * owner must see. */
 export function hasRichContent(text: string): boolean {
+  const clean = stripNextPrompt(text);
   return (
-    /^[ \t]*(?:>[ \t]*)*(?:(?:[-*+]|\d+[.)])[ \t]+)?(?:```|~~~)(chart|question|mermaid)\b/m.test(text) ||
-    /^[ \t]*\{(?=[^\n]*"questions?"\s*:)(?=[^\n]*"options"\s*:\s*\[[^\]]*\S[^\]]*\])[^\n]*\}[ \t]*$/m.test(text) ||
-    /!\[[^\]]*\]\([^)\s]+\)/.test(text)
+    /^[ \t]*(?:>[ \t]*)*(?:(?:[-*+]|\d+[.)])[ \t]+)?(?:```|~~~)(chart|question|mermaid)\b/m.test(clean) ||
+    /^[ \t]*\{(?=[^\n]*"questions?"\s*:)(?=[^\n]*"options"\s*:\s*\[[^\]]*\S[^\]]*\])[^\n]*\}[ \t]*$/m.test(clean) ||
+    /!\[[^\]]*\]\([^)\s]+\)/.test(clean)
   );
 }
 

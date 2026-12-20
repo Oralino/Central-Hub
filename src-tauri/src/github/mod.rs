@@ -128,8 +128,8 @@ pub fn tail_excerpt(log: &str, lines: usize, max_bytes: usize) -> String {
 pub struct GhCli;
 
 impl GhCli {
-    /// The token of `account`, read now and never kept.
-    fn token(account: &str) -> Result<String, String> {
+    /// The token of `account`, read now and never kept. Also used by chat worktree PRs (T-101).
+    pub(crate) fn token(account: &str) -> Result<String, String> {
         if !valid_account(account) {
             return Err("The GitHub account name is not valid.".into());
         }

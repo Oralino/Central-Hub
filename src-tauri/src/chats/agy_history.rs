@@ -102,7 +102,11 @@ pub fn step_message(kind: i64, payload: &[u8]) -> Option<Message> {
         _ => return None,
     };
     let text = string_at(payload, path)?;
-    let text = text.trim();
+    // A message the hub sent carries the next-message note (T-101); show what the owner typed.
+    let text = match role {
+        Role::User => super::next_prompt::strip_note(&text).trim(),
+        _ => text.trim(),
+    };
     // A question asked with `ask_question` (T-121) reads back as the ` ```question ` block the
     // chat draws as a card, as it showed during the reply, instead of a tool line.
     if role == Role::Tool && text == "ask_question" {

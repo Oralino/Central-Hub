@@ -95,7 +95,7 @@ fn not_a_repo() -> BranchList {
 }
 
 /// The folder as a directory inside a git work tree, or why it isn't one.
-fn repo_dir(folder: &str) -> Result<PathBuf, String> {
+pub(crate) fn repo_dir(folder: &str) -> Result<PathBuf, String> {
     let dir = PathBuf::from(folder);
     if !dir.is_dir() {
         return Err("This folder no longer exists.".into());
@@ -110,7 +110,7 @@ fn repo_dir(folder: &str) -> Result<PathBuf, String> {
 
 /// A branch name git accepts, that can't be read as an option. `@{-1}` style shortcuts and
 /// anything git's own ref-name rules reject are refused.
-fn check_name(dir: &Path, name: &str) -> Result<(), String> {
+pub(crate) fn check_name(dir: &Path, name: &str) -> Result<(), String> {
     if name.is_empty() || name.len() > MAX_NAME {
         return Err("Give the branch a name of up to 200 characters.".into());
     }
@@ -128,7 +128,7 @@ fn check_name(dir: &Path, name: &str) -> Result<(), String> {
     }
 }
 
-fn branch_exists(dir: &Path, name: &str) -> bool {
+pub(crate) fn branch_exists(dir: &Path, name: &str) -> bool {
     let full = format!("refs/heads/{name}");
     run_git_with_timeout(
         dir,
@@ -163,7 +163,7 @@ fn parse_dirty(text: &str) -> Vec<String> {
 }
 
 /// Uncommitted files, or why git could not say (a switch must not guess "clean").
-fn dirty_status(dir: &Path) -> Result<Vec<String>, String> {
+pub(crate) fn dirty_status(dir: &Path) -> Result<Vec<String>, String> {
     let out = run_git_with_timeout(dir, ["status", "--porcelain=v1", "-z"], READ_WAIT)?;
     if out.success() {
         Ok(parse_dirty(&out.stdout))
@@ -181,7 +181,7 @@ fn dirty_of(dir: &Path) -> Vec<String> {
 
 /// What the folder is in the middle of (git's own marker files), if anything. Stashing during
 /// one would end it for good: `git stash` resets the tree and removes `MERGE_HEAD` and friends.
-fn unfinished_operation(dir: &Path) -> Option<&'static str> {
+pub(crate) fn unfinished_operation(dir: &Path) -> Option<&'static str> {
     const MARKERS: [(&str, &str); 7] = [
         ("MERGE_HEAD", "merge"),
         ("CHERRY_PICK_HEAD", "cherry-pick"),
@@ -313,7 +313,7 @@ fn locked_branches(dir: &Path) -> Vec<(String, String)> {
     out
 }
 
-fn same_path_key(p: &str) -> String {
+pub(crate) fn same_path_key(p: &str) -> String {
     p.replace('\\', "/").trim_end_matches('/').to_lowercase()
 }
 

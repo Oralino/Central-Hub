@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { api } from "../chats/client";
 import { INSERT_INTO_COMPOSER, type InsertIntoComposer } from "../chats/composerEvents";
 import { useFindInChat } from "../chats/findInChat";
+import { nextPromptOf, stripHubNote, stripNextPrompt } from "../chats/nextPrompt";
 import { ApprovalCards, DecidedGroup, useDecided } from "../approvals/ApprovalCards";
 import { AnsweredGroup, QuestionCards, useAnsweredQuestions } from "./QuestionCards";
 import { ReadingLayer } from "./ReadingLayer";
@@ -47,6 +48,8 @@ import { FollowUpList } from "./FollowUpList";
 import { FolderPicker, fitEffort, sameModelId, useNewChatPicks } from "./NewChatControls";
 import { ChatFolderMenu } from "./ChatFolderMenu";
 import { BranchPicker } from "./BranchPicker";
+import { WorktreeMenu } from "./WorktreeMenu";
+import { refreshWorktrees, useWorktrees, worktreeFor } from "../chats/worktrees";
 import { FitRow } from "./composer/ToolbarRow";
 import { BOTTOM_ROW, TOP_ROW } from "./composer/fitRow";
 import { ModelControl } from "./ModelControl";
@@ -113,6 +116,7 @@ import {
   Segmented,
   StatusDot,
   useMenuClose,
+  useToast,
   type IconName,
 } from "../ui";
 
@@ -191,6 +195,7 @@ export default function ChatView({
   const [pendingKey, setPendingKey] = useState<string | null>(null);
   const pendingKeyRef = useRef<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  const toast = useToast();
   const [jobDialogOpen, setJobDialogOpen] = useState(false);
   // T-024: copying an Antigravity app chat for the CLI, after the owner confirms.
   const [copyOpen, setCopyOpen] = useState(false);
@@ -232,6 +237,39 @@ export default function ChatView({
   const newChat = useNewChatPicks(defaultFolder);
   const live = useLiveChat(chat ?? pendingKey);
   const running = live.run !== null;
+  // T-101: the chat's worktree (if it runs in one), the new chat's Worktree choice, and the
+  // next-message suggestion shown in the empty box after a clean reply.
+  const worktrees = useWorktrees();
+  const chatWt = chat ? worktreeFor(worktrees, chat.folder) : null;
+  const [wtChoice, setWtChoice] = useState<{ on: boolean; base: string | null }>({ on: false, base: null });
+  const [wtBusy, setWtBusy] = useState(false);
+  const wtBusyRef = useRef(false);
+  const newFolderRef = useRef(newChat.picks.folder);
+  newFolderRef.current = newChat.picks.folder;
+  // A worktree made for this new chat whose first send didn't go through yet (T-101).
+  const wtReadyRef = useRef<{ repo: string; base: string; path: string } | null>(null);
+  useEffect(() => {
+    wtReadyRef.current = null;
+    setWtChoice({ on: false, base: null });
+  }, [newChat.picks.folder]);
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+  const [suggestion, setSuggestion] = useState<{ key: string; text: string } | null>(null);
+  const suggestedDoneRef = useRef<Record<string, number>>({});
+  useEffect(() => {
+    if (running || draft) setSuggestion(null);
+  }, [running, draft]);
+  // Off in Settings means no instruction is sent at all (`chats/next_prompt.rs`); a tag a model still
+  // writes by habit is ignored too.
+  const ghost =
+    appSettings?.promptSuggestions !== false &&
+    suggestion &&
+    suggestion.key === (chat ? `${chat.tool}:${chat.id}` : "") &&
+    !draft &&
+    !running &&
+    !chatWt?.removed
+      ? suggestion.text
+      : null;
   // T-110: Claude Code, Antigravity (`agy acp`) and Codex (`codex app-server`) take a message
   // into a running reply; every other tool queues. In a switched chat the reply runs on the
   // active segment's tool.
@@ -242,12 +280,13 @@ export default function ChatView({
   // a model change) would end them, and that asks first.
   const workers =
     !running && steerTool === "claudeCode" && live.backgroundRunId ? (live.backgroundTasks?.length ?? 0) : 0;
-  // What the "End running workers?" dialog would go on to do: the send, or a reset with handoff.
-  const [endWorkersAsk, setEndWorkersAsk] = useState<null | "send" | "reset">(null);
+  // What the "End running workers?" dialog would go on to do: the send, a reset, or a compact.
+  type EndWorkersAsk = { kind: "send" } | { kind: "reset" | "compact"; fromSlash?: boolean };
+  const [endWorkersAsk, setEndWorkersAsk] = useState<EndWorkersAsk | null>(null);
   // The dialog keeps its last wording while it closes, so a confirmed reset never flashes "send".
-  const lastAsk = useRef<"send" | "reset">("send");
-  if (endWorkersAsk) lastAsk.current = endWorkersAsk;
-  const askMode = endWorkersAsk ?? lastAsk.current;
+  const lastAsk = useRef<EndWorkersAsk["kind"]>("send");
+  if (endWorkersAsk) lastAsk.current = endWorkersAsk.kind;
+  const askMode = endWorkersAsk?.kind ?? lastAsk.current;
   // The workers' process runs in the mode it started with; a message in another mode can't join it.
   const modeChanged = workers > 0 && !!live.runMode && live.runMode !== mode;
   // Workers that end while the dialog is open leave nothing to ask about: close it (draft kept).
@@ -420,6 +459,7 @@ export default function ChatView({
       transcriptLoadedKeyRef.current = null;
       setTranscript(null);
       setDraft("");
+      setSuggestion(null);
       setContextBusy(null);
     }
     setError(null);
@@ -436,6 +476,7 @@ export default function ChatView({
     setContextDialogOpen(false);
     setClearOpen(false);
     setClearError(null);
+    setEndWorkersAsk(null);
     setContextRefreshing(false);
     setSwitchCarry(appSettings?.switchCarry ?? "handoff");
     pendingKeyRef.current = null;
@@ -482,7 +523,28 @@ export default function ChatView({
         // clearing then would leave the chat blank until it is reopened.
         const lastKind = liveItemsRef.current[liveItemsRef.current.length - 1]?.kind;
         const keepLive = stillRunning || lastKind === "failed" || lastKind === "stopped";
-        const clear = !keepLive && t.messages[t.messages.length - 1]?.role === "assistant";
+        const lastMsg = t.messages[t.messages.length - 1];
+        const clear = !keepLive && lastMsg?.role === "assistant";
+        // T-101: after a reply this view saw finish cleanly, its own <next-prompt> line is the suggestion,
+        // unless the reply ends with an unanswered question card (T-121) that already asks for input.
+        if (!keepLive && lastMsg?.role === "assistant" && live.doneCount > (suggestedDoneRef.current[key] ?? 0)) {
+          suggestedDoneRef.current[key] = live.doneCount;
+          let lastUser = -1;
+          for (let i = t.messages.length - 1; i >= 0; i--) {
+            if (t.messages[i].role === "user") {
+              lastUser = i;
+              break;
+            }
+          }
+          const lastTurnText = t.messages
+            .slice(lastUser + 1)
+            .filter((m) => m.role === "assistant")
+            .map((m) => m.text)
+            .join("\n\n");
+          const hasQuestion = lastQuestionSource(replyText(stripNextPrompt(lastTurnText))) !== null;
+          const next = hasQuestion ? null : nextPromptOf(lastMsg.text);
+          if (!draftRef.current && next) setSuggestion({ key, text: next });
+        }
         // Whenever the live items stay, the history leaves out the turns they show, or the prompt
         // and its reply appear twice (T-128).
         setTranscript(clear ? t : trimShownByLive(t, liveItemsRef.current));
@@ -773,7 +835,7 @@ export default function ChatView({
   // list (followUps.paused); so does a pending model switch or a message waiting for its model.
   const drainNext = () => {
     const next = followUps.items[0];
-    if (!chat || !currentChatKey || !next || drainingRef.current === next.id) return;
+    if (!chat || !currentChatKey || !next || drainingRef.current === next.id || chatWt?.removed) return;
     drainingRef.current = next.id;
     const key = currentChatKey;
     // Background tasks still run: the queued message goes in alongside them (T-127).
@@ -805,7 +867,7 @@ export default function ChatView({
   // An unread steer is answered by the CLI as its own next turn: sending now would end that process.
   const steerUnread = live.items.some((i) => i.kind === "user" && i.steer);
   const drainId =
-    chat && !running && !pendingSwitch && !waitingHere && !followUps.paused && !steerUnread
+    chat && !running && !pendingSwitch && !waitingHere && !followUps.paused && !steerUnread && !chatWt?.removed
       ? (followUps.items[0]?.id ?? null)
       : null;
   useEffect(() => {
@@ -828,7 +890,7 @@ ${d}`
    * last task ended as it went out, the process has closed its input: the message goes out as a
    * normal new reply then (nothing is left to end). Called by `send` and `drainNext`. */
   const steerIntoWorkers = async (text: string) => {
-    if (!chat || !currentChatKey) return;
+    if (!chat || !currentChatKey || chatWt?.removed) return;
     const key = currentChatKey;
     const err = await steerMessage(chat, text);
     if (err === null) return;
@@ -855,7 +917,7 @@ ${d}`
   };
 
   const steerFollowUpNow = (item: FollowUp) => {
-    if (!currentChatKey) return;
+    if (!currentChatKey || chatWt?.removed) return;
     removeFollowUp(currentChatKey, item.id);
     void steerOrQueue(item.text, true);
   };
@@ -863,13 +925,15 @@ ${d}`
   /** `endWorkers`: the owner confirmed that this send may end the chat's background tasks (T-127). */
   const send = async (how: "steer" | "queue" = "steer", endWorkers = false) => {
     if (!chat || !draft.trim()) return;
+    setSuggestion(null);
+    if (chatWt?.removed) return setNote("This chat's worktree was removed, so it can't continue. Start a new chat.");
     if (composer.interceptSend()) return;
     if (running) return sendWhileRunning(how);
     if (waitingHere) return setNote("A message is already waiting for the model to load.");
     if (workers > 0 && !endWorkers) {
       // Files, a model change and another permission mode need a new process, which ends the
       // tasks: ask first.
-      if (composer.hasAttachments || pendingSwitch || modeChanged) return setEndWorkersAsk("send");
+      if (composer.hasAttachments || pendingSwitch || modeChanged) return setEndWorkersAsk({ kind: "send" });
       const text = draft.trim();
       setDraft("");
       setNote(null);
@@ -911,15 +975,17 @@ ${d}`
   // Why a message can't be sent to this chat right now, for the timed-out "Retry" (T-065).
   const retryBlocked: string | null = running
     ? "The agent is still replying. Retry once it has finished."
-    : pendingSwitch
-      ? "Finish or cancel the model switch first."
-      : waitingHere
-        ? "A message is already waiting for the model to load."
-        : transcript && !transcript.canContinue
-          ? "This chat can't take new messages here."
-          : modeChanged
-            ? "Background workers are running in another permission mode. Switch back or stop them first."
-            : null;
+    : chatWt?.removed
+      ? "This chat's worktree was removed, so it can't continue. Start a new chat."
+      : pendingSwitch
+        ? "Finish or cancel the model switch first."
+        : waitingHere
+          ? "A message is already waiting for the model to load."
+          : transcript && !transcript.canContinue
+            ? "This chat can't take new messages here."
+            : modeChanged
+              ? "Background workers are running in another permission mode. Switch back or stop them first."
+              : null;
 
   /** Sends the agent a short message through the composer's own send path, so the denied step
    * is asked for again (raising a fresh approval request). Steers into live background workers
@@ -937,6 +1003,7 @@ ${d}`
    * reply while it runs (queued when the tool can't take a steer), sent normally after it ends. */
   const answerQuestion = async (text: string) => {
     if (!chat || !currentChatKey) throw "This chat isn't open any more.";
+    if (chatWt?.removed) throw "This chat's worktree was removed, so it can't continue. Start a new chat.";
     if (running) {
       if (canSteer) await steerOrQueue(text);
       else queueFollowUp(currentChatKey, text);
@@ -956,14 +1023,15 @@ ${d}`
     }
     await sendTextChecked(text, activePcLocal, false, (t) => void sendMessage(chat, t, mode), activePcLocal !== null);
   };
-  const canAnswer = !(transcript && !transcript.canContinue);
+  const canAnswer = !(transcript && !transcript.canContinue) && !chatWt?.removed;
   // One function for the whole life of the view, so the newest reply's question context stays put.
   const answerRef = useRef(answerQuestion);
   answerRef.current = answerQuestion;
   const stableAnswer = useCallback((text: string) => answerRef.current(text), []);
 
   const start = async () => {
-    if (!draft.trim()) return;
+    if (!draft.trim() || wtBusyRef.current) return;
+    setSuggestion(null);
     if (composer.interceptSend()) return;
     if (running) return;
     if (waitingHere) return setNote("A message is already waiting for the model to load.");
@@ -972,14 +1040,66 @@ ${d}`
     const { source, engine } = newChat;
     const local = source && engine ? { source: source.id, engine } : null;
     const pcLocal = source && ON_THIS_PC.includes(source.id) ? { source: source.id, model: picks.model } : null;
+    // T-101: with Worktree on, the chat starts in a new worktree on its own branch.
+    let folder = picks.folder;
+    if (wtChoice.on && picks.folder && engine !== "plain") {
+      wtBusyRef.current = true;
+      setWtBusy(true);
+      try {
+        const base = wtChoice.base ?? (await api.listBranches(picks.folder)).current;
+        if (newFolderRef.current !== picks.folder) return;
+        if (!base) throw "This folder isn't on a branch. Open the branch button and pick the branch to start from.";
+        const ready = wtReadyRef.current;
+        if (ready?.repo === picks.folder && ready.base === base) {
+          // Made on an earlier Enter whose send didn't go through: reuse only when repo and base match.
+          folder = ready.path;
+        } else {
+          setNote("Setting up the worktree…");
+          const r = await api.createChatWorktree(picks.folder, base, draft);
+          void refreshWorktrees();
+          if (newFolderRef.current !== picks.folder) return;
+          folder = r.worktree.path;
+          wtReadyRef.current = { repo: picks.folder, base, path: r.worktree.path };
+          const copied = r.copied.length
+            ? `, copied ${r.copied.length === 1 ? r.copied[0] : `${r.copied.length} files`}`
+            : "";
+          const skipped = r.skipped ? ` (${r.skipped} listed files skipped: over the copy limit)` : "";
+          const warn = r.copyWarning ? ` (warning: ${r.copyWarning})` : "";
+          setNote(null);
+          // A toast, not the note: the view moves to the new chat, which starts with no note.
+          toast.show(
+            r.setup && !r.setup.ok
+              ? {
+                  tone: "danger",
+                  message: `Worktree ready on ${r.worktree.branch}${copied}${skipped}${warn}, but the setup command failed: ${r.setup.tail.slice(-300)}`,
+                }
+              : {
+                  tone: r.copyWarning ? "danger" : "success",
+                  message: `Worktree ready on ${r.worktree.branch}${copied}${skipped}${warn}${r.setup ? `, ran ${r.setup.command} (${r.setup.seconds} s)` : ""}`,
+                },
+          );
+        }
+      } catch (e) {
+        setNote(
+          `Couldn't set up the worktree: ${typeof e === "string" ? e : e instanceof Error ? e.message : "unknown error"}`,
+        );
+        return;
+      } finally {
+        wtBusyRef.current = false;
+        setWtBusy(false);
+      }
+    }
     await sendChecked(
       pcLocal,
       (text) => {
+        // The chat really starts now: only from here may the Worktree choice reset (T-101).
+        wtReadyRef.current = null;
+        setWtChoice({ on: false, base: null });
         const key = startNewChat(
           picks.tool,
           picks.model,
           local ? null : effort,
-          picks.folder,
+          folder,
           composer.outgoing(text),
           mode,
           local,
@@ -995,9 +1115,9 @@ ${d}`
   };
   /** Starts the chat over in a new session with a handoff. A new session ends the old process's
    * background workers, so with any running it asks first (T-127); `endWorkers` once confirmed. */
-  const handleResetWithHandoff = async (endWorkers = false) => {
-    if (!chat || running || !contextInfo?.canReset) return;
-    if (workers > 0 && !endWorkers) return setEndWorkersAsk("reset");
+  const handleResetWithHandoff = async (endWorkers = false, fromSlash = false) => {
+    if (!chat || running || chatWt?.removed || !contextInfo?.canReset) return;
+    if (workers > 0 && !endWorkers) return setEndWorkersAsk({ kind: "reset", fromSlash });
     const activeTool = transcript?.tool ?? chat.tool;
     const src = activeSource;
     const engine: Engine | null = src ? (transcript?.engine ?? (activeTool === "hub" ? "plain" : "claudeCode")) : null;
@@ -1035,6 +1155,13 @@ ${d}`
       Boolean(typedDraft),
       (text) => {
         started = true;
+        if (fromSlash) {
+          addCard(chatKey(chat), {
+            tone: "info",
+            command: "/handoff",
+            text: "Carrying this chat into a new one with a handoff summary.",
+          });
+        }
         setPendingSwitch(null);
         void switchChat(
           chat,
@@ -1054,8 +1181,10 @@ ${d}`
   };
 
   // Goes through sendTextChecked like a normal send (in-flight guard, Ollama/Strata readiness).
-  const handleCompactContext = async () => {
-    if (!chat || running || !contextInfo?.canCompact) return;
+  // Sending `/compact` starts a new turn, so with background workers running it asks first (T-127).
+  const handleCompactContext = async (endWorkers = false, fromSlash = false) => {
+    if (!chat || running || chatWt?.removed || !contextInfo?.canCompact) return;
+    if (workers > 0 && !endWorkers) return setEndWorkersAsk({ kind: "compact", fromSlash });
     const local =
       activeSource && ON_THIS_PC.includes(activeSource) && activeModel
         ? { source: activeSource, model: activeModel }
@@ -1068,6 +1197,16 @@ ${d}`
       false,
       (text) => {
         started = true;
+        setContextBusy("compact");
+        if (fromSlash) {
+          const id = addCard(chatKey(chat), {
+            tone: "info",
+            command: "/compact",
+            text: "Compacting this chat's context. Claude Code summarises the earlier turns.",
+            running: true,
+          });
+          compactCardRef.current = { id, before: contextInfo?.usedTokens ?? 0, seen: true };
+        }
         void sendMessage(chat, text, mode);
       },
       local !== null,
@@ -1109,6 +1248,9 @@ ${d}`
     },
   };
 
+  // A chat whose worktree was removed is read-only (T-101).
+  const readOnlyReason = chatWt?.removed ? "This chat's worktree was removed, so it can't continue." : null;
+
   const onChatContextRef = useRef(onChatContextChange);
   onChatContextRef.current = onChatContextChange;
   useEffect(() => {
@@ -1126,12 +1268,13 @@ ${d}`
       refreshing: contextRefreshing,
       resetting: contextBusy === "reset",
       compacting: contextBusy === "compact",
+      readOnlyReason,
       onRefresh: () => forThisChat(() => contextHandlersRef.current.refresh()),
       onReset: () => forThisChat(() => contextHandlersRef.current.reset()),
       onCompact: () => forThisChat(() => contextHandlersRef.current.compact()),
       onViewHandoff: () => forThisChat(() => contextHandlersRef.current.viewHandoff()),
     });
-  }, [chat, contextInfo, running, contextRefreshing, contextBusy]);
+  }, [chat, contextInfo, running, contextRefreshing, contextBusy, readOnlyReason]);
 
   useEffect(() => () => onChatContextRef.current?.(null), []);
 
@@ -1166,36 +1309,22 @@ ${d}`
         compact: {
           blocked: running
             ? "Wait for the reply to finish, then try again."
-            : !contextInfo?.canCompact
-              ? "This chat can't be compacted from here."
-              : null,
-          run: () => {
-            const id = addCard(chatKey(chat), {
-              tone: "info",
-              command: "/compact",
-              text: "Compacting this chat's context. Claude Code summarises the earlier turns.",
-              running: true,
-            });
-            compactCardRef.current = { id, before: contextInfo?.usedTokens ?? 0, seen: false };
-            void handleCompactContext();
-          },
+            : chatWt?.removed
+              ? "This chat's worktree was removed, so it can't continue."
+              : !contextInfo?.canCompact
+                ? "This chat can't be compacted from here."
+                : null,
+          run: () => void handleCompactContext(false, true),
         },
         handoff: {
           blocked: running
             ? "Wait for the reply to finish, then try again."
-            : !contextInfo?.canReset
-              ? "This chat can't be carried over from here."
-              : null,
-          run: () => {
-            // With workers running the reset asks first (T-127); the card only once it really starts.
-            if (workers > 0) return void handleResetWithHandoff();
-            addCard(chatKey(chat), {
-              tone: "info",
-              command: "/handoff",
-              text: "Carrying this chat into a new one with a handoff summary.",
-            });
-            void handleResetWithHandoff();
-          },
+            : chatWt?.removed
+              ? "This chat's worktree was removed, so it can't continue."
+              : !contextInfo?.canReset
+                ? "This chat can't be carried over from here."
+                : null,
+          run: () => void handleResetWithHandoff(false, true),
         },
         clear: {
           blocked: running
@@ -1242,6 +1371,7 @@ ${d}`
           refreshing: contextRefreshing,
           resetting: contextBusy === "reset",
           compacting: contextBusy === "compact",
+          readOnlyReason,
           onRefresh: () => contextHandlersRef.current.refresh(),
           onReset: () => contextHandlersRef.current.reset(),
           onCompact: () => contextHandlersRef.current.compact(),
@@ -1733,7 +1863,7 @@ ${d}`
                 <FollowUpList
                   items={followUps.items}
                   paused={followUps.paused}
-                  canSteerNow={canSteer && running}
+                  canSteerNow={canSteer && running && !chatWt?.removed}
                   onEdit={editFollowUp}
                   onRemove={(item) => currentChatKey && removeFollowUp(currentChatKey, item.id)}
                   onSteerNow={steerFollowUpNow}
@@ -1754,15 +1884,26 @@ ${d}`
                     <>
                       {chat.folder && (
                         <ChatFolderMenu
-                          folder={chat.folder}
-                          label={chat.tool === "hub" && !pendingSwitch ? "Filed under" : "Runs in"}
+                          folder={chatWt?.repo ?? chat.folder}
+                          label={
+                            chatWt ? "Worktree of" : chat.tool === "hub" && !pendingSwitch ? "Filed under" : "Runs in"
+                          }
                         />
                       )}
                       {/* Only where the chat really runs in the folder: a Hub chat is just filed under it, and
                       switching its branch would change files the chat never touches. */}
-                      {chat.folder && (pendingSwitch ? pendingEngine !== "plain" : chat.tool !== "hub") && (
-                        <BranchPicker folder={chat.folder} disabled={running} refreshKey={live.doneCount} />
-                      )}
+                      {chat.folder &&
+                        (pendingSwitch ? pendingEngine !== "plain" : chat.tool !== "hub") &&
+                        (chatWt ? (
+                          <WorktreeMenu
+                            key={chatWt.path}
+                            worktree={chatWt}
+                            disabled={running || workers > 0}
+                            refreshKey={live.doneCount}
+                          />
+                        ) : (
+                          <BranchPicker folder={chat.folder} disabled={running} refreshKey={live.doneCount} />
+                        ))}
                       {/* A Hub chat is plain text, so there is nothing to permit (T-035). */}
                       {(pendingSwitch ? pendingEngine !== "plain" : chat.tool !== "hub") && (
                         <PermissionPicker
@@ -1779,9 +1920,30 @@ ${d}`
                     <>
                       <FolderPicker
                         folder={newChat.picks.folder}
-                        onChange={(f) => newChat.setPicks((p) => ({ ...p, folder: f }))}
+                        onChange={(f) => {
+                          if (wtBusyRef.current) return;
+                          newChat.setPicks((p) => ({ ...p, folder: f }));
+                        }}
                       />
-                      {newChat.picks.folder && <BranchPicker folder={newChat.picks.folder} disabled={running} />}
+                      {newChat.picks.folder && (
+                        <BranchPicker
+                          folder={newChat.picks.folder}
+                          disabled={running || wtBusy}
+                          worktree={
+                            newChat.engine === "plain"
+                              ? undefined
+                              : {
+                                  on: wtChoice.on,
+                                  base: wtChoice.base,
+                                  onToggle: () => setWtChoice((c) => ({ ...c, on: !c.on })),
+                                  onBase: (b) => {
+                                    if (wtReadyRef.current && wtReadyRef.current.base !== b) wtReadyRef.current = null;
+                                    setWtChoice({ on: true, base: b });
+                                  },
+                                }
+                          }
+                        />
+                      )}
                       {/* Plain chat has no tools, so nothing to permit (T-033). */}
                       {newChat.engine !== "plain" && (
                         <PermissionPicker mode={mode} tool={newChat.picks.tool} onChange={setMode} />
@@ -1808,37 +1970,81 @@ ${d}`
                   </p>
                 )}
                 {composer.chips}
-                <textarea
-                  ref={composer.textareaRef}
-                  rows={1}
-                  value={draft}
-                  onChange={(e) => {
-                    composer.onChange(e);
-                    setDraft(e.target.value);
-                    setNote(null);
-                  }}
-                  onSelect={composer.onCaret}
-                  onPaste={composer.onPaste}
-                  onKeyDown={(e) => {
-                    if (composer.onKeyDown(e)) return;
-                    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-                      e.preventDefault();
-                      // Ctrl+Enter queues while a reply runs (T-110); otherwise it sends like Enter.
-                      void (chat ? send(e.ctrlKey || e.metaKey ? "queue" : "steer") : start());
+                <div className="relative">
+                  <textarea
+                    ref={composer.textareaRef}
+                    rows={1}
+                    value={draft}
+                    onChange={(e) => {
+                      composer.onChange(e);
+                      setDraft(e.target.value);
+                      setNote(null);
+                      setSuggestion(null);
+                    }}
+                    onSelect={composer.onCaret}
+                    onPaste={composer.onPaste}
+                    aria-describedby={ghost ? "chat-suggestion" : undefined}
+                    disabled={!!chatWt?.removed}
+                    onKeyDown={(e) => {
+                      // T-101: Tab takes the suggestion into the box (never sends it); Esc hides it.
+                      if (
+                        ghost &&
+                        e.key === "Tab" &&
+                        !e.shiftKey &&
+                        !e.ctrlKey &&
+                        !e.altKey &&
+                        !e.metaKey &&
+                        !e.nativeEvent.isComposing
+                      ) {
+                        e.preventDefault();
+                        setDraft(ghost);
+                        setSuggestion(null);
+                        return;
+                      }
+                      if (ghost && e.key === "Escape") {
+                        setSuggestion(null);
+                        return;
+                      }
+                      if (composer.onKeyDown(e)) return;
+                      if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                        e.preventDefault();
+                        // Ctrl+Enter queues while a reply runs (T-110); otherwise it sends like Enter.
+                        void (chat ? send(e.ctrlKey || e.metaKey ? "queue" : "steer") : start());
+                      }
+                    }}
+                    placeholder={
+                      ghost
+                        ? ""
+                        : chatWt?.removed
+                          ? "This chat's worktree was removed, so it can't continue"
+                          : asked
+                            ? "Waiting for your answer…"
+                            : chat && running
+                              ? `Message ${toolName} while it works…`
+                              : chat
+                                ? `Reply in this ${toolName} chat`
+                                : "Reply to your assistant"
                     }
-                  }}
-                  placeholder={
-                    asked
-                      ? "Waiting for your answer…"
-                      : chat && running
-                        ? `Message ${toolName} while it works…`
-                        : chat
-                          ? `Reply in this ${toolName} chat`
-                          : "Reply to your assistant"
-                  }
-                  aria-label={chat ? `Reply in this ${toolName} chat` : "Reply to your assistant"}
-                  className="max-h-60 min-h-8 w-full resize-none overflow-y-auto bg-transparent px-1 py-1 text-[14px] text-text outline-none placeholder:text-text-muted focus-visible:shadow-none!"
-                />
+                    aria-label={chat ? `Reply in this ${toolName} chat` : "Reply to your assistant"}
+                    className="max-h-60 min-h-8 w-full resize-none overflow-y-auto bg-transparent px-1 py-1 text-[14px] text-text outline-none placeholder:text-text-muted focus-visible:shadow-none!"
+                  />
+                  {ghost && (
+                    <div className="pointer-events-none absolute inset-x-1 top-1 flex items-center gap-2 text-[14px] text-text-muted">
+                      <span aria-hidden="true" className="truncate">
+                        {ghost}
+                      </span>
+                      <kbd
+                        aria-hidden="true"
+                        className="shrink-0 rounded-sm border border-line-strong bg-surface-sunk px-1.5 font-mono text-[11px] text-text-secondary"
+                      >
+                        Tab
+                      </kbd>
+                      <span id="chat-suggestion" className="sr-only">
+                        Suggested reply: {ghost}. Press Tab to use it, or Escape to dismiss.
+                      </span>
+                    </div>
+                  )}
+                </div>
                 {composer.listening}
                 {chat && running && (
                   <p className="px-1 text-[11px] text-text-muted">
@@ -1882,7 +2088,7 @@ ${d}`
                       icon="send"
                       aria-label="Send"
                       title="Send (Enter)"
-                      disabled={!draft.trim()}
+                      disabled={!draft.trim() || wtBusy}
                       onClick={() => void (chat ? send() : start())}
                     />
                   )}
@@ -1936,7 +2142,9 @@ ${d}`
         description={
           askMode === "reset"
             ? "A reset starts a new session, and that ends:"
-            : `${pendingSwitch ? "A model change" : modeChanged ? "A permission change" : "Files"} can't join while background workers run. Sending this starts a new reply, and that ends:`
+            : askMode === "compact"
+              ? "Compacting sends a new turn, and that ends:"
+              : `${pendingSwitch ? "A model change" : modeChanged ? "A permission change" : "Files"} can't join while background workers run. Sending this starts a new reply, and that ends:`
         }
         footer={
           <>
@@ -1948,11 +2156,16 @@ ${d}`
               onClick={() => {
                 const then = endWorkersAsk;
                 setEndWorkersAsk(null);
-                if (then === "reset") void handleResetWithHandoff(true);
-                else void send("steer", true);
+                if (then?.kind === "reset") void handleResetWithHandoff(true, then.fromSlash);
+                else if (then?.kind === "compact") void handleCompactContext(true, then.fromSlash);
+                else if (then?.kind === "send") void send("steer", true);
               }}
             >
-              {askMode === "reset" ? "End them and reset" : "End them and send"}
+              {askMode === "reset"
+                ? "End them and reset"
+                : askMode === "compact"
+                  ? "End them and compact"
+                  : "End them and send"}
             </Button>
           </>
         }
@@ -2071,7 +2284,7 @@ function formatAgeAgo(ms: number): string {
 /** A sent message, with a "Steering" status while a message sent into a running reply is unread (T-110). The file list the hub adds for Claude Code (`withAttachments`) is shown as file
  * chips, not as the instruction text the agent reads. */
 function UserBubble({ text, steering = false }: { text: string; steering?: boolean }) {
-  const { text: typed, files } = splitAttached(text);
+  const { text: typed, files } = splitAttached(stripHubNote(text));
   return (
     <>
       <div className="max-w-[80%] self-end rounded-xl border border-line-strong bg-surface-raised px-4 py-2.5 text-[14px] break-words text-text">
@@ -2114,7 +2327,11 @@ function Reply({ text, live = false }: { text: string; live?: boolean }) {
   const root = useChatFolder();
   return (
     <StreamingReply.Provider value={live}>
-      <ReplyWithFiles text={replyText(text)} root={root} className="hub-leading font-voice text-[16px] text-text" />
+      <ReplyWithFiles
+        text={replyText(stripNextPrompt(text, live))}
+        root={root}
+        className="hub-leading font-voice text-[16px] text-text"
+      />
     </StreamingReply.Provider>
   );
 }
@@ -2333,7 +2550,7 @@ function TranscriptBlocks({
   /** The owner's message after the reply at `i` (model switch markers skipped): its questions' answer. */
   const answerAfter = (i: number): string | null => {
     const next = blocks.slice(i + 1).find((b) => b.kind !== "switch");
-    return next?.kind === "user" ? next.text : null;
+    return next?.kind === "user" ? stripHubNote(next.text) : null;
   };
   return (
     <>
@@ -2399,9 +2616,14 @@ function ReplyView({
   onAnswerQuestion?: (text: string) => Promise<void>;
 }) {
   const answerText = block.answer?.text ?? "";
+  const liveAnswer = Boolean(block.answer?.live && block.running);
   const question = useMemo(
-    () => ({ answer: questionAnswer, onAnswer: onAnswerQuestion, last: lastQuestionSource(replyText(answerText)) }),
-    [questionAnswer, onAnswerQuestion, answerText],
+    () => ({
+      answer: questionAnswer,
+      onAnswer: onAnswerQuestion,
+      last: lastQuestionSource(replyText(stripNextPrompt(answerText, liveAnswer))),
+    }),
+    [questionAnswer, onAnswerQuestion, answerText, liveAnswer],
   );
   const decided = useDecided(chatId, block.running ? runStartedAt : null);
   const answered = useAnsweredQuestions(chatId, block.running ? runStartedAt : null);

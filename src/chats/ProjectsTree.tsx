@@ -4,6 +4,7 @@
 // is kept in localStorage (folder keys, tool rows and whether Chats is open; never titles).
 // T-050 adds row Archive / Delete actions (hover/focus `···` & right-click menu), a Delete
 // confirmation Dialog, and an Archived sidebar view to inspect and unarchive chats.
+import { refreshWorktrees, useWorktrees, worktreeFor } from "./worktrees";
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { api } from "./client";
 import { useRunningChatKeys } from "./liveRuns";
@@ -187,6 +188,8 @@ function ProjectsTreeBody({
         if (mine !== request.current) return;
         setIndex(i);
         setError(null);
+        // The list call also notices worktree folders deleted by hand (T-101): read them again.
+        void refreshWorktrees();
       })
       .catch(
         (e) => mine === request.current && setError(typeof e === "string" ? e : "Couldn't read chats from your tools."),
@@ -799,6 +802,8 @@ function ChatRow({
 }) {
   const triggerBtnRef = useRef<HTMLButtonElement | null>(null);
   const deletable = canDeleteChat(chat.tool);
+  // T-101: a chat that works in its own worktree gets a small tag (not once it's removed).
+  const wt = worktreeFor(useWorktrees(), chat.folder);
   return (
     <li
       onContextMenu={(e) => {
@@ -822,6 +827,11 @@ function ChatRow({
         {/* T-034/T-035: the Local · API model a chat runs on. It gives way before the title. */}
         {chat.via && (
           <span className="min-w-0 flex-1 shrink-[4] basis-0 truncate text-[11px] text-text-muted">· {chat.via}</span>
+        )}
+        {wt && !wt.removed && (
+          <Badge icon="layers" title={`Works in its own worktree on ${wt.branch}`} className="shrink-0">
+            worktree
+          </Badge>
         )}
         {blocked ? (
           <span className="ml-auto shrink-0" title="Waiting for you">

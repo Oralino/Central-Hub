@@ -162,6 +162,18 @@ impl Default for CloseToTray {
     }
 }
 
+/// Whether the chat box suggests a next message after a reply (T-101). Own type so both
+/// `AppSettings::default()` and legacy `settings.json` default to `true`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct PromptSuggestions(pub bool);
+
+impl Default for PromptSuggestions {
+    fn default() -> Self {
+        Self(true)
+    }
+}
+
 /// Whether Central checks GitHub Releases automatically on startup and every 4 hours (T-054).
 /// Own type so both `AppSettings::default()` and legacy `settings.json` default to `true`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -421,6 +433,10 @@ pub struct AppSettings {
     /// the whole settings file to quarantine.
     #[serde(default, deserialize_with = "lenient_text_settings")]
     pub text: TextSettings,
+    /// Suggest a next message after each reply, Tab to accept (T-101). Default on. The chat's
+    /// own model writes it inline (`chats::next_prompt`).
+    #[serde(default)]
+    pub prompt_suggestions: PromptSuggestions,
     /// Which toasts to show while the window is not focused (T-090).
     #[serde(default)]
     pub notifications: NotificationSettings,

@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en" class="dark"><head><meta charset="utf-8"><title>Central Hub: Worktree switch in the branch menu (mockup, proposal)</title>
+<link rel="stylesheet" href="../brand/tokens.css">
+<style>
+@font-face{font-family:"Geist Variable";src:url("../../../node_modules/@fontsource-variable/geist/files/geist-latin-wght-normal.woff2") format("woff2");font-weight:100 900}
+:root{--font-sans:"Geist Variable",Geist,"Segoe UI",system-ui,sans-serif;--font-mono:"Geist Mono",Consolas,monospace}
+*{box-sizing:border-box;margin:0}
+body{background:#050505;color:var(--text);font:400 13px/20px var(--font-sans);padding:24px}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;text-align:left}
+svg{fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0}
+h1{font:600 15px var(--font-sans);max-width:900px;margin:0 auto 4px}
+.lede{max-width:900px;margin:0 auto 6px;color:var(--text-secondary);font-size:12px}
+.cap{max-width:900px;margin:22px auto 8px;color:var(--text-secondary);font-size:12px}.cap b{color:var(--text);font-weight:500}
+.stage{position:relative;max-width:900px;margin:0 auto;background:var(--bg);border:1px solid var(--line);border-radius:14px;padding:24px 40px}
+.tag{position:absolute;top:10px;left:14px;font-size:11px;color:var(--text-muted);border:1px solid var(--line);border-radius:999px;padding:0 8px}
+.mono{font-family:var(--font-mono)}
+/* composer */
+.comp{background:var(--surface-card);border:1px solid var(--line-strong);border-radius:20px;padding:12px 14px 10px;position:relative}
+.in{color:var(--text-muted);font-size:14px;padding:2px 4px 14px}
+.row{display:flex;align-items:center;gap:6px}.sp{flex:1}
+.b{height:34px;min-width:34px;padding:0 10px;border-radius:10px;display:inline-flex;align-items:center;gap:7px;color:var(--text-secondary);font-size:13px;font-weight:500;white-space:nowrap}
+.b:hover,.b.hov{background:var(--surface-raised);color:var(--text)}
+.b svg{width:18px;height:18px}.b .chev{width:13px;height:13px;opacity:.7}
+.b.fold{background:var(--surface-sunk);color:var(--text)}
+.b.br{background:var(--surface-sunk);color:var(--text)}
+.b.br .nm{font-family:var(--font-mono);font-size:12px}
+.b.br.open{background:var(--surface-raised);box-shadow:inset 0 0 0 1px var(--line-strong)}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--warning);flex-shrink:0}
+.send{width:36px;height:36px;border-radius:10px;background:var(--surface-raised);color:var(--text);display:grid;place-items:center}
+.send svg{width:18px;height:18px}
+.dial{width:30px;height:30px;display:grid;place-items:center}
+/* menu */
+.menu{position:absolute;bottom:58px;width:330px;background:var(--surface-overlay);border:1px solid var(--line-strong);border-radius:16px;padding:6px;box-shadow:var(--shadow-overlay);z-index:4}
+.search{position:relative;margin:0 0 4px}.search svg{position:absolute;left:11px;top:8px;width:14px;height:14px;color:var(--text-muted)}
+.search div{height:30px;border:1px solid var(--line-strong);border-radius:8px;padding:4px 10px 0 32px;color:var(--text-muted);background:var(--surface-sunk)}
+.note{padding:6px 8px 2px;font-size:11px;color:var(--text-muted)}
+.mi{display:flex;align-items:center;gap:10px;min-height:34px;padding:5px 8px;border-radius:9px;width:100%}
+.mi:hover,.mi.hov{background:var(--surface-raised)}
+.mi svg{width:14px;height:14px;color:var(--text-secondary)}
+.mi .t{flex:1;min-width:0}.mi b{display:block;font:500 12px var(--font-mono)}.mi i{display:block;font-style:normal;font-size:11px;color:var(--text-muted)}
+.mi .ck{color:var(--text)}
+.mi .h{font:11px var(--font-mono);color:var(--text-muted);white-space:nowrap}
+.mi .chat{font-size:11px;color:var(--text-secondary);border:1px solid var(--line);border-radius:999px;padding:0 7px;white-space:nowrap}
+.sep{height:1px;background:var(--line);margin:5px 6px}
+.badge{display:inline-flex;align-items:center;gap:5px;height:18px;padding:0 7px;border-radius:999px;border:1px solid var(--line-strong);font-size:11px;color:var(--text-secondary)}
+.badge.warn{color:var(--warning);border-color:var(--warning)}
+/* tooltip + dialog */
+.tip{position:absolute;bottom:58px;max-width:300px;background:var(--surface-raised);border:1px solid var(--line-strong);border-radius:10px;padding:7px 10px;font:12px/18px var(--font-mono);color:var(--text-secondary);box-shadow:var(--shadow-overlay);z-index:4}
+.scrim{position:absolute;inset:0;background:#000a;border-radius:14px;display:grid;place-items:center;z-index:6}
+.dlg{width:400px;background:var(--surface-raised);border:1px solid var(--line-strong);border-radius:16px;padding:16px;box-shadow:var(--shadow-overlay)}
+.dlg h3{font:600 14px var(--font-sans);margin-bottom:6px}.dlg p{margin-bottom:10px;color:var(--text-secondary);font-size:12px}
+.dlg pre{margin:0 0 14px;padding:8px 10px;background:var(--surface-sunk);border:1px solid var(--line);border-radius:10px;font:12px/18px var(--font-mono);color:var(--text-secondary)}
+.dlg .r{display:flex;gap:8px;justify-content:flex-end}.dlg .r .b{height:32px;border:1px solid var(--line-strong)}
+.dlg .r .go{background:var(--surface-card);color:var(--text)}
+/* sidebar */
+.side{width:300px;background:var(--surface-card);border:1px solid var(--line);border-radius:12px;padding:10px}
+.sh{font-size:11px;color:var(--text-muted);padding:4px 8px}
+.ch{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:9px}
+.ch.on{background:var(--surface-raised)}
+.ch .t{flex:1;min-width:0}.ch b{display:block;font-weight:500;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ch .br{display:inline-flex;align-items:center;gap:4px;font:11px var(--font-mono);color:var(--text-muted)}
+.ch .br svg{width:11px;height:11px}
+.empty{color:var(--text-muted);font-size:12px;padding:6px 8px}
+.two{display:grid;grid-template-columns:300px 1fr;gap:24px;align-items:start}
+.b.br .nm{max-width:190px;overflow:hidden;text-overflow:ellipsis}
+.b.br{min-width:0;flex-shrink:1}
+.rules{max-width:900px;margin:22px auto 0;display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+.rules div{border:1px solid var(--line);border-radius:12px;padding:12px 14px;background:var(--surface-card);color:var(--text-secondary);font-size:12px}
+.rules b{display:block;color:var(--text);font-weight:600;font-size:13px;margin-bottom:4px}
+.rules code{font:12px var(--font-mono);color:var(--text)}
+.b.sm{height:28px;min-width:28px;padding:0 8px;font-size:12px;border-radius:8px}.b.sm svg{width:15px;height:15px}
+.rowtop{margin-bottom:8px}
+.ta{font-size:14px;padding:2px 4px 14px;min-height:38px}
+.ghost{color:var(--text-muted)}
+.kbd{display:inline-flex;align-items:center;height:18px;padding:0 6px;border:1px solid var(--line-strong);border-radius:5px;font:11px var(--font-mono);color:var(--text-secondary);background:var(--surface-sunk);margin-left:8px;vertical-align:1px}
+.typed{color:var(--text)}.caret{display:inline-block;width:1px;height:16px;background:var(--text);vertical-align:-3px;margin:0 1px}
+.msg{max-width:640px;margin:0 0 14px auto;background:var(--surface-raised);border-radius:14px;padding:8px 12px;width:fit-content}
+.rep{color:var(--text-secondary);margin:0 0 16px;font-size:13px;line-height:21px}
+.rep b{color:var(--text);font-weight:500}
+.tog{width:30px;height:18px;border-radius:999px;background:var(--surface-sunk);border:1px solid var(--line-strong);position:relative;flex-shrink:0}
+.tog::after{content:"";position:absolute;top:2px;left:2px;width:12px;height:12px;border-radius:50%;background:var(--text-muted)}
+.tog.on{background:var(--accent,var(--text));border-color:transparent}.tog.on::after{left:14px;background:var(--bg)}
+.mi .sub{font:400 11px var(--font-sans);color:var(--text-muted)}
+.mi .lbl{font:500 13px var(--font-sans)}
+.wt{display:inline-flex;align-items:center;gap:5px;height:20px;padding:0 7px;border-radius:999px;font-size:11px;color:var(--text-secondary);border:1px solid var(--line-strong)}
+.wt svg{width:12px;height:12px}
+.dis{opacity:.45}
+.pathbox{font:11px var(--font-mono);color:var(--text-muted);padding:2px 8px 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.flow{max-width:900px;margin:22px auto 0;display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+.flow div{border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:var(--surface-card);font-size:12px;color:var(--text-secondary)}
+.flow b{display:block;color:var(--text);font-size:12px;margin-bottom:2px}
+h2{font:600 14px var(--font-sans);max-width:900px;margin:40px auto 4px;padding-top:20px;border-top:1px solid var(--line)}
+
+.stage{padding-top:44px;min-height:440px}
+.menu{bottom:auto;top:56px;left:40px}
+.menu.up{top:auto;bottom:62px}
+.mi.wtrow{padding:8px 8px;min-height:44px}
+.mi.wtrow svg{width:16px;height:16px}
+.mi .lbl{font:500 13px var(--font-sans)}
+.tog.on{background:var(--text);border-color:transparent}
+.tog.on::after{background:var(--bg)}
+.mi.sub2 b{font-weight:500}
+.cols{display:grid;grid-template-columns:1fr 1fr;gap:16px;max-width:900px;margin:0 auto}
+.cols .stage{margin:0;padding:44px 24px 24px;min-height:520px}
+.cols .menu{position:relative;top:auto;left:auto;bottom:auto;width:330px;margin-top:6px}
+.cols .comp{margin-top:14px}
+
+.set{display:grid;grid-template-columns:200px minmax(0,1fr);max-width:900px;margin:0 auto;background:var(--bg);border:1px solid var(--line);border-radius:14px;overflow:hidden;min-height:520px}
+.set nav{border-right:1px solid var(--line);padding:16px 10px;display:flex;flex-direction:column;gap:2px}
+.set nav h4{font:600 15px var(--font-sans);padding:0 8px 10px}
+.set nav a{padding:7px 10px;border-radius:9px;color:var(--text-secondary);font-size:13px}
+.set nav a.on{background:var(--surface-raised);color:var(--text)}
+.set main{min-width:0;padding:20px 24px;display:flex;flex-direction:column;gap:10px}
+.sec{font:500 11px var(--font-sans);color:var(--text-muted);letter-spacing:.04em;text-transform:uppercase;margin:6px 0 0}
+.card{display:flex;align-items:center;justify-content:space-between;gap:16px;border:1px solid var(--line);border-radius:12px;background:var(--surface-card);padding:14px}
+.card .tt{font-size:13px}.card .hh{font-size:11px;color:var(--text-muted);margin-top:2px}
+.card.col{flex-direction:column;align-items:stretch;gap:10px}
+.pathrow{display:flex;gap:8px;align-items:center}
+.path{flex:1;height:32px;border:1px solid var(--line-strong);border-radius:8px;background:var(--surface-sunk);padding:5px 10px;font:12px var(--font-mono);color:var(--text);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.btn{height:32px;padding:0 12px;border:1px solid var(--line-strong);border-radius:8px;font-size:12px;font-weight:500;display:inline-flex;align-items:center;gap:6px;background:var(--surface-card)}
+.btn.g{border-color:transparent;color:var(--text-secondary)}
+.btn svg{width:14px;height:14px}
+.onl{font-size:12px;color:var(--success)}
+.mut{font-size:12px;color:var(--text-muted)}
+.def{font-size:11px;color:var(--text-muted)}
+</style></head><body>
+<svg width="0" height="0" style="position:absolute"><defs>
+<symbol id="git" viewBox="0 0 24 24"><circle cx="6" cy="5" r="2.3"/><circle cx="6" cy="19" r="2.3"/><circle cx="18" cy="9" r="2.3"/><path d="M6 7.3v9.4M18 11.3c0 4-5 3.5-10.5 6"/></symbol>
+<symbol id="folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z"/></symbol>
+<symbol id="clip" viewBox="0 0 24 24"><path d="M21 12l-8.5 8.5a5 5 0 01-7-7L14 5a3.3 3.3 0 014.7 4.7l-8.5 8.5a1.7 1.7 0 01-2.4-2.4L15 8"/></symbol>
+<symbol id="shield" viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/></symbol>
+<symbol id="chd" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
+<symbol id="ck" viewBox="0 0 16 16"><path d="M3 8.5l3.2 3.2L13 4.8"/></symbol>
+<symbol id="se" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></symbol>
+<symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+<symbol id="up" viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></symbol>
+<symbol id="tree" viewBox="0 0 24 24"><path d="M5 4v6a4 4 0 004 4h10M15 10l4 4-4 4"/></symbol>
+<symbol id="ext" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/></symbol>
+</defs></svg>
+<h1>Branch menu: Worktree as a switch (proposal)</h1>
+<p class="lede">Mockup only, nothing is built. Today Worktree is a checkmark row below the branch list. Here it becomes a switch row at the bottom of the menu, under the other options, like the Claude desktop app, and the rest of the menu follows its state.</p>
+<div class="cap" style="max-width:900px"><b>Left: switch off.</b> The menu is the normal branch list (picking a branch switches this folder). <b>Right: switch on.</b> The list becomes the start point for the new worktree, nothing is switched, and the button shows the worktree icon and "new worktree from main".</div>
+<div class="cols">
+<div class="stage"><span class="tag">Worktree off</span><div class="menu up"><div class="search"><svg><use href="#se"/></svg><div>Find a branch</div></div><button class="mi"><span class="t"><b>main</b><i>Default branch · 2 uncommitted changes</i></span><svg class="ck"><use href="#ck"/></svg></button><button class="mi"><span class="t"><b>feat/T-096-branch-picker</b><i>3 commits ahead of main</i></span></button><button class="mi"><span class="t"><b>feat/T-101-suggestions</b><i>Merged into main</i></span></button><div class="sep"></div><button class="mi"><svg><use href="#plus"/></svg><span class="t"><span class="lbl">Create new branch…</span><span class="sub" style="display:block">From main</span></span></button><div class="sep"></div><button class="mi wtrow hov"><svg><use href="#tree"/></svg><span class="t"><span class="lbl">Worktree</span><span class="sub" style="display:block">Work in a separate copy, not this folder</span></span><span class="tog"></span></button></div><div class="comp"><div class="row rowtop">
+<button class="b sm fold"><svg><use href="#folder"/></svg>Central-Hub</button>
+<button class="b sm br open"><svg><use href="#git"/></svg><span class="nm">main</span><svg class="chev"><use href="#chd"/></svg></button>
+<button class="b sm"><svg><use href="#shield"/></svg>Accept edits<svg class="chev"><use href="#chd"/></svg></button></div>
+<div class="ta ghost">Ask anything</div>
+<div class="row"><button class="b"><svg><use href="#clip"/></svg></button><span class="sp"></span><button class="b">Opus 5.5<svg class="chev"><use href="#chd"/></svg></button><button class="send dis"><svg><use href="#up"/></svg></button></div></div></div>
+<div class="stage"><span class="tag">Worktree on</span><div class="menu up"><div class="search"><svg><use href="#se"/></svg><div>Find a branch</div></div><div class="note">Start the worktree from</div><button class="mi"><span class="t"><b>main</b><i>Default branch</i></span><svg class="ck"><use href="#ck"/></svg></button><button class="mi"><span class="t"><b>feat/T-096-branch-picker</b><i>3 commits ahead of main</i></span></button><button class="mi"><span class="t"><b>feat/T-101-suggestions</b><i>Merged into main</i></span></button><div class="sep"></div><button class="mi"><svg><use href="#ext"/></svg><span class="t"><span class="lbl">Worktree settings…</span><span class="sub" style="display:block">Setup command and files to copy</span></span></button><div class="sep"></div><button class="mi wtrow hov"><svg><use href="#tree"/></svg><span class="t"><span class="lbl">Worktree</span><span class="sub" style="display:block">A separate copy on a new branch</span></span><span class="tog on"></span></button></div><div class="comp"><div class="row rowtop">
+<button class="b sm fold"><svg><use href="#folder"/></svg>Central-Hub</button>
+<button class="b sm br open"><svg><use href="#tree"/></svg><span class="nm">new worktree from main</span><svg class="chev"><use href="#chd"/></svg></button>
+<button class="b sm"><svg><use href="#shield"/></svg>Accept edits<svg class="chev"><use href="#chd"/></svg></button></div>
+<div class="ta ghost">Ask anything</div>
+<div class="row"><button class="b"><svg><use href="#clip"/></svg></button><span class="sp"></span><button class="b">Opus 5.5<svg class="chev"><use href="#chd"/></svg></button><button class="send dis"><svg><use href="#up"/></svg></button></div></div></div>
+</div>
+<div class="rules">
+<div><b>Switch row</b>Worktree icon, label, one-line hint, switch on the right. The whole row toggles; Space or Enter on the row too. The switch has <code>role="switch"</code>.</div>
+<div><b>Stays open</b>Flipping the switch does not close the menu, so you can pick the start branch straight after.</div>
+<div><b>Settings row</b>Only when on, since it only matters for a worktree. Opens the existing Worktree settings dialog.</div>
+</div>
+
+<h2>Main settings screen: where the worktree folder is set</h2>
+<p class="lede" style="max-width:900px;margin:0 auto 12px">Settings, General, new "Worktrees" group under the existing cards. It is a global default for every repo. The branch menu's "Worktree settings…" dialog keeps the per-repo setup command, and its "Worktrees are kept in" line becomes read-only text with a link to this setting.</p>
+<div class="set"><nav><h4>Settings</h4><a class="on">General</a><a>Appearance</a><a>Workers</a><a>Limits</a><a>Model switching</a><a>Providers</a></nav>
+<main>
+<div class="sec">General</div>
+<div class="card"><div><div class="tt">Close to system tray</div><div class="hh">When you click X, hide Central Hub to the Windows system tray instead of quitting.</div></div><span class="mut">Off</span></div>
+<div class="card"><div><div class="tt">Suggest my next message</div><div class="hh">After a reply finishes, the empty message box shows a likely next message in faint text.</div></div><span style="display:flex;gap:8px;align-items:center"><span class="onl">On</span><span class="tog on"></span></span></div>
+<div class="sec" style="margin-top:14px">Worktrees</div>
+<div class="card col">
+<div><div class="tt">Worktree folder</div><div class="hh">Where chat worktrees are made. Each repo gets its own subfolder. Applies to new worktrees only: existing ones stay where they are.</div></div>
+<div class="pathrow"><div class="path">C:\Users\you\AppData\Roaming\com.oralino.centralhub\worktrees\chats</div>
+<button class="btn"><svg><use href="#folder"/></svg>Change…</button><button class="btn g">Reset to default</button></div>
+<div class="def">Default: next to the app data. Pick a short path on a fast drive, for example D:\Projects\_worktrees. 3 worktrees in use.</div>
+</div>
+</main></div>
+<div class="cap" style="max-width:900px"><b>Change…</b> opens the Windows folder picker. The new folder must exist, be empty or already hold worktrees, and not sit inside a git repo. Nothing is moved or deleted; a preview line says "New worktrees will go to D:\Projects\_worktrees. 3 existing worktrees stay in the old folder." before Save.</div>
+<p style="height:40px"></p></body></html>

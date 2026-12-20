@@ -190,6 +190,7 @@ test("a chart, question or picture written before another step joins the answer 
 test("rich content: fences, a bare question line and pictures count; plain text does not", () => {
   assert.ok(hasRichContent('Pick:\n{"question":"Which?","options":["A"]}'));
   assert.ok(hasRichContent('{"options":["Bar","Line"],"question":"Which?"}'));
+  assert.ok(hasRichContent('{"question":"Which?","options":["A"]} <next-prompt>Pick A</next-prompt>'));
   assert.ok(hasRichContent("```mermaid\nxychart-beta\n```"));
   assert.ok(hasRichContent('1. ```question\n   {"question":"Which?","options":["A"]}\n   ```'));
   assert.ok(hasRichContent('> - ```question\n>   {"question":"Which?","options":["A"]}\n>   ```'));

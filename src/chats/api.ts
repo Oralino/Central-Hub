@@ -458,6 +458,100 @@ export const switchBranch = (folder: string, branch: string, stash: boolean) =>
 /** Creates a branch at the current commit and switches to it; uncommitted changes come along. */
 export const createBranch = (folder: string, name: string) => invoke<BranchList>("create_branch", { folder, name });
 
+/** A chat worktree the hub made (T-101). Mirrors `ChatWorktree` in chats/worktrees.rs. */
+export interface ChatWorktree {
+  /** The worktree folder; the chat runs here. */
+  path: string;
+  /** The folder the owner picked; the sidebar files the chat under it. */
+  repo: string;
+  /** The worktree's own branch, `hub/<name>`. */
+  branch: string;
+  /** The local branch it started from; PRs go into it. */
+  base: string;
+  createdMs: number;
+  pr: number | null;
+  removed: boolean;
+  branchDeleted: boolean;
+  /** Why the branch was kept or deleted, or why the folder disappeared. */
+  note: string | null;
+}
+
+export interface WorktreeSetupOutcome {
+  command: string;
+  ok: boolean;
+  seconds: number;
+  /** The end of the output of a failed run. */
+  tail: string;
+}
+
+export interface CreateWorktreeResult {
+  worktree: ChatWorktree;
+  /** Ignored files copied because `.worktreeinclude` lists them. */
+  copied: string[];
+  skipped: number;
+  hasIncludeFile: boolean;
+  /** Non-null when listing or copying `.worktreeinclude` files hit an error or timeout. */
+  copyWarning: string | null;
+  setup: WorktreeSetupOutcome | null;
+}
+
+export interface WorktreeStatus {
+  worktree: ChatWorktree;
+  exists: boolean;
+  /** False when the start branch was deleted or renamed since. */
+  baseExists: boolean;
+  /** Commits its start branch doesn't have (without it: commits no other branch has). */
+  ahead: number;
+  /** Commits not on GitHub yet. */
+  unpushed: number;
+  dirtyCount: number;
+  /** Folder size in MB when measured or cached; null when not requested yet or unavailable. */
+  sizeMb: number | null;
+  sizePartial: boolean;
+}
+
+export interface MergeTarget {
+  branch: string;
+  /** Where it's checked out; null means a temporary worktree is used. */
+  folder: string | null;
+  blocked: string | null;
+}
+
+export interface BranchFate {
+  delete: boolean;
+  reason: string;
+}
+
+export interface WorktreeSettings {
+  setupCommand: string;
+  /** Lines of the repo's `.worktreeinclude`; null when it has none. */
+  include: string[] | null;
+  location: string;
+}
+
+export const listChatWorktrees = () => invoke<ChatWorktree[]>("list_chat_worktrees");
+/** Makes a worktree on a new `hub/` branch from `base` for a new chat; copies `.worktreeinclude`
+ * files and runs the repo's setup command. */
+export const createChatWorktree = (folder: string, base: string, title: string) =>
+  invoke<CreateWorktreeResult>("create_chat_worktree", { folder, base, title });
+export const chatWorktreeStatus = (path: string, includeSize = true) =>
+  invoke<WorktreeStatus>("chat_worktree_status", { path, includeSize });
+/** Pushes the worktree's branch and opens a PR into its start branch (or pushes to the PR it has). */
+/** `created` is false for a push to the PR it had, or a PR already open on GitHub that was linked. */
+export const chatWorktreeCreatePr = (path: string) =>
+  invoke<{ number: number; created: boolean }>("chat_worktree_create_pr", { path });
+export const chatWorktreeMergeTargets = (path: string) =>
+  invoke<MergeTarget[]>("chat_worktree_merge_targets", { path });
+export const chatWorktreeMerge = (path: string, target: string) =>
+  invoke<string>("chat_worktree_merge", { path, target });
+/** What removing would do to the branch. */
+export const chatWorktreeBranchFate = (path: string) => invoke<BranchFate>("chat_worktree_branch_fate", { path });
+/** Removes the worktree folder (never forced); deletes the branch only when it's fully merged. */
+export const removeChatWorktree = (path: string) => invoke<BranchFate>("remove_chat_worktree", { path });
+export const chatWorktreeSettings = (folder: string) => invoke<WorktreeSettings>("chat_worktree_settings", { folder });
+export const setChatWorktreeSetup = (folder: string, command: string) =>
+  invoke<void>("set_chat_worktree_setup", { folder, command });
+
 export const getChatEnvironment = (tool: ChatTool, id: string) =>
   invoke<ChatEnvironment>("get_chat_environment", { tool, id });
 export const getChatChanges = (tool: ChatTool, id: string) => invoke<ChatChanges>("get_chat_changes", { tool, id });

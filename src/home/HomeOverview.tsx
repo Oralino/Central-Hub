@@ -2,6 +2,7 @@
 // numbers, and the chats to pick up again. Every number comes from the core; a card whose
 // source can't be read says so instead of showing zero.
 import { api as chatsApi } from "../chats/client";
+import { useWorktrees, worktreeFor } from "../chats/worktrees";
 import { TOOL_NAME } from "../chats/ProjectsTree";
 import type { ChatIndex, ChatSummary } from "../chats/api";
 import type { Job } from "../jobs/api";
@@ -52,6 +53,7 @@ export function HomeOverview({ jobs, onOpenChat }: { jobs: Job[]; onOpenChat: (c
 }
 
 function RecentChats({ chats, onOpenChat }: { chats: Loaded<ChatSummary[]>; onOpenChat: (chat: ChatSummary) => void }) {
+  const worktrees = useWorktrees();
   if (chats.status !== "ready") {
     return (
       <p className="py-2 text-[13px] text-text-muted">
@@ -63,6 +65,8 @@ function RecentChats({ chats, onOpenChat }: { chats: Loaded<ChatSummary[]>; onOp
     return <p className="py-2 text-[13px] text-text-muted">No chats yet. Ask your assistant below to start one.</p>;
   }
   const columns = "grid grid-cols-[24px_minmax(0,1fr)_160px_120px_48px] items-center gap-3";
+  // A chat in its own worktree (T-101) belongs to its repo's project.
+  const project = (folder: string | null) => folderName(worktreeFor(worktrees, folder)?.repo ?? folder);
   return (
     <div className="flex flex-col">
       <div className={`${columns} border-b border-line px-2 pb-2 text-[11px] text-text-muted`} aria-hidden="true">
@@ -82,7 +86,7 @@ function RecentChats({ chats, onOpenChat }: { chats: Loaded<ChatSummary[]>; onOp
             >
               <ProviderMark provider={chat.tool} size="sm" />
               <span className="truncate text-text">{chat.title}</span>
-              <span className="truncate text-text-secondary">{folderName(chat.folder)}</span>
+              <span className="truncate text-text-secondary">{project(chat.folder)}</span>
               <span className="truncate text-text-secondary">{TOOL_NAME[chat.tool]}</span>
               <span className="text-right font-mono text-[11px] text-text-muted">{formatAge(chat.updatedMs)}</span>
             </button>

@@ -20,6 +20,7 @@ import { createPortal } from "react-dom";
 import { Button } from "./Button";
 import { Icon, type IconName } from "./icons";
 import { ProviderMark, type Provider } from "./ProviderMark";
+import { SwitchTrack } from "./Switch";
 
 /** Props the trigger element must spread so the menu can open from it and stay in sync. */
 export type MenuTriggerProps = {
@@ -309,6 +310,53 @@ export function MenuItem({
       </span>
       {hint && <span className="max-w-[55%] shrink-0 truncate text-[11px] text-text-muted">{hint}</span>}
       {shortcut && <span className="shrink-0 font-mono text-[10px] text-text-muted">{shortcut}</span>}
+    </button>
+  );
+}
+
+/**
+ * A setting that flips on and off inside a menu, with a switch at the end of the row. Unlike
+ * `MenuItem` it does not close the menu, so the owner sees the effect and can carry on. The
+ * switch is only a picture of the row's state: the row itself is the control
+ * (`menuitemcheckbox`, so arrows, Enter and Space work as for any item).
+ */
+export function MenuSwitch({
+  checked,
+  onChange,
+  icon,
+  description,
+  disabled = false,
+  children,
+}: {
+  checked: boolean;
+  onChange: (next: boolean) => void;
+  icon?: IconName;
+  description?: ReactNode;
+  disabled?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      role="menuitemcheckbox"
+      aria-checked={checked}
+      aria-disabled={disabled || undefined}
+      tabIndex={-1}
+      onClick={() => {
+        if (!disabled) onChange(!checked);
+      }}
+      className={`flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-[13px] outline-none ${
+        disabled
+          ? "cursor-default text-text-muted"
+          : "text-text-secondary hover:bg-surface-raised hover:text-text focus:bg-surface-raised focus:text-text"
+      }`}
+    >
+      {icon && <Icon name={icon} size={14} className="shrink-0" />}
+      <span className="min-w-0 flex-1">
+        <span className="block truncate">{children}</span>
+        {description && <span className="block text-[11px] text-text-muted">{description}</span>}
+      </span>
+      <SwitchTrack checked={checked} disabled={disabled} />
     </button>
   );
 }

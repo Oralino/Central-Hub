@@ -218,8 +218,9 @@ pub fn apply_fast_mode(cmd: &mut CliCommand) {
     }
 }
 
-/// Pure helper for `add_chat_tools`: appends browser flags, optional `--tools`, and the
-/// system-prompt nudges without probing the CLI or touching the global `DEFAULT_TOOLS` cache.
+/// Pure helper for `add_chat_tools`: appends browser flags, optional `--tools`, the shared chat
+/// guide, waiting/interrupt nudges, and (when on) the next-message instruction without probing
+/// the CLI or touching the global `DEFAULT_TOOLS` cache.
 fn add_chat_tools_with(cmd: &mut CliCommand, tools: Option<String>) {
     // The browser panel's tools (T-067); empty when its MCP server isn't running.
     cmd.args
@@ -232,14 +233,16 @@ fn add_chat_tools_with(cmd: &mut CliCommand, tools: Option<String>) {
         cmd.args.extend(["--tools".into(), tools.into()]);
         prompt = format!("{TASK_NUDGE}\n\n{prompt}");
     }
+    // The next-message suggestion (T-101), written inline by the chat's own model.
+    let prompt = crate::chats::next_prompt::append_to_system(prompt);
     cmd.args
         .extend(["--append-system-prompt".into(), prompt.into()]);
 }
 
-/// Adds `chat_tools_arg`, the task nudge, the shared chat guide, and the waiting and interrupt
-/// nudges to a hub chat's Claude Code command. Called by `chats::runs` for every chat session it
-/// starts or resumes; build-job workers keep Claude Code's default. Without the task tools (the
-/// tool probe failed) the task nudge is left out.
+/// Adds `chat_tools_arg`, the task nudge, the shared chat guide, the waiting and interrupt
+/// nudges, and (when on) the next-message instruction to a hub chat's Claude Code command.
+/// Called by `chats::runs` for every chat session it starts or resumes; build-job workers keep
+/// Claude Code's default. Without the task tools (the tool probe failed) the task nudge is left out.
 pub fn add_chat_tools(cmd: &mut CliCommand) {
     let tools = chat_tools_arg(&cmd.program);
     add_chat_tools_with(cmd, tools);

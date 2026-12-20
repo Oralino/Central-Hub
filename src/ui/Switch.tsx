@@ -2,6 +2,37 @@
 import type { ReactNode } from "react";
 import { Icon } from "./icons";
 
+/** Shared pill track and thumb classes for `Toggle` and decorative switches like `MenuSwitch`. */
+export function SwitchTrack({
+  checked,
+  disabled,
+  status,
+  busy,
+}: {
+  checked: boolean;
+  disabled?: boolean;
+  status?: boolean;
+  busy?: boolean;
+}) {
+  const on = status ? "border-success bg-success" : "border-primary bg-primary";
+  return (
+    <span
+      aria-hidden="true"
+      className={`relative inline-block h-4.5 w-8 shrink-0 rounded-full border transition-colors duration-150 motion-reduce:transition-none ${
+        busy
+          ? "border-accent bg-accent"
+          : `${disabled ? "opacity-50" : ""} ${checked ? on : "border-line-strong bg-surface-raised"}`
+      }`}
+    >
+      <span
+        className={`absolute top-0.5 left-0.5 size-3 rounded-full transition-transform duration-150 motion-reduce:transition-none ${
+          checked ? "translate-x-3.5 bg-on-primary" : "bg-text-muted"
+        }`}
+      />
+    </span>
+  );
+}
+
 // The bare switch control. Use it alone with `aria-label` when the row already shows the label.
 // `status` (T-041) is for a switch that shows something's state rather than a setting: on is
 // success green, and `busy` (loading or unloading) is accent blue and can't be clicked; the
@@ -22,7 +53,6 @@ export function Toggle({
   "aria-label"?: string;
   title?: string;
 }) {
-  const on = status ? "border-success bg-success" : "border-primary bg-primary";
   return (
     <button
       type="button"
@@ -33,18 +63,9 @@ export function Toggle({
       title={rest.title}
       disabled={disabled || busy}
       onClick={() => onChange(!checked)}
-      className={`relative h-[18px] w-8 shrink-0 rounded-full border transition-colors duration-[120ms] ${
-        busy
-          ? "cursor-progress border-accent bg-accent"
-          : `disabled:opacity-50 ${checked ? on : "border-line-strong bg-surface-raised"}`
-      }`}
+      className={`inline-flex shrink-0 rounded-full ${busy ? "cursor-progress" : "disabled:opacity-50"}`}
     >
-      <span
-        aria-hidden="true"
-        className={`absolute top-[2px] left-[2px] size-3 rounded-full transition-transform duration-[120ms] ${
-          checked ? "translate-x-[14px] bg-on-primary" : "bg-text-muted"
-        }`}
-      />
+      <SwitchTrack checked={checked} status={status} busy={busy} />
     </button>
   );
 }
