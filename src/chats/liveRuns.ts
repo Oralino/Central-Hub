@@ -7,6 +7,7 @@ import { summarizeSteps } from "../components/ActivityTrail";
 import { splitAttached } from "../components/composer/attachedText";
 import { chatPeakMb } from "../ram/useRam";
 import { pauseFollowUps, queueFollowUpFirst } from "./followUps";
+import { endLiveSubagents } from "./subagentEnd";
 import {
   chatKey,
   type ChatEvent,
@@ -35,7 +36,8 @@ export type LiveItem =
   | { kind: "tool"; tool: string; detail: string; at?: number }
   | { kind: "refused"; tool: string; detail: string }
   | { kind: "worked"; seconds: number; summary: string; peakMb?: number; at?: number }
-  | { kind: "stopped" }
+  /** `spared`: the background tasks kept running (only the answer was interrupted, T-127). */
+  | { kind: "stopped"; spared?: boolean }
   | { kind: "notice"; text: string }
   | { kind: "failed"; error: string };
 
@@ -53,6 +55,9 @@ export interface LiveChat {
   doneCount: number;
   /** Most recent prompt sent in this chat, used to resend after a quota failure (T-046). */
   lastPrompt?: string;
+  /** The permission mode the chat's latest process was started in (T-127): a message steered into
+   * its background tasks runs in that mode, so ChatView asks before a send in another mode. */
+  runMode?: PermissionMode;
   /** Claude Code's task list from this session's runs (T-048): null once a new message was
    * sent (hide the old list), undefined when no run here reported one (use the transcript's). */
   tasks?: PlanTask[] | null;
@@ -183,7 +188,7 @@ function expireUnreadSteers(key: string) {
   }, UNREAD_STEER_WAIT_MS);
 }
 
-function apply(key: string, ev: ProviderEvent) {
+function apply(key: string, ev: ProviderEvent, runId?: string) {
   if (ev.kind === "done" && unreadSteers(chats.get(key)?.items ?? []).length > 0) expireUnreadSteers(key);
   // A stopped or failed reply holds the chat's queued messages instead of sending them (T-110).
   // Steers it never read go back to the front of the queue, in order, so they can be resent.
@@ -195,6 +200,9 @@ function apply(key: string, ev: ProviderEvent) {
   update(key, (c) => {
     const items = [...c.items];
     const run = c.run && { ...c.run };
+    // The subagents shown belong to this event's run (or to no live run): only then may its end
+    // close them out (T-126).
+    const ownRun = !c.run?.id || c.run.id === runId;
     // A thinking block ends when anything else arrives, a new block's start included.
     const lastItem = items[items.length - 1];
     if (ev.kind !== "thinking_delta" && lastItem?.kind === "thinking" && lastItem.endedAt === null) {
@@ -245,10 +253,28 @@ function apply(key: string, ev: ProviderEvent) {
         if (run && (summary || seconds >= 5)) items.push({ kind: "worked", seconds, summary, peakMb, at: Date.now() });
         return { ...c, items, run: null, doneCount: c.doneCount + 1 };
       }
+      // A failed reply's foreground subagents ended with it; a stopped one ended every subagent,
+      // as Stop ends the whole process (T-126).
       case "failed":
-        return { ...c, items: [...withoutUnreadSteers(items), { kind: "failed", error: ev.error }], run: null };
-      case "cancelled":
-        return { ...c, items: [...withoutUnreadSteers(items), { kind: "stopped" }], run: null };
+        return {
+          ...c,
+          items: [...withoutUnreadSteers(items), { kind: "failed", error: ev.error }],
+          run: null,
+          subagents: ownRun ? endLiveSubagents(c.subagents, (s) => !s.background, "failed") : c.subagents,
+        };
+      case "cancelled": {
+        // A Stop that ended the whole process cleared the task list first; one that interrupted
+        // only the answer (T-127) leaves the tasks listed, and its background subagents run on.
+        const spared = (c.backgroundTasks?.length ?? 0) > 0;
+        return {
+          ...c,
+          items: [...withoutUnreadSteers(items), { kind: "stopped", spared }],
+          run: null,
+          subagents: ownRun
+            ? endLiveSubagents(c.subagents, spared ? (s) => !s.background : () => true, "failed")
+            : c.subagents,
+        };
+      }
       default:
         return c;
     }
@@ -271,7 +297,7 @@ function adopt(runId: string, oldKey: string, sessionId: string): string {
     pendingSource: meta.source,
   };
   const key = chatKey(chat);
-  chats.set(key, chats.get(oldKey) ?? EMPTY);
+  chats.set(key, { ...(chats.get(oldKey) ?? EMPTY), runMode: meta.mode });
   chats.delete(oldKey);
   runToChat.set(runId, key);
   if (stopWhenStarted.delete(oldKey)) stopWhenStarted.add(key);
@@ -306,12 +332,15 @@ function markSteerRead(key: string, id: string) {
 }
 
 /** Sends `text` into the chat's running reply and shows it in the transcript at once with a
- * "Steering" tag (T-110). Resolves to null on success, or the reason it was refused (the message is
- * then taken back out of the transcript, and the caller queues it). Called by ChatView's send. */
+ * "Steering" tag (T-110). With no reply running, it goes into the process of the run still
+ * running background tasks (T-127), whose next turn then answers it, so the tasks keep going.
+ * Resolves to null on success, or the reason it was refused (the message is then taken back out
+ * of the transcript, and the caller queues or sends it). Called by ChatView's send. */
 export async function steerMessage(chat: ChatRef, text: string): Promise<string | null> {
   const key = chatKey(chat);
-  const run = chats.get(key)?.run;
-  if (!run?.id) return api.NOT_STEERABLE;
+  const live = chats.get(key);
+  const runId = live?.run ? live.run.id : (live?.backgroundTasks?.length ?? 0) > 0 ? live?.backgroundRunId : undefined;
+  if (!runId) return api.NOT_STEERABLE;
   const ref = ++nextSteerRef;
   update(key, (c) => ({ ...c, items: [...c.items, { kind: "user", text, steer: { ref, id: null } }] }));
   const patch = (f: (i: LiveItem) => LiveItem | null) =>
@@ -320,7 +349,7 @@ export async function steerMessage(chat: ChatRef, text: string): Promise<string 
       items: c.items.flatMap((i) => (i.kind === "user" && i.steer?.ref === ref ? (f(i) ?? []) : [i])),
     }));
   try {
-    const id = await api.steerChatRun(run.id, text);
+    const id = await api.steerChatRun(runId, text);
     if (readEarly.delete(id)) {
       patch((i) => {
         const { steer: _steer, ...rest } = i as Extract<LiveItem, { kind: "user" }>;
@@ -396,6 +425,7 @@ function onEvent({ runId, event }: ChatEvent) {
         key = newKey;
       }
       saveMode({ tool: ps.activeTool, id: newId }, ps.mode);
+      update(chatKey({ tool: ps.activeTool, id: newId }), (c) => ({ ...c, runMode: ps.mode }));
       listeners.forEach((l) => l());
       ps.onAdopted({
         tool: ps.activeTool,
@@ -420,9 +450,22 @@ function onEvent({ runId, event }: ChatEvent) {
         ...c,
         backgroundTasks: event.tasks,
         backgroundRunId: event.tasks.length > 0 ? runId : undefined,
+        // Nothing runs in the background any more, so no background subagent does either; one
+        // still shown live missed its end (T-126). A subagent of a turn still running is spared.
+        subagents:
+          event.tasks.length === 0 && c.backgroundRunId === runId && c.run?.id !== runId
+            ? endLiveSubagents(c.subagents, (s) => s.background, "done")
+            : c.subagents,
       };
     });
-    if (event.tasks.length === 0 && finishedRuns.delete(runId)) {
+    // A steer sent into that process (T-127) that it never read before it ended goes back to
+    // the queue once the chat has stayed idle a while.
+    if (event.tasks.length === 0 && !chats.get(target)?.run && unreadSteers(chats.get(target)?.items ?? []).length > 0)
+      expireUnreadSteers(target);
+    // Not while the CLI's own next turn of this run is live in the chat (the agent stopped its
+    // last task itself): that turn's `done` is still to come and must find the chat, or the chat
+    // stays "Working" and drops the rest of the run (T-126). Its `done` releases the run instead.
+    if (event.tasks.length === 0 && finishedRuns.delete(runId) && chats.get(target)?.run?.id !== runId) {
       runToChat.delete(runId);
       // Still found by its chat: the agent may now answer what the task left (T-100).
       rememberEnded(runId, target);
@@ -455,7 +498,7 @@ function onEvent({ runId, event }: ChatEvent) {
     update(key, (c) => ({ ...c, mcpServers: event.servers, mcpRunId: runId }));
     return;
   }
-  if (key) apply(key, event);
+  if (key) apply(key, event, runId);
   else early.set(runId, [...(early.get(runId) ?? []), event]);
   if (event.kind === "done" || event.kind === "failed" || event.kind === "cancelled") {
     pendingSwitches.delete(runId);
@@ -563,11 +606,13 @@ export async function sendMessage(chat: ChatRef, prompt: string, mode: Permissio
     items: [...c.items, { kind: "user", text: prompt }],
     run: { id: "", startedAt: Date.now(), outputTokens: 0 },
     tasks: null,
-    // A new message ends the chat's old background tasks (T-055).
+    // A new process ends the chat's old background tasks (T-055); ChatView steers into them
+    // instead, or asks first (T-127).
     backgroundTasks: undefined,
     backgroundRunId: undefined,
     subagents: undefined,
     lastPrompt: prompt,
+    runMode: mode,
   }));
   try {
     listening ??= api.onChatEvent(onEvent).catch((e) => {
@@ -612,6 +657,7 @@ export function switchChat(
     run: { id: "", startedAt: Date.now(), outputTokens: 0 },
     tasks: null,
     lastPrompt: prompt,
+    runMode: mode,
   }));
   void (async () => {
     let result: Awaited<ReturnType<typeof api.switchChatModel>>;
@@ -641,6 +687,7 @@ export function switchChat(
             run: old?.run ?? null,
             doneCount: 0,
             lastPrompt: prompt,
+            runMode: mode,
           });
           switchedFrom.set(result.runId, oldKey);
           if (stopWhenStarted.delete(oldKey)) stopWhenStarted.add(nextKey);
@@ -693,8 +740,22 @@ export function switchChat(
 export function stopReply(chat: ChatRef | string) {
   const key = typeof chat === "string" ? chat : chatKey(chat);
   const run = chats.get(key)?.run;
-  if (run?.id) void api.cancelChatRun(run.id);
-  else if (run) stopWhenStarted.add(key);
+  if (run?.id) {
+    const runId = run.id;
+    void api.cancelChatRun(runId).then((live) => {
+      // The hub no longer holds the run, so no "cancelled" will come: end the reply here, or
+      // the chat shows "Working" forever and the next message can't be sent (T-126).
+      if (live || chats.get(key)?.run?.id !== runId) return;
+      // Ended the way a real "cancelled" ends it (switch and new-chat bookkeeping included),
+      // then released even if a stale task list would keep it mapped.
+      finishedRuns.delete(runId);
+      runToChat.set(runId, key);
+      onEvent({ runId, event: { kind: "cancelled" } });
+      finishedRuns.delete(runId);
+      runToChat.delete(runId);
+      rememberEnded(runId, key);
+    });
+  } else if (run) stopWhenStarted.add(key);
 }
 
 /** Drops the live items once the reloaded history shows them (Claude Code only). Does

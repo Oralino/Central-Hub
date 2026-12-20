@@ -1,8 +1,8 @@
 # T-117: Reviewer and QA workers never get write access
 
 - **Type:** bug
-- **Status:** in progress
-- **Opened:** 2026-12-15 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-15 · **Closed:** 2026-12-15
 - **GitHub Issue:** -
 
 ## Summary
@@ -21,6 +21,7 @@ The review run launched with the normal "accept edits" permission, and a saved "
 The snapshot restore stays as a backstop. Rejected: only blocking edit tools (Bash and `bypassPermissions` still wrote).
 
 ## Changes
+- Merged in PR #109 (2026-12-15).
 Branch `fix/read-only-reviewer-qa-workers`. Files: `harness/mod.rs`, `orchestrator/{engine,launchers,review,review_tests,tests}.rs`, `store/model.rs`.
 
 ## Verification

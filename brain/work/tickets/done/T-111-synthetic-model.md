@@ -1,8 +1,8 @@
 # T-111: A stopped Claude Code chat shows `<synthetic>` as its model
 
 - **Type:** bug
-- **Status:** in progress
-- **Opened:** 2026-12-15 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-15 · **Closed:** 2026-12-15
 - **GitHub Issue:** -
 
 ## Summary
@@ -15,6 +15,7 @@ When a session resumes after a killed turn, Claude Code writes a placeholder rep
 The transcript reader skips `<synthetic>` when it records the chat's model; the placeholder's text still shows (Claude Code also uses `<synthetic>` for API error replies the owner should see).
 
 ## Changes
+- Merged in PR #104 (2026-12-15).
 `src-tauri/src/chats/claude.rs` (model filter), `src-tauri/src/chats/tests.rs` (test). Branch `feat/T-110-send-while-working`. Not committed yet.
 
 ## Verification

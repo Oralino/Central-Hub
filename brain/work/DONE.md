@@ -3,12 +3,31 @@
 Closed tickets and releases, newest first. Open work: [TASKS.md](TASKS.md).
 
 
+- 2026-12-19: [T-128 A message shows twice in Codex and Antigravity chats](tickets/done/T-128-doubled-live-messages.md), PR #124
+- 2026-12-19: [T-127 A new message ends a chat's background workers without asking](tickets/done/T-127-next-message-ends-workers.md), PR #123
+- 2026-12-19: [T-126 Chats keep "working" after a subagent or a command is done](tickets/done/T-126-hang-detection.md), PR #122
+- 2026-12-16: [T-125 Artifacts belong to the chat that opened them](tickets/done/T-125-per-chat-artifacts.md), PR #120
+- 2026-12-16: [T-123 A console window flashes open and shut](tickets/done/T-123-console-window-flash.md), PR #121
 - 2026-12-16: [T-124 Check a provider's quota only when it was used](tickets/done/T-124-quota-refresh-on-use.md), PR #119
 - 2026-12-16: [T-122 A message sent after idle vanishes until the chat is reopened](tickets/done/T-122-resume-notice-hides-message.md), PR #118
 - 2026-12-16: [T-121 Rename the app to Central](tickets/done/T-121-rename-central.md), PR #117
+- 2026-12-15: [T-119 The reply fold can only be closed from its top, and long folds bury their progress texts](tickets/done/T-119-fold-controls.md), PR #111, #112
+- 2026-12-15: [T-117 Reviewer and QA workers never get write access](tickets/done/T-117-read-only-reviewer-qa.md), PR #109
+- 2026-12-15: [T-116 Tool setup in Settings: install or locate the CLI tools](tickets/done/T-116-tool-setup.md), PR #108
+- 2026-12-15: [T-116 Users can't see that the agent is thinking, and the steps vanish when a reply ends](tickets/done/T-116-live-thinking.md), PR #108
+- 2026-12-15: [T-115 Job workers must not spawn their own subagents](tickets/done/T-115-job-no-subagents.md), PR #106
+- 2026-12-15: [T-114 Codex plan usage on the Usage tab and in the chat's usage chip](tickets/done/T-114-codex-usage.md), PR #105
+- 2026-12-15: [T-114 Codex plan usage in the Usage tab and chat chip](tickets/done/T-114-codex-plan-usage.md), PR #105
+- 2026-12-15: [T-112 Antigravity chats show "Antigravity" instead of their model's name](tickets/done/T-112-antigravity-model-names.md), PR #104
+- 2026-12-15: [T-111 A stopped Claude Code chat shows `<synthetic>` as its model](tickets/done/T-111-synthetic-model.md), PR #104
+- 2026-12-15: [T-110 Send a message while a chat is working](tickets/done/T-110-send-while-working.md), PR #104
+- 2026-12-15: [T-109 Codex usage counts cached input twice](tickets/done/T-109-codex-cached-input.md), PR #103
+- 2026-12-15: [T-108 Codex as a chat model](tickets/done/T-108-codex-chats.md), PR #103
 - 2026-12-15: [T-120 "This chat" totals stay empty after a new chat's first reply](tickets/done/T-120-new-chat-totals-stuck.md)
 - 2026-12-15: [T-119 Codex quota card lags behind the Codex app](tickets/done/T-119-codex-live-quota.md)
 - 2026-12-15: [T-118 Delete Antigravity and Codex chats](tickets/done/T-118-delete-antigravity-codex-chats.md)
+- 2026-12-14: [T-107 Choose the default team in the Roster tab](tickets/done/T-107-default-team.md), PR #102
+- 2026-12-14: [T-104 A dev app started from an agent chat carries that chat's session variables](tickets/done/T-104-session-env-leak.md), PR #97
 - 2026-12-14: [T-106 Collapsible sections in the Extensions tab](tickets/done/T-106-collapsible-extension-sections.md), PR #100
 - 2026-12-14: [T-105 Stop the dev app without killing the release app](tickets/done/T-105-dev-app-stop.md), PR #99
 - 2026-12-14: [T-103 Extensions tab redesign: cards, type tabs and a details drawer](tickets/done/T-103-extensions-redesign.md), PR #97
@@ -46,6 +65,7 @@ Closed tickets and releases, newest first. Open work: [TASKS.md](TASKS.md).
 - 2026-12-13: [T-076 Terminal: a real shell, keeping the agent's command list](tickets/done/T-076-terminal-real-shell.md), PR #60
 - 2026-12-13: [T-075 Open a background command's output or a subagent's work in the panel](tickets/done/T-075-task-output-tabs.md), PR #63
 - 2026-12-13: [T-074 Context meter uses the window Claude Code reports, with its breakdown and connector states](tickets/done/T-074-context-window-and-breakdown.md), PR #66
+- 2026-12-13: [T-087 Subagents card in the Activity panel](tickets/done/T-087-subagents-card.md), PR #72
 - 2026-12-12: [T-067 One browser tab: dev servers and agent-driven pages](tickets/done/T-067-browser-artifact.md), PR #51 (with T-066; see T-065 entry for the ID clash)
 - 2026-12-12: [T-066 Web artifacts: browser preview and live component](tickets/done/T-066-artifacts-web.md), merged through PR #51 (PR #50 closed)
 - 2026-12-12: [T-065 "Ask every time" approvals for Claude CLI runs](tickets/done/T-065-approval-dialog.md), PR #48
@@ -55,7 +75,6 @@ Closed tickets and releases, newest first. Open work: [TASKS.md](TASKS.md).
 - 2026-12-12: [T-044 Bring the status docs up to date](tickets/done/T-044-docs-cleanup.md), PR #26
 - 2026-12-12: [T-043 Keep build jobs across restarts](tickets/done/T-043-persist-jobs.md), PR #25
 - 2026-12-12: [T-042 Usage charts (token bars, heatmap) and the Tooltip component](tickets/done/T-042-usage-charts-tooltip.md), PR #22
-- 2026-12-13: [T-087 Subagents card in the Activity panel](tickets/done/T-087-subagents-card.md), PR #72
 - 2026-12-12: [T-086 A sent message vanishes until the chat is reopened](tickets/done/T-086-sent-message-vanishes-until-reopen.md), PR combined with T-085
 - 2026-12-12: [T-085 Compaction summary shown as a message the owner sent](tickets/done/T-085-compaction-summary-shown-as-user-message.md), PR combined with T-086
 - 2026-12-12: [T-061 Unload the background handoff Ollama model after it finishes](tickets/done/T-061-unload-handoff-ollama.md), PR #42

@@ -34,9 +34,15 @@ import {
   stopReply,
   switchChat,
   useLiveChat,
-  type LiveItem,
 } from "../chats/liveRuns";
-import { queueFollowUp, queueFollowUpFirst, removeFollowUp, useFollowUps, type FollowUp } from "../chats/followUps";
+import {
+  pauseFollowUps,
+  queueFollowUp,
+  queueFollowUpFirst,
+  removeFollowUp,
+  useFollowUps,
+  type FollowUp,
+} from "../chats/followUps";
 import { FollowUpList } from "./FollowUpList";
 import { FolderPicker, fitEffort, sameModelId, useNewChatPicks } from "./NewChatControls";
 import { ChatFolderMenu } from "./ChatFolderMenu";
@@ -78,6 +84,7 @@ import { addCard, updateCard } from "./composer/cards";
 import { ArtifactsMenu, ChangedFilesDock } from "../artifacts/ChatArtifacts";
 import { foldStepLine, WorkingIndicator } from "./ActivityTrail";
 import { foldTitle, groupReplies, hasFold, type Block, type ReplyNote } from "../chats/replyGroups";
+import { trimShownByLive } from "../chats/liveTranscript";
 import { adoptQuestions, dismissTimedOut, forgetUnscopedQuestions, useApprovals } from "../approvals/store";
 import { actionNoun, clock, shortAction } from "../approvals/describe";
 import { FolderColumn, useChatFolder } from "../files/folderContext";
@@ -104,6 +111,7 @@ import {
   ReplyFold,
   type FoldItem,
   Segmented,
+  StatusDot,
   useMenuClose,
   type IconName,
 } from "../ui";
@@ -229,6 +237,23 @@ export default function ChatView({
   // active segment's tool.
   const steerTool = transcript?.tool ?? chat?.tool;
   const canSteer = steerTool === "claudeCode" || steerTool === "antigravity" || steerTool === "codex";
+  // T-127: background tasks a finished Claude Code reply left running. The next message goes into
+  // that same process (a steer), so they keep going; only a send that needs a new process (files,
+  // a model change) would end them, and that asks first.
+  const workers =
+    !running && steerTool === "claudeCode" && live.backgroundRunId ? (live.backgroundTasks?.length ?? 0) : 0;
+  // What the "End running workers?" dialog would go on to do: the send, or a reset with handoff.
+  const [endWorkersAsk, setEndWorkersAsk] = useState<null | "send" | "reset">(null);
+  // The dialog keeps its last wording while it closes, so a confirmed reset never flashes "send".
+  const lastAsk = useRef<"send" | "reset">("send");
+  if (endWorkersAsk) lastAsk.current = endWorkersAsk;
+  const askMode = endWorkersAsk ?? lastAsk.current;
+  // The workers' process runs in the mode it started with; a message in another mode can't join it.
+  const modeChanged = workers > 0 && !!live.runMode && live.runMode !== mode;
+  // Workers that end while the dialog is open leave nothing to ask about: close it (draft kept).
+  useEffect(() => {
+    if (workers === 0) setEndWorkersAsk(null);
+  }, [workers]);
   const followUps = useFollowUps(currentChatKey);
   // A chat the hub just started isn't in the index until its first reply finishes.
   const waitingForNew = !!chat?.isNew && live.doneCount === 0;
@@ -450,17 +475,18 @@ export default function ChatView({
         if (!alive) return;
         const stillRunning = runningRef.current;
         transcriptLoadedKeyRef.current = key;
-        setTranscript(stillRunning ? trimInFlightTranscript(t, liveItemsRef.current) : t);
         setError(null);
-        if (stillRunning) return;
         // agy writes the reply to its file as it ends; clear only once the file shows it.
         // A failed or stopped run keeps its live item: the error and quota callout stay visible.
-        const lastKind = liveItemsRef.current[liveItemsRef.current.length - 1]?.kind;
-        const keepLive = lastKind === "failed" || lastKind === "stopped";
-        if (keepLive) return;
         // Only once the history holds the reply: a brand-new chat's file may not have it yet, and
         // clearing then would leave the chat blank until it is reopened.
-        if (t.messages[t.messages.length - 1]?.role === "assistant") clearItems({ tool: chatTool, id: chatId });
+        const lastKind = liveItemsRef.current[liveItemsRef.current.length - 1]?.kind;
+        const keepLive = stillRunning || lastKind === "failed" || lastKind === "stopped";
+        const clear = !keepLive && t.messages[t.messages.length - 1]?.role === "assistant";
+        // Whenever the live items stay, the history leaves out the turns they show, or the prompt
+        // and its reply appear twice (T-128).
+        setTranscript(clear ? t : trimShownByLive(t, liveItemsRef.current));
+        if (clear) clearItems({ tool: chatTool, id: chatId });
       })
       .catch((e) => alive && setError(typeof e === "string" ? e : "Couldn't load this chat."));
     return () => {
@@ -750,6 +776,12 @@ export default function ChatView({
     if (!chat || !currentChatKey || !next || drainingRef.current === next.id) return;
     drainingRef.current = next.id;
     const key = currentChatKey;
+    // Background tasks still run: the queued message goes in alongside them (T-127).
+    if (workers > 0) {
+      removeFollowUp(key, next.id);
+      void steerIntoWorkers(next.text);
+      return;
+    }
     const sendMode = mode;
     void sendTextChecked(
       next.text,
@@ -792,17 +824,53 @@ ${d}`
         : item.text,
     );
   };
+  /** Sends `text` into the process still running this chat's background tasks (T-127). If the
+   * last task ended as it went out, the process has closed its input: the message goes out as a
+   * normal new reply then (nothing is left to end). Called by `send` and `drainNext`. */
+  const steerIntoWorkers = async (text: string) => {
+    if (!chat || !currentChatKey) return;
+    const key = currentChatKey;
+    const err = await steerMessage(chat, text);
+    if (err === null) return;
+    if (err !== api.NOT_STEERABLE) {
+      // Held, not retried: the queue would send it again at once and be refused again.
+      queueFollowUpFirst(key, text);
+      pauseFollowUps(key, "failed");
+      if (activeChatKeyRef.current === key) setNote(`${err.replace(/\.$/, "")}. The message is held in the queue.`);
+      return;
+    }
+    if (activeChatKeyRef.current === key) setNote("The workers had just finished, so this went out as a new reply.");
+    const sendMode = mode;
+    void sendTextChecked(
+      text,
+      activePcLocal,
+      false,
+      (t) => void sendMessage(chat, t, sendMode),
+      activePcLocal !== null,
+    );
+  };
+
   const steerFollowUpNow = (item: FollowUp) => {
     if (!currentChatKey) return;
     removeFollowUp(currentChatKey, item.id);
     void steerOrQueue(item.text, true);
   };
 
-  const send = async (how: "steer" | "queue" = "steer") => {
+  /** `endWorkers`: the owner confirmed that this send may end the chat's background tasks (T-127). */
+  const send = async (how: "steer" | "queue" = "steer", endWorkers = false) => {
     if (!chat || !draft.trim()) return;
     if (composer.interceptSend()) return;
     if (running) return sendWhileRunning(how);
     if (waitingHere) return setNote("A message is already waiting for the model to load.");
+    if (workers > 0 && !endWorkers) {
+      // Files, a model change and another permission mode need a new process, which ends the
+      // tasks: ask first.
+      if (composer.hasAttachments || pendingSwitch || modeChanged) return setEndWorkersAsk("send");
+      const text = draft.trim();
+      setDraft("");
+      setNote(null);
+      return steerIntoWorkers(text);
+    }
     if (pendingSwitch) {
       const target = pendingSwitch;
       const carry = switchCarry;
@@ -868,6 +936,16 @@ ${d}`
       return;
     }
     if (retryBlocked !== null) throw retryBlocked;
+    // Background tasks are still running (T-127): steer into them instead of killing them.
+    if (workers > 0) {
+      if (modeChanged)
+        throw "Background workers are running in another permission mode. Switch back or stop them before answering.";
+      const err = await steerMessage(chat, text);
+      if (err === null) return;
+      if (err !== api.NOT_STEERABLE) throw err;
+      if (activeChatKeyRef.current === currentChatKey)
+        setNote("The workers had just finished, so this went out as a new reply.");
+    }
     await sendTextChecked(text, activePcLocal, false, (t) => void sendMessage(chat, t, mode), activePcLocal !== null);
   };
   const canAnswer = !(transcript && !transcript.canContinue);
@@ -907,8 +985,11 @@ ${d}`
       pcLocal !== null,
     );
   };
-  const handleResetWithHandoff = async () => {
+  /** Starts the chat over in a new session with a handoff. A new session ends the old process's
+   * background workers, so with any running it asks first (T-127); `endWorkers` once confirmed. */
+  const handleResetWithHandoff = async (endWorkers = false) => {
     if (!chat || running || !contextInfo?.canReset) return;
+    if (workers > 0 && !endWorkers) return setEndWorkersAsk("reset");
     const activeTool = transcript?.tool ?? chat.tool;
     const src = activeSource;
     const engine: Engine | null = src ? (transcript?.engine ?? (activeTool === "hub" ? "plain" : "claudeCode")) : null;
@@ -1098,6 +1179,8 @@ ${d}`
               ? "This chat can't be carried over from here."
               : null,
           run: () => {
+            // With workers running the reset asks first (T-127); the card only once it really starts.
+            if (workers > 0) return void handleResetWithHandoff();
             addCard(chatKey(chat), {
               tone: "info",
               command: "/handoff",
@@ -1705,6 +1788,17 @@ ${d}`
                     source={chat ? (pendingSwitch ? pendingSwitch.source : activeSource) : newChat.picks.source}
                   />
                 </FitRow>
+                {workers > 0 && (
+                  <p className="flex items-center gap-1.5 px-1 pb-1 text-[11px] text-text-muted" role="status">
+                    <StatusDot status="running" />
+                    <span>
+                      <span className="font-medium text-text-secondary">
+                        {workers === 1 ? "1 worker still running." : `${workers} workers still running.`}
+                      </span>{" "}
+                      Your message goes to Claude alongside them.
+                    </span>
+                  </p>
+                )}
                 {composer.chips}
                 <textarea
                   ref={composer.textareaRef}
@@ -1826,6 +1920,41 @@ ${d}`
           </>
         }
       />
+      <Dialog
+        open={endWorkersAsk !== null}
+        onClose={() => setEndWorkersAsk(null)}
+        size="sm"
+        title={workers === 1 ? "End 1 running worker?" : `End ${workers} running workers?`}
+        description={
+          askMode === "reset"
+            ? "A reset starts a new session, and that ends:"
+            : `${pendingSwitch ? "A model change" : modeChanged ? "A permission change" : "Files"} can't join while background workers run. Sending this starts a new reply, and that ends:`
+        }
+        footer={
+          <>
+            <Button variant="ghost" autoFocus onClick={() => setEndWorkersAsk(null)}>
+              Wait
+            </Button>
+            <Button
+              variant="danger"
+              onClick={() => {
+                const then = endWorkersAsk;
+                setEndWorkersAsk(null);
+                if (then === "reset") void handleResetWithHandoff(true);
+                else void send("steer", true);
+              }}
+            >
+              {askMode === "reset" ? "End them and reset" : "End them and send"}
+            </Button>
+          </>
+        }
+      >
+        <ul className="ml-4 list-disc text-[12px] text-text-muted">
+          {(live.backgroundTasks ?? []).map((t) => (
+            <li key={t.id}>{t.description}</li>
+          ))}
+        </ul>
+      </Dialog>
       <StartJobDialog
         open={jobDialogOpen}
         onClose={() => setJobDialogOpen(false)}
@@ -1929,24 +2058,6 @@ ${d}`
 function formatAgeAgo(ms: number): string {
   const age = formatAge(ms);
   return age === "now" ? "just now" : `${age} ago`;
-}
-
-// Strips the trailing in-flight turn from a transcript loaded mid-run (called by ChatView's
-// transcript effect when reopening a running chat) so live.items doesn't duplicate the prompt
-// or partial reply that the tool's session file already flushed.
-function trimInFlightTranscript(t: Transcript, liveItems: LiveItem[]): Transcript {
-  const firstUser = liveItems.find((it) => it.kind === "user");
-  if (!firstUser || firstUser.kind !== "user") return t;
-  const msgs = t.messages;
-  const last = msgs[msgs.length - 1];
-  const prev = msgs[msgs.length - 2];
-  if (last?.role === "user" && last.text === firstUser.text) {
-    return { ...t, messages: msgs.slice(0, -1) };
-  }
-  if (last?.role === "assistant" && prev?.role === "user" && prev.text === firstUser.text) {
-    return { ...t, messages: msgs.slice(0, -2) };
-  }
-  return t;
 }
 
 /** A sent message, with a "Steering" status while a message sent into a running reply is unread (T-110). The file list the hub adds for Claude Code (`withAttachments`) is shown as file
@@ -2169,7 +2280,9 @@ function NoteLine({ item, toolName }: { item: ReplyNote; toolName: string }) {
     case "stopped":
       return (
         <p className="text-[13px] text-text-tertiary">
-          Stopped. Everything {toolName} started for this reply was closed.
+          {item.spared
+            ? "Stopped. Background tasks keep running."
+            : `Stopped. Everything ${toolName} started for this reply was closed.`}
         </p>
       );
     case "failed":
