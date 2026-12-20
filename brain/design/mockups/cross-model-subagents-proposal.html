@@ -1,0 +1,147 @@
+<!doctype html><html lang="en" class="dark"><head><meta charset="utf-8"><title>Central Hub: subagents on any model (mockup, proposal)</title>
+<link rel="stylesheet" href="../brand/tokens.css"><style>
+@font-face{font-family:"Geist Variable";src:url("../../../node_modules/@fontsource-variable/geist/files/geist-latin-wght-normal.woff2") format("woff2");font-weight:100 900}
+@font-face{font-family:"Geist Mono Variable";src:url("../../../node_modules/@fontsource-variable/geist-mono/files/geist-mono-latin-wght-normal.woff2") format("woff2");font-weight:100 900}
+*{box-sizing:border-box;margin:0}body{background:#050505;color:var(--text);font:14px/20px "Geist Variable","Segoe UI",sans-serif;padding:20px}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}svg{fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0}
+h1{font-size:15px;font-weight:600;max-width:980px;margin:0 auto 6px}.lead{max-width:980px;margin:0 auto 16px;color:var(--text-secondary);font-size:12px}
+section{max-width:980px;margin:0 auto 26px}h2{font-size:13px;font-weight:600;margin-bottom:2px}section>p{color:var(--text-muted);font-size:12px;margin-bottom:8px}
+.st{position:relative;background:var(--bg);border:1px solid var(--line);border-radius:14px;padding:16px 24px 20px;display:flex;flex-direction:column;gap:14px}
+.split{display:grid;grid-template-columns:1fr 300px;gap:0;padding:0;overflow:hidden}
+.split>.main{padding:16px 24px 20px;display:flex;flex-direction:column;gap:14px}
+.split>.side{border-left:1px solid var(--line);background:var(--surface-sunk);padding:14px 14px;display:flex;flex-direction:column;gap:10px}
+.msg{align-self:flex-end;max-width:70%;background:var(--color-bubble);border-radius:16px;padding:8px 14px}
+.reply{color:var(--text-secondary);max-width:92%}
+.m{font:500 12px "Geist Mono Variable",Consolas,monospace;font-variant-numeric:tabular-nums}
+.pd{width:8px;height:8px;border-radius:50%;display:inline-block;flex-shrink:0}
+.claude{background:var(--provider-claude)}.agy{background:var(--provider-antigravity)}.codex{background:var(--provider-codex)}.ollama{background:var(--provider-ollama)}
+.call{border:1px solid var(--line);border-radius:12px;background:var(--surface-card);padding:10px 12px;display:flex;flex-direction:column;gap:6px;font-size:12px}
+.call .hd{display:flex;align-items:center;gap:8px}.call .hd b{font-weight:500;color:var(--text)}.call .sp{flex:1}
+.call .q{color:var(--text-muted);padding-left:16px}
+.pill{font-size:11px;height:20px;padding:0 7px;border-radius:6px;display:inline-flex;align-items:center;gap:5px;background:var(--surface-raised);color:var(--text-secondary)}
+.run{color:var(--success)}.run .dot{width:6px;height:6px;border-radius:50%;background:var(--success);box-shadow:0 0 0 3px var(--success-tint)}
+.ok{color:var(--text-muted)}
+.lnk{font-size:11px;color:var(--text-secondary);text-decoration:underline;text-underline-offset:2px}
+.sec{font-size:11px;font-weight:600;color:var(--text-muted);text-transform:uppercase;letter-spacing:.04em}
+.srow{display:flex;align-items:center;gap:8px;font-size:12px;padding:6px 8px;border-radius:8px}.srow:hover{background:var(--color-hover)}
+.srow .nm{flex:1;min-width:0}.srow .nm div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.srow .nm .s{color:var(--text-muted);font-size:11px}
+.tot{font-size:11px;color:var(--text-muted);padding:0 8px}
+.set{display:flex;flex-direction:column;gap:0;border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.set .r{display:flex;align-items:center;gap:12px;padding:12px 14px;border-top:1px solid var(--line);font-size:13px}.set .r:first-child{border-top:0}
+.set .r .t{flex:1}.set .r .t div:last-child{font-size:12px;color:var(--text-muted)}
+.sw{width:34px;height:20px;border-radius:10px;background:var(--primary);position:relative}.sw::after{content:"";position:absolute;right:3px;top:3px;width:14px;height:14px;border-radius:50%;background:var(--on-primary)}
+.sw.off{background:var(--surface-raised)}.sw.off::after{left:3px;right:auto;background:var(--text-muted)}
+.sel{height:30px;padding:0 10px;border-radius:8px;border:1px solid var(--line-strong);font-size:12px;color:var(--text-secondary);display:inline-flex;align-items:center;gap:6px}
+.grid{display:grid;grid-template-columns:repeat(2,1fr);gap:6px 14px;padding:10px 14px 12px;border-top:1px solid var(--line)}
+.ck{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--text-secondary)}.ck i{width:14px;height:14px;border-radius:4px;background:var(--primary);display:inline-block}.ck i.no{background:none;border:1px solid var(--line-strong)}
+.ck .s{color:var(--text-muted);margin-left:auto;font-size:11px}
+.note{font-size:12px;color:var(--text-muted)}
+.cmp{display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px}.cmp>div{border:1px dashed var(--line-strong);border-radius:10px;padding:10px 12px;font-size:12px;color:var(--text-secondary)}.cmp b{display:block;margin-bottom:4px;color:var(--text)}
+.tab{display:flex;gap:2px;border-bottom:1px solid var(--line);padding:0 8px}.tab span{font-size:12px;padding:8px 10px;color:var(--text-muted);display:inline-flex;gap:6px;align-items:center}.tab span.on{color:var(--text);border-bottom:2px solid var(--primary)}
+.sv{padding:12px 14px;display:flex;flex-direction:column;gap:10px;font-size:12px}
+.sv .bar{display:flex;align-items:center;gap:8px}.sv .bar .sp{flex:1}
+.sv .brief{background:var(--color-bubble);border-radius:12px;padding:8px 12px;color:var(--text)}
+.sv .lbl{font-size:11px;color:var(--text-muted)}
+.step{display:flex;gap:8px;align-items:center;color:var(--text-muted);font-size:12px}.step .m{color:var(--text-secondary)}
+.think{border-left:2px solid var(--line-strong);padding-left:10px;color:var(--text-muted);font-style:italic}
+.stopb{height:26px;padding:0 10px;border-radius:7px;font-size:11px;border:1px solid var(--line-strong);color:var(--text-secondary)}
+table.pm{width:100%;border-collapse:collapse;font-size:12px}table.pm td,table.pm th{padding:8px 14px;border-top:1px solid var(--line);text-align:left}table.pm th{font-weight:500;color:var(--text-muted);font-size:11px}
+.seg{display:inline-flex;border:1px solid var(--line-strong);border-radius:8px;overflow:hidden}.seg span{padding:4px 10px;font-size:11px;color:var(--text-muted)}.seg span.on{background:var(--surface-raised);color:var(--text)}
+.grp td{color:var(--text-secondary);font-weight:500;background:var(--surface-sunk)}
+</style></head><body>
+<h1>Subagents on any model: a Claude chat calls Gemini, GPT and local models (and the other way round)</h1>
+<p class="lead">Proposal. Central runs one "hub agents" tool server. Every chat's agent (Claude Code, Codex, Antigravity, and plain API or local chats through the hub's own tool loop) gets the same three tools: list models, start a subagent, wait for it. Central runs the subagent with the adapters it already has, so quotas, usage, Stop and the Subagents row work the same whichever model asked and whichever model answers.</p>
+
+<section>
+<h2>1. In the chat: the agent asks other models, each call shows as a card</h2>
+<p>The parent picks the model by name from the list Central gives it. A card per call shows the model, its tool (Antigravity, Codex, Ollama), the mode it runs in and its state. Clicking a card or a Subagents row opens that subagent's own conversation in a side-panel tab (section 2). Stop on the chat stops every subagent it started.</p>
+<div class="st split">
+ <div class="main">
+  <div class="msg">Review the new auth flow. Get a second opinion from Gemini and GPT, and have the local model write the test fixtures.</div>
+  <div class="reply">I'll ask two other models to review the flow independently while the local model drafts fixtures.</div>
+  <div class="call">
+   <div class="hd"><span class="pd agy"></span><b>Gemini 4 Carbon</b><span class="ok">· Antigravity · reviewer · read only</span><span class="sp"></span><span class="pill run"><span class="dot"></span>Running · 38 s</span><button class="lnk">Open</button></div>
+   <div class="q">"Review src/auth/*.ts for token handling bugs. Report file:line findings only."</div>
+  </div>
+  <div class="call">
+   <div class="hd"><span class="pd codex"></span><b>GPT (Codex default model)</b><span class="ok">· Codex · reviewer · read only</span><span class="sp"></span><span class="pill ok">Done · 1 m 12 s · 41k tokens</span><button class="lnk">Open</button></div>
+   <div class="q">"Same review, independently. Focus on session expiry and refresh races."</div>
+  </div>
+  <div class="call">
+   <div class="hd"><span class="pd ollama"></span><b>qwen38-27b-64k</b><span class="ok">· Ollama · writer · chat folder</span><span class="sp"></span><span class="pill run"><span class="dot"></span>Running · 2 m</span><button class="lnk">Open</button></div>
+   <div class="q">"Write fixtures in tests/fixtures/auth/ for the five token states listed below."</div>
+  </div>
+  <div class="reply">GPT found two issues so far: the refresh call isn't serialised (<span class="m">src/auth/session.ts:88</span>) and an expired token is accepted for one clock tick (<span class="m">src/auth/verify.ts:41</span>). Waiting on Gemini…</div>
+ </div>
+ <div class="side">
+  <div class="sec">Subagents</div>
+  <div class="srow"><span class="pd claude"></span><div class="nm"><div>Explore (Claude's own)</div><div class="s">Haiku 5.5 · done</div></div></div>
+  <div class="srow"><span class="pd agy"></span><div class="nm"><div>Gemini 4 Carbon</div><div class="s">via hub · reading src/auth/session.ts</div></div><span class="pill run"><span class="dot"></span></span></div>
+  <div class="srow"><span class="pd codex"></span><div class="nm"><div>GPT (Codex)</div><div class="s">via hub · done · 41k tokens</div></div></div>
+  <div class="srow"><span class="pd ollama"></span><div class="nm"><div>qwen38-27b-64k</div><div class="s">via hub · writing in chat folder</div></div><span class="pill run"><span class="dot"></span></span></div>
+  <div class="tot">3 hub subagents · 2 running · budget 120k of 400k tokens</div>
+ </div>
+</div>
+</section>
+
+<section>
+<h2>2. Inside a subagent: its own conversation, live, like a chat</h2>
+<p>Each subagent opens as a side-panel tab: the brief the main agent sent (as the first message), its thinking, every tool step, its replies, and the answer it handed back. It updates live while it runs and stays readable after it ends. Read only: you can Stop it, but you talk to the main agent, not to the subagent. Claude Code's own subagents (Explore, etc.) open the same way, from their transcript files.</p>
+<div class="st split" style="grid-template-columns:1fr 420px">
+ <div class="main" style="opacity:.55">
+  <div class="msg">Review the new auth flow. Get a second opinion from Gemini and GPT…</div>
+  <div class="call"><div class="hd"><span class="pd agy"></span><b>Gemini 4 Carbon</b><span class="ok">· reviewer · read only</span><span class="sp"></span><span class="pill run"><span class="dot"></span>Running · 41 s</span></div></div>
+ </div>
+ <div class="side" style="padding:0;gap:0">
+  <div class="tab"><span>session.ts</span><span class="on"><span class="pd agy"></span>Gemini 4 Carbon</span></div>
+  <div class="sv">
+   <div class="bar"><span class="pd agy"></span><b style="font-weight:500">Gemini 4 Carbon</b><span class="lbl">Antigravity · reviewer · read only · started by Opus 5.5</span><span class="sp"></span><button class="stopb">Stop</button></div>
+   <div class="lbl">Brief from Opus 5.5</div>
+   <div class="brief">Review src/auth/*.ts for token handling bugs. Report file:line findings only.</div>
+   <div class="think">Start with session.ts since refresh logic lives there, then verify.ts…</div>
+   <div class="step">› Read <span class="m">src/auth/session.ts</span></div>
+   <div class="step">› Read <span class="m">src/auth/verify.ts</span></div>
+   <div class="step">› Search <span class="m">"refreshToken("</span> · 6 hits</div>
+   <div style="color:var(--text-secondary)">The refresh path awaits two calls without a lock, so two tabs can both refresh and one token is revoked under the other…</div>
+   <div class="step"><span class="dot" style="width:6px;height:6px;border-radius:50%;background:var(--success)"></span>Reading src/auth/store.ts</div>
+   <div class="lbl" style="border-top:1px solid var(--line);padding-top:8px">8.2k tokens · Gemini pool</div>
+  </div>
+ </div>
+</div>
+</section>
+
+<section>
+<h2>3. The same from a Gemini chat: Antigravity calls Claude</h2>
+<p>Nothing is Claude-specific. An Antigravity chat gets the same tools through its ACP session, so Gemini can ask Opus for a design review or a local model for bulk work. The card looks the same.</p>
+<div class="st">
+  <div class="msg">Ask Opus whether this migration plan is safe before you run it.</div>
+  <div class="call">
+   <div class="hd"><span class="pd claude"></span><b>Opus 5.5</b><span class="ok">· Claude Code · reviewer · read only</span><span class="sp"></span><span class="pill ok">Done · 54 s</span><button class="lnk">Open</button></div>
+   <div class="q">"Is this migration safe to run on a live database? Plan attached. Answer with risks ranked."</div>
+  </div>
+</div>
+</section>
+
+<section>
+<h2>4. Settings › Subagents: what chats may call, and the limits</h2>
+<p>Off until the owner turns it on. Limits are enforced by Central, not by the parent model's good behaviour. Access comes from the role the main agent asks for (reviewer and QA read only; coder and writer can edit), capped by the model's setting below and by the chat's own mode. In "Ask every time" chats, starting a writer asks you first.</p>
+<div class="set">
+  <div class="r"><div class="t"><div>Let chats start subagents on other models</div><div>Adds the hub agents tools to every chat's agent.</div></div><span class="sw"></span></div>
+  <div class="r" style="padding-bottom:6px"><div class="t"><div>Models the main agent may use as subagents</div><div>Off hides the model from the agent entirely. Read only: reviewer and QA work only. Read and write: also coder and writer. Only installed, signed-in models or saved keys are listed. Example: Opus off, Sonnet and Haiku allowed.</div></div></div>
+  <table class="pm"><tr><th>Model</th><th>Pays from</th><th>Access</th></tr><tr class="grp"><td colspan="3">Claude Code</td></tr><tr><td><span class="pd claude"></span> Opus 5.5</td><td style="color:var(--text-muted)">plan quota</td><td><span class="seg"><span class="on">Off</span><span class="">Read only</span><span class="">Read and write</span></span></td></tr><tr><td><span class="pd claude"></span> Sonnet 5.5</td><td style="color:var(--text-muted)">plan quota</td><td><span class="seg"><span class="">Off</span><span class="">Read only</span><span class="on">Read and write</span></span></td></tr><tr><td><span class="pd claude"></span> Haiku 5.5</td><td style="color:var(--text-muted)">plan quota</td><td><span class="seg"><span class="">Off</span><span class="on">Read only</span><span class="">Read and write</span></span></td></tr><tr class="grp"><td colspan="3">Antigravity</td></tr><tr><td><span class="pd agy"></span> Gemini 4 Carbon</td><td style="color:var(--text-muted)">Gemini pool</td><td><span class="seg"><span class="">Off</span><span class="">Read only</span><span class="on">Read and write</span></span></td></tr><tr><td><span class="pd agy"></span> Gemini 4 Neon</td><td style="color:var(--text-muted)">Gemini pool</td><td><span class="seg"><span class="">Off</span><span class="">Read only</span><span class="on">Read and write</span></span></td></tr><tr class="grp"><td colspan="3">Codex</td></tr><tr><td><span class="pd codex"></span> GPT (each Codex model)</td><td style="color:var(--text-muted)">Codex login</td><td><span class="seg"><span class="">Off</span><span class="">Read only</span><span class="on">Read and write</span></span></td></tr><tr class="grp"><td colspan="3">Local</td></tr><tr><td><span class="pd ollama"></span> qwen38-27b-64k</td><td style="color:var(--text-muted)">Ollama · free</td><td><span class="seg"><span class="">Off</span><span class="">Read only</span><span class="on">Read and write</span></span></td></tr><tr><td><span class="pd ollama"></span> Strata</td><td style="color:var(--text-muted)">free</td><td><span class="seg"><span class="">Off</span><span class="on">Read only</span><span class="">Read and write</span></span></td></tr><tr class="grp"><td colspan="3">Paid API (off until you turn them on)</td></tr><tr><td><span class="pd claude"></span> Anthropic API · each model</td><td style="color:var(--text-muted)">paid per token</td><td><span class="seg"><span class="on">Off</span><span class="">Read only</span><span class="">Read and write</span></span></td></tr><tr><td><span class="pd codex"></span> OpenAI API · each model</td><td style="color:var(--text-muted)">paid per token</td><td><span class="seg"><span class="on">Off</span><span class="">Read only</span><span class="">Read and write</span></span></td></tr></table>
+  <div class="r"><div class="t"><div>Running at once, per chat</div><div>Further calls wait their turn.</div></div><span class="sel">3</span></div>
+  <div class="r"><div class="t"><div>Token budget per chat</div><div>Subagents stop and report when it runs out.</div></div><span class="sel">400k tokens</span></div>
+  <div class="r"><div class="t"><div>Subagents start their own subagents</div><div>Never. Subagents don't get these tools, so models can't loop.</div></div><span class="lbl note">Fixed</span></div>
+  <div class="r"><div class="t"><div>Where writers work</div><div>One writer at a time works in the chat's folder. A second writer started while one runs gets its own worktree and branch, with "Merge into chat" on its card. Reviewers and QA always read the chat's folder.</div></div><span class="lbl note">Fixed</span></div>
+</div>
+</section>
+
+<section>
+<h2>Rejected ways to do it</h2>
+<div class="cmp">
+  <div><b>Point Claude Code's own subagents at another model through a proxy</b>Works only when Claude is the parent, translates every request between API formats, and Claude Code's subagent <span class="m">model</span> field only takes Claude names.</div>
+  <div><b>Each CLI's own subagent system</b>Claude Code, Codex and Antigravity each spawn only their own models. There is no shared door between them.</div>
+  <div><b>Run each CLI as an MCP server of the others</b>(e.g. <span class="m">codex mcp-server</span>) Pairwise wiring, no shared quotas, usage, Stop or Subagents row, and it means editing the owner's global configs.</div>
+</div>
+</section>
+</body></html>
