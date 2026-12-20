@@ -1,8 +1,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { answerMessage, lastQuestionSource, parseQuestions, MAX_OPTIONS } from "../../src/files/questions.ts";
+import {
+  answerMessage,
+  isBareQuestion,
+  isSameQuestionBlock,
+  lastQuestionSource,
+  parseQuestions,
+  MAX_OPTIONS,
+} from "../../src/files/questions.ts";
 import { mermaidChart } from "../../src/files/charts.ts";
-import { cleanEmbeds, fenceBareQuestions } from "../../src/files/directives.ts";
+import { cleanEmbeds, fenceBareQuestions, localImagePath } from "../../src/files/directives.ts";
 
 test("a single question and the questions form parse to the same shape", () => {
   const one = parseQuestions('{"question":"Which chart?","options":["Bar","Line"]}');
@@ -88,4 +95,59 @@ test("the last question block of a reply is the one its next message answers", (
   const b = '{"question":"Second?","options":["y"]}';
   assert.equal(lastQuestionSource(`Intro\n\n\`\`\`question\n${a}\n\`\`\`\n\nMore\n\n\`\`\`question\n${b}\n\`\`\``), b);
   assert.equal(lastQuestionSource("no questions here"), null);
+});
+
+test("bare question JSON without options or with empty options is not fenced", () => {
+  const sample = '{"question":"What is 2+2?","answer":"4"}';
+  const emptyOpts = '{"question":"Which?","options":[]}';
+  assert.equal(isBareQuestion(sample), false);
+  assert.equal(isBareQuestion(emptyOpts), false);
+  assert.equal(fenceBareQuestions(sample, isBareQuestion), sample);
+  assert.equal(fenceBareQuestions(emptyOpts, isBareQuestion), emptyOpts);
+  const valid = '{"question":"Which?","options":["A","B"]}';
+  assert.equal(isBareQuestion(valid), true);
+  assert.equal(fenceBareQuestions(valid, isBareQuestion), `\`\`\`question\n${valid}\n\`\`\``);
+});
+
+test("lastQuestionSource matches blocks indented inside lists or blockquotes", () => {
+  const first = '{"question":"Earlier?","options":["x"]}';
+  const listIndented = '{\n    "question": "Nested?",\n    "options": ["a", "b"]\n  }';
+  const reply = `\`\`\`question\n${first}\n\`\`\`\n\n- Step\n  \`\`\`question\n  ${listIndented}\n  \`\`\``;
+  const last = lastQuestionSource(reply);
+  assert.ok(last);
+  assert.equal(isSameQuestionBlock(last, '{"question":"Nested?","options":["a","b"]}'), true);
+  assert.equal(isSameQuestionBlock(last, first), false);
+
+  const sameLine = '1. ```question\n   {"question":"Numbered?","options":["y"]}\n   ```';
+  const numberedLast = lastQuestionSource(sameLine);
+  assert.ok(numberedLast);
+  assert.equal(isSameQuestionBlock(numberedLast, '{"question":"Numbered?","options":["y"]}'), true);
+
+  const quoted = '> ```question\n> {\n>   "question": "Quoted?",\n>   "options": ["q"]\n> }\n> ```';
+  const quotedLast = lastQuestionSource(quoted);
+  assert.ok(quotedLast);
+  assert.equal(isSameQuestionBlock(quotedLast, '{"question":"Quoted?","options":["q"]}'), true);
+
+  const nestedQuoteList = '> - ```question\n>   {"question":"NestedQuote?","options":["n"]}\n>   ```';
+  const nestedQuoteLast = lastQuestionSource(nestedQuoteList);
+  assert.ok(nestedQuoteLast);
+  assert.equal(isSameQuestionBlock(nestedQuoteLast, '{"question":"NestedQuote?","options":["n"]}'), true);
+});
+
+test("answerMessage with positional answers keeps distinct values for duplicate question text", () => {
+  const qs = parseQuestions(
+    '{"questions":[{"question":"Which?","header":"API","options":["A","B"]},{"question":"Which?","options":["C","D"]}]}',
+  )!;
+  assert.equal(answerMessage(qs, ["A", "D"]), "API — Which? A\nWhich? D");
+  const noHeader = parseQuestions(
+    '{"questions":[{"question":"Which?","options":["A","B"]},{"question":"Which?","options":["C","D"]}]}',
+  )!;
+  assert.equal(answerMessage(noHeader, ["B", "C"]), "Which? B\nWhich? C");
+});
+
+test("localImagePath preserves encoded # and ? inside filenames while stripping query and fragment", () => {
+  assert.equal(localImagePath("out/chart%231.png"), "out/chart#1.png");
+  assert.equal(localImagePath("out/why%3F.png?v=2#top"), "out/why?.png");
+  assert.equal(localImagePath("file:///D:/w/chart%231.png?v=2#top"), "D:/w/chart#1.png");
+  assert.equal(localImagePath("out/100%bad.png?x=1#y"), "out/100%bad.png");
 });

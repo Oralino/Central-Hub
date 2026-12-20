@@ -9,6 +9,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { MdTd, MdTh, PreBlock, TableBlock, TableRow } from "../files/MarkdownBlocks";
 import { InLink, InlineCode } from "../files/PathChip";
 import { useChatFolder } from "../files/folderContext";
+import { localImagePath } from "../files/directives";
 import { files } from "../files/client";
 
 /** Opens http(s) and mailto links outside the app; anything else is ignored. */
@@ -100,17 +101,6 @@ function imageUrl(url: string, key: string): string {
 const IMAGE_CLASS = "my-3 max-h-80 max-w-full cursor-zoom-in rounded-lg border border-line object-contain";
 const PICTURE = /\.(png|jpe?g|gif|webp|bmp)$/i;
 
-/** A path as the reply wrote it (`./out/a.png`, `file:///D:/w/a.png`), for the file commands. */
-function localPath(src: string): string {
-  let path = src.replace(/^file:\/\/\/?/i, (m) => (m.length === 8 ? "" : "/"));
-  try {
-    path = decodeURIComponent(path);
-  } catch {
-    // Not percent-encoded: keep it.
-  }
-  return path.replace(/[?#].*$/, "");
-}
-
 /**
  * A picture from the chat's folder in a reply (T-121): loaded through the same checked file
  * command as the file viewer, so only a real picture inside the chat's folder shows. Anything
@@ -118,7 +108,7 @@ function localPath(src: string): string {
  */
 function LocalImage({ src, alt }: { src: string; alt: string }) {
   const root = useChatFolder();
-  const path = localPath(src);
+  const path = localImagePath(src);
   const picture = PICTURE.test(path);
   const [state, setState] = useState<{ key: string; url: string | null; failed: boolean }>({
     key: "",

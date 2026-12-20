@@ -4,7 +4,7 @@
 // has moved on, the card becomes a quiet line with the answer: the owner's next message.
 import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
 import { QuestionCard } from "../ui/QuestionCard";
-import { answerMessage, parseQuestions, SKIP_MESSAGE } from "./questions";
+import { answerMessage, isSameQuestionBlock, parseQuestions, SKIP_MESSAGE } from "./questions";
 
 export interface ReplyQuestionState {
   /** The owner's message after this reply: the answer, once there is one. */
@@ -32,7 +32,7 @@ export function QuestionFence({
   const questions = useMemo(() => parseQuestions(source), [source]);
   const ctx = useContext(ReplyQuestion);
   // An earlier question block in the same reply: the next message answers only the last one.
-  const isLast = ctx.last === undefined || ctx.last === null || ctx.last === source.trim();
+  const isLast = ctx.last === undefined || ctx.last === null || isSameQuestionBlock(ctx.last, source);
   const answer = isLast ? ctx.answer : null;
   const onAnswer = isLast ? ctx.onAnswer : undefined;
   const [busy, setBusy] = useState(false);
@@ -74,7 +74,7 @@ export function QuestionFence({
     <div className="my-3 font-sans">
       <QuestionCard
         questions={questions}
-        onAnswer={(answers) => send(answerMessage(questions, answers))}
+        onAnswer={(_byText, ordered) => send(answerMessage(questions, ordered))}
         onSkip={() => send(SKIP_MESSAGE)}
         busy={busy}
         error={error}

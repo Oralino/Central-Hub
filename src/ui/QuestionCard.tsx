@@ -36,8 +36,8 @@ export function QuestionCard({
   error,
 }: {
   questions: QuestionItem[];
-  /** Question text to the answer, for every question. */
-  onAnswer: (answers: Record<string, string>) => void;
+  /** Question text to the answer for every question, plus positional answers in question order. */
+  onAnswer: (answers: Record<string, string>, ordered: string[]) => void;
   onSkip: () => void;
   busy?: boolean;
   error?: string | null;
@@ -49,7 +49,7 @@ export function QuestionCard({
   const complete = answers.every((a) => a !== "");
   const submit = () => {
     if (!complete || busy) return;
-    onAnswer(Object.fromEntries(questions.map((q, i) => [q.question, answers[i]])));
+    onAnswer(Object.fromEntries(questions.map((q, i) => [q.question, answers[i]])), answers);
   };
   return (
     <section
@@ -118,7 +118,7 @@ function QuestionBlock({
       </div>
       {q.options.map((o, i) => (
         <ChoiceRow
-          key={o.label}
+          key={`${i}-${o.label}`}
           multi={multi}
           selected={pick.chosen.includes(i)}
           label={o.label}

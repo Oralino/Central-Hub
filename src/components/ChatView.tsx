@@ -84,7 +84,7 @@ import { FolderColumn, useChatFolder } from "../files/folderContext";
 import { StreamingReply } from "../files/MarkdownBlocks";
 import { ReplyQuestion } from "../files/QuestionFence";
 import { cleanEmbeds, fenceBareQuestions } from "../files/directives";
-import { lastQuestionSource, parseQuestions } from "../files/questions";
+import { isBareQuestion, lastQuestionSource } from "../files/questions";
 import { ReplyWithFiles } from "../files/ReplyFiles";
 import { formatTokens } from "../lib/format";
 import { formatAge, toTimestampMs } from "../lib/time";
@@ -1988,7 +1988,7 @@ function UserBubble({ text, steering = false }: { text: string; steering?: boole
 
 /** A reply's text as the chat draws it (T-121): Codex embed lines become file paths, and a bare
  * question object a model wrote without its fence becomes a question block. */
-const replyText = (text: string) => fenceBareQuestions(cleanEmbeds(text), (json) => parseQuestions(json) !== null);
+const replyText = (text: string) => fenceBareQuestions(cleanEmbeds(text), isBareQuestion);
 
 /** An agent's reply, rendered as Markdown (T-026) in the serif voice. */
 function Reply({ text, live = false }: { text: string; live?: boolean }) {

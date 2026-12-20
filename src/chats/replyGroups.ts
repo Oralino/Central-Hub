@@ -172,8 +172,8 @@ function replyBlock(key: string, t: Turn, running: boolean): Block {
  * owner must see. */
 export function hasRichContent(text: string): boolean {
   return (
-    /^\s*```(chart|question|mermaid)\b/m.test(text) ||
-    /^\s*\{\s*"questions?"\s*:/m.test(text) ||
+    /^[ \t]*(?:>[ \t]*)*(?:(?:[-*+]|\d+[.)])[ \t]+)?(?:```|~~~)(chart|question|mermaid)\b/m.test(text) ||
+    /^[ \t]*\{(?=[^\n]*"questions?"\s*:)(?=[^\n]*"options"\s*:\s*\[[^\]]*\S[^\]]*\])[^\n]*\}[ \t]*$/m.test(text) ||
     /!\[[^\]]*\]\([^)\s]+\)/.test(text)
   );
 }

@@ -69,20 +69,61 @@ export function parseQuestions(source: string): AskedQuestion[] | null {
   return out.length > 0 ? out : null;
 }
 
-/** The message sent back for the card's answers: the answer alone for one question, one
- * "question: answer" line each for several. */
-export function answerMessage(questions: AskedQuestion[], answers: Record<string, string>): string {
-  if (questions.length === 1) return answers[questions[0].question] ?? "";
-  return questions.map((q) => `${q.question} ${answers[q.question] ?? ""}`.trim()).join("\n");
+/** True when a bare JSON line represents a choice question with at least one option on every item.
+ * Called by `ChatView`'s `replyText` via `fenceBareQuestions` so sample JSON without options stays text. */
+export function isBareQuestion(source: string): boolean {
+  const qs = parseQuestions(source);
+  return qs !== null && qs.every((q) => q.options.length > 0);
+}
+
+/** The message sent back for the card's answers: the answer alone for one question, one line
+ * each for several. Uses positional `answers` when passed so duplicate question texts stay distinct. */
+export function answerMessage(questions: AskedQuestion[], answers: readonly string[] | Record<string, string>): string {
+  const isList = Array.isArray(answers);
+  const byText = isList ? undefined : (answers as Record<string, string>);
+  const valueAt = (q: AskedQuestion, i: number) => (isList ? answers[i] : byText?.[q.question]) ?? "";
+  if (questions.length === 1) return valueAt(questions[0], 0);
+  return questions
+    .map((q, i) => {
+      const label = q.header ? `${q.header} — ${q.question}` : q.question;
+      return `${label} ${valueAt(q, i)}`.trim();
+    })
+    .join("\n");
 }
 
 /** What Skip sends: the agent carries on rather than waiting for an answer. */
 export const SKIP_MESSAGE = "I'd rather not choose. Carry on with your best judgement.";
 
-/** The body of the last ```question block in a reply's text, or null: the one the owner's next
- * message answers. */
+const QUESTION_FENCE_RE =
+  /^[ \t]*(?:>[ \t]*)*(?:(?:[-*+]|\d+[.)])[ \t]+)?(```|~~~)question[^\n]*\n([\s\S]*?)\n[ \t]*(?:>[ \t]*)*\1[ \t]*$/gm;
+
+/** Canonical JSON key for comparing a fence body against the parsed last question block. */
+function questionKey(source: string): string | null {
+  const qs = parseQuestions(source);
+  return qs ? JSON.stringify(qs) : null;
+}
+
+/** Compares two question fence bodies by parsed shape when valid (ignoring indentation differences),
+ * falling back to trimmed text equality. Called by `QuestionFence`. */
+export function isSameQuestionBlock(a: string, b: string): boolean {
+  const ka = questionKey(a);
+  const kb = questionKey(b);
+  if (ka !== null && kb !== null) return ka === kb;
+  return a.trim() === b.trim();
+}
+
+/** The body of the last ```question (or ~~~question) block in a reply's text, including blocks
+ * indented inside lists or blockquotes: the one the owner's next message answers. */
 export function lastQuestionSource(text: string): string | null {
+  const normalized = text.replace(/\r\n?/g, "\n");
   let last: string | null = null;
-  for (const m of text.matchAll(/^\s*```question[^\n]*\n([\s\S]*?)\n\s*```/gm)) last = m[1].trim();
+  for (const m of normalized.matchAll(QUESTION_FENCE_RE)) {
+    const body = m[2]
+      .split("\n")
+      .map((line) => line.replace(/^[ \t]*(?:>[ \t]*)+/, ""))
+      .join("\n")
+      .trim();
+    if (parseQuestions(body) !== null) last = body;
+  }
   return last;
 }

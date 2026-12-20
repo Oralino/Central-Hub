@@ -1,7 +1,6 @@
-// Codex embed lines (T-121): Codex writes `name{json}` for things its own app
-// draws inline, such as `visualize{"path":".../chart.html"}` for an HTML chart. The hub has no such
-// embeds, so a line that names a file becomes that path on a line of its own (a file card, like
-// any other model's file), and any other embed is dropped. Pure, so `npm test` covers it.
+// Reply text helpers (T-121): cleaning Codex `name{json}` embed lines into file cards,
+// fencing bare question JSON lines so they render as question cards, and resolving local picture
+// paths without truncating percent-encoded `#` or `?` characters. Pure, so `npm test` covers it.
 
 const EMBED = /([\w-]+)(\{[^]*\})/g;
 
@@ -25,15 +24,32 @@ export function cleanEmbeds(text: string): string {
  * nothing but a question object counts, and never inside a code block.
  */
 export function fenceBareQuestions(text: string, isQuestion: (json: string) => boolean): string {
-  if (!text.includes('"question')) return text;
+  if (!text.includes('"question') || !text.includes('"options"')) return text;
   let inFence = false;
   return text
     .split("\n")
     .map((line) => {
       if (/^\s*(```|~~~)/.test(line)) inFence = !inFence;
       const t = line.trim();
-      if (inFence || !t.startsWith("{") || !t.endsWith("}") || !t.includes('"question')) return line;
+      if (inFence || !t.startsWith("{") || !t.endsWith("}") || !t.includes('"question') || !t.includes('"options"'))
+        return line;
       return isQuestion(t) ? `\`\`\`question\n${t}\n\`\`\`` : line;
     })
     .join("\n");
+}
+
+/**
+ * A local picture path from Markdown (`./out/a.png`, `file:///D:/w/chart%231.png?v=2#top`).
+ * Strips real query/fragment suffixes before decoding so encoded `%23` (`#`) and `%3F` (`?`)
+ * inside filenames stay intact.
+ */
+export function localImagePath(src: string): string {
+  let path = src.replace(/^file:\/\/\/?/i, (m) => (m.length === 8 ? "" : "/"));
+  path = path.replace(/[?#].*$/, "");
+  try {
+    return decodeURIComponent(path);
+  } catch {
+    // Not percent-encoded: keep it.
+    return path;
+  }
 }

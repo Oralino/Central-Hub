@@ -246,6 +246,9 @@ pub struct Parser {
     seen_tools: HashSet<String>,
     /// Async question messages (T-121): their streamed text is left out, the card shows them.
     question_items: HashSet<String>,
+    /// Async `agentMessage` items whose `questions` haven't arrived yet: buffer deltas until
+    /// `item/completed` (or `turn/completed`) so a question isn't shown both as text and as a card.
+    pending_async: Vec<(String, String)>,
     tasks: Vec<PlanTask>,
     text: String,
     ended: bool,
@@ -283,6 +286,7 @@ impl Parser {
             steers: None,
             seen_tools: HashSet::new(),
             question_items: HashSet::new(),
+            pending_async: Vec::new(),
             tasks: Vec::new(),
             text: String::new(),
             ended: false,
@@ -528,10 +532,15 @@ impl Parser {
             }
             "item/agentMessage/delta" => {
                 let d = p["delta"].as_str().unwrap_or_default();
-                let question = p["itemId"]
-                    .as_str()
-                    .is_some_and(|i| self.question_items.contains(i));
+                let item_id = p["itemId"].as_str();
+                let question = item_id.is_some_and(|i| self.question_items.contains(i));
                 if d.is_empty() || question {
+                    return Vec::new();
+                }
+                if let Some(id) = item_id
+                    && let Some((_, buf)) = self.pending_async.iter_mut().find(|(pid, _)| pid == id)
+                {
+                    buf.push_str(d);
                     return Vec::new();
                 }
                 self.text.push_str(d);
@@ -553,11 +562,11 @@ impl Parser {
                     self.quiet
                         .step_started(p["item"]["id"].as_str().unwrap_or_default());
                 }
-                self.item(&p["item"])
+                self.item(&p["item"], false)
             }
             // The last running step ended: Codex works out its next one (`QuietThinking`).
             "item/completed" => {
-                let mut out = self.item(&p["item"]);
+                let mut out = self.item(&p["item"], true);
                 if is_step(&p["item"]) {
                     out.extend(
                         self.quiet
@@ -591,8 +600,10 @@ impl Parser {
         }
     }
 
-    /// One item of the turn: a steered message coming back, or a tool step.
-    fn item(&mut self, item: &Value) -> Vec<ProviderEvent> {
+    /// One item of the turn: a steered message coming back, a tool step, or an async question.
+    /// `completed` distinguishes `item/completed` from `item/started` so async messages without
+    /// questions flush buffered deltas only once it is clear no question card replaces them.
+    fn item(&mut self, item: &Value, completed: bool) -> Vec<ProviderEvent> {
         let id = item["id"].as_str().unwrap_or_default().to_string();
         match item["type"].as_str() {
             Some("userMessage") => {
@@ -650,21 +661,54 @@ impl Parser {
             }
             // A question asked with `request_user_input_async` (T-121): an async agent message
             // whose `questions` the chat draws as a question card, the same block a plain model
-            // writes. Its text repeats the question as a list, so only the block is shown.
+            // writes. Its text repeats the question as a list, so only the block is shown; deltas
+            // stay buffered until completion in case `questions` arrive on `item/completed`.
             Some("agentMessage") if item["delivery"] == "async" => {
+                let buffered = if completed && !id.is_empty() {
+                    self.pending_async
+                        .iter()
+                        .position(|(pid, _)| pid == &id)
+                        .map(|idx| self.pending_async.remove(idx).1)
+                } else {
+                    None
+                };
                 let questions = super::chat_guide::codex_questions(item);
-                if questions.is_empty() {
+                if !questions.is_empty() {
+                    if !id.is_empty() {
+                        self.question_items.insert(id.clone());
+                        self.pending_async.retain(|(pid, _)| pid != &id);
+                        if !self.seen_tools.insert(id) {
+                            return Vec::new();
+                        }
+                    }
+                    let block = super::chat_guide::question_block(&questions);
+                    self.text.push_str(&block);
+                    return vec![ProviderEvent::TextDelta { text: block }];
+                }
+                if !completed {
+                    if !id.is_empty() && !self.pending_async.iter().any(|(pid, _)| pid == &id) {
+                        self.pending_async.push((id, String::new()));
+                    }
                     return Vec::new();
                 }
-                if !id.is_empty() {
-                    self.question_items.insert(id.clone());
+                match buffered.filter(|b| !b.is_empty()) {
+                    Some(text) => {
+                        self.text.push_str(&text);
+                        vec![ProviderEvent::TextDelta { text }]
+                    }
+                    None => Vec::new(),
                 }
-                if !id.is_empty() && !self.seen_tools.insert(id) {
-                    return Vec::new();
+            }
+            Some("agentMessage") if completed && !id.is_empty() => {
+                // Flush if `item/completed` omits `delivery: "async"` after `item/started` set it.
+                if let Some(idx) = self.pending_async.iter().position(|(pid, _)| pid == &id) {
+                    let text = self.pending_async.remove(idx).1;
+                    if !text.is_empty() {
+                        self.text.push_str(&text);
+                        return vec![ProviderEvent::TextDelta { text }];
+                    }
                 }
-                let block = super::chat_guide::question_block(&questions);
-                self.text.push_str(&block);
-                vec![ProviderEvent::TextDelta { text: block }]
+                Vec::new()
             }
             Some("webSearch") => {
                 let detail = shorten(item["query"].as_str().unwrap_or_default(), 80);
@@ -714,6 +758,12 @@ impl Parser {
     /// cached input taken out of input as the ledger counts it, T-109), then the end event.
     fn completed(&mut self, turn: &Value) -> Vec<ProviderEvent> {
         let mut out = Vec::new();
+        for (_, text) in std::mem::take(&mut self.pending_async) {
+            if !text.is_empty() {
+                self.text.push_str(&text);
+                out.push(ProviderEvent::TextDelta { text });
+            }
+        }
         if let Some(now) = self.total {
             let input = now.0.saturating_sub(self.baseline.0);
             let cached = now.1.saturating_sub(self.baseline.1);
@@ -1224,9 +1274,67 @@ mod tests {
             ))
             .is_empty()
         );
+        // Buffered until item/completed confirms there are no questions.
+        assert!(
+            p.line(r#"{"method":"item/agentMessage/delta","params":{"threadId":"t-q-2","itemId":"m-2","delta":"Heads up"}}"#)
+                .is_empty()
+        );
         assert_eq!(
-            p.line(r#"{"method":"item/agentMessage/delta","params":{"threadId":"t-q-2","itemId":"m-2","delta":"Heads up"}}"#),
-            vec![ProviderEvent::TextDelta { text: "Heads up".into() }]
+            p.line(&format!(
+                r#"{{"method":"item/completed","params":{{"threadId":"t-q-2","item":{item}}}}}"#
+            )),
+            vec![ProviderEvent::TextDelta {
+                text: "Heads up".into()
+            }]
+        );
+
+        // If item/completed is never sent, turn/completed still flushes the buffered text.
+        let mut p2 = running(Open::New, "t-q-3", "turn-1", PermissionMode::Ask);
+        let item2 = r#"{"type":"agentMessage","id":"m-3","text":"Note","delivery":"async"}"#;
+        assert!(
+            p2.line(&format!(
+                r#"{{"method":"item/started","params":{{"threadId":"t-q-3","item":{item2}}}}}"#
+            ))
+            .is_empty()
+        );
+        assert!(
+            p2.line(r#"{"method":"item/agentMessage/delta","params":{"threadId":"t-q-3","itemId":"m-3","delta":"Note"}}"#)
+                .is_empty()
+        );
+        let end = p2.line(r#"{"method":"turn/completed","params":{"threadId":"t-q-3","turn":{"id":"turn-1","status":"completed"}}}"#);
+        assert!(end.contains(&ProviderEvent::TextDelta {
+            text: "Note".into()
+        }));
+    }
+
+    #[test]
+    fn an_async_question_whose_options_arrive_on_completion_is_not_duplicated() {
+        let mut p = running(Open::New, "t-q-4", "turn-1", PermissionMode::Ask);
+        let started = r#"{"type":"agentMessage","id":"call_4","text":"","delivery":"async"}"#;
+        let completed = r#"{"type":"agentMessage","id":"call_4","text":"Which?\n- Bar\n- Line","delivery":"async","questions":[{"title":"Which?","options":["Bar","Line"]}]}"#;
+        assert!(
+            p.line(&format!(
+                r#"{{"method":"item/started","params":{{"threadId":"t-q-4","item":{started}}}}}"#
+            ))
+            .is_empty()
+        );
+        assert!(
+            p.line(r#"{"method":"item/agentMessage/delta","params":{"threadId":"t-q-4","itemId":"call_4","delta":"Which?\n- Bar\n- Line"}}"#)
+                .is_empty()
+        );
+        let ev = p.line(&format!(
+            r#"{{"method":"item/completed","params":{{"threadId":"t-q-4","item":{completed}}}}}"#
+        ));
+        let text: String = ev
+            .iter()
+            .filter_map(|e| match e {
+                ProviderEvent::TextDelta { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            text,
+            "\n\n```question\n{\"questions\":[{\"question\":\"Which?\",\"options\":[\"Bar\",\"Line\"]}]}\n```\n"
         );
     }
 
