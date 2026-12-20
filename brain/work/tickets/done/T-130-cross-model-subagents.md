@@ -1,8 +1,8 @@
 # T-130: Subagents on any model
 
 - **Type:** feature
-- **Status:** in progress
-- **Opened:** 2026-12-20 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-20 · **Closed:** 2026-12-20
 - **GitHub Issue:** -
 
 ## Summary
@@ -47,7 +47,7 @@ A throwaway localhost Streamable HTTP MCP server (one `ping` tool, bearer token 
 - Mockup: `brain/design/mockups/cross-model-subagents-proposal.html` (+ `.png`).
 - Core (lead): `src-tauri/src/subagents/` (`mod.rs` registry, queue, budget, launcher, commands; `catalog.rs`; `parent.rs`; `server.rs`; `tests.rs`), `AppSettings.subagents` (`store/model.rs`), `Subagent.hub` (`providers/mod.rs`, four parsers), wiring in `chats/runs.rs` (`cli_start`, `launch_with_reservation`), `chats/mod.rs` (hidden sessions), `lib.rs`, `approvals/mod.rs` (module visibility).
 - UI (engineer): `src/settings/SubagentsSettings.tsx`, `src/components/SubagentCards.tsx`, `SubagentParts.tsx`, `SubagentsRow.tsx`, `src/artifacts/SubagentArtifact.tsx` (+ store, kinds, panel), `src/chats/api.ts`, `liveRuns.ts`, `ChatView.tsx`, `src/settings/api.ts`, dev mocks.
-- Branch `feat/T-130-cross-model-subagents`. Commits and PR: TBD.
+- Branch `feat/T-130-cross-model-subagents`, PR [#127](https://github.com/Oralino/Central-Hub/pull/127). Commits: `c9d108d` docs: open T-130 with the subagents design, mockup and CLI probes; `75f66fe` feat: let chats start read-only subagents on other models; `53a9e52` feat: add writer subagents with worktree merge, show subagent chats in the sidebar; screenshots and closing docs after.
 
 ## Verification
 Dev app (`npm run dev:debug`, driven with `scripts/cdp/cdp.mjs`, 2026-12-20):
