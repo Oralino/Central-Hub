@@ -498,8 +498,21 @@ function onEvent({ runId, event }: ChatEvent) {
     update(key, (c) => ({ ...c, mcpServers: event.servers, mcpRunId: runId }));
     return;
   }
-  if (key) apply(key, event, runId);
-  else early.set(runId, [...(early.get(runId) ?? []), event]);
+  if (key) {
+    // An old background run (for example one stopped during a model switch) must not write
+    // events into or clear a newer or in-flight (`id === ""`) run on this chat (T-127).
+    const activeRun = chats.get(key)?.run;
+    if (activeRun && activeRun.id !== runId) {
+      if (event.kind === "done" || event.kind === "failed" || event.kind === "cancelled") {
+        pendingSwitches.delete(runId);
+        finishedRuns.delete(runId);
+        runToChat.delete(runId);
+        rememberEnded(runId, key);
+      }
+      return;
+    }
+    apply(key, event, runId);
+  } else early.set(runId, [...(early.get(runId) ?? []), event]);
   if (event.kind === "done" || event.kind === "failed" || event.kind === "cancelled") {
     pendingSwitches.delete(runId);
     const from = switchedFrom.get(runId);
@@ -675,6 +688,15 @@ export function switchChat(
       return;
     }
     try {
+      // The switch succeeded and ended the old session's background workers, so detach them now
+      // (a failed switch above kept them live and attached).
+      detachOldRuns(oldKey);
+      update(oldKey, (c) => ({
+        ...c,
+        backgroundTasks: undefined,
+        backgroundRunId: undefined,
+        subagents: undefined,
+      }));
       onAfterSwitch?.();
       let activeKey = oldKey;
       if (result.activeId) {

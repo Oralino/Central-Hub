@@ -45,4 +45,3 @@ Run 2026-12-15:
 - [x] No secrets rendered
 - [x] `npm run typecheck` passes
 - [x] Screenshots attached
-

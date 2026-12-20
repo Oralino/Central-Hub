@@ -839,7 +839,11 @@ ${d}`
       if (activeChatKeyRef.current === key) setNote(`${err.replace(/\.$/, "")}. The message is held in the queue.`);
       return;
     }
-    if (activeChatKeyRef.current === key) setNote("The workers had just finished, so this went out as a new reply.");
+    if (activeChatKeyRef.current !== key) {
+      queueFollowUpFirst(key, text);
+      return;
+    }
+    setNote("The workers had just finished, so this went out as a new reply.");
     const sendMode = mode;
     void sendTextChecked(
       text,
@@ -913,17 +917,20 @@ ${d}`
         ? "A message is already waiting for the model to load."
         : transcript && !transcript.canContinue
           ? "This chat can't take new messages here."
-          : null;
+          : modeChanged
+            ? "Background workers are running in another permission mode. Switch back or stop them first."
+            : null;
 
   /** Sends the agent a short message through the composer's own send path, so the denied step
-   * is asked for again (raising a fresh approval request). */
+   * is asked for again (raising a fresh approval request). Steers into live background workers
+   * (T-127) instead of starting a new process that would end them. */
   const retryDenied = (text: string) => {
     if (!chat || retryBlocked !== null) return;
-    const local =
-      activeSource && ON_THIS_PC.includes(activeSource) && activeModel
-        ? { source: activeSource, model: activeModel }
-        : null;
-    void sendTextChecked(text, local, false, (t) => void sendMessage(chat, t, mode), local !== null);
+    if (workers > 0) {
+      void steerIntoWorkers(text);
+      return;
+    }
+    void sendTextChecked(text, activePcLocal, false, (t) => void sendMessage(chat, t, mode), activePcLocal !== null);
   };
 
   /** A question card's answer (T-121) goes out as the owner's next message: steered into the
@@ -938,13 +945,14 @@ ${d}`
     if (retryBlocked !== null) throw retryBlocked;
     // Background tasks are still running (T-127): steer into them instead of killing them.
     if (workers > 0) {
-      if (modeChanged)
-        throw "Background workers are running in another permission mode. Switch back or stop them before answering.";
       const err = await steerMessage(chat, text);
       if (err === null) return;
       if (err !== api.NOT_STEERABLE) throw err;
-      if (activeChatKeyRef.current === currentChatKey)
-        setNote("The workers had just finished, so this went out as a new reply.");
+      if (activeChatKeyRef.current !== currentChatKey) {
+        queueFollowUpFirst(currentChatKey, text);
+        return;
+      }
+      setNote("The workers had just finished, so this went out as a new reply.");
     }
     await sendTextChecked(text, activePcLocal, false, (t) => void sendMessage(chat, t, mode), activePcLocal !== null);
   };

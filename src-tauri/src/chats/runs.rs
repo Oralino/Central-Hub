@@ -3038,10 +3038,6 @@ pub fn switch_chat_model(
     {
         r.ollama_model = Some(validated.model.clone());
     }
-    // A switch starts a new session, so `launch_with_reservation` doesn't stop this chat's old
-    // process still waiting on background tasks; it would run on beside the new one. The owner
-    // confirmed ending those workers before a switch could start (T-127's dialog).
-    runs.stop_background_of(tool, &id);
     let (_, raw_model) = chats
         .read_raw_messages(tool, &id)
         .unwrap_or((Vec::new(), None));
@@ -3137,6 +3133,12 @@ pub fn switch_chat_model(
                 Some(sb.chat_id.clone()),
             ),
         )?;
+        // Switch-back resumed another session, so end the old session's background workers now
+        // that launch succeeded (T-127; a failed switch keeps them alive). When it resumed the
+        // same `(tool, id)`, `launch_with_reservation` already stopped old background runs first.
+        if validated.tool != tool || sb.chat_id != id {
+            runs.stop_background_of(tool, &id);
+        }
         return Ok(SwitchChatResult {
             run_id,
             thread_id: thread.id,
@@ -3365,6 +3367,9 @@ pub fn switch_chat_model(
                 return Err(e);
             }
         };
+        // The switch started a new Hub session, so end the old session's background workers now
+        // that launch succeeded (T-127; a failed switch keeps them alive).
+        runs.stop_background_of(tool, &id);
         chats.list();
         let _ = app.emit("chats-changed", ());
         return Ok(SwitchChatResult {
@@ -3453,6 +3458,9 @@ pub fn switch_chat_model(
         },
         cli_start(&app, validated.tool, cmd, parser, mode, None),
     )?;
+    // The switch started a new CLI session, so end the old session's background workers now
+    // that launch succeeded (T-127; a failed switch keeps them alive).
+    runs.stop_background_of(tool, &id);
     Ok(SwitchChatResult {
         run_id,
         thread_id: thread.id,
