@@ -30,7 +30,7 @@ use serde_json::{Value, json};
 use super::openai::CodexProgram;
 use super::process::CliCommand;
 use super::tasks::PlanTask;
-use super::{Effort, PermissionMode, ProviderEvent, Usage, shorten, tool_detail};
+use super::{Effort, PermissionMode, ProviderEvent, Subagent, Usage, now_ms, shorten, tool_detail};
 
 const INITIALIZE: u64 = 1;
 const OPEN: u64 = 2;
@@ -244,12 +244,16 @@ pub struct Parser {
     quiet: super::QuietThinking,
     steers: Option<Arc<Mutex<SteerState>>>,
     seen_tools: HashSet<String>,
+    /// `interacted` items that already reopened a subagent: each comes on start and completion.
+    reopened: HashSet<String>,
     /// Async question messages (T-121): their streamed text is left out, the card shows them.
     question_items: HashSet<String>,
     /// Async `agentMessage` items whose `questions` haven't arrived yet: buffer deltas until
     /// `item/completed` (or `turn/completed`) so a question isn't shown both as text and as a card.
     pending_async: Vec<(String, String)>,
     tasks: Vec<PlanTask>,
+    /// Subagents this turn spawned, in spawn order, keyed by their own thread id (T-129).
+    subagents: Vec<Subagent>,
     text: String,
     ended: bool,
     /// The saved OpenAI key to log in with when the owner isn't signed in to Codex; taken
@@ -285,9 +289,11 @@ impl Parser {
             quiet: super::QuietThinking::default(),
             steers: None,
             seen_tools: HashSet::new(),
+            reopened: HashSet::new(),
             question_items: HashSet::new(),
             pending_async: Vec::new(),
             tasks: Vec::new(),
+            subagents: Vec::new(),
             text: String::new(),
             ended: false,
             api_key: None,
@@ -518,12 +524,13 @@ impl Parser {
 
     /// A notification from Codex.
     fn notification(&mut self, method: &str, p: &Value) -> Vec<ProviderEvent> {
-        // Only this run's thread (an app-server can host others).
+        // Only this run's thread (an app-server can host others); a subagent's own thread only
+        // updates its row (T-129).
         if let Some(t) = p["threadId"].as_str()
             && !self.thread.is_empty()
             && t != self.thread
         {
-            return Vec::new();
+            return self.subagent_notification(t, method, p);
         }
         match method {
             // Plan limits (T-114): stored for the Usage tab; no threadId, no chat event.
@@ -722,6 +729,171 @@ impl Parser {
                 let detail = shorten(item["query"].as_str().unwrap_or_default(), 80);
                 self.tool_once(id, "web_search", detail)
             }
+            Some("subAgentActivity") => self.subagent_activity(item),
+            Some("collabAgentToolCall") => self.collab_call(item),
+            _ => Vec::new(),
+        }
+    }
+
+    /// A `subAgentActivity` item (multi-agent v2, probe 2026-12-20): `started` when a subagent
+    /// is spawned (its thread, path `/root/<name>` and model), `interacted` when it gets new
+    /// input, `completed` or `interrupted` when it ends. Called by `item` (T-129).
+    fn subagent_activity(&mut self, item: &Value) -> Vec<ProviderEvent> {
+        let Some(thread) = item["agentThreadId"].as_str().filter(|t| !t.is_empty()) else {
+            return Vec::new();
+        };
+        let status = match item["kind"].as_str() {
+            Some("started" | "interacted") => "running",
+            Some("completed") => "done",
+            Some("interrupted") => "failed",
+            _ => return Vec::new(),
+        };
+        let name = item["agentPath"]
+            .as_str()
+            .and_then(|p| p.rsplit('/').find(|s| !s.is_empty()))
+            .unwrap_or("Subagent")
+            .replace('_', " ");
+        let mut out = self.ensure_subagent(thread, &name, item["model"].as_str());
+        // A finished or interrupted subagent that gets new input works again, once per item.
+        let item_id = item["id"].as_str().unwrap_or_default().to_string();
+        if item["kind"] == "interacted"
+            && !self.reopened.contains(&item_id)
+            && let Some(s) = self
+                .subagents
+                .iter_mut()
+                .find(|s| s.id == thread && (s.status == "done" || s.status == "failed"))
+        {
+            self.reopened.insert(item_id);
+            s.status = "running".into();
+            s.activity.clear();
+            out.push(ProviderEvent::Subagent(s.clone()));
+            return out;
+        }
+        out.extend(self.change_subagent(thread, |s| s.status = status.into()));
+        out
+    }
+
+    /// A `collabAgentToolCall` item (multi-agent v1): `spawnAgent` names the new agents in
+    /// `receiverThreadIds` and carries their prompt; every call may report `agentsStates`,
+    /// which update the rows. Called by `item` (T-129).
+    fn collab_call(&mut self, item: &Value) -> Vec<ProviderEvent> {
+        let mut out = Vec::new();
+        if item["tool"] == "spawnAgent" {
+            let prompt = item["prompt"].as_str().unwrap_or("Subagent").trim();
+            let first = prompt.lines().next().unwrap_or(prompt);
+            for t in item["receiverThreadIds"].as_array().into_iter().flatten() {
+                if let Some(t) = t.as_str().filter(|t| !t.is_empty()) {
+                    out.extend(self.ensure_subagent(t, first, item["model"].as_str()));
+                }
+            }
+        }
+        for (t, state) in item["agentsStates"].as_object().into_iter().flatten() {
+            let status = match state["status"].as_str() {
+                // Rows start as spawning; a state never moves one back to it.
+                Some("running") => "running",
+                Some("completed") => "done",
+                Some("interrupted" | "errored" | "shutdown" | "notFound") => "failed",
+                _ => continue,
+            };
+            out.extend(self.change_subagent(t, |s| s.status = status.into()));
+        }
+        out
+    }
+
+    /// Adds the subagent on thread `thread` if it is new and reports it as "spawning"; for one
+    /// already listed, only fills in a model it lacked. Called by `subagent_activity` and `collab_call`.
+    fn ensure_subagent(
+        &mut self,
+        thread: &str,
+        description: &str,
+        model: Option<&str>,
+    ) -> Vec<ProviderEvent> {
+        if let Some(s) = self.subagents.iter_mut().find(|s| s.id == thread) {
+            // A row first seen without a model (a reused agent's `interacted`) takes it later.
+            return match model.filter(|m| !m.is_empty() && s.agent_type == "subagent") {
+                Some(m) => {
+                    s.agent_type = m.to_string();
+                    vec![ProviderEvent::Subagent(s.clone())]
+                }
+                None => Vec::new(),
+            };
+        }
+        let description = if description.trim().is_empty() {
+            "Subagent"
+        } else {
+            description.trim()
+        };
+        let sub = Subagent {
+            id: thread.to_string(),
+            agent_type: model.filter(|m| !m.is_empty()).unwrap_or("subagent").into(),
+            description: shorten(description, 80),
+            status: "spawning".into(),
+            started_ms: now_ms(),
+            activity: String::new(),
+            background: false,
+        };
+        self.subagents.push(sub.clone());
+        vec![ProviderEvent::Subagent(sub)]
+    }
+
+    /// Applies `change` to the subagent on thread `id` and reports it if it changed. One that
+    /// ended stays ended, so a late or repeated item can't reopen it.
+    fn change_subagent(
+        &mut self,
+        id: &str,
+        change: impl FnOnce(&mut Subagent),
+    ) -> Vec<ProviderEvent> {
+        let Some(sub) = self.subagents.iter_mut().find(|s| s.id == id) else {
+            return Vec::new();
+        };
+        if matches!(sub.status.as_str(), "done" | "failed") {
+            return Vec::new();
+        }
+        let before = sub.clone();
+        change(sub);
+        if *sub == before {
+            Vec::new()
+        } else {
+            vec![ProviderEvent::Subagent(sub.clone())]
+        }
+    }
+
+    /// A notification on another thread: for a subagent this run spawned, its turn starting
+    /// makes it "running" and each tool step it starts becomes its activity. Everything else
+    /// (its text, other threads) is dropped. Called by `notification` (T-129).
+    fn subagent_notification(
+        &mut self,
+        thread: &str,
+        method: &str,
+        p: &Value,
+    ) -> Vec<ProviderEvent> {
+        match method {
+            "turn/started" => self.change_subagent(thread, |s| s.status = "running".into()),
+            "item/started" => {
+                let item = &p["item"];
+                let activity = match item["type"].as_str() {
+                    Some("commandExecution") => {
+                        super::clip(&unwrap_shell(item["command"].as_str().unwrap_or_default()))
+                    }
+                    Some("fileChange") => item["changes"][0]["path"]
+                        .as_str()
+                        .map(|p| format!("Edit {}", shorten(p, 70)))
+                        .unwrap_or_default(),
+                    Some("mcpToolCall") => item["tool"].as_str().unwrap_or("mcp").to_string(),
+                    Some("webSearch") => format!(
+                        "Search {}",
+                        shorten(item["query"].as_str().unwrap_or_default(), 70)
+                    ),
+                    _ => return Vec::new(),
+                };
+                if activity.is_empty() {
+                    return Vec::new();
+                }
+                self.change_subagent(thread, |s| {
+                    s.status = "running".into();
+                    s.activity = activity;
+                })
+            }
             _ => Vec::new(),
         }
     }
@@ -766,6 +938,16 @@ impl Parser {
     /// cached input taken out of input as the ledger counts it, T-109), then the end event.
     fn completed(&mut self, turn: &Value) -> Vec<ProviderEvent> {
         let mut out = Vec::new();
+        // The app-server exits with the turn, so a subagent still running ends with it (T-129).
+        for s in self
+            .subagents
+            .iter_mut()
+            .filter(|s| s.status == "spawning" || s.status == "running")
+        {
+            s.status = "failed".into();
+            s.activity = "stopped when the reply ended".into();
+            out.push(ProviderEvent::Subagent(s.clone()));
+        }
         for (_, text) in std::mem::take(&mut self.pending_async) {
             if !text.is_empty() {
                 self.text.push_str(&text);
@@ -1444,5 +1626,103 @@ mod tests {
         drop(p);
         assert!(steers_of("t-drop-1").is_none());
         assert!(!steer("t-drop-1", "u", "x", |_| Ok(())));
+    }
+
+    fn subs(events: Vec<ProviderEvent>) -> Vec<Subagent> {
+        events
+            .into_iter()
+            .filter_map(|e| match e {
+                ProviderEvent::Subagent(s) => Some(s),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The lines a real multi-agent v2 run sent (probe 2026-12-20), trimmed (T-129).
+    #[test]
+    fn a_v2_subagent_is_listed_follows_its_steps_and_ends() {
+        let mut p = running(Open::New, "t-sub-1", "turn-1", PermissionMode::Ask);
+        let act = |kind: &str, model: &str| {
+            format!(
+                r#"{{"method":"item/started","params":{{"threadId":"t-sub-1","item":{{"type":"subAgentActivity","model":{model},"id":"x-{kind}","kind":"{kind}","agentThreadId":"t-child","agentPath":"/root/pong_reply"}}}}}}"#
+            )
+        };
+        let s = subs(p.line(&act("started", r#""gpt-6-luna""#)));
+        assert_eq!(s.len(), 2, "listed as spawning, then running");
+        assert_eq!(s[0].status, "spawning");
+        assert_eq!(s[1].id, "t-child");
+        assert_eq!(s[1].description, "pong reply");
+        assert_eq!(s[1].agent_type, "gpt-6-luna");
+        assert_eq!(s[1].status, "running");
+        // The same item again on item/completed changes nothing.
+        assert!(subs(p.line(&act("started", r#""gpt-6-luna""#))).is_empty());
+        // Its own thread: a command becomes its activity; its text stays out of the reply.
+        let step = subs(p.line(r#"{"method":"item/started","params":{"threadId":"t-child","item":{"type":"commandExecution","id":"c1","command":"git status","status":"inProgress"}}}"#));
+        assert_eq!(step[0].activity, "git status");
+        assert!(p.line(r#"{"method":"item/agentMessage/delta","params":{"threadId":"t-child","itemId":"m","delta":"PONG"}}"#).is_empty());
+        let end = subs(p.line(&act("completed", "null")));
+        assert_eq!(end[0].status, "done");
+        // Ended stays ended, and the turn's end doesn't touch it.
+        assert!(subs(p.line(&act("interrupted", "null"))).is_empty());
+        let done = p.line(r#"{"method":"turn/completed","params":{"threadId":"t-sub-1","turn":{"id":"turn-1","status":"completed"}}}"#);
+        assert!(subs(done.clone()).is_empty());
+        assert!(
+            matches!(done.last(), Some(ProviderEvent::Done { response }) if response.is_empty())
+        );
+    }
+
+    #[test]
+    fn a_v1_spawn_call_lists_its_agents_and_states_update_them() {
+        let mut p = running(Open::New, "t-sub-2", "turn-1", PermissionMode::Ask);
+        let spawn = subs(p.line(r#"{"method":"item/completed","params":{"threadId":"t-sub-2","item":{"type":"collabAgentToolCall","id":"c","tool":"spawnAgent","status":"completed","senderThreadId":"t-sub-2","receiverThreadIds":["a1"],"prompt":"Review the diff\nmore","model":null,"agentsStates":{"a1":{"status":"running","message":null}}}}}"#));
+        assert_eq!(spawn.last().unwrap().description, "Review the diff");
+        assert_eq!(spawn.last().unwrap().agent_type, "subagent");
+        assert_eq!(spawn.last().unwrap().status, "running");
+        let wait = subs(p.line(r#"{"method":"item/completed","params":{"threadId":"t-sub-2","item":{"type":"collabAgentToolCall","id":"w","tool":"wait","status":"completed","senderThreadId":"t-sub-2","receiverThreadIds":["a1"],"agentsStates":{"a1":{"status":"errored","message":"boom"}}}}}"#));
+        assert_eq!(wait[0].status, "failed");
+    }
+
+    #[test]
+    fn a_subagent_still_running_when_the_turn_ends_is_stopped() {
+        let mut p = running(Open::New, "t-sub-3", "turn-1", PermissionMode::Ask);
+        p.line(r#"{"method":"item/started","params":{"threadId":"t-sub-3","item":{"type":"subAgentActivity","id":"x","kind":"started","agentThreadId":"t-c3","agentPath":"/root/a"}}}"#);
+        let end = subs(p.line(r#"{"method":"turn/completed","params":{"threadId":"t-sub-3","turn":{"id":"turn-1","status":"interrupted"}}}"#));
+        assert_eq!(end[0].status, "failed");
+        assert_eq!(end[0].activity, "stopped when the reply ended");
+    }
+
+    #[test]
+    fn a_finished_subagent_given_new_input_runs_again() {
+        let mut p = running(Open::New, "t-sub-4", "turn-1", PermissionMode::Ask);
+        let act = |kind: &str| {
+            format!(
+                r#"{{"method":"item/started","params":{{"threadId":"t-sub-4","item":{{"type":"subAgentActivity","id":"x-{kind}","kind":"{kind}","agentThreadId":"t-c4","agentPath":"/root/a"}}}}}}"#
+            )
+        };
+        p.line(&act("started"));
+        assert_eq!(subs(p.line(&act("completed")))[0].status, "done");
+        assert_eq!(subs(p.line(&act("interacted")))[0].status, "running");
+        assert_eq!(subs(p.line(&act("completed")))[0].status, "done");
+        // The same interacted item again (its item/completed) doesn't reopen it.
+        assert!(subs(p.line(&act("interacted"))).is_empty());
+    }
+
+    #[test]
+    fn a_reused_agent_listed_without_a_model_takes_it_later() {
+        let mut p = running(Open::New, "t-sub-5", "turn-1", PermissionMode::Ask);
+        let act = |kind: &str, model: &str| {
+            format!(
+                r#"{{"method":"item/started","params":{{"threadId":"t-sub-5","item":{{"type":"subAgentActivity","model":{model},"id":"x-{kind}","kind":"{kind}","agentThreadId":"t-c5","agentPath":"/root/a"}}}}}}"#
+            )
+        };
+        assert_eq!(
+            subs(p.line(&act("interacted", "null")))[0].agent_type,
+            "subagent"
+        );
+        assert_eq!(
+            subs(p.line(&act("started", r#""gpt-6-luna""#)))[0].agent_type,
+            "gpt-6-luna"
+        );
+        assert!(subs(p.line(&act("started", r#""other""#))).is_empty());
     }
 }

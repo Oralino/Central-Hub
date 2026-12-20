@@ -20,7 +20,7 @@ const WORD: Record<Subagent["status"], string> = {
 
 /**
  * Subagents of the open chat (T-087): each one the main agent spawned (Claude Code's Agent tool,
- * Antigravity's invoke_subagent) with its type, its state from spawning to finished, how long it
+ * Antigravity's invoke_subagent, Codex's spawn, T-129) with its type, its state from spawning to finished, how long it
  * has run and its latest step. The list comes from the live run (`useLiveChat`) and clears when
  * the next message is sent. Collapsible like the other Activity rows; open while any is live.
  */

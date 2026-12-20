@@ -107,14 +107,17 @@ pub struct BackgroundTask {
     pub output_file: Option<String>,
 }
 
-/// One subagent the main agent spawned (T-087), from Claude Code's `Agent` tool or Antigravity's
-/// `invoke_subagent` step. Sent as an upsert by `id` each time its status or activity changes.
+/// One subagent the main agent spawned (T-087), from Claude Code's `Agent` tool, Antigravity's
+/// `invoke_subagent` or Codex's multi-agent items (T-129). Sent as an upsert by `id` each time
+/// its status or activity changes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Subagent {
-    /// The tool call's id (Claude Code) or step id (Antigravity); stable for the subagent's life.
+    /// The tool call's id (Claude Code, Antigravity) or the subagent's thread id (Codex); stable
+    /// for the subagent's life.
     pub id: String,
-    /// What kind: Claude Code's `subagent_type`, Antigravity's model; empty when unknown.
+    /// What kind: Claude Code's `subagent_type`, Antigravity's type name, Codex's model; empty
+    /// when unknown.
     /// Not `kind`: the event's own tag uses that name.
     pub agent_type: String,
     pub description: String,
