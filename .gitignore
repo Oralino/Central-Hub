@@ -5,6 +5,7 @@ src-tauri/target/
 src-tauri/gen/
 .env
 .env.*
+!.env.example
 *.log
 .claude/settings.local.json
 dist-ssr/

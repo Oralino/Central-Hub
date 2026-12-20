@@ -311,6 +311,12 @@ impl Parser {
                 };
                 params["cwd"] = json!(self.cwd);
                 params["mcpServers"] = json!([]);
+                // Charts, file paths and questions the way every hub chat shows them (T-121),
+                // added to Antigravity's own system prompt (`systemPrompt.append` in its
+                // `initialize` capabilities; found by probe, agy 1.5.30).
+                params["_meta"] = json!({
+                    "antigravity": { "systemPrompt": { "append": super::chat_guide::antigravity() } }
+                });
                 self.awaiting = Some(OPEN);
                 vec![write_line(request(OPEN, method, params))]
             }
@@ -518,6 +524,21 @@ impl Parser {
         } else {
             &u["rawInput"]
         };
+        // A question (T-121): `ask_question` waits as a pending call and the turn ends, so the
+        // answer is the owner's next message. The chat draws it as a question card from the
+        // same block a plain model writes; no step line, like Codex's questions.
+        if name == "ask_question" {
+            let questions = super::chat_guide::antigravity_questions(args);
+            // Wait until the call is whole: it waits as `pending`, or every question has options.
+            let whole = matches!(u["status"].as_str(), Some("pending" | "completed"))
+                || questions.iter().all(|q| !q.options.is_empty());
+            if questions.is_empty() || !whole || !self.seen_tools.insert(id) {
+                return Vec::new();
+            }
+            let block = super::chat_guide::question_block(&questions);
+            self.text.push_str(&block);
+            return vec![ProviderEvent::TextDelta { text: block }];
+        }
         let mut out = Vec::new();
         if name == "update_steps" && self.tasks.apply_steps(&args["steps"]) {
             out.push(ProviderEvent::Tasks {
@@ -641,6 +662,43 @@ mod tests {
         // The first line after the prompt went out: steers may follow it now.
         p.line(&format!(r#"{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"{session}","update":{{"sessionUpdate":"usage_update","used":0}}}}}}"#));
         p
+    }
+
+    #[test]
+    fn the_session_gets_the_chat_guide_and_ask_question_becomes_a_question_block() {
+        let mut p = Parser::new(
+            Open::New,
+            Path::new(r"D:\w"),
+            None,
+            PermissionMode::Ask,
+            "hi",
+        );
+        let w = writes(&p.line(INIT_OK));
+        let append = w[0]["params"]["_meta"]["antigravity"]["systemPrompt"]["append"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
+        assert!(append.contains("language is `chart`") && append.contains("ask_question"));
+        let mut p = opened(Open::New, "s", PermissionMode::Ask);
+        let call = r#"{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"tool_call","toolCallId":"c1","name":"ask_question","args":{"questions":[{"is_multi_select":false,"options":["Bar chart","Line chart"],"question":"Which?"}]},"status":"pending"}}}"#;
+        let ev = p.line(call);
+        assert!(
+            matches!(&ev[..], [ProviderEvent::TextDelta { text }] if text.contains("```question") && text.contains("Line chart"))
+        );
+        // A call still filling in (no options, not yet pending) waits for its whole form.
+        let early = r#"{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"tool_call","toolCallId":"c2","name":"ask_question","args":{"questions":[{"question":"Name?"}]},"status":"in_progress"}}}"#;
+        assert!(p.line(early).is_empty());
+        let whole = early
+            .replace("\"in_progress\"", "\"pending\"")
+            .replace("tool_call\"", "tool_call_update\"");
+        assert!(
+            matches!(&p.line(&whole)[..], [ProviderEvent::TextDelta { text }] if text.contains("Name?"))
+        );
+        // The pending update that follows adds nothing.
+        assert!(
+            p.line(&call.replace("\"tool_call\"", "\"tool_call_update\""))
+                .is_empty()
+        );
     }
 
     #[test]

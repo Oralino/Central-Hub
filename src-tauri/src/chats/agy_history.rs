@@ -22,6 +22,8 @@ const TOOL_STEP: i64 = 132;
 const USER_TEXT: &[u32] = &[19, 2];
 const AGENT_TEXT: &[u32] = &[20, 1];
 const TOOL_NAME: &[u32] = &[5, 4, 2];
+/// The tool call's arguments as JSON, beside its name (mapped 2026-12-15, T-121).
+const TOOL_ARGS: &[u32] = &[5, 4, 3];
 
 /// Tool steps carry the tool's whole output; the name sits in the first few hundred bytes,
 /// so only this much of each tool payload is read.
@@ -101,6 +103,16 @@ pub fn step_message(kind: i64, payload: &[u8]) -> Option<Message> {
     };
     let text = string_at(payload, path)?;
     let text = text.trim();
+    // A question asked with `ask_question` (T-121) reads back as the ` ```question ` block the
+    // chat draws as a card, as it showed during the reply, instead of a tool line.
+    if role == Role::Tool && text == "ask_question" {
+        let args = string_at(payload, TOOL_ARGS)
+            .and_then(|a| serde_json::from_str::<serde_json::Value>(&a).ok())?;
+        let block = crate::providers::chat_guide::question_block(
+            &crate::providers::chat_guide::antigravity_questions(&args),
+        );
+        return (!block.is_empty()).then(|| Message::new(Role::Assistant, block.trim()));
+    }
     (!text.is_empty()).then(|| Message::new(role, text))
 }
 

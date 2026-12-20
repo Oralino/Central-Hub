@@ -97,15 +97,28 @@ pub fn find_strata() -> Option<PathBuf> {
             return Some(hit);
         }
     }
-    // Strata Desktop ships its CLI as `control\bin\strata.cmd` (T-037), not as strata.exe.
-    [
+    // Strata Desktop ships its CLI as `control\bin\strata.cmd` (T-037), not as strata.exe. Its
+    // installer's default folder is `%LOCALAPPDATA%\Programs\Strata` (T-121).
+    let local = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .map(|d| d.join("Programs").join("Strata"));
+    strata_candidates(local.as_deref())
+        .into_iter()
+        .find(|candidate| candidate.is_file())
+}
+
+/// Where `find_strata` looks after PATH, in order: the default per-user install, then `H:\Strata`.
+fn strata_candidates(local_install: Option<&std::path::Path>) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = local_install
+        .map(|d| vec![d.join("control").join("bin").join("strata.cmd")])
+        .unwrap_or_default();
+    out.extend([
         PathBuf::from(r"H:\Strata\strata.exe"),
         PathBuf::from(r"H:\Strata\bin\strata.exe"),
         PathBuf::from(r"H:\Strata\strata.cmd"),
         PathBuf::from(r"H:\Strata\control\bin\strata.cmd"),
-    ]
-    .into_iter()
-    .find(|candidate| candidate.is_file())
+    ]);
+    out
 }
 
 /// Returns the read-only arguments for `strata connect <harness> --output json`.
@@ -401,11 +414,20 @@ pub struct StrataProvider {
 
 impl StrataProvider {
     pub fn new(base_url: impl Into<String>, api_mode: OpenAiApiMode) -> Self {
+        Self::with_system(base_url, api_mode, None)
+    }
+
+    /// The same with a system message (a Plain chat's guide, T-121).
+    pub fn with_system(
+        base_url: impl Into<String>,
+        api_mode: OpenAiApiMode,
+        system: Option<String>,
+    ) -> Self {
         let store = Arc::new(MemoryCredentialStore::new());
         let config = OpenAiConfig {
             base_url: base_url.into(),
             api_mode,
-            system: None,
+            system,
             require_auth: false,
             idle_timeout: Duration::from_secs(30 * 60),
         };
@@ -437,6 +459,15 @@ mod tests {
     use crate::providers::ProviderEvent;
     use crate::providers::http::SseFeed;
     use std::net::TcpListener;
+
+    #[test]
+    fn the_default_desktop_install_is_looked_for_first() {
+        let local = std::path::Path::new(r"C:\Users\u\AppData\Local\Programs\Strata");
+        let c = strata_candidates(Some(local));
+        assert_eq!(c[0], local.join("control").join("bin").join("strata.cmd"));
+        assert!(c.contains(&PathBuf::from(r"H:\Strata\control\bin\strata.cmd")));
+        assert_eq!(strata_candidates(None).len(), c.len() - 1);
+    }
 
     #[test]
     fn large_connect_output_does_not_hang() {

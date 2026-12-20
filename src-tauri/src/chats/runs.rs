@@ -1601,13 +1601,30 @@ pub(crate) fn plain_provider(
     source: &str,
     store: Arc<dyn CredentialStore>,
 ) -> Result<Box<dyn Provider>, String> {
-    plain_provider_with_timeout(source, store, None)
+    // A Plain chat's system message: charts, file paths and question cards the way every hub
+    // chat shows them (T-121).
+    build_plain_provider(
+        source,
+        store,
+        None,
+        Some(crate::providers::chat_guide::plain()),
+    )
 }
 
+/// A plain provider with no system message, for the hub's own calls (the handoff writer).
 pub(crate) fn plain_provider_with_timeout(
     source: &str,
     store: Arc<dyn CredentialStore>,
     idle_timeout: Option<std::time::Duration>,
+) -> Result<Box<dyn Provider>, String> {
+    build_plain_provider(source, store, idle_timeout, None)
+}
+
+fn build_plain_provider(
+    source: &str,
+    store: Arc<dyn CredentialStore>,
+    idle_timeout: Option<std::time::Duration>,
+    system: Option<String>,
 ) -> Result<Box<dyn Provider>, String> {
     use crate::providers::openai::{OpenAiApiMode, OpenAiConfig, OpenAiProvider};
     use crate::providers::{anthropic_api, freellm, ollama, strata};
@@ -1619,9 +1636,16 @@ pub(crate) fn plain_provider_with_timeout(
             if let Some(t) = idle_timeout {
                 p.idle_timeout = t;
             }
+            p.system = system;
             Box::new(p)
         }
-        "freellm" => Box::new(freellm::FreeLlmProvider::new(store)),
+        "freellm" => Box::new(freellm::FreeLlmProvider::with_config(
+            store,
+            freellm::FreeLlmConfig {
+                system,
+                ..freellm::FreeLlmConfig::default()
+            },
+        )),
         "strata" => {
             let base = strata::find_strata()
                 .and_then(|bin| {
@@ -1634,16 +1658,24 @@ pub(crate) fn plain_provider_with_timeout(
                 })
                 .map(|c| c.base_url)
                 .unwrap_or_else(|| strata::DEFAULT_BASE_URL.to_string());
-            Box::new(strata::StrataProvider::new(
+            Box::new(strata::StrataProvider::with_system(
                 format!("{}/v1", base.trim_end_matches('/')),
                 OpenAiApiMode::ChatCompletions,
+                system,
             ))
         }
-        "anthropic" => Box::new(anthropic_api::AnthropicApiProvider::new(store)),
+        "anthropic" => Box::new(anthropic_api::AnthropicApiProvider::with_config(
+            store,
+            anthropic_api::AnthropicConfig {
+                system,
+                ..anthropic_api::AnthropicConfig::default()
+            },
+        )),
         "openai" => Box::new(OpenAiProvider::with_config(
             store,
             OpenAiConfig {
                 api_mode: OpenAiApiMode::ChatCompletions,
+                system,
                 ..OpenAiConfig::default()
             },
         )),
@@ -3006,10 +3038,6 @@ pub fn switch_chat_model(
     {
         r.ollama_model = Some(validated.model.clone());
     }
-    // A switch starts a new session, so `launch_with_reservation` doesn't stop this chat's old
-    // process still waiting on background tasks; it would run on beside the new one. The owner
-    // confirmed ending those workers before a switch could start (T-127's dialog).
-    runs.stop_background_of(tool, &id);
     let (_, raw_model) = chats
         .read_raw_messages(tool, &id)
         .unwrap_or((Vec::new(), None));
@@ -3105,6 +3133,12 @@ pub fn switch_chat_model(
                 Some(sb.chat_id.clone()),
             ),
         )?;
+        // Switch-back resumed another session, so end the old session's background workers now
+        // that launch succeeded (T-127; a failed switch keeps them alive). When it resumed the
+        // same `(tool, id)`, `launch_with_reservation` already stopped old background runs first.
+        if validated.tool != tool || sb.chat_id != id {
+            runs.stop_background_of(tool, &id);
+        }
         return Ok(SwitchChatResult {
             run_id,
             thread_id: thread.id,
@@ -3333,6 +3367,9 @@ pub fn switch_chat_model(
                 return Err(e);
             }
         };
+        // The switch started a new Hub session, so end the old session's background workers now
+        // that launch succeeded (T-127; a failed switch keeps them alive).
+        runs.stop_background_of(tool, &id);
         chats.list();
         let _ = app.emit("chats-changed", ());
         return Ok(SwitchChatResult {
@@ -3421,6 +3458,9 @@ pub fn switch_chat_model(
         },
         cli_start(&app, validated.tool, cmd, parser, mode, None),
     )?;
+    // The switch started a new CLI session, so end the old session's background workers now
+    // that launch succeeded (T-127; a failed switch keeps them alive).
+    runs.stop_background_of(tool, &id);
     Ok(SwitchChatResult {
         run_id,
         thread_id: thread.id,

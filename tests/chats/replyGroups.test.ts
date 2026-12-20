@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { foldTitle, groupReplies, hasFold, type Block } from "../../src/chats/replyGroups.ts";
+import { foldTitle, groupReplies, hasFold, hasRichContent, type Block } from "../../src/chats/replyGroups.ts";
 import type { Message } from "../../src/chats/api.ts";
 import type { LiveItem } from "../../src/chats/liveRuns.ts";
 
@@ -167,4 +167,35 @@ test("history: tool steps stay in the fold with what they worked on, none of the
     { kind: "step", tool: "Bash", detail: "", running: false },
   ]);
   assert.equal(r.answer?.text, "done");
+});
+
+test("a chart, question or picture written before another step joins the answer instead of the fold (T-121)", () => {
+  const tool: Message = { role: "tool", text: "exec", detail: "cat sales.csv" };
+  const chart = '```chart\n{"type":"bar","labels":["a"],"series":[{"name":"s","values":[1]}]}\n```';
+  const question = '```question\n{"question":"Which?","options":["A"]}\n```';
+  const r = replies(
+    groupReplies(
+      [user("go"), asst("checking"), tool, asst(chart), tool, asst("![Pic](a.png)"), asst(question), asst("waiting")],
+      [],
+      false,
+    ),
+  )[0];
+  assert.deepEqual(
+    r.steps.map((s) => s.kind),
+    ["update", "step", "step"],
+  );
+  assert.equal(r.answer?.text, [chart, "![Pic](a.png)", question, "waiting"].join("\n\n"));
+});
+
+test("rich content: fences, a bare question line and pictures count; plain text does not", () => {
+  assert.ok(hasRichContent('Pick:\n{"question":"Which?","options":["A"]}'));
+  assert.ok(hasRichContent('{"options":["Bar","Line"],"question":"Which?"}'));
+  assert.ok(hasRichContent("```mermaid\nxychart-beta\n```"));
+  assert.ok(hasRichContent('1. ```question\n   {"question":"Which?","options":["A"]}\n   ```'));
+  assert.ok(hasRichContent('> - ```question\n>   {"question":"Which?","options":["A"]}\n>   ```'));
+  assert.ok(hasRichContent("see ![a](b.png)"));
+  assert.ok(!hasRichContent('{"question":"What is 2+2?","answer":"4"}'));
+  assert.ok(!hasRichContent('{"question":"Which?","options":[]}'));
+  assert.ok(!hasRichContent('I will ask about {"question": later'));
+  assert.ok(!hasRichContent("```python\nprint(1)\n```"));
 });

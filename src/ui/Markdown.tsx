@@ -2,11 +2,15 @@
 // paragraphs, bold, lists, headings, inline code, code boxes, tables, quotes and links.
 // Used by ChatView's Reply. Raw HTML in a reply is never rendered (react-markdown's default),
 // and links open in the system browser through the opener plugin, never inside the app.
+import { useEffect, useState } from "react";
 import ReactMarkdown, { defaultUrlTransform, type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { MdTd, MdTh, PreBlock, TableBlock, TableRow } from "../files/MarkdownBlocks";
 import { InLink, InlineCode } from "../files/PathChip";
+import { useChatFolder } from "../files/folderContext";
+import { localImagePath } from "../files/directives";
+import { files } from "../files/client";
 
 /** Opens http(s) and mailto links outside the app; anything else is ignored. */
 function openLink(href: string | undefined) {
@@ -56,13 +60,10 @@ const components: Components = {
       >
         {alt?.trim() || "Picture"} · image from the web, opens in your browser
       </a>
+    ) : src && !/^data:/i.test(src) ? (
+      <LocalImage src={src} alt={alt ?? ""} />
     ) : (
-      <img
-        src={src}
-        alt={alt ?? ""}
-        loading="lazy"
-        className="my-3 max-h-80 max-w-full cursor-zoom-in rounded-lg border border-line object-contain"
-      />
+      <img src={src} alt={alt ?? ""} loading="lazy" className={IMAGE_CLASS} />
     ),
   hr: () => <hr className="my-5 border-line" />,
   pre: ({ children }) => (
@@ -89,9 +90,52 @@ const components: Components = {
   td: MdTd,
 };
 
-/** Pictures in a reply: inline images only load; a web address shows as a link and a local path cannot load here. */
-function imageUrl(url: string): string {
-  return /^data:image\/(png|jpe?g|gif|webp);/i.test(url) ? url : defaultUrlTransform(url);
+/** Pictures in a reply: inline images load as they are, and a picture's `file:` path is kept for
+ * `LocalImage`; anything else goes through react-markdown's own check. */
+function imageUrl(url: string, key: string): string {
+  if (/^data:image\/(png|jpe?g|gif|webp);/i.test(url)) return url;
+  if (key === "src" && /^file:\/\//i.test(url)) return url;
+  return defaultUrlTransform(url);
+}
+
+const IMAGE_CLASS = "my-3 max-h-80 max-w-full cursor-zoom-in rounded-lg border border-line object-contain";
+const PICTURE = /\.(png|jpe?g|gif|webp|bmp)$/i;
+
+/**
+ * A picture from the chat's folder in a reply (T-121): loaded through the same checked file
+ * command as the file viewer, so only a real picture inside the chat's folder shows. Anything
+ * else is named in a short line instead of a broken image.
+ */
+function LocalImage({ src, alt }: { src: string; alt: string }) {
+  const root = useChatFolder();
+  const path = localImagePath(src);
+  const picture = PICTURE.test(path);
+  const [state, setState] = useState<{ key: string; url: string | null; failed: boolean }>({
+    key: "",
+    url: null,
+    failed: false,
+  });
+  const key = `${root ?? ""}|${path}`;
+  useEffect(() => {
+    if (!root || !picture) return;
+    let live = true;
+    files
+      .serveUrl(root, path)
+      .then((url) => live && setState({ key, url, failed: false }))
+      .catch(() => live && setState({ key, url: null, failed: true }));
+    return () => {
+      live = false;
+    };
+  }, [root, path, picture, key]);
+  const failed = !root || !picture || (state.key === key && state.failed);
+  if (failed)
+    return (
+      <span className="my-3 block w-fit max-w-full truncate rounded-lg border border-line px-3 py-2 font-sans text-[13px] text-text-secondary">
+        {alt.trim() || "Picture"} · can't be shown: only pictures inside this chat's folder load here
+      </span>
+    );
+  if (state.key !== key || !state.url) return null;
+  return <img src={state.url} alt={alt} loading="lazy" className={IMAGE_CLASS} />;
 }
 
 export function Markdown({ text, className = "" }: { text: string; className?: string }) {

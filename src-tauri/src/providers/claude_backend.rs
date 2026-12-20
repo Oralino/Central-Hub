@@ -115,8 +115,24 @@ pub fn apply(
             "1".into(),
         ));
     }
+    ask_with_block_when_simple(cmd, &env);
     cmd.env = env;
     Ok(())
+}
+
+/// Simple mode (`CLAUDE_CODE_SIMPLE=1`) leaves out AskUserQuestion, so a hub chat's appended
+/// prompt also gets the question-block rule and the owner still gets a question card (T-121).
+/// Commands without `--append-system-prompt` (build-job workers) are left alone.
+fn ask_with_block_when_simple(cmd: &mut CliCommand, env: &[(String, String)]) {
+    if env
+        .iter()
+        .any(|(k, v)| k == "CLAUDE_CODE_SIMPLE" && v == "1")
+        && let Some(i) = cmd.args.iter().position(|a| a == "--append-system-prompt")
+        && let Some(prompt) = cmd.args.get(i + 1).and_then(|a| a.to_str())
+    {
+        let ask = super::chat_guide::claude_code_simple_ask();
+        cmd.args[i + 1] = format!("{prompt} {ask}").into();
+    }
 }
 
 #[cfg(test)]
@@ -148,6 +164,32 @@ mod tests {
     }
     fn get<'a>(c: &'a CliCommand, k: &str) -> Option<&'a str> {
         c.env.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str())
+    }
+
+    #[test]
+    fn simple_mode_chats_ask_with_a_question_block() {
+        let simple = vec![("CLAUDE_CODE_SIMPLE".to_string(), "1".to_string())];
+        let mut chat = cmd();
+        chat.args
+            .extend(["--append-system-prompt".into(), "guide".into()]);
+        ask_with_block_when_simple(&mut chat, &simple);
+        let at = chat
+            .args
+            .iter()
+            .position(|a| a == "--append-system-prompt")
+            .unwrap();
+        let prompt = chat.args[at + 1].to_string_lossy().into_owned();
+        assert!(prompt.starts_with("guide ") && prompt.contains("language is `question`"));
+        // Not simple, or no chat prompt (a worker): unchanged.
+        let mut full = cmd();
+        full.args
+            .extend(["--append-system-prompt".into(), "guide".into()]);
+        ask_with_block_when_simple(&mut full, &[]);
+        assert_eq!(full.args.last().unwrap(), "guide");
+        let mut worker = cmd();
+        let before = worker.args.clone();
+        ask_with_block_when_simple(&mut worker, &simple);
+        assert_eq!(worker.args, before);
     }
 
     #[test]
