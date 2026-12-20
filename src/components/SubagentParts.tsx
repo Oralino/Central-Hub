@@ -36,8 +36,9 @@ export function ProviderDot({ provider }: { provider: SubagentProvider }) {
 export const roleAccess = (hub: HubSubagentInfo) =>
   `${hub.role} · ${hub.access === "write" ? "can edit" : "read only"}`;
 
-/** "Antigravity · reviewer · read only". */
-export const hubLine = (hub: HubSubagentInfo) => `${PROVIDER_LABEL[hub.provider]} · ${roleAccess(hub)}`;
+/** "Antigravity · reviewer · read only", plus "own worktree" for a writer working apart. */
+export const hubLine = (hub: HubSubagentInfo) =>
+  `${PROVIDER_LABEL[hub.provider]} · ${roleAccess(hub)}${hub.place === "worktree" ? " · own worktree" : ""}`;
 
 /** A subagent's state as a StatusDot status and a word. */
 export const SUBAGENT_STATE: Record<Subagent["status"], { status: Status; word: string }> = {

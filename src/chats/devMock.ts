@@ -488,6 +488,9 @@ export const getSubagentLog = (subagentId: string): Promise<SubagentLog> => {
 };
 
 /** Stops a running mock hub subagent (T-130). */
+export const mergeSubagent = (_subagentId: string) =>
+  Promise.resolve("Applied the writer's changes to the chat's folder as uncommitted changes. (dev mock)");
+
 export const cancelSubagent = (subagentId: string) => {
   const e = hubLogs.get(subagentId);
   if (!e || (e.subagent.status !== "spawning" && e.subagent.status !== "running")) return Promise.resolve(false);

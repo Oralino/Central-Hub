@@ -93,8 +93,8 @@ export function SubagentsSettings({
         <div className="p-3.5">
           <div className="text-[13px] text-text">Models the main agent may use as subagents</div>
           <div className="text-[11px] text-text-muted">
-            Off hides the model from the agent. Read only allows reviewer and QA work. Read and write will also allow
-            coder and writer work, which isn't available yet. Paid API models start Off.
+            Off hides the model from the agent. Read only allows reviewer and QA work. Read and write also allows coder
+            and writer work, which edits files. Paid API models start Off.
           </div>
         </div>
 
@@ -196,8 +196,9 @@ export function SubagentsSettings({
           <div className="min-w-0 flex-1">
             <div className="text-[13px] text-text">Where writers work</div>
             <div className="text-[11px] text-text-muted">
-              Not available yet: subagents only review and check for now, reading the chat's folder. When writers come,
-              one at a time will work in the chat's folder and a second gets its own worktree and branch.
+              One writer at a time works in the chat's folder. A second writer started while one runs gets its own
+              worktree and branch, with "Merge into chat" on its card. Reviewers and QA always read the chat's folder.
+              Chats in Plan mode can't start writers.
             </div>
           </div>
           <span className="shrink-0 text-[11px] text-text-muted">Fixed</span>

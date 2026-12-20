@@ -61,7 +61,7 @@ pub fn run() {
                 std::thread::spawn(move || providers::claude_cli::probe_default_tools(exe));
             }
             app.manage(chats::runs::ChatRuns::default());
-            subagents::load_hidden(&data_dir);
+            subagents::load_sessions(&data_dir);
             app.manage(subagents::Subagents::new(app.handle().clone(), &data_dir));
             app.manage(chats::workspace_info::WorkspaceBaselines::default());
             app.manage(extensions::ExtensionsState::new(
@@ -311,6 +311,7 @@ pub fn run() {
             subagents::list_subagent_models,
             subagents::get_subagent_log,
             subagents::cancel_subagent,
+            subagents::merge_subagent,
             chats::runs::steer_chat_run,
             chats::branches::list_branches,
             chats::branches::switch_branch,

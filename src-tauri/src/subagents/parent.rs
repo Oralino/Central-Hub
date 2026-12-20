@@ -39,6 +39,7 @@ pub fn arm(
     token: String,
     url: String,
     claude_config: &std::path::Path,
+    ask_to_start: bool,
 ) -> LineParser {
     cmd.env.retain(|(k, _)| k != TOKEN_ENV);
     cmd.env.push((TOKEN_ENV.into(), token.clone()));
@@ -48,7 +49,7 @@ pub fn arm(
                 "--mcp-config".into(),
                 claude_config.as_os_str().to_owned(),
                 "--allowedTools".into(),
-                format!("mcp__{SERVER}").into(),
+                allowed_tools(ask_to_start).into(),
             ]);
             // The approval session raises this further for runs that ask the owner.
             if !cmd
@@ -172,16 +173,19 @@ fn allow_own_tool(line: &str) -> Option<String> {
     )
 }
 
-/// For a subagent's own run: Codex threads are ephemeral, so they don't land in the owner's
-/// chat list (`~/.codex/sessions`); the hub keeps its own log of them.
-pub fn ephemeral_codex(parser: LineParser) -> LineParser {
-    rewrite_writes(parser, |v| {
-        if v["method"] == "thread/start"
-            && let Some(p) = v.get_mut("params").and_then(Value::as_object_mut)
-        {
-            p.insert("ephemeral".into(), json!(true));
-        }
-    })
+/// Claude Code's pre-allowed hub tools: all of them, or (in "Ask every time") all but
+/// `hub_start_subagent`, which then goes through Claude Code's permission prompt to the owner.
+fn allowed_tools(ask_to_start: bool) -> String {
+    if ask_to_start {
+        TOOLS
+            .iter()
+            .filter(|t| **t != "hub_start_subagent")
+            .map(|t| format!("mcp__{SERVER}__{t}"))
+            .collect::<Vec<_>>()
+            .join(",")
+    } else {
+        format!("mcp__{SERVER}")
+    }
 }
 
 #[cfg(test)]
@@ -232,6 +236,7 @@ mod tests {
             "tok".into(),
             "http://127.0.0.1:9/mcp".into(),
             std::path::Path::new("cfg.json"),
+            false,
         );
         let v = written(p("{}"));
         let cfg = &v["params"]["config"];
@@ -265,6 +270,7 @@ mod tests {
             "tok".into(),
             "http://u".into(),
             std::path::Path::new("cfg.json"),
+            false,
         );
         let v = written(p("{}"));
         assert_eq!(v["params"]["mcpServers"][0]["name"], SERVER);
@@ -295,6 +301,14 @@ mod tests {
     }
 
     #[test]
+    fn in_ask_mode_starting_a_subagent_is_left_to_claude_codes_prompt() {
+        let t = allowed_tools(true);
+        assert!(t.contains("mcp__central_agents__hub_wait_subagent"));
+        assert!(!t.contains("hub_start_subagent"));
+        assert_eq!(allowed_tools(false), "mcp__central_agents");
+    }
+
+    #[test]
     fn claude_code_gets_its_config_file_and_a_tool_timeout() {
         let mut c = cmd();
         let _ = arm(
@@ -304,6 +318,7 @@ mod tests {
             "tok".into(),
             "http://u".into(),
             std::path::Path::new("cfg.json"),
+            false,
         );
         let args: Vec<String> = c.args.iter().map(|a| a.to_string_lossy().into()).collect();
         assert_eq!(

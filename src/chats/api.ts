@@ -261,6 +261,10 @@ export interface HubSubagentInfo {
   tokens: number;
   /** The prompt the main agent sent it. */
   brief: string;
+  /** A worktree writer's branch (`hub/...`). */
+  branch?: string | null;
+  /** "ready": a finished worktree writer the owner can merge into the chat's folder. */
+  merge?: "none" | "ready" | "merging" | "merged";
 }
 
 export type SubagentRole = "reviewer" | "qa" | "coder" | "writer";
@@ -400,6 +404,8 @@ export interface SubagentEvent {
 
 export const getSubagentLog = (subagentId: string) => invoke<SubagentLog>("get_subagent_log", { subagentId });
 export const cancelSubagent = (subagentId: string) => invoke<boolean>("cancel_subagent", { subagentId });
+/** Applies a finished worktree writer's changes to its chat's folder (T-130); resolves to a message. */
+export const mergeSubagent = (subagentId: string) => invoke<string>("merge_subagent", { subagentId });
 export const onSubagentEvent = (handler: (e: SubagentEvent) => void) =>
   listen<SubagentEvent>("subagent-event", (e) => handler(e.payload));
 

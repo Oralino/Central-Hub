@@ -146,6 +146,10 @@ pub struct HubSubagentInfo {
     pub place: String,
     pub tokens: u64,
     pub brief: String,
+    /// A worktree writer's branch (`hub/...`).
+    pub branch: Option<String>,
+    /// "none", "ready" (a finished worktree writer the owner can merge), "merging" or "merged".
+    pub merge: String,
 }
 
 /// Milliseconds since the Unix epoch, for `Subagent::started_ms`.

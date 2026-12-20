@@ -886,7 +886,7 @@ fn cli_start(
             .push((crate::browser::mcp::RUN_ENV.into(), run_id.to_string()));
         // Subagents on other models (T-130): the hub agents tools with this run's token, when
         // Settings › Subagents is on. Ended in `launch_with_reservation` with the run.
-        let parser = subagents.arm_parent(tool, run_id, &mut cmd, parser);
+        let parser = subagents.arm_parent(tool, run_id, mode, &mut cmd, parser);
         // A Claude Code chat runs with its input open, so a background task can be listed and
         // stopped on its own while the process outlives the reply (T-055). Everything else is
         // a one-shot run.

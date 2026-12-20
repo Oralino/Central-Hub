@@ -12,6 +12,9 @@ type Senders = Arc<Mutex<HashMap<String, Sender<ProviderEvent>>>>;
 
 struct Harness {
     subs: Subagents,
+    launches: Arc<Mutex<Vec<(String, PathBuf, bool)>>>,
+    worktrees: Arc<Mutex<Vec<String>>>,
+    merges: Arc<Mutex<Vec<(String, PathBuf, String)>>>,
     /// Live runs by model key + count, so a test can feed each one.
     runs: Senders,
     emitted: Arc<Mutex<Vec<(String, Value)>>>,
@@ -45,6 +48,10 @@ fn harness() -> Harness {
         ..Default::default()
     }));
     let (r, e, s) = (runs.clone(), emitted.clone(), settings.clone());
+    let launches: Arc<Mutex<Vec<(String, PathBuf, bool)>>> = Default::default();
+    let worktrees: Arc<Mutex<Vec<String>>> = Default::default();
+    let merges: Arc<Mutex<Vec<(String, PathBuf, String)>>> = Default::default();
+    let (l, w, mg) = (launches.clone(), worktrees.clone(), merges.clone());
     let subs = Subagents::with(
         dir.path().to_path_buf(),
         Box::new(move || s.lock().unwrap().clone()),
@@ -60,8 +67,11 @@ fn harness() -> Harness {
             .map(model)
             .collect()
         }),
-        Box::new(move |m, _cwd, prompt| {
-            assert!(prompt.contains("read only"));
+        Box::new(move |m, cwd, prompt, write| {
+            assert_eq!(write, !prompt.contains("read only"));
+            l.lock()
+                .unwrap()
+                .push((m.key.clone(), cwd.to_path_buf(), write));
             let (tx, rx) = channel();
             let mut map = r.lock().unwrap();
             let name = format!(
@@ -88,10 +98,29 @@ fn harness() -> Harness {
         }),
         Box::new(move |name, payload| e.lock().unwrap().push((name.into(), payload))),
         Box::new(|_, _| {}),
+        Box::new(move |_folder, title| {
+            let n = w.lock().unwrap().len();
+            w.lock().unwrap().push(title.to_string());
+            Ok((
+                PathBuf::from(format!("C:/wt/{n}")),
+                format!("hub/w{n}"),
+                "a".repeat(40),
+            ))
+        }),
+        Box::new(move |path, folder, start| {
+            mg.lock()
+                .unwrap()
+                .push((path.to_string(), folder.to_path_buf(), start.to_string()));
+            Ok("merged".into())
+        }),
+        Box::new(|_path| {}),
     );
     Harness {
         subs,
         runs,
+        launches,
+        worktrees,
+        merges,
         emitted,
         settings,
         _dir: dir,
@@ -100,7 +129,12 @@ fn harness() -> Harness {
 
 impl Harness {
     fn parent(&self, run: &str, token: &str) {
-        self.subs.open_parent(run, token, PathBuf::from("C:/repo"));
+        self.parent_in(run, token, PermissionMode::AcceptEdits, Tool::ClaudeCode);
+    }
+
+    fn parent_in(&self, run: &str, token: &str, mode: PermissionMode, tool: Tool) {
+        self.subs
+            .open_parent(run, token, PathBuf::from("C:/repo"), tool, mode);
     }
 
     fn start(&self, token: &str, model: &str) -> Result<String, String> {
@@ -258,14 +292,14 @@ fn the_owners_settings_decide_what_may_start() {
         "hub_start_subagent",
         &json!({ "model": "agy:gemini", "role": "coder", "task": "x" }),
     );
-    assert!(writer.unwrap_err().contains("aren't available yet"));
+    assert!(writer.is_ok(), "writers run on a read-and-write model");
     h.settings.lock().unwrap().enabled = false;
     assert!(
         h.start("t1", "agy:gemini")
             .unwrap_err()
             .contains("turned off")
     );
-    assert_eq!(h.live(), 0);
+    assert_eq!(h.live(), 1, "only the writer started while it was on");
 }
 
 #[test]
@@ -452,4 +486,130 @@ fn an_empty_reply_is_no_answer() {
         .unwrap();
     assert_eq!(last["event"]["kind"], "subagent");
     assert_eq!(last["event"]["status"], "failed");
+}
+
+fn writer(h: &Harness, token: &str, model: &str) -> Result<String, String> {
+    h.subs.call(
+        token,
+        "hub_start_subagent",
+        &json!({ "model": model, "role": "coder", "task": "Fix the typo in a.ts" }),
+    )
+}
+
+#[test]
+fn writers_need_write_access_and_a_chat_that_may_edit() {
+    let h = harness();
+    h.settings
+        .lock()
+        .unwrap()
+        .models
+        .insert("agy:gemini".into(), SubagentAccess::Read);
+    h.parent("run-1", "t1");
+    assert!(
+        writer(&h, "t1", "agy:gemini")
+            .unwrap_err()
+            .contains("review only")
+    );
+    h.parent_in("run-2", "t2", PermissionMode::Plan, Tool::ClaudeCode);
+    assert!(
+        writer(&h, "t2", "claude:sonnet")
+            .unwrap_err()
+            .contains("Plan mode")
+    );
+    h.parent_in("run-3", "t3", PermissionMode::Ask, Tool::Codex);
+    assert!(
+        writer(&h, "t3", "claude:sonnet")
+            .unwrap_err()
+            .contains("Accept edits")
+    );
+    // Claude Code in Ask: its own prompt already asked the owner.
+    h.parent_in("run-4", "t4", PermissionMode::Ask, Tool::ClaudeCode);
+    assert!(writer(&h, "t4", "claude:sonnet").is_ok());
+    let l = h.launches.lock().unwrap();
+    assert_eq!(
+        l.last().unwrap(),
+        &("claude:sonnet".into(), PathBuf::from("C:/repo"), true)
+    );
+}
+
+#[test]
+fn a_second_writer_gets_its_own_worktree_and_the_owner_merges_it() {
+    let h = harness();
+    h.parent("run-1", "t1");
+    let first = writer(&h, "t1", "claude:sonnet").unwrap();
+    assert!(first.contains("editing in this chat's folder"), "{first}");
+    // A reviewer doesn't count as a writer.
+    h.start("t1", "local:ollama:a").unwrap();
+    let second = writer(&h, "t1", "agy:gemini").unwrap();
+    assert!(
+        second.contains("own worktree") && second.contains("hub/w0"),
+        "{second}"
+    );
+    let id = Harness::id_of(&second);
+    assert_eq!(h.worktrees.lock().unwrap().len(), 1);
+    assert!(
+        h.launches
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(k, cwd, w)| k == "agy:gemini" && cwd == &PathBuf::from("C:/wt/0") && *w)
+    );
+    // Not mergeable until it has finished with an answer.
+    assert!(h.subs.merge_into_chat(&id).is_err());
+    h.finish("agy:gemini", done("Fixed the typo"));
+    h.wait("t1", &id, 5);
+    assert_eq!(
+        h.subs.state().subs[&id].info.hub.as_ref().unwrap().merge,
+        "ready"
+    );
+    // Not while the first writer still edits the chat's folder.
+    assert!(
+        h.subs
+            .merge_into_chat(&id)
+            .unwrap_err()
+            .contains("still editing")
+    );
+    h.finish("claude:sonnet", done("ok"));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while h
+        .subs
+        .state()
+        .subs
+        .values()
+        .any(|s| s.write && s.worktree_start.is_none() && !s.ended)
+        && Instant::now() < deadline
+    {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(h.subs.merge_into_chat(&id).unwrap(), "merged");
+    let m = h.merges.lock().unwrap();
+    assert_eq!(
+        m[0],
+        ("C:/wt/0".into(), PathBuf::from("C:/repo"), "a".repeat(40))
+    );
+    drop(m);
+    assert!(
+        h.subs
+            .merge_into_chat(&id)
+            .unwrap_err()
+            .contains("already merged")
+    );
+    // The first writer is done, so the next one works in the chat's folder again.
+    assert!(
+        writer(&h, "t1", "claude:sonnet")
+            .unwrap()
+            .contains("this chat's folder")
+    );
+}
+
+#[test]
+fn session_labels_keep_the_newest() {
+    let dir = tempfile::tempdir().unwrap();
+    for n in 0..(MAX_SESSION_LABELS + 5) {
+        label_session(dir.path(), &format!("t130-label-{n}"), "subagent · qa · M");
+    }
+    let labels = session_labels();
+    assert!(!labels.contains_key("t130-label-0"), "the oldest went");
+    assert!(labels.contains_key(&format!("t130-label-{}", MAX_SESSION_LABELS + 4)));
+    assert!(labels.len() <= MAX_SESSION_LABELS);
 }

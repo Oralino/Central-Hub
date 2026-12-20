@@ -181,6 +181,8 @@ impl ChatsState {
         self.worktrees.reconcile();
         let mut index = build_index_with(chats, tools, warnings, |f| self.worktrees.repo_of(f));
         index.via = self.backends.labels();
+        // Subagent sessions (T-130) show as chats, labelled with their role and model.
+        index.via.extend(crate::subagents::session_labels());
         index.via.extend(hub_chats.iter().map(|c| {
             let backend = backends::ChatBackend {
                 source: c.source.clone(),
@@ -1131,11 +1133,6 @@ pub fn build_index_with(
     warnings: Vec<String>,
     repo_of: impl Fn(&str) -> Option<String>,
 ) -> ChatIndex {
-    // Antigravity sessions the hub ran as subagents (T-130) belong to their parent chat.
-    let chats: Vec<ChatSummary> = chats
-        .into_iter()
-        .filter(|c| !crate::subagents::is_hidden_session(&c.id))
-        .collect();
     let mut folders: HashMap<String, (String, Vec<ChatSummary>)> = HashMap::new();
     let mut loose = Vec::new();
     for chat in chats {
