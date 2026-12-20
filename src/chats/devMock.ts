@@ -186,20 +186,20 @@ export const unarchiveChat = (tool: ChatTool, id: string): Promise<ArchiveResult
 
 export const previewDeleteChat = (tool: ChatTool, id: string): Promise<DeletePreview> => {
   const found = allMockChats().find((c) => c.tool === tool && c.id === id);
-  const canDelete = tool === "hub" || tool === "claudeCode";
+  const canDelete = tool === "hub" || tool === "claudeCode" || tool === "antigravity" || tool === "codex";
+  const mockFiles: Record<string, string> = {
+    hub: `C:\\Users\\demo\\AppData\\Roaming\\Central Hub\\hub-chats\\${id}.json`,
+    claudeCode: `C:\\Users\\demo\\.claude\\projects\\C--Documents-Script-Central-Hub\\${id}.jsonl`,
+    antigravity: `C:\\Users\\demo\\.gemini\\antigravity-cli\\conversations\\${id}.db`,
+    codex: `C:\\Users\\demo\\.codex\\sessions\\2026\\12\\15\\rollout-2026-12-15T10-00-00-${id}.jsonl`,
+  };
   return pause({
     title: found?.title ?? id,
     tool,
     canDelete,
-    files: canDelete
-      ? [
-          tool === "hub"
-            ? `C:\\Users\\demo\\AppData\\Roaming\\Central Hub\\hub-chats\\${id}.json`
-            : `C:\\Users\\demo\\.claude\\projects\\C--Documents-Script-Central-Hub\\${id}.jsonl`,
-        ]
-      : [],
+    files: canDelete ? [mockFiles[tool]] : [],
     archivedSegments: 0,
-    reason: canDelete ? null : "Antigravity and Codex chats can only be archived from Central Hub.",
+    reason: canDelete ? null : "This kind of chat can only be archived from Central.",
   });
 };
 
@@ -472,6 +472,9 @@ export const sendChatMessage = (tool: ChatTool, id: string, prompt: string, mode
   const script: ProviderEvent[] = [
     { kind: "started", model: tool === "claudeCode" ? "claude-opus-5-5" : "", session_id: "" },
     ...(tool === "claudeCode" ? [{ kind: "mcp_servers", servers: mockMcp(false) } as ProviderEvent] : []),
+    // The thought starts about 3 s before its summary text arrives, as on Claude 5 models (T-116).
+    { kind: "thinking_started" },
+    ...Array.from({ length: 15 }, (): ProviderEvent => ({ kind: "thinking_delta", text: "" })),
     ...THINKING.split(" ").map((w): ProviderEvent => ({ kind: "thinking_delta", text: w + " " })),
     { kind: "tool_use", tool: "Read", detail: "src\\components\\ChatView.tsx" },
     ...words.map((w): ProviderEvent => ({ kind: "text_delta", text: w + " " })),
@@ -1058,9 +1061,18 @@ export const getChatChanges = (tool: ChatTool, _id: string): Promise<ChatChanges
 export const cancelChatRun = (runId: string) => {
   (timers.get(runId) ?? []).forEach(clearTimeout);
   timers.delete(runId);
-  devRunningReplies.delete(runId);
-  setTimeout(() => emit(runId, { kind: "cancelled" }), 150);
-  return Promise.resolve();
+  const live = devRunningReplies.delete(runId);
+  if (live) setTimeout(() => emit(runId, { kind: "cancelled" }), 150);
+  return Promise.resolve(live);
+};
+
+let mockSteers = 0;
+/** Takes a message into a running reply and reports it read two seconds later (T-110). */
+export const steerChatRun = (runId: string, _text: string) => {
+  if (!devRunningReplies.has(runId)) return Promise.reject("This reply can't take a message while it runs.");
+  const id = `mock-steer-${++mockSteers}`;
+  setTimeout(() => emit(runId, { kind: "steer_read", id }), 2000);
+  return Promise.resolve(id);
 };
 
 export const stopBackgroundTask = (runId: string, taskId: string) => {

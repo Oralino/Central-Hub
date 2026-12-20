@@ -1,4 +1,4 @@
-//! Central Hub core. Modules follow brain/engineering/ARCHITECTURE.md: `providers` (event
+//! Central core. Modules follow brain/engineering/ARCHITECTURE.md: `providers` (event
 //! contract and mock provider) and `extensions` (the Extensions tab, T-005)
 //! and `chats` (sidebar import of other tools' chats, T-009, continued from the hub in
 //! T-010 through the Claude Code and Antigravity CLI adapters) have code so far.
@@ -20,6 +20,7 @@ pub mod ram;
 pub mod store;
 pub mod system;
 pub mod terminal;
+pub mod tools;
 mod tray;
 pub mod updater;
 pub mod usage;
@@ -40,6 +41,7 @@ pub fn run() {
             let roots = extensions::roots::Roots::from_env().ok_or("USERPROFILE is not set")?;
             let data_dir = app.path().app_data_dir()?;
             usage::quota::load_claude_reading(&data_dir);
+            tools::load(&data_dir);
             // Take a fresh Claude Code reading at launch so the chat box's usage chip is current
             // without a visit to the Usage page; tell the window when it lands.
             {
@@ -261,6 +263,7 @@ pub fn run() {
             browser::browser_bounds,
             browser::browser_go,
             browser::browser_close,
+            browser::browser_set_owner,
             browser::browser_capture,
             browser::browser_dev_drain,
             browser::browser_dev_cmd,
@@ -302,6 +305,7 @@ pub fn run() {
             chats::composer::save_chat_attachment,
             chats::composer::delete_chat_attachment,
             chats::runs::cancel_chat_run,
+            chats::runs::steer_chat_run,
             chats::branches::list_branches,
             chats::branches::switch_branch,
             chats::branches::create_branch,
@@ -377,6 +381,11 @@ pub fn run() {
             usage::get_provider_quotas,
             usage::check_claude_quota,
             providers::provider_statuses,
+            tools::tool_setup_statuses,
+            tools::tool_set_path,
+            tools::tool_clear_path,
+            tools::tool_install,
+            tools::tool_install_cancel,
             system::system_memory,
             system::list_system_fonts,
             system::model_memory_need,

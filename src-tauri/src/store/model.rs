@@ -78,10 +78,12 @@ impl RoleKind {
         if let Some(kind) = kind {
             return kind;
         }
+        // Whole words only: "Reviewer-fixer" is a reviewer, "Preview builder" and "Aqua" are not.
         let role = role.to_ascii_lowercase();
-        if role.contains("review") {
+        let mut words = role.split(|c: char| !c.is_ascii_alphanumeric());
+        if words.clone().any(|w| w.starts_with("review")) {
             RoleKind::Reviewer
-        } else if role.contains("qa") {
+        } else if words.any(|w| w == "qa") {
             RoleKind::Qa
         } else {
             RoleKind::Writer
@@ -148,7 +150,7 @@ impl Default for QuotaWarnPct {
     }
 }
 
-/// Whether clicking the window close button (X) hides Central Hub to the system tray (T-052).
+/// Whether clicking the window close button (X) hides Central to the system tray (T-052).
 /// Own type so both `AppSettings::default()` and legacy `settings.json` default to `true`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -172,7 +174,7 @@ impl Default for PromptSuggestions {
     }
 }
 
-/// Whether Central Hub checks GitHub Releases automatically on startup and every 4 hours (T-054).
+/// Whether Central checks GitHub Releases automatically on startup and every 4 hours (T-054).
 /// Own type so both `AppSettings::default()` and legacy `settings.json` default to `true`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]

@@ -9,7 +9,7 @@ use std::sync::Arc;
 use crate::harness::cancel::CancelToken;
 use crate::harness::{HarnessMessage, ModelStep, RawModel, ToolDefinition};
 use crate::providers::process::{self, CliCommand, Limits, LineParser};
-use crate::providers::{ProviderEvent, Usage, antigravity, claude_cli, tool_detail};
+use crate::providers::{ProviderEvent, Usage, antigravity, claude_cli, tool_detail_line};
 
 use super::blocked::{clean_reason, finish_refusal, not_finished_error};
 use super::engine::OrchestratorState;
@@ -18,7 +18,9 @@ use super::model::{JobStatus, TaskStatus, WorkerSpec};
 use super::tools::{FinishJobInput, execute_hub_tool, hub_tool_definitions};
 
 pub const ORCHESTRATOR_ALLOWED_TOOLS: &str = "mcp__central-hub__assign_task,mcp__central-hub__wait_for_task,mcp__central-hub__task_status,mcp__central-hub__review_result,mcp__central-hub__merge_task,mcp__central-hub__report_blocked,mcp__central-hub__finish_job,Read,Glob,Grep";
-pub const ORCHESTRATOR_DISALLOWED_TOOLS: &str = "Edit,Write,NotebookEdit,Bash";
+pub const ORCHESTRATOR_DISALLOWED_TOOLS: &str = "Edit,Write,NotebookEdit,Bash,Agent,Task";
+/// Claude Code's subagent tool (`Agent`, formerly `Task`), blocked for job workers too (T-115).
+pub const SUBAGENT_TOOLS: &str = "Agent,Task";
 
 /// Inputs handed to `OrchestratorLauncher::build` when a job starts.
 #[derive(Clone)]
@@ -233,7 +235,7 @@ pub fn run_raw_model_orchestrator(
                         None,
                         ProviderEvent::ToolUse {
                             tool: call.name.clone(),
-                            detail: tool_detail(&call.arguments),
+                            detail: tool_detail_line(&call.arguments),
                         },
                     );
 
@@ -582,14 +584,14 @@ pub(super) fn finalize_if_open(
 }
 
 fn build_raw_model_prompts(ctx: &OrchestratorContext) -> (String, String) {
-    let system = "You are the Central Hub build-job orchestrator. Coordinate work by delegating tasks to the roster workers in isolated git worktrees using the hub tools (`assign_task`, `wait_for_task`, `task_status`, `review_result`, `merge_task`, `report_blocked`, `finish_job`). Never assume work is done without waiting for and reviewing each task. Always call `merge_task` for approved tasks and finish by calling `finish_job`, never while a task is still running (keep calling `wait_for_task`; if a worker looks stuck, call `report_blocked`). If a task fails in a way you cannot get past, call `report_blocked` with the task id and a short reason instead of retrying it again and again.".to_string();
+    let system = "You are the Central build-job orchestrator. Coordinate work by delegating tasks to the roster workers in isolated git worktrees using the hub tools (`assign_task`, `wait_for_task`, `task_status`, `review_result`, `merge_task`, `report_blocked`, `finish_job`). Never assume work is done without waiting for and reviewing each task. Always call `merge_task` for approved tasks and finish by calling `finish_job`, never while a task is still running (keep calling `wait_for_task`; if a worker looks stuck, call `report_blocked`). If a task fails in a way you cannot get past, call `report_blocked` with the task id and a short reason instead of retrying it again and again.".to_string();
     let user = build_job_brief(ctx, false);
     (system, user)
 }
 
 fn build_claude_cli_prompt(ctx: &OrchestratorContext) -> String {
     let mut out = String::from(
-        "You are the Central Hub build-job orchestrator. Do not edit files directly; delegate all implementation work to the worker roster via the `central-hub` MCP tools (`mcp__central-hub__assign_task`, `mcp__central-hub__wait_for_task`, `mcp__central-hub__task_status`, `mcp__central-hub__review_result`, `mcp__central-hub__merge_task`, `mcp__central-hub__report_blocked`, `mcp__central-hub__finish_job`). You may use `Read`, `Glob`, and `Grep` to inspect the repository before delegating or reviewing. Never call `mcp__central-hub__finish_job` while a task is still running; if a worker looks stuck, call `mcp__central-hub__report_blocked`.\n\n",
+        "You are the Central build-job orchestrator. Do not edit files directly; delegate all implementation work to the worker roster via the `central-hub` MCP tools (`mcp__central-hub__assign_task`, `mcp__central-hub__wait_for_task`, `mcp__central-hub__task_status`, `mcp__central-hub__review_result`, `mcp__central-hub__merge_task`, `mcp__central-hub__report_blocked`, `mcp__central-hub__finish_job`). You may use `Read`, `Glob`, and `Grep` to inspect the repository before delegating or reviewing. Never call `mcp__central-hub__finish_job` while a task is still running; if a worker looks stuck, call `mcp__central-hub__report_blocked`.\n\n",
     );
     out.push_str(&build_job_brief(ctx, true));
     out
@@ -597,7 +599,7 @@ fn build_claude_cli_prompt(ctx: &OrchestratorContext) -> String {
 
 fn build_agy_cli_prompt(ctx: &OrchestratorContext) -> String {
     let mut out = format!(
-        "You are the Central Hub build-job orchestrator. Do not edit, write, or run shell commands against repository files directly; inspect the repository at `{}` read-only and delegate all implementation work to the worker roster via the `central-hub` MCP tools (`assign_task`, `wait_for_task`, `task_status`, `review_result`, `merge_task`, `report_blocked`, `finish_job`). Never call `finish_job` while a task is still running; if a worker looks stuck, call `report_blocked`.\n\n",
+        "You are the Central build-job orchestrator. Do not edit, write, or run shell commands against repository files directly; inspect the repository at `{}` read-only and delegate all implementation work to the worker roster via the `central-hub` MCP tools (`assign_task`, `wait_for_task`, `task_status`, `review_result`, `merge_task`, `report_blocked`, `finish_job`). Never call `finish_job` while a task is still running; if a worker looks stuck, call `report_blocked`.\n\n",
         ctx.repo_path.display()
     );
     out.push_str(&build_job_brief(ctx, false));

@@ -52,7 +52,13 @@ export interface QuotaPool {
   weeklyRemainingPct: number | null;
   fiveHourResets: string | null;
   weeklyResets: string | null;
+  /** "monthly" when the long window is 30 days (Codex's free plan); absent or null means weekly. */
+  longWindow?: string | null;
 }
+
+/** What the long window is called: "weekly" or "monthly". */
+export const longWindowName = (pool: Pick<QuotaPool, "longWindow">): "weekly" | "monthly" =>
+  pool.longWindow === "monthly" ? "monthly" : "weekly";
 
 export interface ProviderQuota {
   provider: string;
@@ -81,7 +87,15 @@ export const getUsageSummary = (period: UsagePeriod) =>
 export const getUsageSeries = (period: UsagePeriod) =>
   invoke<UsageBucket[]>("get_usage_series", { period, todayStartMs: todayStartMs() });
 
-export const getProviderQuotas = () => invoke<ProviderQuota[]>("get_provider_quotas");
+/** Plan quotas per provider. Programs run only for the providers in `refresh`, and on the
+ * backend's own triggers (startup, an Antigravity run ended, a reset time passed); the rest are
+ * the last readings (T-124). The Usage tab refreshes all; every other view asks for none. */
+export const getProviderQuotas = (refresh: QuotaRefresh[] = []) =>
+  invoke<ProviderQuota[]>("get_provider_quotas", { refresh });
+/** Providers whose quota is read by running their CLI (Claude Code's comes from its runs). */
+export type QuotaRefresh = "antigravity" | "codex";
+/** Every provider `getProviderQuotas` can refresh: the Usage tab's set. */
+export const ALL_QUOTA_REFRESH: QuotaRefresh[] = ["antigravity", "codex"];
 
 /** Calls `cb` when the launch-time Claude Code reading lands (src-tauri usage::quota); returns the unlisten. */
 export const onClaudeQuotaUpdated = (cb: () => void) => {

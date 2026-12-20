@@ -259,7 +259,7 @@ where
     let mut full_args: Vec<std::ffi::OsString> = Vec::new();
     if !has_git_identity(cwd) {
         full_args.push("-c".into());
-        full_args.push("user.name=Central Hub".into());
+        full_args.push("user.name=Central".into());
         full_args.push("-c".into());
         full_args.push("user.email=central-hub@localhost".into());
     }

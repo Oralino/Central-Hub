@@ -1,4 +1,4 @@
-/* Central Hub components. Every value is a token from tokens.json. */
+/* Central components. Every value is a token from tokens.json. */
 @import url("https://fonts.googleapis.com/css2?family=Geist:wght@300;400;500;600&family=Geist+Mono:wght@400;500&family=Newsreader:opsz,wght@6..72,400&display=swap");
 .ch{font-family:var(--font-sans);font-size:13px;line-height:20px;color:var(--text);background:var(--bg);-webkit-font-smoothing:antialiased}
 .ch *{box-sizing:border-box}

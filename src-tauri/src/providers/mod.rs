@@ -4,8 +4,10 @@
 
 pub mod anthropic_api;
 pub mod antigravity;
+pub mod antigravity_acp;
 pub mod claude_backend;
 pub mod claude_cli;
+pub mod codex_app_server;
 pub mod credentials;
 pub mod freellm;
 pub mod mock;
@@ -168,6 +170,10 @@ pub enum ProviderEvent {
     ThinkingDelta {
         text: String,
     },
+    /// The model began a thinking block (T-116). Sent before any of its text, which can lag
+    /// by seconds (summaries) or never come (a short thought), so the chat can say
+    /// "Thinking…" at once. Adapters whose thinking streams as text right away don't send it.
+    ThinkingStarted,
     ToolUse {
         tool: String,
         detail: String,
@@ -219,6 +225,20 @@ pub enum ProviderEvent {
         categories: Vec<ContextCategory>,
         /// The window the CLI is running this model at (`maxTokens`), when it said.
         window_tokens: Option<u64>,
+    },
+    /// A message the owner sent while the reply ran (T-110) has reached the model. Claude
+    /// Code echoes it back (`isReplay`) as it reads it; `id` is the one `steer_chat_run`
+    /// returned. May follow `Done` on an interactive run, when the message starts the CLI's
+    /// next turn.
+    SteerRead {
+        id: String,
+    },
+    /// A line the parser needs written to the process's input (T-110): the next request of a
+    /// JSON-RPC handshake or an answer to the agent's question (`antigravity_acp`). Written by
+    /// `process::start_interactive_plain` and never forwarded, so never serialized.
+    #[serde(skip)]
+    Write {
+        line: String,
     },
     Done {
         response: String,
@@ -294,6 +314,26 @@ impl Effort {
     }
 }
 
+/// `tool_detail` as one short line (80 characters, spaces collapsed): for permission requests and
+/// job steps, where a whole script would flood the card or the log (T-116).
+pub fn tool_detail_line(input: &serde_json::Value) -> String {
+    crate::chats::claude::shorten(&tool_detail(input), 80)
+}
+
+/// The longest step detail kept (T-116): a whole command or script stays readable in the reply's
+/// fold, which shows its first line and opens to the rest; the Working row shortens it itself.
+pub const DETAIL_MAX: usize = 4000;
+
+/// A step's detail, trimmed, with its line breaks kept, cut at `DETAIL_MAX` characters.
+pub fn clip(text: &str) -> String {
+    let text = text.trim();
+    if text.chars().count() <= DETAIL_MAX {
+        return text.to_string();
+    }
+    let cut: String = text.chars().take(DETAIL_MAX - 1).collect();
+    format!("{}…", cut.trim_end())
+}
+
 /// The short detail shown beside a tool step: the first of the usual "what" fields
 /// (path, command, pattern, ...) in a tool's input, matched without regard to case.
 pub fn tool_detail(input: &serde_json::Value) -> String {
@@ -319,7 +359,7 @@ pub fn tool_detail(input: &serde_json::Value) -> String {
             .iter()
             .find(|(k, v)| k.eq_ignore_ascii_case(key) && v.is_string());
         if let Some((_, v)) = hit {
-            return shorten(v.as_str().unwrap_or(""), 80);
+            return clip(v.as_str().unwrap_or(""));
         }
     }
     String::new()
@@ -2015,6 +2055,51 @@ pub(crate) mod http {
             sent
         });
         (addr, handle)
+    }
+}
+
+/// "Thinking…" in the quiet gaps of an agent that says nothing while it thinks (T-116). Codex
+/// and Antigravity send their reasoning on some turns only (probes, 2026-12-15), so, as with
+/// Claude, the chat says "Thinking…" where the agent is working out its next step: from the
+/// prompt's start and after the last running step ends, until its next output. One thought is
+/// open at a time; anything the chat shows besides thinking ends it.
+#[derive(Default)]
+pub struct QuietThinking {
+    /// Nothing but thinking was sent since the last `ThinkingStarted`.
+    open: bool,
+    /// Steps started and not yet ended: "Thinking…" waits until the last one ends.
+    running: std::collections::HashSet<String>,
+}
+
+impl QuietThinking {
+    pub fn step_started(&mut self, id: &str) {
+        self.running.insert(id.to_string());
+    }
+
+    /// A step ended: "Thinking…" when no other step still runs.
+    pub fn step_ended(&mut self, id: &str) -> Option<ProviderEvent> {
+        self.running.remove(id);
+        self.running
+            .is_empty()
+            .then_some(ProviderEvent::ThinkingStarted)
+    }
+
+    /// Passes a line's events on, dropping a `ThinkingStarted` while a thought is already open.
+    pub fn filter(&mut self, events: Vec<ProviderEvent>) -> Vec<ProviderEvent> {
+        let mut out = Vec::with_capacity(events.len());
+        for ev in events {
+            match ev {
+                ProviderEvent::ThinkingStarted if self.open => continue,
+                ProviderEvent::ThinkingStarted | ProviderEvent::ThinkingDelta { .. } => {
+                    self.open = true
+                }
+                // Lines to the agent and read receipts of steered messages don't show in the chat.
+                ProviderEvent::Write { .. } | ProviderEvent::SteerRead { .. } => {}
+                _ => self.open = false,
+            }
+            out.push(ev);
+        }
+        out
     }
 }
 

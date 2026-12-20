@@ -314,7 +314,7 @@ impl Broker {
         let token = crate::orchestrator::hub_mcp::generate_hex_token()?;
         let mut st = self.lock();
         if st.shut {
-            return Err("Central Hub is closing.".into());
+            return Err("Central is closing.".into());
         }
         st.next += 1;
         let id = format!("s{}", st.next);
@@ -395,7 +395,7 @@ impl Broker {
             let mut st = self.lock();
             if st.shut {
                 return Waiter::ready(Decision::Deny {
-                    message: "Central Hub is closing, so this request was denied.".into(),
+                    message: "Central is closing, so this request was denied.".into(),
                 });
             }
             let Some(s) = st.sessions.get(session) else {
@@ -669,7 +669,7 @@ impl Broker {
                 &mut st,
                 |_| true,
                 Decision::Deny {
-                    message: "Central Hub is closing, so this request was denied.".into(),
+                    message: "Central is closing, so this request was denied.".into(),
                 },
             );
             st.sessions.clear();
@@ -708,7 +708,7 @@ impl Broker {
                     .to_string()
             } else {
                 format!(
-                    "Nobody answered this request within {minutes} minutes, so Central Hub denied \
+                    "Nobody answered this request within {minutes} minutes, so Central denied \
                      it (the request timed out). Nothing was run or changed. Continue without it, \
                      or tell the owner what you need."
                 )
@@ -917,7 +917,7 @@ fn rule_for(tool: &str, input: &Value, cwd: &Path) -> (RequestKind, String, Resu
     }
     (
         RequestKind::Other,
-        crate::providers::tool_detail(input),
+        crate::providers::tool_detail_line(input),
         Err("Only an exact command or file path can be saved; allow this once.".into()),
     )
 }

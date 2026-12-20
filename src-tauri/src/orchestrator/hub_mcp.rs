@@ -228,6 +228,8 @@ pub(crate) struct ParsedRequest {
     pub(crate) method: String,
     pub(crate) path: String,
     pub(crate) body: Vec<u8>,
+    /// The `X-Hub-Run` header: the chat run a browser tool call came from (T-125).
+    pub(crate) hub_run: Option<String>,
 }
 
 pub(crate) enum ReadError {
@@ -504,6 +506,7 @@ pub(crate) fn read_http_request(
     let path = target.split('?').next().unwrap_or(target);
 
     let mut auth_header: Option<&str> = None;
+    let mut hub_run: Option<&str> = None;
     let mut content_length: Option<usize> = None;
 
     for line in lines {
@@ -536,6 +539,9 @@ pub(crate) fn read_http_request(
         }
         if name.eq_ignore_ascii_case("authorization") {
             auth_header = Some(val);
+        }
+        if name.eq_ignore_ascii_case("x-hub-run") && !val.is_empty() {
+            hub_run = Some(val);
         }
     }
 
@@ -577,6 +583,7 @@ pub(crate) fn read_http_request(
         method: method.to_string(),
         path: path.to_string(),
         body,
+        hub_run: hub_run.map(str::to_string),
     })
 }
 

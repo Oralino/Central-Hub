@@ -5,9 +5,9 @@
 
 use std::ffi::OsString;
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -42,6 +42,13 @@ pub struct Limits {
     /// included. For command output shown to a model (`harness::sandbox`); CLI JSON
     /// streams leave it off and get trimmed, non-blank lines.
     pub raw_lines: bool,
+    /// Also send each stderr line as a `TextDelta`, so a tool that reports on stderr (npm,
+    /// PowerShell, winget) shows progress live. Only tool setup installers turn it on (T-116);
+    /// stderr still feeds the failure text either way.
+    /// Lines end at a line feed or a carriage return (progress bars redraw with the latter).
+    /// stderr output does not reset the `idle` timer, so a caller with a short `idle`
+    /// must not rely on it for progress.
+    pub stderr_lines: bool,
 }
 
 impl Default for Limits {
@@ -50,12 +57,36 @@ impl Default for Limits {
             idle: Duration::from_secs(30 * 60),
             grace: Duration::from_secs(10),
             raw_lines: false,
+            stderr_lines: false,
         }
     }
 }
 
 /// How long a finished interactive reply waits for its context usage answer (T-074).
 const CONTEXT_WAIT: Duration = Duration::from_secs(4);
+/// How long an interactive run stays up after its last background task ended past the reply,
+/// for the CLI's own next turn to start (T-126). That turn first sends the model the task's
+/// result, and a slow model on a long chat can take well over the normal `grace` to answer; a
+/// CLI with nothing more to do exits by itself long before this. It only bounds the wait for
+/// the turn's start: Claude Code opens that turn with a new `system/init` (a `Started` event,
+/// see `follow_up_starts`), and from then on only the `idle` limit applies, as in any turn.
+#[cfg(not(test))]
+const FOLLOW_UP_GRACE: Duration = Duration::from_secs(120);
+/// Short in tests, so the fallback and the `init` rule can be shown without a two-minute wait.
+#[cfg(test)]
+const FOLLOW_UP_GRACE: Duration = Duration::from_secs(2);
+/// How long the task list must stay empty after the reply before the run's input is closed
+/// (T-126). When a background subagent's own background command ends, Claude Code sends an
+/// empty list and, in the same instant, lists the subagent again as it wakes to read the result.
+/// Closing the input on that empty moment makes the CLI exit and kills the waking subagent.
+#[cfg(not(test))]
+const EMPTY_LIST_SETTLE: Duration = Duration::from_secs(3);
+#[cfg(test)]
+const EMPTY_LIST_SETTLE: Duration = Duration::from_millis(500);
+/// After the started process exits, output it wrote is read until the pipe has been quiet this
+/// long, or `EXIT_DRAIN_MAX` has passed; then whatever it left behind is ended (T-126).
+const EXIT_DRAIN_QUIET: Duration = Duration::from_secs(1);
+const EXIT_DRAIN_MAX: Duration = Duration::from_secs(3);
 
 /// Keep this much of stderr for the failure message.
 const STDERR_CAP: usize = 4096;
@@ -66,9 +97,17 @@ const STDERR_CAP: usize = 4096;
 pub struct Control {
     stdin: Mutex<Option<ChildStdin>>,
     tasks_active: AtomicBool,
+    /// Counts `BackgroundTasks` events, so a delayed close can tell the list changed since.
+    tasks_seen: AtomicU64,
     /// A `get_context_usage` request is out and its answer is the last thing the run waits
     /// for before closing its input (T-074).
     context_pending: AtomicBool,
+    /// An `interrupt` request is out for the CLI's running turn (T-127): that turn's end is a
+    /// stop, and the run keeps its input open while background tasks still run.
+    interrupting: AtomicBool,
+    /// A turn of the CLI is running (the first reply, or its own next turn, T-100): only then
+    /// does an interrupt have something to stop (T-127).
+    turn_open: AtomicBool,
     /// Ends the whole process tree, as `RunningTask::cancel` does; set once the run is up.
     kill: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>>,
 }
@@ -78,7 +117,10 @@ impl Control {
         Self {
             stdin: Mutex::new(stdin),
             tasks_active: AtomicBool::new(false),
+            tasks_seen: AtomicU64::new(0),
             context_pending: AtomicBool::new(false),
+            interrupting: AtomicBool::new(false),
+            turn_open: AtomicBool::new(true),
             kill: std::sync::OnceLock::new(),
         }
     }
@@ -119,6 +161,16 @@ impl Control {
         self.stdin.lock().unwrap_or_else(|e| e.into_inner()).take();
     }
 
+    /// Closes the input if no `BackgroundTasks` event came since the empty one counted as
+    /// `seen` and no task runs (T-126). Checked while holding the input, so a list that arrives
+    /// as the settle ends either keeps the input open or finds it already closed.
+    fn close_stdin_if_still_empty(&self, seen: u64) {
+        let mut stdin = self.stdin.lock().unwrap_or_else(|e| e.into_inner());
+        if self.tasks_seen.load(Ordering::SeqCst) == seen && !self.tasks_active() {
+            stdin.take();
+        }
+    }
+
     /// True while the input is still open.
     pub fn is_open(&self) -> bool {
         self.stdin
@@ -135,6 +187,22 @@ impl Control {
         }
     }
 
+    /// Interrupts the CLI's running turn but keeps its process and background tasks (T-127).
+    /// Fails when the input is closed or an interrupt is already out (a second Stop then ends
+    /// the whole tree). Called by `cancel_chat_run`.
+    /// Between turns there is nothing to stop: nothing is sent and it returns false.
+    pub fn interrupt(&self) -> io::Result<bool> {
+        if !self.turn_open.load(Ordering::SeqCst) {
+            return Ok(false);
+        }
+        if self.interrupting.swap(true, Ordering::SeqCst) {
+            return Err(io::Error::other("an interrupt is already out"));
+        }
+        self.send_line(&super::claude_cli::interrupt_request())
+            .inspect_err(|_| self.interrupting.store(false, Ordering::SeqCst))?;
+        Ok(true)
+    }
+
     /// True while the last `BackgroundTasks` event listed a task.
     pub fn tasks_active(&self) -> bool {
         self.tasks_active.load(Ordering::SeqCst)
@@ -144,7 +212,7 @@ impl Control {
 /// Starts `cmd` in a fresh job and streams parsed events. The stream always ends with
 /// exactly one of `Done`, `Failed` or `Cancelled`. `cancel` terminates the whole job.
 pub fn start(cmd: CliCommand, parse: LineParser, limits: Limits) -> io::Result<RunningTask> {
-    start_inner(cmd, parse, limits, false, None)
+    start_inner(cmd, parse, limits, Input::Closed, None)
 }
 
 /// Like `start`, for a CLI that takes control lines on stdin while it runs (T-055). `cmd.stdin`
@@ -161,7 +229,30 @@ pub fn start_interactive(
     parse: LineParser,
     limits: Limits,
 ) -> io::Result<RunningTask> {
-    start_inner(cmd, parse, limits, true, None)
+    start_inner(cmd, parse, limits, Input::Claude, None)
+}
+
+/// `start_interactive` for a CLI that speaks JSON-RPC on stdin (T-110, `agy acp`): the input
+/// stays open while the reply runs, the parser's `ProviderEvent::Write` lines are written to
+/// it, and it closes when the reply ends so the CLI exits. Nothing Claude Code specific (no
+/// context usage request). Called by `chats::runs` for Antigravity chats.
+pub fn start_interactive_plain(
+    cmd: CliCommand,
+    parse: LineParser,
+    limits: Limits,
+) -> io::Result<RunningTask> {
+    start_inner(cmd, parse, limits, Input::Plain, None)
+}
+
+/// How a run's stdin is used.
+#[derive(Clone, Copy, PartialEq)]
+enum Input {
+    /// Written once, then closed: the CLI reads the whole prompt and starts.
+    Closed,
+    /// Kept open for Claude Code's control lines (T-055); asks for context usage at the end.
+    Claude,
+    /// Kept open for a JSON-RPC client (T-110); closed when the reply ends.
+    Plain,
 }
 
 /// `start`, where the idle limit doesn't count while `hold` is above zero: the CLI is waiting
@@ -173,7 +264,7 @@ pub fn start_with_hold(
     limits: Limits,
     hold: Option<Arc<std::sync::atomic::AtomicUsize>>,
 ) -> io::Result<RunningTask> {
-    start_inner(cmd, parse, limits, false, hold)
+    start_inner(cmd, parse, limits, Input::Closed, hold)
 }
 
 /// `start_interactive` with the same `hold` as `start_with_hold`.
@@ -183,16 +274,17 @@ pub fn start_interactive_with_hold(
     limits: Limits,
     hold: Option<Arc<std::sync::atomic::AtomicUsize>>,
 ) -> io::Result<RunningTask> {
-    start_inner(cmd, parse, limits, true, hold)
+    start_inner(cmd, parse, limits, Input::Claude, hold)
 }
 
 fn start_inner(
     cmd: CliCommand,
     parse: LineParser,
     limits: Limits,
-    interactive: bool,
+    input_kind: Input,
     hold: Option<Arc<std::sync::atomic::AtomicUsize>>,
 ) -> io::Result<RunningTask> {
+    let interactive = input_kind != Input::Closed;
     let (job, mut child) = spawn_in_job(&cmd)?;
     let job = Arc::new(job);
 
@@ -216,20 +308,51 @@ fn start_inner(
         None
     };
 
+    let (tx, rx) = mpsc::channel();
     let stderr_tail = Arc::new(Mutex::new(Vec::new()));
     let stderr_thread = child.stderr.take().map(|mut pipe| {
         let tail = Arc::clone(&stderr_tail);
+        // Only held when `limits.stderr_lines` is on; dropping it at thread end lets the
+        // channel close once the stdout reader is done too.
+        let lines_tx = limits.stderr_lines.then(|| tx.clone());
         thread::spawn(move || {
             let mut buf = [0u8; 1024];
+            let mut pending: Vec<u8> = Vec::new();
             while let Ok(n) = pipe.read(&mut buf) {
                 if n == 0 {
                     break;
                 }
-                let mut t = tail.lock().unwrap_or_else(|e| e.into_inner());
-                t.extend_from_slice(&buf[..n]);
-                if t.len() > STDERR_CAP {
-                    let cut = t.len() - STDERR_CAP;
-                    t.drain(..cut);
+                {
+                    let mut t = tail.lock().unwrap_or_else(|e| e.into_inner());
+                    t.extend_from_slice(&buf[..n]);
+                    if t.len() > STDERR_CAP {
+                        let cut = t.len() - STDERR_CAP;
+                        t.drain(..cut);
+                    }
+                }
+                if let Some(lines_tx) = &lines_tx {
+                    pending.extend_from_slice(&buf[..n]);
+                    while let Some(nl) = pending.iter().position(|b| matches!(*b, b'\n' | b'\r')) {
+                        let line: Vec<u8> = pending.drain(..=nl).collect();
+                        let text = String::from_utf8_lossy(&line);
+                        let text = text.trim();
+                        if !text.is_empty() {
+                            let _ = lines_tx.send(ProviderEvent::TextDelta {
+                                text: text.to_string(),
+                            });
+                        }
+                    }
+                    if pending.len() > MAX_LINE {
+                        pending.clear(); // a runaway line without a newline
+                    }
+                }
+            }
+            if let Some(lines_tx) = &lines_tx {
+                let text = String::from_utf8_lossy(&pending);
+                if !text.trim().is_empty() {
+                    let _ = lines_tx.send(ProviderEvent::TextDelta {
+                        text: text.trim().to_string(),
+                    });
                 }
             }
         })
@@ -241,6 +364,8 @@ fn start_inner(
         exited: AtomicBool::new(false),
         last_output: Mutex::new(Instant::now()),
         finished_at: Mutex::new(None),
+        follow_up: AtomicBool::new(false),
+        child_exited_at: Mutex::new(None),
         hold,
     });
     if let Some(control) = &control {
@@ -257,8 +382,19 @@ fn start_inner(
         limits,
     );
 
-    let (tx, rx) = mpsc::channel();
     let stdout = child.stdout.take();
+    // The process is waited on by its own thread, so its exit is seen even while something it
+    // left behind still holds its output pipe open (T-126); the watchdog then ends the run.
+    let (exit_tx, exit_rx) = mpsc::channel();
+    let exit_watch = Arc::clone(&watch);
+    thread::spawn(move || {
+        let status = child.wait();
+        *exit_watch
+            .child_exited_at
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+        let _ = exit_tx.send(status);
+    });
     let program = cmd
         .program
         .file_stem()
@@ -277,6 +413,9 @@ fn start_inner(
         // start its own next turn (T-100).
         let mut reply_done = false;
         let mut had_tasks = false;
+        // The CLI's own next turn was started by its `init` alone, with nothing of the turn shown
+        // yet (T-126). If the CLI then ends without one, the chat never saw a turn: no end event.
+        let mut init_only = false;
         if let Some(out) = stdout {
             let mut reader = BufReader::new(out);
             while let Ok(Some(bytes)) = read_capped_line(&mut reader, MAX_LINE) {
@@ -303,12 +442,34 @@ fn start_inner(
                         }]
                     });
                 for event in events {
-                    if ended && ctl.is_some() && reply_done && starts_turn(&event) {
+                    // A line the parser wants written (a JSON-RPC client's next request or
+                    // answer, T-110): written, never forwarded.
+                    if let ProviderEvent::Write { line } = &event {
+                        if let Some(ctl) = &ctl {
+                            let _ = ctl.send_line(line);
+                        }
+                        continue;
+                    }
+                    if ended
+                        && ctl.is_some()
+                        && reply_done
+                        && (starts_turn(&event) || follow_up_starts(&watch, &event))
+                    {
+                        init_only = !starts_turn(&event);
                         // The CLI's own next turn after the reply (T-100): a background
                         // subagent or command ended and the agent answers its result. It is a
                         // reply like the first: forwarded, and the grace timer waits for its end.
                         ended = false;
+                        watch.follow_up.store(false, Ordering::SeqCst);
                         *watch.finished_at.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                        if let Some(ctl) = &ctl {
+                            // A new turn: an interrupt meant for an earlier one is stale (T-127).
+                            ctl.interrupting.store(false, Ordering::SeqCst);
+                            ctl.turn_open.store(true, Ordering::SeqCst);
+                        }
+                    }
+                    if starts_turn(&event) {
+                        init_only = false;
                     }
                     if ended
                         && !matches!(
@@ -317,6 +478,7 @@ fn start_inner(
                                 | ProviderEvent::Subagent(_)
                                 | ProviderEvent::McpServers { .. }
                                 | ProviderEvent::ContextUsage { .. }
+                                | ProviderEvent::SteerRead { .. }
                         )
                     {
                         continue; // between turns, an interactive run only reports its tasks,
@@ -325,16 +487,37 @@ fn start_inner(
                     if let (Some(ctl), ProviderEvent::ContextUsage { .. }) = (&ctl, &event) {
                         ctl.finish_context_wait();
                     }
+                    // The end of a turn the hub interrupted (T-127): a stop, not a failure.
+                    let interrupted = event.is_terminal()
+                        && ctl
+                            .as_ref()
+                            .is_some_and(|c| c.interrupting.swap(false, Ordering::SeqCst));
+                    let event = if interrupted
+                        && matches!(&event, ProviderEvent::Failed { error }
+                            if super::claude_cli::is_interrupted_result(error))
+                    {
+                        ProviderEvent::Cancelled
+                    } else {
+                        event
+                    };
                     let terminal = event.is_terminal();
                     let done = matches!(event, ProviderEvent::Done { .. });
                     if let (Some(ctl), ProviderEvent::BackgroundTasks { tasks }) = (&ctl, &event) {
                         let active = !tasks.is_empty();
                         had_tasks = active;
                         ctl.tasks_active.store(active, Ordering::SeqCst);
+                        let seen = ctl.tasks_seen.fetch_add(1, Ordering::SeqCst) + 1;
                         if ended && !active {
-                            // The last task ended after the reply: let the CLI exit, and
-                            // start its grace period now.
-                            ctl.close_stdin();
+                            // The last task ended after the reply: let the CLI exit once the
+                            // list has stayed empty for `EMPTY_LIST_SETTLE` (a waking subagent
+                            // is listed again at once), and start its grace period now.
+                            let settle = Arc::clone(ctl);
+                            thread::spawn(move || {
+                                thread::sleep(EMPTY_LIST_SETTLE);
+                                settle.close_stdin_if_still_empty(seen);
+                            });
+                            // Only a reply that ended well gets the CLI's own next turn (T-100).
+                            watch.follow_up.store(reply_done, Ordering::SeqCst);
                             *watch.finished_at.lock().unwrap_or_else(|e| e.into_inner()) =
                                 Some(Instant::now());
                         }
@@ -344,18 +527,23 @@ fn start_inner(
                     }
                     if terminal {
                         ended = true;
-                        reply_done = done;
+                        // An interrupted turn leaves the CLI waiting as a finished reply does,
+                        // so its next turn (a task's answer, a steer) is followed too (T-127).
+                        reply_done = done || interrupted;
+                        watch.follow_up.store(false, Ordering::SeqCst);
                         *watch.finished_at.lock().unwrap_or_else(|e| e.into_inner()) =
                             Some(Instant::now());
                         if let Some(ctl) = &ctl {
+                            ctl.turn_open.store(false, Ordering::SeqCst);
                             // A reply that finished with tasks still listed keeps the process
                             // up for them. Any other end closes its input so the CLI exits,
                             // as a one-shot run's does.
                             // Before the input closes, a finished reply asks for its context
                             // usage (T-074) and waits a moment for the answer.
                             let asked = done
+                                && input_kind == Input::Claude
                                 && ctl.send_line(&super::claude_cli::context_request()).is_ok();
-                            if !(done && ctl.tasks_active()) {
+                            if !((done || interrupted) && ctl.tasks_active()) {
                                 ctl.tasks_active.store(false, Ordering::SeqCst);
                                 if asked {
                                     ctl.context_pending.store(true, Ordering::SeqCst);
@@ -374,7 +562,9 @@ fn start_inner(
                 }
             }
         }
-        let status = child.wait();
+        let status = exit_rx
+            .recv()
+            .unwrap_or_else(|_| Err(io::Error::other("the process wait ended")));
         watch.exited.store(true, Ordering::SeqCst);
         job.terminate(); // anything the run started and left behind
         if let Some(ctl) = &ctl {
@@ -388,7 +578,7 @@ fn start_inner(
         if let Some(t) = stderr_thread {
             let _ = t.join();
         }
-        if !ended {
+        if !ended && !init_only {
             let event = if watch.cancelled.load(Ordering::SeqCst) {
                 ProviderEvent::Cancelled
             } else if watch.timed_out.load(Ordering::SeqCst) {
@@ -422,13 +612,26 @@ fn start_inner(
 
 /// An event that only a turn of the agent sends: what it thinks, writes or runs. After the
 /// reply of an interactive run, one of these means the CLI started its own next turn (T-100).
+/// So does the echo of a message sent into the reply that Claude read only after it ended
+/// (T-110): Claude answers it as its next turn, so the run must end that turn with a terminal
+/// event even if the CLI dies first.
 fn starts_turn(event: &ProviderEvent) -> bool {
     matches!(
         event,
         ProviderEvent::TextDelta { .. }
             | ProviderEvent::ThinkingDelta { .. }
+            | ProviderEvent::ThinkingStarted
             | ProviderEvent::ToolUse { .. }
+            | ProviderEvent::SteerRead { .. }
     )
+}
+
+/// During the follow-up wait (the last background task ended after the reply, so only Claude
+/// Code), a `Started` event is the CLI's new `system/init`: its own next turn has begun, before
+/// the model's first token, which can take long on a slow model (T-126). Only then: other
+/// providers send `Started` at other times, and it must not keep their runs up.
+fn follow_up_starts(watch: &Watch, event: &ProviderEvent) -> bool {
+    watch.follow_up.load(Ordering::SeqCst) && matches!(event, ProviderEvent::Started { .. })
 }
 
 struct Watch {
@@ -438,6 +641,12 @@ struct Watch {
     last_output: Mutex<Instant>,
     /// When the parser reported the reply done or failed.
     finished_at: Mutex<Option<Instant>>,
+    /// The last background task ended after the reply: the CLI may now start its own next turn
+    /// to answer it, so the wait before the run is ended is `FOLLOW_UP_GRACE`, not `grace` (T-126).
+    follow_up: AtomicBool,
+    /// When the started process itself exited. Output may still be in flight, but a process it
+    /// left behind holding the pipe must not keep the run open (T-126).
+    child_exited_at: Mutex<Option<Instant>>,
     /// Approval requests the run is waiting on; while above zero the run isn't idle.
     hold: Option<Arc<std::sync::atomic::AtomicUsize>>,
 }
@@ -489,9 +698,36 @@ fn spawn_watchdog(watch: Arc<Watch>, job: Arc<Job>, control: Option<Arc<Control>
             // The grace period is paused while background tasks run (T-055); it starts again
             // when the last one ends.
             let tasks_running = control.as_ref().is_some_and(|c| c.tasks_active());
-            if !tasks_running && finished.is_some_and(|t| t.elapsed() >= limits.grace) {
+            let grace = if watch.follow_up.load(Ordering::SeqCst) {
+                FOLLOW_UP_GRACE.max(limits.grace)
+            } else {
+                limits.grace
+            };
+            if !tasks_running && finished.is_some_and(|t| t.elapsed() >= grace) {
                 job.terminate();
                 return;
+            }
+            // The process itself has exited, but its output pipe is still open: something it
+            // started holds it (a server, `start /b`). End that once the output has gone quiet,
+            // so the run ends with the process and not with its leftovers (T-126).
+            let exited_at = *watch
+                .child_exited_at
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if let Some(at) = exited_at {
+                let quiet = watch
+                    .last_output
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .elapsed();
+                let since = at.elapsed();
+                if (since >= EXIT_DRAIN_QUIET && quiet >= EXIT_DRAIN_QUIET)
+                    || since >= EXIT_DRAIN_MAX
+                {
+                    job.terminate();
+                    return;
+                }
+                continue;
             }
             // A run the owner holds (T-094) prints nothing because it cannot run, not because it is stuck.
             if job.is_suspended()
@@ -559,6 +795,7 @@ pub fn run_collect_cancellable(
         idle: timeout,
         grace: Duration::from_secs(2),
         raw_lines: true,
+        stderr_lines: false,
     };
     let task = start(cmd, parser, limits).map_err(|e| format!("Could not run {what}: {e}"))?;
     let (events, stop) = task.into_parts();
@@ -612,7 +849,7 @@ pub fn run_collect_cancellable(
     // These commands never print a hub "result", so a clean exit arrives as exit code 0.
     match outcome {
         Some(e) if is_idle_stop(&e, program) => Err(format!("Timed out waiting for {what}.")),
-        Some(e) if !e.contains("(exit code 0)") => Err(e),
+        Some(e) if !exited_cleanly(&e) => Err(e),
         _ => Ok(stdout),
     }
 }
@@ -732,6 +969,18 @@ pub fn run_keeping_job_cancellable(
     Err(message)
 }
 
+/// True when `msg` is `exit_message` text for exit code 0. Called by `run_collect` and tool
+/// setup (T-116). The text is "{program} stopped (exit code N): {last stderr line}" or
+/// "... (exit code N) without a reply"; only the part before the first ':' is checked, so a
+/// stderr line containing "(exit code 0)" cannot turn a failure into a success. `program` is a
+/// file stem, so it has no ':'.
+pub fn exited_cleanly(msg: &str) -> bool {
+    let head = msg.split(':').next().unwrap_or(msg).trim_end();
+    head.strip_suffix(" without a reply")
+        .unwrap_or(head)
+        .ends_with("(exit code 0)")
+}
+
 /// True when `error` is the idle-watchdog stop of the process started from `program`
 /// (not a failure whose stderr happens to contain similar words). Used by the sandbox.
 pub fn is_idle_stop(error: &str, program: &std::path::Path) -> bool {
@@ -798,6 +1047,34 @@ fn drop_parent_session_env(command: &mut Command) {
     }
 }
 
+/// Variables every launch of `program` gets, whoever starts it (T-123). Antigravity's `agy`
+/// starts its own background updater as a detached process with no console, and the updater
+/// runs `agy --version`, which then opens a new console window: a Terminal window flashes on
+/// screen. `AGY_CLI_DISABLE_AUTO_UPDATE=true` stops that updater (agy logs "Auto-update
+/// disabled via environment variable"; `1` is not accepted). agy still updates itself when the
+/// owner runs it outside the hub. Set only on that process, never in the owner's environment.
+/// Called by `add_tool_env`.
+fn tool_env(program: &Path) -> &'static [(&'static str, &'static str)] {
+    let is_agy = program
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .is_some_and(|s| s.eq_ignore_ascii_case("agy"));
+    if is_agy {
+        &[("AGY_CLI_DISABLE_AUTO_UPDATE", "true")]
+    } else {
+        &[]
+    }
+}
+
+/// Puts `tool_env` for `program` on `command` (T-123). The one place both launchers set it, so a
+/// test of the command covers what reaches the process. Called by `spawn_in_job` and
+/// `extensions::writer::run_cli`.
+pub fn add_tool_env(command: &mut Command, program: &Path) {
+    for (key, value) in tool_env(program) {
+        command.env(key, value);
+    }
+}
+
 /// Spawns suspended with no console window, puts the process in a new kill-on-close job,
 /// then resumes it, so no grandchild can start outside the job.
 fn spawn_in_job(cmd: &CliCommand) -> io::Result<(Job, Child)> {
@@ -810,6 +1087,7 @@ fn spawn_in_job(cmd: &CliCommand) -> io::Result<(Job, Child)> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     drop_parent_session_env(&mut command);
+    add_tool_env(&mut command, &cmd.program);
     for key in &cmd.env_remove {
         command.env_remove(key);
     }
@@ -1126,6 +1404,45 @@ mod other {
 mod tests {
     use super::*;
 
+    /// T-123: every agy the hub starts has its background updater (and its window) turned off;
+    /// no other program gets the variable.
+    #[test]
+    fn only_agy_gets_its_updater_turned_off() {
+        let off = [("AGY_CLI_DISABLE_AUTO_UPDATE", "true")];
+        assert_eq!(tool_env(Path::new(r"C:\Users\u\.gemini\bin\agy.exe")), &off);
+        assert_eq!(tool_env(Path::new("AGY.EXE")), &off);
+        assert_eq!(tool_env(Path::new("agy")), &off);
+        assert!(tool_env(Path::new(r"C:\Users\u\.local\bin\claude.exe")).is_empty());
+        assert!(tool_env(Path::new("agy-helper.exe")).is_empty());
+        assert!(tool_env(Path::new("codex.cmd")).is_empty());
+    }
+
+    /// T-123: the variable reaches the command the launchers build, for agy only.
+    #[test]
+    fn launchers_put_the_updater_switch_on_agy_only() {
+        let env_of = |c: &Command| -> std::collections::HashMap<String, Option<String>> {
+            c.get_envs()
+                .map(|(k, v)| {
+                    (
+                        k.to_string_lossy().into_owned(),
+                        v.map(|v| v.to_string_lossy().into_owned()),
+                    )
+                })
+                .collect()
+        };
+        let agy = Path::new("C:/Users/u/.gemini/bin/agy.exe");
+        let mut command = Command::new(agy);
+        add_tool_env(&mut command, agy);
+        assert_eq!(
+            env_of(&command).get("AGY_CLI_DISABLE_AUTO_UPDATE"),
+            Some(&Some("true".to_string()))
+        );
+        let claude = Path::new("claude.exe");
+        let mut command = Command::new(claude);
+        add_tool_env(&mut command, claude);
+        assert!(env_of(&command).is_empty());
+    }
+
     /// T-104: a hub started inside a Claude Code session must not pass that session on to its CLIs.
     #[test]
     fn spawns_drop_the_parent_session_variables() {
@@ -1146,6 +1463,47 @@ mod tests {
         }
         assert_eq!(envs.get("KEEP_ME"), Some(&Some("1".to_string())));
         assert!(PARENT_SESSION_ENV.contains(&"CLAUDE_CODE_MESSAGING_SOCKET"));
+    }
+
+    /// T-126: a command that leaves a process behind holding its output pipe (a server started
+    /// with `start /b`) still ends when the command itself exits, not when the leftover does.
+    #[cfg(windows)]
+    #[test]
+    fn a_leftover_process_holding_the_pipe_does_not_hold_the_run() {
+        let cmd = CliCommand {
+            program: "cmd.exe".into(),
+            args: vec![
+                "/c".into(),
+                "start /b ping -n 30 127.0.0.1 >nul & echo hi".into(),
+            ],
+            cwd: std::env::temp_dir(),
+            stdin: Vec::new(),
+            env_remove: Vec::new(),
+            env: Vec::new(),
+        };
+        let parser: LineParser = Box::new(|l: &str| {
+            vec![ProviderEvent::TextDelta {
+                text: l.to_string(),
+            }]
+        });
+        let started = Instant::now();
+        let task = start(cmd, parser, Limits::default()).unwrap();
+        let mut text = String::new();
+        let end = loop {
+            match task.events.recv_timeout(Duration::from_secs(15)) {
+                Ok(ProviderEvent::TextDelta { text: t }) => text.push_str(&t),
+                Ok(e) if e.is_terminal() => break Some(e),
+                Ok(_) => {}
+                Err(_) => break None,
+            }
+        };
+        assert!(end.is_some(), "the run never ended");
+        assert!(text.contains("hi"), "{text:?}");
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "ended only after {:?}",
+            started.elapsed()
+        );
     }
 
     #[cfg(windows)]
@@ -1408,6 +1766,7 @@ mod tests {
                 idle: Duration::from_millis(800),
                 grace: Duration::from_secs(10),
                 raw_lines: false,
+                stderr_lines: false,
             },
         )
         .unwrap();
@@ -1432,6 +1791,7 @@ mod tests {
                 idle: Duration::from_secs(60),
                 grace: Duration::from_millis(500),
                 raw_lines: false,
+                stderr_lines: false,
             },
         )
         .unwrap();
@@ -1468,12 +1828,59 @@ process.stdin.on("data", (d) => {
       if (mode !== "plain") tasks([{ task_id: "t1", task_type: "local_bash", description: "sleep" }]);
       out({ type: "result", subtype: "success" });
       if (mode === "late") tasks([]);
+      // T-126: the next turn opens with init at once, then its first token comes well after
+      // FOLLOW_UP_GRACE (2 s in tests), as with a slow model.
+      if (mode === "slowfollow")
+        setTimeout(() => {
+          tasks([]);
+          out({ type: "system", subtype: "init" });
+          setTimeout(() => {
+            out({ type: "text", text: "follow" });
+            out({ type: "result", subtype: "success" });
+          }, 3500);
+        }, 300);
+      // T-126: an older CLI without the init: the turn may start within FOLLOW_UP_GRACE...
+      if (mode === "noinitfollow")
+        setTimeout(() => {
+          tasks([]);
+          setTimeout(() => {
+            out({ type: "text", text: "follow" });
+            out({ type: "result", subtype: "success" });
+          }, 1000);
+        }, 300);
+      // T-126: the next turn's init, then the CLI exits without the turn.
+      if (mode === "initonly")
+        setTimeout(() => {
+          tasks([]);
+          out({ type: "system", subtype: "init" });
+        }, 300);
+      // ...and a CLI that never starts it (stuck) is ended after FOLLOW_UP_GRACE.
+      if (mode === "stuckfollow") {
+        setTimeout(() => tasks([]), 300);
+        setInterval(() => {}, 1000); // hung: stays up after its input closes
+      }
       if (mode === "followup")
         setTimeout(() => {
           tasks([]);
           out({ type: "text", text: "follow" });
           out({ type: "result", subtype: "success" });
         }, 300);
+      // T-126: a background subagent's own command ends: an empty list, the subagent listed
+      // again at once as it wakes, its answer a while later, then the CLI's own next turn. Like
+      // the real CLI, it exits as soon as its input closes.
+      if (mode === "relist") {
+        process.stdin.on("end", () => process.exit(0));
+        setTimeout(() => {
+          tasks([]);
+          tasks([{ task_id: "a1", task_type: "local_agent", description: "worker" }]);
+          setTimeout(() => {
+            tasks([]);
+            out({ type: "system", subtype: "init" });
+            out({ type: "text", text: "follow" });
+            out({ type: "result", subtype: "success" });
+          }, 1500);
+        }, 300);
+      }
     } else if (line.includes("stop_task")) {
       tasks([]);
     }
@@ -1516,6 +1923,11 @@ process.stdin.on("data", (d) => {
                     })
                     .collect();
                 vec![ProviderEvent::BackgroundTasks { tasks }]
+            } else if v["subtype"] == "init" {
+                vec![ProviderEvent::Started {
+                    model: String::new(),
+                    session_id: String::new(),
+                }]
             } else if v["type"] == "text" {
                 vec![ProviderEvent::TextDelta {
                     text: v["text"].as_str().unwrap_or_default().into(),
@@ -1535,6 +1947,7 @@ process.stdin.on("data", (d) => {
             idle: Duration::from_secs(60),
             grace: Duration::from_millis(400),
             raw_lines: false,
+            stderr_lines: false,
         }
     }
 
@@ -1595,6 +2008,139 @@ process.stdin.on("data", (d) => {
         ));
         assert!(!control.is_open());
         assert!(control.send_line(STOP_T1).is_err());
+        let _ = std::fs::remove_file(script);
+    }
+
+    /// T-126: after the last background task ends past the reply, the CLI's own next turn opens
+    /// with `init` at once, but its first token may come long after (the model reads the task's
+    /// result first), here after `FOLLOW_UP_GRACE`. The init counts as the turn's start, so the
+    /// run waits for the answer instead of ending the process and losing it.
+    #[cfg(windows)]
+    #[test]
+    fn a_slow_follow_up_turn_after_the_last_task_is_not_cut_off() {
+        let (cmd, script) = fake_cli("slowfollow", "slowfollow");
+        let task = start_interactive(cmd, fake_parser(), fast()).unwrap();
+        assert_eq!(recv(&task).unwrap(), one_task());
+        assert_eq!(recv(&task).unwrap(), done());
+        assert_eq!(recv(&task).unwrap(), no_tasks());
+        assert!(matches!(
+            recv(&task).unwrap(),
+            ProviderEvent::Started { .. }
+        ));
+        assert_eq!(
+            recv(&task).unwrap(),
+            ProviderEvent::TextDelta {
+                text: "follow".into()
+            }
+        );
+        assert_eq!(recv(&task).unwrap(), done());
+        // Its input is closed, so the CLI exits by itself once that turn is done.
+        assert!(matches!(
+            task.events.recv_timeout(Duration::from_secs(10)),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        ));
+        let _ = std::fs::remove_file(script);
+    }
+
+    /// T-126: the empty list a waking subagent's CLI sends just before listing it again does not
+    /// close the input (the CLI would exit and kill the subagent); the subagent's answer and the
+    /// CLI's next turn still come, and the input closes once the list stays empty.
+    #[cfg(windows)]
+    #[test]
+    fn a_subagent_listed_again_at_once_keeps_the_run_up() {
+        let (cmd, script) = fake_cli("relist", "relist");
+        let task = start_interactive(cmd, fake_parser(), fast()).unwrap();
+        assert_eq!(recv(&task).unwrap(), one_task());
+        assert_eq!(recv(&task).unwrap(), done());
+        assert_eq!(recv(&task).unwrap(), no_tasks());
+        assert!(matches!(
+            recv(&task).unwrap(),
+            ProviderEvent::BackgroundTasks { tasks } if tasks.len() == 1 && tasks[0].id == "a1"
+        ));
+        assert_eq!(recv(&task).unwrap(), no_tasks());
+        assert!(matches!(
+            recv(&task).unwrap(),
+            ProviderEvent::Started { .. }
+        ));
+        assert_eq!(
+            recv(&task).unwrap(),
+            ProviderEvent::TextDelta {
+                text: "follow".into()
+            }
+        );
+        assert_eq!(recv(&task).unwrap(), done());
+        assert!(matches!(
+            task.events.recv_timeout(Duration::from_secs(10)),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        ));
+        let _ = std::fs::remove_file(script);
+    }
+
+    /// T-126: a CLI without the follow-up `init` still gets its next turn within
+    /// `FOLLOW_UP_GRACE`, past the normal `grace`.
+    #[cfg(windows)]
+    #[test]
+    fn a_follow_up_turn_without_init_within_the_follow_up_grace_is_kept() {
+        let (cmd, script) = fake_cli("noinitfollow", "noinitfollow");
+        let task = start_interactive(cmd, fake_parser(), fast()).unwrap();
+        assert_eq!(recv(&task).unwrap(), one_task());
+        assert_eq!(recv(&task).unwrap(), done());
+        assert_eq!(recv(&task).unwrap(), no_tasks());
+        assert_eq!(
+            recv(&task).unwrap(),
+            ProviderEvent::TextDelta {
+                text: "follow".into()
+            }
+        );
+        assert_eq!(recv(&task).unwrap(), done());
+        assert!(matches!(
+            task.events.recv_timeout(Duration::from_secs(10)),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        ));
+        let _ = std::fs::remove_file(script);
+    }
+
+    /// T-126: a follow-up `init` with no turn after it, then the CLI exits: the chat saw no turn,
+    /// so the run ends without a `Failed` ("stopped without a reply") on a finished chat.
+    #[cfg(windows)]
+    #[test]
+    fn a_follow_up_init_without_a_turn_ends_quietly() {
+        let (cmd, script) = fake_cli("initonly", "initonly");
+        let task = start_interactive(cmd, fake_parser(), fast()).unwrap();
+        assert_eq!(recv(&task).unwrap(), one_task());
+        assert_eq!(recv(&task).unwrap(), done());
+        assert_eq!(recv(&task).unwrap(), no_tasks());
+        assert!(matches!(
+            recv(&task).unwrap(),
+            ProviderEvent::Started { .. }
+        ));
+        assert!(matches!(
+            task.events.recv_timeout(Duration::from_secs(10)),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        ));
+        let _ = std::fs::remove_file(script);
+    }
+
+    /// T-126: a CLI that never starts its next turn (and never exits) is ended once
+    /// `FOLLOW_UP_GRACE` has passed, with no event after the cleared list.
+    #[cfg(windows)]
+    #[test]
+    fn a_follow_up_turn_that_never_starts_is_ended_after_the_follow_up_grace() {
+        let (cmd, script) = fake_cli("stuckfollow", "stuckfollow");
+        let task = start_interactive(cmd, fake_parser(), fast()).unwrap();
+        assert_eq!(recv(&task).unwrap(), one_task());
+        assert_eq!(recv(&task).unwrap(), done());
+        let cleared = Instant::now();
+        assert_eq!(recv(&task).unwrap(), no_tasks());
+        assert!(matches!(
+            task.events.recv_timeout(Duration::from_secs(10)),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        ));
+        let waited = cleared.elapsed();
+        assert!(
+            waited >= Duration::from_millis(1900) && waited < Duration::from_secs(8),
+            "ended after {waited:?}"
+        );
         let _ = std::fs::remove_file(script);
     }
 

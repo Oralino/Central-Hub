@@ -456,7 +456,7 @@ pub fn switch_to(folder: &str, branch: &str, stash: bool) -> Result<SwitchResult
     let mut saved: Option<String> = None;
     if stash && !dirty.is_empty() {
         let before = stash_tip(&dir);
-        let message = format!("Central Hub: before switching to {branch}");
+        let message = format!("Central: before switching to {branch}");
         let pushed = run_git_with_timeout(
             &dir,
             [
@@ -709,7 +709,7 @@ mod tests {
             .unwrap()
             .stdout;
         assert!(
-            stash.contains("Central Hub: before switching to other"),
+            stash.contains("Central: before switching to other"),
             "{stash}"
         );
         let _ = fs::remove_dir_all(&dir);

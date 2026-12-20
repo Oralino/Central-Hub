@@ -15,7 +15,7 @@ import type {
   UsageSummary,
 } from "./api";
 import { buildUsageCharts, WEEKDAY_LABELS, WEEKDAY_NAMES, type UsageCharts } from "./series";
-import { errorText } from "./api";
+import { errorText, longWindowName } from "./api";
 import { api } from "./client";
 import { formatTokens, formatUsd } from "../lib/format";
 import {
@@ -120,6 +120,27 @@ function quotaStatusLabel(status: QuotaStatus): string {
   }
 }
 
+/** Summary tile for a plan with a 5-hour and weekly window (Claude Code, Codex); signInHint shows when no data. */
+function planTile(quota: ProviderQuota | null, signInHint: string): { value: string; sub: string; warn: boolean } {
+  if (!quota) return { value: "—", sub: "No quota data", warn: false };
+  if (quota.status !== "available" || quota.pools.length === 0) {
+    return { value: quotaStatusLabel(quota.status), sub: quota.message ?? signInHint, warn: false };
+  }
+  const pool = quota.pools[0];
+  const five = clampPct(pool.fiveHourRemainingPct);
+  const week = clampPct(pool.weeklyRemainingPct);
+  return {
+    value: five !== null ? `${five}% left` : week !== null ? `${week}% left` : "Available",
+    sub:
+      five !== null && week !== null
+        ? `5-hour window · ${week}% ${longWindowName(pool)}`
+        : five === null && week !== null
+          ? `${longWindowName(pool) === "monthly" ? "Monthly" : "Weekly"} window`
+          : (formatReset(pool.fiveHourResets) ?? "5-hour window"),
+    warn: five !== null && five <= 20,
+  };
+}
+
 function billingLabel(row: ProviderUsageSummary, visual: ProviderVisual): string {
   if (row.billing === "apiBilled") {
     return `${formatUsd(row.costUsd ?? 0)} · API billed`;
@@ -219,7 +240,7 @@ function QuotaPoolCard({ quota, pool, check }: { quota: ProviderQuota; pool: Quo
     pool.name && pool.name.toLowerCase() !== visual.label.toLowerCase()
       ? `${visual.label} · ${pool.name}`
       : visual.label;
-  const isPlan = quota.provider.toLowerCase().includes("claude");
+  const isPlan = ["claude", "codex"].some((p) => quota.provider.toLowerCase().includes(p));
 
   return (
     <div className="space-y-2.5 rounded-lg border border-line bg-surface-card p-3">
@@ -239,7 +260,7 @@ function QuotaPoolCard({ quota, pool, check }: { quota: ProviderQuota; pool: Quo
         warnLow
       />
       <QuotaMeter
-        label="Weekly window"
+        label={longWindowName(pool) === "monthly" ? "Monthly window" : "Weekly window"}
         pct={pool.weeklyRemainingPct}
         resetText={pool.weeklyResets}
         barClass={visual.barClass}
@@ -316,7 +337,8 @@ export default function UsageView() {
       setRefreshingQuotas(true);
       setQuotaError(null);
       try {
-        const next = await api.getProviderQuotas();
+        // The Usage tab is where the owner wants current numbers: ask every provider (T-124).
+        const next = await api.getProviderQuotas(api.ALL_QUOTA_REFRESH);
         if (!current()) return;
         setQuotas(next);
         setCheckedAt(new Date());
@@ -381,24 +403,10 @@ export default function UsageView() {
     [quotas],
   );
 
-  const claudeTile = useMemo(() => {
-    if (!claudeQuota) return { value: "—", sub: "No quota data", warn: false };
-    if (claudeQuota.status !== "available" || claudeQuota.pools.length === 0) {
-      return {
-        value: quotaStatusLabel(claudeQuota.status),
-        sub: claudeQuota.message ?? "Sign in to Claude Code to check plan limits",
-        warn: false,
-      };
-    }
-    const pool = claudeQuota.pools[0];
-    const five = clampPct(pool.fiveHourRemainingPct);
-    const week = clampPct(pool.weeklyRemainingPct);
-    return {
-      value: five !== null ? `${five}% left` : week !== null ? `${week}% weekly` : "Available",
-      sub: week !== null ? `5-hour window · ${week}% weekly` : (pool.fiveHourResets ?? "5-hour window"),
-      warn: five !== null && five <= 20,
-    };
-  }, [claudeQuota]);
+  const codexQuota = useMemo(() => quotas.find((q) => q.provider.toLowerCase() === "codex") ?? null, [quotas]);
+
+  const claudeTile = useMemo(() => planTile(claudeQuota, "Sign in to Claude Code to check plan limits"), [claudeQuota]);
+  const codexTile = useMemo(() => planTile(codexQuota, "Sign in to Codex to check plan limits"), [codexQuota]);
 
   const agyTile = useMemo(() => {
     if (!agyQuota) return { value: "—", sub: "No quota data", warn: false };
@@ -447,7 +455,7 @@ export default function UsageView() {
         {summaryError && <Callout tone="warning">Could not load usage summary: {summaryError}</Callout>}
         {summary?.warning && <Callout tone="warning">{summary.warning}</Callout>}
 
-        <section className="grid grid-cols-2 gap-3 lg:grid-cols-4" aria-label="Usage summary">
+        <section className="grid grid-cols-2 gap-3 lg:grid-cols-4 2xl:grid-cols-5" aria-label="Usage summary">
           <StatCard
             label="Total tokens"
             value={loadingSummary && !summary ? "…" : formatTokens(summary?.tokens.totalTokens ?? 0)}
@@ -475,6 +483,12 @@ export default function UsageView() {
             sub={agyTile.sub}
             subTone={agyTile.warn ? "warning" : "muted"}
           />
+          <StatCard
+            label="Codex plan"
+            value={codexTile.value}
+            sub={codexTile.sub}
+            subTone={codexTile.warn ? "warning" : "muted"}
+          />
         </section>
 
         <ActivityCharts charts={charts} loading={loadingSummary} />
@@ -486,7 +500,8 @@ export default function UsageView() {
 
           {quotas.length === 0 && !refreshingQuotas ? (
             <div className="rounded-lg border border-line bg-surface-card px-3.5 py-4 text-[12px] text-text-muted">
-              No account quota sources reported. Install or sign in to Claude Code or Antigravity to view live windows.
+              No account quota sources reported. Install or sign in to Claude Code, Antigravity or Codex to view live
+              windows.
             </div>
           ) : (
             <div className="grid grid-cols-1 gap-3 md:grid-cols-3">

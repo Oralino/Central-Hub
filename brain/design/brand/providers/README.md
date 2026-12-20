@@ -1,5 +1,5 @@
 # Providers
-Official logos of the providers Central Hub drives, used only to identify each integration. They are trademarks of their owners (Anthropic, Google, Ollama, OpenAI).
+Official logos of the providers Central drives, used only to identify each integration. They are trademarks of their owners (Anthropic, Google, Ollama, OpenAI).
 
 | File | Provider | Source |
 |---|---|---|

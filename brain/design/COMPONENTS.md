@@ -1,6 +1,6 @@
 # Components
 
-The catalogue of Central Hub's base components (v2 "Telemetry", T-021). **Build UI from these; do not invent new ones.** If a screen needs something missing, add it here first (spec, image, props) in the same PR, following [UI-RULES.md](UI-RULES.md).
+The catalogue of Central's base components (v2 "Telemetry", T-021). **Build UI from these; do not invent new ones.** If a screen needs something missing, add it here first (spec, image, props) in the same PR, following [UI-RULES.md](UI-RULES.md).
 
 - Look and class names: [brand/components.css](brand/components.css) (`ch-` classes). In React they live in `src/ui/` with the props below.
 - Props are the proposed API for `src/ui/`. `IconName` is a key of the hub icon set ([brand/icons/](brand/icons/)); `Provider` and `Status` are defined under ProviderMark and StatusDot.
@@ -310,7 +310,7 @@ type StepMeterProps = { steps: ("done" | "current" | "todo")[] }
 
 An uppercase label with a hairline rule that opens each block of a screen.
 
-11px, weight 500, `.04em` tracking, `--text-tertiary`, followed by a 1px `--line` rule to the edge and optional meta text in `--text-muted`. Use it instead of boxed panels: Central Hub groups by rules and space, not by nested cards.
+11px, weight 500, `.04em` tracking, `--text-tertiary`, followed by a 1px `--line` rule to the edge and optional meta text in `--text-muted`. Use it instead of boxed panels: Central groups by rules and space, not by nested cards.
 
 **Collapsible (T-106):** pass `onToggle` and the title becomes a button with a 12px `chev-d` (open) or `chev-r` (collapsed) before it, `aria-expanded` and `aria-controls` (`controls` = the id of the body it hides). Hover lifts the title to `--text`; focus shows the focus ring. The caller owns the state and hides the body; the Extensions tab keeps it per section in localStorage. Without `onToggle` the header is plain text as before.
 
@@ -694,12 +694,23 @@ type ThoughtProps = { text: string; seconds?: number | null; live?: boolean }
 `src/ui/ReplyFold.tsx` (T-097, mockup option B approved 2026-12-14). One row per reply that folds everything on the way to the answer: every thought and every progress text except the last one (the answer stays outside, full size). Grouping is `src/chats/replyGroups.ts`; Thought's row is now used inside the fold's body, not on its own in the chat.
 
 - Closed row: check icon, "Worked for 3m 12s · Thought 11s · Ran 12 commands · 3 updates" (12px `text-tertiary`) and a `chev-r` that turns down when open. History replies show only what is known ("Thought 11s · 3 updates"). With nothing to open the row has no chevron.
-- Open body: after a `line-strong` rule, each thought (sparkle, "Thought for 7s", text in `text-muted`) and each progress text (13px `text-secondary`), in order.
-- Running: open, with a spinner and "Thinking…" or the current step, the newest thinking lines, the progress texts so far, and one "Allowed 12 commands" row (expandable) for approvals answered during the run. It closes when the run ends. Pending approval and question cards stay outside, full size.
+- Open body: after a `line-strong` rule, in order: each thought (sparkle, "Thought for 7s", text in `text-muted`), each progress text (13px `text-secondary`) and each step (T-116, mockup `mockups/steps-in-fold-compare.html`, owner 2026-12-15): a 12px `text-tertiary` row with the step's icon, a verb and what it worked on in 11px mono `text-secondary` ("Read `src/a.ts`", "Ran `npm test`"); the step running now has a spinner and the present tense ("Running `npm test`"). Saved replies keep their steps (Claude Code and Codex with the file or command; Antigravity with the tool name only).
+- Running: open, header "Steps so far", with the finished thoughts and progress texts so far, one "Answered 2 questions" row and one "Allowed 12 commands" row (both expandable) for what the owner answered during the run. The thought still being written is left out: the Working row shows it (T-116). Pending approval and question cards stay outside, full size.
+- Done (T-116, owner 2026-12-15): the chat's **newest** reply stays open, so what the agent did stays in view; older replies start closed. Any fold can be opened or closed by hand.
+- A short thought that ended with no summary shows only its "Thought for 3s" label.
+- Fold from the top and the bottom (T-119, mockup `mockups/fold-a-live.html`, owner 2026-12-15): while open, the header sticks to the top of the chat (`bg-bg`, a `line` rule under it), and a ghost "Collapse steps" button (`chev-u`) ends the body. Collapsing from the bottom scrolls so the closed header lands where the button was and focuses it.
+- Sections (T-119): each progress text or thought heads the steps after it, up to the next text (`src/chats/foldSections.ts`). Every section starts folded, the running one too: a `chev-r`, the text, and a count in 11px mono `text-muted` on the right ("2 commands · 1 file"), with a spinner while one of its steps runs. Open, its steps sit behind a `line` rule. Steps before the first text are listed as they are; a text with no steps after it has no chevron.
 
 ```ts
-type ReplyFoldProps = { title: string; items: FoldItem[]; running?: boolean; activity?: { icon: IconName; text: string } | null; extra?: ReactNode }
+type ReplyFoldProps = { title: string; items: FoldItem[]; running?: boolean; defaultOpen?: boolean; openRequest?: number; id?: string; extra?: ReactNode; onOpenChange?: (open: boolean) => void }
 ```
+
+#### Working row (T-056, T-116)
+`WorkingIndicator` in `src/components/ActivityTrail.tsx`, under the transcript while a reply runs (mockup `mockups/live-thinking-compare.html`, approved 2026-12-15). One line: spinner, what the agent is doing, elapsed time in mono, RAM on the right.
+- "Thinking…" (`text-secondary`) from the moment a thought starts, before any of its text: the summary of a Claude 5 thought lags by seconds or never comes. The newest two lines of the thought show under it, behind a `line-strong` rule, 13px `text-muted`; they are `aria-hidden`, so a screen reader hears "Thinking…" once.
+- "Working… · Running npm test" names a step only while it is the newest event; once text or thinking follows, the step has ended and is not named.
+- "Waiting for your answer" while a question or permission card in this chat waits.
+- A ghost "Jump to steps" button (`chev-u`, T-119) scrolls to the top of the newest reply's fold. It shows once the reply has taken 5 steps and only while that fold is open: folded, the fold's header sits right above this row. The chat follows the end only while the owner is at the bottom, and ignores scroll events until the jump's smooth scroll ends, so the view stays there.
 
 #### Changed-files bar (T-097, motion S3)
 Docked on the top edge of the message box (`ChangedFilesDock` in `src/artifacts/ChatArtifacts.tsx`): "N files edited +A −D" toggle (opens the file list; the files the agent edited in this chat, kept per chat in localStorage `hub.agentEdits` until git no longer shows them as changed; Review shows the whole folder's diff), a previews button or menu, Review, and a hide button. Hidden by default (a lip on the right of the box's top edge: "N files +A −D", a pulsing accent dot after new edits); the choice is kept per chat in localStorage `hub.changedBar`. The transcript gets bottom padding equal to the shown bar's height, so the bar never covers it. It slides behind the opaque box inside clip windows (`.hub-dock-clip` in `styles.css`), moving only by `transform`, with the `ease-exit` and `ease-spring` tokens; no motion with reduced motion. Nothing shows for a chat where the agent edited nothing and started nothing.

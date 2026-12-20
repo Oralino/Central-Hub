@@ -242,6 +242,10 @@ pub struct QuotaPool {
     pub weekly_remaining_pct: Option<f64>,
     pub five_hour_resets: Option<String>,
     pub weekly_resets: Option<String>,
+    /// What the long window is called when it is not a week: `Some("monthly")` for Codex's
+    /// free plan (one 30-day window). None means weekly. The `weekly_*` fields hold it either way.
+    #[serde(default)]
+    pub long_window: Option<String>,
 }
 
 /// Availability of quota information for a provider.

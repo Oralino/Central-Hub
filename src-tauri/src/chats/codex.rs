@@ -64,7 +64,7 @@ static CACHE: Mutex<Option<SummaryCache>> = Mutex::new(None);
 
 /// Every session file under `<sessions>/YYYY/MM/DD/`, newest folders first. Missing folders
 /// give an empty list.
-fn session_files(sessions: &Path) -> Vec<PathBuf> {
+pub(crate) fn session_files(sessions: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
     for year in sub_dirs(sessions) {
         for month in sub_dirs(&year) {
@@ -248,6 +248,78 @@ fn tool_name(v: &Value) -> Option<&str> {
         .filter(|n| !n.is_empty())
 }
 
+/// What a tool call worked on (T-116): from a function call's JSON `arguments`; a shell command
+/// given as a list is joined. Empty when the call doesn't say.
+fn tool_call_detail(p: &Value) -> String {
+    // Newer Codex runs commands through a script: `exec` with `tools.exec_command({cmd:'...'})`.
+    if let Some(script) = p["input"].as_str()
+        && let Some(cmd) = script_command(script)
+    {
+        return cmd;
+    }
+    let args: Value = p["arguments"]
+        .as_str()
+        .and_then(|a| serde_json::from_str(a).ok())
+        .unwrap_or(Value::Null);
+    if let Some(parts) = args["command"].as_array() {
+        // ["bash", "-lc", "npm test"]: the last part is the command itself.
+        return parts
+            .last()
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+    }
+    crate::providers::tool_detail(&args)
+}
+
+/// The command a Codex `exec` script runs (`cmd:'...'`, `cmd:"..."` or a backtick string), with
+/// its line breaks, or None.
+fn script_command(script: &str) -> Option<String> {
+    let at = script.find("cmd:")? + 4;
+    let rest = script[at..].trim_start();
+    let quote = rest
+        .chars()
+        .next()
+        .filter(|c| matches!(c, '\'' | '"' | '`'))?;
+    let body = &rest[1..];
+    // The end is the first quote of the same kind that isn't escaped.
+    let mut end = body.len();
+    let mut escaped = false;
+    for (i, c) in body.char_indices() {
+        match c {
+            '\\' if !escaped => escaped = true,
+            c if c == quote && !escaped => {
+                end = i;
+                break;
+            }
+            _ => escaped = false,
+        }
+    }
+    let cmd = crate::providers::clip(&js_unescape(&body[..end]));
+    (!cmd.is_empty()).then_some(cmd)
+}
+
+/// A JS string's text in one pass: `\n`, `\t`, `\r`, `\\`, and an escaped quote; other escapes
+/// keep their character. So a Windows path's `\\new` stays `\new`, not a line break.
+fn js_unescape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('n') => out.push('\n'),
+            Some('t') => out.push('\t'),
+            Some('r') => {}
+            Some(other) => out.push(other),
+            None => out.push('\\'),
+        }
+    }
+    out
+}
+
 /// A chat file as messages: the newest `TRANSCRIPT_KEEP` of them, whether older ones were
 /// left out, and the model the last turn ran on (from its `turn_context` line). Lines that
 /// aren't JSON are skipped. Called by `ChatsState::transcript`.
@@ -292,7 +364,7 @@ fn read_inner(
         } else if let Some(t) = message_text(&v, "AgentMessage") {
             Message::new(Role::Assistant, t.trim())
         } else if let Some(name) = tool_name(&v) {
-            Message::new(Role::Tool, name)
+            Message::tool(name, tool_call_detail(&v["payload"]))
         } else {
             continue;
         };
@@ -757,6 +829,45 @@ mod tests {
                 (Role::Tool, "exec"),
                 (Role::Assistant, "Done."),
             ]
+        );
+    }
+
+    #[test]
+    fn a_tool_call_keeps_what_it_worked_on() {
+        use serde_json::json;
+        let call =
+            |args: &str| json!({ "type": "function_call", "name": "shell", "arguments": args });
+        assert_eq!(
+            tool_call_detail(&call(r#"{"command":["bash","-lc","npm test"]}"#)),
+            "npm test"
+        );
+        assert_eq!(
+            tool_call_detail(&call(r#"{"path":"src/a.ts"}"#)),
+            "src/a.ts"
+        );
+        assert_eq!(
+            tool_call_detail(&json!({ "type": "custom_tool_call", "input": "..." })),
+            ""
+        );
+        // Newer Codex: a script; its whole command is kept, line breaks included.
+        let script = r"text((await tools.exec_command({cmd:'ping -n 4 127.0.0.1\nGet-Content README.md'})).output)";
+        assert_eq!(
+            tool_call_detail(
+                &json!({ "type": "custom_tool_call", "name": "exec", "input": script })
+            ),
+            "ping -n 4 127.0.0.1\nGet-Content README.md"
+        );
+        // A Windows path's backslashes aren't line breaks.
+        let path = r"text(await tools.exec_command({cmd:'cd C:\\new\\tests'}))";
+        assert_eq!(
+            tool_call_detail(&json!({ "type": "custom_tool_call", "name": "exec", "input": path })),
+            r"cd C:\new\tests"
+        );
+        // A backtick string, as Codex writes long scripts.
+        let tick = r"text(await tools.exec_command({cmd:`Get-Item a.md | Select-Object Name\nfunction F($x) { $x }`}))";
+        assert_eq!(
+            tool_call_detail(&json!({ "type": "custom_tool_call", "name": "exec", "input": tick })),
+            "Get-Item a.md | Select-Object Name\nfunction F($x) { $x }"
         );
     }
 }

@@ -8,7 +8,10 @@ import type { LiveItem } from "./liveRuns";
 import { formatElapsed, formatMb } from "../lib/format.ts";
 
 export type FoldStep =
-  { kind: "thought"; text: string; seconds: number | null; live: boolean } | { kind: "update"; text: string };
+  | { kind: "thought"; text: string; seconds: number | null; live: boolean }
+  | { kind: "update"; text: string }
+  /** A tool step (T-116): `running` while it is the newest thing in the running reply. */
+  | { kind: "step"; tool: string; detail: string; running: boolean };
 
 export interface Worked {
   seconds: number;
@@ -20,7 +23,12 @@ export interface Worked {
 export type ReplyNote = Extract<LiveItem, { kind: "refused" | "stopped" | "failed" | "notice" }>;
 
 export type Block =
-  | { kind: "user"; key: string; text: string }
+  | {
+      kind: "user";
+      key: string;
+      text: string;
+      /** Sent into a running reply, not read yet (T-110). */ steering?: boolean;
+    }
   | { kind: "switch"; key: string; message: Message }
   | {
       kind: "reply";
@@ -38,7 +46,7 @@ export type Block =
 type Piece =
   | { kind: "thought"; text: string; seconds: number | null; live: boolean }
   | { kind: "text"; text: string; modelLabel?: string; live: boolean }
-  | { kind: "tool" };
+  | { kind: "tool"; tool: string; detail: string };
 
 interface Turn {
   pieces: Piece[];
@@ -78,6 +86,8 @@ export function groupReplies(messages: readonly Message[], items: readonly LiveI
       cur().pieces.push({ kind: "thought", text: m.text, seconds: m.thoughtSeconds ?? null, live: false });
     } else if (m.role === "assistant") {
       cur().pieces.push({ kind: "text", text: m.text, modelLabel: m.modelLabel, live: false });
+    } else if (m.role === "tool") {
+      cur().pieces.push({ kind: "tool", tool: m.text, detail: m.detail ?? "" });
     }
   }
 
@@ -85,7 +95,7 @@ export function groupReplies(messages: readonly Message[], items: readonly LiveI
     switch (it.kind) {
       case "user":
         flush(false);
-        blocks.push({ kind: "user", key: `u${blocks.length}`, text: it.text });
+        blocks.push({ kind: "user", key: `u${blocks.length}`, text: it.text, steering: !!it.steer });
         break;
       case "text": {
         const t = cur();
@@ -106,7 +116,7 @@ export function groupReplies(messages: readonly Message[], items: readonly LiveI
         break;
       }
       case "tool":
-        cur().pieces.push({ kind: "tool" });
+        cur().pieces.push({ kind: "tool", tool: it.tool, detail: it.detail });
         break;
       case "worked":
         cur().worked = { seconds: it.seconds, summary: it.summary, peakMb: it.peakMb };
@@ -127,9 +137,8 @@ export function groupReplies(messages: readonly Message[], items: readonly LiveI
 
 function replyBlock(key: string, t: Turn, running: boolean): Block {
   const pieces = t.pieces;
-  // The last piece that is not a tool step decides whether a text is the answer: a text that a
-  // tool step or more thinking followed was a progress message, not the answer. History has no
-  // tool steps, so there the last text is always the answer.
+  // The last text is the answer once the reply is done; while it runs, a text that a tool step or
+  // more thinking followed was a progress message, not the answer.
   let answerAt = -1;
   for (let i = pieces.length - 1; i >= 0; i--) {
     if (pieces[i].kind === "text") {
@@ -143,6 +152,8 @@ function replyBlock(key: string, t: Turn, running: boolean): Block {
   let answer: Extract<Block, { kind: "reply" }>["answer"] = null;
   pieces.forEach((p, i) => {
     if (p.kind === "thought") steps.push({ kind: "thought", text: p.text, seconds: p.seconds, live: p.live });
+    else if (p.kind === "tool")
+      steps.push({ kind: "step", tool: p.tool, detail: p.detail, running: running && i === pieces.length - 1 });
     else if (p.kind === "text") {
       if (i === answerAt) answer = { text: p.text, modelLabel: p.modelLabel, live: p.live };
       else steps.push({ kind: "update", text: p.text });
@@ -170,6 +181,9 @@ export function foldTitle(b: Extract<Block, { kind: "reply" }>): string {
     parts.push(secs > 0 ? `Thought ${formatElapsed(secs)}` : "Thought");
   }
   if (b.worked?.summary) parts.push(b.worked.summary);
+  // A saved reply has no worked line: say how many steps it took (T-116).
+  const stepCount = b.steps.filter((s) => s.kind === "step").length;
+  if (!b.worked && stepCount) parts.push(`${stepCount} ${stepCount === 1 ? "step" : "steps"}`);
   const updates = b.steps.filter((s) => s.kind === "update").length;
   if (updates) parts.push(`${updates} ${updates === 1 ? "update" : "updates"}`);
   if (b.worked?.peakMb) parts.push(`peak ${formatMb(b.worked.peakMb)} RAM`);

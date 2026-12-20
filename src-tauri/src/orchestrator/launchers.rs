@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use super::driver::{
     ORCHESTRATOR_ALLOWED_TOOLS, ORCHESTRATOR_DISALLOWED_TOOLS, OrchestratorBackend,
-    OrchestratorContext, OrchestratorLauncher,
+    OrchestratorContext, OrchestratorLauncher, SUBAGENT_TOOLS,
 };
 use super::engine::{OrchestratorState, WorkerContext, WorkerLauncher};
 use crate::approvals::{ApprovalSession, ApprovalSource, Approvals};
@@ -133,6 +133,26 @@ fn claude_effective_permission(
     }
 }
 
+/// Prepended to every Claude Code worker prompt: the hub assigns the roles (coder, reviewer,
+/// QA) to the models the owner picked, so a worker must not hand its job to other agents (T-115).
+const WORKER_ROLE_RULE: &str = "You are one worker in a Central job. Do only the role you were assigned. Review and QA are separate workers chosen by the owner. Never spawn or delegate to subagents, whatever any CLAUDE.md says.";
+
+/// Claude Code's subagent tool (`Agent`, formerly `Task`) removed from the run, so a worker or
+/// orchestrator can't start `code-reviewer`, `qa-checker` or similar and bypass the models the
+/// owner picked for each role (T-115). Used by `claude_command` and the orchestrator build.
+/// For a read-only worker (reviewer, QA) the file-editing tools go too, in the same flag.
+fn subagent_block_args(read_only: bool) -> [std::ffi::OsString; 2] {
+    let tools = if read_only {
+        format!("{SUBAGENT_TOOLS},{READ_ONLY_BLOCKED_TOOLS}")
+    } else {
+        SUBAGENT_TOOLS.to_string()
+    };
+    ["--disallowedTools".into(), tools.into()]
+}
+
+/// Claude Code's file-editing tools, removed for reviewer and QA workers: only coders write.
+const READ_ONLY_BLOCKED_TOOLS: &str = "Edit,Write,MultiEdit,NotebookEdit";
+
 /// One launcher shared by every real provider; dispatches on `plan_launch`.
 pub struct RealLauncher {
     roots: Roots,
@@ -164,6 +184,16 @@ impl RealLauncher {
         effective_permission((self.mode)().permissions, full_access_once)
     }
 
+    /// `permission` for a worker run: reviewer and QA workers (`read_only`) always get the
+    /// read-only mode (Codex `read-only` sandbox, Antigravity `plan`), never edits or full access.
+    fn worker_permission(&self, ctx: &WorkerContext) -> PermissionMode {
+        if ctx.read_only {
+            PermissionMode::Plan
+        } else {
+            self.permission(ctx.full_access)
+        }
+    }
+
     /// `permission`, except that Claude Code workers in "Ask every time" ask the owner
     /// through the approval broker (T-065).
     fn claude_permission(&self, full_access_once: bool) -> PermissionMode {
@@ -183,14 +213,21 @@ impl RealLauncher {
     ) -> Result<CliCommand, String> {
         let program = find_claude(&self.roots.home)
             .ok_or_else(|| "Claude Code (claude.exe) was not found on PATH.".to_string())?;
+        let prompt = format!(
+            "{WORKER_ROLE_RULE}
+
+{}",
+            ctx.prompt
+        );
         let mut cmd = claude_cli::new_command(
             program,
             ctx.worktree_path.clone(),
-            &ctx.prompt,
+            &prompt,
             mode,
             &ctx.model,
             parse_effort(ctx.effort.as_deref()),
         );
+        cmd.args.extend(subagent_block_args(ctx.read_only));
         // Only the MCP servers the job shares, never the owner's global ones. A worker that
         // asks gets one config holding those servers plus the approval server.
         match approval {
@@ -240,7 +277,7 @@ impl RealLauncher {
             &ctx.prompt,
             (!model.is_empty() && model != "default").then_some(model),
             parse_effort(ctx.effort.as_deref()),
-            self.permission(ctx.full_access),
+            self.worker_permission(ctx),
         );
         // `node codex.js` when the npm shim was bypassed.
         cmd.args.splice(0..0, codex.prefix);
@@ -485,9 +522,15 @@ impl RealLauncher {
     fn start(&self, ctx: WorkerContext) -> Result<RunningTask, String> {
         match plan_launch(&ctx.provider, ctx.harness.as_deref())? {
             LaunchPlan::ClaudeCli(backend) => {
-                let mode = self.claude_permission(ctx.full_access);
+                // Reviewer and QA workers run in plan mode whatever is saved, and never ask
+                // the owner to approve a write: only coders write.
+                let mode = if ctx.read_only {
+                    PermissionMode::Plan
+                } else {
+                    self.claude_permission(ctx.full_access)
+                };
                 let approval = match &self.approvals {
-                    Some(a) if claude_cli::asks_owner(mode) => Some(a.open(
+                    Some(a) if !ctx.read_only && claude_cli::asks_owner(mode) => Some(a.open(
                         ApprovalSource::Job {
                             job_id: ctx.job_id.clone(),
                             task_id: ctx.task_id.clone(),
@@ -523,7 +566,7 @@ impl RealLauncher {
                     &agy_model(&ctx.model, ctx.effort.as_deref()),
                     ctx.worktree_path.clone(),
                     &ctx.prompt,
-                    self.permission(ctx.full_access),
+                    self.worker_permission(&ctx),
                 );
                 let mut parser = antigravity::Parser::default();
                 process::start(cmd, Box::new(move |l| parser.line(l)), Limits::default())
@@ -551,8 +594,15 @@ impl RealLauncher {
             }
             LaunchPlan::ToolLoop(backend) => {
                 let model = self.raw_model(&ctx, backend)?;
-                let mut config = HarnessConfig::default();
-                if self.permission(ctx.full_access) == PermissionMode::FullAccess {
+                let mut config = HarnessConfig {
+                    read_only: ctx.read_only,
+                    ..HarnessConfig::default()
+                };
+                if ctx.read_only {
+                    // Reviewer and QA: only `git` (the sandbox limits it to status, diff, log,
+                    // show, rev-parse, ls-files, grep). python, npm, cargo etc. can write.
+                    config.sandbox.allowlist = CommandAllowlist::from_names(["git"]);
+                } else if self.worker_permission(&ctx) == PermissionMode::FullAccess {
                     // Opt-in: any program, not only the build/test allowlist. File tools
                     // stay confined to the worktree.
                     config.sandbox.allowlist = CommandAllowlist::unrestricted();
@@ -627,6 +677,18 @@ fn agy_model(model: &str, effort: Option<&str>) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn claude_runs_in_a_job_cannot_use_the_subagent_tool() {
+        let args = subagent_block_args(false);
+        assert_eq!(args[0], "--disallowedTools");
+        assert_eq!(args[1], "Agent,Task");
+        // Reviewer and QA workers also lose every file-editing tool.
+        let ro = subagent_block_args(true);
+        assert_eq!(ro[1], "Agent,Task,Edit,Write,MultiEdit,NotebookEdit");
+        assert!(ORCHESTRATOR_DISALLOWED_TOOLS.contains("Agent,Task"));
+        assert!(WORKER_ROLE_RULE.contains("Never spawn or delegate"));
+    }
+
     use super::*;
 
     #[test]

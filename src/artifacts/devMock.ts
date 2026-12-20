@@ -318,12 +318,12 @@ const commits = [
   C("e1a9c33", ["5d02f7a"], "Claude Code · t-05", 6, "feat: retry failed jobs with exponential backoff", [
     "HEAD -> hub/task-t-05",
   ]),
-  C("b7f310d", ["9a6e4c1", "77c2e90"], "Central Hub", 12, "merge t-04 into hub/job-042", ["hub/job-042"]),
+  C("b7f310d", ["9a6e4c1", "77c2e90"], "Central", 12, "merge t-04 into hub/job-042", ["hub/job-042"]),
   C("77c2e90", ["9a6e4c1"], "Antigravity · t-04", 18, "feat: validate empty invoice payloads"),
   C("5d02f7a", ["9a6e4c1"], "Claude Code · t-05", 25, "test: cover queue push and pop"),
-  C("9a6e4c1", ["3be8f05", "41d77aa"], "Central Hub", 41, "merge t-03 into hub/job-042"),
+  C("9a6e4c1", ["3be8f05", "41d77aa"], "Central", 41, "merge t-03 into hub/job-042"),
   C("41d77aa", ["3be8f05"], "Ollama · t-03", 52, "refactor: split api handlers into their own module"),
-  C("3be8f05", ["8c41d2e"], "Central Hub", 70, "chore: start job 042", []),
+  C("3be8f05", ["8c41d2e"], "Central", 70, "chore: start job 042", []),
   C("8c41d2e", ["c90b1f2"], "Dana Ruiz", 180, "fix: log the job id on failure", ["main", "origin/main"]),
   C("c90b1f2", ["0f6a3d9"], "Dana Ruiz", 26 * 60, "feat: enqueue endpoint"),
   C("0f6a3d9", ["a4e7713"], "Sam Okafor", 50 * 60, "ci: run cargo test on push", ["tag: v0.3.0"]),
@@ -370,6 +370,7 @@ export const browserOpen = () => pause(undefined);
 export const browserBounds = () => pause(undefined);
 export const browserGo = () => pause(undefined);
 export const browserClose = () => pause(undefined);
+export const browserSetOwner = () => pause(undefined);
 export const onBrowserState = () => Promise.resolve(() => {});
 export const onBrowserOpen = () => Promise.resolve(() => {});
 export const browserDevDrain = () => pause([]);

@@ -417,7 +417,7 @@ function RuleBox({ request, scope }: { request: ApprovalRequest; scope: "chat" |
               {s.kind === "job"
                 ? `For ${s.role} in this job only; other workers in the job still ask.`
                 : "For this chat only."}{" "}
-              Kept until Central Hub closes.
+              Kept until Central closes.
             </span>
             {request.kind === "command" && (
               <span className="text-[11px] text-text-muted">

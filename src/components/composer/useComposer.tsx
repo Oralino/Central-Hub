@@ -590,5 +590,7 @@ export function useComposer(o: ComposerOptions) {
     interceptSend,
     outgoing,
     restoreAttachments,
+    /** Whether files are attached to the draft (a running reply can't take them, T-110). */
+    hasAttachments: attachments.length > 0,
   };
 }

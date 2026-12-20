@@ -73,10 +73,12 @@ test("a running reply: progress texts fold, the trailing text streams as the ans
   items.push({ kind: "text", text: "looking" }, { kind: "tool", tool: "Read", detail: "a.ts" });
   r = replies(groupReplies([], items, true))[0];
   assert.equal(r.answer, null);
+  // The step is listed in the fold, running while it is the newest thing (T-116).
   assert.deepEqual(
     r.steps.map((s) => s.kind),
-    ["thought", "update"],
+    ["thought", "update", "step"],
   );
+  assert.deepEqual(r.steps[2], { kind: "step", tool: "Read", detail: "a.ts", running: true });
 
   items.push({ kind: "text", text: "the answer so far" });
   r = replies(groupReplies([], items, true))[0];
@@ -132,4 +134,37 @@ test("stopped and failed lines stay visible", () => {
   const r = replies(groupReplies([], [{ kind: "user", text: "go" }, { kind: "stopped" }], false))[0];
   assert.equal(r.notes.length, 1);
   assert.equal(hasFold(r), false);
+});
+
+test("a thought that started before its text is live and empty, and keeps its time once it ends (T-116)", () => {
+  const live: LiveItem[] = [
+    { kind: "user", text: "go" },
+    { kind: "thinking", text: "", startedAt: 1_000, endedAt: null },
+  ];
+  const running = replies(groupReplies([], live, true))[0];
+  assert.deepEqual(running.steps, [{ kind: "thought", text: "", seconds: null, live: true }]);
+  assert.equal(running.answer, null);
+  const ended: LiveItem[] = [
+    { kind: "user", text: "go" },
+    { kind: "thinking", text: "", startedAt: 1_000, endedAt: 4_000 },
+    { kind: "tool", tool: "Read", detail: "a.ts" },
+  ];
+  const r = replies(groupReplies([], ended, true))[0];
+  assert.deepEqual(r.steps, [
+    { kind: "thought", text: "", seconds: 3, live: false },
+    { kind: "step", tool: "Read", detail: "a.ts", running: true },
+  ]);
+});
+
+test("history: tool steps stay in the fold with what they worked on, none of them running (T-116)", () => {
+  const tool = (text: string, detail?: string): Message => ({ role: "tool", text, detail });
+  const r = replies(
+    groupReplies([user("go"), asst("reading"), tool("Read", "src/a.ts"), tool("Bash"), asst("done")], [], false),
+  )[0];
+  assert.deepEqual(r.steps, [
+    { kind: "update", text: "reading" },
+    { kind: "step", tool: "Read", detail: "src/a.ts", running: false },
+    { kind: "step", tool: "Bash", detail: "", running: false },
+  ]);
+  assert.equal(r.answer?.text, "done");
 });

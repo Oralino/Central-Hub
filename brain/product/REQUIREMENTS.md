@@ -39,7 +39,7 @@ Raw-model workers (Ollama, Strata, and any API model) do coding work through a h
 - Antigravity: drive the app itself rather than swapping in the Gemini API.
 - OpenAI/Codex included as an optional provider.
 - Every UI design step gets a visual mockup shown to the owner first.
-- App name: Central Hub. Repo: https://github.com/Oralino/Central-Hub (public).
+- App name: Central. Repo: https://github.com/Oralino/Central-Hub (public).
 
 ## Owner decisions (2026-12-10)
 - **Cost and token limits:** no limit by default, the same as Claude Code and Antigravity, which only stop at the account's 5-hour and weekly quotas. The hub shows how much of each quota is left. The owner can set a limit in Settings if they want one (for Claude Code it maps to `--max-budget-usd`). The hub keeps its own guard that stops a run with no output for 30 minutes.

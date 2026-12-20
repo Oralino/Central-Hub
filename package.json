@@ -1,7 +1,7 @@
 {
   "name": "central-hub",
   "private": true,
-  "version": "0.1.3",
+  "version": "0.1.4",
   "license": "GPL-3.0-only",
   "type": "module",
   "scripts": {
@@ -74,5 +74,5 @@
     "typescript-eslint": "^8.75.0",
     "vite": "^8.0.16"
   },
-  "description": "Central Hub: an orchestrator agent that delegates work to other AI coding agents"
+  "description": "Central: an orchestrator agent that delegates work to other AI coding agents"
 }

@@ -137,7 +137,7 @@ pub(crate) fn dispatch(
             "id": id,
             "result": { "tools": [{
                 "name": APPROVAL_TOOL,
-                "description": "Asks the Central Hub owner to allow or deny one tool call.",
+                "description": "Asks the Central owner to allow or deny one tool call.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {

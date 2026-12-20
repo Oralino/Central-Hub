@@ -2,7 +2,7 @@ import { TOP_ROW } from "./composer/fitRow";
 import { formatResetTime } from "../lib/format";
 import type { ChatTool, LocalSourceId } from "../chats/api";
 import { poolForTarget } from "../chats/quotaHelper";
-import type { ProviderQuota } from "../usage/api";
+import { longWindowName, type ProviderQuota } from "../usage/api";
 import { Button, Menu, Meter, MenuItem, MenuSeparator, UsageDial } from "../ui";
 
 // The usage chip next to the model button (T-089, mockup option D): "5h 32% · wk 19%", the share of
@@ -18,7 +18,7 @@ const used = (remaining: number | null) => (remaining === null ? null : Math.min
 
 /**
  * The dial and its window for the model now picked (poolForTarget in chats/quotaHelper.ts): Claude Code's
- * plan, Antigravity's Gemini pool or its Claude / GPT pool. Local and API models have no plan, so the
+ * plan, Codex's plan, Antigravity's Gemini pool or its Claude / GPT pool. Local and API models have no plan, so the
  * chip is hidden. Reads the quotas the chat already fetches after each reply.
  */
 export function UsageDialButton({
@@ -40,7 +40,7 @@ export function UsageDialButton({
   if (!pool || (five === null && week === null)) return null;
   const words = [
     five !== null && `5-hour limit ${Math.round(five)}% used`,
-    week !== null && `weekly limit ${Math.round(week)}% used`,
+    week !== null && `${longWindowName(pool)} limit ${Math.round(week)}% used`,
   ]
     .filter(Boolean)
     .join(", ");
@@ -72,7 +72,7 @@ export function UsageDialButton({
               data-fit-hide={five !== null ? TOP_ROW.usageWeek : TOP_ROW.usageText}
             >
               {five !== null && <span className="text-text-muted">·</span>}
-              <Share label="wk" pct={week} />
+              <Share label={longWindowName(pool) === "monthly" ? "mo" : "wk"} pct={week} />
             </span>
           )}
         </Button>
@@ -80,7 +80,13 @@ export function UsageDialButton({
     >
       <p className="px-2 pt-1.5 pb-1 text-[12px] font-medium text-text">{poolName} usage</p>
       {five !== null && <Limit title="5-hour limit" usedPct={five} resets={pool.fiveHourResets} />}
-      {week !== null && <Limit title="Weekly limit" usedPct={week} resets={pool.weeklyResets} />}
+      {week !== null && (
+        <Limit
+          title={longWindowName(pool) === "monthly" ? "Monthly limit" : "Weekly limit"}
+          usedPct={week}
+          resets={pool.weeklyResets}
+        />
+      )}
       <MenuSeparator />
       <MenuItem icon="usage" onSelect={() => openView("usage")}>
         Open Usage page

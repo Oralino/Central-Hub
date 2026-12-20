@@ -20,7 +20,7 @@ import {
   textareaClass,
   useToast,
 } from "../ui";
-import { sendToAgent, type Artifact } from "../artifacts/store";
+import { JOBS_OWNER, sendToAgent, type Artifact } from "../artifacts/store";
 import type { CiCheck, Job } from "../jobs/api";
 import type { PrDraft, ReviewState, Sent } from "./api";
 import { reviewApi } from "./client";
@@ -300,6 +300,8 @@ function JobDiff({ job, visible }: { job: Job; visible: boolean }) {
   const artifact = useMemo<Artifact>(
     () => ({
       id: `jobdiff:${job.id}`,
+      key: `jobdiff:${job.id}`,
+      owner: JOBS_OWNER,
       spec: { kind: "diff", root: job.repoPath, base: job.jobBranch, jobId: job.id, label: "Job changes" },
       title: "Job changes",
       openedBy: "owner",

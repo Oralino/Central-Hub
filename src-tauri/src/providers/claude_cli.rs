@@ -111,6 +111,7 @@ fn read_default_tools(program: PathBuf) -> Option<Vec<String>> {
         idle: Duration::from_secs(30),
         grace: Duration::from_secs(1),
         raw_lines: false,
+        stderr_lines: false,
     };
     let task = super::process::start(cmd, parser, limits).ok()?;
     let (events, stop) = task.into_parts();
@@ -184,6 +185,24 @@ fenced code block whose language is `chart` holding one line of JSON, for exampl
 {\"type\":\"bar\",\"title\":\"Failures\",\"labels\":[\"Mon\",\"Tue\"],\"series\":[{\"name\":\"Failed\",\"values\":[3,5]}]} \
 (type is bar, line or pie).";
 
+/// Appended to every hub chat's system prompt (T-126). Models waiting on their own background
+/// work sometimes started Monitors that only sleep, many a minute, each a live row in the chat's
+/// Subagents list, and stopping them mid-turn is what used to leave a chat "Working". The CLI
+/// wakes the agent itself when a task ends, so no timer is needed. Part of the instructions.
+const WAIT_NUDGE: &str = "To wait for your own background command, subagent or test run, end \
+your turn: you are woken when it finishes. Or read its output once. Never start a Monitor or \
+background command that only sleeps (such as `sleep 300; echo done`), and never keep starting \
+new ones; a Monitor is for real events, such as a log line or a file change. When you brief a \
+subagent, tell it the same.";
+
+/// Seen with Haiku (T-127): after Stop interrupted an answer while a background task ran, the
+/// CLI's own next turn (woken by the task's end) carried out the stopped request anyway. The hub
+/// cannot add text to a turn the CLI starts itself, so the instructions say it. Part of them.
+const INTERRUPT_NUDGE: &str = "A user message reading \"[Request interrupted by user]\" means \
+the user stopped the request before it: treat that request as cancelled. In later turns, also \
+when a background task or subagent wakes you, do not carry it out or continue it unless the user \
+asks for it again; only deal with what woke you.";
+
 /// Fast mode for Claude Code runs (T-089): the owner's switch in the model menu, kept here so
 /// every run the hub starts reads it. Sent as the `fastMode` setting in the run's own
 /// `--settings` JSON; the CLI decides whether the model and account allow it.
@@ -210,19 +229,18 @@ pub fn apply_fast_mode(cmd: &mut CliCommand) {
     }
 }
 
-/// Adds `chat_tools_arg`, the task nudge, the file-path nudge and (when on) the next-message
-/// instruction to a hub chat's Claude Code
-/// command. Called by `chats::runs` for every chat session it starts or resumes; build-job
-/// workers keep Claude Code's default. Without the task tools (the tool probe failed) only
-/// the file-path nudge is added.
+/// Adds `chat_tools_arg`, the task nudge, the file-path nudge, the waiting and interrupt nudges,
+/// and (when on) the next-message instruction to a hub chat's Claude Code command. Called by
+/// `chats::runs` for every chat session it starts or resumes; build-job workers keep Claude Code's
+/// default. Without the task tools (the tool probe failed) the task nudge is left out.
 pub fn add_chat_tools(cmd: &mut CliCommand) {
     // The browser panel's tools (T-067); empty when its MCP server isn't running.
     cmd.args
         .extend(crate::browser::claude_args().into_iter().map(Into::into));
-    let mut prompt = FILES_NUDGE.to_string();
+    let mut prompt = format!("{FILES_NUDGE}\n\n{WAIT_NUDGE}\n\n{INTERRUPT_NUDGE}");
     if let Some(tools) = chat_tools_arg(&cmd.program) {
         cmd.args.extend(["--tools".into(), tools.into()]);
-        prompt = format!("{TASK_NUDGE}\n\n{FILES_NUDGE}");
+        prompt = format!("{TASK_NUDGE}\n\n{prompt}");
     }
     // The next-message suggestion (T-101), written inline by the chat's own model.
     if crate::chats::next_prompt::enabled() {
@@ -290,11 +308,29 @@ pub fn make_interactive(cmd: &mut CliCommand) {
         .position(|a| a == "--settings")
         .or_else(|| cmd.args.iter().position(|a| a == "--output-format"));
     if let Some(at) = before {
+        // The CLI echoes each user line back as it reads it, so a message sent while the
+        // reply runs (T-110) is known to have reached Claude.
+        cmd.args.insert(at, "--replay-user-messages".into());
         cmd.args.insert(at, "stream-json".into());
         cmd.args.insert(at, "--input-format".into());
         let prompt = String::from_utf8_lossy(&cmd.stdin).into_owned();
         cmd.stdin = interactive_input(&prompt);
     }
+}
+
+/// The line that sends the owner's message into a running reply (T-110), for
+/// `Control::send_line`. `priority: "next"` has Claude read it as soon as the running tool
+/// calls finish, in the same turn; if the turn ends first, it starts the next turn. `id` is a
+/// UUID; the CLI echoes it back (`--replay-user-messages`) when Claude reads the message.
+pub fn steer_line(id: &str, text: &str) -> String {
+    serde_json::json!({
+        "type": "user",
+        "uuid": id,
+        "priority": "next",
+        "parent_tool_use_id": null,
+        "message": { "role": "user", "content": text },
+    })
+    .to_string()
 }
 
 /// The line that stops one background task, for `Control::send_line` (T-055). The CLI answers
@@ -306,6 +342,24 @@ pub fn stop_request(task_id: &str) -> String {
         "request": { "subtype": "stop_task", "task_id": task_id },
     })
     .to_string()
+}
+
+/// The line that interrupts the CLI's running turn without ending its process (T-127), so Stop
+/// on an answer given while background tasks run spares those tasks. Sent by `cancel_chat_run`.
+pub fn interrupt_request() -> String {
+    serde_json::json!({
+        "type": "control_request",
+        "request_id": "hub-interrupt",
+        "request": { "subtype": "interrupt" },
+    })
+    .to_string()
+}
+
+/// Whether a `Failed` error is how the parser reports an interrupted turn: a `result` of
+/// subtype `error_during_execution` with no text (see `result`). Only that failure becomes a
+/// stop after a hub interrupt (T-127); any other one keeps its message.
+pub fn is_interrupted_result(error: &str) -> bool {
+    error == "Claude Code ended with error_during_execution"
 }
 
 /// Request id of the `get_context_usage` line the hub sends as a reply ends (T-074).
@@ -461,7 +515,8 @@ fn build(
     let mut args = vec!["-p"];
     args.extend_from_slice(extra);
     if interactive {
-        args.extend(["--input-format", "stream-json"]);
+        // `--replay-user-messages`: see `make_interactive` (T-110).
+        args.extend(["--input-format", "stream-json", "--replay-user-messages"]);
     }
     args.extend([
         // Current models stream their thinking with empty text unless summaries are asked
@@ -512,16 +567,22 @@ pub struct Parser {
     tasks: super::tasks::TaskBoard,
     /// The background tasks last reported (T-055), so an unchanged list isn't sent again.
     background: Vec<BackgroundTask>,
-    /// A resumed session told us a task from the earlier session never finished
-    /// (`task_notification` with reason `unfinished_at_resume`). The CLI answers that notice with
-    /// an empty `result` (no turns, no usage) before it starts the prompt's own turn, so that
-    /// one result is not the end of the reply (T-055).
+    /// A resumed session told us a task from the earlier session never finished (T-055). The CLI
+    /// answers that notice with an empty `result` (no turns, no usage) before it starts the
+    /// prompt's own turn, so that one result is not the end of the reply.
     skip_empty_result: bool,
+    /// The first `system/init` line arrived. A `task_notification` before it is the resume notice
+    /// (T-122): Claude Code 2.1.334 dropped its `reason: "unfinished_at_resume"` field.
+    init_seen: bool,
     /// Subagents spawned through the `Agent` tool, by tool-call id (T-087).
     subagents: std::collections::HashMap<String, Subagent>,
     /// Background subagents seen in a `background_tasks_changed` list; one that later leaves
     /// the list has finished (T-087).
     bg_listed: std::collections::HashSet<String>,
+    /// Task ids from `task_started`, by the tool-call id that started the task (T-126). A
+    /// subagent's task ends with a `task_notification` naming that call: the exact end signal,
+    /// where `bg_listed` has to match on the description.
+    task_ids: std::collections::HashMap<String, String>,
 }
 
 impl Parser {
@@ -549,6 +610,7 @@ impl Parser {
         }
         match v["type"].as_str() {
             Some("system") if v["subtype"] == "init" => {
+                self.init_seen = true;
                 self.session_cost = v["claude_code_version"]
                     .as_str()
                     .is_some_and(counts_session_cost);
@@ -574,14 +636,31 @@ impl Parser {
             Some("system") if v["subtype"] == "background_tasks_changed" => {
                 self.background_tasks(&v)
             }
+            // The resume notice: named by older CLIs, and the only notice that comes before
+            // `init` in newer ones, which no longer name it (T-122). A task ending later in the
+            // run is reported after `init` and must not hide that run's real end.
             Some("system")
-                if v["subtype"] == "task_notification" && v["reason"] == "unfinished_at_resume" =>
+                if v["subtype"] == "task_notification"
+                    && (v["reason"] == "unfinished_at_resume" || !self.init_seen) =>
             {
                 self.skip_empty_result = true;
                 Vec::new()
             }
-            Some("stream_event") => self.stream_event(&v["event"]),
+            Some("system") if v["subtype"] == "task_started" => self.task_started(&v),
+            Some("system") if v["subtype"] == "task_updated" => self.task_updated(&v),
+            Some("system") if v["subtype"] == "task_notification" => {
+                match v["tool_use_id"].as_str() {
+                    Some(call) => self.task_ended(call, v["status"].as_str().unwrap_or_default()),
+                    None => Vec::new(),
+                }
+            }
+            Some("stream_event") => {
+                // The turn has started: a resume notice's empty result can't come any more.
+                self.skip_empty_result = false;
+                self.stream_event(&v["event"])
+            }
             Some("assistant") => {
+                self.skip_empty_result = false;
                 let mut out = Vec::new();
                 let mut tasks_changed = false;
                 for b in v["message"]["content"]
@@ -609,6 +688,14 @@ impl Parser {
                 }
                 out
             }
+            // A user line echoed back as Claude reads it (`--replay-user-messages`): for a
+            // message sent while the reply runs (T-110), the hub clears its "Steering" tag.
+            // The prompt's own echo carries an id the hub never gave out; the chat ignores it.
+            Some("user") if v["isReplay"] == true => v["uuid"]
+                .as_str()
+                .map(|id| ProviderEvent::SteerRead { id: id.to_string() })
+                .into_iter()
+                .collect(),
             Some("user") => self.subagent_results(&v),
             Some("result") => {
                 // The empty result that answers a resume notice isn't the reply (T-055).
@@ -675,6 +762,57 @@ impl Parser {
         let mut out = self.background_subagents(&list);
         out.push(ProviderEvent::BackgroundTasks { tasks: list });
         out
+    }
+
+    /// `system/task_started`: remembers which task a tool call started, and a subagent started
+    /// in the background is a background one from now on (T-126).
+    fn task_started(&mut self, v: &Value) -> Vec<ProviderEvent> {
+        let (Some(task), Some(call)) = (v["task_id"].as_str(), v["tool_use_id"].as_str()) else {
+            return Vec::new();
+        };
+        self.task_ids.insert(call.to_string(), task.to_string());
+        if v["is_backgrounded"] == true {
+            return self.change_subagent(call, |s| s.background = true);
+        }
+        Vec::new()
+    }
+
+    /// `system/task_updated`: a patch to a started task. A subagent's call moved to the
+    /// background keeps it running past its tool result; a final status ends it (T-126).
+    fn task_updated(&mut self, v: &Value) -> Vec<ProviderEvent> {
+        let Some(task) = v["task_id"].as_str() else {
+            return Vec::new();
+        };
+        let Some(call) = self
+            .task_ids
+            .iter()
+            .find(|(_, t)| t.as_str() == task)
+            .map(|(c, _)| c.clone())
+        else {
+            return Vec::new();
+        };
+        let patch = &v["patch"];
+        let mut out = Vec::new();
+        if patch["is_backgrounded"] == true {
+            out.extend(self.change_subagent(&call, |s| s.background = true));
+        }
+        if let Some(status) = patch["status"].as_str() {
+            out.extend(self.task_ended(&call, status));
+        }
+        out
+    }
+
+    /// A task started by the tool call `call` ended with `status` (`task_notification`, or a
+    /// final status in `task_updated`). For a subagent this is its exact end: done when
+    /// completed, failed when it failed or was stopped. Other statuses change nothing (T-126).
+    fn task_ended(&mut self, call: &str, status: &str) -> Vec<ProviderEvent> {
+        let end = match status {
+            "completed" => "done",
+            "failed" | "killed" | "stopped" | "cancelled" | "error" => "failed",
+            _ => return Vec::new(),
+        };
+        self.bg_listed.remove(call);
+        self.change_subagent(call, |s| s.status = end.into())
     }
 
     /// Records a new subagent from an `Agent` tool call and reports it as "spawning" (T-087).
@@ -807,10 +945,17 @@ impl Parser {
             .collect();
         let mut out = Vec::new();
         for (id, description) in ids {
+            let task = self.task_ids.get(&id);
             let listed = list.iter().any(|t| {
-                t.kind == "local_agent"
-                    && shorten(t.description.lines().next().unwrap_or_default().trim(), 80)
-                        == description
+                // By its task id when `task_started` named it (T-126), else by description.
+                match task {
+                    Some(task) => t.id == *task,
+                    None => {
+                        t.kind == "local_agent"
+                            && shorten(t.description.lines().next().unwrap_or_default().trim(), 80)
+                                == description
+                    }
+                }
             });
             if listed {
                 out.extend(self.change_subagent(&id, |s| s.background = true));
@@ -849,6 +994,10 @@ impl Parser {
                     }],
                     _ => Vec::new(),
                 }
+            }
+            // Said at once: the thought's summary can lag by seconds or never come (T-116).
+            Some("content_block_start") if e["content_block"]["type"] == "thinking" => {
+                vec![ProviderEvent::ThinkingStarted]
             }
             // Readable only with `showThinkingSummaries` (see `build`); empty text otherwise.
             Some("content_block_delta") if e["delta"]["type"] == "thinking_delta" => {
@@ -1014,6 +1163,32 @@ fn result(v: &Value, session_cost: bool) -> Vec<ProviderEvent> {
 mod tests {
     use super::*;
 
+    /// T-126: every hub chat is told to wait for its tasks' end, not to start sleep timers,
+    /// whether or not the task tools could be read. The missing program makes the tool probe
+    /// fail, which marks the shared `DEFAULT_TOOLS` cache as failed for a minute; no other
+    /// test reads that cache.
+    #[test]
+    fn every_chat_prompt_says_how_to_wait() {
+        let mut cmd = CliCommand {
+            program: "missing-claude-for-test.exe".into(),
+            args: Vec::new(),
+            cwd: std::env::temp_dir(),
+            stdin: Vec::new(),
+            env_remove: Vec::new(),
+            env: Vec::new(),
+        };
+        add_chat_tools(&mut cmd);
+        let at = cmd
+            .args
+            .iter()
+            .position(|a| a == "--append-system-prompt")
+            .expect("a prompt is appended");
+        let prompt = cmd.args[at + 1].to_string_lossy();
+        assert!(prompt.contains(WAIT_NUDGE), "{prompt}");
+        assert!(prompt.contains(INTERRUPT_NUDGE));
+        assert!(prompt.contains(FILES_NUDGE));
+    }
+
     #[test]
     fn input_tokens_are_reported_as_each_call_starts() {
         let mut p = Parser::default();
@@ -1088,6 +1263,7 @@ not json at all
                     session_id: "s1".into()
                 },
                 ProviderEvent::Billing { api_key: true },
+                ProviderEvent::ThinkingStarted,
                 ProviderEvent::ThinkingDelta { text: "hmm".into() },
                 ProviderEvent::ToolUse {
                     tool: "Glob".into(),
@@ -1195,6 +1371,20 @@ not json at all
         assert!(matches!(events.last(), Some(ProviderEvent::Done { .. })));
     }
 
+    /// T-127: the parser's failure for an interrupted turn is the one the reader turns into a
+    /// stop, and an ordinary failure is not.
+    #[test]
+    fn an_interrupted_turn_is_recognised() {
+        let line =
+            r#"{"type":"result","subtype":"error_during_execution","is_error":true,"usage":{}}"#;
+        let Some(ProviderEvent::Failed { error }) = Parser::default().line(line).pop() else {
+            panic!("an interrupted turn fails");
+        };
+        assert!(is_interrupted_result(&error));
+        assert!(!is_interrupted_result("Claude Code reached its turn limit"));
+        assert!(!is_interrupted_result("API Error: 529 overloaded"));
+    }
+
     #[test]
     fn error_results_fail() {
         let line = r#"{"type":"result","subtype":"error_max_turns","is_error":true,"usage":{}}"#;
@@ -1295,6 +1485,55 @@ not json at all
             p.line(r#"{"type":"system","subtype":"background_tasks_changed","tasks":[]}"#),
         );
         assert_eq!((end[0].id.as_str(), end[0].status.as_str()), ("b", "done"));
+    }
+
+    /// T-126: shapes from a real Claude Code 2.1.341 run (2026-12-17), ids and text replaced.
+    /// The list's descriptions differ from the calls' on purpose: the end comes from
+    /// `task_notification`, matched by the call id, not from the description.
+    #[test]
+    fn background_subagents_end_on_their_task_notification() {
+        let mut p = Parser::default();
+        p.line(r#"{"type":"system","subtype":"init","model":"m","session_id":"s"}"#);
+        p.line(r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"tu1","name":"Agent","input":{"description":"probe one","run_in_background":true,"prompt":"x"}}]},"parent_tool_use_id":null}"#);
+        p.line(r#"{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"a1","task_type":"local_agent","description":"Probe the first thing"}]}"#);
+        p.line(r#"{"type":"system","subtype":"task_started","task_id":"a1","tool_use_id":"tu1","description":"probe one","is_backgrounded":true,"task_type":"local_agent"}"#);
+        p.line(r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"tu2","name":"Agent","input":{"description":"probe two","run_in_background":true,"prompt":"y"}}]},"parent_tool_use_id":null}"#);
+        p.line(r#"{"type":"system","subtype":"task_started","task_id":"a2","tool_use_id":"tu2","description":"probe two","is_backgrounded":true,"task_type":"local_agent"}"#);
+        p.line(r#"{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"a1","task_type":"local_agent","description":"Probe the first thing"},{"task_id":"a2","task_type":"local_agent","description":"Probe the second thing"}]}"#);
+        p.line(r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tu1","content":"Async agent launched"},{"type":"tool_result","tool_use_id":"tu2","content":"Async agent launched"}]},"parent_tool_use_id":null}"#);
+        // A shell task a subagent owns ends: its call id is no subagent's, so nothing changes.
+        assert!(subagents(p.line(r#"{"type":"system","subtype":"task_notification","task_id":"b9","owned_by_subagent":true,"tool_use_id":"inner","status":"completed"}"#)).is_empty());
+        let two = subagents(p.line(r#"{"type":"system","subtype":"task_notification","task_id":"a2","tool_use_id":"tu2","status":"completed","summary":"OK"}"#));
+        assert_eq!(
+            (two[0].id.as_str(), two[0].status.as_str()),
+            ("tu2", "done")
+        );
+        // Its later list change doesn't report it again.
+        assert!(subagents(p.line(r#"{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"a1","task_type":"local_agent","description":"Probe the first thing"}]}"#)).is_empty());
+        let one = subagents(p.line(r#"{"type":"system","subtype":"task_updated","task_id":"a1","patch":{"status":"failed","end_time":1}}"#));
+        assert_eq!(
+            (one[0].id.as_str(), one[0].status.as_str()),
+            ("tu1", "failed")
+        );
+        // A repeated end (the notification after the patch) changes nothing.
+        assert!(subagents(p.line(r#"{"type":"system","subtype":"task_notification","task_id":"a1","tool_use_id":"tu1","status":"completed"}"#)).is_empty());
+    }
+
+    /// T-126: a background subagent whose list entry never matched its description still ends
+    /// when its task leaves the list, matched by the task id `task_started` gave.
+    #[test]
+    fn a_background_subagent_leaving_the_list_ends_by_its_task_id() {
+        let mut p = Parser::default();
+        p.line(r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"tu1","name":"Agent","input":{"description":"short","run_in_background":true}}]},"parent_tool_use_id":null}"#);
+        p.line(r#"{"type":"system","subtype":"task_started","task_id":"a1","tool_use_id":"tu1","is_backgrounded":true,"task_type":"local_agent"}"#);
+        p.line(r#"{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"a1","task_type":"local_agent","description":"A much longer rewrite"}]}"#);
+        let gone = subagents(
+            p.line(r#"{"type":"system","subtype":"background_tasks_changed","tasks":[]}"#),
+        );
+        assert_eq!(
+            (gone[0].id.as_str(), gone[0].status.as_str()),
+            ("tu1", "done")
+        );
     }
 
     #[test]
@@ -1411,7 +1650,7 @@ not json at all
         let joined: Vec<_> = cmd.args.iter().map(|a| a.to_string_lossy()).collect();
         assert_eq!(
             joined.join(" "),
-            "-p --resume s1 --input-format stream-json --settings {\"showThinkingSummaries\":true} --output-format stream-json --verbose --include-partial-messages --permission-mode acceptEdits"
+            "-p --resume s1 --input-format stream-json --replay-user-messages --settings {\"showThinkingSummaries\":true} --output-format stream-json --verbose --include-partial-messages --permission-mode acceptEdits"
         );
         let text = String::from_utf8(cmd.stdin).unwrap();
         let lines: Vec<Value> = text
@@ -1435,7 +1674,7 @@ not json at all
         let joined: Vec<_> = new.args.iter().map(|a| a.to_string_lossy()).collect();
         assert_eq!(
             joined.join(" "),
-            "-p --model opus --effort high --input-format stream-json --settings {\"showThinkingSummaries\":true} --output-format stream-json --verbose --include-partial-messages --permission-mode plan"
+            "-p --model opus --effort high --input-format stream-json --replay-user-messages --settings {\"showThinkingSummaries\":true} --output-format stream-json --verbose --include-partial-messages --permission-mode plan"
         );
     }
 
@@ -1499,6 +1738,65 @@ not json at all
         );
     }
 
+    /// Shapes copied from a real resume on Claude Code 2.1.334 (2026-12-16, T-122): two killed
+    /// background tasks, each reported before `init` and without a `reason`, then one empty
+    /// result, then the prompt's turn.
+    const RESUME_RUN_2_1_334: &str = r#"{"type":"system","subtype":"task_notification","task_id":"bqk8ofjey","tool_use_id":"toolu_1","status":"stopped","output_file":"","summary":"Background shell command didn't finish before the previous session ended","session_id":"s1"}
+{"type":"system","subtype":"task_notification","task_id":"b4az850w7","tool_use_id":"toolu_2","status":"stopped","output_file":"","summary":"Background shell command didn't finish before the previous session ended","session_id":"s1"}
+{"type":"system","subtype":"init","model":"claude-haiku-5-5","session_id":"s1","tools":["Bash"]}
+{"type":"result","subtype":"success","is_error":false,"num_turns":0,"result":"","usage":{"input_tokens":0,"output_tokens":0},"permission_denials":[]}
+{"type":"system","subtype":"init","model":"claude-haiku-5-5","session_id":"s1","tools":["Bash"]}
+{"type":"user","isReplay":true,"uuid":"u-1","message":{"role":"user","content":"Reply with the single word hello."},"parent_tool_use_id":null}
+{"type":"assistant","message":{"content":[{"type":"text","text":"hello"}]},"parent_tool_use_id":null}
+{"type":"result","subtype":"success","is_error":false,"num_turns":1,"result":"hello","usage":{"input_tokens":3,"output_tokens":4},"permission_denials":[]}"#;
+
+    #[test]
+    fn a_resume_notice_without_a_reason_is_still_recognised() {
+        let events = parse_all(RESUME_RUN_2_1_334);
+        let dones: Vec<&ProviderEvent> = events
+            .iter()
+            .filter(|e| matches!(e, ProviderEvent::Done { .. }))
+            .collect();
+        assert_eq!(
+            dones,
+            vec![&ProviderEvent::Done {
+                response: "hello".into()
+            }],
+            "{events:?}"
+        );
+    }
+
+    #[test]
+    fn a_resume_notice_with_no_empty_result_does_not_hide_the_end() {
+        // If a CLI ever stops answering the notice with an empty result, the skip ends once the
+        // turn streams, so the turn's own end (here a zero-turn one) still ends the run.
+        let events = parse_all(
+            r#"{"type":"system","subtype":"task_notification","task_id":"b1","status":"stopped","summary":"x"}
+{"type":"system","subtype":"init","model":"m","session_id":"s1","tools":[]}
+{"type":"assistant","message":{"content":[{"type":"text","text":"ok"}]},"parent_tool_use_id":null}
+{"type":"result","subtype":"success","is_error":false,"num_turns":0,"result":"","usage":{},"permission_denials":[]}"#,
+        );
+        assert!(
+            matches!(events.last(), Some(ProviderEvent::Done { .. })),
+            "{events:?}"
+        );
+    }
+
+    #[test]
+    fn a_task_ending_after_init_does_not_hide_a_zero_turn_end() {
+        // A background task that ends during the run is reported after `init`: it is not the
+        // resume notice, so a later zero-turn result (a local slash command) still ends the run.
+        let events = parse_all(
+            r#"{"type":"system","subtype":"init","model":"m","session_id":"s1","tools":[]}
+{"type":"system","subtype":"task_notification","task_id":"b1","status":"completed","summary":"done"}
+{"type":"result","subtype":"success","is_error":false,"num_turns":0,"result":"ok","usage":{},"permission_denials":[]}"#,
+        );
+        assert!(
+            matches!(events.last(), Some(ProviderEvent::Done { response }) if response == "ok"),
+            "{events:?}"
+        );
+    }
+
     #[test]
     fn a_zero_turn_result_still_ends_a_run_that_had_no_resume_notice() {
         // For example a local slash command: success, no turns, and nothing else is coming.
@@ -1521,6 +1819,51 @@ not json at all
     }
 
     /// Shapes recorded from the real CLI (2026-12-12): the `mcp_servers` of `system/init`.
+    #[test]
+    fn a_steer_line_and_its_echo() {
+        let line: Value = serde_json::from_str(&steer_line("u-1", "skip the tests")).unwrap();
+        assert_eq!(line["type"], "user");
+        assert_eq!(line["uuid"], "u-1");
+        assert_eq!(line["priority"], "next");
+        assert_eq!(line["message"]["content"], "skip the tests");
+        let mut p = Parser::default();
+        // Claude reads it: the CLI echoes the line back with the same uuid.
+        assert_eq!(
+            p.line(r#"{"type":"user","isReplay":true,"uuid":"u-1","message":{"role":"user","content":"skip the tests"}}"#),
+            vec![ProviderEvent::SteerRead { id: "u-1".into() }]
+        );
+        // A tool result is not an echo.
+        assert!(
+            !p.line(r#"{"type":"user","uuid":"u-2","message":{"content":[{"type":"tool_result","tool_use_id":"t9"}]},"parent_tool_use_id":null}"#)
+                .iter()
+                .any(|e| matches!(e, ProviderEvent::SteerRead { .. }))
+        );
+    }
+
+    #[test]
+    fn an_interactive_run_echoes_user_lines() {
+        let mut cmd = CliCommand {
+            program: "claude".into(),
+            args: vec!["-p".into(), "--output-format".into(), "stream-json".into()],
+            cwd: ".".into(),
+            stdin: b"hello".to_vec(),
+            env_remove: Vec::new(),
+            env: Vec::new(),
+        };
+        make_interactive(&mut cmd);
+        let args: Vec<String> = cmd
+            .args
+            .iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        let at = args.iter().position(|a| a == "--input-format").unwrap();
+        assert_eq!(args[at + 1], "stream-json");
+        assert!(
+            args.contains(&"--replay-user-messages".to_string()),
+            "{args:?}"
+        );
+    }
+
     const INIT_WITH_MCP: &str = r#"{"type":"system","subtype":"init","model":"claude-haiku-5-5","session_id":"s1","mcp_servers":[{"name":"files","status":"connected","source":"user"},{"name":"badone","status":"failed","source":"dynamic"},{"name":"mail","status":"needs-auth","source":"claudeai"},{"name":"slow","status":"pending","source":"user"}]}"#;
 
     #[test]
@@ -1697,10 +2040,17 @@ not json at all
             matches!(e, ProviderEvent::BackgroundTasks { tasks } if tasks.is_empty())
         }
 
+        /// The stream closes within 20 s. Events before that are fine: since Claude Code
+        /// 2.1.341 the CLI's own next turn starts with a new `init` (connectors, billing) (T-126).
         fn ends(task: &RunningTask) {
-            match task.events.recv_timeout(Duration::from_secs(20)) {
-                Err(RecvTimeoutError::Disconnected) => {}
-                other => panic!("the run should have ended, got {other:?}"),
+            let deadline = Instant::now() + Duration::from_secs(20);
+            loop {
+                let left = deadline.saturating_duration_since(Instant::now());
+                match task.events.recv_timeout(left) {
+                    Err(RecvTimeoutError::Disconnected) => return,
+                    Err(RecvTimeoutError::Timeout) => panic!("the run should have ended"),
+                    Ok(_) => {}
+                }
             }
         }
 
@@ -1749,6 +2099,64 @@ not json at all
             ends(&task);
         }
 
+        /// T-127: after the reply, a message steered into the process while a background task
+        /// runs starts the CLI's next turn; Stop (an interrupt) ends only that turn, as a
+        /// `Cancelled`, and the process, its input and the task survive for the next message.
+        #[test]
+        #[ignore = "calls the real Claude Code (about $0.02)"]
+        fn real_cli_steer_and_interrupt_after_the_reply_spare_the_task() {
+            let cmd = capped(new_command_interactive(
+                program(),
+                work_dir("steer-workers"),
+                "Use the Bash tool with run_in_background set to true to run exactly: sleep 120\nThen reply with the single word started. Do not wait for the command.",
+                PermissionMode::FullAccess,
+                "haiku",
+                None,
+            ));
+            let task = process::start_interactive(
+                cmd,
+                Box::new({
+                    let mut p = Parser::default();
+                    move |l| p.line(l)
+                }),
+                Limits::default(),
+            )
+            .unwrap();
+            let control = task.control().unwrap();
+            until(&task, 90, "a background task", has_tasks);
+            until(&task, 90, "the reply", |e| {
+                matches!(e, ProviderEvent::Done { .. })
+            });
+            let long = steer_line(
+                "11111111-1111-4111-8111-111111111111",
+                "Write a 400-word story about a lighthouse. Do not use tools.",
+            );
+            control.send_line(&long).unwrap();
+            until(&task, 60, "the steered turn to start", |e| {
+                matches!(e, ProviderEvent::TextDelta { .. })
+            });
+            control.interrupt().unwrap();
+            until(&task, 30, "the turn to stop", |e| {
+                assert!(
+                    !matches!(e, ProviderEvent::Failed { .. }),
+                    "an interrupt is a stop"
+                );
+                matches!(e, ProviderEvent::Cancelled)
+            });
+            std::thread::sleep(Duration::from_secs(2));
+            assert!(control.is_open(), "the task's process must keep its input");
+            assert!(control.tasks_active(), "the task must still run");
+            let short = steer_line(
+                "22222222-2222-4222-8222-222222222222",
+                "Reply with the single word here.",
+            );
+            control.send_line(&short).unwrap();
+            until(&task, 60, "the next answer", |e| {
+                matches!(e, ProviderEvent::Done { .. })
+            });
+            control.kill();
+        }
+
         #[test]
         #[ignore = "calls the real Claude Code (about $0.02)"]
         fn real_cli_shows_a_background_subagent() {
@@ -1780,6 +2188,54 @@ not json at all
             until(&task, 60, "the task list to clear", no_tasks);
             // A stopped subagent may let the model write one more turn; the run still ends.
             control.close_stdin();
+            ends(&task);
+        }
+
+        /// T-126: a background subagent waits on its own background command and ends its turn.
+        /// When that command ends, the CLI sends an empty task list and lists the subagent again
+        /// at once; the run must stay up, so the subagent answers and the CLI's own next turn
+        /// reports it, and only then does the run end by itself.
+        #[test]
+        #[ignore = "calls the real Claude Code (about $0.02)"]
+        fn real_cli_a_subagent_waiting_on_its_own_command_is_not_cut_off() {
+            let cmd = capped(new_command_interactive(
+                program(),
+                work_dir("agent-waits"),
+                "Use the Agent tool with run_in_background set to true and model haiku to launch one subagent with this exact prompt: 'Use the Bash tool with run_in_background set to true to run: sleep 25 && echo finished. Then end your turn immediately without waiting. When you are notified it finished, reply with the single word PINEAPPLE.' After launching it, reply only 'launched' and end your turn.",
+                PermissionMode::FullAccess,
+                "haiku",
+                None,
+            ));
+            let task = process::start_interactive(
+                cmd,
+                Box::new({
+                    let mut p = Parser::default();
+                    move |l| p.line(l)
+                }),
+                Limits::default(),
+            )
+            .unwrap();
+            until(&task, 90, "the reply", |e| {
+                matches!(e, ProviderEvent::Done { .. })
+            });
+            let kinds = |e: &ProviderEvent| match e {
+                ProviderEvent::BackgroundTasks { tasks } => {
+                    tasks.iter().map(|t| t.kind.clone()).collect::<Vec<_>>()
+                }
+                _ => vec!["-".into()],
+            };
+            // The subagent ends its turn: only its own command is listed.
+            until(&task, 90, "the subagent waiting on its command", |e| {
+                kinds(e) == ["local_bash"]
+            });
+            // About 25 s later the command ends: an empty list, then the subagent again, at once.
+            // The bug closed the input on that empty list, so the CLI exited here.
+            until(&task, 90, "the subagent listed again", |e| {
+                kinds(e) == ["local_agent"]
+            });
+            until(&task, 120, "the CLI's own answer after the subagent", |e| {
+                matches!(e, ProviderEvent::Done { .. })
+            });
             ends(&task);
         }
 

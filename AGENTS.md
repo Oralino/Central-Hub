@@ -1,6 +1,6 @@
 # Agent instructions
 
-Central Hub's project rules live in [CLAUDE.md](CLAUDE.md); they apply to every coding agent working in this repository (Claude Code, Antigravity, Codex, Ollama-backed workers and others). Read it first.
+Central's project rules live in [CLAUDE.md](CLAUDE.md); they apply to every coding agent working in this repository (Claude Code, Antigravity, Codex, Ollama-backed workers and others). Read it first.
 
 ## Writing UI
 Before changing anything under `src/` that renders UI, read [brain/design/UI-RULES.md](brain/design/UI-RULES.md). In short:

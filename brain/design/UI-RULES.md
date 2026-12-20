@@ -1,6 +1,6 @@
 # UI rules for agents and contributors
 
-Read this before writing or changing any UI in Central Hub. It is the short, enforceable version of the design system; the full reasoning is in [DESIGN.md](DESIGN.md) and [brand/BRAND.md](brand/BRAND.md). These rules apply to every agent (Claude Code, Antigravity, Codex, Ollama-backed workers) and to people.
+Read this before writing or changing any UI in Central. It is the short, enforceable version of the design system; the full reasoning is in [DESIGN.md](DESIGN.md) and [brand/BRAND.md](brand/BRAND.md). These rules apply to every agent (Claude Code, Antigravity, Codex, Ollama-backed workers) and to people.
 
 ## Before you start
 1. Read [DESIGN.md](DESIGN.md) (layout, screens, tokens) and the entries you need in [COMPONENTS.md](COMPONENTS.md).

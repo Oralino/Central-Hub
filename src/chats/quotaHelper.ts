@@ -1,6 +1,6 @@
 // Helpers for mapping chat targets to provider quota pools and picking fallback models (T-046).
 import type { ChatTool, Effort, LocalSourceId, ModelCatalog, ModelFamily, SwitchTarget } from "./api";
-import type { ProviderQuota, QuotaPool } from "../usage/api";
+import { longWindowName, type ProviderQuota, type QuotaPool } from "../usage/api";
 
 const QUOTA_ERROR_RE = /usage limit|rate.?limit|too many requests|\b429\b|resource_exhausted|quota|5-hour limit/i;
 
@@ -28,7 +28,7 @@ function pickPoolWindow(poolName: string, pool: QuotaPool | undefined): TargetQu
   const wk = pool.weeklyRemainingPct;
   if (h5 !== null && wk !== null) {
     if (wk < h5) {
-      return { poolName, windowLabel: "weekly limit", remainingPct: wk, resetsAt: pool.weeklyResets };
+      return { poolName, windowLabel: `${longWindowName(pool)} limit`, remainingPct: wk, resetsAt: pool.weeklyResets };
     }
     return { poolName, windowLabel: "5-hour limit", remainingPct: h5, resetsAt: pool.fiveHourResets };
   }
@@ -36,7 +36,7 @@ function pickPoolWindow(poolName: string, pool: QuotaPool | undefined): TargetQu
     return { poolName, windowLabel: "5-hour limit", remainingPct: h5, resetsAt: pool.fiveHourResets };
   }
   if (wk !== null) {
-    return { poolName, windowLabel: "weekly limit", remainingPct: wk, resetsAt: pool.weeklyResets };
+    return { poolName, windowLabel: `${longWindowName(pool)} limit`, remainingPct: wk, resetsAt: pool.weeklyResets };
   }
   return null;
 }
@@ -49,7 +49,7 @@ function isClaudeOrGptModel(modelId: string): boolean {
 /**
  * The plan pool a chat target runs on, with its display name; null for local/API models (source set)
  * and for tools with no plan quota. Used by quotaForTarget and by the chat box's usage chip, so the
- * chip follows the model picked (Claude Code, Antigravity Gemini, Antigravity Claude / GPT).
+ * chip follows the model picked (Claude Code, Codex plan, Antigravity Gemini, Antigravity Claude / GPT).
  */
 export function poolForTarget(
   quotas: ProviderQuota[],
@@ -64,6 +64,11 @@ export function poolForTarget(
     );
     const pool = prov?.pools.find((p) => p.name === "Claude" || p.name === "Claude Code") ?? prov?.pools[0];
     return pool ? { poolName: "Claude", pool } : null;
+  }
+  if (tool === "codex") {
+    const prov = quotas.find((q) => q.status === "available" && q.provider === "codex");
+    const pool = prov?.pools.find((p) => p.name === "Codex") ?? prov?.pools[0];
+    return pool ? { poolName: "Codex", pool } : null;
   }
   if (tool === "antigravity") {
     const prov = quotas.find((q) => q.status === "available" && q.provider === "antigravity");
@@ -119,6 +124,19 @@ export function pickBestFallback(
         remainingPct: q.remainingPct,
         target: { tool: "claudeCode", model: model.id, effort: defaultEffort(model), source: null, engine: null },
         label: model.label,
+      });
+    }
+  }
+
+  if (!catalog.codexError && catalog.codex.length > 0 && currentPool !== "Codex") {
+    const model = catalog.codex[0];
+    const q = quotaForTarget(quotas, "codex", model.id, null);
+    if (q && q.remainingPct > 0) {
+      candidates.push({
+        poolName: q.poolName,
+        remainingPct: q.remainingPct,
+        target: { tool: "codex", model: model.id, effort: defaultEffort(model), source: null, engine: null },
+        label: `${model.label} · Codex`,
       });
     }
   }

@@ -1,4 +1,4 @@
-"""Central Hub's helper for starting Strata models (T-038). The hub writes this file next to its
+"""Central's helper for starting Strata models (T-038). The hub writes this file next to its
 data and runs it with Strata's own Python, so Strata's current code applies its own rules; the
 hub copies none of them. It installs, downloads and starts nothing. Usage:
 
