@@ -8,6 +8,7 @@ export function Segmented<T extends string>({
   onChange,
   size = "md",
   fill = false,
+  optionSuffix,
   ...rest
 }: {
   options: { value: T; label: string; marker?: { icon: IconName; label: string } }[];
@@ -16,6 +17,9 @@ export function Segmented<T extends string>({
   size?: "md" | "sm";
   /** Stretch to the width of the container, the options sharing it equally (the model menu's tabs). */
   fill?: boolean;
+  /** Read after each option's label by screen readers (e.g. the row's model), so options in a list of
+   * groups have distinct names. */
+  optionSuffix?: string;
   "aria-label": string;
 }) {
   return (
@@ -39,6 +43,7 @@ export function Segmented<T extends string>({
             }`}
           >
             {o.label}
+            {optionSuffix && <span className="sr-only"> for {optionSuffix}</span>}
             {o.marker && (
               <>
                 <Icon name={o.marker.icon} size={12} className="shrink-0 text-warning" />

@@ -1,0 +1,211 @@
+//! Which models a chat may start as subagents (T-130), and with what access. Built from the
+//! same lists the new-chat picker uses (`chats::runs`), so a model the owner can't chat with
+//! can't be a subagent either. Read by `list_subagent_models` (Settings) and by the hub agents
+//! tools (`hub_list_models`, `hub_start_subagent`).
+
+use serde::Serialize;
+
+use crate::chats::runs::{self, CLAUDE_MODELS, ChatRuns, Engine, LocalSource};
+use crate::extensions::roots::Roots;
+use crate::providers::Effort;
+use crate::providers::antigravity::ModelFamily;
+use crate::store::model::{SubagentAccess, SubagentSettings};
+
+/// One model in Settings › Subagents. Mirrors `SubagentModel` in `src/chats/api.ts`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SubagentModel {
+    /// `claude:<alias>`, `agy:<family>`, `codex:<model>`, `local:<source>:<model>`,
+    /// `api:anthropic:<model>` or `api:openai:<model>`.
+    pub key: String,
+    pub label: String,
+    pub provider: String,
+    pub group: String,
+    pub pays_from: String,
+    pub paid: bool,
+    pub default_access: SubagentAccess,
+    /// Why it can't run as a subagent yet; such a model is always treated as off.
+    pub unavailable: Option<String>,
+}
+
+/// Every model this PC can run, in Settings order (Claude Code, Antigravity, Codex, Local,
+/// Paid API). Lists that fail to load (a CLI not installed) are left out.
+pub fn catalog(roots: &Roots, chat_runs: &ChatRuns) -> Vec<SubagentModel> {
+    let mut out = Vec::new();
+    if runs::find_claude(&roots.home).is_some() {
+        out.extend(claude_models());
+    }
+    if let Ok(families) = runs::agy_models(roots, chat_runs) {
+        out.extend(families.iter().map(|f| SubagentModel {
+            key: format!("agy:{}", f.id),
+            label: f.label.clone(),
+            provider: "antigravity".into(),
+            group: "Antigravity".into(),
+            pays_from: "Antigravity quota".into(),
+            paid: false,
+            default_access: SubagentAccess::Write,
+            unavailable: None,
+        }));
+    }
+    if let Ok(families) = runs::codex_models(chat_runs, false) {
+        out.extend(families.iter().map(|f| SubagentModel {
+            key: format!("codex:{}", f.id),
+            label: f.label.clone(),
+            provider: "codex".into(),
+            group: "Codex".into(),
+            pays_from: "Codex sign-in".into(),
+            paid: false,
+            default_access: SubagentAccess::Write,
+            unavailable: None,
+        }));
+    }
+    let sources = runs::current_local_sources(roots);
+    let (local, paid): (Vec<_>, Vec<_>) = sources
+        .iter()
+        .partition(|s| !matches!(s.id.as_str(), "anthropic" | "openai"));
+    for s in local.into_iter().chain(paid) {
+        out.extend(source_models(s));
+    }
+    out
+}
+
+/// Claude Code's aliases, without `opusplan` (an alias that changes model with the mode).
+fn claude_models() -> Vec<SubagentModel> {
+    CLAUDE_MODELS
+        .iter()
+        .filter(|(id, _)| *id != "opusplan")
+        .map(|(id, label)| SubagentModel {
+            key: format!("claude:{id}"),
+            label: (*label).into(),
+            provider: "claude".into(),
+            group: "Claude Code".into(),
+            pays_from: "Claude plan".into(),
+            paid: false,
+            default_access: SubagentAccess::Write,
+            unavailable: None,
+        })
+        .collect()
+}
+
+/// One Local · API source's models. Subagents need tools, so they run on the Claude Code
+/// engine; a source that can't (OpenAI API) is listed with the reason.
+fn source_models(s: &LocalSource) -> Vec<SubagentModel> {
+    let paid = matches!(s.id.as_str(), "anthropic" | "openai");
+    let unavailable = (!s.engines.contains(&Engine::ClaudeCode)).then(|| {
+        if s.id == "openai" {
+            "OpenAI API models can't use tools in the hub yet, so they can't work as subagents."
+                .to_string()
+        } else {
+            s.tools_note
+                .clone()
+                .unwrap_or_else(|| "This source can't run Claude Code's tools.".into())
+        }
+    });
+    s.models
+        .iter()
+        .map(|m| SubagentModel {
+            key: if paid {
+                format!("api:{}:{}", s.id, m.id)
+            } else {
+                format!("local:{}:{}", s.id, m.id)
+            },
+            label: m.label.clone(),
+            provider: s.id.clone(),
+            group: if paid { "Paid API" } else { "Local" }.into(),
+            pays_from: s.hint.clone(),
+            paid,
+            default_access: if paid {
+                SubagentAccess::Off
+            } else {
+                SubagentAccess::Write
+            },
+            unavailable: unavailable.clone(),
+        })
+        .collect()
+}
+
+/// The access the owner gave `model`: their choice, else its default; always off when it
+/// can't run.
+pub fn access_for(settings: &SubagentSettings, model: &SubagentModel) -> SubagentAccess {
+    if model.unavailable.is_some() {
+        return SubagentAccess::Off;
+    }
+    settings
+        .models
+        .get(&model.key)
+        .copied()
+        .unwrap_or(model.default_access)
+}
+
+/// The thinking level a subagent runs an Antigravity family at: medium when offered, else the
+/// lowest, none when the family has no levels.
+pub fn agy_effort(family: &ModelFamily) -> Option<Effort> {
+    if family.efforts.is_empty() {
+        None
+    } else if family.efforts.contains(&Effort::Medium) {
+        Some(Effort::Medium)
+    } else {
+        family.efforts.first().copied()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn source(id: &str, engines: Vec<Engine>) -> LocalSource {
+        LocalSource {
+            id: id.into(),
+            label: id.into(),
+            hint: "hint".into(),
+            models: vec![ModelFamily {
+                id: "m1".into(),
+                label: "Model 1".into(),
+                efforts: vec![],
+            }],
+            note: None,
+            engines,
+            tools_note: None,
+            model_details: Default::default(),
+        }
+    }
+
+    #[test]
+    fn local_models_default_to_write_and_paid_apis_to_off() {
+        let local = source_models(&source("ollama", vec![Engine::ClaudeCode, Engine::Plain]));
+        assert_eq!(local[0].key, "local:ollama:m1");
+        assert_eq!(local[0].default_access, SubagentAccess::Write);
+        assert!(!local[0].paid);
+        let api = source_models(&source(
+            "anthropic",
+            vec![Engine::ClaudeCode, Engine::Plain],
+        ));
+        assert_eq!(api[0].key, "api:anthropic:m1");
+        assert_eq!(api[0].default_access, SubagentAccess::Off);
+        assert_eq!(api[0].group, "Paid API");
+    }
+
+    #[test]
+    fn a_model_without_tools_is_always_off() {
+        let openai = source_models(&source("openai", vec![Engine::Plain]));
+        assert!(openai[0].unavailable.is_some());
+        let mut settings = SubagentSettings::default();
+        settings
+            .models
+            .insert(openai[0].key.clone(), SubagentAccess::Write);
+        assert_eq!(access_for(&settings, &openai[0]), SubagentAccess::Off);
+    }
+
+    #[test]
+    fn the_owners_choice_wins_over_the_default() {
+        let claude = claude_models();
+        assert!(claude.iter().all(|m| m.key != "claude:opusplan"));
+        let opus = claude.iter().find(|m| m.key == "claude:opus").unwrap();
+        let mut settings = SubagentSettings::default();
+        assert_eq!(access_for(&settings, opus), SubagentAccess::Write);
+        settings
+            .models
+            .insert("claude:opus".into(), SubagentAccess::Off);
+        assert_eq!(access_for(&settings, opus), SubagentAccess::Off);
+    }
+}

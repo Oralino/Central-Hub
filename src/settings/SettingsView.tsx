@@ -16,7 +16,7 @@ import type {
   ThemePreference,
   WorkerPermissions,
 } from "./api";
-import { DEFAULT_TEXT, errorText } from "./api";
+import { DEFAULT_SUBAGENTS, DEFAULT_TEXT, errorText } from "./api";
 import { api } from "./client";
 import {
   Button,
@@ -50,8 +50,10 @@ import { WorktreeFolderCard } from "./WorktreeFolderCard";
 import { GithubAccountsCard } from "./GithubAccountsCard";
 import { RoutingRules } from "./RoutingRules";
 import { ToolsSection } from "./ToolsSection";
+import { SubagentsSettings } from "./SubagentsSettings";
 
-export type SettingsSection = "general" | "appearance" | "workers" | "limits" | "switching" | "providers" | "tools";
+export type SettingsSection =
+  "general" | "appearance" | "workers" | "limits" | "switching" | "subagents" | "providers" | "tools";
 
 const SECTIONS: { id: SettingsSection; label: string; icon: IconName }[] = [
   { id: "general", label: "General", icon: "settings" },
@@ -59,6 +61,7 @@ const SECTIONS: { id: SettingsSection; label: string; icon: IconName }[] = [
   { id: "workers", label: "Build-job workers", icon: "tool" },
   { id: "limits", label: "Job limits", icon: "gauge" },
   { id: "switching", label: "Model switching", icon: "branch" },
+  { id: "subagents", label: "Subagents", icon: "robot" },
   { id: "providers", label: "Providers", icon: "plug" },
   { id: "tools", label: "Tools", icon: "download" },
 ];
@@ -387,6 +390,7 @@ export default function SettingsView({
     githubAccounts: {},
     routing: { rules: [], defaultAgent: null },
     defaultRosterId: null,
+    subagents: DEFAULT_SUBAGENTS,
   });
   // The newest settings (also while a save is running), the last saved ones, and a chain that
   // runs saves one at a time, so no edit is built from, or overwritten by, an older state.
@@ -1913,6 +1917,13 @@ export default function SettingsView({
                     ))}
                   </div>
                 </section>
+              )}
+
+              {section === "subagents" && (
+                <SubagentsSettings
+                  value={settings.subagents}
+                  onChange={(subagents) => void persistSettings({ ...latestRef.current, subagents })}
+                />
               )}
 
               {section === "tools" && <ToolsSection />}

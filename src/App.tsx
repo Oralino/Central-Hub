@@ -394,7 +394,7 @@ export default function App() {
     label: a.title,
     icon: a.spec.kind === "task" && a.spec.agent ? "robot" : KIND_ICON[a.spec.kind],
     title:
-      a.spec.kind === "task" || a.spec.kind === "agentlog"
+      a.spec.kind === "task" || a.spec.kind === "agentlog" || a.spec.kind === "subagent"
         ? a.spec.title
         : "path" in a.spec && a.spec.path
           ? a.spec.path

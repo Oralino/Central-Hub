@@ -245,7 +245,27 @@ export interface Subagent {
   activity: string;
   /** Left running after the main reply. */
   background: boolean;
+  /** Set on a subagent started through the hub's agents tools (T-130); absent on older events. */
+  hub?: HubSubagentInfo | null;
 }
+
+/** Who a hub subagent is and what it was asked (T-130). Mirrors `HubSubagentInfo` in src-tauri. */
+export interface HubSubagentInfo {
+  modelKey: string;
+  /** The model's name as shown, such as "Gemini 4 Carbon". */
+  model: string;
+  provider: SubagentProvider;
+  role: SubagentRole;
+  access: "read" | "write";
+  place: "chat" | "worktree";
+  tokens: number;
+  /** The prompt the main agent sent it. */
+  brief: string;
+}
+
+export type SubagentRole = "reviewer" | "qa" | "coder" | "writer";
+export type SubagentProvider =
+  "claude" | "antigravity" | "codex" | "ollama" | "strata" | "freellm" | "anthropic" | "openai";
 
 /** One MCP server (connector) of a Claude Code session (T-074). */
 export interface McpServerStatus {
@@ -362,6 +382,27 @@ export const setModelOptions = (fast: boolean, numCtx: number | null, keepAlive:
 /** After a reply on an Ollama model: sets how long it stays loaded. False when a run still uses it. */
 export const ollamaApplyKeepAlive = (model: string, keepAlive: string) =>
   invoke<boolean>("ollama_apply_keep_alive", { model, keepAlive });
+/** What `get_subagent_log` returns (T-130): the subagent's row and every event it produced so far. */
+export interface SubagentLog {
+  subagent: Subagent;
+  events: ProviderEvent[];
+  /** The event counter at the moment of the snapshot; `events` may be coalesced, so never compare lengths. */
+  seq: number;
+}
+
+/** Payload of the "subagent-event" Tauri event (T-130): an event inside one hub subagent. */
+export interface SubagentEvent {
+  subagentId: string;
+  /** Per-subagent counter: 1 for its first event, +1 for each after. */
+  seq: number;
+  event: ProviderEvent;
+}
+
+export const getSubagentLog = (subagentId: string) => invoke<SubagentLog>("get_subagent_log", { subagentId });
+export const cancelSubagent = (subagentId: string) => invoke<boolean>("cancel_subagent", { subagentId });
+export const onSubagentEvent = (handler: (e: SubagentEvent) => void) =>
+  listen<SubagentEvent>("subagent-event", (e) => handler(e.payload));
+
 /** Fires after the core rescanned chats because the hub created one. */
 export const onChatsChanged = (handler: () => void) => listen("chats-changed", () => handler());
 /** The system folder picker; null when the owner cancels. */

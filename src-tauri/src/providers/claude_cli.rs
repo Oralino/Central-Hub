@@ -822,6 +822,7 @@ impl Parser {
             .or_else(|| input["prompt"].as_str())
             .unwrap_or("Subagent");
         let sub = Subagent {
+            hub: None,
             id: id.to_string(),
             agent_type: input["subagent_type"]
                 .as_str()

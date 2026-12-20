@@ -877,12 +877,16 @@ fn cli_start(
     // Every Claude Code chat gets the approval server: in Accept edits it carries what the CLI
     // would ask about, in Full access only the agent's questions (cards).
     let approvals = all_approvals;
+    let subagents = app.state::<crate::subagents::Subagents>().inner().clone();
     move |run_id: &str| {
         let failed = |e: std::io::Error| format!("Couldn't start {}: {e}.", tool.label());
         // The browser tools' config sends this back with every call, so the hub knows which
         // chat's browser the agent means (T-125).
         cmd.env
             .push((crate::browser::mcp::RUN_ENV.into(), run_id.to_string()));
+        // Subagents on other models (T-130): the hub agents tools with this run's token, when
+        // Settings › Subagents is on. Ended in `launch_with_reservation` with the run.
+        let parser = subagents.arm_parent(tool, run_id, &mut cmd, parser);
         // A Claude Code chat runs with its input open, so a background task can be listed and
         // stopped on its own while the process outlives the reply (T-055). Everything else is
         // a one-shot run.
@@ -1170,6 +1174,8 @@ fn launch_with_reservation(
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .remove(&run_id);
+            app.state::<crate::subagents::Subagents>()
+                .parent_ended(&run_id);
             return Err(e);
         }
     };
@@ -1483,6 +1489,9 @@ fn launch_with_reservation(
         }
         free();
         app.state::<ChatRuns>().untrack_background(&forward_id);
+        // Its process tree is gone: the subagents it started stop too (T-130).
+        app.state::<crate::subagents::Subagents>()
+            .parent_ended(&forward_id);
         if let Some(event) = held_terminal {
             let active = created_id.as_deref().unwrap_or(&initial_chat_id);
             release(event, active);
@@ -1517,7 +1526,11 @@ fn maybe_enqueue_handoff(app: &AppHandle, tool: Tool, chat_id: &str) {
 /// The usage meter for one chat reply (T-035, T-073). `source` is the chat's Local · API
 /// source when it has one. Claude Code on the owner's sign-in or the saved Anthropic key lets
 /// Claude Code's own report settle who pays, so a key in Windows' environment is billed.
-fn chat_meter(tool: Tool, source: Option<&str>, model: String) -> crate::usage::RunMeter {
+pub(crate) fn chat_meter(
+    tool: Tool,
+    source: Option<&str>,
+    model: String,
+) -> crate::usage::RunMeter {
     use crate::usage::{BillingKind, RunMeter, pricing};
     match (tool, source) {
         (Tool::Hub, Some(src)) => RunMeter::new(src, model, pricing::billing_for(src), false),
@@ -1895,7 +1908,7 @@ pub fn agy_model_named(runs: &ChatRuns, raw: &str) -> (String, Option<Effort>, S
     (family.to_string(), effort, name)
 }
 
-fn agy_models(roots: &Roots, runs: &ChatRuns) -> Result<Vec<ModelFamily>, String> {
+pub(crate) fn agy_models(roots: &Roots, runs: &ChatRuns) -> Result<Vec<ModelFamily>, String> {
     if let Some(m) = runs
         .agy_models
         .lock()
@@ -1987,7 +2000,7 @@ pub fn list_models(chats: State<'_, ChatsState>, runs: State<'_, ChatRuns>) -> M
 
 /// The Local · API sources right now: short probes of the local servers (500 ms each) and
 /// whether API keys are saved; never a paid call. Used by `list_models` and `start_chat`.
-fn current_local_sources(roots: &Roots) -> Vec<LocalSource> {
+pub(crate) fn current_local_sources(roots: &Roots) -> Vec<LocalSource> {
     let statuses = crate::providers::provider_statuses_with(
         &WindowsCredentialStore,
         Some(roots),
@@ -2216,7 +2229,7 @@ pub fn plan_new_codex(
 /// minutes. A failure is kept for one minute for the picker (`for_picker`), which asks on every
 /// open while the listing can take its full 10 s timeout; starting a chat or a switch asks
 /// Codex again instead, so it isn't refused by an old error once Codex works.
-fn codex_models(runs: &ChatRuns, for_picker: bool) -> Result<Vec<ModelFamily>, String> {
+pub(crate) fn codex_models(runs: &ChatRuns, for_picker: bool) -> Result<Vec<ModelFamily>, String> {
     /// A Codex upgrade can add models; the list is read again after this long.
     const MAX_AGE: std::time::Duration = std::time::Duration::from_secs(600);
     /// How long a failed listing is reported before Codex is asked again.

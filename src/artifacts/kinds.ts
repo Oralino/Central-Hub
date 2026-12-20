@@ -13,6 +13,7 @@ export const KIND_ICON: Record<ArtifactKind, IconName> = {
   browser: "globe",
   task: "terminal",
   agentlog: "jobs",
+  subagent: "robot",
   data: "braces",
   sqlite: "database",
   sheet: "table",

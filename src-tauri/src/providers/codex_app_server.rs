@@ -824,6 +824,7 @@ impl Parser {
             description.trim()
         };
         let sub = Subagent {
+            hub: None,
             id: thread.to_string(),
             agent_type: model.filter(|m| !m.is_empty()).unwrap_or("subagent").into(),
             description: shorten(description, 80),

@@ -129,6 +129,23 @@ pub struct Subagent {
     pub activity: String,
     /// Left running after the main reply (Claude Code `run_in_background`).
     pub background: bool,
+    /// Set for a subagent the hub itself runs on another model (T-130); `None` for the CLIs' own.
+    pub hub: Option<Box<HubSubagentInfo>>,
+}
+
+/// What a hub-run subagent is (T-130): its model, role and access, where it works, its
+/// tokens so far and the brief it was given. Mirrors `HubSubagentInfo` in `api.ts`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HubSubagentInfo {
+    pub model_key: String,
+    pub model: String,
+    pub provider: String,
+    pub role: String,
+    pub access: String,
+    pub place: String,
+    pub tokens: u64,
+    pub brief: String,
 }
 
 /// Milliseconds since the Unix epoch, for `Subagent::started_ms`.

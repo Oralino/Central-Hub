@@ -534,6 +534,18 @@ function onEvent({ runId, event }: ChatEvent) {
   }
 }
 
+/** Runs a hub subagent's events through the same reducer as a chat reply, into a private live chat under
+ * `key` (T-130), so the subagent tab shows thinking, text and tool steps exactly as a chat does. Called by
+ * SubagentArtifact; it never sees a run id, so it touches no run bookkeeping. `dropLive` frees it. */
+export function feedLiveEvents(key: string, events: ProviderEvent[]) {
+  for (const ev of events) apply(key, ev);
+}
+
+/** Forgets a private live chat made by `feedLiveEvents` (T-130). */
+export function dropLive(key: string) {
+  if (chats.delete(key)) listeners.forEach((l) => l());
+}
+
 /** Starts a new chat (T-011) under a temporary key, returned so the view can follow it
  * until the tool reports the chat id; then `onNewChat` listeners get the real chat. */
 export function startNewChat(

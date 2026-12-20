@@ -1131,6 +1131,11 @@ pub fn build_index_with(
     warnings: Vec<String>,
     repo_of: impl Fn(&str) -> Option<String>,
 ) -> ChatIndex {
+    // Antigravity sessions the hub ran as subagents (T-130) belong to their parent chat.
+    let chats: Vec<ChatSummary> = chats
+        .into_iter()
+        .filter(|c| !crate::subagents::is_hidden_session(&c.id))
+        .collect();
     let mut folders: HashMap<String, (String, Vec<ChatSummary>)> = HashMap::new();
     let mut loose = Vec::new();
     for chat in chats {

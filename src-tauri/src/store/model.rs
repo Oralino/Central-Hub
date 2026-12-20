@@ -437,6 +437,9 @@ pub struct AppSettings {
     /// own model writes it inline (`chats::next_prompt`).
     #[serde(default)]
     pub prompt_suggestions: PromptSuggestions,
+    /// Subagents on other models (T-130): off until the owner turns it on.
+    #[serde(default)]
+    pub subagents: SubagentSettings,
     /// Which toasts to show while the window is not focused (T-090).
     #[serde(default)]
     pub notifications: NotificationSettings,
@@ -881,6 +884,7 @@ pub fn validate_roster(preset: &RosterPreset) -> Result<RosterPreset, String> {
 
 /// Validates application settings.
 pub fn validate_settings(settings: &AppSettings) -> Result<(), String> {
+    validate_subagents(&settings.subagents)?;
     if let Some(limit) = settings.cost_limit_usd
         && (!limit.is_finite() || limit <= 0.0)
     {
@@ -942,4 +946,61 @@ pub fn validate_settings(settings: &AppSettings) -> Result<(), String> {
     validate_text_settings(&settings.text)?;
     settings.routing.validate()?;
     validate_custom_themes(settings)
+}
+
+/// How far a model may be used as a subagent (T-130): not at all, for reviewer and QA work
+/// only, or also for coder and writer work.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SubagentAccess {
+    Off,
+    Read,
+    Write,
+}
+
+/// Settings › Subagents (T-130). `models` holds only the owner's choices by model key
+/// (`claude:opus`, `agy:<family>`, ...); a missing key takes the model's default, which
+/// `subagents::catalog` decides (paid APIs off, the rest read and write).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SubagentSettings {
+    pub enabled: bool,
+    /// Subagents running at once per chat; more wait their turn.
+    pub max_running: u8,
+    /// Tokens all of one chat's subagents may use together.
+    pub budget_tokens: u64,
+    pub models: std::collections::BTreeMap<String, SubagentAccess>,
+}
+
+impl Default for SubagentSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            max_running: 3,
+            budget_tokens: 400_000,
+            models: Default::default(),
+        }
+    }
+}
+
+/// Highest "running at once" the owner may pick (owner, 2026-12-20: default 3, a cap is fine).
+pub const MAX_SUBAGENTS_RUNNING: u8 = 8;
+
+fn validate_subagents(s: &SubagentSettings) -> Result<(), String> {
+    if !(1..=MAX_SUBAGENTS_RUNNING).contains(&s.max_running) {
+        return Err(format!(
+            "Subagents running at once must be between 1 and {MAX_SUBAGENTS_RUNNING}."
+        ));
+    }
+    if !(10_000..=5_000_000).contains(&s.budget_tokens) {
+        return Err("The subagent token budget must be between 10k and 5M tokens.".into());
+    }
+    if s.models.len() > 500
+        || s.models
+            .keys()
+            .any(|k| k.is_empty() || k.len() > 200 || k.chars().any(char::is_control))
+    {
+        return Err("The subagent model list has an entry the hub can't use.".into());
+    }
+    Ok(())
 }

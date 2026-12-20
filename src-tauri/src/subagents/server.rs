@@ -1,0 +1,196 @@
+//! The hub agents MCP server (T-130): one localhost Streamable HTTP endpoint for the whole app,
+//! started on first use. Each parent run's token (from `Subagents::open_parent`) says which chat
+//! calls; an unknown token is refused. Request parsing and limits are the hub tools'
+//! (`orchestrator::hub_mcp`), as for the approval server.
+
+use std::cell::RefCell;
+use std::net::{TcpListener, TcpStream};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::thread::{self, JoinHandle};
+
+use serde_json::{Value, json};
+
+use super::Subagents;
+use super::parent::TOOLS;
+use crate::orchestrator::hub_mcp::{bearer_token, json_rpc_error, serve_json_rpc};
+
+/// Connections served at once; each `hub_wait_subagent` holds one while it waits.
+const MAX_ACTIVE_CONNECTIONS: usize = 64;
+
+/// The running server; dropping it stops the accept loop.
+pub struct AgentsServer {
+    port: u16,
+    shutdown: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl AgentsServer {
+    /// Binds `127.0.0.1:<random port>` and serves `subs`' parents.
+    pub fn start(subs: Subagents) -> Result<Self, String> {
+        let fail = |e: std::io::Error| format!("Couldn't start the subagents server: {e}");
+        let listener = TcpListener::bind("127.0.0.1:0").map_err(fail)?;
+        let port = listener.local_addr().map_err(fail)?.port();
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&shutdown);
+        let thread = thread::Builder::new()
+            .name("hub-agents".into())
+            .spawn(move || accept_loop(listener, subs, flag))
+            .map_err(fail)?;
+        Ok(Self {
+            port,
+            shutdown,
+            thread: Some(thread),
+        })
+    }
+
+    pub fn port(&self) -> u16 {
+        self.port
+    }
+
+    pub fn is_running(&self) -> bool {
+        self.thread.as_ref().is_some_and(|t| !t.is_finished())
+    }
+}
+
+impl Drop for AgentsServer {
+    fn drop(&mut self) {
+        self.shutdown.store(true, Ordering::SeqCst);
+        let _ = TcpStream::connect(("127.0.0.1", self.port));
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
+fn accept_loop(listener: TcpListener, subs: Subagents, shutdown: Arc<AtomicBool>) {
+    let active = Arc::new(AtomicUsize::new(0));
+    for stream in listener.incoming() {
+        if shutdown.load(Ordering::SeqCst) {
+            break;
+        }
+        let Ok(stream) = stream else { continue };
+        if active.fetch_add(1, Ordering::SeqCst) >= MAX_ACTIVE_CONNECTIONS {
+            active.fetch_sub(1, Ordering::SeqCst);
+            continue;
+        }
+        let subs = subs.clone();
+        let active = Arc::clone(&active);
+        thread::spawn(move || {
+            struct Release(Arc<AtomicUsize>);
+            impl Drop for Release {
+                fn drop(&mut self) {
+                    self.0.fetch_sub(1, Ordering::SeqCst);
+                }
+            }
+            let _release = Release(active);
+            let token: RefCell<Option<String>> = RefCell::new(None);
+            serve_json_rpc(
+                stream,
+                &mut |header| {
+                    let found = bearer_token(header)
+                        .filter(|t| subs.is_parent(t))
+                        .map(str::to_string);
+                    let ok = found.is_some();
+                    *token.borrow_mut() = found;
+                    ok
+                },
+                &mut |id, method, params| {
+                    let token = token.borrow().clone().unwrap_or_default();
+                    dispatch(&subs, &token, id, method, params)
+                },
+            );
+        });
+    }
+}
+
+/// One JSON-RPC call from a parent run.
+pub(crate) fn dispatch(
+    subs: &Subagents,
+    token: &str,
+    id: Value,
+    method: &str,
+    params: Value,
+) -> Value {
+    match method {
+        "initialize" => json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "result": {
+                "protocolVersion": params["protocolVersion"].as_str().unwrap_or("2025-03-26"),
+                "capabilities": { "tools": {} },
+                "serverInfo": { "name": "central-hub-agents", "version": "0.1.0" },
+                "instructions": "Central's subagents: start other AI models (Claude, Gemini, GPT, local models) as subagents for review or QA work. Call hub_list_models first."
+            }
+        }),
+        "ping" => json!({ "jsonrpc": "2.0", "id": id, "result": {} }),
+        "tools/list" => {
+            json!({ "jsonrpc": "2.0", "id": id, "result": { "tools": tool_definitions() } })
+        }
+        "tools/call" => {
+            let name = params["name"].as_str().unwrap_or_default();
+            if !TOOLS.contains(&name) {
+                return json_rpc_error(id, -32602, "Invalid params: unknown tool");
+            }
+            let (text, is_error) = match subs.call(token, name, &params["arguments"]) {
+                Ok(t) => (t, false),
+                Err(e) => (e, true),
+            };
+            json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "result": { "content": [{ "type": "text", "text": text }], "isError": is_error }
+            })
+        }
+        // Notifications and anything else.
+        other => json_rpc_error(id, -32601, &format!("Method not found: {other}")),
+    }
+}
+
+/// The four tools, described for the agent that calls them.
+pub fn tool_definitions() -> Value {
+    json!([
+        {
+            "name": "hub_list_models",
+            "description": "Lists the AI models you may start as subagents through Central (Claude, Gemini, GPT, local models), each with its access, and this chat's limits. Call it before hub_start_subagent.",
+            "inputSchema": { "type": "object", "properties": {} },
+            "annotations": { "readOnlyHint": true }
+        },
+        {
+            "name": "hub_start_subagent",
+            "description": "Starts a subagent on another model in this chat's folder and returns its id at once; then call hub_wait_subagent. The subagent sees only `task`, so include everything it needs: the files, the question and the answer format you want. Roles: reviewer and qa are read only.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "model": { "type": "string", "description": "A key from hub_list_models, e.g. agy:gemini-4-carbon" },
+                    "role": { "type": "string", "enum": ["reviewer", "qa", "coder", "writer"] },
+                    "task": { "type": "string", "description": "The whole brief for the subagent." },
+                    "title": { "type": "string", "description": "A few words shown to the owner." }
+                },
+                "required": ["model", "role", "task"]
+            }
+        },
+        {
+            "name": "hub_wait_subagent",
+            "description": "Waits for a subagent you started. Returns its final answer once it finishes, or says it is still running with its latest step; call again to keep waiting.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": { "type": "string" },
+                    "timeout_seconds": { "type": "integer", "minimum": 1, "maximum": 300, "description": "Default 90." }
+                },
+                "required": ["id"]
+            },
+            "annotations": { "readOnlyHint": true }
+        },
+        {
+            "name": "hub_cancel_subagent",
+            "description": "Stops a subagent you started.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "id": { "type": "string" } },
+                "required": ["id"]
+            }
+        }
+    ])
+}

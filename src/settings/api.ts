@@ -121,7 +121,40 @@ export interface AppSettings {
   routing: RoutingConfig;
   /** Roster preset ("team") new jobs start from; null or a deleted id means the first preset. Set in the Roster tab. */
   defaultRosterId: string | null;
+  /** Subagents on any model (T-130): the master switch, limits and per-model access. */
+  subagents: SubagentSettings;
 }
+
+/** What a chat's main agent may do with a model it starts as a subagent (T-130). */
+export type SubagentAccess = "off" | "read" | "write";
+
+/** Settings > Subagents (T-130). `models` is keyed by `SubagentModel.key`; a missing key takes its `defaultAccess`. */
+export interface SubagentSettings {
+  enabled: boolean;
+  /** Running at once per chat, 1 to 8. */
+  maxRunning: number;
+  /** Token budget per chat, 10 000 to 5 000 000. */
+  budgetTokens: number;
+  models: Record<string, SubagentAccess>;
+}
+
+export const DEFAULT_SUBAGENTS: SubagentSettings = { enabled: false, maxRunning: 3, budgetTokens: 400_000, models: {} };
+
+/** One model a chat's agent could start as a subagent (T-130), from `list_subagent_models`. */
+export interface SubagentModel {
+  key: string;
+  label: string;
+  provider: "claude" | "antigravity" | "codex" | "ollama" | "strata" | "freellm" | "anthropic" | "openai";
+  group: "Claude Code" | "Antigravity" | "Codex" | "Local" | "Paid API";
+  /** Where its cost comes from, such as "plan quota" or "paid per token". */
+  paysFrom: string;
+  paid: boolean;
+  defaultAccess: SubagentAccess;
+  /** Why it is listed but can't run as a subagent yet; null when it can. */
+  unavailable: string | null;
+}
+
+export const listSubagentModels = () => invoke<SubagentModel[]>("list_subagent_models");
 
 /** Kind of work a task is; rules can match on it. Mirrors `TaskKind` in orchestrator/routing.rs. */
 export type TaskKind = "feature" | "bugfix" | "docs" | "test" | "refactor" | "chore";

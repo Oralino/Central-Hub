@@ -18,6 +18,7 @@ pub mod orchestrator;
 pub mod providers;
 pub mod ram;
 pub mod store;
+pub mod subagents;
 pub mod system;
 pub mod terminal;
 pub mod tools;
@@ -60,6 +61,8 @@ pub fn run() {
                 std::thread::spawn(move || providers::claude_cli::probe_default_tools(exe));
             }
             app.manage(chats::runs::ChatRuns::default());
+            subagents::load_hidden(&data_dir);
+            app.manage(subagents::Subagents::new(app.handle().clone(), &data_dir));
             app.manage(chats::workspace_info::WorkspaceBaselines::default());
             app.manage(extensions::ExtensionsState::new(
                 roots.clone(),
@@ -305,6 +308,9 @@ pub fn run() {
             chats::composer::save_chat_attachment,
             chats::composer::delete_chat_attachment,
             chats::runs::cancel_chat_run,
+            subagents::list_subagent_models,
+            subagents::get_subagent_log,
+            subagents::cancel_subagent,
             chats::runs::steer_chat_run,
             chats::branches::list_branches,
             chats::branches::switch_branch,

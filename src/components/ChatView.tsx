@@ -6,6 +6,7 @@ import { nextPromptOf, stripHubNote, stripNextPrompt } from "../chats/nextPrompt
 import { ApprovalCards, DecidedGroup, useDecided } from "../approvals/ApprovalCards";
 import { AnsweredGroup, QuestionCards, useAnsweredQuestions } from "./QuestionCards";
 import { ReadingLayer } from "./ReadingLayer";
+import { SubagentCards } from "./SubagentCards";
 import {
   chatKey,
   type ChatContextInfo,
@@ -1641,6 +1642,7 @@ ${d}`
               onNewestFoldOpen={setNewestFoldOpen}
               onAnswerQuestion={canAnswer ? stableAnswer : undefined}
             />
+            <SubagentCards chat={chat} />
             <QuestionCards chatId={chat.id} runStartedAt={live.run?.startedAt ?? null} foldAnswered />
             <ApprovalCards chatId={chat.id} runStartedAt={live.run?.startedAt ?? null} foldDecided />
             {live.run && (

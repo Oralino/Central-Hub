@@ -21,6 +21,7 @@ export type ArtifactKind =
   | "browser"
   | "task"
   | "agentlog"
+  | "subagent"
   | FileArtifactKind;
 
 export interface FileSpec {
@@ -48,6 +49,16 @@ export type ArtifactSpec =
   | { kind: "task"; root: string; taskId: string; chatId: string; title: string; agent: boolean }
   /** One build-job agent's live log (T-084), read only. `root` is the job's repository. */
   | { kind: "agentlog"; root: string; jobId: string; agentId: string; title: string }
+  /** One subagent's own conversation (T-130), read only. `chatKey` is the chat that started it; `hub` is false for
+   * Claude Code's own subagents, whose transcripts can't be opened here yet. */
+  | {
+      kind: "subagent";
+      root: string;
+      subagentId: string;
+      chatKey: string;
+      hub: boolean;
+      title: string;
+    }
   /** JSON/YAML tree, SQLite, spreadsheet, Mermaid (T-068); Markdown/Word, PDF, PowerPoint (T-069). */
   | FileSpec;
 
@@ -150,6 +161,8 @@ export function artifactId(spec: ArtifactSpec): string {
       return `task:${spec.chatId}:${spec.taskId}`;
     case "agentlog":
       return `agentlog:${spec.jobId}:${spec.agentId}`;
+    case "subagent":
+      return `subagent:${spec.subagentId}`;
     case "data":
     case "sqlite":
     case "sheet":
@@ -198,6 +211,7 @@ export function artifactTitle(spec: ArtifactSpec): string {
       return baseName(spec.path).replace(/\.canvas\.json$/i, "");
     case "task":
     case "agentlog":
+    case "subagent":
       return spec.title;
   }
 }
@@ -367,7 +381,13 @@ export function notifyFilesChanged(root: string, paths: string[] | null, source:
     // Terminals and the browser don't reload: the page has its own hot reload.
     // A canvas is left out of the per-file check on purpose: its screens are other files, so
     // it reloads on any change under its folder.
-    if (a.spec.kind === "terminal" || a.spec.kind === "browser" || a.spec.kind === "task" || a.spec.kind === "agentlog")
+    if (
+      a.spec.kind === "terminal" ||
+      a.spec.kind === "browser" ||
+      a.spec.kind === "task" ||
+      a.spec.kind === "agentlog" ||
+      a.spec.kind === "subagent"
+    )
       return a;
     if (
       ["code", "file", "data", "sqlite", "sheet", "diagram", "document", "pdf", "slides", "image", "tokens"].includes(

@@ -1,0 +1,455 @@
+//! Subagents registry tests (T-130): the owner's limits, queueing, the budget, stopping, and
+//! what goes back to the parent, with a scripted launcher in place of the real CLIs.
+
+use std::sync::mpsc::{Sender, channel};
+
+use super::*;
+use crate::usage::{BillingKind, RunMeter};
+
+static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+type Senders = Arc<Mutex<HashMap<String, Sender<ProviderEvent>>>>;
+
+struct Harness {
+    subs: Subagents,
+    /// Live runs by model key + count, so a test can feed each one.
+    runs: Senders,
+    emitted: Arc<Mutex<Vec<(String, Value)>>>,
+    settings: Arc<Mutex<SubagentSettings>>,
+    _dir: tempfile::TempDir,
+}
+
+fn model(key: &str) -> SubagentModel {
+    SubagentModel {
+        key: key.into(),
+        label: format!("Label {key}"),
+        provider: "p".into(),
+        group: "g".into(),
+        pays_from: "plan".into(),
+        paid: key.starts_with("api:"),
+        default_access: if key.starts_with("api:") {
+            SubagentAccess::Off
+        } else {
+            SubagentAccess::Write
+        },
+        unavailable: None,
+    }
+}
+
+fn harness() -> Harness {
+    let dir = tempfile::tempdir().unwrap();
+    let runs: Senders = Default::default();
+    let emitted: Arc<Mutex<Vec<(String, Value)>>> = Default::default();
+    let settings = Arc::new(Mutex::new(SubagentSettings {
+        enabled: true,
+        ..Default::default()
+    }));
+    let (r, e, s) = (runs.clone(), emitted.clone(), settings.clone());
+    let subs = Subagents::with(
+        dir.path().to_path_buf(),
+        Box::new(move || s.lock().unwrap().clone()),
+        Box::new(|| {
+            [
+                "claude:sonnet",
+                "agy:gemini",
+                "local:ollama:a",
+                "local:ollama:b",
+                "api:anthropic:x",
+            ]
+            .into_iter()
+            .map(model)
+            .collect()
+        }),
+        Box::new(move |m, _cwd, prompt| {
+            assert!(prompt.contains("read only"));
+            let (tx, rx) = channel();
+            let mut map = r.lock().unwrap();
+            let name = format!(
+                "{}#{}",
+                m.key,
+                NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+            );
+            // The map holds the only sender, so the stream closes when the test or a cancel
+            // takes it out, as a real run's does when its process tree ends.
+            map.insert(name.clone(), tx);
+            let r2 = r.clone();
+            Ok(Launched {
+                task: RunningTask::new(
+                    rx,
+                    Box::new(move || {
+                        if let Some(tx) = r2.lock().unwrap().remove(&name) {
+                            let _ = tx.send(ProviderEvent::Cancelled);
+                        }
+                    }),
+                ),
+                meter: RunMeter::new("p", "m", BillingKind::Plan, false),
+                hold: None,
+            })
+        }),
+        Box::new(move |name, payload| e.lock().unwrap().push((name.into(), payload))),
+        Box::new(|_, _| {}),
+    );
+    Harness {
+        subs,
+        runs,
+        emitted,
+        settings,
+        _dir: dir,
+    }
+}
+
+impl Harness {
+    fn parent(&self, run: &str, token: &str) {
+        self.subs.open_parent(run, token, PathBuf::from("C:/repo"));
+    }
+
+    fn start(&self, token: &str, model: &str) -> Result<String, String> {
+        self.subs.call(
+            token,
+            "hub_start_subagent",
+            &json!({ "model": model, "role": "reviewer", "task": "Review src/a.ts" }),
+        )
+    }
+
+    fn id_of(text: &str) -> String {
+        text.split_whitespace()
+            .find(|w| w.starts_with("hub-"))
+            .unwrap()
+            .to_string()
+    }
+
+    /// Sends events to the live run whose name starts with `prefix`, then closes it.
+    fn finish(&self, prefix: &str, events: Vec<ProviderEvent>) {
+        let tx = {
+            let mut map = self.runs.lock().unwrap();
+            let name = map.keys().find(|k| k.starts_with(prefix)).cloned().unwrap();
+            map.remove(&name).unwrap()
+        };
+        for e in events {
+            tx.send(e).unwrap();
+        }
+    }
+
+    fn live(&self) -> usize {
+        self.runs.lock().unwrap().len()
+    }
+
+    fn wait(&self, token: &str, id: &str, secs: u64) -> String {
+        self.subs
+            .call(
+                token,
+                "hub_wait_subagent",
+                &json!({ "id": id, "timeout_seconds": secs }),
+            )
+            .unwrap()
+    }
+}
+
+fn done(text: &str) -> Vec<ProviderEvent> {
+    vec![
+        ProviderEvent::Started {
+            model: "m".into(),
+            session_id: "s".into(),
+        },
+        ProviderEvent::ToolUse {
+            tool: "Read".into(),
+            detail: "src/a.ts".into(),
+        },
+        ProviderEvent::TextDelta {
+            text: "Found ".into(),
+        },
+        ProviderEvent::TextDelta {
+            text: "two bugs".into(),
+        },
+        ProviderEvent::Done {
+            response: text.into(),
+        },
+    ]
+}
+
+#[test]
+fn a_reviewer_runs_and_its_answer_goes_back_to_the_parent() {
+    let h = harness();
+    h.parent("run-1", "t1");
+    let id = Harness::id_of(&h.start("t1", "agy:gemini").unwrap());
+    assert!(valid_sub_id(&id));
+    h.finish("agy:gemini", done("Found two bugs: a.ts:3 and a.ts:9"));
+    let answer = h.wait("t1", &id, 5);
+    assert!(answer.contains("finished"), "{answer}");
+    assert!(answer.contains("a.ts:3 and a.ts:9"));
+    // The parent's chat got the row, ending as done with the model and role.
+    let rows: Vec<Value> = h
+        .emitted
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(n, p)| n == "chat-event" && p["runId"] == "run-1")
+        .map(|(_, p)| p["event"].clone())
+        .collect();
+    let last = rows.last().unwrap();
+    assert_eq!(last["kind"], "subagent");
+    assert_eq!(last["status"], "done");
+    assert_eq!(last["hub"]["role"], "reviewer");
+    assert_eq!(last["hub"]["access"], "read");
+    assert_eq!(last["activity"], "Read src/a.ts");
+    // The tab's log: merged text, seq counts every event, and it was saved.
+    let log = h.subs.log(&id).unwrap();
+    // 5 events plus 4 row updates (start, Started, ToolUse, end) on the subagent's own stream.
+    assert_eq!(log.seq, 9);
+    assert!(log.events.iter().any(|e| e["text"] == "Found two bugs"));
+    // Saved off the lock, on its own thread.
+    let saved = h._dir.path().join(format!("{id}.json"));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !saved.exists() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(saved.exists());
+}
+
+#[test]
+fn an_answer_is_kept_when_the_budget_runs_out_after_it() {
+    let h = harness();
+    h.settings.lock().unwrap().budget_tokens = 10_000;
+    h.parent("run-1", "t1");
+    let id = Harness::id_of(&h.start("t1", "agy:gemini").unwrap());
+    let mut events = done("the answer");
+    events.push(ProviderEvent::Usage(crate::providers::Usage {
+        input_tokens: 20_000,
+        ..Default::default()
+    }));
+    h.finish("agy:gemini", events);
+    let out = h.wait("t1", &id, 5);
+    assert!(
+        out.contains("finished") && out.contains("the answer"),
+        "{out}"
+    );
+}
+
+#[test]
+fn the_owners_settings_decide_what_may_start() {
+    let h = harness();
+    h.parent("run-1", "t1");
+    h.settings
+        .lock()
+        .unwrap()
+        .models
+        .insert("claude:sonnet".into(), SubagentAccess::Off);
+    let list = h.subs.call("t1", "hub_list_models", &json!({})).unwrap();
+    assert!(list.contains("agy:gemini"));
+    assert!(!list.contains("claude:sonnet"), "an Off model is hidden");
+    assert!(!list.contains("api:anthropic:x"), "paid APIs start off");
+    assert!(
+        h.start("t1", "claude:sonnet")
+            .unwrap_err()
+            .contains("hasn't allowed")
+    );
+    assert!(
+        h.start("t1", "api:anthropic:x")
+            .unwrap_err()
+            .contains("hasn't allowed")
+    );
+    assert!(
+        h.start("t1", "nope")
+            .unwrap_err()
+            .contains("hub_list_models")
+    );
+    let writer = h.subs.call(
+        "t1",
+        "hub_start_subagent",
+        &json!({ "model": "agy:gemini", "role": "coder", "task": "x" }),
+    );
+    assert!(writer.unwrap_err().contains("aren't available yet"));
+    h.settings.lock().unwrap().enabled = false;
+    assert!(
+        h.start("t1", "agy:gemini")
+            .unwrap_err()
+            .contains("turned off")
+    );
+    assert_eq!(h.live(), 0);
+}
+
+#[test]
+fn more_than_the_limit_wait_their_turn() {
+    let h = harness();
+    h.settings.lock().unwrap().max_running = 1;
+    h.parent("run-1", "t1");
+    let a = Harness::id_of(&h.start("t1", "agy:gemini").unwrap());
+    let second = h.start("t1", "claude:sonnet").unwrap();
+    assert!(
+        second.contains("is queued") && second.contains("1 of this chat"),
+        "{second}"
+    );
+    let b = Harness::id_of(&second);
+    assert_eq!(h.live(), 1);
+    assert!(h.wait("t1", &b, 1).contains("waiting for a free slot"));
+    h.finish("agy:gemini", done("ok"));
+    h.wait("t1", &a, 5);
+    // The queued one starts once the first has ended.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while h.live() == 0 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(h.live(), 1);
+    h.finish("claude:sonnet", done("ok 2"));
+    assert!(h.wait("t1", &b, 5).contains("ok 2"));
+}
+
+#[test]
+fn only_one_gpu_model_runs_at_a_time_across_chats() {
+    let h = harness();
+    h.parent("run-1", "t1");
+    h.parent("run-2", "t2");
+    h.start("t1", "local:ollama:a").unwrap();
+    assert!(h.start("t2", "local:ollama:b").unwrap().contains("GPU"));
+    h.start("t2", "agy:gemini").unwrap();
+    assert_eq!(h.live(), 2, "a cloud model isn't held back by the GPU one");
+}
+
+#[test]
+fn the_token_budget_stops_running_subagents_and_refuses_new_ones() {
+    let h = harness();
+    h.settings.lock().unwrap().budget_tokens = 10_000;
+    h.parent("run-1", "t1");
+    let id = Harness::id_of(&h.start("t1", "agy:gemini").unwrap());
+    h.finish(
+        "agy:gemini",
+        vec![ProviderEvent::Usage(crate::providers::Usage {
+            input_tokens: 9_000,
+            output_tokens: 2_000,
+            ..Default::default()
+        })],
+    );
+    let out = h.wait("t1", &id, 5);
+    assert!(out.contains("budget is used up"), "{out}");
+    assert!(h.start("t1", "agy:gemini").unwrap_err().contains("budget"));
+}
+
+#[test]
+fn ending_the_parent_stops_its_subagents_and_its_token() {
+    let h = harness();
+    h.settings.lock().unwrap().max_running = 1;
+    h.parent("run-1", "t1");
+    let a = Harness::id_of(&h.start("t1", "agy:gemini").unwrap());
+    let b = Harness::id_of(&h.start("t1", "claude:sonnet").unwrap());
+    h.subs.parent_ended("run-1");
+    assert!(!h.subs.is_parent("t1"));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let st = h.subs.state();
+        if st.subs[&a].ended && st.subs[&b].ended {
+            assert_eq!(st.subs[&a].info.status, "failed");
+            assert!(st.subs[&b].stop_reason.is_some());
+            break;
+        }
+        drop(st);
+        assert!(Instant::now() < deadline, "subagents didn't end");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(h.start("t1", "agy:gemini").is_err());
+}
+
+#[test]
+fn a_chat_reaches_only_its_own_subagents() {
+    let h = harness();
+    h.parent("run-1", "t1");
+    h.parent("run-2", "t2");
+    let id = Harness::id_of(&h.start("t1", "agy:gemini").unwrap());
+    let other = h
+        .subs
+        .call("t2", "hub_wait_subagent", &json!({ "id": id }))
+        .unwrap_err();
+    assert!(other.contains("No subagent"));
+    assert!(
+        h.subs
+            .call("t2", "hub_cancel_subagent", &json!({ "id": id }))
+            .is_err()
+    );
+    assert!(h.wait("t1", &id, 1).contains("still running"));
+}
+
+#[test]
+fn the_owner_can_stop_a_subagent_from_its_tab() {
+    let h = harness();
+    h.parent("run-1", "t1");
+    let id = Harness::id_of(&h.start("t1", "agy:gemini").unwrap());
+    assert!(h.subs.cancel_by_owner(&id));
+    let out = h.wait("t1", &id, 5);
+    assert!(out.contains("Stopped by the owner"), "{out}");
+    assert!(!h.subs.cancel_by_owner(&id), "already ended");
+}
+
+#[test]
+fn the_server_lists_four_tools_and_refuses_others() {
+    let h = harness();
+    h.parent("run-1", "t1");
+    let list = server::dispatch(&h.subs, "t1", json!(1), "tools/list", json!({}));
+    let names: Vec<&str> = list["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, parent::TOOLS);
+    let bad = server::dispatch(
+        &h.subs,
+        "t1",
+        json!(2),
+        "tools/call",
+        json!({ "name": "rm", "arguments": {} }),
+    );
+    assert!(bad.get("error").is_some());
+    let err = server::dispatch(
+        &h.subs,
+        "t1",
+        json!(3),
+        "tools/call",
+        json!({ "name": "hub_start_subagent", "arguments": { "model": "x" } }),
+    );
+    assert_eq!(err["result"]["isError"], true);
+}
+
+#[test]
+fn ids_and_saved_logs_are_checked() {
+    assert!(valid_sub_id("hub-0123456789ab"));
+    assert!(!valid_sub_id("hub-../../x"));
+    assert!(!valid_sub_id("run-1"));
+    let h = harness();
+    assert!(h.subs.log("hub-../x").is_err());
+    assert!(h.subs.log("hub-0123456789ab").is_err());
+}
+
+#[test]
+fn an_empty_reply_is_no_answer() {
+    let h = harness();
+    h.parent("run-1", "t1");
+    let id = Harness::id_of(&h.start("t1", "agy:gemini").unwrap());
+    h.finish(
+        "agy:gemini",
+        vec![
+            ProviderEvent::Refused {
+                tool: "run_command".into(),
+                detail: "ls".into(),
+            },
+            ProviderEvent::Done {
+                response: "  ".into(),
+            },
+        ],
+    );
+    let out = h.wait("t1", &id, 5);
+    assert!(
+        out.contains("without an answer") && out.contains("1 of its steps"),
+        "{out}"
+    );
+    // Its tab follows the status on its own stream.
+    let last = h
+        .emitted
+        .lock()
+        .unwrap()
+        .iter()
+        .rev()
+        .find(|(n, _)| n == "subagent-event")
+        .map(|(_, p)| p.clone())
+        .unwrap();
+    assert_eq!(last["event"]["kind"], "subagent");
+    assert_eq!(last["event"]["status"], "failed");
+}
