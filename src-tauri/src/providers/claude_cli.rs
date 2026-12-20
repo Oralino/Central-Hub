@@ -234,9 +234,7 @@ fn add_chat_tools_with(cmd: &mut CliCommand, tools: Option<String>) {
         prompt = format!("{TASK_NUDGE}\n\n{prompt}");
     }
     // The next-message suggestion (T-101), written inline by the chat's own model.
-    if crate::chats::next_prompt::enabled() {
-        prompt = format!("{prompt}\n\n{}", crate::chats::next_prompt::INSTRUCTION);
-    }
+    let prompt = crate::chats::next_prompt::append_to_system(prompt);
     cmd.args
         .extend(["--append-system-prompt".into(), prompt.into()]);
 }

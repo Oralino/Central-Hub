@@ -672,7 +672,6 @@ pub fn plan_run(
             // conversation last ran on (T-110).
             let model = super::agy_conversation_file(roots, &chat.id)
                 .and_then(|p| antigravity_acp::last_model(&p));
-            let prompt = next_prompt::for_prompt(prompt);
             let mut parser = antigravity_acp::Parser::new(
                 antigravity_acp::Open::Resume {
                     session_id: chat.id.clone(),
@@ -680,7 +679,7 @@ pub fn plan_run(
                 &cwd,
                 model,
                 mode,
-                &prompt,
+                prompt,
             );
             // The browser tools reach `agy` through the folder's workspace config for this reply (T-067).
             let browser_guard = crate::browser::agy::guard(&cwd);
@@ -1596,6 +1595,12 @@ fn enforce_chat_limit(
     }
 }
 
+/// System message for a Plain chat: the shared chat guide (T-121), plus the next-message
+/// suggestion instruction (T-101) when `suggest` is on. Called by `plain_provider`.
+fn plain_system_prompt(suggest: bool) -> String {
+    next_prompt::append_to_system_when(crate::providers::chat_guide::plain(), suggest)
+}
+
 /// The provider that answers a Plain chat on `source` (T-035). The sources are the picker's;
 /// keys are read by the providers from `store` at send time. Strata's address comes from
 /// `strata connect`, falling back to its default. Called by `start_chat` and `reply_hub`.
@@ -1603,13 +1608,13 @@ pub(crate) fn plain_provider(
     source: &str,
     store: Arc<dyn CredentialStore>,
 ) -> Result<Box<dyn Provider>, String> {
-    // A Plain chat's system message: charts, file paths and question cards the way every hub
-    // chat shows them (T-121).
+    // A Plain chat's system message: charts, file paths, question cards (T-121), and (when on)
+    // the next-message suggestion instruction (T-101).
     build_plain_provider(
         source,
         store,
         None,
-        Some(crate::providers::chat_guide::plain()),
+        Some(plain_system_prompt(next_prompt::enabled())),
     )
 }
 
@@ -1748,8 +1753,7 @@ fn hub_request(mut history: Vec<ChatTurn>, prompt: String, model: String) -> Tas
         _ => prompt,
     };
     TaskRequest {
-        // The owner's text is already saved; only the copy sent to the model gets the note.
-        prompt: next_prompt::for_prompt(&prompt),
+        prompt,
         model,
         history,
     }
@@ -2167,11 +2171,8 @@ fn codex_run(
         ),
         None => (codex_app_server::Open::New, (0, 0, 0)),
     };
-    // The next-message instruction (T-101) rides at the end of the message: Codex app-server
-    // takes no separate system text from the hub here. The history reader removes it again.
-    let prompt = next_prompt::for_prompt(prompt);
     let mut parser =
-        codex_app_server::Parser::new(open, &cwd, model, effort, mode, baseline, &prompt);
+        codex_app_server::Parser::new(open, &cwd, model, effort, mode, baseline, prompt);
     // app-server ignores `CODEX_API_KEY`: an owner not signed in to Codex is logged in with
     // the saved key over stdin, kept in memory only (see `codex_app_server`).
     let key_login = !openai::codex_logged_in(&roots.codex_dir());
@@ -2278,13 +2279,12 @@ pub fn plan_new(
             let id = family
                 .model_id(effort)
                 .ok_or("Pick a thinking level this model offers.")?;
-            let prompt = next_prompt::for_prompt(prompt);
             let mut parser = antigravity_acp::Parser::new(
                 antigravity_acp::Open::New,
                 &cwd,
                 Some(id),
                 mode,
-                &prompt,
+                prompt,
             );
             // The browser tools reach `agy` through the folder's workspace config for this reply (T-067).
             let browser_guard = crate::browser::agy::guard(&cwd);
@@ -2542,7 +2542,7 @@ fn start_plain_chat(
         Launch::HubNew(hub),
         |_: &str| {
             Ok(provider.start(TaskRequest {
-                prompt: next_prompt::for_prompt(&prompt),
+                prompt,
                 model,
                 history: Vec::new(),
             }))
@@ -3359,7 +3359,7 @@ pub fn switch_chat_model(
             Launch::HubNew(hub_run),
             |_: &str| {
                 Ok(provider.start(TaskRequest {
-                    prompt: next_prompt::for_prompt(&wrapped),
+                    prompt: wrapped,
                     model: run_model,
                     history: Vec::new(),
                 }))
@@ -3985,7 +3985,6 @@ fn build_resume_switch_cmd(
                 super::agy_conversation_file(&chats.roots, session_id)
                     .and_then(|p| antigravity_acp::last_model(&p))
             });
-            let prompt = next_prompt::for_prompt(prompt);
             let mut parser = antigravity_acp::Parser::new(
                 antigravity_acp::Open::Resume {
                     session_id: session_id.to_string(),
@@ -3993,7 +3992,7 @@ fn build_resume_switch_cmd(
                 &cwd,
                 model_id,
                 mode,
-                &prompt,
+                prompt,
             );
             // The browser tools reach `agy` through the folder's workspace config for this reply (T-067).
             let browser_guard = crate::browser::agy::guard(&cwd);
@@ -4553,8 +4552,13 @@ mod tests {
         assert_eq!(h[2].text, "two\n\nthree");
         let req = hub_request(h, "four".into(), "m".into());
         assert_eq!(req.history.len(), 2);
-        assert_eq!(next_prompt::strip_note(&req.prompt), "two\n\nthree\n\nfour");
+        assert_eq!(req.prompt, "two\n\nthree\n\nfour");
+        assert!(!req.prompt.contains("<hub-note>"));
         assert_eq!(req.history.last().unwrap().role, TurnRole::Assistant);
+        let on = plain_system_prompt(true);
+        assert!(on.contains("language is `question`") && on.contains(next_prompt::INSTRUCTION));
+        let off = plain_system_prompt(false);
+        assert!(off.contains("language is `question`") && !off.contains("<next-prompt>"));
     }
 
     #[test]
