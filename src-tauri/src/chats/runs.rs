@@ -147,16 +147,22 @@ pub struct SwitchChatResult {
     pub active_via: Option<String>,
 }
 
-/// True when a provider error message indicates a quota, usage, or rate limit (T-046).
+/// True when a provider error message indicates a quota, usage, or rate limit (T-046, T-130).
 pub fn is_quota_error(text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
     [
         "usage limit",
         "rate limit",
+        "rate_limit",
+        "too many requests",
         "429",
         "resource_exhausted",
+        "insufficient_quota",
         "quota",
         "5-hour limit",
+        "out of credits",
+        "credit balance",
+        "hit your limit",
     ]
     .iter()
     .any(|needle| lower.contains(needle))
@@ -859,10 +865,29 @@ struct HubRun {
 fn cli_start(
     app: &AppHandle,
     tool: Tool,
+    cmd: CliCommand,
+    parser: LineParser,
+    mode: PermissionMode,
+    chat_id: Option<String>,
+) -> impl FnOnce(&str) -> Result<RunningTask, String> {
+    let budget_ids = chat_id
+        .as_deref()
+        .map(|id| subagent_budget_ids(app, tool, id))
+        .unwrap_or_default();
+    cli_start_with_budget(app, tool, cmd, parser, mode, chat_id, budget_ids)
+}
+
+/// Like `cli_start`, with an explicit list of session ids whose subagent token budgets belong
+/// to this chat (used by `switch_chat_model` for `SwitchNew`: empty on a context reset, or the
+/// thread's active post-reset segments on a model switch).
+fn cli_start_with_budget(
+    app: &AppHandle,
+    tool: Tool,
     mut cmd: CliCommand,
     parser: LineParser,
     mode: PermissionMode,
     chat_id: Option<String>,
+    budget_ids: Vec<String>,
 ) -> impl FnOnce(&str) -> Result<RunningTask, String> {
     let all_approvals =
         (tool == Tool::ClaudeCode).then(|| app.state::<Approvals>().inner().clone());
@@ -886,7 +911,15 @@ fn cli_start(
             .push((crate::browser::mcp::RUN_ENV.into(), run_id.to_string()));
         // Subagents on other models (T-130): the hub agents tools with this run's token, when
         // Settings › Subagents is on. Ended in `launch_with_reservation` with the run.
-        let parser = subagents.arm_parent(tool, run_id, mode, &mut cmd, parser);
+        let parser = subagents.arm_parent(
+            tool,
+            run_id,
+            mode,
+            chat_id.clone(),
+            budget_ids,
+            &mut cmd,
+            parser,
+        );
         // A Claude Code chat runs with its input open, so a background task can be listed and
         // stopped on its own while the process outlives the reply (T-055). Everything else is
         // a one-shot run.
@@ -1364,6 +1397,8 @@ fn launch_with_reservation(
                 }
                 app.state::<ChatRuns>()
                     .set_background_chat(&forward_id, session_id);
+                app.state::<crate::subagents::Subagents>()
+                    .bind_parent_chat(&forward_id, session_id);
             }
             if let ProviderEvent::BackgroundTasks { tasks } = &event {
                 app.state::<ChatRuns>().set_background_tasks(
@@ -1545,6 +1580,45 @@ pub(crate) fn chat_meter(
         (Tool::Codex, _) => RunMeter::new("codex", model, BillingKind::Plan, false),
         (Tool::ClaudeAi | Tool::Hub, _) => RunMeter::new("claude", model, BillingKind::Plan, false),
     }
+}
+
+/// Session ids in `thread` from the latest context reset (`is_reset == true`) onwards, so the
+/// chat's subagent token budget carries across replies and model switches and resets cleanly
+/// when the owner clicks "Reset with handoff" (T-130).
+fn subagent_budget_ids_for_thread(thread: &super::threads::Thread) -> Vec<String> {
+    let start = thread
+        .segments
+        .iter()
+        .rposition(|s| s.is_reset)
+        .unwrap_or(0);
+    let mut ids: Vec<String> = thread.segments[start..]
+        .iter()
+        .filter(|s| !s.chat_id.is_empty())
+        .map(|s| s.chat_id.clone())
+        .collect();
+    ids.sort();
+    ids.dedup();
+    ids
+}
+
+/// Session ids that share the active subagent token budget with `chat_id` (all segments since
+/// the last context reset; just `chat_id` outside a thread).
+fn subagent_budget_ids(app: &AppHandle, tool: Tool, chat_id: &str) -> Vec<String> {
+    if chat_id.is_empty() {
+        return Vec::new();
+    }
+    let mut ids = app
+        .state::<ChatsState>()
+        .threads
+        .find_by_chat(tool, chat_id)
+        .map(|t| subagent_budget_ids_for_thread(&t))
+        .unwrap_or_default();
+    if !ids.iter().any(|id| id == chat_id) {
+        ids.push(chat_id.to_string());
+    }
+    ids.sort();
+    ids.dedup();
+    ids
 }
 
 /// Every session id of the conversation `chat_id` belongs to (its segments across model
@@ -3128,6 +3202,7 @@ pub fn switch_chat_model(
             handoff_text: Some(seed),
             handoff_tokens: Some(tokens_est),
             is_switch_back: true,
+            is_reset: false,
             started_ms: now,
             start_index: old_raw_len,
             left_at_count: None,
@@ -3209,6 +3284,7 @@ pub fn switch_chat_model(
             handoff_text: carry_text,
             handoff_tokens: carry_tokens,
             is_switch_back: false,
+            is_reset,
             started_ms: now,
             start_index: current_raw_len,
             left_at_count: None,
@@ -3277,6 +3353,7 @@ pub fn switch_chat_model(
             handoff_text: None,
             handoff_tokens: Some(raw_tokens),
             is_switch_back: false,
+            is_reset: false,
             started_ms: now,
             start_index: current_raw_len,
             left_at_count: None,
@@ -3346,6 +3423,7 @@ pub fn switch_chat_model(
             handoff_text: Some(seed),
             handoff_tokens: Some(tokens_est),
             is_switch_back: false,
+            is_reset,
             started_ms: now,
             start_index: 0,
             left_at_count: None,
@@ -3460,9 +3538,15 @@ pub fn switch_chat_model(
         handoff_text: Some(seed),
         handoff_tokens: Some(tokens_est),
         is_switch_back: false,
+        is_reset,
         started_ms: now,
         start_index: 0,
         left_at_count: None,
+    };
+    let budget_ids = if is_reset {
+        Vec::new()
+    } else {
+        subagent_budget_ids_for_thread(&thread)
     };
     let run_id = launch_with_reservation(
         &app,
@@ -3478,7 +3562,7 @@ pub fn switch_chat_model(
                 next_segment,
             },
         },
-        cli_start(&app, validated.tool, cmd, parser, mode, None),
+        cli_start_with_budget(&app, validated.tool, cmd, parser, mode, None, budget_ids),
     )?;
     // The switch started a new CLI session, so end the old session's background workers now
     // that launch succeeded (T-127; a failed switch keeps them alive).
@@ -4868,6 +4952,7 @@ mod tests {
                     handoff_text: None,
                     handoff_tokens: None,
                     is_switch_back: false,
+                    is_reset: false,
                     started_ms: 10,
                     start_index: 0,
                     left_at_count: None,
@@ -4891,6 +4976,7 @@ mod tests {
                     handoff_text: Some("OLD HANDOFF BRIEF".into()),
                     handoff_tokens: Some(4),
                     is_switch_back: false,
+                    is_reset: false,
                     started_ms: 20,
                     start_index: 0,
                     left_at_count: None,
@@ -5178,6 +5264,7 @@ mod tests {
             handoff_text: None,
             handoff_tokens: None,
             is_switch_back: false,
+            is_reset: false,
             started_ms: 0,
             start_index: start,
             left_at_count: left_at,

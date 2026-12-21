@@ -120,7 +120,7 @@ pub(crate) fn dispatch(
                 "protocolVersion": params["protocolVersion"].as_str().unwrap_or("2025-03-26"),
                 "capabilities": { "tools": {} },
                 "serverInfo": { "name": "central-hub-agents", "version": "0.1.0" },
-                "instructions": "Central's subagents: start other AI models (Claude, Gemini, GPT, local models) as subagents for review or QA work. Call hub_list_models first."
+                "instructions": "Central's subagents: start other AI models (Claude, Gemini, GPT, local models) as subagents for review, QA, or coding. Call hub_list_models first to check which models are allowed and how much quota each has — never pick a model listed as out of quota. In git repos every coder/writer works in its own isolated worktree; if a subagent fails or runs out of quota, hub_wait_subagent returns its handoff, worktree path, branch, changed files, and which models still have quota left so you can continue the work with continue_from on another model or finish it yourself."
             }
         }),
         "ping" => json!({ "jsonrpc": "2.0", "id": id, "result": {} }),
@@ -152,20 +152,21 @@ pub fn tool_definitions() -> Value {
     json!([
         {
             "name": "hub_list_models",
-            "description": "Lists the AI models you may start as subagents through Central (Claude, Gemini, GPT, local models), each with its access, and this chat's limits. Call it before hub_start_subagent.",
+            "description": "Lists the AI models you may start as subagents through Central (Claude, Gemini, GPT, local models), each with its access and remaining plan quota, plus this chat's subagent limits and remaining token budget. Call it before hub_start_subagent and avoid models marked OUT OF QUOTA.",
             "inputSchema": { "type": "object", "properties": {} },
             "annotations": { "readOnlyHint": true }
         },
         {
             "name": "hub_start_subagent",
-            "description": "Starts a subagent on another model in this chat's folder and returns its id at once; then call hub_wait_subagent. The subagent sees only `task`, so include everything it needs: the files, the question and the answer format you want. Roles: reviewer and qa are read only.",
+            "description": "Starts a subagent on another model and returns its id at once; then call hub_wait_subagent. The subagent sees only `task` (plus an automatic handoff when `continue_from` is set), so include everything it needs: the files, the question and the answer format you want. Roles: reviewer and qa are read only; coder and writer may edit files and each gets its own git worktree. Pass `continue_from` with a failed/stopped subagent's id to hand off its progress and reuse its worktree on another model.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "model": { "type": "string", "description": "A key from hub_list_models, e.g. agy:gemini-4-carbon" },
                     "role": { "type": "string", "enum": ["reviewer", "qa", "coder", "writer"] },
-                    "task": { "type": "string", "description": "The whole brief for the subagent." },
-                    "title": { "type": "string", "description": "A few words shown to the owner." }
+                    "task": { "type": "string", "description": "The whole brief for the subagent (or what remains to finish when continuing)." },
+                    "title": { "type": "string", "description": "A few words shown to the owner." },
+                    "continue_from": { "type": "string", "description": "Optional id (hub-...) of a failed or stopped subagent to continue from; injects its handoff and reuses its worktree for writers." }
                 },
                 "required": ["model", "role", "task"]
             }

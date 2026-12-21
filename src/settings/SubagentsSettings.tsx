@@ -2,8 +2,12 @@
 // the limits, and the two fixed rules. Mounted by SettingsView; `onChange` saves through its normal path.
 // Central enforces all of it, so a model set to Off is hidden from the main agent entirely.
 import { useEffect, useState } from "react";
+import { quotaForTarget, type TargetQuotaInfo } from "../chats/quotaHelper";
 import { ProviderDot } from "../components/SubagentParts";
+import { formatResetTime } from "../lib/format";
 import { SectionHeader, Segmented, Toggle } from "../ui";
+import type { ProviderQuota } from "../usage/api";
+import { api as usageApi } from "../usage/client";
 import { api } from "./client";
 import type { SubagentAccess, SubagentModel, SubagentSettings } from "./api";
 
@@ -21,6 +25,14 @@ const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, M
 
 const GROUP_ORDER: SubagentModel["group"][] = ["Claude Code", "Antigravity", "Codex", "Local", "Paid API"];
 
+/** Maps a subagent catalog entry to its live provider quota pool, if it draws from a plan quota. */
+function quotaForModel(quotas: ProviderQuota[], m: SubagentModel): TargetQuotaInfo | null {
+  if (m.key.startsWith("claude:")) return quotaForTarget(quotas, "claudeCode", m.key.slice(7), null);
+  if (m.key.startsWith("codex:")) return quotaForTarget(quotas, "codex", m.key.slice(6), null);
+  if (m.key.startsWith("agy:")) return quotaForTarget(quotas, "antigravity", m.key.slice(4), null);
+  return null;
+}
+
 const inputCls =
   "h-8 w-28 rounded-lg border border-line-strong bg-surface-overlay px-2.5 text-[13px] text-text tabular-nums";
 
@@ -32,6 +44,7 @@ export function SubagentsSettings({
   onChange: (next: SubagentSettings) => void;
 }) {
   const [models, setModels] = useState<SubagentModel[] | null>(null);
+  const [quotas, setQuotas] = useState<ProviderQuota[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [runningDraft, setRunningDraft] = useState(String(value.maxRunning));
   const [budgetDraft, setBudgetDraft] = useState(String(value.budgetTokens));
@@ -42,6 +55,10 @@ export function SubagentsSettings({
       .listSubagentModels()
       .then((m) => alive && setModels(m))
       .catch(() => alive && setLoadError("Couldn't list the models. Close Settings and try again."));
+    usageApi
+      .getProviderQuotas()
+      .then((q) => alive && setQuotas(q))
+      .catch(() => {});
     return () => void (alive = false);
   }, []);
   // A save can come back with other numbers (clamped by the core): show them.
@@ -94,7 +111,8 @@ export function SubagentsSettings({
           <div className="text-[13px] text-text">Models the main agent may use as subagents</div>
           <div className="text-[11px] text-text-muted">
             Off hides the model from the agent. Read only allows reviewer and QA work. Read and write also allows coder
-            and writer work, which edits files. Paid API models start Off.
+            and writer work, which edits files. Models with 0% quota left are skipped automatically. Paid API models
+            start Off.
           </div>
         </div>
 
@@ -109,6 +127,27 @@ export function SubagentsSettings({
               <ul className="divide-y divide-line">
                 {rows.map((m) => {
                   const access = value.models[m.key] ?? m.defaultAccess;
+                  const quota = m.unavailable ? null : quotaForModel(quotas, m);
+                  const remaining = quota ? quota.remainingPct : null;
+                  const pctLabel =
+                    remaining === null ? null : remaining > 0 && remaining < 1 ? "<1%" : `${Math.round(remaining)}%`;
+                  const quotaTone =
+                    remaining === null
+                      ? "text-text-muted"
+                      : remaining <= 0
+                        ? "text-danger"
+                        : remaining <= 20
+                          ? "text-warning"
+                          : "text-text-muted";
+                  const resetText = quota ? formatResetTime(quota.resetsAt) : null;
+                  const quotaText =
+                    quota && remaining !== null && pctLabel !== null
+                      ? remaining <= 0
+                        ? `Out of quota${resetText ? ` · ${resetText}` : ""}`
+                        : remaining <= 20
+                          ? `${pctLabel} ${quota.windowLabel} left${resetText ? ` · ${resetText}` : ""}`
+                          : `${pctLabel} left`
+                      : null;
                   return (
                     <li key={m.key} className="flex flex-wrap items-center gap-x-4 gap-y-1.5 px-3.5 py-2.5">
                       <div className="flex min-w-0 flex-1 basis-48 flex-col">
@@ -118,7 +157,10 @@ export function SubagentsSettings({
                             {m.label}
                           </span>
                         </span>
-                        <span className="pl-4 text-[11px] text-text-muted">{m.unavailable ?? m.paysFrom}</span>
+                        <span className="pl-4 text-[11px] text-text-muted tabular-nums">
+                          {m.unavailable ?? m.paysFrom}
+                          {quotaText && <span className={quotaTone}> · {quotaText}</span>}
+                        </span>
                       </div>
                       <fieldset disabled={!!m.unavailable} className={`min-w-0 ${m.unavailable ? "opacity-50" : ""}`}>
                         <Segmented
@@ -166,7 +208,10 @@ export function SubagentsSettings({
             <label htmlFor="subagentsBudget" className="text-[13px] text-text">
               Token budget per chat
             </label>
-            <div className="text-[11px] text-text-muted">Subagents stop and report when it runs out (tokens).</div>
+            <div className="text-[11px] text-text-muted">
+              Tracked across replies in a chat. When used up, subagents stop with a handoff; click Reset with handoff in
+              the Context card for a fresh context and budget.
+            </div>
           </div>
           <input
             id="subagentsBudget"
@@ -196,9 +241,9 @@ export function SubagentsSettings({
           <div className="min-w-0 flex-1">
             <div className="text-[13px] text-text">Where writers work</div>
             <div className="text-[11px] text-text-muted">
-              One writer at a time works in the chat's folder. A second writer started while one runs gets its own
-              worktree and branch, with "Merge into chat" on its card. Reviewers and QA always read the chat's folder.
-              Chats in Plan mode can't start writers.
+              In git repositories, every writer gets its own isolated worktree and branch so a failed run never leaves
+              partial edits in your chat's folder. If one stops partway, another model can continue its worktree from
+              its handoff. Reviewers and QA always read the chat's folder. Chats in Plan mode can't start writers.
             </div>
           </div>
           <span className="shrink-0 text-[11px] text-text-muted">Fixed</span>
@@ -206,15 +251,15 @@ export function SubagentsSettings({
 
         <div className="flex items-center justify-between gap-4 p-3.5">
           <div className="min-w-0 flex-1">
-            <div className="text-[13px] text-text">Merge parallel writers automatically</div>
+            <div className="text-[13px] text-text">Merge finished writers automatically</div>
             <div className="text-[11px] text-text-muted">
-              When a writer that worked in its own worktree finishes, its changes go into the chat's folder as
-              uncommitted changes once no other writer is editing there. Off: use "Merge into chat" on its card.
+              When a writer finishes in its own worktree, its changes go into the chat's folder as uncommitted changes
+              once no other merge is running. Failed writers never merge. Off: use "Merge into chat" on its card.
             </div>
           </div>
           <Toggle
             checked={value.autoMerge}
-            aria-label="Merge parallel writers automatically"
+            aria-label="Merge finished writers automatically"
             onChange={(autoMerge) => onChange({ ...value, autoMerge })}
           />
         </div>

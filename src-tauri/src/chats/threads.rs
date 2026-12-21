@@ -40,6 +40,10 @@ pub struct Segment {
     pub handoff_text: Option<String>,
     pub handoff_tokens: Option<u64>,
     pub is_switch_back: bool,
+    /// True when this segment was started via "Reset with handoff" (`reset_context: true`),
+    /// starting a fresh context and subagent token budget from this point forward (T-130).
+    #[serde(default)]
+    pub is_reset: bool,
     pub started_ms: u64,
     pub start_index: usize,
     pub left_at_count: Option<usize>,
@@ -455,6 +459,7 @@ mod tests {
             handoff_text: None,
             handoff_tokens: None,
             is_switch_back: false,
+            is_reset: false,
             started_ms: 100,
             start_index,
             left_at_count: None,

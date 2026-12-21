@@ -1239,6 +1239,7 @@ pub(crate) fn build_initial_segment(
         handoff_text: None,
         handoff_tokens: None,
         is_switch_back: false,
+        is_reset: false,
         started_ms: summary.updated_ms,
         start_index: 0,
         left_at_count: None,

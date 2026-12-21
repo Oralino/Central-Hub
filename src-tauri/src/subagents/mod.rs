@@ -9,6 +9,7 @@
 
 pub mod catalog;
 pub mod parent;
+pub mod quota;
 pub mod server;
 
 use std::collections::{HashMap, VecDeque};
@@ -40,6 +41,27 @@ const MAX_WAIT_SECS: u64 = 300;
 const MAX_SUBS_PER_PARENT: usize = 40;
 /// Saved subagent logs kept on disk (newest).
 const MAX_SAVED_LOGS: usize = 200;
+/// Chats kept in `budgets.json` (newest updated).
+const MAX_BUDGET_CHATS: usize = 2000;
+/// Recent tool steps retained per subagent for building compact handoffs.
+const MAX_HANDOFF_STEPS: usize = 20;
+/// Maximum automatic context-limit handoff resets per subagent task (prevents loops).
+const MAX_AUTO_CONTEXT_RESETS: u8 = 2;
+
+/// Why creating a git worktree for a writer failed. `NotGitRepo` lets non-git folders fall back
+/// to in-folder editing (one writer at a time) while every git repo always uses isolated worktrees.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WorktreeError {
+    NotGitRepo,
+    Other(String),
+}
+
+/// Read-only inspection of a failed/stopped writer's worktree.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorktreeInspection {
+    pub has_changes: bool,
+    pub summary: String,
+}
 
 /// Payload of the `subagent-event` Tauri event: one event of a subagent's own run. `seq` counts
 /// that subagent's events from 1, so the tab can join a snapshot (`SubagentLog::seq`) and the
@@ -64,13 +86,18 @@ pub struct SubagentLog {
 
 type SettingsFn = Box<dyn Fn() -> SubagentSettings + Send + Sync>;
 type CatalogFn = Box<dyn Fn() -> Vec<SubagentModel> + Send + Sync>;
+/// Reads current provider quota snapshots (cached; no extra CLI runs unless stale).
+type QuotaFn = Box<dyn Fn() -> Vec<crate::usage::model::ProviderQuota> + Send + Sync>;
 /// Starts one subagent: its model, its folder, the full prompt, and whether it may edit.
 type LaunchFn =
     Box<dyn Fn(&SubagentModel, &Path, &str, bool) -> Result<Launched, String> + Send + Sync>;
-/// Makes a worktree for a second writer from the chat's folder: (path, branch, start commit).
+/// Makes a worktree for a writer from the chat's folder: (path, branch, start commit).
 type WorktreeFn =
-    Box<dyn Fn(&Path, &str) -> Result<(PathBuf, String, String), String> + Send + Sync>;
-/// Removes a worktree made for a writer that then couldn't start.
+    Box<dyn Fn(&Path, &str) -> Result<(PathBuf, String, String), WorktreeError> + Send + Sync>;
+/// Inspects a worktree (`path`, `start_commit`) for uncommitted or ahead-of-start changes
+/// before keeping or auto-cleaning it.
+type InspectWorktreeFn = Box<dyn Fn(&Path, &str) -> WorktreeInspection + Send + Sync>;
+/// Removes a worktree made for a writer that failed with no changes or couldn't start.
 type DiscardFn = Box<dyn Fn(&Path) + Send + Sync>;
 /// "Merge into chat": applies a writer's worktree (path, start commit) to the chat's folder.
 type MergeFn = Box<dyn Fn(&str, &Path, &str) -> Result<String, String> + Send + Sync>;
@@ -102,10 +129,12 @@ struct Inner {
     server: Mutex<Option<server::AgentsServer>>,
     settings: SettingsFn,
     catalog: CatalogFn,
+    quotas: QuotaFn,
     launch: LaunchFn,
     emit: EmitFn,
     usage: UsageFn,
     worktree: WorktreeFn,
+    inspect_worktree: InspectWorktreeFn,
     merge: MergeFn,
     discard: DiscardFn,
     /// Held by the one auto-merge pass at a time, so automatic merges never overlap.
@@ -113,6 +142,8 @@ struct Inner {
     /// Serializes background log saves and tracks the highest saved `seq` per subagent id so
     /// a later merge update never races with or loses to `finish_locked`'s write.
     save_lock: Mutex<HashMap<String, u64>>,
+    /// Serializes background writes to `budgets.json` and skips stale snapshots (`gen < saved`).
+    budget_save_lock: Mutex<u64>,
 }
 
 /// Why a merge into the chat's folder must wait (auto-merge retries on these).
@@ -162,6 +193,14 @@ struct State {
     subs: HashMap<String, Sub>,
     /// Subagents waiting for a free slot, oldest first.
     queue: VecDeque<String>,
+    /// Persisted per-chat subagent token usage by session id (loaded from `budgets.json`).
+    budgets: HashMap<String, u64>,
+    /// Recency order of chat session ids in `budgets` for bounding file size.
+    budget_order: VecDeque<String>,
+    /// Monotonic generation for `budgets.json` writes so out-of-order threads never overwrite newer totals.
+    budget_gen: u64,
+    /// Temporary cooldown per provider pool after a subagent fails with a quota/rate-limit error.
+    cooldowns: HashMap<&'static str, Instant>,
 }
 
 struct Parent {
@@ -169,8 +208,12 @@ struct Parent {
     cwd: PathBuf,
     tool: Tool,
     mode: PermissionMode,
-    /// Tokens all its subagents used.
-    tokens: u64,
+    /// Active chat session id to attribute new subagent tokens to (`None` until `Started` on a new chat).
+    budget_chat_id: Option<String>,
+    /// All session ids sharing this chat's subagent token budget (since the last context reset).
+    budget_ids: Vec<String>,
+    /// Tokens spent during a brand-new chat's first reply before `bind_parent_chat` runs.
+    unbound_tokens: u64,
     started: usize,
 }
 
@@ -180,6 +223,8 @@ struct Sub {
     parent_run: String,
     model: SubagentModel,
     cwd: PathBuf,
+    /// Original user/parent task text (without role wrapper or handoff prefix).
+    original_task: String,
     prompt: String,
     /// Runs on this PC's GPU (Ollama, Strata): one such subagent at a time.
     gpu: bool,
@@ -188,6 +233,8 @@ struct Sub {
     events: Vec<ProviderEvent>,
     seq: u64,
     text: String,
+    /// Compact list of recent tool steps, used to build a handoff if it stops or resets.
+    steps: Vec<String>,
     answer: Option<String>,
     error: Option<String>,
     /// Why it was stopped, when the hub or the agent stopped it.
@@ -202,6 +249,21 @@ struct Sub {
     chat_folder: PathBuf,
     /// For a writer in its own worktree: the worktree's start commit.
     worktree_start: Option<String>,
+    /// True when this writer adopted an existing worktree via `continue_from` (may already hold
+    /// partial edits on disk, so cancelling while queued or failing to launch must NOT discard it).
+    adopted_worktree: bool,
+    /// Summary of partial file edits in a failed/stopped writer's worktree.
+    worktree_summary: Option<String>,
+    /// True when a failed/stopped writer's worktree had zero changes and was auto-removed.
+    worktree_cleaned: bool,
+    /// Structured handoff built when a subagent fails, is stopped, or resets context.
+    handoff: Option<String>,
+    /// Set when a continuation subagent (`continue_from`) takes over this subagent's worktree.
+    handed_off_to: Option<String>,
+    /// True when the subagent failed due to a provider quota or rate-limit error.
+    quota_failed: bool,
+    /// How many automatic context-limit handoff resets this subagent has performed.
+    auto_resets: u8,
     /// Auto-merge has already tried this writer.
     auto_tried: bool,
 }
@@ -211,6 +273,7 @@ impl Subagents {
     pub fn new(app: AppHandle, data_dir: &Path) -> Self {
         let a1 = app.clone();
         let a2 = app.clone();
+        let a2b = app.clone();
         let a3 = app.clone();
         let a4 = app.clone();
         let a5 = app.clone();
@@ -228,6 +291,10 @@ impl Subagents {
                 let runs = a2.state::<crate::chats::runs::ChatRuns>();
                 catalog::catalog(&chats.roots, &runs)
             }),
+            Box::new(move || {
+                let chats = a2b.state::<crate::chats::ChatsState>();
+                crate::usage::quota::read_provider_quotas(&chats.roots, &[])
+            }),
             Box::new(move |model, cwd, prompt, write| launch_real(&a3, model, cwd, prompt, write)),
             Box::new(move |name, payload| {
                 let _ = app.emit(name, payload);
@@ -242,6 +309,7 @@ impl Subagents {
                 );
             }),
             Box::new(move |folder, title| make_worktree(&a5, folder, title)),
+            Box::new(inspect_worktree_real),
             Box::new(move |path, folder, start| merge_worktree(&a6, path, folder, start)),
             Box::new(move |path| {
                 let chats = a7.state::<crate::chats::ChatsState>();
@@ -262,29 +330,41 @@ impl Subagents {
         dir: PathBuf,
         settings: SettingsFn,
         catalog: CatalogFn,
+        quotas: QuotaFn,
         launch: LaunchFn,
         emit: EmitFn,
         usage: UsageFn,
         worktree: WorktreeFn,
+        inspect_worktree: InspectWorktreeFn,
         merge: MergeFn,
         discard: DiscardFn,
     ) -> Self {
+        let mut st = State::default();
+        for (chat_id, tokens) in load_budgets(&dir) {
+            if !st.budgets.contains_key(&chat_id) {
+                st.budget_order.push_back(chat_id.clone());
+            }
+            st.budgets.insert(chat_id, tokens);
+        }
         Self {
             inner: Arc::new(Inner {
                 dir,
-                state: Mutex::new(State::default()),
+                state: Mutex::new(st),
                 changed: Condvar::new(),
                 server: Mutex::new(None),
                 settings,
                 catalog,
+                quotas,
                 launch,
                 emit,
                 usage,
                 worktree,
+                inspect_worktree,
                 merge,
                 discard,
                 auto_lock: Mutex::new(()),
                 save_lock: Mutex::new(HashMap::new()),
+                budget_save_lock: Mutex::new(0),
             }),
         }
     }
@@ -326,11 +406,14 @@ impl Subagents {
     /// Arms a chat run as a parent when Settings › Subagents is on: registers a fresh token for
     /// `run_id` and wires `cmd` and its parser (`parent::arm`). Off, or when the server can't
     /// start, the run goes ahead without the tools. Called from `chats::runs::cli_start`.
+    #[allow(clippy::too_many_arguments)]
     pub fn arm_parent(
         &self,
         tool: Tool,
         run_id: &str,
         mode: PermissionMode,
+        chat_id: Option<String>,
+        budget_ids: Vec<String>,
         cmd: &mut CliCommand,
         parser: LineParser,
     ) -> LineParser {
@@ -349,12 +432,21 @@ impl Subagents {
         let Ok(token) = crate::orchestrator::hub_mcp::generate_hex_token() else {
             return parser;
         };
-        self.open_parent(run_id, &token, cmd.cwd.clone(), tool, mode);
+        self.open_parent(
+            run_id,
+            &token,
+            cmd.cwd.clone(),
+            tool,
+            mode,
+            chat_id,
+            budget_ids,
+        );
         // In "Ask every time", Claude Code asks the owner before each start (its own prompt).
         let ask_to_start = tool == Tool::ClaudeCode && mode == PermissionMode::Ask;
         parent::arm(tool, cmd, parser, token, url, &config, ask_to_start)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn open_parent(
         &self,
         run_id: &str,
@@ -362,7 +454,14 @@ impl Subagents {
         cwd: PathBuf,
         tool: Tool,
         mode: PermissionMode,
+        chat_id: Option<String>,
+        mut budget_ids: Vec<String>,
     ) {
+        if let Some(cid) = chat_id.as_ref().filter(|s| !s.is_empty())
+            && !budget_ids.iter().any(|x| x == cid)
+        {
+            budget_ids.push(cid.clone());
+        }
         let mut st = self.state();
         if let Some(old) = st.by_run.insert(run_id.to_string(), token.to_string()) {
             st.parents.remove(&old);
@@ -374,10 +473,43 @@ impl Subagents {
                 cwd,
                 tool,
                 mode,
-                tokens: 0,
+                budget_chat_id: chat_id.filter(|s| !s.is_empty()),
+                budget_ids,
+                unbound_tokens: 0,
                 started: 0,
             },
         );
+    }
+
+    /// Binds a brand-new chat's `session_id` once `Started` arrives, flushing any tokens spent
+    /// earlier in that reply into the chat's persistent budget. Called from `chats::runs`.
+    pub fn bind_parent_chat(&self, run_id: &str, session_id: &str) {
+        if session_id.is_empty() {
+            return;
+        }
+        let snapshot = {
+            let mut st = self.state();
+            let Some(token) = st.by_run.get(run_id).cloned() else {
+                return;
+            };
+            let Some(p) = st.parents.get_mut(&token) else {
+                return;
+            };
+            p.budget_chat_id = Some(session_id.to_string());
+            if !p.budget_ids.iter().any(|x| x == session_id) {
+                p.budget_ids.push(session_id.to_string());
+            }
+            let unbound = std::mem::take(&mut p.unbound_tokens);
+            if unbound > 0 {
+                record_budget_delta(&mut st, session_id, unbound);
+                Some((st.budget_gen, budget_snapshot(&st)))
+            } else {
+                None
+            }
+        };
+        if let Some((gen_id, entries)) = snapshot {
+            self.save_budgets_async(gen_id, entries);
+        }
     }
 
     /// The parent run's process tree is gone (its event stream closed) or it never started:
@@ -423,44 +555,118 @@ impl Subagents {
         }
     }
 
+    /// Lists allowed models with live remaining plan quota, marking exhausted pools separately so
+    /// the parent model avoids summoning a provider with no quota left.
     fn list_for_agent(&self, token: &str) -> Result<String, String> {
         let settings = enabled_settings(&self.inner.settings)?;
-        let used = self
-            .state()
-            .parents
-            .get(token)
-            .map(|p| p.tokens)
-            .ok_or("This chat's reply has ended.")?;
-        let models: Vec<String> = (self.inner.catalog)()
-            .iter()
-            .filter_map(|m| {
-                let access = match catalog::access_for(&settings, m) {
-                    SubagentAccess::Off => return None,
-                    SubagentAccess::Read => "read only",
-                    SubagentAccess::Write => "read and write",
-                };
-                Some(format!(
-                    "- {} : {} ({}, {}) · {access}",
-                    m.key, m.label, m.group, m.pays_from
-                ))
-            })
-            .collect();
-        if models.is_empty() {
+        let (used, cooldowns) = {
+            let st = self.state();
+            let p = st
+                .parents
+                .get(token)
+                .ok_or("This chat's reply has ended.")?;
+            (parent_tokens(&st, p), st.cooldowns.clone())
+        };
+        let quotas = (self.inner.quotas)();
+        let mut available = Vec::new();
+        let mut exhausted = Vec::new();
+        for m in (self.inner.catalog)() {
+            let access = match catalog::access_for(&settings, &m) {
+                SubagentAccess::Off => continue,
+                SubagentAccess::Read => "read only",
+                SubagentAccess::Write => "read and write",
+            };
+            let cd = quota::pool_for_model(&m.key).and_then(|(k, _)| cooldowns.get(k).copied());
+            let q = quota::model_quota(&m.key, &quotas, cd);
+            let tag = quota::format_quota_tag(q.as_ref());
+            let line = format!(
+                "- {} : {} ({}, {}) · {access}{tag}",
+                m.key, m.label, m.group, m.pays_from
+            );
+            if q.as_ref().is_some_and(|x| x.exhausted) {
+                exhausted.push(line);
+            } else {
+                available.push(line);
+            }
+        }
+        if available.is_empty() && exhausted.is_empty() {
             return Ok("The owner hasn't allowed any model as a subagent.".into());
         }
-        Ok(format!(
-            "Models you may start with hub_start_subagent (pass the key as `model`):\n{}\n\n\
-             Limits for this chat: {} subagents run at once (more wait their turn); \
-             {} of {} tokens left. Roles reviewer and qa are read only; coder and writer may edit \
-             files and need a model with read and write. The first writer works in this chat's \
-             folder; one started while another writer runs gets its own worktree and branch, which \
-             the owner merges. Don't edit the same files as a running writer. Subagents can't \
-             start subagents.",
-            models.join("\n"),
+        let mut sections = Vec::new();
+        if available.is_empty() {
+            sections.push("No allowed subagent models currently have quota left.".into());
+        } else {
+            sections.push(format!(
+                "Models you may start with hub_start_subagent (pass the key as `model`):\n{}",
+                available.join("\n")
+            ));
+        }
+        if !exhausted.is_empty() {
+            sections.push(format!(
+                "Currently out of quota (do NOT start these):\n{}",
+                exhausted.join("\n")
+            ));
+        }
+        let left = settings.budget_tokens.saturating_sub(used);
+        let budget_note = if left == 0 {
+            format!(
+                "0 of {} tokens left for this chat (budget used up — ask the owner to click 'Reset with handoff' in the Context card for a fresh context and budget, or raise the budget in Settings › Subagents).",
+                settings.budget_tokens
+            )
+        } else {
+            format!(
+                "{left} of {} tokens left for this chat.",
+                settings.budget_tokens
+            )
+        };
+        let merge_note = if settings.auto_merge {
+            "finished writers merge into this chat's folder automatically."
+        } else {
+            "the owner merges finished writers into this chat's folder."
+        };
+        sections.push(format!(
+            "Limits for this chat: {} subagents run at once (more wait their turn); {budget_note} \
+             Roles reviewer and qa are read only; coder and writer may edit files and need a model \
+             with read and write. In git repos every writer works in its own isolated worktree and \
+             branch; {merge_note} If a subagent fails or runs out of quota, pass its id as \
+             `continue_from` to hand off its progress and reuse its worktree on another model. \
+             Subagents can't start subagents.",
             settings.max_running,
-            settings.budget_tokens.saturating_sub(used),
-            settings.budget_tokens
-        ))
+        ));
+        Ok(sections.join("\n\n"))
+    }
+
+    /// Formats allowed non-exhausted models (optionally excluding one pool and/or requiring write
+    /// access) for quota-failure errors and fallback hints.
+    fn available_alternatives(
+        &self,
+        settings: &SubagentSettings,
+        exclude_pool: Option<&str>,
+        need_write: bool,
+    ) -> Vec<String> {
+        let cooldowns = self.state().cooldowns.clone();
+        let quotas = (self.inner.quotas)();
+        (self.inner.catalog)()
+            .into_iter()
+            .filter_map(|m| {
+                let access = catalog::access_for(settings, &m);
+                if access == SubagentAccess::Off || (need_write && access != SubagentAccess::Write)
+                {
+                    return None;
+                }
+                let pool = quota::pool_for_model(&m.key);
+                if exclude_pool.is_some() && pool.map(|(k, _)| k) == exclude_pool {
+                    return None;
+                }
+                let cd = pool.and_then(|(k, _)| cooldowns.get(k).copied());
+                let q = quota::model_quota(&m.key, &quotas, cd);
+                if q.as_ref().is_some_and(|x| x.exhausted) {
+                    return None;
+                }
+                let tag = quota::format_quota_tag(q.as_ref());
+                Some(format!("{}{tag}", m.key))
+            })
+            .collect()
     }
 
     fn start(&self, token: &str, args: &Value) -> Result<String, String> {
@@ -468,6 +674,10 @@ impl Subagents {
         let key = arg_str(args, "model")?;
         let role = arg_str(args, "role")?;
         let task = arg_str(args, "task")?.trim();
+        let continue_from = args["continue_from"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
         if !matches!(role, "reviewer" | "qa" | "coder" | "writer") {
             return Err("`role` must be reviewer, qa, coder or writer.".into());
         }
@@ -479,6 +689,11 @@ impl Subagents {
             return Err(format!(
                 "`task` is longer than {MAX_TASK_CHARS} characters."
             ));
+        }
+        if let Some(prev_id) = continue_from
+            && !valid_sub_id(prev_id)
+        {
+            return Err(format!("`continue_from` `{prev_id}` isn't a subagent id."));
         }
         let title: String = args["title"]
             .as_str()
@@ -523,41 +738,130 @@ impl Subagents {
                 _ => {}
             }
         }
+        // Check live plan quota / session cooldown off the state lock before doing any git work.
+        if let Some((pool_key, _)) = quota::pool_for_model(&model.key) {
+            let cd = self.state().cooldowns.get(pool_key).copied();
+            let quotas = (self.inner.quotas)();
+            if let Some(q) = quota::model_quota(&model.key, &quotas, cd)
+                && q.exhausted
+            {
+                let alts = self.available_alternatives(&settings, Some(pool_key), write);
+                let alt_hint = if alts.is_empty() {
+                    "No other allowed models have quota right now; finish the task yourself or wait for quota to reset.".into()
+                } else {
+                    format!(
+                        "Pick another model with quota left: {} (or finish the task yourself).",
+                        alts.join(", ")
+                    )
+                };
+                let reset = q
+                    .resets
+                    .as_deref()
+                    .filter(|r| !r.is_empty())
+                    .map(|r| format!(" (resets {r})"))
+                    .unwrap_or_default();
+                return Err(format!(
+                    "{} is out of quota on the {} pool{reset}. {alt_hint}",
+                    model.label, q.pool_label
+                ));
+            }
+        }
         let id = format!(
             "hub-{}",
             &crate::orchestrator::hub_mcp::generate_hex_token()?[..12]
         );
-        // The first writer works in the chat's folder; one started while another writer or merge
-        // is touching that folder gets its own worktree (made off the lock: it can take a while).
-        // Check the parent's own limits first, so no worktree is made for a start that would fail.
-        let (chat_folder, need_worktree) = {
+        // Check the parent's limits and any `continue_from` target before touching git.
+        let (chat_folder, inherited_handoff, adopted_worktree, inherited_wt_summary) = {
             let st = self.state();
             let p = st
                 .parents
                 .get(token)
                 .ok_or("This chat's reply has ended.")?;
-            if p.tokens >= settings.budget_tokens {
-                return Err("This chat's subagent token budget is used up.".into());
+            if parent_tokens(&st, p) >= settings.budget_tokens {
+                return Err(
+                    "This chat's subagent token budget is used up. Ask the owner to click 'Reset with handoff' in the Context card for a fresh context and budget, or raise the budget in Settings › Subagents.".into(),
+                );
             }
             if p.started >= MAX_SUBS_PER_PARENT {
                 return Err(format!(
                     "This reply has already started {MAX_SUBS_PER_PARENT} subagents, the most one reply may."
                 ));
             }
-            (
-                p.cwd.clone(),
-                write && folder_busy(&st, &p.cwd, "").is_some(),
-            )
+            let chat_folder = p.cwd.clone();
+            let mut handoff = None;
+            let mut adopt = None;
+            let mut inherited_summary = None;
+            if let Some(prev_id) = continue_from {
+                let prev = st
+                    .subs
+                    .get(prev_id)
+                    .ok_or_else(|| format!("No subagent `{prev_id}` to continue from."))?;
+                if prev.parent_token != token
+                    && folder_key(&prev.chat_folder) != folder_key(&chat_folder)
+                {
+                    return Err(format!(
+                        "Subagent `{prev_id}` belongs to a different folder."
+                    ));
+                }
+                if !prev.ended {
+                    return Err(format!(
+                        "Subagent `{prev_id}` is still running; wait for it or cancel it first."
+                    ));
+                }
+                if prev.info.status == "done" {
+                    return Err(format!(
+                        "Subagent `{prev_id}` already finished cleanly; start a normal subagent instead."
+                    ));
+                }
+                if let Some(other) = &prev.handed_off_to {
+                    return Err(format!(
+                        "Subagent `{prev_id}` was already continued by `{other}`."
+                    ));
+                }
+                handoff = Some(
+                    prev.handoff
+                        .clone()
+                        .unwrap_or_else(|| build_handoff_from_sub(prev)),
+                );
+                if write
+                    && !prev.worktree_cleaned
+                    && let Some(start) = &prev.worktree_start
+                {
+                    let branch = prev
+                        .info
+                        .hub
+                        .as_deref()
+                        .and_then(|h| h.branch.clone())
+                        .unwrap_or_else(|| "hub/continued".into());
+                    adopt = Some((prev.cwd.clone(), branch, start.clone()));
+                    inherited_summary = prev.worktree_summary.clone();
+                }
+            }
+            (chat_folder, handoff, adopt, inherited_summary)
         };
-        let mut worktree: Option<(PathBuf, String, String)> = None;
-        if need_worktree {
-            worktree = Some((self.inner.worktree)(&chat_folder, &title).map_err(|e| {
-                format!("Another writer is already working in this chat's folder, and a separate worktree couldn't be made: {e} Wait for that writer to finish, then start this one.")
-            })?);
+        // Every writer in a git repo gets its own isolated worktree (or reuses the failed one
+        // when `continue_from` is set). Non-git folders fall back to in-folder editing.
+        let adopted_from_prev = adopted_worktree.is_some();
+        let mut created_worktree = false;
+        let mut worktree: Option<(PathBuf, String, String)> = adopted_worktree;
+        if write && worktree.is_none() {
+            match (self.inner.worktree)(&chat_folder, &title) {
+                Ok(wt) => {
+                    worktree = Some(wt);
+                    created_worktree = true;
+                }
+                Err(WorktreeError::NotGitRepo) => {
+                    // Non-git folder: fall back to editing in place, one writer at a time.
+                }
+                Err(WorktreeError::Other(e)) => {
+                    return Err(format!("Couldn't create a worktree for this writer: {e}"));
+                }
+            }
         }
-        // A worktree made above is removed again if the start still fails below.
+        // Only a brand-new worktree made above is removed if the start still fails below; an
+        // adopted worktree belongs to the failed subagent and stays intact on error.
         let fail = |e: String| -> Result<String, String> {
-            if let Some((path, ..)) = &worktree {
+            if created_worktree && let Some((path, ..)) = &worktree {
                 (self.inner.discard)(path);
             }
             Err(e)
@@ -565,16 +869,36 @@ impl Subagents {
         let queued_behind = {
             let mut st = self.state();
             if write && worktree.is_none() && folder_busy(&st, &chat_folder, "").is_some() {
-                return fail("Another writer just started in this chat's folder. Start this writer again: it will get its own worktree.".into());
+                drop(st);
+                return fail("Another writer is already editing this non-git folder. Wait for it to finish, then start this one.".into());
+            }
+            if let Some(prev_id) = continue_from {
+                let still_free = st.subs.get(prev_id).is_some_and(|p| {
+                    p.ended && p.info.status != "done" && p.handed_off_to.is_none()
+                });
+                if !still_free {
+                    drop(st);
+                    return fail(format!(
+                        "Subagent `{prev_id}` was already continued by another subagent."
+                    ));
+                }
+            }
+            let over_budget = st
+                .parents
+                .get(token)
+                .map(|p| parent_tokens(&st, p) >= settings.budget_tokens);
+            let Some(over_budget) = over_budget else {
+                drop(st);
+                return fail("This chat's reply has ended.".into());
+            };
+            if over_budget {
+                drop(st);
+                return fail("This chat's subagent token budget is used up.".into());
             }
             let Some(parent) = st.parents.get_mut(token) else {
                 drop(st);
                 return fail("This chat's reply has ended.".into());
             };
-            if parent.tokens >= settings.budget_tokens {
-                drop(st);
-                return fail("This chat's subagent token budget is used up.".into());
-            }
             if parent.started >= MAX_SUBS_PER_PARENT {
                 drop(st);
                 return fail(format!(
@@ -583,6 +907,23 @@ impl Subagents {
             }
             parent.started += 1;
             let (parent_run, chat_folder) = (parent.run_id.clone(), parent.cwd.clone());
+            // Claim ownership on `prev` when adopting its worktree (or when it has no live
+            // worktree to protect). A read-only `continue_from` on a failed writer leaves that
+            // writer's worktree free for a later coder/writer to adopt.
+            if let Some(prev_id) = continue_from
+                && let Some(prev) = st.subs.get_mut(prev_id)
+            {
+                let prev_has_live_wt = prev.worktree_start.is_some() && !prev.worktree_cleaned;
+                if adopted_from_prev || !prev_has_live_wt {
+                    prev.handed_off_to = Some(id.clone());
+                    if let Some(h) = prev.info.hub.as_mut() {
+                        h.merge_note = Some(format!("Handed off to {}.", model.label));
+                        h.merge_failed = false;
+                    }
+                    self.upsert(&mut st, prev_id);
+                    self.save_log_async(&st, prev_id);
+                }
+            }
             let (cwd, branch, worktree_start) = match &worktree {
                 Some((path, branch, start)) => {
                     (path.clone(), Some(branch.clone()), Some(start.clone()))
@@ -615,11 +956,14 @@ impl Subagents {
                     brief: task.to_string(),
                     branch,
                     merge: "none".into(),
-                    merge_note: None,
+                    merge_note: continue_from.map(|p| format!("Continuing {p}.")),
                     merge_failed: false,
                 })),
             };
-            let prompt = brief(role, task);
+            let prompt = match &inherited_handoff {
+                Some(h) => brief_with_handoff(role, task, h),
+                None => brief(role, task),
+            };
             st.subs.insert(
                 id.clone(),
                 Sub {
@@ -628,6 +972,7 @@ impl Subagents {
                     parent_run,
                     model: model.clone(),
                     cwd,
+                    original_task: task.to_string(),
                     prompt,
                     gpu,
                     launched: false,
@@ -635,6 +980,7 @@ impl Subagents {
                     events: Vec::new(),
                     seq: 0,
                     text: String::new(),
+                    steps: Vec::new(),
                     answer: None,
                     error: None,
                     stop_reason: None,
@@ -644,6 +990,13 @@ impl Subagents {
                     write,
                     chat_folder,
                     worktree_start,
+                    adopted_worktree: adopted_from_prev,
+                    worktree_summary: inherited_wt_summary,
+                    worktree_cleaned: false,
+                    handoff: None,
+                    handed_off_to: None,
+                    quota_failed: false,
+                    auto_resets: 0,
                     auto_tried: false,
                 },
             );
@@ -676,17 +1029,34 @@ impl Subagents {
                 " It is queued and starts by itself when a slot frees up ({why}{ahead}); hub_wait_subagent waits through the queue."
             )
         };
-        Ok(format!(
-            "Started subagent {id} on {} as {role}{}.{waits} Call hub_wait_subagent with id \"{id}\" to get its answer.",
-            model.label,
-            match (&worktree, write) {
-                (Some((path, branch, _)), _) => format!(
-                    ", in its own worktree {} on branch {branch}, made from the last commit (it doesn't see uncommitted edits in this chat's folder, so it may clash with them); the owner merges its changes into this chat",
+        let place_note = match (&worktree, write, continue_from, created_worktree) {
+            (Some((path, branch, _)), _, Some(prev), false) => format!(
+                ", continuing {prev} in its existing worktree {} on branch {branch} with its handoff",
+                path.display()
+            ),
+            (Some((path, branch, _)), _, _, _) => {
+                let merge = if settings.auto_merge {
+                    "changes merge into this chat automatically when it finishes"
+                } else {
+                    "the owner merges its changes into this chat"
+                };
+                format!(
+                    ", in its own worktree {} on branch {branch}, made from the last commit (it doesn't see uncommitted edits in this chat's folder, so it may clash with them); {merge}",
                     path.display()
-                ),
-                (None, true) => ", editing in this chat's folder".to_string(),
-                (None, false) => String::new(),
+                )
             }
+            (None, true, Some(prev), _) => {
+                format!(", continuing {prev} directly in this non-git folder")
+            }
+            (None, true, None, _) => {
+                ", editing directly in this chat's folder (not a git repository)".to_string()
+            }
+            (None, false, Some(prev), _) => format!(", continuing {prev} with its handoff"),
+            (None, false, None, _) => String::new(),
+        };
+        Ok(format!(
+            "Started subagent {id} on {} as {role}{place_note}.{waits} Call hub_wait_subagent with id \"{id}\" to get its answer.",
+            model.label,
         ))
     }
 
@@ -709,7 +1079,20 @@ impl Subagents {
         loop {
             let s = st.subs.get(id).ok_or("That subagent is gone.")?;
             if s.ended {
-                return Ok(outcome(s));
+                let quota_failed = s.quota_failed;
+                let model_key = s.model.key.clone();
+                let write = s.write;
+                if !quota_failed {
+                    return Ok(outcome(s, &[]));
+                }
+                // Release the state lock before reading quotas for fallback suggestions.
+                drop(st);
+                let settings = (self.inner.settings)();
+                let pool = quota::pool_for_model(&model_key).map(|(k, _)| k);
+                let alts = self.available_alternatives(&settings, pool, write);
+                let st = self.state();
+                let s = st.subs.get(id).ok_or("That subagent is gone.")?;
+                return Ok(outcome(s, &alts));
             }
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
@@ -737,6 +1120,7 @@ impl Subagents {
     /// Stops a subagent: a queued one ends at once, a running one is cancelled and ends when
     /// its process tree has gone.
     fn stop(&self, id: &str, why: &str) {
+        let mut discard_wt: Option<PathBuf> = None;
         let ended_here = {
             let mut st = self.state();
             let queued = st.queue.iter().position(|q| q == id);
@@ -756,12 +1140,37 @@ impl Subagents {
                 // Still starting: `run` cancels it as soon as it has its process.
                 return;
             }
+            // A queued writer with a freshly made worktree never ran, so its worktree is empty
+            // and safe to discard. An adopted worktree (`continue_from`) already holds partial
+            // edits from the earlier writer and must stay intact so another model can adopt it.
+            let insp = if s.worktree_start.is_some() {
+                if s.adopted_worktree {
+                    Some(WorktreeInspection {
+                        has_changes: true,
+                        summary: s
+                            .worktree_summary
+                            .clone()
+                            .unwrap_or_else(|| "(partial edits from earlier writer)".into()),
+                    })
+                } else {
+                    discard_wt = Some(s.cwd.clone());
+                    Some(WorktreeInspection {
+                        has_changes: false,
+                        summary: String::new(),
+                    })
+                }
+            } else {
+                None
+            };
             if let Some(i) = queued {
                 st.queue.remove(i);
             }
-            self.finish_locked(&mut st, id);
+            self.finish_locked(&mut st, id, insp);
             true
         };
+        if let Some(path) = discard_wt {
+            (self.inner.discard)(&path);
+        }
         if ended_here {
             self.auto_merge();
         }
@@ -810,6 +1219,9 @@ impl Subagents {
     }
 
     /// Starts one subagent's process and a thread that follows its events to the end.
+    /// If the subagent hits a context-window limit while the chat still has token budget left,
+    /// Central builds a compact handoff and transparently resets the subagent's session in the
+    /// same worktree (up to `MAX_AUTO_CONTEXT_RESETS` times) so it can finish cleanly.
     fn run(&self, id: &str) {
         let (model, cwd, prompt, write) = {
             let st = self.state();
@@ -817,25 +1229,45 @@ impl Subagents {
             (s.model.clone(), s.cwd.clone(), s.prompt.clone(), s.write)
         };
         let launched = (self.inner.launch)(&model, &cwd, &prompt, write);
-        let Launched {
-            task,
-            mut meter,
-            hold,
-        } = match launched {
+        let initial = match launched {
             Ok(l) => l,
             Err(e) => {
+                let mut discard_wt = None;
                 let mut st = self.state();
-                if let Some(s) = st.subs.get_mut(id) {
+                let insp = if let Some(s) = st.subs.get_mut(id) {
                     s.error = Some(e);
-                }
-                self.finish_locked(&mut st, id);
+                    if s.worktree_start.is_some() {
+                        if s.adopted_worktree {
+                            Some(WorktreeInspection {
+                                has_changes: true,
+                                summary: s.worktree_summary.clone().unwrap_or_else(|| {
+                                    "(partial edits from earlier writer)".into()
+                                }),
+                            })
+                        } else {
+                            discard_wt = Some(s.cwd.clone());
+                            Some(WorktreeInspection {
+                                has_changes: false,
+                                summary: String::new(),
+                            })
+                        }
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+                self.finish_locked(&mut st, id, insp);
                 drop(st);
+                if let Some(path) = discard_wt {
+                    (self.inner.discard)(&path);
+                }
                 self.pump();
                 self.auto_merge();
                 return;
             }
         };
-        let (events, cancel) = task.into_parts();
+        let (events, cancel) = initial.task.into_parts();
         {
             let mut st = self.state();
             if let Some(s) = st.subs.get_mut(id) {
@@ -848,36 +1280,165 @@ impl Subagents {
         let this = self.clone();
         let id = id.to_string();
         std::thread::spawn(move || {
-            let _hold = hold;
-            // Ends the subagent however this thread leaves (a panic included), so a waiter
-            // always gets an answer and the queue moves on.
+            // Ends the subagent however this thread leaves (a panic included), inspecting any
+            // failed worktree off the lock so empty ones are cleaned and partial edits are
+            // summarized into the handoff, then waking waiters and moving the queue on.
             struct End(Subagents, String);
             impl Drop for End {
                 fn drop(&mut self) {
+                    let wt_to_inspect = {
+                        let st = self.0.state();
+                        st.subs.get(&self.1).and_then(|s| {
+                            let ok = s.answer.is_some() && s.error.is_none();
+                            if !s.ended && !ok {
+                                s.worktree_start
+                                    .as_ref()
+                                    .map(|start| (s.cwd.clone(), start.clone()))
+                            } else {
+                                None
+                            }
+                        })
+                    };
+                    let insp = wt_to_inspect.map(|(path, start)| {
+                        let res = (self.0.inner.inspect_worktree)(&path, &start);
+                        if !res.has_changes {
+                            (self.0.inner.discard)(&path);
+                        }
+                        res
+                    });
                     {
                         let mut st = self.0.state();
-                        self.0.finish_locked(&mut st, &self.1);
+                        self.0.finish_locked(&mut st, &self.1, insp);
                     }
                     self.0.pump();
                     self.0.auto_merge();
                 }
             }
             let _end = End(this.clone(), id.clone());
-            for event in events.iter() {
-                let delta = meter.observe(&event);
-                if let Some(d) = &delta {
-                    (this.inner.usage)(&id, d);
+            let mut cur_events = events;
+            let mut cur_meter = initial.meter;
+            let mut _cur_hold = initial.hold;
+            loop {
+                for event in cur_events.iter() {
+                    let delta = cur_meter.observe(&event);
+                    if let Some(d) = &delta {
+                        (this.inner.usage)(&id, d);
+                    }
+                    this.on_event(&id, event, delta.map(|d| d.tokens.total()).unwrap_or(0));
                 }
-                this.on_event(&id, event, delta.map(|d| d.tokens.total()).unwrap_or(0));
-            }
-            if let Some(d) = meter.finish() {
-                (this.inner.usage)(&id, &d);
+                if let Some(d) = cur_meter.finish() {
+                    (this.inner.usage)(&id, &d);
+                }
+                // Check if the subagent hit a context-window limit and can auto-reset with a
+                // handoff into a fresh session (reusing the same worktree if it is a writer).
+                let retry_info = {
+                    let st = this.state();
+                    st.subs.get(&id).and_then(|s| {
+                        let err = s.error.as_deref()?;
+                        if s.ended
+                            || s.answer.is_some()
+                            || s.stop_reason.is_some()
+                            || s.auto_resets >= MAX_AUTO_CONTEXT_RESETS
+                            || !quota::is_context_limit_error(err)
+                        {
+                            return None;
+                        }
+                        let parent = st.parents.get(&s.parent_token)?;
+                        if parent_tokens(&st, parent) >= (this.inner.settings)().budget_tokens {
+                            return None;
+                        }
+                        Some((
+                            s.model.clone(),
+                            s.cwd.clone(),
+                            s.write,
+                            s.worktree_start.clone(),
+                        ))
+                    })
+                };
+                let Some((retry_model, retry_cwd, retry_write, wt_start)) = retry_info else {
+                    break;
+                };
+                let wt_summary = if let Some(start) = wt_start.as_deref() {
+                    let insp = (this.inner.inspect_worktree)(&retry_cwd, start);
+                    insp.has_changes.then_some(insp.summary)
+                } else {
+                    None
+                };
+                let next_prompt = {
+                    let mut st = this.state();
+                    let Some(s) = st.subs.get_mut(&id) else {
+                        break;
+                    };
+                    if s.stop_reason.is_some() {
+                        break;
+                    }
+                    if let Some(sum) = wt_summary {
+                        s.worktree_summary = Some(sum);
+                    }
+                    let handoff = build_handoff_from_sub(s);
+                    s.handoff = Some(handoff.clone());
+                    s.auto_resets += 1;
+                    let attempt = s.auto_resets;
+                    s.error = None;
+                    s.text.clear();
+                    s.steps.clear();
+                    s.cancel = None;
+                    let role = s
+                        .info
+                        .hub
+                        .as_deref()
+                        .map(|h| h.role.clone())
+                        .unwrap_or_else(|| "reviewer".into());
+                    let task = s.original_task.clone();
+                    let notice = ProviderEvent::Notice {
+                        text: format!(
+                            "Context limit reached — built a handoff and reset this subagent's session ({attempt}/{MAX_AUTO_CONTEXT_RESETS}) to continue."
+                        ),
+                    };
+                    s.seq += 1;
+                    let seq = s.seq;
+                    push_log(&mut s.events, notice.clone());
+                    (this.inner.emit)(
+                        "subagent-event",
+                        json!(SubagentEvent {
+                            subagent_id: id.clone(),
+                            seq,
+                            event: notice,
+                        }),
+                    );
+                    brief_with_handoff(&role, &task, &handoff)
+                };
+                match (this.inner.launch)(&retry_model, &retry_cwd, &next_prompt, retry_write) {
+                    Ok(next) => {
+                        let (next_events, next_cancel) = next.task.into_parts();
+                        {
+                            let mut st = this.state();
+                            if let Some(s) = st.subs.get_mut(&id) {
+                                if s.stop_reason.is_some() {
+                                    next_cancel();
+                                }
+                                s.cancel = Some(next_cancel);
+                            }
+                        }
+                        cur_events = next_events;
+                        cur_meter = next.meter;
+                        _cur_hold = next.hold;
+                    }
+                    Err(e) => {
+                        let mut st = this.state();
+                        if let Some(s) = st.subs.get_mut(&id) {
+                            s.error = Some(e);
+                        }
+                        break;
+                    }
+                }
             }
         });
     }
 
     fn on_event(&self, id: &str, event: ProviderEvent, tokens: u64) {
         let mut over_budget = None;
+        let mut budget_entries = None;
         {
             let mut st = self.state();
             let Some(s) = st.subs.get_mut(id) else { return };
@@ -899,11 +1460,18 @@ impl Subagents {
                     }
                 }
                 ProviderEvent::ToolUse { tool, detail } => {
-                    s.info.activity = format!("{tool} {detail}")
+                    let step: String = format!("{tool} {detail}")
                         .trim()
                         .chars()
                         .take(120)
                         .collect();
+                    s.info.activity = step.clone();
+                    if !step.is_empty() {
+                        if s.steps.len() >= MAX_HANDOFF_STEPS {
+                            s.steps.remove(0);
+                        }
+                        s.steps.push(step);
+                    }
                     row_changed = true;
                 }
                 ProviderEvent::TextDelta { text } if s.text.len() < 400_000 => {
@@ -943,16 +1511,19 @@ impl Subagents {
                 }),
             );
             if tokens > 0
-                && let Some(p) = st.parents.get_mut(&token)
+                && let Some((total, snap)) = add_parent_tokens(&mut st, &token, tokens)
             {
-                p.tokens += tokens;
-                if p.tokens >= (self.inner.settings)().budget_tokens {
+                budget_entries = snap;
+                if total >= (self.inner.settings)().budget_tokens {
                     over_budget = Some(token);
                 }
             }
             if row_changed {
                 self.upsert(&mut st, id);
             }
+        }
+        if let Some((gen_id, entries)) = budget_entries {
+            self.save_budgets_async(gen_id, entries);
         }
         if let Some(token) = over_budget {
             let ids: Vec<String> = self
@@ -968,36 +1539,101 @@ impl Subagents {
         }
     }
 
-    /// Marks a subagent ended (once): its final status, the row, its saved log, and wakes waiters.
-    fn finish_locked(&self, st: &mut State, id: &str) {
-        let Some(s) = st.subs.get_mut(id) else { return };
-        if s.ended {
-            return;
-        }
-        s.ended = true;
-        s.cancel = None;
-        // An answer counts even if a stop came after it.
-        let ok = s.answer.is_some() && s.error.is_none();
-        if ok
-            && s.worktree_start.is_some()
-            && let Some(h) = s.info.hub.as_mut()
-        {
-            h.merge = "ready".into();
-        }
-        s.info.status = if ok { "done" } else { "failed" }.into();
-        if !ok && s.error.is_none() && s.stop_reason.is_none() {
-            s.error = Some(if s.refused > 0 {
-                format!(
-                    "It ended without an answer; {} of its steps were refused (it runs read only).",
-                    s.refused
-                )
+    /// Writes `budgets.json` off the state lock, ordered by `gen_id` so out-of-order threads
+    /// never overwrite a newer budget total with a stale snapshot.
+    fn save_budgets_async(&self, gen_id: u64, entries: BudgetSnapshot) {
+        let this = self.clone();
+        std::thread::spawn(move || {
+            let mut saved = this
+                .inner
+                .budget_save_lock
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if gen_id < *saved {
+                return;
+            }
+            save_budgets(&this.inner.dir, &entries);
+            *saved = gen_id;
+        });
+    }
+
+    /// Marks a subagent ended (once): its final status, pool cooldowns, handoff & worktree note,
+    /// the row, its saved log, and wakes waiters.
+    fn finish_locked(&self, st: &mut State, id: &str, inspection: Option<WorktreeInspection>) {
+        let (ok, pool_to_clear, pool_to_cool) = {
+            let Some(s) = st.subs.get_mut(id) else { return };
+            if s.ended {
+                return;
+            }
+            s.ended = true;
+            s.cancel = None;
+            // An answer counts even if a stop came after it.
+            let ok = s.answer.is_some() && s.error.is_none();
+            let mut pool_to_clear = None;
+            let mut pool_to_cool = None;
+            if ok {
+                if let Some((pool_key, _)) = quota::pool_for_model(&s.model.key) {
+                    pool_to_clear = Some(pool_key);
+                }
+                if s.worktree_start.is_some()
+                    && let Some(h) = s.info.hub.as_mut()
+                {
+                    h.merge = "ready".into();
+                }
             } else {
-                "It ended without an answer.".into()
-            });
+                if s.error.is_none() && s.stop_reason.is_none() {
+                    s.error = Some(if s.refused > 0 {
+                        format!(
+                            "It ended without an answer; {} of its steps were refused (it runs read only).",
+                            s.refused
+                        )
+                    } else {
+                        "It ended without an answer.".into()
+                    });
+                }
+                if s.error.as_deref().is_some_and(|e| {
+                    crate::chats::runs::is_quota_error(e) && !quota::is_context_limit_error(e)
+                }) {
+                    s.quota_failed = true;
+                    if let Some((pool_key, _)) = quota::pool_for_model(&s.model.key) {
+                        pool_to_cool = Some(pool_key);
+                    }
+                }
+                if let Some(insp) = inspection {
+                    if !insp.has_changes {
+                        s.worktree_cleaned = true;
+                        s.worktree_summary = None;
+                        if let Some(h) = s.info.hub.as_mut() {
+                            h.merge_note = Some("No files changed; empty worktree removed.".into());
+                            h.merge_failed = false;
+                        }
+                    } else {
+                        s.worktree_summary = Some(insp.summary);
+                        if let Some(h) = s.info.hub.as_mut() {
+                            let branch = h.branch.as_deref().unwrap_or("its worktree");
+                            h.merge_note = Some(format!(
+                                "Partial edits kept on {branch} — another subagent can continue them."
+                            ));
+                            h.merge_failed = true;
+                        }
+                    }
+                }
+                s.handoff = Some(build_handoff_from_sub(s));
+            }
+            s.info.status = if ok { "done" } else { "failed" }.into();
+            // Its text is in the answer/handoff and the log now; the prompt is no longer needed.
+            s.text = String::new();
+            s.prompt = String::new();
+            (ok, pool_to_clear, pool_to_cool)
+        };
+        if let Some(pool) = pool_to_clear {
+            st.cooldowns.remove(pool);
         }
-        // Its text is in the answer and the log now; the prompt is no longer needed.
-        s.text = String::new();
-        s.prompt = String::new();
+        if let Some(pool) = pool_to_cool {
+            st.cooldowns
+                .insert(pool, Instant::now() + quota::QUOTA_COOLDOWN);
+        }
+        let _ = ok;
         self.upsert(st, id);
         self.save_log_async(st, id);
         self.inner.changed.notify_all();
@@ -1252,7 +1888,8 @@ const MAX_ENDED_IN_MEMORY: usize = 30;
 
 /// Drops the oldest ended subagents beyond `MAX_ENDED_IN_MEMORY`, so a long session doesn't
 /// keep every subagent's events (the app's idle RAM target). Never evicts a worktree writer
-/// whose merge is still pending (`ready`) or running (`merging`).
+/// whose merge is still pending (`ready` / `merging`) or a failed worktree writer with unclaimed
+/// partial edits that can still be continued via `continue_from`.
 fn evict_ended(st: &mut State) {
     let mut ended: Vec<(Instant, String)> = st
         .subs
@@ -1264,6 +1901,10 @@ fn evict_ended(st: &mut State) {
                     .hub
                     .as_deref()
                     .is_some_and(|h| matches!(h.merge.as_str(), "ready" | "merging"))
+                && !(s.worktree_start.is_some()
+                    && !s.worktree_cleaned
+                    && s.handed_off_to.is_none()
+                    && s.info.status == "failed")
         })
         .map(|(id, s)| (s.started_at, id.clone()))
         .collect();
@@ -1275,8 +1916,134 @@ fn evict_ended(st: &mut State) {
     }
 }
 
+type BudgetSnapshot = Vec<(String, u64)>;
+
+/// Total subagent tokens used so far by the chat owning `p` (across replies and model switches
+/// since the last context reset).
+fn parent_tokens(st: &State, p: &Parent) -> u64 {
+    let saved: u64 = p
+        .budget_ids
+        .iter()
+        .map(|id| st.budgets.get(id).copied().unwrap_or(0))
+        .sum();
+    saved.saturating_add(p.unbound_tokens)
+}
+
+/// Records `delta` tokens under `chat_id` in `st.budgets`, bounding map size to `MAX_BUDGET_CHATS`.
+fn record_budget_delta(st: &mut State, chat_id: &str, delta: u64) {
+    let entry = st.budgets.entry(chat_id.to_string()).or_insert(0);
+    *entry = entry.saturating_add(delta);
+    st.budget_gen = st.budget_gen.saturating_add(1);
+    if let Some(pos) = st.budget_order.iter().position(|x| x == chat_id) {
+        st.budget_order.remove(pos);
+    }
+    st.budget_order.push_back(chat_id.to_string());
+    while st.budget_order.len() > MAX_BUDGET_CHATS {
+        if let Some(old) = st.budget_order.pop_front() {
+            st.budgets.remove(&old);
+        }
+    }
+}
+
+/// Adds `delta` tokens to the parent's chat budget; returns `(new_total, optional_(gen, snapshot))`.
+fn add_parent_tokens(
+    st: &mut State,
+    token: &str,
+    delta: u64,
+) -> Option<(u64, Option<(u64, BudgetSnapshot)>)> {
+    let cid = st.parents.get(token)?.budget_chat_id.clone();
+    let snap = if let Some(cid) = cid {
+        record_budget_delta(st, &cid, delta);
+        Some((st.budget_gen, budget_snapshot(st)))
+    } else {
+        if let Some(p) = st.parents.get_mut(token) {
+            p.unbound_tokens = p.unbound_tokens.saturating_add(delta);
+        }
+        None
+    };
+    let total = st.parents.get(token).map(|p| parent_tokens(st, p))?;
+    Some((total, snap))
+}
+
+fn budget_snapshot(st: &State) -> Vec<(String, u64)> {
+    st.budget_order
+        .iter()
+        .filter_map(|id| st.budgets.get(id).map(|&t| (id.clone(), t)))
+        .collect()
+}
+
+fn load_budgets(dir: &Path) -> Vec<(String, u64)> {
+    let path = dir.join("budgets.json");
+    let Ok(bytes) = std::fs::read(path) else {
+        return Vec::new();
+    };
+    serde_json::from_slice::<Vec<(String, u64)>>(&bytes).unwrap_or_default()
+}
+
+fn save_budgets(dir: &Path, entries: &[(String, u64)]) {
+    let Ok(bytes) = serde_json::to_vec(entries) else {
+        return;
+    };
+    if std::fs::create_dir_all(dir).is_err() {
+        return;
+    }
+    let tmp = dir.join("budgets.json.tmp");
+    if std::fs::write(&tmp, &bytes).is_ok() {
+        let _ = std::fs::rename(&tmp, dir.join("budgets.json"));
+    }
+}
+
+/// Builds a compact structured handoff of a subagent's progress so another subagent (via
+/// `continue_from`), an automatic context reset, or the main agent can pick up seamlessly.
+fn build_handoff_from_sub(s: &Sub) -> String {
+    let mut parts = Vec::new();
+    let task_preview: String = s.original_task.chars().take(1_200).collect();
+    parts.push(format!("## Task\n{task_preview}"));
+    if let Some(why) = s.stop_reason.as_deref().or(s.error.as_deref()) {
+        parts.push(format!("## Stopped because\n{why}"));
+    }
+    if s.worktree_start.is_some() {
+        let branch = s
+            .info
+            .hub
+            .as_deref()
+            .and_then(|h| h.branch.as_deref())
+            .unwrap_or("unknown");
+        if s.worktree_cleaned {
+            parts.push(format!(
+                "## Worktree\nNo files were changed on branch {branch}; empty worktree was removed."
+            ));
+        } else if let Some(summary) = &s.worktree_summary {
+            parts.push(format!(
+                "## Worktree\nPath: {}\nBranch: {branch}\nPartial changes already on disk:\n{summary}",
+                s.cwd.display()
+            ));
+        } else {
+            parts.push(format!(
+                "## Worktree\nPath: {}\nBranch: {branch}",
+                s.cwd.display()
+            ));
+        }
+    }
+    if !s.steps.is_empty() {
+        let list: Vec<String> = s.steps.iter().map(|st| format!("- {st}")).collect();
+        parts.push(format!("## Completed steps\n{}", list.join("\n")));
+    }
+    let partial = s.text.trim();
+    if !partial.is_empty() {
+        let tail: String = if partial.chars().count() > 2_000 {
+            let skip = partial.chars().count() - 2_000;
+            format!("…{}", partial.chars().skip(skip).collect::<String>())
+        } else {
+            partial.to_string()
+        };
+        parts.push(format!("## Partial notes / output\n{tail}"));
+    }
+    parts.join("\n\n")
+}
+
 /// What the parent gets back once a subagent has ended.
-fn outcome(s: &Sub) -> String {
+fn outcome(s: &Sub, alternatives: &[String]) -> String {
     let name = &s.model.label;
     if s.info.status == "done" {
         let answer = s.answer.as_deref().unwrap_or_default();
@@ -1287,14 +2054,72 @@ fn outcome(s: &Sub) -> String {
         } else {
             String::new()
         };
-        format!("Subagent {} ({name}) finished.\n\n{body}{cut}", s.info.id)
+        let reset_note = if s.auto_resets > 0 {
+            format!(
+                " (completed after {} automatic context handoff reset)",
+                s.auto_resets
+            )
+        } else {
+            String::new()
+        };
+        format!(
+            "Subagent {} ({name}) finished{reset_note}.\n\n{body}{cut}",
+            s.info.id
+        )
     } else {
         let why = s
             .stop_reason
             .as_deref()
             .or(s.error.as_deref())
             .unwrap_or("It failed.");
-        format!("Subagent {} ({name}) didn't finish: {why}", s.info.id)
+        let mut out = format!("Subagent {} ({name}) didn't finish: {why}", s.info.id);
+        if s.quota_failed {
+            if alternatives.is_empty() {
+                out.push_str(
+                    "\n\nQuota/rate limit reached on this provider pool. No other allowed models have quota left right now — finish the remaining work yourself or ask the owner to wait/enable another model.",
+                );
+            } else {
+                out.push_str(&format!(
+                    "\n\nQuota/rate limit reached on this provider pool (do not retry it right now). Models with quota left: {}. Pick one of those to continue, or finish the remaining work yourself if little is left.",
+                    alternatives.join(", ")
+                ));
+            }
+        }
+        if s.stop_reason
+            .as_deref()
+            .is_some_and(|r| r.contains("budget is used up"))
+        {
+            out.push_str(
+                "\n\nThis chat's subagent token budget is used up. Tell the owner to click 'Reset with handoff' in the Context card (which starts a fresh chat context and resets the subagent token budget) or raise 'Token budget per chat' in Settings › Subagents, and include the handoff below so work can continue seamlessly.",
+            );
+        }
+        if s.worktree_start.is_some() {
+            if s.worktree_cleaned {
+                out.push_str(
+                    "\n\nWorktree: no files were changed before it stopped, so the empty worktree was removed automatically.",
+                );
+            } else {
+                let branch = s
+                    .info
+                    .hub
+                    .as_deref()
+                    .and_then(|h| h.branch.as_deref())
+                    .unwrap_or("unknown");
+                let changed = s.worktree_summary.as_deref().unwrap_or("(uninspected)");
+                out.push_str(&format!(
+                    "\n\nWorktree kept at {} (branch {branch}).\nChanged files:\n{changed}\nTo have another subagent finish these edits in the same worktree with its handoff, call hub_start_subagent with continue_from: \"{}\". Or inspect the files there and finish it yourself if little work remains.",
+                    s.cwd.display(),
+                    s.info.id
+                ));
+            }
+        }
+        if let Some(handoff) = s.handoff.as_deref().filter(|h| !h.is_empty()) {
+            out.push_str(&format!(
+                "\n\n--- Handoff from {} ---\n{handoff}",
+                s.info.id
+            ));
+        }
+        out
     }
 }
 
@@ -1317,6 +2142,15 @@ fn brief(role: &str, task: &str) -> String {
     format!(
         "{task}\n\n---\nYou are a {role} subagent working for another AI agent through Central. {rules}: it is handed back to the agent that asked, which sees nothing else you write."
     )
+}
+
+/// Prompt for a continuation or context-reset subagent: puts the task first (for sidebar title),
+/// then injects the compact handoff of what was already done so it continues without redoing work.
+fn brief_with_handoff(role: &str, task: &str, handoff: &str) -> String {
+    let combined = format!(
+        "{task}\n\n---\nHandoff from the earlier attempt (do NOT redo finished work; inspect any partial edits already on disk and finish what remains):\n{handoff}"
+    );
+    brief(role, &combined)
 }
 
 fn enabled_settings(f: &SettingsFn) -> Result<SubagentSettings, String> {
@@ -1638,32 +2472,121 @@ fn launch_real(
     })
 }
 
-/// A worktree for a second writer, from the chat's folder on its current branch (T-101's
-/// `worktrees::create`: a new `hub/` branch, nothing forced): its path, branch and first commit.
+/// Creates an isolated worktree for a writer from the chat's folder on its current branch
+/// (T-101's `worktrees::create`: a new `hub/` branch, nothing forced): returns path, branch and
+/// start commit, or `WorktreeError::NotGitRepo` when the folder isn't inside a git repository.
 fn make_worktree(
     app: &AppHandle,
     folder: &Path,
     title: &str,
-) -> Result<(PathBuf, String, String), String> {
+) -> Result<(PathBuf, String, String), WorktreeError> {
     use crate::workspace::git::run_git_with_timeout;
     let wait = Duration::from_secs(10);
-    let branch = run_git_with_timeout(folder, ["branch", "--show-current"], wait)?;
+    let inside = run_git_with_timeout(folder, ["rev-parse", "--is-inside-work-tree"], wait)
+        .map_err(WorktreeError::Other)?;
+    if !inside.success() {
+        let err = inside.combined_error();
+        if err.to_ascii_lowercase().contains("not a git repository") {
+            return Err(WorktreeError::NotGitRepo);
+        }
+        return Err(WorktreeError::Other(err.trim().to_string()));
+    }
+    if inside.stdout.trim() != "true" {
+        return Err(WorktreeError::NotGitRepo);
+    }
+    let branch = run_git_with_timeout(folder, ["branch", "--show-current"], wait)
+        .map_err(WorktreeError::Other)?;
     let base = branch.stdout.trim().to_string();
     if !branch.success() || base.is_empty() {
-        return Err("This chat's folder isn't on a branch (or isn't a git repository).".into());
+        return Err(WorktreeError::Other(
+            "This chat's folder is on a detached HEAD; check out a branch so writers can use worktrees.".into(),
+        ));
     }
     let chats = app.state::<crate::chats::ChatsState>();
     let folder_str = folder
         .to_str()
-        .ok_or("This chat's folder has an odd name.")?;
-    let made = crate::chats::worktrees::create(&chats.worktrees, folder_str, &base, title)?;
+        .ok_or_else(|| WorktreeError::Other("This chat's folder has an odd name.".into()))?;
+    let made = crate::chats::worktrees::create(&chats.worktrees, folder_str, &base, title)
+        .map_err(WorktreeError::Other)?;
     let path = PathBuf::from(&made.worktree.path);
-    let head = run_git_with_timeout(&path, ["rev-parse", "HEAD"], wait)?;
+    let head =
+        run_git_with_timeout(&path, ["rev-parse", "HEAD"], wait).map_err(WorktreeError::Other)?;
     let start = head.stdout.trim().to_string();
     if !head.success() || start.len() != 40 {
-        return Err("Couldn't read the new worktree's first commit.".into());
+        return Err(WorktreeError::Other(
+            "Couldn't read the new worktree's first commit.".into(),
+        ));
     }
     Ok((path, made.worktree.branch, start))
+}
+
+/// Inspects a failed/stopped writer's worktree for BOTH uncommitted changes (`git status`) and
+/// commits ahead of `start` (`git rev-parse HEAD` / `git diff --stat <start>`) so untouched
+/// worktrees can be cleaned automatically and partial edits are never lost. Conservatively
+/// reports `has_changes = true` if git fails.
+fn inspect_worktree_real(path: &Path, start: &str) -> WorktreeInspection {
+    use crate::workspace::git::run_git_with_timeout;
+    let wait = Duration::from_secs(5);
+    let Ok(status) =
+        run_git_with_timeout(path, ["status", "--short", "--untracked-files=all"], wait)
+    else {
+        return WorktreeInspection {
+            has_changes: true,
+            summary: "(couldn't inspect git status; kept worktree to be safe)".into(),
+        };
+    };
+    if !status.success() {
+        return WorktreeInspection {
+            has_changes: true,
+            summary: "(couldn't inspect git status; kept worktree to be safe)".into(),
+        };
+    }
+    let head = run_git_with_timeout(path, ["rev-parse", "HEAD"], wait).ok();
+    let ahead = match &head {
+        Some(h) if h.success() => {
+            let cur = h.stdout.trim();
+            !start.is_empty() && cur != start
+        }
+        // Conservative: if we can't read HEAD, assume changes exist so nothing is discarded.
+        _ => true,
+    };
+    let status_text = status.stdout.trim();
+    if status_text.is_empty() && !ahead {
+        return WorktreeInspection {
+            has_changes: false,
+            summary: String::new(),
+        };
+    }
+    let mut parts = Vec::new();
+    if !status_text.is_empty() {
+        let lines: Vec<&str> = status_text.lines().take(30).collect();
+        let extra = status_text.lines().count().saturating_sub(lines.len());
+        let mut s = lines.join("\n");
+        if extra > 0 {
+            s.push_str(&format!("\n... and {extra} more files"));
+        }
+        parts.push(s);
+    }
+    let diff_args: Vec<&str> = if start.len() == 40 && start.bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        vec!["diff", "--stat", start]
+    } else {
+        vec!["diff", "--stat"]
+    };
+    if let Ok(diff) = run_git_with_timeout(path, diff_args, wait)
+        && diff.success()
+        && !diff.stdout.trim().is_empty()
+    {
+        let stat: String = diff.stdout.trim().chars().take(1_000).collect();
+        parts.push(stat);
+    }
+    if parts.is_empty() && ahead {
+        parts.push("(commits made ahead of worktree start)".into());
+    }
+    WorktreeInspection {
+        has_changes: true,
+        summary: parts.join("\n"),
+    }
 }
 
 /// "Merge into chat": applies a writer's worktree to the chat's folder

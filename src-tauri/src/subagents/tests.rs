@@ -13,12 +13,19 @@ type Senders = Arc<Mutex<HashMap<String, Sender<ProviderEvent>>>>;
 struct Harness {
     subs: Subagents,
     launches: Arc<Mutex<Vec<(String, PathBuf, bool)>>>,
+    prompts: Arc<Mutex<Vec<String>>>,
     worktrees: Arc<Mutex<Vec<String>>>,
+    discarded: Arc<Mutex<Vec<PathBuf>>>,
     merges: Arc<Mutex<Vec<(String, PathBuf, String)>>>,
     /// Live runs by model key + count, so a test can feed each one.
     runs: Senders,
     emitted: Arc<Mutex<Vec<(String, Value)>>>,
     settings: Arc<Mutex<SubagentSettings>>,
+    quotas: Arc<Mutex<Vec<crate::usage::model::ProviderQuota>>>,
+    /// When false, `worktree` returns `WorktreeError::NotGitRepo` to test non-git fallback.
+    is_git_repo: Arc<std::sync::atomic::AtomicBool>,
+    /// What `inspect_worktree` returns for a failed writer's worktree.
+    inspection: Arc<Mutex<WorktreeInspection>>,
     /// Merges the fake merge refuses before it works again.
     fail_merges: Arc<std::sync::atomic::AtomicUsize>,
     _dir: tempfile::TempDir,
@@ -43,22 +50,43 @@ fn model(key: &str) -> SubagentModel {
 
 fn harness() -> Harness {
     let dir = tempfile::tempdir().unwrap();
+    harness_in(dir)
+}
+
+fn harness_in(dir: tempfile::TempDir) -> Harness {
     let runs: Senders = Default::default();
     let emitted: Arc<Mutex<Vec<(String, Value)>>> = Default::default();
     let settings = Arc::new(Mutex::new(SubagentSettings {
         enabled: true,
         ..Default::default()
     }));
-    let (r, e, s) = (runs.clone(), emitted.clone(), settings.clone());
+    let quotas: Arc<Mutex<Vec<crate::usage::model::ProviderQuota>>> = Default::default();
+    let is_git_repo = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let inspection = Arc::new(Mutex::new(WorktreeInspection {
+        has_changes: true,
+        summary: " M src/a.ts\n 1 file changed, 3 insertions(+)".into(),
+    }));
+    let (r, e, s, q) = (
+        runs.clone(),
+        emitted.clone(),
+        settings.clone(),
+        quotas.clone(),
+    );
     let launches: Arc<Mutex<Vec<(String, PathBuf, bool)>>> = Default::default();
+    let prompts: Arc<Mutex<Vec<String>>> = Default::default();
     let worktrees: Arc<Mutex<Vec<String>>> = Default::default();
+    let discarded: Arc<Mutex<Vec<PathBuf>>> = Default::default();
     let merges: Arc<Mutex<Vec<(String, PathBuf, String)>>> = Default::default();
     let fail_merges: Arc<std::sync::atomic::AtomicUsize> = Default::default();
-    let (l, w, mg, fm) = (
+    let (l, pr, w, dc, mg, fm, git, insp) = (
         launches.clone(),
+        prompts.clone(),
         worktrees.clone(),
+        discarded.clone(),
         merges.clone(),
         fail_merges.clone(),
+        is_git_repo.clone(),
+        inspection.clone(),
     );
     let subs = Subagents::with(
         dir.path().to_path_buf(),
@@ -75,11 +103,13 @@ fn harness() -> Harness {
             .map(model)
             .collect()
         }),
+        Box::new(move || q.lock().unwrap().clone()),
         Box::new(move |m, cwd, prompt, write| {
             assert_eq!(write, !prompt.contains("read only"));
             l.lock()
                 .unwrap()
                 .push((m.key.clone(), cwd.to_path_buf(), write));
+            pr.lock().unwrap().push(prompt.to_string());
             let (tx, rx) = channel();
             let mut map = r.lock().unwrap();
             let name = format!(
@@ -107,6 +137,9 @@ fn harness() -> Harness {
         Box::new(move |name, payload| e.lock().unwrap().push((name.into(), payload))),
         Box::new(|_, _| {}),
         Box::new(move |_folder, title| {
+            if !git.load(std::sync::atomic::Ordering::SeqCst) {
+                return Err(WorktreeError::NotGitRepo);
+            }
             let n = w.lock().unwrap().len();
             w.lock().unwrap().push(title.to_string());
             Ok((
@@ -115,6 +148,7 @@ fn harness() -> Harness {
                 "a".repeat(40),
             ))
         }),
+        Box::new(move |_path, _start| insp.lock().unwrap().clone()),
         Box::new(move |path, folder, start| {
             if fm.load(std::sync::atomic::Ordering::SeqCst) > 0 {
                 fm.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
@@ -125,16 +159,21 @@ fn harness() -> Harness {
                 .push((path.to_string(), folder.to_path_buf(), start.to_string()));
             Ok("merged".into())
         }),
-        Box::new(|_path| {}),
+        Box::new(move |path| dc.lock().unwrap().push(path.to_path_buf())),
     );
     Harness {
         subs,
-        runs,
         launches,
+        prompts,
         worktrees,
+        discarded,
         merges,
+        runs,
         emitted,
         settings,
+        quotas,
+        is_git_repo,
+        inspection,
         fail_merges,
         _dir: dir,
     }
@@ -146,8 +185,27 @@ impl Harness {
     }
 
     fn parent_in(&self, run: &str, token: &str, mode: PermissionMode, tool: Tool) {
-        self.subs
-            .open_parent(run, token, PathBuf::from("C:/repo"), tool, mode);
+        self.subs.open_parent(
+            run,
+            token,
+            PathBuf::from("C:/repo"),
+            tool,
+            mode,
+            Some(format!("chat-{run}")),
+            vec![format!("chat-{run}")],
+        );
+    }
+
+    fn parent_chat(&self, run: &str, token: &str, chat_id: Option<&str>, budget_ids: Vec<String>) {
+        self.subs.open_parent(
+            run,
+            token,
+            PathBuf::from("C:/repo"),
+            Tool::ClaudeCode,
+            PermissionMode::AcceptEdits,
+            chat_id.map(str::to_string),
+            budget_ids,
+        );
     }
 
     fn start(&self, token: &str, model: &str) -> Result<String, String> {
@@ -535,38 +593,42 @@ fn writers_need_write_access_and_a_chat_that_may_edit() {
             .unwrap_err()
             .contains("Accept edits")
     );
-    // Claude Code in Ask: its own prompt already asked the owner.
+    // Claude Code in Ask: its own prompt already asked the owner; in git repos every writer
+    // gets its own isolated worktree.
     h.parent_in("run-4", "t4", PermissionMode::Ask, Tool::ClaudeCode);
     assert!(writer(&h, "t4", "claude:sonnet").is_ok());
     let l = h.launches.lock().unwrap();
     assert_eq!(
         l.last().unwrap(),
-        &("claude:sonnet".into(), PathBuf::from("C:/repo"), true)
+        &("claude:sonnet".into(), PathBuf::from("C:/wt/0"), true)
     );
 }
 
 #[test]
-fn a_second_writer_gets_its_own_worktree_and_the_owner_merges_it() {
+fn every_writer_in_a_git_repo_gets_its_own_worktree_and_the_owner_merges_it() {
     let h = harness();
     h.settings.lock().unwrap().auto_merge = false;
     h.parent("run-1", "t1");
     let first = writer(&h, "t1", "claude:sonnet").unwrap();
-    assert!(first.contains("editing in this chat's folder"), "{first}");
-    // A reviewer doesn't count as a writer.
+    assert!(
+        first.contains("own worktree") && first.contains("hub/w0"),
+        "{first}"
+    );
+    // A reviewer doesn't get a worktree.
     h.start("t1", "local:ollama:a").unwrap();
     let second = writer(&h, "t1", "agy:gemini").unwrap();
     assert!(
-        second.contains("own worktree") && second.contains("hub/w0"),
+        second.contains("own worktree") && second.contains("hub/w1"),
         "{second}"
     );
     let id = Harness::id_of(&second);
-    assert_eq!(h.worktrees.lock().unwrap().len(), 1);
+    assert_eq!(h.worktrees.lock().unwrap().len(), 2);
     assert!(
         h.launches
             .lock()
             .unwrap()
             .iter()
-            .any(|(k, cwd, w)| k == "agy:gemini" && cwd == &PathBuf::from("C:/wt/0") && *w)
+            .any(|(k, cwd, w)| k == "agy:gemini" && cwd == &PathBuf::from("C:/wt/1") && *w)
     );
     // Not mergeable until it has finished with an answer.
     assert!(h.subs.merge_into_chat(&id).is_err());
@@ -576,30 +638,13 @@ fn a_second_writer_gets_its_own_worktree_and_the_owner_merges_it() {
         h.subs.state().subs[&id].info.hub.as_ref().unwrap().merge,
         "ready"
     );
-    // Not while the first writer still edits the chat's folder.
-    assert!(
-        h.subs
-            .merge_into_chat(&id)
-            .unwrap_err()
-            .contains("still editing")
-    );
-    h.finish("claude:sonnet", done("ok"));
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while h
-        .subs
-        .state()
-        .subs
-        .values()
-        .any(|s| s.write && s.worktree_start.is_none() && !s.ended)
-        && Instant::now() < deadline
-    {
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    // Because the first writer is also in its own worktree (not touching the chat folder),
+    // the second writer can merge cleanly right away.
     assert_eq!(h.subs.merge_into_chat(&id).unwrap(), "merged");
     let m = h.merges.lock().unwrap();
     assert_eq!(
         m[0],
-        ("C:/wt/0".into(), PathBuf::from("C:/repo"), "a".repeat(40))
+        ("C:/wt/1".into(), PathBuf::from("C:/repo"), "a".repeat(40))
     );
     drop(m);
     assert!(
@@ -608,12 +653,25 @@ fn a_second_writer_gets_its_own_worktree_and_the_owner_merges_it() {
             .unwrap_err()
             .contains("already merged")
     );
-    // The first writer is done, so the next one works in the chat's folder again.
+}
+
+#[test]
+fn non_git_folders_fall_back_to_single_writer_in_the_chat_folder() {
+    let h = harness();
+    h.is_git_repo
+        .store(false, std::sync::atomic::Ordering::SeqCst);
+    h.parent("run-1", "t1");
+    let first = writer(&h, "t1", "claude:sonnet").unwrap();
+    assert!(first.contains("not a git repository"), "{first}");
     assert!(
-        writer(&h, "t1", "claude:sonnet")
-            .unwrap()
-            .contains("this chat's folder")
+        writer(&h, "t1", "agy:gemini")
+            .unwrap_err()
+            .contains("already editing this non-git folder")
     );
+    h.finish("claude:sonnet", done("ok"));
+    let id = Harness::id_of(&first);
+    h.wait("t1", &id, 5);
+    assert!(writer(&h, "t1", "agy:gemini").is_ok());
 }
 
 #[test]
@@ -629,10 +687,9 @@ fn session_labels_keep_the_newest() {
 }
 
 #[test]
-fn auto_merge_waits_for_the_chat_folder_writer_then_merges_once() {
+fn auto_merge_applies_finished_worktree_writers_automatically() {
     let h = harness();
     h.parent("run-1", "t1");
-    writer(&h, "t1", "claude:sonnet").unwrap();
     let id = Harness::id_of(&writer(&h, "t1", "agy:gemini").unwrap());
     h.finish("agy:gemini", done("Fixed it"));
     h.wait("t1", &id, 5);
@@ -644,11 +701,6 @@ fn auto_merge_waits_for_the_chat_folder_writer_then_merges_once() {
             .cloned()
             .unwrap()
     };
-    // The first writer still edits the chat's folder: nothing is applied yet.
-    std::thread::sleep(Duration::from_millis(100));
-    assert_eq!(hub(&h).merge, "ready");
-    assert!(h.merges.lock().unwrap().is_empty());
-    h.finish("claude:sonnet", done("ok"));
     let deadline = Instant::now() + Duration::from_secs(5);
     while hub(&h).merge != "merged" && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(10));
@@ -666,11 +718,9 @@ fn auto_merge_waits_for_the_chat_folder_writer_then_merges_once() {
 fn a_failed_auto_merge_says_so_and_a_later_manual_merge_clears_it() {
     let h = harness();
     h.parent("run-1", "t1");
-    writer(&h, "t1", "claude:sonnet").unwrap();
     let id = Harness::id_of(&writer(&h, "t1", "agy:gemini").unwrap());
     h.fail_merges.store(1, std::sync::atomic::Ordering::SeqCst);
     h.finish("agy:gemini", done("Fixed it"));
-    h.finish("claude:sonnet", done("ok"));
     let hub = |h: &Harness| {
         h.subs.state().subs[&id]
             .info
@@ -700,21 +750,15 @@ fn a_failed_auto_merge_says_so_and_a_later_manual_merge_clears_it() {
 }
 
 #[test]
-fn auto_merge_applies_two_waiting_writers_one_after_the_other() {
+fn auto_merge_applies_two_writers_one_after_the_other() {
     let h = harness();
     h.parent("run-1", "t1");
-    writer(&h, "t1", "claude:sonnet").unwrap();
     let a = Harness::id_of(&writer(&h, "t1", "agy:gemini").unwrap());
     let b = Harness::id_of(&writer(&h, "t1", "local:ollama:a").unwrap());
     h.finish("agy:gemini", done("A"));
     h.finish("local:ollama:a", done("B"));
     h.wait("t1", &a, 5);
     h.wait("t1", &b, 5);
-    assert!(
-        h.merges.lock().unwrap().is_empty(),
-        "the folder is still busy"
-    );
-    h.finish("claude:sonnet", done("ok"));
     let merged = |id: &str| {
         h.subs.state().subs[id]
             .info
@@ -731,23 +775,17 @@ fn auto_merge_applies_two_waiting_writers_one_after_the_other() {
 }
 
 #[test]
-fn writers_in_another_chat_on_the_same_folder_get_a_worktree_and_wait() {
+fn writers_in_another_chat_on_the_same_folder_get_separate_worktrees() {
     let h = harness();
     h.parent("run-1", "t1");
     h.parent("run-2", "t2");
-    writer(&h, "t1", "claude:sonnet").unwrap();
-    // Different parent token, same chat folder: must still get its own worktree and wait.
+    let first = writer(&h, "t1", "claude:sonnet").unwrap();
     let second = writer(&h, "t2", "agy:gemini").unwrap();
+    assert!(first.contains("in its own worktree"), "{first}");
     assert!(second.contains("in its own worktree"), "{second}");
     let id = Harness::id_of(&second);
     h.finish("agy:gemini", done("Done"));
     h.wait("t2", &id, 5);
-    std::thread::sleep(Duration::from_millis(100));
-    assert!(
-        h.merges.lock().unwrap().is_empty(),
-        "must not merge while another chat's writer is editing the same folder"
-    );
-    h.finish("claude:sonnet", done("ok"));
     let deadline = Instant::now() + Duration::from_secs(5);
     while h.subs.state().subs[&id]
         .info
@@ -769,11 +807,9 @@ fn evict_ended_keeps_unmerged_writers_and_saved_log_records_auto_merge() {
     let h = harness();
     h.settings.lock().unwrap().auto_merge = false;
     h.parent("run-1", "t1");
-    writer(&h, "t1", "claude:sonnet").unwrap();
     let ready_id = Harness::id_of(&writer(&h, "t1", "agy:gemini").unwrap());
     h.finish("agy:gemini", done("Ready"));
     h.wait("t1", &ready_id, 5);
-    h.finish("claude:sonnet", done("First done"));
     // Fill past MAX_ENDED_IN_MEMORY with read-only reviewers.
     for i in 0..(MAX_ENDED_IN_MEMORY + 5) {
         let out = h
@@ -828,10 +864,10 @@ fn evict_ended_keeps_unmerged_writers_and_saved_log_records_auto_merge() {
 }
 
 #[test]
-fn stopping_a_queued_chat_writer_triggers_auto_merge() {
+fn stopping_a_queued_writer_discards_its_untouched_worktree() {
     let h = harness();
     h.parent("run-1", "t1");
-    // A GPU reviewer holds the single GPU slot; a GPU writer takes the chat folder and queues.
+    // A GPU reviewer holds the single GPU slot; a GPU writer queues behind it.
     h.subs
         .call(
             "t1",
@@ -841,29 +877,388 @@ fn stopping_a_queued_chat_writer_triggers_auto_merge() {
         .unwrap();
     let queued_w = Harness::id_of(&writer(&h, "t1", "local:ollama:b").unwrap());
     assert!(!h.subs.state().subs[&queued_w].launched, "waiting on GPU");
-    // A non-GPU writer gets a worktree because queued_w owns the chat folder, and finishes first.
-    let wt = Harness::id_of(&writer(&h, "t1", "agy:gemini").unwrap());
-    h.finish("agy:gemini", done("WT done"));
-    h.wait("t1", &wt, 5);
-    std::thread::sleep(Duration::from_millis(80));
-    assert!(
-        h.merges.lock().unwrap().is_empty(),
-        "still waiting on queued chat-folder writer"
-    );
-    // Cancelling the queued writer ends it in stop() synchronously and must trigger auto_merge.
     assert!(h.subs.cancel_by_owner(&queued_w));
+    assert_eq!(h.discarded.lock().unwrap().len(), 1);
+    assert!(h.subs.state().subs[&queued_w].worktree_cleaned);
+}
+
+fn provider_quota(
+    provider: &str,
+    pool_name: &str,
+    pct: f64,
+    resets: Option<&str>,
+) -> crate::usage::model::ProviderQuota {
+    crate::usage::model::ProviderQuota {
+        provider: provider.into(),
+        status: crate::usage::model::QuotaStatus::Available,
+        pools: vec![crate::usage::model::QuotaPool {
+            name: pool_name.into(),
+            five_hour_remaining_pct: Some(pct),
+            five_hour_resets: resets.map(str::to_string),
+            ..Default::default()
+        }],
+        message: None,
+        as_of_ms: None,
+    }
+}
+
+#[test]
+fn quota_aware_listing_blocks_exhausted_pools_and_suggests_alternatives() {
+    let h = harness();
+    *h.quotas.lock().unwrap() = vec![
+        provider_quota("claude_code", "Claude", 0.0, Some("in 1h")),
+        provider_quota("antigravity", "Gemini", 85.0, None),
+    ];
+    h.parent("run-1", "t1");
+    let list = h.subs.call("t1", "hub_list_models", &json!({})).unwrap();
+    assert!(list.contains("85% 5-hour quota left"), "{list}");
+    assert!(list.contains("Currently out of quota"), "{list}");
+    assert!(
+        list.contains("claude:sonnet") && list.contains("OUT OF QUOTA"),
+        "{list}"
+    );
+    let err = h.start("t1", "claude:sonnet").unwrap_err();
+    assert!(
+        err.contains("out of quota") && err.contains("in 1h"),
+        "{err}"
+    );
+    assert!(
+        err.contains("agy:gemini"),
+        "suggests an available model: {err}"
+    );
+    // Gemini still launches cleanly.
+    assert!(h.start("t1", "agy:gemini").is_ok());
+}
+
+#[test]
+fn quota_failure_sets_cooldown_keeps_partial_worktree_and_supports_continue_from() {
+    let h = harness();
+    h.settings.lock().unwrap().auto_merge = false;
+    *h.quotas.lock().unwrap() = vec![
+        provider_quota("claude_code", "Claude", 50.0, None),
+        provider_quota("antigravity", "Gemini", 92.0, None),
+    ];
+    h.parent("run-1", "t1");
+    let first_id = Harness::id_of(&writer(&h, "t1", "claude:sonnet").unwrap());
+    h.finish(
+        "claude:sonnet",
+        vec![
+            ProviderEvent::Started {
+                model: "sonnet".into(),
+                session_id: "s1".into(),
+            },
+            ProviderEvent::ToolUse {
+                tool: "Edit".into(),
+                detail: "src/a.ts".into(),
+            },
+            ProviderEvent::TextDelta {
+                text: "Updated the parser, still need tests.".into(),
+            },
+            ProviderEvent::Failed {
+                error: "Rate limit exceeded (429)".into(),
+            },
+        ],
+    );
+    let out = h.wait("t1", &first_id, 5);
+    assert!(out.contains("Quota/rate limit reached"), "{out}");
+    assert!(
+        out.contains("agy:gemini"),
+        "suggests Gemini fallback: {out}"
+    );
+    assert!(
+        out.contains("C:/wt/0") && out.contains("hub/w0"),
+        "names worktree: {out}"
+    );
+    assert!(out.contains("src/a.ts"), "lists partial edits: {out}");
+    assert!(
+        out.contains(&format!("continue_from: \"{first_id}\"")),
+        "{out}"
+    );
+    assert!(
+        h.discarded.lock().unwrap().is_empty(),
+        "non-empty worktree kept"
+    );
+    // Claude pool is now in cooldown and blocked from immediate retries.
+    assert!(
+        h.start("t1", "claude:sonnet")
+            .unwrap_err()
+            .contains("out of quota")
+    );
+    // Hand off to Gemini using `continue_from`: reuses C:/wt/0 and injects the handoff!
+    let cont = h
+        .subs
+        .call(
+            "t1",
+            "hub_start_subagent",
+            &json!({
+                "model": "agy:gemini",
+                "role": "coder",
+                "task": "Finish the unit tests in src/a.ts",
+                "continue_from": first_id
+            }),
+        )
+        .unwrap();
+    assert!(
+        cont.contains("existing worktree") && cont.contains("hub/w0"),
+        "{cont}"
+    );
+    let cont_id = Harness::id_of(&cont);
+    assert_eq!(
+        h.worktrees.lock().unwrap().len(),
+        1,
+        "reused existing worktree"
+    );
+    assert_eq!(
+        h.launches.lock().unwrap().last().unwrap(),
+        &("agy:gemini".into(), PathBuf::from("C:/wt/0"), true)
+    );
+    let prompt = h.prompts.lock().unwrap().last().unwrap().clone();
+    assert!(
+        prompt.contains("Handoff from the earlier attempt"),
+        "{prompt}"
+    );
+    assert!(prompt.contains("Updated the parser"), "{prompt}");
+    // A second attempt to continue the same failed subagent is refused.
+    assert!(
+        h.subs
+            .call(
+                "t1",
+                "hub_start_subagent",
+                &json!({
+                    "model": "local:ollama:a",
+                    "role": "coder",
+                    "task": "dup",
+                    "continue_from": first_id
+                }),
+            )
+            .unwrap_err()
+            .contains("already continued")
+    );
+    // When Gemini finishes, its merge uses the original start commit and worktree path.
+    h.finish("agy:gemini", done("Added tests"));
+    h.wait("t1", &cont_id, 5);
+    assert_eq!(h.subs.merge_into_chat(&cont_id).unwrap(), "merged");
+    assert_eq!(
+        h.merges.lock().unwrap()[0],
+        ("C:/wt/0".into(), PathBuf::from("C:/repo"), "a".repeat(40))
+    );
+}
+
+#[test]
+fn failed_writer_with_no_changes_auto_cleans_its_empty_worktree() {
+    let h = harness();
+    *h.inspection.lock().unwrap() = WorktreeInspection {
+        has_changes: false,
+        summary: String::new(),
+    };
+    h.parent("run-1", "t1");
+    let id = Harness::id_of(&writer(&h, "t1", "agy:gemini").unwrap());
+    h.finish(
+        "agy:gemini",
+        vec![ProviderEvent::Failed {
+            error: "network error".into(),
+        }],
+    );
+    let out = h.wait("t1", &id, 5);
+    assert!(out.contains("empty worktree was removed"), "{out}");
+    assert_eq!(
+        h.discarded.lock().unwrap().as_slice(),
+        &[PathBuf::from("C:/wt/0")]
+    );
+}
+
+#[test]
+fn context_limit_failure_auto_builds_handoff_and_resets_subagent_session() {
+    let h = harness();
+    h.parent("run-1", "t1");
+    let id = Harness::id_of(&writer(&h, "t1", "agy:gemini").unwrap());
+    h.finish(
+        "agy:gemini",
+        vec![
+            ProviderEvent::Started {
+                model: "g".into(),
+                session_id: "s1".into(),
+            },
+            ProviderEvent::ToolUse {
+                tool: "Edit".into(),
+                detail: "src/a.ts".into(),
+            },
+            ProviderEvent::TextDelta {
+                text: "Halfway through refactoring.".into(),
+            },
+            ProviderEvent::Failed {
+                error: "maximum context length exceeded".into(),
+            },
+        ],
+    );
+    // Wait until the automatic reset launches a second session on the same worktree.
     let deadline = Instant::now() + Duration::from_secs(5);
-    while h.subs.state().subs[&wt]
-        .info
-        .hub
-        .as_deref()
-        .is_none_or(|x| x.merge != "merged")
-        && Instant::now() < deadline
-    {
+    while h.launches.lock().unwrap().len() < 2 && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(10));
     }
-    assert_eq!(
-        h.subs.state().subs[&wt].info.hub.as_deref().unwrap().merge,
-        "merged"
+    assert_eq!(h.launches.lock().unwrap().len(), 2);
+    assert_eq!(h.launches.lock().unwrap()[1].1, PathBuf::from("C:/wt/0"));
+    assert!(
+        h.prompts.lock().unwrap()[1].contains("Halfway through refactoring"),
+        "relaunch carries handoff"
     );
+    h.finish("agy:gemini", done("Finished refactoring"));
+    let out = h.wait("t1", &id, 5);
+    assert!(
+        out.contains("finished") && out.contains("automatic context handoff reset"),
+        "{out}"
+    );
+    assert!(out.contains("Finished refactoring"), "{out}");
+}
+
+#[test]
+fn per_chat_token_budget_persists_across_replies_and_resets_on_new_reset_segment() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = harness_in(dir);
+    h.settings.lock().unwrap().budget_tokens = 10_000;
+    // Reply 1 spends 6,000 tokens on chat-A.
+    h.parent_chat("run-1", "t1", Some("chat-A"), vec!["chat-A".into()]);
+    let a = Harness::id_of(&h.start("t1", "agy:gemini").unwrap());
+    let mut evs = done("part 1");
+    evs.push(ProviderEvent::Usage(crate::providers::Usage {
+        input_tokens: 6_000,
+        ..Default::default()
+    }));
+    h.finish("agy:gemini", evs);
+    h.wait("t1", &a, 5);
+    h.subs.parent_ended("run-1");
+
+    // Reply 2 on the same chat starts with only 4,000 left (not reset to 10,000!).
+    h.parent_chat("run-2", "t2", Some("chat-A"), vec!["chat-A".into()]);
+    let list = h.subs.call("t2", "hub_list_models", &json!({})).unwrap();
+    assert!(list.contains("4000 of 10000 tokens left"), "{list}");
+    let b = Harness::id_of(&h.start("t2", "agy:gemini").unwrap());
+    h.finish(
+        "agy:gemini",
+        vec![ProviderEvent::Usage(crate::providers::Usage {
+            input_tokens: 5_000,
+            ..Default::default()
+        })],
+    );
+    let out = h.wait("t2", &b, 5);
+    assert!(out.contains("Reset with handoff"), "{out}");
+    assert!(
+        h.start("t2", "agy:gemini")
+            .unwrap_err()
+            .contains("Reset with handoff")
+    );
+
+    // After "Reset with handoff", the new segment (chat-B only) has a fresh 10,000 budget.
+    h.parent_chat("run-3", "t3", Some("chat-B"), vec!["chat-B".into()]);
+    let list3 = h.subs.call("t3", "hub_list_models", &json!({})).unwrap();
+    assert!(list3.contains("10000 of 10000 tokens left"), "{list3}");
+}
+
+#[test]
+fn new_chat_binds_unbound_tokens_on_started_and_persists_to_disk() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().to_path_buf();
+    let h = harness_in(dir);
+    h.settings.lock().unwrap().budget_tokens = 20_000;
+    // Brand-new chat: no chat_id yet when armed.
+    h.parent_chat("run-new", "t-new", None, vec![]);
+    let id = Harness::id_of(&h.start("t-new", "agy:gemini").unwrap());
+    let mut evs = done("done");
+    evs.push(ProviderEvent::Usage(crate::providers::Usage {
+        input_tokens: 7_500,
+        ..Default::default()
+    }));
+    h.finish("agy:gemini", evs);
+    h.wait("t-new", &id, 5);
+    h.subs.bind_parent_chat("run-new", "sess-new-1");
+    // Wait for budgets.json to flush asynchronously.
+    let budget_file = path.join("budgets.json");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !budget_file.exists() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let loaded = load_budgets(&path);
+    assert_eq!(loaded, vec![("sess-new-1".into(), 7_500)]);
+}
+
+#[test]
+fn cancelling_a_queued_continue_from_writer_preserves_the_adopted_worktree() {
+    let h = harness();
+    h.settings.lock().unwrap().max_running = 1;
+    h.parent("run-1", "t1");
+    let first_id = Harness::id_of(&writer(&h, "t1", "claude:sonnet").unwrap());
+    h.finish(
+        "claude:sonnet",
+        vec![ProviderEvent::Failed {
+            error: "network error".into(),
+        }],
+    );
+    h.wait("t1", &first_id, 5);
+    // Hold the single slot with a reviewer so the `continue_from` writer stays queued.
+    h.start("t1", "local:ollama:a").unwrap();
+    let cont_id = Harness::id_of(
+        &h.subs
+            .call(
+                "t1",
+                "hub_start_subagent",
+                &json!({
+                    "model": "agy:gemini",
+                    "role": "coder",
+                    "task": "Finish work",
+                    "continue_from": first_id
+                }),
+            )
+            .unwrap(),
+    );
+    assert!(!h.subs.state().subs[&cont_id].launched);
+    assert!(h.subs.cancel_by_owner(&cont_id));
+    assert!(
+        h.discarded.lock().unwrap().is_empty(),
+        "adopted dirty worktree must NOT be discarded when queued continuation is cancelled"
+    );
+    assert!(!h.subs.state().subs[&cont_id].worktree_cleaned);
+}
+
+#[test]
+fn read_only_continue_from_does_not_lock_a_failed_writers_worktree() {
+    let h = harness();
+    h.parent("run-1", "t1");
+    let failed_id = Harness::id_of(&writer(&h, "t1", "claude:sonnet").unwrap());
+    h.finish(
+        "claude:sonnet",
+        vec![ProviderEvent::Failed {
+            error: "error".into(),
+        }],
+    );
+    h.wait("t1", &failed_id, 5);
+    // A reviewer reads the handoff, leaving the failed writer's worktree free for a coder.
+    let rev = h
+        .subs
+        .call(
+            "t1",
+            "hub_start_subagent",
+            &json!({
+                "model": "agy:gemini",
+                "role": "reviewer",
+                "task": "Check what remains",
+                "continue_from": failed_id
+            }),
+        )
+        .unwrap();
+    assert!(!rev.contains("existing worktree"));
+    // A coder can still adopt the failed writer's worktree afterwards.
+    let coder = h
+        .subs
+        .call(
+            "t1",
+            "hub_start_subagent",
+            &json!({
+                "model": "local:ollama:a",
+                "role": "coder",
+                "task": "Finish the edit",
+                "continue_from": failed_id
+            }),
+        )
+        .unwrap();
+    assert!(coder.contains("existing worktree") && coder.contains("hub/w0"));
 }
