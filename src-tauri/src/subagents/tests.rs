@@ -710,7 +710,10 @@ fn auto_merge_applies_finished_worktree_writers_automatically() {
     while hub(&h).merge_note.is_none() && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(10));
     }
-    assert_eq!(hub(&h).merge_note.as_deref(), Some("Merged automatically."));
+    assert_eq!(
+        hub(&h).merge_note.as_deref(),
+        Some("Merged automatically — combined folder needs a fresh check.")
+    );
     assert_eq!(h.merges.lock().unwrap().len(), 1, "merged once");
 }
 
@@ -849,7 +852,9 @@ fn evict_ended_keeps_unmerged_writers_and_saved_log_records_auto_merge() {
             && let Ok(v) = serde_json::from_slice::<Value>(&bytes)
             && let Some(log) = saved_log(v)
             && log.subagent.hub.as_deref().is_some_and(|x| {
-                x.merge == "merged" && x.merge_note.as_deref() == Some("Merged automatically.")
+                x.merge == "merged"
+                    && x.merge_note.as_deref()
+                        == Some("Merged automatically — combined folder needs a fresh check.")
             })
         {
             persisted_merged = true;
@@ -1261,4 +1266,145 @@ fn read_only_continue_from_does_not_lock_a_failed_writers_worktree() {
         )
         .unwrap();
     assert!(coder.contains("existing worktree") && coder.contains("hub/w0"));
+}
+
+#[test]
+fn auto_merge_marks_chat_folder_needing_fresh_check_until_qa_finishes() {
+    let h = harness();
+    h.parent("run-1", "t1");
+    let a = Harness::id_of(&writer(&h, "t1", "agy:gemini").unwrap());
+    let b = Harness::id_of(&writer(&h, "t1", "claude:sonnet").unwrap());
+    h.finish("agy:gemini", done("Changed default to 20"));
+    h.finish("claude:sonnet", done("Added test for default"));
+    let out_a = h.wait("t1", &a, 5);
+    let out_b = h.wait("t1", &b, 5);
+    assert!(
+        out_a.contains("isolated checkout (hub/w0)") && out_a.contains("needs a fresh check"),
+        "{out_a}"
+    );
+    assert!(
+        out_b.contains("isolated checkout (hub/w1)") && out_b.contains("needs a fresh check"),
+        "{out_b}"
+    );
+    let merged = |id: &str| {
+        h.subs.state().subs[id]
+            .info
+            .hub
+            .as_deref()
+            .is_some_and(|x| x.merge == "merged")
+    };
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !(merged(&a) && merged(&b)) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(merged(&a) && merged(&b));
+    let list = h.subs.call("t1", "hub_list_models", &json!({})).unwrap();
+    assert!(
+        list.contains("Combined folder needs a fresh check")
+            && list.contains("hub/w0")
+            && list.contains("hub/w1"),
+        "{list}"
+    );
+    // A qa subagent finishing in the chat's folder clears the unchecked-merge marker for
+    // merges that had already landed before QA launched.
+    let qa = Harness::id_of(
+        &h.subs
+            .call(
+                "t1",
+                "hub_start_subagent",
+                &json!({ "model": "agy:gemini", "role": "qa", "task": "Run combined tests" }),
+            )
+            .unwrap(),
+    );
+    // A third writer merges AFTER QA launched: finishing QA must NOT wipe hub/w2!
+    let c = Harness::id_of(&writer(&h, "t1", "local:ollama:a").unwrap());
+    h.finish("local:ollama:a", done("Third change"));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !merged(&c) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(merged(&c));
+    h.finish("agy:gemini", done("Checked w0 and w1"));
+    h.wait("t1", &qa, 5);
+    let list_after = h.subs.call("t1", "hub_list_models", &json!({})).unwrap();
+    assert!(
+        !list_after.contains("hub/w0")
+            && !list_after.contains("hub/w1")
+            && list_after.contains("hub/w2"),
+        "QA clears only merges that landed before it started: {list_after}"
+    );
+    // A second QA subagent launched after hub/w2 merged clears it cleanly.
+    let qa2 = Harness::id_of(
+        &h.subs
+            .call(
+                "t1",
+                "hub_start_subagent",
+                &json!({ "model": "agy:gemini", "role": "qa", "task": "Check w2" }),
+            )
+            .unwrap(),
+    );
+    h.finish("agy:gemini", done("Checked w2"));
+    h.wait("t1", &qa2, 5);
+    let list_final = h.subs.call("t1", "hub_list_models", &json!({})).unwrap();
+    assert!(
+        !list_final.contains("Combined folder needs a fresh check"),
+        "{list_final}"
+    );
+}
+
+#[test]
+fn qa_waits_for_active_merge_before_launching_in_the_chat_folder() {
+    let h = harness();
+    h.settings.lock().unwrap().auto_merge = false;
+    h.parent("run-1", "t1");
+    let w = Harness::id_of(&writer(&h, "t1", "agy:gemini").unwrap());
+    h.finish("agy:gemini", done("Edited config"));
+    h.wait("t1", &w, 5);
+    // Simulate a merge actively in flight for this chat folder.
+    h.subs
+        .state()
+        .subs
+        .get_mut(&w)
+        .unwrap()
+        .info
+        .hub
+        .as_mut()
+        .unwrap()
+        .merge = "merging".into();
+    let qa = Harness::id_of(
+        &h.subs
+            .call(
+                "t1",
+                "hub_start_subagent",
+                &json!({ "model": "claude:sonnet", "role": "qa", "task": "Run checks" }),
+            )
+            .unwrap(),
+    );
+    assert!(
+        !h.subs.state().subs[&qa].launched,
+        "qa must stay queued while a merge into the chat folder is running"
+    );
+    // Once the merge settles back to ready and completes, merge_into_chat calls pump() and launches QA.
+    h.subs
+        .state()
+        .subs
+        .get_mut(&w)
+        .unwrap()
+        .info
+        .hub
+        .as_mut()
+        .unwrap()
+        .merge = "ready".into();
+    assert_eq!(h.subs.merge_into_chat(&w).unwrap(), "merged");
+    assert!(
+        h.subs.state().subs[&qa].launched,
+        "qa launches once the merge finishes"
+    );
+    h.finish("claude:sonnet", done("Checked merged folder"));
+    h.wait("t1", &qa, 5);
+    let list = h.subs.call("t1", "hub_list_models", &json!({})).unwrap();
+    assert!(
+        !list.contains("Combined folder needs a fresh check"),
+        "{list}"
+    );
 }

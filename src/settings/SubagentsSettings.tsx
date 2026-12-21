@@ -254,7 +254,8 @@ export function SubagentsSettings({
             <div className="text-[13px] text-text">Merge finished writers automatically</div>
             <div className="text-[11px] text-text-muted">
               When a writer finishes in its own worktree, its changes go into the chat's folder as uncommitted changes
-              once no other merge is running. Failed writers never merge. Off: use "Merge into chat" on its card.
+              once no other merge is running; the combined folder still needs a fresh check. Failed writers never merge.
+              Off: use "Merge into chat" on its card.
             </div>
           </div>
           <Toggle

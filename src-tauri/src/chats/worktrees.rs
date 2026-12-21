@@ -2074,7 +2074,7 @@ pub fn apply_to_folder(
         "Couldn't apply the writer's changes",
     )?;
     Ok(format!(
-        "Applied the writer's changes to the chat's folder as uncommitted changes. Its branch {} keeps a copy.",
+        "Applied the writer's changes to the chat's folder as uncommitted changes — combined folder needs a fresh check. Its branch {} keeps a copy.",
         w.branch
     ))
 }
@@ -2185,6 +2185,80 @@ mod tests {
                 .contains("didn't change anything")
         );
         assert!(apply_to_folder(&store, &made3.worktree.path, &folder, "nothex").is_err());
+    }
+
+    /// T-130: two isolated writers can touch different files, each pass checks in its own
+    /// checkout, and apply cleanly with `git apply --check`, yet break the combined result.
+    /// That is why a writer's test result stays scoped to its checkout and the combined chat
+    /// folder is marked as needing a fresh check after merge.
+    #[test]
+    fn two_clean_worktree_patches_can_still_break_the_combined_result() {
+        let (_tmp, repo, store) = setup();
+        std::fs::write(repo.join("config.txt"), "DEFAULT=10\n").unwrap();
+        run(&repo, &["add", "config.txt"]);
+        run(
+            &repo,
+            &[
+                "-c",
+                "user.email=t@example.com",
+                "-c",
+                "user.name=T",
+                "commit",
+                "-qm",
+                "add default config",
+            ],
+        );
+        let folder = repo.to_string_lossy().to_string();
+
+        // Writer 1 changes the default from 10 to 20 in `config.txt`.
+        let w1 = create(&store, &folder, "main", "change default").unwrap();
+        let wt1 = PathBuf::from(&w1.worktree.path);
+        let start1 = run_git_with_timeout(&wt1, ["rev-parse", "HEAD"], READ_WAIT)
+            .unwrap()
+            .stdout
+            .trim()
+            .to_string();
+        std::fs::write(wt1.join("config.txt"), "DEFAULT=20\n").unwrap();
+        // Writer 1 passes in isolation (no test relies on 10 yet in wt1).
+        assert_eq!(
+            std::fs::read_to_string(wt1.join("config.txt")).unwrap(),
+            "DEFAULT=20\n"
+        );
+
+        // Writer 2 branches from the same `main` (where DEFAULT=10) and adds a test file
+        // expecting DEFAULT=10.
+        let w2 = create(&store, &folder, "main", "add default test").unwrap();
+        let wt2 = PathBuf::from(&w2.worktree.path);
+        let start2 = run_git_with_timeout(&wt2, ["rev-parse", "HEAD"], READ_WAIT)
+            .unwrap()
+            .stdout
+            .trim()
+            .to_string();
+        std::fs::write(wt2.join("test_default.txt"), "EXPECT=10\n").unwrap();
+
+        let check_dir = |dir: &Path| -> bool {
+            let cfg = std::fs::read_to_string(dir.join("config.txt")).unwrap();
+            let val = cfg.trim().strip_prefix("DEFAULT=").unwrap();
+            match std::fs::read_to_string(dir.join("test_default.txt")) {
+                Ok(test) => test.trim().strip_prefix("EXPECT=") == Some(val),
+                Err(_) => true,
+            }
+        };
+        // Both checkouts pass in isolation!
+        assert!(check_dir(&wt1), "writer 1 passes in its own worktree");
+        assert!(check_dir(&wt2), "writer 2 passes in its own worktree");
+
+        // Both patches apply cleanly to the chat folder (`git apply --check` succeeds for both).
+        let msg1 = apply_to_folder(&store, &w1.worktree.path, &folder, &start1).unwrap();
+        let msg2 = apply_to_folder(&store, &w2.worktree.path, &folder, &start2).unwrap();
+        assert!(msg1.contains("needs a fresh check"), "{msg1}");
+        assert!(msg2.contains("needs a fresh check"), "{msg2}");
+
+        // Yet the combined folder is broken: `config.txt` has 20 while `test_default.txt` expects 10.
+        assert!(
+            !check_dir(&repo),
+            "combined chat folder fails even though both patches applied cleanly"
+        );
     }
 
     fn commit_in(dir: &Path, file: &str) {

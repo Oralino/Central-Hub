@@ -47,6 +47,9 @@ const MAX_BUDGET_CHATS: usize = 2000;
 const MAX_HANDOFF_STEPS: usize = 20;
 /// Maximum automatic context-limit handoff resets per subagent task (prevents loops).
 const MAX_AUTO_CONTEXT_RESETS: u8 = 2;
+/// Maximum folders and merged branches per folder kept in `unchecked_merges`.
+const MAX_UNCHECKED_FOLDERS: usize = 64;
+const MAX_UNCHECKED_BRANCHES: usize = 20;
 
 /// Why creating a git worktree for a writer failed. `NotGitRepo` lets non-git folders fall back
 /// to in-folder editing (one writer at a time) while every git repo always uses isolated worktrees.
@@ -201,6 +204,13 @@ struct State {
     budget_gen: u64,
     /// Temporary cooldown per provider pool after a subagent fails with a quota/rate-limit error.
     cooldowns: HashMap<&'static str, Instant>,
+    /// Monotonic counter incremented on every successful worktree merge, so a `qa` subagent
+    /// only clears merges that had already landed before it launched.
+    merge_gen: u64,
+    /// Merged writer `(branch, merge_gen)` entries per normalized `chat_folder` that have not
+    /// been checked together in the chat folder yet (bounded by `MAX_UNCHECKED_FOLDERS` /
+    /// `MAX_UNCHECKED_BRANCHES`).
+    unchecked_merges: HashMap<String, Vec<(String, u64)>>,
 }
 
 struct Parent {
@@ -264,6 +274,9 @@ struct Sub {
     quota_failed: bool,
     /// How many automatic context-limit handoff resets this subagent has performed.
     auto_resets: u8,
+    /// Snapshot of `State::merge_gen` taken when a `qa` subagent launches in `pump()`, so
+    /// finishing only clears merges that were already in the folder before QA started.
+    qa_merge_gen: Option<u64>,
     /// Auto-merge has already tried this writer.
     auto_tried: bool,
 }
@@ -559,13 +572,18 @@ impl Subagents {
     /// the parent model avoids summoning a provider with no quota left.
     fn list_for_agent(&self, token: &str) -> Result<String, String> {
         let settings = enabled_settings(&self.inner.settings)?;
-        let (used, cooldowns) = {
+        let (used, cooldowns, unchecked_branches) = {
             let st = self.state();
             let p = st
                 .parents
                 .get(token)
                 .ok_or("This chat's reply has ended.")?;
-            (parent_tokens(&st, p), st.cooldowns.clone())
+            let unchecked: Vec<String> = st
+                .unchecked_merges
+                .get(&folder_key(&p.cwd))
+                .map(|list| list.iter().map(|(b, _)| b.clone()).collect())
+                .unwrap_or_default();
+            (parent_tokens(&st, p), st.cooldowns.clone(), unchecked)
         };
         let quotas = (self.inner.quotas)();
         let mut available = Vec::new();
@@ -628,11 +646,20 @@ impl Subagents {
             "Limits for this chat: {} subagents run at once (more wait their turn); {budget_note} \
              Roles reviewer and qa are read only; coder and writer may edit files and need a model \
              with read and write. In git repos every writer works in its own isolated worktree and \
-             branch; {merge_note} If a subagent fails or runs out of quota, pass its id as \
-             `continue_from` to hand off its progress and reuse its worktree on another model. \
-             Subagents can't start subagents.",
+             branch; {merge_note} A writer's own test result only proves its isolated checkout — \
+             after writers merge, run a fresh check or qa subagent in this chat's folder. If a \
+             subagent fails or runs out of quota, pass its id as `continue_from` to hand off its \
+             progress and reuse its worktree on another model. Subagents can't start subagents.",
             settings.max_running,
         ));
+        if !unchecked_branches.is_empty() {
+            sections.push(format!(
+                "Combined folder needs a fresh check: merged writer branch(es) ({}) have not been \
+                 re-tested together in this chat's folder yet. Run tests or a qa subagent in this \
+                 chat's folder before trusting the combined result.",
+                unchecked_branches.join(", ")
+            ));
+        }
         Ok(sections.join("\n\n"))
     }
 
@@ -997,6 +1024,7 @@ impl Subagents {
                     handed_off_to: None,
                     quota_failed: false,
                     auto_resets: 0,
+                    qa_merge_gen: None,
                     auto_tried: false,
                 },
             );
@@ -1176,18 +1204,26 @@ impl Subagents {
         }
     }
 
-    /// Starts queued subagents while their chat has a free slot and, for GPU models, no other
-    /// GPU subagent runs.
+    /// Starts queued subagents while their chat has a free slot, GPU models aren't busy, and
+    /// `qa` subagents wait for any active or pending auto-merge into their chat folder to finish
+    /// first so QA inspects the actual merged files.
     fn pump(&self) {
-        let max = usize::from((self.inner.settings)().max_running.max(1));
+        let settings = (self.inner.settings)();
+        let max = usize::from(settings.max_running.max(1));
+        let auto_merge_on = settings.auto_merge;
         let ready: Vec<String> = {
             let mut st = self.state();
             let mut ready = Vec::new();
             let mut i = 0;
             while i < st.queue.len() {
                 let id = st.queue[i].clone();
-                let (parent, gpu) = match st.subs.get(&id) {
-                    Some(s) => (s.parent_token.clone(), s.gpu),
+                let (parent, gpu, is_qa, chat_folder) = match st.subs.get(&id) {
+                    Some(s) => (
+                        s.parent_token.clone(),
+                        s.gpu,
+                        s.info.hub.as_deref().is_some_and(|h| h.role == "qa"),
+                        s.chat_folder.clone(),
+                    ),
                     None => {
                         st.queue.remove(i);
                         continue;
@@ -1199,15 +1235,30 @@ impl Subagents {
                         .filter(|s| s.launched && !s.ended && f(s))
                         .count()
                 };
-                let busy =
-                    live(&|s| s.parent_token == parent) >= max || (gpu && live(&|s| s.gpu) > 0);
+                let qa_waiting_for_merge = is_qa && {
+                    let fkey = folder_key(&chat_folder);
+                    st.subs.values().any(|s| {
+                        folder_key(&s.chat_folder) == fkey
+                            && s.info.hub.as_deref().is_some_and(|h| {
+                                h.merge == "merging"
+                                    || (auto_merge_on && !s.auto_tried && h.merge == "ready")
+                            })
+                    })
+                };
+                let busy = live(&|s| s.parent_token == parent) >= max
+                    || (gpu && live(&|s| s.gpu) > 0)
+                    || qa_waiting_for_merge;
                 if busy {
                     i += 1;
                     continue;
                 }
                 st.queue.remove(i);
+                let merge_gen = st.merge_gen;
                 if let Some(s) = st.subs.get_mut(&id) {
                     s.launched = true;
+                    if is_qa {
+                        s.qa_merge_gen = Some(merge_gen);
+                    }
                 }
                 ready.push(id);
             }
@@ -1560,7 +1611,7 @@ impl Subagents {
     /// Marks a subagent ended (once): its final status, pool cooldowns, handoff & worktree note,
     /// the row, its saved log, and wakes waiters.
     fn finish_locked(&self, st: &mut State, id: &str, inspection: Option<WorktreeInspection>) {
-        let (ok, pool_to_clear, pool_to_cool) = {
+        let (ok, pool_to_clear, pool_to_cool, qa_cleared) = {
             let Some(s) = st.subs.get_mut(id) else { return };
             if s.ended {
                 return;
@@ -1571,9 +1622,15 @@ impl Subagents {
             let ok = s.answer.is_some() && s.error.is_none();
             let mut pool_to_clear = None;
             let mut pool_to_cool = None;
+            let mut qa_cleared = None;
             if ok {
                 if let Some((pool_key, _)) = quota::pool_for_model(&s.model.key) {
                     pool_to_clear = Some(pool_key);
+                }
+                if s.info.hub.as_deref().is_some_and(|h| h.role == "qa")
+                    && let Some(upto) = s.qa_merge_gen
+                {
+                    qa_cleared = Some((folder_key(&s.chat_folder), upto));
                 }
                 if s.worktree_start.is_some()
                     && let Some(h) = s.info.hub.as_mut()
@@ -1624,7 +1681,7 @@ impl Subagents {
             // Its text is in the answer/handoff and the log now; the prompt is no longer needed.
             s.text = String::new();
             s.prompt = String::new();
-            (ok, pool_to_clear, pool_to_cool)
+            (ok, pool_to_clear, pool_to_cool, qa_cleared)
         };
         if let Some(pool) = pool_to_clear {
             st.cooldowns.remove(pool);
@@ -1632,6 +1689,14 @@ impl Subagents {
         if let Some(pool) = pool_to_cool {
             st.cooldowns
                 .insert(pool, Instant::now() + quota::QUOTA_COOLDOWN);
+        }
+        if let Some((folder, upto)) = qa_cleared
+            && let Some(list) = st.unchecked_merges.get_mut(&folder)
+        {
+            list.retain(|(_, gen_id)| *gen_id > upto);
+            if list.is_empty() {
+                st.unchecked_merges.remove(&folder);
+            }
         }
         let _ = ok;
         self.upsert(st, id);
@@ -1763,8 +1828,12 @@ impl Subagents {
                 let note = match &result {
                     Ok(msg) => {
                         let text = match msg.find("Its worktree folder couldn't be removed") {
-                            Some(i) => format!("Merged automatically. {}", &msg[i..]),
-                            None => "Merged automatically.".to_string(),
+                            Some(i) => format!(
+                                "Merged automatically — combined folder needs a fresh check. {}",
+                                &msg[i..]
+                            ),
+                            None => "Merged automatically — combined folder needs a fresh check."
+                                .to_string(),
                         };
                         Some((text, false))
                     }
@@ -1791,18 +1860,23 @@ impl Subagents {
                     this.save_log_async(&st, &id);
                 }
                 evict_ended(&mut st);
+                drop(st);
+                // Any `qa` subagent queued behind this merge can now launch against the merged folder.
+                this.pump();
             }
         });
     }
 
     /// The card's "Merge into chat" (owner only: `merge_subagent`; the agents' tools can't reach
-    /// it). Afterwards auto-merge gets another go, as writers it skipped may now be mergeable.
+    /// it). Afterwards auto-merge gets another go, as writers it skipped may now be mergeable,
+    /// and `pump()` wakes any `qa` subagent that was waiting for this merge to finish.
     pub fn merge_into_chat(&self, id: &str) -> Result<String, String> {
         let result = self.merge_once(id);
         if result.is_ok() {
             evict_ended(&mut self.state());
         }
         self.auto_merge();
+        self.pump();
         result
     }
 
@@ -1848,12 +1922,48 @@ impl Subagents {
         impl Drop for Settle<'_> {
             fn drop(&mut self) {
                 let mut st = self.subs.state();
-                if let Some(h) = st.subs.get_mut(self.id).and_then(|s| s.info.hub.as_mut()) {
-                    h.merge = if self.merged { "merged" } else { "ready" }.into();
+                let mut merged_record: Option<(String, String)> = None;
+                if let Some(s) = st.subs.get_mut(self.id) {
                     if self.merged {
-                        // An older "Not merged automatically" no longer holds.
-                        h.merge_note = None;
-                        h.merge_failed = false;
+                        let label = s
+                            .info
+                            .hub
+                            .as_deref()
+                            .and_then(|h| h.branch.clone())
+                            .unwrap_or_else(|| self.id.to_string());
+                        merged_record = Some((folder_key(&s.chat_folder), label));
+                    }
+                    if let Some(h) = s.info.hub.as_mut() {
+                        h.merge = if self.merged { "merged" } else { "ready" }.into();
+                        if self.merged {
+                            // An older "Not merged automatically" no longer holds.
+                            h.merge_note = None;
+                            h.merge_failed = false;
+                        }
+                    }
+                }
+                if let Some((folder, branch)) = merged_record {
+                    st.merge_gen = st.merge_gen.saturating_add(1);
+                    let mgen = st.merge_gen;
+                    if !st.unchecked_merges.contains_key(&folder)
+                        && st.unchecked_merges.len() >= MAX_UNCHECKED_FOLDERS
+                    {
+                        // Evict the folder whose newest merge is oldest to keep memory bounded.
+                        if let Some(oldest) = st
+                            .unchecked_merges
+                            .iter()
+                            .min_by_key(|(_, v)| v.last().map(|(_, g)| *g).unwrap_or(0))
+                            .map(|(k, _)| k.clone())
+                        {
+                            st.unchecked_merges.remove(&oldest);
+                        }
+                    }
+                    let list = st.unchecked_merges.entry(folder).or_default();
+                    list.retain(|(b, _)| b != &branch);
+                    list.push((branch, mgen));
+                    if list.len() > MAX_UNCHECKED_BRANCHES {
+                        let drop_n = list.len() - MAX_UNCHECKED_BRANCHES;
+                        list.drain(..drop_n);
                     }
                 }
                 self.subs.upsert(&mut st, self.id);
@@ -2062,8 +2172,21 @@ fn outcome(s: &Sub, alternatives: &[String]) -> String {
         } else {
             String::new()
         };
+        let checkout_note = if s.worktree_start.is_some() {
+            let branch = s
+                .info
+                .hub
+                .as_deref()
+                .and_then(|h| h.branch.as_deref())
+                .unwrap_or("its worktree");
+            format!(
+                "\n\n[Checkout note: any tests this writer ran only covered its isolated checkout ({branch}). After its patch merges into the chat's folder, the combined code needs a fresh check before trusting it — two clean patches can still break each other.]"
+            )
+        } else {
+            String::new()
+        };
         format!(
-            "Subagent {} ({name}) finished{reset_note}.\n\n{body}{cut}",
+            "Subagent {} ({name}) finished{reset_note}.\n\n{body}{cut}{checkout_note}",
             s.info.id
         )
     } else {
