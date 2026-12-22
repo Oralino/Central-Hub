@@ -17,6 +17,7 @@ Home's right panel showed at most three quota rings, so some plans and windows w
 ## Changes
 - `src/home/HomeSidePanel.tsx`: the Plans section, taken from PR 116, replaces the quota rings; far-off resets show a date.
 - Docs: `DESIGN.md` (Home's plans).
+- **Branch:** `feat/T-143-home-plan-usage`, PR https://github.com/Oralino/Central-Hub/pull/134
 
 ## Verification
 - **Checks:** typecheck, lint, format check and `npm test` (118 pass).
