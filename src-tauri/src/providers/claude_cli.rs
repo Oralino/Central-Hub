@@ -428,6 +428,20 @@ pub fn new_command_interactive(
     build(program, cwd, prompt, mode, &extra, true)
 }
 
+/// Keeps a read-only run on Haiku. Claude Code runs the exact alias `haiku` on Sonnet in Plan
+/// mode (seen in 2.1.90 and 2.1.354); it matches aliases in any case but makes that switch only
+/// for the lowercase one, so `Haiku` stays on whatever Haiku the installed version uses.
+pub fn keep_haiku_in_plan(cmd: &mut CliCommand) {
+    let after = |flag: &str| cmd.args.iter().position(|a| a == flag).map(|i| i + 1);
+    if let (Some(mode), Some(model)) = (after("--permission-mode"), after("--model"))
+        && cmd.args.get(mode).is_some_and(|m| m == "plan")
+        && let Some(arg) = cmd.args.get_mut(model)
+        && arg == "haiku"
+    {
+        *arg = "Haiku".into();
+    }
+}
+
 /// Name of the hub's approval MCP server in a run's `--mcp-config` (T-065).
 pub const APPROVAL_SERVER: &str = "hub_approval";
 /// Its one tool, which Claude Code calls for every permission request.
@@ -1489,6 +1503,19 @@ not json at all
             "-p --model opus --effort high --settings {\"showThinkingSummaries\":true} --output-format stream-json --verbose --include-partial-messages --permission-mode plan"
         );
         assert_eq!(new.stdin, b"hi");
+    }
+
+    #[test]
+    fn a_read_only_haiku_run_avoids_the_alias_claude_code_moves_to_sonnet() {
+        let model = |mode, model: &str| {
+            let mut c = new_command("c".into(), "C:\\x".into(), "hi", mode, model, None);
+            keep_haiku_in_plan(&mut c);
+            let at = c.args.iter().position(|a| a == "--model").unwrap();
+            c.args[at + 1].to_string_lossy().into_owned()
+        };
+        assert_eq!(model(PermissionMode::Plan, "haiku"), "Haiku");
+        assert_eq!(model(PermissionMode::AcceptEdits, "haiku"), "haiku");
+        assert_eq!(model(PermissionMode::Plan, "sonnet"), "sonnet");
     }
 
     // ---- subagents (T-087)

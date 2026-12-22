@@ -18,9 +18,13 @@ struct Harness {
     prompts: Arc<Mutex<Vec<String>>>,
     /// The session and effort of each launch.
     resumes: Resumes,
+    /// The tokens each launch's session already held.
+    histories: Arc<Mutex<Vec<u64>>>,
     worktrees: Arc<Mutex<Vec<String>>>,
     discarded: Arc<Mutex<Vec<PathBuf>>>,
     merges: Arc<Mutex<Vec<(String, PathBuf, String)>>>,
+    /// Branches whose merge the owner has undone in the folder.
+    undone: Arc<Mutex<Vec<String>>>,
     /// Live runs by model key + count, so a test can feed each one.
     runs: Senders,
     emitted: Arc<Mutex<Vec<(String, Value)>>>,
@@ -80,10 +84,14 @@ fn harness_in(dir: tempfile::TempDir) -> Harness {
     let prompts: Arc<Mutex<Vec<String>>> = Default::default();
     let resumes: Resumes = Default::default();
     let rs = resumes.clone();
+    let histories: Arc<Mutex<Vec<u64>>> = Default::default();
+    let hs = histories.clone();
     let worktrees: Arc<Mutex<Vec<String>>> = Default::default();
     let discarded: Arc<Mutex<Vec<PathBuf>>> = Default::default();
     let merges: Arc<Mutex<Vec<(String, PathBuf, String)>>> = Default::default();
     let fail_merges: Arc<std::sync::atomic::AtomicUsize> = Default::default();
+    let undone: Arc<Mutex<Vec<String>>> = Default::default();
+    let un = undone.clone();
     let (l, pr, w, dc, mg, fm, git, insp) = (
         launches.clone(),
         prompts.clone(),
@@ -119,6 +127,7 @@ fn harness_in(dir: tempfile::TempDir) -> Harness {
                 .push((m.key.clone(), spec.cwd.clone(), write));
             pr.lock().unwrap().push(spec.prompt.clone());
             rs.lock().unwrap().push((spec.resume.clone(), spec.effort));
+            hs.lock().unwrap().push(spec.history);
             let (tx, rx) = channel();
             let mut map = r.lock().unwrap();
             let name = format!(
@@ -169,6 +178,7 @@ fn harness_in(dir: tempfile::TempDir) -> Harness {
                 .push((path.to_string(), folder.to_path_buf(), start.to_string()));
             Ok("merged".into())
         }),
+        Box::new(move |_folder, _start, branch| un.lock().unwrap().iter().any(|b| b == branch)),
         Box::new(move |path| dc.lock().unwrap().push(path.to_path_buf())),
     );
     Harness {
@@ -176,9 +186,11 @@ fn harness_in(dir: tempfile::TempDir) -> Harness {
         launches,
         prompts,
         resumes,
+        histories,
         worktrees,
         discarded,
         merges,
+        undone,
         runs,
         emitted,
         settings,
@@ -453,7 +465,7 @@ fn ending_the_parent_stops_its_subagents_and_its_token() {
     loop {
         let st = h.subs.state();
         if st.subs[&a].ended && st.subs[&b].ended {
-            assert_eq!(st.subs[&a].info.status, "failed");
+            assert_eq!(st.subs[&a].info.status, "stopped");
             assert!(st.subs[&b].stop_reason.is_some());
             break;
         }
@@ -491,6 +503,7 @@ fn the_owner_can_stop_a_subagent_from_its_tab() {
     assert!(h.subs.cancel_by_owner(&id));
     let out = h.wait("t1", &id, 5);
     assert!(out.contains("Stopped by the owner"), "{out}");
+    assert_eq!(h.subs.log(&id).unwrap().subagent.status, "stopped");
     assert!(!h.subs.cancel_by_owner(&id), "already ended");
 }
 
@@ -524,6 +537,43 @@ fn the_server_lists_four_tools_and_refuses_others() {
     assert_eq!(err["result"]["isError"], true);
 }
 
+/// Older Claude Code drops a call that sends nothing for 60 s, so its waits are streamed.
+#[test]
+fn only_a_claude_code_parents_wait_is_streamed() {
+    use std::io::{Read, Write};
+    let h = harness();
+    h.parent_in("run-1", "t1", PermissionMode::AcceptEdits, Tool::ClaudeCode);
+    h.parent_in("run-2", "t2", PermissionMode::AcceptEdits, Tool::Codex);
+    let server = server::AgentsServer::start(h.subs.clone()).unwrap();
+    let post = |token: &str, tool: &str, args: Value| {
+        let body = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": { "name": tool, "arguments": args } })
+        .to_string();
+        let mut s = std::net::TcpStream::connect(("127.0.0.1", server.port())).unwrap();
+        write!(
+            s,
+            "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {token}\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        )
+        .unwrap();
+        let mut out = String::new();
+        s.read_to_string(&mut out).unwrap();
+        out
+    };
+    for (token, streamed) in [("t1", true), ("t2", false)] {
+        let id = Harness::id_of(&h.start(token, "agy:gemini").unwrap());
+        let out = post(
+            token,
+            "hub_wait_subagent",
+            json!({ "id": id, "timeout_seconds": 1 }),
+        );
+        assert_eq!(out.contains("text/event-stream"), streamed, "{out}");
+        assert!(out.contains("still running"), "{out}");
+    }
+    let list = post("t1", "hub_list_models", json!({}));
+    assert!(list.contains("application/json"), "{list}");
+}
+
 #[test]
 fn ids_and_saved_logs_are_checked() {
     assert!(valid_sub_id("hub-0123456789ab"));
@@ -532,6 +582,19 @@ fn ids_and_saved_logs_are_checked() {
     let h = harness();
     assert!(h.subs.log("hub-../x").is_err());
     assert!(h.subs.log("hub-0123456789ab").is_err());
+}
+
+#[test]
+fn the_suggested_next_message_stays_out_of_the_answer() {
+    let h = harness();
+    h.parent("run-1", "t1");
+    let id = Harness::id_of(&h.start("t1", "agy:gemini").unwrap());
+    h.finish(
+        "agy:gemini",
+        done("Two bugs.\n\n<next-prompt>Fix them</next-prompt>"),
+    );
+    let out = h.wait("t1", &id, 5);
+    assert!(out.ends_with("Two bugs."), "{out}");
 }
 
 #[test]
@@ -1364,6 +1427,30 @@ fn auto_merge_marks_chat_folder_needing_fresh_check_until_qa_finishes() {
 }
 
 #[test]
+fn a_merge_the_owner_undid_no_longer_asks_for_a_fresh_check() {
+    let h = harness();
+    h.parent("run-1", "t1");
+    for m in ["agy:gemini", "claude:sonnet"] {
+        let id = Harness::id_of(&writer(&h, "t1", m).unwrap());
+        h.finish(m, done("Changed it"));
+        h.wait("t1", &id, 5);
+    }
+    let list = || h.subs.call("t1", "hub_list_models", &json!({})).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !(list().contains("hub/w0") && list().contains("hub/w1")) {
+        assert!(Instant::now() < deadline, "{}", list());
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    h.undone.lock().unwrap().push("hub/w0".into());
+    assert!(!list().contains("hub/w0") && list().contains("hub/w1"));
+    h.undone.lock().unwrap().push("hub/w1".into());
+    assert!(!list().contains("needs a fresh check:"), "{}", list());
+    // Brought back (a stash, a branch switch), it needs the check again.
+    h.undone.lock().unwrap().clear();
+    assert!(list().contains("hub/w0") && list().contains("hub/w1"));
+}
+
+#[test]
 fn qa_waits_for_active_merge_before_launching_in_the_chat_folder() {
     let h = harness();
     h.settings.lock().unwrap().auto_merge = false;
@@ -1576,6 +1663,49 @@ fn the_answer_says_what_it_cost() {
     let out = h.wait("t1", &id, 5);
     assert!(
         out.contains("900 new input, 4000 from cache, 50 output; 1 tool steps"),
+        "{out}"
+    );
+}
+
+#[test]
+fn a_follow_up_knows_how_much_its_session_holds() {
+    let h = harness();
+    h.parent("run-1", "t1");
+    let first = Harness::id_of(&h.start("t1", "local:ollama:a").unwrap());
+    let total = |input_tokens, output_tokens, cache_read_tokens| {
+        ProviderEvent::Usage(Usage {
+            input_tokens,
+            output_tokens,
+            cache_read_tokens,
+            cache_write_tokens: 0,
+        })
+    };
+    // Running totals of two calls: the second read 9000 from the cache and added 500 + 100.
+    let mut events = done("ok");
+    events.splice(1..1, [total(9000, 50, 0), total(9500, 150, 9000)]);
+    h.finish("local:ollama:a", events);
+    h.wait("t1", &first, 5);
+    begin(
+        &h,
+        json!({"model": "local:ollama:a", "role": "reviewer", "task": "And?", "continue_from": first}),
+    )
+    .unwrap();
+    assert_eq!(*h.histories.lock().unwrap(), [0, 9600]);
+}
+
+#[test]
+fn too_little_context_is_no_quota_error() {
+    let h = harness();
+    h.parent("run-1", "t1");
+    let id = Harness::id_of(&h.start("t1", "local:ollama:a").unwrap());
+    let error = format!(
+        "Ollama runs a with 8192 {} (it needs at least 42900)",
+        context_guard::TOO_SMALL
+    );
+    h.finish("local:ollama:a", vec![ProviderEvent::Failed { error }]);
+    let out = h.wait("t1", &id, 5);
+    assert!(
+        out.contains("42900") && !out.contains("Quota/rate limit"),
         "{out}"
     );
 }

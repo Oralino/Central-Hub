@@ -27,7 +27,7 @@ Let any chat's main agent start subagents on other models: a Claude chat can use
 
 ## Contract between core and UI (first PR)
 - **Settings** `AppSettings.subagents`: `{ enabled: boolean (false), maxRunning: number (3, 1..=8), budgetTokens: number (400000, 10000..=5000000), autoMerge: boolean (true), models: Record<modelKey, "off"|"read"|"write"> }`. A missing key takes the model's `defaultAccess`.
-- **Model keys:** `claude:<alias>` (opus, sonnet, haiku), `agy:<family id>`, `codex:<model id>`, `local:<source>:<model>` (ollama, strata, freellm; run on the Claude Code engine), `api:anthropic:<model>`, `api:openai:<model>`.
+- **Model keys:** `claude:<alias or full id>` (as Claude Code lists them, for example opus, sonnet, haiku), `agy:<family id>`, `codex:<model id>`, `local:<source>:<model>` (ollama, strata, freellm; run on the Claude Code engine), `api:anthropic:<model>`, `api:openai:<model>`.
 - **`list_subagent_models() -> SubagentModel[]`**: `{ key, label, provider: "claude"|"antigravity"|"codex"|"ollama"|"strata"|"freellm"|"anthropic"|"openai", group: "Claude Code"|"Antigravity"|"Codex"|"Local"|"Paid API", paysFrom: string, paid: boolean, defaultAccess, unavailable: string|null }` (`unavailable` says why a listed model can't run as a subagent yet, e.g. OpenAI API has no tool-using engine).
 - **Subagent rows:** the existing `Subagent` event (parent's `chat-event`) gains `hub: HubSubagentInfo | null`: `{ modelKey, model, provider, role: "reviewer"|"qa"|"coder"|"writer", access: "read"|"write", place: "chat"|"worktree", tokens: number, brief: string, branch: string|null, merge: "none"|"ready"|"merging"|"merged", mergeNote: string|null, mergeFailed: boolean }`. Hub subagent ids start `hub-`.
 - **Inside a subagent:** live `subagent-event` `{ subagentId, event }` (the same event shapes as `chat-event`); `get_subagent_log(subagentId) -> { subagent: Subagent, events: ProviderEvent[] }` (kept in memory and saved to `<app data>/subagents/<id>.json` when it ends, so it opens after a restart); `cancel_subagent(subagentId) -> boolean`.
@@ -81,3 +81,31 @@ Quota, worktrees, handoffs and per-chat budget (fourth part, 2026-12-20):
 - Semantic-conflict & combined-folder recheck pass (2026-12-20): each writer's test/check result is scoped to its isolated checkout (`hub_wait_subagent` checkout note); auto-merge and manual merge record `"Merged automatically — combined folder needs a fresh check."` / `"combined folder needs a fresh check"` and track merged branches in bounded `State::unchecked_merges` (surfaced by `hub_list_models`); added real-git test `two_clean_worktree_patches_can_still_break_the_combined_result` (`worktrees.rs`) and `auto_merge_marks_chat_folder_needing_fresh_check_until_qa_finishes` / `qa_waits_for_active_merge_before_launching_in_the_chat_folder` (`subagents/tests.rs`). Dev app (`npm run dev:debug` + `cdp.mjs`, scratch repo deleted afterwards): two parallel Gemini Hydrogen writers edited `config.txt` (`DEFAULT=20`) and added `test_default.txt` (`EXPECT=10`); both auto-merged cleanly, saved logs recorded `"Merged automatically — combined folder needs a fresh check."`, `hub_wait_subagent` returned `[Checkout note: ...]`, and `hub_list_models` reported both branches needing a fresh check. Review (`code-reviewer`) fixes: monotonic `merge_gen` + `qa_merge_gen` snapshot so QA clears only merges that landed before QA launched; `pump()` queues `qa` until active/pending merges into the same folder finish; bounded `unchecked_merges` (64 folders × 20 branches).
 - Not tested in the live dev app: hitting a real provider 429 mid-run, hitting a real context-window error mid-run, light theme, narrow window (all core paths covered by unit tests).
 Not tested: Strata subagents and parents (server not running), Ollama as a parent, light theme, a narrow window.
+
+## Fixes after the second PC test (2026-12-21)
+Found by running the branch at `deffc4a` with Claude Haiku and Codex GPT-5.6-Luna on a Windows PC (Ollama: found in an earlier run, on `444d5c7`).
+- **A stopped Codex subagent counted 0 tokens:** its usage came only at `turn/completed`. It is now reported as it grows, so the budget can also stop a Codex subagent mid-run. A model call cut off before Codex reports it still isn't counted. Token counts no longer end a thought in the chat.
+- **Stopped read as failed:** a subagent ended by the owner, its parent or the budget now has status `stopped`.
+- **`<next-prompt>` reached the parent:** cut from the answer and the handoff.
+- **The fresh-check notice stayed after the changes were undone:** a merged branch is left out while every file it touched reads as before the merge. It comes back if the changes do.
+- **Waiting was costly:** the default wait is 240 s (was 90 s), under the 5-minute prompt cache. Antigravity parents keep 90 s, as its tool-call limit isn't known. A message the owner sends while the parent waits can take that long to be read.
+- **Ollama with a small context made answers up:** such a subagent is stopped with an error that says how to raise the context. The hub can't raise it: Ollama's `/v1/messages` takes no `num_ctx`.
+- Left as they are, for the owner to decide: Opus and Fable start on Read and write; the budget counts cache creation.
+
+Verification: subagent, Codex parser, worktree and frontend tests pass on Linux, and clippy passes for the Windows target. Run in the Windows dev app on 2026-12-21 (Claude Haiku and Codex GPT-5.6-Luna, scratch repo deleted afterwards, settings unchanged):
+- Codex tokens rose while it ran (11,982, then 14,440) and stayed in the row and `budgets.json` after a stop; a 10k budget stopped it at 10,141. A plain Codex chat showed one thought and its usage was saved once.
+- Stopped from the tab, by the budget and from the parent chat all read "Stopped", in dark and light; a killed process reads "Failed"; `continue_from` kept the branch.
+- `<next-prompt>` didn't reach a Claude or a Codex parent. The fresh-check notice followed undo, delete and redo.
+- Not tested: Ollama's context check, continuing one stopped by the budget, the tab of one stopped by the budget or the parent, the tab in light theme.
+
+That run found two more bugs, fixed after it:
+- **A Claude Code parent's wait was cut at 60 s:** six of seven waits in a 5-minute task ended in "The operation timed out". Claude Code 2.1.90 gives up on a server that sends no headers for 60 s, whatever `MCP_TOOL_TIMEOUT` says. Its waits are now answered as an event stream, so the headers go out at once. Codex and Antigravity parents are answered as before.
+- **A read-only Haiku subagent ran on Sonnet:** Claude Code moves the alias `haiku` to Sonnet in Plan mode (2.1.90 and 2.1.354). The hub now passes `Haiku`, which both versions keep on Haiku. A normal chat on Haiku in Plan mode still gets Sonnet.
+
+Checked on Linux with the real CLIs (2.1.90 and 2.1.354) against a fake model API: a 70 s wait through the hub's own server reached both, and `Haiku` in Plan mode asked for a Haiku model in both. Then run in the Windows dev app with Claude Code 2.1.351:
+- A Haiku parent waited 208 s in one call with no timeout. 2.1.351 may not need the fix: a test server without it held a 100 s call. The fix with 2.1.90 was only run on Linux.
+- A Haiku reviewer answered only from `claude-haiku-5-5`. Stopping the parent mid-wait, a new wait in another chat, and a Codex parent's wait worked. No process was left.
+- **Open, not from these fixes:** a Haiku coder was refused `Edit`. The CLI alone, started with `--permission-mode acceptEdits`, reported mode `default` on that PC. A Codex coder worked and merged.
+- Not tested: light theme, a narrow window.
+
+Merged with `main` afterwards (T-131, T-132): Claude models offered as subagents now come from Claude Code's own list, as in the new-chat picker, and a subagent counts as a use of its tool, so the tool isn't updated under it. This merge has not been run in the Windows app.

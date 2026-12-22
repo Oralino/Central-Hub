@@ -397,7 +397,7 @@ export default function ChatView({
   }, [chat, waitingForNew, live.doneCount, live.contextTick, running, contextRefreshTick]);
 
   // A subagent that ends mid-reply changes the total too.
-  const endedSubagents = (live.subagents ?? []).filter((s) => s.status === "done" || s.status === "failed").length;
+  const endedSubagents = (live.subagents ?? []).filter((s) => s.status !== "spawning" && s.status !== "running").length;
   useEffect(() => {
     if (!chat || waitingForNew) {
       setSpend(null);

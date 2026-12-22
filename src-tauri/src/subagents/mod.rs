@@ -5,9 +5,10 @@
 //! parent chat's Subagents row (`ProviderEvent::Subagent` with `hub` set) and in its own tab
 //! (`subagent-event`, `get_subagent_log`); and applies the owner's Settings › Subagents: which
 //! models, how many at once, the token budget. Subagents never get the tools themselves, so
-//! they can't start subagents. Writers (coder, writer) come in a later change.
+//! they can't start subagents.
 
 pub mod catalog;
+mod context_guard;
 pub mod diff;
 pub mod parent;
 pub mod quota;
@@ -37,9 +38,12 @@ const MAX_LOG_EVENTS: usize = 3000;
 const MAX_ANSWER_CHARS: usize = 16_000;
 const MAX_TASK_CHARS: usize = 60_000;
 const MAX_TITLE_CHARS: usize = 80;
-/// A wait with no timeout lasts as long as one call may, because each "still running" answer
-/// costs the parent a whole turn (T-134). Antigravity's own tool time limit isn't known, so its
-/// chats keep the length they were tested with.
+/// Every wait that ends early costs the parent a whole turn that rereads its context, so the
+/// default is long; it stays under the 5 minutes a Claude prompt cache lives, so the next turn
+/// still reads that context from the cache.
+const DEFAULT_WAIT_SECS: u64 = 240;
+/// For Antigravity, whose own limit on a tool call isn't known (Claude Code's and Codex's are
+/// raised in `parent.rs`).
 const ANTIGRAVITY_WAIT_SECS: u64 = 90;
 const MAX_WAIT_SECS: u64 = 300;
 /// Subagents one parent run may start in all, a stop for a looping agent.
@@ -109,6 +113,9 @@ type InspectWorktreeFn = Box<dyn Fn(&Path, &str) -> WorktreeInspection + Send + 
 type DiscardFn = Box<dyn Fn(&Path) + Send + Sync>;
 /// "Merge into chat": applies a writer's worktree (path, start commit) to the chat's folder.
 type MergeFn = Box<dyn Fn(&str, &Path, &str) -> Result<String, String> + Send + Sync>;
+/// Whether a merged writer's changes are gone from the chat's folder again: (folder, the
+/// worktree's start commit, its branch).
+type UndoneFn = Box<dyn Fn(&Path, &str, &str) -> bool + Send + Sync>;
 /// Sends an event to the UI (`chat-event` or `subagent-event`); a no-op in tests.
 type EmitFn = Box<dyn Fn(&str, Value) + Send + Sync>;
 /// Records a subagent's usage step (ledger, Usage screen); a no-op in tests.
@@ -122,8 +129,9 @@ pub struct LaunchSpec {
     pub job: Job,
     /// How hard it should think; the nearest level its model offers is used.
     pub effort: Option<Effort>,
-    /// A follow-up (T-135): the session it goes on with.
+    /// A follow-up (T-135): the session it goes on with, and how many tokens that already holds.
     pub resume: Option<String>,
+    pub history: u64,
 }
 
 /// A started subagent run and what meters it.
@@ -158,6 +166,7 @@ struct Inner {
     worktree: WorktreeFn,
     inspect_worktree: InspectWorktreeFn,
     merge: MergeFn,
+    undone: UndoneFn,
     discard: DiscardFn,
     /// Held by the one auto-merge pass at a time, so automatic merges never overlap.
     auto_lock: Mutex<()>,
@@ -228,14 +237,23 @@ struct State {
     /// Monotonic counter incremented on every successful worktree merge, so a `qa` subagent
     /// only clears merges that had already landed before it launched.
     merge_gen: u64,
-    /// Merged writer `(branch, merge_gen)` entries per normalized `chat_folder` that have not
-    /// been checked together in the chat folder yet (bounded by `MAX_UNCHECKED_FOLDERS` /
-    /// `MAX_UNCHECKED_BRANCHES`).
-    unchecked_merges: HashMap<String, Vec<(String, u64)>>,
+    /// Merged writers per normalized `chat_folder` that have not been checked together in the
+    /// chat folder yet (bounded by `MAX_UNCHECKED_FOLDERS` / `MAX_UNCHECKED_BRANCHES`).
+    unchecked_merges: HashMap<String, Vec<UncheckedMerge>>,
     /// `(subagent id, chat session id)`, oldest first: what a chat's cost includes (T-135).
     chat_links: VecDeque<(String, String)>,
     /// Counts changes to `chat_links`, so an older save never replaces a newer one.
     links_gen: u64,
+}
+
+/// A writer's merge that nobody has tested in the chat's folder yet. It goes when a `qa`
+/// subagent finishes after it, and is left out while its changes are undone (`unchecked_branches`).
+#[derive(Clone)]
+struct UncheckedMerge {
+    branch: String,
+    /// The worktree's start commit: what the writer's changes are measured from.
+    start: String,
+    merge_gen: u64,
 }
 
 struct Parent {
@@ -285,6 +303,9 @@ struct Sub {
     effort: Option<Effort>,
     /// The session a follow-up goes on with, until it has been launched.
     resume: Option<String>,
+    /// The most tokens one of its model calls held (a follow-up starts from its session's).
+    /// Exact for tools that report each call, as Claude Code does for local models.
+    context: u64,
     /// For a follow-up: the subagent whose session it goes on with.
     follows: Option<String>,
     /// Its own session in its CLI, for a later follow-up.
@@ -360,6 +381,7 @@ impl Subagents {
             Box::new(move |folder, title| make_worktree(&a5, folder, title)),
             Box::new(inspect_worktree_real),
             Box::new(move |path, folder, start| merge_worktree(&a6, path, folder, start)),
+            Box::new(crate::chats::worktrees::merge_undone),
             Box::new(move |path| {
                 let chats = a7.state::<crate::chats::ChatsState>();
                 if let Err(e) = crate::chats::worktrees::remove(
@@ -386,6 +408,7 @@ impl Subagents {
         worktree: WorktreeFn,
         inspect_worktree: InspectWorktreeFn,
         merge: MergeFn,
+        undone: UndoneFn,
         discard: DiscardFn,
     ) -> Self {
         let mut st = State::default();
@@ -411,6 +434,7 @@ impl Subagents {
                 worktree,
                 inspect_worktree,
                 merge,
+                undone,
                 discard,
                 auto_lock: Mutex::new(()),
                 save_lock: Mutex::new(HashMap::new()),
@@ -637,6 +661,16 @@ impl Subagents {
         self.state().parents.contains_key(token)
     }
 
+    /// True for a parent whose waits are answered as an event stream: Claude Code, where older
+    /// versions drop a call that sends nothing for 60 s. Codex waits long enough by itself, and
+    /// Antigravity isn't tested with one.
+    pub fn streams_waits(&self, token: &str) -> bool {
+        self.state()
+            .parents
+            .get(token)
+            .is_some_and(|p| p.tool == Tool::ClaudeCode)
+    }
+
     /// One tool call from a parent; `Err` text goes back as a tool error.
     pub fn call(&self, token: &str, tool: &str, args: &Value) -> Result<String, String> {
         match tool {
@@ -657,18 +691,20 @@ impl Subagents {
     /// the parent model avoids summoning a provider with no quota left.
     fn list_for_agent(&self, token: &str) -> Result<String, String> {
         let settings = enabled_settings(&self.inner.settings)?;
-        let (used, cooldowns, unchecked_branches) = {
+        let folder = self
+            .state()
+            .parents
+            .get(token)
+            .map(|p| p.cwd.clone())
+            .ok_or("This chat's reply has ended.")?;
+        let unchecked_branches = self.unchecked_branches(&folder);
+        let (used, cooldowns) = {
             let st = self.state();
             let p = st
                 .parents
                 .get(token)
                 .ok_or("This chat's reply has ended.")?;
-            let unchecked: Vec<String> = st
-                .unchecked_merges
-                .get(&folder_key(&p.cwd))
-                .map(|list| list.iter().map(|(b, _)| b.clone()).collect())
-                .unwrap_or_default();
-            (parent_tokens(&st, p), st.cooldowns.clone(), unchecked)
+            (parent_tokens(&st, p), st.cooldowns.clone())
         };
         let quotas = (self.inner.quotas)();
         let mut available = Vec::new();
@@ -746,6 +782,23 @@ impl Subagents {
             ));
         }
         Ok(sections.join("\n\n"))
+    }
+
+    /// The merged branches in `folder` still waiting for a fresh check. One whose changes the
+    /// owner has undone is left out but kept, as a stash or a branch switch can bring them back.
+    /// Runs git, so off the state lock. Called by `list_for_agent`.
+    fn unchecked_branches(&self, folder: &Path) -> Vec<String> {
+        let pending = self
+            .state()
+            .unchecked_merges
+            .get(&folder_key(folder))
+            .cloned()
+            .unwrap_or_default();
+        pending
+            .into_iter()
+            .filter(|m| !(self.inner.undone)(folder, &m.start, &m.branch))
+            .map(|m| m.branch)
+            .collect()
     }
 
     /// Formats allowed non-exhausted models (optionally excluding one pool and/or requiring write
@@ -1104,6 +1157,7 @@ impl Subagents {
                 (None, Some(h)) => brief_with_handoff(role, &full_task, h),
                 (None, None) => brief(role, &full_task),
             };
+            let context = follow_up.as_ref().map_or(0, |f| f.context);
             let (resume, original_task, diff) = match follow_up {
                 // Its session has the diff; one started afresh would not.
                 Some(f) => {
@@ -1134,6 +1188,7 @@ impl Subagents {
                     effort,
                     resume,
                     follows,
+                    context,
                     session: None,
                     diff,
                     launched: false,
@@ -1263,6 +1318,7 @@ impl Subagents {
         let clip = |t: &str, n: usize| t.chars().take(n).collect::<String>();
         Ok(Some(FollowUp {
             session,
+            context: prev.context,
             job: prev.job,
             effort: prev.effort,
             diff: prev.diff.clone(),
@@ -1284,19 +1340,17 @@ impl Subagents {
     fn wait(&self, token: &str, args: &Value) -> Result<String, String> {
         let id = arg_str(args, "id")?;
         self.owned(token, id)?;
+        let antigravity = self
+            .state()
+            .parents
+            .get(token)
+            .is_some_and(|p| p.tool == Tool::Antigravity);
         let secs = args["timeout_seconds"]
             .as_u64()
-            .unwrap_or_else(|| {
-                let agy = self
-                    .state()
-                    .parents
-                    .get(token)
-                    .is_some_and(|p| p.tool == Tool::Antigravity);
-                if agy {
-                    ANTIGRAVITY_WAIT_SECS
-                } else {
-                    MAX_WAIT_SECS
-                }
+            .unwrap_or(if antigravity {
+                ANTIGRAVITY_WAIT_SECS
+            } else {
+                DEFAULT_WAIT_SECS
             })
             .clamp(1, MAX_WAIT_SECS);
         let deadline = Instant::now() + Duration::from_secs(secs);
@@ -1482,6 +1536,7 @@ impl Subagents {
                 effort: s.effort,
                 // Taken: a reset after a full context starts a session of its own.
                 resume: s.resume.take(),
+                history: s.context,
             }
         };
         let launched = (self.inner.launch)(&spec);
@@ -1675,6 +1730,7 @@ impl Subagents {
                     job,
                     effort,
                     resume: None,
+                    history: 0,
                 }) {
                     Ok(next) => {
                         let (next_events, next_cancel) = next.task.into_parts();
@@ -1757,6 +1813,8 @@ impl Subagents {
                     } else {
                         response.clone()
                     };
+                    // Its suggested next message is for a chat box, not for the parent (T-101).
+                    let r = crate::chats::next_prompt::strip_reply(&r).to_string();
                     // An empty reply is no answer: the subagent ends as failed, saying so.
                     if !r.trim().is_empty() {
                         s.answer = Some(r);
@@ -1767,6 +1825,7 @@ impl Subagents {
                 _ => {}
             }
             if !used.is_zero() {
+                s.context = s.context.max(tokens + used.cache_read_tokens);
                 if let Some(h) = s.info.hub.as_mut() {
                     h.tokens += tokens;
                     h.input_tokens += used.input_tokens;
@@ -1875,7 +1934,10 @@ impl Subagents {
                     });
                 }
                 if s.error.as_deref().is_some_and(|e| {
-                    crate::chats::runs::is_quota_error(e) && !quota::is_context_limit_error(e)
+                    crate::chats::runs::is_quota_error(e)
+                        && !quota::is_context_limit_error(e)
+                        // Its token counts can hold a "429".
+                        && !e.contains(context_guard::TOO_SMALL)
                 }) {
                     s.quota_failed = true;
                     if let Some((pool_key, _)) = quota::pool_for_model(&s.model.key) {
@@ -1903,7 +1965,14 @@ impl Subagents {
                 }
                 s.handoff = Some(build_handoff_from_sub(s));
             }
-            s.info.status = if ok { "done" } else { "failed" }.into();
+            s.info.status = if ok {
+                "done"
+            } else if s.stop_reason.is_some() {
+                "stopped"
+            } else {
+                "failed"
+            }
+            .into();
             // Its text is in the answer/handoff and the log now; the prompt is no longer needed.
             s.text = String::new();
             s.prompt = String::new();
@@ -1919,7 +1988,7 @@ impl Subagents {
         if let Some((folder, upto)) = qa_cleared
             && let Some(list) = st.unchecked_merges.get_mut(&folder)
         {
-            list.retain(|(_, gen_id)| *gen_id > upto);
+            list.retain(|m| m.merge_gen > upto);
             if list.is_empty() {
                 st.unchecked_merges.remove(&folder);
             }
@@ -2157,7 +2226,7 @@ impl Subagents {
         impl Drop for Settle<'_> {
             fn drop(&mut self) {
                 let mut st = self.subs.state();
-                let mut merged_record: Option<(String, String)> = None;
+                let mut merged_record: Option<(String, String, String)> = None;
                 if let Some(s) = st.subs.get_mut(self.id) {
                     if self.merged {
                         let label = s
@@ -2166,7 +2235,11 @@ impl Subagents {
                             .as_deref()
                             .and_then(|h| h.branch.clone())
                             .unwrap_or_else(|| self.id.to_string());
-                        merged_record = Some((folder_key(&s.chat_folder), label));
+                        merged_record = Some((
+                            folder_key(&s.chat_folder),
+                            label,
+                            s.worktree_start.clone().unwrap_or_default(),
+                        ));
                     }
                     if let Some(h) = s.info.hub.as_mut() {
                         h.merge = if self.merged { "merged" } else { "ready" }.into();
@@ -2177,7 +2250,7 @@ impl Subagents {
                         }
                     }
                 }
-                if let Some((folder, branch)) = merged_record {
+                if let Some((folder, branch, start)) = merged_record {
                     st.merge_gen = st.merge_gen.saturating_add(1);
                     let mgen = st.merge_gen;
                     if !st.unchecked_merges.contains_key(&folder)
@@ -2187,15 +2260,19 @@ impl Subagents {
                         if let Some(oldest) = st
                             .unchecked_merges
                             .iter()
-                            .min_by_key(|(_, v)| v.last().map(|(_, g)| *g).unwrap_or(0))
+                            .min_by_key(|(_, v)| v.last().map(|m| m.merge_gen).unwrap_or(0))
                             .map(|(k, _)| k.clone())
                         {
                             st.unchecked_merges.remove(&oldest);
                         }
                     }
                     let list = st.unchecked_merges.entry(folder).or_default();
-                    list.retain(|(b, _)| b != &branch);
-                    list.push((branch, mgen));
+                    list.retain(|m| m.branch != branch);
+                    list.push(UncheckedMerge {
+                        branch,
+                        start,
+                        merge_gen: mgen,
+                    });
                     if list.len() > MAX_UNCHECKED_BRANCHES {
                         let drop_n = list.len() - MAX_UNCHECKED_BRANCHES;
                         list.drain(..drop_n);
@@ -2233,7 +2310,7 @@ const MAX_ENDED_IN_MEMORY: usize = 30;
 
 /// Drops the oldest ended subagents beyond `MAX_ENDED_IN_MEMORY`, so a long session doesn't
 /// keep every subagent's events (the app's idle RAM target). Never evicts a worktree writer
-/// whose merge is still pending (`ready` / `merging`) or a failed worktree writer with unclaimed
+/// whose merge is still pending (`ready` / `merging`) or a failed or stopped worktree writer with unclaimed
 /// partial edits that can still be continued via `continue_from`.
 fn evict_ended(st: &mut State) {
     let mut ended: Vec<(Instant, String)> = st
@@ -2249,7 +2326,7 @@ fn evict_ended(st: &mut State) {
                 && !(s.worktree_start.is_some()
                     && !s.worktree_cleaned
                     && s.handed_off_to.is_none()
-                    && s.info.status == "failed")
+                    && matches!(s.info.status.as_str(), "failed" | "stopped"))
         })
         .map(|(id, s)| (s.started_at, id.clone()))
         .collect();
@@ -2399,7 +2476,7 @@ fn build_handoff_from_sub(s: &Sub) -> String {
         let list: Vec<String> = s.steps.iter().map(|st| format!("- {st}")).collect();
         parts.push(format!("## Completed steps\n{}", list.join("\n")));
     }
-    let partial = s.text.trim();
+    let partial = crate::chats::next_prompt::strip_reply(&s.text).trim();
     if !partial.is_empty() {
         let tail: String = if partial.chars().count() > 2_000 {
             let skip = partial.chars().count() - 2_000;
@@ -2590,6 +2667,7 @@ fn effort_for(role: &str, asked: &Value) -> Result<Option<Effort>, String> {
 /// What a follow-up takes over from the finished subagent it goes on with.
 struct FollowUp {
     session: String,
+    context: u64,
     job: Job,
     effort: Option<Effort>,
     /// The diff it has seen, for the same case and for one that continues the follow-up.
@@ -2819,6 +2897,7 @@ pub fn session_labels() -> HashMap<String, String> {
 fn launch_real(app: &AppHandle, spec: &LaunchSpec) -> Result<Launched, String> {
     use crate::chats::runs;
     use crate::providers::credentials::WindowsCredentialStore;
+    use crate::providers::ollama;
     use crate::providers::process::{self, Limits};
 
     let LaunchSpec {
@@ -2828,6 +2907,7 @@ fn launch_real(app: &AppHandle, spec: &LaunchSpec) -> Result<Launched, String> {
         job,
         effort,
         resume,
+        history,
     } = spec;
     let (job, resume) = (*job, resume.as_deref());
     let chats = app.state::<crate::chats::ChatsState>();
@@ -2903,6 +2983,7 @@ fn launch_real(app: &AppHandle, spec: &LaunchSpec) -> Result<Launched, String> {
                     mode,
                 )?,
             };
+            crate::providers::claude_cli::keep_haiku_in_plan(&mut cmd);
             let parser = arm(Tool::ClaudeCode, &mut cmd, parser, None)?;
             (
                 process::start(cmd, parser, Limits::default()).map_err(failed)?,
@@ -3014,6 +3095,23 @@ fn launch_real(app: &AppHandle, spec: &LaunchSpec) -> Result<Launched, String> {
             )
         }
         _ => return Err("That model key isn't valid.".into()),
+    };
+    let task = if source.as_deref() == Some("ollama") {
+        let name = rest.split_once(':').map_or(rest, |(_, n)| n).to_string();
+        let url = ollama::normalize_base_url(None);
+        let sent = crate::chats::handoff::estimate_tokens(prompt)
+            + history
+            + rules
+                .iter()
+                .filter(|r| r.state == "sent")
+                .map(|r| r.tokens)
+                .sum::<u64>();
+        let need = context_guard::needed(sent);
+        context_guard::watch(task, model.label.clone(), need, move || {
+            ollama::running_context_length(&url, &name, Duration::from_millis(300))
+        })
+    } else {
+        task
     };
     let hold: Option<Box<dyn Send>> = if source.as_deref() == Some("strata") {
         Some(Box::new(

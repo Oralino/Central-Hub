@@ -34,4 +34,14 @@ Two bugs found on the way:
 - QA (`qa-checker`): all passed but two clippy errors in new tests, fixed. Review (`code-reviewer`): 9 findings, 8 fixed: a renamed `.env` was sent under its new name; `diff.relative` got past the filter; `prod.env` and `.envrc` weren't known; hundreds of generated files broke the git command; a follow-up lost its diff on a restart; one that never started blocked the next; two runs could write one session; the last chat's cost showed for a moment in the next. Retested in the app: the renamed file and continuing a cancelled follow-up; the rest by unit test or reading only.
 - After the fixes: `cargo test` 1047, `npm test` 117, clippy, fmt, typecheck, lint, format, build pass.
 - **Not tested in the app:** Strata, writers with an `effort`, a full context during a follow-up, switching chats while the cost loads, light theme, a narrow window.
-- **Known limits:** a local model's reply stopped midway isn't counted (its server gives real counts only at the end); Claude Code's own subagents aren't in the whole-chat figure. The Claude figures were asked for on Haiku but may have run on Sonnet: Claude Code moves `haiku` to Sonnet in Plan mode (fixed on PR #127).
+- **Known limits:** a local model's reply stopped midway isn't counted (its server gives real counts only at the end); Claude Code's own subagents aren't in the whole-chat figure.
+
+### Combined with PR #127's fixes (2026-12-22)
+Merged [T-130](T-130-cross-model-subagents.md)'s "Fixes after the second PC test" into this branch. Where they met:
+- Default wait: 240 s, theirs, instead of T-134's 300 s (inside the 5-minute prompt cache).
+- Their Haiku fix also covers follow-ups. The Claude figures above ran before it and may be Sonnet's.
+- Their Ollama check needed 32k of context, sized for Claude Code's full prompt. Now 24k, or the task, diff, rules and a follow-up's earlier session plus 16k when that is more.
+- A streamed wait ended in a connection reset on Windows (their test failed each time beside the others): the server now closes it cleanly.
+- Dev app: a Haiku review took 13.4k new input tokens with a 7.4k-token global rules file and stayed on `claude-haiku-5-5`, its follow-up too (2.4k). A Codex subagent cancelled midway read "stopped" and kept its 9.7k tokens. Ollama at 8k context failed with the reason and the size needed.
+- QA passed (two full runs). Review: 4 findings, all fixed: an Ollama follow-up ignored what its session already held; the context error could read as a quota error when its numbers held "429"; the limit had too little room for a reviewer that opens files; ARCHITECTURE.md gave the old limit. Retested: an Ollama review and follow-up at 32k. After the fixes: `cargo test` 1059, clippy and fmt pass; `npm test` 118 and the frontend checks passed before them (Rust-only fixes).
+- **Not tested in the app:** a writer's merge and undo on the combined version, the budget stop, Antigravity as a parent, light theme, a narrow window.

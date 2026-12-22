@@ -203,9 +203,15 @@ function apply(key: string, ev: ProviderEvent, runId?: string) {
     // The subagents shown belong to this event's run (or to no live run): only then may its end
     // close them out (T-126).
     const ownRun = !c.run?.id || c.run.id === runId;
-    // A thinking block ends when anything else arrives, a new block's start included.
+    // A thinking block ends when anything else arrives, a new block's start included. Token counts
+    // don't end it: they can come in the middle of one.
     const lastItem = items[items.length - 1];
-    if (ev.kind !== "thinking_delta" && lastItem?.kind === "thinking" && lastItem.endedAt === null) {
+    if (
+      ev.kind !== "thinking_delta" &&
+      ev.kind !== "usage" &&
+      lastItem?.kind === "thinking" &&
+      lastItem.endedAt === null
+    ) {
       items[items.length - 1] = { ...lastItem, endedAt: Date.now() };
     }
     switch (ev.kind) {

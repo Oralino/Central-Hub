@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 
 use super::Subagents;
 use super::parent::TOOLS;
-use crate::orchestrator::hub_mcp::{bearer_token, json_rpc_error, serve_json_rpc};
+use crate::orchestrator::hub_mcp::{bearer_token, json_rpc_error, serve_json_rpc_streaming};
 
 /// Connections served at once; each `hub_wait_subagent` holds one while it waits.
 const MAX_ACTIVE_CONNECTIONS: usize = 64;
@@ -85,7 +85,7 @@ fn accept_loop(listener: TcpListener, subs: Subagents, shutdown: Arc<AtomicBool>
             }
             let _release = Release(active);
             let token: RefCell<Option<String>> = RefCell::new(None);
-            serve_json_rpc(
+            serve_json_rpc_streaming(
                 stream,
                 &mut |header| {
                     let found = bearer_token(header)
@@ -94,6 +94,12 @@ fn accept_loop(listener: TcpListener, subs: Subagents, shutdown: Arc<AtomicBool>
                     let ok = found.is_some();
                     *token.borrow_mut() = found;
                     ok
+                },
+                &mut |method, params| {
+                    let token = token.borrow();
+                    method == "tools/call"
+                        && params["name"] == "hub_wait_subagent"
+                        && token.as_deref().is_some_and(|t| subs.streams_waits(t))
                 },
                 &mut |id, method, params| {
                     let token = token.borrow().clone().unwrap_or_default();
@@ -188,7 +194,7 @@ pub fn tool_definitions() -> Value {
                 "type": "object",
                 "properties": {
                     "id": { "type": "string" },
-                    "timeout_seconds": { "type": "integer", "minimum": 1, "maximum": 300, "description": "Leave out to wait as long as one call may." }
+                    "timeout_seconds": { "type": "integer", "minimum": 1, "maximum": 300, "description": "Leave it out unless you must check sooner: each early return costs you a turn." }
                 },
                 "required": ["id"]
             },
