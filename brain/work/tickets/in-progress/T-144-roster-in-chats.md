@@ -25,7 +25,7 @@ Two places set up helpers and didn't know of each other. The Roster drove only b
 - Core: `subagents/team.rs` (new), `subagents/mod.rs`, `catalog.rs`, `server.rs`, `own_agents.rs`, `tests.rs`; `store/model.rs` (`use_in_chats`, `on_budget_out`); `chats/runs.rs` (`start_chat` takes a team); `providers/mod.rs`; `lib.rs` (`check_team`, `get_chat_team`, `choose_team_budget`; `list_subagent_models` removed).
 - UI: `src/roster/` (`RosterView`, `AgentModal`, `ChatTeamSettings`, `StrataLoadChoice`, `TeamNameDialog`, `team.ts`, `useTeamStatus.ts`), `src/home/HomeSidePanel.tsx`, `src/components/` (`ChatTeamSection`, `SubagentList`, `TeamBudgetCard`, `ChatView`), `src/chats/chatTeam.ts`, `src/App.tsx`. Removed: `SubagentsSettings.tsx`, `SavePresetDialog.tsx`, `SubagentsRow.tsx`.
 - Docs: `DESIGN.md`, `ARCHITECTURE.md`, `REQUIREMENTS.md`, `CLAUDE.md`, both mockups.
-- **Branch:** `feat/T-144-roster-in-chats`, on top of `feat/T-143-home-plan-usage`
+- **Branch:** `feat/T-144-roster-in-chats`, on top of `feat/T-143-home-plan-usage`, PR https://github.com/Oralino/Central-Hub/pull/135
 
 ## Verification
 - **Checks:** `cargo fmt --check`, clippy with `-D warnings`, `cargo test` (1092 pass), typecheck, lint, format check, build and `npm test` (124 pass).
