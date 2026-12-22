@@ -11,6 +11,7 @@ pub mod deliver;
 #[cfg(test)]
 mod tests;
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{OnceLock, RwLock};
 
@@ -25,6 +26,11 @@ const PROJECT_FILES: [&str; 4] = ["AGENTS.md", "CLAUDE.md", ".claude/CLAUDE.md",
 const MAX_FILE_BYTES: u64 = 512 * 1024;
 /// How deep `@file` imports are followed.
 const MAX_IMPORT_DEPTH: usize = 5;
+/// How much of a rule file, in percent of its lines, another one must hold for the hub to leave it
+/// out. Copies drifted apart in public repositories scored 96 to 99 (T-136).
+const NEAR_COPY_PERCENT: usize = 90;
+/// Codex reads this much of a project's `AGENTS.md` files together (`project_doc_max_bytes`).
+const CODEX_PROJECT_BYTES: usize = 32 * 1024;
 /// Under a heading, keeps that section from subagents and build-job workers.
 const MAIN_ONLY: &str = "<!-- main agent only -->";
 
@@ -93,6 +99,15 @@ impl Loads {
             .is_some_and(|n| names.iter().any(|x| n.eq_ignore_ascii_case(x)))
     }
 
+    /// The project file written for this tool, kept when another is nearly the same.
+    fn own_project_file(self) -> &'static str {
+        match self {
+            Loads::Claude | Loads::ClaudeOff => "CLAUDE.md",
+            Loads::Antigravity => "GEMINI.md",
+            Loads::Codex | Loads::CodexOff | Loads::Nothing => "AGENTS.md",
+        }
+    }
+
     /// The rule files in the home folder this tool follows in every project.
     fn own_globals(self) -> &'static [&'static str] {
         match self {
@@ -129,8 +144,12 @@ pub struct RuleSource {
     /// Estimated size of what this agent gets of it.
     pub tokens: u64,
     /// "sent" (by the hub), "native" (the CLI loads it itself), "same" (another file with the
-    /// same text was sent), "missing" or "unreadable".
+    /// same text was sent), "near" (nearly the same as `like`, so left out), "missing" or
+    /// "unreadable".
     pub state: String,
+    /// For "near": the label of the file the agent has instead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub like: Option<String>,
 }
 
 /// What one agent gets: the text the hub sends and the list shown to the owner.
@@ -182,6 +201,7 @@ pub fn collect(
             scope: "global",
             label: home_label(path, home),
             root: linked_root(path),
+            folder: None,
             native: loads.loads(path) && own.iter().any(|o| same_path(o, path)),
             path: path.clone(),
         });
@@ -189,7 +209,7 @@ pub fn collect(
     let globals = files.len();
     if settings.project_files {
         let root = project_root(cwd);
-        for dir in dirs_between(&root, cwd) {
+        for (folder, dir) in dirs_between(&root, cwd).into_iter().enumerate() {
             // The home folder is not a project, though it may hold a CLI's own files.
             if same_path(&dir, home) {
                 continue;
@@ -204,6 +224,7 @@ pub fn collect(
                             .map(|p| p.to_string_lossy().replace('\\', "/"))
                             .unwrap_or_else(|_| name.to_string()),
                         root: root.clone(),
+                        folder: Some(folder),
                         native: loads.loads(&path),
                         path,
                     });
@@ -214,22 +235,41 @@ pub fn collect(
 
     // What the agent already has, checked for repeats: a `CLAUDE.md` that only imports
     // `AGENTS.md` gives Claude Code both.
-    let texts: Vec<_> = files.iter().map(|f| read_rules(&f.path, &f.root)).collect();
-    let mut have: Vec<String> = files
+    let mut imported: Vec<PathBuf> = Vec::new();
+    let texts: Vec<_> = files
         .iter()
-        .zip(&texts)
-        .filter(|(f, _)| f.native)
-        .filter_map(|(_, t)| t.as_ref().ok().map(|t| t.trim().to_string()))
+        .map(|f| {
+            let mut imports = Vec::new();
+            let text = read_rules(&f.path, &f.root, &mut imports)?;
+            // Only Claude Code writes imports in when it loads a file itself.
+            if f.native && loads == Loads::Claude {
+                imported.append(&mut imports);
+            }
+            Ok(given(f, text, who))
+        })
         .collect();
+    let loaded = loaded_texts(&files, &texts, loads);
+    let copies = near_copies(&files, &texts, &loaded, loads);
+    let mut have: Vec<String> = loaded.into_iter().flatten().collect();
 
     let mut out = RuleSet::default();
     let mut bodies: Vec<String> = Vec::new();
     let extra = settings.extra.trim();
-    for (i, (file, text)) in files.into_iter().zip(texts).enumerate() {
+    for (i, ((file, text), copy)) in files.into_iter().zip(texts).zip(copies).enumerate() {
         if i == globals {
             add_extra(&mut out, &mut bodies, extra);
         }
-        add_file(&mut out, &mut bodies, &mut have, file, text, who);
+        // Told by path, not by text: without its main-agent sections a file no longer reads
+        // like the import, and a file Claude Code imports must not become "near" or "sent",
+        // which `deliver::skip_files` would drop from the import too.
+        let copy = match file.path.canonicalize() {
+            Ok(real) if !file.native && imported.contains(&real) => Some(NearCopy {
+                of: String::new(),
+                exact: true,
+            }),
+            _ => copy,
+        };
+        add_file(&mut out, &mut bodies, &mut have, file, text, copy);
     }
     if out.sources.len() == globals {
         add_extra(&mut out, &mut bodies, extra);
@@ -254,8 +294,141 @@ struct Found {
     path: PathBuf,
     /// The folder its links and imports must stay in.
     root: PathBuf,
+    /// Which of the project's folders it is in; none for a global file.
+    folder: Option<usize>,
     /// The CLI loads it itself.
     native: bool,
+}
+
+/// What the agent gets of a rule file: a CLI loads the whole of it, sections for the main agent
+/// included.
+fn given(file: &Found, text: String, who: Audience) -> String {
+    let text = match who {
+        Audience::Subagent if !file.native => without_main_only(&text),
+        _ => text,
+    };
+    text.trim().to_string()
+}
+
+/// The text of each file the CLI loads itself, as the CLI has it; none for the others. Called by
+/// `collect` to find repeats. Only Claude Code writes `@file` imports in: Codex and Antigravity
+/// see the bare line (probe, T-136), so another file with the imported text is no repeat there.
+fn loaded_texts(
+    files: &[Found],
+    texts: &[Result<String, &'static str>],
+    loads: Loads,
+) -> Vec<Option<String>> {
+    let mut left = CODEX_PROJECT_BYTES;
+    files
+        .iter()
+        .zip(texts)
+        .map(|(file, text)| {
+            let text = text.as_ref().ok().filter(|_| file.native)?;
+            if loads == Loads::Claude {
+                return Some(text.clone());
+            }
+            let mut bytes = std::fs::read(&file.path).ok()?;
+            if loads == Loads::Codex {
+                // Codex reads this one instead of the `AGENTS.md` beside it.
+                if file.path.with_file_name("AGENTS.override.md").is_file() {
+                    return None;
+                }
+                if file.folder.is_some() {
+                    bytes.truncate(left);
+                    left -= bytes.len();
+                }
+            }
+            let raw = String::from_utf8_lossy(&bytes);
+            let raw = raw.strip_prefix('\u{feff}').unwrap_or(&raw);
+            Some(
+                raw.lines()
+                    .collect::<Vec<_>>()
+                    .join("\n")
+                    .trim()
+                    .to_string(),
+            )
+        })
+        .collect()
+}
+
+/// For each file, the one the agent gets instead because it is nearly the same (T-136). Called by
+/// `collect`. Only files in the same project folder are compared: a nested or project file may
+/// differ from its parent's or the global one on purpose. Files the CLI loads itself always stay,
+/// then the tool's own file goes first. Plain line counting, so the choice is free and stays the
+/// same between replies, which keeps a chat's prompt cache.
+fn near_copies(
+    files: &[Found],
+    texts: &[Result<String, &'static str>],
+    loaded: &[Option<String>],
+    loads: Loads,
+) -> Vec<Option<NearCopy>> {
+    let mut order: Vec<usize> = (0..files.len())
+        .filter(|&i| files[i].folder.is_some())
+        .collect();
+    let own = loads.own_project_file();
+    order.sort_by_key(|&i| {
+        let named = files[i].path.file_name().and_then(|n| n.to_str());
+        (
+            !files[i].native,
+            !named.is_some_and(|n| n.eq_ignore_ascii_case(own)),
+        )
+    });
+    let mut out = vec![None; files.len()];
+    let mut kept: Vec<(usize, &str)> = Vec::new();
+    for i in order {
+        if files[i].native {
+            kept.extend(loaded[i].as_deref().map(|text| (i, text)));
+            continue;
+        }
+        let Ok(text) = &texts[i] else { continue };
+        let copy = kept
+            .iter()
+            .find(|(k, other)| files[*k].folder == files[i].folder && nearly_in(text, other));
+        match copy {
+            Some((k, other)) => {
+                out[i] = Some(NearCopy {
+                    of: files[*k].label.clone(),
+                    exact: other.contains(text.as_str()),
+                });
+            }
+            None => kept.push((i, text)),
+        }
+    }
+    out
+}
+
+/// The file that makes another one unnecessary, and whether it holds all of its text.
+#[derive(Clone)]
+struct NearCopy {
+    of: String,
+    exact: bool,
+}
+
+/// Whether at least `NEAR_COPY_PERCENT` of `text`'s lines are also in `other`, blank lines and
+/// spacing ignored. Measured on `text` alone: only its lines are lost when it is left out.
+fn nearly_in(text: &str, other: &str) -> bool {
+    let lines = |t: &str| -> Vec<String> {
+        t.lines()
+            .map(|l| l.split_whitespace().collect::<Vec<_>>().join(" "))
+            .filter(|l| !l.is_empty())
+            .collect()
+    };
+    let mut left: HashMap<String, usize> = HashMap::new();
+    for line in lines(other) {
+        *left.entry(line).or_default() += 1;
+    }
+    let mine = lines(text);
+    let found = mine
+        .iter()
+        .filter(|l| match left.get_mut(*l) {
+            Some(n) if *n > 0 => {
+                *n -= 1;
+                true
+            }
+            _ => false,
+        })
+        .count();
+    !mine.is_empty() && found * 100 >= mine.len() * NEAR_COPY_PERCENT
 }
 
 /// The rules typed in Settings, between the global and the project files.
@@ -269,6 +442,7 @@ fn add_extra(out: &mut RuleSet, bodies: &mut Vec<String>, extra: &str) {
         path: None,
         tokens: estimate_tokens(extra),
         state: "sent".into(),
+        like: None,
     });
     bodies.push(block("global", "Extra rules", extra));
 }
@@ -281,7 +455,7 @@ fn add_file(
     have: &mut Vec<String>,
     file: Found,
     text: Result<String, &'static str>,
-    who: Audience,
+    copy: Option<NearCopy>,
 ) {
     let mut entry = RuleSource {
         scope: file.scope.into(),
@@ -289,24 +463,26 @@ fn add_file(
         path: Some(file.path.display().to_string()),
         tokens: 0,
         state: "sent".into(),
+        like: None,
     };
     match text {
         Err(state) => entry.state = state.into(),
-        // The CLI loads the whole file, sections for the main agent included.
         Ok(text) if file.native => {
             entry.tokens = estimate_tokens(&text);
             entry.state = "native".into();
         }
         Ok(text) => {
-            let text = match who {
-                Audience::Main => text,
-                Audience::Subagent => without_main_only(&text),
-            };
-            let text = text.trim().to_string();
             if text.is_empty() {
                 // Nothing in it for this agent: listed with 0 tokens.
             } else if have.iter().any(|h| h.contains(&text)) {
                 entry.state = "same".into();
+            } else if let Some(copy) = copy {
+                if copy.exact {
+                    entry.state = "same".into();
+                } else {
+                    entry.state = "near".into();
+                    entry.like = Some(copy.of);
+                }
             } else {
                 entry.tokens = estimate_tokens(&text);
                 bodies.push(block(file.scope, &entry.label, &text));
@@ -330,17 +506,28 @@ fn linked_root(path: &Path) -> PathBuf {
 
 /// A rule file with its `@file` imports written in, or the list state that says why not.
 /// A project's file must resolve inside the project (`root`): a cloned repository can't use a
-/// link or an import to send the owner's other files to a model.
-fn read_rules(path: &Path, root: &Path) -> Result<String, &'static str> {
+/// link or an import to send the owner's other files to a model. `imports` gets the real path of
+/// every file written in.
+fn read_rules(
+    path: &Path,
+    root: &Path,
+    imports: &mut Vec<PathBuf>,
+) -> Result<String, &'static str> {
     if !path.is_file() {
         return Err("missing");
     }
     let root = root.canonicalize().map_err(|_| "unreadable")?;
-    read_inside(path, &root, 0, &mut { MAX_FILE_BYTES }).ok_or("unreadable")
+    read_inside(path, &root, 0, &mut { MAX_FILE_BYTES }, imports).ok_or("unreadable")
 }
 
 /// `left` is what may still be read for the whole tree, so files that import each other end.
-fn read_inside(path: &Path, root: &Path, depth: usize, left: &mut u64) -> Option<String> {
+fn read_inside(
+    path: &Path,
+    root: &Path,
+    depth: usize,
+    left: &mut u64,
+    imports: &mut Vec<PathBuf>,
+) -> Option<String> {
     let real = path.canonicalize().ok()?;
     let size = real.metadata().ok()?.len();
     if !real.starts_with(root) || size > *left {
@@ -351,6 +538,9 @@ fn read_inside(path: &Path, root: &Path, depth: usize, left: &mut u64) -> Option
     let text = String::from_utf8(bytes).ok()?;
     let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
     let dir = real.parent()?.to_path_buf();
+    if depth > 0 {
+        imports.push(real);
+    }
     let mut fence = Fence::default();
     let lines: Vec<String> = text
         .lines()
@@ -364,7 +554,7 @@ fn read_inside(path: &Path, root: &Path, depth: usize, left: &mut u64) -> Option
                 .filter(|p| !in_code && !p.is_empty() && !p.contains(char::is_whitespace));
             match import {
                 Some(p) if depth < MAX_IMPORT_DEPTH => {
-                    read_inside(&dir.join(p), root, depth + 1, left)
+                    read_inside(&dir.join(p), root, depth + 1, left, imports)
                         .unwrap_or_else(|| line.to_string())
                 }
                 _ => line.to_string(),
@@ -555,20 +745,22 @@ pub fn get_rules_overview(path: String) -> Result<RulesOverview, String> {
     let path = PathBuf::from(path);
     let home = PLACE.get().map(|p| p.home.clone()).unwrap_or_default();
     let label = home_label(&path, &home);
-    Ok(match read_rules(&path, &linked_root(&path)) {
-        Ok(text) => RulesOverview {
-            label,
-            state: "sent".into(),
-            tokens: estimate_tokens(&text),
-            sections: sections(&text),
+    Ok(
+        match read_rules(&path, &linked_root(&path), &mut Vec::new()) {
+            Ok(text) => RulesOverview {
+                label,
+                state: "sent".into(),
+                tokens: estimate_tokens(&text),
+                sections: sections(&text),
+            },
+            Err(state) => RulesOverview {
+                label,
+                state: state.into(),
+                tokens: 0,
+                sections: Vec::new(),
+            },
         },
-        Err(state) => RulesOverview {
-            label,
-            state: state.into(),
-            tokens: 0,
-            sections: Vec::new(),
-        },
-    })
+    )
 }
 
 /// Rule files the tools already keep in the home folder, offered as one-click links in Settings.

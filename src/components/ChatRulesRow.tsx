@@ -1,6 +1,7 @@
 import type { ChatRef, RuleSource } from "../chats/api";
 import { api } from "../chats/client";
 import { formatTokens } from "../lib/format";
+import { countRules } from "../lib/ruleCount";
 import { Button, Icon, LedgerRow } from "../ui";
 import { openFile } from "../artifacts/store";
 import { useChatPanelData } from "./useChatPanelData";
@@ -15,6 +16,8 @@ function describe(rule: RuleSource): { text: string; problem: boolean } {
       return { text: `${size} · loaded by the tool itself`, problem: false };
     case "same":
       return { text: "Same text as another file", problem: false };
+    case "near":
+      return { text: `Nearly the same as ${rule.like ?? "another file"}, not sent`, problem: false };
     case "missing":
       return { text: "File not found", problem: true };
     case "unreadable":
@@ -62,14 +65,8 @@ export function RulesList({ rules }: { rules: RuleSource[] }) {
 export function ChatRulesRow({ chat }: { chat: ChatRef }) {
   const rules = useChatPanelData(chat, api.getChatRules);
   if (!rules || rules.length === 0) return null;
-  const problems = rules.filter((r) => describe(r).problem).length;
   return (
-    <LedgerRow
-      icon="list"
-      label="Rules"
-      value={problems > 0 ? `${problems} not sent` : `${rules.length} given`}
-      storageKey="hub.ledger.panel.rules"
-    >
+    <LedgerRow icon="list" label="Rules" value={countRules(rules)} storageKey="hub.ledger.panel.rules">
       <RulesList rules={rules} />
     </LedgerRow>
   );

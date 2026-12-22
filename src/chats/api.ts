@@ -287,8 +287,10 @@ export interface RuleSource {
   /** Full path; null for the extra rules. */
   path: string | null;
   tokens: number;
-  /** "native": the tool loads it itself. "same": a file with the same text was sent. */
-  state: "sent" | "native" | "same" | "missing" | "unreadable";
+  /** "native": the tool loads it itself. "same": a file with the same text was sent. "near": left out, as `like` is nearly the same. */
+  state: "sent" | "native" | "same" | "near" | "missing" | "unreadable";
+  /** For "near": the label of the file the agent has instead. */
+  like?: string;
 }
 
 export type SubagentRole = "reviewer" | "qa" | "coder" | "writer";
