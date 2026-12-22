@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en" class="dark"><head><meta charset="utf-8"><title>Central: automatic tool updates (mockup, proposal, T-132)</title>
+<link rel="stylesheet" href="../brand/tokens.css">
+<style>
+@font-face{font-family:"Geist Variable";src:url("../../../node_modules/@fontsource-variable/geist/files/geist-latin-wght-normal.woff2") format("woff2");font-weight:100 900}
+:root{--font-sans:"Geist Variable",Geist,"Segoe UI",system-ui,sans-serif;--font-mono:"Geist Mono",Consolas,monospace}
+*{box-sizing:border-box;margin:0}
+body{background:var(--bg);color:var(--text);font:400 13px/20px var(--font-sans);padding:28px;width:860px}
+h2{font:600 14px var(--font-sans)}h3{font:500 13px var(--font-sans)}
+.sub{font-size:11px;color:var(--text-muted)}
+.head,.top{display:flex;justify-content:space-between;align-items:flex-start;gap:16px}
+.card{border:1px solid var(--line);background:var(--surface-card);border-radius:10px;padding:14px;margin-top:10px}
+.l{display:flex;align-items:center;gap:8px}
+.v{font:11px/18px var(--font-mono);color:var(--text-muted);margin-top:4px}
+.badge{height:20px;padding:0 8px;border-radius:999px;border:1px solid var(--line-strong);font-size:11px;line-height:18px;color:var(--text-secondary)}
+.ok{color:var(--success);border-color:transparent;background:var(--success-tint)}
+.acc{color:var(--accent);border-color:transparent;background:var(--accent-tint)}
+.warn{color:var(--warning);border-color:transparent;background:var(--warning-tint)}
+.btn{height:28px;padding:0 10px;border-radius:8px;border:1px solid var(--line-strong);font-size:12px;line-height:26px;white-space:nowrap}
+.btns{display:flex;gap:8px}
+.sw{width:34px;height:20px;border-radius:99px;background:var(--text);position:relative;flex-shrink:0;margin-top:2px}
+.sw::after{content:"";position:absolute;right:3px;top:3px;width:14px;height:14px;border-radius:50%;background:var(--bg)}
+</style></head><body>
+<div class="head"><div><h2>Tools</h2><p class="sub">Install command line tools or choose an existing executable.</p></div><span class="btn">Check for updates</span></div>
+<div class="card top"><div><h3>Update tools automatically</h3><p class="sub">Checks when Central starts and every 6 hours. A tool is only updated while no chat or job is using it.</p></div><span class="sw"></span></div>
+<div class="card top"><div><div class="l"><h3>Claude Code</h3><span class="badge ok">Up to date</span></div><div class="v">Version 2.1.354 · checked 5 min ago</div></div><div class="btns"><span class="btn">Locate…</span></div></div>
+<div class="card top"><div><div class="l"><h3>Codex CLI</h3><span class="badge acc">Updating…</span></div><div class="v">0.177.4 → 0.179.0</div></div><div class="btns"><span class="btn">Locate…</span></div></div>
+<div class="card top"><div><div class="l"><h3>Antigravity</h3><span class="badge">Update waiting</span></div><div class="v">A newer version is ready · updates when its 1 running chat ends</div></div><div class="btns"><span class="btn">Locate…</span></div></div>
+<div class="card top"><div><div class="l"><h3>Ollama</h3><span class="badge warn">Update failed</span></div><div class="v">0.40.17 → 0.40.25 · The installer was blocked. Central tries again in 6 hours.</div></div><div class="btns"><span class="btn">Update now</span><span class="btn">Locate…</span></div></div>
+<div class="card top"><div><div class="l"><h3>Strata</h3><span class="badge ok">Installed</span></div><div class="v">No update source, so it is updated by hand.</div></div><div class="btns"><span class="btn">Locate…</span></div></div>
+</body></html>

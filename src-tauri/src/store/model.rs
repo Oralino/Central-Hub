@@ -186,6 +186,18 @@ impl Default for AutoCheckUpdates {
     }
 }
 
+/// Whether the CLI tools are updated automatically (T-132). Own type so both
+/// `AppSettings::default()` and older settings files default to `true` (owner decision).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct AutoUpdateTools(pub bool);
+
+impl Default for AutoUpdateTools {
+    fn default() -> Self {
+        Self(true)
+    }
+}
+
 /// How tight the chat's lines sit (T-089, Appearance, Text).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -425,6 +437,9 @@ pub struct AppSettings {
     /// Check GitHub Releases automatically and download verified updates in the background (T-054).
     #[serde(default)]
     pub auto_check_updates: AutoCheckUpdates,
+    /// Update the CLI tools (Claude Code, Codex, Antigravity, Ollama) automatically (T-132).
+    #[serde(default)]
+    pub auto_update_tools: AutoUpdateTools,
     /// Minutes before an unanswered "Ask every time" request is denied; `null` is never (T-065).
     #[serde(default)]
     pub approval_timeout_minutes: ApprovalTimeoutMinutes,

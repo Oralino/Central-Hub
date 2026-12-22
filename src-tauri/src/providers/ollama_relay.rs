@@ -292,6 +292,14 @@ fn handle(mut client: TcpStream, upstream: &str, tokens: &Mutex<HashSet<String>>
             return;
         }
     };
+    // Ollama isn't updated while it answers, nor asked while it is updated (T-132).
+    let _tool = match crate::tools::gate::enter_ollama() {
+        Ok(t) => t,
+        Err(e) => {
+            let _ = reply_error(&mut client, 503, "Service Unavailable", &format!("{e}."));
+            return;
+        }
+    };
     let mut up = match connect(upstream) {
         Ok(s) => s,
         Err(e) => {

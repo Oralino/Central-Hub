@@ -60,6 +60,7 @@ export interface ProviderMeta {
   billed: boolean;
   defaultHarness: HarnessKind;
   harnesses: HarnessKind[];
+  /** Offered when the provider's own list can't be read. */
   fallbackModels: string[];
   note?: string;
 }
@@ -121,7 +122,7 @@ export const PROVIDER_META: Record<ProviderKind, ProviderMeta> = {
     billed: true,
     defaultHarness: "hubToolLoop",
     harnesses: ["hubToolLoop", "claudeCode", "native"],
-    fallbackModels: ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"],
+    fallbackModels: ["claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5"],
   },
   openAi: {
     kind: "openAi",

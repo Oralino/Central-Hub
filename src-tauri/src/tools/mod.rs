@@ -19,8 +19,10 @@ use crate::providers::ProviderEvent;
 use crate::providers::process::{self, CliCommand, Limits};
 use crate::store::io as store_io;
 
+pub mod gate;
 #[cfg(test)]
 mod tests;
+pub mod updates;
 
 const PATHS_FILE_NAME: &str = "tool-paths.json";
 /// Name of the Tauri event that carries installer output and the final result.
@@ -389,15 +391,17 @@ pub struct ToolSetupStatus {
     pub version: Option<String>,
     pub install: Option<InstallRecipe>,
     pub installing: bool,
+    /// The tool's update state (T-132); None when it has no update source.
+    pub update: Option<updates::ToolUpdate>,
 }
 
 /// First useful line of `--version` output; skips "Warning:" lines (Ollama prints one when
-/// its server isn't running).
+/// its server isn't running) unless one of them holds the version, as Ollama's does.
 fn first_version_line(output: &str) -> Option<String> {
-    output
-        .lines()
-        .map(str::trim)
-        .find(|l| !l.is_empty() && !l.to_ascii_lowercase().starts_with("warning"))
+    let lines = || output.lines().map(str::trim).filter(|l| !l.is_empty());
+    lines()
+        .find(|l| !l.to_ascii_lowercase().starts_with("warning"))
+        .or_else(|| lines().find_map(|l| Some(l.split_once("client version is ")?.1)))
         .map(|l| l.chars().take(120).collect())
 }
 
@@ -424,7 +428,12 @@ fn status_for(id: ToolId) -> ToolSetupStatus {
             "detected"
         }
     });
-    let version = exe.as_deref().and_then(probe_version);
+    // While the program is being replaced, the last version read is shown.
+    let version = if gate::updating(id) {
+        updates::status(id).and_then(|u| u.installed)
+    } else {
+        exe.as_deref().and_then(probe_version)
+    };
     ToolSetupStatus {
         id,
         label: id.label().into(),
@@ -434,6 +443,7 @@ fn status_for(id: ToolId) -> ToolSetupStatus {
         version,
         install: recipe(id),
         installing: is_installing(id),
+        update: updates::status(id),
     }
 }
 
@@ -448,6 +458,7 @@ fn fallback_status(id: ToolId) -> ToolSetupStatus {
         version: None,
         install: recipe(id),
         installing: is_installing(id),
+        update: updates::status(id),
     }
 }
 
@@ -604,6 +615,9 @@ impl Drop for InstallGuard {
 pub fn tool_install(app: AppHandle, id: ToolId) -> Result<(), String> {
     if detect(id).is_some() {
         return Err(format!("{} is already installed.", id.label()));
+    }
+    if gate::updating(id) {
+        return Err(format!("{} is being updated.", id.label()));
     }
     let plan = plan(id)?.ok_or_else(|| format!("{} can't be installed from here.", id.label()))?;
     let cancel = Arc::new(AtomicBool::new(false));

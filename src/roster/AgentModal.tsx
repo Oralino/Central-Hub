@@ -17,11 +17,15 @@ import {
 } from "./api";
 import { Button, Callout, Dialog, Field, FormField, inputClass } from "../ui";
 
+export type LiveModels = Partial<Record<ProviderKind, string[]>>;
+
 interface AgentModalProps {
   open: boolean;
   agent: AgentSpec | null;
   existingIds: string[];
   providerStatusMap: Partial<Record<ProviderKind, ProviderStatus>>;
+  /** Each provider's own model list as read when the dialog opened (T-131). */
+  liveModels: LiveModels;
   onClose: () => void;
   onSave: (agent: AgentSpec) => void;
 }
@@ -40,14 +44,19 @@ const CUSTOM_MODEL_VALUE = "__custom__";
 function choicesForProvider(
   nextProvider: ProviderKind,
   providerStatusMap: Partial<Record<ProviderKind, ProviderStatus>>,
+  liveModels: LiveModels,
   isOrchestrator: boolean,
 ): string[] {
   const nextMeta = PROVIDER_META[nextProvider];
   const nextStatus = providerStatusMap[nextProvider];
-  const merged = [
-    ...(nextStatus?.models ?? []),
-    ...nextMeta.fallbackModels.filter((m) => !(nextStatus?.models ?? []).includes(m)),
-  ];
+  const live = liveModels[nextProvider] ?? [];
+  const merged =
+    live.length > 0
+      ? live
+      : [
+          ...(nextStatus?.models ?? []),
+          ...nextMeta.fallbackModels.filter((m) => !(nextStatus?.models ?? []).includes(m)),
+        ];
   if (isOrchestrator && nextProvider === "antigravity") {
     const orch = merged.filter((m) => m.startsWith("gemini-pro-orchestrator"));
     const rest = merged.filter((m) => !m.startsWith("gemini-pro-orchestrator"));
@@ -65,7 +74,15 @@ function uniqueId(base: string, existingIds: string[]): string {
   return `${base}-${Date.now().toString(36)}`;
 }
 
-export function AgentModal({ open, agent, existingIds, providerStatusMap, onClose, onSave }: AgentModalProps) {
+export function AgentModal({
+  open,
+  agent,
+  existingIds,
+  providerStatusMap,
+  liveModels,
+  onClose,
+  onSave,
+}: AgentModalProps) {
   const isOrchestrator = agent ? isOrchestratorAgent(agent) : false;
 
   const [role, setRole] = useState("");
@@ -83,15 +100,15 @@ export function AgentModal({ open, agent, existingIds, providerStatusMap, onClos
   const isAvailable = status ? status.available : provider !== "codex";
 
   const modelChoices = useMemo(
-    () => choicesForProvider(provider, providerStatusMap, isOrchestrator),
-    [provider, providerStatusMap, isOrchestrator],
+    () => choicesForProvider(provider, providerStatusMap, liveModels, isOrchestrator),
+    [provider, providerStatusMap, liveModels, isOrchestrator],
   );
 
   useEffect(() => {
     if (!open) return;
     const nextProvider: ProviderKind = agent ? agent.provider : "claudeCode";
     const nextMeta = PROVIDER_META[nextProvider];
-    const choices = choicesForProvider(nextProvider, providerStatusMap, isOrchestrator);
+    const choices = choicesForProvider(nextProvider, providerStatusMap, liveModels, isOrchestrator);
 
     setRole(agent ? agent.role : "");
     setRoleKind(agent ? (agent.roleKind ?? guessRoleKind(agent.role)) : "writer");
@@ -113,13 +130,13 @@ export function AgentModal({ open, agent, existingIds, providerStatusMap, onClos
       setModelSelect(choices[0] ?? CUSTOM_MODEL_VALUE);
       setCustomModel("");
     }
-  }, [open, agent, providerStatusMap, isOrchestrator]);
+  }, [open, agent, providerStatusMap, liveModels, isOrchestrator]);
 
   if (!open) return null;
 
   function handleProviderChange(next: ProviderKind) {
     const nextMeta = PROVIDER_META[next];
-    const choices = choicesForProvider(next, providerStatusMap, isOrchestrator);
+    const choices = choicesForProvider(next, providerStatusMap, liveModels, isOrchestrator);
     const firstModel = choices[0] ?? CUSTOM_MODEL_VALUE;
     setProvider(next);
     setHarness(nextMeta.defaultHarness);
