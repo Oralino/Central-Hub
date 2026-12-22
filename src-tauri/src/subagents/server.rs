@@ -178,7 +178,7 @@ pub fn tool_definitions() -> Value {
                 "type": "object",
                 "properties": {
                     "id": { "type": "string" },
-                    "timeout_seconds": { "type": "integer", "minimum": 1, "maximum": 300, "description": "Default 90." }
+                    "timeout_seconds": { "type": "integer", "minimum": 1, "maximum": 300, "description": "Leave it out unless you must check sooner: each early return costs you a turn." }
                 },
                 "required": ["id"]
             },

@@ -163,6 +163,10 @@ pub fn format_quota_tag(q: Option<&ModelQuota>) -> String {
 /// True when a subagent error indicates it ran out of context window / prompt length and should
 /// hand off into a fresh reset subagent session.
 pub fn is_context_limit_error(text: &str) -> bool {
+    // Too little context to work at all (`context_guard`): a fresh session wouldn't help.
+    if text.contains(super::context_guard::TOO_SMALL) {
+        return false;
+    }
     let lower = text.to_ascii_lowercase();
     [
         "context length",

@@ -238,7 +238,8 @@ export interface Subagent {
   /** Its type (Claude Code) or model (Antigravity); may be empty. */
   agentType: string;
   description: string;
-  status: "spawning" | "running" | "done" | "failed";
+  /** "stopped" is only for hub subagents (T-130): ended by the owner, the main agent or the token budget. */
+  status: "spawning" | "running" | "done" | "failed" | "stopped";
   /** When the hub first saw it, ms since the Unix epoch; 0 on an update that doesn't know. */
   startedMs: number;
   /** Its latest tool step; empty until it reports one. */

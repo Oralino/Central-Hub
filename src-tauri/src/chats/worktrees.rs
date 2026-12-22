@@ -2079,6 +2079,65 @@ pub fn apply_to_folder(
     ))
 }
 
+/// Whether a writer's merged changes (`start` to `branch`, see `apply_to_folder`) are gone from
+/// `folder` again: every file it touched reads as it did at `start`. Read only, and false
+/// whenever git can't tell. Called by `subagents` before it asks for a fresh check.
+pub fn merge_undone(folder: &Path, start: &str, branch: &str) -> bool {
+    // More files than this might not fit one Windows command line.
+    const MAX_FILES: usize = 200;
+    if start.len() != 40 || !start.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return false;
+    }
+    let Some(dir) = folder.to_str().and_then(|f| repo_dir(f).ok()) else {
+        return false;
+    };
+    let read = |dir: &Path, args: &[&str]| {
+        git(dir, args, READ_WAIT)
+            .ok()
+            .filter(|o| o.success())
+            .map(|o| o.stdout)
+    };
+    let Some(top) = read(&dir, &["rev-parse", "--show-toplevel"]) else {
+        return false;
+    };
+    let top = PathBuf::from(top.trim());
+    let branch_ref = format!("refs/heads/{branch}");
+    let changed = |filter: &str| {
+        let args = [
+            "diff",
+            "--name-only",
+            "--no-renames",
+            "-z",
+            filter,
+            start,
+            &branch_ref,
+            "--",
+        ];
+        let out = read(&top, &args)?;
+        // A name that isn't UTF-8 can't be passed back to git.
+        (!out.contains('\u{FFFD}')).then(|| {
+            out.split('\0')
+                .filter(|f| !f.is_empty())
+                .map(str::to_string)
+                .collect::<Vec<_>>()
+        })
+    };
+    let (Some(files), Some(added)) = (changed("--diff-filter=ACDMT"), changed("--diff-filter=A"))
+    else {
+        return false;
+    };
+    // An added file is untracked in the folder, so the `git diff` below doesn't see it.
+    if files.is_empty()
+        || files.len() > MAX_FILES
+        || added.iter().any(|f| top.join(f).symlink_metadata().is_ok())
+    {
+        return false;
+    }
+    let mut args = vec!["--literal-pathspecs", "diff", "--quiet", start, "--"];
+    args.extend(files.iter().map(String::as_str));
+    git(&top, &args, READ_WAIT).is_ok_and(|o| o.success())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2259,6 +2318,18 @@ mod tests {
             !check_dir(&repo),
             "combined chat folder fails even though both patches applied cleanly"
         );
+
+        // Undone one by one, as the owner would: each merge counts as gone only once all its
+        // files are back, an added (untracked) file included.
+        let (b1, b2) = (&w1.worktree.branch, &w2.worktree.branch);
+        assert!(!merge_undone(&repo, &start1, b1) && !merge_undone(&repo, &start2, b2));
+        run(&repo, &["checkout", "--", "config.txt"]);
+        assert!(merge_undone(&repo, &start1, b1));
+        assert!(!merge_undone(&repo, &start2, b2));
+        std::fs::remove_file(repo.join("test_default.txt")).unwrap();
+        assert!(merge_undone(&repo, &start2, b2));
+        // Git can't tell without the branch, so the check is still asked for.
+        assert!(!merge_undone(&repo, &start1, "hub/gone"));
     }
 
     fn commit_in(dir: &Path, file: &str) {

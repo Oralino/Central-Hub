@@ -121,7 +121,8 @@ pub struct Subagent {
     /// Not `kind`: the event's own tag uses that name.
     pub agent_type: String,
     pub description: String,
-    /// "spawning", "running", "done" or "failed".
+    /// "spawning", "running", "done", "failed", or "stopped" for a hub subagent (T-130) that the
+    /// owner, its parent or the token budget ended.
     pub status: String,
     /// When the hub first saw it, milliseconds since the Unix epoch.
     pub started_ms: u64,
@@ -2123,7 +2124,10 @@ impl QuietThinking {
                     self.open = true
                 }
                 // Lines to the agent and read receipts of steered messages don't show in the chat.
-                ProviderEvent::Write { .. } | ProviderEvent::SteerRead { .. } => {}
+                // Nor do token counts, which can arrive in the middle of a thought.
+                ProviderEvent::Write { .. }
+                | ProviderEvent::SteerRead { .. }
+                | ProviderEvent::Usage(_) => {}
                 _ => self.open = false,
             }
             out.push(ev);
