@@ -1,8 +1,8 @@
 # T-136: Send nearly identical rule files once
 
 - **Type:** change
-- **Status:** in progress
-- **Opened:** 2026-12-22 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-22 · **Closed:** 2026-12-22
 - **GitHub Issue:** -
 
 ## Summary
@@ -20,7 +20,7 @@ Settled with the owner on 2026-12-22:
 - **Rejected:** merging the texts (no safe way to settle a contradiction); a model call to compare them (cost, delay, and an answer that could change between replies and lose the prompt cache); writing to the owner's files.
 
 ## Changes
-`src-tauri/src/rules/mod.rs` (`near_copies`, `nearly_in`, `loaded_texts`, state `near` with `like`), `rules/deliver.rs` (near copies in `claudeMdExcludes`; clearer notice when a Codex thread's rules end), `rules/tests.rs`, `src/lib/ruleCount.ts`, `src/components/ChatRulesRow.tsx`, `src/artifacts/SubagentArtifact.tsx`, `src/chats/api.ts`. Evidence: `T-136-chat-rules.png`. Branch `feat/T-136-near-identical-rules`; commits: `git log --grep=T-136`.
+`src-tauri/src/rules/mod.rs` (`near_copies`, `nearly_in`, `loaded_texts`, state `near` with `like`), `rules/deliver.rs` (near copies in `claudeMdExcludes`; clearer notice when a Codex thread's rules end), `rules/tests.rs`, `src/lib/ruleCount.ts`, `src/components/ChatRulesRow.tsx`, `src/artifacts/SubagentArtifact.tsx`, `src/chats/api.ts`. Evidence: `T-136-chat-rules.png`. Branch `feat/T-136-near-identical-rules`; PR [#130](https://github.com/Oralino/Central-Hub/pull/130); commits: `dbacfde` docs: open a ticket for nearly identical rule files (T-136); `e2bd974` feat: send nearly identical project rule files once (T-136).
 
 ## Verification
 - **Real files:** 13 public repositories that keep all three files. Most copies were exact; drifted ones scored 96 to 99%.

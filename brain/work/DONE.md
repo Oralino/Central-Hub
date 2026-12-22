@@ -3,6 +3,12 @@
 Closed tickets and releases, newest first. Open work: [TASKS.md](TASKS.md).
 
 
+- 2026-12-22: [T-139 A CLI's own agents ignore Settings › Subagents](tickets/done/T-139-built-in-agents-ignore-subagent-settings.md), PR #131
+- 2026-12-22: [T-136 Send nearly identical rule files once](tickets/done/T-136-near-identical-rule-files.md), PR #130
+- 2026-12-22: [T-132 Update the CLI tools automatically](tickets/done/T-132-tool-auto-update.md), PR #128
+- 2026-12-22: [T-131 Model lists update by themselves](tickets/done/T-131-live-model-lists.md), PR #128
+- 2026-12-22: [T-121 Charts, question cards and images don't work in Codex, Antigravity and local-model chats](tickets/done/T-121-provider-chat-rendering.md), PR #114
+- 2026-12-22: [T-101 Tab suggestion and a worktree option in the branch picker](tickets/done/T-101-tab-suggestion-and-worktrees.md), PR #92
 - 2026-12-21: [T-135 Spend less on subagents](tickets/done/T-135-subagent-cost-follow-ups.md), branch `feat/T-133-shared-rules`
 - 2026-12-21: [T-134 Start subagents with only what they need](tickets/done/T-134-lean-subagents.md), PR #127
 - 2026-12-21: [T-133 Every agent follows the same rules](tickets/done/T-133-shared-rules.md), PR #127

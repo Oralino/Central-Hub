@@ -1,8 +1,8 @@
 # T-139: A CLI's own agents ignore Settings › Subagents
 
 - **Type:** bug
-- **Status:** in progress
-- **Opened:** 2026-12-22 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-22 · **Closed:** 2026-12-22
 - **GitHub Issue:** -
 
 ## Summary
@@ -48,7 +48,7 @@ The same day: it must also hold with Codex or Antigravity as the chat's lead.
 Codex 0.179.0 and Antigravity 1.6.2, same day: without a hook both start their own `code-reviewer` or `worker`. With it those were refused and `explorer` and `research` answered. Codex runs a hook in PowerShell (a quoted path needs `&`), Antigravity in cmd.exe; a windowed program in a path with a space works in both. A Codex hook of the owner's keeps its trust beside ours.
 
 ## Changes
-`src-tauri/src/subagents/own_agents.rs` (new), `subagents/parent.rs`, `subagents/server.rs`, `subagents/mod.rs`, `subagents/tests.rs`, `orchestrator/hub_mcp.rs` (paths under `/hooks/`), `rules/deliver.rs` (`edit_settings` shared), `lib.rs`, `src/settings/SubagentsSettings.tsx`, `CLAUDE.md`. Evidence: `T-139-settings-row.png`. Branch `feat/T-139-agents-follow-settings`; commits: `git log --grep=T-139`.
+`src-tauri/src/subagents/own_agents.rs` (new), `subagents/parent.rs`, `subagents/server.rs`, `subagents/mod.rs`, `subagents/tests.rs`, `orchestrator/hub_mcp.rs` (paths under `/hooks/`), `rules/deliver.rs` (`edit_settings` shared), `lib.rs`, `src/settings/SubagentsSettings.tsx`, `CLAUDE.md`. Evidence: `T-139-settings-row.png`. Branch `feat/T-139-agents-follow-settings`; PR [#131](https://github.com/Oralino/Central-Hub/pull/131); commits: `9c956d4` docs: open tickets for imports, uncommitted worker files and built-in agents (T-137, T-138, T-139); `99aca03` docs: record how built-in agents can follow the subagent settings (T-139); `e190766` feat: keep a chat's own agents to its search and web helpers while Subagents is on (T-139); `1df7d54` docs: one reviewer does both the review and the QA searches (T-139); `8477c4f` feat: say in Settings which of a tool's own agents still start (T-139).
 
 ## Verification
 - **Dev app**, a scratch project whose rules ask for `code-reviewer` after a change: a Claude Code lead was refused its own and ran the review on GPT-6-Luna, a Codex lead on Gemini Neon, an Antigravity lead on Sonnet, all through Central. `Explore` (also in Plan mode), `web-fetch`, `explorer` and `research` still answered; `general-purpose`, `worker` and `self` were refused, in follow-up messages of Codex and Antigravity chats too.

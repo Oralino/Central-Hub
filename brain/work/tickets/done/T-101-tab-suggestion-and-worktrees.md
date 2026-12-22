@@ -1,8 +1,8 @@
 # T-101: Tab suggestion and a worktree option in the branch picker
 
 - **Type:** feature
-- **Status:** in progress
-- **Opened:** 2026-12-14 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-14 · **Closed:** 2026-12-22
 - **GitHub Issue:** -
 
 ## Summary
