@@ -1,0 +1,82 @@
+<!doctype html><html lang="en" class="dark"><head><meta charset="utf-8"><title>Central Hub: shared rules for every agent (mockup, proposal)</title>
+<link rel="stylesheet" href="../brand/tokens.css"><style>
+@font-face{font-family:"Geist Variable";src:url("../../../node_modules/@fontsource-variable/geist/files/geist-latin-wght-normal.woff2") format("woff2");font-weight:100 900}
+@font-face{font-family:"Geist Mono Variable";src:url("../../../node_modules/@fontsource-variable/geist-mono/files/geist-mono-latin-wght-normal.woff2") format("woff2");font-weight:100 900}
+*{box-sizing:border-box;margin:0}body{background:#050505;color:var(--text);font:14px/20px "Geist Variable","Segoe UI",sans-serif;padding:20px}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}svg{fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0}
+h1{font-size:15px;font-weight:600;max-width:980px;margin:0 auto 6px}.lead{max-width:980px;margin:0 auto 16px;color:var(--text-secondary);font-size:12px}
+section{max-width:980px;margin:0 auto 26px}h2{font-size:13px;font-weight:600;margin-bottom:2px}section>p{color:var(--text-muted);font-size:12px;margin-bottom:8px}
+.st{position:relative;background:var(--bg);border:1px solid var(--line);border-radius:14px;padding:16px 24px 20px;display:flex;flex-direction:column;gap:14px}
+.split{display:grid;grid-template-columns:1fr 300px;gap:0;padding:0;overflow:hidden}
+.split>.main{padding:16px 24px 20px;display:flex;flex-direction:column;gap:14px}
+.split>.side{border-left:1px solid var(--line);background:var(--surface-sunk);padding:14px 14px;display:flex;flex-direction:column;gap:10px}
+.msg{align-self:flex-end;max-width:70%;background:var(--color-bubble);border-radius:16px;padding:8px 14px}
+.reply{color:var(--text-secondary);max-width:92%}
+.m{font:500 12px "Geist Mono Variable",Consolas,monospace;font-variant-numeric:tabular-nums}
+.pd{width:8px;height:8px;border-radius:50%;display:inline-block;flex-shrink:0}
+.claude{background:var(--provider-claude)}.agy{background:var(--provider-antigravity)}.codex{background:var(--provider-codex)}.ollama{background:var(--provider-ollama)}
+.call{border:1px solid var(--line);border-radius:12px;background:var(--surface-card);padding:10px 12px;display:flex;flex-direction:column;gap:6px;font-size:12px}
+.call .hd{display:flex;align-items:center;gap:8px}.call .hd b{font-weight:500;color:var(--text)}.call .sp{flex:1}
+.call .q{color:var(--text-muted);padding-left:16px}
+.pill{font-size:11px;height:20px;padding:0 7px;border-radius:6px;display:inline-flex;align-items:center;gap:5px;background:var(--surface-raised);color:var(--text-secondary)}
+.run{color:var(--success)}.run .dot{width:6px;height:6px;border-radius:50%;background:var(--success);box-shadow:0 0 0 3px var(--success-tint)}
+.ok{color:var(--text-muted)}
+.lnk{font-size:11px;color:var(--text-secondary);text-decoration:underline;text-underline-offset:2px}
+.sec{font-size:11px;font-weight:600;color:var(--text-muted);text-transform:uppercase;letter-spacing:.04em}
+.srow{display:flex;align-items:center;gap:8px;font-size:12px;padding:6px 8px;border-radius:8px}.srow:hover{background:var(--color-hover)}
+.srow .nm{flex:1;min-width:0}.srow .nm div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.srow .nm .s{color:var(--text-muted);font-size:11px}
+.tot{font-size:11px;color:var(--text-muted);padding:0 8px}
+.set{display:flex;flex-direction:column;gap:0;border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.set .r{display:flex;align-items:center;gap:12px;padding:12px 14px;border-top:1px solid var(--line);font-size:13px}.set .r:first-child{border-top:0}
+.set .r .t{flex:1}.set .r .t div:last-child{font-size:12px;color:var(--text-muted)}
+.sw{width:34px;height:20px;border-radius:10px;background:var(--primary);position:relative}.sw::after{content:"";position:absolute;right:3px;top:3px;width:14px;height:14px;border-radius:50%;background:var(--on-primary)}
+.sw.off{background:var(--surface-raised)}.sw.off::after{left:3px;right:auto;background:var(--text-muted)}
+.sel{height:30px;padding:0 10px;border-radius:8px;border:1px solid var(--line-strong);font-size:12px;color:var(--text-secondary);display:inline-flex;align-items:center;gap:6px}
+.grid{display:grid;grid-template-columns:repeat(2,1fr);gap:6px 14px;padding:10px 14px 12px;border-top:1px solid var(--line)}
+.ck{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--text-secondary)}.ck i{width:14px;height:14px;border-radius:4px;background:var(--primary);display:inline-block}.ck i.no{background:none;border:1px solid var(--line-strong)}
+.ck .s{color:var(--text-muted);margin-left:auto;font-size:11px}
+.note{font-size:12px;color:var(--text-muted)}
+.cmp{display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px}.cmp>div{border:1px dashed var(--line-strong);border-radius:10px;padding:10px 12px;font-size:12px;color:var(--text-secondary)}.cmp b{display:block;margin-bottom:4px;color:var(--text)}
+.tab{display:flex;gap:2px;border-bottom:1px solid var(--line);padding:0 8px}.tab span{font-size:12px;padding:8px 10px;color:var(--text-muted);display:inline-flex;gap:6px;align-items:center}.tab span.on{color:var(--text);border-bottom:2px solid var(--primary)}
+.sv{padding:12px 14px;display:flex;flex-direction:column;gap:10px;font-size:12px}
+.sv .bar{display:flex;align-items:center;gap:8px}.sv .bar .sp{flex:1}
+.sv .brief{background:var(--color-bubble);border-radius:12px;padding:8px 12px;color:var(--text)}
+.sv .lbl{font-size:11px;color:var(--text-muted)}
+.step{display:flex;gap:8px;align-items:center;color:var(--text-muted);font-size:12px}.step .m{color:var(--text-secondary)}
+.think{border-left:2px solid var(--line-strong);padding-left:10px;color:var(--text-muted);font-style:italic}
+.stopb{height:26px;padding:0 10px;border-radius:7px;font-size:11px;border:1px solid var(--line-strong);color:var(--text-secondary)}
+table.pm{width:100%;border-collapse:collapse;font-size:12px}table.pm td,table.pm th{padding:8px 14px;border-top:1px solid var(--line);text-align:left}table.pm th{font-weight:500;color:var(--text-muted);font-size:11px}
+.seg{display:inline-flex;border:1px solid var(--line-strong);border-radius:8px;overflow:hidden}.seg span{padding:4px 10px;font-size:11px;color:var(--text-muted)}.seg span.on{background:var(--surface-raised);color:var(--text)}
+.grp td{color:var(--text-secondary);font-weight:500;background:var(--surface-sunk)}
+
+.mut{color:var(--text-muted)}.win{display:grid;grid-template-columns:190px 1fr;border:1px solid var(--line);border-radius:14px;overflow:hidden;background:var(--bg)}
+.nav{background:var(--surface-sunk);border-right:1px solid var(--line);padding:12px 8px;display:flex;flex-direction:column;gap:2px;font-size:13px;color:var(--text-secondary)}.nav span{padding:6px 10px;border-radius:8px}.nav .on{background:var(--surface-raised);color:var(--text)}
+.pg{padding:18px 20px;display:flex;flex-direction:column;gap:16px}.pg h3{font-size:13px;font-weight:600}.pg h3+p{font-size:12px;color:var(--text-muted);margin-top:2px}
+.ta{border:1px solid var(--line-strong);border-radius:8px;background:var(--surface-sunk);padding:8px 10px;font:12px/18px "Geist Mono Variable",Consolas,monospace;color:var(--text-secondary);min-height:58px;margin-top:8px}
+.btn{height:28px;padding:0 10px;border-radius:8px;border:1px solid var(--line-strong);font-size:12px;color:var(--text-secondary)}
+table.pm td:first-child{width:46%}</style></head><body>
+<h1>Shared rules: every agent follows the same global and project rules, whatever model it runs on</h1>
+<p class="lead">Proposal for T-133, in PR #127. Central reads the rules and sends them through each model's system instructions, to main chats and subagents alike. It only reads rule files; it never edits them.</p>
+<section><h2>1. Settings › Rules</h2><p>Global rules come from a linked file, from text typed here, or both. Project rules are found in the chat's folder.</p>
+<div class="win"><div class="nav"><span>General</span><span>Appearance</span><span class="on">Rules</span><span>Build-job workers</span><span>Job limits</span><span>Model switching</span><span>Subagents</span><span>Providers</span><span>Tools</span></div>
+<div class="pg"><div><h3>Global rules</h3><p>Sent to every agent in every project: Claude, Gemini, GPT, local and API models, and their subagents.</p></div>
+<div class="set">
+<div class="r"><div class="t"><div>Linked file</div><div class="m">~/.claude/CLAUDE.md · 7.9k tok · read fresh for each reply</div></div><button class="btn">Change file</button><button class="btn">Unlink</button></div>
+<table class="pm"><tr><th>Section</th><th>Size</th><th>Sent to</th></tr><tr><td>Style</td><td class="m mut">143 tok</td><td>All agents</td></tr><tr><td>Team process</td><td class="m mut">4.8k tok</td><td><span class=pill>Main agent only</span></td></tr><tr><td>New projects</td><td class="m mut">799 tok</td><td>All agents</td></tr><tr><td>Tickets and comments</td><td class="m mut">722 tok</td><td>All agents</td></tr><tr><td>Local models</td><td class="m mut">1.5k tok</td><td><span class=pill>Main agent only</span></td></tr></table>
+<div class="r"><div class="t"><div>Keep a section from subagents</div><div>Put <span class="m">&lt;!-- main agent only --&gt;</span> under its heading. Works in project files too.</div></div></div>
+<div class="r" style="display:block"><div>Extra rules</div><div class="mut" style="font-size:12px">Added after the linked file.</div><div class="ta">Always use British spelling.</div></div></div>
+<div><h3>Project rules</h3><p>Sent after the global rules. If the two conflict, the project's rules win.</p></div>
+<div class="set"><div class="r"><div class="t"><div>Send the project's rule files to every agent</div><div>Uses <span class="m">AGENTS.md</span>, <span class="m">CLAUDE.md</span> and <span class="m">GEMINI.md</span>, whichever the folder has. Files a tool already loads itself aren't sent twice.</div></div><span class="sw"></span></div></div>
+</div></div></section>
+<section><h2>2. In a chat: which rules this agent got</h2><p>A Rules group in the context panel. Clicking a file opens it. A subagent's tab shows the same list for that subagent.</p>
+<div class="st split"><div class="main"><div class="msg">Rename the colour setting and update its label.</div><div class="reply">Done. I kept British spelling in the label, as your rules ask.</div></div>
+<div class="side"><div class="sec">Rules</div>
+<div class="srow"><div class="nm"><div class="m">~/.claude/CLAUDE.md</div><div class="s">Global · 7.9k tok</div></div></div>
+<div class="srow"><div class="nm"><div>Extra rules</div><div class="s">Global · Settings</div></div></div>
+<div class="srow"><div class="nm"><div class="m">CLAUDE.md</div><div class="s">Project · 5.2k tok</div></div></div>
+<div class="srow"><div class="nm"><div class="m">AGENTS.md</div><div class="s">Project · loaded by Antigravity itself</div></div></div>
+<div class="tot">Gemini 4 Carbon was given all 4</div></div></div></section>
+<section><h2>3. If rules can't be sent</h2><p>Nothing is dropped silently.</p><div class="set">
+<div class="r"><div class="t"><div>The linked file is missing</div><div>Settings and the chat's Rules group say "File not found", and the chat still starts with the other rules.</div></div></div>
+<div class="r"><div class="t"><div>The rules don't fit a small local model</div><div>The chat or subagent doesn't start. The message gives both sizes and suggests a larger model or marking sections "main agent only".</div></div></div></div></section>
+</body></html>

@@ -17,7 +17,9 @@ pub mod notify;
 pub mod orchestrator;
 pub mod providers;
 pub mod ram;
+pub mod rules;
 pub mod store;
+pub mod subagents;
 pub mod system;
 pub mod terminal;
 pub mod tools;
@@ -42,6 +44,7 @@ pub fn run() {
             let data_dir = app.path().app_data_dir()?;
             usage::quota::load_claude_reading(&data_dir);
             tools::load(&data_dir);
+            rules::init(&data_dir, &roots.home);
             // Take a fresh Claude Code reading at launch so the chat box's usage chip is current
             // without a visit to the Usage page; tell the window when it lands.
             {
@@ -63,6 +66,8 @@ pub fn run() {
                 std::thread::spawn(move || chats::claude_models::refresh(&for_models));
             }
             app.manage(chats::runs::ChatRuns::default());
+            subagents::load_sessions(&data_dir);
+            app.manage(subagents::Subagents::new(app.handle().clone(), &data_dir));
             app.manage(chats::workspace_info::WorkspaceBaselines::default());
             app.manage(extensions::ExtensionsState::new(
                 roots.clone(),
@@ -310,6 +315,13 @@ pub fn run() {
             chats::composer::save_chat_attachment,
             chats::composer::delete_chat_attachment,
             chats::runs::cancel_chat_run,
+            rules::get_rules_overview,
+            rules::suggested_rule_files,
+            rules::get_chat_rules,
+            subagents::list_subagent_models,
+            subagents::get_subagent_log,
+            subagents::cancel_subagent,
+            subagents::merge_subagent,
             chats::runs::steer_chat_run,
             chats::branches::list_branches,
             chats::branches::switch_branch,
@@ -337,6 +349,7 @@ pub fn run() {
             chats::model_options::ollama_apply_keep_alive,
             chats::runs::get_chat_handoff,
             chats::runs::get_chat_context,
+            chats::stats::get_chat_spend,
             chats::stats::get_chat_stats,
             chats::runs::refresh_chat_handoff,
             chats::runs::switch_chat_model,

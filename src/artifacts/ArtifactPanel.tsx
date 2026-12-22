@@ -56,6 +56,7 @@ const BODIES: Record<ArtifactKind, ComponentType<BodyProps>> = {
   canvas: lazy(() => import("./CanvasArtifact")),
   task: lazy(() => import("./TaskArtifact")),
   agentlog: lazy(() => import("./AgentLogArtifact")),
+  subagent: lazy(() => import("./SubagentArtifact")),
 };
 
 /**
@@ -230,7 +231,7 @@ export default function ArtifactPanel({ width, onWidth }: { width: number; onWid
             label: a.title,
             icon: a.spec.kind === "task" && a.spec.agent ? "robot" : KIND_ICON[a.spec.kind],
             title:
-              a.spec.kind === "task" || a.spec.kind === "agentlog"
+              a.spec.kind === "task" || a.spec.kind === "agentlog" || a.spec.kind === "subagent"
                 ? a.spec.title
                 : "path" in a.spec && a.spec.path
                   ? a.spec.path

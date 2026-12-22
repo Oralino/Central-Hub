@@ -379,6 +379,7 @@ impl Parser {
                 role
             };
             let sub = Subagent {
+                hub: None,
                 id: id.to_string(),
                 agent_type: type_name.to_string(),
                 description: shorten(description.trim(), 80),

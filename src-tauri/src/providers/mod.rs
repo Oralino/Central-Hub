@@ -122,7 +122,8 @@ pub struct Subagent {
     /// Not `kind`: the event's own tag uses that name.
     pub agent_type: String,
     pub description: String,
-    /// "spawning", "running", "done" or "failed".
+    /// "spawning", "running", "done", "failed", or "stopped" for a hub subagent (T-130) that the
+    /// owner, its parent or the token budget ended.
     pub status: String,
     /// When the hub first saw it, milliseconds since the Unix epoch.
     pub started_ms: u64,
@@ -130,6 +131,39 @@ pub struct Subagent {
     pub activity: String,
     /// Left running after the main reply (Claude Code `run_in_background`).
     pub background: bool,
+    /// Set for a subagent the hub itself runs on another model (T-130); `None` for the CLIs' own.
+    pub hub: Option<Box<HubSubagentInfo>>,
+}
+
+/// What a hub-run subagent is (T-130): its model, role and access, where it works, its
+/// tokens so far and the brief it was given. Mirrors `HubSubagentInfo` in `api.ts`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HubSubagentInfo {
+    pub model_key: String,
+    pub model: String,
+    pub provider: String,
+    pub role: String,
+    pub access: String,
+    pub place: String,
+    /// New input plus output, what the chat's budget counts.
+    pub tokens: u64,
+    /// The same split up, with the input read from the cache and its tool steps (T-135).
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub cached_tokens: u64,
+    pub steps: u64,
+    pub brief: String,
+    /// A worktree writer's branch (`hub/...`).
+    pub branch: Option<String>,
+    /// "none", "ready" (a finished worktree writer the owner can merge), "merging" or "merged".
+    pub merge: String,
+    /// What the last merge said ("Merged automatically.", or why it couldn't be).
+    pub merge_note: Option<String>,
+    /// The note is a failure (an automatic merge that didn't apply).
+    pub merge_failed: bool,
+    /// The rules it was given when it started (T-133).
+    pub rules: Vec<crate::rules::RuleSource>,
 }
 
 /// Milliseconds since the Unix epoch, for `Subagent::started_ms`.
@@ -2116,7 +2150,10 @@ impl QuietThinking {
                     self.open = true
                 }
                 // Lines to the agent and read receipts of steered messages don't show in the chat.
-                ProviderEvent::Write { .. } | ProviderEvent::SteerRead { .. } => {}
+                // Nor do token counts, which can arrive in the middle of a thought.
+                ProviderEvent::Write { .. }
+                | ProviderEvent::SteerRead { .. }
+                | ProviderEvent::Usage(_) => {}
                 _ => self.open = false,
             }
             out.push(ev);

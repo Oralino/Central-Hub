@@ -7,7 +7,7 @@
 //! "Allow for this chat/job" saves the exact rule (tool + exact command or path) in memory.
 
 pub mod server;
-mod session;
+pub(crate) mod session;
 
 pub use session::{ApprovalSession, MCP_TOOL_TIMEOUT_ENV};
 

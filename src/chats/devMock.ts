@@ -17,6 +17,11 @@ import type {
   ChatEnvironment,
   BackgroundTask,
   Subagent,
+  SubagentEvent,
+  SubagentLog,
+  RuleSource,
+  ChatSpend,
+  HubSubagentInfo,
   McpServerStatus,
   ChatEvent,
   ChatIndex,
@@ -381,6 +386,7 @@ function startSubagents(runId: string) {
     mk("sa-2", "engineer", "Add the Subagents card"),
     mk("sa-3", "code-reviewer", "Review the diff"),
   ];
+  startHubSubagent(runId);
   const send = (s: Subagent, patch: Partial<Subagent>, at: number) =>
     setTimeout(() => emit(runId, { kind: "subagent", ...s, ...patch }), at);
   subs.forEach((s, i) => {
@@ -390,6 +396,118 @@ function startSubagents(runId: string) {
     send(s, { status: i === 2 ? "failed" : "done", activity: "" }, 3600 + i * 900);
   });
 }
+
+const subHandlers = new Set<(e: SubagentEvent) => void>();
+interface MockHub {
+  subagent: Subagent;
+  events: ProviderEvent[];
+  runId: string;
+  seq: number;
+  timers: ReturnType<typeof setTimeout>[];
+}
+const hubLogs = new Map<string, MockHub>();
+let nextHub = 0;
+
+/** A "subagent" prompt also starts one hub subagent (T-130): a Gemini reviewer whose own events stream to its tab
+ * and whose row and card update in the chat. Stop (`cancelSubagent`) ends it early. */
+function startHubSubagent(runId: string) {
+  const id = `hub-${++nextHub}`;
+  const hub: HubSubagentInfo = {
+    modelKey: "agy:gemini-carbon",
+    model: "Gemini 4 Carbon",
+    provider: "antigravity",
+    role: "reviewer",
+    access: "read",
+    place: "chat",
+    tokens: 0,
+    brief: "Review src/auth/*.ts for token handling bugs.\nReport file:line findings only.",
+  };
+  const entry: MockHub = {
+    subagent: {
+      id,
+      agentType: "reviewer",
+      description: "Review src/auth/*.ts for token handling bugs",
+      status: "spawning",
+      startedMs: Date.now(),
+      activity: "",
+      background: false,
+      hub,
+    },
+    events: [],
+    runId,
+    seq: 0,
+    timers: [],
+  };
+  hubLogs.set(id, entry);
+  const patch = (p: Partial<Subagent>, tokens?: number) => {
+    const next = { ...entry.subagent, ...p };
+    if (tokens !== undefined && next.hub) next.hub = { ...next.hub, tokens };
+    entry.subagent = next;
+    emit(runId, { kind: "subagent", ...next });
+  };
+  const inner = (ev: ProviderEvent) => {
+    entry.events.push(ev);
+    subHandlers.forEach((h) => h({ subagentId: id, seq: ++entry.seq, event: ev }));
+  };
+  const at = (ms: number, f: () => void) => entry.timers.push(setTimeout(f, ms));
+  const answer =
+    "The refresh path awaits two calls without a lock, so two tabs can both refresh and one token is revoked.".split(
+      " ",
+    );
+  at(300, () => patch({}));
+  at(700, () => {
+    patch({ status: "running" });
+    inner({ kind: "started", model: hub.model, session_id: id });
+    inner({ kind: "thinking_started" });
+    inner({
+      kind: "thinking_delta",
+      text: "Start with session.ts since the refresh logic lives there, then verify.ts.",
+    });
+  });
+  at(1500, () => {
+    inner({ kind: "tool_use", tool: "Read", detail: "src/auth/session.ts" });
+    patch({ activity: "Read src/auth/session.ts" }, 2100);
+  });
+  at(2100, () => {
+    inner({ kind: "tool_use", tool: "Read", detail: "src/auth/verify.ts" });
+    patch({ activity: "Read src/auth/verify.ts" }, 4300);
+  });
+  at(2700, () => inner({ kind: "tool_use", tool: "Search", detail: "refreshToken( · 6 hits" }));
+  answer.forEach((w, i) => at(3000 + i * 120, () => inner({ kind: "text_delta", text: w + " " })));
+  const end = 3000 + answer.length * 120 + 300;
+  at(end, () => {
+    inner({ kind: "done", response: answer.join(" ") });
+    patch({ status: "done", activity: "" }, 8200);
+  });
+}
+
+/** What a hub subagent's tab loads first (T-130). */
+export const getSubagentLog = (subagentId: string): Promise<SubagentLog> => {
+  const e = hubLogs.get(subagentId);
+  return e
+    ? pause({ subagent: e.subagent, events: [...e.events], seq: e.seq }, 150)
+    : Promise.reject("This subagent isn't known any more.");
+};
+
+/** Stops a running mock hub subagent (T-130). */
+export const mergeSubagent = (_subagentId: string) =>
+  Promise.resolve("Applied the writer's changes to the chat's folder as uncommitted changes. (dev mock)");
+
+export const cancelSubagent = (subagentId: string) => {
+  const e = hubLogs.get(subagentId);
+  if (!e || (e.subagent.status !== "spawning" && e.subagent.status !== "running")) return Promise.resolve(false);
+  e.timers.forEach(clearTimeout);
+  e.events.push({ kind: "cancelled" });
+  subHandlers.forEach((h) => h({ subagentId, seq: ++e.seq, event: { kind: "cancelled" } }));
+  e.subagent = { ...e.subagent, status: "stopped", activity: "" };
+  emit(e.runId, { kind: "subagent", ...e.subagent });
+  return Promise.resolve(true);
+};
+
+export const onSubagentEvent = (handler: (e: SubagentEvent) => void) => {
+  subHandlers.add(handler);
+  return Promise.resolve(() => void subHandlers.delete(handler));
+};
 
 /** A prompt with "follow-up" moves its subagent to the background: the reply ends while it works,
  * and when it ends the CLI starts its own next turn to report the result (T-100). */
@@ -599,6 +717,20 @@ function buildMockHandoff(tool: ChatTool, id: string, target?: SwitchTarget | nu
 
 export const getChatHandoff = (tool: ChatTool, id: string, target?: SwitchTarget | null): Promise<HandoffInfo> =>
   pause(buildMockHandoff(tool, id, target), 60);
+
+/** Sample figures for the Context card's "Whole chat" part (T-135). A chat on a local model has no subagents. */
+export const getChatSpend = (tool: ChatTool, _id: string): Promise<ChatSpend> =>
+  pause(
+    {
+      main: { inputTokens: 98_400, outputTokens: 13_600, cachedTokens: 1_100_000, costUsd: 0 },
+      subagents:
+        tool === "hub"
+          ? { inputTokens: 0, outputTokens: 0, cachedTokens: 0, costUsd: 0 }
+          : { inputTokens: 30_100, outputTokens: 3_900, cachedTokens: 96_000, costUsd: 0.13 },
+      subagentCount: tool === "hub" ? 0 : 3,
+    },
+    60,
+  );
 
 export const getChatContext = (tool: ChatTool, id: string) => {
   const handoff = buildMockHandoff(tool, id, null);
@@ -1008,6 +1140,21 @@ export const setChatWorktreeSetup = (folder: string, command: string) => {
   mockSetup[folder.toLowerCase()] = command.trim();
   return pause(undefined);
 };
+
+/** Rules of every state, for the browser preview (T-133). */
+export const getChatRules = (_tool: ChatTool, _id: string): Promise<RuleSource[]> =>
+  pause([
+    {
+      scope: "global",
+      label: "~/.claude/CLAUDE.md",
+      path: "C:\\Users\\you\\.claude\\CLAUDE.md",
+      tokens: 7900,
+      state: "sent",
+    },
+    { scope: "global", label: "Extra rules", path: null, tokens: 9, state: "sent" },
+    { scope: "project", label: "AGENTS.md", path: "C:\\Code\\notes\\AGENTS.md", tokens: 300, state: "native" },
+    { scope: "project", label: "GEMINI.md", path: "C:\\Code\\notes\\GEMINI.md", tokens: 0, state: "unreadable" },
+  ]);
 
 /** A Claude Code chat sits in a repository, an Antigravity one in a plain folder, a hub chat in a clean repository (T-083). */
 export const getChatEnvironment = (tool: ChatTool, _id: string): Promise<ChatEnvironment> =>

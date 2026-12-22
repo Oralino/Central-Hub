@@ -608,7 +608,13 @@ impl Parser {
                     );
                 }
                 self.total = Some(now);
-                Vec::new()
+                // Reported as it grows, so a turn stopped halfway still counts what it used and
+                // a token budget can stop it (T-130).
+                if self.turn_started {
+                    self.turn_usage().into_iter().collect()
+                } else {
+                    Vec::new()
+                }
             }
             "turn/completed" => self.completed(&p["turn"]),
             _ => Vec::new(),
@@ -824,6 +830,7 @@ impl Parser {
             description.trim()
         };
         let sub = Subagent {
+            hub: None,
             id: thread.to_string(),
             agent_type: model.filter(|m| !m.is_empty()).unwrap_or("subagent").into(),
             description: shorten(description, 80),
@@ -934,8 +941,21 @@ impl Parser {
         vec![ProviderEvent::Tasks { tasks }]
     }
 
-    /// The turn ended: its own usage (the final running total minus the total before it, with
-    /// cached input taken out of input as the ledger counts it, T-109), then the end event.
+    /// This turn's usage so far: the running total minus the total before it, with cached input
+    /// taken out of input as the ledger counts it (T-109).
+    fn turn_usage(&self) -> Option<ProviderEvent> {
+        let now = self.total?;
+        let input = now.0.saturating_sub(self.baseline.0);
+        let cached = now.1.saturating_sub(self.baseline.1);
+        Some(ProviderEvent::Usage(Usage {
+            input_tokens: input.saturating_sub(cached),
+            output_tokens: now.2.saturating_sub(self.baseline.2),
+            cache_read_tokens: cached,
+            cache_write_tokens: 0,
+        }))
+    }
+
+    /// The turn ended: its own final usage, then the end event.
     fn completed(&mut self, turn: &Value) -> Vec<ProviderEvent> {
         let mut out = Vec::new();
         // The app-server exits with the turn, so a subagent still running ends with it (T-129).
@@ -954,16 +974,7 @@ impl Parser {
                 out.push(ProviderEvent::TextDelta { text });
             }
         }
-        if let Some(now) = self.total {
-            let input = now.0.saturating_sub(self.baseline.0);
-            let cached = now.1.saturating_sub(self.baseline.1);
-            out.push(ProviderEvent::Usage(Usage {
-                input_tokens: input.saturating_sub(cached),
-                output_tokens: now.2.saturating_sub(self.baseline.2),
-                cache_read_tokens: cached,
-                cache_write_tokens: 0,
-            }));
-        }
+        out.extend(self.turn_usage());
         self.ended = true;
         self.close();
         out.push(match turn["status"].as_str() {
@@ -1356,7 +1367,8 @@ mod tests {
         p.line(INIT_OK);
         p.line(r#"{"id":2,"result":{"thread":{"id":"t-base-1"},"model":"m"}}"#);
         p.line(r#"{"method":"turn/started","params":{"threadId":"t-base-1","turn":{"id":"u"}}}"#);
-        p.line(r#"{"method":"thread/tokenUsage/updated","params":{"threadId":"t-base-1","tokenUsage":{"total":{"inputTokens":1500,"cachedInputTokens":1200,"outputTokens":60}}}}"#);
+        // Counted while the turn runs, so one that is stopped before it ends isn't free.
+        let live = p.line(r#"{"method":"thread/tokenUsage/updated","params":{"threadId":"t-base-1","tokenUsage":{"total":{"inputTokens":1500,"cachedInputTokens":1200,"outputTokens":60}}}}"#);
         let end = p.line(r#"{"method":"turn/completed","params":{"threadId":"t-base-1","turn":{"id":"u","status":"completed"}}}"#);
         assert_eq!(
             end[0],
@@ -1367,6 +1379,7 @@ mod tests {
                 cache_write_tokens: 0
             })
         );
+        assert_eq!(live[..], end[..1]);
     }
 
     #[test]

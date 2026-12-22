@@ -149,6 +149,20 @@ impl UsageState {
             .try_fold(0.0, |sum, id| Ok(sum + ledger.chat_api_cost(id)?))
     }
 
+    /// Tokens and API cost over all `chat_ids`, for `chats::stats::get_chat_spend` (T-135).
+    pub fn chat_totals(&self, chat_ids: &[String]) -> Result<model::SpendTotals, String> {
+        let ledger = self.ledger.lock().unwrap_or_else(|e| e.into_inner());
+        let mut sum = model::SpendTotals::default();
+        for id in chat_ids.iter().filter(|id| !id.is_empty()) {
+            let t = ledger.chat_totals(id)?;
+            sum.input_tokens = sum.input_tokens.saturating_add(t.input_tokens);
+            sum.output_tokens = sum.output_tokens.saturating_add(t.output_tokens);
+            sum.cached_tokens = sum.cached_tokens.saturating_add(t.cache_read_tokens);
+            sum.cost_usd += ledger.chat_api_cost(id)?;
+        }
+        Ok(sum)
+    }
+
     /// What a resumed session had cost when the hub last saw it, for its run's meter.
     pub fn session_baseline(&self, session_id: &str) -> SessionBaseline {
         let found = self

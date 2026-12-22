@@ -203,9 +203,15 @@ function apply(key: string, ev: ProviderEvent, runId?: string) {
     // The subagents shown belong to this event's run (or to no live run): only then may its end
     // close them out (T-126).
     const ownRun = !c.run?.id || c.run.id === runId;
-    // A thinking block ends when anything else arrives, a new block's start included.
+    // A thinking block ends when anything else arrives, a new block's start included. Token counts
+    // don't end it: they can come in the middle of one.
     const lastItem = items[items.length - 1];
-    if (ev.kind !== "thinking_delta" && lastItem?.kind === "thinking" && lastItem.endedAt === null) {
+    if (
+      ev.kind !== "thinking_delta" &&
+      ev.kind !== "usage" &&
+      lastItem?.kind === "thinking" &&
+      lastItem.endedAt === null
+    ) {
       items[items.length - 1] = { ...lastItem, endedAt: Date.now() };
     }
     switch (ev.kind) {
@@ -532,6 +538,18 @@ function onEvent({ runId, event }: ChatEvent) {
       if (key.startsWith("new:")) pending.delete(key);
     }
   }
+}
+
+/** Runs a hub subagent's events through the same reducer as a chat reply, into a private live chat under
+ * `key` (T-130), so the subagent tab shows thinking, text and tool steps exactly as a chat does. Called by
+ * SubagentArtifact; it never sees a run id, so it touches no run bookkeeping. `dropLive` frees it. */
+export function feedLiveEvents(key: string, events: ProviderEvent[]) {
+  for (const ev of events) apply(key, ev);
+}
+
+/** Forgets a private live chat made by `feedLiveEvents` (T-130). */
+export function dropLive(key: string) {
+  if (chats.delete(key)) listeners.forEach((l) => l());
 }
 
 /** Starts a new chat (T-011) under a temporary key, returned so the view can follow it

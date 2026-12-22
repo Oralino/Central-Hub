@@ -405,7 +405,7 @@ fn first_version_line(output: &str) -> Option<String> {
         .map(|l| l.chars().take(120).collect())
 }
 
-fn probe_version(exe: &Path) -> Option<String> {
+pub(crate) fn probe_version(exe: &Path) -> Option<String> {
     process::run_collect(
         exe,
         vec!["--version".into()],

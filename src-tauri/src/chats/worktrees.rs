@@ -1978,6 +1978,166 @@ pub fn set_chat_worktree_folder(
     set_folder(&chats.worktrees, path.as_deref())
 }
 
+/// Copies a subagent writer's work (T-130) from its worktree into the chat's folder, as
+/// uncommitted changes the owner reviews there. Called by `subagents::merge_into_chat` on the
+/// owner's "Merge into chat" only. The writer's changes are first committed on the worktree's own
+/// `hub/` branch, which keeps a copy; the diff from `start` (the worktree's first commit) is
+/// checked with `git apply --check` and only then applied at the top of the chat's repo, so a
+/// patch that doesn't fit changes nothing. Nothing is forced and no branch of the owner's moves.
+pub fn apply_to_folder(
+    store: &WorktreeStore,
+    path: &str,
+    folder: &str,
+    start: &str,
+) -> Result<String, String> {
+    if start.len() != 40 || !start.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("This writer's start point isn't known.".into());
+    }
+    let _guard = write_lock();
+    let w = store.record(path)?;
+    if w.removed {
+        return Err("This writer's worktree was already removed.".into());
+    }
+    let wt = PathBuf::from(&w.path);
+    let dir = repo_dir(folder)?;
+    let top = ok_or_err(
+        git(&dir, &["rev-parse", "--show-toplevel"], READ_WAIT)?,
+        "Couldn't find the chat's repo",
+    )?
+    .stdout
+    .trim()
+    .to_string();
+    ok_or_err(
+        git(&wt, &["add", "-A"], WRITE_WAIT)?,
+        "Couldn't stage the writer's changes",
+    )?;
+    let staged = git(&wt, &["diff", "--cached", "--quiet"], READ_WAIT)?;
+    if !staged.success() {
+        ok_or_err(
+            git(
+                &wt,
+                &[
+                    "-c",
+                    "user.name=Central",
+                    "-c",
+                    "user.email=central@localhost",
+                    "commit",
+                    "--no-verify",
+                    "-q",
+                    "-m",
+                    "Subagent writer's changes",
+                ],
+                WRITE_WAIT,
+            )?,
+            "Couldn't save the writer's changes on its branch",
+        )?;
+    }
+    // Git writes the patch file itself, so its bytes never pass through a String (a file in
+    // another encoding would otherwise be changed on the way). The file goes in every case.
+    let patch = std::env::temp_dir().join(format!("central-subagent-{}.patch", now_ms()));
+    struct Cleanup<'a>(&'a Path);
+    impl Drop for Cleanup<'_> {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(self.0);
+        }
+    }
+    let _cleanup = Cleanup(&patch);
+    let patch_arg = patch.to_string_lossy().to_string();
+    let output = format!("--output={patch_arg}");
+    ok_or_err(
+        git(
+            &wt,
+            &["diff", "--binary", &output, start, "HEAD"],
+            WRITE_WAIT,
+        )?,
+        "Couldn't read the writer's changes",
+    )?;
+    if std::fs::metadata(&patch).map(|m| m.len()).unwrap_or(0) == 0 {
+        return Err("This writer didn't change anything.".into());
+    }
+    let top = PathBuf::from(top);
+    let check = git(
+        &top,
+        &["apply", "--check", "--binary", &patch_arg],
+        WRITE_WAIT,
+    )?;
+    if !check.success() {
+        return Err(format!(
+            "The writer's changes don't apply cleanly to the chat's folder ({}). Nothing was changed; its work stays on branch {} in {}.",
+            check.combined_error().trim(),
+            w.branch,
+            w.path
+        ));
+    }
+    ok_or_err(
+        git(&top, &["apply", "--binary", &patch_arg], WRITE_WAIT)?,
+        "Couldn't apply the writer's changes",
+    )?;
+    Ok(format!(
+        "Applied the writer's changes to the chat's folder as uncommitted changes — combined folder needs a fresh check. Its branch {} keeps a copy.",
+        w.branch
+    ))
+}
+
+/// Whether a writer's merged changes (`start` to `branch`, see `apply_to_folder`) are gone from
+/// `folder` again: every file it touched reads as it did at `start`. Read only, and false
+/// whenever git can't tell. Called by `subagents` before it asks for a fresh check.
+pub fn merge_undone(folder: &Path, start: &str, branch: &str) -> bool {
+    // More files than this might not fit one Windows command line.
+    const MAX_FILES: usize = 200;
+    if start.len() != 40 || !start.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return false;
+    }
+    let Some(dir) = folder.to_str().and_then(|f| repo_dir(f).ok()) else {
+        return false;
+    };
+    let read = |dir: &Path, args: &[&str]| {
+        git(dir, args, READ_WAIT)
+            .ok()
+            .filter(|o| o.success())
+            .map(|o| o.stdout)
+    };
+    let Some(top) = read(&dir, &["rev-parse", "--show-toplevel"]) else {
+        return false;
+    };
+    let top = PathBuf::from(top.trim());
+    let branch_ref = format!("refs/heads/{branch}");
+    let changed = |filter: &str| {
+        let args = [
+            "diff",
+            "--name-only",
+            "--no-renames",
+            "-z",
+            filter,
+            start,
+            &branch_ref,
+            "--",
+        ];
+        let out = read(&top, &args)?;
+        // A name that isn't UTF-8 can't be passed back to git.
+        (!out.contains('\u{FFFD}')).then(|| {
+            out.split('\0')
+                .filter(|f| !f.is_empty())
+                .map(str::to_string)
+                .collect::<Vec<_>>()
+        })
+    };
+    let (Some(files), Some(added)) = (changed("--diff-filter=ACDMT"), changed("--diff-filter=A"))
+    else {
+        return false;
+    };
+    // An added file is untracked in the folder, so the `git diff` below doesn't see it.
+    if files.is_empty()
+        || files.len() > MAX_FILES
+        || added.iter().any(|f| top.join(f).symlink_metadata().is_ok())
+    {
+        return false;
+    }
+    let mut args = vec!["--literal-pathspecs", "diff", "--quiet", start, "--"];
+    args.extend(files.iter().map(String::as_str));
+    git(&top, &args, READ_WAIT).is_ok_and(|o| o.success())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2013,6 +2173,163 @@ mod tests {
         run(&repo, &["commit", "-qm", "init"]);
         let store = WorktreeStore::load(&tmp.path().join("data"));
         (tmp, repo, store)
+    }
+
+    /// T-130: a subagent writer's worktree changes land in the chat's folder as uncommitted
+    /// changes (beside the owner's own), its branch keeps a commit, and a patch that doesn't fit
+    /// changes nothing.
+    #[test]
+    fn a_writers_worktree_applies_to_a_dirty_chat_folder_and_conflicts_change_nothing() {
+        let (_tmp, repo, store) = setup();
+        let folder = repo.to_string_lossy().to_string();
+        let made = create(&store, &folder, "main", "writer one").unwrap();
+        let wt = PathBuf::from(&made.worktree.path);
+        let start = run_git_with_timeout(&wt, ["rev-parse", "HEAD"], READ_WAIT)
+            .unwrap()
+            .stdout
+            .trim()
+            .to_string();
+        // The owner has their own uncommitted work in the chat's folder.
+        std::fs::write(repo.join("mine.txt"), "mine").unwrap();
+        std::fs::write(wt.join("new.txt"), "from the writer").unwrap();
+        std::fs::write(wt.join("a.txt"), "a changed").unwrap();
+        let msg = apply_to_folder(&store, &made.worktree.path, &folder, &start).unwrap();
+        assert!(msg.contains(&made.worktree.branch));
+        assert_eq!(
+            std::fs::read_to_string(repo.join("new.txt")).unwrap(),
+            "from the writer"
+        );
+        assert_eq!(
+            std::fs::read_to_string(repo.join("a.txt")).unwrap(),
+            "a changed"
+        );
+        assert_eq!(
+            std::fs::read_to_string(repo.join("mine.txt")).unwrap(),
+            "mine"
+        );
+        // Nothing was committed in the chat's folder; the branch holds the writer's commit.
+        let log = run_git_with_timeout(&repo, ["rev-list", "--count", "main"], READ_WAIT).unwrap();
+        assert_eq!(log.stdout.trim(), "1");
+        assert!(ahead_of(&repo, &made.worktree.branch, "main") == 1);
+
+        // A second writer whose change clashes with the folder now: nothing changes.
+        let made2 = create(&store, &folder, "main", "writer two").unwrap();
+        let wt2 = PathBuf::from(&made2.worktree.path);
+        let start2 = run_git_with_timeout(&wt2, ["rev-parse", "HEAD"], READ_WAIT)
+            .unwrap()
+            .stdout
+            .trim()
+            .to_string();
+        std::fs::write(wt2.join("a.txt"), "a other").unwrap();
+        let err = apply_to_folder(&store, &made2.worktree.path, &folder, &start2).unwrap_err();
+        assert!(err.contains("don't apply cleanly"), "{err}");
+        assert_eq!(
+            std::fs::read_to_string(repo.join("a.txt")).unwrap(),
+            "a changed"
+        );
+        // A writer that changed nothing is said so.
+        let made3 = create(&store, &folder, "main", "writer three").unwrap();
+        let start3 = run_git_with_timeout(
+            Path::new(&made3.worktree.path),
+            ["rev-parse", "HEAD"],
+            READ_WAIT,
+        )
+        .unwrap()
+        .stdout
+        .trim()
+        .to_string();
+        assert!(
+            apply_to_folder(&store, &made3.worktree.path, &folder, &start3)
+                .unwrap_err()
+                .contains("didn't change anything")
+        );
+        assert!(apply_to_folder(&store, &made3.worktree.path, &folder, "nothex").is_err());
+    }
+
+    /// T-130: two isolated writers can touch different files, each pass checks in its own
+    /// checkout, and apply cleanly with `git apply --check`, yet break the combined result.
+    /// That is why a writer's test result stays scoped to its checkout and the combined chat
+    /// folder is marked as needing a fresh check after merge.
+    #[test]
+    fn two_clean_worktree_patches_can_still_break_the_combined_result() {
+        let (_tmp, repo, store) = setup();
+        std::fs::write(repo.join("config.txt"), "DEFAULT=10\n").unwrap();
+        run(&repo, &["add", "config.txt"]);
+        run(
+            &repo,
+            &[
+                "-c",
+                "user.email=t@example.com",
+                "-c",
+                "user.name=T",
+                "commit",
+                "-qm",
+                "add default config",
+            ],
+        );
+        let folder = repo.to_string_lossy().to_string();
+
+        // Writer 1 changes the default from 10 to 20 in `config.txt`.
+        let w1 = create(&store, &folder, "main", "change default").unwrap();
+        let wt1 = PathBuf::from(&w1.worktree.path);
+        let start1 = run_git_with_timeout(&wt1, ["rev-parse", "HEAD"], READ_WAIT)
+            .unwrap()
+            .stdout
+            .trim()
+            .to_string();
+        std::fs::write(wt1.join("config.txt"), "DEFAULT=20\n").unwrap();
+        // Writer 1 passes in isolation (no test relies on 10 yet in wt1).
+        assert_eq!(
+            std::fs::read_to_string(wt1.join("config.txt")).unwrap(),
+            "DEFAULT=20\n"
+        );
+
+        // Writer 2 branches from the same `main` (where DEFAULT=10) and adds a test file
+        // expecting DEFAULT=10.
+        let w2 = create(&store, &folder, "main", "add default test").unwrap();
+        let wt2 = PathBuf::from(&w2.worktree.path);
+        let start2 = run_git_with_timeout(&wt2, ["rev-parse", "HEAD"], READ_WAIT)
+            .unwrap()
+            .stdout
+            .trim()
+            .to_string();
+        std::fs::write(wt2.join("test_default.txt"), "EXPECT=10\n").unwrap();
+
+        let check_dir = |dir: &Path| -> bool {
+            let cfg = std::fs::read_to_string(dir.join("config.txt")).unwrap();
+            let val = cfg.trim().strip_prefix("DEFAULT=").unwrap();
+            match std::fs::read_to_string(dir.join("test_default.txt")) {
+                Ok(test) => test.trim().strip_prefix("EXPECT=") == Some(val),
+                Err(_) => true,
+            }
+        };
+        // Both checkouts pass in isolation!
+        assert!(check_dir(&wt1), "writer 1 passes in its own worktree");
+        assert!(check_dir(&wt2), "writer 2 passes in its own worktree");
+
+        // Both patches apply cleanly to the chat folder (`git apply --check` succeeds for both).
+        let msg1 = apply_to_folder(&store, &w1.worktree.path, &folder, &start1).unwrap();
+        let msg2 = apply_to_folder(&store, &w2.worktree.path, &folder, &start2).unwrap();
+        assert!(msg1.contains("needs a fresh check"), "{msg1}");
+        assert!(msg2.contains("needs a fresh check"), "{msg2}");
+
+        // Yet the combined folder is broken: `config.txt` has 20 while `test_default.txt` expects 10.
+        assert!(
+            !check_dir(&repo),
+            "combined chat folder fails even though both patches applied cleanly"
+        );
+
+        // Undone one by one, as the owner would: each merge counts as gone only once all its
+        // files are back, an added (untracked) file included.
+        let (b1, b2) = (&w1.worktree.branch, &w2.worktree.branch);
+        assert!(!merge_undone(&repo, &start1, b1) && !merge_undone(&repo, &start2, b2));
+        run(&repo, &["checkout", "--", "config.txt"]);
+        assert!(merge_undone(&repo, &start1, b1));
+        assert!(!merge_undone(&repo, &start2, b2));
+        std::fs::remove_file(repo.join("test_default.txt")).unwrap();
+        assert!(merge_undone(&repo, &start2, b2));
+        // Git can't tell without the branch, so the check is still asked for.
+        assert!(!merge_undone(&repo, &start1, "hub/gone"));
     }
 
     fn commit_in(dir: &Path, file: &str) {

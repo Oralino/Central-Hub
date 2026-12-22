@@ -123,7 +123,73 @@ export interface AppSettings {
   routing: RoutingConfig;
   /** Roster preset ("team") new jobs start from; null or a deleted id means the first preset. Set in the Roster tab. */
   defaultRosterId: string | null;
+  /** Subagents on any model (T-130): the master switch, limits and per-model access. */
+  subagents: SubagentSettings;
+  /** The rules every agent follows, whatever model runs it (T-133). */
+  rules: RulesSettings;
 }
+
+/** Settings > Rules (T-133). */
+export interface RulesSettings {
+  /** Full path of a linked rules file; read for each reply, never edited. */
+  globalFile: string | null;
+  /** Rules typed in Settings, sent after the linked file. */
+  extra: string;
+  /** Send the project's AGENTS.md, CLAUDE.md and GEMINI.md to every agent. */
+  projectFiles: boolean;
+}
+
+export const DEFAULT_RULES: RulesSettings = { globalFile: null, extra: "", projectFiles: true };
+
+/** Longest extra rules; matches MAX_EXTRA_RULES_CHARS in store/model.rs. */
+export const MAX_EXTRA_RULES_CHARS = 40_000;
+
+/** A linked file as Settings > Rules shows it. Mirrors `RulesOverview` in src-tauri/src/rules. */
+export interface RulesOverview {
+  label: string;
+  state: "sent" | "missing" | "unreadable";
+  tokens: number;
+  sections: { title: string; tokens: number; mainOnly: boolean }[];
+}
+
+/** What a chat's main agent may do with a model it starts as a subagent (T-130). */
+export type SubagentAccess = "off" | "read" | "write";
+
+/** Settings > Subagents (T-130). `models` is keyed by `SubagentModel.key`; a missing key takes its `defaultAccess`. */
+export interface SubagentSettings {
+  enabled: boolean;
+  /** Running at once per chat, 1 to 8. */
+  maxRunning: number;
+  /** Token budget per chat, 10 000 to 5 000 000. */
+  budgetTokens: number;
+  /** Apply a finished worktree writer's changes to the chat's folder by itself (default on). */
+  autoMerge: boolean;
+  models: Record<string, SubagentAccess>;
+}
+
+export const DEFAULT_SUBAGENTS: SubagentSettings = {
+  enabled: false,
+  maxRunning: 3,
+  budgetTokens: 400_000,
+  autoMerge: true,
+  models: {},
+};
+
+/** One model a chat's agent could start as a subagent (T-130), from `list_subagent_models`. */
+export interface SubagentModel {
+  key: string;
+  label: string;
+  provider: "claude" | "antigravity" | "codex" | "ollama" | "strata" | "freellm" | "anthropic" | "openai";
+  group: "Claude Code" | "Antigravity" | "Codex" | "Local" | "Paid API";
+  /** Where its cost comes from, such as "plan quota" or "paid per token". */
+  paysFrom: string;
+  paid: boolean;
+  defaultAccess: SubagentAccess;
+  /** Why it is listed but can't run as a subagent yet; null when it can. */
+  unavailable: string | null;
+}
+
+export const listSubagentModels = () => invoke<SubagentModel[]>("list_subagent_models");
 
 /** Kind of work a task is; rules can match on it. Mirrors `TaskKind` in orchestrator/routing.rs. */
 export type TaskKind = "feature" | "bugfix" | "docs" | "test" | "refactor" | "chore";
@@ -276,6 +342,22 @@ export interface KeyStatus {
   provider: string;
   configured: boolean;
   masked: string | null;
+}
+
+export const getRulesOverview = (path: string) => invoke<RulesOverview>("get_rules_overview", { path });
+
+/** Rule files the installed tools already keep in the home folder (full paths). */
+export const suggestedRuleFiles = () => invoke<string[]>("suggested_rule_files");
+
+/** Opens the file dialog for a rules file; null when cancelled. */
+export async function pickRulesFile(): Promise<string | null> {
+  const { open } = await import("@tauri-apps/plugin-dialog");
+  const path = await open({
+    multiple: false,
+    directory: false,
+    filters: [{ name: "Rules files", extensions: ["md", "mdc", "txt"] }],
+  });
+  return typeof path === "string" ? path : null;
 }
 
 export const getSettings = () => invoke<AppSettings>("get_settings");

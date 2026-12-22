@@ -289,6 +289,7 @@ impl Parser {
                         role.unwrap_or_else(|| prompt.lines().next().unwrap_or("Subagent"));
                     self.subagents.push(AgySubagent {
                         sub: Subagent {
+                            hub: None,
                             id: id.clone(),
                             agent_type: info["type_name"].as_str().unwrap_or_default().to_string(),
                             description: shorten(description.trim(), 80),

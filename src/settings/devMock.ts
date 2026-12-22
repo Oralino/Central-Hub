@@ -2,6 +2,8 @@
 // and API keys live in Windows Credential Manager via Rust.
 import {
   BACKGROUND_EXTENSIONS,
+  DEFAULT_RULES,
+  DEFAULT_SUBAGENTS,
   DEFAULT_TEXT,
   type AppSettings,
   type KeyStatus,
@@ -12,6 +14,8 @@ import {
   type RoutingPreviewInput,
   type RoutingRule,
   type RoutingWorker,
+  type RulesOverview,
+  type SubagentModel,
   type ThemeBackground,
   type ToolId,
   type ToolInstallEvent,
@@ -165,6 +169,8 @@ let mockSettings: AppSettings = {
   githubAccounts: {},
   routing: { rules: sampleRules, defaultAgent: null },
   defaultRosterId: null,
+  subagents: { ...DEFAULT_SUBAGENTS, models: {} },
+  rules: { ...DEFAULT_RULES },
 };
 
 let mockProviders: ProviderStatus[] = [
@@ -280,6 +286,54 @@ function cloneRouting(routing: RoutingConfig): RoutingConfig {
   };
 }
 
+const model = (
+  key: string,
+  label: string,
+  provider: SubagentModel["provider"],
+  group: SubagentModel["group"],
+  paysFrom: string,
+  defaultAccess: SubagentModel["defaultAccess"],
+  unavailable: string | null = null,
+): SubagentModel => ({ key, label, provider, group, paysFrom, paid: group === "Paid API", defaultAccess, unavailable });
+
+/** The linked rules file for the browser preview (T-133). */
+export const getRulesOverview = (path: string): Promise<RulesOverview> =>
+  Promise.resolve({
+    label: path,
+    state: "sent",
+    tokens: 2400,
+    sections: [
+      { title: "Style", tokens: 600, mainOnly: false },
+      { title: "Team process", tokens: 1500, mainOnly: true },
+      { title: "Tests", tokens: 300, mainOnly: false },
+    ],
+  });
+export const suggestedRuleFiles = (): Promise<string[]> => Promise.resolve(["C:\\Users\\you\\.claude\\CLAUDE.md"]);
+export const pickRulesFile = (): Promise<string | null> => Promise.resolve("C:\\Users\\you\\rules.md");
+
+/** The models a chat's agent could start as subagents, for the browser preview (T-130). */
+export const listSubagentModels = (): Promise<SubagentModel[]> =>
+  Promise.resolve([
+    model("claude:opus", "Opus 5.5", "claude", "Claude Code", "plan quota", "off"),
+    model("claude:sonnet", "Sonnet 5.5", "claude", "Claude Code", "plan quota", "write"),
+    model("claude:haiku", "Haiku 5.5", "claude", "Claude Code", "plan quota", "read"),
+    model("agy:gemini-carbon", "Gemini 4 Carbon", "antigravity", "Antigravity", "Gemini pool", "write"),
+    model("agy:gemini-neon", "Gemini 4 Neon", "antigravity", "Antigravity", "Gemini pool", "write"),
+    model("codex:gpt-default", "GPT (Codex default model)", "codex", "Codex", "Codex login", "write"),
+    model("local:ollama:qwen38-27b-64k", "qwen38-27b-64k", "ollama", "Local", "Ollama · free", "write"),
+    model("local:strata:strata", "Strata", "strata", "Local", "free", "read"),
+    model("api:anthropic:claude-sonnet", "Anthropic API · Sonnet", "anthropic", "Paid API", "paid per token", "off"),
+    model(
+      "api:openai:gpt",
+      "OpenAI API · GPT",
+      "openai",
+      "Paid API",
+      "paid per token",
+      "off",
+      "The OpenAI API has no tool-using engine yet.",
+    ),
+  ]).then((list) => new Promise<SubagentModel[]>((r) => setTimeout(() => r(list), 120)));
+
 export async function saveSettings(settings: AppSettings): Promise<AppSettings> {
   mockSettings = {
     theme: settings.theme,
@@ -305,6 +359,8 @@ export async function saveSettings(settings: AppSettings): Promise<AppSettings> 
     githubAccounts: { ...settings.githubAccounts },
     routing: cloneRouting(settings.routing),
     defaultRosterId: settings.defaultRosterId,
+    subagents: { ...settings.subagents, models: { ...settings.subagents.models } },
+    rules: { ...settings.rules },
   };
   return { ...mockSettings, routing: cloneRouting(mockSettings.routing) };
 }

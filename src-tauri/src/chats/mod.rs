@@ -182,6 +182,8 @@ impl ChatsState {
         self.worktrees.reconcile();
         let mut index = build_index_with(chats, tools, warnings, |f| self.worktrees.repo_of(f));
         index.via = self.backends.labels();
+        // Subagent sessions (T-130) show as chats, labelled with their role and model.
+        index.via.extend(crate::subagents::session_labels());
         index.via.extend(hub_chats.iter().map(|c| {
             let backend = backends::ChatBackend {
                 source: c.source.clone(),

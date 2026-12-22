@@ -50,6 +50,18 @@ pub enum UsagePeriod {
     All,
 }
 
+/// What a group of chats or subagents used (`UsageState::chat_totals`). `input_tokens` is new
+/// input; `cached_tokens` was read from the prompt cache. Mirrors `SpendTotals` in `api.ts`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpendTotals {
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub cached_tokens: u64,
+    /// USD through API keys; 0 on a plan or a local model.
+    pub cost_usd: f64,
+}
+
 /// One row of `UsageLedger::chat_events`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ChatUsageEvent {

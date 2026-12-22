@@ -140,16 +140,22 @@ pub struct SwitchChatResult {
     pub active_via: Option<String>,
 }
 
-/// True when a provider error message indicates a quota, usage, or rate limit (T-046).
+/// True when a provider error message indicates a quota, usage, or rate limit (T-046, T-130).
 pub fn is_quota_error(text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
     [
         "usage limit",
         "rate limit",
+        "rate_limit",
+        "too many requests",
         "429",
         "resource_exhausted",
+        "insufficient_quota",
         "quota",
         "5-hour limit",
+        "out of credits",
+        "credit balance",
+        "hit your limit",
     ]
     .iter()
     .any(|needle| lower.contains(needle))
@@ -770,7 +776,7 @@ pub fn send_chat_message(
     if backend.as_ref().is_some_and(|b| b.source == "anthropic") {
         add_budget(&app, &mut cmd, tool, &id);
     }
-    let start = cli_start(&app, tool, cmd, parser, mode, Some(id.clone()));
+    let start = cli_start(&app, tool, cmd, parser, mode, Some(id.clone()), backend);
     launch(&app, &runs, tool, id, Launch::Reply, start)
 }
 
@@ -802,6 +808,16 @@ enum BackendUpdate {
     Remove,
 }
 
+impl BackendUpdate {
+    /// The Local · API model the switched run uses, when it is one.
+    fn backend(&self) -> Option<ChatBackend> {
+        match self {
+            BackendUpdate::Set(b) => Some(b.clone()),
+            BackendUpdate::Keep | BackendUpdate::Remove => None,
+        }
+    }
+}
+
 /// The Hub chat a run belongs to: its saved id and the source and model it runs on.
 #[derive(Clone)]
 struct HubRun {
@@ -816,10 +832,33 @@ struct HubRun {
 fn cli_start(
     app: &AppHandle,
     tool: Tool,
+    cmd: CliCommand,
+    parser: LineParser,
+    mode: PermissionMode,
+    chat_id: Option<String>,
+    local: Option<ChatBackend>,
+) -> impl FnOnce(&str) -> Result<RunningTask, String> {
+    let budget_ids = chat_id
+        .as_deref()
+        .map(|id| subagent_budget_ids(app, tool, id))
+        .unwrap_or_default();
+    cli_start_with_budget(app, tool, cmd, parser, mode, chat_id, local, budget_ids)
+}
+
+/// Like `cli_start`, with an explicit list of session ids whose subagent token budgets belong
+/// to this chat (used by `switch_chat_model` for `SwitchNew`: empty on a context reset, or the
+/// thread's active post-reset segments on a model switch). `local` is the Local · API model the
+/// run uses, whose context window has to hold the owner's rules (T-133).
+#[allow(clippy::too_many_arguments)]
+fn cli_start_with_budget(
+    app: &AppHandle,
+    tool: Tool,
     mut cmd: CliCommand,
     parser: LineParser,
     mode: PermissionMode,
     chat_id: Option<String>,
+    local: Option<ChatBackend>,
+    budget_ids: Vec<String>,
 ) -> impl FnOnce(&str) -> Result<RunningTask, String> {
     let all_approvals =
         (tool == Tool::ClaudeCode).then(|| app.state::<Approvals>().inner().clone());
@@ -834,12 +873,35 @@ fn cli_start(
     // Every Claude Code chat gets the approval server: in Accept edits it carries what the CLI
     // would ask about, in Full access only the agent's questions (cards).
     let approvals = all_approvals;
+    let subagents = app.state::<crate::subagents::Subagents>().inner().clone();
     move |run_id: &str| {
         let failed = |e: std::io::Error| format!("Couldn't start {}: {e}.", tool.label());
         // The browser tools' config sends this back with every call, so the hub knows which
         // chat's browser the agent means (T-125).
         cmd.env
             .push((crate::browser::mcp::RUN_ENV.into(), run_id.to_string()));
+        // The owner's and the project's rules the CLI doesn't load itself (T-133). Before the
+        // subagents tools are armed, so a run refused here leaves nothing open.
+        let parser = crate::rules::deliver::arm_chat(
+            tool,
+            &mut cmd,
+            parser,
+            chat_id.as_deref(),
+            local
+                .as_ref()
+                .map(|b| (b.source.as_str(), b.model.as_str())),
+        )?;
+        // Subagents on other models (T-130): the hub agents tools with this run's token, when
+        // Settings › Subagents is on. Ended in `launch_with_reservation` with the run.
+        let parser = subagents.arm_parent(
+            tool,
+            run_id,
+            mode,
+            chat_id.clone(),
+            budget_ids,
+            &mut cmd,
+            parser,
+        );
         // A Claude Code chat runs with its input open, so a background task can be listed and
         // stopped on its own while the process outlives the reply (T-055). Everything else is
         // a one-shot run.
@@ -1127,6 +1189,8 @@ fn launch_with_reservation(
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .remove(&run_id);
+            app.state::<crate::subagents::Subagents>()
+                .parent_ended(&run_id);
             return Err(e);
         }
     };
@@ -1315,6 +1379,8 @@ fn launch_with_reservation(
                 }
                 app.state::<ChatRuns>()
                     .set_background_chat(&forward_id, session_id);
+                app.state::<crate::subagents::Subagents>()
+                    .bind_parent_chat(&forward_id, session_id);
             }
             if let ProviderEvent::BackgroundTasks { tasks } = &event {
                 app.state::<ChatRuns>().set_background_tasks(
@@ -1440,6 +1506,9 @@ fn launch_with_reservation(
         }
         free();
         app.state::<ChatRuns>().untrack_background(&forward_id);
+        // Its process tree is gone: the subagents it started stop too (T-130).
+        app.state::<crate::subagents::Subagents>()
+            .parent_ended(&forward_id);
         if let Some(event) = held_terminal {
             let active = created_id.as_deref().unwrap_or(&initial_chat_id);
             release(event, active);
@@ -1474,7 +1543,11 @@ fn maybe_enqueue_handoff(app: &AppHandle, tool: Tool, chat_id: &str) {
 /// The usage meter for one chat reply (T-035, T-073). `source` is the chat's Local · API
 /// source when it has one. Claude Code on the owner's sign-in or the saved Anthropic key lets
 /// Claude Code's own report settle who pays, so a key in Windows' environment is billed.
-fn chat_meter(tool: Tool, source: Option<&str>, model: String) -> crate::usage::RunMeter {
+pub(crate) fn chat_meter(
+    tool: Tool,
+    source: Option<&str>,
+    model: String,
+) -> crate::usage::RunMeter {
     use crate::usage::{BillingKind, RunMeter, pricing};
     match (tool, source) {
         (Tool::Hub, Some(src)) => RunMeter::new(src, model, pricing::billing_for(src), false),
@@ -1489,6 +1562,45 @@ fn chat_meter(tool: Tool, source: Option<&str>, model: String) -> crate::usage::
         (Tool::Codex, _) => RunMeter::new("codex", model, BillingKind::Plan, false),
         (Tool::ClaudeAi | Tool::Hub, _) => RunMeter::new("claude", model, BillingKind::Plan, false),
     }
+}
+
+/// Session ids in `thread` from the latest context reset (`is_reset == true`) onwards, so the
+/// chat's subagent token budget carries across replies and model switches and resets cleanly
+/// when the owner clicks "Reset with handoff" (T-130).
+fn subagent_budget_ids_for_thread(thread: &super::threads::Thread) -> Vec<String> {
+    let start = thread
+        .segments
+        .iter()
+        .rposition(|s| s.is_reset)
+        .unwrap_or(0);
+    let mut ids: Vec<String> = thread.segments[start..]
+        .iter()
+        .filter(|s| !s.chat_id.is_empty())
+        .map(|s| s.chat_id.clone())
+        .collect();
+    ids.sort();
+    ids.dedup();
+    ids
+}
+
+/// Session ids that share the active subagent token budget with `chat_id` (all segments since
+/// the last context reset; just `chat_id` outside a thread).
+fn subagent_budget_ids(app: &AppHandle, tool: Tool, chat_id: &str) -> Vec<String> {
+    if chat_id.is_empty() {
+        return Vec::new();
+    }
+    let mut ids = app
+        .state::<ChatsState>()
+        .threads
+        .find_by_chat(tool, chat_id)
+        .map(|t| subagent_budget_ids_for_thread(&t))
+        .unwrap_or_default();
+    if !ids.iter().any(|id| id == chat_id) {
+        ids.push(chat_id.to_string());
+    }
+    ids.sort();
+    ids.dedup();
+    ids
 }
 
 /// Every session id of the conversation `chat_id` belongs to (its segments across model
@@ -1561,9 +1673,12 @@ fn plain_system_prompt(suggest: bool) -> String {
 
 /// The provider that answers a Plain chat on `source` (T-035). The sources are the picker's;
 /// keys are read by the providers from `store` at send time. Strata's address comes from
-/// `strata connect`, falling back to its default. Called by `start_chat` and `reply_hub`.
+/// `strata connect`, falling back to its default. The owner's rules and those of the chat's
+/// `folder` go first in the system message (T-133). Called by `start_chat` and `reply_hub`.
 pub(crate) fn plain_provider(
     source: &str,
+    model: &str,
+    folder: Option<&Path>,
     store: Arc<dyn CredentialStore>,
 ) -> Result<Box<dyn Provider>, String> {
     // A Plain chat's system message: charts, file paths, question cards (T-121), and (when on)
@@ -1572,7 +1687,12 @@ pub(crate) fn plain_provider(
         source,
         store,
         None,
-        Some(plain_system_prompt(next_prompt::enabled())),
+        Some(crate::rules::deliver::plain_system(
+            plain_system_prompt(next_prompt::enabled()),
+            folder,
+            source,
+            model,
+        )?),
     )
 }
 
@@ -1733,7 +1853,12 @@ fn reply_hub(
     if !valid_model(&stored.model) {
         return Err("This chat's model settings can't be read. Start a new chat.".into());
     }
-    let provider = plain_provider(&stored.source, Arc::new(WindowsCredentialStore))?;
+    let provider = plain_provider(
+        &stored.source,
+        &stored.model,
+        stored.folder.as_deref().map(Path::new),
+        Arc::new(WindowsCredentialStore),
+    )?;
     // Chats run at the model's own context; `ollama_context_tokens` is for tool-loop workers.
     let ollama_ctx: Option<u32> = None;
     let window = super::handoff::context_window_tokens(
@@ -1856,7 +1981,7 @@ pub fn agy_model_named(runs: &ChatRuns, raw: &str) -> (String, Option<Effort>, S
 /// Antigravity's models. The picker (`for_picker`) reads a list older than ten minutes again,
 /// as an Antigravity update can add models, and keeps the old one if that fails; starting a
 /// chat takes any list already read, since a read takes a few seconds.
-fn agy_models(
+pub(crate) fn agy_models(
     roots: &Roots,
     runs: &ChatRuns,
     for_picker: bool,
@@ -1967,7 +2092,7 @@ pub fn list_models(chats: State<'_, ChatsState>, runs: State<'_, ChatRuns>) -> M
 ///
 /// `only` names the source a chat is starting on, so that an API's list isn't fetched to check
 /// another source's model.
-fn current_local_sources(roots: &Roots, only: Option<&str>) -> Vec<LocalSource> {
+pub(crate) fn current_local_sources(roots: &Roots, only: Option<&str>) -> Vec<LocalSource> {
     let mut statuses = crate::providers::provider_statuses_with(
         &WindowsCredentialStore,
         Some(roots),
@@ -2213,7 +2338,7 @@ pub fn plan_new_codex(
 /// minutes. A failure is kept for one minute for the picker (`for_picker`), which asks on every
 /// open while the listing can take its full 10 s timeout; starting a chat or a switch asks
 /// Codex again instead, so it isn't refused by an old error once Codex works.
-fn codex_models(runs: &ChatRuns, for_picker: bool) -> Result<Vec<ModelFamily>, String> {
+pub(crate) fn codex_models(runs: &ChatRuns, for_picker: bool) -> Result<Vec<ModelFamily>, String> {
     /// A Codex upgrade can add models; the list is read again after this long.
     const MAX_AGE: std::time::Duration = std::time::Duration::from_secs(600);
     /// How long a failed listing is reported before Codex is asked again.
@@ -2457,8 +2582,16 @@ pub fn start_chat(
             &runs,
             Tool::ClaudeCode,
             String::new(),
-            Launch::New(Some(backend)),
-            cli_start(&app, Tool::ClaudeCode, cmd, parser, mode, None),
+            Launch::New(Some(backend.clone())),
+            cli_start(
+                &app,
+                Tool::ClaudeCode,
+                cmd,
+                parser,
+                mode,
+                None,
+                Some(backend),
+            ),
         );
     }
     if tool == Tool::Codex {
@@ -2478,7 +2611,7 @@ pub fn start_chat(
             tool,
             String::new(),
             Launch::New(None),
-            cli_start(&app, tool, cmd, parser, mode, None),
+            cli_start(&app, tool, cmd, parser, mode, None, None),
         );
     }
     let agy = if tool == Tool::Antigravity {
@@ -2506,7 +2639,7 @@ pub fn start_chat(
         tool,
         String::new(),
         Launch::New(None),
-        cli_start(&app, tool, cmd, parser, mode, None),
+        cli_start(&app, tool, cmd, parser, mode, None, None),
     )
 }
 
@@ -2529,7 +2662,12 @@ fn start_plain_chat(
         model,
         folder,
     )?;
-    let provider = plain_provider(source, Arc::new(WindowsCredentialStore))?;
+    let provider = plain_provider(
+        source,
+        model,
+        folder.as_deref().map(Path::new),
+        Arc::new(WindowsCredentialStore),
+    )?;
     let chat = chats.hub.create(folder, source, model, &prompt)?;
     let hub = HubRun {
         id: chat.id.clone(),
@@ -3116,10 +3254,12 @@ pub fn switch_chat_model(
             handoff_text: Some(seed),
             handoff_tokens: Some(tokens_est),
             is_switch_back: true,
+            is_reset: false,
             started_ms: now,
             start_index: old_raw_len,
             left_at_count: None,
         };
+        let local = backend_update.backend();
         let run_id = launch_with_reservation(
             &app,
             &runs,
@@ -3141,6 +3281,7 @@ pub fn switch_chat_model(
                 parser,
                 mode,
                 Some(sb.chat_id.clone()),
+                local,
             ),
         )?;
         // Switch-back resumed another session, so end the old session's background workers now
@@ -3165,7 +3306,12 @@ pub fn switch_chat_model(
             .as_deref()
             .ok_or("Pick a model from the list.")?;
         // Verify provider resolves before changing stored model or thread state.
-        let _ = plain_provider(src, Arc::new(WindowsCredentialStore))?;
+        let _ = plain_provider(
+            src,
+            &validated.model,
+            folder.as_deref().map(Path::new),
+            Arc::new(WindowsCredentialStore),
+        )?;
         let (carry_text, carry_tokens) = match carry {
             SwitchCarry::Handoff => {
                 let seed = build_handoff_seed(&app, &chats, tool, &id, &thread, window);
@@ -3197,6 +3343,7 @@ pub fn switch_chat_model(
             handoff_text: carry_text,
             handoff_tokens: carry_tokens,
             is_switch_back: false,
+            is_reset,
             started_ms: now,
             start_index: current_raw_len,
             left_at_count: None,
@@ -3265,10 +3412,12 @@ pub fn switch_chat_model(
             handoff_text: None,
             handoff_tokens: Some(raw_tokens),
             is_switch_back: false,
+            is_reset: false,
             started_ms: now,
             start_index: current_raw_len,
             left_at_count: None,
         };
+        let local = backend_update.backend();
         let run_id = launch_with_reservation(
             &app,
             &runs,
@@ -3283,7 +3432,7 @@ pub fn switch_chat_model(
                     next_segment,
                 },
             },
-            cli_start(&app, tool, cmd, parser, mode, Some(id.clone())),
+            cli_start(&app, tool, cmd, parser, mode, Some(id.clone()), local),
         )?;
         return Ok(SwitchChatResult {
             run_id,
@@ -3318,7 +3467,12 @@ pub fn switch_chat_model(
             &validated.model,
             folder.as_deref(),
         )?;
-        let provider = plain_provider(src, Arc::new(WindowsCredentialStore))?;
+        let provider = plain_provider(
+            src,
+            &validated.model,
+            hub_folder.as_deref().map(Path::new),
+            Arc::new(WindowsCredentialStore),
+        )?;
         let hub_chat = chats
             .hub
             .create(hub_folder, src, &validated.model, &wrapped)?;
@@ -3334,6 +3488,7 @@ pub fn switch_chat_model(
             handoff_text: Some(seed),
             handoff_tokens: Some(tokens_est),
             is_switch_back: false,
+            is_reset,
             started_ms: now,
             start_index: 0,
             left_at_count: None,
@@ -3448,10 +3603,17 @@ pub fn switch_chat_model(
         handoff_text: Some(seed),
         handoff_tokens: Some(tokens_est),
         is_switch_back: false,
+        is_reset,
         started_ms: now,
         start_index: 0,
         left_at_count: None,
     };
+    let budget_ids = if is_reset {
+        Vec::new()
+    } else {
+        subagent_budget_ids_for_thread(&thread)
+    };
+    let local = backend.clone();
     let run_id = launch_with_reservation(
         &app,
         &runs,
@@ -3466,7 +3628,16 @@ pub fn switch_chat_model(
                 next_segment,
             },
         },
-        cli_start(&app, validated.tool, cmd, parser, mode, None),
+        cli_start_with_budget(
+            &app,
+            validated.tool,
+            cmd,
+            parser,
+            mode,
+            None,
+            local,
+            budget_ids,
+        ),
     )?;
     // The switch started a new CLI session, so end the old session's background workers now
     // that launch succeeded (T-127; a failed switch keeps them alive).
@@ -4617,14 +4788,14 @@ mod tests {
             ("anthropic", "anthropic"),
             ("openai", "openai"),
         ] {
-            let p = plain_provider(source, store()).unwrap();
+            let p = plain_provider(source, "m", None, store()).unwrap();
             assert!(
                 p.name().to_ascii_lowercase().contains(name),
                 "{source} -> {}",
                 p.name()
             );
         }
-        assert!(plain_provider("nope", store()).is_err());
+        assert!(plain_provider("nope", "m", None, store()).is_err());
     }
 
     #[test]
@@ -4861,6 +5032,7 @@ mod tests {
                     handoff_text: None,
                     handoff_tokens: None,
                     is_switch_back: false,
+                    is_reset: false,
                     started_ms: 10,
                     start_index: 0,
                     left_at_count: None,
@@ -4884,6 +5056,7 @@ mod tests {
                     handoff_text: Some("OLD HANDOFF BRIEF".into()),
                     handoff_tokens: Some(4),
                     is_switch_back: false,
+                    is_reset: false,
                     started_ms: 20,
                     start_index: 0,
                     left_at_count: None,
@@ -5171,6 +5344,7 @@ mod tests {
             handoff_text: None,
             handoff_tokens: None,
             is_switch_back: false,
+            is_reset: false,
             started_ms: 0,
             start_index: start,
             left_at_count: left_at,

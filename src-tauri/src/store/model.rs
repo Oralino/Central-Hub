@@ -452,6 +452,12 @@ pub struct AppSettings {
     /// own model writes it inline (`chats::next_prompt`).
     #[serde(default)]
     pub prompt_suggestions: PromptSuggestions,
+    /// Subagents on other models (T-130): off until the owner turns it on.
+    #[serde(default)]
+    pub subagents: SubagentSettings,
+    /// The rules every agent follows, whatever model runs it (T-133).
+    #[serde(default)]
+    pub rules: RulesSettings,
     /// Which toasts to show while the window is not focused (T-090).
     #[serde(default)]
     pub notifications: NotificationSettings,
@@ -896,6 +902,8 @@ pub fn validate_roster(preset: &RosterPreset) -> Result<RosterPreset, String> {
 
 /// Validates application settings.
 pub fn validate_settings(settings: &AppSettings) -> Result<(), String> {
+    validate_subagents(&settings.subagents)?;
+    validate_rules(&settings.rules)?;
     if let Some(limit) = settings.cost_limit_usd
         && (!limit.is_finite() || limit <= 0.0)
     {
@@ -957,4 +965,119 @@ pub fn validate_settings(settings: &AppSettings) -> Result<(), String> {
     validate_text_settings(&settings.text)?;
     settings.routing.validate()?;
     validate_custom_themes(settings)
+}
+
+/// How far a model may be used as a subagent (T-130): not at all, for reviewer and QA work
+/// only, or also for coder and writer work.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SubagentAccess {
+    Off,
+    Read,
+    Write,
+}
+
+/// Settings › Subagents (T-130). `models` holds only the owner's choices by model key
+/// (`claude:opus`, `agy:<family>`, ...); a missing key takes the model's default, which
+/// `subagents::catalog` decides (paid APIs off, the rest read and write).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SubagentSettings {
+    pub enabled: bool,
+    /// Subagents running at once per chat; more wait their turn.
+    pub max_running: u8,
+    /// Tokens all of one chat's subagents may use together.
+    pub budget_tokens: u64,
+    /// Apply a finished worktree writer's changes to the chat's folder by itself (owner,
+    /// 2026-12-20); off, the card's "Merge into chat" button does it.
+    pub auto_merge: bool,
+    pub models: std::collections::BTreeMap<String, SubagentAccess>,
+}
+
+impl Default for SubagentSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            max_running: 3,
+            budget_tokens: 400_000,
+            auto_merge: true,
+            models: Default::default(),
+        }
+    }
+}
+
+/// Settings › Rules (T-133), read by `rules::collect`. The default sends each project's own
+/// rule files to every agent and has no global rules.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct RulesSettings {
+    /// A rule file on this PC (full path), read fresh for each reply and never edited.
+    pub global_file: Option<String>,
+    /// Rules typed in Settings, sent after the linked file.
+    pub extra: String,
+    /// Send the project's `AGENTS.md`, `CLAUDE.md` and `GEMINI.md` to every agent.
+    pub project_files: bool,
+}
+
+impl Default for RulesSettings {
+    fn default() -> Self {
+        Self {
+            global_file: None,
+            extra: String::new(),
+            project_files: true,
+        }
+    }
+}
+
+/// Longest "Extra rules" text; longer rules belong in a file.
+pub const MAX_EXTRA_RULES_CHARS: usize = 40_000;
+
+/// Only text files can be linked: their content goes to every model the owner uses. Called by
+/// `validate_rules` and `rules::get_rules_overview`.
+pub fn check_rules_file(file: &str) -> Result<(), String> {
+    let path = std::path::Path::new(file);
+    let is_text = path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+        ["md", "mdc", "txt"]
+            .iter()
+            .any(|x| e.eq_ignore_ascii_case(x))
+    });
+    if path.is_absolute() && is_text {
+        Ok(())
+    } else {
+        Err("Link a rules file that ends in .md, .mdc or .txt.".into())
+    }
+}
+
+fn validate_rules(r: &RulesSettings) -> Result<(), String> {
+    if let Some(file) = &r.global_file {
+        check_rules_file(file)?;
+    }
+    if r.extra.chars().count() > MAX_EXTRA_RULES_CHARS {
+        return Err(format!(
+            "Extra rules can be up to {MAX_EXTRA_RULES_CHARS} characters. Put longer rules in a file and link it."
+        ));
+    }
+    Ok(())
+}
+
+/// Highest "running at once" the owner may pick (owner, 2026-12-20: default 3, a cap is fine).
+pub const MAX_SUBAGENTS_RUNNING: u8 = 8;
+
+fn validate_subagents(s: &SubagentSettings) -> Result<(), String> {
+    if !(1..=MAX_SUBAGENTS_RUNNING).contains(&s.max_running) {
+        return Err(format!(
+            "Subagents running at once must be between 1 and {MAX_SUBAGENTS_RUNNING}."
+        ));
+    }
+    if !(10_000..=5_000_000).contains(&s.budget_tokens) {
+        return Err("The subagent token budget must be between 10k and 5M tokens.".into());
+    }
+    if s.models.len() > 500
+        || s.models
+            .keys()
+            .any(|k| k.is_empty() || k.len() > 200 || k.chars().any(char::is_control))
+    {
+        return Err("The subagent model list has an entry the hub can't use.".into());
+    }
+    Ok(())
 }

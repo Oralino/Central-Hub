@@ -48,3 +48,12 @@ test("nothing to end returns the same list, and no list stays no list", () => {
     undefined,
   );
 });
+
+test("a hub subagent whose chat ended reads stopped, not failed", () => {
+  const hub = { ...sub("hub-1", "running", false), hub: {} as Subagent["hub"] };
+  const out = endLiveSubagents([hub, sub("own", "running", false)], () => true, "failed");
+  assert.deepEqual(
+    out?.map((s) => s.status),
+    ["stopped", "failed"],
+  );
+});

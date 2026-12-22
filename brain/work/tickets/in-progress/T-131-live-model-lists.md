@@ -29,7 +29,7 @@ Known limits: prices (`usage/pricing.rs`) are still typed in, as no API lists th
 - New: `src-tauri/src/chats/claude_models.rs`, `src-tauri/src/providers/api_models.rs`, `src/chats/modelMatch.ts`, `tests/chats/modelMatch.test.ts`.
 - `chats/runs.rs`, `chats/mod.rs`, `chats/handoff.rs`, `providers/process.rs` (`collect`), `usage/pricing.rs` (5.6 rows), `lib.rs` (read at launch); `NewChatControls.tsx`, `ModelControl.tsx`, `modelControlProps.ts`, `ChatView.tsx`, `RosterView.tsx`, `AgentModal.tsx`, `StartJobDialog.tsx`.
 - PR #128, branch `feat/T-132-tool-auto-update`. Commit: 20baf99 fix: read model lists from each CLI and API so new models show up.
-- PR #127 (T-130) uses the removed `CLAUDE_MODELS` in `subagents/catalog.rs` and `agy_models` with two arguments: whichever merges second needs that adapted.
+- `subagents/catalog.rs` (T-130) takes its Claude models from this list too.
 
 ## Verification
 - **Dev app (debug port):** `list_models` returned Opus 5.6, Opus 5.5, Sonnet 5.6, Sonnet 5.5, Fable 5.2, Haiku 5.5 and Opus Plan, plus 16 Anthropic API models. Picking Opus 5.6, Opus 5.5 and Sonnet 5.6 each checked only its own row. A remembered `claude-opus-4-8` became Opus 5.6. `start_chat` refused a flag-like id and unknown Claude Code and API models. 25 existing chats opened with a model name; one that ran 5.6 changed from "Opus 5.5" to "Opus 5.6". The roster dialog listed the live models.

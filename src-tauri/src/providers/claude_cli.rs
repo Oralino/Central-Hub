@@ -428,6 +428,20 @@ pub fn new_command_interactive(
     build(program, cwd, prompt, mode, &extra, true)
 }
 
+/// Keeps a read-only run on Haiku. Claude Code runs the exact alias `haiku` on Sonnet in Plan
+/// mode (seen in 2.1.90 and 2.1.354); it matches aliases in any case but makes that switch only
+/// for the lowercase one, so `Haiku` stays on whatever Haiku the installed version uses.
+pub fn keep_haiku_in_plan(cmd: &mut CliCommand) {
+    let after = |flag: &str| cmd.args.iter().position(|a| a == flag).map(|i| i + 1);
+    if let (Some(mode), Some(model)) = (after("--permission-mode"), after("--model"))
+        && cmd.args.get(mode).is_some_and(|m| m == "plan")
+        && let Some(arg) = cmd.args.get_mut(model)
+        && arg == "haiku"
+    {
+        *arg = "Haiku".into();
+    }
+}
+
 /// Name of the hub's approval MCP server in a run's `--mcp-config` (T-065).
 pub const APPROVAL_SERVER: &str = "hub_approval";
 /// Its one tool, which Claude Code calls for every permission request.
@@ -561,6 +575,8 @@ pub struct Parser {
     /// input) ends each turn with a result that counts only that turn, while every Usage event
     /// this parser sends is a running total for the whole process.
     results_done: Usage,
+    /// The input a server estimated when the message opened, until its real count comes.
+    estimate: Option<u64>,
     /// The session's task list so far (T-048); seeded from the session file on a resume.
     tasks: super::tasks::TaskBoard,
     /// The background tasks last reported (T-055), so an unchanged list isn't sent again.
@@ -822,6 +838,7 @@ impl Parser {
             .or_else(|| input["prompt"].as_str())
             .unwrap_or("Subagent");
         let sub = Subagent {
+            hub: None,
             id: id.to_string(),
             agent_type: input["subagent_type"]
                 .as_str()
@@ -1010,6 +1027,15 @@ impl Parser {
                 self.output_current = 0;
                 let u = &e["message"]["usage"];
                 let n = |k: &str| u[k].as_u64().unwrap_or(0);
+                // Ollama opens with an estimate and no word on its cache, and gives the real
+                // counts when the message ends: wait for those (T-135).
+                self.estimate = (u["cache_read_input_tokens"].is_null()
+                    && u["cache_creation_input_tokens"].is_null())
+                .then(|| n("input_tokens"))
+                .filter(|n| *n > 0);
+                if self.estimate.is_some() {
+                    return Vec::new();
+                }
                 let write = n("cache_creation_input_tokens");
                 let input = n("input_tokens") + write;
                 let cache = n("cache_read_input_tokens");
@@ -1023,6 +1049,11 @@ impl Parser {
             }
             Some("message_delta") => match e["usage"]["output_tokens"].as_u64() {
                 Some(n) => {
+                    if let Some(estimate) = self.estimate.take() {
+                        let u = &e["usage"];
+                        self.input_done += u["input_tokens"].as_u64().unwrap_or(estimate);
+                        self.cache_done += u["cache_read_input_tokens"].as_u64().unwrap_or(0);
+                    }
                     self.output_current = n;
                     vec![self.running_usage()]
                 }
@@ -1330,6 +1361,28 @@ not json at all
     }
 
     #[test]
+    fn a_local_servers_estimate_gives_way_to_its_real_count() {
+        let mut p = Parser::default();
+        let mut last = None;
+        // Ollama 0.40: the second call reads nearly all its input from the cache.
+        for (input, cached) in [(2022, 0), (1, 2021)] {
+            let start = p.line(r#"{"type":"stream_event","event":{"type":"message_start","message":{"usage":{"input_tokens":1606,"output_tokens":0}}},"parent_tool_use_id":null}"#);
+            assert!(start.is_empty());
+            last = p.line(&format!(r#"{{"type":"stream_event","event":{{"type":"message_delta","usage":{{"input_tokens":{input},"cache_read_input_tokens":{cached},"output_tokens":3}}}},"parent_tool_use_id":null}}"#)).pop();
+            p.line(r#"{"type":"stream_event","event":{"type":"message_stop"},"parent_tool_use_id":null}"#);
+        }
+        assert_eq!(
+            last,
+            Some(ProviderEvent::Usage(Usage {
+                input_tokens: 2023,
+                output_tokens: 6,
+                cache_read_tokens: 2021,
+                cache_write_tokens: 0,
+            }))
+        );
+    }
+
+    #[test]
     fn an_interactive_run_keeps_usage_and_cost_running_across_turns() {
         // With stream-json input each turn ends with its own result; its usage counts that
         // turn only, its total_cost_usd the whole process.
@@ -1450,6 +1503,19 @@ not json at all
             "-p --model opus --effort high --settings {\"showThinkingSummaries\":true} --output-format stream-json --verbose --include-partial-messages --permission-mode plan"
         );
         assert_eq!(new.stdin, b"hi");
+    }
+
+    #[test]
+    fn a_read_only_haiku_run_avoids_the_alias_claude_code_moves_to_sonnet() {
+        let model = |mode, model: &str| {
+            let mut c = new_command("c".into(), "C:\\x".into(), "hi", mode, model, None);
+            keep_haiku_in_plan(&mut c);
+            let at = c.args.iter().position(|a| a == "--model").unwrap();
+            c.args[at + 1].to_string_lossy().into_owned()
+        };
+        assert_eq!(model(PermissionMode::Plan, "haiku"), "Haiku");
+        assert_eq!(model(PermissionMode::AcceptEdits, "haiku"), "haiku");
+        assert_eq!(model(PermissionMode::Plan, "sonnet"), "sonnet");
     }
 
     // ---- subagents (T-087)

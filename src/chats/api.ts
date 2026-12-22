@@ -238,14 +238,62 @@ export interface Subagent {
   /** Its type (Claude Code) or model (Antigravity); may be empty. */
   agentType: string;
   description: string;
-  status: "spawning" | "running" | "done" | "failed";
+  /** "stopped" is only for hub subagents (T-130): ended by the owner, the main agent or the token budget. */
+  status: "spawning" | "running" | "done" | "failed" | "stopped";
   /** When the hub first saw it, ms since the Unix epoch; 0 on an update that doesn't know. */
   startedMs: number;
   /** Its latest tool step; empty until it reports one. */
   activity: string;
   /** Left running after the main reply. */
   background: boolean;
+  /** Set on a subagent started through the hub's agents tools (T-130); absent on older events. */
+  hub?: HubSubagentInfo | null;
 }
+
+/** Who a hub subagent is and what it was asked (T-130). Mirrors `HubSubagentInfo` in src-tauri. */
+export interface HubSubagentInfo {
+  modelKey: string;
+  /** The model's name as shown, such as "Gemini 4 Carbon". */
+  model: string;
+  provider: SubagentProvider;
+  role: SubagentRole;
+  access: "read" | "write";
+  place: "chat" | "worktree";
+  /** New input plus output. */
+  tokens: number;
+  inputTokens?: number;
+  outputTokens?: number;
+  cachedTokens?: number;
+  steps?: number;
+  /** The prompt the main agent sent it. */
+  brief: string;
+  /** A worktree writer's branch (`hub/...`). */
+  branch?: string | null;
+  /** "ready": a finished worktree writer the owner can merge into the chat's folder. */
+  merge?: "none" | "ready" | "merging" | "merged";
+  /** What the last merge said, e.g. "Merged automatically." or why it couldn't be. */
+  mergeNote?: string | null;
+  /** The note says a merge didn't apply. */
+  mergeFailed?: boolean;
+  /** The rules it was given when it started (T-133). */
+  rules?: RuleSource[];
+}
+
+/** One rule file or text an agent follows (T-133). Mirrors `RuleSource` in src-tauri/src/rules. */
+export interface RuleSource {
+  scope: "global" | "project";
+  /** The file as shown, or "Extra rules". */
+  label: string;
+  /** Full path; null for the extra rules. */
+  path: string | null;
+  tokens: number;
+  /** "native": the tool loads it itself. "same": a file with the same text was sent. */
+  state: "sent" | "native" | "same" | "missing" | "unreadable";
+}
+
+export type SubagentRole = "reviewer" | "qa" | "coder" | "writer";
+export type SubagentProvider =
+  "claude" | "antigravity" | "codex" | "ollama" | "strata" | "freellm" | "anthropic" | "openai";
 
 /** One MCP server (connector) of a Claude Code session (T-074). */
 export interface McpServerStatus {
@@ -362,6 +410,29 @@ export const setModelOptions = (fast: boolean, numCtx: number | null, keepAlive:
 /** After a reply on an Ollama model: sets how long it stays loaded. False when a run still uses it. */
 export const ollamaApplyKeepAlive = (model: string, keepAlive: string) =>
   invoke<boolean>("ollama_apply_keep_alive", { model, keepAlive });
+/** What `get_subagent_log` returns (T-130): the subagent's row and every event it produced so far. */
+export interface SubagentLog {
+  subagent: Subagent;
+  events: ProviderEvent[];
+  /** The event counter at the moment of the snapshot; `events` may be coalesced, so never compare lengths. */
+  seq: number;
+}
+
+/** Payload of the "subagent-event" Tauri event (T-130): an event inside one hub subagent. */
+export interface SubagentEvent {
+  subagentId: string;
+  /** Per-subagent counter: 1 for its first event, +1 for each after. */
+  seq: number;
+  event: ProviderEvent;
+}
+
+export const getSubagentLog = (subagentId: string) => invoke<SubagentLog>("get_subagent_log", { subagentId });
+export const cancelSubagent = (subagentId: string) => invoke<boolean>("cancel_subagent", { subagentId });
+/** Applies a finished worktree writer's changes to its chat's folder (T-130); resolves to a message. */
+export const mergeSubagent = (subagentId: string) => invoke<string>("merge_subagent", { subagentId });
+export const onSubagentEvent = (handler: (e: SubagentEvent) => void) =>
+  listen<SubagentEvent>("subagent-event", (e) => handler(e.payload));
+
 /** Fires after the core rescanned chats because the hub created one. */
 export const onChatsChanged = (handler: () => void) => listen("chats-changed", () => handler());
 /** The system folder picker; null when the owner cancels. */
@@ -554,6 +625,8 @@ export const setChatWorktreeSetup = (folder: string, command: string) =>
 
 export const getChatEnvironment = (tool: ChatTool, id: string) =>
   invoke<ChatEnvironment>("get_chat_environment", { tool, id });
+/** The rules the chat's next reply gets (T-133). */
+export const getChatRules = (tool: ChatTool, id: string) => invoke<RuleSource[]>("get_chat_rules", { tool, id });
 export const getChatChanges = (tool: ChatTool, id: string) => invoke<ChatChanges>("get_chat_changes", { tool, id });
 /** Reconnects one MCP server of a live run (T-074); the new state arrives as an "mcp_servers"
  * event. Fails once the run's process has ended. */
@@ -632,6 +705,25 @@ export interface SwitchChatResult {
 
 export const getChatHandoff = (tool: ChatTool, id: string, target?: SwitchTarget | null) =>
   invoke<HandoffInfo>("get_chat_handoff", { tool, id, target: target ?? null });
+
+/** Tokens and API cost of a group of chats. Mirrors `SpendTotals` in src-tauri/src/usage/model.rs. */
+export interface SpendTotals {
+  /** New input; what came from the cache is apart. */
+  inputTokens: number;
+  outputTokens: number;
+  cachedTokens: number;
+  /** US dollars through API keys; 0 on a plan or a local model. */
+  costUsd: number;
+}
+
+/** What a whole conversation used, with the subagents it started through Central (T-135). */
+export interface ChatSpend {
+  main: SpendTotals;
+  subagents: SpendTotals;
+  subagentCount: number;
+}
+
+export const getChatSpend = (tool: ChatTool, id: string) => invoke<ChatSpend>("get_chat_spend", { tool, id });
 
 export const getChatContext = (tool: ChatTool, id: string) => invoke<ChatContextInfo>("get_chat_context", { tool, id });
 
