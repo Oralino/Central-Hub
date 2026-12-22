@@ -1,5 +1,5 @@
 // In-memory mock for `npm run dev` in a plain browser without Tauri.
-import type { ProviderStatus, RosterPreset } from "./api";
+import type { MemberStatus, ProviderStatus, RosterPreset } from "./api";
 
 let presets: RosterPreset[] = [
   {
@@ -233,4 +233,29 @@ export async function deleteRoster(id: string): Promise<void> {
 
 export async function providerStatuses(): Promise<ProviderStatus[]> {
   return clone(mockStatuses);
+}
+
+/** The sample team shows each state: Codex isn't there, "strata" isn't a model, plans have quota. */
+export async function checkTeam(team: RosterPreset): Promise<MemberStatus[]> {
+  await new Promise((r) => setTimeout(r, 250));
+  const quota: Record<string, number> = { claudeCode: 87, antigravity: 49 };
+  return team.agents
+    .filter((a) => a.id !== "orchestrator")
+    .map((a) => {
+      const state = a.provider === "codex" ? "unavailable" : a.model === "strata" ? "notFound" : "ready";
+      return {
+        agentId: a.id,
+        state,
+        reason:
+          state === "ready"
+            ? null
+            : state === "notFound"
+              ? `Strata doesn't list "${a.model}".`
+              : "Codex isn't set up, or its model list couldn't be read.",
+        inChats: true,
+        paid: a.provider === "anthropicApi" || a.provider === "openAi",
+        quotaLeft: quota[a.provider] ?? null,
+        exhausted: false,
+      };
+    });
 }

@@ -1,7 +1,7 @@
 // Subagent artifact (T-130): one subagent's own conversation, read only. For a subagent started through
 // the hub it shows the brief, thinking, tool steps, replies and the answer, live while it runs. It reuses the
 // chat's event reducer (`feedLiveEvents`) so the items are the ones a chat builds. Claude Code's own
-// subagents can't be opened here yet. Opened from the Subagents row and the inline card.
+// subagents can't be opened here yet. Opened from the Team row and the inline card.
 import { useEffect, useRef, useState } from "react";
 import { api } from "../chats/client";
 import type { Subagent, SubagentEvent } from "../chats/api";

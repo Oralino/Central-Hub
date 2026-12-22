@@ -152,53 +152,30 @@ export interface RulesOverview {
   sections: { title: string; tokens: number; mainOnly: boolean }[];
 }
 
-/** What a chat's main agent may do with a model it starts as a subagent (T-130). */
-export type SubagentAccess = "off" | "read" | "write";
-
-/** Settings > Subagents (T-130). `models` is keyed by `SubagentModel.key`; a missing key takes its `defaultAccess`. */
+/** How chats use the owner's team (T-130, T-144), set in the Roster. Who is on it is the team's own business. */
 export interface SubagentSettings {
+  /** Chats may hand work to their team. */
   enabled: boolean;
-  /** Running at once per chat, 1 to 8. */
+  /** Members at work at once per chat, 1 to 8. */
   maxRunning: number;
   /** Token budget per chat, 10 000 to 5 000 000. */
   budgetTokens: number;
   /** Apply a finished worktree writer's changes to the chat's folder by itself (default on). */
   autoMerge: boolean;
-  models: Record<string, SubagentAccess>;
+  /** When a chat's budget runs out: ask the owner, or let the chat's own model finish. */
+  onBudgetOut: "ask" | "lead";
+  /** What Settings > Subagents allowed before T-144, by model key; the Roster offers these once. */
+  models: Record<string, "off" | "read" | "write">;
 }
 
 export const DEFAULT_SUBAGENTS: SubagentSettings = {
-  enabled: false,
+  enabled: true,
   maxRunning: 3,
   budgetTokens: 400_000,
   autoMerge: true,
+  onBudgetOut: "ask",
   models: {},
 };
-
-/** One model a chat's agent could start as a subagent (T-130), from `list_subagent_models`. */
-export interface SubagentModel {
-  key: string;
-  label: string;
-  provider: "claude" | "antigravity" | "codex" | "ollama" | "strata" | "freellm" | "anthropic" | "openai";
-  group: "Claude Code" | "Antigravity" | "Codex" | "Local" | "Paid API";
-  /** Where its cost comes from, such as "plan quota" or "paid per token". */
-  paysFrom: string;
-  paid: boolean;
-  defaultAccess: SubagentAccess;
-  /** Why it is listed but can't run as a subagent yet; null when it can. */
-  unavailable: string | null;
-  /** False for an installed local model that isn't loaded or running yet (T-141). */
-  running: boolean;
-}
-
-/** One provider group's list; `notes` say why a source in it has nothing to show. */
-export interface SubagentGroupList {
-  models: SubagentModel[];
-  notes: string[];
-}
-
-export const listSubagentModels = (group: SubagentModel["group"]) =>
-  invoke<SubagentGroupList>("list_subagent_models", { group });
 
 /** Kind of work a task is; rules can match on it. Mirrors `TaskKind` in orchestrator/routing.rs. */
 export type TaskKind = "feature" | "bugfix" | "docs" | "test" | "refactor" | "chore";

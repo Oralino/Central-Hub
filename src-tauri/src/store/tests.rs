@@ -12,6 +12,7 @@ fn sample_agent(id: &str) -> AgentSpec {
         effort: Some(Effort::High),
         harness: HarnessKind::HubToolLoop,
         count: 2,
+        use_in_chats: None,
     }
 }
 
@@ -29,6 +30,7 @@ fn sample_preset(id: &str, name: &str) -> RosterPreset {
                 effort: Some(Effort::Medium),
                 harness: HarnessKind::Native,
                 count: 1,
+                use_in_chats: None,
             },
             sample_agent("local-coder"),
         ],
@@ -137,6 +139,7 @@ fn roster_crud_and_round_trip_persistence() {
         effort: None,
         harness: HarnessKind::AgyCli,
         count: 1,
+        use_in_chats: None,
     });
     updated.agents.push(AgentSpec {
         id: "freellm-drafter".to_string(),
@@ -147,6 +150,7 @@ fn roster_crud_and_round_trip_persistence() {
         effort: Some(Effort::Medium),
         harness: HarnessKind::ClaudeCode,
         count: 2,
+        use_in_chats: None,
     });
     store.save_roster(updated.clone()).unwrap();
 

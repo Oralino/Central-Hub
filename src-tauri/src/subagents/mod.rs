@@ -1,11 +1,12 @@
 //! Subagents on any model (T-130). A chat's agent (Claude Code, Codex or Antigravity) gets the
 //! hub agents tools (`parent.rs`, armed from `chats::runs::cli_start`) and can start another
-//! model as a read-only subagent through them (`server.rs`). The hub runs each subagent with the
+//! model as a subagent through them (`server.rs`). The hub runs each subagent with the
 //! chat adapters it already has, in the chat's folder, in its own process tree; shows it in the
-//! parent chat's Subagents row (`ProviderEvent::Subagent` with `hub` set) and in its own tab
-//! (`subagent-event`, `get_subagent_log`); and applies the owner's Settings › Subagents: which
-//! models, how many at once, the token budget. Subagents never get the tools themselves, so
-//! they can't start subagents.
+//! parent chat's Team row (`ProviderEvent::Subagent` with `hub` set) and in its own tab
+//! (`subagent-event`, `get_subagent_log`); and applies the chat's team from the Roster
+//! (`team.rs`): which members, how many at once, the token budget. Near the budget's end members
+//! write a handoff and the owner chooses how to go on (`budget_choice`). Subagents never get the
+//! tools themselves, so they can't start subagents.
 
 pub mod catalog;
 mod context_guard;
@@ -14,6 +15,7 @@ pub(crate) mod own_agents;
 pub mod parent;
 pub mod quota;
 pub mod server;
+pub mod team;
 
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -31,7 +33,7 @@ use crate::providers::{
     Effort, HubSubagentInfo, PermissionMode, ProviderEvent, RunningTask, Subagent, Usage, now_ms,
 };
 use crate::rules::deliver::{Job, arm_subagent};
-use crate::store::model::{SubagentAccess, SubagentSettings};
+use crate::store::model::{BudgetOut, RosterPreset, SubagentSettings};
 use catalog::SubagentModel;
 
 /// Events kept per subagent for its tab; text deltas are merged, so this is plenty.
@@ -60,6 +62,14 @@ const MAX_HANDOFF_STEPS: usize = 20;
 const MAX_AUTO_CONTEXT_RESETS: u8 = 2;
 /// Which chat started which subagent, kept in `chats.json` (newest).
 const MAX_CHAT_LINKS: usize = 5000;
+/// Why a member was ended by the budget; what `finish_locked` keeps a handoff for the owner on.
+const BUDGET_REASON: &str = "The team's token budget for this chat is used up.";
+/// Sent into a member's running reply near the end of the budget (`wrap_up`). `split_handoff`
+/// reads the marker back, so finished work isn't mistaken for a handoff.
+const WRAP_UP_TEXT: &str = "The team's token budget for this chat is almost used up, so stop using \
+tools now. If your task is already finished, give your final answer. Otherwise reply with a \
+handoff: a first line that says only HANDOFF, then what is done, what is left, which files you \
+changed, and anything the next agent must know. Keep it under 300 words.";
 /// Maximum folders and merged branches per folder kept in `unchecked_merges`.
 const MAX_UNCHECKED_FOLDERS: usize = 64;
 const MAX_UNCHECKED_BRANCHES: usize = 20;
@@ -100,7 +110,55 @@ pub struct SubagentLog {
     pub seq: u64,
 }
 
+/// A conversation's team as the chat view shows it. Mirrors `ChatTeamStatus` in `src/chats/api.ts`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatTeamStatus {
+    /// The roster id it was started with, "none", or null when it follows the default team.
+    pub team: Option<String>,
+    pub used_tokens: u64,
+    pub limit_tokens: u64,
+    /// Work the budget cut short, waiting for the owner's `BudgetChoice`.
+    pub pending: Vec<team::Pending>,
+}
+
+/// How to go on once a chat's team budget ran out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum BudgetChoice {
+    /// More tokens for this chat, and the same members go on.
+    Add,
+    /// The chat's own model finishes.
+    Lead,
+    /// The members go on after the owner resets the chat with a handoff.
+    Fresh,
+    /// The owner carries on by themselves.
+    Dismiss,
+}
+
+/// Whether one team member can work now, for the Roster and the new-chat panel. Mirrors
+/// `MemberStatus` in `src/roster/api.ts`.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MemberStatus {
+    pub agent_id: String,
+    /// "ready", "notFound" (its tool doesn't list the model) or "unavailable".
+    pub state: &'static str,
+    /// Why it can't work.
+    pub reason: Option<String>,
+    pub in_chats: bool,
+    pub paid: bool,
+    /// Its plan's tightest window, 0 to 100; null for local and billed models.
+    pub quota_left: Option<f64>,
+    pub exhausted: bool,
+}
+
 type SettingsFn = Box<dyn Fn() -> SubagentSettings + Send + Sync>;
+/// The team a chat uses: its own by id, else the default one; `None` for "No team".
+type TeamFn = Box<dyn Fn(Option<&str>) -> Option<RosterPreset> + Send + Sync>;
+/// Puts a message into a member's running reply: (its CLI session, the text). False when its tool
+/// can't take one right now.
+type SteerFn = Arc<dyn Fn(&str, &str) -> bool + Send + Sync>;
 type CatalogFn = Box<dyn Fn() -> Vec<SubagentModel> + Send + Sync>;
 /// Reads current provider quota snapshots (cached; no extra CLI runs unless stale).
 type QuotaFn = Box<dyn Fn() -> Vec<crate::usage::model::ProviderQuota> + Send + Sync>;
@@ -144,6 +202,8 @@ pub struct Launched {
     pub hold: Option<Box<dyn Send>>,
     /// The rules it was given (T-133), listed in its tab.
     pub rules: Vec<crate::rules::RuleSource>,
+    /// Asks it to wrap up when the budget runs low; `None` when its tool can't be reached.
+    pub steer: Option<SteerFn>,
 }
 
 /// What `Inner::prepare` needs to ready a subagent's model.
@@ -173,6 +233,7 @@ struct Inner {
     /// Readies a local model before its launch; unset in most tests.
     prepare: std::sync::OnceLock<PrepareFn>,
     settings: SettingsFn,
+    team: TeamFn,
     catalog: CatalogFn,
     quotas: QuotaFn,
     launch: LaunchFn,
@@ -192,6 +253,8 @@ struct Inner {
     budget_save_lock: Mutex<u64>,
     /// The same for `chats.json`.
     links_save_lock: Mutex<u64>,
+    /// The same for `chat-teams.json`.
+    teams_save_lock: Mutex<u64>,
 }
 
 /// Why a merge into the chat's folder must wait (auto-merge retries on these).
@@ -259,6 +322,11 @@ struct State {
     chat_links: VecDeque<(String, String)>,
     /// Counts changes to `chat_links`, so an older save never replaces a newer one.
     links_gen: u64,
+    /// Each chat's team, added budget and waiting handoffs (`chat-teams.json`, T-144).
+    chat_teams: team::ChatTeams,
+    /// The team of a new chat's run, until its session has an id.
+    run_teams: HashMap<String, String>,
+    teams_gen: u64,
 }
 
 /// A writer's merge that nobody has tested in the chat's folder yet. It goes when a `qa`
@@ -283,6 +351,8 @@ struct Parent {
     /// Tokens spent during a brand-new chat's first reply before `bind_parent_chat` runs.
     unbound_tokens: u64,
     started: usize,
+    /// The team picked for this chat; `None` follows the default one.
+    team: Option<String>,
 }
 
 struct Sub {
@@ -290,6 +360,9 @@ struct Sub {
     parent_token: String,
     parent_run: String,
     model: SubagentModel,
+    /// Its roster row: the id, and how many of it may work at once.
+    member_id: String,
+    member_count: usize,
     cwd: PathBuf,
     /// Original user/parent task text (without role wrapper or handoff prefix).
     original_task: String,
@@ -308,10 +381,15 @@ struct Sub {
     /// Why it was stopped, when the hub or the agent stopped it.
     stop_reason: Option<String>,
     cancel: Option<Box<dyn Fn() + Send>>,
+    steer: Option<SteerFn>,
+    /// The chat's team tokens when it was asked to wrap up; `None` until then.
+    wrap_up: Option<u64>,
+    /// The handoff it wrote itself when asked to.
+    written_handoff: Option<String>,
     started_at: Instant,
     /// Steps its CLI refused (read-only mode), named when it ends without an answer.
     refused: usize,
-    /// A coder or writer: may edit files.
+    /// A writer: may edit files.
     write: bool,
     /// What it is started for: its tools and prompt (T-134).
     job: Job,
@@ -365,12 +443,28 @@ impl Subagents {
         let a6 = app.clone();
         let a7 = app.clone();
         let a8 = app.clone();
+        let a9 = app.clone();
         let subs = Self::with(
             data_dir.join("subagents"),
             Box::new(move || {
                 a1.state::<crate::store::StoreState>()
                     .get_settings()
                     .subagents
+            }),
+            Box::new(move |id| {
+                if id == Some(team::NO_TEAM) {
+                    return None;
+                }
+                let store = a9.state::<crate::store::StoreState>();
+                let default = store.get_settings().default_roster_id;
+                let mut teams = store.list_rosters();
+                // A deleted team falls back to the default one, and that to the first.
+                let at = [id, default.as_deref()]
+                    .into_iter()
+                    .flatten()
+                    .find_map(|id| teams.iter().position(|t| t.id == id))
+                    .unwrap_or(0);
+                (at < teams.len()).then(|| teams.swap_remove(at))
             }),
             Box::new(move || {
                 let chats = a2.state::<crate::chats::ChatsState>();
@@ -423,6 +517,7 @@ impl Subagents {
     fn with(
         dir: PathBuf,
         settings: SettingsFn,
+        team: TeamFn,
         catalog: CatalogFn,
         quotas: QuotaFn,
         launch: LaunchFn,
@@ -442,6 +537,7 @@ impl Subagents {
             st.budgets.insert(chat_id, tokens);
         }
         st.chat_links = load_chat_links(&dir);
+        st.chat_teams = team::load(&dir);
         Self {
             inner: Arc::new(Inner {
                 dir,
@@ -450,6 +546,7 @@ impl Subagents {
                 server: Mutex::new(None),
                 prepare: std::sync::OnceLock::new(),
                 settings,
+                team,
                 catalog,
                 quotas,
                 launch,
@@ -464,6 +561,7 @@ impl Subagents {
                 save_lock: Mutex::new(HashMap::new()),
                 budget_save_lock: Mutex::new(0),
                 links_save_lock: Mutex::new(0),
+                teams_save_lock: Mutex::new(0),
             }),
         }
     }
@@ -502,14 +600,14 @@ impl Subagents {
         Ok((url, path))
     }
 
-    /// Whether Settings › Subagents is on now.
+    /// Whether the Roster's "Use the team in chats" is on now.
     pub(super) fn enabled(&self) -> bool {
         (self.inner.settings)().enabled
     }
 
-    /// Arms a chat run as a parent when Settings › Subagents is on: registers a fresh token for
-    /// `run_id` and wires `cmd` and its parser (`parent::arm`). Off, or when the server can't
-    /// start, the run goes ahead without the tools. Called from `chats::runs::cli_start`.
+    /// Arms a chat run as a parent when chats use a team and `team` has a member for them:
+    /// registers a fresh token for `run_id` and wires `cmd` and its parser (`parent::arm`). Else,
+    /// or when the server can't start, the run goes ahead without the tools. Called from `chats::runs::cli_start`.
     #[allow(clippy::too_many_arguments)]
     pub fn arm_parent(
         &self,
@@ -518,10 +616,22 @@ impl Subagents {
         mode: PermissionMode,
         chat_id: Option<String>,
         budget_ids: Vec<String>,
+        team: Option<String>,
         cmd: &mut CliCommand,
         parser: LineParser,
     ) -> LineParser {
-        if !matches!(tool, Tool::ClaudeCode | Tool::Codex | Tool::Antigravity) || !self.enabled() {
+        // Remembered even when nothing is armed: "No team" is a choice too.
+        match (&team, chat_id.as_deref()) {
+            (Some(t), Some(chat)) => self.set_chat_team(chat, Some(t)),
+            (Some(t), None) => {
+                self.state().run_teams.insert(run_id.into(), t.clone());
+            }
+            _ => {}
+        }
+        if !matches!(tool, Tool::ClaudeCode | Tool::Codex | Tool::Antigravity)
+            || !self.enabled()
+            || (self.inner.team)(team.as_deref()).is_none_or(|t| team::chat_members(&t).is_empty())
+        {
             return parser;
         }
         let (url, config) = match self.endpoint() {
@@ -542,6 +652,7 @@ impl Subagents {
             mode,
             chat_id,
             budget_ids,
+            team,
         );
         // In "Ask every time", Claude Code asks the owner before each start (its own prompt).
         let ask_to_start = tool == Tool::ClaudeCode && mode == PermissionMode::Ask;
@@ -558,6 +669,7 @@ impl Subagents {
         mode: PermissionMode,
         chat_id: Option<String>,
         mut budget_ids: Vec<String>,
+        team: Option<String>,
     ) {
         if let Some(cid) = chat_id.as_ref().filter(|s| !s.is_empty())
             && !budget_ids.iter().any(|x| x == cid)
@@ -579,6 +691,7 @@ impl Subagents {
                 budget_ids,
                 unbound_tokens: 0,
                 started: 0,
+                team,
             },
         );
     }
@@ -589,6 +702,8 @@ impl Subagents {
         if session_id.is_empty() {
             return;
         }
+        let team = self.state().run_teams.remove(run_id);
+        self.set_chat_team(session_id, team.as_deref());
         let snapshot = {
             let mut st = self.state();
             let Some(token) = st.by_run.get(run_id).cloned() else {
@@ -613,6 +728,48 @@ impl Subagents {
         if let Some((gen_id, entries)) = snapshot {
             self.save_budgets_async(gen_id, entries);
         }
+    }
+
+    /// Remembers which team a chat uses; `None` leaves it as it was. Called when a run is armed,
+    /// or for a new session once it has its id, and by `chats::runs` for a new Plain chat.
+    pub fn set_chat_team(&self, chat_id: &str, team: Option<&str>) {
+        let Some(team) = team.filter(|_| !chat_id.is_empty()) else {
+            return;
+        };
+        self.edit_chat_team(&mut self.state(), chat_id, |t| {
+            t.team = Some(team.to_string());
+        });
+    }
+
+    /// The team picked for a conversation, by any of its sessions (the newest wins).
+    pub fn team_of_chat(&self, chat_ids: &[String]) -> Option<String> {
+        team::of(&self.state().chat_teams, chat_ids)
+            .filter_map(|t| t.team.clone())
+            .last()
+    }
+
+    /// Changes what is remembered about a chat's team and saves it off the lock, in order.
+    fn edit_chat_team(&self, st: &mut State, chat_id: &str, f: impl FnOnce(&mut team::ChatTeam)) {
+        let entry = team::entry(&mut st.chat_teams, chat_id);
+        let before = entry.clone();
+        f(entry);
+        if *entry == before {
+            return;
+        }
+        st.teams_gen += 1;
+        let (now, teams) = (st.teams_gen, st.chat_teams.clone());
+        let this = self.clone();
+        std::thread::spawn(move || {
+            let mut saved = this
+                .inner
+                .teams_save_lock
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if now > *saved {
+                team::save(&this.inner.dir, &teams);
+                *saved = now;
+            }
+        });
     }
 
     /// Notes that `chat_id` started the subagents of the reply `token`, and saves the list when
@@ -666,6 +823,7 @@ impl Subagents {
     pub fn parent_ended(&self, run_id: &str) {
         let ids: Vec<String> = {
             let mut st = self.state();
+            st.run_teams.remove(run_id);
             let Some(token) = st.by_run.remove(run_id) else {
                 return;
             };
@@ -714,10 +872,22 @@ impl Subagents {
         }
     }
 
-    /// Lists allowed models with live remaining plan quota, marking exhausted pools separately so
-    /// the parent model avoids summoning a provider with no quota left.
+    /// The team of the reply `token`.
+    fn team_for(&self, token: &str) -> Result<RosterPreset, String> {
+        let id = self
+            .state()
+            .parents
+            .get(token)
+            .map(|p| p.team.clone())
+            .ok_or("This chat's reply has ended.")?;
+        (self.inner.team)(id.as_deref()).ok_or_else(|| "This chat has no team.".into())
+    }
+
+    /// Lists the team's members with their live remaining plan quota, marking the ones that can't
+    /// work now separately so the parent avoids them.
     fn list_for_agent(&self, token: &str) -> Result<String, String> {
         let settings = enabled_settings(&self.inner.settings)?;
+        let team = self.team_for(token)?;
         let folder = self
             .state()
             .parents
@@ -725,22 +895,31 @@ impl Subagents {
             .map(|p| p.cwd.clone())
             .ok_or("This chat's reply has ended.")?;
         let unchecked_branches = self.unchecked_branches(&folder);
-        let (used, cooldowns) = {
+        let (used, limit, cooldowns) = {
             let st = self.state();
             let p = st
                 .parents
                 .get(token)
                 .ok_or("This chat's reply has ended.")?;
-            (parent_tokens(&st, p), st.cooldowns.clone())
+            (
+                parent_tokens(&st, p),
+                chat_limit(&st, p, &settings),
+                st.cooldowns.clone(),
+            )
         };
         let quotas = (self.inner.quotas)();
+        let models = (self.inner.catalog)();
         let mut available = Vec::new();
-        let mut exhausted = Vec::new();
-        for m in (self.inner.catalog)() {
-            let access = match catalog::access_for(&settings, &m) {
-                SubagentAccess::Off => continue,
-                SubagentAccess::Read => "read only",
-                SubagentAccess::Write => "read and write",
+        let mut away = Vec::new();
+        for a in team::chat_members(&team) {
+            let role = team::role_of(a);
+            let who = format!("- {} : {}, {role}", a.id, a.role);
+            let m = match team::find_model(a, &models) {
+                Ok(m) => m,
+                Err(e) => {
+                    away.push(format!("{who} · {}", e.reason()));
+                    continue;
+                }
             };
             let cd = quota::pool_for_model(&m.key).and_then(|(k, _)| cooldowns.get(k).copied());
             let q = quota::model_quota(&m.key, &quotas, cd);
@@ -750,44 +929,53 @@ impl Subagents {
                 (false, "strata") => " · not loaded: starting it may wait for the owner",
                 (false, _) => " · not running: Central starts it",
             };
+            let can = if role == "writer" {
+                "edits files"
+            } else {
+                "read only"
+            };
+            let count = match a.count {
+                0 | 1 => String::new(),
+                n => format!(" · up to {n} at once"),
+            };
             let line = format!(
-                "- {} : {} ({}, {}) · {access}{tag}{idle}",
-                m.key, m.label, m.group, m.pays_from
+                "{who} on {} ({}, {}) · {can}{count}{tag}{idle}",
+                m.label, m.group, m.pays_from
             );
             if q.as_ref().is_some_and(|x| x.exhausted) {
-                exhausted.push(line);
+                away.push(line);
             } else {
                 available.push(line);
             }
         }
-        if available.is_empty() && exhausted.is_empty() {
-            return Ok("The owner hasn't allowed any model as a subagent.".into());
-        }
         let mut sections = Vec::new();
         if available.is_empty() {
-            sections.push("No allowed subagent models currently have quota left.".into());
+            sections.push(format!(
+                "No member of the team \"{}\" can work right now. Do the work yourself.",
+                team.name
+            ));
         } else {
             sections.push(format!(
-                "Models you may start with hub_start_subagent (pass the key as `model`):\n{}",
+                "Members of the team \"{}\" you may start with hub_start_subagent (pass the id before the colon as `member`):\n{}",
+                team.name,
                 available.join("\n")
             ));
         }
-        if !exhausted.is_empty() {
+        if !away.is_empty() {
             sections.push(format!(
-                "Currently out of quota (do NOT start these):\n{}",
-                exhausted.join("\n")
+                "Can't work right now (do NOT start these):\n{}",
+                away.join("\n")
             ));
         }
-        let left = settings.budget_tokens.saturating_sub(used);
-        let budget_note = if left == 0 {
+        let wrap_at = team::wrap_up_at(limit);
+        let budget_note = if used >= wrap_at {
             format!(
-                "0 of {} tokens left for this chat (budget used up — ask the owner to click 'Reset with handoff' in the Context card for a fresh context and budget, or raise the budget in Settings › Subagents).",
-                settings.budget_tokens
+                "the budget of {limit} tokens for this chat is used up, so no member can start."
             )
         } else {
             format!(
-                "{left} of {} tokens left for this chat.",
-                settings.budget_tokens
+                "{} of {limit} tokens left for this chat (at 90% used, members stop and hand back what they have).",
+                limit - used
             )
         };
         let merge_note = if settings.auto_merge {
@@ -796,19 +984,19 @@ impl Subagents {
             "the owner merges finished writers into this chat's folder."
         };
         sections.push(format!(
-            "Limits for this chat: {} subagents run at once (more wait their turn); {budget_note} \
-             Roles reviewer and qa are read only; coder and writer may edit files and need a model \
-             with read and write. In git repos every writer works in its own isolated worktree and \
+            "Limits for this chat: {} members work at once (more wait their turn); {budget_note} \
+             Reviewers and QA are read only; writers may edit files. In git repos every writer \
+             works in its own isolated worktree and \
              branch; {merge_note} A writer's own test result only proves its isolated checkout — \
-             after writers merge, run a fresh check or qa subagent in this chat's folder. If a \
-             subagent fails or runs out of quota, pass its id as `continue_from` to hand off its \
-             progress and reuse its worktree on another model. Subagents can't start subagents.",
+             after writers merge, run a fresh check or a QA member in this chat's folder. If a \
+             member fails or runs out of quota, pass its subagent id as `continue_from` to hand off its \
+             progress and reuse its worktree with another member. Members can't start others.",
             settings.max_running,
         ));
         if !unchecked_branches.is_empty() {
             sections.push(format!(
                 "Combined folder needs a fresh check: merged writer branch(es) ({}) have not been \
-                 re-tested together in this chat's folder yet. Run tests or a qa subagent in this \
+                 re-tested together in this chat's folder yet. Run tests or a QA member in this \
                  chat's folder before trusting the combined result.",
                 unchecked_branches.join(", ")
             ));
@@ -833,24 +1021,24 @@ impl Subagents {
             .collect()
     }
 
-    /// Formats allowed non-exhausted models (optionally excluding one pool and/or requiring write
-    /// access) for quota-failure errors and fallback hints.
+    /// Names the team's members with quota left (optionally leaving out one pool and requiring
+    /// write access), for quota-failure errors and fallback hints.
     fn available_alternatives(
         &self,
-        settings: &SubagentSettings,
+        team: &RosterPreset,
         exclude_pool: Option<&str>,
         need_write: bool,
     ) -> Vec<String> {
         let cooldowns = self.state().cooldowns.clone();
         let quotas = (self.inner.quotas)();
-        (self.inner.catalog)()
+        let models = (self.inner.catalog)();
+        team::chat_members(team)
             .into_iter()
-            .filter_map(|m| {
-                let access = catalog::access_for(settings, &m);
-                if access == SubagentAccess::Off || (need_write && access != SubagentAccess::Write)
-                {
+            .filter_map(|a| {
+                if need_write && team::role_of(a) != "writer" {
                     return None;
                 }
+                let m = team::find_model(a, &models).ok()?;
                 let pool = quota::pool_for_model(&m.key);
                 if exclude_pool.is_some() && pool.map(|(k, _)| k) == exclude_pool {
                     return None;
@@ -861,25 +1049,28 @@ impl Subagents {
                     return None;
                 }
                 let tag = quota::format_quota_tag(q.as_ref());
-                Some(format!("{}{tag}", m.key))
+                Some(format!("{} ({}{tag})", a.id, m.label))
             })
             .collect()
     }
 
     fn start(&self, token: &str, args: &Value) -> Result<String, String> {
         let settings = enabled_settings(&self.inner.settings)?;
-        let key = arg_str(args, "model")?;
-        let role = arg_str(args, "role")?;
+        let team = self.team_for(token)?;
+        let wanted = arg_str(args, "member")?;
         let task = arg_str(args, "task")?.trim();
         let continue_from = args["continue_from"]
             .as_str()
             .map(str::trim)
             .filter(|s| !s.is_empty());
-        if !matches!(role, "reviewer" | "qa" | "coder" | "writer") {
-            return Err("`role` must be reviewer, qa, coder or writer.".into());
-        }
-        let write = matches!(role, "coder" | "writer");
-        let effort = effort_for(role, &args["effort"])?;
+        let member = team::find_member(&team, wanted).ok_or_else(|| {
+            format!(
+                "The team has no member `{wanted}` for chats. Call hub_list_models for the ids."
+            )
+        })?;
+        let role = team::role_of(member);
+        let write = role == "writer";
+        let effort = member.effort.or_else(|| default_effort(role));
         if task.is_empty() {
             return Err("`task` is empty: give the subagent its whole brief.".into());
         }
@@ -901,28 +1092,13 @@ impl Subagents {
             .chars()
             .take(MAX_TITLE_CHARS)
             .collect();
-        let model = (self.inner.catalog)()
-            .into_iter()
-            .find(|m| m.key == key)
-            .ok_or_else(|| format!("No model `{key}`. Call hub_list_models for the keys."))?;
-        let access = catalog::access_for(&settings, &model);
-        if access == SubagentAccess::Off {
-            return Err(format!(
-                "The owner hasn't allowed {} as a subagent. Call hub_list_models for the models you may use.",
-                model.label
-            ));
-        }
+        let model = team::find_model(member, &(self.inner.catalog)())
+            .map_err(|e| format!("{} can't work right now: {}", member.role, e.reason()))?;
         let follow_up = match continue_from {
             Some(prev) => self.follow_up(token, prev, &model, write)?,
             None => None,
         };
         if write {
-            if access != SubagentAccess::Write {
-                return Err(format!(
-                    "The owner allows {} for review only. Start it as reviewer or qa, or pick a model with read and write.",
-                    model.label
-                ));
-            }
             let st = self.state();
             let p = st
                 .parents
@@ -947,12 +1123,12 @@ impl Subagents {
             if let Some(q) = quota::model_quota(&model.key, &quotas, cd)
                 && q.exhausted
             {
-                let alts = self.available_alternatives(&settings, Some(pool_key), write);
+                let alts = self.available_alternatives(&team, Some(pool_key), write);
                 let alt_hint = if alts.is_empty() {
-                    "No other allowed models have quota right now; finish the task yourself or wait for quota to reset.".into()
+                    "No other member has quota right now; finish the task yourself or wait for quota to reset.".into()
                 } else {
                     format!(
-                        "Pick another model with quota left: {} (or finish the task yourself).",
+                        "Pick another member with quota left: {} (or finish the task yourself).",
                         alts.join(", ")
                     )
                 };
@@ -1012,10 +1188,11 @@ impl Subagents {
                 .parents
                 .get(token)
                 .ok_or("This chat's reply has ended.")?;
-            if parent_tokens(&st, p) >= settings.budget_tokens {
-                return Err(
-                    "This chat's subagent token budget is used up. Ask the owner to click 'Reset with handoff' in the Context card for a fresh context and budget, or raise the budget in Settings › Subagents.".into(),
-                );
+            if low_budget(&st, p, &settings) {
+                return Err(format!(
+                    "{BUDGET_REASON} {}",
+                    after_budget(settings.on_budget_out)
+                ));
             }
             if p.started >= MAX_SUBS_PER_PARENT {
                 return Err(format!(
@@ -1098,17 +1275,14 @@ impl Subagents {
                     ));
                 }
             }
-            let over_budget = st
-                .parents
-                .get(token)
-                .map(|p| parent_tokens(&st, p) >= settings.budget_tokens);
+            let over_budget = st.parents.get(token).map(|p| low_budget(&st, p, &settings));
             let Some(over_budget) = over_budget else {
                 drop(st);
                 return fail("This chat's reply has ended.".into());
             };
             if over_budget {
                 drop(st);
-                return fail("This chat's subagent token budget is used up.".into());
+                return fail(BUDGET_REASON.into());
             }
             let Some(parent) = st.parents.get_mut(token) else {
                 drop(st);
@@ -1124,7 +1298,7 @@ impl Subagents {
             let (parent_run, chat_folder) = (parent.run_id.clone(), parent.cwd.clone());
             // Claim ownership on `prev` when adopting its worktree (or when it has no live
             // worktree to protect). A read-only `continue_from` on a failed writer leaves that
-            // writer's worktree free for a later coder/writer to adopt.
+            // writer's worktree free for a later writer to adopt.
             if let Some(prev_id) = continue_from
                 && let Some(prev) = st.subs.get_mut(prev_id)
             {
@@ -1158,6 +1332,7 @@ impl Subagents {
                 activity: String::new(),
                 background: false,
                 hub: Some(Box::new(HubSubagentInfo {
+                    member: member.role.trim().to_string(),
                     model_key: model.key.clone(),
                     model: model.label.clone(),
                     provider: model.provider.clone(),
@@ -1212,6 +1387,8 @@ impl Subagents {
                     parent_token: token.to_string(),
                     parent_run,
                     model: model.clone(),
+                    member_id: member.id.clone(),
+                    member_count: usize::from(member.count.max(1)),
                     cwd,
                     original_task,
                     prompt,
@@ -1233,6 +1410,9 @@ impl Subagents {
                     error: None,
                     stop_reason: None,
                     cancel: None,
+                    steer: None,
+                    wrap_up: None,
+                    written_handoff: None,
                     started_at: Instant::now(),
                     refused: 0,
                     write,
@@ -1271,7 +1451,9 @@ impl Subagents {
             let why = if gpu && running < usize::from(settings.max_running) {
                 "another local model is using this PC's GPU".to_string()
             } else {
-                format!("{running} of this chat's subagents are running, the most allowed at once")
+                format!(
+                    "{running} of this chat's members are working, or all of this one's copies are"
+                )
             };
             let ahead = match queued_behind {
                 0 => String::new(),
@@ -1310,7 +1492,8 @@ impl Subagents {
             (None, false, None, _) => String::new(),
         };
         Ok(format!(
-            "Started subagent {id} on {} as {role}{place_note}.{waits} Call hub_wait_subagent with id \"{id}\" to get its answer.",
+            "Started {} as subagent {id} on {} ({role}){place_note}.{waits} Call hub_wait_subagent with id \"{id}\" to get its answer.",
+            member.role.trim(),
             model.label,
         ))
     }
@@ -1333,12 +1516,12 @@ impl Subagents {
         }
         if write || prev.write {
             return Err(format!(
-                "Subagent `{prev_id}` already finished, and only reviewer and qa subagents take follow-ups. Start a new one without continue_from."
+                "Subagent `{prev_id}` already finished, and only reviewers and QA take follow-ups. Start a new one without continue_from."
             ));
         }
         if prev.model.key != model.key {
             return Err(format!(
-                "Subagent `{prev_id}` finished on `{}`, and a follow-up stays on its model. Pass that as `model`, or start a new subagent without continue_from.",
+                "Subagent `{prev_id}` finished on `{}`, and a follow-up stays on its model. Start the same member, or a new one without continue_from.",
                 prev.model.key
             ));
         }
@@ -1394,16 +1577,19 @@ impl Subagents {
                 let model_key = s.model.key.clone();
                 let write = s.write;
                 if !quota_failed {
-                    return Ok(outcome(s, &[]));
+                    return Ok(outcome(s, &[], (self.inner.settings)().on_budget_out));
                 }
                 // Release the state lock before reading quotas for fallback suggestions.
                 drop(st);
-                let settings = (self.inner.settings)();
+                let on_out = (self.inner.settings)().on_budget_out;
                 let pool = quota::pool_for_model(&model_key).map(|(k, _)| k);
-                let alts = self.available_alternatives(&settings, pool, write);
+                let alts = match self.team_for(token) {
+                    Ok(team) => self.available_alternatives(&team, pool, write),
+                    Err(_) => Vec::new(),
+                };
                 let st = self.state();
                 let s = st.subs.get(id).ok_or("That subagent is gone.")?;
-                return Ok(outcome(s, &alts));
+                return Ok(outcome(s, &alts, on_out));
             }
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
@@ -1500,9 +1686,11 @@ impl Subagents {
             let mut i = 0;
             while i < st.queue.len() {
                 let id = st.queue[i].clone();
-                let (parent, gpu, is_qa, chat_folder) = match st.subs.get(&id) {
+                let (parent, member, copies, gpu, is_qa, chat_folder) = match st.subs.get(&id) {
                     Some(s) => (
                         s.parent_token.clone(),
+                        s.member_id.clone(),
+                        s.member_count,
                         s.gpu,
                         s.info.hub.as_deref().is_some_and(|h| h.role == "qa"),
                         s.chat_folder.clone(),
@@ -1529,6 +1717,7 @@ impl Subagents {
                     })
                 };
                 let busy = live(&|s| s.parent_token == parent) >= max
+                    || live(&|s| s.parent_token == parent && s.member_id == member) >= copies
                     || (gpu && live(&|s| s.gpu) > 0)
                     || qa_waiting_for_merge;
                 if busy {
@@ -1692,6 +1881,7 @@ impl Subagents {
         {
             let mut st = self.state();
             if let Some(s) = st.subs.get_mut(id) {
+                s.steer = initial.steer;
                 if s.stop_reason.is_some() {
                     cancel();
                 }
@@ -1768,7 +1958,8 @@ impl Subagents {
                             return None;
                         }
                         let parent = st.parents.get(&s.parent_token)?;
-                        if parent_tokens(&st, parent) >= (this.inner.settings)().budget_tokens {
+                        if s.wrap_up.is_some() || low_budget(&st, parent, &(this.inner.settings)())
+                        {
                             return None;
                         }
                         Some((
@@ -1847,6 +2038,7 @@ impl Subagents {
                         {
                             let mut st = this.state();
                             if let Some(s) = st.subs.get_mut(&id) {
+                                s.steer = next.steer;
                                 if s.stop_reason.is_some() {
                                     next_cancel();
                                 }
@@ -1871,7 +2063,7 @@ impl Subagents {
 
     fn on_event(&self, id: &str, event: ProviderEvent, used: Usage) {
         let tokens = used.total();
-        let mut over_budget = None;
+        let mut low = None;
         let mut budget_entries = None;
         {
             let mut st = self.state();
@@ -1925,8 +2117,17 @@ impl Subagents {
                     };
                     // Its suggested next message is for a chat box, not for the parent (T-101).
                     let r = crate::chats::next_prompt::strip_reply(&r).to_string();
-                    // An empty reply is no answer: the subagent ends as failed, saying so.
-                    if !r.trim().is_empty() {
+                    // It had finished when the request to wrap up reached it: what it says to
+                    // that isn't its answer.
+                    let late = s.wrap_up.is_some() && s.answer.is_some();
+                    if late {
+                        // Kept as it is.
+                    } else if let Some(h) = split_handoff(&r).filter(|_| s.wrap_up.is_some()) {
+                        // Asked to wrap up with work left, it wrote a handoff, not an answer.
+                        s.written_handoff = Some(h);
+                        s.stop_reason.get_or_insert_with(|| BUDGET_REASON.into());
+                    } else if !r.trim().is_empty() {
+                        // An empty reply is no answer: the subagent ends as failed, saying so.
                         s.answer = Some(r);
                     }
                 }
@@ -1960,8 +2161,13 @@ impl Subagents {
                 && let Some((total, snap)) = add_parent_tokens(&mut st, &token, tokens)
             {
                 budget_entries = snap;
-                if total >= (self.inner.settings)().budget_tokens {
-                    over_budget = Some(token);
+                let settings = (self.inner.settings)();
+                let limit = st
+                    .parents
+                    .get(&token)
+                    .map_or(u64::MAX, |p| chat_limit(&st, p, &settings));
+                if total >= team::wrap_up_at(limit) {
+                    low = Some((token, total, limit));
                 }
             }
             if row_changed {
@@ -1971,18 +2177,141 @@ impl Subagents {
         if let Some((gen_id, entries)) = budget_entries {
             self.save_budgets_async(gen_id, entries);
         }
-        if let Some(token) = over_budget {
-            let ids: Vec<String> = self
-                .state()
-                .subs
-                .iter()
-                .filter(|(_, s)| s.parent_token == token && !s.ended)
-                .map(|(id, _)| id.clone())
-                .collect();
-            for id in ids {
-                self.stop(&id, "This chat's subagent token budget is used up.");
+        if let Some((token, total, limit)) = low {
+            self.wrap_up(&token, total, limit);
+        }
+    }
+
+    /// The budget is nearly used up (`team::wrap_up_at`): members still waiting for a turn end
+    /// here, and each working one is asked once for its answer or a handoff. That holds even when
+    /// one report jumps past the limit (Antigravity counts a whole reply at its end), so a member
+    /// is stopped only once it has been asked, the limit is reached and the team has used
+    /// `team::handoff_room` since; then Central's own handoff has to do. One that can't be asked stops at
+    /// the limit. Called by `on_event` with the team's tokens so far, off the lock.
+    fn wrap_up(&self, token: &str, total: u64, limit: u64) {
+        let mut stop = Vec::new();
+        let mut ask = Vec::new();
+        for (id, s) in &mut self.state().subs {
+            if s.parent_token != token || s.ended || s.answer.is_some() || s.stop_reason.is_some() {
+                continue;
+            }
+            match (s.wrap_up, &s.steer, &s.session) {
+                _ if !s.launched => stop.push(id.clone()),
+                (Some(at), ..) if total >= limit.max(at + team::handoff_room(limit)) => {
+                    stop.push(id.clone());
+                }
+                (Some(_), ..) => {}
+                (None, Some(steer), Some(session)) => {
+                    // Set before the message goes out, so its answer is never read as a plain one.
+                    s.wrap_up = Some(total);
+                    ask.push((id.clone(), session.clone(), steer.clone()));
+                }
+                _ if total >= limit => stop.push(id.clone()),
+                _ => {}
             }
         }
+        for (id, session, steer) in ask {
+            if steer(&session, WRAP_UP_TEXT) {
+                self.note_activity(&id, "Writing a handoff");
+                continue;
+            }
+            if let Some(s) = self.state().subs.get_mut(&id) {
+                s.wrap_up = None;
+            }
+            if total >= limit {
+                stop.push(id);
+            }
+        }
+        for id in stop {
+            self.stop(&id, BUDGET_REASON);
+        }
+    }
+
+    /// What the chat view shows about a conversation's team: `all` its sessions, `budget` those
+    /// since the last reset. Called by `get_chat_team`.
+    fn chat_team_status(&self, all: &[String], budget: &[String]) -> ChatTeamStatus {
+        let team = self.team_of_chat(all);
+        let st = self.state();
+        ChatTeamStatus {
+            team,
+            used_tokens: budget
+                .iter()
+                .map(|id| st.budgets.get(id).copied().unwrap_or(0))
+                .sum(),
+            limit_tokens: (self.inner.settings)()
+                .budget_tokens
+                .saturating_add(extra_tokens(&st, budget)),
+            pending: team::of(&st.chat_teams, all)
+                .flat_map(|t| t.pending.clone())
+                .collect(),
+        }
+    }
+
+    /// The owner's choice once the budget ran out. Returns the message to send in the chat, or
+    /// after its reset for `Fresh`; the waiting handoffs are settled either way.
+    fn budget_choice(&self, all: &[String], choice: BudgetChoice) -> Result<String, String> {
+        let mut st = self.state();
+        let pending: Vec<team::Pending> = team::of(&st.chat_teams, all)
+            .flat_map(|t| t.pending.clone())
+            .collect();
+        if pending.is_empty() {
+            return Err("The team has nothing waiting in this chat any more.".into());
+        }
+        // The newest session that left work is the one the chat goes on in.
+        let current = st
+            .chat_teams
+            .iter()
+            .rev()
+            .find(|(id, t)| all.contains(id) && !t.pending.is_empty())
+            .map(|(id, _)| id.clone());
+        if let (BudgetChoice::Add, Some(chat)) = (choice, current) {
+            self.edit_chat_team(&mut st, &chat, |t| {
+                t.extra = t.extra.saturating_add(team::EXTRA_TOKENS);
+            });
+        }
+        for id in all {
+            if st.chat_teams.iter().any(|(c, _)| c == id) {
+                self.edit_chat_team(&mut st, id, |t| t.pending.clear());
+            }
+        }
+        // `continue_from` keeps the member's branch; it needs the subagent still in memory.
+        let live = |id: &str| st.subs.contains_key(id);
+        let handoffs = |with_text: bool| {
+            pending
+                .iter()
+                .map(|p| match (p.started, live(&p.id)) {
+                    (false, _) => format!("- {} (`{}`) never started.", p.member, p.member_id),
+                    (true, true) if !with_text => format!(
+                        "- {}: start `{}` with continue_from \"{}\".",
+                        p.member, p.member_id, p.id
+                    ),
+                    (true, true) => format!(
+                        "- {} (`{}`, continue_from \"{}\"):\n{}",
+                        p.member, p.member_id, p.id, p.handoff
+                    ),
+                    (true, false) => {
+                        format!("- {} (`{}`):\n{}", p.member, p.member_id, p.handoff)
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        Ok(match choice {
+            BudgetChoice::Dismiss => String::new(),
+            BudgetChoice::Add => format!(
+                "I added {}k tokens to the team's budget for this chat. Carry on with the team where it stopped:\n{}",
+                team::EXTRA_TOKENS / 1000,
+                handoffs(false)
+            ),
+            BudgetChoice::Lead => format!(
+                "Finish the rest yourself, without the team. What it left:\n{}",
+                handoffs(true)
+            ),
+            BudgetChoice::Fresh => format!(
+                "The team has a new budget. Carry on with it from these handoffs:\n{}",
+                handoffs(true)
+            ),
+        })
     }
 
     /// Writes `budgets.json` off the state lock, ordered by `gen_id` so out-of-order threads
@@ -2006,7 +2335,7 @@ impl Subagents {
     /// Marks a subagent ended (once): its final status, pool cooldowns, handoff & worktree note,
     /// the row, its saved log, and wakes waiters.
     fn finish_locked(&self, st: &mut State, id: &str, inspection: Option<WorktreeInspection>) {
-        let (ok, pool_to_clear, pool_to_cool, qa_cleared) = {
+        let (left_by_budget, pool_to_clear, pool_to_cool, qa_cleared) = {
             let Some(s) = st.subs.get_mut(id) else { return };
             if s.ended {
                 return;
@@ -2075,6 +2404,23 @@ impl Subagents {
                 }
                 s.handoff = Some(build_handoff_from_sub(s));
             }
+            let left_by_budget =
+                (!ok && s.stop_reason.as_deref() == Some(BUDGET_REASON)).then(|| {
+                    let pending = team::Pending {
+                        id: id.to_string(),
+                        member: s
+                            .info
+                            .hub
+                            .as_deref()
+                            .map(|h| h.member.clone())
+                            .unwrap_or_default(),
+                        member_id: s.member_id.clone(),
+                        handoff: s.handoff.clone().unwrap_or_default(),
+                        started: s.launched,
+                    };
+                    (s.parent_token.clone(), pending)
+                });
+            s.steer = None;
             s.info.status = if ok {
                 "done"
             } else if s.stop_reason.is_some() {
@@ -2086,7 +2432,7 @@ impl Subagents {
             // Its text is in the answer/handoff and the log now; the prompt is no longer needed.
             s.text = String::new();
             s.prompt = String::new();
-            (ok, pool_to_clear, pool_to_cool, qa_cleared)
+            (left_by_budget, pool_to_clear, pool_to_cool, qa_cleared)
         };
         if let Some(pool) = pool_to_clear {
             st.cooldowns.remove(pool);
@@ -2103,7 +2449,18 @@ impl Subagents {
                 st.unchecked_merges.remove(&folder);
             }
         }
-        let _ = ok;
+        // Kept for the owner's choice, unless the chat's model finishes the work by itself.
+        if let Some((token, pending)) = left_by_budget
+            && (self.inner.settings)().on_budget_out == BudgetOut::Ask
+        {
+            let chat = parent_chat_id(st, &token).or_else(|| {
+                let link = st.chat_links.iter().find(|(sub, _)| sub == id);
+                link.map(|(_, chat)| chat.clone())
+            });
+            if let Some(chat) = chat {
+                self.edit_chat_team(st, &chat, |t| t.pending.push(pending));
+            }
+        }
         // A follow-up that never reached the session leaves it free for another one.
         let unused = st
             .subs
@@ -2144,7 +2501,7 @@ impl Subagents {
         });
     }
 
-    /// Sends the subagent's row to its parent chat (the Subagents row and the card), and to its
+    /// Sends the subagent's row to its parent chat (the Team row and the card), and to its
     /// own stream as a numbered event, so its tab follows its status even when the chat it was
     /// opened from has since changed key (a new chat getting its id).
     fn upsert(&self, st: &mut State, id: &str) {
@@ -2202,7 +2559,7 @@ impl Subagents {
         subagent_from_json(&row.subagent)
     }
 
-    /// With Settings › Subagents' auto-merge on, merges each finished worktree writer once its
+    /// With "Merge finished work automatically" on, merges each finished worktree writer once its
     /// chat's folder is free (called when a subagent ends and after a manual merge). One pass runs
     /// at a time and merges one by one; each writer is tried once, and one that doesn't apply keeps
     /// its "Merge into chat" button and says why on its card.
@@ -2488,6 +2845,52 @@ fn save_chat_links(dir: &Path, links: &VecDeque<(String, String)>) {
     }
 }
 
+/// Tokens the owner added to a chat's budget, by its sessions since the last reset.
+fn extra_tokens(st: &State, budget_ids: &[String]) -> u64 {
+    team::of(&st.chat_teams, budget_ids).map(|t| t.extra).sum()
+}
+
+/// All the tokens the team may use in the chat owning `p`.
+fn chat_limit(st: &State, p: &Parent, settings: &SubagentSettings) -> u64 {
+    settings
+        .budget_tokens
+        .saturating_add(extra_tokens(st, &p.budget_ids))
+}
+
+/// Whether only the share kept for handoffs is left, so nothing new may start.
+fn low_budget(st: &State, p: &Parent, settings: &SubagentSettings) -> bool {
+    parent_tokens(st, p) >= team::wrap_up_at(chat_limit(st, p, settings))
+}
+
+/// What the chat's model does about work the budget cut short.
+fn after_budget(on_out: BudgetOut) -> &'static str {
+    match on_out {
+        BudgetOut::Ask => {
+            "Don't do the remaining work yourself and don't start other members: end your reply with a short summary of what is done and what is left. Central shows the user the handoffs and asks how to go on."
+        }
+        BudgetOut::Lead => {
+            "The user chose that you finish the remaining work yourself, from the handoffs; no other member can start."
+        }
+    }
+}
+
+/// The handoff in a wrapping-up member's reply: what follows the line that says only HANDOFF. The
+/// reply can hold text from before it was asked (Antigravity returns all of it).
+fn split_handoff(reply: &str) -> Option<String> {
+    let mut rest = reply;
+    let mut found = None;
+    while let Some((line, after)) = rest.split_once('\n') {
+        if line
+            .trim_matches(|c: char| !c.is_alphanumeric())
+            .eq_ignore_ascii_case("handoff")
+        {
+            found = Some(after.trim().to_string());
+        }
+        rest = after;
+    }
+    found.filter(|h| !h.is_empty())
+}
+
 type BudgetSnapshot = Vec<(String, u64)>;
 
 /// Total subagent tokens used so far by the chat owning `p` (across replies and model switches
@@ -2597,6 +3000,10 @@ fn build_handoff_from_sub(s: &Sub) -> String {
             ));
         }
     }
+    if let Some(written) = &s.written_handoff {
+        parts.push(format!("## Its own handoff\n{written}"));
+        return parts.join("\n\n");
+    }
     if !s.steps.is_empty() {
         let list: Vec<String> = s.steps.iter().map(|st| format!("- {st}")).collect();
         parts.push(format!("## Completed steps\n{}", list.join("\n")));
@@ -2626,7 +3033,7 @@ fn used_line(s: &Sub) -> String {
 }
 
 /// What the parent gets back once a subagent has ended.
-fn outcome(s: &Sub, alternatives: &[String]) -> String {
+fn outcome(s: &Sub, alternatives: &[String], on_out: BudgetOut) -> String {
     let name = &s.model.label;
     if s.info.status == "done" {
         let answer = s.answer.as_deref().unwrap_or_default();
@@ -2673,22 +3080,18 @@ fn outcome(s: &Sub, alternatives: &[String]) -> String {
         if s.quota_failed {
             if alternatives.is_empty() {
                 out.push_str(
-                    "\n\nQuota/rate limit reached on this provider pool. No other allowed models have quota left right now — finish the remaining work yourself or ask the owner to wait/enable another model.",
+                    "\n\nQuota/rate limit reached on this provider pool. No other member has quota left right now — finish the remaining work yourself or tell the user.",
                 );
             } else {
                 out.push_str(&format!(
-                    "\n\nQuota/rate limit reached on this provider pool (do not retry it right now). Models with quota left: {}. Pick one of those to continue, or finish the remaining work yourself if little is left.",
+                    "\n\nQuota/rate limit reached on this provider pool (do not retry it right now). Members with quota left: {}. Pick one of those to continue, or finish the remaining work yourself if little is left.",
                     alternatives.join(", ")
                 ));
             }
         }
-        if s.stop_reason
-            .as_deref()
-            .is_some_and(|r| r.contains("budget is used up"))
-        {
-            out.push_str(
-                "\n\nThis chat's subagent token budget is used up. Tell the owner to click 'Reset with handoff' in the Context card (which starts a fresh chat context and resets the subagent token budget) or raise 'Token budget per chat' in Settings › Subagents, and include the handoff below so work can continue seamlessly.",
-            );
+        if s.stop_reason.as_deref() == Some(BUDGET_REASON) {
+            out.push_str("\n\n");
+            out.push_str(after_budget(on_out));
         }
         if s.worktree_start.is_some() {
             if s.worktree_cleaned {
@@ -2724,7 +3127,7 @@ fn outcome(s: &Sub, alternatives: &[String]) -> String {
 fn brief(role: &str, task: &str) -> String {
     // The task comes first: the CLIs title a session by its first line, and these sessions show
     // in the sidebar (owner, 2026-12-20), so the title says what the subagent was asked.
-    let rules = if matches!(role, "coder" | "writer") {
+    let rules = if role == "writer" {
         "You may edit, create and delete files in this folder to do the task above, but don't commit, "
             .to_string()
             + "push, switch branches or touch git otherwise, and don't run destructive commands. Other "
@@ -2771,21 +3174,13 @@ fn diff_for(model: &SubagentModel, d: &diff::DiffText) -> String {
     }
 }
 
-/// How hard a subagent thinks (T-135): what the agent asked for, else high for a review, where
-/// less misses real problems, and low for running checks. A writer keeps its tool's default.
-fn effort_for(role: &str, asked: &Value) -> Result<Option<Effort>, String> {
-    match asked {
-        Value::Null => Ok(match role {
-            "reviewer" => Some(Effort::High),
-            "qa" => Some(Effort::Low),
-            _ => None,
-        }),
-        v => match v.as_str() {
-            Some("low") => Ok(Some(Effort::Low)),
-            Some("medium") => Ok(Some(Effort::Medium)),
-            Some("high") => Ok(Some(Effort::High)),
-            _ => Err("`effort` must be low, medium or high.".into()),
-        },
+/// How hard a member without an effort of its own thinks (T-135): high for a review, where less
+/// misses real problems, and low for running checks. A writer keeps its tool's default.
+fn default_effort(role: &str) -> Option<Effort> {
+    match role {
+        "reviewer" => Some(Effort::High),
+        "qa" => Some(Effort::Low),
+        _ => None,
     }
 }
 
@@ -2836,7 +3231,7 @@ fn enabled_settings(f: &SettingsFn) -> Result<SubagentSettings, String> {
     if s.enabled {
         Ok(s)
     } else {
-        Err("Subagents are turned off in Central's Settings › Subagents.".into())
+        Err("The user turned off using the team in chats (Central's Roster).".into())
     }
 }
 
@@ -2934,6 +3329,7 @@ fn subagent_from_json(v: &Value) -> Option<Subagent> {
             Box::new({
                 let h = |k: &str| hub[k].as_str().unwrap_or_default().to_string();
                 HubSubagentInfo {
+                    member: h("member"),
                     model_key: h("modelKey"),
                     model: h("model"),
                     provider: h("provider"),
@@ -3022,8 +3418,8 @@ pub fn session_labels() -> HashMap<String, String> {
 fn launch_real(app: &AppHandle, spec: &LaunchSpec) -> Result<Launched, String> {
     use crate::chats::runs;
     use crate::providers::credentials::WindowsCredentialStore;
-    use crate::providers::ollama;
     use crate::providers::process::{self, Limits};
+    use crate::providers::{claude_cli, ollama};
 
     let LaunchSpec {
         model,
@@ -3108,10 +3504,12 @@ fn launch_real(app: &AppHandle, spec: &LaunchSpec) -> Result<Launched, String> {
                     mode,
                 )?,
             };
-            crate::providers::claude_cli::keep_haiku_in_plan(&mut cmd);
+            claude_cli::keep_haiku_in_plan(&mut cmd);
             let parser = arm(Tool::ClaudeCode, &mut cmd, parser, None)?;
+            // Its input stays open while it works, so it can be asked to wrap up (T-144).
+            claude_cli::make_interactive(&mut cmd);
             (
-                process::start(cmd, parser, Limits::default()).map_err(failed)?,
+                process::start_steerable(cmd, parser, Limits::default()).map_err(failed)?,
                 Tool::ClaudeCode,
                 None,
             )
@@ -3213,14 +3611,16 @@ fn launch_real(app: &AppHandle, spec: &LaunchSpec) -> Result<Launched, String> {
                 }
                 events
             });
+            claude_cli::make_interactive(&mut cmd);
             (
-                process::start(cmd, parser, Limits::default()).map_err(failed)?,
+                process::start_steerable(cmd, parser, Limits::default()).map_err(failed)?,
                 Tool::ClaudeCode,
                 Some(source.to_string()),
             )
         }
         _ => return Err("That model key isn't valid.".into()),
     };
+    let steer = task.control().map(|control| steer_for(tool, control));
     let task = if source.as_deref() == Some("ollama") {
         let name = rest.split_once(':').map_or(rest, |(_, n)| n).to_string();
         let url = ollama::normalize_base_url(None);
@@ -3256,6 +3656,21 @@ fn launch_real(app: &AppHandle, spec: &LaunchSpec) -> Result<Launched, String> {
         meter,
         hold,
         rules,
+        steer,
+    })
+}
+
+/// How a message reaches a running subagent, as `ChatRuns::steer` does for a chat's reply.
+fn steer_for(tool: Tool, control: Arc<crate::providers::process::Control>) -> SteerFn {
+    use crate::providers::{antigravity_acp, claude_cli, codex_app_server};
+    Arc::new(move |session, text| {
+        let id = crate::chats::runs::new_uuid();
+        let write = |line: &str| control.send_line(line);
+        match tool {
+            Tool::Antigravity => antigravity_acp::steer(session, &id, text, write),
+            Tool::Codex => codex_app_server::steer(session, &id, text, write),
+            _ => write(&claude_cli::steer_line(&id, text)).is_ok(),
+        }
     })
 }
 
@@ -3427,20 +3842,86 @@ fn prepare_real(
     }
 }
 
-/// Settings › Subagents' model list, one group at a time (blocking work: it may run a CLI or
-/// probe local servers).
+/// Which of a team's members can work now, saved or still being edited (blocking work: it reads
+/// the model lists of the tools the team uses, side by side).
 #[tauri::command]
-pub async fn list_subagent_models(
-    app: AppHandle,
-    group: String,
-) -> Result<catalog::GroupList, String> {
+pub async fn check_team(app: AppHandle, team: RosterPreset) -> Result<Vec<MemberStatus>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let chats = app.state::<crate::chats::ChatsState>();
         let runs = app.state::<crate::chats::runs::ChatRuns>();
-        catalog::group(&chats.roots, &runs, &group, &|| installed_local(&app))
+        let (roots, runs, app) = (&chats.roots, &*runs, &app);
+        let models: Vec<SubagentModel> = std::thread::scope(|scope| {
+            let reads: Vec<_> = team::groups_of(&team)
+                .into_iter()
+                .map(|g| {
+                    scope.spawn(move || catalog::group(roots, runs, g, &|| installed_local(app)))
+                })
+                .collect();
+            reads
+                .into_iter()
+                .flat_map(|r| r.join().unwrap_or_default())
+                .collect()
+        });
+        let quotas = crate::usage::quota::read_provider_quotas(roots, &[]);
+        member_statuses(&team, &models, &quotas)
     })
     .await
     .map_err(|e| e.to_string())
+}
+
+/// Every worker of `team` against the models and quotas read now. Called by `check_team`.
+fn member_statuses(
+    team: &RosterPreset,
+    models: &[SubagentModel],
+    quotas: &[crate::usage::model::ProviderQuota],
+) -> Vec<MemberStatus> {
+    use crate::store::model::ProviderKind;
+    team.agents
+        .iter()
+        .filter(|a| !a.is_lead())
+        .map(|a| {
+            let found = team::find_model(a, models);
+            let q = found
+                .as_ref()
+                .ok()
+                .and_then(|m| quota::model_quota(&m.key, quotas, None));
+            MemberStatus {
+                agent_id: a.id.clone(),
+                state: match &found {
+                    Ok(_) => "ready",
+                    Err(team::Missing::NotListed(_)) => "notFound",
+                    Err(team::Missing::Unavailable(_)) => "unavailable",
+                },
+                reason: found.err().map(|e| e.reason().to_string()),
+                in_chats: a.in_chats(),
+                paid: matches!(
+                    a.provider,
+                    ProviderKind::AnthropicApi | ProviderKind::OpenAi
+                ),
+                quota_left: q.as_ref().and_then(|q| q.remaining_pct),
+                exhausted: q.is_some_and(|q| q.exhausted),
+            }
+        })
+        .collect()
+}
+
+/// A chat's team, its tokens and any handoffs waiting for the owner.
+#[tauri::command]
+pub fn get_chat_team(app: AppHandle, tool: Tool, id: String) -> ChatTeamStatus {
+    let (all, budget) = crate::chats::runs::conversation_ids(&app, tool, &id);
+    app.state::<Subagents>().chat_team_status(&all, &budget)
+}
+
+/// The owner's answer to "the budget ran out"; returns the message to send.
+#[tauri::command]
+pub fn choose_team_budget(
+    app: AppHandle,
+    tool: Tool,
+    id: String,
+    choice: BudgetChoice,
+) -> Result<String, String> {
+    let (all, _) = crate::chats::runs::conversation_ids(&app, tool, &id);
+    app.state::<Subagents>().budget_choice(&all, choice)
 }
 
 /// A subagent's row and conversation for its tab.

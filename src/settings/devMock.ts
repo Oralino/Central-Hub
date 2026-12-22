@@ -15,8 +15,6 @@ import {
   type RoutingRule,
   type RoutingWorker,
   type RulesOverview,
-  type SubagentGroupList,
-  type SubagentModel,
   type ThemeBackground,
   type ToolId,
   type ToolInstallEvent,
@@ -170,7 +168,7 @@ let mockSettings: AppSettings = {
   githubAccounts: {},
   routing: { rules: sampleRules, defaultAgent: null },
   defaultRosterId: null,
-  subagents: { ...DEFAULT_SUBAGENTS, models: {} },
+  subagents: { ...DEFAULT_SUBAGENTS, models: { "agy:gemini-4-hydrogen": "write", "codex:gpt-6-luna": "read" } },
   rules: { ...DEFAULT_RULES },
 };
 
@@ -287,26 +285,6 @@ function cloneRouting(routing: RoutingConfig): RoutingConfig {
   };
 }
 
-const model = (
-  key: string,
-  label: string,
-  provider: SubagentModel["provider"],
-  group: SubagentModel["group"],
-  paysFrom: string,
-  defaultAccess: SubagentModel["defaultAccess"],
-  unavailable: string | null = null,
-): SubagentModel => ({
-  key,
-  label,
-  provider,
-  group,
-  paysFrom,
-  paid: group === "Paid API",
-  defaultAccess,
-  unavailable,
-  running: true,
-});
-
 /** The linked rules file for the browser preview (T-133). */
 export const getRulesOverview = (path: string): Promise<RulesOverview> =>
   Promise.resolve({
@@ -321,32 +299,6 @@ export const getRulesOverview = (path: string): Promise<RulesOverview> =>
   });
 export const suggestedRuleFiles = (): Promise<string[]> => Promise.resolve(["C:\\Users\\you\\.claude\\CLAUDE.md"]);
 export const pickRulesFile = (): Promise<string | null> => Promise.resolve("C:\\Users\\you\\rules.md");
-
-/** The models a chat's agent could start as subagents, for the browser preview (T-130). */
-const allSubagentModels = (): Promise<SubagentModel[]> =>
-  Promise.resolve([
-    model("claude:opus", "Opus 5.5", "claude", "Claude Code", "plan quota", "off"),
-    model("claude:sonnet", "Sonnet 5.5", "claude", "Claude Code", "plan quota", "write"),
-    model("claude:haiku", "Haiku 5.5", "claude", "Claude Code", "plan quota", "read"),
-    model("agy:gemini-carbon", "Gemini 4 Carbon", "antigravity", "Antigravity", "Gemini pool", "write"),
-    model("agy:gemini-neon", "Gemini 4 Neon", "antigravity", "Antigravity", "Gemini pool", "write"),
-    model("codex:gpt-default", "GPT (Codex default model)", "codex", "Codex", "Codex login", "write"),
-    model("local:ollama:qwen38-27b-64k", "qwen38-27b-64k", "ollama", "Local", "Ollama · free", "write"),
-    model("local:strata:strata", "Strata", "strata", "Local", "free", "read"),
-    model("api:anthropic:claude-sonnet", "Anthropic API · Sonnet", "anthropic", "Paid API", "paid per token", "off"),
-    model(
-      "api:openai:gpt",
-      "OpenAI API · GPT",
-      "openai",
-      "Paid API",
-      "paid per token",
-      "off",
-      "The OpenAI API has no tool-using engine yet.",
-    ),
-  ]).then((list) => new Promise<SubagentModel[]>((r) => setTimeout(() => r(list), 120)));
-
-export const listSubagentModels = (group: SubagentModel["group"]): Promise<SubagentGroupList> =>
-  allSubagentModels().then((all) => ({ models: all.filter((m) => m.group === group), notes: [] }));
 
 export async function saveSettings(settings: AppSettings): Promise<AppSettings> {
   mockSettings = {

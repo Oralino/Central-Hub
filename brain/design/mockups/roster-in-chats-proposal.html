@@ -1,0 +1,97 @@
+<!doctype html>
+<html class="dark charcoal" data-theme="charcoal">
+<head>
+<meta charset="utf-8" />
+<title>Roster in chats and jobs: proposal</title>
+<link rel="stylesheet" href="../brand/tokens.css" />
+<style>
+  @font-face { font-family: G; src: url(../../../node_modules/@fontsource-variable/geist/files/geist-latin-wght-normal.woff2); font-weight: 100 900; }
+  @font-face { font-family: GM; src: url(../../../node_modules/@fontsource-variable/geist-mono/files/geist-mono-latin-wght-normal.woff2); font-weight: 100 900; }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 28px; width: 1500px; background: var(--surface-sunk); color: var(--text); font: 13px/1.45 G, sans-serif; }
+  h2 { font-size: 13px; font-weight: 600; margin: 0 0 10px; } h2 span { font-weight: 400; color: var(--text-muted); }
+  .m { font-family: GM, monospace; font-size: 12px; } .mut { color: var(--text-muted); font-size: 11px; }
+  .page { background: var(--bg); border: 1px solid var(--line-strong); border-radius: 12px; overflow: hidden; }
+  .top { display: flex; align-items: center; gap: 12px; padding: 14px 20px; border-bottom: 1px solid var(--line); }
+  .top b { font-size: 16px; font-weight: 600; } .grow { flex: 1; }
+  .btn { display: inline-block; border: 1px solid var(--line-strong); border-radius: 8px; padding: 5px 11px; font-size: 12px; white-space: nowrap; }
+  .pri { background: var(--primary); color: var(--on-primary); border-color: var(--primary); }
+  .badge { border: 1px solid var(--line-strong); border-radius: 6px; padding: 1px 7px; font-size: 11px; color: var(--text-secondary); margin-left: 6px; }
+  .body { padding: 18px 20px; }
+  .card { border: 1px solid var(--line-strong); border-radius: 10px; background: var(--surface-card); }
+  .set { display: flex; align-items: center; gap: 16px; padding: 12px 16px; border-top: 1px solid var(--line-strong); } .set:first-child { border-top: 0; }
+  .tog { width: 32px; height: 18px; border-radius: 9px; background: var(--primary); position: relative; flex: none; }
+  .tog::after { content: ""; position: absolute; right: 2px; top: 2px; width: 14px; height: 14px; border-radius: 7px; background: var(--on-primary); }
+  .num { border: 1px solid var(--line-strong); border-radius: 8px; padding: 5px 10px; min-width: 96px; text-align: right; }
+  table { width: 100%; border-collapse: collapse; } th { text-align: left; font-weight: 400; font-size: 11px; color: var(--text-muted); padding: 9px 16px; }
+  td { padding: 11px 16px; border-top: 1px solid var(--line-strong); vertical-align: middle; } td .mut { display: block; }
+  .prov { display: flex; align-items: center; gap: 8px; } .prov img { width: 16px; height: 16px; }
+  .ok { color: var(--success); } .warn { color: var(--warning); }
+  .note { display: flex; align-items: center; gap: 12px; border: 1px solid var(--line-strong); border-radius: 10px; padding: 10px 14px; margin-bottom: 14px; }
+  .sec { margin: 20px 0 8px; font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--text-secondary); }
+  .cols { display: grid; grid-template-columns: 400px 400px 1fr; gap: 24px; margin-top: 28px; align-items: start; }
+  .panel { padding: 18px; } .li { display: flex; align-items: center; gap: 10px; padding: 7px 0; } .li img { width: 16px; height: 16px; } .li .r { margin-left: auto; font-size: 11px; color: var(--text-muted); }
+  .line { height: 1px; background: var(--line-strong); margin: 12px 0; }
+  .f { font-size: 11px; color: var(--text-secondary); } .f span { display: block; margin-top: 4px; border: 1px solid var(--line-strong); border-radius: 8px; padding: 7px 10px; font-size: 13px; color: var(--text); }
+  .g { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 12px; }
+  .box { width: 14px; height: 14px; border: 1px solid var(--text-muted); border-radius: 4px; flex: none; }
+</style>
+</head>
+<body>
+<h2>1. Roster is the only place <span>· replaces Settings › Subagents. Shown with your real default team.</span></h2>
+<div class="page">
+  <div class="top"><b>Roster</b><span class="btn">Claude Orchestrator &nbsp;▾</span><span class="badge" style="margin:0">Default team</span><span class="grow"></span><span class="btn">⋯</span><span class="btn pri">+ Add member</span></div>
+  <div class="body">
+    <div class="note"><div class="grow">Gemini Hydrogen and Qwen4 35B were allowed in chats, but they aren't on this team.<span class="mut" style="display:block">Shown once, after the old Subagents settings move here.</span></div><span class="btn">Dismiss</span><span class="btn">Add both</span></div>
+    <div class="card" style="margin-bottom:14px"><div class="set"><div class="grow">Use the team in chats<div class="mut">The model you chat with leads and can hand work to these members. Build jobs always use the team.</div></div><div class="tog"></div></div></div>
+    <div class="card"><table>
+      <tr><th style="width:21%">Member</th><th style="width:18%">Model</th><th style="width:8%">Effort</th><th style="width:11%">Can</th><th style="width:7%">Count</th><th>Status</th><th></th></tr>
+      <tr><td>Lead</td><td><div class="prov"><img src="../brand/providers/claude-code.svg"><span class="m">opus</span></div></td><td>Medium</td><td>Hands out work</td><td>1</td><td>In build jobs<span class="mut">In a chat, the chat's own model leads</span></td><td>⋯</td></tr>
+      <tr><td>Gemini Coder<span class="badge">Writer</span></td><td><div class="prov"><img src="../brand/providers/antigravity.svg"><span class="m">gemini-4-neon</span></div></td><td>Medium</td><td>Edits files</td><td>1</td><td><span class="ok">● Ready</span><span class="mut">Chats and jobs · 49% quota left</span></td><td>⋯</td></tr>
+      <tr><td>Codex QA<span class="badge">QA</span></td><td><div class="prov"><img src="../brand/providers/codex-on-dark.svg"><span class="m">gpt-6-luna</span></div></td><td>Medium</td><td>Reads only</td><td>1</td><td><span class="ok">● Ready</span><span class="mut">Chats and jobs · 71% quota left</span></td><td>⋯</td></tr>
+      <tr><td>Sonnet API Coder<span class="badge">Writer</span></td><td><div class="prov"><img src="../brand/providers/anthropic-on-dark.svg"><span class="m">claude-sonnet-5-5</span></div></td><td>Medium</td><td>Edits files</td><td>1</td><td>$ Jobs only<span class="mut">Billed per use, so chats need your OK</span></td><td><span class="btn">Allow in chats</span></td></tr>
+      <tr><td>Codex Reviewer<span class="badge">Reviewer</span></td><td><div class="prov"><img src="../brand/providers/codex-on-dark.svg"><span class="m">gpt-6.1-terra</span></div></td><td>High</td><td>Reads only</td><td>1</td><td><span class="warn">⚠ Model not found</span><span class="mut">Codex doesn't list it for your account</span></td><td><span class="btn">Pick a model</span></td></tr>
+      <tr><td>Local Light Coder<span class="badge">Writer</span></td><td><div class="prov"><img src="../brand/providers/strata.svg"><span class="m">strata</span></div></td><td>High</td><td>Edits files</td><td>1</td><td><span class="warn">⚠ Model not found</span><span class="mut">Installed: qwen4-35b-a3b-ud-iq4_xs</span></td><td><span class="btn">Pick a model</span></td></tr>
+    </table></div>
+    <div class="sec">Limits in chats · all teams</div>
+    <div class="card">
+      <div class="set"><div class="grow">Working at once, per chat<div class="mut">Others wait their turn. Local models run one at a time.</div></div><div class="num">4</div></div>
+      <div class="set"><div class="grow">Token budget per chat<div class="mut">When it's used up, members stop and hand back what they have.</div></div><div class="num">1,000,000</div></div>
+      <div class="set"><div class="grow">Merge finished work automatically<div class="mut">Off: use "Merge into chat" on the member's card.</div></div><div class="tog"></div></div>
+    </div>
+  </div>
+</div>
+<div class="cols">
+  <div><h2>2. New chat <span>· what you see is what the chat gets</span></h2>
+    <div class="page panel">
+      <div style="display:flex;align-items:center"><div class="sec" style="margin:0">Team for this chat</div><span class="grow"></span><span class="mut">Edit</span></div>
+      <div style="margin:10px 0 8px"><span class="btn" style="display:block">Claude Orchestrator <span style="float:right">▾</span></span></div>
+      <div class="li"><img src="../brand/providers/antigravity.svg">Gemini Coder<span class="r">Ready</span></div>
+      <div class="li"><img src="../brand/providers/codex-on-dark.svg">Codex QA<span class="r">Ready</span></div>
+      <div class="line"></div>
+      <div class="mut">3 members can't work in chats yet: 1 billed, 2 with no model. <u>Review</u></div>
+      <div class="line"></div>
+      <div class="mut">The menu lists your teams and "No team".</div>
+    </div></div>
+  <div><h2>3. Open chat <span>· Activity › Team</span></h2>
+    <div class="page panel">
+      <div style="display:flex"><span>Team</span><span class="grow"></span><span class="mut">1 working · 1 done</span></div>
+      <div class="line"></div>
+      <div class="li"><img src="../brand/providers/antigravity.svg"><div>Gemini Coder<div class="mut">Editing HomeSidePanel.tsx</div></div><span class="r">Working · 1m 12s</span></div>
+      <div class="li"><img src="../brand/providers/codex-on-dark.svg"><div>Codex QA<div class="mut">All checks passed</div></div><span class="r">Done</span></div>
+      <div class="line"></div>
+      <div class="mut">Replaces the separate Subagents and Team rows. A build job started here shows in the same list.</div>
+    </div></div>
+  <div><h2>4. Edit a member <span>· one form for chats and jobs</span></h2>
+    <div class="page panel">
+      <div class="g"><div class="f">Name<span>Sonnet API Coder</span></div><div class="f">Kind<span>Writer · edits files &nbsp;▾</span></div></div>
+      <div class="g"><div class="f">Provider<span>Anthropic API · billed &nbsp;▾</span></div><div class="f">Model<span>claude-sonnet-5-6 &nbsp;▾</span></div></div>
+      <div class="g"><div class="f">Effort<span>Medium &nbsp;▾</span></div><div class="f">Count<span>1</span></div></div>
+      <div class="li"><span class="box"></span><div>Allow in chats<div class="mut">Billed models only. Chats may start it without asking each time.</div></div></div>
+      <div class="line"></div>
+      <div class="mut">▸ Build job options: harness</div>
+      <div style="text-align:right;margin-top:10px"><span class="btn">Cancel</span> <span class="btn pri">Save member</span></div>
+    </div></div>
+</div>
+</body>
+</html>

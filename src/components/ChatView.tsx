@@ -7,6 +7,8 @@ import { ApprovalCards, DecidedGroup, useDecided } from "../approvals/ApprovalCa
 import { AnsweredGroup, QuestionCards, useAnsweredQuestions } from "./QuestionCards";
 import { ReadingLayer } from "./ReadingLayer";
 import { SubagentCards } from "./SubagentCards";
+import { TeamBudgetCard } from "./TeamBudgetCard";
+import { chooseTeamBudget } from "../chats/chatTeam";
 import {
   chatKey,
   type ChatContextInfo,
@@ -19,6 +21,7 @@ import {
   type LocalSourceId,
   type ModelFamily,
   type PermissionMode,
+  type TeamBudgetChoice,
   type PlanTask,
   type SwitchCarry,
   type SwitchTarget,
@@ -131,6 +134,12 @@ const MODES: { mode: PermissionMode; label: string; short: string; hint: string 
   { mode: "fullAccess", label: "Full access", short: "Full", hint: "Edits and runs any command without asking" },
 ];
 
+/** The model leading a chat: its provider or local source, and its name. */
+export interface ChatLead {
+  provider: string;
+  label: string;
+}
+
 // Main chat screen from DESIGN.md "Chat (home)". With `chat` set it shows an imported chat's
 // history (T-009) and continues it from the hub (T-010): replies stream in from the tool's
 // CLI through liveRuns, with Stop, a running timer and a per-chat permission picker.
@@ -151,6 +160,8 @@ export default function ChatView({
   onPickedLocal,
   onChatContextChange,
   onTasksChange,
+  onLeadChange,
+  newTeam = null,
   headerExtra,
   reserveRight = false,
   settingsVersion = 0,
@@ -178,6 +189,10 @@ export default function ChatView({
   onChatContextChange?: (state: ChatContextPanelState | null) => void;
   /** The task list the chat shows, for the context panel's Plan (T-072). */
   onTasksChange?: (tasks: PlanTask[] | null) => void;
+  /** The model the owner talks to, which leads the team in a chat (T-144). */
+  onLeadChange?: (lead: ChatLead | null) => void;
+  /** The team picked for the next new chat (T-144); null follows the default one. */
+  newTeam?: string | null;
   /** The Activity switch (T-077), drawn at the end of the header while the side panel is docked. */
   headerExtra?: ReactNode;
   /** The panel switches float over the end of this header (nothing docked beside the chat). */
@@ -337,6 +352,15 @@ export default function ChatView({
       effectiveLocalSource && effectiveLocalModel ? { source: effectiveLocalSource, model: effectiveLocalModel } : null,
     );
   }, [onPickedLocal, effectiveLocalSource, effectiveLocalModel]);
+
+  // The team's lead in a chat is whichever model it runs on, or the one picked for a new chat.
+  const leadProvider: string = chat
+    ? (activeSource ?? transcript?.tool ?? chat.tool)
+    : (newChat.picks.source ?? newChat.picks.tool);
+  const leadLabel = chat ? activeModelLabel : (newChat.family?.label ?? newChat.picks.model);
+  useEffect(() => {
+    onLeadChange?.(leadLabel ? { provider: leadProvider, label: leadLabel } : null);
+  }, [onLeadChange, leadProvider, leadLabel]);
 
   useEffect(() => {
     let alive = true;
@@ -734,9 +758,9 @@ export default function ChatView({
     clearDraft: boolean,
     go: (t: string) => void,
     unloadOthers = false,
-  ) => {
+  ): Promise<boolean> => {
     const expectedChatKey = activeChatKeyRef.current;
-    if (sendingKeyRef.current === expectedChatKey) return;
+    if (sendingKeyRef.current === expectedChatKey) return false;
     sendingKeyRef.current = expectedChatKey;
     const seq = ++sendSeqRef.current;
     const isStale = () =>
@@ -755,24 +779,25 @@ export default function ChatView({
         } finally {
           clearTimeout(timer);
         }
-        if (isStale()) return;
+        if (isStale()) return false;
         if (unloadError) {
           setNote(unloadError);
-          return;
+          return false;
         }
       }
       const ready = await readyToSend(local, isStale);
-      if (isStale()) return;
+      if (isStale()) return false;
       if (ready === "queue" && local) {
         setNote(null);
         queueSend({ key: expectedChatKey, text, model: local.model, go });
         if (clearDraft) setDraft((d) => (d === text ? "" : d));
-        return;
+        return true;
       }
-      if (!ready) return;
+      if (!ready) return false;
       setNote(null);
       go(text);
       if (clearDraft) setDraft((d) => (d === text ? "" : d));
+      return true;
     } finally {
       if (sendingKeyRef.current === expectedChatKey && sendSeqRef.current === seq) {
         sendingKeyRef.current = undefined;
@@ -911,25 +936,26 @@ ${d}`
   /** Sends `text` into the process still running this chat's background tasks (T-127). If the
    * last task ended as it went out, the process has closed its input: the message goes out as a
    * normal new reply then (nothing is left to end). Called by `send` and `drainNext`. */
-  const steerIntoWorkers = async (text: string) => {
-    if (!chat || !currentChatKey || chatWt?.removed) return;
+  /** Resolves to whether the message went out or is held in the queue. */
+  const steerIntoWorkers = async (text: string): Promise<boolean> => {
+    if (!chat || !currentChatKey || chatWt?.removed) return false;
     const key = currentChatKey;
     const err = await steerMessage(chat, text);
-    if (err === null) return;
+    if (err === null) return true;
     if (err !== api.NOT_STEERABLE) {
       // Held, not retried: the queue would send it again at once and be refused again.
       queueFollowUpFirst(key, text);
       pauseFollowUps(key, "failed");
       if (activeChatKeyRef.current === key) setNote(`${err.replace(/\.$/, "")}. The message is held in the queue.`);
-      return;
+      return true;
     }
     if (activeChatKeyRef.current !== key) {
       queueFollowUpFirst(key, text);
-      return;
+      return true;
     }
     setNote("The workers had just finished, so this went out as a new reply.");
     const sendMode = mode;
-    void sendTextChecked(
+    return sendTextChecked(
       text,
       activePcLocal,
       false,
@@ -959,7 +985,8 @@ ${d}`
       const text = draft.trim();
       setDraft("");
       setNote(null);
-      return steerIntoWorkers(text);
+      if (!(await steerIntoWorkers(text))) keepInBox(text);
+      return;
     }
     if (pendingSwitch) {
       const target = pendingSwitch;
@@ -1125,6 +1152,7 @@ ${d}`
           composer.outgoing(text),
           mode,
           local,
+          newTeam,
         );
         // A queued new chat (T-047) that sends after the user opened another chat starts in the
         // background (it shows in the sidebar) instead of pulling them away.
@@ -1135,11 +1163,39 @@ ${d}`
       pcLocal !== null,
     );
   };
+  /** Puts a message that couldn't go out in the message box, under anything typed there. */
+  const keepInBox = (text: string) => {
+    if (!aliveRef.current || activeChatKeyRef.current !== currentChatKey) return;
+    setDraft((d) => (d.includes(text) ? d : d.trim() ? `${d}\n\n${text}` : text));
+  };
+
+  /** The owner's choice on the budget card (T-144): settles the handoffs, then sends the message
+   * the core wrote for it, after a reset for "fresh". One that can't go out lands in the message
+   * box, since the handoffs then live only there. */
+  const chooseBudget = async (choice: TeamBudgetChoice) => {
+    if (!chat) return;
+    if (choice !== "dismiss" && retryBlocked) throw retryBlocked;
+    if (choice === "fresh" && workers > 0) throw "Stop this chat's background tasks first: a fresh start ends them.";
+    const text = await chooseTeamBudget(chat, choice);
+    if (choice === "dismiss") return;
+    let sent: boolean;
+    if (choice === "fresh") sent = await handleResetWithHandoff(false, false, text);
+    else if (workers > 0) sent = await steerIntoWorkers(text);
+    else {
+      const go = (t: string) => void sendMessage(chat, t, mode);
+      sent = await sendTextChecked(text, activePcLocal, false, go, activePcLocal !== null);
+    }
+    if (!sent) keepInBox(text);
+  };
+
   /** Starts the chat over in a new session with a handoff. A new session ends the old process's
    * background workers, so with any running it asks first (T-127); `endWorkers` once confirmed. */
-  const handleResetWithHandoff = async (endWorkers = false, fromSlash = false) => {
-    if (!chat || running || chatWt?.removed || !contextInfo?.canReset) return;
-    if (workers > 0 && !endWorkers) return setEndWorkersAsk({ kind: "reset", fromSlash });
+  const handleResetWithHandoff = async (endWorkers = false, fromSlash = false, message = ""): Promise<boolean> => {
+    if (!chat || running || chatWt?.removed || !contextInfo?.canReset) return false;
+    if (workers > 0 && !endWorkers) {
+      setEndWorkersAsk({ kind: "reset", fromSlash });
+      return false;
+    }
     const activeTool = transcript?.tool ?? chat.tool;
     const src = activeSource;
     const engine: Engine | null = src ? (transcript?.engine ?? (activeTool === "hub" ? "plain" : "claudeCode")) : null;
@@ -1152,7 +1208,7 @@ ${d}`
             ? (newChat.catalog?.codex[0]?.id ?? "")
             : "";
     const model = activeModel || fallbackModel;
-    if (!model) return;
+    if (!model) return false;
     const agyFam = activeTool === "antigravity" && !src ? matchModel(newChat.catalog?.antigravity ?? [], model) : null;
     const effort: Effort | null = agyFam
       ? fitEffort(agyFam, transcript?.effort ?? "medium")
@@ -1165,12 +1221,15 @@ ${d}`
       engine,
     };
     const pcLocal = src && ON_THIS_PC.includes(src) ? { source: src, model } : null;
-    const typedDraft = draft.trim();
+    // A message of its own (T-144) leaves what the owner is typing alone.
+    const typedDraft = message ? "" : draft.trim();
     const promptText =
-      typedDraft || "Acknowledge briefly that you have the handoff context and are ready for my next message.";
+      message ||
+      typedDraft ||
+      "Acknowledge briefly that you have the handoff context and are ready for my next message.";
     setContextBusy("reset");
     let started = false;
-    await sendTextChecked(
+    const sent = await sendTextChecked(
       promptText,
       pcLocal,
       Boolean(typedDraft),
@@ -1184,21 +1243,15 @@ ${d}`
           });
         }
         setPendingSwitch(null);
-        void switchChat(
-          chat,
-          target,
-          "handoff",
-          text,
-          mode,
-          adoptSwitchedChat,
-          undefined,
-          true,
-          restoreSwitch(null, typedDraft ? text : null),
-        );
+        void switchChat(chat, target, "handoff", text, mode, adoptSwitchedChat, undefined, true, () => {
+          restoreSwitch(null, typedDraft ? text : null)();
+          if (message) keepInBox(message);
+        });
       },
       false,
     );
     if (!started && aliveRef.current) setContextBusy((b) => (b === "reset" ? null : b));
+    return sent;
   };
 
   // Goes through sendTextChecked like a normal send (in-flight guard, Ollama/Strata readiness).
@@ -1668,6 +1721,14 @@ ${d}`
               onAnswerQuestion={canAnswer ? stableAnswer : undefined}
             />
             <SubagentCards chat={chat} />
+            <TeamBudgetCard
+              key={`budget:${chatKey(chat)}`}
+              chat={chat}
+              leadName={activeModelLabel}
+              blocked={retryBlocked}
+              canReset={!!contextInfo?.canReset}
+              onChoose={chooseBudget}
+            />
             <QuestionCards chatId={chat.id} runStartedAt={live.run?.startedAt ?? null} foldAnswered />
             <ApprovalCards chatId={chat.id} runStartedAt={live.run?.startedAt ?? null} foldDecided />
             {live.run && (

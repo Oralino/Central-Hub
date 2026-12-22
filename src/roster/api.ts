@@ -9,7 +9,7 @@ export type HarnessKind = "native" | "claudeCode" | "hubToolLoop" | "agyCli";
 
 export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 
-/** What an agent does in a build job (T-092). The free-text `role` stays as its label. */
+/** What a member does in a build job (T-092) or a chat (T-144). The free-text `role` is its name. */
 export type RoleKind = "writer" | "reviewer" | "qa";
 
 export const ROLE_KIND_LABELS: Record<RoleKind, string> = {
@@ -21,7 +21,9 @@ export const ROLE_KIND_LABELS: Record<RoleKind, string> = {
 /** The kind the core assumes for a roster saved before role kinds existed (mirrors `RoleKind::resolve`). */
 export function guessRoleKind(role: string): RoleKind {
   const r = role.toLowerCase();
-  return r.includes("review") ? "reviewer" : r.includes("qa") ? "qa" : "writer";
+  // Whole words, as the core reads them: "Preview builder" is a writer.
+  const words = r.split(/[^a-z0-9]+/);
+  return words.some((w) => w.startsWith("review")) ? "reviewer" : words.includes("qa") ? "qa" : "writer";
 }
 
 export interface AgentSpec {
@@ -34,6 +36,21 @@ export interface AgentSpec {
   effort: Effort | null;
   harness: HarnessKind;
   count: number;
+  /** Whether chats may hand it work (T-144); absent takes the default, see `inChats` in team.ts. */
+  useInChats?: boolean | null;
+}
+
+/** Whether one member can work now, from `check_team`. Mirrors `MemberStatus` in src-tauri/src/subagents. */
+export interface MemberStatus {
+  agentId: string;
+  /** "notFound": its tool doesn't list the model; "unavailable": the tool can't be used here. */
+  state: "ready" | "notFound" | "unavailable";
+  reason: string | null;
+  inChats: boolean;
+  paid: boolean;
+  /** Its plan's tightest window, 0 to 100; null for local and billed models. */
+  quotaLeft: number | null;
+  exhausted: boolean;
 }
 
 export interface RosterPreset {
@@ -213,6 +230,11 @@ export function saveRoster(preset: RosterPreset): Promise<RosterPreset> {
 
 export function deleteRoster(id: string): Promise<void> {
   return invoke("delete_roster", { id });
+}
+
+/** Which of a team's workers can work now; the team may still be unsaved. */
+export function checkTeam(team: RosterPreset): Promise<MemberStatus[]> {
+  return invoke("check_team", { team });
 }
 
 export function providerStatuses(): Promise<ProviderStatus[]> {

@@ -584,7 +584,7 @@ pub fn get_chat_spend(
 /// Every hub subagent this conversation started, oldest first, from their saved logs, so
 /// Activity still lists them after the next message or a restart (T-142: their chats aren't in
 /// the sidebar). One whose log was dropped (over the 200 kept) is left out. Called by
-/// `SubagentsRow`.
+/// `SubagentList`.
 #[tauri::command(async)]
 pub fn list_chat_subagents(
     chats: State<'_, ChatsState>,

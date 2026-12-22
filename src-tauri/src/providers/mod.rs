@@ -141,6 +141,8 @@ pub struct Subagent {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HubSubagentInfo {
+    /// The team member it runs as, by name (T-144); empty in logs saved before.
+    pub member: String,
     pub model_key: String,
     pub model: String,
     pub provider: String,

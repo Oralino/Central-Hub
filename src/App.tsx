@@ -12,7 +12,7 @@ import {
 import Sidebar, { type View } from "./components/Sidebar";
 import { syncModelOptions } from "./chats/modelOptions";
 import { useSidebarWidth } from "./components/SidebarResizer";
-import ChatView from "./components/ChatView";
+import ChatView, { type ChatLead } from "./components/ChatView";
 import ContextPanel from "./components/ContextPanel";
 import { NEW_CHAT_KEY, usePanel } from "./components/usePanel";
 import { ActivitySwitch, SideSwitch } from "./components/PanelSwitches";
@@ -41,6 +41,7 @@ import type { NotifyTarget } from "./needsyou/api";
 import { blockedChatIds } from "./needsyou/display";
 import { useNeedsYou } from "./needsyou/useNeedsYou";
 import RosterView from "./roster/RosterView";
+import { NO_TEAM } from "./roster/team";
 import UsageView from "./usage/UsageView";
 import SettingsView, { type SettingsFocus, type SettingsSection } from "./settings/SettingsView";
 import { api as settingsApi } from "./settings/client";
@@ -142,7 +143,21 @@ export default function App() {
   const [jobFocus, setJobFocus] = useState<JobFocusRequest | null>(null);
   const jobFocusSeq = useRef(0);
   // Saved rosters and known project folders for StartJobDialog, loaded for Chat & Jobs.
-  const [rosters, setRosters] = useState<RosterPresetOption[] | undefined>(undefined);
+  // The first team is the default one.
+  const [teams, setTeams] = useState<RosterPreset[] | undefined>(undefined);
+  const rosters = useMemo(() => teams?.map(rosterToOption), [teams]);
+  // T-144: whether chats use a team, the one picked for the next new chat (null: the default), and
+  // the model that leads, reported by ChatView.
+  const [teamInChats, setTeamInChats] = useState(true);
+  const [newTeam, setNewTeam] = useState<string | null>(null);
+  const [chatLead, setChatLead] = useState<ChatLead | null>(null);
+  const turnOnTeam = () => {
+    setTeamInChats(true);
+    settingsApi
+      .getSettings()
+      .then((s) => settingsApi.saveSettings({ ...s, subagents: { ...s.subagents, enabled: true } }))
+      .catch(() => setTeamInChats(false));
+  };
   const [projectFolders, setProjectFolders] = useState<string[]>([]);
   // The saved theme choice (T-030): applied to <html> and, for a custom theme, its background.
   const [appearance, setAppearance] = useState<
@@ -344,16 +359,19 @@ export default function App() {
     Promise.all([
       rosterApi.listRosters(),
       settingsApi.getSettings().then(
-        (s) => s.defaultRosterId,
+        (s) => s,
         () => null,
       ),
     ])
-      .then(([list, defaultId]) => {
+      .then(([list, settings]) => {
         if (!alive) return;
-        const def = list.find((r) => r.id === defaultId);
-        setRosters((def ? [def, ...list.filter((r) => r !== def)] : list).map(rosterToOption));
+        const def = list.find((r) => r.id === settings?.defaultRosterId);
+        setTeams(def ? [def, ...list.filter((r) => r !== def)] : list);
+        // A team picked for the next chat may have been deleted in the Roster since.
+        setNewTeam((id) => (id === NO_TEAM || list.some((r) => r.id === id) ? id : null));
+        if (settings) setTeamInChats(settings.subagents.enabled);
       })
-      .catch(() => alive && setRosters(undefined));
+      .catch(() => alive && setTeams(undefined));
     chatsApi
       .listChats()
       .then((index) => alive && setProjectFolders(index.folders.map((f) => f.path)))
@@ -475,6 +493,7 @@ export default function App() {
           selected={chat}
           onSelect={(c) => {
             if (!c) setCleared(false);
+            setNewTeam(null);
             setChat(c);
           }}
           onChatRemoved={(removed) => {
@@ -543,6 +562,8 @@ export default function App() {
                 // The new chat being written got its id: its artifacts go with it (T-125). Only
                 // then: opening another chat leaves the new chat's tabs where they are.
                 if (c?.isNew && !chat) moveArtifacts(NEW_CHAT_KEY, chatKey(c));
+                // A team is picked for one new chat; the next one starts from the default again.
+                setNewTeam(null);
                 setChat(c);
               }}
               blank={cleared}
@@ -554,6 +575,8 @@ export default function App() {
               onPickedLocal={setPickedLocal}
               onChatContextChange={setChatContext}
               onTasksChange={setChatTasks}
+              onLeadChange={setChatLead}
+              newTeam={newTeam ?? teams?.[0]?.id ?? null}
               headerExtra={
                 panel.side === "docked" ? <ActivitySwitch on={panel.activityOn} onClick={panel.toggleActivity} /> : null
               }
@@ -620,6 +643,12 @@ export default function App() {
                     <ChatPanelRows
                       chat={chat}
                       tasks={chatTasks}
+                      teams={{
+                        teams: teams ?? [],
+                        chatsOn: teamInChats,
+                        leadName: chatLead?.label ?? null,
+                        onEdit: () => setView("roster"),
+                      }}
                       job={chatJob}
                       onOpenJob={openJob}
                       onOpenAgent={openAgentLog}
@@ -629,9 +658,17 @@ export default function App() {
                 {!chat && (
                   <HomeSidePanel
                     jobs={jobs}
-                    team={rosters?.[0]}
+                    team={{
+                      teams: teams ?? [],
+                      defaultId: teams?.[0]?.id ?? null,
+                      picked: newTeam ?? teams?.[0]?.id ?? NO_TEAM,
+                      chatsOn: teamInChats,
+                      lead: chatLead,
+                      onPick: setNewTeam,
+                      onTurnOn: turnOnTeam,
+                      onEdit: () => setView("roster"),
+                    }}
                     onOpenJob={openJob}
-                    onEditTeam={() => setView("roster")}
                   />
                 )}
               </ContextPanel>

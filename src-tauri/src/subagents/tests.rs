@@ -4,6 +4,7 @@
 use std::sync::mpsc::{Sender, channel};
 
 use super::*;
+use crate::store::model::{AgentSpec, HarnessKind, ProviderKind, RoleKind};
 use crate::usage::{BillingKind, RunMeter};
 
 static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -29,6 +30,11 @@ struct Harness {
     runs: Senders,
     emitted: Arc<Mutex<Vec<(String, Value)>>>,
     settings: Arc<Mutex<SubagentSettings>>,
+    team: Arc<Mutex<RosterPreset>>,
+    /// Messages put into running members: (session, text).
+    steered: Arc<Mutex<Vec<(String, String)>>>,
+    /// Whether the fake tools take such a message.
+    steerable: Arc<AtomicBool>,
     quotas: Arc<Mutex<Vec<crate::usage::model::ProviderQuota>>>,
     /// When false, `worktree` returns `WorktreeError::NotGitRepo` to test non-git fallback.
     is_git_repo: Arc<std::sync::atomic::AtomicBool>,
@@ -46,14 +52,46 @@ fn model(key: &str) -> SubagentModel {
         provider: "p".into(),
         group: "g".into(),
         pays_from: "plan".into(),
-        paid: key.starts_with("api:"),
-        default_access: if key.starts_with("api:") {
-            SubagentAccess::Off
-        } else {
-            SubagentAccess::Write
-        },
         unavailable: None,
         running: true,
+    }
+}
+
+/// A team with a writer, a reviewer and a QA member on every model of the fake catalog, named
+/// `<model key>/<role>`; the paid ones are off for chats, as they are by default.
+fn everyone() -> RosterPreset {
+    let models = [
+        (ProviderKind::ClaudeCode, "sonnet", "claude:sonnet"),
+        (ProviderKind::Antigravity, "gemini", "agy:gemini"),
+        (ProviderKind::Ollama, "a", "local:ollama:a"),
+        (ProviderKind::Ollama, "b", "local:ollama:b"),
+        (ProviderKind::AnthropicApi, "x", "api:anthropic:x"),
+    ];
+    let kinds = [
+        (RoleKind::Writer, "writer"),
+        (RoleKind::Reviewer, "reviewer"),
+        (RoleKind::Qa, "qa"),
+    ];
+    RosterPreset {
+        id: "everyone".into(),
+        name: "Everyone".into(),
+        built_in: false,
+        agents: models
+            .iter()
+            .flat_map(|(provider, model, key)| {
+                kinds.iter().map(move |(kind, word)| AgentSpec {
+                    id: format!("{key}/{word}"),
+                    role: format!("Name {key}/{word}"),
+                    role_kind: Some(*kind),
+                    provider: *provider,
+                    model: model.to_string(),
+                    effort: None,
+                    harness: HarnessKind::Native,
+                    count: 16,
+                    use_in_chats: None,
+                })
+            })
+            .collect(),
     }
 }
 
@@ -70,6 +108,11 @@ fn harness_in(dir: tempfile::TempDir) -> Harness {
         ..Default::default()
     }));
     let quotas: Arc<Mutex<Vec<crate::usage::model::ProviderQuota>>> = Default::default();
+    let team = Arc::new(Mutex::new(everyone()));
+    let tm = team.clone();
+    let steered: Arc<Mutex<Vec<(String, String)>>> = Default::default();
+    let steerable = Arc::new(AtomicBool::new(true));
+    let (sd, sb) = (steered.clone(), steerable.clone());
     let is_git_repo = Arc::new(std::sync::atomic::AtomicBool::new(true));
     let inspection = Arc::new(Mutex::new(WorktreeInspection {
         has_changes: true,
@@ -106,6 +149,7 @@ fn harness_in(dir: tempfile::TempDir) -> Harness {
     let subs = Subagents::with(
         dir.path().to_path_buf(),
         Box::new(move || s.lock().unwrap().clone()),
+        Box::new(move |id| (id != Some(team::NO_TEAM)).then(|| tm.lock().unwrap().clone())),
         Box::new(|| {
             [
                 "claude:sonnet",
@@ -152,6 +196,16 @@ fn harness_in(dir: tempfile::TempDir) -> Harness {
                 meter: RunMeter::new("p", "m", BillingKind::Plan, false),
                 hold: None,
                 rules: Vec::new(),
+                steer: Some(Arc::new({
+                    let (sd, sb) = (sd.clone(), sb.clone());
+                    move |session: &str, text: &str| {
+                        let ok = sb.load(Ordering::SeqCst);
+                        if ok {
+                            sd.lock().unwrap().push((session.into(), text.into()));
+                        }
+                        ok
+                    }
+                })),
             })
         }),
         Box::new(move |name, payload| e.lock().unwrap().push((name.into(), payload))),
@@ -195,6 +249,9 @@ fn harness_in(dir: tempfile::TempDir) -> Harness {
         runs,
         emitted,
         settings,
+        team,
+        steered,
+        steerable,
         quotas,
         is_git_repo,
         inspection,
@@ -217,6 +274,7 @@ impl Harness {
             mode,
             Some(format!("chat-{run}")),
             vec![format!("chat-{run}")],
+            None,
         );
     }
 
@@ -229,6 +287,7 @@ impl Harness {
             PermissionMode::AcceptEdits,
             chat_id.map(str::to_string),
             budget_ids,
+            None,
         );
     }
 
@@ -236,7 +295,7 @@ impl Harness {
         self.subs.call(
             token,
             "hub_start_subagent",
-            &json!({ "model": model, "role": "reviewer", "task": "Review src/a.ts" }),
+            &json!({ "member": format!("{model}/reviewer"), "task": "Review src/a.ts" }),
         )
     }
 
@@ -355,39 +414,49 @@ fn an_answer_is_kept_when_the_budget_runs_out_after_it() {
 }
 
 #[test]
-fn the_owners_settings_decide_what_may_start() {
+fn the_team_decides_what_may_start() {
     let h = harness();
     h.parent("run-1", "t1");
-    h.settings
+    for a in &mut h.team.lock().unwrap().agents {
+        match a.id.as_str() {
+            "claude:sonnet/reviewer" => a.use_in_chats = Some(false),
+            "claude:sonnet/qa" => a.model = "gone".into(),
+            _ => {}
+        }
+    }
+    let list = h.subs.call("t1", "hub_list_models", &json!({})).unwrap();
+    assert!(list.contains("agy:gemini/reviewer : Name agy:gemini/reviewer, reviewer on Label"));
+    assert!(
+        !list.contains("claude:sonnet/reviewer"),
+        "switched off is hidden"
+    );
+    assert!(
+        !list.contains("api:anthropic:x"),
+        "billed members start off"
+    );
+    // One whose model is gone is named with the reason, apart from those who can work.
+    let away = list.split("Can't work right now").nth(1).unwrap();
+    assert!(away.contains("Claude Code doesn't list \"gone\""), "{list}");
+    for refused in ["claude:sonnet", "api:anthropic:x", "nope"] {
+        let e = h.start("t1", refused).unwrap_err();
+        assert!(e.contains("no member") && e.contains("hub_list_models"));
+    }
+    let gone = begin(&h, json!({ "member": "claude:sonnet/qa", "task": "x" })).unwrap_err();
+    assert!(gone.contains("can't work right now"), "{gone}");
+    h.team
         .lock()
         .unwrap()
-        .models
-        .insert("claude:sonnet".into(), SubagentAccess::Off);
-    let list = h.subs.call("t1", "hub_list_models", &json!({})).unwrap();
-    assert!(list.contains("agy:gemini"));
-    assert!(!list.contains("claude:sonnet"), "an Off model is hidden");
-    assert!(!list.contains("api:anthropic:x"), "paid APIs start off");
-    assert!(
-        h.start("t1", "claude:sonnet")
-            .unwrap_err()
-            .contains("hasn't allowed")
-    );
-    assert!(
-        h.start("t1", "api:anthropic:x")
-            .unwrap_err()
-            .contains("hasn't allowed")
-    );
-    assert!(
-        h.start("t1", "nope")
-            .unwrap_err()
-            .contains("hub_list_models")
-    );
+        .agents
+        .iter_mut()
+        .for_each(|a| a.use_in_chats = Some(true));
+    assert!(h.start("t1", "api:anthropic:x").is_ok(), "allowed by hand");
+    h.finish("api:anthropic:x", done("ok"));
     let writer = h.subs.call(
         "t1",
         "hub_start_subagent",
-        &json!({ "model": "agy:gemini", "role": "coder", "task": "x" }),
+        &json!({ "member": "agy:gemini/writer", "task": "x" }),
     );
-    assert!(writer.is_ok(), "writers run on a read-and-write model");
+    assert!(writer.is_ok());
     h.settings.lock().unwrap().enabled = false;
     assert!(
         h.start("t1", "agy:gemini")
@@ -449,7 +518,7 @@ fn the_token_budget_stops_running_subagents_and_refuses_new_ones() {
         })],
     );
     let out = h.wait("t1", &id, 5);
-    assert!(out.contains("budget is used up"), "{out}");
+    assert!(out.contains(BUDGET_REASON), "{out}");
     assert!(h.start("t1", "agy:gemini").unwrap_err().contains("budget"));
 }
 
@@ -638,24 +707,13 @@ fn writer(h: &Harness, token: &str, model: &str) -> Result<String, String> {
     h.subs.call(
         token,
         "hub_start_subagent",
-        &json!({ "model": model, "role": "coder", "task": "Fix the typo in a.ts" }),
+        &json!({ "member": format!("{model}/writer"), "task": "Fix the typo in a.ts" }),
     )
 }
 
 #[test]
-fn writers_need_write_access_and_a_chat_that_may_edit() {
+fn writers_need_a_chat_that_may_edit() {
     let h = harness();
-    h.settings
-        .lock()
-        .unwrap()
-        .models
-        .insert("agy:gemini".into(), SubagentAccess::Read);
-    h.parent("run-1", "t1");
-    assert!(
-        writer(&h, "t1", "agy:gemini")
-            .unwrap_err()
-            .contains("review only")
-    );
     h.parent_in("run-2", "t2", PermissionMode::Plan, Tool::ClaudeCode);
     assert!(
         writer(&h, "t2", "claude:sonnet")
@@ -895,7 +953,7 @@ fn evict_ended_keeps_unmerged_writers_and_saved_log_records_auto_merge() {
             .call(
                 "t1",
                 "hub_start_subagent",
-                &json!({ "model": "claude:sonnet", "role": "reviewer", "task": format!("r{i}") }),
+                &json!({ "member": "claude:sonnet/reviewer", "task": format!("r{i}") }),
             )
             .unwrap();
         let rid = Harness::id_of(&out);
@@ -913,7 +971,7 @@ fn evict_ended_keeps_unmerged_writers_and_saved_log_records_auto_merge() {
         .call(
             "t1",
             "hub_start_subagent",
-            &json!({ "model": "claude:sonnet", "role": "reviewer", "task": "trigger" }),
+            &json!({ "member": "claude:sonnet/reviewer", "task": "trigger" }),
         )
         .unwrap();
     let tid = Harness::id_of(&out);
@@ -952,7 +1010,7 @@ fn stopping_a_queued_writer_discards_its_untouched_worktree() {
         .call(
             "t1",
             "hub_start_subagent",
-            &json!({ "model": "local:ollama:a", "role": "reviewer", "task": "hold gpu" }),
+            &json!({ "member": "local:ollama:a/reviewer", "task": "hold gpu" }),
         )
         .unwrap();
     let queued_w = Harness::id_of(&writer(&h, "t1", "local:ollama:b").unwrap());
@@ -992,7 +1050,7 @@ fn quota_aware_listing_blocks_exhausted_pools_and_suggests_alternatives() {
     h.parent("run-1", "t1");
     let list = h.subs.call("t1", "hub_list_models", &json!({})).unwrap();
     assert!(list.contains("85% 5-hour quota left"), "{list}");
-    assert!(list.contains("Currently out of quota"), "{list}");
+    assert!(list.contains("Can't work right now"), "{list}");
     assert!(
         list.contains("claude:sonnet") && list.contains("OUT OF QUOTA"),
         "{list}"
@@ -1071,8 +1129,7 @@ fn quota_failure_sets_cooldown_keeps_partial_worktree_and_supports_continue_from
             "t1",
             "hub_start_subagent",
             &json!({
-                "model": "agy:gemini",
-                "role": "coder",
+                "member": "agy:gemini/writer",
                 "task": "Finish the unit tests in src/a.ts",
                 "continue_from": first_id
             }),
@@ -1105,8 +1162,7 @@ fn quota_failure_sets_cooldown_keeps_partial_worktree_and_supports_continue_from
                 "t1",
                 "hub_start_subagent",
                 &json!({
-                    "model": "local:ollama:a",
-                    "role": "coder",
+                    "member": "local:ollama:a/writer",
                     "task": "dup",
                     "continue_from": first_id
                 }),
@@ -1221,11 +1277,11 @@ fn per_chat_token_budget_persists_across_replies_and_resets_on_new_reset_segment
         })],
     );
     let out = h.wait("t2", &b, 5);
-    assert!(out.contains("Reset with handoff"), "{out}");
+    assert!(out.contains("Central shows the user the handoffs"), "{out}");
     assert!(
         h.start("t2", "agy:gemini")
             .unwrap_err()
-            .contains("Reset with handoff")
+            .contains("budget for this chat is used up")
     );
 
     // After "Reset with handoff", the new segment (chat-B only) has a fresh 10,000 budget.
@@ -1282,8 +1338,7 @@ fn cancelling_a_queued_continue_from_writer_preserves_the_adopted_worktree() {
                 "t1",
                 "hub_start_subagent",
                 &json!({
-                    "model": "agy:gemini",
-                    "role": "coder",
+                    "member": "agy:gemini/writer",
                     "task": "Finish work",
                     "continue_from": first_id
                 }),
@@ -1318,8 +1373,7 @@ fn read_only_continue_from_does_not_lock_a_failed_writers_worktree() {
             "t1",
             "hub_start_subagent",
             &json!({
-                "model": "agy:gemini",
-                "role": "reviewer",
+                "member": "agy:gemini/reviewer",
                 "task": "Check what remains",
                 "continue_from": failed_id
             }),
@@ -1333,8 +1387,7 @@ fn read_only_continue_from_does_not_lock_a_failed_writers_worktree() {
             "t1",
             "hub_start_subagent",
             &json!({
-                "model": "local:ollama:a",
-                "role": "coder",
+                "member": "local:ollama:a/writer",
                 "task": "Finish the edit",
                 "continue_from": failed_id
             }),
@@ -1387,7 +1440,7 @@ fn auto_merge_marks_chat_folder_needing_fresh_check_until_qa_finishes() {
             .call(
                 "t1",
                 "hub_start_subagent",
-                &json!({ "model": "agy:gemini", "role": "qa", "task": "Run combined tests" }),
+                &json!({ "member": "agy:gemini/qa", "task": "Run combined tests" }),
             )
             .unwrap(),
     );
@@ -1414,7 +1467,7 @@ fn auto_merge_marks_chat_folder_needing_fresh_check_until_qa_finishes() {
             .call(
                 "t1",
                 "hub_start_subagent",
-                &json!({ "model": "agy:gemini", "role": "qa", "task": "Check w2" }),
+                &json!({ "member": "agy:gemini/qa", "task": "Check w2" }),
             )
             .unwrap(),
     );
@@ -1475,7 +1528,7 @@ fn qa_waits_for_active_merge_before_launching_in_the_chat_folder() {
             .call(
                 "t1",
                 "hub_start_subagent",
-                &json!({ "model": "claude:sonnet", "role": "qa", "task": "Run checks" }),
+                &json!({ "member": "claude:sonnet/qa", "task": "Run checks" }),
             )
             .unwrap(),
     );
@@ -1519,13 +1572,17 @@ fn a_finished_reviewer_answers_a_follow_up_in_its_own_session() {
     let ask = |model: &str, role: &str, from: &str| {
         begin(
             &h,
-            json!({"model": model, "role": role, "task": "Check my fix", "continue_from": from}),
+            json!({"member": format!("{model}/{role}"), "task": "Check my fix", "continue_from": from}),
         )
     };
+    // The member's own thinking level is used.
+    for a in &mut h.team.lock().unwrap().agents {
+        a.effort = Some(Effort::Medium);
+    }
     let first = Harness::id_of(
         &begin(
             &h,
-            json!({"model": "agy:gemini", "role": "reviewer", "task": "Review", "effort": "medium"}),
+            json!({"member": "agy:gemini/reviewer", "task": "Review"}),
         )
         .unwrap(),
     );
@@ -1540,9 +1597,9 @@ fn a_finished_reviewer_answers_a_follow_up_in_its_own_session() {
     let e = ask("claude:sonnet", "reviewer", &first).unwrap_err();
     assert!(e.contains("agy:gemini"), "{e}");
     assert!(
-        ask("agy:gemini", "coder", &first)
+        ask("agy:gemini", "writer", &first)
             .unwrap_err()
-            .contains("only reviewer and qa")
+            .contains("only reviewers and QA")
     );
     let out = ask("agy:gemini", "reviewer", &first).unwrap();
     assert!(out.contains(&format!("following up on {first}")), "{out}");
@@ -1586,8 +1643,7 @@ fn a_follow_up_that_never_started_can_be_asked_again() {
     h.wait("t1", &first, 5);
     // Takes the only slot, so the follow-up waits and is stopped there.
     h.start("t1", "claude:sonnet").unwrap();
-    let args =
-        json!({"model": "agy:gemini", "role": "reviewer", "task": "Again", "continue_from": first});
+    let args = json!({"member": "agy:gemini/reviewer", "task": "Again", "continue_from": first});
     let queued = Harness::id_of(&begin(&h, args.clone()).unwrap());
     assert!(begin(&h, args.clone()).is_err());
     h.subs
@@ -1600,7 +1656,7 @@ fn a_follow_up_that_never_started_can_be_asked_again() {
 fn a_finished_writer_takes_no_follow_up() {
     let h = harness();
     h.parent("run-1", "t1");
-    let args = |from: Option<&str>| json!({"model": "agy:gemini", "role": "coder", "task": "x", "continue_from": from});
+    let args = |from: Option<&str>| json!({"member": "agy:gemini/writer", "task": "x", "continue_from": from});
     let id = Harness::id_of(&begin(&h, args(None)).unwrap());
     h.finish("agy:gemini", done("done"));
     h.wait("t1", &id, 5);
@@ -1613,15 +1669,10 @@ fn a_finished_writer_takes_no_follow_up() {
 }
 
 #[test]
-fn effort_follows_the_role_unless_the_agent_says() {
-    let f = |role, v| effort_for(role, &v);
-    assert_eq!(f("reviewer", Value::Null), Ok(Some(Effort::High)));
-    assert_eq!(f("qa", Value::Null), Ok(Some(Effort::Low)));
-    assert_eq!(f("coder", Value::Null), Ok(None));
-    assert_eq!(f("qa", json!("high")), Ok(Some(Effort::High)));
-    for bad in [json!("max"), json!(3)] {
-        assert!(f("qa", bad).unwrap_err().contains("low, medium or high"));
-    }
+fn a_member_without_an_effort_thinks_as_hard_as_its_role_needs() {
+    assert_eq!(default_effort("reviewer"), Some(Effort::High));
+    assert_eq!(default_effort("qa"), Some(Effort::Low));
+    assert_eq!(default_effort("writer"), None);
 }
 
 #[test]
@@ -1688,7 +1739,7 @@ fn a_follow_up_knows_how_much_its_session_holds() {
     h.wait("t1", &first, 5);
     begin(
         &h,
-        json!({"model": "local:ollama:a", "role": "reviewer", "task": "And?", "continue_from": first}),
+        json!({"member": "local:ollama:a/reviewer", "task": "And?", "continue_from": first}),
     )
     .unwrap();
     assert_eq!(*h.histories.lock().unwrap(), [0, 9600]);
@@ -1745,5 +1796,288 @@ fn the_agent_check_answers_over_http_for_a_known_run_only() {
     assert!(
         off.starts_with("HTTP/1.1 200") && off.ends_with("{}"),
         "{off}"
+    );
+}
+
+fn used(tokens: u64) -> ProviderEvent {
+    ProviderEvent::Usage(crate::providers::Usage {
+        input_tokens: tokens,
+        ..Default::default()
+    })
+}
+
+/// Sends events to a live run without ending it.
+fn feed(h: &Harness, prefix: &str, events: Vec<ProviderEvent>) {
+    let map = h.runs.lock().unwrap();
+    let tx = map.iter().find(|(k, _)| k.starts_with(prefix)).unwrap().1;
+    for e in events {
+        tx.send(e).unwrap();
+    }
+}
+
+fn until(what: &str, ok: impl Fn() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !ok() {
+        assert!(Instant::now() < deadline, "{what}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn near_the_budget_members_write_a_handoff_and_the_owner_decides() {
+    let h = harness();
+    {
+        let mut s = h.settings.lock().unwrap();
+        s.budget_tokens = 10_000;
+        s.max_running = 1;
+    }
+    h.parent("run-1", "t1");
+    let ids = ["chat-run-1".to_string()];
+    let working = Harness::id_of(&writer(&h, "t1", "agy:gemini").unwrap());
+    let waiting = Harness::id_of(&h.start("t1", "claude:sonnet").unwrap());
+    let started = |id: &str| ProviderEvent::Started {
+        model: "m".into(),
+        session_id: id.into(),
+    };
+    feed(&h, "agy:gemini", vec![started("sess-1"), used(9_200)]);
+    until("asked to wrap up", || !h.steered.lock().unwrap().is_empty());
+    assert_eq!(h.steered.lock().unwrap()[0].0, "sess-1");
+    // One still in the queue ends without starting, and nothing new may start.
+    assert!(h.wait("t1", &waiting, 5).contains("didn't finish"));
+    let e = h.start("t1", "claude:sonnet").unwrap_err();
+    assert!(e.contains("Don't do the remaining work yourself"), "{e}");
+    h.finish(
+        "agy:gemini",
+        vec![
+            used(9_500),
+            ProviderEvent::Done {
+                response: "Looking at a.ts\n**HANDOFF**\nDone: the fix. Left: a test.".into(),
+            },
+        ],
+    );
+    let out = h.wait("t1", &working, 5);
+    assert!(
+        out.contains("didn't finish") && out.contains("Left: a test."),
+        "{out}"
+    );
+    assert!(!out.contains("Looking at a.ts"), "only what it handed over");
+    assert_eq!(h.steered.lock().unwrap().len(), 1, "asked once");
+    assert!(h.merges.lock().unwrap().is_empty(), "unfinished work waits");
+
+    let status = h.subs.chat_team_status(&ids, &ids);
+    assert_eq!((status.used_tokens, status.limit_tokens), (9_500, 10_000));
+    let pending: Vec<_> = status
+        .pending
+        .iter()
+        .map(|p| (p.member_id.as_str(), p.started))
+        .collect();
+    assert_eq!(
+        pending,
+        [
+            ("claude:sonnet/reviewer", false),
+            ("agy:gemini/writer", true)
+        ]
+    );
+    h.subs.parent_ended("run-1");
+
+    // "Add 500k and continue": the next reply may start members again, on the same branch.
+    let text = h.subs.budget_choice(&ids, BudgetChoice::Add).unwrap();
+    assert!(
+        text.contains(&format!("continue_from \"{working}\"")),
+        "{text}"
+    );
+    assert!(text.contains("never started"));
+    let after = h.subs.chat_team_status(&ids, &ids);
+    assert!(after.pending.is_empty() && after.limit_tokens == 510_000);
+    assert!(
+        h.subs.budget_choice(&ids, BudgetChoice::Add).is_err(),
+        "a second click adds nothing"
+    );
+    h.parent_chat("run-2", "t1", Some("chat-run-1"), ids.to_vec());
+    let again = begin(
+        &h,
+        json!({ "member": "agy:gemini/writer", "task": "Finish it", "continue_from": working }),
+    )
+    .unwrap();
+    assert!(again.contains("in its existing worktree"), "{again}");
+    assert!(
+        h.prompts
+            .lock()
+            .unwrap()
+            .last()
+            .unwrap()
+            .contains("Left: a test.")
+    );
+}
+
+#[test]
+fn a_member_that_finishes_while_asked_to_wrap_up_counts_as_done() {
+    let h = harness();
+    h.settings.lock().unwrap().budget_tokens = 10_000;
+    h.parent("run-1", "t1");
+    let id = Harness::id_of(&h.start("t1", "agy:gemini").unwrap());
+    let mut events = done("No handoff needed: all fine");
+    events.insert(1, used(9_100));
+    h.finish("agy:gemini", events);
+    let out = h.wait("t1", &id, 5);
+    assert!(
+        out.contains("finished") && out.contains("all fine"),
+        "{out}"
+    );
+    let ids = ["chat-run-1".to_string()];
+    assert!(h.subs.chat_team_status(&ids, &ids).pending.is_empty());
+}
+
+#[test]
+fn a_member_that_cant_be_reached_is_stopped_at_the_limit_with_centrals_handoff() {
+    let h = harness();
+    {
+        let mut s = h.settings.lock().unwrap();
+        s.budget_tokens = 10_000;
+        s.on_budget_out = BudgetOut::Lead;
+    }
+    h.steerable.store(false, Ordering::SeqCst);
+    h.parent("run-1", "t1");
+    let id = Harness::id_of(&h.start("t1", "agy:gemini").unwrap());
+    let mut events = done("x");
+    events.truncate(2);
+    events.extend([used(9_100), used(10_100)]);
+    feed(&h, "agy:gemini", events);
+    let out = h.wait("t1", &id, 5);
+    assert!(out.contains("Read src/a.ts"), "its steps: {out}");
+    // The chat's model was told to finish, so nothing waits for the owner.
+    assert!(out.contains("finish the remaining work yourself"), "{out}");
+    let ids = ["chat-run-1".to_string()];
+    assert!(h.subs.chat_team_status(&ids, &ids).pending.is_empty());
+    assert!(h.subs.budget_choice(&ids, BudgetChoice::Lead).is_err());
+}
+
+#[test]
+fn a_member_works_on_as_many_tasks_at_once_as_its_count() {
+    let h = harness();
+    for a in &mut h.team.lock().unwrap().agents {
+        a.count = 1;
+    }
+    h.parent("run-1", "t1");
+    h.start("t1", "agy:gemini").unwrap();
+    let second = h.start("t1", "agy:gemini").unwrap();
+    assert!(second.contains("queued"), "{second}");
+    h.start("t1", "claude:sonnet").unwrap();
+    assert_eq!(h.live(), 2, "another member has its own places");
+    h.finish("agy:gemini", done("ok"));
+    until("the second one starts", || {
+        h.launches.lock().unwrap().len() == 3
+    });
+}
+
+#[test]
+fn a_new_chats_team_is_remembered_once_it_has_an_id() {
+    let h = harness();
+    let arm = |run: &str, chat: Option<&str>, team: Option<&str>| {
+        let mut cmd = CliCommand {
+            program: "x".into(),
+            args: Vec::new(),
+            cwd: PathBuf::from("C:/repo"),
+            env: Vec::new(),
+            stdin: Vec::new(),
+            env_remove: Vec::new(),
+        };
+        let _ = h.subs.arm_parent(
+            Tool::ClaudeCode,
+            run,
+            PermissionMode::AcceptEdits,
+            chat.map(str::to_string),
+            Vec::new(),
+            team.map(str::to_string),
+            &mut cmd,
+            Box::new(|_: &str| Vec::new()),
+        );
+        !cmd.env.is_empty()
+    };
+    assert!(!arm("run-1", None, Some(team::NO_TEAM)), "no tools");
+    h.subs.bind_parent_chat("run-1", "s1");
+    let of = |id: &str| h.subs.team_of_chat(&[id.to_string()]);
+    assert_eq!(of("s1").as_deref(), Some(team::NO_TEAM));
+    assert!(arm("run-2", None, Some("everyone")));
+    h.subs.bind_parent_chat("run-2", "s2");
+    assert_eq!(of("s2").as_deref(), Some("everyone"));
+    assert_eq!(of("s3"), None);
+    // A team with nobody for chats leaves the chat as it is without one.
+    h.team
+        .lock()
+        .unwrap()
+        .agents
+        .iter_mut()
+        .for_each(|a| a.use_in_chats = Some(false));
+    assert!(!arm("run-3", Some("s2"), Some("everyone")));
+}
+
+#[test]
+fn the_roster_shows_who_can_work_and_why_not() {
+    let mut t = everyone();
+    t.agents[1].model = "gone".into();
+    t.agents.push(AgentSpec {
+        id: "orchestrator".into(),
+        ..t.agents[0].clone()
+    });
+    let list = member_statuses(&t, &[model("claude:sonnet"), model("api:anthropic:x")], &[]);
+    let of = |id: &str| list.iter().find(|m| m.agent_id == id);
+    assert_eq!(of("claude:sonnet/writer").unwrap().state, "ready");
+    assert_eq!(of("claude:sonnet/reviewer").unwrap().state, "notFound");
+    assert_eq!(of("agy:gemini/qa").unwrap().state, "unavailable");
+    let paid = of("api:anthropic:x/qa").unwrap();
+    assert!(paid.paid && !paid.in_chats && paid.state == "ready");
+    assert!(of("orchestrator").is_none(), "the lead isn't a member");
+}
+
+#[test]
+fn a_jump_past_the_budget_still_leaves_time_for_a_handoff_but_not_forever() {
+    let h = harness();
+    h.settings.lock().unwrap().budget_tokens = 10_000;
+    h.parent("run-1", "t1");
+    let slow = Harness::id_of(&h.start("t1", "claude:sonnet").unwrap());
+    let started = ProviderEvent::Started {
+        model: "m".into(),
+        session_id: "slow".into(),
+    };
+    feed(&h, "claude:sonnet", vec![started, used(100)]);
+    until("it runs", || h.subs.state().subs[&slow].session.is_some());
+    // Another member reports its whole reply at once, far over the limit.
+    let quick = Harness::id_of(&h.start("t1", "agy:gemini").unwrap());
+    let mut events = done("ok");
+    events.push(used(20_000));
+    h.finish("agy:gemini", events);
+    assert!(h.wait("t1", &quick, 5).contains("finished"));
+    until("the other is asked", || {
+        !h.steered.lock().unwrap().is_empty()
+    });
+    assert!(!h.subs.state().subs[&slow].ended, "it may still answer");
+    // Going on instead of answering ends it once the room for a handoff is used too.
+    feed(&h, "claude:sonnet", vec![used(10_200)]);
+    let out = h.wait("t1", &slow, 5);
+    assert!(out.contains(BUDGET_REASON), "{out}");
+}
+
+#[test]
+fn an_answer_given_before_the_request_to_wrap_up_stays_the_answer() {
+    let h = harness();
+    h.settings.lock().unwrap().budget_tokens = 10_000;
+    h.parent("run-1", "t1");
+    let id = Harness::id_of(&h.start("t1", "agy:gemini").unwrap());
+    let started = ProviderEvent::Started {
+        model: "m".into(),
+        session_id: "s".into(),
+    };
+    let done = |text: &str| ProviderEvent::Done {
+        response: text.into(),
+    };
+    feed(&h, "agy:gemini", vec![started, used(9_500)]);
+    until("asked", || !h.steered.lock().unwrap().is_empty());
+    let late = done("HANDOFF\nNothing is left.");
+    h.finish("agy:gemini", vec![done("The full review."), late]);
+    let out = h.wait("t1", &id, 5);
+    assert!(
+        out.contains("finished") && out.contains("The full review."),
+        "{out}"
     );
 }

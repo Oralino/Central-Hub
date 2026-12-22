@@ -252,6 +252,8 @@ export interface Subagent {
 
 /** Who a hub subagent is and what it was asked (T-130). Mirrors `HubSubagentInfo` in src-tauri. */
 export interface HubSubagentInfo {
+  /** The team member it runs as (T-144); empty in logs saved before. */
+  member?: string;
   modelKey: string;
   /** The model's name as shown, such as "Gemini 4 Carbon". */
   model: string;
@@ -403,7 +405,9 @@ export const startChat = (
   /** A Local · API source and engine (T-034); null for Claude Code and Antigravity models */
   source: LocalSourceId | null = null,
   engine: Engine | null = null,
-) => invoke<string>("start_chat", { tool, model, effort, folder, prompt, mode, source, engine });
+  /** The team picked for it (T-144): a roster id or "none"; null follows the default team. */
+  team: string | null = null,
+) => invoke<string>("start_chat", { tool, model, effort, folder, prompt, mode, source, engine, team });
 export const listModels = () => invoke<ModelCatalog>("list_models");
 /** The model menu's options that reach a run (T-089): Claude Code's Fast mode, and for Ollama the
  * context window in tokens and how long an idle model stays in memory ("5m", "30m", "1h" or "-1"). */
@@ -432,6 +436,32 @@ export const getSubagentLog = (subagentId: string) => invoke<SubagentLog>("get_s
 /** Every hub subagent a chat started, oldest first, from their saved logs (T-142). */
 export const listChatSubagents = (tool: ChatTool, id: string) =>
   invoke<Subagent[]>("list_chat_subagents", { tool, id });
+/** Work a member left when the team's budget ran out. Mirrors `Pending` in subagents/team.rs. */
+export interface PendingHandoff {
+  id: string;
+  member: string;
+  memberId: string;
+  handoff: string;
+  /** False for one that was still waiting for its turn. */
+  started: boolean;
+}
+
+/** A conversation's team (T-144). Mirrors `ChatTeamStatus` in src-tauri/src/subagents. */
+export interface ChatTeamStatus {
+  /** A roster id, "none", or null when the chat follows the default team. */
+  team: string | null;
+  usedTokens: number;
+  limitTokens: number;
+  pending: PendingHandoff[];
+}
+
+/** More tokens and go on, the chat's model finishes, go on after a reset, or nothing. */
+export type TeamBudgetChoice = "add" | "lead" | "fresh" | "dismiss";
+
+export const getChatTeam = (tool: ChatTool, id: string) => invoke<ChatTeamStatus>("get_chat_team", { tool, id });
+/** Settles the waiting handoffs; resolves to the message to send (empty for "dismiss"). */
+export const chooseTeamBudget = (tool: ChatTool, id: string, choice: TeamBudgetChoice) =>
+  invoke<string>("choose_team_budget", { tool, id, choice });
 export const cancelSubagent = (subagentId: string) => invoke<boolean>("cancel_subagent", { subagentId });
 /** Applies a finished worktree writer's changes to its chat's folder (T-130); resolves to a message. */
 export const mergeSubagent = (subagentId: string) => invoke<string>("merge_subagent", { subagentId });
