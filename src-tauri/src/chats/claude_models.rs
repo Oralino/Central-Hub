@@ -12,6 +12,7 @@ use serde_json::Value;
 use crate::providers::Effort;
 use crate::providers::antigravity::ModelFamily;
 use crate::providers::process::{self, CliCommand};
+use crate::tools::{ToolId, gate};
 
 /// How long a list is used before Claude Code is asked again (an update can add models).
 const MAX_AGE: Duration = Duration::from_secs(600);
@@ -136,12 +137,21 @@ pub fn refresh(exe: &Path) {
     if read.is_some_and(|(at, ok)| at.elapsed() < if ok { MAX_AGE } else { FAILED_AGE }) {
         return;
     }
+    // Being replaced: keep the list there is; `expire` has it read again afterwards.
+    if gate::updating(ToolId::Claude) {
+        return;
+    }
     let models = read_from_cli(exe);
     let mut cache = CACHE.write().unwrap_or_else(|e| e.into_inner());
     cache.read = Some((Instant::now(), !models.is_empty()));
     if !models.is_empty() {
         cache.models = models;
     }
+}
+
+/// Has the next `refresh` read the list again. Called after a Claude Code update (T-132).
+pub fn expire() {
+    CACHE.write().unwrap_or_else(|e| e.into_inner()).read = None;
 }
 
 /// The models the picker offers, in the CLI's order. Called by `runs::list_models`.

@@ -226,6 +226,8 @@ pub fn run() {
                 app.package_info().version.to_string(),
             ));
             updater::start_background_loop(app.handle().clone());
+            // The CLI tools' own updates (T-132).
+            tools::updates::start(app.handle().clone());
             // RAM of the hub, its agents and local models, every few seconds (T-063).
             ram::start(app.handle().clone());
             tray::setup_tray(app)?;
@@ -389,6 +391,8 @@ pub fn run() {
             tools::tool_clear_path,
             tools::tool_install,
             tools::tool_install_cancel,
+            tools::updates::tool_check_updates,
+            tools::updates::tool_update_now,
             system::system_memory,
             system::list_system_fonts,
             system::model_memory_need,

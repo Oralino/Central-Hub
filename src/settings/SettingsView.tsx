@@ -380,6 +380,7 @@ export default function SettingsView({
     quotaWarnPct: DEFAULT_QUOTA_WARN_PCT,
     closeToTray: true,
     autoCheckUpdates: true,
+    autoUpdateTools: true,
     approvalTimeoutMinutes: 10,
     text: DEFAULT_TEXT,
     promptSuggestions: true,
@@ -1915,7 +1916,17 @@ export default function SettingsView({
                 </section>
               )}
 
-              {section === "tools" && <ToolsSection />}
+              {section === "tools" && (
+                <ToolsSection
+                  autoUpdate={settings.autoUpdateTools}
+                  onAutoUpdate={(next) =>
+                    persistSettings(
+                      { ...latestRef.current, autoUpdateTools: next },
+                      next ? "Tools will be updated automatically." : "Automatic tool updates turned off.",
+                    )
+                  }
+                />
+              )}
             </div>
           </div>
         </div>

@@ -1094,7 +1094,10 @@ pub fn add_tool_env(command: &mut Command, program: &Path) {
 /// Spawns suspended with no console window, puts the process in a new kill-on-close job,
 /// then resumes it, so no grandchild can start outside the job.
 fn spawn_in_job(cmd: &CliCommand) -> io::Result<(Job, Child)> {
-    let job = Job::new()?;
+    // Waits while the tool is being updated (T-132).
+    let tool = crate::tools::gate::enter(&cmd.program, &cmd.args)?;
+    let mut job = Job::new()?;
+    job.hold(tool);
     let mut command = Command::new(&cmd.program);
     command
         .args(&cmd.args)
@@ -1160,7 +1163,8 @@ mod win {
     /// A Windows Job Object with kill-on-close: closing the last handle kills every
     /// process in it, including when the hub itself dies. The flag says the owner holds it
     /// (`suspend`, T-094).
-    pub struct Job(HANDLE, AtomicBool);
+    /// Also keeps the tool's `gate::Use` until its processes are gone (T-132).
+    pub struct Job(HANDLE, AtomicBool, Option<crate::tools::gate::Use>);
 
     // The handle is a kernel object id; the Win32 calls used on it are thread-safe.
     unsafe impl Send for Job {}
@@ -1173,7 +1177,7 @@ mod win {
             if handle.is_null() {
                 return Err(io::Error::last_os_error());
             }
-            let job = Job(handle, AtomicBool::new(false));
+            let job = Job(handle, AtomicBool::new(false), None);
             // SAFETY: a zeroed limit struct is valid; only the kill-on-close flag is set.
             let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
             info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
@@ -1190,6 +1194,11 @@ mod win {
                 return Err(io::Error::last_os_error());
             }
             Ok(job)
+        }
+
+        /// Counts the tool as in use for as long as this job exists.
+        pub fn hold(&mut self, tool: Option<crate::tools::gate::Use>) {
+            self.2 = tool;
         }
 
         pub fn assign(&self, child: &Child) -> io::Result<()> {
@@ -1387,10 +1396,13 @@ mod other {
 
     use std::sync::atomic::{AtomicBool, Ordering};
 
-    pub struct Job(AtomicBool);
+    pub struct Job(AtomicBool, Option<crate::tools::gate::Use>);
     impl Job {
         pub fn new() -> io::Result<Self> {
-            Ok(Job(AtomicBool::new(false)))
+            Ok(Job(AtomicBool::new(false), None))
+        }
+        pub fn hold(&mut self, tool: Option<crate::tools::gate::Use>) {
+            self.1 = tool;
         }
         pub fn suspend(&self) -> io::Result<()> {
             self.0.store(true, Ordering::SeqCst);

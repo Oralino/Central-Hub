@@ -7,7 +7,7 @@
 //! No agent tool reaches this module: the only callers are the commands below, which the page
 //! invokes from the owner's keystrokes.
 
-mod procs;
+pub(crate) mod procs;
 mod utf8;
 
 use std::collections::HashMap;

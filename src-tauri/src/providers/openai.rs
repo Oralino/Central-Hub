@@ -863,6 +863,8 @@ pub fn parse_codex_models(json: &str) -> Vec<super::antigravity::ModelFamily> {
 pub fn list_codex_models(
     codex: &CodexProgram,
 ) -> Result<Vec<super::antigravity::ModelFamily>, String> {
+    let _tool = crate::tools::gate::enter(&codex.program, &codex.prefix)
+        .map_err(|e| format!("Couldn't run codex debug models: {e}."))?;
     let mut cmd = std::process::Command::new(&codex.program);
     cmd.args(&codex.prefix)
         .args(["debug", "models"])

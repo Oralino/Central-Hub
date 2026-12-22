@@ -28,6 +28,7 @@ use crate::providers::{
     ChatTurn, ContextCategory, Effort, PermissionMode, Provider, ProviderEvent, RunningTask,
     TaskRequest, TurnRole, antigravity, antigravity_acp, claude_cli, codex_app_server, openai,
 };
+use crate::tools::{ToolId, gate};
 
 /// Longest prompt the hub sends (characters); far above anything typed by hand.
 const MAX_PROMPT: usize = 200_000;
@@ -217,6 +218,13 @@ struct Run {
 }
 
 impl ChatRuns {
+    /// Has the picker read Antigravity's and Codex's lists again. Called after an update of
+    /// either (T-132).
+    pub fn expire_models(&self) {
+        *self.agy_models.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        *self.codex_models.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+
     /// Models currently running Ollama chat turns or switches in flight.
     pub fn active_ollama_models(&self) -> Vec<String> {
         self.runs
@@ -1860,8 +1868,16 @@ fn agy_models(
         .unwrap_or_else(|e| e.into_inner())
         .clone();
     match cached {
-        Some((at, models)) if !for_picker || at.elapsed() < MAX_AGE => Ok(models),
+        Some((at, models))
+            if !for_picker || at.elapsed() < MAX_AGE || gate::updating(ToolId::Antigravity) =>
+        {
+            Ok(models)
+        }
         Some((_, old)) => Ok(read_agy_models(roots, runs).unwrap_or(old)),
+        // The picker says so at once instead of waiting for the update (T-132).
+        None if for_picker && gate::updating(ToolId::Antigravity) => {
+            Err("Antigravity is being updated.".into())
+        }
         None => read_agy_models(roots, runs),
     }
 }
@@ -2208,9 +2224,13 @@ fn codex_models(runs: &ChatRuns, for_picker: bool) -> Result<Vec<ModelFamily>, S
         .unwrap_or_else(|e| e.into_inner())
         .as_ref()
         && (result.is_ok() || for_picker)
-        && at.elapsed() < if result.is_ok() { MAX_AGE } else { FAILED_AGE }
+        && (at.elapsed() < if result.is_ok() { MAX_AGE } else { FAILED_AGE }
+            || gate::updating(ToolId::Codex))
     {
         return result.clone();
+    }
+    if for_picker && gate::updating(ToolId::Codex) {
+        return Err("Codex is being updated.".into());
     }
     let result = match openai::find_codex_program() {
         // Not installed is cheap to check, so it isn't kept: an install shows up at once.
