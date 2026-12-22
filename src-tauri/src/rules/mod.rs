@@ -5,7 +5,7 @@
 //! Rule files are only read, never edited.
 //!
 //! What each CLI loads by itself (found by probe, 2026-12-21): Claude Code its `CLAUDE.md`
-//! files, Codex `AGENTS.md`, Antigravity `AGENTS.md` and `GEMINI.md`.
+//! files (or a project's `AGENTS.md` when it has none), Codex `AGENTS.md`, Antigravity `AGENTS.md` and `GEMINI.md`.
 
 pub mod deliver;
 #[cfg(test)]
@@ -64,7 +64,9 @@ fn current() -> RulesSettings {
 /// Which rule files the agent's CLI loads by itself in this run, so they aren't sent twice.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Loads {
-    /// Claude Code: `CLAUDE.md`.
+    /// Claude Code: `CLAUDE.md`. It can read `AGENTS.md` too, depending on its version, settings
+    /// and the project's files, so the hub sends that one and has it skip its own copy
+    /// (`deliver::skip_files`).
     Claude,
     /// Codex: `AGENTS.md`.
     Codex,
@@ -96,7 +98,12 @@ impl Loads {
         match self {
             Loads::Claude | Loads::ClaudeOff => &[".claude/CLAUDE.md"],
             Loads::Codex | Loads::CodexOff => &[".codex/AGENTS.md"],
-            Loads::Antigravity => &[".gemini/GEMINI.md", ".gemini/AGENTS.md"],
+            Loads::Antigravity => &[
+                ".gemini/GEMINI.md",
+                ".gemini/AGENTS.md",
+                ".gemini/config/GEMINI.md",
+                ".gemini/config/AGENTS.md",
+            ],
             Loads::Nothing => &[],
         }
     }
@@ -575,6 +582,8 @@ pub fn suggested_rule_files() -> Vec<String> {
         ".codex/AGENTS.md",
         ".gemini/GEMINI.md",
         ".gemini/AGENTS.md",
+        ".gemini/config/GEMINI.md",
+        ".gemini/config/AGENTS.md",
     ]
     .iter()
     .map(|p| join(home, p))

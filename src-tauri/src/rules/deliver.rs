@@ -90,6 +90,7 @@ pub fn arm_chat(
             if !set.text.is_empty() {
                 add_claude_prompt(cmd, &set.text)?;
             }
+            skip_files(cmd, &sent_claude_files(&set.sources, &["sent"]));
             Ok(track_session(cmd, parser, chat_id, fingerprint(&set.text)))
         }
         Tool::Codex => {
@@ -241,7 +242,12 @@ pub fn arm_subagent(
     };
     let parser = match tool {
         Tool::ClaudeCode => {
-            lean_claude(cmd, job, &text, &sent_claude_files(&set.sources))?;
+            lean_claude(
+                cmd,
+                job,
+                &text,
+                &sent_claude_files(&set.sources, &["sent", "same"]),
+            )?;
             track_session(cmd, parser, resume, fingerprint(&text))
         }
         Tool::Codex => {
@@ -301,12 +307,12 @@ pub fn arm_job_claude(cmd: &mut CliCommand, who: Audience) -> Result<(), String>
     } else {
         Loads::Claude
     };
-    let text = text_for(&cmd.cwd, loads, who);
-    if text.is_empty() {
-        Ok(())
-    } else {
-        add_claude_prompt(cmd, &text)
+    let set = for_run(&cmd.cwd, loads, who);
+    if !set.text.is_empty() {
+        add_claude_prompt(cmd, &set.text)?;
     }
+    skip_files(cmd, &sent_claude_files(&set.sources, &["sent"]));
+    Ok(())
 }
 
 /// A plain chat's system message with the rules first. `folder` is the chat's, else the home
@@ -397,15 +403,51 @@ fn add_claude_prompt(cmd: &mut CliCommand, text: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// The `CLAUDE.md` files whose text the hub sends, as Claude Code's `claudeMdExcludes` wants them.
-fn sent_claude_files(sources: &[RuleSource]) -> Vec<String> {
+/// The files the hub sends that Claude Code could load too, as its `claudeMdExcludes` wants them.
+/// Since 2.1.277 it reads a project's `AGENTS.md` when there is no `CLAUDE.md`, or always, as the
+/// owner's settings say: skipping the copy is right in every case. `states` is "sent", plus "same"
+/// where the hub sends every file: in a chat, "same" can mean that a `CLAUDE.md` Claude Code
+/// loads imports the file, and an excluded file is dropped from the import too (probe).
+fn sent_claude_files(sources: &[RuleSource], states: &[&str]) -> Vec<String> {
     sources
         .iter()
-        .filter(|s| matches!(s.state.as_str(), "sent" | "same"))
+        .filter(|s| states.contains(&s.state.as_str()))
         .filter_map(|s| s.path.as_deref())
         .map(|p| p.replace('\\', "/"))
-        .filter(|p| p.to_ascii_lowercase().ends_with("/claude.md"))
+        .filter(|p| {
+            let p = p.to_ascii_lowercase();
+            p.ends_with("/claude.md") || p.ends_with("/agents.md")
+        })
         .collect()
+}
+
+/// Keeps Claude Code from loading `files` itself, through the run's own `--settings` (added to
+/// what the owner's settings exclude). Called for chats, subagents and build-job workers.
+fn skip_files(cmd: &mut CliCommand, files: &[String]) {
+    if files.is_empty() {
+        return;
+    }
+    edit_settings(cmd, |s| {
+        s.insert("claudeMdExcludes".into(), json!(files));
+    });
+}
+
+/// Changes the JSON in a Claude Code command's `--settings`, adding the flag when it has none.
+/// One that names a file is left alone.
+fn edit_settings(cmd: &mut CliCommand, edit: impl FnOnce(&mut serde_json::Map<String, Value>)) {
+    let Some(i) = cmd.args.iter().position(|a| a == "--settings") else {
+        let mut s = serde_json::Map::new();
+        edit(&mut s);
+        cmd.args
+            .extend(["--settings".into(), Value::Object(s).to_string().into()]);
+        return;
+    };
+    if let Some(slot) = cmd.args.get_mut(i + 1)
+        && let Some(Value::Object(mut s)) = slot.to_str().and_then(|t| serde_json::from_str(t).ok())
+    {
+        edit(&mut s);
+        *slot = Value::Object(s).to_string().into();
+    }
 }
 
 /// Cuts a chat's Claude Code command down to what a subagent needs (T-134): measured at about
@@ -443,14 +485,10 @@ fn lean_claude(cmd: &mut CliCommand, job: Job, text: &str, sent: &[String]) -> R
         flag.into(),
         file.into_os_string(),
     ]);
-    if let Some(i) = cmd.args.iter().position(|a| a == "--settings")
-        && let Some(slot) = cmd.args.get_mut(i + 1)
-        && let Some(Value::Object(mut s)) = slot.to_str().and_then(|t| serde_json::from_str(t).ok())
-    {
-        s.insert("claudeMdExcludes".into(), json!(sent));
+    skip_files(cmd, sent);
+    edit_settings(cmd, |s| {
         s.insert("autoMemoryEnabled".into(), json!(false));
-        *slot = Value::Object(s).to_string().into();
-    }
+    });
     Ok(())
 }
 
@@ -727,13 +765,56 @@ mod tests {
             tokens: 1,
             state: state.into(),
         };
-        let got = sent_claude_files(&[
+        let sources = [
             source("C:\\app\\CLAUDE.md", "sent"),
             source("C:\\app\\web\\CLAUDE.md", "same"),
             source("C:\\app\\old\\CLAUDE.md", "unreadable"),
             source("C:\\app\\AGENTS.md", "sent"),
-        ]);
-        assert_eq!(got, ["C:/app/CLAUDE.md", "C:/app/web/CLAUDE.md"]);
+        ];
+        let got = sent_claude_files(&sources, &["sent"]);
+        assert_eq!(got, ["C:/app/CLAUDE.md", "C:/app/AGENTS.md"]);
+        let got = sent_claude_files(&sources, &["sent", "same"]);
+        assert_eq!(
+            got,
+            [
+                "C:/app/CLAUDE.md",
+                "C:/app/web/CLAUDE.md",
+                "C:/app/AGENTS.md"
+            ]
+        );
+        for args in [&["-p"][..], &["-p", "--settings", r#"{"keep":1}"#]] {
+            let mut c = cmd(args);
+            skip_files(&mut c, &got);
+            let s: Value = serde_json::from_str(c.args.last().unwrap().to_str().unwrap()).unwrap();
+            assert_eq!(s["claudeMdExcludes"][2], "C:/app/AGENTS.md");
+            assert_eq!(s.get("keep").is_some(), args.len() > 1);
+        }
+        // Nothing sent, or settings kept in a file: the command stays as it is.
+        let mut c = cmd(&["-p", "--settings", "C:/s.json"]);
+        skip_files(&mut c, &got);
+        assert_eq!(c.args, ["-p", "--settings", "C:/s.json"]);
+        let mut c = cmd(&["-p"]);
+        skip_files(&mut c, &[]);
+        assert_eq!(c.args, ["-p"]);
+    }
+
+    #[test]
+    fn a_file_that_a_loaded_claude_md_imports_is_not_skipped() {
+        let dir = tempfile::tempdir().unwrap();
+        let (home, repo) = (dir.path().join("home"), dir.path().join("app"));
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        std::fs::write(repo.join("AGENTS.md"), "SHARED").unwrap();
+        let settings = crate::store::model::RulesSettings {
+            project_files: true,
+            ..Default::default()
+        };
+        let skipped = || {
+            let set = crate::rules::collect(&settings, &home, &repo, Loads::Claude, Audience::Main);
+            sent_claude_files(&set.sources, &["sent"]).len()
+        };
+        assert_eq!(skipped(), 1, "sent by the hub, so Claude Code skips it");
+        std::fs::write(repo.join("CLAUDE.md"), "@AGENTS.md").unwrap();
+        assert_eq!(skipped(), 0, "Claude Code loads it through CLAUDE.md");
     }
 
     #[test]
