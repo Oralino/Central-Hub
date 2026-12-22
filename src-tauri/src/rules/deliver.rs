@@ -92,7 +92,10 @@ pub fn arm_chat(
             }
             Ok(track_session(cmd, parser, chat_id, fingerprint(&set.text)))
         }
-        Tool::Codex => Ok(arm_codex(parser, chat_id, set.text)),
+        Tool::Codex => {
+            let text = with_folder_note(&cmd.cwd, set.text);
+            Ok(arm_codex(parser, chat_id, text))
+        }
         _ if set.text.is_empty() => Ok(parser),
         _ => {
             let text = set.text;
@@ -100,6 +103,34 @@ pub fn arm_chat(
                 edit_instructions(v, |old| format!("{text}\n\n{old}"));
             }))
         }
+    }
+}
+
+/// `text`, and for a folder inside `AppData` (where the hub keeps worktrees) how to work there.
+/// Codex's Windows sandbox runs commands as another Windows user, who can use the folder but not
+/// see the ones above it: PowerShell then starts in `C:\` without a word, and a writer looking
+/// for its files there found none (T-135). Full paths, `git -C` and `cmd` work (probe). Only for
+/// Codex; called for its chats, subagents and build-job workers.
+fn with_folder_note(cwd: &Path, text: String) -> String {
+    let hidden = cwd
+        .components()
+        .any(|c| c.as_os_str().eq_ignore_ascii_case("AppData"));
+    if !hidden {
+        return text;
+    }
+    let folder = cwd.display();
+    let note = format!(
+        "Your folder is {folder}. PowerShell starts in C:\\ here, whatever working directory you \
+         set, and so does every program it runs; Set-Location can't reach the folder. So in every \
+         command give files by their full path in quotes, use git -C \"{folder}\", and run any \
+         other program (python, npm, cargo, tests) as cmd /c \"cd /d \"{folder}\" && <command>\". \
+         Files that belong to this folder are only there: don't search the rest of the disk for \
+         them."
+    );
+    if text.is_empty() {
+        note
+    } else {
+        format!("{text}\n\n{note}")
     }
 }
 
@@ -213,14 +244,17 @@ pub fn arm_subagent(
             lean_claude(cmd, job, &text, &sent_claude_files(&set.sources))?;
             track_session(cmd, parser, resume, fingerprint(&text))
         }
-        Tool::Codex => track_codex(
-            crate::subagents::parent::rewrite_writes(parser, {
-                let text = text.clone();
-                move |v| lean_codex(v, job, &text, project_files)
-            }),
-            resume,
-            text,
-        ),
+        Tool::Codex => {
+            let text = with_folder_note(&cmd.cwd, text);
+            track_codex(
+                crate::subagents::parent::rewrite_writes(parser, {
+                    let text = text.clone();
+                    move |v| lean_codex(v, job, &text, project_files)
+                }),
+                resume,
+                text,
+            )
+        }
         Tool::Antigravity => crate::subagents::parent::rewrite_writes(parser, move |v| {
             let role = if job == Job::ReviewDiff {
                 format!("{DIFF_REVIEWER} {NUMBERED_DIFF}\n\n{text}")
@@ -249,7 +283,10 @@ pub fn check_job_fit(cwd: &Path, who: Audience, source: &str, model: &str) -> Re
 /// `prompt` with the rules a build-job CLI doesn't load by itself. They follow the prompt: the
 /// CLIs title a session by its first line. Called by `orchestrator::launchers` and `driver`.
 pub fn with_rules(prompt: &str, cwd: &Path, loads: Loads, who: Audience) -> String {
-    let text = text_for(cwd, loads, who);
+    let mut text = text_for(cwd, loads, who);
+    if loads == Loads::Codex {
+        text = with_folder_note(cwd, text);
+    }
     if text.is_empty() {
         prompt.to_string()
     } else {
@@ -650,6 +687,21 @@ mod tests {
         assert_eq!(v["params"]["items"][0]["content"][0]["text"], "new rules");
         let other = json!({"method":"thread/resume","params":{}}).to_string();
         assert!(inject_before_turn(&other, "x").is_none());
+    }
+
+    #[test]
+    fn codex_is_told_how_to_work_in_a_folder_its_sandbox_cannot_see_into() {
+        let worktree = Path::new("C:/Users/you/AppData/Roaming/app/worktrees/x");
+        let text = with_folder_note(worktree, "rules".into());
+        assert!(text.starts_with("rules\n\n") && text.contains("worktrees"));
+        assert!(!with_folder_note(worktree, String::new()).starts_with('\n'));
+        let job = |loads| with_rules("Do it", worktree, loads, Audience::Subagent);
+        assert!(job(Loads::Codex).starts_with("Do it\n\n") && job(Loads::Codex).contains("git -C"));
+        assert!(!job(Loads::Antigravity).contains("git -C"));
+        assert_eq!(
+            with_folder_note(Path::new("C:/code/app"), "rules".into()),
+            "rules"
+        );
     }
 
     #[test]

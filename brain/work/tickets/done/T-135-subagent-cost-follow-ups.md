@@ -44,4 +44,11 @@ Merged [T-130](T-130-cross-model-subagents.md)'s "Fixes after the second PC test
 - A streamed wait ended in a connection reset on Windows (their test failed each time beside the others): the server now closes it cleanly.
 - Dev app: a Haiku review took 13.4k new input tokens with a 7.4k-token global rules file and stayed on `claude-haiku-5-5`, its follow-up too (2.4k). A Codex subagent cancelled midway read "stopped" and kept its 9.7k tokens. Ollama at 8k context failed with the reason and the size needed.
 - QA passed (two full runs). Review: 4 findings, all fixed: an Ollama follow-up ignored what its session already held; the context error could read as a quota error when its numbers held "429"; the limit had too little room for a reviewer that opens files; ARCHITECTURE.md gave the old limit. Retested: an Ollama review and follow-up at 32k. After the fixes: `cargo test` 1059, clippy and fmt pass; `npm test` 118 and the frontend checks passed before them (Rust-only fixes).
-- **Not tested in the app:** a writer's merge and undo on the combined version, the budget stop, Antigravity as a parent, light theme, a narrow window.
+- **Tested after the push** (owner asked), dev app, scratch repository:
+  - Merging: two writers (Codex at low effort, Haiku) merged automatically; with auto-merge off nothing merged until "Merge into chat" was clicked. The fresh-check notice went away while the changes were stashed and came back with them.
+  - Budget: at 10k a Codex writer was stopped, its edit and handoff kept, and the next start refused with the reason.
+  - Antigravity (Gemini Hydrogen) as the main agent: model list, review, follow-up and a merged writer.
+  - No agent process was left.
+- **Bug found there, fixed:** three of three Codex writers had a PowerShell that started in `C:\`, and two gave up without an edit. Codex's elevated Windows sandbox runs as another Windows user, who can't see into `AppData`, where worktrees are. Codex is now told how to work there (`with_folder_note`: full paths, `git -C`, `cmd`), in subagents, chats and build-job workers. After it the next writers worked. Review: the first wording wrongly said git was fine, and build jobs were missing; both fixed.
+- Retested: a low-effort Codex writer and a Codex chat in a worktree folder each edited a file, ran `git status` and a Python line there.
+- **Not tested in the app:** the note in a build job, light theme, a narrow window.
