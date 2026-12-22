@@ -45,7 +45,8 @@ import {
   type FollowUp,
 } from "../chats/followUps";
 import { FollowUpList } from "./FollowUpList";
-import { FolderPicker, fitEffort, sameModelId, useNewChatPicks } from "./NewChatControls";
+import { FolderPicker, fitEffort, useNewChatPicks } from "./NewChatControls";
+import { matchModel } from "../chats/modelMatch";
 import { ChatFolderMenu } from "./ChatFolderMenu";
 import { BranchPicker } from "./BranchPicker";
 import { WorktreeMenu } from "./WorktreeMenu";
@@ -1131,8 +1132,7 @@ ${d}`
             : "";
     const model = activeModel || fallbackModel;
     if (!model) return;
-    const agyFam =
-      activeTool === "antigravity" && !src ? newChat.catalog?.antigravity.find((f) => sameModelId(f.id, model)) : null;
+    const agyFam = activeTool === "antigravity" && !src ? matchModel(newChat.catalog?.antigravity ?? [], model) : null;
     const effort: Effort | null = agyFam
       ? fitEffort(agyFam, transcript?.effort ?? "medium")
       : (transcript?.effort ?? null);
@@ -1392,11 +1392,13 @@ ${d}`
       : null;
 
   const pickOpenModel = (tool: ChatTool, f: ModelFamily) => {
+    const lists = newChat.catalog;
+    const listed = tool === "claudeCode" ? lists?.claude : tool === "antigravity" ? lists?.antigravity : lists?.codex;
     if (
       currentTarget &&
       !currentTarget.source &&
       currentTarget.tool === tool &&
-      sameModelId(currentTarget.model, f.id) &&
+      matchModel(listed ?? [f], currentTarget.model)?.id === f.id &&
       f.efforts.length <= 1
     ) {
       setPendingSwitch(null);
@@ -1413,7 +1415,8 @@ ${d}`
 
   const pickOpenLocal = (sourceId: LocalSourceId, f: ModelFamily) => {
     const src = newChat.catalog?.local.find((s) => s.id === sourceId);
-    const sameLocal = currentTarget?.source === sourceId && sameModelId(currentTarget.model, f.id);
+    const sameLocal =
+      currentTarget?.source === sourceId && matchModel(src?.models ?? [f], currentTarget.model)?.id === f.id;
     if (sameLocal && (src?.engines.length ?? 0) <= 1) {
       setPendingSwitch(null);
       return;

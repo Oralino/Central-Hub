@@ -14,6 +14,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 use super::ChatsState;
 use super::backends::ChatBackend;
+use super::claude_models;
 use super::hub::{StoredMessage, StoredRole};
 use super::model::{ChatSummary, Tool};
 use super::next_prompt;
@@ -27,6 +28,7 @@ use crate::providers::{
     ChatTurn, ContextCategory, Effort, PermissionMode, Provider, ProviderEvent, RunningTask,
     TaskRequest, TurnRole, antigravity, antigravity_acp, claude_cli, codex_app_server, openai,
 };
+use crate::tools::{ToolId, gate};
 
 /// Longest prompt the hub sends (characters); far above anything typed by hand.
 const MAX_PROMPT: usize = 200_000;
@@ -34,21 +36,12 @@ const MAX_PROMPT: usize = 200_000;
 /// Why an Antigravity app chat can't be continued from the hub.
 pub const APP_CHAT: &str = "This chat was started in the Antigravity app. Continue a copy in the hub first, or continue it in Antigravity.";
 
-/// Claude Code's model aliases (always the newest of each) and how the picker names them.
-pub const CLAUDE_MODELS: [(&str, &str); 5] = [
-    ("fable", "Fable 5.2"),
-    ("opus", "Opus 5.5"),
-    ("sonnet", "Sonnet 5.5"),
-    ("haiku", "Haiku 5.5"),
-    // The CLI's own alias (T-089): Opus while the permission mode is Plan, Sonnet otherwise.
-    ("opusplan", "Opus Plan"),
-];
-
-/// Paid API models the picker offers; the same ids the Roster suggests (`src/roster/api.ts`).
+/// Paid API models offered when the API's own list can't be read (`api_models::list`, T-131);
+/// the same ids the Roster suggests (`src/roster/api.ts`).
 pub const ANTHROPIC_API_MODELS: [&str; 4] = [
     "claude-fable-5-2",
-    "claude-opus-5-5",
-    "claude-sonnet-5-5",
+    "claude-opus-5-6",
+    "claude-sonnet-5-6",
     "claude-haiku-5-5",
 ];
 pub const OPENAI_API_MODELS: [&str; 3] = ["gpt-5.2", "gpt-5.2-mini", "o4-mini"];
@@ -162,50 +155,6 @@ pub fn is_quota_error(text: &str) -> bool {
     .any(|needle| lower.contains(needle))
 }
 
-/// Display label for a Claude Code plan model alias or full id.
-pub fn claude_model_label(model: &str) -> String {
-    if let Some((_, label)) = CLAUDE_MODELS.iter().find(|(id, _)| *id == model) {
-        return (*label).to_string();
-    }
-    let lower = model.trim().to_ascii_lowercase();
-    if lower.starts_with("claude-fable-5-2") {
-        "Fable 5.2".into()
-    } else if lower.starts_with("claude-opus-5-5") {
-        "Opus 5.5".into()
-    } else if lower.starts_with("claude-sonnet-5-5") {
-        "Sonnet 5.5".into()
-    } else if lower.starts_with("claude-haiku-5-5") {
-        "Haiku 5.5".into()
-    } else if lower.contains("fable") {
-        "Claude Fable".into()
-    } else if lower.contains("opus") {
-        "Claude Opus".into()
-    } else if lower.contains("sonnet") {
-        "Claude Sonnet".into()
-    } else if lower.contains("haiku") {
-        "Claude Haiku".into()
-    } else if model.trim().is_empty() {
-        "Claude Code".into()
-    } else {
-        model.trim().to_string()
-    }
-}
-
-/// Maps a Claude JSONL `message.model` (or alias) to `(picker_alias, display_label)`.
-pub fn normalize_claude_model(raw: &str) -> (String, String) {
-    let trimmed = raw.trim();
-    if let Some((alias, label)) = CLAUDE_MODELS.iter().find(|(id, _)| *id == trimmed) {
-        return ((*alias).to_string(), (*label).to_string());
-    }
-    let lower = trimmed.to_ascii_lowercase();
-    let alias = ["fable", "opus", "sonnet", "haiku"]
-        .into_iter()
-        .find(|a| lower.contains(a))
-        .map(str::to_string)
-        .unwrap_or_else(|| trimmed.to_string());
-    (alias, claude_model_label(trimmed))
-}
-
 /// One `codex debug models` result and when it was read (T-108).
 type CodexModelsRead = (std::time::Instant, Result<Vec<ModelFamily>, String>);
 
@@ -214,7 +163,8 @@ type CodexModelsRead = (std::time::Instant, Result<Vec<ModelFamily>, String>);
 pub struct ChatRuns {
     runs: Mutex<HashMap<String, Run>>,
     next: AtomicU64,
-    agy_models: Mutex<Option<Vec<ModelFamily>>>,
+    /// The last `agy models` list and when it was read; kept when a later read fails (T-131).
+    agy_models: Mutex<Option<(std::time::Instant, Vec<ModelFamily>)>>,
     /// The last `codex debug models` result and when it was read (T-108). A failure is kept
     /// too, briefly, so a hung Codex doesn't make every picker open wait for the timeout.
     codex_models: Mutex<Option<CodexModelsRead>>,
@@ -268,6 +218,13 @@ struct Run {
 }
 
 impl ChatRuns {
+    /// Has the picker read Antigravity's and Codex's lists again. Called after an update of
+    /// either (T-132).
+    pub fn expire_models(&self) {
+        *self.agy_models.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        *self.codex_models.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+
     /// Models currently running Ollama chat turns or switches in flight.
     pub fn active_ollama_models(&self) -> Vec<String> {
         self.runs
@@ -1851,7 +1808,8 @@ pub fn agy_model_named(runs: &ChatRuns, raw: &str) -> (String, Option<Effort>, S
         .agy_models
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .clone();
+        .as_ref()
+        .map(|(_, families)| families.clone());
     if let Some(families) = cached {
         for f in &families {
             if f.id == raw {
@@ -1895,15 +1853,37 @@ pub fn agy_model_named(runs: &ChatRuns, raw: &str) -> (String, Option<Effort>, S
     (family.to_string(), effort, name)
 }
 
-fn agy_models(roots: &Roots, runs: &ChatRuns) -> Result<Vec<ModelFamily>, String> {
-    if let Some(m) = runs
+/// Antigravity's models. The picker (`for_picker`) reads a list older than ten minutes again,
+/// as an Antigravity update can add models, and keeps the old one if that fails; starting a
+/// chat takes any list already read, since a read takes a few seconds.
+fn agy_models(
+    roots: &Roots,
+    runs: &ChatRuns,
+    for_picker: bool,
+) -> Result<Vec<ModelFamily>, String> {
+    const MAX_AGE: std::time::Duration = std::time::Duration::from_secs(600);
+    let cached = runs
         .agy_models
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .as_ref()
-    {
-        return Ok(m.clone());
+        .clone();
+    match cached {
+        Some((at, models))
+            if !for_picker || at.elapsed() < MAX_AGE || gate::updating(ToolId::Antigravity) =>
+        {
+            Ok(models)
+        }
+        Some((_, old)) => Ok(read_agy_models(roots, runs).unwrap_or(old)),
+        // The picker says so at once instead of waiting for the update (T-132).
+        None if for_picker && gate::updating(ToolId::Antigravity) => {
+            Err("Antigravity is being updated.".into())
+        }
+        None => read_agy_models(roots, runs),
     }
+}
+
+/// Runs `agy models` and remembers the result. Called by `agy_models`.
+fn read_agy_models(roots: &Roots, runs: &ChatRuns) -> Result<Vec<ModelFamily>, String> {
     let exe = roots.agy_exe();
     if !exe.is_file() {
         return Err("The Antigravity CLI isn't installed.".into());
@@ -1951,22 +1931,19 @@ fn agy_models(roots: &Roots, runs: &ChatRuns) -> Result<Vec<ModelFamily>, String
             "Antigravity didn't list any models. Check that you're signed in to it.".into(),
         );
     }
-    *runs.agy_models.lock().unwrap_or_else(|e| e.into_inner()) = Some(models.clone());
+    *runs.agy_models.lock().unwrap_or_else(|e| e.into_inner()) =
+        Some((std::time::Instant::now(), models.clone()));
     Ok(models)
 }
 
-/// The models the new-chat picker offers. Antigravity's come from its CLI.
+/// The models the new-chat picker offers. Each CLI's come from the CLI itself (T-131).
 #[tauri::command(async)]
 pub fn list_models(chats: State<'_, ChatsState>, runs: State<'_, ChatRuns>) -> ModelCatalog {
-    let claude = CLAUDE_MODELS
-        .iter()
-        .map(|(id, label)| ModelFamily {
-            id: id.to_string(),
-            label: label.to_string(),
-            efforts: Effort::ALL.to_vec(),
-        })
-        .collect();
-    let (antigravity, antigravity_error) = match agy_models(&chats.roots, &runs) {
+    let claude_exe = find_claude(&chats.roots.home);
+    if let Some(exe) = &claude_exe {
+        claude_models::refresh(exe);
+    }
+    let (antigravity, antigravity_error) = match agy_models(&chats.roots, &runs, true) {
         Ok(m) => (m, None),
         Err(e) => (Vec::new(), Some(e)),
     };
@@ -1975,20 +1952,23 @@ pub fn list_models(chats: State<'_, ChatsState>, runs: State<'_, ChatRuns>) -> M
         Err(e) => (Vec::new(), Some(e)),
     };
     ModelCatalog {
-        claude,
-        claude_installed: find_claude(&chats.roots.home).is_some(),
+        claude: claude_models::offered(),
+        claude_installed: claude_exe.is_some(),
         antigravity,
         antigravity_error,
         codex,
         codex_error,
-        local: current_local_sources(&chats.roots),
+        local: current_local_sources(&chats.roots, None),
     }
 }
 
 /// The Local · API sources right now: short probes of the local servers (500 ms each) and
 /// whether API keys are saved; never a paid call. Used by `list_models` and `start_chat`.
-fn current_local_sources(roots: &Roots) -> Vec<LocalSource> {
-    let statuses = crate::providers::provider_statuses_with(
+///
+/// `only` names the source a chat is starting on, so that an API's list isn't fetched to check
+/// another source's model.
+fn current_local_sources(roots: &Roots, only: Option<&str>) -> Vec<LocalSource> {
+    let mut statuses = crate::providers::provider_statuses_with(
         &WindowsCredentialStore,
         Some(roots),
         crate::providers::ollama::DEFAULT_BASE_URL,
@@ -1996,6 +1976,19 @@ fn current_local_sources(roots: &Roots) -> Vec<LocalSource> {
         crate::providers::strata::DEFAULT_BASE_URL,
         crate::providers::freellm::DEFAULT_BASE_URL,
     );
+    // What each saved key can use, from the API's free model list (T-131).
+    for s in statuses
+        .iter_mut()
+        .filter(|s| s.configured && only.is_none_or(|o| o == s.id))
+    {
+        let builtin: &[&str] = match s.id.as_str() {
+            "anthropic" => &ANTHROPIC_API_MODELS,
+            "openai" => &OPENAI_API_MODELS,
+            _ => continue,
+        };
+        s.models = crate::providers::api_models::list(&WindowsCredentialStore, &s.id, builtin)
+            .unwrap_or_default();
+    }
     let mut sources = local_sources(&statuses);
     // Ollama's download sizes for the picker's model list (T-089); a short probe, skipped
     // when Ollama has nothing to list.
@@ -2072,12 +2065,16 @@ pub fn local_sources(statuses: &[crate::providers::ProviderStatus]) -> Vec<Local
         }
     };
     let paid = |id: &str, label: &str, list: &[&str], engines: Vec<Engine>| {
-        let keyed = find(id).is_some_and(|s| s.configured);
+        let status = find(id).filter(|s| s.configured);
+        let keyed = status.is_some();
+        let live = status.map(|s| s.models.as_slice()).unwrap_or_default();
         LocalSource {
             id: id.into(),
             label: label.into(),
             hint: "per token".into(),
-            models: if keyed {
+            models: if !live.is_empty() {
+                live.iter().map(|m| family(m)).collect()
+            } else if keyed {
                 list.iter().map(|m| family(m)).collect()
             } else {
                 Vec::new()
@@ -2227,9 +2224,13 @@ fn codex_models(runs: &ChatRuns, for_picker: bool) -> Result<Vec<ModelFamily>, S
         .unwrap_or_else(|e| e.into_inner())
         .as_ref()
         && (result.is_ok() || for_picker)
-        && at.elapsed() < if result.is_ok() { MAX_AGE } else { FAILED_AGE }
+        && (at.elapsed() < if result.is_ok() { MAX_AGE } else { FAILED_AGE }
+            || gate::updating(ToolId::Codex))
     {
         return result.clone();
+    }
+    if for_picker && gate::updating(ToolId::Codex) {
+        return Err("Codex is being updated.".into());
     }
     let result = match openai::find_codex_program() {
         // Not installed is cheap to check, so it isn't kept: an install shows up at once.
@@ -2259,7 +2260,7 @@ pub fn plan_new(
     let cwd = chat_cwd(roots, folder)?;
     match tool {
         Tool::ClaudeCode => {
-            if !CLAUDE_MODELS.iter().any(|(id, _)| *id == model) {
+            if !claude_models::is_offered(model) {
                 return Err("Pick a Claude Code model from the list.".into());
             }
             let exe = claude_exe.ok_or(
@@ -2439,7 +2440,7 @@ pub fn start_chat(
         let (mut cmd, parser, backend) = plan_new_local(
             &chats.roots,
             find_claude(&chats.roots.home),
-            &current_local_sources(&chats.roots),
+            &current_local_sources(&chats.roots, Some(&source)),
             &source,
             &model,
             engine.unwrap_or(Engine::ClaudeCode),
@@ -2481,7 +2482,7 @@ pub fn start_chat(
         );
     }
     let agy = if tool == Tool::Antigravity {
-        agy_models(&chats.roots, &runs)?
+        agy_models(&chats.roots, &runs, false)?
     } else {
         Vec::new()
     };
@@ -2523,7 +2524,7 @@ fn start_plain_chat(
 ) -> Result<String, String> {
     let folder = plan_new_plain(
         &chats.roots,
-        &current_local_sources(&chats.roots),
+        &current_local_sources(&chats.roots, Some(source)),
         source,
         model,
         folder,
@@ -3556,7 +3557,7 @@ fn validate_switch_target(
         if !matches!(target.tool, Tool::ClaudeCode | Tool::Hub) {
             return Err("Pick a valid model from the list.".into());
         }
-        let sources = current_local_sources(&chats.roots);
+        let sources = current_local_sources(&chats.roots, Some(src));
         check_local(&sources, src, &target.model, engine)?;
         let effective_tool = if engine == Engine::Plain {
             Tool::Hub
@@ -3589,10 +3590,9 @@ fn validate_switch_target(
 
     match target.tool {
         Tool::ClaudeCode => {
-            let (_, label) = CLAUDE_MODELS
-                .iter()
-                .find(|(id, _)| *id == target.model)
-                .ok_or("Pick a Claude Code model from the list.")?;
+            if !claude_models::is_offered(&target.model) {
+                return Err("Pick a Claude Code model from the list.".into());
+            }
             if target.engine.is_some_and(|e| e != Engine::ClaudeCode) {
                 return Err("Claude Code models run through Claude Code.".into());
             }
@@ -3605,7 +3605,7 @@ fn validate_switch_target(
             Ok(ValidatedTarget {
                 tool: Tool::ClaudeCode,
                 model: target.model.clone(),
-                label: (*label).to_string(),
+                label: claude_models::label(&target.model),
                 source: None,
                 engine: None,
                 effort: target.effort,
@@ -3620,7 +3620,7 @@ fn validate_switch_target(
                     "The Antigravity CLI isn't installed (~\\.gemini\\bin\\agy.exe).".into(),
                 );
             }
-            let agy = agy_models(&chats.roots, runs)?;
+            let agy = agy_models(&chats.roots, runs, false)?;
             let family = agy
                 .iter()
                 .find(|f| f.id == target.model)
@@ -3979,7 +3979,7 @@ fn build_resume_switch_cmd(
             let cwd = folder_buf.unwrap_or_else(|| chats.roots.home.clone());
             // The segment's model and level, else the one the conversation last ran on:
             // `session/resume` alone would take the default model (T-110).
-            let picked = agy_models(&chats.roots, &app.state::<ChatRuns>())
+            let picked = agy_models(&chats.roots, &app.state::<ChatRuns>(), false)
                 .ok()
                 .and_then(|m| m.into_iter().find(|f| f.id == model))
                 .and_then(|f| f.model_id(effort));
@@ -4299,18 +4299,21 @@ mod tests {
             "Claude Opus 5.5 (High)"
         );
         // With the list, its own labels win.
-        *runs.agy_models.lock().unwrap() = Some(vec![
-            ModelFamily {
-                id: "gemini-4-neon".into(),
-                label: "Gemini 4 Neon".into(),
-                efforts: vec![Effort::Low, Effort::High],
-            },
-            ModelFamily {
-                id: "gemini-pro-orchestrator".into(),
-                label: "Orchestrator (Carbon)".into(),
-                efforts: Vec::new(),
-            },
-        ]);
+        *runs.agy_models.lock().unwrap() = Some((
+            std::time::Instant::now(),
+            vec![
+                ModelFamily {
+                    id: "gemini-4-neon".into(),
+                    label: "Gemini 4 Neon".into(),
+                    efforts: vec![Effort::Low, Effort::High],
+                },
+                ModelFamily {
+                    id: "gemini-pro-orchestrator".into(),
+                    label: "Orchestrator (Carbon)".into(),
+                    efforts: Vec::new(),
+                },
+            ],
+        ));
         assert_eq!(
             agy_model_named(&runs, "gemini-4-neon-high"),
             (
@@ -4442,6 +4445,9 @@ mod tests {
         );
         assert_eq!(s[2].note.as_deref(), Some("FreeLLMAPI has no models yet."));
         assert_eq!(s[3].models.len(), ANTHROPIC_API_MODELS.len());
+        let mut live = statuses.clone();
+        live[3].models = vec!["claude-next-9".into()];
+        assert_eq!(local_sources(&live)[3].models[0].id, "claude-next-9");
         assert!(s[4].models.is_empty() && s[4].note.as_deref().unwrap().contains("No key"));
         assert_eq!(
             s[4].engines,

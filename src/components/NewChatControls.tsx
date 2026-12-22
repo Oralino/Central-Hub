@@ -2,6 +2,7 @@ import { TOP_ROW } from "./composer/fitRow";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../chats/client";
 import type { ChatTool, Effort, Engine, LocalSourceId, ModelCatalog, ModelFamily } from "../chats/api";
+import { matchModel } from "../chats/modelMatch";
 import { Menu, MenuButton, MenuItem, MenuNote, MenuSeparator } from "../ui";
 import { api as strataApi } from "../strata/client";
 
@@ -42,18 +43,24 @@ let catalogCache: Promise<ModelCatalog> | null = null;
 
 /** How long a list with a local server down is kept before the next menu open asks again. */
 const STALE_MS = 15_000;
+/**
+ * How long any list is kept: a CLI update can add models while the app is open (T-131). Asking
+ * again is cheap, because the core keeps each CLI's and API's list for ten minutes itself.
+ */
+const MAX_AGE_MS = 60_000;
 
 /**
- * The model list, read once per session (Antigravity's takes a few seconds). An Antigravity
+ * The model list, read again on the first menu open after MAX_AGE_MS (Antigravity's takes a few
+ * seconds; the menu shows the old list meanwhile). Also used by the Roster. An Antigravity
  * error is retried at once; a local server that listed nothing is re-checked after STALE_MS,
  * so starting Ollama later shows up without probing on every open.
  */
-function loadCatalog() {
+export function loadCatalog() {
   catalogCache ??= api
     .listModels()
     .then((c) => {
       if (c.antigravityError) catalogCache = null;
-      else if (localStale(c)) setTimeout(() => (catalogCache = null), STALE_MS);
+      else setTimeout(() => (catalogCache = null), localStale(c) ? STALE_MS : MAX_AGE_MS);
       return c;
     })
     .catch((e) => {
@@ -111,7 +118,7 @@ export function useNewChatPicks(defaultFolder: string | null) {
   const [strataInstalled, setStrataInstalled] = useState<string[]>([]);
   const catalog = useMemo(() => withStrataInstalled(served, strataInstalled), [served, strataInstalled]);
   const [catalogError, setCatalogError] = useState<string | null>(null);
-  const [picks, setPicksState] = useState<NewChatPicks>(() => {
+  const [saved, setPicksState] = useState<NewChatPicks>(() => {
     const s = savedPicks();
     const effort: Effort | null =
       s.effort === null
@@ -161,19 +168,16 @@ export function useNewChatPicks(defaultFolder: string | null) {
       return value;
     });
   }, []);
+  // A remembered CLI model that left its list becomes its family's newest one (T-131).
+  const family = !catalog
+    ? null
+    : saved.source
+      ? (catalog.local.find((s) => s.id === saved.source)?.models ?? []).find((f) => f.id === saved.model)
+      : saved.tool === "claudeCode"
+        ? matchModel(catalog.claudeInstalled ? catalog.claude : [], saved.model)
+        : matchModel(saved.tool === "codex" ? catalog.codex : catalog.antigravity, saved.model);
+  const picks = family && family.id !== saved.model ? { ...saved, model: family.id } : saved;
   const source = (picks.source && catalog?.local.find((s) => s.id === picks.source)) || null;
-  const family =
-    catalog &&
-    (picks.source
-      ? (source?.models ?? [])
-      : picks.tool === "claudeCode"
-        ? catalog.claudeInstalled
-          ? catalog.claude
-          : []
-        : picks.tool === "codex"
-          ? catalog.codex
-          : catalog.antigravity
-    ).find((f) => f.id === picks.model);
   const effort = family ? fitEffort(family, picks.effort) : picks.effort;
   // The engine the source can run: the remembered one, else its first.
   // No engine (so no Engine picker, and the permission picker stays) until the model is listed.
@@ -193,15 +197,6 @@ export interface ModelPick {
   tool: ChatTool;
   model: string;
   source: LocalSourceId | null;
-}
-
-/** Matches a catalog family id (e.g. "opus") against either itself or a full model id ("claude-opus-4-6"). */
-export function sameModelId(a: string, b: string): boolean {
-  if (!a || !b) return false;
-  const la = a.toLowerCase();
-  const lb = b.toLowerCase();
-  if (la === lb) return true;
-  return la.includes(`-${lb}-`) || la.endsWith(`-${lb}`) || lb.includes(`-${la}-`) || lb.endsWith(`-${la}`);
 }
 
 /** Folder for the new chat: the sidebar's project folders, or any folder on disk. */

@@ -13,10 +13,7 @@ use tauri::{AppHandle, Manager};
 use super::ChatsState;
 use super::backends::ChatBackend;
 use super::model::{ChatSummary, Message, Role, Tool};
-use super::runs::{
-    claude_model_label, find_claude, normalize_claude_model, plain_provider_with_timeout,
-    valid_model,
-};
+use super::runs::{find_claude, plain_provider_with_timeout, valid_model};
 use super::threads::{HandoffRecord, Segment};
 use crate::extensions::roots::Roots;
 use crate::providers::claude_backend::{self, Backend};
@@ -1211,7 +1208,7 @@ pub(crate) fn build_initial_segment(
                     Some(super::runs::Engine::ClaudeCode),
                 )
             } else if let Some(raw) = claude_raw_model {
-                let (alias, label) = normalize_claude_model(raw);
+                let (alias, label) = super::claude_models::normalize(raw);
                 (alias, label, None, None)
             } else {
                 (String::new(), "Claude Code".into(), None, None)
@@ -1533,7 +1530,7 @@ fn run_chat_model_writer(
                 }
                 .label()
             } else {
-                claude_model_label(&model_arg)
+                super::claude_models::label(&model_arg)
             };
             let mut parser = claude_cli::Parser::default();
             let parse: LineParser = Box::new(move |line: &str| parser.line(line));

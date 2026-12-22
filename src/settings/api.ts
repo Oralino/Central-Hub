@@ -107,6 +107,8 @@ export interface AppSettings {
   closeToTray: boolean;
   /** Check GitHub Releases automatically and download verified updates in the background (T-054). */
   autoCheckUpdates: boolean;
+  /** Update the CLI tools (Claude Code, Codex, Antigravity, Ollama) automatically (T-132). */
+  autoUpdateTools: boolean;
   /** Minutes before an unanswered "Ask every time" request is denied (2, 10 or 30); null = never (T-065). */
   approvalTimeoutMinutes: number | null;
   /** Text size, fonts, line spacing and chat width (T-089). */
@@ -244,6 +246,23 @@ export interface ToolSetupStatus {
   version: string | null;
   install: InstallRecipe | null;
   installing: boolean;
+  /** Null for a tool with no update source (Strata). */
+  update: ToolUpdate | null;
+}
+export type ToolUpdateState = "unknown" | "checking" | "upToDate" | "available" | "waiting" | "updating" | "failed";
+/** A tool's update state (T-132). Mirrors `ToolUpdate` in src-tauri/src/tools/updates.rs. */
+export interface ToolUpdate {
+  state: ToolUpdateState;
+  installed: string | null;
+  latest: string | null;
+  /** What a waiting update waits for, or why a check or update failed. */
+  message: string | null;
+  checkedAt: number | null;
+}
+/** Payload of the `tool-update` event. */
+export interface ToolUpdateEvent {
+  id: ToolId;
+  update: ToolUpdate;
 }
 export interface ToolInstallEvent {
   id: ToolId;
@@ -295,6 +314,9 @@ export const toolSetPath = (id: ToolId, path: string) => invoke<ToolSetupStatus>
 export const toolClearPath = (id: ToolId) => invoke<ToolSetupStatus>("tool_clear_path", { id });
 export const toolInstall = (id: ToolId) => invoke<void>("tool_install", { id });
 export const toolInstallCancel = (id: ToolId) => invoke<void>("tool_install_cancel", { id });
+/** Starts a check of every tool; results arrive as `tool-update` events (T-132). */
+export const toolCheckUpdates = () => invoke<void>("tool_check_updates");
+export const toolUpdateNow = (id: ToolId) => invoke<void>("tool_update_now", { id });
 
 export const setProviderKey = (provider: string, key: string) =>
   invoke<KeyStatus>("set_provider_key", { provider, key });
