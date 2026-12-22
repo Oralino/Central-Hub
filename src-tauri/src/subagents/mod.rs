@@ -2187,6 +2187,21 @@ impl Subagents {
         saved_log(v).ok_or_else(|| "This subagent's log can't be read.".to_string())
     }
 
+    /// One subagent's row without its conversation: live, else from its saved log, whose events
+    /// are skipped rather than built. Called by `chats::stats::list_chat_subagents`.
+    pub fn row(&self, id: &str) -> Option<Subagent> {
+        #[derive(serde::Deserialize)]
+        struct Row {
+            subagent: Value,
+        }
+        if let Some(s) = self.state().subs.get(id) {
+            return Some(s.info.clone());
+        }
+        let file = std::fs::File::open(self.inner.dir.join(format!("{id}.json"))).ok()?;
+        let row: Row = serde_json::from_reader(std::io::BufReader::new(file)).ok()?;
+        subagent_from_json(&row.subagent)
+    }
+
     /// With Settings › Subagents' auto-merge on, merges each finished worktree writer once its
     /// chat's folder is free (called when a subagent ends and after a manual merge). One pass runs
     /// at a time and merges one by one; each writer is tried once, and one that doesn't apply keeps
@@ -2949,10 +2964,10 @@ fn subagent_from_json(v: &Value) -> Option<Subagent> {
     })
 }
 
-/// Subagent sessions by the CLI's own session id, with the sidebar's label for them
-/// ("subagent · reviewer · Haiku 5.5"). They are ordinary chats the owner can open and continue
-/// (owner, 2026-12-20: subagent chats show in the sidebar). Saved in `<dir>/sessions.json`,
-/// loaded at startup by `load_sessions`, read by `chats::ChatsState::list` for `via`.
+/// Subagent sessions by the CLI's own session id, with a label for each
+/// ("subagent · reviewer · Haiku 5.5"). The chat lists leave them out (T-142; they showed in the
+/// sidebar before). Saved in `<dir>/sessions.json`, loaded at startup by `load_sessions`, read by
+/// `chats::without_subagents`.
 static SESSIONS: LazyLock<Mutex<VecDeque<(String, String)>>> = LazyLock::new(Default::default);
 /// Labels kept; the oldest go first.
 const MAX_SESSION_LABELS: usize = 2000;
@@ -2989,7 +3004,7 @@ pub fn load_sessions(data_dir: &Path) {
     }
 }
 
-/// The sidebar labels of subagent sessions, by session id.
+/// The labels of subagent sessions, by session id.
 pub fn session_labels() -> HashMap<String, String> {
     SESSIONS
         .lock()

@@ -354,6 +354,7 @@ pub fn run() {
             chats::runs::get_chat_handoff,
             chats::runs::get_chat_context,
             chats::stats::get_chat_spend,
+            chats::stats::list_chat_subagents,
             chats::stats::get_chat_stats,
             chats::runs::refresh_chat_handoff,
             chats::runs::switch_chat_model,

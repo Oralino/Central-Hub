@@ -429,6 +429,9 @@ export interface SubagentEvent {
 }
 
 export const getSubagentLog = (subagentId: string) => invoke<SubagentLog>("get_subagent_log", { subagentId });
+/** Every hub subagent a chat started, oldest first, from their saved logs (T-142). */
+export const listChatSubagents = (tool: ChatTool, id: string) =>
+  invoke<Subagent[]>("list_chat_subagents", { tool, id });
 export const cancelSubagent = (subagentId: string) => invoke<boolean>("cancel_subagent", { subagentId });
 /** Applies a finished worktree writer's changes to its chat's folder (T-130); resolves to a message. */
 export const mergeSubagent = (subagentId: string) => invoke<string>("merge_subagent", { subagentId });

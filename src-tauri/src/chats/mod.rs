@@ -168,7 +168,11 @@ impl ChatsState {
         });
 
         // Fold switched threads BEFORE `build_index` so only each thread's active segment appears.
-        let chats = self.threads.fold_summaries(chats);
+        let mut chats = self.threads.fold_summaries(chats);
+        // Subagent sessions stay in `last` (deleting one still works), and are left out of every
+        // list and count below.
+        *self.last.lock().unwrap_or_else(|e| e.into_inner()) = chats.clone();
+        without_subagents(&mut chats, &crate::subagents::session_labels());
         let tools = vec![
             status(Tool::ClaudeCode, self.roots.claude_dir().is_dir(), &chats),
             status(
@@ -178,12 +182,9 @@ impl ChatsState {
             ),
             status(Tool::Codex, self.roots.codex_dir().is_dir(), &chats),
         ];
-        *self.last.lock().unwrap_or_else(|e| e.into_inner()) = chats.clone();
         self.worktrees.reconcile();
         let mut index = build_index_with(chats, tools, warnings, |f| self.worktrees.repo_of(f));
         index.via = self.backends.labels();
-        // Subagent sessions (T-130) show as chats, labelled with their role and model.
-        index.via.extend(crate::subagents::session_labels());
         index.via.extend(hub_chats.iter().map(|c| {
             let backend = backends::ChatBackend {
                 source: c.source.clone(),
@@ -302,6 +303,7 @@ impl ChatsState {
         }
         let mut chats = self.threads.fold_summaries(chats);
         chats.retain(is_visible_chat);
+        without_subagents(&mut chats, &crate::subagents::session_labels());
         chats.sort_by(|a, b| {
             b.updated_ms
                 .cmp(&a.updated_ms)
@@ -1121,6 +1123,14 @@ fn is_visible_chat(chat: &ChatSummary) -> bool {
         .filter(|f| !f.trim().is_empty())
         .is_some_and(is_scratch_folder)
         && chat.group() != Tool::Hub)
+}
+
+/// Drops subagent sessions (T-142, owner): they show on their card in the parent chat and in
+/// Activity, which read the subagent's own log, never in the sidebar's lists or search.
+/// `sessions` holds their ids (`subagents::session_labels`). Called by `ChatsState::list` and
+/// `collect_archived`.
+fn without_subagents(chats: &mut Vec<ChatSummary>, sessions: &HashMap<String, String>) {
+    chats.retain(|c| !sessions.contains_key(&c.id));
 }
 
 /// Merges chats into folders: folders by newest activity, tool rows in `TOOL_ORDER`

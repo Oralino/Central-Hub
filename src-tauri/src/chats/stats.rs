@@ -581,6 +581,29 @@ pub fn get_chat_spend(
     })
 }
 
+/// Every hub subagent this conversation started, oldest first, from their saved logs, so
+/// Activity still lists them after the next message or a restart (T-142: their chats aren't in
+/// the sidebar). One whose log was dropped (over the 200 kept) is left out. Called by
+/// `SubagentsRow`.
+#[tauri::command(async)]
+pub fn list_chat_subagents(
+    chats: State<'_, ChatsState>,
+    subs: State<'_, crate::subagents::Subagents>,
+    tool: Tool,
+    id: String,
+) -> Result<Vec<crate::providers::Subagent>, String> {
+    let ids: Vec<String> = parts_of(&chats, tool, &id)?
+        .into_iter()
+        .map(|p| p.chat_id)
+        .collect();
+    Ok(subs
+        .started_by(&ids)
+        .iter()
+        .filter(|sub| crate::subagents::valid_sub_id(sub))
+        .filter_map(|sub| subs.row(sub))
+        .collect())
+}
+
 /// The sessions one conversation ran in: one, or one per model switch and context reset.
 fn parts_of(chats: &ChatsState, tool: Tool, id: &str) -> Result<Vec<Part>, String> {
     if !super::runs::valid_id(id) {

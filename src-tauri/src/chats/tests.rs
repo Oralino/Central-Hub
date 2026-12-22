@@ -1791,3 +1791,18 @@ fn delete_chat_file_checks_folder_and_extension() {
     super::delete_chat_file(&ok, &sub, &["jsonl"]).unwrap(); // already gone is fine
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn subagent_sessions_are_left_out_of_the_lists() {
+    let mut chats = vec![
+        chat(Tool::ClaudeCode, "mine", None, 1),
+        chat(Tool::Codex, "helper", None, 2),
+    ];
+    let sessions =
+        std::collections::HashMap::from([("helper".to_string(), "subagent · qa · M".to_string())]);
+    super::without_subagents(&mut chats, &sessions);
+    assert_eq!(
+        chats.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(),
+        ["mine"]
+    );
+}

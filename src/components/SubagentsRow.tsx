@@ -1,4 +1,6 @@
+import { useEffect, useState } from "react";
 import type { ChatRef, Subagent } from "../chats/api";
+import { api } from "../chats/client";
 import { useLiveChat } from "../chats/liveRuns";
 import { chatKey } from "../chats/api";
 import { formatDuration } from "../lib/time";
@@ -26,13 +28,28 @@ const WORD: Record<Subagent["status"], string> = {
 /**
  * Subagents of the open chat (T-087): each one the main agent spawned (Claude Code's Agent tool,
  * Antigravity's invoke_subagent, Codex's spawn, T-129) with its type, its state from spawning to finished, how long it
- * has run and its latest step. The list comes from the live run (`useLiveChat`) and clears when
- * the next message is sent. Collapsible like the other Activity rows; open while any is live.
+ * has run and its latest step. The running reply's come from `useLiveChat`; the chat's earlier hub
+ * subagents from their saved logs, since this row is where they're reopened (T-142).
+ * Collapsible like the other Activity rows; open while any is live.
  * Each row is a button that opens the subagent's tab (T-130); one started through the hub shows its
  * model, role and access, and Claude Code's own subagents say their tab can't open yet.
  */
 export function SubagentsRow({ chat }: { chat: ChatRef }) {
-  const subs = useLiveChat(chat).subagents ?? [];
+  const running = useLiveChat(chat).subagents ?? [];
+  const [saved, setSaved] = useState<{ key: string; subs: Subagent[] }>({ key: "", subs: [] });
+  const key = chatKey(chat);
+  // Read again when the live list changes: it empties on the next message, and they'd drop out.
+  const liveIds = running.map((s) => `${s.id}:${s.status}`).join();
+  useEffect(() => {
+    let alive = true;
+    api
+      .listChatSubagents(chat.tool, chat.id)
+      .then((list) => alive && setSaved({ key, subs: list }))
+      .catch(() => {});
+    return () => void (alive = false);
+  }, [key, chat.tool, chat.id, liveIds]);
+  const earlier = saved.key === key ? saved.subs.filter((s) => !running.some((r) => r.id === s.id)) : [];
+  const subs = [...earlier, ...running];
   const live = subs.filter((s) => s.status === "spawning" || s.status === "running").length;
   const failed = subs.filter((s) => s.status === "failed").length;
   const stopped = subs.filter((s) => s.status === "stopped").length;

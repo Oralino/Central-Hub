@@ -482,6 +482,7 @@ function startHubSubagent(runId: string) {
 }
 
 /** What a hub subagent's tab loads first (T-130). */
+export const listChatSubagents = (): Promise<Subagent[]> => Promise.resolve([]);
 export const getSubagentLog = (subagentId: string): Promise<SubagentLog> => {
   const e = hubLogs.get(subagentId);
   return e
