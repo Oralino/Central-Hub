@@ -10,6 +10,7 @@
 pub mod catalog;
 mod context_guard;
 pub mod diff;
+pub(crate) mod own_agents;
 pub mod parent;
 pub mod quota;
 pub mod server;
@@ -478,6 +479,11 @@ impl Subagents {
         Ok((url, path))
     }
 
+    /// Whether Settings › Subagents is on now.
+    pub(super) fn enabled(&self) -> bool {
+        (self.inner.settings)().enabled
+    }
+
     /// Arms a chat run as a parent when Settings › Subagents is on: registers a fresh token for
     /// `run_id` and wires `cmd` and its parser (`parent::arm`). Off, or when the server can't
     /// start, the run goes ahead without the tools. Called from `chats::runs::cli_start`.
@@ -492,9 +498,7 @@ impl Subagents {
         cmd: &mut CliCommand,
         parser: LineParser,
     ) -> LineParser {
-        if !matches!(tool, Tool::ClaudeCode | Tool::Codex | Tool::Antigravity)
-            || !(self.inner.settings)().enabled
-        {
+        if !matches!(tool, Tool::ClaudeCode | Tool::Codex | Tool::Antigravity) || !self.enabled() {
             return parser;
         }
         let (url, config) = match self.endpoint() {

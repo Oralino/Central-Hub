@@ -1,5 +1,6 @@
 // Settings > Subagents (T-130): the master switch, a per-model Off / Read only / Read and write table,
-// the limits, and the two fixed rules. Mounted by SettingsView; `onChange` saves through its normal path.
+// the limits, and the three fixed rules (each tool's own agents: T-139, `subagents/own_agents.rs`). Mounted by
+// SettingsView; `onChange` saves through its normal path.
 // Central enforces all of it, so a model set to Off is hidden from the main agent entirely.
 import { useEffect, useState } from "react";
 import { quotaForTarget, type TargetQuotaInfo } from "../chats/quotaHelper";
@@ -225,6 +226,19 @@ export function SubagentsSettings({
             onKeyDown={(e) => e.key === "Enter" && commitBudget()}
             className={inputCls}
           />
+        </div>
+
+        <div className="flex items-center justify-between gap-4 p-3.5">
+          <div className="min-w-0 flex-1">
+            <div className="text-[13px] text-text">Each tool's own agents</div>
+            <div className="text-[11px] text-text-muted">
+              Off while subagents are on, so every subagent follows the models above. Only their helpers for searching
+              code and reading web pages still start, on the tool's own models: Explore and web-fetch in Claude Code
+              (web-fetch uses Haiku), explorer in Codex (GPT-6 models have none and search themselves), research in
+              Antigravity.
+            </div>
+          </div>
+          <span className="shrink-0 text-[11px] text-text-muted">Fixed</span>
         </div>
 
         <div className="flex items-center justify-between gap-4 p-3.5">

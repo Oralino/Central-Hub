@@ -265,16 +265,24 @@ pub(crate) fn serve_json_rpc(
     authorize: &mut dyn FnMut(Option<&str>) -> bool,
     dispatch: &mut dyn FnMut(Value, &str, Value) -> Value,
 ) {
-    serve_json_rpc_streaming(stream, authorize, &mut |_, _| false, dispatch);
+    serve_json_rpc_streaming(
+        stream,
+        authorize,
+        &mut |_, _| None,
+        &mut |_, _| false,
+        dispatch,
+    );
 }
 
 /// `serve_json_rpc`, except that a request `stream_reply(method, params)` picks is answered as
 /// an event stream: the headers go out before `dispatch` runs, then a comment every
 /// `STREAM_PING` until the reply. For calls that block longer than the client waits for
-/// headers (Claude Code 2.1.90 gives up after 60 s, whatever `MCP_TOOL_TIMEOUT` says).
+/// headers (Claude Code 2.1.90 gives up after 60 s, whatever `MCP_TOOL_TIMEOUT` says). A POST to
+/// another path than `/mcp` goes to `other(path, body)`, plain JSON in and out; `None` is a 404.
 pub(crate) fn serve_json_rpc_streaming(
     mut stream: TcpStream,
     authorize: &mut dyn FnMut(Option<&str>) -> bool,
+    other: &mut dyn FnMut(&str, &Value) -> Option<Value>,
     stream_reply: &mut dyn FnMut(&str, &Value) -> bool,
     dispatch: &mut dyn FnMut(Value, &str, Value) -> Value,
 ) {
@@ -332,6 +340,17 @@ pub(crate) fn serve_json_rpc_streaming(
     };
 
     if req.path != "/mcp" {
+        let answer = req
+            .method
+            .eq_ignore_ascii_case("POST")
+            .then(|| serde_json::from_slice(&req.body).ok())
+            .flatten()
+            .and_then(|body| other(&req.path, &body));
+        if let Some(answer) = answer {
+            let bytes = serde_json::to_vec(&answer).unwrap_or_default();
+            let _ = write_http_response(&mut stream, 200, "OK", "application/json", &bytes);
+            return;
+        }
         let _ = write_http_response(&mut stream, 404, "Not Found", "text/plain", b"not found");
         return;
     }
@@ -573,7 +592,8 @@ pub(crate) fn read_http_request(
         return Err(ReadError::PayloadTooLarge);
     }
 
-    if path != "/mcp" {
+    // Hooks are for `serve_json_rpc_streaming`'s `other`; every caller checks `path` itself.
+    if path != "/mcp" && !path.starts_with("/hooks/") {
         return Err(ReadError::NotFound);
     }
     if !method.eq_ignore_ascii_case("POST") {

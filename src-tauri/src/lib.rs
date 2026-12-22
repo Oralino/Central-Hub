@@ -30,6 +30,10 @@ pub mod workspace;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // A CLI may start this program to ask about one of its own agents (T-139).
+    if subagents::own_agents::run_hook() {
+        return;
+    }
     // A hub started by an agent chat (a dev app) must not pass that chat's session on to its CLIs (T-104).
     providers::process::scrub_parent_session_env();
     tauri::Builder::default()

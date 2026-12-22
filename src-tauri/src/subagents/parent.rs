@@ -6,6 +6,7 @@
 
 use serde_json::{Value, json};
 
+use super::own_agents;
 use crate::chats::model::Tool;
 use crate::providers::ProviderEvent;
 use crate::providers::process::{CliCommand, LineParser};
@@ -31,7 +32,8 @@ const CLAUDE_TOOL_TIMEOUT_MS: &str = "360000";
 
 /// Arms `cmd` and its parser for a parent run: the token goes into the child's environment,
 /// and each CLI learns where the server is. Returns the parser to use (wrapped for Codex and
-/// Antigravity, which hear about the server inside their own JSON-RPC requests).
+/// Antigravity, which hear about the server inside their own JSON-RPC requests). Also limits the
+/// CLI's own agents (`own_agents`). `claude_config` is in Central's subagents folder.
 pub fn arm(
     tool: Tool,
     cmd: &mut CliCommand,
@@ -51,6 +53,7 @@ pub fn arm(
                 "--allowedTools".into(),
                 allowed_tools(ask_to_start).into(),
             ]);
+            own_agents::limit_claude(cmd, &url);
             // The approval session raises this further for runs that ask the owner.
             if !cmd
                 .env
@@ -64,8 +67,13 @@ pub fn arm(
             }
             parser
         }
-        Tool::Codex => rewrite_writes(parser, move |v| add_codex_server(v, &url)),
+        Tool::Codex => {
+            let own_agents = own_agents::codex_config(cmd);
+            rewrite_writes(parser, move |v| add_codex_server(v, &url, &own_agents))
+        }
         Tool::Antigravity => {
+            let dir = claude_config.with_file_name("antigravity");
+            own_agents::limit_antigravity(cmd, &dir);
             let mut inner = rewrite_writes(parser, move |v| add_acp_server(v, &url, &token));
             Box::new(move |line: &str| match allow_own_tool(line) {
                 Some(answer) => vec![ProviderEvent::Write { line: answer }],
@@ -103,7 +111,7 @@ pub fn rewrite_writes(
 
 /// Codex: the server in the thread's `config` (found by probe: without
 /// `default_tools_approval_mode = "approve"` a call fails under `approvalPolicy: "never"`).
-fn add_codex_server(v: &mut Value, url: &str) {
+fn add_codex_server(v: &mut Value, url: &str, own_agents: &[(String, Value)]) {
     if !matches!(v["method"].as_str(), Some("thread/start" | "thread/resume")) {
         return;
     }
@@ -120,6 +128,7 @@ fn add_codex_server(v: &mut Value, url: &str) {
             format!("{p}.tool_timeout_sec"),
             json!(CODEX_TOOL_TIMEOUT_SECS),
         );
+        c.extend(own_agents.iter().cloned());
     }
 }
 
@@ -241,6 +250,8 @@ mod tests {
         let v = written(p("{}"));
         let cfg = &v["params"]["config"];
         assert_eq!(cfg["a"], 1);
+        // No hook in tests: its own agents are off instead.
+        assert_eq!(cfg["agents.enabled"], false);
         assert_eq!(
             cfg["mcp_servers.central_agents.url"],
             "http://127.0.0.1:9/mcp"
@@ -259,6 +270,7 @@ mod tests {
 
     #[test]
     fn antigravity_gets_the_server_on_new_and_resume_and_other_requests_are_untouched() {
+        let dir = tempfile::tempdir().unwrap();
         let mut c = cmd();
         let mut p = arm(
             Tool::Antigravity,
@@ -269,7 +281,7 @@ mod tests {
             ]),
             "tok".into(),
             "http://u".into(),
-            std::path::Path::new("cfg.json"),
+            &dir.path().join("cfg.json"),
             false,
         );
         let v = written(p("{}"));
@@ -309,20 +321,20 @@ mod tests {
     }
 
     #[test]
-    fn claude_code_gets_its_config_file_and_a_tool_timeout() {
+    fn claude_code_gets_its_config_file_a_tool_timeout_and_the_agent_hook() {
         let mut c = cmd();
         let _ = arm(
             Tool::ClaudeCode,
             &mut c,
             writer(vec![]),
             "tok".into(),
-            "http://u".into(),
+            "http://127.0.0.1:9/mcp".into(),
             std::path::Path::new("cfg.json"),
             false,
         );
         let args: Vec<String> = c.args.iter().map(|a| a.to_string_lossy().into()).collect();
         assert_eq!(
-            args,
+            args[..4],
             [
                 "--mcp-config",
                 "cfg.json",
@@ -335,5 +347,17 @@ mod tests {
                 .iter()
                 .any(|(k, _)| k == crate::approvals::session::MCP_TOOL_TIMEOUT_ENV)
         );
+        // The hook on its own agents, in the settings the run already has; no token in the args.
+        let i = args.iter().position(|a| a == "--settings").unwrap();
+        let s: Value = serde_json::from_str(&args[i + 1]).unwrap();
+        let hook = &s["hooks"]["PreToolUse"][0];
+        assert_eq!(hook["matcher"], "Agent|Task|Workflow");
+        assert_eq!(hook["hooks"][0]["url"], "http://127.0.0.1:9/hooks/agent");
+        assert_eq!(hook["hooks"][0]["onFailure"], "block");
+        assert_eq!(hook["hooks"][0]["allowedEnvVars"][0], TOKEN_ENV);
+        assert!(!args.iter().any(|a| a.contains("tok\"")));
+        let i = args.iter().position(|a| a == "--disallowedTools").unwrap();
+        assert!(args[i + 1].starts_with("Agent(general-purpose),"));
+        assert!(!args[i + 1].contains("Explore") && !args[i + 1].contains("web-fetch"));
     }
 }

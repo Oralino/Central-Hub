@@ -1709,3 +1709,40 @@ fn too_little_context_is_no_quota_error() {
         "{out}"
     );
 }
+
+/// Claude Code asks here before it starts an agent of its own (T-139).
+#[test]
+fn the_agent_check_answers_over_http_for_a_known_run_only() {
+    use std::io::{Read, Write};
+    let h = harness();
+    h.parent("run-1", "t1");
+    let server = server::AgentsServer::start(h.subs.clone()).unwrap();
+    let post = |token: &str, path: &str, agent: &str| {
+        let body = json!({ "tool_name": "Agent", "tool_input": { "subagent_type": agent } });
+        let body = body.to_string();
+        let mut s = std::net::TcpStream::connect(("127.0.0.1", server.port())).unwrap();
+        write!(
+            s,
+            "POST {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {token}\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        )
+        .unwrap();
+        let mut out = String::new();
+        s.read_to_string(&mut out).unwrap();
+        out
+    };
+    let path = own_agents::HOOK_PATH;
+    let denied = post("t1", path, "code-reviewer");
+    assert!(denied.starts_with("HTTP/1.1 200") && denied.contains("\"deny\""));
+    let kept = post("t1", path, "Explore");
+    assert!(kept.starts_with("HTTP/1.1 200") && !kept.contains("deny"));
+    assert!(post("other", path, "Explore").starts_with("HTTP/1.1 401"));
+    assert!(post("t1", "/hooks/other", "Explore").starts_with("HTTP/1.1 404"));
+    // Turned off while the chat's process still runs.
+    h.settings.lock().unwrap().enabled = false;
+    let off = post("t1", path, "code-reviewer");
+    assert!(
+        off.starts_with("HTTP/1.1 200") && off.ends_with("{}"),
+        "{off}"
+    );
+}
