@@ -9,3 +9,4 @@ Index of open and in-progress tickets. Closed ones: [DONE.md](DONE.md). Template
 - [T-121 Charts, question cards and images don't work in Codex, Antigravity and local-model chats](tickets/in-progress/T-121-provider-chat-rendering.md): one instructions text and one ` ```question ` card for every model; tested on Codex, Antigravity and Strata
 
 ## Open
+- [T-136 Send nearly identical rule files once](tickets/open/T-136-near-identical-rule-files.md): a project's drifted copies of `AGENTS.md`, `CLAUDE.md` and `GEMINI.md` all reach every agent
