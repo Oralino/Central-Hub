@@ -1,8 +1,8 @@
 # T-131: Model lists update by themselves
 
 - **Type:** bug
-- **Status:** in progress
-- **Opened:** 2026-12-21 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-21 · **Closed:** 2026-12-22
 - **GitHub Issue:** -
 
 ## Summary

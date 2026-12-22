@@ -1,8 +1,8 @@
 # T-121: Charts, question cards and images don't work in Codex, Antigravity and local-model chats
 
 - **Type:** bug
-- **Status:** in progress
-- **Opened:** 2026-12-15 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-15 · **Closed:** 2026-12-22
 - **GitHub Issue:** -
 
 ## Summary
