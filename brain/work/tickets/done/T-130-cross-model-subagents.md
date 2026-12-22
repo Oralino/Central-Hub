@@ -92,4 +92,18 @@ Found by running the branch at `deffc4a` with Claude Haiku and Codex GPT-5.6-Lun
 - **Ollama with a small context made answers up:** such a subagent is stopped with an error that says how to raise the context. The hub can't raise it: Ollama's `/v1/messages` takes no `num_ctx`.
 - Left as they are, for the owner to decide: Opus and Fable start on Read and write; the budget counts cache creation.
 
-Verification: subagent, Codex parser, worktree and frontend tests pass on Linux, and clippy passes for the Windows target. Not yet run in the Windows app.
+Verification: subagent, Codex parser, worktree and frontend tests pass on Linux, and clippy passes for the Windows target. Run in the Windows dev app on 2026-12-21 (Claude Haiku and Codex GPT-5.6-Luna, scratch repo deleted afterwards, settings unchanged):
+- Codex tokens rose while it ran (11,982, then 14,440) and stayed in the row and `budgets.json` after a stop; a 10k budget stopped it at 10,141. A plain Codex chat showed one thought and its usage was saved once.
+- Stopped from the tab, by the budget and from the parent chat all read "Stopped", in dark and light; a killed process reads "Failed"; `continue_from` kept the branch.
+- `<next-prompt>` didn't reach a Claude or a Codex parent. The fresh-check notice followed undo, delete and redo.
+- Not tested: Ollama's context check, continuing one stopped by the budget, the tab of one stopped by the budget or the parent, the tab in light theme.
+
+That run found two more bugs, fixed after it:
+- **A Claude Code parent's wait was cut at 60 s:** six of seven waits in a 5-minute task ended in "The operation timed out". Claude Code 2.1.90 gives up on a server that sends no headers for 60 s, whatever `MCP_TOOL_TIMEOUT` says. Its waits are now answered as an event stream, so the headers go out at once. Codex and Antigravity parents are answered as before.
+- **A read-only Haiku subagent ran on Sonnet:** Claude Code moves the alias `haiku` to Sonnet in Plan mode (2.1.90 and 2.1.354). The hub now passes `Haiku`, which both versions keep on Haiku. A normal chat on Haiku in Plan mode still gets Sonnet.
+
+Checked on Linux with the real CLIs (2.1.90 and 2.1.354) against a fake model API: a 70 s wait through the hub's own server reached both, and `Haiku` in Plan mode asked for a Haiku model in both. Then run in the Windows dev app with Claude Code 2.1.351:
+- A Haiku parent waited 208 s in one call with no timeout. 2.1.351 may not need the fix: a test server without it held a 100 s call. The fix with 2.1.90 was only run on Linux.
+- A Haiku reviewer answered only from `claude-haiku-5-5`. Stopping the parent mid-wait, a new wait in another chat, and a Codex parent's wait worked. No process was left.
+- **Open, not from these fixes:** a Haiku coder was refused `Edit`. The CLI alone, started with `--permission-mode acceptEdits`, reported mode `default` on that PC. A Codex coder worked and merged.
+- Not tested: light theme, a narrow window.

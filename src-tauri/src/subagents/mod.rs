@@ -575,6 +575,16 @@ impl Subagents {
         self.state().parents.contains_key(token)
     }
 
+    /// True for a parent whose waits are answered as an event stream: Claude Code, where older
+    /// versions drop a call that sends nothing for 60 s. Codex waits long enough by itself, and
+    /// Antigravity isn't tested with one.
+    pub fn streams_waits(&self, token: &str) -> bool {
+        self.state()
+            .parents
+            .get(token)
+            .is_some_and(|p| p.tool == Tool::ClaudeCode)
+    }
+
     /// One tool call from a parent; `Err` text goes back as a tool error.
     pub fn call(&self, token: &str, tool: &str, args: &Value) -> Result<String, String> {
         match tool {

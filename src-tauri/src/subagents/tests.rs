@@ -520,6 +520,43 @@ fn the_server_lists_four_tools_and_refuses_others() {
     assert_eq!(err["result"]["isError"], true);
 }
 
+/// Older Claude Code drops a call that sends nothing for 60 s, so its waits are streamed.
+#[test]
+fn only_a_claude_code_parents_wait_is_streamed() {
+    use std::io::{Read, Write};
+    let h = harness();
+    h.parent_in("run-1", "t1", PermissionMode::AcceptEdits, Tool::ClaudeCode);
+    h.parent_in("run-2", "t2", PermissionMode::AcceptEdits, Tool::Codex);
+    let server = server::AgentsServer::start(h.subs.clone()).unwrap();
+    let post = |token: &str, tool: &str, args: Value| {
+        let body = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": { "name": tool, "arguments": args } })
+        .to_string();
+        let mut s = std::net::TcpStream::connect(("127.0.0.1", server.port())).unwrap();
+        write!(
+            s,
+            "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {token}\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        )
+        .unwrap();
+        let mut out = String::new();
+        s.read_to_string(&mut out).unwrap();
+        out
+    };
+    for (token, streamed) in [("t1", true), ("t2", false)] {
+        let id = Harness::id_of(&h.start(token, "agy:gemini").unwrap());
+        let out = post(
+            token,
+            "hub_wait_subagent",
+            json!({ "id": id, "timeout_seconds": 1 }),
+        );
+        assert_eq!(out.contains("text/event-stream"), streamed, "{out}");
+        assert!(out.contains("still running"), "{out}");
+    }
+    let list = post("t1", "hub_list_models", json!({}));
+    assert!(list.contains("application/json"), "{list}");
+}
+
 #[test]
 fn ids_and_saved_logs_are_checked() {
     assert!(valid_sub_id("hub-0123456789ab"));
