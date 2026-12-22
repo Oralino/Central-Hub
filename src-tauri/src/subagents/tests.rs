@@ -10,10 +10,14 @@ static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::ne
 
 type Senders = Arc<Mutex<HashMap<String, Sender<ProviderEvent>>>>;
 
+type Resumes = Arc<Mutex<Vec<(Option<String>, Option<Effort>)>>>;
+
 struct Harness {
     subs: Subagents,
     launches: Arc<Mutex<Vec<(String, PathBuf, bool)>>>,
     prompts: Arc<Mutex<Vec<String>>>,
+    /// The session and effort of each launch.
+    resumes: Resumes,
     worktrees: Arc<Mutex<Vec<String>>>,
     discarded: Arc<Mutex<Vec<PathBuf>>>,
     merges: Arc<Mutex<Vec<(String, PathBuf, String)>>>,
@@ -74,6 +78,8 @@ fn harness_in(dir: tempfile::TempDir) -> Harness {
     );
     let launches: Arc<Mutex<Vec<(String, PathBuf, bool)>>> = Default::default();
     let prompts: Arc<Mutex<Vec<String>>> = Default::default();
+    let resumes: Resumes = Default::default();
+    let rs = resumes.clone();
     let worktrees: Arc<Mutex<Vec<String>>> = Default::default();
     let discarded: Arc<Mutex<Vec<PathBuf>>> = Default::default();
     let merges: Arc<Mutex<Vec<(String, PathBuf, String)>>> = Default::default();
@@ -104,13 +110,15 @@ fn harness_in(dir: tempfile::TempDir) -> Harness {
             .collect()
         }),
         Box::new(move || q.lock().unwrap().clone()),
-        Box::new(move |m, cwd, prompt, job| {
-            let write = job == Job::Write;
-            assert_eq!(write, !prompt.contains("read only"));
+        Box::new(move |spec| {
+            let m = &spec.model;
+            let write = spec.job == Job::Write;
+            assert_eq!(write, !spec.prompt.contains("read only"));
             l.lock()
                 .unwrap()
-                .push((m.key.clone(), cwd.to_path_buf(), write));
-            pr.lock().unwrap().push(prompt.to_string());
+                .push((m.key.clone(), spec.cwd.clone(), write));
+            pr.lock().unwrap().push(spec.prompt.clone());
+            rs.lock().unwrap().push((spec.resume.clone(), spec.effort));
             let (tx, rx) = channel();
             let mut map = r.lock().unwrap();
             let name = format!(
@@ -167,6 +175,7 @@ fn harness_in(dir: tempfile::TempDir) -> Harness {
         subs,
         launches,
         prompts,
+        resumes,
         worktrees,
         discarded,
         merges,
@@ -1408,5 +1417,165 @@ fn qa_waits_for_active_merge_before_launching_in_the_chat_folder() {
     assert!(
         !list.contains("Combined folder needs a fresh check"),
         "{list}"
+    );
+}
+
+fn begin(h: &Harness, args: Value) -> Result<String, String> {
+    h.subs.call("t1", "hub_start_subagent", &args)
+}
+
+#[test]
+fn a_finished_reviewer_answers_a_follow_up_in_its_own_session() {
+    let h = harness();
+    h.parent("run-1", "t1");
+    let ask = |model: &str, role: &str, from: &str| {
+        begin(
+            &h,
+            json!({"model": model, "role": role, "task": "Check my fix", "continue_from": from}),
+        )
+    };
+    let first = Harness::id_of(
+        &begin(
+            &h,
+            json!({"model": "agy:gemini", "role": "reviewer", "task": "Review", "effort": "medium"}),
+        )
+        .unwrap(),
+    );
+    assert!(
+        ask("agy:gemini", "reviewer", &first)
+            .unwrap_err()
+            .contains("still running")
+    );
+    h.finish("agy:gemini", done("a.ts:3 is wrong"));
+    h.wait("t1", &first, 5);
+    // It stays on its model, and only for read-only work.
+    let e = ask("claude:sonnet", "reviewer", &first).unwrap_err();
+    assert!(e.contains("agy:gemini"), "{e}");
+    assert!(
+        ask("agy:gemini", "coder", &first)
+            .unwrap_err()
+            .contains("only reviewer and qa")
+    );
+    let out = ask("agy:gemini", "reviewer", &first).unwrap();
+    assert!(out.contains(&format!("following up on {first}")), "{out}");
+    assert_eq!(
+        *h.resumes.lock().unwrap(),
+        [
+            (None, Some(Effort::Medium)),
+            (Some("s".into()), Some(Effort::Medium))
+        ]
+    );
+    let prompt = h.prompts.lock().unwrap()[1].clone();
+    assert!(prompt.starts_with("Check my fix") && !prompt.contains("a.ts:3"));
+    // One follow-up per answer: two at once would write to the same session.
+    assert!(
+        ask("agy:gemini", "reviewer", &first)
+            .unwrap_err()
+            .contains("continue from that one")
+    );
+    // With its context full it starts over, knowing what it said before.
+    h.finish(
+        "agy:gemini",
+        vec![ProviderEvent::Failed {
+            error: "prompt is too long: context window exceeded".into(),
+        }],
+    );
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while h.prompts.lock().unwrap().len() < 3 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(h.resumes.lock().unwrap()[2], (None, Some(Effort::Medium)));
+    assert!(h.prompts.lock().unwrap()[2].contains("a.ts:3 is wrong"));
+}
+
+#[test]
+fn a_follow_up_that_never_started_can_be_asked_again() {
+    let h = harness();
+    h.settings.lock().unwrap().max_running = 1;
+    h.parent("run-1", "t1");
+    let first = Harness::id_of(&h.start("t1", "agy:gemini").unwrap());
+    h.finish("agy:gemini", done("ok"));
+    h.wait("t1", &first, 5);
+    // Takes the only slot, so the follow-up waits and is stopped there.
+    h.start("t1", "claude:sonnet").unwrap();
+    let args =
+        json!({"model": "agy:gemini", "role": "reviewer", "task": "Again", "continue_from": first});
+    let queued = Harness::id_of(&begin(&h, args.clone()).unwrap());
+    assert!(begin(&h, args.clone()).is_err());
+    h.subs
+        .call("t1", "hub_cancel_subagent", &json!({ "id": queued }))
+        .unwrap();
+    assert!(begin(&h, args).is_ok());
+}
+
+#[test]
+fn a_finished_writer_takes_no_follow_up() {
+    let h = harness();
+    h.parent("run-1", "t1");
+    let args = |from: Option<&str>| json!({"model": "agy:gemini", "role": "coder", "task": "x", "continue_from": from});
+    let id = Harness::id_of(&begin(&h, args(None)).unwrap());
+    h.finish("agy:gemini", done("done"));
+    h.wait("t1", &id, 5);
+    assert!(
+        begin(&h, args(Some(&id)))
+            .unwrap_err()
+            .contains("Start a new one")
+    );
+    assert_eq!(h.worktrees.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn effort_follows_the_role_unless_the_agent_says() {
+    let f = |role, v| effort_for(role, &v);
+    assert_eq!(f("reviewer", Value::Null), Ok(Some(Effort::High)));
+    assert_eq!(f("qa", Value::Null), Ok(Some(Effort::Low)));
+    assert_eq!(f("coder", Value::Null), Ok(None));
+    assert_eq!(f("qa", json!("high")), Ok(Some(Effort::High)));
+    for bad in [json!("max"), json!(3)] {
+        assert!(f("qa", bad).unwrap_err().contains("low, medium or high"));
+    }
+}
+
+#[test]
+fn a_chat_knows_the_subagents_it_started_after_a_restart_too() {
+    let h = harness();
+    h.parent("run-1", "t1");
+    h.parent_chat("run-2", "t2", None, Vec::new());
+    let a = Harness::id_of(&h.start("t1", "agy:gemini").unwrap());
+    let b = Harness::id_of(&h.start("t2", "claude:sonnet").unwrap());
+    let chat = |id: &str| h.subs.started_by(&[id.to_string()]);
+    assert_eq!(chat("chat-run-1"), std::slice::from_ref(&a));
+    assert!(chat("new-chat").is_empty());
+    // A new chat gets its id during its first reply.
+    h.subs.bind_parent_chat("run-2", "new-chat");
+    assert_eq!(chat("new-chat"), std::slice::from_ref(&b));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while load_chat_links(h._dir.path()).len() < 2 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let saved = load_chat_links(h._dir.path());
+    assert!(saved.contains(&(a, "chat-run-1".into())) && saved.contains(&(b, "new-chat".into())));
+}
+
+#[test]
+fn the_answer_says_what_it_cost() {
+    let h = harness();
+    h.parent("run-1", "t1");
+    let id = Harness::id_of(&h.start("t1", "agy:gemini").unwrap());
+    let mut events = done("ok");
+    events.insert(
+        1,
+        ProviderEvent::Usage(Usage {
+            input_tokens: 900,
+            output_tokens: 50,
+            cache_read_tokens: 4000,
+            cache_write_tokens: 0,
+        }),
+    );
+    h.finish("agy:gemini", events);
+    let out = h.wait("t1", &id, 5);
+    assert!(
+        out.contains("900 new input, 4000 from cache, 50 output; 1 tool steps"),
+        "{out}"
     );
 }

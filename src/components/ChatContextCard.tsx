@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
-import type { ChatContextInfo } from "../chats/api";
-import { formatTokens } from "../lib/format";
+import type { ChatContextInfo, ChatSpend, SpendTotals } from "../chats/api";
+import { formatTokens, formatUsd } from "../lib/format";
 import { useLoaded } from "../lib/useLoaded";
 import { api as usageApi } from "../usage/client";
 import { Badge, Button, Dialog, Icon, Meter, Menu, MenuItem } from "../ui";
@@ -9,6 +9,8 @@ const OPEN_KEY = "hub.disclosure.panel.context";
 
 export interface ChatContextPanelState {
   info: ChatContextInfo;
+  /** What the whole chat used, subagents included; null until read. */
+  spend: ChatSpend | null;
   running: boolean;
   refreshing: boolean;
   resetting: boolean;
@@ -145,6 +147,43 @@ export function ChatContextBody({ info }: { info: ChatContextInfo }) {
   );
 }
 
+/** What the chat used in all (T-135), under the window's split: one line, plus the chat's own share and its
+ * subagents' when it started any. Dollars show only when an API key paid. */
+function WholeChat({ spend, className = "" }: { spend: ChatSpend; className?: string }) {
+  const used = (t: SpendTotals) => t.inputTokens + t.outputTokens;
+  const text = (tokens: number, usd: number) => `${formatTokens(tokens)} tok${usd > 0 ? ` · ${formatUsd(usd)}` : ""}`;
+  const { main, subagents, subagentCount } = spend;
+  const total = used(main) + used(subagents);
+  const cached = main.cachedTokens + subagents.cachedTokens;
+  if (total + cached === 0) return null;
+  const rows =
+    subagentCount > 0
+      ? [
+          { label: "This chat", part: main },
+          { label: subagentCount === 1 ? "1 subagent" : `${subagentCount} subagents`, part: subagents },
+        ]
+      : [];
+  return (
+    <div className={`flex flex-col gap-1.5 text-[12px] text-text-secondary ${className}`}>
+      <div className="flex items-center justify-between gap-2 text-text">
+        Whole chat
+        <span className="font-mono text-[11px] tabular-nums">{text(total, main.costUsd + subagents.costUsd)}</span>
+      </div>
+      {rows.map((r) => (
+        <div key={r.label} className="flex items-center justify-between gap-2">
+          {r.label}
+          <span className="font-mono text-[11px] text-text-muted tabular-nums">
+            {text(used(r.part), r.part.costUsd)}
+          </span>
+        </div>
+      ))}
+      <p className="text-[11px] text-text-muted">
+        New input and output.{cached > 0 && ` ${formatTokens(cached)} more came from the cache.`}
+      </p>
+    </div>
+  );
+}
+
 /** Remembers the owner's open/closed choice for the Context card (the key the old Disclosure row
  * used, so the choice carries over) and opens it by itself when `attention` turns true. */
 function useOpen(attention: boolean): [boolean, () => void] {
@@ -205,12 +244,13 @@ function PlanLimits() {
  * The Context card of the chat's side panel (T-046, the one raised card since T-080). Closed it
  * shows only the share of the window used (the tokens used while the window is unknown) and one
  * thin neutral bar. Open, it adds the split of the window, its parts with shares and the free
- * space, the cache note, the plan limits and, behind a divider, Reset with handoff and a "more"
+ * space, the cache note, what the whole chat used, the plan limits and, behind a divider, Reset with handoff and a "more"
  * menu with Compact chat, View handoff and Refresh. Opens by itself once usage reaches 75%,
  * where Reset turns primary.
  */
 export function ChatContextCard({
   info,
+  spend,
   running,
   refreshing,
   resetting,
@@ -341,6 +381,7 @@ export function ChatContextCard({
             {info.cachedTokens > 0 && (
               <p className="text-[11px]">{formatTokens(info.cachedTokens)} tokens came from the prompt cache.</p>
             )}
+            {spend && <WholeChat spend={spend} className="border-t border-line pt-3.5" />}
             <PlanLimits />
             <div className="flex gap-1.5 border-t border-line pt-3.5">
               <Button
@@ -396,6 +437,7 @@ export function ChatContextDialog({
   if (!state) return null;
   const {
     info,
+    spend,
     running,
     resetting,
     compacting,
@@ -479,7 +521,10 @@ export function ChatContextDialog({
             Refresh
           </Button>
         </div>
-        <ChatContextBody info={info} />
+        <div className="flex flex-col gap-2.5">
+          <ChatContextBody info={info} />
+          {spend && <WholeChat spend={spend} className="border-t border-line pt-2.5" />}
+        </div>
       </div>
     </Dialog>
   );

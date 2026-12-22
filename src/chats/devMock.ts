@@ -20,6 +20,7 @@ import type {
   SubagentEvent,
   SubagentLog,
   RuleSource,
+  ChatSpend,
   HubSubagentInfo,
   McpServerStatus,
   ChatEvent,
@@ -716,6 +717,20 @@ function buildMockHandoff(tool: ChatTool, id: string, target?: SwitchTarget | nu
 
 export const getChatHandoff = (tool: ChatTool, id: string, target?: SwitchTarget | null): Promise<HandoffInfo> =>
   pause(buildMockHandoff(tool, id, target), 60);
+
+/** Sample figures for the Context card's "Whole chat" part (T-135). A chat on a local model has no subagents. */
+export const getChatSpend = (tool: ChatTool, _id: string): Promise<ChatSpend> =>
+  pause(
+    {
+      main: { inputTokens: 98_400, outputTokens: 13_600, cachedTokens: 1_100_000, costUsd: 0 },
+      subagents:
+        tool === "hub"
+          ? { inputTokens: 0, outputTokens: 0, cachedTokens: 0, costUsd: 0 }
+          : { inputTokens: 30_100, outputTokens: 3_900, cachedTokens: 96_000, costUsd: 0.13 },
+      subagentCount: tool === "hub" ? 0 : 3,
+    },
+    60,
+  );
 
 export const getChatContext = (tool: ChatTool, id: string) => {
   const handoff = buildMockHandoff(tool, id, null);

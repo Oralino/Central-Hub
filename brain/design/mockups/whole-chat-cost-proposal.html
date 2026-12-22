@@ -1,0 +1,20 @@
+<!doctype html><html lang="en" class="dark"><head><meta charset="utf-8"><title>Central: whole-chat cost (mockup, proposal)</title>
+<link rel="stylesheet" href="../brand/tokens.css"><style>
+@font-face{font-family:"Geist Variable";src:url("../../../node_modules/@fontsource-variable/geist/files/geist-latin-wght-normal.woff2") format("woff2");font-weight:100 900}
+@font-face{font-family:"Geist Mono Variable";src:url("../../../node_modules/@fontsource-variable/geist-mono/files/geist-mono-latin-wght-normal.woff2") format("woff2");font-weight:100 900}
+*{box-sizing:border-box;margin:0}body{background:var(--bg);color:var(--text);font:12px/18px "Geist Variable","Segoe UI",sans-serif;padding:20px;width:760px}
+h1{font-size:15px;font-weight:600}.lead{color:var(--text-secondary);margin:2px 0 16px}.g{display:grid;grid-template-columns:320px 320px;gap:28px}
+h2{font-size:12px;font-weight:600;margin-bottom:8px}
+.c{border:1px solid var(--line);border-radius:14px;background:var(--surface-card);padding:16px;color:var(--text-muted);display:flex;flex-direction:column;gap:12px}
+.big{font-size:22px;font-weight:600;color:var(--text)}.m{font:500 11px "Geist Mono Variable",monospace;font-variant-numeric:tabular-nums;color:var(--text-muted);margin-left:auto}
+.bar{height:6px;border-radius:9px;background:var(--surface-raised);display:flex;gap:2px;overflow:hidden}.r{display:flex;gap:8px;align-items:center;color:var(--text-secondary)}
+.d{width:8px;height:8px;border-radius:50%}.sec{border-top:1px solid var(--line);padding-top:12px;display:flex;flex-direction:column;gap:6px}.t{color:var(--text)}.s{font-size:11px;color:var(--text-muted)}
+.b{border:1px solid var(--line-strong);border-radius:8px;padding:5px;text-align:center;color:var(--text)}
+</style></head><body><h1>What a whole chat used</h1><p class="lead">T-135. The Context card shows how full the chat is. The new part shows what it has used in all, subagents included.</p>
+<div class="g"><div><h2>Context card, open</h2><div class="c"><div class="r" style="align-items:baseline"><span class="big">31%</span><span class="s">of 200k tokens</span></div>
+<div class="bar"><i style="width:12%;background:var(--text-muted)"></i><i style="width:19%;background:var(--text-secondary)"></i></div>
+<div class="sec"><div class="r"><i class="d" style="background:var(--text-muted)"></i>System and tools<span class="m">24k · 12.0%</span></div><div class="r"><i class="d" style="background:var(--text-secondary)"></i>Messages<span class="m">38k · 19.0%</span></div></div>
+<div class="sec"><div class="r t">Whole chat<span class="m" style="color:var(--text)">146k tok</span></div><div class="r">This chat<span class="m">112k tok</span></div><div class="r">3 subagents<span class="m">34k tok</span></div><div class="s">New input and output. 1.2M more came from the cache.</div></div>
+<div class="sec"><div class="b">Reset with handoff</div></div></div></div>
+<div><h2>With an API key, and without subagents</h2><div class="c"><div class="r t">Whole chat<span class="m" style="color:var(--text)">146k tok · $0.84</span></div><div class="r">This chat<span class="m">112k tok · $0.71</span></div><div class="r">3 subagents<span class="m">34k tok · $0.13</span></div><div class="s">New input and output. 1.2M more came from the cache.</div></div>
+<div class="c" style="margin-top:14px"><div class="r t">Whole chat<span class="m" style="color:var(--text)">112k tok</span></div><div class="s">New input and output. 1.2M more came from the cache.</div></div></div></div></body></html>

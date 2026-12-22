@@ -3,6 +3,7 @@
 Closed tickets and releases, newest first. Open work: [TASKS.md](TASKS.md).
 
 
+- 2026-12-21: [T-135 Spend less on subagents](tickets/done/T-135-subagent-cost-follow-ups.md), branch `feat/T-133-shared-rules`
 - 2026-12-21: [T-134 Start subagents with only what they need](tickets/done/T-134-lean-subagents.md), PR #127
 - 2026-12-21: [T-133 Every agent follows the same rules](tickets/done/T-133-shared-rules.md), PR #127
 - 2026-12-20: [T-130 Subagents on any model, with writers](tickets/done/T-130-cross-model-subagents.md), PR #127

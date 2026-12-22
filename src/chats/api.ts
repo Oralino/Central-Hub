@@ -258,7 +258,12 @@ export interface HubSubagentInfo {
   role: SubagentRole;
   access: "read" | "write";
   place: "chat" | "worktree";
+  /** New input plus output. */
   tokens: number;
+  inputTokens?: number;
+  outputTokens?: number;
+  cachedTokens?: number;
+  steps?: number;
   /** The prompt the main agent sent it. */
   brief: string;
   /** A worktree writer's branch (`hub/...`). */
@@ -699,6 +704,25 @@ export interface SwitchChatResult {
 
 export const getChatHandoff = (tool: ChatTool, id: string, target?: SwitchTarget | null) =>
   invoke<HandoffInfo>("get_chat_handoff", { tool, id, target: target ?? null });
+
+/** Tokens and API cost of a group of chats. Mirrors `SpendTotals` in src-tauri/src/usage/model.rs. */
+export interface SpendTotals {
+  /** New input; what came from the cache is apart. */
+  inputTokens: number;
+  outputTokens: number;
+  cachedTokens: number;
+  /** US dollars through API keys; 0 on a plan or a local model. */
+  costUsd: number;
+}
+
+/** What a whole conversation used, with the subagents it started through Central (T-135). */
+export interface ChatSpend {
+  main: SpendTotals;
+  subagents: SpendTotals;
+  subagentCount: number;
+}
+
+export const getChatSpend = (tool: ChatTool, id: string) => invoke<ChatSpend>("get_chat_spend", { tool, id });
 
 export const getChatContext = (tool: ChatTool, id: string) => invoke<ChatContextInfo>("get_chat_context", { tool, id });
 

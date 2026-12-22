@@ -22,4 +22,4 @@ A hub subagent ([T-130](T-130-cross-model-subagents.md)) started as a full chat:
 ## Verification
 - Dev app, a reviewer with `diff` and a planted bug; all found it with no tool steps. Tokens in: Haiku 5.6k, Codex 5.5k, Gemini Hydrogen 24.6k. Haiku with a 7.4k-token global file: 13.5k. A Haiku QA subagent ran `git log` and has no tool that starts agents; a Codex coder worked in its worktree.
 - Review findings fixed: `continue_from` passes on the whole diff; a `head` that isn't checked out is pointed out to the reviewer; `paths` that isn't a list is refused (retested in the app; the first two by reading and unit test only).
-- **Open:** Ollama subagents seem to be charged about three times their tokens against the chat's budget (cached input is counted live and only reported at the end); cache reads aren't counted for any provider.
+- Ollama's overcount and Codex subagents that could still start agents were fixed in [T-135](T-135-subagent-cost-follow-ups.md). Cache reads aren't counted against the budget for any provider.

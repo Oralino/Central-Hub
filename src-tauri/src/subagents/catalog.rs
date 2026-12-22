@@ -138,16 +138,24 @@ pub fn access_for(settings: &SubagentSettings, model: &SubagentModel) -> Subagen
         .unwrap_or(model.default_access)
 }
 
-/// The thinking level a subagent runs an Antigravity family at: medium when offered, else the
-/// lowest, none when the family has no levels.
-pub fn agy_effort(family: &ModelFamily) -> Option<Effort> {
-    if family.efforts.is_empty() {
-        None
-    } else if family.efforts.contains(&Effort::Medium) {
-        Some(Effort::Medium)
-    } else {
-        family.efforts.first().copied()
-    }
+/// The highest level a model offers up to `wanted`, else its lowest; none when nothing is
+/// wanted or the model has no levels (its tool's default is used then). Called by
+/// `subagents::launch_real`.
+pub fn nearest_effort(wanted: Option<Effort>, offered: &[Effort]) -> Option<Effort> {
+    let rank = |e: &Effort| Effort::ALL.iter().position(|x| x == e);
+    let wanted = rank(&wanted?);
+    offered
+        .iter()
+        .filter(|e| rank(e) <= wanted)
+        .max_by_key(|e| rank(e))
+        .or_else(|| offered.iter().min_by_key(|e| rank(e)))
+        .copied()
+}
+
+/// The thinking level a subagent runs an Antigravity family at. The level is part of the
+/// model's name there, so one is always picked: medium when none is wanted.
+pub fn agy_effort(family: &ModelFamily, wanted: Option<Effort>) -> Option<Effort> {
+    nearest_effort(wanted.or(Some(Effort::Medium)), &family.efforts)
 }
 
 #[cfg(test)]
@@ -184,6 +192,27 @@ mod tests {
         assert_eq!(api[0].key, "api:anthropic:m1");
         assert_eq!(api[0].default_access, SubagentAccess::Off);
         assert_eq!(api[0].group, "Paid API");
+    }
+
+    #[test]
+    fn effort_falls_back_to_what_the_model_offers() {
+        use Effort::{High, Low, Max, Medium, Xhigh};
+        assert_eq!(nearest_effort(Some(High), &Effort::ALL), Some(High));
+        assert_eq!(nearest_effort(Some(High), &[Low, Medium]), Some(Medium));
+        assert_eq!(nearest_effort(Some(Low), &[Max, High, Xhigh]), Some(High));
+        assert_eq!(nearest_effort(Some(High), &[]), None);
+        assert_eq!(nearest_effort(None, &Effort::ALL), None);
+        let family = |efforts| ModelFamily {
+            id: "f".into(),
+            label: "F".into(),
+            efforts,
+        };
+        assert_eq!(
+            agy_effort(&family(vec![Low, Medium, High]), None),
+            Some(Medium)
+        );
+        assert_eq!(agy_effort(&family(vec![High]), None), Some(High));
+        assert_eq!(agy_effort(&family(vec![]), Some(Low)), None);
     }
 
     #[test]

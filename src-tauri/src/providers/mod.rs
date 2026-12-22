@@ -145,7 +145,13 @@ pub struct HubSubagentInfo {
     pub role: String,
     pub access: String,
     pub place: String,
+    /// New input plus output, what the chat's budget counts.
     pub tokens: u64,
+    /// The same split up, with the input read from the cache and its tool steps (T-135).
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub cached_tokens: u64,
+    pub steps: u64,
     pub brief: String,
     /// A worktree writer's branch (`hub/...`).
     pub branch: Option<String>,

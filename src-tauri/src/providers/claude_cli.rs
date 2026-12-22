@@ -561,6 +561,8 @@ pub struct Parser {
     /// input) ends each turn with a result that counts only that turn, while every Usage event
     /// this parser sends is a running total for the whole process.
     results_done: Usage,
+    /// The input a server estimated when the message opened, until its real count comes.
+    estimate: Option<u64>,
     /// The session's task list so far (T-048); seeded from the session file on a resume.
     tasks: super::tasks::TaskBoard,
     /// The background tasks last reported (T-055), so an unchanged list isn't sent again.
@@ -1011,6 +1013,15 @@ impl Parser {
                 self.output_current = 0;
                 let u = &e["message"]["usage"];
                 let n = |k: &str| u[k].as_u64().unwrap_or(0);
+                // Ollama opens with an estimate and no word on its cache, and gives the real
+                // counts when the message ends: wait for those (T-135).
+                self.estimate = (u["cache_read_input_tokens"].is_null()
+                    && u["cache_creation_input_tokens"].is_null())
+                .then(|| n("input_tokens"))
+                .filter(|n| *n > 0);
+                if self.estimate.is_some() {
+                    return Vec::new();
+                }
                 let write = n("cache_creation_input_tokens");
                 let input = n("input_tokens") + write;
                 let cache = n("cache_read_input_tokens");
@@ -1024,6 +1035,11 @@ impl Parser {
             }
             Some("message_delta") => match e["usage"]["output_tokens"].as_u64() {
                 Some(n) => {
+                    if let Some(estimate) = self.estimate.take() {
+                        let u = &e["usage"];
+                        self.input_done += u["input_tokens"].as_u64().unwrap_or(estimate);
+                        self.cache_done += u["cache_read_input_tokens"].as_u64().unwrap_or(0);
+                    }
                     self.output_current = n;
                     vec![self.running_usage()]
                 }
@@ -1328,6 +1344,28 @@ not json at all
         // No `apiKeySource` at all: nothing is claimed.
         let init = r#"{"type":"system","subtype":"init","model":"m","session_id":"s"}"#;
         assert_eq!(Parser::default().line(init).len(), 1);
+    }
+
+    #[test]
+    fn a_local_servers_estimate_gives_way_to_its_real_count() {
+        let mut p = Parser::default();
+        let mut last = None;
+        // Ollama 0.40: the second call reads nearly all its input from the cache.
+        for (input, cached) in [(2022, 0), (1, 2021)] {
+            let start = p.line(r#"{"type":"stream_event","event":{"type":"message_start","message":{"usage":{"input_tokens":1606,"output_tokens":0}}},"parent_tool_use_id":null}"#);
+            assert!(start.is_empty());
+            last = p.line(&format!(r#"{{"type":"stream_event","event":{{"type":"message_delta","usage":{{"input_tokens":{input},"cache_read_input_tokens":{cached},"output_tokens":3}}}},"parent_tool_use_id":null}}"#)).pop();
+            p.line(r#"{"type":"stream_event","event":{"type":"message_stop"},"parent_tool_use_id":null}"#);
+        }
+        assert_eq!(
+            last,
+            Some(ProviderEvent::Usage(Usage {
+                input_tokens: 2023,
+                output_tokens: 6,
+                cache_read_tokens: 2021,
+                cache_write_tokens: 0,
+            }))
+        );
     }
 
     #[test]

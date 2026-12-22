@@ -33,6 +33,14 @@ around it or search for the callers it affects. Don't read whole files or unrela
 only problems you can explain with a concrete failure, each with file:line. Say so when you \
 couldn't check something, and say \"No findings\" when there are none.";
 
+/// For Antigravity, whose file reader shows no line numbers (since 1.6.1): the hub numbers the
+/// diff for it (`subagents::diff::numbered`).
+const NUMBERED_DIFF: &str = "The number in front of each diff line is its line in the new version \
+of the file: use it in file:line, and don't count lines yourself. For a place outside the diff, \
+name the function and quote the line instead of guessing its number. You can't run \
+commands here, not even a search such as rg or grep: one is refused and can end your work without \
+an answer. Open a file with your file reader when you need it.";
+
 /// Claude Code's tools per kind of subagent. No `Agent`: subagents don't start subagents.
 const DIFF_TOOLS: &str = "Read,Grep,Glob";
 const READ_TOOLS: &str = "Read,Grep,Glob,Bash,WebFetch,WebSearch";
@@ -98,9 +106,7 @@ pub fn arm_chat(
 /// Codex: the rules go in the request that opens the thread. A resumed thread whose rules
 /// changed also gets them as a developer message right before its next turn.
 fn arm_codex(parser: LineParser, chat_id: Option<&str>, text: String) -> LineParser {
-    let now = fingerprint(&text);
-    let changed = chat_id.is_some_and(|id| recorded_rules(id).unwrap_or_default() != now);
-    let mut parser = {
+    let parser = {
         let text = text.clone();
         crate::subagents::parent::rewrite_writes(parser, move |v| {
             if !text.is_empty() {
@@ -108,6 +114,14 @@ fn arm_codex(parser: LineParser, chat_id: Option<&str>, text: String) -> LinePar
             }
         })
     };
+    track_codex(parser, chat_id, text)
+}
+
+/// Remembers the rules a Codex thread holds, and tells a resumed one about changed rules.
+/// Called for chats (`arm_codex`) and subagents (`arm_subagent`).
+fn track_codex(mut parser: LineParser, chat_id: Option<&str>, text: String) -> LineParser {
+    let now = fingerprint(&text);
+    let changed = chat_id.is_some_and(|id| recorded_rules(id).unwrap_or_default() != now);
     Box::new(move |line: &str| {
         let mut out = Vec::new();
         for e in parser(line) {
@@ -167,13 +181,15 @@ pub enum Job {
 
 /// Starts a subagent lean: its rules, a short note and the tools its job needs, without the
 /// chat extras, the owner's MCP servers and skills, or the CLI's own subagents. Returns the
-/// parser to use and the list of rules it was given. Called by `subagents::launch_real`.
+/// parser to use and the list of rules it was given. `resume` is the session of a follow-up
+/// (T-135), which hears about rules changed since. Called by `subagents::launch_real`.
 pub fn arm_subagent(
     tool: Tool,
     job: Job,
     cmd: &mut CliCommand,
     parser: LineParser,
     local: LocalModel,
+    resume: Option<&str>,
 ) -> Result<(LineParser, Vec<RuleSource>), String> {
     // Antigravity has no switch for its own rule files; the others' are turned off below. With
     // project files off in Settings, Codex keeps the ones it loads itself, as in a chat.
@@ -195,14 +211,19 @@ pub fn arm_subagent(
     let parser = match tool {
         Tool::ClaudeCode => {
             lean_claude(cmd, job, &text, &sent_claude_files(&set.sources))?;
-            parser
+            track_session(cmd, parser, resume, fingerprint(&text))
         }
-        Tool::Codex => crate::subagents::parent::rewrite_writes(parser, move |v| {
-            lean_codex(v, job, &text, project_files);
-        }),
+        Tool::Codex => track_codex(
+            crate::subagents::parent::rewrite_writes(parser, {
+                let text = text.clone();
+                move |v| lean_codex(v, job, &text, project_files)
+            }),
+            resume,
+            text,
+        ),
         Tool::Antigravity => crate::subagents::parent::rewrite_writes(parser, move |v| {
             let role = if job == Job::ReviewDiff {
-                format!("{DIFF_REVIEWER}\n\n{text}")
+                format!("{DIFF_REVIEWER} {NUMBERED_DIFF}\n\n{text}")
             } else {
                 text.clone()
             };
@@ -416,9 +437,11 @@ fn lean_codex(v: &mut Value, job: Job, text: &str, own_files_off: bool) {
             c.insert("project_doc_max_bytes".into(), json!(0));
         }
         c.insert("skills.include_instructions".into(), json!(false));
-        for feature in ["apps", "plugins", "multi_agent"] {
+        for feature in ["apps", "plugins"] {
             c.insert(format!("features.{feature}"), json!(false));
         }
+        // The older `features.multi_agent` no longer takes the tools away (probe, 0.179).
+        c.insert("agents.enabled".into(), json!(false));
     }
 }
 
@@ -637,7 +660,7 @@ mod tests {
         assert_eq!(p["developerInstructions"], "rules");
         assert_eq!(p["config"]["keep"], 1);
         assert_eq!(p["config"]["project_doc_max_bytes"], 0);
-        assert_eq!(p["config"]["features.multi_agent"], false);
+        assert_eq!(p["config"]["agents.enabled"], false);
         assert!(p.get("baseInstructions").is_none());
         lean_codex(&mut v, Job::ReviewDiff, "rules", true);
         assert_eq!(v["params"]["baseInstructions"], DIFF_REVIEWER);

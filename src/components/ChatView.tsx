@@ -10,6 +10,7 @@ import { SubagentCards } from "./SubagentCards";
 import {
   chatKey,
   type ChatContextInfo,
+  type ChatSpend,
   type ChatSummary,
   type ChatTool,
   type Effort,
@@ -218,6 +219,7 @@ export default function ChatView({
   const [viewHandoff, setViewHandoff] = useState<{ text: string; tokens?: number } | null>(null);
   const [dismissedWarnKey, setDismissedWarnKey] = useState<string | null>(null);
   const [contextInfo, setContextInfo] = useState<ChatContextInfo | null>(null);
+  const [spend, setSpend] = useState<ChatSpend | null>(null);
   const [contextDialogOpen, setContextDialogOpen] = useState(false);
   const [clearOpen, setClearOpen] = useState(false);
   const [clearBusy, setClearBusy] = useState(false);
@@ -394,6 +396,23 @@ export default function ChatView({
     };
   }, [chat, waitingForNew, live.doneCount, live.contextTick, running, contextRefreshTick]);
 
+  // A subagent that ends mid-reply changes the total too.
+  const endedSubagents = (live.subagents ?? []).filter((s) => s.status === "done" || s.status === "failed").length;
+  useEffect(() => {
+    if (!chat || waitingForNew) {
+      setSpend(null);
+      return;
+    }
+    let alive = true;
+    api
+      .getChatSpend(chat.tool, chat.id)
+      .then((s) => alive && setSpend(s))
+      .catch(() => alive && setSpend(null));
+    return () => {
+      alive = false;
+    };
+  }, [chat, waitingForNew, live.doneCount, running, endedSubagents, contextRefreshTick]);
+
   useEffect(() => {
     if (!chat || waitingForNew) {
       setHandoffInfo(null);
@@ -475,6 +494,7 @@ export default function ChatView({
     setViewHandoff(null);
     setDismissedWarnKey(null);
     setContextInfo(null);
+    setSpend(null);
     setContextDialogOpen(false);
     setClearOpen(false);
     setClearError(null);
@@ -1265,6 +1285,7 @@ ${d}`
     };
     onChatContextRef.current?.({
       info: contextInfo,
+      spend,
       running,
       refreshing: contextRefreshing,
       resetting: contextBusy === "reset",
@@ -1275,7 +1296,7 @@ ${d}`
       onCompact: () => forThisChat(() => contextHandlersRef.current.compact()),
       onViewHandoff: () => forThisChat(() => contextHandlersRef.current.viewHandoff()),
     });
-  }, [chat, contextInfo, running, contextRefreshing, contextBusy, readOnlyReason]);
+  }, [chat, contextInfo, spend, running, contextRefreshing, contextBusy, readOnlyReason]);
 
   useEffect(() => () => onChatContextRef.current?.(null), []);
 
@@ -1368,6 +1389,7 @@ ${d}`
     chat && contextInfo
       ? {
           info: contextInfo,
+          spend,
           running,
           refreshing: contextRefreshing,
           resetting: contextBusy === "reset",

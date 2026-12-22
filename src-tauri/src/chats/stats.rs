@@ -18,7 +18,7 @@ use super::ChatsState;
 use super::model::Tool;
 use crate::providers::Usage;
 use crate::usage::UsageState;
-use crate::usage::model::ChatUsageEvent;
+use crate::usage::model::{ChatUsageEvent, SpendTotals};
 use crate::usage::pricing;
 
 /// Lines longer than this are skipped unread (pasted images and large tool results).
@@ -532,14 +532,65 @@ pub fn get_chat_stats(
     tool: Tool,
     id: String,
 ) -> Result<ChatStats, String> {
-    if !super::runs::valid_id(&id) {
+    let parts = parts_of(&chats, tool, &id)?;
+    Ok(stats_of(&chats, &usage, &parts))
+}
+
+/// What a whole conversation has used: its own replies and the subagents it started through
+/// Central (T-135). Mirrors `ChatSpend` in `api.ts`.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatSpend {
+    pub main: SpendTotals,
+    pub subagents: SpendTotals,
+    pub subagent_count: usize,
+}
+
+/// The Context card's "Whole chat" part. The chat's own figures are `get_chat_stats`'s, so the
+/// two never disagree; Antigravity's, which that can't read, come from the usage ledger.
+#[tauri::command(async)]
+pub fn get_chat_spend(
+    chats: State<'_, ChatsState>,
+    usage: State<'_, UsageState>,
+    subs: State<'_, crate::subagents::Subagents>,
+    tool: Tool,
+    id: String,
+) -> Result<ChatSpend, String> {
+    let parts = parts_of(&chats, tool, &id)?;
+    let stats = stats_of(&chats, &usage, &parts);
+    let ids = |keep: &dyn Fn(&Part) -> bool| {
+        let mut ids: Vec<String> = parts
+            .iter()
+            .filter(|p| keep(p))
+            .map(|p| p.chat_id.clone())
+            .collect();
+        ids.sort();
+        ids.dedup();
+        ids
+    };
+    let mut main = usage.chat_totals(&ids(&|p| p.tool == Tool::Antigravity))?;
+    main.input_tokens += stats.input_tokens;
+    main.output_tokens += stats.output_tokens;
+    main.cached_tokens += stats.cache_read_tokens;
+    main.cost_usd += stats.cost_usd.unwrap_or(0.0);
+    let started = subs.started_by(&ids(&|_| true));
+    Ok(ChatSpend {
+        main,
+        subagents: usage.chat_totals(&started)?,
+        subagent_count: started.len(),
+    })
+}
+
+/// The sessions one conversation ran in: one, or one per model switch and context reset.
+fn parts_of(chats: &ChatsState, tool: Tool, id: &str) -> Result<Vec<Part>, String> {
+    if !super::runs::valid_id(id) {
         return Err("This chat's id isn't valid.".into());
     }
     let summary = chats
-        .summary(tool, &id)
+        .summary(tool, id)
         .ok_or("This chat is no longer in the list. Refresh and try again.")?;
-    let thread = chats.threads.find_by_chat(tool, &id);
-    let parts: Vec<Part> = match thread.as_ref() {
+    let thread = chats.threads.find_by_chat(tool, id);
+    Ok(match thread.as_ref() {
         Some(t) if !t.segments.is_empty() => t
             .segments
             .iter()
@@ -553,25 +604,28 @@ pub fn get_chat_stats(
             .collect(),
         _ => {
             let (t_tool, source, model, _, _) =
-                super::runs::current_model_tuple(&chats, &summary, None);
+                super::runs::current_model_tuple(chats, &summary, None);
             vec![Part {
                 tool: t_tool,
-                chat_id: id.clone(),
+                chat_id: id.to_string(),
                 source,
                 model,
                 started_ms: 0,
             }]
         }
-    };
-    Ok(combine_with(
-        &parts,
+    })
+}
+
+fn stats_of(chats: &ChatsState, usage: &UsageState, parts: &[Part]) -> ChatStats {
+    combine_with(
+        parts,
         |cid| chats.claude_path(cid).and_then(|p| read_claude_session(&p)),
         |cid| {
             super::codex::find_file(&super::codex_sessions(&chats.roots), cid)
                 .and_then(|p| super::codex::read_session_totals(&p))
         },
         |cid| usage.chat_events(cid).unwrap_or_default(),
-    ))
+    )
 }
 
 #[cfg(test)]
