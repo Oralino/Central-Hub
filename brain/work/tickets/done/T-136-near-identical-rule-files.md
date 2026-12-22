@@ -31,4 +31,4 @@ Settled with the owner on 2026-12-22:
 - **QA:** full checks on the final code pass: `cargo test` 1066 passed, 14 ignored; clippy, fmt, `npm test`, lint, format and build. Mechanical searches by GPT-5.6-Luna: nothing to fix. An earlier full QA by `qa-checker` passed too. Gemini Neon checked the last fixes: nothing left.
 - **Not tested in the app:** Strata, build jobs led by another tool, light theme, a narrow window, the subagent tab's count.
 - **Second review** of the fixes: they hold. **Known limit**, accepted as very rare: Codex's 32 KB count leaves out an `AGENTS.override.md` and an `AGENTS.md` the hub can't read, so a drifted `CLAUDE.md` in a subfolder could be left out although Codex had no room for the `AGENTS.md` beside it.
-- Found on the way: [T-137](../open/T-137-imports-in-codex-and-antigravity.md), [T-138](../open/T-138-uncommitted-worker-files.md), [T-139](../open/T-139-built-in-agents-ignore-subagent-settings.md).
+- Found on the way: [T-137](../open/T-137-imports-in-codex-and-antigravity.md), [T-138](../open/T-138-uncommitted-worker-files.md), [T-139](T-139-built-in-agents-ignore-subagent-settings.md).
