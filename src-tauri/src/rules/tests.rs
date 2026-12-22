@@ -219,3 +219,138 @@ fn a_file_the_tool_already_imports_is_not_sent_again() {
     let set = collect(&s, &w.home, &w.repo, Loads::Nothing, Audience::Main);
     assert_eq!(set.text.matches("SHARED").count(), 1);
 }
+
+/// Twenty rules, with `changed` of them reworded.
+fn drifted(changed: usize, word: &str) -> String {
+    (0..20)
+        .map(|i| match i < changed {
+            true => format!("- rule {i} {word}\n"),
+            false => format!("- rule {i}\n"),
+        })
+        .collect()
+}
+
+#[test]
+fn nearly_the_same_files_are_sent_once_and_the_tools_own_is_kept() {
+    let w = world();
+    fs::write(w.repo.join("AGENTS.md"), drifted(1, "AAA")).unwrap();
+    fs::write(w.repo.join("CLAUDE.md"), drifted(1, "CCC")).unwrap();
+    fs::write(w.repo.join("GEMINI.md"), drifted(1, "GGG")).unwrap();
+    let s = RulesSettings::default();
+    for (loads, want, sent) in [
+        (Loads::Nothing, ["sent", "near", "near"], Some("AAA")),
+        (Loads::Claude, ["near", "native", "near"], None),
+        (Loads::ClaudeOff, ["near", "sent", "near"], Some("CCC")),
+        (Loads::Codex, ["native", "near", "near"], None),
+        (Loads::CodexOff, ["sent", "near", "near"], Some("AAA")),
+        // It loads both of its files itself: only the third can be left out.
+        (Loads::Antigravity, ["native", "near", "native"], None),
+    ] {
+        let set = collect(&s, &w.home, &w.repo, loads, Audience::Main);
+        let project: Vec<_> = set
+            .sources
+            .iter()
+            .filter(|s| s.scope == "project")
+            .collect();
+        let got: Vec<_> = project.iter().map(|s| s.state.as_str()).collect();
+        assert_eq!(got, want, "{loads:?}");
+        for word in ["AAA", "CCC", "GGG"] {
+            assert_eq!(set.text.contains(word), sent == Some(word), "{loads:?}");
+        }
+        for s in project {
+            assert_eq!(s.like.is_some(), s.state == "near", "{loads:?}");
+            assert!(s.state != "near" || s.tokens == 0);
+        }
+    }
+    let set = collect(&s, &w.home, &w.repo, Loads::Antigravity, Audience::Main);
+    assert_eq!(
+        set.sources.iter().find_map(|s| s.like.as_deref()),
+        Some("GEMINI.md")
+    );
+}
+
+#[test]
+fn files_that_differ_more_or_add_rules_are_all_sent() {
+    let w = world();
+    let s = RulesSettings::default();
+    let second = |agents: String, claude: String| {
+        fs::write(w.repo.join("AGENTS.md"), agents).unwrap();
+        fs::write(w.repo.join("CLAUDE.md"), claude).unwrap();
+        let set = collect(&s, &w.home, &w.repo, Loads::Nothing, Audience::Main);
+        set.sources[1].state.clone()
+    };
+    // Exactly 90% is near, one line less is not.
+    assert_eq!(second(drifted(0, ""), drifted(2, "X")), "near");
+    assert_eq!(second(drifted(0, ""), drifted(3, "X")), "sent");
+    // All of the first file plus rules of its own.
+    let more = format!("{}- new 1\n- new 2\n- new 3\n", drifted(0, ""));
+    assert_eq!(second(drifted(0, ""), more.clone()), "sent");
+    // The other way round nothing is lost: the first file has more.
+    let spaced = drifted(1, "X")
+        .replace('\n', "\r\n\r\n")
+        .replace("- ", "-   ");
+    assert_eq!(second(more, spaced), "near");
+    // A line repeated in one file counts as often as the other has it.
+    assert_eq!(second("- a\n- b\n".into(), "- a\n".repeat(20)), "sent");
+}
+
+#[test]
+fn near_copies_are_looked_for_in_one_project_folder_only() {
+    let w = world();
+    let sub = w.repo.join("web");
+    fs::create_dir_all(&sub).unwrap();
+    fs::write(w.home.join(".claude/CLAUDE.md"), drifted(1, "HOME")).unwrap();
+    fs::write(w.repo.join("CLAUDE.md"), drifted(1, "ROOT")).unwrap();
+    fs::write(sub.join("AGENTS.md"), drifted(1, "WEB")).unwrap();
+    let set = collect(&settings(&w), &w.home, &sub, Loads::Nothing, Audience::Main);
+    assert!(set.sources.iter().all(|s| s.state == "sent"));
+    for word in ["HOME", "ROOT", "WEB"] {
+        assert!(set.text.contains(word), "{word}");
+    }
+}
+
+#[test]
+fn an_exact_copy_is_still_listed_as_the_same_text() {
+    let w = world();
+    fs::write(w.repo.join("AGENTS.md"), drifted(0, "")).unwrap();
+    fs::write(w.repo.join("CLAUDE.md"), drifted(0, "")).unwrap();
+    let s = RulesSettings::default();
+    let set = collect(&s, &w.home, &w.repo, Loads::ClaudeOff, Audience::Subagent);
+    assert_eq!(
+        states(&set)[1..],
+        pairs(&[("AGENTS.md", "same"), ("CLAUDE.md", "sent")])
+    );
+    assert_eq!(set.text.matches("- rule 7").count(), 1);
+}
+
+#[test]
+fn a_copy_is_only_left_out_for_text_the_tool_really_loads() {
+    let w = world();
+    fs::create_dir_all(w.repo.join("docs")).unwrap();
+    fs::write(w.repo.join("docs/a.md"), drifted(0, "")).unwrap();
+    fs::write(w.repo.join("AGENTS.md"), "@docs/a.md\n").unwrap();
+    let s = RulesSettings::default();
+    let state = |loads| {
+        let set = collect(&s, &w.home, &w.repo, loads, Audience::Main);
+        let source = set.sources.iter().find(|s| s.label == "CLAUDE.md");
+        source.unwrap().state.clone()
+    };
+    // Codex and Antigravity see the bare `@docs/a.md`: near and exact copies must be sent.
+    for changed in [0, 1] {
+        fs::write(w.repo.join("CLAUDE.md"), drifted(changed, "X")).unwrap();
+        assert_eq!(state(Loads::Codex), "sent");
+        assert_eq!(state(Loads::Antigravity), "sent");
+    }
+    assert_eq!(state(Loads::Nothing), "near");
+    fs::write(w.repo.join("AGENTS.md"), drifted(0, "")).unwrap();
+    assert_eq!(state(Loads::Codex), "near");
+    // Past Codex's size limit the rules are cut off.
+    let long = format!("{}\n{}", "x".repeat(CODEX_PROJECT_BYTES), drifted(0, ""));
+    fs::write(w.repo.join("AGENTS.md"), long).unwrap();
+    assert_eq!(state(Loads::Codex), "sent");
+    assert_eq!(state(Loads::Antigravity), "near");
+    // An override file replaces `AGENTS.md` in Codex.
+    fs::write(w.repo.join("AGENTS.md"), drifted(0, "")).unwrap();
+    fs::write(w.repo.join("AGENTS.override.md"), "other").unwrap();
+    assert_eq!(state(Loads::Codex), "sent");
+}

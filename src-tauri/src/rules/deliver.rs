@@ -90,7 +90,7 @@ pub fn arm_chat(
             if !set.text.is_empty() {
                 add_claude_prompt(cmd, &set.text)?;
             }
-            skip_files(cmd, &sent_claude_files(&set.sources, &["sent"]));
+            skip_files(cmd, &sent_claude_files(&set.sources, &["sent", "near"]));
             Ok(track_session(cmd, parser, chat_id, fingerprint(&set.text)))
         }
         Tool::Codex => {
@@ -180,7 +180,8 @@ fn inject_before_turn(line: &str, text: &str) -> Option<ProviderEvent> {
         return None;
     }
     let text = if text.is_empty() {
-        "The user removed the rules given earlier in this conversation. Stop following them."
+        "The rules given earlier in this conversation no longer apply. Stop following them. The \
+         project's own rule files that you load yourself still apply."
     } else {
         text
     };
@@ -246,7 +247,7 @@ pub fn arm_subagent(
                 cmd,
                 job,
                 &text,
-                &sent_claude_files(&set.sources, &["sent", "same"]),
+                &sent_claude_files(&set.sources, &["sent", "same", "near"]),
             )?;
             track_session(cmd, parser, resume, fingerprint(&text))
         }
@@ -311,7 +312,7 @@ pub fn arm_job_claude(cmd: &mut CliCommand, who: Audience) -> Result<(), String>
     if !set.text.is_empty() {
         add_claude_prompt(cmd, &set.text)?;
     }
-    skip_files(cmd, &sent_claude_files(&set.sources, &["sent"]));
+    skip_files(cmd, &sent_claude_files(&set.sources, &["sent", "near"]));
     Ok(())
 }
 
@@ -405,7 +406,8 @@ fn add_claude_prompt(cmd: &mut CliCommand, text: &str) -> Result<(), String> {
 
 /// The files the hub sends that Claude Code could load too, as its `claudeMdExcludes` wants them.
 /// Since 2.1.277 it reads a project's `AGENTS.md` when there is no `CLAUDE.md`, or always, as the
-/// owner's settings say: skipping the copy is right in every case. `states` is "sent", plus "same"
+/// owner's settings say: skipping the copy is right in every case. `states` is "sent" and "near"
+/// (left out as a near copy, so Claude Code must not load it either), plus "same"
 /// where the hub sends every file: in a chat, "same" can mean that a `CLAUDE.md` Claude Code
 /// loads imports the file, and an excluded file is dropped from the import too (probe).
 fn sent_claude_files(sources: &[RuleSource], states: &[&str]) -> Vec<String> {
@@ -764,13 +766,22 @@ mod tests {
             path: Some(path.into()),
             tokens: 1,
             state: state.into(),
+            like: None,
         };
         let sources = [
             source("C:\\app\\CLAUDE.md", "sent"),
             source("C:\\app\\web\\CLAUDE.md", "same"),
             source("C:\\app\\old\\CLAUDE.md", "unreadable"),
             source("C:\\app\\AGENTS.md", "sent"),
+            source("C:\\app\\web\\AGENTS.md", "near"),
+            source("C:\\app\\web\\GEMINI.md", "near"),
         ];
+        let near = sent_claude_files(&sources, &["near"]);
+        assert_eq!(
+            near,
+            ["C:/app/web/AGENTS.md"],
+            "Claude Code never reads GEMINI.md"
+        );
         let got = sent_claude_files(&sources, &["sent"]);
         assert_eq!(got, ["C:/app/CLAUDE.md", "C:/app/AGENTS.md"]);
         let got = sent_claude_files(&sources, &["sent", "same"]);
@@ -810,11 +821,28 @@ mod tests {
         };
         let skipped = || {
             let set = crate::rules::collect(&settings, &home, &repo, Loads::Claude, Audience::Main);
-            sent_claude_files(&set.sources, &["sent"]).len()
+            sent_claude_files(&set.sources, &["sent", "near"]).len()
         };
         assert_eq!(skipped(), 1, "sent by the hub, so Claude Code skips it");
         std::fs::write(repo.join("CLAUDE.md"), "@AGENTS.md").unwrap();
         assert_eq!(skipped(), 0, "Claude Code loads it through CLAUDE.md");
+        // A worker's copy lacks the main-agent section in the middle, so the texts differ.
+        let marked = "# A\none\n# Team\n<!-- main agent only -->\nlead\n# B\ntwo\n";
+        std::fs::write(repo.join("AGENTS.md"), marked).unwrap();
+        for who in [Audience::Main, Audience::Subagent] {
+            let set = crate::rules::collect(&settings, &home, &repo, Loads::Claude, who);
+            assert_eq!(set.sources[0].state, "same", "{who:?}");
+            assert!(sent_claude_files(&set.sources, &["sent", "near"]).is_empty());
+        }
+        // With its own loading off nothing is imported: the text is sent, once.
+        let set = crate::rules::collect(
+            &settings,
+            &home,
+            &repo,
+            Loads::ClaudeOff,
+            Audience::Subagent,
+        );
+        assert_eq!(set.text.matches("two").count(), 1);
     }
 
     #[test]
