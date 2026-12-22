@@ -3,7 +3,7 @@
 - **Type:** feature
 - **Status:** in progress
 - **Dates:** opened 2026-12-22
-- **Branch:** `feat/T-141-subagent-local-models`
+- **Branch:** `feat/T-141-subagent-local-models`, PR https://github.com/Oralino/Central-Hub/pull/133
 
 ## Summary
 Settings › Subagents loaded slowly, could not be collapsed, and listed no local model unless its server was running, so an agent could not use an unloaded Strata model.
