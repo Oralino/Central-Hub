@@ -57,7 +57,10 @@ pub fn run() {
             app.manage(chats::ChatsState::new(roots.clone(), &data_dir));
             // Read Claude Code's default tools once, so chats can add its task tools (T-048).
             if let Some(exe) = chats::runs::find_claude(&roots.home) {
+                let for_models = exe.clone();
                 std::thread::spawn(move || providers::claude_cli::probe_default_tools(exe));
+                // Its model list too, so the first picker open and chat names don't wait (T-131).
+                std::thread::spawn(move || chats::claude_models::refresh(&for_models));
             }
             app.manage(chats::runs::ChatRuns::default());
             app.manage(chats::workspace_info::WorkspaceBaselines::default());

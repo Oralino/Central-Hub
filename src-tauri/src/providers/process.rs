@@ -786,6 +786,22 @@ pub fn run_collect_cancellable(
         env_remove: Vec::new(),
         env: Vec::new(),
     };
+    collect_cancellable(cmd, timeout, what, cancel)
+}
+
+/// `run_collect` for a command that needs input or its own environment. Called by
+/// `chats::claude_models` (T-131).
+pub fn collect(cmd: CliCommand, timeout: Duration, what: &str) -> Result<String, String> {
+    collect_cancellable(cmd, timeout, what, &AtomicBool::new(false))
+}
+
+fn collect_cancellable(
+    cmd: CliCommand,
+    timeout: Duration,
+    what: &str,
+    cancel: &AtomicBool,
+) -> Result<String, String> {
+    let program = cmd.program.clone();
     let parser: LineParser = Box::new(|line: &str| {
         vec![ProviderEvent::TextDelta {
             text: line.to_string(),
@@ -848,7 +864,7 @@ pub fn run_collect_cancellable(
     }
     // These commands never print a hub "result", so a clean exit arrives as exit code 0.
     match outcome {
-        Some(e) if is_idle_stop(&e, program) => Err(format!("Timed out waiting for {what}.")),
+        Some(e) if is_idle_stop(&e, &program) => Err(format!("Timed out waiting for {what}.")),
         Some(e) if !exited_cleanly(&e) => Err(e),
         _ => Ok(stdout),
     }

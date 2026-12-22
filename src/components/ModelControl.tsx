@@ -1,6 +1,7 @@
 import { BOTTOM_ROW } from "./composer/fitRow";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { ChatTool, Effort, Engine, LocalSource, LocalSourceId, ModelCatalog, ModelFamily } from "../chats/api";
+import { matchModel } from "../chats/modelMatch";
 import {
   CTX_CHOICES,
   KEEP_ALIVE_CHOICES,
@@ -25,7 +26,7 @@ import {
   useMenuClose,
   type Provider,
 } from "../ui";
-import { EFFORT_LABEL, ENGINE_LABEL, fitEffort, sameModelId, type ModelPick } from "./NewChatControls";
+import { EFFORT_LABEL, ENGINE_LABEL, fitEffort, type ModelPick } from "./NewChatControls";
 
 // The model button and its menu (T-089, brain/design/mockups/model-menu-proposal.html): a Model tab
 // (the hosted coding agents: Claude Code, Antigravity, more later), a Local tab (Ollama, Strata) and an
@@ -121,7 +122,7 @@ function familyOf(catalog: ModelCatalog | null, pick: ModelPick | null): ModelFa
         : pick.tool === "codex"
           ? catalog.codex
           : [];
-  return list.find((f) => sameModelId(f.id, pick.model)) ?? null;
+  return matchModel(list, pick.model);
 }
 
 /** The group that holds the picked model, so the menu opens with it showing. */
@@ -386,11 +387,14 @@ function ModelTab({
   const inAgy = !!value && !value.source && value.tool === "antigravity";
   const inCodex = !!value && !value.source && value.tool === "codex";
   const effortValue = family ? fitEffort(family, effort) : null;
-  const claudeCurrent =
-    !!currentTarget &&
-    !currentTarget.source &&
-    currentTarget.tool === "claudeCode" &&
-    !(inClaude && sameModelId(value.model, currentTarget.model));
+  // The row each model is shown on, so only one row is ever checked.
+  const claudeRow = inClaude ? matchModel(catalog.claude, value.model)?.id : undefined;
+  const agyRow = inAgy ? matchModel(catalog.antigravity, value.model)?.id : undefined;
+  const codexRow = inCodex ? matchModel(catalog.codex, value.model)?.id : undefined;
+  const currentRow =
+    currentTarget && !currentTarget.source && currentTarget.tool === "claudeCode"
+      ? matchModel(catalog.claude, currentTarget.model)?.id
+      : undefined;
   return (
     <>
       <ProviderGroup
@@ -407,8 +411,8 @@ function ModelTab({
             key={f.id}
             title={f.label}
             description={CLAUDE_BLURB[f.id]}
-            checked={inClaude && sameModelId(value.model, f.id)}
-            hint={claudeCurrent && sameModelId(currentTarget.model, f.id) ? "current" : undefined}
+            checked={f.id === claudeRow}
+            hint={f.id === currentRow && currentRow !== claudeRow ? "current" : undefined}
             onSelect={() => onPickModel("claudeCode", f)}
           />
         ))}
@@ -426,7 +430,7 @@ function ModelTab({
           <ModelRow
             key={f.id}
             title={f.label}
-            checked={inAgy && sameModelId(value.model, f.id)}
+            checked={f.id === agyRow}
             onSelect={() => onPickModel("antigravity", f)}
           />
         ))}
@@ -441,12 +445,7 @@ function ModelTab({
         onToggle={() => toggle("codex")}
       >
         {catalog.codex.map((f) => (
-          <ModelRow
-            key={f.id}
-            title={f.label}
-            checked={inCodex && sameModelId(value.model, f.id)}
-            onSelect={() => onPickModel("codex", f)}
-          />
+          <ModelRow key={f.id} title={f.label} checked={f.id === codexRow} onSelect={() => onPickModel("codex", f)} />
         ))}
       </ProviderGroup>
       {family && (inClaude || inAgy || inCodex) && (
@@ -517,9 +516,10 @@ function LocalTab({
   const hits = q
     ? sources.flatMap((s) => s.models.filter((m) => m.label.toLowerCase().includes(q)).map((m) => ({ s, m })))
     : [];
-  const isSelected = (s: LocalSource, m: ModelFamily) => value?.source === s.id && sameModelId(value.model, m.id);
+  const isSelected = (s: LocalSource, m: ModelFamily) =>
+    value?.source === s.id && matchModel(s.models, value.model)?.id === m.id;
   const isCurrent = (s: LocalSource, m: ModelFamily) =>
-    currentTarget?.source === s.id && sameModelId(currentTarget.model, m.id);
+    currentTarget?.source === s.id && matchModel(s.models, currentTarget.model)?.id === m.id;
 
   return (
     <>
