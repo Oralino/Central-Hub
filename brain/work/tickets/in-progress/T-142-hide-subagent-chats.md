@@ -3,7 +3,7 @@
 - **Type:** change
 - **Status:** in progress
 - **Dates:** opened 2026-12-22
-- **Branch:** `feat/T-142-hide-subagent-chats` (on top of T-141)
+- **Branch:** `feat/T-141-subagent-local-models`, PR https://github.com/Oralino/Central-Hub/pull/133 (with T-141)
 
 ## Summary
 Every subagent's session showed as a chat under its project in the sidebar.
