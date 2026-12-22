@@ -38,6 +38,8 @@ Second round, same day:
 
 Not tested: the Strata row itself in a narrow window while expanded in a screenshot, a failing Strata load reopening the card with its reason.
 
+The group headers were then changed to the `ListRow` component (UI rule: no hand-made buttons); collapsing, both themes and the load card were checked again. Screenshots: `brain/design/evidence/T-141-*.png`.
+
 Checks: format, typecheck, lint, `cargo fmt --check`, clippy clean; `cargo test` 1080 passed; frontend build passed.
 
 Review: Gemini Hydrogen through Central; six findings, then two on the follow-up, all fixed.

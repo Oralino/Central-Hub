@@ -10,7 +10,7 @@ import { formatResetTime } from "../lib/format";
 import type { SavedLoad, StrataModel } from "../strata/api";
 import { api as strataApi } from "../strata/client";
 import { StrataLoadDialog } from "../strata/StrataLoadDialog";
-import { Button, Icon, SectionHeader, Segmented, Toggle } from "../ui";
+import { Button, Icon, ListRow, SectionHeader, Segmented, Toggle } from "../ui";
 import type { ProviderQuota } from "../usage/api";
 import { api as usageApi } from "../usage/client";
 import { api } from "./client";
@@ -189,22 +189,25 @@ export function SubagentsSettings({
             const on = rows.filter((m) => !m.unavailable && (value.models[m.key] ?? m.defaultAccess) !== "off").length;
             return (
               <div key={group} role="group" aria-label={group} className="border-t border-line first:border-t-0">
-                <button
-                  type="button"
-                  aria-expanded={open}
-                  onClick={() => toggle(group)}
-                  className="flex w-full items-center gap-2 bg-surface-sunk px-3.5 py-1.5 text-left text-[11px] font-medium text-text-secondary hover:bg-surface-raised"
-                >
-                  <Icon name={open ? "chev-d" : "chev-r"} size={14} />
-                  {group === "Paid API" ? "Paid API (off until you turn them on)" : group}
-                  <span className="ml-auto font-normal text-text-muted tabular-nums">
-                    {state === "loading"
-                      ? "Loading…"
-                      : state === "failed"
-                        ? "Couldn't list"
-                        : `${rows.length} ${rows.length === 1 ? "model" : "models"} · ${on} on`}
-                  </span>
-                </button>
+                <div className="bg-surface-sunk px-1.5 py-0.5">
+                  <ListRow
+                    aria-expanded={open}
+                    onClick={() => toggle(group)}
+                    pointer
+                    lead={<Icon name={open ? "chev-d" : "chev-r"} size={13} />}
+                    trail={
+                      <span className="text-[11px] text-text-muted tabular-nums">
+                        {state === "loading"
+                          ? "Loading…"
+                          : state === "failed"
+                            ? "Couldn't list"
+                            : `${rows.length} ${rows.length === 1 ? "model" : "models"} · ${on} on`}
+                      </span>
+                    }
+                  >
+                    {group === "Paid API" ? "Paid API (off until you turn them on)" : group}
+                  </ListRow>
+                </div>
                 {open &&
                   notes.map((note) => (
                     <p key={note} className="border-t border-line px-3.5 py-2 text-[11px] text-text-muted">
