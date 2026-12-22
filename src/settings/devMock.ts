@@ -15,6 +15,7 @@ import {
   type RoutingRule,
   type RoutingWorker,
   type RulesOverview,
+  type SubagentGroupList,
   type SubagentModel,
   type ThemeBackground,
   type ToolId,
@@ -294,7 +295,17 @@ const model = (
   paysFrom: string,
   defaultAccess: SubagentModel["defaultAccess"],
   unavailable: string | null = null,
-): SubagentModel => ({ key, label, provider, group, paysFrom, paid: group === "Paid API", defaultAccess, unavailable });
+): SubagentModel => ({
+  key,
+  label,
+  provider,
+  group,
+  paysFrom,
+  paid: group === "Paid API",
+  defaultAccess,
+  unavailable,
+  running: true,
+});
 
 /** The linked rules file for the browser preview (T-133). */
 export const getRulesOverview = (path: string): Promise<RulesOverview> =>
@@ -312,7 +323,7 @@ export const suggestedRuleFiles = (): Promise<string[]> => Promise.resolve(["C:\
 export const pickRulesFile = (): Promise<string | null> => Promise.resolve("C:\\Users\\you\\rules.md");
 
 /** The models a chat's agent could start as subagents, for the browser preview (T-130). */
-export const listSubagentModels = (): Promise<SubagentModel[]> =>
+const allSubagentModels = (): Promise<SubagentModel[]> =>
   Promise.resolve([
     model("claude:opus", "Opus 5.5", "claude", "Claude Code", "plan quota", "off"),
     model("claude:sonnet", "Sonnet 5.5", "claude", "Claude Code", "plan quota", "write"),
@@ -333,6 +344,9 @@ export const listSubagentModels = (): Promise<SubagentModel[]> =>
       "The OpenAI API has no tool-using engine yet.",
     ),
   ]).then((list) => new Promise<SubagentModel[]>((r) => setTimeout(() => r(list), 120)));
+
+export const listSubagentModels = (group: SubagentModel["group"]): Promise<SubagentGroupList> =>
+  allSubagentModels().then((all) => ({ models: all.filter((m) => m.group === group), notes: [] }));
 
 export async function saveSettings(settings: AppSettings): Promise<AppSettings> {
   mockSettings = {

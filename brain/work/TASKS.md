@@ -3,7 +3,8 @@
 Index of open and in-progress tickets. Closed ones: [DONE.md](DONE.md). Template: [tickets/_TEMPLATE.md](tickets/_TEMPLATE.md).
 
 ## In progress
-None.
+- [T-142 Subagent chats out of Projects](tickets/in-progress/T-142-hide-subagent-chats.md): they show only on their card and in Activity
+- [T-141 Subagent local models](tickets/in-progress/T-141-subagent-local-models.md): collapsible model list, Central starts Ollama and Strata for a subagent
 
 ## Open
 - [T-140 Antigravity's research helper fails in Accept edits](tickets/open/T-140-antigravity-research-in-accept-edits.md): Central refuses the shell command it searches with

@@ -1,5 +1,5 @@
 // Browser preview (npm run dev): the owner's one installed model, a load that takes 8 s.
-import type { StrataLoadOptions, StrataModel, StrataRun } from "./api";
+import type { SavedLoad, StrataAsk, StrataLoadOptions, StrataModel, StrataRun } from "./api";
 
 const models: StrataModel[] = [
   {
@@ -21,6 +21,18 @@ const emit = (run: StrataRun) => {
   listeners.forEach((l) => l(run));
 };
 
+const saved: Record<string, SavedLoad> = {};
+export const strataAsks = () => Promise.resolve<StrataAsk[]>([]);
+export const strataAskDecline = (request: string) => Promise.resolve(void request);
+export const onStrataAsks = (cb: (asks: StrataAsk[]) => void) => {
+  void cb;
+  return Promise.resolve(() => {});
+};
+export const strataSavedLoads = () => Promise.resolve({ ...saved });
+export const strataSaveLoad = (s: SavedLoad) => {
+  saved[s.options.id] = s;
+  return Promise.resolve();
+};
 export const strataModels = () => Promise.resolve(models);
 export const strataRuns = () => Promise.resolve([...runs.values()]);
 export const strataLoad = (o: StrataLoadOptions) => {

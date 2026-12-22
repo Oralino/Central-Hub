@@ -7,7 +7,7 @@
 //! started are listed in `<app data>/strata-started.json` and stopped at the next start if a
 //! crash left them running. Called by the `strata_*` commands and `chats::runs` (idle touch).
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -51,7 +51,7 @@ pub struct StrataModel {
     pub loop_: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 pub enum StrataContext {
     #[serde(rename = "32k")]
     K32,
@@ -84,7 +84,7 @@ impl StrataContext {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum StrataDrafting {
     Auto,
@@ -107,7 +107,7 @@ impl StrataDrafting {
 }
 
 /// The Load form's choices. Mirrors `StrataLoadOptions` in `api.ts`.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StrataLoadOptions {
     pub id: String,
@@ -161,8 +161,51 @@ struct HubRun {
     cancel: Arc<AtomicBool>,
 }
 
+/// Load settings the owner saved for one model (T-141). `auto` lets a subagent load it
+/// without asking; off, they only prefill the Load form. Mirrors `SavedLoad` in `api.ts`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedLoad {
+    pub auto: bool,
+    pub options: StrataLoadOptions,
+}
+
+/// A subagent waiting for the owner to load its model: the UI opens the Load form for it.
+/// Mirrors `StrataAsk` in `api.ts`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StrataAsk {
+    /// The subagent's id.
+    pub request: String,
+    pub id: String,
+    pub role: String,
+    pub title: String,
+    /// Why the hub's own try to load it failed, if it did.
+    pub reason: Option<String>,
+    #[serde(skip)]
+    declined: bool,
+}
+
+impl StrataAsk {
+    pub fn new(request: &str, id: &str, role: &str, title: &str) -> Self {
+        Self {
+            request: request.into(),
+            id: id.into(),
+            role: role.into(),
+            title: title.into(),
+            reason: None,
+            declined: false,
+        }
+    }
+}
+
+/// Sends the whole list of waiting asks whenever it changes.
+pub const ASKS_EVENT: &str = "strata-asks";
+
 #[derive(Default)]
 struct Inner {
+    /// Subagents waiting for the owner, by request id.
+    asks: BTreeMap<String, StrataAsk>,
     /// Strata's installed models, from the last read.
     models: Option<Vec<StrataModel>>,
     runs: HashMap<String, HubRun>,
@@ -894,6 +937,57 @@ impl StrataRuntime {
         }
     }
 
+    /// The installed models' ids, for the subagent model list; none when Strata isn't
+    /// installed or its list can't be read.
+    pub fn installed_ids(&self) -> Vec<String> {
+        self.models()
+            .map(|list| list.into_iter().map(|m| m.id).collect())
+            .unwrap_or_default()
+    }
+
+    fn saved_path(&self) -> PathBuf {
+        self.data_dir.join("strata-saved-loads.json")
+    }
+
+    /// The saved load settings by model id. Kept apart from Settings, so saving Settings
+    /// can't overwrite what the Load form just remembered.
+    pub fn saved_loads(&self) -> BTreeMap<String, SavedLoad> {
+        std::fs::read(self.saved_path())
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default()
+    }
+
+    fn save_load(&self, saved: SavedLoad) -> Result<(), String> {
+        let _one = self.file.lock().unwrap_or_else(|e| e.into_inner());
+        if !safe_value(&saved.options.id) {
+            return Err("That model id isn't valid.".into());
+        }
+        let mut all = self.saved_loads();
+        all.insert(saved.options.id.clone(), saved);
+        let bytes = serde_json::to_vec_pretty(&all).map_err(|e| e.to_string())?;
+        std::fs::create_dir_all(&self.data_dir)
+            .and_then(|_| std::fs::write(self.saved_path(), bytes))
+            .map_err(|e| format!("Couldn't save the load settings: {e}"))
+    }
+
+    fn asks(&self) -> Vec<StrataAsk> {
+        self.lock().asks.values().cloned().collect()
+    }
+
+    fn set_ask(&self, app: &AppHandle, request: &str, ask: Option<StrataAsk>) {
+        let changed = {
+            let mut inner = self.lock();
+            match ask {
+                Some(a) => inner.asks.insert(request.to_string(), a).is_none(),
+                None => inner.asks.remove(request).is_some(),
+            }
+        };
+        if changed {
+            let _ = app.emit(ASKS_EVENT, self.asks());
+        }
+    }
+
     fn snapshot(&self, id: &str) -> Option<StrataRun> {
         self.lock().runs.get(id).map(|h| h.run.clone())
     }
@@ -1068,6 +1162,158 @@ impl StrataRuntime {
     }
 }
 
+/// What a subagent waiting for `id` does next, from what the hub and Strata show right now.
+#[derive(Debug, PartialEq, Eq)]
+enum Step {
+    Ready,
+    /// A load is under way (or a stop is finishing).
+    Wait,
+    /// Nothing is loading it: load it, or ask the owner to.
+    Load,
+}
+
+/// Decides `Step` from the hub's runs and the ids Strata serves. An error means Strata is
+/// taken by another model, which the hub never swaps out by itself. Pure, for tests; called
+/// by `ensure_loaded`.
+fn next_step(id: &str, runs: &[StrataRun], served: &[String]) -> Result<Step, String> {
+    match runs.iter().find(|r| r.id == id).map(|r| r.state) {
+        Some(RunState::Ready) => return Ok(Step::Ready),
+        Some(RunState::Preparing | RunState::Starting | RunState::Stopping) => {
+            return Ok(Step::Wait);
+        }
+        _ => {}
+    }
+    if served.iter().any(|s| s == id) {
+        return Ok(Step::Ready);
+    }
+    let other = runs
+        .iter()
+        .find(|r| r.id != id && !matches!(r.state, RunState::Failed | RunState::Stopped))
+        .map(|r| r.id.as_str())
+        .or_else(|| served.first().map(String::as_str));
+    match other {
+        Some(o) => Err(format!(
+            "Strata is busy with {o}, and Central doesn't swap models by itself. Use that model, or ask the owner to stop it."
+        )),
+        None => Ok(Step::Load),
+    }
+}
+
+/// Returns once Strata serves `ask.id`: loads it with the owner's saved settings, or asks
+/// them through the Load form, and waits. `cancel` (the subagent's Stop) ends the wait, and
+/// ends a load this call started. `status` shows on the subagent's card. Blocks for as long
+/// as it takes, so only a subagent's own thread calls it (`subagents`).
+pub fn ensure_loaded(
+    app: &AppHandle,
+    ask: StrataAsk,
+    cancel: &AtomicBool,
+    status: &dyn Fn(&str),
+) -> Result<(), String> {
+    let rt = app.state::<StrataRuntime>();
+    let request = ask.request.clone();
+    let out = wait_for_model(app, &rt, ask, cancel, status);
+    rt.set_ask(app, &request, None);
+    out
+}
+
+/// `ensure_loaded`'s loop; the caller removes the ask however it ends.
+fn wait_for_model(
+    app: &AppHandle,
+    rt: &StrataRuntime,
+    mut ask: StrataAsk,
+    cancel: &AtomicBool,
+    status: &dyn Fn(&str),
+) -> Result<(), String> {
+    let id = ask.id.clone();
+    // A failed run older than this wait is an earlier load's, not a reason to show.
+    let since = now_ms();
+    let mut tried_saved = false;
+    let mut started_here = false;
+    let mut loading = false;
+    loop {
+        if cancel.load(Ordering::SeqCst) {
+            if started_here && rt.snapshot(&id).is_some_and(|r| r.state != RunState::Ready) {
+                let _ = rt.stop(app, &id);
+            }
+            return Err("Stopped while waiting for the model.".into());
+        }
+        let runs: Vec<StrataRun> = rt.lock().runs.values().map(|h| h.run.clone()).collect();
+        let run = runs.iter().find(|r| r.id == id);
+        if loading {
+            match run {
+                None => return Err(format!("Loading {id} was stopped.")),
+                Some(r) if r.state == RunState::Failed => {
+                    loading = false;
+                    started_here = false;
+                }
+                _ => {}
+            }
+        }
+        if let Some(error) = run
+            .filter(|r| r.state == RunState::Failed && r.started_ms >= since)
+            .and_then(|r| r.error.clone())
+        {
+            ask.reason = Some(error);
+        }
+        match next_step(&id, &runs, &served_ids())? {
+            Step::Ready => return Ok(()),
+            Step::Wait => {
+                loading = true;
+                // Whoever started it, a failure goes to the owner, not to a second try.
+                tried_saved = true;
+                rt.set_ask(app, &ask.request, None);
+                status("Loading the model");
+            }
+            Step::Load => {
+                let saved = rt.saved_loads().remove(&id).filter(|s| s.auto);
+                if let Some(saved) = saved.filter(|_| !tried_saved) {
+                    tried_saved = true;
+                    status("Loading the model");
+                    match strata_load(app.clone(), saved.options) {
+                        Ok(()) => {
+                            loading = true;
+                            started_here = true;
+                            continue;
+                        }
+                        Err(e) => ask.reason = Some(e),
+                    }
+                }
+                if rt.lock().asks.get(&ask.request).is_some_and(|a| a.declined) {
+                    return Err(format!("The owner chose not to load {id}."));
+                }
+                if !rt.lock().asks.contains_key(&ask.request) {
+                    rt.set_ask(app, &ask.request, Some(ask.clone()));
+                    status("Waiting for you to load the model");
+                }
+            }
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+}
+
+#[tauri::command(async)]
+pub fn strata_asks(rt: State<'_, StrataRuntime>) -> Vec<StrataAsk> {
+    rt.asks()
+}
+
+/// "Don't load" on the Load form.
+#[tauri::command(async)]
+pub fn strata_ask_decline(rt: State<'_, StrataRuntime>, request: String) {
+    if let Some(a) = rt.lock().asks.get_mut(&request) {
+        a.declined = true;
+    }
+}
+
+#[tauri::command(async)]
+pub fn strata_saved_loads(rt: State<'_, StrataRuntime>) -> BTreeMap<String, SavedLoad> {
+    rt.saved_loads()
+}
+
+#[tauri::command(async)]
+pub fn strata_save_load(rt: State<'_, StrataRuntime>, saved: SavedLoad) -> Result<(), String> {
+    rt.save_load(saved)
+}
+
 /// Holds a chat run on Strata as in use: the idle stop waits until it's dropped. Created by
 /// `chats::runs::launch` for runs on Strata.
 pub struct StrataUse(AppHandle);
@@ -1226,6 +1472,17 @@ pub fn strata_load(app: AppHandle, options: StrataLoadOptions) -> Result<(), Str
         .ok_or("This model isn't installed in Strata.")?;
     let run = rt.begin(&model.id, &served_ids())?;
     let _ = app.emit(RUN_EVENT, run);
+    // The load answers whoever waits for this model: their card closes at once. A failed load
+    // puts the ask back, with the reason.
+    let waiting: Vec<String> = rt
+        .asks()
+        .into_iter()
+        .filter(|a| a.id == model.id)
+        .map(|a| a.request)
+        .collect();
+    for request in waiting {
+        rt.set_ask(&app, &request, None);
+    }
     let app2 = app.clone();
     std::thread::spawn(move || {
         let rt = app2.state::<StrataRuntime>();
@@ -1573,5 +1830,43 @@ mod tests {
         });
         assert!(rt.wait_until_others_stopped(None, Duration::from_secs(2)));
         releaser.join().unwrap();
+    }
+
+    #[test]
+    fn a_waiting_subagent_never_swaps_another_model_out() {
+        let run = |id: &str, state| StrataRun {
+            id: id.into(),
+            state,
+            started_ms: 0,
+            by_hub: true,
+            error: None,
+        };
+        let served = ["b".to_string()];
+        assert_eq!(next_step("a", &[], &[]), Ok(Step::Load));
+        assert_eq!(next_step("b", &[], &served), Ok(Step::Ready));
+        assert_eq!(
+            next_step("a", &[run("a", RunState::Starting)], &[]),
+            Ok(Step::Wait)
+        );
+        assert_eq!(
+            next_step("a", &[run("a", RunState::Failed)], &[]),
+            Ok(Step::Load)
+        );
+        assert!(next_step("a", &[run("b", RunState::Preparing)], &[]).is_err());
+        assert!(next_step("a", &[], &served).is_err());
+    }
+
+    #[test]
+    fn saved_loads_are_kept_per_model() {
+        let dir = std::env::temp_dir().join(format!("hub-saved-loads-{}", std::process::id()));
+        let rt = StrataRuntime::new(dir.clone());
+        assert!(rt.saved_loads().is_empty());
+        let saved = SavedLoad {
+            auto: true,
+            options: opts(),
+        };
+        rt.save_load(saved.clone()).unwrap();
+        assert_eq!(rt.saved_loads().get(&saved.options.id), Some(&saved));
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

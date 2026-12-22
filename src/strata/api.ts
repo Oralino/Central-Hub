@@ -50,6 +50,30 @@ export interface StrataRun {
   error: string | null;
 }
 
+/** Load settings saved for one model (T-141). `auto` lets a subagent load it without asking. */
+export interface SavedLoad {
+  auto: boolean;
+  options: StrataLoadOptions;
+}
+
+/** A subagent waiting for the owner to load its model. */
+export interface StrataAsk {
+  /** The subagent's id */
+  request: string;
+  /** The model's id (StrataModel.id) */
+  id: string;
+  role: string;
+  title: string;
+  /** Why the hub's own try to load it failed, if it did */
+  reason: string | null;
+}
+
+export const strataAsks = () => invoke<StrataAsk[]>("strata_asks");
+export const strataAskDecline = (request: string) => invoke<void>("strata_ask_decline", { request });
+export const onStrataAsks = (cb: (asks: StrataAsk[]) => void): Promise<UnlistenFn> =>
+  listen<StrataAsk[]>("strata-asks", (e) => cb(e.payload));
+export const strataSavedLoads = () => invoke<Record<string, SavedLoad>>("strata_saved_loads");
+export const strataSaveLoad = (saved: SavedLoad) => invoke<void>("strata_save_load", { saved });
 export const strataModels = () => invoke<StrataModel[]>("strata_models");
 export const strataRuns = () => invoke<StrataRun[]>("strata_runs");
 /** Returns at once; progress arrives as "strata-run" events. */

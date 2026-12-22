@@ -283,6 +283,8 @@ fn outside_use(id: ToolId, exe: &Path) -> Option<String> {
                 .then(|| "Updates when Codex is closed in your other windows.".into())
         }
         ToolId::Ollama => {
+            // One the hub started for a subagent is its own to close.
+            crate::providers::ollama_runtime::stop_if_idle();
             if !is_process(OLLAMA_SERVER) {
                 return None;
             }

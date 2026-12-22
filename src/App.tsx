@@ -528,6 +528,9 @@ export default function App() {
             </Suspense>
           </div>
         )}
+        {/* Strata's Load form, opened by the card's switch, by Send (T-041) or by a waiting
+          subagent (T-141), in every view. */}
+        <StrataLoadHost />
         {view === "chat" ? (
           <>
             <ChatView
@@ -564,8 +567,6 @@ export default function App() {
                 setJobFocus({ id: startedJob.id, seq: ++jobFocusSeq.current, job: startedJob, focus: false });
               }}
             />
-            {/* Strata's Load form, opened by the card's switch or by Send (T-041). */}
-            <StrataLoadHost />
             {/* The two switches sit at the window's top right. With the side panel open, its own switch is
                 at the end of its tab strip and Activity's stays in the chat header. */}
             {panel.side !== "docked" && (
