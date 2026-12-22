@@ -168,15 +168,15 @@ export function RulesSettingsPage({
         <div>
           <SectionHeader title="Project rules" />
           <p className="mt-1.5 text-[11px] text-text-muted">
-            Sent after the global rules. If the two conflict, the project's rules win.
+            Used together with your global rules. If they disagree, the project's rules win.
           </p>
         </div>
         <div className="flex items-center justify-between gap-4 rounded-lg border border-line bg-surface-card p-3.5">
           <div className="min-w-0 flex-1">
             <div className="text-[13px] text-text">Send the project's rule files to every agent</div>
             <div className="text-[11px] text-text-muted">
-              Uses AGENTS.md, CLAUDE.md and GEMINI.md, whichever the folder has. A file the tool loads itself isn't sent
-              twice. Off: each tool only follows the files it loads itself.
+              AGENTS.md, CLAUDE.md and GEMINI.md, whichever the project has, reach every model. Off: each tool still
+              follows the project files it loads itself, such as CLAUDE.md in Claude Code.
             </div>
           </div>
           <Toggle
