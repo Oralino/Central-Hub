@@ -1,6 +1,6 @@
 // Home's right column (mockups/01-home.png): the usage of each connected plan (T-143), the job
-// running now, and the default team that a new job starts with.
-import { useEffect, useState } from "react";
+// running now, and the default team that a new job starts with. Each section folds (T-145).
+import { useEffect, useId, useState, type ReactNode } from "react";
 import type { Job } from "../jobs/api";
 import type { RosterPresetOption } from "../jobs/StartJobDialog";
 import { bucketTasks, isJobActive, jobSpan } from "../jobs/display";
@@ -37,16 +37,71 @@ export function HomeSidePanel({
   return (
     <>
       <PlansSection />
-      <section className="flex flex-col gap-2.5">
-        <SectionHeader title="Live job" />
+      <FoldSection id="job" title="Live job" foldedMeta={liveJob ? "1 running" : "None running"}>
         {liveJob ? (
           <LiveJobCard job={liveJob} onOpen={() => onOpenJob(liveJob.id)} />
         ) : (
           <p className="text-[12px] text-text-muted">No job running. Ask the assistant to build something.</p>
         )}
-      </section>
+      </FoldSection>
       {team && <TeamSection team={team} onEdit={onEditTeam} />}
     </>
+  );
+}
+
+const FOLD_KEY = "hub.home.folded.";
+
+/**
+ * One section of Home's panel, folded and opened by its title (T-145); the choice is kept on this
+ * PC. Folded, `foldedMeta` says in a few words what is inside. Used by every section below.
+ */
+function FoldSection({
+  id,
+  title,
+  meta,
+  foldedMeta,
+  action,
+  children,
+}: {
+  id: string;
+  title: string;
+  meta?: ReactNode;
+  foldedMeta?: ReactNode;
+  action?: ReactNode;
+  children: ReactNode;
+}) {
+  const bodyId = useId();
+  const [folded, setFolded] = useState(() => {
+    try {
+      return localStorage.getItem(FOLD_KEY + id) === "1";
+    } catch {
+      return false;
+    }
+  });
+  const toggle = () => {
+    setFolded(!folded);
+    try {
+      localStorage.setItem(FOLD_KEY + id, folded ? "0" : "1");
+    } catch {
+      // Storage off: the fold still works for this session.
+    }
+  };
+  return (
+    <section aria-label={title} className="flex flex-col gap-3">
+      <SectionHeader
+        title={title}
+        meta={folded ? foldedMeta : meta}
+        action={action}
+        collapsed={folded}
+        onToggle={toggle}
+        controls={bodyId}
+      />
+      {!folded && (
+        <div id={bodyId} className="flex flex-col gap-3">
+          {children}
+        </div>
+      )}
+    </section>
   );
 }
 
@@ -152,9 +207,24 @@ function PlansSection() {
   }, [quotas]);
   const plans = fresh ?? lastGood ?? [];
   if ((fresh ?? lastGood) !== null && plans.length === 0) return null;
+  // Folded, the section still says how close the nearest limit is.
+  const most = Math.max(0, ...plans.flatMap((p) => p.windows.map((w) => 100 - w.left)));
   return (
-    <section aria-label="Plans" className="flex flex-col gap-3">
-      <SectionHeader title="Plans" meta={plans.length > 1 ? `${plans.length} connected` : undefined} />
+    <FoldSection
+      id="plans"
+      title="Plans"
+      meta={plans.length > 1 ? `${plans.length} connected` : undefined}
+      foldedMeta={
+        plans.length === 0 ? (
+          quotas.status === "failed" && "Couldn't check"
+        ) : (
+          <span className={`flex items-center gap-1 ${most >= 75 ? usedTone(most).text : ""}`}>
+            {most >= 75 && <Icon name="alert" size={12} />}
+            Highest {most}% used
+          </span>
+        )
+      }
+    >
       {quotas.status === "loading" && !lastGood && <p className="text-[12px] text-text-muted">Checking your plans…</p>}
       {quotas.status === "failed" && !lastGood && (
         <p className="text-[12px] text-text-muted">Couldn't check your plans.</p>
@@ -207,7 +277,7 @@ function PlansSection() {
           </div>
         );
       })}
-    </section>
+    </FoldSection>
   );
 }
 
@@ -256,16 +326,18 @@ function TeamSection({ team, onEdit }: { team: RosterPresetOption; onEdit: () =>
     ...Array.from(workers.values(), (w) => ({ ...w, role: w.count > 1 ? "workers" : "worker" })),
   ];
 
+  const agents = rows.reduce((n, r) => n + r.count, 0);
   return (
-    <section className="flex flex-col gap-2.5">
-      <SectionHeader
-        title={team.name}
-        action={
-          <Button variant="ghost" size="sm" onClick={onEdit}>
-            Edit
-          </Button>
-        }
-      />
+    <FoldSection
+      id="team"
+      title={team.name}
+      foldedMeta={agents === 1 ? "1 agent" : `${agents} agents`}
+      action={
+        <Button variant="ghost" size="sm" onClick={onEdit}>
+          Edit
+        </Button>
+      }
+    >
       <ul className="flex flex-col gap-2.5">
         {rows.map((row) => {
           const provider = toProvider(row.provider);
@@ -286,6 +358,6 @@ function TeamSection({ team, onEdit }: { team: RosterPresetOption; onEdit: () =>
           );
         })}
       </ul>
-    </section>
+    </FoldSection>
   );
 }
