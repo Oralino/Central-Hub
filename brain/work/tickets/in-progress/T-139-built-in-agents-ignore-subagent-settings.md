@@ -31,7 +31,7 @@ The same day: it must also hold with Codex or Antigravity as the chat's lead.
 - A helper loses a `model` the chat picked, so it stays on the chat's own. `web-fetch` runs on Haiku (Claude Code's choice).
 - Claude Code's other built-in agents are also denied by name, so the chat isn't offered them.
 - Central's text says to start the nearest role when rules name an agent, and to prefer another provider for reviews.
-- This repository's `CLAUDE.md` now runs QA and review through Central.
+- This repository's `CLAUDE.md` now runs one reviewer through Central for both the review and the QA searches (owner, same day); the lead runs the check commands. Measured on this change: a separate QA subagent cost 18,500 new tokens, the same searches as a follow-up 6,400.
 - **Rejected:** removing the agent tools (loses the helpers); Claude Code's `--tools "default,Agent(Explore,web-fetch)"` (turns the whole tool off); deny rules or text alone; Codex's `--dangerously-bypass-hook-trust` (would run a project's hooks too); hook files in the owner's `~/.gemini` or the project.
 - **To do after the owner's OK:** a row in Settings › Subagents, mockup [T-139-own-agents-row.png](../../../design/mockups/T-139-own-agents-row.png).
 
