@@ -187,9 +187,18 @@ export interface SubagentModel {
   defaultAccess: SubagentAccess;
   /** Why it is listed but can't run as a subagent yet; null when it can. */
   unavailable: string | null;
+  /** False for an installed local model that isn't loaded or running yet (T-141). */
+  running: boolean;
 }
 
-export const listSubagentModels = () => invoke<SubagentModel[]>("list_subagent_models");
+/** One provider group's list; `notes` say why a source in it has nothing to show. */
+export interface SubagentGroupList {
+  models: SubagentModel[];
+  notes: string[];
+}
+
+export const listSubagentModels = (group: SubagentModel["group"]) =>
+  invoke<SubagentGroupList>("list_subagent_models", { group });
 
 /** Kind of work a task is; rules can match on it. Mirrors `TaskKind` in orchestrator/routing.rs. */
 export type TaskKind = "feature" | "bugfix" | "docs" | "test" | "refactor" | "chore";

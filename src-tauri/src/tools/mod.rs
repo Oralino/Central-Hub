@@ -214,8 +214,8 @@ fn env_path(var: &str) -> Option<PathBuf> {
 }
 
 /// Ollama's exe: the override, else `ollama.exe` on PATH, else its per-user install folder.
-/// Called by tool setup only: the hub never launches Ollama, its chats talk to it over HTTP,
-/// so a located path changes detection here and nothing else (the UI says so).
+/// Called by tool setup, and by `providers::ollama_runtime`, which starts it for a subagent
+/// when it isn't running.
 pub fn find_ollama() -> Option<PathBuf> {
     if let Some(p) = override_for(ToolId::Ollama) {
         return Some(p);

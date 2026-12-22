@@ -17,6 +17,7 @@ pub mod server;
 
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -145,6 +146,17 @@ pub struct Launched {
     pub rules: Vec<crate::rules::RuleSource>,
 }
 
+/// What `Inner::prepare` needs to ready a subagent's model.
+pub struct PrepareSpec {
+    pub id: String,
+    pub model_key: String,
+    pub role: String,
+    pub title: String,
+}
+
+type PrepareFn =
+    Box<dyn Fn(&PrepareSpec, &AtomicBool, &dyn Fn(&str)) -> Result<(), String> + Send + Sync>;
+
 /// The hub's subagents, shared by the server, the chat runs and the commands.
 #[derive(Clone)]
 pub struct Subagents {
@@ -158,6 +170,8 @@ struct Inner {
     /// Signalled whenever a subagent ends (for `hub_wait_subagent`).
     changed: Condvar,
     server: Mutex<Option<server::AgentsServer>>,
+    /// Readies a local model before its launch; unset in most tests.
+    prepare: std::sync::OnceLock<PrepareFn>,
     settings: SettingsFn,
     catalog: CatalogFn,
     quotas: QuotaFn,
@@ -350,7 +364,8 @@ impl Subagents {
         let a5 = app.clone();
         let a6 = app.clone();
         let a7 = app.clone();
-        Self::with(
+        let a8 = app.clone();
+        let subs = Self::with(
             data_dir.join("subagents"),
             Box::new(move || {
                 a1.state::<crate::store::StoreState>()
@@ -360,7 +375,7 @@ impl Subagents {
             Box::new(move || {
                 let chats = a2.state::<crate::chats::ChatsState>();
                 let runs = a2.state::<crate::chats::runs::ChatRuns>();
-                catalog::catalog(&chats.roots, &runs)
+                catalog::catalog(&chats.roots, &runs, &|| installed_local(&a2))
             }),
             Box::new(move || {
                 let chats = a2b.state::<crate::chats::ChatsState>();
@@ -393,7 +408,14 @@ impl Subagents {
                     eprintln!("central-hub: couldn't remove an unused writer worktree ({e})");
                 }
             }),
-        )
+        );
+        let _ = subs
+            .inner
+            .prepare
+            .set(Box::new(move |spec, cancel, status| {
+                prepare_real(&a8, spec, cancel, status)
+            }));
+        subs
     }
 
     // One argument per outside dependency, so tests can stand in for each.
@@ -426,6 +448,7 @@ impl Subagents {
                 state: Mutex::new(st),
                 changed: Condvar::new(),
                 server: Mutex::new(None),
+                prepare: std::sync::OnceLock::new(),
                 settings,
                 catalog,
                 quotas,
@@ -722,8 +745,13 @@ impl Subagents {
             let cd = quota::pool_for_model(&m.key).and_then(|(k, _)| cooldowns.get(k).copied());
             let q = quota::model_quota(&m.key, &quotas, cd);
             let tag = quota::format_quota_tag(q.as_ref());
+            let idle = match (m.running, m.provider.as_str()) {
+                (true, _) => "",
+                (false, "strata") => " · not loaded: starting it may wait for the owner",
+                (false, _) => " · not running: Central starts it",
+            };
             let line = format!(
-                "- {} : {} ({}, {}) · {access}{tag}",
+                "- {} : {} ({}, {}) · {access}{tag}{idle}",
                 m.key, m.label, m.group, m.pays_from
             );
             if q.as_ref().is_some_and(|x| x.exhausted) {
@@ -1524,11 +1552,123 @@ impl Subagents {
         }
     }
 
+    /// Readies a local model on the subagent's own thread, then launches it. Stop during the
+    /// wait ends it without a launch. Every other model launches at once. Called by `pump`.
+    fn run(&self, id: &str) {
+        let spec = self
+            .state()
+            .subs
+            .get(id)
+            .filter(|s| s.gpu)
+            .map(|s| PrepareSpec {
+                id: id.to_string(),
+                model_key: s.model.key.clone(),
+                role: s
+                    .info
+                    .hub
+                    .as_deref()
+                    .map(|h| h.role.clone())
+                    .unwrap_or_default(),
+                title: s.info.description.clone(),
+            });
+        let (Some(spec), true) = (spec, self.inner.prepare.get().is_some()) else {
+            return self.launch(id);
+        };
+        let cancel = Arc::new(AtomicBool::new(false));
+        // Under one lock: a Stop between `pump` and here left only its reason behind.
+        let stopped = self.state().subs.get_mut(id).and_then(|s| {
+            let flag = cancel.clone();
+            s.cancel = Some(Box::new(move || flag.store(true, Ordering::SeqCst)));
+            s.stop_reason.clone()
+        });
+        if let Some(why) = stopped {
+            return self.fail_launch(id, why);
+        }
+        let this = self.clone();
+        std::thread::spawn(move || {
+            let Some(prepare) = this.inner.prepare.get() else {
+                return;
+            };
+            let status = |text: &str| this.note_activity(&spec.id, text);
+            // A panic must not leave it waiting forever, holding the GPU slot.
+            let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                prepare(&spec, &cancel, &status)
+            }))
+            .unwrap_or_else(|_| Err("Getting the model ready failed unexpectedly.".into()));
+            let out = {
+                let mut st = this.state();
+                match st.subs.get_mut(&spec.id) {
+                    Some(s) if !s.ended => {
+                        s.cancel = None;
+                        s.info.activity.clear();
+                        match &s.stop_reason {
+                            Some(why) => Err(why.clone()),
+                            None => out,
+                        }
+                    }
+                    _ => return,
+                }
+            };
+            match out {
+                Ok(()) => this.launch(&spec.id),
+                Err(e) => this.fail_launch(&spec.id, e),
+            }
+        });
+    }
+
+    /// Shows what a not-yet-launched subagent is waiting for on its card and to
+    /// `hub_wait_subagent`.
+    fn note_activity(&self, id: &str, text: &str) {
+        let mut st = self.state();
+        match st.subs.get_mut(id) {
+            Some(s) if !s.ended && s.info.activity != text => s.info.activity = text.to_string(),
+            _ => return,
+        }
+        self.upsert(&mut st, id);
+    }
+
+    /// Ends a subagent that never got a process, discarding a worktree made only for it.
+    fn fail_launch(&self, id: &str, error: String) {
+        let mut discard_wt = None;
+        let mut st = self.state();
+        let insp = if let Some(s) = st.subs.get_mut(id) {
+            s.error = Some(error);
+            if s.worktree_start.is_some() {
+                if s.adopted_worktree {
+                    Some(WorktreeInspection {
+                        has_changes: true,
+                        summary: s
+                            .worktree_summary
+                            .clone()
+                            .unwrap_or_else(|| "(partial edits from earlier writer)".into()),
+                    })
+                } else {
+                    discard_wt = Some(s.cwd.clone());
+                    Some(WorktreeInspection {
+                        has_changes: false,
+                        summary: String::new(),
+                    })
+                }
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        self.finish_locked(&mut st, id, insp);
+        drop(st);
+        if let Some(path) = discard_wt {
+            (self.inner.discard)(&path);
+        }
+        self.pump();
+        self.auto_merge();
+    }
+
     /// Starts one subagent's process and a thread that follows its events to the end.
     /// If the subagent hits a context-window limit while the chat still has token budget left,
     /// Central builds a compact handoff and transparently resets the subagent's session in the
     /// same worktree (up to `MAX_AUTO_CONTEXT_RESETS` times) so it can finish cleanly.
-    fn run(&self, id: &str) {
+    fn launch(&self, id: &str) {
         let spec = {
             let mut st = self.state();
             let Some(s) = st.subs.get_mut(id) else { return };
@@ -1546,41 +1686,7 @@ impl Subagents {
         let launched = (self.inner.launch)(&spec);
         let initial = match launched {
             Ok(l) => l,
-            Err(e) => {
-                let mut discard_wt = None;
-                let mut st = self.state();
-                let insp = if let Some(s) = st.subs.get_mut(id) {
-                    s.error = Some(e);
-                    if s.worktree_start.is_some() {
-                        if s.adopted_worktree {
-                            Some(WorktreeInspection {
-                                has_changes: true,
-                                summary: s.worktree_summary.clone().unwrap_or_else(|| {
-                                    "(partial edits from earlier writer)".into()
-                                }),
-                            })
-                        } else {
-                            discard_wt = Some(s.cwd.clone());
-                            Some(WorktreeInspection {
-                                has_changes: false,
-                                summary: String::new(),
-                            })
-                        }
-                    } else {
-                        None
-                    }
-                } else {
-                    None
-                };
-                self.finish_locked(&mut st, id, insp);
-                drop(st);
-                if let Some(path) = discard_wt {
-                    (self.inner.discard)(&path);
-                }
-                self.pump();
-                self.auto_merge();
-                return;
-            }
+            Err(e) => return self.fail_launch(id, e),
         };
         let (events, cancel) = initial.task.into_parts();
         {
@@ -3276,13 +3382,47 @@ fn merge_worktree(
     }
 }
 
-/// Settings › Subagents' model list (blocking work: it may probe local servers).
+/// The local models on disk. Called by the catalog.
+fn installed_local(app: &AppHandle) -> catalog::Installed {
+    catalog::Installed {
+        strata: app
+            .state::<crate::providers::strata_runtime::StrataRuntime>()
+            .installed_ids(),
+        ollama: crate::providers::ollama_runtime::installed_models(),
+    }
+}
+
+/// Makes a local model ready before its subagent launches (T-141): starts Ollama, or
+/// loads the Strata model (asking the owner unless they saved settings for it). Set as
+/// `Inner::prepare`; blocks, so only a subagent's own thread calls it.
+fn prepare_real(
+    app: &AppHandle,
+    spec: &PrepareSpec,
+    cancel: &AtomicBool,
+    status: &dyn Fn(&str),
+) -> Result<(), String> {
+    use crate::providers::{ollama_runtime, strata_runtime};
+    if spec.model_key.starts_with("local:ollama:") {
+        ollama_runtime::ensure_running(cancel, status)
+    } else if let Some(id) = spec.model_key.strip_prefix("local:strata:") {
+        let ask = strata_runtime::StrataAsk::new(&spec.id, id, &spec.role, &spec.title);
+        strata_runtime::ensure_loaded(app, ask, cancel, status)
+    } else {
+        Ok(())
+    }
+}
+
+/// Settings › Subagents' model list, one group at a time (blocking work: it may run a CLI or
+/// probe local servers).
 #[tauri::command]
-pub async fn list_subagent_models(app: AppHandle) -> Result<Vec<SubagentModel>, String> {
+pub async fn list_subagent_models(
+    app: AppHandle,
+    group: String,
+) -> Result<catalog::GroupList, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let chats = app.state::<crate::chats::ChatsState>();
         let runs = app.state::<crate::chats::runs::ChatRuns>();
-        catalog::catalog(&chats.roots, &runs)
+        catalog::group(&chats.roots, &runs, &group, &|| installed_local(&app))
     })
     .await
     .map_err(|e| e.to_string())

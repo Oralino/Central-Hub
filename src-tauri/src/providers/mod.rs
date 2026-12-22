@@ -15,6 +15,7 @@ pub mod freellm;
 pub mod mock;
 pub mod ollama;
 pub mod ollama_relay;
+pub mod ollama_runtime;
 pub mod openai;
 pub mod process;
 pub mod strata;

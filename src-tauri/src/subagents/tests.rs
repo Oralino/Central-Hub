@@ -53,6 +53,7 @@ fn model(key: &str) -> SubagentModel {
             SubagentAccess::Write
         },
         unavailable: None,
+        running: true,
     }
 }
 

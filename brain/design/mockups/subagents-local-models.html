@@ -1,0 +1,68 @@
+<!doctype html>
+<html class="dark">
+<head>
+<meta charset="utf-8" />
+<link rel="stylesheet" href="../brand/tokens.css" />
+<style>
+  body { margin: 0; padding: 24px; background: var(--bg); color: var(--text); font: 13px/1.4 "Segoe UI", sans-serif; display: flex; gap: 24px; align-items: flex-start; }
+  h2 { font-size: 12px; font-weight: 600; color: var(--text-secondary); margin: 0 0 8px; }
+  .col { width: 620px; } .side { width: 430px; }
+  .card { border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface-card); overflow: hidden; }
+  .head { display: flex; align-items: center; gap: 8px; padding: 8px 14px; background: var(--surface-sunk); border-top: 1px solid var(--line); font-size: 11px; color: var(--text-secondary); }
+  .head:first-child { border-top: 0; } .head .n { margin-left: auto; color: var(--text-muted); }
+  .row { display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-top: 1px solid var(--line); }
+  .name { flex: 1; } .sub { display: block; font-size: 11px; color: var(--text-muted); padding-left: 16px; }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 4px; margin-right: 8px; }
+  .seg { display: flex; border: 1px solid var(--line-strong); border-radius: 8px; padding: 2px; font-size: 11px; color: var(--text-muted); }
+  .seg b, .seg i { font-style: normal; font-weight: 400; padding: 3px 8px; border-radius: 6px; }
+  .seg b { background: var(--surface-raised); color: var(--text); }
+  .dlg { border: 1px solid var(--line-strong); border-radius: 12px; background: var(--surface-overlay); box-shadow: var(--shadow-overlay); padding: 16px; }
+  .dlg h3 { margin: 0 0 8px; font-size: 15px; }
+  .note { border-radius: 8px; background: var(--accent-tint); padding: 8px 10px; font-size: 12px; margin-bottom: 12px; }
+  .f { margin-bottom: 10px; font-size: 11px; color: var(--text-secondary); }
+  .f span { display: block; margin-top: 3px; border: 1px solid var(--line-strong); border-radius: 8px; padding: 6px 10px; font-size: 13px; color: var(--text); }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .btns { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+  .btn { border: 1px solid var(--line-strong); border-radius: 8px; padding: 6px 12px; font-size: 12px; }
+  .primary { background: var(--primary); color: var(--on-primary); border-color: var(--primary); }
+  .agent { margin-top: 16px; border: 1px solid var(--line-strong); border-radius: 8px; padding: 10px 12px; }
+  .warn { color: var(--warning); font-size: 11px; display: block; margin-top: 2px; }
+</style>
+</head>
+<body>
+  <div class="col">
+    <h2>A. Settings › Subagents: each provider collapses; lists appear as each one loads</h2>
+    <div class="card">
+      <div class="head">&#9656; Claude Code <span class="n">4 models · 3 on</span></div>
+      <div class="head">&#9662; Antigravity <span class="n">Loading&hellip;</span></div>
+      <div class="head">&#9662; Local <span class="n">2 shown of your installed models</span></div>
+      <div class="row">
+        <div class="name"><span class="dot" style="background: var(--provider-strata)"></span>qwen4-35b-a3b-ud-iq4_xs<span class="sub">Strata · not loaded · loads by itself with your saved settings</span><span class="sub" style="margin-top:6px">When an agent picks it: <span class="btn" style="margin-left:6px;color:var(--text)">Load with 64K · Auto &#9662;</span> <span class="btn" style="margin-left:4px;color:var(--text)">Edit</span></span></div>
+        <div class="seg"><i>Off</i><i>Read only</i><b>Read and write</b></div>
+      </div>
+      <div class="row">
+        <div class="name"><span class="dot" style="background: var(--provider-ollama)"></span>llama3.1:latest<span class="sub">Ollama · not running · Central starts it when an agent picks it</span></div>
+        <div class="seg"><i>Off</i><i>Read only</i><b>Read and write</b></div>
+      </div>
+      <div class="head">&#9656; Paid API <span class="n">off until you turn them on</span></div>
+    </div>
+  </div>
+  <div class="side">
+    <h2>B. An agent asks for a Strata model that isn't loaded</h2>
+    <div class="dlg">
+      <h3>Load a Strata model</h3>
+      <div class="note">&#9432; The agent in “Fix the login bug” wants this model as a reviewer subagent. It waits until you load it or cancel.</div>
+      <div class="f">Model<span>Qwen Qwen4-35B-A3B</span></div>
+      <div class="f">Version<span>UD-IQ4_XS · Downloaded · Needs 24 GB of memory</span></div>
+      <div class="two"><div class="f">Conversation context<span>64K</span></div><div class="f">Drafting<span>Auto (recommended)</span></div></div>
+      <div class="f">Same options as today (computer use, loop, pictures)</div>
+      <div class="f" style="font-size:12px">&#9745; Remember these settings and load this model without asking next time</div>
+      <div class="btns"><div class="btn">Don't load</div><div class="btn primary">Load model</div></div>
+    </div>
+    <div class="agent">
+      <span class="dot" style="background: var(--provider-strata)"></span>Reviewer · qwen4-35b-a3b
+      <span class="warn">&#9203; Waiting for you to load the model</span>
+    </div>
+  </div>
+</body>
+</html>

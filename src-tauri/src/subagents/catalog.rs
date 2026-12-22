@@ -29,47 +29,161 @@ pub struct SubagentModel {
     pub default_access: SubagentAccess,
     /// Why it can't run as a subagent yet; such a model is always treated as off.
     pub unavailable: Option<String>,
+    /// False for an installed local model that isn't loaded or running yet (T-141): the hub
+    /// starts it, or asks the owner to, when an agent picks it.
+    pub running: bool,
 }
 
-/// Every model this PC can run, in Settings order (Claude Code, Antigravity, Codex, Local,
-/// Paid API). Lists that fail to load (a CLI not installed) are left out.
-pub fn catalog(roots: &Roots, chat_runs: &ChatRuns) -> Vec<SubagentModel> {
-    let mut out = Vec::new();
-    if let Some(exe) = runs::find_claude(&roots.home) {
-        claude_models::refresh(&exe);
-        out.extend(claude_models());
-    }
-    if let Ok(families) = runs::agy_models(roots, chat_runs, true) {
-        out.extend(families.iter().map(|f| SubagentModel {
-            key: format!("agy:{}", f.id),
-            label: f.label.clone(),
-            provider: "antigravity".into(),
-            group: "Antigravity".into(),
-            pays_from: "Antigravity quota".into(),
+/// The local models on disk, listed even when nothing serves them.
+#[derive(Debug, Clone, Default)]
+pub struct Installed {
+    pub strata: Vec<String>,
+    pub ollama: Vec<String>,
+}
+
+/// One Settings group's list, loaded by itself so a slow tool doesn't hold the others up.
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GroupList {
+    pub models: Vec<SubagentModel>,
+    /// Why a source in the group has nothing to list ("FreeLLMAPI isn't running").
+    pub notes: Vec<String>,
+}
+
+/// The groups, in Settings order.
+pub const GROUPS: [&str; 5] = ["Claude Code", "Antigravity", "Codex", "Local", "Paid API"];
+
+/// Every model this PC can run, in Settings order (`GROUPS`), the groups read side by side.
+/// Lists that fail to load (a CLI not installed) are left out.
+pub fn catalog(
+    roots: &Roots,
+    chat_runs: &ChatRuns,
+    installed: &(dyn Fn() -> Installed + Sync),
+) -> Vec<SubagentModel> {
+    std::thread::scope(|scope| {
+        let reads = GROUPS.map(|g| scope.spawn(move || group(roots, chat_runs, g, installed)));
+        reads
+            .into_iter()
+            .flat_map(|r| r.join().map(|l| l.models).unwrap_or_default())
+            .collect()
+    })
+}
+
+/// One group's models. Called by `catalog` and by `list_subagent_models` (Settings).
+pub fn group(
+    roots: &Roots,
+    chat_runs: &ChatRuns,
+    group: &str,
+    installed: &(dyn Fn() -> Installed + Sync),
+) -> GroupList {
+    let mut out = GroupList::default();
+    let family =
+        |key: String, label: &str, provider: &str, group: &str, pays: &str| SubagentModel {
+            key,
+            label: label.into(),
+            provider: provider.into(),
+            group: group.into(),
+            pays_from: pays.into(),
             paid: false,
             default_access: SubagentAccess::Write,
             unavailable: None,
-        }));
+            running: true,
+        };
+    match group {
+        "Claude Code" => {
+            if let Some(exe) = runs::find_claude(&roots.home) {
+                claude_models::refresh(&exe);
+                out.models = claude_models();
+            }
+        }
+        "Antigravity" => {
+            // Any list already read is used: a fresh one takes seconds.
+            if let Ok(families) = runs::agy_models(roots, chat_runs, false) {
+                out.models = families
+                    .iter()
+                    .map(|f| {
+                        family(
+                            format!("agy:{}", f.id),
+                            &f.label,
+                            "antigravity",
+                            group,
+                            "Antigravity quota",
+                        )
+                    })
+                    .collect();
+            }
+        }
+        "Codex" => {
+            if let Ok(families) = runs::codex_models(chat_runs, false) {
+                out.models = families
+                    .iter()
+                    .map(|f| {
+                        family(
+                            format!("codex:{}", f.id),
+                            &f.label,
+                            "codex",
+                            group,
+                            "Codex sign-in",
+                        )
+                    })
+                    .collect();
+            }
+        }
+        "Local" => {
+            // Naming one local source keeps the paid APIs' lists from being fetched.
+            let sources = runs::current_local_sources(roots, Some("ollama"));
+            let installed = installed();
+            for s in sources
+                .iter()
+                .filter(|s| !matches!(s.id.as_str(), "anthropic" | "openai"))
+            {
+                let on_disk = match s.id.as_str() {
+                    "strata" => installed.strata.as_slice(),
+                    "ollama" => installed.ollama.as_slice(),
+                    _ => &[],
+                };
+                let models = local_models(s, on_disk);
+                if models.is_empty()
+                    && let Some(note) = &s.note
+                {
+                    out.notes.push(note.clone());
+                }
+                out.models.extend(models);
+            }
+        }
+        "Paid API" => {
+            for s in runs::current_local_sources(roots, None)
+                .iter()
+                .filter(|s| matches!(s.id.as_str(), "anthropic" | "openai"))
+            {
+                out.models.extend(source_models(s));
+            }
+        }
+        _ => {}
     }
-    if let Ok(families) = runs::codex_models(chat_runs, false) {
-        out.extend(families.iter().map(|f| SubagentModel {
-            key: format!("codex:{}", f.id),
-            label: f.label.clone(),
-            provider: "codex".into(),
-            group: "Codex".into(),
-            pays_from: "Codex sign-in".into(),
-            paid: false,
-            default_access: SubagentAccess::Write,
-            unavailable: None,
-        }));
-    }
-    let sources = runs::current_local_sources(roots, None);
-    let (local, paid): (Vec<_>, Vec<_>) = sources
+    out
+}
+
+/// A local source's served models, then those on disk that it isn't serving.
+fn local_models(s: &LocalSource, on_disk: &[String]) -> Vec<SubagentModel> {
+    let mut out = source_models(s);
+    let idle: Vec<ModelFamily> = on_disk
         .iter()
-        .partition(|s| !matches!(s.id.as_str(), "anthropic" | "openai"));
-    for s in local.into_iter().chain(paid) {
-        out.extend(source_models(s));
-    }
+        .filter(|id| !s.models.iter().any(|m| &m.id == *id))
+        .map(|id| ModelFamily {
+            id: id.clone(),
+            label: id.clone(),
+            efforts: Vec::new(),
+        })
+        .collect();
+    let idle = LocalSource {
+        models: idle,
+        ..s.clone()
+    };
+    out.extend(source_models(&idle).into_iter().map(|m| SubagentModel {
+        running: false,
+        ..m
+    }));
     out
 }
 
@@ -88,6 +202,7 @@ fn claude_models() -> Vec<SubagentModel> {
             paid: false,
             default_access: SubagentAccess::Write,
             unavailable: None,
+            running: true,
         })
         .collect()
 }
@@ -125,6 +240,7 @@ fn source_models(s: &LocalSource) -> Vec<SubagentModel> {
                 SubagentAccess::Write
             },
             unavailable: unavailable.clone(),
+            running: true,
         })
         .collect()
 }
@@ -196,6 +312,14 @@ mod tests {
         assert_eq!(api[0].key, "api:anthropic:m1");
         assert_eq!(api[0].default_access, SubagentAccess::Off);
         assert_eq!(api[0].group, "Paid API");
+    }
+
+    #[test]
+    fn installed_models_that_are_not_served_are_listed_as_not_running() {
+        let strata = source("strata", vec![Engine::ClaudeCode]);
+        let list = local_models(&strata, &["m1".into(), "m2".into()]);
+        let got: Vec<_> = list.iter().map(|m| (m.key.as_str(), m.running)).collect();
+        assert_eq!(got, [("local:strata:m1", true), ("local:strata:m2", false)]);
     }
 
     #[test]

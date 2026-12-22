@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { api as systemApi } from "../system/client";
 import type { MemorySnapshot } from "../system/api";
 import { Badge, Button, Callout, Checkbox, Dialog, FormField, Icon, Segmented, inputClass } from "../ui";
-import type { StrataContext, StrataDrafting, StrataModel } from "./api";
+import type { SavedLoad, StrataAsk, StrataContext, StrataDrafting, StrataLoadOptions, StrataModel } from "./api";
 import { api } from "./client";
 import { strataChanged } from "../system/localLoad";
 
@@ -27,24 +27,39 @@ const gb = (mb: number) => (mb / 1024).toFixed(1);
  * button in the new-chat picker (NewChatControls). Load model hands the choices to the hub
  * (`strataLoad`), which writes Strata's run config and starts it; progress shows on the
  * picker row, so the dialog closes as soon as the start is accepted.
+ *
+ * Two more uses (T-141): with `ask`, a subagent is waiting for the model ("Don't load" turns
+ * it down); with `saveOnly`, Settings edits the saved load settings and nothing loads.
  */
 export function StrataLoadDialog({
   models,
   initialId,
+  saved,
+  ask,
+  saveOnly,
   onClose,
 }: {
   models: StrataModel[];
   /** The model whose Start was pressed */
   initialId: string;
+  /** Saved load settings by model id; they prefill the form */
+  saved: Record<string, SavedLoad>;
+  /** The subagent waiting for this model */
+  ask?: StrataAsk;
+  saveOnly?: boolean;
   /** Called with the id of the model whose load started, or with nothing when closed without loading */
   onClose: (startedId?: string) => void;
 }) {
   const [id, setId] = useState(initialId);
-  const [context, setContext] = useState<StrataContext>("64k");
-  const [drafting, setDrafting] = useState<StrataDrafting>("auto");
-  const [leaveRoom, setLeaveRoom] = useState(true);
-  const [loop, setLoop] = useState(false);
-  const [vision, setVision] = useState(false);
+  const start = saved[initialId]?.options;
+  const [context, setContext] = useState<StrataContext>(start?.context ?? "64k");
+  const [drafting, setDrafting] = useState<StrataDrafting>(start?.drafting ?? "auto");
+  const [leaveRoom, setLeaveRoom] = useState(start?.leaveRoom ?? true);
+  const [loop, setLoop] = useState(start?.loop ?? false);
+  const [vision, setVision] = useState(start?.vision ?? false);
+  const [remember, setRemember] = useState(saved[initialId]?.auto ?? false);
+  // A waiting subagent and a saved setting are for one model, so it can't be changed there.
+  const fixed = !!ask || !!saveOnly;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [memory, setMemory] = useState<MemorySnapshot | null>(null);
@@ -70,8 +85,15 @@ export function StrataLoadDialog({
   const pick = (next: StrataModel | undefined) => {
     if (!next) return;
     setId(next.id);
-    if (!next.loop) setLoop(false);
-    if (!next.images) setVision(false);
+    const own = saved[next.id];
+    setRemember(own?.auto ?? false);
+    if (own) {
+      setContext(own.options.context);
+      setDrafting(own.options.drafting);
+      setLeaveRoom(own.options.leaveRoom);
+    }
+    setLoop(next.loop && (own?.options.loop ?? loop));
+    setVision(next.images && (own?.options.vision ?? vision));
   };
 
   const memoryLine = memory
@@ -87,15 +109,24 @@ export function StrataLoadDialog({
     if (!model || busy) return;
     setBusy(true);
     setError(null);
+    const options: StrataLoadOptions = {
+      id: model.id,
+      context,
+      drafting,
+      loop: model.loop && loop,
+      vision: model.images && vision,
+      leaveRoom,
+    };
     try {
-      await api.strataLoad({
-        id: model.id,
-        context,
-        drafting,
-        loop: model.loop && loop,
-        vision: model.images && vision,
-        leaveRoom,
-      });
+      if (saveOnly) {
+        // Editing keeps "Ask me every time"; a first save is the "Load without asking" choice.
+        await api.strataSaveLoad({ auto: saved[model.id]?.auto ?? true, options });
+        onClose(model.id);
+        return;
+      }
+      // Saved first: the load may take minutes, and the choice stands even if it fails.
+      if (remember || saved[model.id]) await api.strataSaveLoad({ auto: remember, options });
+      await api.strataLoad(options);
       strataChanged();
       onClose(model.id);
     } catch (e) {
@@ -109,25 +140,34 @@ export function StrataLoadDialog({
     <Dialog
       open
       onClose={() => onClose()}
-      title="Load a Strata model"
+      title={saveOnly ? "Load settings for agents" : "Load a Strata model"}
       size="md"
       closeDisabled={busy}
       onSubmit={() => void load()}
       footer={
         <>
           <p className="mr-auto min-w-0 text-[11px] text-text-muted">
-            Saved to the hub&apos;s own Strata profile. Strata&apos;s app-1 isn&apos;t changed.
+            {saveOnly
+              ? "Used when an agent picks this model. Nothing loads now."
+              : "Saved to the hub's own Strata profile. Strata's app-1 isn't changed."}
           </p>
           <Button size="sm" onClick={() => onClose()} disabled={busy}>
-            Cancel
+            {ask ? "Don't load" : "Cancel"}
           </Button>
           <Button size="sm" variant="primary" type="submit" busy={busy}>
-            Load model
+            {saveOnly ? "Save" : "Load model"}
           </Button>
         </>
       }
     >
       <div className="flex flex-col gap-4">
+        {ask && (
+          <Callout tone="info">
+            The agent&apos;s task &quot;{ask.title}&quot; wants this model as a {ask.role} subagent. It waits until you
+            load it or choose Don&apos;t load.
+          </Callout>
+        )}
+        {ask?.reason && <Callout tone="danger">{ask.reason}</Callout>}
         {error && <Callout tone="danger">{error}</Callout>}
         <FormField label="Model">
           {(c) => (
@@ -135,6 +175,7 @@ export function StrataLoadDialog({
               {...c}
               className={inputClass()}
               value={model.family}
+              disabled={fixed}
               onChange={(e) => pick(models.find((m) => m.family === e.target.value))}
             >
               {families.map((m) => (
@@ -159,6 +200,7 @@ export function StrataLoadDialog({
                 {...c}
                 className={`${inputClass()} min-w-0 flex-1`}
                 value={model.id}
+                disabled={fixed}
                 onChange={(e) => pick(models.find((m) => m.id === e.target.value))}
               >
                 {versions.map((m) => (
@@ -247,6 +289,13 @@ export function StrataLoadDialog({
           </FormField>
         )}
         {model.images && <Checkbox checked={vision} onChange={setVision} label="Read pictures" />}
+        {!saveOnly && (
+          <Checkbox
+            checked={remember}
+            onChange={setRemember}
+            label="Remember these settings and let agents load this model without asking"
+          />
+        )}
       </div>
     </Dialog>
   );
