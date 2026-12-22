@@ -44,6 +44,9 @@ Raw-model workers (Ollama, Strata, and any API model) do coding work through a h
 ## Owner decisions (2026-12-10)
 - **Cost and token limits:** no limit by default, the same as Claude Code and Antigravity, which only stop at the account's 5-hour and weekly quotas. The hub shows how much of each quota is left. The owner can set a limit in Settings if they want one (for Claude Code it maps to `--max-budget-usd`). The hub keeps its own guard that stops a run with no output for 30 minutes.
 
+## Owner decisions (2026-12-21)
+- **Models and tools stay current by themselves:** model lists are read from each CLI and API (T-131). The CLIs, Ollama included, are updated automatically while nothing uses them, on by default with a switch in Settings (T-132). First installs still ask.
+
 ## Out of scope (for now)
 - Mac/Linux.
 - Shared chat room where all agents see one conversation.

@@ -58,7 +58,10 @@ pub fn run() {
             app.manage(chats::ChatsState::new(roots.clone(), &data_dir));
             // Read Claude Code's default tools once, so chats can add its task tools (T-048).
             if let Some(exe) = chats::runs::find_claude(&roots.home) {
+                let for_models = exe.clone();
                 std::thread::spawn(move || providers::claude_cli::probe_default_tools(exe));
+                // Its model list too, so the first picker open and chat names don't wait (T-131).
+                std::thread::spawn(move || chats::claude_models::refresh(&for_models));
             }
             app.manage(chats::runs::ChatRuns::default());
             subagents::load_sessions(&data_dir);
@@ -226,6 +229,8 @@ pub fn run() {
                 app.package_info().version.to_string(),
             ));
             updater::start_background_loop(app.handle().clone());
+            // The CLI tools' own updates (T-132).
+            tools::updates::start(app.handle().clone());
             // RAM of the hub, its agents and local models, every few seconds (T-063).
             ram::start(app.handle().clone());
             tray::setup_tray(app)?;
@@ -393,6 +398,8 @@ pub fn run() {
             tools::tool_clear_path,
             tools::tool_install,
             tools::tool_install_cancel,
+            tools::updates::tool_check_updates,
+            tools::updates::tool_update_now,
             system::system_memory,
             system::list_system_fonts,
             system::model_memory_need,

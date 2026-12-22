@@ -9,7 +9,8 @@ import type {
   SwitchTarget,
   Transcript,
 } from "../chats/api";
-import { fitEffort, localStale, sameModelId, type useNewChatPicks } from "./NewChatControls";
+import { fitEffort, type useNewChatPicks } from "./NewChatControls";
+import { matchModel } from "../chats/modelMatch";
 import type { ModelControlProps } from "./ModelControl";
 
 type NewChat = ReturnType<typeof useNewChatPicks>;
@@ -36,7 +37,8 @@ export function buildModelControlProps(a: {
 }): ModelControlProps {
   const { chat, newChat, pendingSwitch, setPendingSwitch } = a;
   const onOpen = () => {
-    if (!newChat.catalog || newChat.catalog.antigravityError || localStale(newChat.catalog)) newChat.reloadCatalog();
+    // Cheap while the list is fresh: `loadCatalog` keeps it and decides when to read again.
+    newChat.reloadCatalog();
     newChat.reloadStrata(true);
   };
   const common = {
@@ -70,12 +72,14 @@ export function buildModelControlProps(a: {
   const currentTarget = { tool: chat.tool, model: a.activeModel, source: a.activeSource };
   const family =
     newChat.catalog && !a.activeSource
-      ? ((chat.tool === "antigravity"
-          ? newChat.catalog.antigravity
-          : chat.tool === "codex"
-            ? newChat.catalog.codex
-            : newChat.catalog.claude
-        ).find((f) => sameModelId(f.id, a.activeModel)) ?? null)
+      ? matchModel(
+          chat.tool === "antigravity"
+            ? newChat.catalog.antigravity
+            : chat.tool === "codex"
+              ? newChat.catalog.codex
+              : newChat.catalog.claude,
+          a.activeModel,
+        )
       : null;
   const activeEngine: Engine | null = a.activeSource ? (chat.tool === "hub" ? "plain" : "claudeCode") : null;
   return {

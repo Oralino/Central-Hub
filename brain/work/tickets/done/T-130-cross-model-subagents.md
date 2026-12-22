@@ -27,7 +27,7 @@ Let any chat's main agent start subagents on other models: a Claude chat can use
 
 ## Contract between core and UI (first PR)
 - **Settings** `AppSettings.subagents`: `{ enabled: boolean (false), maxRunning: number (3, 1..=8), budgetTokens: number (400000, 10000..=5000000), autoMerge: boolean (true), models: Record<modelKey, "off"|"read"|"write"> }`. A missing key takes the model's `defaultAccess`.
-- **Model keys:** `claude:<alias>` (opus, sonnet, haiku), `agy:<family id>`, `codex:<model id>`, `local:<source>:<model>` (ollama, strata, freellm; run on the Claude Code engine), `api:anthropic:<model>`, `api:openai:<model>`.
+- **Model keys:** `claude:<alias or full id>` (as Claude Code lists them, for example opus, sonnet, haiku), `agy:<family id>`, `codex:<model id>`, `local:<source>:<model>` (ollama, strata, freellm; run on the Claude Code engine), `api:anthropic:<model>`, `api:openai:<model>`.
 - **`list_subagent_models() -> SubagentModel[]`**: `{ key, label, provider: "claude"|"antigravity"|"codex"|"ollama"|"strata"|"freellm"|"anthropic"|"openai", group: "Claude Code"|"Antigravity"|"Codex"|"Local"|"Paid API", paysFrom: string, paid: boolean, defaultAccess, unavailable: string|null }` (`unavailable` says why a listed model can't run as a subagent yet, e.g. OpenAI API has no tool-using engine).
 - **Subagent rows:** the existing `Subagent` event (parent's `chat-event`) gains `hub: HubSubagentInfo | null`: `{ modelKey, model, provider, role: "reviewer"|"qa"|"coder"|"writer", access: "read"|"write", place: "chat"|"worktree", tokens: number, brief: string, branch: string|null, merge: "none"|"ready"|"merging"|"merged", mergeNote: string|null, mergeFailed: boolean }`. Hub subagent ids start `hub-`.
 - **Inside a subagent:** live `subagent-event` `{ subagentId, event }` (the same event shapes as `chat-event`); `get_subagent_log(subagentId) -> { subagent: Subagent, events: ProviderEvent[] }` (kept in memory and saved to `<app data>/subagents/<id>.json` when it ends, so it opens after a restart); `cancel_subagent(subagentId) -> boolean`.
@@ -107,3 +107,5 @@ Checked on Linux with the real CLIs (2.1.90 and 2.1.354) against a fake model AP
 - A Haiku reviewer answered only from `claude-haiku-5-5`. Stopping the parent mid-wait, a new wait in another chat, and a Codex parent's wait worked. No process was left.
 - **Open, not from these fixes:** a Haiku coder was refused `Edit`. The CLI alone, started with `--permission-mode acceptEdits`, reported mode `default` on that PC. A Codex coder worked and merged.
 - Not tested: light theme, a narrow window.
+
+Merged with `main` afterwards (T-131, T-132): Claude models offered as subagents now come from Claude Code's own list, as in the new-chat picker, and a subagent counts as a use of its tool, so the tool isn't updated under it. This merge has not been run in the Windows app.

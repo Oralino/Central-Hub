@@ -5,7 +5,10 @@
 
 use serde::Serialize;
 
-use crate::chats::runs::{self, CLAUDE_MODELS, ChatRuns, Engine, LocalSource};
+use crate::chats::{
+    claude_models,
+    runs::{self, ChatRuns, Engine, LocalSource},
+};
 use crate::extensions::roots::Roots;
 use crate::providers::Effort;
 use crate::providers::antigravity::ModelFamily;
@@ -15,7 +18,7 @@ use crate::store::model::{SubagentAccess, SubagentSettings};
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SubagentModel {
-    /// `claude:<alias>`, `agy:<family>`, `codex:<model>`, `local:<source>:<model>`,
+    /// `claude:<alias or full id>`, `agy:<family>`, `codex:<model>`, `local:<source>:<model>`,
     /// `api:anthropic:<model>` or `api:openai:<model>`.
     pub key: String,
     pub label: String,
@@ -32,10 +35,11 @@ pub struct SubagentModel {
 /// Paid API). Lists that fail to load (a CLI not installed) are left out.
 pub fn catalog(roots: &Roots, chat_runs: &ChatRuns) -> Vec<SubagentModel> {
     let mut out = Vec::new();
-    if runs::find_claude(&roots.home).is_some() {
+    if let Some(exe) = runs::find_claude(&roots.home) {
+        claude_models::refresh(&exe);
         out.extend(claude_models());
     }
-    if let Ok(families) = runs::agy_models(roots, chat_runs) {
+    if let Ok(families) = runs::agy_models(roots, chat_runs, true) {
         out.extend(families.iter().map(|f| SubagentModel {
             key: format!("agy:{}", f.id),
             label: f.label.clone(),
@@ -59,7 +63,7 @@ pub fn catalog(roots: &Roots, chat_runs: &ChatRuns) -> Vec<SubagentModel> {
             unavailable: None,
         }));
     }
-    let sources = runs::current_local_sources(roots);
+    let sources = runs::current_local_sources(roots, None);
     let (local, paid): (Vec<_>, Vec<_>) = sources
         .iter()
         .partition(|s| !matches!(s.id.as_str(), "anthropic" | "openai"));
@@ -69,14 +73,15 @@ pub fn catalog(roots: &Roots, chat_runs: &ChatRuns) -> Vec<SubagentModel> {
     out
 }
 
-/// Claude Code's aliases, without `opusplan` (an alias that changes model with the mode).
+/// The models Claude Code lists (T-131), without `opusplan` (an alias that changes model with
+/// the mode).
 fn claude_models() -> Vec<SubagentModel> {
-    CLAUDE_MODELS
-        .iter()
-        .filter(|(id, _)| *id != "opusplan")
-        .map(|(id, label)| SubagentModel {
-            key: format!("claude:{id}"),
-            label: (*label).into(),
+    claude_models::offered()
+        .into_iter()
+        .filter(|m| m.id != "opusplan")
+        .map(|m| SubagentModel {
+            key: format!("claude:{}", m.id),
+            label: m.label,
             provider: "claude".into(),
             group: "Claude Code".into(),
             pays_from: "Claude plan".into(),

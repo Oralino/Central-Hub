@@ -5,7 +5,7 @@
 //! parent chat's Subagents row (`ProviderEvent::Subagent` with `hub` set) and in its own tab
 //! (`subagent-event`, `get_subagent_log`); and applies the owner's Settings › Subagents: which
 //! models, how many at once, the token budget. Subagents never get the tools themselves, so
-//! they can't start subagents. Writers (coder, writer) come in a later change.
+//! they can't start subagents.
 
 pub mod catalog;
 mod context_guard;
@@ -2582,7 +2582,7 @@ fn launch_real(
             )
         }
         "agy" => {
-            let families = runs::agy_models(roots, &chat_runs)?;
+            let families = runs::agy_models(roots, &chat_runs, false)?;
             let family = families
                 .iter()
                 .find(|f| f.id == rest)
@@ -2626,7 +2626,7 @@ fn launch_real(
             let (cmd, parser, backend) = runs::plan_new_local(
                 roots,
                 runs::find_claude(&roots.home),
-                &runs::current_local_sources(roots),
+                &runs::current_local_sources(roots, Some(source)),
                 source,
                 name,
                 runs::Engine::ClaudeCode,
