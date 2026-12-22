@@ -2553,7 +2553,7 @@ fn launch_real(
         .ok_or("That model key isn't valid.")?;
     let (task, tool, source) = match kind {
         "claude" => {
-            let (cmd, parser) = runs::plan_new(
+            let (mut cmd, parser) = runs::plan_new(
                 roots,
                 runs::find_claude(&roots.home),
                 &[],
@@ -2564,6 +2564,7 @@ fn launch_real(
                 prompt,
                 mode,
             )?;
+            crate::providers::claude_cli::keep_haiku_in_plan(&mut cmd);
             (
                 process::start(cmd, parser, Limits::default()).map_err(failed)?,
                 Tool::ClaudeCode,
