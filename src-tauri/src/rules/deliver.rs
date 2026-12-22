@@ -436,7 +436,10 @@ fn skip_files(cmd: &mut CliCommand, files: &[String]) {
 
 /// Changes the JSON in a Claude Code command's `--settings`, adding the flag when it has none.
 /// One that names a file is left alone.
-fn edit_settings(cmd: &mut CliCommand, edit: impl FnOnce(&mut serde_json::Map<String, Value>)) {
+pub(crate) fn edit_settings(
+    cmd: &mut CliCommand,
+    edit: impl FnOnce(&mut serde_json::Map<String, Value>),
+) {
     let Some(i) = cmd.args.iter().position(|a| a == "--settings") else {
         let mut s = serde_json::Map::new();
         edit(&mut s);

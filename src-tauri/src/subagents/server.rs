@@ -12,6 +12,7 @@ use std::thread::{self, JoinHandle};
 use serde_json::{Value, json};
 
 use super::Subagents;
+use super::own_agents::{self, Asker};
 use super::parent::TOOLS;
 use crate::orchestrator::hub_mcp::{bearer_token, json_rpc_error, serve_json_rpc_streaming};
 
@@ -95,6 +96,13 @@ fn accept_loop(listener: TcpListener, subs: Subagents, shutdown: Arc<AtomicBool>
                     *token.borrow_mut() = found;
                     ok
                 },
+                &mut |path, body| {
+                    (path == own_agents::HOOK_PATH).then(|| match subs.enabled() {
+                        true => own_agents::check(Asker::Claude, body),
+                        // Turned off while the chat's process still runs.
+                        false => json!({}),
+                    })
+                },
                 &mut |method, params| {
                     let token = token.borrow();
                     method == "tools/call"
@@ -126,7 +134,7 @@ pub(crate) fn dispatch(
                 "protocolVersion": params["protocolVersion"].as_str().unwrap_or("2025-03-26"),
                 "capabilities": { "tools": {} },
                 "serverInfo": { "name": "central-hub-agents", "version": "0.1.0" },
-                "instructions": "Central's subagents: start other AI models (Claude, Gemini, GPT, local models) as subagents for review, QA, or coding. Do the work yourself unless a subagent clearly pays: each one starts without your context and adds its own cost. Good uses: an independent review of finished work, searches or test runs with long output you don't need to see, and separate parts that can be done at the same time. Not for small edits, files you have already read, or steps that depend on this conversation. One subagent per job is usually enough, on the cheapest model that can do it. What the user or their rules ask for comes first. Call hub_list_models first to check which models are allowed and how much quota each has — never pick a model listed as out of quota. In git repos every coder/writer works in its own isolated worktree; if a subagent fails or runs out of quota, hub_wait_subagent returns its handoff, worktree path, branch, changed files, and which models still have quota left so you can continue the work with continue_from on another model or finish it yourself."
+                "instructions": "Central's subagents: start other AI models (Claude, Gemini, GPT, local models) as subagents for review, QA, or coding. Do the work yourself unless a subagent clearly pays: each one starts without your context and adds its own cost. Good uses: an independent review of finished work, searches or test runs with long output you don't need to see, and separate parts that can be done at the same time. Not for small edits, files you have already read, or steps that depend on this conversation. One subagent per job is usually enough, on the cheapest model that can do it. What the user or their rules ask for comes first. When they name an agent of another tool, such as code-reviewer or qa-checker, start the nearest role here with that agent's instructions in the task. For a review, prefer a model from another provider than your own. Call hub_list_models first to check which models are allowed and how much quota each has — never pick a model listed as out of quota. In git repos every coder/writer works in its own isolated worktree; if a subagent fails or runs out of quota, hub_wait_subagent returns its handoff, worktree path, branch, changed files, and which models still have quota left so you can continue the work with continue_from on another model or finish it yourself."
             }
         }),
         "ping" => json!({ "jsonrpc": "2.0", "id": id, "result": {} }),
