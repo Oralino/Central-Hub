@@ -21,6 +21,8 @@ const MAX_HEADER_BYTES: usize = 64 * 1024;
 const MAX_BODY_BYTES: usize = 1024 * 1024;
 const MAX_ACTIVE_CONNECTIONS: usize = 32;
 const SOCKET_TIMEOUT: Duration = Duration::from_secs(30);
+/// How often a streamed reply sends a comment while it waits (see `serve_json_rpc_streaming`).
+const STREAM_PING: Duration = Duration::from_secs(15);
 
 /// Running localhost MCP server bound to `127.0.0.1:<port>` with an ephemeral
 /// `orch-mcp-<job_id>.json` config file deleted automatically on drop.
@@ -259,8 +261,21 @@ fn handle_connection(
 /// to `dispatch`, whose reply is written back. Notifications get 202 with no body. Shared by
 /// the per-job hub tools and the approval server (`crate::approvals::server`, T-065).
 pub(crate) fn serve_json_rpc(
+    stream: TcpStream,
+    authorize: &mut dyn FnMut(Option<&str>) -> bool,
+    dispatch: &mut dyn FnMut(Value, &str, Value) -> Value,
+) {
+    serve_json_rpc_streaming(stream, authorize, &mut |_, _| false, dispatch);
+}
+
+/// `serve_json_rpc`, except that a request `stream_reply(method, params)` picks is answered as
+/// an event stream: the headers go out before `dispatch` runs, then a comment every
+/// `STREAM_PING` until the reply. For calls that block longer than the client waits for
+/// headers (Claude Code 2.1.90 gives up after 60 s, whatever `MCP_TOOL_TIMEOUT` says).
+pub(crate) fn serve_json_rpc_streaming(
     mut stream: TcpStream,
     authorize: &mut dyn FnMut(Option<&str>) -> bool,
+    stream_reply: &mut dyn FnMut(&str, &Value) -> bool,
     dispatch: &mut dyn FnMut(Value, &str, Value) -> Value,
 ) {
     let _ = stream.set_nonblocking(false);
@@ -364,6 +379,10 @@ pub(crate) fn serve_json_rpc(
     };
 
     let params = obj.get("params").cloned().unwrap_or(Value::Null);
+    if stream_reply(method, &params) {
+        let _ = write_event_stream(&mut stream, STREAM_PING, || dispatch(id, method, params));
+        return;
+    }
     let response = dispatch(id, method, params);
     let bytes = serde_json::to_vec(&response).unwrap_or_default();
     let _ = write_http_response(&mut stream, 200, "OK", "application/json", &bytes);
@@ -614,6 +633,37 @@ pub(crate) fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     diff == 0
 }
 
+/// Sends the event-stream headers at once, keeps the connection busy while `reply` runs, then
+/// sends its result as the stream's one message. The body ends when the connection closes.
+fn write_event_stream(
+    stream: &mut TcpStream,
+    ping: Duration,
+    reply: impl FnOnce() -> Value,
+) -> std::io::Result<()> {
+    stream.write_all(
+        b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n",
+    )?;
+    stream.flush()?;
+    let mut pings = stream.try_clone()?;
+    let (done, waiting) = std::sync::mpsc::channel::<()>();
+    let response = thread::scope(|s| {
+        s.spawn(move || {
+            while let Err(std::sync::mpsc::RecvTimeoutError::Timeout) = waiting.recv_timeout(ping) {
+                if pings.write_all(b": waiting\n\n").is_err() {
+                    break;
+                }
+            }
+        });
+        let response = reply();
+        // Ends the pings, and the scope waits for them, so one can't land inside the reply.
+        drop(done);
+        response
+    });
+    // `Value` prints on one line, as an SSE `data:` field needs.
+    stream.write_all(format!("event: message\ndata: {response}\n\n").as_bytes())?;
+    stream.flush()
+}
+
 pub(crate) fn write_http_response(
     stream: &mut TcpStream,
     status: u16,
@@ -687,6 +737,42 @@ mod tests {
     use crate::orchestrator::model::{JobStatus, StartJobRequest, WorkerSpec};
     use crate::workspace::git::run_git_ok;
     use tempfile::TempDir;
+
+    #[test]
+    fn a_streamed_reply_sends_headers_and_pings_before_the_answer() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (answer, answered) = std::sync::mpsc::channel::<()>();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            write_event_stream(&mut stream, Duration::from_millis(5), || {
+                answered.recv().unwrap();
+                json!({ "id": 1, "result": "two\nlines" })
+            })
+            .unwrap();
+        });
+        let mut client = TcpStream::connect(addr).unwrap();
+        client
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        // Everything read here comes before the answer exists.
+        let mut got = Vec::new();
+        let mut chunk = [0u8; 256];
+        while !String::from_utf8_lossy(&got).contains(": waiting\n\n") {
+            let n = client.read(&mut chunk).unwrap();
+            assert!(n > 0);
+            got.extend_from_slice(&chunk[..n]);
+        }
+        answer.send(()).unwrap();
+        client.read_to_end(&mut got).unwrap();
+        server.join().unwrap();
+        let text = String::from_utf8(got).unwrap();
+        assert!(text.starts_with("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n"));
+        let (_, data) = text.split_once("event: message\ndata: ").unwrap();
+        let line = data.strip_suffix("\n\n").unwrap();
+        let sent: Value = serde_json::from_str(line).unwrap();
+        assert_eq!(sent["result"], "two\nlines");
+    }
 
     fn init_repo() -> (TempDir, PathBuf) {
         let tmp = TempDir::new().unwrap();

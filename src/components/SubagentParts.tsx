@@ -46,6 +46,7 @@ export const SUBAGENT_STATE: Record<Subagent["status"], { status: Status; word: 
   running: { status: "running", word: "Running" },
   done: { status: "done", word: "Done" },
   failed: { status: "failed", word: "Failed" },
+  stopped: { status: "idle", word: "Stopped" },
 };
 
 export const isLive = (s: Subagent) => s.status === "spawning" || s.status === "running";

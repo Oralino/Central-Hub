@@ -497,7 +497,7 @@ export const cancelSubagent = (subagentId: string) => {
   e.timers.forEach(clearTimeout);
   e.events.push({ kind: "cancelled" });
   subHandlers.forEach((h) => h({ subagentId, seq: ++e.seq, event: { kind: "cancelled" } }));
-  e.subagent = { ...e.subagent, status: "failed", activity: "" };
+  e.subagent = { ...e.subagent, status: "stopped", activity: "" };
   emit(e.runId, { kind: "subagent", ...e.subagent });
   return Promise.resolve(true);
 };

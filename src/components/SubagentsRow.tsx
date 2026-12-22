@@ -13,12 +13,14 @@ const DOT: Record<Subagent["status"], Status> = {
   running: "running",
   done: "done",
   failed: "failed",
+  stopped: "idle",
 };
 const WORD: Record<Subagent["status"], string> = {
   spawning: "Spawning",
   running: "Working",
   done: "Finished",
   failed: "Failed",
+  stopped: "Stopped",
 };
 
 /**
@@ -33,9 +35,15 @@ export function SubagentsRow({ chat }: { chat: ChatRef }) {
   const subs = useLiveChat(chat).subagents ?? [];
   const live = subs.filter((s) => s.status === "spawning" || s.status === "running").length;
   const failed = subs.filter((s) => s.status === "failed").length;
-  const done = subs.length - live - failed;
+  const stopped = subs.filter((s) => s.status === "stopped").length;
+  const done = subs.length - live - failed - stopped;
   const now = useNow(1000, live > 0);
-  const summary = [live && `${live} running`, done && `${done} done`, failed && `${failed} failed`]
+  const summary = [
+    live && `${live} running`,
+    done && `${done} done`,
+    stopped && `${stopped} stopped`,
+    failed && `${failed} failed`,
+  ]
     .filter(Boolean)
     .join(" · ");
 
