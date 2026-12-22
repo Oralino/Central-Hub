@@ -19,6 +19,7 @@ import type {
   Subagent,
   SubagentEvent,
   SubagentLog,
+  RuleSource,
   HubSubagentInfo,
   McpServerStatus,
   ChatEvent,
@@ -1124,6 +1125,21 @@ export const setChatWorktreeSetup = (folder: string, command: string) => {
   mockSetup[folder.toLowerCase()] = command.trim();
   return pause(undefined);
 };
+
+/** Rules of every state, for the browser preview (T-133). */
+export const getChatRules = (_tool: ChatTool, _id: string): Promise<RuleSource[]> =>
+  pause([
+    {
+      scope: "global",
+      label: "~/.claude/CLAUDE.md",
+      path: "C:\\Users\\you\\.claude\\CLAUDE.md",
+      tokens: 7900,
+      state: "sent",
+    },
+    { scope: "global", label: "Extra rules", path: null, tokens: 9, state: "sent" },
+    { scope: "project", label: "AGENTS.md", path: "C:\\Code\\notes\\AGENTS.md", tokens: 300, state: "native" },
+    { scope: "project", label: "GEMINI.md", path: "C:\\Code\\notes\\GEMINI.md", tokens: 0, state: "unreadable" },
+  ]);
 
 /** A Claude Code chat sits in a repository, an Antigravity one in a plain folder, a hub chat in a clean repository (T-083). */
 export const getChatEnvironment = (tool: ChatTool, _id: string): Promise<ChatEnvironment> =>

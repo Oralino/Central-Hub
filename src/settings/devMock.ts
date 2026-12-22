@@ -2,6 +2,7 @@
 // and API keys live in Windows Credential Manager via Rust.
 import {
   BACKGROUND_EXTENSIONS,
+  DEFAULT_RULES,
   DEFAULT_SUBAGENTS,
   DEFAULT_TEXT,
   type AppSettings,
@@ -13,6 +14,7 @@ import {
   type RoutingPreviewInput,
   type RoutingRule,
   type RoutingWorker,
+  type RulesOverview,
   type SubagentModel,
   type ThemeBackground,
   type ToolId,
@@ -168,6 +170,7 @@ let mockSettings: AppSettings = {
   routing: { rules: sampleRules, defaultAgent: null },
   defaultRosterId: null,
   subagents: { ...DEFAULT_SUBAGENTS, models: {} },
+  rules: { ...DEFAULT_RULES },
 };
 
 let mockProviders: ProviderStatus[] = [
@@ -293,6 +296,21 @@ const model = (
   unavailable: string | null = null,
 ): SubagentModel => ({ key, label, provider, group, paysFrom, paid: group === "Paid API", defaultAccess, unavailable });
 
+/** The linked rules file for the browser preview (T-133). */
+export const getRulesOverview = (path: string): Promise<RulesOverview> =>
+  Promise.resolve({
+    label: path,
+    state: "sent",
+    tokens: 2400,
+    sections: [
+      { title: "Style", tokens: 600, mainOnly: false },
+      { title: "Team process", tokens: 1500, mainOnly: true },
+      { title: "Tests", tokens: 300, mainOnly: false },
+    ],
+  });
+export const suggestedRuleFiles = (): Promise<string[]> => Promise.resolve(["C:\\Users\\you\\.claude\\CLAUDE.md"]);
+export const pickRulesFile = (): Promise<string | null> => Promise.resolve("C:\\Users\\you\\rules.md");
+
 /** The models a chat's agent could start as subagents, for the browser preview (T-130). */
 export const listSubagentModels = (): Promise<SubagentModel[]> =>
   Promise.resolve([
@@ -342,6 +360,7 @@ export async function saveSettings(settings: AppSettings): Promise<AppSettings> 
     routing: cloneRouting(settings.routing),
     defaultRosterId: settings.defaultRosterId,
     subagents: { ...settings.subagents, models: { ...settings.subagents.models } },
+    rules: { ...settings.rules },
   };
   return { ...mockSettings, routing: cloneRouting(mockSettings.routing) };
 }

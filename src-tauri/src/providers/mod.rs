@@ -155,6 +155,8 @@ pub struct HubSubagentInfo {
     pub merge_note: Option<String>,
     /// The note is a failure (an automatic merge that didn't apply).
     pub merge_failed: bool,
+    /// The rules it was given when it started (T-133).
+    pub rules: Vec<crate::rules::RuleSource>,
 }
 
 /// Milliseconds since the Unix epoch, for `Subagent::started_ms`.

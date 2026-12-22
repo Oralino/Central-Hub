@@ -158,12 +158,21 @@ pub fn tool_definitions() -> Value {
         },
         {
             "name": "hub_start_subagent",
-            "description": "Starts a subagent on another model and returns its id at once; then call hub_wait_subagent. The subagent sees only `task` (plus an automatic handoff when `continue_from` is set), so include everything it needs: the files, the question and the answer format you want. Roles: reviewer and qa are read only; coder and writer may edit files and each gets its own git worktree. Pass `continue_from` with a failed/stopped subagent's id to hand off its progress and reuse its worktree on another model.",
+            "description": "Starts a subagent on another model and returns its id at once; then call hub_wait_subagent. The subagent sees only `task` (plus an automatic handoff when `continue_from` is set), the project's and the owner's rules, and the `diff` you ask for, so include everything else it needs: the files, the question and the answer format you want. Roles: reviewer and qa are read only; coder and writer may edit files and each gets its own git worktree. Pass `continue_from` with a failed/stopped subagent's id to hand off its progress and reuse its worktree on another model.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "model": { "type": "string", "description": "A key from hub_list_models, e.g. agy:gemini-4-carbon" },
                     "role": { "type": "string", "enum": ["reviewer", "qa", "coder", "writer"] },
+                    "diff": {
+                        "type": "object",
+                        "description": "For work on changes, such as a review: Central runs git diff in this chat's folder and adds it to the task. Don't paste the diff yourself. Without head: everything since base, uncommitted changes included. With head: what head changed since it left base.",
+                        "properties": {
+                            "base": { "type": "string", "description": "Branch or commit. Default HEAD." },
+                            "head": { "type": "string", "description": "Branch or commit." },
+                            "paths": { "type": "array", "items": { "type": "string" }, "description": "Only these files or folders." }
+                        }
+                    },
                     "task": { "type": "string", "description": "The whole brief for the subagent (or what remains to finish when continuing)." },
                     "title": { "type": "string", "description": "A few words shown to the owner." },
                     "continue_from": { "type": "string", "description": "Optional id (hub-...) of a failed or stopped subagent to continue from; injects its handoff and reuses its worktree for writers." }
@@ -178,7 +187,7 @@ pub fn tool_definitions() -> Value {
                 "type": "object",
                 "properties": {
                     "id": { "type": "string" },
-                    "timeout_seconds": { "type": "integer", "minimum": 1, "maximum": 300, "description": "Default 90." }
+                    "timeout_seconds": { "type": "integer", "minimum": 1, "maximum": 300, "description": "Leave out to wait as long as one call may." }
                 },
                 "required": ["id"]
             },

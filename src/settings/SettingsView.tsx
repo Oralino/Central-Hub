@@ -16,7 +16,7 @@ import type {
   ThemePreference,
   WorkerPermissions,
 } from "./api";
-import { DEFAULT_SUBAGENTS, DEFAULT_TEXT, errorText } from "./api";
+import { DEFAULT_RULES, DEFAULT_SUBAGENTS, DEFAULT_TEXT, errorText } from "./api";
 import { api } from "./client";
 import {
   Button,
@@ -51,13 +51,15 @@ import { GithubAccountsCard } from "./GithubAccountsCard";
 import { RoutingRules } from "./RoutingRules";
 import { ToolsSection } from "./ToolsSection";
 import { SubagentsSettings } from "./SubagentsSettings";
+import { RulesSettingsPage } from "./RulesSettings";
 
 export type SettingsSection =
-  "general" | "appearance" | "workers" | "limits" | "switching" | "subagents" | "providers" | "tools";
+  "general" | "appearance" | "rules" | "workers" | "limits" | "switching" | "subagents" | "providers" | "tools";
 
 const SECTIONS: { id: SettingsSection; label: string; icon: IconName }[] = [
   { id: "general", label: "General", icon: "settings" },
   { id: "appearance", label: "Appearance", icon: "eye" },
+  { id: "rules", label: "Rules", icon: "list" },
   { id: "workers", label: "Build-job workers", icon: "tool" },
   { id: "limits", label: "Job limits", icon: "gauge" },
   { id: "switching", label: "Model switching", icon: "branch" },
@@ -392,6 +394,7 @@ export default function SettingsView({
     routing: { rules: [], defaultAgent: null },
     defaultRosterId: null,
     subagents: DEFAULT_SUBAGENTS,
+    rules: DEFAULT_RULES,
   });
   // The newest settings (also while a save is running), the last saved ones, and a chain that
   // runs saves one at a time, so no edit is built from, or overwritten by, an older state.
@@ -1918,6 +1921,13 @@ export default function SettingsView({
                     ))}
                   </div>
                 </section>
+              )}
+
+              {section === "rules" && (
+                <RulesSettingsPage
+                  value={settings.rules}
+                  onChange={(rules) => void persistSettings({ ...latestRef.current, rules })}
+                />
               )}
 
               {section === "subagents" && (

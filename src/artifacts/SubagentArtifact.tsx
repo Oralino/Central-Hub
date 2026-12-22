@@ -7,8 +7,9 @@ import { api } from "../chats/client";
 import type { Subagent, SubagentEvent } from "../chats/api";
 import { dropLive, feedLiveEvents, useLiveChat, type LiveItem } from "../chats/liveRuns";
 import { ProviderDot, PROVIDER_LABEL, SUBAGENT_STATE, hubLine, isLive } from "../components/SubagentParts";
+import { RulesList } from "../components/ChatRulesRow";
 import { formatTokens } from "../lib/format";
-import { Button, Icon, Markdown, StatusDot, Thought } from "../ui";
+import { Button, Icon, LedgerRow, Markdown, StatusDot, Thought } from "../ui";
 import type { BodyProps } from "./ArtifactPanel";
 import type { ArtifactSpec } from "./store";
 
@@ -141,6 +142,11 @@ function HubSubagent({ spec }: { spec: SubSpec }) {
             <div className="self-start rounded-xl border border-line-strong bg-surface-raised px-3 py-2 break-words whitespace-pre-wrap text-text">
               {hub.brief}
             </div>
+            {!!hub.rules?.length && (
+              <LedgerRow icon="list" label="Rules" value={`${hub.rules.length} given`}>
+                <RulesList rules={hub.rules} />
+              </LedgerRow>
+            )}
           </>
         )}
         {!error && sub && inner.items.length === 0 && (

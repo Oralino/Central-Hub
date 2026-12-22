@@ -269,6 +269,20 @@ export interface HubSubagentInfo {
   mergeNote?: string | null;
   /** The note says a merge didn't apply. */
   mergeFailed?: boolean;
+  /** The rules it was given when it started (T-133). */
+  rules?: RuleSource[];
+}
+
+/** One rule file or text an agent follows (T-133). Mirrors `RuleSource` in src-tauri/src/rules. */
+export interface RuleSource {
+  scope: "global" | "project";
+  /** The file as shown, or "Extra rules". */
+  label: string;
+  /** Full path; null for the extra rules. */
+  path: string | null;
+  tokens: number;
+  /** "native": the tool loads it itself. "same": a file with the same text was sent. */
+  state: "sent" | "native" | "same" | "missing" | "unreadable";
 }
 
 export type SubagentRole = "reviewer" | "qa" | "coder" | "writer";
@@ -605,6 +619,8 @@ export const setChatWorktreeSetup = (folder: string, command: string) =>
 
 export const getChatEnvironment = (tool: ChatTool, id: string) =>
   invoke<ChatEnvironment>("get_chat_environment", { tool, id });
+/** The rules the chat's next reply gets (T-133). */
+export const getChatRules = (tool: ChatTool, id: string) => invoke<RuleSource[]>("get_chat_rules", { tool, id });
 export const getChatChanges = (tool: ChatTool, id: string) => invoke<ChatChanges>("get_chat_changes", { tool, id });
 /** Reconnects one MCP server of a live run (T-074); the new state arrives as an "mcp_servers"
  * event. Fails once the run's process has ended. */

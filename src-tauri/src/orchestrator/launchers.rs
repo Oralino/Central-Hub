@@ -27,6 +27,8 @@ use crate::providers::strata::{self, StrataHarness};
 use crate::providers::{
     Effort, PermissionMode, RunningTask, antigravity, claude_cli, freellm, ollama, openai,
 };
+use crate::rules::deliver::{check_job_fit, text_for, with_rules};
+use crate::rules::{Audience, Loads};
 
 /// Anthropic API root for raw-model workers.
 const ANTHROPIC_API_BASE: &str = "https://api.anthropic.com";
@@ -260,6 +262,8 @@ impl RealLauncher {
             self.store.as_ref(),
             Some(&ctx.model),
         )?;
+        // The rules Claude Code doesn't load itself (T-133).
+        crate::rules::deliver::arm_job_claude(&mut cmd, Audience::Subagent)?;
         Ok(cmd)
     }
 
@@ -274,7 +278,12 @@ impl RealLauncher {
         let mut cmd = openai::codex_command(
             codex.program,
             ctx.worktree_path.clone(),
-            &ctx.prompt,
+            &with_rules(
+                &ctx.prompt,
+                &ctx.worktree_path,
+                Loads::Codex,
+                Audience::Subagent,
+            ),
             (!model.is_empty() && model != "default").then_some(model),
             parse_effort(ctx.effort.as_deref()),
             self.worker_permission(ctx),
@@ -387,6 +396,8 @@ const AGY_ORCHESTRATOR_SETTINGS: &str =
 
 impl OrchestratorLauncher for RealLauncher {
     fn build(&self, ctx: &OrchestratorContext) -> Result<OrchestratorBackend, String> {
+        let source = ctx.provider.trim().to_ascii_lowercase();
+        check_job_fit(&ctx.repo_path, Audience::Main, &source, &ctx.model)?;
         match ctx.provider.trim().to_ascii_lowercase().as_str() {
             "claudecode" | "claude_code" | "claude-code" => {
                 let program = find_claude(&self.roots.home)
@@ -405,6 +416,7 @@ impl OrchestratorLauncher for RealLauncher {
                     "--disallowedTools".into(),
                     ORCHESTRATOR_DISALLOWED_TOOLS.into(),
                 ]);
+                crate::rules::deliver::arm_job_claude(&mut cmd, Audience::Main)?;
                 Ok(OrchestratorBackend::ClaudeCli(cmd))
             }
             "anthropicapi" | "anthropic" => {
@@ -520,7 +532,16 @@ fn stop_after(
 
 impl RealLauncher {
     fn start(&self, ctx: WorkerContext) -> Result<RunningTask, String> {
-        match plan_launch(&ctx.provider, ctx.harness.as_deref())? {
+        let plan = plan_launch(&ctx.provider, ctx.harness.as_deref())?;
+        if let LaunchPlan::ClaudeCli(backend) | LaunchPlan::ToolLoop(backend) = &plan {
+            let source = match backend {
+                Backend::Ollama => "ollama",
+                Backend::Strata => "strata",
+                _ => "",
+            };
+            check_job_fit(&ctx.worktree_path, Audience::Subagent, source, &ctx.model)?;
+        }
+        match plan {
             LaunchPlan::ClaudeCli(backend) => {
                 // Reviewer and QA workers run in plan mode whatever is saved, and never ask
                 // the owner to approve a write: only coders write.
@@ -565,7 +586,12 @@ impl RealLauncher {
                     exe,
                     &agy_model(&ctx.model, ctx.effort.as_deref()),
                     ctx.worktree_path.clone(),
-                    &ctx.prompt,
+                    &with_rules(
+                        &ctx.prompt,
+                        &ctx.worktree_path,
+                        Loads::Antigravity,
+                        Audience::Subagent,
+                    ),
                     self.worker_permission(&ctx),
                 );
                 let mut parser = antigravity::Parser::default();
@@ -594,7 +620,9 @@ impl RealLauncher {
             }
             LaunchPlan::ToolLoop(backend) => {
                 let model = self.raw_model(&ctx, backend)?;
+                let rules = text_for(&ctx.worktree_path, Loads::Nothing, Audience::Subagent);
                 let mut config = HarnessConfig {
+                    system_prompt: (!rules.is_empty()).then_some(rules),
                     read_only: ctx.read_only,
                     ..HarnessConfig::default()
                 };

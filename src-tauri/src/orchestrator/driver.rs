@@ -10,6 +10,8 @@ use crate::harness::cancel::CancelToken;
 use crate::harness::{HarnessMessage, ModelStep, RawModel, ToolDefinition};
 use crate::providers::process::{self, CliCommand, Limits, LineParser};
 use crate::providers::{ProviderEvent, Usage, antigravity, claude_cli, tool_detail_line};
+use crate::rules::deliver::with_rules;
+use crate::rules::{Audience, Loads};
 
 use super::blocked::{clean_reason, finish_refusal, not_finished_error};
 use super::engine::OrchestratorState;
@@ -585,6 +587,7 @@ pub(super) fn finalize_if_open(
 
 fn build_raw_model_prompts(ctx: &OrchestratorContext) -> (String, String) {
     let system = "You are the Central build-job orchestrator. Coordinate work by delegating tasks to the roster workers in isolated git worktrees using the hub tools (`assign_task`, `wait_for_task`, `task_status`, `review_result`, `merge_task`, `report_blocked`, `finish_job`). Never assume work is done without waiting for and reviewing each task. Always call `merge_task` for approved tasks and finish by calling `finish_job`, never while a task is still running (keep calling `wait_for_task`; if a worker looks stuck, call `report_blocked`). If a task fails in a way you cannot get past, call `report_blocked` with the task id and a short reason instead of retrying it again and again.".to_string();
+    let system = with_rules(&system, &ctx.repo_path, Loads::Nothing, Audience::Main);
     let user = build_job_brief(ctx, false);
     (system, user)
 }
@@ -603,7 +606,8 @@ fn build_agy_cli_prompt(ctx: &OrchestratorContext) -> String {
         ctx.repo_path.display()
     );
     out.push_str(&build_job_brief(ctx, false));
-    out
+    // It runs in the job's own folder, so it loads none of the repository's rule files.
+    with_rules(&out, &ctx.repo_path, Loads::Nothing, Audience::Main)
 }
 
 fn build_job_brief(ctx: &OrchestratorContext, mcp_prefixed: bool) -> String {

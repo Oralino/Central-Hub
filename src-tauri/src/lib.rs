@@ -17,6 +17,7 @@ pub mod notify;
 pub mod orchestrator;
 pub mod providers;
 pub mod ram;
+pub mod rules;
 pub mod store;
 pub mod subagents;
 pub mod system;
@@ -43,6 +44,7 @@ pub fn run() {
             let data_dir = app.path().app_data_dir()?;
             usage::quota::load_claude_reading(&data_dir);
             tools::load(&data_dir);
+            rules::init(&data_dir, &roots.home);
             // Take a fresh Claude Code reading at launch so the chat box's usage chip is current
             // without a visit to the Usage page; tell the window when it lands.
             {
@@ -313,6 +315,9 @@ pub fn run() {
             chats::composer::save_chat_attachment,
             chats::composer::delete_chat_attachment,
             chats::runs::cancel_chat_run,
+            rules::get_rules_overview,
+            rules::suggested_rule_files,
+            rules::get_chat_rules,
             subagents::list_subagent_models,
             subagents::get_subagent_log,
             subagents::cancel_subagent,

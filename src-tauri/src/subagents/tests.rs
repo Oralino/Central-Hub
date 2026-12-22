@@ -104,7 +104,8 @@ fn harness_in(dir: tempfile::TempDir) -> Harness {
             .collect()
         }),
         Box::new(move || q.lock().unwrap().clone()),
-        Box::new(move |m, cwd, prompt, write| {
+        Box::new(move |m, cwd, prompt, job| {
+            let write = job == Job::Write;
             assert_eq!(write, !prompt.contains("read only"));
             l.lock()
                 .unwrap()
@@ -132,6 +133,7 @@ fn harness_in(dir: tempfile::TempDir) -> Harness {
                 ),
                 meter: RunMeter::new("p", "m", BillingKind::Plan, false),
                 hold: None,
+                rules: Vec::new(),
             })
         }),
         Box::new(move |name, payload| e.lock().unwrap().push((name.into(), payload))),

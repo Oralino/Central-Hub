@@ -125,6 +125,31 @@ export interface AppSettings {
   defaultRosterId: string | null;
   /** Subagents on any model (T-130): the master switch, limits and per-model access. */
   subagents: SubagentSettings;
+  /** The rules every agent follows, whatever model runs it (T-133). */
+  rules: RulesSettings;
+}
+
+/** Settings > Rules (T-133). */
+export interface RulesSettings {
+  /** Full path of a linked rules file; read for each reply, never edited. */
+  globalFile: string | null;
+  /** Rules typed in Settings, sent after the linked file. */
+  extra: string;
+  /** Send the project's AGENTS.md, CLAUDE.md and GEMINI.md to every agent. */
+  projectFiles: boolean;
+}
+
+export const DEFAULT_RULES: RulesSettings = { globalFile: null, extra: "", projectFiles: true };
+
+/** Longest extra rules; matches MAX_EXTRA_RULES_CHARS in store/model.rs. */
+export const MAX_EXTRA_RULES_CHARS = 40_000;
+
+/** A linked file as Settings > Rules shows it. Mirrors `RulesOverview` in src-tauri/src/rules. */
+export interface RulesOverview {
+  label: string;
+  state: "sent" | "missing" | "unreadable";
+  tokens: number;
+  sections: { title: string; tokens: number; mainOnly: boolean }[];
 }
 
 /** What a chat's main agent may do with a model it starts as a subagent (T-130). */
@@ -317,6 +342,22 @@ export interface KeyStatus {
   provider: string;
   configured: boolean;
   masked: string | null;
+}
+
+export const getRulesOverview = (path: string) => invoke<RulesOverview>("get_rules_overview", { path });
+
+/** Rule files the installed tools already keep in the home folder (full paths). */
+export const suggestedRuleFiles = () => invoke<string[]>("suggested_rule_files");
+
+/** Opens the file dialog for a rules file; null when cancelled. */
+export async function pickRulesFile(): Promise<string | null> {
+  const { open } = await import("@tauri-apps/plugin-dialog");
+  const path = await open({
+    multiple: false,
+    directory: false,
+    filters: [{ name: "Rules files", extensions: ["md", "mdc", "txt"] }],
+  });
+  return typeof path === "string" ? path : null;
 }
 
 export const getSettings = () => invoke<AppSettings>("get_settings");

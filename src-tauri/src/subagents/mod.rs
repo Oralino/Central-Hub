@@ -8,6 +8,7 @@
 //! they can't start subagents. Writers (coder, writer) come in a later change.
 
 pub mod catalog;
+pub mod diff;
 pub mod parent;
 pub mod quota;
 pub mod server;
@@ -26,6 +27,7 @@ use crate::providers::process::{CliCommand, LineParser};
 use crate::providers::{
     HubSubagentInfo, PermissionMode, ProviderEvent, RunningTask, Subagent, now_ms,
 };
+use crate::rules::deliver::{Job, arm_subagent};
 use crate::store::model::{SubagentAccess, SubagentSettings};
 use catalog::SubagentModel;
 
@@ -35,7 +37,10 @@ const MAX_LOG_EVENTS: usize = 3000;
 const MAX_ANSWER_CHARS: usize = 16_000;
 const MAX_TASK_CHARS: usize = 60_000;
 const MAX_TITLE_CHARS: usize = 80;
-const DEFAULT_WAIT_SECS: u64 = 90;
+/// A wait with no timeout lasts as long as one call may, because each "still running" answer
+/// costs the parent a whole turn (T-134). Antigravity's own tool time limit isn't known, so its
+/// chats keep the length they were tested with.
+const ANTIGRAVITY_WAIT_SECS: u64 = 90;
 const MAX_WAIT_SECS: u64 = 300;
 /// Subagents one parent run may start in all, a stop for a looping agent.
 const MAX_SUBS_PER_PARENT: usize = 40;
@@ -93,7 +98,7 @@ type CatalogFn = Box<dyn Fn() -> Vec<SubagentModel> + Send + Sync>;
 type QuotaFn = Box<dyn Fn() -> Vec<crate::usage::model::ProviderQuota> + Send + Sync>;
 /// Starts one subagent: its model, its folder, the full prompt, and whether it may edit.
 type LaunchFn =
-    Box<dyn Fn(&SubagentModel, &Path, &str, bool) -> Result<Launched, String> + Send + Sync>;
+    Box<dyn Fn(&SubagentModel, &Path, &str, Job) -> Result<Launched, String> + Send + Sync>;
 /// Makes a worktree for a writer from the chat's folder: (path, branch, start commit).
 type WorktreeFn =
     Box<dyn Fn(&Path, &str) -> Result<(PathBuf, String, String), WorktreeError> + Send + Sync>;
@@ -115,6 +120,8 @@ pub struct Launched {
     pub meter: crate::usage::RunMeter,
     /// Keeps a Strata model from its idle stop while the subagent runs.
     pub hold: Option<Box<dyn Send>>,
+    /// The rules it was given (T-133), listed in its tab.
+    pub rules: Vec<crate::rules::RuleSource>,
 }
 
 /// The hub's subagents, shared by the server, the chat runs and the commands.
@@ -255,6 +262,10 @@ struct Sub {
     refused: usize,
     /// A coder or writer: may edit files.
     write: bool,
+    /// What it is started for: its tools and prompt (T-134).
+    job: Job,
+    /// The diff in its task, passed on to a subagent that continues it.
+    diff: Option<diff::DiffText>,
     /// The chat's own folder (where a worktree writer's work is merged).
     chat_folder: PathBuf,
     /// For a writer in its own worktree: the worktree's start commit.
@@ -308,7 +319,7 @@ impl Subagents {
                 let chats = a2b.state::<crate::chats::ChatsState>();
                 crate::usage::quota::read_provider_quotas(&chats.roots, &[])
             }),
-            Box::new(move |model, cwd, prompt, write| launch_real(&a3, model, cwd, prompt, write)),
+            Box::new(move |model, cwd, prompt, job| launch_real(&a3, model, cwd, prompt, job)),
             Box::new(move |name, payload| {
                 let _ = app.emit(name, payload);
             }),
@@ -793,6 +804,34 @@ impl Subagents {
                 ));
             }
         }
+        // Read before any worktree is made: a bad base or an empty diff starts nothing.
+        let diff = match &args["diff"] {
+            Value::Object(_) => {
+                let folder = self
+                    .state()
+                    .parents
+                    .get(token)
+                    .map(|p| p.cwd.clone())
+                    .ok_or("This chat's reply has ended.")?;
+                Some(diff::read(&folder, &args["diff"])?)
+            }
+            // A continued review works from the same diff: its handoff holds only the start of it.
+            Value::Null => continue_from
+                .and_then(|prev| self.state().subs.get(prev).and_then(|s| s.diff.clone())),
+            _ => return Err("`diff` must be an object such as {\"base\": \"main\"}.".into()),
+        };
+        let job = match (write, role, &diff) {
+            (true, ..) => Job::Write,
+            (false, "reviewer", Some(_)) => Job::ReviewDiff,
+            _ => Job::Read,
+        };
+        let (shown_task, full_task) = match &diff {
+            Some(d) => (
+                format!("{task}\n\n[Diff added by Central: {}]", d.summary),
+                format!("{task}\n\n{}", d.text),
+            ),
+            None => (task.to_string(), task.to_string()),
+        };
         let id = format!(
             "hub-{}",
             &crate::orchestrator::hub_mcp::generate_hex_token()?[..12]
@@ -980,16 +1019,17 @@ impl Subagents {
                     }
                     .into(),
                     tokens: 0,
-                    brief: task.to_string(),
+                    brief: shown_task,
                     branch,
                     merge: "none".into(),
                     merge_note: continue_from.map(|p| format!("Continuing {p}.")),
                     merge_failed: false,
+                    rules: Vec::new(),
                 })),
             };
             let prompt = match &inherited_handoff {
-                Some(h) => brief_with_handoff(role, task, h),
-                None => brief(role, task),
+                Some(h) => brief_with_handoff(role, &full_task, h),
+                None => brief(role, &full_task),
             };
             st.subs.insert(
                 id.clone(),
@@ -999,9 +1039,11 @@ impl Subagents {
                     parent_run,
                     model: model.clone(),
                     cwd,
-                    original_task: task.to_string(),
+                    original_task: full_task,
                     prompt,
                     gpu,
+                    job,
+                    diff,
                     launched: false,
                     ended: false,
                     events: Vec::new(),
@@ -1100,7 +1142,18 @@ impl Subagents {
         self.owned(token, id)?;
         let secs = args["timeout_seconds"]
             .as_u64()
-            .unwrap_or(DEFAULT_WAIT_SECS)
+            .unwrap_or_else(|| {
+                let agy = self
+                    .state()
+                    .parents
+                    .get(token)
+                    .is_some_and(|p| p.tool == Tool::Antigravity);
+                if agy {
+                    ANTIGRAVITY_WAIT_SECS
+                } else {
+                    MAX_WAIT_SECS
+                }
+            })
             .clamp(1, MAX_WAIT_SECS);
         let deadline = Instant::now() + Duration::from_secs(secs);
         let mut st = self.state();
@@ -1274,12 +1327,12 @@ impl Subagents {
     /// Central builds a compact handoff and transparently resets the subagent's session in the
     /// same worktree (up to `MAX_AUTO_CONTEXT_RESETS` times) so it can finish cleanly.
     fn run(&self, id: &str) {
-        let (model, cwd, prompt, write) = {
+        let (model, cwd, prompt, job) = {
             let st = self.state();
             let Some(s) = st.subs.get(id) else { return };
-            (s.model.clone(), s.cwd.clone(), s.prompt.clone(), s.write)
+            (s.model.clone(), s.cwd.clone(), s.prompt.clone(), s.job)
         };
-        let launched = (self.inner.launch)(&model, &cwd, &prompt, write);
+        let launched = (self.inner.launch)(&model, &cwd, &prompt, job);
         let initial = match launched {
             Ok(l) => l,
             Err(e) => {
@@ -1326,6 +1379,9 @@ impl Subagents {
                     cancel();
                 }
                 s.cancel = Some(cancel);
+                if let Some(h) = s.info.hub.as_mut() {
+                    h.rules = initial.rules.clone();
+                }
             }
         }
         let this = self.clone();
@@ -1401,12 +1457,12 @@ impl Subagents {
                         Some((
                             s.model.clone(),
                             s.cwd.clone(),
-                            s.write,
+                            s.job,
                             s.worktree_start.clone(),
                         ))
                     })
                 };
-                let Some((retry_model, retry_cwd, retry_write, wt_start)) = retry_info else {
+                let Some((retry_model, retry_cwd, retry_job, wt_start)) = retry_info else {
                     break;
                 };
                 let wt_summary = if let Some(start) = wt_start.as_deref() {
@@ -1459,7 +1515,7 @@ impl Subagents {
                     );
                     brief_with_handoff(&role, &task, &handoff)
                 };
-                match (this.inner.launch)(&retry_model, &retry_cwd, &next_prompt, retry_write) {
+                match (this.inner.launch)(&retry_model, &retry_cwd, &next_prompt, retry_job) {
                     Ok(next) => {
                         let (next_events, next_cancel) = next.task.into_parts();
                         {
@@ -2260,7 +2316,7 @@ fn brief(role: &str, task: &str) -> String {
         "You are read only: read files and run read-only commands, but don't edit, create or delete "
             .to_string()
             + "anything. If a command is refused, read the files directly instead. End with a clear, "
-            + "concise final answer"
+            + "short final answer: the findings or facts asked for, not a log of your steps"
     };
     format!(
         "{task}\n\n---\nYou are a {role} subagent working for another AI agent through Central. {rules}: it is handed back to the agent that asked, which sees nothing else you write."
@@ -2396,6 +2452,8 @@ fn subagent_from_json(v: &Value) -> Option<Subagent> {
                     },
                     merge_note: hub["mergeNote"].as_str().map(str::to_string),
                     merge_failed: hub["mergeFailed"].as_bool().unwrap_or(false),
+                    // Logs saved before T-133 have none.
+                    rules: serde_json::from_value(hub["rules"].clone()).unwrap_or_default(),
                 }
             })
         }),
@@ -2454,13 +2512,14 @@ pub fn session_labels() -> HashMap<String, String> {
 
 /// Starts a subagent on the real CLIs through the same builders as a new chat
 /// (`chats::runs::plan_new*`), in `cwd`: read only (Plan mode / read-only sandbox), or for a
-/// writer Accept edits (workspace-write for Codex). Its session is saved like any chat's.
+/// writer Accept edits (workspace-write for Codex), then cut down to its rules and the tools
+/// its job needs (`rules::deliver::arm_subagent`). Its session is saved like any chat's.
 fn launch_real(
     app: &AppHandle,
     model: &SubagentModel,
     cwd: &Path,
     prompt: &str,
-    write: bool,
+    job: Job,
 ) -> Result<Launched, String> {
     use crate::chats::runs;
     use crate::providers::credentials::WindowsCredentialStore;
@@ -2472,7 +2531,7 @@ fn launch_real(
     let folder = cwd
         .to_str()
         .ok_or("This chat's folder has a name the hub can't pass on.")?;
-    let mode = if write {
+    let mode = if job == Job::Write {
         PermissionMode::AcceptEdits
     } else {
         PermissionMode::Plan
@@ -2482,9 +2541,16 @@ fn launch_real(
         .key
         .split_once(':')
         .ok_or("That model key isn't valid.")?;
+    let mut rules = Vec::new();
+    // Trims the chat's command to a subagent's and notes the rules it was given.
+    let mut arm = |tool, cmd: &mut _, parser, local| -> Result<_, String> {
+        let (parser, given) = arm_subagent(tool, job, cmd, parser, local)?;
+        rules = given;
+        Ok(parser)
+    };
     let (task, tool, source) = match kind {
         "claude" => {
-            let (cmd, parser) = runs::plan_new(
+            let (mut cmd, parser) = runs::plan_new(
                 roots,
                 runs::find_claude(&roots.home),
                 &[],
@@ -2495,6 +2561,7 @@ fn launch_real(
                 prompt,
                 mode,
             )?;
+            let parser = arm(Tool::ClaudeCode, &mut cmd, parser, None)?;
             (
                 process::start(cmd, parser, Limits::default()).map_err(failed)?,
                 Tool::ClaudeCode,
@@ -2507,7 +2574,7 @@ fn launch_real(
                 .iter()
                 .find(|f| f.id == rest)
                 .ok_or("That Antigravity model isn't installed any more.")?;
-            let (cmd, parser) = runs::plan_new(
+            let (mut cmd, parser) = runs::plan_new(
                 roots,
                 None,
                 &families,
@@ -2518,6 +2585,7 @@ fn launch_real(
                 prompt,
                 mode,
             )?;
+            let parser = arm(Tool::Antigravity, &mut cmd, parser, None)?;
             (
                 process::start_interactive_plain(cmd, parser, Limits::default()).map_err(failed)?,
                 Tool::Antigravity,
@@ -2525,7 +2593,7 @@ fn launch_real(
             )
         }
         "codex" => {
-            let (cmd, parser) = runs::plan_new_codex(
+            let (mut cmd, parser) = runs::plan_new_codex(
                 roots,
                 &WindowsCredentialStore,
                 &runs::codex_models(&chat_runs, false)?,
@@ -2535,6 +2603,7 @@ fn launch_real(
                 prompt,
                 mode,
             )?;
+            let parser = arm(Tool::Codex, &mut cmd, parser, None)?;
             (
                 process::start_interactive_plain(cmd, parser, Limits::default()).map_err(failed)?,
                 Tool::Codex,
@@ -2543,7 +2612,7 @@ fn launch_real(
         }
         "local" | "api" => {
             let (source, name) = rest.split_once(':').ok_or("That model key isn't valid.")?;
-            let (cmd, parser, backend) = runs::plan_new_local(
+            let (mut cmd, parser, backend) = runs::plan_new_local(
                 roots,
                 runs::find_claude(&roots.home),
                 &runs::current_local_sources(roots, Some(source)),
@@ -2558,7 +2627,7 @@ fn launch_real(
             // The session remembers its local model, so it reopens and continues on it (as a
             // chat started on it would, `chats::runs::launch`).
             let app = app.clone();
-            let mut parser = parser;
+            let mut parser = arm(Tool::ClaudeCode, &mut cmd, parser, Some((source, name)))?;
             let parser: crate::providers::process::LineParser = Box::new(move |line: &str| {
                 let events = parser(line);
                 for e in &events {
@@ -2592,6 +2661,7 @@ fn launch_real(
         task,
         meter: runs::chat_meter(tool, source.as_deref(), model.label.clone()),
         hold,
+        rules,
     })
 }
 

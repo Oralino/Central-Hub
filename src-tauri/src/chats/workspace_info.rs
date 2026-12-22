@@ -466,7 +466,11 @@ fn read_changes(baselines: &WorkspaceBaselines, key: (Tool, String), dir: &Path)
 }
 
 /// The folder of a chat, from the chat itself.
-fn chat_folder(chats: &ChatsState, tool: Tool, id: &str) -> Result<Option<PathBuf>, String> {
+pub(crate) fn chat_folder(
+    chats: &ChatsState,
+    tool: Tool,
+    id: &str,
+) -> Result<Option<PathBuf>, String> {
     if !valid_id(id) {
         return Err("This chat's id isn't valid.".into());
     }

@@ -455,6 +455,9 @@ pub struct AppSettings {
     /// Subagents on other models (T-130): off until the owner turns it on.
     #[serde(default)]
     pub subagents: SubagentSettings,
+    /// The rules every agent follows, whatever model runs it (T-133).
+    #[serde(default)]
+    pub rules: RulesSettings,
     /// Which toasts to show while the window is not focused (T-090).
     #[serde(default)]
     pub notifications: NotificationSettings,
@@ -900,6 +903,7 @@ pub fn validate_roster(preset: &RosterPreset) -> Result<RosterPreset, String> {
 /// Validates application settings.
 pub fn validate_settings(settings: &AppSettings) -> Result<(), String> {
     validate_subagents(&settings.subagents)?;
+    validate_rules(&settings.rules)?;
     if let Some(limit) = settings.cost_limit_usd
         && (!limit.is_finite() || limit <= 0.0)
     {
@@ -1000,6 +1004,60 @@ impl Default for SubagentSettings {
             models: Default::default(),
         }
     }
+}
+
+/// Settings › Rules (T-133), read by `rules::collect`. The default sends each project's own
+/// rule files to every agent and has no global rules.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct RulesSettings {
+    /// A rule file on this PC (full path), read fresh for each reply and never edited.
+    pub global_file: Option<String>,
+    /// Rules typed in Settings, sent after the linked file.
+    pub extra: String,
+    /// Send the project's `AGENTS.md`, `CLAUDE.md` and `GEMINI.md` to every agent.
+    pub project_files: bool,
+}
+
+impl Default for RulesSettings {
+    fn default() -> Self {
+        Self {
+            global_file: None,
+            extra: String::new(),
+            project_files: true,
+        }
+    }
+}
+
+/// Longest "Extra rules" text; longer rules belong in a file.
+pub const MAX_EXTRA_RULES_CHARS: usize = 40_000;
+
+/// Only text files can be linked: their content goes to every model the owner uses. Called by
+/// `validate_rules` and `rules::get_rules_overview`.
+pub fn check_rules_file(file: &str) -> Result<(), String> {
+    let path = std::path::Path::new(file);
+    let is_text = path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+        ["md", "mdc", "txt"]
+            .iter()
+            .any(|x| e.eq_ignore_ascii_case(x))
+    });
+    if path.is_absolute() && is_text {
+        Ok(())
+    } else {
+        Err("Link a rules file that ends in .md, .mdc or .txt.".into())
+    }
+}
+
+fn validate_rules(r: &RulesSettings) -> Result<(), String> {
+    if let Some(file) = &r.global_file {
+        check_rules_file(file)?;
+    }
+    if r.extra.chars().count() > MAX_EXTRA_RULES_CHARS {
+        return Err(format!(
+            "Extra rules can be up to {MAX_EXTRA_RULES_CHARS} characters. Put longer rules in a file and link it."
+        ));
+    }
+    Ok(())
 }
 
 /// Highest "running at once" the owner may pick (owner, 2026-12-20: default 3, a cap is fine).
