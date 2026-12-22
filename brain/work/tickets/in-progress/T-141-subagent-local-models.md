@@ -28,7 +28,15 @@ Dev app over the debug port:
 - Central started Ollama; it ended with the dev app. That run failed on a 4096 context; the fix (`OLLAMA_CONTEXT_LENGTH=32768`) was checked against `ollama serve` directly (`/api/ps` showed 32768), not by a second subagent run (the Gemini parent never called the tool).
 - After the review fixes, the Load card opened again and "Don't load" failed the subagent.
 
-Not tested: a real Strata load (card or saved settings; the PC had too little free memory), the Save and drop-down flow of the saved settings, an Ollama subagent finishing with an answer, the two follow-up guards (Ollama mid-update, failed model-list read), light theme, a narrow window.
+Second round, same day:
+- Saved settings: Edit and Save wrote 32K; the drop-down switched between asking and loading; editing kept "Ask me every time".
+- Light theme, and a 760x640 window with the groups collapsed, looked right; the Strata row did not overflow.
+- An Ollama subagent (`llama3.1:8b`, server started by Central, 32768 context) finished and its answer reached the parent.
+- Real Strata load with saved settings: no card, ready in 2 min 38 s, the subagent answered "OK". Real load from the card, with "Remember" ticked: saved, loaded, answered "OK". Parents were Gemini Hydrogen chats.
+- Model-list read made to fail (temporary edit, reverted): the ask was declined, no subagent left waiting.
+- Ollama mid-update: a temporary unit test held the update gate and `ensure_running` refused (not committed).
+
+Not tested: the Strata row itself in a narrow window while expanded in a screenshot, a failing Strata load reopening the card with its reason.
 
 Checks: format, typecheck, lint, `cargo fmt --check`, clippy clean; `cargo test` 1080 passed; frontend build passed.
 
