@@ -19,7 +19,18 @@ import {
   type ToolInstallEvent,
   type ToolSetupStatus,
   type WorktreeFolder,
+  ToolUpdate,
+  ToolUpdateEvent,
 } from "./api";
+
+const mockUpdate = (u: Partial<ToolUpdate>, installed: string | null = null): ToolUpdate => ({
+  state: "unknown",
+  installed,
+  latest: null,
+  message: null,
+  checkedAt: null,
+  ...u,
+});
 
 let mockTools: ToolSetupStatus[] = [
   {
@@ -34,6 +45,7 @@ let mockTools: ToolSetupStatus[] = [
       display: 'powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "irm https://claude.ai/install.ps1 | iex"',
     },
     installing: false,
+    update: mockUpdate({ state: "upToDate", latest: "2.1.3", checkedAt: Date.now() - 300_000 }, "2.1.3"),
   },
   {
     id: "codex",
@@ -44,6 +56,7 @@ let mockTools: ToolSetupStatus[] = [
     version: null,
     install: { kind: "command", display: "npm install -g @openai/codex" },
     installing: false,
+    update: mockUpdate({}),
   },
   {
     id: "antigravity",
@@ -54,6 +67,7 @@ let mockTools: ToolSetupStatus[] = [
     version: null,
     install: { kind: "url", url: "https://antigravity.google/download" },
     installing: false,
+    update: mockUpdate({}),
   },
   {
     id: "ollama",
@@ -64,6 +78,7 @@ let mockTools: ToolSetupStatus[] = [
     version: "0.5.7",
     install: { kind: "url", url: "https://ollama.com/download" },
     installing: false,
+    update: mockUpdate({ state: "available", latest: "0.6.0" }, "0.5.7"),
   },
   {
     id: "strata",
@@ -74,6 +89,7 @@ let mockTools: ToolSetupStatus[] = [
     version: null,
     install: null,
     installing: false,
+    update: null,
   },
 ];
 const mockInstallTimers = new Map<ToolId, number[]>();
@@ -143,6 +159,7 @@ let mockSettings: AppSettings = {
   quotaWarnPct: 5,
   closeToTray: true,
   autoCheckUpdates: true,
+  autoUpdateTools: true,
   approvalTimeoutMinutes: 10,
   text: { ...DEFAULT_TEXT },
   promptSuggestions: true,
@@ -316,6 +333,7 @@ export async function saveSettings(settings: AppSettings): Promise<AppSettings> 
     quotaWarnPct: settings.quotaWarnPct,
     closeToTray: settings.closeToTray,
     autoCheckUpdates: settings.autoCheckUpdates,
+    autoUpdateTools: settings.autoUpdateTools,
     approvalTimeoutMinutes: settings.approvalTimeoutMinutes,
     text: { ...settings.text },
     promptSuggestions: settings.promptSuggestions,
@@ -501,6 +519,28 @@ export async function toolInstallCancel(id: ToolId): Promise<void> {
   mockInstallTimers.delete(id);
   mockTools = mockTools.map((item) => (item.id === id ? { ...item, installing: false } : item));
   emitToolInstall({ id, done: true, ok: false, error: "Installation cancelled." });
+}
+
+function setMockUpdate(id: ToolId, change: Partial<ToolUpdate>) {
+  mockTools = mockTools.map((t) => (t.id === id && t.update ? { ...t, update: { ...t.update, ...change } } : t));
+  const update = mockTools.find((t) => t.id === id)?.update;
+  if (update) window.dispatchEvent(new CustomEvent<ToolUpdateEvent>("tool-update", { detail: { id, update } }));
+}
+
+export async function toolCheckUpdates(): Promise<void> {
+  for (const t of mockTools.filter((t) => t.installed && t.update)) {
+    const before = t.update!.state;
+    setMockUpdate(t.id, { state: "checking" });
+    window.setTimeout(() => setMockUpdate(t.id, { state: before, checkedAt: Date.now() }), 700);
+  }
+}
+
+export async function toolUpdateNow(id: ToolId): Promise<void> {
+  setMockUpdate(id, { state: "updating" });
+  window.setTimeout(() => {
+    const latest = mockTools.find((t) => t.id === id)?.update?.latest ?? null;
+    setMockUpdate(id, { state: "upToDate", installed: latest, checkedAt: Date.now() });
+  }, 1500);
 }
 
 export async function setProviderKey(provider: string, key: string): Promise<KeyStatus> {

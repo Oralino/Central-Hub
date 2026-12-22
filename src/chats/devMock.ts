@@ -680,8 +680,8 @@ function targetLabel(target: SwitchTarget): string {
   }
   const labels: Record<string, string> = {
     fable: "Fable 5.2",
-    opus: "Opus 5.5",
-    sonnet: "Sonnet 5.5",
+    opus: "Opus 5.6",
+    sonnet: "Sonnet 5.6",
     haiku: "Haiku 5.5",
     "gemini-4-neon": "Gemini 4 Neon",
     "gemini-4-carbon": "Gemini 4 Carbon",
@@ -897,8 +897,9 @@ export const listModels = (): Promise<ModelCatalog> =>
     {
       claude: [
         { id: "fable", label: "Fable 5.2", efforts: ["low", "medium", "high", "xhigh", "max"] },
-        { id: "opus", label: "Opus 5.5", efforts: ["low", "medium", "high", "xhigh", "max"] },
-        { id: "sonnet", label: "Sonnet 5.5", efforts: ["low", "medium", "high", "xhigh", "max"] },
+        { id: "opus", label: "Opus 5.6", efforts: ["low", "medium", "high", "xhigh", "max"] },
+        { id: "claude-opus-5-5", label: "Opus 5.5", efforts: ["low", "medium", "high", "xhigh", "max"] },
+        { id: "sonnet", label: "Sonnet 5.6", efforts: ["low", "medium", "high", "xhigh", "max"] },
         { id: "haiku", label: "Haiku 5.5", efforts: ["low", "medium", "high", "xhigh", "max"] },
         { id: "opusplan", label: "Opus Plan", efforts: ["low", "medium", "high", "xhigh", "max"] },
       ],

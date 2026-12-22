@@ -5,6 +5,7 @@
 pub mod anthropic_api;
 pub mod antigravity;
 pub mod antigravity_acp;
+pub mod api_models;
 pub mod chat_guide;
 pub mod claude_backend;
 pub mod claude_cli;
@@ -1045,6 +1046,21 @@ pub(crate) mod http {
         })
     }
 
+    /// Counts a request that can load or run a model on this PC's Ollama as a use of it, so an
+    /// update never cuts it off (T-132). Probes (`GET`) don't count.
+    fn ollama_use(
+        method: &str,
+        url: &ParsedUrl<'_>,
+    ) -> Result<Option<crate::tools::gate::Use>, String> {
+        let local = url.port == 11434 && matches!(url.host, "127.0.0.1" | "localhost");
+        if !local || method == "GET" {
+            return Ok(None);
+        }
+        crate::tools::gate::enter_ollama()
+            .map(Some)
+            .map_err(|e| format!("{e}."))
+    }
+
     pub fn get_json(
         url: &str,
         headers: &[(&str, &str)],
@@ -1071,6 +1087,7 @@ pub(crate) mod http {
     ) -> Result<(u16, Vec<u8>), String> {
         let parsed = parse_url(url)?;
         check_headers(headers)?;
+        let _tool = ollama_use(method, &parsed)?;
         if parsed.https {
             return win::request(method, &parsed, headers, req_body, timeout);
         }
@@ -1090,6 +1107,7 @@ pub(crate) mod http {
     ) -> Result<StreamOutcome, String> {
         let parsed = parse_url(url)?;
         check_headers(headers)?;
+        let _tool = ollama_use(method, &parsed)?;
         if parsed.https {
             return win::stream(
                 method,

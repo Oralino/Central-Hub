@@ -9,6 +9,7 @@ pub mod archives;
 pub mod backends;
 pub mod branches;
 pub mod claude;
+pub mod claude_models;
 pub mod codex;
 pub mod composer;
 pub mod handoff;
@@ -704,7 +705,7 @@ impl ChatsState {
                 transcript.source = Some(b.source);
                 transcript.engine = Some(runs::Engine::ClaudeCode);
             } else if let Some(m) = raw_model {
-                let (alias, label) = runs::normalize_claude_model(&m);
+                let (alias, label) = claude_models::normalize(&m);
                 transcript.model = Some(alias);
                 transcript.model_label = Some(label);
             }
@@ -755,7 +756,9 @@ impl ChatsState {
         summary: Option<&ChatSummary>,
         thread: &threads::Thread,
     ) -> Result<Transcript, String> {
-        let mut cache: HashMap<(Tool, String), Option<Vec<Message>>> = HashMap::new();
+        // Each chat's messages and the model its file last names.
+        type Loaded = Option<(Vec<Message>, Option<String>)>;
+        let mut cache: HashMap<(Tool, String), Loaded> = HashMap::new();
         let mut messages = Vec::new();
         let mut history_available = false;
 
@@ -791,13 +794,10 @@ impl ChatsState {
 
             let key = (seg.tool, seg.chat_id.clone());
             if !cache.contains_key(&key) {
-                let loaded = self
-                    .read_raw_messages(seg.tool, &seg.chat_id)
-                    .ok()
-                    .map(|(m, _)| m);
+                let loaded = self.read_raw_messages(seg.tool, &seg.chat_id).ok();
                 cache.insert(key.clone(), loaded);
             }
-            let Some(raw) = cache[&key].as_ref() else {
+            let Some((raw, _)) = cache[&key].as_ref() else {
                 continue;
             };
             history_available = true;
@@ -827,6 +827,15 @@ impl ChatsState {
         }
 
         let active = thread.segments.last().expect("multi-segment thread");
+        // An alias such as `opus` moves to newer models, so once the chat's file shows which one
+        // ran, that names the chat, not the name saved when it was picked (T-131).
+        let ran = (active.tool == Tool::ClaudeCode && active.source.is_none())
+            .then(|| cache.get(&(active.tool, active.chat_id.clone())))
+            .flatten()
+            .and_then(|loaded| loaded.as_ref()?.1.as_deref())
+            .map(claude_models::normalize)
+            .filter(|(id, _)| *id == active.model)
+            .map(|(_, label)| label);
         Ok(Transcript {
             tool: active.tool,
             id: active.chat_id.clone(),
@@ -840,7 +849,7 @@ impl ChatsState {
             can_continue: can_continue(&self.roots, active.tool, &active.chat_id)
                 || summary.is_none(),
             model: (!active.model.is_empty()).then(|| active.model.clone()),
-            model_label: Some(active.model_label.clone()),
+            model_label: Some(ran.unwrap_or_else(|| active.model_label.clone())),
             source: active.source.clone(),
             engine: active.engine,
             effort: active.effort,

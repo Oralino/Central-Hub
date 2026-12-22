@@ -830,6 +830,7 @@ fn auto_check_updates_defaults_true_and_roundtrips() {
     // Legacy settings.json files without autoCheckUpdates default to enabled.
     let loaded: AppSettings = serde_json::from_str(r#"{ "theme": "dark" }"#).unwrap();
     assert!(loaded.auto_check_updates.0);
+    assert!(def.auto_update_tools.0 && loaded.auto_update_tools.0);
 
     // Explicit false persists and round-trips through JSON.
     let off = AppSettings {

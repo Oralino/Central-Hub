@@ -1277,6 +1277,9 @@ pub fn apply(
 /// Runs a tool's CLI without a window, stdin closed, with a timeout that kills its whole
 /// process tree. Only the last line of its error output is shown (never the full output).
 fn run_cli(program: &Path, args: &[String], cwd: &Path) -> Result<(), String> {
+    // Counted as a use of the tool, so it is never updated in the middle of this (T-132).
+    let _tool = crate::tools::gate::enter(program, &[])
+        .map_err(|e| format!("Couldn't start {}: {e}.", program.display()))?;
     let mut cmd = Command::new(program);
     // Keeps agy's background updater, and the console window it flashes, from starting (T-123).
     crate::providers::process::add_tool_env(&mut cmd, program);

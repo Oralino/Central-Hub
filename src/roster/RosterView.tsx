@@ -13,7 +13,8 @@ import {
   type RosterPreset,
 } from "./api";
 import { api } from "./client";
-import { AgentModal } from "./AgentModal";
+import { AgentModal, type LiveModels } from "./AgentModal";
+import { loadCatalog } from "../components/NewChatControls";
 import { SavePresetDialog } from "./SavePresetDialog";
 import { api as settingsApi } from "../settings/client";
 import { Badge, Button, Callout, Menu, MenuItem, MenuSeparator, ProviderChip, Switch, useToast } from "../ui";
@@ -32,6 +33,10 @@ export function RosterView() {
 
   const [agentModalOpen, setAgentModalOpen] = useState(false);
   const [editingAgent, setEditingAgent] = useState<AgentSpec | null>(null);
+  // Each provider's own model list (T-131). The dialog gets the copy from when it opened, so a
+  // list that arrives late can't reset a half-filled form.
+  const [liveModels, setLiveModels] = useState<LiveModels>({});
+  const [modalModels, setModalModels] = useState<LiveModels>({});
   const [saveDialogOpen, setSaveDialogOpen] = useState(false);
 
   const toast = useToast();
@@ -84,6 +89,28 @@ export function RosterView() {
   useEffect(() => {
     void loadData();
   }, [loadData]);
+
+  useEffect(() => {
+    let alive = true;
+    loadCatalog()
+      .then((c) => {
+        const ids = (list: { id: string }[] = []) => list.map((m) => m.id);
+        const source = (id: string) => ids(c.local.find((s) => s.id === id)?.models);
+        if (alive)
+          setLiveModels({
+            claudeCode: ids(c.claude),
+            antigravity: ids(c.antigravity),
+            codex: ids(c.codex),
+            anthropicApi: source("anthropic"),
+            openAi: source("openai"),
+          });
+      })
+      // The dialog then offers the built-in lists.
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   const providerStatusMap = useMemo(() => {
     const map: Partial<Record<ProviderKind, ProviderStatus>> = {};
@@ -138,6 +165,7 @@ export function RosterView() {
 
   function openAddAgent() {
     setEditingAgent(null);
+    setModalModels(liveModels);
     setAgentModalOpen(true);
   }
 
@@ -162,6 +190,7 @@ export function RosterView() {
 
     if (action === "edit") {
       setEditingAgent(agent);
+      setModalModels(liveModels);
       setAgentModalOpen(true);
       return;
     }
@@ -469,6 +498,7 @@ export function RosterView() {
         agent={editingAgent}
         existingIds={workingAgents.map((a) => a.id)}
         providerStatusMap={providerStatusMap}
+        liveModels={modalModels}
         onClose={() => {
           setAgentModalOpen(false);
           setEditingAgent(null);
