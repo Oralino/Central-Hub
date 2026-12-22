@@ -28,7 +28,7 @@ Known limits: prices (`usage/pricing.rs`) are still typed in, as no API lists th
 ## Changes
 - New: `src-tauri/src/chats/claude_models.rs`, `src-tauri/src/providers/api_models.rs`, `src/chats/modelMatch.ts`, `tests/chats/modelMatch.test.ts`.
 - `chats/runs.rs`, `chats/mod.rs`, `chats/handoff.rs`, `providers/process.rs` (`collect`), `usage/pricing.rs` (5.6 rows), `lib.rs` (read at launch); `NewChatControls.tsx`, `ModelControl.tsx`, `modelControlProps.ts`, `ChatView.tsx`, `RosterView.tsx`, `AgentModal.tsx`, `StartJobDialog.tsx`.
-- Branch `feat/T-131-live-model-lists`. Commits: TBD.
+- PR #128, branch `feat/T-132-tool-auto-update`. Commit: 20baf99 fix: read model lists from each CLI and API so new models show up.
 - PR #127 (T-130) uses the removed `CLAUDE_MODELS` in `subagents/catalog.rs` and `agy_models` with two arguments: whichever merges second needs that adapted.
 
 ## Verification

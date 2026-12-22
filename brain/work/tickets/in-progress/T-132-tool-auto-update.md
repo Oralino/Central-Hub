@@ -25,7 +25,7 @@ Known limits: a Codex or Claude Code started in Central's terminal isn't counted
 ## Changes
 - New: `src-tauri/src/tools/gate.rs`, `src-tauri/src/tools/updates.rs`, `src/settings/toolUpdate.ts`, `tests/settings/toolUpdate.test.ts`.
 - `tools/mod.rs`, `providers/process.rs` (a job holds its tool's use), `providers/mod.rs`, `providers/ollama_relay.rs`, `providers/openai.rs`, `extensions/writer.rs`, `chats/runs.rs`, `chats/claude_models.rs`, `store/model.rs`, `lib.rs`; `ToolsSection.tsx`, `SettingsView.tsx`, `api.ts`, `devMock.ts`.
-- Branch `feat/T-132-tool-auto-update`, on top of T-131. Commits: TBD.
+- PR #128 (with T-131), branch `feat/T-132-tool-auto-update`. Commit: eae1e98 feat: update the CLI tools automatically while nothing uses them.
 
 ## Verification
 - **Dev app (debug port), on the owner's real tools:**
