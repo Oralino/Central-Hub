@@ -33,7 +33,7 @@ The same day: it must also hold with Codex or Antigravity as the chat's lead.
 - Central's text says to start the nearest role when rules name an agent, and to prefer another provider for reviews.
 - This repository's `CLAUDE.md` now runs one reviewer through Central for both the review and the QA searches (owner, same day); the lead runs the check commands. Measured on this change: a separate QA subagent cost 18,500 new tokens, the same searches as a follow-up 6,400.
 - **Rejected:** removing the agent tools (loses the helpers); Claude Code's `--tools "default,Agent(Explore,web-fetch)"` (turns the whole tool off); deny rules or text alone; Codex's `--dangerously-bypass-hook-trust` (would run a project's hooks too); hook files in the owner's `~/.gemini` or the project.
-- **To do after the owner's OK:** a row in Settings › Subagents, mockup [T-139-own-agents-row.png](../../../design/mockups/T-139-own-agents-row.png).
+- A fixed row in Settings › Subagents, "Each tool's own agents", says so (approved by the owner from the mockup [T-139-own-agents-row.png](../../../design/mockups/T-139-own-agents-row.png)).
 
 ## Probes (2026-12-22, Haiku, empty folder)
 | Way | `code-reviewer`, `general-purpose` | `Explore` | `web-fetch` |
@@ -48,11 +48,12 @@ The same day: it must also hold with Codex or Antigravity as the chat's lead.
 Codex 0.179.0 and Antigravity 1.6.2, same day: without a hook both start their own `code-reviewer` or `worker`. With it those were refused and `explorer` and `research` answered. Codex runs a hook in PowerShell (a quoted path needs `&`), Antigravity in cmd.exe; a windowed program in a path with a space works in both. A Codex hook of the owner's keeps its trust beside ours.
 
 ## Changes
-`src-tauri/src/subagents/own_agents.rs` (new), `subagents/parent.rs`, `subagents/server.rs`, `subagents/mod.rs`, `subagents/tests.rs`, `orchestrator/hub_mcp.rs` (paths under `/hooks/`), `rules/deliver.rs` (`edit_settings` shared), `lib.rs`, `CLAUDE.md`. Branch `feat/T-139-agents-follow-settings`; commits: `git log --grep=T-139`.
+`src-tauri/src/subagents/own_agents.rs` (new), `subagents/parent.rs`, `subagents/server.rs`, `subagents/mod.rs`, `subagents/tests.rs`, `orchestrator/hub_mcp.rs` (paths under `/hooks/`), `rules/deliver.rs` (`edit_settings` shared), `lib.rs`, `src/settings/SubagentsSettings.tsx`, `CLAUDE.md`. Evidence: `T-139-settings-row.png`. Branch `feat/T-139-agents-follow-settings`; commits: `git log --grep=T-139`.
 
 ## Verification
 - **Dev app**, a scratch project whose rules ask for `code-reviewer` after a change: a Claude Code lead was refused its own and ran the review on GPT-6-Luna, a Codex lead on Gemini Neon, an Antigravity lead on Sonnet, all through Central. `Explore` (also in Plan mode), `web-fetch`, `explorer` and `research` still answered; `general-purpose`, `worker` and `self` were refused, in follow-up messages of Codex and Antigravity chats too.
 - After the review: Antigravity's `define_subagent`, `swarm` and `run_workflow` refused, and `research` kept on the chat's model when another was asked for; the same for Codex's `explorer`; GPT-6-Luna's copies refused and its review run on Gemini Neon.
+- Settings row checked in the app, dark and light. The reviewer found the text "every subagent follows the models above" too broad; kept, as the other subagents go through Central, which enforces the models.
 - **Checks:** `cargo test` 1076 passed, 14 ignored; clippy, fmt, `npm test`, lint, format and build pass.
 - **Review** through Central: Gemini Neon, 8 findings. Fixed: `run_workflow` and a picked model got past the check, non-ASCII output through PowerShell, the hook file was not written whole, `Task` as a tool name, two weak tests. Kept: Codex found only as `codex.cmd` loses `explorer` (safe side).
 - **Second review** by GPT-6-Luna: one finding, kept as a known limit: turning Subagents off while Codex or Antigravity replies keeps the limit until that reply ends.
