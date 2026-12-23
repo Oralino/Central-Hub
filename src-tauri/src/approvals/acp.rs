@@ -86,6 +86,7 @@ fn input(args: &Value, title: &str) -> Value {
         ("cwd", &["Cwd", "WorkingDirectory"]),
         ("file_path", &["Path", "TargetFile", "AbsolutePath"]),
         ("content", &["Content"]),
+        ("description", &["toolSummary"]),
     ] {
         if let Some(value) = theirs.iter().find_map(|k| args[*k].as_str()) {
             out.insert(ours.into(), json!(value));
