@@ -1,6 +1,6 @@
 // How chats use the team (T-144), on the Roster page: the switch, the limits for every team, and
 // what happens when a chat's budget runs out. Saves through `onChange`; the core enforces all of it.
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type { SubagentSettings } from "../settings/api";
 import { SectionHeader, Toggle, inputClass } from "../ui";
 
@@ -48,6 +48,7 @@ export function ChatLimitsCard({ value, onChange }: { value: SubagentSettings; o
             min={1}
             max={8}
             step={1}
+            unit="members"
             onCommit={(maxRunning) => onChange({ maxRunning })}
           />
         </Row>
@@ -61,6 +62,7 @@ export function ChatLimitsCard({ value, onChange }: { value: SubagentSettings; o
             min={10_000}
             max={5_000_000}
             step={10_000}
+            unit="tokens"
             onCommit={(budgetTokens) => onChange({ budgetTokens })}
           />
         </Row>
@@ -95,13 +97,17 @@ export function ChatLimitsCard({ value, onChange }: { value: SubagentSettings; o
   );
 }
 
-/** A whole number kept as typed until Enter or leaving the field, then clamped and saved. */
+/**
+ * A whole number kept as typed until Enter or leaving the field, then clamped and saved. Leaving the
+ * page counts too: a shortcut such as Ctrl+N takes the field away without a blur.
+ */
 function NumberField({
   label,
   value,
   min,
   max,
   step,
+  unit,
   onCommit,
 }: {
   label: string;
@@ -109,8 +115,11 @@ function NumberField({
   min: number;
   max: number;
   step: number;
+  /** Shown after the number. */
+  unit: string;
   onCommit: (n: number) => void;
 }) {
+  const unitId = useId();
   const [draft, setDraft] = useState(String(value));
   useEffect(() => setDraft(String(value)), [value]);
   const commit = () => {
@@ -120,20 +129,30 @@ function NumberField({
     setDraft(String(next));
     if (next !== value) onCommit(next);
   };
+  // The unmount below needs the newest draft, not the one from the first render.
+  const latest = useRef(commit);
+  latest.current = commit;
+  useEffect(() => () => latest.current(), []);
   return (
-    <div className="w-32 shrink-0">
-      <input
-        type="number"
-        aria-label={label}
-        min={min}
-        max={max}
-        step={step}
-        value={draft}
-        onChange={(e) => setDraft(e.target.value)}
-        onBlur={commit}
-        onKeyDown={(e) => e.key === "Enter" && commit()}
-        className={`${inputClass()} tabular-nums`}
-      />
+    <div className="flex shrink-0 items-center gap-2">
+      <div className="w-32">
+        <input
+          type="number"
+          aria-label={label}
+          aria-describedby={unitId}
+          min={min}
+          max={max}
+          step={step}
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onBlur={commit}
+          onKeyDown={(e) => e.key === "Enter" && commit()}
+          className={`${inputClass()} tabular-nums`}
+        />
+      </div>
+      <span id={unitId} className="w-14 text-[12px] text-text-muted">
+        {unit}
+      </span>
     </div>
   );
 }

@@ -44,7 +44,7 @@ import { useTeamStatus } from "./useTeamStatus";
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-/** Columns a narrow window folds into a line under the member's name. */
+/** Columns a narrow page (window less sidebar) folds into a line under the member's name. */
 const WIDE_COLUMNS = ["Effort", "Can", "Count"];
 
 type Naming = { kind: "rename" | "duplicate"; initial: string };
@@ -311,7 +311,7 @@ export function RosterView() {
       </header>
 
       <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
-        <div className="mx-auto flex max-w-6xl flex-col gap-4">
+        <div className="@container mx-auto flex max-w-6xl flex-col gap-4">
           {error && <Callout tone="danger">{error}</Callout>}
           {legacy.length > 0 && (
             <Callout tone="info">
@@ -333,14 +333,15 @@ export function RosterView() {
           )}
           {chats && <UseInChatsCard value={chats} onChange={changeChats} />}
 
-          <div className="overflow-x-auto rounded-lg border border-line bg-surface-card">
+          {/* relative: hidden labels inside must scroll with the table, not widen the page. */}
+          <div className="relative overflow-x-auto rounded-lg border border-line bg-surface-card">
             <table className="w-full border-collapse text-left text-[13px]">
               <thead>
                 <tr className="border-b border-line text-[11px] text-text-muted">
                   {["Member", "Model", ...WIDE_COLUMNS, "Status", "Use in chats"].map((h) => (
                     <th
                       key={h}
-                      className={`px-3 py-2 font-medium whitespace-nowrap xl:px-4 ${WIDE_COLUMNS.includes(h) ? "max-xl:hidden" : ""}`}
+                      className={`px-3 py-2 font-medium whitespace-nowrap @min-[900px]:px-4 ${WIDE_COLUMNS.includes(h) ? "@max-[900px]:hidden" : h === "Model" ? "@max-[640px]:hidden" : ""}`}
                     >
                       {h}
                     </th>
@@ -474,24 +475,27 @@ function MemberRow({
   const why = !chatsOn ? 'Turn on "Use the team in chats" first' : broken ? "Fix its model first" : undefined;
   return (
     <tr className="transition-colors hover:bg-surface-raised">
-      <td className="px-3 py-2.5 xl:px-4">
-        <span className="flex items-center gap-2">
-          <span className="max-w-44 truncate text-text xl:max-w-56" title={agent.role}>
+      <td className="px-3 py-2.5 @min-[900px]:px-4">
+        <span className="flex items-center gap-2 @max-[640px]:flex-wrap @max-[640px]:gap-y-1">
+          <span className="max-w-44 truncate text-text @min-[900px]:max-w-56" title={agent.role}>
             {agent.role}
           </span>
           <Badge>{kindLabel(agent)}</Badge>
         </span>
-        <span className="block text-[11px] text-text-muted xl:hidden">
+        <span className="mt-1 hidden max-w-44 @max-[640px]:block">
+          <ModelName agent={agent} />
+        </span>
+        <span className="block text-[11px] text-text-muted @min-[900px]:hidden">
           {[effort, canDo(agent), agent.count > 1 && `×${agent.count}`].filter(Boolean).join(" · ")}
         </span>
       </td>
-      <td className="max-w-44 px-3 py-2.5 xl:max-w-64 xl:px-4">
+      <td className="max-w-44 px-3 py-2.5 @max-[640px]:hidden @min-[900px]:max-w-64 @min-[900px]:px-4">
         <ModelName agent={agent} />
       </td>
-      <td className="px-4 py-2.5 text-text-secondary max-xl:hidden">{effort}</td>
-      <td className="px-4 py-2.5 whitespace-nowrap text-text-secondary max-xl:hidden">{canDo(agent)}</td>
-      <td className="px-4 py-2.5 text-text-secondary tabular-nums max-xl:hidden">{agent.count}</td>
-      <td className="px-3 py-2.5 xl:px-4">
+      <td className="px-4 py-2.5 text-text-secondary @max-[900px]:hidden">{effort}</td>
+      <td className="px-4 py-2.5 whitespace-nowrap text-text-secondary @max-[900px]:hidden">{canDo(agent)}</td>
+      <td className="px-4 py-2.5 text-text-secondary tabular-nums @max-[900px]:hidden">{agent.count}</td>
+      <td className="px-3 py-2.5 @min-[900px]:px-4">
         <span
           className={`flex items-center gap-1.5 whitespace-nowrap ${
             state.tone === "warn" ? "text-warning" : state.tone === "ok" ? "text-text" : "text-text-muted"
@@ -506,7 +510,7 @@ function MemberRow({
         </span>
         {state.detail && <span className="block text-[11px] text-text-muted">{state.detail}</span>}
       </td>
-      <td className="px-3 py-2.5 xl:px-4">
+      <td className="px-3 py-2.5 @min-[900px]:px-4">
         <Toggle
           checked={inChats(agent) && !broken}
           disabled={!chatsOn || broken}
@@ -515,7 +519,7 @@ function MemberRow({
           onChange={onUseInChats}
         />
       </td>
-      <td className="py-2.5 pr-2 xl:pr-4">
+      <td className="py-2.5 pr-2 @min-[900px]:pr-4">
         <span className="flex items-center justify-end gap-1">
           <Button
             size="sm"
