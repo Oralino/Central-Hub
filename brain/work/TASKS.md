@@ -3,6 +3,7 @@
 Index of open and in-progress tickets. Closed ones: [DONE.md](DONE.md). Template: [tickets/_TEMPLATE.md](tickets/_TEMPLATE.md).
 
 ## In progress
+- [T-147 The Roster doesn't list Strata's models](tickets/in-progress/T-147-roster-strata-models.md): the member dialog offered only a placeholder
 - [T-144 One team for chats and build jobs](tickets/in-progress/T-144-roster-in-chats.md): the Roster decides who a chat can hand work to and replaces Settings › Subagents; a used-up budget ends in a handoff and the owner's choice
 - [T-145 Fold Home's Activity sections](tickets/in-progress/T-145-fold-home-sections.md): Plans, Live job and the team open and close from their titles; same PR as T-143
 - [T-143 Each plan's usage on Home](tickets/in-progress/T-143-home-plan-usage.md): the Plans section from PR 116 replaces the quota rings; the rest of PRs 115 and 116 is left out

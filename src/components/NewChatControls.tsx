@@ -70,9 +70,9 @@ export function loadCatalog() {
   return catalogCache;
 }
 
-/** Strata's installed model ids, read once per session and again on each menu open (T-041). */
+/** Strata's installed model ids, read once per session and again on each menu open (T-041). Also used by the Roster. */
 let strataCache: Promise<string[]> | null = null;
-function loadStrataInstalled(fresh = false) {
+export function loadStrataInstalled(fresh = false) {
   if (fresh || !strataCache) {
     strataCache = strataApi
       .strataModels()
