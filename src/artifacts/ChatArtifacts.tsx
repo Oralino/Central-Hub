@@ -96,6 +96,8 @@ export function useAgentEdits(
   // A tool step arrives when the agent asks for the edit, before the file is written, so
   // open artifacts reload once the next step arrives or the reply ends.
   const pendingEdit = useRef(false);
+  // The files of that edit: listed once it lands, never when it is denied (T-140).
+  const pendingFiles = useRef<string[]>([]);
   // Kept here, and saved per chat, because the tool steps behind them are gone once the history
   // reloads or the owner switches chats.
   const [files, setFiles] = useState<string[]>(() => loadEdits(stateKey));
@@ -119,15 +121,21 @@ export function useAgentEdits(
     const edited: string[] = [];
     let landed = false;
     for (const it of fresh) {
+      if (it.kind === "refused") {
+        pendingEdit.current = false;
+        pendingFiles.current = [];
+        continue;
+      }
       if (pendingEdit.current) {
         pendingEdit.current = false;
         landed = true;
+        edited.push(...pendingFiles.current.splice(0));
       }
       if (it.kind !== "tool") continue;
       if (isEditTool(it.tool)) {
         pendingEdit.current = true;
         const rel = !it.detail.endsWith("…") ? toRelative(folder, it.detail) : null;
-        if (rel) edited.push(rel);
+        if (rel) pendingFiles.current.push(rel);
       } else if (isShellTool(it.tool) && it.detail && !it.detail.endsWith("…") && !it.detail.includes("\n")) {
         // A multi-line script isn't a command to list or to look for a dev server in (T-116).
         pushAgentCommand(folder, it.detail);
@@ -135,8 +143,12 @@ export function useAgentEdits(
       }
     }
     if (landed) notifyFilesChanged(folder, null, "agent");
-    if (edited.length) setFiles((f) => [...f, ...edited.filter((p, i) => !f.includes(p) && edited.indexOf(p) === i)]);
+    addFiles(edited);
   }, [items, folder]);
+
+  const addFiles = (paths: string[]) => {
+    if (paths.length) setFiles((f) => [...f, ...paths.filter((p, i) => !f.includes(p) && paths.indexOf(p) === i)]);
+  };
 
   useEffect(() => saveEdits(stateKey, files), [stateKey, files]);
 
@@ -163,6 +175,7 @@ export function useAgentEdits(
   useEffect(() => {
     if (running || !folder || !pendingEdit.current) return;
     pendingEdit.current = false;
+    addFiles(pendingFiles.current.splice(0));
     notifyFilesChanged(folder, null, "agent");
   }, [running, folder]);
 

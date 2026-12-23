@@ -55,7 +55,7 @@ const StepsRow = memo(function StepsRow({
   workedSeconds,
   workedAt,
 }: {
-  steps: { tool: string; detail: string; at: number }[] | undefined;
+  steps: { tool: string; detail: string; at: number; denied?: boolean }[] | undefined;
   running: boolean;
   startedAt: number | null;
   activityIcon: IconName | null;
@@ -101,8 +101,8 @@ const StepsRow = memo(function StepsRow({
       {(steps.length > 0 || running) && (
         <ul ref={box} aria-label="Tool calls" className="flex max-h-56 flex-col gap-1.5 overflow-y-auto text-[12px]">
           {steps.slice(from).map((s, i) => {
-            const line = stepLine(s.tool, s.detail);
             const current = running && !!activityIcon && from + i === steps.length - 1;
+            const line = stepLine(s.tool, s.detail, s.denied ? "denied" : current ? "running" : undefined);
             return (
               <li key={from + i} className="flex min-w-0 items-center gap-2 whitespace-nowrap">
                 <Icon

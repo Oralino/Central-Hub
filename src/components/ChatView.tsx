@@ -316,7 +316,10 @@ export default function ChatView({
   // T-089: Ctrl+F finds in the messages; the Quote button puts text in the message box.
   const feedRef = useRef<HTMLDivElement>(null);
   const find = useFindInChat(feedRef, currentChatKey);
-  const asked = useApprovals().pending.some((r) => r.source.kind === "chat" && r.source.chatId === (chat?.id ?? null));
+  const askedCount = useApprovals().pending.filter(
+    (r) => r.source.kind === "chat" && r.source.chatId === (chat?.id ?? null),
+  ).length;
+  const asked = askedCount > 0;
   useEffect(() => {
     const onInsert = (e: Event) => {
       const { text } = (e as CustomEvent<InsertIntoComposer>).detail;
@@ -629,6 +632,11 @@ export default function ChatView({
     if (live.items[live.items.length - 1]?.kind === "user") follow.current = true;
     if (follow.current) end.current?.scrollIntoView({ block: "end" });
   }, [transcript, live.items, chatJobs.length]);
+  // A request's card adds no live item, so follow the end here too, or its buttons stay under the
+  // message box (T-140).
+  useEffect(() => {
+    if (follow.current && askedCount) end.current?.scrollIntoView({ block: "end" });
+  }, [askedCount]);
   const onFeedScroll = (e: React.UIEvent) => {
     const box = e.target as HTMLElement;
     if (jumping.current || !end.current || !box.contains(end.current)) return;
@@ -1954,6 +1962,7 @@ ${d}`
                 />
               )}
               <div
+                data-composer
                 className="relative rounded-xl border border-line-strong bg-surface-card px-3 pt-3 pb-2.5 transition-[border-color,box-shadow] duration-[120ms] focus-within:border-accent focus-within:shadow-focus"
                 {...composer.dropProps}
               >
@@ -2754,7 +2763,7 @@ function ReplyView({
           title={foldTitle(block)}
           items={block.steps.map((s): FoldItem => {
             if (s.kind !== "step") return s;
-            return { kind: "step", running: s.running, ...foldStepLine(s.tool, s.detail, s.running) };
+            return { kind: "step", running: s.running, ...foldStepLine(s.tool, s.detail, s.running, s.denied) };
           })}
           running={block.running}
           defaultOpen={newest}

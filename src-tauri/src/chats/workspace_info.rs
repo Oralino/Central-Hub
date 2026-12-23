@@ -104,7 +104,47 @@ pub struct Baseline {
 /// The baselines of this app session, by chat. In memory only: a restart starts over, so
 /// "since opened" means since the chat was opened after the app started.
 #[derive(Default)]
-pub struct WorkspaceBaselines(Mutex<HashMap<(Tool, String), Baseline>>);
+pub struct WorkspaceBaselines(
+    Mutex<HashMap<(Tool, String), Baseline>>,
+    /// Taken as a new chat's run starts, by run id, until the chat has its own id.
+    Mutex<HashMap<String, Baseline>>,
+);
+
+impl WorkspaceBaselines {
+    /// Notes what `dir` holds before a new chat's agent starts (`chats::runs::cli_start`). Without
+    /// it the first read came once the chat was listed, after what the agent had already written.
+    pub(crate) fn begin(&self, run_id: &str, dir: &Path) {
+        if let Some(scan) = scan(dir) {
+            let baseline = Baseline {
+                at_ms: now_ms(),
+                prints: scan.prints(),
+            };
+            let mut new = self.1.lock().unwrap_or_else(|e| e.into_inner());
+            new.insert(run_id.to_string(), baseline);
+        }
+    }
+
+    /// The new chat of `run_id` is `id`: what was noted at its start is its baseline.
+    pub(crate) fn adopt(&self, run_id: &str, tool: Tool, id: &str) {
+        let noted = self
+            .1
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(run_id);
+        if let Some(baseline) = noted {
+            let mut map = self.0.lock().unwrap_or_else(|e| e.into_inner());
+            map.entry((tool, id.to_string())).or_insert(baseline);
+        }
+    }
+
+    /// Drops what a run that never became a chat noted.
+    pub(crate) fn forget(&self, run_id: &str) {
+        self.1
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(run_id);
+    }
+}
 
 fn now_ms() -> u64 {
     SystemTime::now()
@@ -810,5 +850,26 @@ y
         fs::write(dir.join("a.txt"), "edited\n").unwrap();
         assert!(read_changes(&baselines, key, &dir).files.is_empty());
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_new_chats_result_counts_from_before_its_run() {
+        let dir = tempfile::tempdir().unwrap();
+        let git = |args: &[&str]| {
+            let done = Command::new("git")
+                .arg("-C")
+                .arg(dir.path())
+                .args(args)
+                .output();
+            assert!(done.unwrap().status.success(), "{args:?}");
+        };
+        git(&["init"]);
+        let baselines = WorkspaceBaselines::default();
+        baselines.begin("run", dir.path());
+        fs::write(dir.path().join("new.txt"), "hi\n").unwrap();
+        baselines.adopt("run", Tool::Antigravity, "chat");
+        let changes = read_changes(&baselines, (Tool::Antigravity, "chat".into()), dir.path());
+        assert_eq!(changes.files.len(), 1);
+        assert_eq!(changes.already, 0);
     }
 }

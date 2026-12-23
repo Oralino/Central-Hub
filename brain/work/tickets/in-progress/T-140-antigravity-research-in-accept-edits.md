@@ -45,4 +45,9 @@ Second round, same day:
 - Timeout: after 10 minutes the request was denied, the agent was told and carried on.
 - Light theme and the smallest window (1000 x 640): the card fits and its buttons are reached by scrolling. No sideways scroll.
 
-Seen, not changed: the corner card covers part of the message box at the smallest size (as for Claude Code, T-065); the "1 file" chip can overlap the bottom of "Allow once"; a write is listed as "Edited" while it still waits for an answer.
+Display fixes, same day, after the owner asked for them:
+- A new card scrolls into view, so the message box and the "1 file" chip no longer cover its buttons.
+- In a narrow window the docked card sits above the message box, left of the rail.
+- A write is "Editing" while it waits and "Denied" when refused, also after the chat is reread from Antigravity's history, and is only counted once it lands.
+
+Checked in the dev app: allow, deny and reopen; the docked card at 1000, 1280 and 1920 wide. Checks: 1109 Rust and 143 frontend tests, clippy, lint, build. Review (GPT-6-Luna): one finding (a late Claude Code refusal could mark the wrong step), fixed; no more on the recheck. Claude Code's own refusals were not tried in the app.

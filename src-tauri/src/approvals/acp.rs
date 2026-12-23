@@ -64,14 +64,11 @@ fn read(line: &str) -> Option<Ask> {
         session: p["sessionId"].as_str()?.to_string(),
         tool: call["name"].as_str().unwrap_or("action").to_string(),
         input: input(args, title),
-        detail: shorten(
-            &if title.is_empty() {
-                tool_detail(args)
-            } else {
-                title.to_string()
-            },
-            80,
-        ),
+        // As the step's own line has it, so the chat can tell which step was denied.
+        detail: match tool_detail(args) {
+            d if d.is_empty() => shorten(title, 80),
+            d => d,
+        },
         allow,
         deny,
     })

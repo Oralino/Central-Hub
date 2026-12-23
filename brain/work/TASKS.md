@@ -9,6 +9,7 @@ Index of open and in-progress tickets. Closed ones: [DONE.md](DONE.md). Template
 - [T-151 One right-hand panel instead of two](tickets/in-progress/T-151-side-panel-redesign.md): five fixed tools, status always visible, two tools at once, several terminals; built, in PR 145
 - [T-140 Antigravity couldn't ask before a command](tickets/in-progress/T-140-antigravity-research-in-accept-edits.md): approval cards, built
 - [T-154 A page in the built-in browser could reach Central's commands](tickets/in-progress/T-154-browser-can-load-central.md): fixed in the dev app, release build unchecked
+- [T-155 Result misses what a new chat writes in its first reply](tickets/in-progress/T-155-result-misses-new-chats-first-write.md): fixed
 - [T-149 Finished subagents and tasks move into the chat](tickets/in-progress/T-149-finished-cards-in-chat.md): they stay with the reply that did the work
 - [T-148 Prepare releases in an automatic pull request](tickets/in-progress/T-148-release-pr.md): one open PR holds the next version and changelog; merging it releases
 - [T-147 The Roster doesn't list Strata's models](tickets/in-progress/T-147-roster-strata-models.md): the member dialog offered only a placeholder

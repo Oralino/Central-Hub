@@ -107,17 +107,22 @@ export function foldStepLine(
   tool: string,
   detail: string,
   running: boolean,
+  denied = false,
 ): { icon: IconName; verb: string; detail: string; noun: [string, string] } {
   const kind = kindOf(tool);
   const whole = detail.trim() || (kind === "other" ? shortToolName(tool) : "");
+  if (denied) return { icon: ICONS[kind], verb: "Denied", detail: whole, noun: ["denied step", "denied steps"] };
   return { icon: ICONS[kind], verb: (running ? PRESENT : PAST)[kind], detail: whole, noun: NOUN[kind] };
 }
 
-/** A finished tool step as a short line: "npm test", "Read client.ts" (T-072 context panel). */
-export function stepLine(tool: string, detail: string): { icon: IconName; text: string } {
+/** A tool step as a short line: "npm test", "Read client.ts" (T-072 context panel, ChatStepsSection).
+ * A step that is still running or waiting for an answer isn't said to have happened, and nor is a
+ * denied one (T-140). */
+export function stepLine(tool: string, detail: string, state?: "running" | "denied"): { icon: IconName; text: string } {
   const kind = kindOf(tool);
-  const d = shortDetail(kind, tool, detail);
-  const text = kind === "read" ? `Read ${d}` : kind === "edit" ? `Edited ${d}` : d || shortToolName(tool);
+  const d = shortDetail(kind, tool, detail) || (kind === "other" ? shortToolName(tool) : "");
+  const verb = kind === "read" || kind === "edit" ? (state === "running" ? PRESENT : PAST)[kind] : "";
+  const text = state === "denied" ? `Denied ${d}` : `${verb} ${d || shortToolName(tool)}`;
   return { icon: ICONS[kind], text: text.trim() };
 }
 
@@ -126,7 +131,7 @@ export function summarizeSteps(items: LiveItem[]): string {
   const n: Record<Kind, number> = { read: 0, edit: 0, command: 0, search: 0, web: 0, task: 0, other: 0 };
   for (let i = items.length - 1; i >= 0 && items[i].kind !== "user"; i--) {
     const it = items[i];
-    if (it.kind === "tool") n[kindOf(it.tool)]++;
+    if (it.kind === "tool" && !it.denied) n[kindOf(it.tool)]++;
   }
   const plural = (c: number, one: string, many: string) => `${c} ${c === 1 ? one : many}`;
   const parts: string[] = [];

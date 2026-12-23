@@ -33,7 +33,7 @@ export type LiveItem =
   | { kind: "user"; text: string; atMs?: number; steer?: { ref: number; id: string | null } }
   | { kind: "text"; text: string }
   | { kind: "thinking"; text: string; startedAt: number; endedAt: number | null }
-  | { kind: "tool"; tool: string; detail: string; at?: number }
+  | { kind: "tool"; tool: string; detail: string; at?: number; denied?: boolean }
   | { kind: "refused"; tool: string; detail: string }
   | { kind: "worked"; seconds: number; summary: string; peakMb?: number; at?: number }
   /** `spared`: the background tasks kept running (only the answer was interrupted, T-127). */
@@ -191,6 +191,16 @@ function expireUnreadSteers(key: string) {
   }, UNREAD_STEER_WAIT_MS);
 }
 
+/** The step a refusal is about, or -1: the one just before it (Antigravity asks as the step shows),
+ * else the first of this turn with the same tool and detail (Claude Code reports at the end). */
+function deniedStep(items: LiveItem[], tool: string, detail: string): number {
+  const same = (it: LiveItem) => it.kind === "tool" && !it.denied && it.tool === tool && it.detail === detail;
+  if (items.length && same(items[items.length - 1])) return items.length - 1;
+  let from = items.length - 1;
+  while (from >= 0 && items[from].kind !== "user") from--;
+  return items.findIndex((it, i) => i > from && same(it));
+}
+
 function apply(key: string, ev: ProviderEvent, runId?: string) {
   if (ev.kind === "done" && unreadSteers(chats.get(key)?.items ?? []).length > 0) expireUnreadSteers(key);
   // A stopped or failed reply holds the chat's queued messages instead of sending them (T-110).
@@ -235,14 +245,29 @@ function apply(key: string, ev: ProviderEvent, runId?: string) {
         else items.push({ kind: "text", text: ev.text });
         return { ...c, items };
       }
-      case "tool_use":
+      case "tool_use": {
+        const step = { tool: ev.tool, detail: ev.detail, at: Date.now() };
         return {
           ...c,
-          items: [...items, { kind: "tool", tool: ev.tool, detail: ev.detail, at: Date.now() }],
-          steps: [...(c.steps ?? []), { tool: ev.tool, detail: ev.detail, at: Date.now() }].slice(-MAX_STEPS),
+          items: [...items, { kind: "tool", ...step }],
+          steps: [...(c.steps ?? []), step].slice(-MAX_STEPS),
         };
-      case "refused":
-        return { ...c, items: [...items, { kind: "refused", tool: ev.tool, detail: ev.detail }] };
+      }
+      case "refused": {
+        const at = deniedStep(items, ev.tool, ev.detail);
+        const step = items[at];
+        const steps = c.steps ?? [];
+        if (step?.kind === "tool") items[at] = { ...step, denied: true };
+        items.push({ kind: "refused", tool: ev.tool, detail: ev.detail });
+        return {
+          ...c,
+          items,
+          steps:
+            step?.kind === "tool"
+              ? steps.map((s) => (s.at === step.at && s.detail === step.detail ? { ...s, denied: true } : s))
+              : c.steps,
+        };
+      }
       case "tasks":
         return { ...c, tasks: ev.tasks, tasksAt: Date.now() };
       // A cost limit warning or stop (T-073).

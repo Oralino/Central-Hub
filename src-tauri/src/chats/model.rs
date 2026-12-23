@@ -149,6 +149,10 @@ pub struct Message {
     /// chat view places each subagent card in the reply it was started in (T-149).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub at_ms: Option<u64>,
+    /// A `Tool` step the owner didn't allow, when the history keeps that: it isn't shown as done
+    /// (T-140).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub denied: bool,
 }
 
 impl Message {
@@ -163,6 +167,7 @@ impl Message {
             thought_seconds: None,
             detail: None,
             at_ms: None,
+            denied: false,
         }
     }
 

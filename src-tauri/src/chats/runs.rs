@@ -911,9 +911,15 @@ fn cli_start_with_budget(
     // Every Claude Code chat gets the approval server: in Accept edits it carries what the CLI
     // would ask about, in Full access only the agent's questions (cards).
     let approvals = all_approvals;
+    let new_chat_app = chat_id.is_none().then(|| app.clone());
     let subagents = app.state::<crate::subagents::Subagents>().inner().clone();
     move |run_id: &str| {
         let failed = |e: std::io::Error| format!("Couldn't start {}: {e}.", tool.label());
+        // What the folder holds before a new chat's agent touches it, for Overview's Result.
+        if let Some(app) = &new_chat_app {
+            app.state::<super::workspace_info::WorkspaceBaselines>()
+                .begin(run_id, &cmd.cwd);
+        }
         // The browser tools' config sends this back with every call, so the hub knows which
         // chat's browser the agent means (T-125).
         cmd.env
@@ -1308,6 +1314,8 @@ fn launch_with_reservation(
     std::thread::spawn(move || {
         let _strata_use = strata_use;
         let free = || {
+            app.state::<super::workspace_info::WorkspaceBaselines>()
+                .forget(&forward_id);
             app.state::<ChatRuns>()
                 .runs
                 .lock()
@@ -1427,6 +1435,8 @@ fn launch_with_reservation(
                 {
                     r.chat_id = session_id.clone();
                 }
+                app.state::<super::workspace_info::WorkspaceBaselines>()
+                    .adopt(&forward_id, tool, session_id);
                 app.state::<ChatRuns>()
                     .set_background_chat(&forward_id, session_id);
                 app.state::<crate::subagents::Subagents>()

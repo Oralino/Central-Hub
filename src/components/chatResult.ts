@@ -17,14 +17,14 @@ export function splitPath(path: string): { dir: string; name: string } {
  * wrote the whole file.
  */
 export function otherOutputs(
-  steps: { tool: string; detail: string }[],
+  steps: { tool: string; detail: string; denied?: boolean }[],
   changed: string[],
 ): { path: string; created: boolean }[] {
   const known = changed.map(norm);
   const out = new Map<string, { path: string; created: boolean }>();
   for (let i = steps.length - 1; i >= 0; i--) {
-    const { tool, detail } = steps[i];
-    if (!WRITERS.has(tool) || !detail || detail.endsWith("…")) continue;
+    const { tool, detail, denied } = steps[i];
+    if (denied || !WRITERS.has(tool) || !detail || detail.endsWith("…")) continue;
     const key = norm(detail);
     if (known.some((k) => key === k || key.endsWith(`/${k}`))) continue;
     const seen = out.get(key);
