@@ -33,7 +33,8 @@ tests, which wrote to the same file in `%TEMP%`.
   broken result is repaired by the next check.
 
 ## Changes
-Branch `fix/T-150-codex-half-published-update`.
+Branch `fix/T-150-codex-half-published-update`, [PR 143](https://github.com/Oralino/Central-Hub/pull/143); the fix is commit
+`66f0312` (`fix: don't leave Codex broken by a half-published release`).
 - `src-tauri/src/tools/updates.rs`
 - `src/settings/toolUpdate.ts` (shows why an update is offered), `tests/settings/toolUpdate.test.ts`
 
