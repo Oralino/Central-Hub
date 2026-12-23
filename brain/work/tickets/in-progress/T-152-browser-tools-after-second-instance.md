@@ -25,6 +25,8 @@ Each running Central keeps these files in its own folder, `runtime/<process id>/
 A Central up to 0.1.7 that already lost its port stays without the browser until it is restarted.
 
 ## Changes
+Pull request: https://github.com/Oralino/Central-Hub/pull/145
+
 `src-tauri/src/run_dir.rs` (new), `src-tauri/src/browser/agy.rs`, `src-tauri/src/browser/mcp.rs` (comments), `src-tauri/src/lib.rs`, `brain/engineering/ARCHITECTURE.md`. Branch `fix/T-152-second-instance`.
 
 ## Verification

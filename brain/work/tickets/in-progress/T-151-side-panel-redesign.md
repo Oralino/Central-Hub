@@ -71,6 +71,8 @@ Decided for step 3:
 - Changes starts at 640px: its toolbar is cramped below that.
 
 ## Changes
+Pull request: https://github.com/Oralino/Central-Hub/pull/145
+
 Branch `feat/T-151-side-panel`, on top of T-152.
 - Mockup: `brain/design/mockups/side-panel-redesign.html` and `.js`.
 - Step 1: new `panelTools.ts`, `PanelRail.tsx` (`src/components/`) and `src/ui/Rail.tsx`; rewritten `usePanel.ts` and `SidePanel.tsx`; changed `App.tsx`, `ArtifactPanel.tsx`, `store.ts`, `browserEvents.ts`, `ChatArtifacts.tsx`, `ChatView.tsx`, `PanelResizer.tsx`, `TabStrip.tsx`, `styles.css`. Removed `ContextPanel`, `PanelSwitches`, `sideTabs` and `ChromeTabs`. DESIGN.md, COMPONENTS.md and ARCHITECTURE.md updated.

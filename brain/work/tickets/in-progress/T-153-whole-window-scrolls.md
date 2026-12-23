@@ -17,6 +17,8 @@ Two fixes, each enough on its own:
 - The panel's scrolling list is the positioning parent of what is in it.
 
 ## Changes
+Pull request: https://github.com/Oralino/Central-Hub/pull/145
+
 `src/styles.css`, `src/components/SidePanel.tsx`. Branch `feat/T-151-side-panel`.
 
 ## Verification
