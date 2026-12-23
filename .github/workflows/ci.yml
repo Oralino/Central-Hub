@@ -8,6 +8,8 @@ on:
   pull_request:
   push:
     branches: [main]
+  # Started by release-please.yml for the release pull request (T-148).
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}
