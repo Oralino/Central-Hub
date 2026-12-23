@@ -12,7 +12,7 @@ Subagent cards sat under the newest reply, and a finished task list stayed above
 Full cards while running; once done, one line that opens, inside the reply ([mockup](../../../design/mockups/chat-finished-cards-proposal.png), owner approved). A writer with changes waiting to merge keeps its card. Cards are placed by send time: history gives user messages `atMs` (Claude Code, Codex, Antigravity). The hub's own history keeps no time, so after a reload their cards go to the last reply without one. Matching tool steps by count was rejected: a failed start would shift every card. Finished task lists are kept for the session only.
 
 ## Changes
-Branch `feat/T-148-finished-cards-in-chat`: `ReplyWork.tsx`, `ChatView.tsx`, `SubagentCards.tsx`, `SubagentParts.tsx`, `ChatTasks.tsx`, `replyGroups.ts`, `liveRuns.ts`, `chats/api.ts`, `chats/model.rs`, `claude.rs`, `codex.rs`, `mod.rs`, `tests/placeInReplies.test.ts`.
+[PR 141](https://github.com/Oralino/Central-Hub/pull/141), commit `239461e` (feat: keep finished subagents and tasks with their reply). Branch `feat/T-148-finished-cards-in-chat`: `ReplyWork.tsx`, `ChatView.tsx`, `SubagentCards.tsx`, `SubagentParts.tsx`, `ChatTasks.tsx`, `replyGroups.ts`, `liveRuns.ts`, `chats/api.ts`, `chats/model.rs`, `claude.rs`, `codex.rs`, `mod.rs`, `tests/placeInReplies.test.ts`.
 
 ## Verification
 - typecheck, lint, format check, `npm test` (128), `cargo fmt --check`, clippy: pass. `cargo test`: 1091 passed, 1 failed (`the_agent_check_answers_over_http_for_a_known_run_only`), which passed when run alone.
