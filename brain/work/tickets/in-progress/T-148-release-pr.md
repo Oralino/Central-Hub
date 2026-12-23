@@ -16,9 +16,9 @@ A release needed a hand-made version bump in five files, a pull request and a ta
 - The release stays a draft until the installer and `latest.json` are uploaded, so installed copies never look for files that aren't there yet. The tag is made at once (`force-tag-creation`), or release-please loses track of the last release.
 
 ## Changes
-`.github/workflows/release-please.yml`, `.github/release-please-config.json`, `.github/release-please-manifest.json` (new), `.github/workflows/release.yml`, `ci.yml`, `README.md`, `CLAUDE.md`. Branch `ci/T-148-release-pr`.
+`.github/workflows/release-please.yml`, `.github/release-please-config.json`, `.github/release-please-manifest.json` (new), `.github/workflows/release.yml`, `ci.yml`, `README.md`, `CLAUDE.md`. Branch `ci/T-148-release-pr`, PR https://github.com/Oralino/Central-Hub/pull/140
 
-Needs the repository setting "Allow GitHub Actions to create and approve pull requests". Merge only after v0.1.6 is published, because the manifest starts from it.
+Needs the repository setting "Allow GitHub Actions to create and approve pull requests" (turned on 2026-12-22). Merge only after v0.1.6 is published, because the manifest starts from it.
 
 ## Verification
 - release-please's own updaters, run locally on the seven version files: each changes only the version. `tauri.conf.json` also gets one array spread over three lines, once.
