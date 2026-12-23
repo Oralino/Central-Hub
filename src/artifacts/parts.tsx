@@ -3,16 +3,37 @@
 import { useEffect, type ReactNode } from "react";
 import { Button, Icon, Menu, MenuButton, MenuItem, MenuNote } from "../ui";
 import { formatAge } from "../lib/time";
-import { registerExport, type ArtifactExport, type ArtifactVersion } from "./store";
+import { registerExport, setUnsaved, type ArtifactExport, type ArtifactVersion } from "./store";
 
 /** Second header row: what the artifact shows, then its own tools on the right. */
-export function SubHeader({ children, right }: { children: ReactNode; right?: ReactNode }) {
+export function SubHeader({
+  children,
+  right,
+  wrap = false,
+}: {
+  children: ReactNode;
+  right?: ReactNode;
+  /** For a bar with many buttons: in a narrow panel they go on a second line. */
+  wrap?: boolean;
+}) {
   return (
-    <div className="flex h-10 shrink-0 items-center gap-3 border-b border-line bg-surface-sunk px-3 text-[12px] text-text-muted">
-      <div className="flex min-w-0 flex-1 items-center gap-2">{children}</div>
+    <div
+      className={`flex shrink-0 items-center gap-x-3 border-b border-line bg-surface-sunk px-3 text-[12px] text-text-muted ${
+        wrap ? "min-h-10 flex-wrap gap-y-1 py-1.5" : "h-10"
+      }`}
+    >
+      <div className={`flex min-w-0 flex-1 items-center gap-2 ${wrap ? "basis-72" : ""}`}>{children}</div>
       {right && <div className="flex shrink-0 items-center gap-1.5">{right}</div>}
     </div>
   );
+}
+
+/** Notes that this artifact has edits not saved yet, so closing its tab asks first (T-151). */
+export function useUnsaved(id: string, dirty: boolean) {
+  useEffect(() => {
+    setUnsaved(id, dirty);
+    return () => setUnsaved(id, false);
+  }, [id, dirty]);
 }
 
 const SOURCE_LABEL: Record<ArtifactVersion["source"], string> = {

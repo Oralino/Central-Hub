@@ -22,7 +22,15 @@ import { Badge, Button, Callout, EmptyState, useToast } from "../ui";
 import { api } from "./client";
 import { hubHighlight, hubTheme, languageFor } from "./codemirror";
 import { parseDiff } from "./diff";
-import { BodyState, StatusLetter, SubHeader, VersionPicker, useArtifactExport, versionLabel } from "./parts";
+import {
+  BodyState,
+  StatusLetter,
+  SubHeader,
+  VersionPicker,
+  useArtifactExport,
+  useUnsaved,
+  versionLabel,
+} from "./parts";
 import { addVersion, baseName, isComponentFile, openArtifact, takePendingSource, type ArtifactSpec } from "./store";
 import type { BodyProps } from "./ArtifactPanel";
 import type { FileContent } from "./api";
@@ -105,6 +113,7 @@ export default function CodeArtifact({ artifact, active }: BodyProps) {
   const [stale, setStale] = useState(false);
   const dirtyRef = useRef(false);
   dirtyRef.current = dirty;
+  useUnsaved(artifact.id, dirty);
   const viewingRef = useRef<number | null>(null);
   viewingRef.current = viewing;
   /** The owner's unsaved text while an older version is shown in its place. */

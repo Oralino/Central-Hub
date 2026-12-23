@@ -68,7 +68,9 @@ export function RailButton({
       {count ? (
         <span
           aria-hidden="true"
-          className="absolute top-0.5 right-0.5 grid h-4 min-w-4 place-items-center rounded-full border border-line-strong bg-surface-overlay px-1 font-mono text-[11px] leading-none text-text tabular-nums"
+          className={`absolute top-0.5 grid h-4 min-w-4 place-items-center rounded-full border border-line-strong bg-surface-overlay font-mono text-[11px] leading-none text-text tabular-nums ${
+            count > 9 ? "-right-1 px-0.5" : "right-0.5 px-1"
+          }`}
         >
           {count > 99 ? "99+" : count}
         </span>

@@ -237,6 +237,8 @@ export function useRailDrag({
   const startDrag = useCallback(
     (tool: PanelTool, e: ReactPointerEvent<HTMLButtonElement>) => {
       if (e.button !== 0) return;
+      // A press whose release never came (a second finger, a lost pointer) ends here.
+      cancelDrag.current?.();
       justDragged.current = false;
       const startX = e.clientX;
       const startY = e.clientY;

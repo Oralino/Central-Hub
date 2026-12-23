@@ -64,7 +64,7 @@ function RecentChats({ chats, onOpenChat }: { chats: Loaded<ChatSummary[]>; onOp
   if (chats.value.length === 0) {
     return <p className="py-2 text-[13px] text-text-muted">No chats yet. Ask your assistant below to start one.</p>;
   }
-  const columns = "grid grid-cols-[24px_minmax(0,1fr)_160px_120px_48px] items-center gap-3";
+  const columns = "grid grid-cols-[24px_minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)_48px] items-center gap-3";
   // A chat in its own worktree (T-101) belongs to its repo's project.
   const project = (folder: string | null) => folderName(worktreeFor(worktrees, folder)?.repo ?? folder);
   return (

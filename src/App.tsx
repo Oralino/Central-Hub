@@ -63,11 +63,13 @@ import {
   moveArtifacts,
   openArtifact,
   openBrowserTab,
+  openTerminalTab,
   setActiveArtifact,
   setFrontOwner,
   setFullscreen,
   useArtifacts,
 } from "./artifacts/store";
+import { TerminalRunningDot } from "./artifacts/TerminalRunningDot";
 import { useCloseArtifacts } from "./artifacts/useCloseArtifacts";
 import { KIND_ICON } from "./artifacts/kinds";
 
@@ -108,6 +110,9 @@ function rosterToOption(r: RosterPreset): RosterPresetOption {
 
 // App shell from DESIGN.md "Layout": sidebar (240px, resizable 200 to 420, T-022) | main | on the chat
 // screen the side panel and its rail (T-151). Below 1200px window width the panel slides over the chat.
+/** Puts the keyboard in a terminal of the side panel; its code is a chunk of its own. */
+const focusTerminal = (id: string) => void import("./terminal/sessions").then((s) => s.focusTerminal(id));
+
 export default function App() {
   const { closeTabs, dialog: closeDialog } = useCloseArtifacts();
   // `?mock=<state>` (plain-browser dev mock only) opens the screen of a "Waiting for you" state.
@@ -421,7 +426,7 @@ export default function App() {
   // Opens one of a tool's items. A shell or a page starts only when the owner asks for one.
   const openIn = (t: PanelTool) => {
     if (t === "browser") openBrowserTab();
-    else if (t === "terminal" && chatFolder) openArtifact({ kind: "terminal", root: chatFolder });
+    else if (t === "terminal" && chatFolder) focusTerminal(openTerminalTab(chatFolder));
   };
 
   /** Builds the tabs, active artifact, handlers and header actions for one half of the side panel. */
@@ -448,6 +453,7 @@ export default function App() {
         id: a.id,
         label: a.title,
         icon: a.spec.kind === "task" && a.spec.agent ? ("robot" as const) : KIND_ICON[a.spec.kind],
+        marker: a.spec.kind === "terminal" && panelShown ? <TerminalRunningDot id={a.id} /> : undefined,
         title:
           a.spec.kind === "task" || a.spec.kind === "agentlog" || a.spec.kind === "subagent"
             ? a.spec.title
@@ -463,6 +469,8 @@ export default function App() {
       else {
         setFront(t, id === "overview" ? undefined : id);
         if (id !== "overview") setActiveArtifact(id);
+        // Arrow keys on the tabs keep the keyboard there.
+        if (t === "terminal" && !document.activeElement?.matches("[role=tab]:focus-visible")) focusTerminal(id);
       }
     };
     const actions = active ? (
@@ -478,7 +486,7 @@ export default function App() {
       active,
       onActivate,
       onClose: (id) => closeTabs([id]),
-      onNew: t === "browser" ? () => openIn("browser") : undefined,
+      onNew: t === "browser" || (t === "terminal" && chatFolder) ? () => openIn(t) : undefined,
       actions,
     };
     return {
@@ -519,7 +527,9 @@ export default function App() {
     // The page the rail's dot is about, rather than the one the owner looked at last.
     const news = mine.find((a) => a.unseen && toolOf(a.spec.kind) === t);
     if (news) setFront(t, news.id);
-    if ((t === "browser" || t === "terminal") && !mine.some((a) => toolOf(a.spec.kind) === t)) openIn(t);
+    const items = mine.filter((a) => toolOf(a.spec.kind) === t);
+    if ((t === "browser" || t === "terminal") && !items.length) openIn(t);
+    else if (t === "terminal") focusTerminal(items.some((a) => a.id === fronts[t]) ? fronts[t]! : items[0].id);
   };
 
   const switchTop = (t: PanelTool) => {

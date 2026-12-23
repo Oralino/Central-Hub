@@ -38,7 +38,8 @@ export type ArtifactSpec =
   /** Working-tree changes against `base` (default HEAD), or one commit's patch. */
   | { kind: "diff"; root: string; base?: string; path?: string; commit?: string; label?: string; jobId?: string }
   | { kind: "tree"; root: string }
-  | { kind: "terminal"; root: string }
+  /** A shell in `root`. `tab` marks one the owner opened as an extra (T-151). */
+  | { kind: "terminal"; root: string; tab?: string }
   | { kind: "git"; root: string }
   /** One React component file rendered in the sandbox (T-066). */
   | { kind: "component"; root: string; path: string; exportName?: string }
@@ -159,6 +160,8 @@ export function artifactId(spec: ArtifactSpec): string {
     case "browser":
       // A chat's agent browser is the one without a `tab`; the owner can open more (T-078).
       return spec.tab ? `browser:${spec.tab}` : "browser";
+    case "terminal":
+      return spec.tab ? `terminal:${root}:${spec.tab}` : `terminal:${root}`;
     case "task":
       return `task:${spec.chatId}:${spec.taskId}`;
     case "agentlog":
@@ -276,6 +279,20 @@ export function openBrowserTab(url?: string): string {
   return openArtifact({ kind: "browser", root: "", tab: `t${browserSeq}`, ...(url ? { url } : {}) }, "owner");
 }
 
+let terminalSeq = 0;
+
+/**
+ * Opens one more shell in `root`, however many are open (T-151). The first has no `tab`: it is the
+ * one "Open in terminal pane" and Run on a code block use. Called by the side panel.
+ */
+export function openTerminalTab(root: string): string {
+  const main: ArtifactSpec = { kind: "terminal", root };
+  const key = artifactId(main);
+  if (!state.open.some((a) => a.owner === frontOwner && a.key === key)) return openArtifact(main);
+  terminalSeq += 1;
+  return openArtifact({ ...main, tab: `t${terminalSeq}` });
+}
+
 /**
  * Opens (or focuses) an artifact of `owner`, by default the chat in front (T-125). A code
  * artifact asked for at a line moves to it.
@@ -313,10 +330,14 @@ function open(spec: ArtifactSpec, openedBy: "agent" | "owner", owner: string, qu
     });
     return id;
   }
-  // Browsers after the first in a chat are numbered, so their tabs can be told apart.
-  const browsers = state.open.filter((a) => a.owner === owner && a.spec.kind === "browser").length;
+  // Browsers and terminals after the first in a chat are numbered, so their tabs can be told
+  // apart: the lowest number no open one has.
   const base = artifactTitle(spec);
-  const title = spec.kind === "browser" && browsers > 0 ? `${base} ${browsers + 1}` : base;
+  let title = base;
+  if (spec.kind === "browser" || spec.kind === "terminal") {
+    const taken = new Set(state.open.filter((a) => a.owner === owner).map((a) => a.title));
+    for (let n = 2; taken.has(title); n++) title = `${base} ${n}`;
+  }
   // The key keeps its kind prefix (the close check looks for `terminal:`); the owner makes it
   // unique, and a counter covers a key reopened in a new chat after the first moved on.
   let id = `${key}@${owner}`;
@@ -453,6 +474,17 @@ export function toRelative(root: string, p: string): string | null {
   if (full.toLowerCase().startsWith(r.toLowerCase() + "/")) return full.slice(r.length + 1);
   return null;
 }
+
+/** Artifacts holding edits that aren't on disk, by id. Editors keep it up to date with `useUnsaved`
+ * (parts.tsx); closing a tab asks first when its artifact is here (useCloseArtifacts). */
+const unsaved = new Set<string>();
+
+export function setUnsaved(id: string, on: boolean) {
+  if (on) unsaved.add(id);
+  else unsaved.delete(id);
+}
+
+export const isUnsaved = (id: string) => unsaved.has(id);
 
 // What the active artifact offers to the header's Copy, Download and Open buttons. Bodies
 // register it while mounted; it is not React state, so typing in the editor re-renders nothing.

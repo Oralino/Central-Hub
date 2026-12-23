@@ -8,6 +8,8 @@ import {
   moveArtifacts,
   openArtifact,
   openQuietly,
+  openTerminalTab,
+  closeArtifact,
   setFrontOwner,
   artifactsSnapshot,
 } from "../../src/artifacts/store.ts";
@@ -87,4 +89,25 @@ test("a page the agent opens by itself waits, marked unseen, without taking the 
   const again = open().find((x) => x.id === page);
   assert.equal(again?.unseen, true);
   assert.equal(again?.spec.kind === "browser" && again.spec.url, "http://127.0.0.1:2");
+});
+
+test("a chat can have several terminals, each with a name of its own (T-151)", () => {
+  closeAllArtifacts();
+  setFrontOwner("claudeCode:a");
+  const titles = () => open().map((x) => x.title);
+  const first = openTerminalTab("D:\\repo");
+  const second = openTerminalTab("D:\\repo");
+  assert.notEqual(first, second);
+  // The close check finds each of them.
+  assert.match(second, /^terminal:/);
+  assert.deepEqual(titles(), ["Terminal", "Terminal 2"]);
+  // A closed one's number is free again, and no two share a name.
+  closeArtifact(first);
+  openTerminalTab("D:\\repo");
+  openTerminalTab("D:\\repo");
+  assert.deepEqual(titles(), ["Terminal 2", "Terminal", "Terminal 3"]);
+  // Another chat counts its own.
+  setFrontOwner("claudeCode:b");
+  openTerminalTab("D:\\repo");
+  assert.equal(titles()[3], "Terminal");
 });

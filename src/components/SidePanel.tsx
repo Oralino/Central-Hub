@@ -16,6 +16,8 @@ export interface SidePanelHalf {
   actions?: ReactNode;
 }
 
+const newLabel = (tool: PanelTool) => (tool === "terminal" ? "New terminal" : "New page");
+
 const hasTabs = (half: SidePanelHalf) => half.tabs.length > 1 || half.tabs.some((t) => t.closable !== false);
 
 /** Tool-picker menu button in each half's header; choosing the other half's tool swaps them. */
@@ -294,8 +296,8 @@ export function SidePanel({
                     size="sm"
                     iconOnly
                     icon="plus"
-                    aria-label="New page"
-                    title="New page"
+                    aria-label={newLabel(top.tool)}
+                    title={newLabel(top.tool)}
                     onClick={top.onNew}
                   />
                 </div>
@@ -345,8 +347,8 @@ export function SidePanel({
                         size="sm"
                         iconOnly
                         icon="plus"
-                        aria-label="New page"
-                        title="New page"
+                        aria-label={newLabel(below.tool)}
+                        title={newLabel(below.tool)}
                         onClick={below.onNew}
                       />
                     </div>

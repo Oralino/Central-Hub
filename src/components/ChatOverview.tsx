@@ -1,7 +1,7 @@
 // The side panel's Overview of an open chat (T-151): the Context card, then a clear box per question.
 // Now: what is it doing. Team: who helps. Result: what did it make. Setup: what does it run with. The
 // owner chooses which show (`OverviewMenu` in the panel's header). Used by App.
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { ChatSpend, ChatSummary, PlanTask } from "../chats/api";
 import { useLiveChat } from "../chats/liveRuns";
 import type { Job } from "../jobs/api";
@@ -101,8 +101,16 @@ function NowMeta({ chat }: { chat: ChatSummary }) {
 }
 
 /** The 5-hour and long plan limits of the chat's own plan (used share), as one row of Setup. */
-function PlanLimitsRow({ provider }: { provider: string }) {
-  const [quotas] = useLoaded(() => usageApi.getProviderQuotas());
+function PlanLimitsRow({ chat }: { chat: ChatSummary }) {
+  const provider = chat.tool;
+  const running = !!useLiveChat(chat).run;
+  const [quotas, reload] = useLoaded(() => usageApi.getProviderQuotas());
+  // A reply spends the plan: read it again when one ends.
+  const wasRunning = useRef(running);
+  useEffect(() => {
+    if (wasRunning.current && !running) reload();
+    wasRunning.current = running;
+  }, [running, reload]);
   if (quotas.status !== "ready") return null;
   const found = quotas.value.find(
     (q) => toProvider(q.provider) === toProvider(provider) && q.status === "available" && q.pools.length === 1,
@@ -178,7 +186,7 @@ export function ChatOverview({
           <div className="pb-1.5">
             <ChatTotals chat={chat} spend={spend} />
             {/* A chat on a local or API model doesn't use its tool's plan. */}
-            {!chat.via && <PlanLimitsRow key={chat.tool} provider={chat.tool} />}
+            {!chat.via && <PlanLimitsRow key={chat.tool} chat={chat} />}
             <ChatEnvironmentRow chat={ref} />
             <ChatRulesRow chat={ref} />
             <ChatConnectorsSection chat={chat} />
