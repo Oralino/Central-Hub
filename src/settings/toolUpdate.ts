@@ -42,7 +42,7 @@ export function toolStateView(tool: ToolSetupStatus, auto: boolean, now: number)
     case "upToDate":
       return view("Up to date", "success", "check", [current, u.checkedAt ? checkedAgo(u.checkedAt, now) : null]);
     case "available":
-      return view("Update available", "neutral", "download", [step], true);
+      return view("Update available", "neutral", "download", [step, u.message], true);
     case "waiting":
       return view("Update waiting", "neutral", "clock", [step, u.message]);
     case "updating":
