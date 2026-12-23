@@ -23,7 +23,7 @@ const closing = new Map<string, ReturnType<typeof setTimeout>>();
 
 /** Hub UI that draws over the panel: the native webview would hide it, so the page is
  * swapped for a still of itself while one is open. */
-const OVERLAYS = '[role="dialog"],[role="menu"],[role="listbox"],[data-hub-toasts] > *';
+const OVERLAYS = '[role="dialog"],[role="menu"],[role="listbox"],[data-hub-overlay],[data-hub-toasts] > *';
 
 type Device = "desktop" | "tablet" | "phone";
 const DEVICES: Record<Device, { label: string; icon: "monitor" | "tablet" | "phone"; size: [number, number] | null }> =

@@ -143,26 +143,64 @@ export function ArtifactActions({ activeId }: { activeId: string | null }) {
 }
 
 /**
- * The bodies of the artifacts in `ids`. Every body stays mounted, only the front one shown, so
- * unsaved edits survive switching tabs. Used by the side panel, whose header has the buttons, and by
- * the Jobs drawer below, which passes its own toolbar.
+ * The bodies of the artifacts in `ids`. Every body stays mounted, only the front one(s) shown, so
+ * unsaved edits, terminals and web pages survive switching tabs or moving between halves. In `grid`
+ * mode (used by the side panel), the wrapper is `display: contents` and each visible body is placed
+ * on row 3 (top half) or row 7 (lower half) without moving DOM nodes. Without `grid`, it renders a
+ * plain flex host for the Jobs drawer and parked browsers.
  */
 export function ArtifactHost({
   ids,
   activeId,
+  belowActiveId = null,
   visible = true,
   toolbar,
   full = false,
+  grid = false,
 }: {
   ids: string[];
   activeId: string | null;
+  /** Artifact id in front in the side panel's lower half (only in `grid` mode). */
+  belowActiveId?: string | null;
   visible?: boolean;
   toolbar?: ReactNode;
   /** Covers the whole window (the drawer's full screen; the side panel grows by itself). */
   full?: boolean;
+  /** Places each visible body directly into the parent CSS grid via `display: contents`. */
+  grid?: boolean;
 }) {
   const mine = useArtifacts().open.filter((a) => ids.includes(a.id));
   if (!mine.length) return null;
+  if (grid) {
+    return (
+      <div className="contents">
+        {mine.map((a) => {
+          const Body = BODIES[a.spec.kind];
+          const isTop = visible && a.id === activeId;
+          const isBelow = visible && !isTop && belowActiveId !== null && a.id === belowActiveId;
+          const on = isTop || isBelow;
+          const slot = isTop ? "col-start-1 row-start-3" : isBelow ? "col-start-1 row-start-7" : "";
+          return (
+            <div
+              key={a.id}
+              role="tabpanel"
+              aria-label={a.title}
+              hidden={!on}
+              className={`hub-side-text min-h-0 min-w-0 flex-col bg-bg ${on ? `flex ${slot}` : "hidden"}`}
+            >
+              <Suspense
+                fallback={
+                  <div className="flex flex-1 items-center justify-center text-xs text-text-muted">Loading…</div>
+                }
+              >
+                <Body artifact={a} active={on} />
+              </Suspense>
+            </div>
+          );
+        })}
+      </div>
+    );
+  }
   return (
     <div
       hidden={!visible}
@@ -175,9 +213,7 @@ export function ArtifactHost({
         return (
           <div key={a.id} role="tabpanel" aria-label={a.title} hidden={!on} className="flex min-h-0 flex-1 flex-col">
             <Suspense
-              fallback={
-                <div className="flex flex-1 items-center justify-center text-[12px] text-text-muted">Loading…</div>
-              }
+              fallback={<div className="flex flex-1 items-center justify-center text-xs text-text-muted">Loading…</div>}
             >
               <Body artifact={a} active={on && visible} />
             </Suspense>

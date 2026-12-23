@@ -503,7 +503,7 @@ The column of tool buttons at the window's right edge (T-151, no reference image
 #### Props
 ```ts
 type RailProps = { children: ReactNode; className?: string; "aria-label": string }
-type RailButtonProps = { icon: IconName | ReactNode; label: string; shortcut?: string; pressed: boolean; count?: number; live?: boolean; detail?: string; onClick: () => void }
+type RailButtonProps = { icon: IconName | ReactNode; label: string; shortcut?: string; pressed: boolean; count?: number; live?: boolean; detail?: string; onClick: () => void; onPointerDown?: (e: PointerEvent<HTMLButtonElement>) => void }
 type ShareRingProps = { pct: number; size?: number }
 ```
 

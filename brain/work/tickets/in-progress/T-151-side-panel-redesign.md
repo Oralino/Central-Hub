@@ -49,7 +49,7 @@ Open for the build: where the other artifact kinds (images, PDF, sheets, compone
 ### Build steps
 1. **Rail and single panel** (this branch): done. Overview still shows Activity's old content.
 2. **New Overview** (this branch): done. The clear boxes, dividers and context card, on Home too.
-3. **Two tools at once and the status bar.** Until then, opening a tool hides Overview; the rail shows the context used and whether something runs.
+3. **Two tools at once and the status bar** (this branch): done. Written by Gemini Neon from the lead's design, checked and tested by the lead.
 
 Decided while building step 1:
 - The header's Artifacts menu is gone (owner, 2026-12-23): all five entries are on the rail.
@@ -65,12 +65,19 @@ Decided while building step 2:
 - This computer is a block of Now, and reads memory in a narrow window too.
 - Home's Plans, Live job and team use the same boxes.
 
+Decided for step 3:
+- One CSS grid with one `ArtifactHost`; a body changes its grid row, never its place in the page. So terminals, unsaved edits and web pages survive moving between halves.
+- The lower tool is kept for the session only. Two tools share one width of their own.
+- Changes starts at 640px: its toolbar is cramped below that.
+
 ## Changes
 Branch `feat/T-151-side-panel`, on top of T-152.
 - Mockup: `brain/design/mockups/side-panel-redesign.html` and `.js`.
 - Step 1: new `panelTools.ts`, `PanelRail.tsx` (`src/components/`) and `src/ui/Rail.tsx`; rewritten `usePanel.ts` and `SidePanel.tsx`; changed `App.tsx`, `ArtifactPanel.tsx`, `store.ts`, `browserEvents.ts`, `ChatArtifacts.tsx`, `ChatView.tsx`, `PanelResizer.tsx`, `TabStrip.tsx`, `styles.css`. Removed `ContextPanel`, `PanelSwitches`, `sideTabs` and `ChromeTabs`. DESIGN.md, COMPONENTS.md and ARCHITECTURE.md updated.
 
 - Step 2: new `src/ui/PanelBox.tsx`, `ChatOverview.tsx`, `ChatResultSection.tsx`, `chatResult.ts`, `contextParts.ts`; rewritten `ChatContextCard.tsx`; steps, background tasks, plan, team, totals, `ThisComputerCard` and `HomeSidePanel` turned into blocks and boxes. Removed `ChatPanelRows`, `ChatChangesSection`, `ChatOutputsSection` and `chatPanelParts`.
+
+- Step 3: new `PanelStatus.tsx`; layout rules in `panelTools.ts`, `useRailDrag` in `usePanel.ts`, `SplitResizer` in `PanelResizer.tsx`, the grid in `SidePanel.tsx` and `ArtifactPanel.tsx`, `ChatContextBody` split out of the context card.
 
 ## Verification
 **Mockup:** driven in headless Edge, 85 checks passed; looked at in charcoal, dark and light.
@@ -92,3 +99,9 @@ Branch `feat/T-151-side-panel`, on top of T-152.
 - **Checks:** build, typecheck, lint, format and 137 unit tests (4 new) pass.
 - **Not tested:** a chat on a local model (This computer), a build job in Team, Reset and Compact pressed for real, and light theme for the new boxes.
 - **Review of steps 1 and 2:** Codex QA (Medium, set by the owner). One finding, fixed: the context card's percentage and its tokens left came from two different totals. It didn't finish the searches for secrets, personal details and broken imports; the lead ran the first two, and the build covers the third.
+
+**Step 3:**
+- **Dev app, real data:** a second tool from the menu, swapping and closing halves with the same terminal kept throughout, the rail's rules, dragging a tool to either half and cancelling with Escape, the divider by keyboard, filling the window, a 1090px wide window, and a live web page in the lower half with the Context pop-up shown above it. Drags used scripted pointer events.
+- **Browser mock:** the status bar during a reply, its pop-ups, Escape and a press outside.
+- **Checks:** build, typecheck, lint, format and 142 unit tests (5 new) pass.
+- **Not tested:** the divider with a real mouse, light theme, and unsaved edits in the code editor while swapping.

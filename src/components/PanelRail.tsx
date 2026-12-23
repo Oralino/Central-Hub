@@ -1,6 +1,7 @@
-// The rail beside the side panel (T-151): shows and hides the panel's tools, and says what is going on
-// while the panel is closed: how full the context is, files changed, work still running, and a page the
-// chat's agent opened. Used by App, only on the chat screen.
+// The rail beside the side panel (T-151): shows and hides the panel's tools, supports dragging a
+// tool onto either half, and says what is going on while the panel is closed: how full the context
+// is, files changed, work still running, and a page the chat's agent opened. Used by App on Chat.
+import type { PointerEvent } from "react";
 import type { ChatRef, ChatTool } from "../chats/api";
 import { api } from "../chats/client";
 import { useLiveChat } from "../chats/liveRuns";
@@ -18,6 +19,7 @@ export function PanelRail({
   agentPage,
   shown,
   onTool,
+  onDragTool,
   onToggle,
 }: {
   chat: ChatRef | null;
@@ -25,9 +27,10 @@ export function PanelRail({
   contextPct: number | null;
   /** The chat's agent opened a page the owner hasn't looked at yet. */
   agentPage: boolean;
-  /** The tool on show, or null while the panel is hidden. */
-  shown: PanelTool | null;
+  /** Tools currently showing in the panel (0, 1 or 2). */
+  shown: PanelTool[];
   onTool: (tool: PanelTool) => void;
+  onDragTool?: (tool: PanelTool, e: PointerEvent<HTMLButtonElement>) => void;
   onToggle: () => void;
 }) {
   const live = useLiveChat(chat);
@@ -50,6 +53,7 @@ export function PanelRail({
     return {};
   };
 
+  const anyShown = shown.length > 0;
   return (
     <Rail aria-label="Side panel tools" className="col-start-4 row-start-1">
       <div className="grid h-14 shrink-0 place-items-center">
@@ -59,8 +63,8 @@ export function PanelRail({
           iconOnly
           icon="panel"
           aria-label="Side panel"
-          title={`${shown ? "Hide" : "Show"} the side panel (Ctrl+\\)`}
-          aria-pressed={!!shown}
+          title={`${anyShown ? "Hide" : "Show"} the side panel (Ctrl+\\)`}
+          aria-pressed={anyShown}
           className="aria-pressed:bg-surface-raised aria-pressed:text-text"
           onClick={onToggle}
         />
@@ -71,8 +75,9 @@ export function PanelRail({
           icon={t.id === "overview" && contextPct !== null ? <ShareRing pct={contextPct} /> : t.icon}
           label={t.label}
           shortcut={t.keys}
-          pressed={shown === t.id}
+          pressed={shown.includes(t.id)}
           onClick={() => onTool(t.id)}
+          onPointerDown={onDragTool ? (e) => onDragTool(t.id, e) : undefined}
           {...signal(t.id)}
         />
       ))}

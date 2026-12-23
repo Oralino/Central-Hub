@@ -9,14 +9,16 @@ import {
   useState,
   type CSSProperties,
 } from "react";
+import { createPortal } from "react-dom";
 import Sidebar, { type View } from "./components/Sidebar";
 import { syncModelOptions } from "./chats/modelOptions";
 import { useSidebarWidth } from "./components/SidebarResizer";
 import ChatView, { type ChatLead } from "./components/ChatView";
-import { NEW_CHAT_KEY, useFrontTabs, usePanel } from "./components/usePanel";
+import { NEW_CHAT_KEY, useFrontTabs, usePanel, useRailDrag } from "./components/usePanel";
 import { PanelRail } from "./components/PanelRail";
-import { FIXED_TABS, fixedSpec, toolForKey, toolOf, type PanelTool } from "./components/panelTools";
-import { SidePanel } from "./components/SidePanel";
+import { PanelStatus } from "./components/PanelStatus";
+import { FIXED_TABS, fixedSpec, toolForKey, toolInfo, toolOf, type PanelTool } from "./components/panelTools";
+import { SidePanel, type SidePanelHalf } from "./components/SidePanel";
 import { ON_THIS_PC, ThisComputerCard, type LocalModel } from "./components/ThisComputerCard";
 import { ChatOverview, OverviewMenu, useHiddenSections } from "./components/ChatOverview";
 import { ChatContextCard, type ChatContextPanelState } from "./components/ChatContextCard";
@@ -51,7 +53,7 @@ import ThemeBackground from "./components/ThemeBackground";
 import type { AppSettings, CustomTheme } from "./settings/api";
 import { chatKey, type ChatSummary, type PlanTask } from "./chats/api";
 import { useUpdater } from "./updater/useUpdater";
-import { ConfirmDialog, PanelBox, RAIL_WIDTH, type TabItem } from "./ui";
+import { ConfirmDialog, Icon, PanelBox, RAIL_WIDTH, type TabItem } from "./ui";
 import { useBrowserOpenRequests } from "./artifacts/browserEvents";
 import {
   artifactId,
@@ -384,10 +386,11 @@ export default function App() {
     };
   }, [view]);
 
-  // The side panel (T-151): one tool at a time, picked on the rail. It stays as it is when the chat
-  // changes; only the tab in front belongs to each chat.
+  // The side panel (T-151): one or two stacked tools, picked on the rail or from each half's header.
+  // It stays as it is when the chat changes; only the tab in front belongs to each chat.
   const panelKey = chat ? chatKey(chat) : NEW_CHAT_KEY;
   const panel = usePanel();
+  const panelRef = useRef<HTMLDivElement>(null);
   const [fronts, setFront] = useFrontTabs(panelKey);
   const [hiddenSections, toggleSection] = useHiddenSections();
   // Every artifact belongs to the chat it was opened in (T-125): code, changes, files, history,
@@ -412,48 +415,6 @@ export default function App() {
           .filter((a) => a.spec.kind === "browser" && !(view === "jobs" && a.owner === JOBS_OWNER))
           .map((a) => a.id);
 
-  // The tabs of the tool on show: the ones it always has for this folder, then what else is open in it.
-  const { tool } = panel;
-  const ofTool = mine.filter((a) => toolOf(a.spec.kind) === tool);
-  const fixed = chatFolder
-    ? (FIXED_TABS[tool] ?? []).map((t) => {
-        const spec = fixedSpec(t.kind, chatFolder);
-        return { ...t, spec, id: ofTool.find((a) => a.key === artifactId(spec))?.id ?? `open:${t.kind}` };
-      })
-    : [];
-  const others = ofTool.filter((a) => !fixed.some((t) => t.id === a.id));
-  const wantedFront = fronts[tool];
-  // Overview is itself unless one of its logs was picked; a tool without a choice shows its first tab.
-  const frontArtifact = ofTool.some((a) => a.id === wantedFront)
-    ? wantedFront!
-    : tool === "overview"
-      ? null
-      : ([...fixed, ...others].find((t) => ofTool.some((a) => a.id === t.id))?.id ?? null);
-  const panelTabs: TabItem[] = [
-    ...(tool === "overview" ? [{ id: "overview", label: "Overview", icon: "list" as const, closable: false }] : []),
-    ...fixed.map((t) => ({ id: t.id, label: t.label, icon: KIND_ICON[t.kind], closable: false })),
-    ...others.map((a) => ({
-      id: a.id,
-      label: a.title,
-      icon: a.spec.kind === "task" && a.spec.agent ? ("robot" as const) : KIND_ICON[a.spec.kind],
-      title:
-        a.spec.kind === "task" || a.spec.kind === "agentlog" || a.spec.kind === "subagent"
-          ? a.spec.title
-          : "path" in a.spec && a.spec.path
-            ? a.spec.path
-            : a.spec.root || undefined,
-    })),
-  ];
-  // Closing the tab in front shows the one to its left: a commit opened from History goes back there.
-  const tabOrder = useRef<string[]>([]);
-  const tabIds = panelTabs.map((t) => t.id).join("\n");
-  useEffect(() => {
-    if (wantedFront && !tabIds.split("\n").includes(wantedFront)) {
-      const left = tabOrder.current[tabOrder.current.indexOf(wantedFront) - 1];
-      setFront(tool, left === "overview" ? undefined : left);
-    }
-    tabOrder.current = tabIds.split("\n");
-  }, [tabIds, wantedFront, tool, setFront]);
   const panelShown = view === "chat" && panel.mode !== null;
   const [drawerWidth, setDrawerWidth] = useState(560);
 
@@ -462,30 +423,141 @@ export default function App() {
     if (t === "browser") openBrowserTab();
     else if (t === "terminal" && chatFolder) openArtifact({ kind: "terminal", root: chatFolder });
   };
-  const selectTab = (id: string) => {
-    const missing = fixed.find((t) => t.id === id && id.startsWith("open:"));
-    if (missing) openArtifact(missing.spec);
-    else if (id === "new") openIn(tool);
-    else {
-      setFront(tool, id === "overview" ? undefined : id);
-      if (id !== "overview") setActiveArtifact(id);
-    }
+
+  /** Builds the tabs, active artifact, handlers and header actions for one half of the side panel. */
+  const buildHalf = (t: PanelTool) => {
+    const ofTool = mine.filter((a) => toolOf(a.spec.kind) === t);
+    const fixed = chatFolder
+      ? (FIXED_TABS[t] ?? []).map((ft) => {
+          const spec = fixedSpec(ft.kind, chatFolder);
+          return { ...ft, spec, id: ofTool.find((a) => a.key === artifactId(spec))?.id ?? `open:${ft.kind}` };
+        })
+      : [];
+    const others = ofTool.filter((a) => !fixed.some((ft) => ft.id === a.id));
+    const wantedFront = fronts[t];
+    // Overview is itself unless one of its logs was picked; a tool without a choice shows its first tab.
+    const active = ofTool.some((a) => a.id === wantedFront)
+      ? wantedFront!
+      : t === "overview"
+        ? null
+        : ([...fixed, ...others].find((x) => ofTool.some((a) => a.id === x.id))?.id ?? null);
+    const tabs: TabItem[] = [
+      ...(t === "overview" ? [{ id: "overview", label: "Overview", icon: "list" as const, closable: false }] : []),
+      ...fixed.map((ft) => ({ id: ft.id, label: ft.label, icon: KIND_ICON[ft.kind], closable: false })),
+      ...others.map((a) => ({
+        id: a.id,
+        label: a.title,
+        icon: a.spec.kind === "task" && a.spec.agent ? ("robot" as const) : KIND_ICON[a.spec.kind],
+        title:
+          a.spec.kind === "task" || a.spec.kind === "agentlog" || a.spec.kind === "subagent"
+            ? a.spec.title
+            : "path" in a.spec && a.spec.path
+              ? a.spec.path
+              : a.spec.root || undefined,
+      })),
+    ];
+    const onActivate = (id: string) => {
+      const missing = fixed.find((ft) => ft.id === id && id.startsWith("open:"));
+      if (missing) openArtifact(missing.spec);
+      else if (id === "new") openIn(t);
+      else {
+        setFront(t, id === "overview" ? undefined : id);
+        if (id !== "overview") setActiveArtifact(id);
+      }
+    };
+    const actions = active ? (
+      <Suspense fallback={null}>
+        <ArtifactActions activeId={active} />
+      </Suspense>
+    ) : t === "overview" && chat ? (
+      <OverviewMenu hidden={hiddenSections} onToggle={toggleSection} />
+    ) : undefined;
+    const half: SidePanelHalf = {
+      tool: t,
+      tabs,
+      active,
+      onActivate,
+      onClose: (id) => closeTabs([id]),
+      onNew: t === "browser" ? () => openIn("browser") : undefined,
+      actions,
+    };
+    return {
+      half,
+      wantedFront,
+      tabIds: tabs.map((tab) => tab.id).join("\n"),
+      firstFixed: panelShown && chatFolder && !active ? (FIXED_TABS[t]?.[0]?.kind ?? null) : null,
+    };
   };
-  // The rail: a press shows a tool, a press on the one showing hides the panel.
-  const pressTool = (t: PanelTool) => {
-    if (panelShown && t === tool) return panel.hide();
+
+  const { tool, below } = panel;
+  const topBuilt = buildHalf(tool);
+  const belowBuilt = below ? buildHalf(below) : null;
+
+  // Closing the tab in front shows the one to its left: a commit opened from History goes back there.
+  const tabOrder = useRef<Partial<Record<PanelTool, string[]>>>({});
+  const topTabIds = topBuilt.tabIds;
+  const topWantedFront = topBuilt.wantedFront;
+  const belowTabIds = belowBuilt?.tabIds ?? "";
+  const belowWantedFront = belowBuilt?.wantedFront;
+  useEffect(() => {
+    const sync = (t: PanelTool, idsJoined: string, wanted: string | undefined) => {
+      const ids = idsJoined ? idsJoined.split("\n") : [];
+      const prev = tabOrder.current[t] ?? [];
+      if (wanted && !ids.includes(wanted)) {
+        const left = prev[prev.indexOf(wanted) - 1];
+        setFront(t, left === "overview" ? undefined : left);
+      }
+      tabOrder.current[t] = ids;
+    };
+    sync(tool, topTabIds, topWantedFront);
+    if (below) sync(below, belowTabIds, belowWantedFront);
+  }, [tool, topTabIds, topWantedFront, below, belowTabIds, belowWantedFront, setFront]);
+
+  /** Prepares a tool before showing it: focuses Overview/unseen items and opens a first shell or page. */
+  const prepareTool = (t: PanelTool) => {
     if (t === "overview") setFront("overview", undefined);
     // The page the rail's dot is about, rather than the one the owner looked at last.
     const news = mine.find((a) => a.unseen && toolOf(a.spec.kind) === t);
     if (news) setFront(t, news.id);
-    panel.show(t);
     if ((t === "browser" || t === "terminal") && !mine.some((a) => toolOf(a.spec.kind) === t)) openIn(t);
   };
-  // Changes and Files show the chat's folder as soon as they are on screen, in whichever chat that is.
-  const firstFixed = panelShown && chatFolder && !frontArtifact ? (FIXED_TABS[tool]?.[0]?.kind ?? null) : null;
+
+  const switchTop = (t: PanelTool) => {
+    prepareTool(t);
+    panel.setTop(t);
+  };
+  const switchBelow = (t: PanelTool) => {
+    prepareTool(t);
+    panel.setBelow(t);
+  };
+
+  const { drag, startDrag, consumeDragClick } = useRailDrag({
+    panelRef,
+    panelShown,
+    onOpenPanel: () => {
+      if (!panelShown) panel.toggle();
+    },
+    onDrop: (t, zone) => {
+      if (zone === "below") switchBelow(t);
+      else switchTop(t);
+    },
+  });
+
+  // The rail: pressing a shown tool removes it; pressing another replaces the top half.
+  const pressTool = (t: PanelTool) => {
+    if (consumeDragClick()) return;
+    const removing = panelShown && (t === tool || t === below);
+    if (!removing) prepareTool(t);
+    panel.pressTool(t);
+  };
+
+  // Changes and Files show the chat's folder as soon as they are on screen, in whichever half.
+  const topFirstFixed = topBuilt.firstFixed;
+  const belowFirstFixed = belowBuilt?.firstFixed ?? null;
   useEffect(() => {
-    if (firstFixed && chatFolder) openArtifact(fixedSpec(firstFixed, chatFolder));
-  }, [firstFixed, chatFolder]);
+    if (topFirstFixed && chatFolder) openArtifact(fixedSpec(topFirstFixed, chatFolder));
+    if (belowFirstFixed && chatFolder) openArtifact(fixedSpec(belowFirstFixed, chatFolder));
+  }, [topFirstFixed, belowFirstFixed, chatFolder]);
   // The owner asked for an artifact (a file in a reply, Review, an agent's row): show it in its tool.
   const lastFocus = useRef(artifacts.focus);
   useEffect(() => {
@@ -498,9 +570,12 @@ export default function App() {
     panel.show(t);
   }, [artifacts.focus, artifacts.open, artifacts.activeId, view, panelKey, panel, setFront]);
   // What the agent opened by itself stops being news once it is on screen.
+  const topActiveId = topBuilt.half.active;
+  const belowActiveId = belowBuilt?.half.active ?? null;
   useEffect(() => {
-    if (panelShown && frontArtifact) markSeen(frontArtifact);
-  }, [panelShown, frontArtifact, artifacts.open]);
+    if (panelShown && topActiveId) markSeen(topActiveId);
+    if (panelShown && belowActiveId) markSeen(belowActiveId);
+  }, [panelShown, topActiveId, belowActiveId, artifacts.open]);
   // Filling the window ends with the panel or the chat screen.
   const panelFull = panelShown && artifacts.fullscreen;
   useEffect(() => {
@@ -646,26 +721,31 @@ export default function App() {
             {/* Stays mounted (hidden) while closed, so pages in its tabs keep running. */}
             <SidePanel
               mode={panel.mode}
-              tool={tool}
+              top={topBuilt.half}
+              below={belowBuilt?.half ?? null}
+              split={panel.split}
+              onSplit={panel.setSplit}
+              onSwitchTop={switchTop}
+              onSwitchBelow={switchBelow}
+              onSwap={panel.swap}
+              onCloseBelow={panel.closeBelow}
               width={panel.width}
               onWidth={panel.setWidth}
               onHide={panel.hide}
               full={panelFull}
               onFull={setFullscreen}
-              tabs={panelTabs}
-              active={frontArtifact}
-              onActivate={selectTab}
-              onClose={(id) => closeTabs([id])}
-              onNew={tool === "browser" ? () => openIn("browser") : undefined}
               folder={chatFolder}
-              actions={
-                frontArtifact ? (
-                  <Suspense fallback={null}>
-                    <ArtifactActions activeId={frontArtifact} />
-                  </Suspense>
-                ) : (
-                  tool === "overview" && chat && <OverviewMenu hidden={hiddenSections} onToggle={toggleSection} />
-                )
+              drag={drag}
+              panelRef={panelRef}
+              status={
+                chat && tool !== "overview" && below !== "overview" ? (
+                  <PanelStatus
+                    chat={chat}
+                    context={chatContext}
+                    tasks={chatTasks}
+                    onOpenOverview={() => switchTop("overview")}
+                  />
+                ) : undefined
               }
               overview={
                 <>
@@ -716,8 +796,10 @@ export default function App() {
                 <Suspense fallback={null}>
                   <ArtifactHost
                     ids={hostIds}
-                    activeId={frontArtifact}
-                    visible={frontArtifact !== null && panel.mode !== null}
+                    activeId={topActiveId}
+                    belowActiveId={belowActiveId}
+                    visible={panel.mode !== null && (topActiveId !== null || belowActiveId !== null)}
+                    grid
                   />
                 </Suspense>
               )}
@@ -730,10 +812,23 @@ export default function App() {
                   : null
               }
               agentPage={mine.some((a) => a.unseen && a.spec.kind === "browser")}
-              shown={panel.mode ? tool : null}
+              shown={panel.mode ? (below ? [tool, below] : [tool]) : []}
               onTool={pressTool}
+              onDragTool={startDrag}
               onToggle={panel.toggle}
             />
+            {drag &&
+              createPortal(
+                <div
+                  aria-hidden="true"
+                  style={{ left: drag.x + 10, top: drag.y + 10 }}
+                  className="pointer-events-none fixed z-50 flex items-center gap-2 rounded-md border border-line-strong bg-surface-overlay px-3 py-1.5 text-xs font-medium text-text shadow-overlay"
+                >
+                  <Icon name={toolInfo(drag.tool).icon} size={14} />
+                  <span>{toolInfo(drag.tool).label}</span>
+                </div>,
+                document.body,
+              )}
           </>
         ) : view === "jobs" ? null : view === "needsyou" ? (
           <NeedsYouView

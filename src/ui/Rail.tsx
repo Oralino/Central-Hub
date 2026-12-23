@@ -1,7 +1,7 @@
 // Rail (COMPONENTS.md "Rail", T-151): the column of tool buttons at the window's right edge. Each
 // button has its icon over its name, so nothing has to be guessed or cut short, and can carry a count
 // or a live dot. A pressed button's panel is showing.
-import type { ReactNode } from "react";
+import type { PointerEvent, ReactNode } from "react";
 import { Icon, type IconName } from "./icons";
 import { StatusDot } from "./StatusDot";
 
@@ -38,6 +38,7 @@ export function RailButton({
   live = false,
   detail,
   onClick,
+  onPointerDown,
 }: {
   /** An icon name, or a small graphic of 18px such as `ShareRing`. */
   icon: IconName | ReactNode;
@@ -49,6 +50,7 @@ export function RailButton({
   /** What the count, dot or graphic says, in words ("4 files changed"). Read out and in the tooltip. */
   detail?: string;
   onClick: () => void;
+  onPointerDown?: (e: PointerEvent<HTMLButtonElement>) => void;
 }) {
   const name = detail ? `${label}, ${detail}` : label;
   return (
@@ -58,7 +60,8 @@ export function RailButton({
       aria-label={name}
       title={shortcut ? `${name} (${shortcut})` : name}
       onClick={onClick}
-      className="relative flex h-[50px] w-14 shrink-0 cursor-pointer flex-col items-center justify-center gap-1 rounded-lg text-[11px] leading-none text-text-muted transition-colors duration-[120ms] outline-none hover:bg-surface-raised hover:text-text focus-visible:shadow-focus aria-pressed:bg-surface-raised aria-pressed:text-text"
+      onPointerDown={onPointerDown}
+      className="relative flex h-[50px] w-14 shrink-0 cursor-pointer touch-none flex-col items-center justify-center gap-1 rounded-lg text-[11px] leading-none text-text-muted transition-colors duration-[120ms] outline-none hover:bg-surface-raised hover:text-text focus-visible:shadow-focus aria-pressed:bg-surface-raised aria-pressed:text-text"
     >
       {typeof icon === "string" ? <Icon name={icon as IconName} size={18} /> : icon}
       <span>{label}</span>

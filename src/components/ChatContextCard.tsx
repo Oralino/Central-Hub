@@ -172,12 +172,10 @@ export function WholeChat({ spend, className = "" }: { spend: ChatSpend; classNa
 }
 
 /**
- * The Context card at the top of the side panel's Overview (T-046, T-151): how full the window is, what
- * fills it, and the two ways to make room. The title folds the list of parts. Compact is the main
- * action from 75%; a chat that can't be compacted offers Reset instead. What the whole chat used and
- * the plan limits are in Setup.
+ * The Context card's inner body: usage share, stacked bar, parts list and actions (Compact, Reset,
+ * More menu). Shared by `ChatContextCard` in Overview and by `PanelStatus`'s Context popover.
  */
-export function ChatContextCard({
+export function ChatContextBody({
   info,
   running,
   refreshing,
@@ -188,23 +186,9 @@ export function ChatContextCard({
   onReset,
   onCompact,
   onViewHandoff,
-}: ChatContextPanelState) {
+  details,
+}: ChatContextPanelState & { details: boolean }) {
   const pct = usagePct(info.usedTokens, info.windowTokens);
-  const [open, setOpen] = useState(() => {
-    try {
-      return localStorage.getItem(OPEN_KEY) !== "0";
-    } catch {
-      return true;
-    }
-  });
-  const toggle = () => {
-    setOpen(!open);
-    try {
-      localStorage.setItem(OPEN_KEY, open ? "0" : "1");
-    } catch {
-      // Storage can be unavailable; the card still works for this session.
-    }
-  };
   const busy = resetting || compacting;
   const canCompact = info.canCompact && !readOnlyReason;
   const main = pct >= 75 ? "primary" : "secondary";
@@ -216,25 +200,8 @@ export function ChatContextCard({
         ? "Send a message first before resetting"
         : "Start a fresh session on this model seeded with the handoff";
   return (
-    <section aria-label="Context" className="flex flex-col gap-3 rounded-lg border border-line px-3.5 pb-3.5">
-      <h3 className="-mb-2 flex">
-        <button
-          type="button"
-          aria-expanded={open}
-          onClick={toggle}
-          title={open ? "Hide what fills the context" : "Show what fills the context"}
-          className="flex min-h-10 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md text-left text-text-secondary outline-none hover:text-text focus-visible:shadow-focus"
-        >
-          <span className="flex-1">Context</span>
-          <span className="min-w-0 truncate text-[12px] font-normal text-text-muted">{info.modelLabel}</span>
-          <Icon
-            name="chev-r"
-            size={12}
-            className={`shrink-0 text-text-muted transition-transform duration-[120ms] motion-reduce:transition-none ${open ? "rotate-90" : ""}`}
-          />
-        </button>
-      </h3>
-      <ContextUse info={info} details={open} />
+    <div className="flex flex-col gap-3">
+      <ContextUse info={info} details={details} />
       <div className="flex flex-wrap items-center gap-1">
         {canCompact && (
           <Button
@@ -277,6 +244,52 @@ export function ChatContextCard({
           </Menu>
         </span>
       </div>
+    </div>
+  );
+}
+
+/**
+ * The Context card at the top of the side panel's Overview (T-046, T-151): how full the window is, what
+ * fills it, and the two ways to make room. The title folds the list of parts. Compact is the main
+ * action from 75%; a chat that can't be compacted offers Reset instead. What the whole chat used and
+ * the plan limits are in Setup.
+ */
+export function ChatContextCard(props: ChatContextPanelState) {
+  const [open, setOpen] = useState(() => {
+    try {
+      return localStorage.getItem(OPEN_KEY) !== "0";
+    } catch {
+      return true;
+    }
+  });
+  const toggle = () => {
+    setOpen(!open);
+    try {
+      localStorage.setItem(OPEN_KEY, open ? "0" : "1");
+    } catch {
+      // Storage can be unavailable; the card still works for this session.
+    }
+  };
+  return (
+    <section aria-label="Context" className="flex flex-col gap-3 rounded-lg border border-line px-3.5 pb-3.5">
+      <h3 className="-mb-2 flex">
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={toggle}
+          title={open ? "Hide what fills the context" : "Show what fills the context"}
+          className="flex min-h-10 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md text-left text-text-secondary outline-none hover:text-text focus-visible:shadow-focus"
+        >
+          <span className="flex-1">Context</span>
+          <span className="min-w-0 truncate text-[12px] font-normal text-text-muted">{props.info.modelLabel}</span>
+          <Icon
+            name="chev-r"
+            size={12}
+            className={`shrink-0 text-text-muted transition-transform duration-[120ms] motion-reduce:transition-none ${open ? "rotate-90" : ""}`}
+          />
+        </button>
+      </h3>
+      <ChatContextBody {...props} details={open} />
     </section>
   );
 }
