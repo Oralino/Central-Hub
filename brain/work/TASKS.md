@@ -4,6 +4,7 @@ Index of open and in-progress tickets. Closed ones: [DONE.md](DONE.md). Template
 
 ## In progress
 - [T-148 Finished subagents and tasks move into the chat](tickets/in-progress/T-148-finished-cards-in-chat.md): they stay with the reply that did the work
+- [T-148 Prepare releases in an automatic pull request](tickets/in-progress/T-148-release-pr.md): one open PR holds the next version and changelog; merging it releases
 - [T-147 The Roster doesn't list Strata's models](tickets/in-progress/T-147-roster-strata-models.md): the member dialog offered only a placeholder
 - [T-144 One team for chats and build jobs](tickets/in-progress/T-144-roster-in-chats.md): the Roster decides who a chat can hand work to and replaces Settings › Subagents; a used-up budget ends in a handoff and the owner's choice
 - [T-145 Fold Home's Activity sections](tickets/in-progress/T-145-fold-home-sections.md): Plans, Live job and the team open and close from their titles; same PR as T-143

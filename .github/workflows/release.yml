@@ -1,7 +1,7 @@
 # Signed Windows release workflow for auto-updates (T-054).
-# Pushing a `v*` tag (or publishing a new tag in GitHub Releases) builds the signed NSIS
-# installer, generates `latest.json`, and publishes the GitHub Release so installed copies
-# of Central pick up the update automatically.
+# Started by release-please.yml when the release pull request is merged (T-148), or by pushing a `v*`
+# tag. Builds the signed NSIS installer and `latest.json` into a draft release and publishes it last,
+# so installed copies of Central never find a release without its files.
 name: Release
 
 on:
@@ -16,7 +16,7 @@ on:
         type: string
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release
   cancel-in-progress: false
 
 permissions:
@@ -40,13 +40,13 @@ jobs:
           }
 
       - name: Verify version matches git tag
-        if: startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
         env:
           REF_NAME: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
         run: |
-          if (-not $env:REF_NAME.StartsWith('v')) {
-            Write-Error "Unexpected release tag name: $($env:REF_NAME)"
+          if ($env:REF_TYPE -ne 'tag' -or -not $env:REF_NAME.StartsWith('v')) {
+            Write-Error "Run this workflow on a v* tag, not on $($env:REF_NAME)."
             exit 1
           }
           $tagVersion = $env:REF_NAME.Substring(1)
@@ -58,6 +58,20 @@ jobs:
 
           if ($tauriVersion -ne $tagVersion -or $pkgVersion -ne $tagVersion -or $cargoVersion -ne $tagVersion) {
             Write-Error "Version mismatch for tag $($env:REF_NAME): tauri.conf.json=$tauriVersion, package.json=$pkgVersion, Cargo.toml=$cargoVersion. Bump all three to $tagVersion before tagging."
+            exit 1
+          }
+
+      # The build below uploads into any release with this tag, so a published one would be replaced.
+      - name: Refuse a version that is already published
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          $published = gh release list --exclude-drafts --limit 1000 --json tagName --jq '.[].tagName'
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          if ($published -contains $env:TAG) {
+            Write-Error "$($env:TAG) is already published."
             exit 1
           }
 
@@ -85,7 +99,27 @@ jobs:
           tagName: v__VERSION__
           releaseName: 'Central v__VERSION__'
           releaseBody: ${{ inputs.release_notes || 'Windows x64 NSIS installer. Existing installations download and verify updates automatically from GitHub Releases.' }}
-          releaseDraft: false
+          releaseDraft: true
           prerelease: false
           includeUpdaterJson: true
           args: --config src-tauri/tauri.release.conf.json
+
+      - name: Publish the release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          $tag = $env:TAG
+          $assets = gh release view $tag --json assets --jq '.assets[].name'
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          if ($assets -notcontains 'latest.json' -or -not ($assets -like '*-setup.exe')) {
+            Write-Error "Release $tag is missing its installer or latest.json, so it stays a draft."
+            exit 1
+          }
+          # An older version finished late must not become the one installed copies update to.
+          $latest = gh release view --json tagName --jq .tagName
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $newest = [version]$tag.Substring(1) -gt [version]$latest.Substring(1)
+          gh release edit $tag --draft=false "--latest=$($newest.ToString().ToLower())"
+          exit $LASTEXITCODE

@@ -2,7 +2,7 @@
 
 Windows desktop app that runs an orchestrator agent (e.g. Opus 5.5) which delegates tasks to other agents (Claude Code, Anthropic API, OpenAI/Codex, Ollama, Strata, Antigravity) to build software together. Goals and scope: [brain/product/REQUIREMENTS.md](brain/product/REQUIREMENTS.md).
 
-Status (2026-12-12): beta `v0.1.2`, with signed auto-updates. Working: chats with Claude Code, Antigravity and local or API models (Ollama, Strata, FreeLLMAPI, Anthropic and OpenAI APIs), with model switching inside a chat; build jobs with an LLM, Claude Code or Antigravity orchestrator and workers in their own git worktrees; rosters, usage and quotas, the Extensions tab, the Telemetry design system and custom themes. Open work: [TASKS.md](brain/work/TASKS.md).
+Status: beta `v0.1.6`, with signed auto-updates. Working: chats with Claude Code, Codex, Antigravity and local or API models (Ollama, Strata, FreeLLMAPI, Anthropic and OpenAI APIs), with model switching inside a chat; build jobs with an LLM, Claude Code or Antigravity orchestrator and workers in their own git worktrees; rosters, usage and quotas, the Extensions tab, the Telemetry design system and custom themes. Open work: [TASKS.md](brain/work/TASKS.md). <!-- x-release-please-version -->
 
 ## Stack
 Tauri 2 (Rust core in `src-tauri/`) + React + TypeScript + Tailwind CSS (UI in `src/`, Vite, rendered by WebView2). Windows only. Details: [ARCHITECTURE.md](brain/engineering/ARCHITECTURE.md).
@@ -73,6 +73,8 @@ Defined here so any agent reading this file does them the same way, whether or n
 - The lead checks every finding before acting: reviewer findings are not orders.
 
 ### Release checks
+The version, changelog and tag come from the release pull request (T-148, README "Releases and auto-updates"): never bump a version or push a `v` tag by hand. Run these checks on its branch before the owner merges it.
+
 Besides lint, tests and build: a secret scan of the repo and bundle; a packaged-app smoke test (`tauri build`, launch, run a job on the mock provider); idle RAM of the whole app under 200 MB private working set (raised to 200 MB by the owner on 2026-12-10, T-011; was 80 MB then 90 MB) with the window visible (`scripts/measure-ram.ps1` after `npm run tauri build`).
 
 ## Git workflow

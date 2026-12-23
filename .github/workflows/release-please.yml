@@ -1,0 +1,47 @@
+# Keeps one "Release X.Y.Z" pull request open with the next version and changelog (T-148).
+# Runs on every push to main. Merging that pull request makes this workflow create the tag and a
+# draft release, then start release.yml, which builds the installer and publishes the release.
+# GitHub doesn't start workflows for tags and pull requests made with GITHUB_TOKEN, except through
+# workflow_dispatch, so CI and the release build are started here by hand.
+name: Release PR
+
+on:
+  push:
+    branches: [main]
+
+concurrency:
+  group: release-please
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write # labels on the release pull request
+  actions: write # starts ci.yml and release.yml
+
+jobs:
+  release-pr:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: googleapis/release-please-action@v5
+        id: release
+        with:
+          config-file: .github/release-please-config.json
+          manifest-file: .github/release-please-manifest.json
+
+      # If this step fails, start it by hand: gh workflow run release.yml --ref vX.Y.Z
+      - name: Build and publish the release
+        if: steps.release.outputs.release_created == 'true'
+        env:
+          TAG: ${{ steps.release.outputs.tag_name }}
+        run: gh workflow run release.yml --ref "$TAG"
+
+      - name: Run CI on the release pull request
+        if: ${{ !cancelled() && steps.release.outputs.prs_created == 'true' }}
+        env:
+          BRANCH: ${{ fromJSON(steps.release.outputs.pr || '{}').headBranchName }}
+        run: gh workflow run ci.yml --ref "$BRANCH"
