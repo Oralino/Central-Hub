@@ -1,8 +1,8 @@
 # T-152: Chats lose the browser after a second Central has run
 
 - **Type:** bug
-- **Status:** in progress
-- **Opened:** 2026-12-23 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-23 · **Closed:** 2026-12-23
 - **GitHub Issue:** -
 
 ## Summary
@@ -36,3 +36,7 @@ Pull request: https://github.com/Oralino/Central-Hub/pull/145
 - **Checks:** `cargo test` (1,100 passed, 5 of them new), clippy, `cargo fmt --check`, typecheck, lint and format check pass.
 - **Review:** Codex QA. Its finding about two launches at once led to the lock, which it then checked. Two others were checked and not changed: a reused process id, and a folder that can't be created (approvals already return an error).
 - **Not tested:** a chat using the browser from start to finish, a real Antigravity reply cut off by a crash (only the unit test covers putting its files back), and two launches at the very same moment.
+
+## Closed
+Merged in [PR 145](https://github.com/Oralino/Central-Hub/pull/145). Commits:
+- `28f3520` fix: keep each running Central's browser and approval files apart (T-152)

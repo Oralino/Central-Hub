@@ -1,8 +1,8 @@
 # T-142: Keep subagent chats out of the Projects list
 
 - **Type:** change
-- **Status:** in progress
-- **Dates:** opened 2026-12-22
+- **Status:** done
+- **Dates:** opened 2026-12-22, closed 2026-12-22
 - **Branch:** `feat/T-141-subagent-local-models`, PR https://github.com/Oralino/Central-Hub/pull/133 (with T-141)
 
 ## Summary
@@ -25,3 +25,7 @@ Checks: format, typecheck, lint, clippy clean; 1,081 Rust tests pass.
 Review: Gemini Hydrogen through Central; three findings, two fixed and checked in a follow-up, one not applicable (the row shows no merge state).
 
 Not tested: Ctrl+K and Home by clicking (their data was checked), a chat with a model switch, light theme (no visual change to the row).
+
+## Closed
+Merged in [PR 133](https://github.com/Oralino/Central-Hub/pull/133). Commits:
+- `876515a` feat: keep subagent chats out of the sidebar and list past ones in Activity (T-142)

@@ -1,8 +1,8 @@
 # T-143: Each plan's usage on Home
 
 - **Type:** change
-- **Status:** in progress
-- **Opened:** 2026-12-22 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-22 · **Closed:** 2026-12-22
 - **GitHub Issue:** -
 
 ## Summary
@@ -26,3 +26,7 @@ Home's right panel showed at most three quota rings, so some plans and windows w
 - **Browser mock with made-up quotas:** loading, failed and signed-out (hidden) states; 76% shows amber and 92% red, each with the alert icon; light theme; a 1100px window, where the panel opens over the chat at 297px without overflow.
 - **Review** (Gemini Hydrogen through Central): five findings, all fixed: the alert icon beside amber and red, the colour now follows the rounded number, Claude Code's first reading shows as soon as it lands, the provider isn't read out twice, DESIGN.md.
 - **Not tested:** the installed release build.
+
+## Closed
+Merged in [PR 134](https://github.com/Oralino/Central-Hub/pull/134). Commits:
+- `49a75db` feat: show every connected plan's usage on Home (T-143)

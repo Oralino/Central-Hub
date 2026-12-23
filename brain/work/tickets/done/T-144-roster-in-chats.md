@@ -1,8 +1,8 @@
 # T-144: One team for chats and build jobs
 
 - **Type:** feature
-- **Status:** in progress
-- **Opened:** 2026-12-22 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-22 · **Closed:** 2026-12-22
 - **GitHub Issue:** -
 
 ## Summary
@@ -41,3 +41,8 @@ Two places set up helpers and didn't know of each other. The Roster drove only b
 - **Wide sidebar** (afterwards): the member table was sized by the window, so a 420px sidebar cut off the switches at 1280px, and its hidden labels gave the page a scrollbar. It now follows its page's width. Measured without overflow in the browser version at window/sidebar 1280/420, 1000/240, 1000/420 and 1500/240.
 - **Not tested:** a Codex member writing a handoff (it takes the message the same way as in chats; its runs were too short), a local model as a member after this change, a real build job, the installed release build.
 - Seen on the way: [T-146](../open/T-146-codex-member-without-tools.md), a Codex member at Low effort giving up without reading anything.
+
+## Closed
+Merged in [PR 135](https://github.com/Oralino/Central-Hub/pull/135). Commits:
+- `3802cf7` feat: one team for chats and build jobs, with a handoff when its budget runs out (T-144)
+- `b44e885` fix: keep a typed limit, show its unit and fit the member table beside a wide sidebar (T-144)
