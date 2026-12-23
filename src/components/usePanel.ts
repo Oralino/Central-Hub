@@ -228,6 +228,9 @@ export function useRailDrag({
 }) {
   const [drag, setDrag] = useState<RailDragState | null>(null);
   const justDragged = useRef(false);
+  // Ends a drag still going when the app goes away, so its window listeners don't stay behind.
+  const cancelDrag = useRef<(() => void) | null>(null);
+  useEffect(() => () => cancelDrag.current?.(), []);
   const callbacks = useRef({ panelShown, onOpenPanel, onDrop });
   callbacks.current = { panelShown, onOpenPanel, onDrop };
 
@@ -242,6 +245,7 @@ export function useRailDrag({
       const savedUserSelect = document.body.style.userSelect;
 
       const finish = (apply: boolean) => {
+        cancelDrag.current = null;
         window.removeEventListener("pointermove", onMove);
         window.removeEventListener("pointerup", onUp);
         window.removeEventListener("pointercancel", onCancel);
@@ -284,6 +288,7 @@ export function useRailDrag({
         }
       };
 
+      cancelDrag.current = onCancel;
       window.addEventListener("pointermove", onMove);
       window.addEventListener("pointerup", onUp);
       window.addEventListener("pointercancel", onCancel);
