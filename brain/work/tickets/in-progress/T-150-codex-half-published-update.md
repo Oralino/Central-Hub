@@ -48,5 +48,8 @@ Branch `fix/T-150-codex-half-published-update`.
   asked to check matches the real 0.179.0 package. Its other points are rare cases left as they
   are: an install that loses the whole package folder but keeps the shim, and a broken install
   that keeps failing is downloaded again at each 6-hour check.
-- Not tested: the reinstall itself and the rollback (the owner had not approved reinstalling
-  Codex), and a release that is still being published (unit test only).
+- Dev app, second run (auto-update off for the run, back on after): a real click on "Update now"
+  reinstalled the broken Codex; it went from "Updating" to "Up to date" at 0.180.0, and
+  `codex --version` prints `codex-cli 0.180.0`.
+- Not tested: the rollback, the unattended repair with auto-update on, and a release that is
+  still being published (unit test only); light theme.
