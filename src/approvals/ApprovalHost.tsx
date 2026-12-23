@@ -50,7 +50,7 @@ export function ApprovalHost({
   const jobOf = (r: ApprovalRequest) =>
     r.source.kind === "job" ? jobs.find((j) => j.id === (r.source as { jobId: string }).jobId) : undefined;
   const chatTitle = (r: ApprovalRequest) =>
-    r.source.kind === "chat" && r.source.chatId ? titles[r.source.chatId] : undefined;
+    r.asker ? undefined : r.source.kind === "chat" && r.source.chatId ? titles[r.source.chatId] : undefined;
 
   if (modal) {
     return (
@@ -73,7 +73,7 @@ export function ApprovalHost({
   const where =
     first.source.kind === "job"
       ? `${job?.title ?? first.source.jobId} · ${first.source.role}`
-      : (chatTitle(first) ?? "Another chat");
+      : (first.asker ?? chatTitle(first) ?? "Another chat");
   return (
     <aside
       aria-label="Approval waiting"

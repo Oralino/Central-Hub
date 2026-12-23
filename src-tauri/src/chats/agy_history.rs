@@ -111,6 +111,10 @@ pub fn step_message(kind: i64, payload: &[u8]) -> Option<Message> {
     };
     // A question asked with `ask_question` (T-121) reads back as the ` ```question ` block the
     // chat draws as a card, as it showed during the reply, instead of a tool line.
+    // What Central told the agent after a denied step (T-140) isn't the owner's message.
+    if role == Role::User && text.starts_with(crate::providers::antigravity_acp::DENIED_NOTE) {
+        return None;
+    }
     if role == Role::Tool && text == "ask_question" {
         let args = string_at(payload, TOOL_ARGS)
             .and_then(|a| serde_json::from_str::<serde_json::Value>(&a).ok())?;
@@ -221,5 +225,14 @@ mod send_time_tests {
         ];
         let m = step_message(USER_INPUT, &payload).unwrap();
         assert_eq!((m.text.as_str(), m.at_ms), ("hi", Some(100_000)));
+    }
+
+    /// What Central tells the agent after a denied step isn't shown as the owner's words (T-140).
+    #[test]
+    fn a_denial_note_is_left_out() {
+        let note = format!("{}No.", crate::providers::antigravity_acp::DENIED_NOTE);
+        let mut payload = vec![0x9a, 0x01, note.len() as u8 + 2, 0x12, note.len() as u8];
+        payload.extend(note.as_bytes());
+        assert!(step_message(USER_INPUT, &payload).is_none());
     }
 }

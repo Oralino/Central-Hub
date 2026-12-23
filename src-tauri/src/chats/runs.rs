@@ -898,8 +898,8 @@ fn cli_start_with_budget(
     budget_ids: Vec<String>,
     team: Option<String>,
 ) -> impl FnOnce(&str) -> Result<RunningTask, String> {
-    let all_approvals =
-        (tool == Tool::ClaudeCode).then(|| app.state::<Approvals>().inner().clone());
+    let all_approvals = matches!(tool, Tool::ClaudeCode | Tool::Antigravity)
+        .then(|| app.state::<Approvals>().inner().clone());
     // A chat sent in Plan or Full access has left the modes that ask: its saved "Allow for this
     // chat" rules go, so choosing Ask again later starts from nothing (T-065). Accept edits also
     // asks (T-089), so it keeps them.
@@ -949,7 +949,18 @@ fn cli_start_with_budget(
             claude_cli::make_interactive(&mut cmd);
         }
         match approvals {
-            Some(a) => {
+            // Antigravity asks over its own output (T-140); in Full access it never does.
+            Some(a) if tool == Tool::Antigravity && mode != PermissionMode::FullAccess => {
+                let source = ApprovalSource::Chat {
+                    chat_id,
+                    model: None,
+                };
+                let session = a.open_acp(source, &cmd.cwd.clone(), None)?;
+                session
+                    .start_acp(cmd, parser, Limits::default())
+                    .map_err(failed)
+            }
+            Some(a) if tool == Tool::ClaudeCode => {
                 let cwd = cmd.cwd.clone();
                 let session = a.open(
                     ApprovalSource::Chat {
@@ -974,15 +985,15 @@ fn cli_start_with_budget(
                 }
                 .map_err(failed)
             }
-            None if interactive => {
+            _ if interactive => {
                 process::start_interactive(cmd, parser, Limits::default()).map_err(failed)
             }
             // An Antigravity chat runs `agy acp`, a Codex chat `codex app-server` (T-110):
             // JSON-RPC both ways while it replies, so a message can be steered into it.
-            None if matches!(tool, Tool::Antigravity | Tool::Codex) => {
+            _ if matches!(tool, Tool::Antigravity | Tool::Codex) => {
                 process::start_interactive_plain(cmd, parser, Limits::default()).map_err(failed)
             }
-            None => process::start(cmd, parser, Limits::default()).map_err(failed),
+            _ => process::start(cmd, parser, Limits::default()).map_err(failed),
         }
     }
 }

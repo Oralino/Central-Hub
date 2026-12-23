@@ -1,8 +1,8 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Capability for the main window",
-  "windows": ["main"],
+  "description": "Capability for the app's own webview, not the web pages shown in its window (T-154)",
+  "webviews": ["main"],
   "permissions": [
     "core:default",
     "opener:default",

@@ -29,6 +29,23 @@ pub mod updater;
 pub mod usage;
 pub mod workspace;
 
+/// Lets only the app's own webview call Central's commands (T-154). The web pages Central shows are
+/// webviews of the same window, and Tauri offers every command to a page it loads from the app's
+/// own address, whichever webview shows it.
+fn main_webview_only(
+    commands: impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static,
+) -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
+    move |invoke| {
+        if invoke.message.webview_ref().label() == "main" {
+            return commands(invoke);
+        }
+        invoke
+            .resolver
+            .reject("Only Central's own window can do this.");
+        true
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // A CLI may start this program to ask about one of its own agents (T-139).
@@ -246,7 +263,7 @@ pub fn run() {
             tray::setup_tray(app)?;
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![
+        .invoke_handler(main_webview_only(tauri::generate_handler![
             artifacts::artifact_tree,
             artifacts::artifact_read_file,
             artifacts::artifact_write_file,
@@ -440,7 +457,7 @@ pub fn run() {
             approvals::list_approvals,
             approvals::answer_approval,
             notify::needs_you_list,
-        ])
+        ]))
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 tray::on_close_requested(window, api);

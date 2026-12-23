@@ -15,9 +15,13 @@ export type RequestKind = "command" | "file" | "plan" | "question" | "other";
 export interface ApprovalRequest {
   id: string;
   source: ApprovalSource;
+  /** The tool that asks: "Claude Code" or "Antigravity" (T-140). */
+  agent: string;
+  /** Who asks when it isn't the chat's own agent: "Subagent · Gemini Neon". */
+  asker: string | null;
   /** The run's work folder (chat folder or worker worktree). */
   cwd: string;
-  /** Claude Code's tool name: Bash, PowerShell, Edit, Write, ExitPlanMode, ... */
+  /** The agent's tool name: Bash, Edit, Write, ExitPlanMode, or Antigravity's run_command, ... */
   toolName: string;
   /** The tool input exactly as the agent sent it. */
   input: Record<string, unknown>;

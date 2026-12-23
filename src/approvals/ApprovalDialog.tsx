@@ -89,7 +89,7 @@ export function ApprovalDialog({
   }, [plan, request.rule]);
 
   const rel = relativePath(request.target, request.cwd);
-  const who = isJob && request.source.kind === "job" ? request.source.role : "Claude CLI";
+  const who = isJob && request.source.kind === "job" ? request.source.role : (request.asker ?? request.agent);
   const title = plan
     ? "Approve this plan?"
     : request.kind === "file"
@@ -105,12 +105,12 @@ export function ApprovalDialog({
   const description = isJob
     ? `${job ? job.title : "A build job"} needs an answer before this worker can continue.`
     : plan
-      ? "Claude CLI finished planning in Plan only mode."
+      ? `${who} finished planning in Plan only mode.`
       : request.kind === "file"
-        ? `Claude CLI wants to change a file${where}.`
+        ? `${who} wants to change a file${where}.`
         : request.kind === "command"
-          ? `Claude CLI wants to run a command${where}.`
-          : `Claude CLI wants to use ${request.toolName}${where}.`;
+          ? `${who} wants to run a command${where}.`
+          : `${who} wants to use ${request.toolName}${where}.`;
 
   return (
     <Dialog

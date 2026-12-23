@@ -99,7 +99,15 @@ struct SteerState {
     /// parser on the first line it reads after writing the prompt: the process layer writes a
     /// parser's lines before reading the next one, so the prompt is in the pipe by then.
     prompt_sent: bool,
+    /// Permission requests waiting for the owner. Antigravity takes no message meanwhile.
+    asking: usize,
+    /// A message to write once the running turn has ended (`deny`); counted in `outstanding`.
+    after_turn: Option<String>,
 }
+
+/// Starts the message that tells the agent its step was denied. Central wrote it, not the owner,
+/// so `chats::agy_history` leaves it out of the chat.
+pub const DENIED_NOTE: &str = "[Central] ";
 
 type Registry = HashMap<String, Arc<Mutex<SteerState>>>;
 static STEERS: Mutex<Option<Registry>> = Mutex::new(None);
@@ -129,7 +137,7 @@ pub fn steer(
     };
     // Held across the write, so the parser can't end the reply between the count and the line.
     let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
-    if s.closed || !s.prompt_sent {
+    if s.closed || !s.prompt_sent || s.asking > 0 {
         return false;
     }
     let line = request(
@@ -143,6 +151,48 @@ pub fn steer(
     s.outstanding += 1;
     s.unread.push(id.to_string());
     true
+}
+
+/// Counts a permission request of `session_id` that starts or stops waiting for the owner, so
+/// `steer` leaves the owner's message for the chat to queue. Called by `approvals::acp`.
+pub fn set_asking(session_id: &str, on: bool) {
+    if let Some(state) = steers_of(session_id) {
+        let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
+        s.asking = if on {
+            s.asking + 1
+        } else {
+            s.asking.saturating_sub(1)
+        };
+    }
+}
+
+/// Denies a step (`refuse` writes that answer) and tells the agent why (T-140). Antigravity ends
+/// its turn on a denial without a word (probe, 2026-12-23), so `message` goes out as the next
+/// prompt when that turn returns, and the reply goes on. Called by `approvals::acp`.
+pub fn deny(
+    session_id: &str,
+    message: &str,
+    refuse: impl FnOnce() -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    let Some(state) = steers_of(session_id) else {
+        return refuse();
+    };
+    // Held across the write, so the turn can't return before the message is in place.
+    let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
+    refuse()?;
+    // A second step denied in the same turn adds nothing: one message is enough.
+    if !s.closed && s.after_turn.is_none() {
+        s.after_turn = Some(request(
+            format!("{STEER_PREFIX}denied-{}", now_ms()),
+            "session/prompt",
+            json!({
+                "sessionId": session_id,
+                "prompt": [{ "type": "text", "text": format!("{DENIED_NOTE}{message}") }]
+            }),
+        ));
+        s.outstanding += 1;
+    }
+    Ok(())
 }
 
 // ---- the parser
@@ -647,8 +697,8 @@ impl Parser {
         let mode = match self.mode {
             PermissionMode::AcceptEdits => Some("accept-edits"),
             PermissionMode::Plan => Some("plan"),
-            // Ask keeps "default", which asks; the hub answers each ask with a refusal, as
-            // print mode refused without a mode. Full access uses the CLI flag.
+            // Ask keeps "default", which asks; the owner answers each on a card (T-140). Full
+            // access uses the CLI flag.
             PermissionMode::Ask | PermissionMode::FullAccess => None,
         };
         if let Some(mode) = mode {
@@ -720,6 +770,9 @@ impl Parser {
             return self.finish(out);
         };
         let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(line) = s.after_turn.take() {
+            out.push(write_line(line));
+        }
         match steer_id {
             Some(id) => {
                 s.outstanding = s.outstanding.saturating_sub(1);
@@ -870,8 +923,9 @@ impl Parser {
         out
     }
 
-    /// The agent asks before a step. The hub can't show the question in an Antigravity chat,
-    /// so it refuses, as print mode did, and the chat lists the refused step (T-010).
+    /// The agent asks before a step. A run that may ask the owner has its requests taken before
+    /// they get here (`approvals::acp`, T-140); any other (a reviewer) is refused, and the chat
+    /// lists the refused step (T-010).
     fn permission(&mut self, id: &Value, p: &Value) -> Vec<ProviderEvent> {
         let options = p["options"].as_array().cloned().unwrap_or_default();
         let reject = options
@@ -1134,6 +1188,45 @@ mod tests {
                 detail: "Get-ChildItem -Force".into()
             }]
         );
+    }
+
+    #[test]
+    fn a_denied_step_tells_the_agent_after_its_turn_and_the_reply_goes_on() {
+        let mut p = opened(Open::New, "s-deny", PermissionMode::AcceptEdits);
+        p.line(r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"x"}}}"#);
+        // While the owner is asked, a message is left for the chat to queue.
+        set_asking("s-deny", true);
+        assert!(!steer("s-deny", "u1", "hi", |_| panic!("not written")));
+        set_asking("s-deny", false);
+        let mut refused = 0;
+        for _ in 0..2 {
+            deny("s-deny", "Use the file tool.", || {
+                refused += 1;
+                Ok(())
+            })
+            .unwrap();
+        }
+        assert_eq!(refused, 2, "every request gets its answer");
+        let ev = p.line(r#"{"jsonrpc":"2.0","id":100,"result":{"stopReason":"end_turn"}}"#);
+        assert!(!ev.iter().any(ProviderEvent::is_terminal), "{ev:?}");
+        let w = writes(&ev);
+        assert_eq!(w.len(), 1, "one message for both");
+        assert_eq!(w[0]["method"], "session/prompt");
+        assert_eq!(
+            w[0]["params"]["prompt"][0]["text"],
+            "[Central] Use the file tool."
+        );
+        let id = w[0]["id"].clone();
+        p.line(r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"text":"Done another way."}}}}"#);
+        let end = p.line(
+            &json!({ "jsonrpc": "2.0", "id": id, "result": { "stopReason": "end_turn" } })
+                .to_string(),
+        );
+        assert!(
+            matches!(end.last(), Some(ProviderEvent::Done { response }) if response == "Done another way.")
+        );
+        // Denied once the reply is over: only the answer goes out.
+        deny("s-deny", "Late.", || Ok(())).unwrap();
     }
 
     #[test]

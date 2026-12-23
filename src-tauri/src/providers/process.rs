@@ -290,6 +290,16 @@ pub fn start_interactive_with_hold(
     start_inner(cmd, parse, limits, Input::Claude, hold)
 }
 
+/// `start_interactive_plain` with the same `hold` as `start_with_hold` (T-140).
+pub fn start_plain_with_hold(
+    cmd: CliCommand,
+    parse: LineParser,
+    limits: Limits,
+    hold: Option<Arc<std::sync::atomic::AtomicUsize>>,
+) -> io::Result<RunningTask> {
+    start_inner(cmd, parse, limits, Input::Plain, hold)
+}
+
 fn start_inner(
     cmd: CliCommand,
     parse: LineParser,

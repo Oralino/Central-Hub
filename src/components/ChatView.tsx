@@ -1992,7 +1992,6 @@ ${d}`
                       {(pendingSwitch ? pendingEngine !== "plain" : chat.tool !== "hub") && (
                         <PermissionPicker
                           mode={mode}
-                          tool={pendingSwitch ? pendingSwitch.tool : (transcript?.tool ?? chat.tool)}
                           onChange={(m) => {
                             setMode(m);
                             saveMode(chat, m);
@@ -2029,9 +2028,7 @@ ${d}`
                         />
                       )}
                       {/* Plain chat has no tools, so nothing to permit (T-033). */}
-                      {newChat.engine !== "plain" && (
-                        <PermissionPicker mode={mode} tool={newChat.picks.tool} onChange={setMode} />
-                      )}
+                      {newChat.engine !== "plain" && <PermissionPicker mode={mode} onChange={setMode} />}
                     </>
                   )}
                   <div className="flex-1" />
@@ -2840,20 +2837,7 @@ function formatResetLabel(raw: string | null): string | null {
   return raw;
 }
 
-/** Why a mode can't be picked for `tool`, or null. Antigravity's CLI has no way to ask (T-065). */
-function modeBlocked(m: PermissionMode, tool: ChatTool): string | null {
-  return m === "ask" && tool === "antigravity" ? "Antigravity cannot ask before acting" : null;
-}
-
-function PermissionPicker({
-  mode,
-  tool,
-  onChange,
-}: {
-  mode: PermissionMode;
-  tool: ChatTool;
-  onChange: (m: PermissionMode) => void;
-}) {
+function PermissionPicker({ mode, onChange }: { mode: PermissionMode; onChange: (m: PermissionMode) => void }) {
   const current = MODES.find((m) => m.mode === mode) ?? MODES[1];
   return (
     <Menu
@@ -2877,13 +2861,7 @@ function PermissionPicker({
       {MODES.map((m) => (
         <span key={m.mode} className="contents">
           {m.mode === "fullAccess" && <MenuSeparator />}
-          <MenuItem
-            checked={m.mode === mode}
-            description={modeBlocked(m.mode, tool) ?? m.hint}
-            hint={modeBlocked(m.mode, tool) ? "No prompts" : undefined}
-            disabled={modeBlocked(m.mode, tool) !== null}
-            onSelect={() => onChange(m.mode)}
-          >
+          <MenuItem checked={m.mode === mode} description={m.hint} onSelect={() => onChange(m.mode)}>
             {m.label}
           </MenuItem>
         </span>

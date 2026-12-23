@@ -35,6 +35,8 @@ function fileEdit(now: number, chatId: string | null): ApprovalRequest {
     ...base(now, 9.7),
     source: chatSource(chatId),
     cwd: CWD,
+    agent: "Claude Code",
+    asker: null,
     toolName: "Edit",
     input: {
       file_path: `${CWD}\\src\\utils\\format.ts`,
@@ -56,6 +58,8 @@ function command(now: number, chatId: string | null): ApprovalRequest {
     ...base(now, 9.97),
     source: chatSource(chatId),
     cwd: CWD,
+    agent: "Claude Code",
+    asker: null,
     toolName: "PowerShell",
     input: { command: cmd, description: "Create the exports folder in the project root." },
     kind: "command",
@@ -70,6 +74,8 @@ function plan(now: number, chatId: string | null): ApprovalRequest {
     ...base(now, 29.7),
     source: chatSource(chatId),
     cwd: CWD,
+    agent: "Claude Code",
+    asker: null,
     toolName: "ExitPlanMode",
     input: {
       plan: [
@@ -97,6 +103,8 @@ function question(now: number, chatId: string | null): ApprovalRequest {
     ...base(now, 29.7),
     source: chatSource(chatId),
     cwd: CWD,
+    agent: "Claude Code",
+    asker: null,
     toolName: "AskUserQuestion",
     input: {
       questions: [
@@ -126,6 +134,8 @@ function jobQueue(now: number): ApprovalRequest[] {
       ...base(now, 8.25),
       source: jobSource("backend-dev", "Backend dev", "T3"),
       cwd: wt,
+      agent: "Claude Code",
+      asker: null,
       toolName: "Bash",
       input: { command: cmd, description: "Run the CSV tests to check the new endpoint." },
       kind: "command",
@@ -137,6 +147,8 @@ function jobQueue(now: number): ApprovalRequest[] {
       ...base(now + 1, 9),
       source: jobSource("tester", "Tester", "T4"),
       cwd: wt,
+      agent: "Claude Code",
+      asker: null,
       toolName: "Edit",
       input: { file_path: "tests/csv.test.ts", old_string: "it.todo('csv')", new_string: "it('csv', () => {})" },
       kind: "file",
@@ -148,6 +160,8 @@ function jobQueue(now: number): ApprovalRequest[] {
       ...base(now + 2, 9.5),
       source: jobSource("docs", "Docs writer", "T5"),
       cwd: wt,
+      agent: "Claude Code",
+      asker: null,
       toolName: "Write",
       input: { file_path: "docs/export.md", content: "# CSV export\n\nColumns: number, date, total.\n" },
       kind: "file",
