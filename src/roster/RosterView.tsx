@@ -3,7 +3,7 @@
 // work now, the build job lead, and how chats use a team. Every change saves by itself; editing the
 // built-in team first makes a copy of it, which takes its place.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { loadCatalog } from "../components/NewChatControls";
+import { loadCatalog, loadStrataInstalled } from "../components/NewChatControls";
 import { useLatestRequest } from "../components/useLatestRequest";
 import { api as settingsApi } from "../settings/client";
 import type { SubagentSettings } from "../settings/api";
@@ -60,10 +60,11 @@ export function RosterView() {
   const [editing, setEditing] = useState<{ agent: AgentSpec | null } | null>(null);
   const [naming, setNaming] = useState<Naming | null>(null);
   const [deleting, setDeleting] = useState(false);
-  // Each provider's own model list (T-131). The dialog gets the copy from when it opened, so a
-  // list that arrives late can't reset a half-filled form.
+  // Each provider's own model list (T-131). The dialog's form gets this and the provider statuses as
+  // they were when it opened, so one that arrives late can't reset a half-filled form (T-147).
   const [liveModels, setLiveModels] = useState<LiveModels>({});
   const [modalModels, setModalModels] = useState<LiveModels>({});
+  const [modalStatuses, setModalStatuses] = useState<Partial<Record<ProviderKind, ProviderStatus>>>({});
   const toast = useToast();
   const say = useCallback((message: string) => toast.show({ tone: "success", message }), [toast]);
 
@@ -101,8 +102,17 @@ export function RosterView() {
 
   useEffect(() => {
     let alive = true;
-    loadCatalog()
-      .then((c) => {
+    // Strata's installed models, served or not, as in the chat's picker (T-147). The list read at
+    // startup shows at once; a fresh read and the catalog take seconds.
+    const showStrata = (strata: string[]) => alive && setLiveModels((m) => ({ ...m, strata }));
+    const installed = loadStrataInstalled().then(async (cached) => {
+      showStrata(cached);
+      const fresh = await loadStrataInstalled(true);
+      return fresh.length > 0 ? fresh : cached; // a failed read is empty too
+    });
+    void installed.then(showStrata);
+    Promise.all([loadCatalog(), installed])
+      .then(([c, strata]) => {
         const ids = (list: { id: string }[] = []) => list.map((m) => m.id);
         const source = (id: string) => ids(c.local.find((s) => s.id === id)?.models);
         if (alive)
@@ -112,6 +122,9 @@ export function RosterView() {
             codex: ids(c.codex),
             anthropicApi: source("anthropic"),
             openAi: source("openai"),
+            ollama: source("ollama"),
+            strata: [...new Set([...source("strata"), ...strata])],
+            freeLlmApi: source("freellm"),
           });
       })
       // The dialog then offers the built-in lists.
@@ -198,6 +211,7 @@ export function RosterView() {
 
   const openMember = (agent: AgentSpec | null) => {
     setModalModels(liveModels);
+    setModalStatuses(providerStatusMap);
     setEditing({ agent });
   };
   const saveMember = (saved: AgentSpec) => {
@@ -410,6 +424,7 @@ export function RosterView() {
         agent={editing?.agent ?? null}
         existingIds={team?.agents.map((a) => a.id) ?? []}
         providerStatusMap={providerStatusMap}
+        statusesAtOpen={modalStatuses}
         liveModels={modalModels}
         onClose={() => setEditing(null)}
         onSave={saveMember}

@@ -24,7 +24,10 @@ interface AgentModalProps {
   open: boolean;
   agent: AgentSpec | null;
   existingIds: string[];
+  /** Live, for the notes on what is installed or running. */
   providerStatusMap: Partial<Record<ProviderKind, ProviderStatus>>;
+  /** The same as read when the dialog opened, for the model choices: a change resets the form (T-147). */
+  statusesAtOpen: Partial<Record<ProviderKind, ProviderStatus>>;
   /** Each provider's own model list as read when the dialog opened (T-131). */
   liveModels: LiveModels;
   onClose: () => void;
@@ -80,6 +83,7 @@ export function AgentModal({
   agent,
   existingIds,
   providerStatusMap,
+  statusesAtOpen,
   liveModels,
   onClose,
   onSave,
@@ -98,18 +102,22 @@ export function AgentModal({
 
   const meta = PROVIDER_META[provider];
   const status = providerStatusMap[provider];
-  const isAvailable = status ? status.available : provider !== "codex";
+  // Strata reads as unavailable while it serves nothing, but Central loads an installed model when
+  // a chat needs the member (T-147). Build jobs don't, so the lead keeps the warning.
+  const chosenModel = (modelSelect === CUSTOM_MODEL_VALUE ? customModel : modelSelect).trim();
+  const loadable = provider === "strata" && !isOrchestrator && !!liveModels.strata?.includes(chosenModel);
+  const isAvailable = loadable || (status ? status.available : provider !== "codex");
 
   const modelChoices = useMemo(
-    () => choicesForProvider(provider, providerStatusMap, liveModels, isOrchestrator),
-    [provider, providerStatusMap, liveModels, isOrchestrator],
+    () => choicesForProvider(provider, statusesAtOpen, liveModels, isOrchestrator),
+    [provider, statusesAtOpen, liveModels, isOrchestrator],
   );
 
   useEffect(() => {
     if (!open) return;
     const nextProvider: ProviderKind = agent ? agent.provider : "claudeCode";
     const nextMeta = PROVIDER_META[nextProvider];
-    const choices = choicesForProvider(nextProvider, providerStatusMap, liveModels, isOrchestrator);
+    const choices = choicesForProvider(nextProvider, statusesAtOpen, liveModels, isOrchestrator);
 
     setRole(agent ? agent.role : "");
     setRoleKind(agent ? (agent.roleKind ?? guessRoleKind(agent.role)) : "writer");
@@ -131,13 +139,13 @@ export function AgentModal({
       setModelSelect(choices[0] ?? CUSTOM_MODEL_VALUE);
       setCustomModel("");
     }
-  }, [open, agent, providerStatusMap, liveModels, isOrchestrator]);
+  }, [open, agent, statusesAtOpen, liveModels, isOrchestrator]);
 
   if (!open) return null;
 
   function handleProviderChange(next: ProviderKind) {
     const nextMeta = PROVIDER_META[next];
-    const choices = choicesForProvider(next, providerStatusMap, liveModels, isOrchestrator);
+    const choices = choicesForProvider(next, statusesAtOpen, liveModels, isOrchestrator);
     const firstModel = choices[0] ?? CUSTOM_MODEL_VALUE;
     setProvider(next);
     setHarness(nextMeta.defaultHarness);
@@ -170,9 +178,7 @@ export function AgentModal({
       return;
     }
 
-    const resolvedModel = (modelSelect === CUSTOM_MODEL_VALUE ? customModel : modelSelect).trim();
-
-    if (!resolvedModel) {
+    if (!chosenModel) {
       setError("Pick or enter a model name.");
       return;
     }
@@ -192,7 +198,7 @@ export function AgentModal({
       role: isOrchestrator ? agent?.role || "Assistant" : trimmedRole,
       roleKind: isOrchestrator ? null : roleKind,
       provider,
-      model: resolvedModel,
+      model: chosenModel,
       effort: effortUnused || effort === "" ? null : effort,
       harness,
       count: parsedCount,
@@ -329,7 +335,7 @@ export function AgentModal({
 
         {!isAvailable && (
           <Callout tone="warning">
-            {meta.label} is not installed or running on this PC. You can still save this member; it can work once
+            {meta.label} is not installed or running on this PC. You can still save this member; it can work once{" "}
             {meta.label} is there.
           </Callout>
         )}
