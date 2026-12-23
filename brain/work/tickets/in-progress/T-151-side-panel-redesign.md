@@ -83,7 +83,7 @@ Branch `feat/T-151-side-panel`, on top of T-152.
 - A new chat with no folder, a chat whose folder is gone, a 1090px wide window (slides over, closes by click and Escape), and the Jobs drawer.
 - Looked at in the owner's charcoal custom theme and in light.
 - **Checks:** build, typecheck, lint, format and 133 unit tests (4 new) pass. No Rust changed since T-152.
-- **Review:** done by the lead with the spec in CLAUDE.md. The owner wants every model on Low, no team member is set to Low, and other agents can't start in this chat. It found the Escape problem. **An independent review is still to do before the pull request.**
+- **Review:** done by the lead with the spec in CLAUDE.md. The owner wants every model on Low, no team member is set to Low, and other agents can't start in this chat. It found the Escape problem. Codex QA then reviewed steps 1 and 2 together (see step 2).
 - **Not tested:** a real agent opening a page during a reply, task and agent logs as tabs in Overview, a screen reader, and unsaved edits in the code editor across tool switches.
 
 **Step 2:**
@@ -91,3 +91,4 @@ Branch `feat/T-151-side-panel`, on top of T-152.
 - **Browser mock (sample data):** a scripted reply with steps, a plan, five subagents, edits and background tasks, during and after; the context card with an unknown and a known window; hiding a section; a changed file opening in Changes.
 - **Checks:** build, typecheck, lint, format and 137 unit tests (4 new) pass.
 - **Not tested:** a chat on a local model (This computer), a build job in Team, Reset and Compact pressed for real, and light theme for the new boxes.
+- **Review of steps 1 and 2:** Codex QA (Medium, set by the owner). One finding, fixed: the context card's percentage and its tokens left came from two different totals. It didn't finish the searches for secrets, personal details and broken imports; the lead ran the first two, and the build covers the third.

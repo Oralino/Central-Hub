@@ -44,11 +44,9 @@ function ContextUse({ info, details }: { info: ChatContextInfo; details: boolean
   const pct = usagePct(info.usedTokens, info.windowTokens);
   const approx = info.exact ? "" : "~";
   const parts = contextParts(info);
-  const used = Math.max(
-    info.usedTokens,
-    parts.reduce((sum, p) => sum + p.tokens, 0),
-  );
-  const of = known ? Math.max(info.windowTokens, used) : used;
+  // The share, the tokens left and the bar are all of the window; the parts can add up to a little more or
+  // less than the total, because Claude Code reports them apart from it.
+  const of = known ? info.windowTokens : parts.reduce((sum, p) => sum + p.tokens, 0);
   const dim = (id: string) => `transition-opacity duration-[120ms] ${hot && hot !== id ? "opacity-30" : ""}`;
   return (
     <>
@@ -68,7 +66,7 @@ function ContextUse({ info, details }: { info: ChatContextInfo; details: boolean
         ) : null}
         {known && (
           <span className="ml-auto truncate text-[12px] text-text-muted tabular-nums">
-            {formatTokens(Math.max(0, info.windowTokens - used))} tok left
+            {formatTokens(Math.max(0, info.windowTokens - info.usedTokens))} tok left
           </span>
         )}
       </div>
