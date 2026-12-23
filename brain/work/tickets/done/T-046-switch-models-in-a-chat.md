@@ -100,7 +100,7 @@ Three `code-reviewer` passes on the whole diff plus read-only probing of the run
   - Sidebar folding: switched multi-segment thread shows as 1 row in `Projects`.
   - Low-quota warning (`99%` on Gemini showing `48%` left, `resets at` local time, fallback `Claude Opus 5.5 · Antigravity · 50% left`, `real-c-callout.png`), local model never warns at `99%`, and real Claude 5-hour limit failure callout resending on Antigravity fallback.
   - Auto-unload-before-reload (`unload_other_local_models` keeping same `:latest`/untagged Ollama model loaded, unloading Ollama when switching via `This computer` Load switch to Strata or switching to cloud).
-  - `HANDOFF.md` auto-replacement (`noora` › `remember the passcode: PINEAPPLE.` active segment reported `handoffFile: "handoff.md"` in `get_chat_context`).
+  - `HANDOFF.md` auto-replacement (`you` › `remember the passcode: PINEAPPLE.` active segment reported `handoffFile: "handoff.md"` in `get_chat_context`).
   - Live `Context` card & composer `%` pill (`Continue Central Hub from the handoff`: `36%`, `364k/1.00M tok`, `Messages 6.6k`, `Tools & system 358k`, `Prompt cache hit 360k`, `Handoff brief 3.7k`, non-clipping `ChatContextDialog` footer, `real-e-context.png`).
 - `code-reviewer` (`pro`) and `qa-checker` (`flash`) completed (plus follow-up `code-reviewer` (`pro`) runs on auto-unload and Context/`HANDOFF.md`); all verified findings fixed and re-verified.
 - Second review (2026-12-11): after the fixes above, `cargo fmt`, clippy and `cargo test` (307 passed, 0 failed, 5 ignored); `typecheck`, `lint`, `format:check`, `build` all pass.
