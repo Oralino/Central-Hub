@@ -791,6 +791,7 @@ impl ChatsState {
                     handoff_tokens: seg.handoff_tokens,
                     thought_seconds: None,
                     detail: None,
+                    at_ms: None,
                 });
             }
 

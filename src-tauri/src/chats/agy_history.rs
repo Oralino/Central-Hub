@@ -24,6 +24,8 @@ const AGENT_TEXT: &[u32] = &[20, 1];
 const TOOL_NAME: &[u32] = &[5, 4, 2];
 /// The tool call's arguments as JSON, beside its name (mapped 2026-12-15, T-121).
 const TOOL_ARGS: &[u32] = &[5, 4, 3];
+/// When the step was written, whole seconds since the Unix epoch (mapped 2026-12-22, T-148).
+const STEP_SECONDS: &[u32] = &[5, 1, 1];
 
 /// Tool steps carry the tool's whole output; the name sits in the first few hundred bytes,
 /// so only this much of each tool payload is read.
@@ -117,7 +119,42 @@ pub fn step_message(kind: i64, payload: &[u8]) -> Option<Message> {
         );
         return (!block.is_empty()).then(|| Message::new(Role::Assistant, block.trim()));
     }
-    (!text.is_empty()).then(|| Message::new(role, text))
+    (!text.is_empty()).then(|| {
+        let mut m = Message::new(role, text);
+        if role == Role::User {
+            m.at_ms = number_at(payload, STEP_SECONDS).map(|s| s.saturating_mul(1000));
+        }
+        m
+    })
+}
+
+/// The number (varint) at a field path, or None. Called by `step_message`.
+fn number_at(buf: &[u8], path: &[u32]) -> Option<u64> {
+    let (&last, parents) = path.split_last()?;
+    let mut cur = buf;
+    for &want in parents {
+        cur = field(cur, want)?;
+    }
+    let mut at = 0;
+    while at < cur.len() {
+        let key = varint(cur, &mut at)?;
+        match key & 7 {
+            0 => {
+                let value = varint(cur, &mut at)?;
+                if key >> 3 == u64::from(last) {
+                    return Some(value);
+                }
+            }
+            1 => at = at.checked_add(8)?,
+            2 => {
+                let len = usize::try_from(varint(cur, &mut at)?).ok()?;
+                at = at.checked_add(len)?;
+            }
+            5 => at = at.checked_add(4)?,
+            _ => return None,
+        }
+    }
+    None
 }
 
 /// The first string at a field path (`[19, 2]` = field 2 inside field 19), or None.
@@ -170,4 +207,19 @@ fn varint(buf: &[u8], i: &mut usize) -> Option<u64> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod send_time_tests {
+    use super::*;
+
+    #[test]
+    fn a_user_step_keeps_when_it_was_sent() {
+        // Field 5 { 1 { 1: 100 } }, then field 19 { 2: "hi" }.
+        let payload = [
+            0x2a, 4, 0x0a, 2, 0x08, 100, 0x9a, 0x01, 4, 0x12, 2, b'h', b'i',
+        ];
+        let m = step_message(USER_INPUT, &payload).unwrap();
+        assert_eq!((m.text.as_str(), m.at_ms), ("hi", Some(100_000)));
+    }
 }

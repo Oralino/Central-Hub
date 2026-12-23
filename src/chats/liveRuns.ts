@@ -30,7 +30,7 @@ import {
 export type LiveItem =
   /** `steer` is set on a message sent into a running reply until the model reads it (T-110): `id`
    * is null until the backend returned it. */
-  | { kind: "user"; text: string; steer?: { ref: number; id: string | null } }
+  | { kind: "user"; text: string; atMs?: number; steer?: { ref: number; id: string | null } }
   | { kind: "text"; text: string }
   | { kind: "thinking"; text: string; startedAt: number; endedAt: number | null }
   | { kind: "tool"; tool: string; detail: string; at?: number }
@@ -61,6 +61,9 @@ export interface LiveChat {
   /** Claude Code's task list from this session's runs (T-048): null once a new message was
    * sent (hide the old list), undefined when no run here reported one (use the transcript's). */
   tasks?: PlanTask[] | null;
+  /** When `tasks` last changed, and the finished lists of earlier replies (T-148). */
+  tasksAt?: number;
+  pastTasks?: PastTasks[];
   /** Every tool step the chat's runs reported since the app opened it, oldest first (T-083).
    * Kept apart from `items`, which is cleared once a reply is saved to history. */
   steps?: { tool: string; detail: string; at: number }[];
@@ -241,7 +244,7 @@ function apply(key: string, ev: ProviderEvent, runId?: string) {
       case "refused":
         return { ...c, items: [...items, { kind: "refused", tool: ev.tool, detail: ev.detail }] };
       case "tasks":
-        return { ...c, tasks: ev.tasks };
+        return { ...c, tasks: ev.tasks, tasksAt: Date.now() };
       // A cost limit warning or stop (T-073).
       case "notice":
         return { ...c, items: [...items, { kind: "notice", text: ev.text }] };
@@ -348,7 +351,10 @@ export async function steerMessage(chat: ChatRef, text: string): Promise<string 
   const runId = live?.run ? live.run.id : (live?.backgroundTasks?.length ?? 0) > 0 ? live?.backgroundRunId : undefined;
   if (!runId) return api.NOT_STEERABLE;
   const ref = ++nextSteerRef;
-  update(key, (c) => ({ ...c, items: [...c.items, { kind: "user", text, steer: { ref, id: null } }] }));
+  update(key, (c) => ({
+    ...c,
+    items: [...c.items, { kind: "user", text, atMs: Date.now(), steer: { ref, id: null } }],
+  }));
   const patch = (f: (i: LiveItem) => LiveItem | null) =>
     update(key, (c) => ({
       ...c,
@@ -419,9 +425,10 @@ function onEvent({ runId, event }: ChatEvent) {
       if (newKey !== ps.oldKey) {
         const old = chats.get(ps.oldKey);
         chats.set(newKey, {
-          items: old?.lastPrompt ? [{ kind: "user", text: old.lastPrompt }] : [],
+          items: old?.lastPrompt ? [{ kind: "user", text: old.lastPrompt, atMs: old.run?.startedAt }] : [],
           run: old?.run ?? null,
           doneCount: 0,
+          pastTasks: old?.pastTasks,
           lastPrompt: old?.lastPrompt,
         });
         // Keep the old chat marked busy until the run ends, so it can't take a second send.
@@ -571,7 +578,7 @@ export function startNewChat(
   if (local) tool = local.engine === "plain" ? "hub" : "claudeCode";
   pending.set(key, { tool, model, source: local?.source ?? null, folder, title, mode });
   update(key, () => ({
-    items: [{ kind: "user", text: prompt }],
+    items: [{ kind: "user", text: prompt, atMs: Date.now() }],
     run: { id: "", startedAt: Date.now(), outputTokens: 0 },
     doneCount: 0,
     lastPrompt: prompt,
@@ -629,6 +636,18 @@ function detachOldRuns(key: string) {
   for (const [runId, k] of [...endedRuns]) if (k === key) endedRuns.delete(runId);
 }
 
+export interface PastTasks {
+  atMs: number;
+  tasks: PlanTask[];
+}
+
+/** The finished lists to keep once a new message replaces the current one (T-148). Called by
+ * `sendMessage` and `switchChat`. */
+function keepFinishedTasks(c: LiveChat): PastTasks[] | undefined {
+  if (!c.tasks?.length || c.tasks.some((t) => t.status !== "completed")) return c.pastTasks;
+  return [...(c.pastTasks ?? []), { atMs: c.tasksAt ?? 0, tasks: c.tasks }];
+}
+
 /** Sends a message; the reply streams into this chat's live items. */
 export async function sendMessage(chat: ChatRef, prompt: string, mode: PermissionMode) {
   const key = chatKey(chat);
@@ -637,8 +656,9 @@ export async function sendMessage(chat: ChatRef, prompt: string, mode: Permissio
   pauseFollowUps(key, null);
   update(key, (c) => ({
     ...c,
-    items: [...c.items, { kind: "user", text: prompt }],
+    items: [...c.items, { kind: "user", text: prompt, atMs: Date.now() }],
     run: { id: "", startedAt: Date.now(), outputTokens: 0 },
+    pastTasks: keepFinishedTasks(c),
     tasks: null,
     // A new process ends the chat's old background tasks (T-055); ChatView steers into them
     // instead, or asks first (T-127).
@@ -687,8 +707,9 @@ export function switchChat(
   const folder = chat.folder ?? null;
   update(oldKey, (c) => ({
     ...c,
-    items: [...c.items, { kind: "user", text: prompt }],
+    items: [...c.items, { kind: "user", text: prompt, atMs: Date.now() }],
     run: { id: "", startedAt: Date.now(), outputTokens: 0 },
+    pastTasks: keepFinishedTasks(c),
     tasks: null,
     lastPrompt: prompt,
     runMode: mode,
@@ -726,9 +747,10 @@ export function switchChat(
         if (switchedSession) {
           const old = chats.get(oldKey);
           chats.set(nextKey, {
-            items: [{ kind: "user", text: prompt }],
+            items: [{ kind: "user", text: prompt, atMs: Date.now() }],
             run: old?.run ?? null,
             doneCount: 0,
+            pastTasks: old?.pastTasks,
             lastPrompt: prompt,
             runMode: mode,
           });

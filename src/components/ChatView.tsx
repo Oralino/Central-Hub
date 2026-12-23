@@ -6,7 +6,8 @@ import { nextPromptOf, stripHubNote, stripNextPrompt } from "../chats/nextPrompt
 import { ApprovalCards, DecidedGroup, useDecided } from "../approvals/ApprovalCards";
 import { AnsweredGroup, QuestionCards, useAnsweredQuestions } from "./QuestionCards";
 import { ReadingLayer } from "./ReadingLayer";
-import { SubagentCards } from "./SubagentCards";
+import { ReplyWork } from "./ReplyWork";
+import { useChatSubagents } from "./SubagentList";
 import { TeamBudgetCard } from "./TeamBudgetCard";
 import { chooseTeamBudget } from "../chats/chatTeam";
 import {
@@ -22,6 +23,7 @@ import {
   type ModelFamily,
   type PermissionMode,
   type TeamBudgetChoice,
+  type ChatRef,
   type PlanTask,
   type SwitchCarry,
   type SwitchTarget,
@@ -40,6 +42,7 @@ import {
   stopReply,
   switchChat,
   useLiveChat,
+  type PastTasks,
 } from "../chats/liveRuns";
 import {
   pauseFollowUps,
@@ -92,7 +95,7 @@ import { CommandCards } from "./composer/CommandCards";
 import { addCard, updateCard } from "./composer/cards";
 import { ArtifactsMenu, ChangedFilesDock } from "../artifacts/ChatArtifacts";
 import { foldStepLine, WorkingIndicator } from "./ActivityTrail";
-import { foldTitle, groupReplies, hasFold, type Block, type ReplyNote } from "../chats/replyGroups";
+import { foldTitle, groupReplies, hasFold, placeInReplies, type Block, type ReplyNote } from "../chats/replyGroups";
 import { trimShownByLive } from "../chats/liveTranscript";
 import { adoptQuestions, dismissTimedOut, forgetUnscopedQuestions, useApprovals } from "../approvals/store";
 import { actionNoun, clock, shortAction } from "../approvals/describe";
@@ -1519,6 +1522,8 @@ ${d}`
   const transcriptTasks = transcript?.tasks?.some((t) => t.status !== "completed") ? transcript.tasks : undefined;
   const taskSource = live.tasks === undefined ? transcriptTasks : live.tasks;
   const shownTasks = taskSource && taskSource.length > 0 ? taskSource : null;
+  // A finished list leaves its pinned spot for the reply that did the work (T-148).
+  const tasksFinished = !!chat && !running && !!shownTasks && shownTasks.every((t) => t.status === "completed");
   const onTasksRef = useRef(onTasksChange);
   onTasksRef.current = onTasksChange;
   useEffect(() => {
@@ -1710,8 +1715,10 @@ ${d}`
               </p>
             )}
             {/* One fold per reply: its thoughts and progress texts; tool steps stay left out (T-026, T-062, T-097). */}
-            <TranscriptBlocks
+            <ChatTranscript
               blocks={blocks}
+              chat={chat}
+              doneTasks={tasksFinished ? { atMs: live.tasksAt ?? 0, tasks: shownTasks } : null}
               toolName={toolName}
               chatId={chat.id}
               runStartedAt={live.run?.startedAt ?? null}
@@ -1720,7 +1727,6 @@ ${d}`
               onNewestFoldOpen={setNewestFoldOpen}
               onAnswerQuestion={canAnswer ? stableAnswer : undefined}
             />
-            <SubagentCards chat={chat} />
             <TeamBudgetCard
               key={`budget:${chatKey(chat)}`}
               chat={chat}
@@ -1810,7 +1816,7 @@ ${d}`
       )}
 
       <div className="mx-auto w-full max-w-[840px] px-6 pb-5">
-        {shownTasks && <ChatTasks tasks={shownTasks} running={running} />}
+        {shownTasks && !tasksFinished && <ChatTasks tasks={shownTasks} running={running} />}
         {calloutVisible && chat && (
           <Callout tone="warning" className="mb-2">
             <div className="space-y-2">
@@ -2612,8 +2618,33 @@ function NoteLine({ item, toolName }: { item: ReplyNote; toolName: string }) {
 const NEWEST_FOLD_ID = "reply-fold-newest";
 
 /** The transcript: the owner's messages, model switch markers and one block per reply (T-097). */
+/** A saved chat's transcript, with each reply's subagents and finished task lists (T-148). Called
+ * by ChatView; the new-chat view uses TranscriptBlocks directly. */
+function ChatTranscript({
+  chat,
+  doneTasks,
+  ...props
+}: Omit<Parameters<typeof TranscriptBlocks>[0], "workFor"> & {
+  chat: ChatRef;
+  /** The current task list once it is finished. */
+  doneTasks: PastTasks | null;
+}) {
+  const subs = useChatSubagents(chat).filter((s) => s.hub);
+  const pastTasks = useLiveChat(chat).pastTasks ?? [];
+  const lists = doneTasks ? [...pastTasks, doneTasks] : pastTasks;
+  const subsIn = placeInReplies(props.blocks, subs, (s) => s.startedMs);
+  const tasksIn = placeInReplies(props.blocks, lists, (p) => p.atMs);
+  return (
+    <TranscriptBlocks
+      {...props}
+      workFor={(key) => <ReplyWork chat={chat} subs={subsIn.get(key) ?? []} taskLists={tasksIn.get(key) ?? []} />}
+    />
+  );
+}
+
 function TranscriptBlocks({
   blocks,
+  workFor,
   toolName,
   chatId,
   runStartedAt,
@@ -2623,6 +2654,8 @@ function TranscriptBlocks({
   onAnswerQuestion,
 }: {
   blocks: Block[];
+  /** What a reply started (T-148); absent before the chat exists. */
+  workFor?: (replyKey: string) => ReactNode;
   toolName: string;
   chatId: string | null;
   runStartedAt: number | null;
@@ -2668,6 +2701,7 @@ function TranscriptBlocks({
             chatId={chatId}
             runStartedAt={runStartedAt}
             newest={b.key === newestKey}
+            work={workFor?.(b.key)}
             stepsRequest={b.key === newestKey ? stepsRequest : 0}
             onFoldOpen={b.key === newestKey ? onNewestFoldOpen : undefined}
             questionAnswer={answerAfter(i)}
@@ -2687,6 +2721,7 @@ function ReplyView({
   chatId,
   runStartedAt,
   newest,
+  work,
   stepsRequest,
   onFoldOpen,
   questionAnswer,
@@ -2697,6 +2732,8 @@ function ReplyView({
   chatId: string | null;
   runStartedAt: number | null;
   newest: boolean;
+  /** Its subagents and finished task list (T-148). */
+  work: ReactNode;
   stepsRequest: number;
   onFoldOpen?: (open: boolean) => void;
   /** The owner's message after this reply, which answers a question card in it (T-121). */
@@ -2739,6 +2776,7 @@ function ReplyView({
           onOpenChange={onFoldOpen}
         />
       )}
+      {work}
       {block.answer && (
         <div className="flex flex-col gap-0.5">
           {block.answer.modelLabel && <span className="text-[11px] text-text-muted">{block.answer.modelLabel}</span>}

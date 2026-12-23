@@ -145,6 +145,10 @@ pub struct Message {
     /// listed in the reply's fold (T-116).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
+    /// When a `User` message was sent, ms since the Unix epoch, when the history keeps it: the
+    /// chat view places each subagent card in the reply it was started in (T-148).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub at_ms: Option<u64>,
 }
 
 impl Message {
@@ -158,6 +162,7 @@ impl Message {
             handoff_tokens: None,
             thought_seconds: None,
             detail: None,
+            at_ms: None,
         }
     }
 

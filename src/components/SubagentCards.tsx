@@ -1,21 +1,18 @@
 // Inline cards for the subagents a chat's agent started through the hub (T-130): one small card per
 // subagent with its model, state and brief, and Open for its tab; a finished writer that worked in its
-// own worktree also gets "Merge into chat" (the owner's action only). Drawn under the reply by ChatView;
-// they come from the live run, so a reloaded transcript shows only the plain tool step.
+// own worktree also gets "Merge into chat" (the owner's action only). Drawn by ReplyWork inside the
+// reply that started them, from the live run and the saved subagent logs (T-148).
 import { useEffect, useState } from "react";
 import type { ChatRef, Subagent } from "../chats/api";
 import { api } from "../chats/client";
 import { chatKey } from "../chats/api";
-import { useLiveChat } from "../chats/liveRuns";
 import { formatDuration } from "../lib/time";
 import { useNow } from "../lib/useNow";
 import { Badge, Button } from "../ui";
 import { ProviderDot, SUBAGENT_STATE, hubLine, isLive, memberName, openSubagentTab } from "./SubagentParts";
 
-export function SubagentCards({ chat }: { chat: ChatRef }) {
-  const subs = (useLiveChat(chat).subagents ?? []).filter((s) => s.hub);
+export function SubagentCards({ chat, subs }: { chat: ChatRef; subs: Subagent[] }) {
   const now = useNow(1000, subs.some(isLive));
-  if (subs.length === 0) return null;
   return (
     <>
       {subs.map((s) => (
@@ -100,7 +97,8 @@ function MergeLine({ sub }: { sub: Subagent }) {
         ) : hub.merge === "merging" || busy ? (
           <span className="shrink-0">Merging…</span>
         ) : (
-          hub.merge === "ready" && (
+          hub.merge === "ready" &&
+          !(note && !note.failed) && (
             <Button
               size="sm"
               variant="secondary"

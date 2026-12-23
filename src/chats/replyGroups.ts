@@ -28,6 +28,8 @@ export type Block =
       kind: "user";
       key: string;
       text: string;
+      /** When it was sent, when known (T-148). */
+      atMs?: number;
       /** Sent into a running reply, not read yet (T-110). */ steering?: boolean;
     }
   | { kind: "switch"; key: string; message: Message }
@@ -79,7 +81,7 @@ export function groupReplies(messages: readonly Message[], items: readonly LiveI
   for (const m of messages) {
     if (m.role === "user") {
       flush(false);
-      blocks.push({ kind: "user", key: `u${blocks.length}`, text: m.text });
+      blocks.push({ kind: "user", key: `u${blocks.length}`, text: m.text, atMs: m.atMs });
     } else if (m.role === "switch") {
       flush(false);
       blocks.push({ kind: "switch", key: `s${blocks.length}`, message: m });
@@ -96,7 +98,7 @@ export function groupReplies(messages: readonly Message[], items: readonly LiveI
     switch (it.kind) {
       case "user":
         flush(false);
-        blocks.push({ kind: "user", key: `u${blocks.length}`, text: it.text, steering: !!it.steer });
+        blocks.push({ kind: "user", key: `u${blocks.length}`, text: it.text, atMs: it.atMs, steering: !!it.steer });
         break;
       case "text": {
         const t = cur();
@@ -206,4 +208,34 @@ export function foldTitle(b: Extract<Block, { kind: "reply" }>): string {
   if (updates) parts.push(`${updates} ${updates === 1 ? "update" : "updates"}`);
   if (b.worked?.peakMb) parts.push(`peak ${formatMb(b.worked.peakMb)} RAM`);
   return parts.join(" · ");
+}
+
+/**
+ * Which reply each thing started at `startedMs` belongs to (T-148): the reply to the last message
+ * sent before it. Histories that keep no send times (Antigravity) can't say, so those go to the
+ * last reply before the first timed message, or to the newest reply when none is timed.
+ * Called by ChatView for subagent cards and finished task lists.
+ */
+export function placeInReplies<T>(
+  blocks: readonly Block[],
+  things: readonly T[],
+  startedMs: (t: T) => number,
+): Map<string, T[]> {
+  const replies: { key: string; atMs: number | undefined }[] = [];
+  let atMs: number | undefined;
+  for (const b of blocks) {
+    if (b.kind === "user") atMs = b.atMs;
+    else if (b.kind === "reply") replies.push({ key: b.key, atMs });
+  }
+  const placed = new Map<string, T[]>();
+  if (replies.length === 0) return placed;
+  const firstTimed = replies.findIndex((r) => r.atMs !== undefined);
+  const untimed = firstTimed < 0 ? replies[replies.length - 1] : replies[Math.max(0, firstTimed - 1)];
+  for (const thing of things) {
+    const at = startedMs(thing);
+    let home = untimed;
+    if (at > 0) for (const r of replies) if (r.atMs !== undefined && r.atMs <= at) home = r;
+    placed.set(home.key, [...(placed.get(home.key) ?? []), thing]);
+  }
+  return placed;
 }

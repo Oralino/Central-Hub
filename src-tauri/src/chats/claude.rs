@@ -739,7 +739,9 @@ fn read_transcript_inner(
         match line.kind.as_deref() {
             Some("user") => {
                 if let Some(text) = prompt_text(&line) {
-                    push(&mut out, Message::new(Role::User, text));
+                    let mut m = Message::new(Role::User, text);
+                    m.at_ms = now;
+                    push(&mut out, m);
                 }
             }
             Some("assistant") => {
