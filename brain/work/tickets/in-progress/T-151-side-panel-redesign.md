@@ -105,3 +105,4 @@ Branch `feat/T-151-side-panel`, on top of T-152.
 - **Browser mock:** the status bar during a reply, its pop-ups, Escape and a press outside.
 - **Checks:** build, typecheck, lint, format and 142 unit tests (5 new) pass.
 - **Not tested:** the divider with a real mouse, light theme, and unsaved edits in the code editor while swapping.
+- **Review:** Codex QA, continuing its earlier review. One finding, fixed and retested in the dev app: a drag's window listeners stayed behind if the app went away mid-drag. The lead ran the QA searches over the 43 changed files: no secrets, personal details, debug code, unused files or broken links.
