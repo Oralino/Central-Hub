@@ -1,0 +1,42 @@
+<!doctype html><meta charset="utf-8"><title>Finished cards move into the chat</title>
+<style>
+:root{--bg:#191919;--card:#303030;--line:rgba(255,255,255,.1);--strong:rgba(255,255,255,.2);--text:rgba(255,255,255,.93);--muted:rgba(255,255,255,.5);--ok:#53c556}
+body{margin:0;padding:20px;background:var(--bg);color:var(--text);font:13px/1.5 "Segoe UI",sans-serif;display:flex;gap:20px}
+section{width:520px;border:1px solid var(--strong);border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:10px}
+h2{margin:0;font-size:14px}small,.m{color:var(--muted)}
+.user{align-self:flex-end;background:rgba(255,255,255,.08);border-radius:12px;padding:7px 12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:8px 12px}
+.row{display:flex;gap:8px;align-items:center}.row span:last-child{margin-left:auto}
+.fold{color:var(--muted);padding:2px 0}.fold b{color:var(--ok);font-weight:400}
+.dot{width:8px;height:8px;border-radius:9px;display:inline-block}
+.box{border:1px solid var(--strong);border-radius:14px;padding:12px;color:var(--muted)}
+.tag{font-size:11px;color:var(--muted);border-top:1px dashed var(--strong);padding-top:8px;margin-top:8px}
+</style>
+<section>
+<h2>Now <small>— cards sit under the newest reply</small></h2>
+<div class="user">do a quick test and spawn subagents</div>
+<div>All three finished. Codex could not read the file.</div>
+<div class="user">now fix the card placement</div>
+<div>Sure, looking into it.</div>
+<div class="card"><div class="row"><i class="dot" style="background:#a1a1a1"></i>Codex QA<span>● Done &nbsp; Open</span></div><div class="m">“Roster smoke test. Read-only…”</div></div>
+<div class="card"><div class="row"><i class="dot" style="background:#a89af0"></i>Gemini Coder<span>● Done &nbsp; Open</span></div><div class="m">“Roster smoke test. Do not edit…”</div><div class="m">hub/roster-smoke-test-gemini</div></div>
+<div class="card"><div class="row"><i class="dot" style="background:#ee7fac"></i>Qwen Reviewer<span>● Done &nbsp; Open</span></div><div class="m">“Roster smoke test. Read-only…”</div></div>
+<div class="card"><div class="row">✓ Tasks<span class="m">3 of 3 done ›</span></div></div>
+<div class="box">Message Claude…</div>
+</section>
+<section>
+<h2>Proposed <small>— finished work stays with its reply</small></h2>
+<div class="user">do a quick test and spawn subagents</div>
+<div class="fold"><b>✓</b> 3 subagents done ›</div>
+<div class="fold"><b>✓</b> Tasks · 3 of 3 done ›</div>
+<div>All three finished. Codex could not read the file.</div>
+<div class="user">now fix the card placement</div>
+<div>Sure, looking into it.</div>
+<div class="box">Message Claude…</div>
+</section>
+<section style="width:360px;align-self:flex-start">
+<h2>Detail <small>— the line after you click it</small></h2>
+<div class="fold"><b>✓</b> 3 subagents done ⌄</div>
+<div class="card"><div class="row"><i class="dot" style="background:#a1a1a1"></i>Codex QA <span class="m">Done &nbsp; Open</span></div><div class="row"><i class="dot" style="background:#a89af0"></i>Gemini Coder <span class="m">Done &nbsp; Open</span></div><div class="row"><i class="dot" style="background:#ee7fac"></i>Qwen Reviewer <span class="m">Done &nbsp; Open</span></div></div>
+<div class="m">While work is running, the full cards and the pinned task list stay as they are today.</div>
+</section>

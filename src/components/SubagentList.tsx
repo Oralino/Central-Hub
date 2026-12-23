@@ -32,10 +32,13 @@ const WORD: Record<Subagent["status"], string> = {
  * since the Team row is where they're reopened (T-142). Used by `ChatTeamSection`.
  */
 export function useChatSubagents(chat: ChatRef): Subagent[] {
-  const running = useLiveChat(chat).subagents ?? [];
+  const live = useLiveChat(chat);
+  const running = live.subagents ?? [];
   const [saved, setSaved] = useState<{ key: string; subs: Subagent[] }>({ key: "", subs: [] });
   const key = chatKey(chat);
   // Read again when the live list changes: it empties on the next message, and they'd drop out.
+  // Also when a reply ends: right after a handoff the new session isn't saved yet, and the first
+  // read fails (T-149).
   const liveIds = running.map((s) => `${s.id}:${s.status}`).join();
   useEffect(() => {
     let alive = true;
@@ -44,7 +47,7 @@ export function useChatSubagents(chat: ChatRef): Subagent[] {
       .then((list) => alive && setSaved({ key, subs: list }))
       .catch(() => {});
     return () => void (alive = false);
-  }, [key, chat.tool, chat.id, liveIds]);
+  }, [key, chat.tool, chat.id, liveIds, live.doneCount]);
   const earlier = saved.key === key ? saved.subs.filter((s) => !running.some((r) => r.id === s.id)) : [];
   return [...earlier, ...running];
 }

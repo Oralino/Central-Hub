@@ -3,9 +3,9 @@ import type { PlanTask } from "../chats/api";
 import { Button, Icon, Spinner } from "../ui";
 
 /**
- * Claude Code's task list (T-048), pinned between the chat and the composer. Open while a
- * reply runs; folds to one line ("5 of 5 done") when it ends, and opens again on click.
- * Rendered by ChatView from live `tasks` events, or from the transcript when a chat opens.
+ * Claude Code's task list (T-048), pinned between the chat and the composer while it is
+ * unfinished: open while a reply runs, one line when it ends. A finished list moves into its reply
+ * (T-149). Rendered by ChatView from live `tasks` events, or from the transcript when a chat opens.
  */
 export function ChatTasks({ tasks, running }: { tasks: PlanTask[]; running: boolean }) {
   const [open, setOpen] = useState(running);
@@ -26,35 +26,40 @@ export function ChatTasks({ tasks, running }: { tasks: PlanTask[]; running: bool
           <Icon name={open ? "chev-d" : "chev-r"} size={13} className="text-text-muted" />
         </span>
       </Button>
-      {open && (
-        <ul className="mt-1 mb-1 flex flex-col gap-1 px-2.5" aria-label="Tasks">
-          {tasks.map((t) => (
-            <li key={t.id} className="flex items-start gap-2.5 text-[13px] leading-5">
-              <span className="mt-[3px] flex h-3.5 w-3.5 shrink-0 items-center justify-center">
-                {t.status === "completed" ? (
-                  <Icon name="check" size={13} className="text-success" label="Done" />
-                ) : t.status === "in_progress" ? (
-                  <Spinner size={13} />
-                ) : (
-                  <span aria-hidden="true" className="h-3 w-3 rounded-full border border-dashed border-line-strong" />
-                )}
-              </span>
-              <span
-                className={
-                  t.status === "completed"
-                    ? "text-text-muted line-through"
-                    : t.status === "in_progress"
-                      ? "text-text"
-                      : "text-text-muted"
-                }
-              >
-                {t.subject}
-                {t.status === "in_progress" && <span className="sr-only"> (in progress)</span>}
-              </span>
-            </li>
-          ))}
-        </ul>
-      )}
+      {open && <TaskRows tasks={tasks} />}
     </div>
+  );
+}
+
+/** The list's rows. Used by ChatTasks and by a reply's finished-list line (T-149). */
+export function TaskRows({ tasks }: { tasks: PlanTask[] }) {
+  return (
+    <ul className="mt-1 mb-1 flex flex-col gap-1 px-2.5" aria-label="Tasks">
+      {tasks.map((t) => (
+        <li key={t.id} className="flex items-start gap-2.5 text-[13px] leading-5">
+          <span className="mt-[3px] flex h-3.5 w-3.5 shrink-0 items-center justify-center">
+            {t.status === "completed" ? (
+              <Icon name="check" size={13} className="text-success" label="Done" />
+            ) : t.status === "in_progress" ? (
+              <Spinner size={13} />
+            ) : (
+              <span aria-hidden="true" className="h-3 w-3 rounded-full border border-dashed border-line-strong" />
+            )}
+          </span>
+          <span
+            className={
+              t.status === "completed"
+                ? "text-text-muted line-through"
+                : t.status === "in_progress"
+                  ? "text-text"
+                  : "text-text-muted"
+            }
+          >
+            {t.subject}
+            {t.status === "in_progress" && <span className="sr-only"> (in progress)</span>}
+          </span>
+        </li>
+      ))}
+    </ul>
   );
 }

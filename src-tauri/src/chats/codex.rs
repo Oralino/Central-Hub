@@ -376,7 +376,11 @@ fn read_inner(
         }
         let msg = if let Some(t) = message_text(&v, "UserMessage") {
             // A message the hub sent carries the next-message note (T-101); show what was typed.
-            Message::new(Role::User, super::next_prompt::strip_note(&t).trim())
+            let mut m = Message::new(Role::User, super::next_prompt::strip_note(&t).trim());
+            m.at_ms = v["timestamp"]
+                .as_str()
+                .and_then(super::antigravity::parse_time);
+            m
         } else if let Some(block) = question_message(&v) {
             Message::new(Role::Assistant, block.trim())
         } else if let Some(t) = message_text(&v, "AgentMessage") {

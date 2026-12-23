@@ -124,6 +124,8 @@ export interface Message {
   thoughtSeconds?: number;
   /** For a tool step, what it worked on (a file, a command), when the transcript keeps it (T-116). */
   detail?: string;
+  /** When a user message was sent (ms), when the history keeps it (T-149). */
+  atMs?: number;
 }
 
 export interface Transcript {
