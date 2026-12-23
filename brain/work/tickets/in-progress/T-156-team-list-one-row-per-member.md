@@ -17,6 +17,8 @@ One row per member with its latest state, number of runs, failures and total tok
 Rejected: removing finished subagents from the list (their conversations are reopened from it, T-142); one "13 finished" line (short, but opening it brings the same pile back).
 
 ## Changes
+[PR 146](https://github.com/Oralino/Central-Hub/pull/146), commit `2fe6cb5` (fix: show one row per member in the Team box instead of one per run). [Screenshot](T-156-img/team-box.png), sample data.
+
 Branch `fix/T-156-team-list-one-row-per-member`: `src/chats/memberRuns.ts` (grouping), `SubagentList.tsx`, `ChatTeamSection.tsx`, `tests/chats/memberRuns.test.ts`, `DESIGN.md`. No Rust change.
 
 ## Verification
