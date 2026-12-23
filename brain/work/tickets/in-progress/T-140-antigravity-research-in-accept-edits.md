@@ -39,4 +39,10 @@ In the dev app, Gemini Neon low, 2026-12-23:
 
 Checks: lint, format, build, `cargo fmt`, clippy and `cargo test` (1107 passed) pass. Review (GPT-6-Luna): one finding, that a command naming no folder can be saved for the chat. Not changed: Antigravity's requests carry no folder, so they run in the chat's, and one naming another folder is allowed once only.
 
-Not tested: the built-in `research` helper itself, Plan mode, the timeout, light theme, a narrow window.
+Second round, same day:
+- The built-in `research` helper in Accept edits: its command showed a card; allowed once, it finished and answered. This is the bug the ticket was opened for.
+- Plan mode: a command and a file write each showed a card, and nothing was written while it waited. The earlier probe saw no request for a write in Plan; in the app there was one.
+- Timeout: after 10 minutes the request was denied, the agent was told and carried on.
+- Light theme and the smallest window (1000 x 640): the card fits and its buttons are reached by scrolling. No sideways scroll.
+
+Seen, not changed: the corner card covers part of the message box at the smallest size (as for Claude Code, T-065); the "1 file" chip can overlap the bottom of "Allow once"; a write is listed as "Edited" while it still waits for an answer.

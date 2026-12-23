@@ -8,7 +8,7 @@
 ## Summary
 Found while testing [T-151](../in-progress/T-151-side-panel-redesign.md) in the dev app: a chat's agent opened the app's own address in the built-in browser, and that page could call Central's commands (listing chats worked). An agent, or a page that steers one, should never reach them. Other sites are not affected: they are not the app's own address.
 
-Not checked: whether the released app allows the same through its own internal address.
+The released version is checked separately and recorded here after the next release.
 
 ## Cause
 The browser's pages are webviews inside the window `main`, and `src-tauri/capabilities/default.json` granted its permissions to that window. Nothing refused the app's own address.
@@ -19,4 +19,4 @@ All three: grant the permissions to the `main` webview only; refuse a command fr
 ## Verification
 In the dev app, 2026-12-23: a page in the built-in browser showing the app's own dev address was refused every command, and Central's own window still worked. A Rust test covers the refused addresses.
 
-Not checked: a release build.
+In a release build of this branch, 2026-12-23: the browser refused `tauri.localhost`, `ipc.localhost` and `asset.localhost`; a website could not call commands; a website can still frame the app's own page, where every command and plugin command tried was refused.
