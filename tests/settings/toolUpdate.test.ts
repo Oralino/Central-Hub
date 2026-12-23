@@ -55,3 +55,12 @@ test("check times are rounded down", () => {
   assert.equal(checkedAgo(0, 59_000), "checked just now");
   assert.equal(checkedAgo(0, 7_300_000), "checked 2 h ago");
 });
+
+test("a broken install says why an update is offered", () => {
+  const t = tool({
+    version: null,
+    update: update({ state: "available", installed: null, latest: "1.1.0", message: "Part of it is missing." }),
+  });
+  const v = toolStateView(t, true, 0);
+  assert.deepEqual([v.detail, v.canUpdate], ["Version unknown · Part of it is missing.", true]);
+});

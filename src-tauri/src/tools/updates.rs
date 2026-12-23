@@ -175,8 +175,38 @@ fn parse_winget(out: &str) -> Option<String> {
     words.last().map(|w| (*w).to_string())
 }
 
-/// The newest version of `id` its publisher offers.
-fn latest(id: ToolId) -> Result<String, String> {
+/// npm's name for this PC's Codex program package, without the scope.
+const CODEX_PLATFORM: &str = if cfg!(target_arch = "aarch64") {
+    "win32-arm64"
+} else {
+    "win32-x64"
+};
+
+/// The target folder inside it.
+const CODEX_TRIPLE: &str = if cfg!(target_arch = "aarch64") {
+    "aarch64-pc-windows-msvc"
+} else {
+    "x86_64-pc-windows-msvc"
+};
+
+/// `version`, once the registry has its Windows program too (`lookup` gets a registry
+/// address). OpenAI publishes that after the launcher package, and npm silently skips an
+/// optional package it can't get, which leaves a Codex that doesn't start (T-150).
+fn codex_published(
+    version: String,
+    lookup: impl Fn(&str) -> Result<String, String>,
+) -> Result<String, String> {
+    let url = format!("https://registry.npmjs.org/@openai/codex/{version}-{CODEX_PLATFORM}");
+    match lookup(&url) {
+        Ok(_) => Ok(version),
+        Err(e) if e.ends_with(" 404") => Err(format!("{version} is still being published")),
+        Err(e) => Err(e),
+    }
+}
+
+/// The newest version of `id` its publisher offers, and for the npm Codex at `exe` one that
+/// npm can install whole.
+fn latest(id: ToolId, exe: &Path) -> Result<String, String> {
     let odd = || "the answer had no version".to_string();
     match id {
         ToolId::Claude => {
@@ -192,7 +222,12 @@ fn latest(id: ToolId) -> Result<String, String> {
                 .ok_or_else(odd)
         }
         ToolId::Codex => {
-            json_version(&fetch("https://registry.npmjs.org/@openai/codex/latest")?).ok_or_else(odd)
+            let version = json_version(&fetch("https://registry.npmjs.org/@openai/codex/latest")?)
+                .ok_or_else(odd)?;
+            match codex_npm_package(exe) {
+                Some(_) => codex_published(version, fetch),
+                None => Ok(version),
+            }
         }
         // The manifest agy's own updater reads.
         ToolId::Antigravity => {
@@ -267,6 +302,32 @@ fn codex_npm_package(exe: &Path) -> Option<PathBuf> {
     package.join("package.json").is_file().then_some(package)
 }
 
+/// Whether the npm Codex next to the shim `exe` has its program, looked for where the
+/// package's own launcher (`bin/codex.js`) looks. False when the package is gone too.
+fn codex_has_program(exe: &Path) -> bool {
+    let Some(package) = codex_npm_package(exe) else {
+        return false;
+    };
+    let name = format!("codex-{CODEX_PLATFORM}");
+    let nested = package.join("node_modules").join("@openai").join(&name);
+    // npm may put it next to the launcher package instead.
+    let beside = package.with_file_name(&name);
+    let root = [nested, beside]
+        .into_iter()
+        .find(|p| p.join("package.json").is_file())
+        .unwrap_or_else(|| package.clone());
+    root.join("vendor")
+        .join(CODEX_TRIPLE)
+        .join("bin")
+        .join("codex.exe")
+        .is_file()
+}
+
+/// An npm Codex that can't start because its program is missing.
+fn codex_is_broken(exe: &Path) -> bool {
+    codex_npm_package(exe).is_some() && !codex_has_program(exe)
+}
+
 /// Why `id` can't be updated now although the hub isn't using it. Codex and Ollama are replaced
 /// file by file, so they must not run anywhere on the PC; Claude Code and agy swap in a new file
 /// and don't mind.
@@ -314,6 +375,16 @@ fn is_process(name: &str) -> bool {
 
 // ---------- updating ----------
 
+/// npm installing Codex `version` into the folder of the shim `exe`.
+fn codex_npm_install(exe: &Path, version: &str) -> Result<(PathBuf, Vec<OsString>), String> {
+    let npm = find_npm().ok_or("npm wasn't found. Install Node.js to update Codex.")?;
+    let prefix = exe.parent().ok_or("Codex has no folder to update.")?;
+    let mut args = os_args(&["install", "-g", "--prefix"]);
+    args.push(prefix.into());
+    args.push(format!("@openai/codex@{version}").into());
+    Ok((npm, args))
+}
+
 /// The command that updates the tool at `exe` to `latest`.
 fn update_command(
     id: ToolId,
@@ -325,15 +396,9 @@ fn update_command(
         ToolId::Claude | ToolId::Antigravity => own(&["update"]),
         // `codex update` would have npm replace the codex.exe that is running it, which Windows
         // refuses, so npm is called directly, on the folder this Codex is in.
-        ToolId::Codex => match (codex_npm_package(exe), exe.parent()) {
-            (Some(_), Some(prefix)) => {
-                let npm = find_npm().ok_or("npm wasn't found. Install Node.js to update Codex.")?;
-                let mut args = os_args(&["install", "-g", "--prefix"]);
-                args.push(prefix.into());
-                args.push(format!("@openai/codex@{latest}").into());
-                Ok((npm, args))
-            }
-            _ => own(&["update"]),
+        ToolId::Codex => match codex_npm_package(exe) {
+            Some(_) => codex_npm_install(exe, latest),
+            None => own(&["update"]),
         },
         ToolId::Ollama => {
             let winget = find_winget().ok_or("winget isn't available on this PC.")?;
@@ -427,16 +492,21 @@ impl Drop for MarkerGuard {
     }
 }
 
+/// Where an updater's output goes.
+fn update_log(name: &str) -> PathBuf {
+    std::env::temp_dir().join(format!("central-update-{name}.log"))
+}
+
 /// Runs an updater to its end, without a window and outside any job (see the module comment).
 /// Its output goes to a file, so a program the installer leaves running can't hold a pipe open.
 fn run_updater(
     id: ToolId,
     program: &Path,
     args: &[OsString],
+    log: &Path,
     timeout: Duration,
 ) -> Result<(), String> {
-    let log = std::env::temp_dir().join(format!("central-update-{}.log", id.exe_stem()));
-    let file = std::fs::File::create(&log).map_err(|e| format!("Couldn't write a log: {e}."))?;
+    let file = std::fs::File::create(log).map_err(|e| format!("Couldn't write a log: {e}."))?;
     let errors = file
         .try_clone()
         .map_err(|e| format!("Couldn't write a log: {e}."))?;
@@ -482,7 +552,7 @@ fn run_updater(
     if status.success() {
         return Ok(());
     }
-    let out = std::fs::read(&log).unwrap_or_default();
+    let out = std::fs::read(log).unwrap_or_default();
     Err(last_line(&String::from_utf8_lossy(&out))
         .unwrap_or_else(|| format!("The updater ended with {status}.")))
 }
@@ -528,8 +598,11 @@ fn check_all(app: &AppHandle) {
             let app = app.clone();
             std::thread::spawn(move || {
                 let installed = probe_version(&exe).and_then(|v| version_number(&v));
-                let latest = latest(id);
-                set(&app, id, |u| *u = checked(installed, latest, u.requested));
+                let broken = installed.is_none() && id == ToolId::Codex && codex_is_broken(&exe);
+                let latest = latest(id, &exe);
+                set(&app, id, |u| {
+                    *u = checked(installed, latest, u.requested, broken);
+                });
             })
         })
         .collect();
@@ -538,15 +611,22 @@ fn check_all(app: &AppHandle) {
     }
 }
 
-/// The state after a check.
+/// The state after a check. A `broken` install is offered the newest version although its
+/// own can't be read.
 fn checked(
     installed: Option<String>,
     latest: Result<String, String>,
     requested: bool,
+    broken: bool,
 ) -> ToolUpdate {
     let (state, latest, message) = match (&installed, latest) {
         (Some(i), Ok(l)) if is_newer(&l, i) => (UpdateState::Available, Some(l), None),
         (Some(_), Ok(l)) => (UpdateState::UpToDate, Some(l), None),
+        (None, Ok(l)) if broken => (
+            UpdateState::Available,
+            Some(l),
+            Some("It doesn't start because part of it is missing. Updating reinstalls it.".into()),
+        ),
         (None, _) => (
             UpdateState::Unknown,
             None,
@@ -565,6 +645,20 @@ fn checked(
         latest,
         message,
         checked_at: Some(crate::providers::now_ms()),
+    }
+}
+
+/// Puts Codex `previous` back after an update to `target` left it without its program.
+/// Returns what to tell the owner. The caller still holds the tool's update lock.
+fn roll_back(exe: &Path, target: &str, previous: &str) -> String {
+    let restored = codex_npm_install(exe, previous).and_then(|(program, args)| {
+        let log = update_log("codex-rollback");
+        run_updater(ToolId::Codex, &program, &args, &log, UPDATE_TIMEOUT)
+    });
+    if restored.is_ok() && codex_has_program(exe) {
+        format!("{target} didn't install completely, so {previous} was put back.")
+    } else {
+        format!("{target} didn't install completely, and {previous} couldn't be put back.")
     }
 }
 
@@ -599,8 +693,17 @@ fn update_one(app: &AppHandle, id: ToolId) {
         u.message = None;
     });
     let ollama_ran = is_process(OLLAMA_APP);
-    let result = update_command(id, &exe, &target)
-        .and_then(|(program, args)| run_updater(id, &program, &args, UPDATE_TIMEOUT));
+    // What to go back to if npm leaves a Codex that can't start.
+    let previous = (id == ToolId::Codex && codex_has_program(&exe))
+        .then(|| probe_version(&exe).and_then(|v| version_number(&v)))
+        .flatten();
+    let mut result = update_command(id, &exe, &target).and_then(|(program, args)| {
+        let log = update_log(id.exe_stem());
+        run_updater(id, &program, &args, &log, UPDATE_TIMEOUT)
+    });
+    if let Some(previous) = previous.filter(|_| !codex_has_program(&exe)) {
+        result = Err(roll_back(&exe, &target, &previous));
+    }
     if id == ToolId::Ollama {
         settle_ollama(&exe, ollama_ran);
     }
@@ -785,17 +888,25 @@ mod tests {
     #[test]
     fn a_check_sets_the_state() {
         let some = |v: &str| Some(v.to_string());
-        let u = checked(some("1.0.0"), Ok("1.1.0".into()), true);
+        let u = checked(some("1.0.0"), Ok("1.1.0".into()), true, false);
         assert_eq!((u.state, u.requested), (UpdateState::Available, true));
-        let u = checked(some("1.1.0"), Ok("1.1.0".into()), true);
+        let u = checked(some("1.1.0"), Ok("1.1.0".into()), true, false);
         assert_eq!((u.state, u.requested), (UpdateState::UpToDate, false));
-        let u = checked(some("1.1.0"), Err("offline".into()), false);
+        let u = checked(some("1.1.0"), Err("offline".into()), false, false);
         assert_eq!(u.state, UpdateState::Unknown);
         assert!(u.message.unwrap().contains("offline"));
         assert_eq!(
-            checked(None, Ok("1.0.0".into()), false).state,
+            checked(None, Ok("1.0.0".into()), false, false).state,
             UpdateState::Unknown
         );
+        let u = checked(None, Ok("1.0.0".into()), false, true);
+        assert_eq!(
+            (u.state, u.latest.as_deref()),
+            (UpdateState::Available, Some("1.0.0"))
+        );
+        assert!(is_due(&u, true));
+        let u = checked(None, Err("offline".into()), false, true);
+        assert_eq!(u.state, UpdateState::Unknown);
     }
 
     #[test]
@@ -841,6 +952,48 @@ mod tests {
                 os_args(&["--location", r"D:\AI Apps"])
             );
         }
+    }
+
+    #[test]
+    fn a_codex_without_its_windows_program_is_broken() {
+        let dir = tempfile::tempdir().unwrap();
+        let shim = dir.path().join("codex.cmd");
+        // Not from npm: nothing to say about it.
+        assert!(!codex_is_broken(&shim));
+        let openai = dir.path().join("node_modules/@openai");
+        std::fs::create_dir_all(openai.join("codex")).unwrap();
+        std::fs::write(openai.join("codex/package.json"), "{}").unwrap();
+        assert!(codex_is_broken(&shim));
+
+        let name = format!("codex-{CODEX_PLATFORM}");
+        for platform in [
+            openai.join("codex/node_modules/@openai").join(&name),
+            openai.join(&name),
+        ] {
+            let bin = platform.join("vendor").join(CODEX_TRIPLE).join("bin");
+            std::fs::create_dir_all(&bin).unwrap();
+            std::fs::write(platform.join("package.json"), "{}").unwrap();
+            assert!(codex_is_broken(&shim), "no program yet");
+            std::fs::write(bin.join("codex.exe"), "").unwrap();
+            assert!(codex_has_program(&shim) && !codex_is_broken(&shim));
+            std::fs::remove_dir_all(&platform).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_codex_release_waits_for_its_windows_program() {
+        let ask = |answer: Result<&str, &str>| {
+            codex_published("0.180.0".into(), |url| {
+                assert!(url.ends_with(&format!("/0.180.0-{CODEX_PLATFORM}")));
+                answer.map(str::to_string).map_err(str::to_string)
+            })
+        };
+        assert_eq!(ask(Ok("{}")).as_deref(), Ok("0.180.0"));
+        assert_eq!(
+            ask(Err("the server answered 404")),
+            Err("0.180.0 is still being published".into())
+        );
+        assert_eq!(ask(Err("offline")), Err("offline".into()));
     }
 
     #[test]
@@ -897,11 +1050,14 @@ mod tests {
         let cmd = PathBuf::from(std::env::var_os("SystemRoot").unwrap())
             .join("System32")
             .join("cmd.exe");
-        let run = |id, line: &str, limit| {
+        // Not the real logs: a test run would overwrite what the last update said.
+        let dir = tempfile::tempdir().unwrap();
+        let run = |id: ToolId, line: &str, limit| {
             run_updater(
                 id,
                 &cmd,
                 &os_args(&["/c", line]),
+                &dir.path().join(format!("{}.log", id.exe_stem())),
                 Duration::from_secs(limit),
             )
         };
