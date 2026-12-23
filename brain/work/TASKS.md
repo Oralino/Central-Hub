@@ -7,6 +7,8 @@ Index of open and in-progress tickets. Closed ones: [DONE.md](DONE.md). Template
 - [T-152 Chats lose the browser after a second Central has run](tickets/in-progress/T-152-browser-tools-after-second-instance.md): each running Central now keeps its own run files
 - [T-150 A Codex update can leave Codex unable to start](tickets/in-progress/T-150-codex-half-published-update.md): Central installed a release before its Windows program was published
 - [T-151 One right-hand panel instead of two](tickets/in-progress/T-151-side-panel-redesign.md): five fixed tools, status always visible, two tools at once, several terminals; built, in PR 145
+- [T-140 Antigravity couldn't ask before a command](tickets/in-progress/T-140-antigravity-research-in-accept-edits.md): approval cards, built
+- [T-154 A page in the built-in browser could reach Central's commands](tickets/in-progress/T-154-browser-can-load-central.md): fixed in the dev app, release build unchecked
 - [T-149 Finished subagents and tasks move into the chat](tickets/in-progress/T-149-finished-cards-in-chat.md): they stay with the reply that did the work
 - [T-148 Prepare releases in an automatic pull request](tickets/in-progress/T-148-release-pr.md): one open PR holds the next version and changelog; merging it releases
 - [T-147 The Roster doesn't list Strata's models](tickets/in-progress/T-147-roster-strata-models.md): the member dialog offered only a placeholder
@@ -18,6 +20,5 @@ Index of open and in-progress tickets. Closed ones: [DONE.md](DONE.md). Template
 
 ## Open
 - [T-146 A Codex member sometimes says it has no tools](tickets/open/T-146-codex-member-without-tools.md): at Low effort it gives up without reading anything
-- [T-140 Antigravity's research helper fails in Accept edits](tickets/open/T-140-antigravity-research-in-accept-edits.md): Central refuses the shell command it searches with
 - [T-138 A build job blocks when a worker doesn't commit its files](tickets/open/T-138-uncommitted-worker-files.md): the lead sees an empty diff, the merge waits for a review, and the tasks end as stuck
 - [T-137 Rules imported with @file don't reach Codex and Antigravity](tickets/open/T-137-imports-in-codex-and-antigravity.md): they see only the `@docs/rules.md` line

@@ -60,4 +60,4 @@ Codex 0.179.0 and Antigravity 1.6.2, same day: without a hook both start their o
 - **QA:** the checks above by the lead; the mechanical searches by the same reviewer as a follow-up: nothing found.
 - **Not tested in the app:** the installed release build, Claude Code chats on local models, Claude Code's `Workflow` (not offered on this account; unit test), turning Subagents off during a reply.
 - **Known limits:** a refused agent shows as failed in the Subagents list. Claude Code with `disableAllHooks` in the owner's settings asks nobody. A Windows user folder with a `%NAME%` in it breaks Antigravity's hook, and its agents then start.
-- Found on the way: [T-140](../open/T-140-antigravity-research-in-accept-edits.md).
+- Found on the way: [T-140](../in-progress/T-140-antigravity-research-in-accept-edits.md).

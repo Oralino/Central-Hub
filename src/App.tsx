@@ -881,7 +881,7 @@ export default function App() {
         )}
         {/* "Ask every time" requests (T-065): a modal for the chat in view, else a docked card. */}
         <ApprovalHost
-          chatInView={view === "chat" && chat?.tool === "claudeCode" && settingsSection === null ? chat.id : null}
+          chatInView={view === "chat" && settingsSection === null ? (chat?.id ?? null) : null}
           newChatShowing={view === "chat" && !chat && settingsSection === null}
           jobs={jobs}
         />

@@ -1,7 +1,7 @@
 # T-140: Antigravity's research helper fails in Accept edits
 
 - **Type:** bug
-- **Status:** open
+- **Status:** in progress
 - **Opened:** 2026-12-22 · **Closed:** -
 - **GitHub Issue:** -
 
@@ -27,5 +27,16 @@ Plan for the build:
 - A subagent's request shows in the docked card for other chats. Writers ask; reviewers and QA stay refused.
 - The cards say "Claude Code" and "Claude CLI" in fixed text; that has to name the agent that asks.
 
+## Changes
+Branch `fix/T-154-T-140-browser-and-approvals`: `approvals/acp.rs` (new), the broker names who asks, Antigravity chats and writer subagents ask, "Ask every time" is offered for Antigravity, and a writer's error no longer says it runs read only. `App.tsx` now counts any chat in view, so an Antigravity chat shows one card, not also the corner one. Build-job workers are unchanged.
+
 ## Verification
-To do: the same request in Accept edits gets its answer.
+In the dev app, Gemini Neon low, 2026-12-23:
+- Ask every time: denied with a reason, the agent read it, used its file tool and finished. A file write showed a card and nothing was written while it waited.
+- Accept edits: a shell command showed a card; "Allow for this chat" ran it and the same command then ran with no card.
+- Stop with a card waiting removed it.
+- A writer subagent's card showed with its name.
+
+Checks: lint, format, build, `cargo fmt`, clippy and `cargo test` (1107 passed) pass. Review (GPT-6-Luna): one finding, that a command naming no folder can be saved for the chat. Not changed: Antigravity's requests carry no folder, so they run in the chat's, and one naming another folder is allowed once only.
+
+Not tested: the built-in `research` helper itself, Plan mode, the timeout, light theme, a narrow window.
