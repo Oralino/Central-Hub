@@ -11,6 +11,7 @@ export { Segmented } from "./Segmented";
 export { Slider } from "./Slider";
 export { TabStrip, type TabItem } from "./TabStrip";
 export { Tabs, type TabsItem } from "./Tabs";
+export { PanelBlock, PanelBox } from "./PanelBox";
 export { Rail, RAIL_WIDTH, RailButton, ShareRing } from "./Rail";
 export { ListRow } from "./ListRow";
 export { Chip } from "./Chip";

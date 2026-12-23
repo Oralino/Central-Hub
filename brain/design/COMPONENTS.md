@@ -413,7 +413,7 @@ type NavItemProps = { icon?: IconName; status?: Status; label: string; current?:
 
 ![Disclosure](components/img/Disclosure.jpg)
 
-A section of the context panel that shows as one summary row and opens in place (T-053), so the panel stays short however many sections it gets.
+A section that shows as one summary row and opens in place (T-053). Used in the terminal and the review panels; the side panel's Overview uses [PanelBox](#panelbox).
 
 - The row is a full-width button (`aria-expanded`, `aria-controls`): a 16px icon (or a small `lead` mark), the title, a short summary value at the end, and a 12px `chev-r` that turns down when open. Hover lifts to `--surface-raised`. The open body sits on `--surface-sunk` under the row.
 - `status` puts a StatusDot just before the chevron, such as the local model's load state in This computer (its word as tooltip and screen-reader text).
@@ -428,11 +428,25 @@ A section of the context panel that shows as one summary row and opens in place 
 type DisclosureProps = { id: string; title: string; icon?: IconName; lead?: ReactNode; summary?: ReactNode; status?: ReactNode; stacked?: boolean; attention?: boolean; defaultOpen?: boolean; onActivate?: () => void; children?: ReactNode }
 ```
 
+### PanelBox
+
+One section of the side panel's Overview (T-151, no reference image in `components/img/` yet; mockup `mockups/side-panel-redesign.html`).
+
+- `PanelBox`: a `line` outline with `rounded-lg` and no fill. Its title is a button (`h3`, `aria-expanded`) that folds it; `meta` is a few words at the end of the title line, shown folded or not, so a folded box still says what matters. `action` is one small button beside the title. The owner's choice is kept under `storageKey` ("1" is folded).
+- `PanelBlock`: one part of a box, with an optional small title and something at its end (`trail`). Hairlines split the blocks. A block that has nothing to show renders nothing, so no stray line is left.
+- Never put a box, card or shadow inside a box: use blocks, `ListRow` and `LedgerRow`.
+
+#### Props
+```ts
+type PanelBoxProps = { title: string; meta?: ReactNode; action?: ReactNode; storageKey: string; children?: ReactNode }
+type PanelBlockProps = { title?: ReactNode; trail?: ReactNode; children?: ReactNode }
+```
+
 ### LedgerRow
 
 ![LedgerRow](components/img/LedgerRow.png)
 
-One line of the chat's side panel (T-080): icon, label, a short value, a hairline above and a chevron. It replaces the box-per-section look for rows, so an empty section no longer weighs as much as the Context card. Boxes stay for the few things that earn one (the Context card, a row with live controls such as This computer).
+One line in the Setup box of the side panel's Overview (T-080, T-151): icon, label, a short value, a hairline above and a chevron.
 
 - With `children` it opens in place under itself behind a thin `line-strong` rule at the left, with no card. With `onClick` it is a plain line for what opens in a dialog. With neither it is just a line.
 - A pressable line shows a pointer cursor and a `surface-raised` hover background that reaches 8px past the text on each side. The chevron turns down when open (`aria-expanded`, `aria-controls`).

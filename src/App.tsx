@@ -18,7 +18,7 @@ import { PanelRail } from "./components/PanelRail";
 import { FIXED_TABS, fixedSpec, toolForKey, toolOf, type PanelTool } from "./components/panelTools";
 import { SidePanel } from "./components/SidePanel";
 import { ON_THIS_PC, ThisComputerCard, type LocalModel } from "./components/ThisComputerCard";
-import { ChatPanelRows } from "./components/ChatPanelRows";
+import { ChatOverview, OverviewMenu, useHiddenSections } from "./components/ChatOverview";
 import { ChatContextCard, type ChatContextPanelState } from "./components/ChatContextCard";
 import { StrataLoadHost } from "./strata/StrataLoadHost";
 import { HomeSidePanel } from "./home/HomeSidePanel";
@@ -51,7 +51,7 @@ import ThemeBackground from "./components/ThemeBackground";
 import type { AppSettings, CustomTheme } from "./settings/api";
 import { chatKey, type ChatSummary, type PlanTask } from "./chats/api";
 import { useUpdater } from "./updater/useUpdater";
-import { ConfirmDialog, RAIL_WIDTH, type TabItem } from "./ui";
+import { ConfirmDialog, PanelBox, RAIL_WIDTH, type TabItem } from "./ui";
 import { useBrowserOpenRequests } from "./artifacts/browserEvents";
 import {
   artifactId,
@@ -389,6 +389,7 @@ export default function App() {
   const panelKey = chat ? chatKey(chat) : NEW_CHAT_KEY;
   const panel = usePanel();
   const [fronts, setFront] = useFrontTabs(panelKey);
+  const [hiddenSections, toggleSection] = useHiddenSections();
   // Every artifact belongs to the chat it was opened in (T-125): code, changes, files, history,
   // terminals, browsers, task output and agent logs show in that chat's side panel only, even when
   // two chats share a folder. A chat's agent opens its browser in its own chat, whichever chat is in
@@ -658,34 +659,40 @@ export default function App() {
               onNew={tool === "browser" ? () => openIn("browser") : undefined}
               folder={chatFolder}
               actions={
-                frontArtifact && (
+                frontArtifact ? (
                   <Suspense fallback={null}>
                     <ArtifactActions activeId={frontArtifact} />
                   </Suspense>
+                ) : (
+                  tool === "overview" && chat && <OverviewMenu hidden={hiddenSections} onToggle={toggleSection} />
                 )
               }
               overview={
                 <>
-                  {/* Disclosure rows sit close together (T-053); Home's sections keep the panel's gap. */}
-                  <div className="flex flex-col gap-2 empty:hidden">
-                    {thisPcModel && <ThisComputerCard local={thisPcModel} />}
-                    {chat && chatContext && <ChatContextCard {...chatContext} />}
-                    {chat && (
-                      <ChatPanelRows
-                        chat={chat}
-                        tasks={chatTasks}
-                        teams={{
-                          teams: teams ?? [],
-                          chatsOn: teamInChats,
-                          leadName: chatLead?.label ?? null,
-                          onEdit: () => setView("roster"),
-                        }}
-                        job={chatJob}
-                        onOpenJob={openJob}
-                        onOpenAgent={openAgentLog}
-                      />
-                    )}
-                  </div>
+                  {chat && (
+                    <ChatOverview
+                      chat={chat}
+                      hidden={hiddenSections}
+                      context={chatContext && <ChatContextCard {...chatContext} />}
+                      thisComputer={thisPcModel && <ThisComputerCard local={thisPcModel} named />}
+                      spend={chatContext?.spend ?? null}
+                      tasks={chatTasks}
+                      teams={{
+                        teams: teams ?? [],
+                        chatsOn: teamInChats,
+                        leadName: chatLead?.label ?? null,
+                        onEdit: () => setView("roster"),
+                      }}
+                      job={chatJob}
+                      onOpenJob={openJob}
+                      onOpenAgent={openAgentLog}
+                    />
+                  )}
+                  {!chat && thisPcModel && (
+                    <PanelBox title="This computer" storageKey="hub.home.folded.computer">
+                      <ThisComputerCard local={thisPcModel} />
+                    </PanelBox>
+                  )}
                   {!chat && (
                     <HomeSidePanel
                       jobs={jobs}

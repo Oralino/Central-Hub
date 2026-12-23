@@ -251,6 +251,7 @@ export function MenuItem({
   icon,
   provider,
   checked,
+  multiple = false,
   hint,
   description,
   shortcut,
@@ -262,6 +263,8 @@ export function MenuItem({
   icon?: IconName;
   provider?: Provider;
   checked?: boolean;
+  /** With `checked`: several rows of the menu can be ticked, not just one. */
+  multiple?: boolean;
   /** Short text at the end of the row, such as a path or a count. */
   hint?: ReactNode;
   /** A second line under the label. */
@@ -276,7 +279,7 @@ export function MenuItem({
   return (
     <button
       type="button"
-      role={radio ? "menuitemradio" : "menuitem"}
+      role={radio ? (multiple ? "menuitemcheckbox" : "menuitemradio") : "menuitem"}
       aria-checked={radio ? checked : undefined}
       aria-disabled={disabled || undefined}
       tabIndex={-1}

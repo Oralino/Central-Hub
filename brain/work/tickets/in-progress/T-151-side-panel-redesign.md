@@ -48,7 +48,7 @@ Open for the build: where the other artifact kinds (images, PDF, sheets, compone
 
 ### Build steps
 1. **Rail and single panel** (this branch): done. Overview still shows Activity's old content.
-2. **New Overview**: the clear boxes, dividers and context card.
+2. **New Overview** (this branch): done. The clear boxes, dividers and context card, on Home too.
 3. **Two tools at once and the status bar.** Until then, opening a tool hides Overview; the rail shows the context used and whether something runs.
 
 Decided while building step 1:
@@ -58,10 +58,19 @@ Decided while building step 1:
 - Escape in a terminal goes to the program there, not to the panel.
 - One terminal per chat, as before. The mockup's several terminals are not built.
 
+Decided while building step 2:
+- No "Compacted from ..." line in the context card: the chat already shows a card for it.
+- Before Claude Code reports its breakdown, the parts are called Chat text and Everything else. "System and tools" was wrong there: it also held files read and command output.
+- Changes and Outputs became one list in Result, so a file isn't listed twice. The two list dialogs are gone.
+- This computer is a block of Now, and reads memory in a narrow window too.
+- Home's Plans, Live job and team use the same boxes.
+
 ## Changes
 Branch `feat/T-151-side-panel`, on top of T-152.
 - Mockup: `brain/design/mockups/side-panel-redesign.html` and `.js`.
 - Step 1: new `panelTools.ts`, `PanelRail.tsx` (`src/components/`) and `src/ui/Rail.tsx`; rewritten `usePanel.ts` and `SidePanel.tsx`; changed `App.tsx`, `ArtifactPanel.tsx`, `store.ts`, `browserEvents.ts`, `ChatArtifacts.tsx`, `ChatView.tsx`, `PanelResizer.tsx`, `TabStrip.tsx`, `styles.css`. Removed `ContextPanel`, `PanelSwitches`, `sideTabs` and `ChromeTabs`. DESIGN.md, COMPONENTS.md and ARCHITECTURE.md updated.
+
+- Step 2: new `src/ui/PanelBox.tsx`, `ChatOverview.tsx`, `ChatResultSection.tsx`, `chatResult.ts`, `contextParts.ts`; rewritten `ChatContextCard.tsx`; steps, background tasks, plan, team, totals, `ThisComputerCard` and `HomeSidePanel` turned into blocks and boxes. Removed `ChatPanelRows`, `ChatChangesSection`, `ChatOutputsSection` and `chatPanelParts`.
 
 ## Verification
 **Mockup:** driven in headless Edge, 85 checks passed; looked at in charcoal, dark and light.
@@ -76,3 +85,9 @@ Branch `feat/T-151-side-panel`, on top of T-152.
 - **Checks:** build, typecheck, lint, format and 133 unit tests (4 new) pass. No Rust changed since T-152.
 - **Review:** done by the lead with the spec in CLAUDE.md. The owner wants every model on Low, no team member is set to Low, and other agents can't start in this chat. It found the Escape problem. **An independent review is still to do before the pull request.**
 - **Not tested:** a real agent opening a page during a reply, task and agent logs as tabs in Overview, a screen reader, and unsaved edits in the code editor across tool switches.
+
+**Step 2:**
+- **Dev app, real data:** Home, an Antigravity chat and a large Claude Code chat; every box is there, folding is remembered, nothing overflows at 360px.
+- **Browser mock (sample data):** a scripted reply with steps, a plan, five subagents, edits and background tasks, during and after; the context card with an unknown and a known window; hiding a section; a changed file opening in Changes.
+- **Checks:** build, typecheck, lint, format and 137 unit tests (4 new) pass.
+- **Not tested:** a chat on a local model (This computer), a build job in Team, Reset and Compact pressed for real, and light theme for the new boxes.

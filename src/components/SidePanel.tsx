@@ -141,7 +141,7 @@ export function SidePanel({
           </div>
         )}
         {showsOverview && mode && (
-          <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto px-4 py-5">{overview}</div>
+          <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto p-3">{overview}</div>
         )}
         <div className={`hub-side-text min-h-0 flex-1 flex-col ${showsOverview ? "hidden" : "flex"}`}>
           {children}
