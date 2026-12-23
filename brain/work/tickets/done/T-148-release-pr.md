@@ -1,8 +1,8 @@
 # T-148: Prepare releases in an automatic pull request
 
 - **Type:** feature
-- **Status:** in progress
-- **Opened:** 2026-12-22 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-22 · **Closed:** 2026-12-22
 - **GitHub Issue:** -
 
 ## Summary
@@ -24,7 +24,12 @@ Needs the repository setting "Allow GitHub Actions to create and approve pull re
 - release-please's own updaters, run locally on the seven version files: each changes only the version. `tauri.conf.json` also gets one array spread over three lines, once.
 - The workflow files parse.
 
-Not tested until it runs on GitHub: opening the pull request, CI started on it, and the draft release being published.
+Ran on GitHub since: it opened the release pull requests 142 and 144, and v0.1.8 was published from the second.
 
 Review: Sonnet Reviewer through Central, three findings, all fixed and rechecked: the release build runs only on a `v*` tag and refuses a published version, an older version can't become the latest, and a failed CI start can't skip the release build.
 The PowerShell checks were run against the real v0.1.5 release, read-only.
+
+## Closed
+Merged in [PR 140](https://github.com/Oralino/Central-Hub/pull/140). Commits:
+- `69a45bf` ci: prepare releases in an automatic pull request (T-148)
+- `239461e` feat: keep finished subagents and tasks with their reply (T-148)

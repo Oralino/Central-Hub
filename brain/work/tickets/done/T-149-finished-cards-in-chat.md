@@ -1,8 +1,8 @@
 # T-149: Finished subagents and tasks move into the chat
 
 - **Type:** change
-- **Status:** in progress
-- **Opened:** 2026-12-22 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-22 · **Closed:** 2026-12-22
 - **GitHub Issue:** -
 
 First numbered T-148, which the release pull request had also taken: commits before the renumbering end in `(T-148)`.
@@ -22,3 +22,6 @@ Full cards while running; once done, one line that opens, inside the reply ([moc
 - Review (Qwen Reviewer, Roster): found the finished list vanishing before a chat exists and landing on the wrong reply after a steer; both fixed, follow-up passed. Checks after the fixes: typecheck, lint, format, `npm test` pass.
 - Live run (Antigravity lead, Low and Medium; Qwen reviewer): the subagent line and the finished task line stay in their reply across later messages and handoffs. It found two faults, now fixed and re-tested: lines disappeared or moved after a handoff, and Antigravity history gave no send times (now read from `steps` field 5.1.1). Follow-up review passed.
 - Not run: the full running cards during a long subagent, a Claude or Codex lead live, a writer waiting to merge, light theme, narrow window.
+
+## Closed
+Merged in [PR 141](https://github.com/Oralino/Central-Hub/pull/141).
