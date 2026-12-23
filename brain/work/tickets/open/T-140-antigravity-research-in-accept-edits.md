@@ -14,7 +14,18 @@ It also stops a coder: on 2026-12-23 Gemini Neon, a writer on the chat's team, r
 The hub answers Antigravity's request to run a command with a refusal outside Full access (`providers/antigravity_acp.rs`), as it can't ask the owner there.
 
 ## Decision
-To settle: ask the owner through the approval cards, as Claude Code chats do, or allow read-only commands.
+The owner chose approval cards (2026-12-23), over allowing read-only commands. Parked the same day until the side panel (T-151) is finished; no code written yet.
+
+Found by probe (`agy acp`, Gemini Neon low, 2026-12-23):
+- A request offers only `allow` (`allow_once`) and `deny` (`reject_once`). The command is in `toolCall.args.CommandLine`. An answer sent late is fine, and after Allow the reply goes on.
+- After Deny the turn ends at once with no text, so the card's reason would be lost. A message sent before the turn ended was refused ("waiting for a permission"); sending it after the turn ends is untested.
+- In Accept edits and in Plan, a file write was never asked about. Plan mode doesn't stop writes; in Accept edits one landed outside the chat's folder.
+
+Plan for the build:
+- Take the request before the parser refuses it, hand it to the approval broker (`approvals/`), and write the answer back through the run's input. The idle limit pauses meanwhile, as for Claude Code.
+- `allow_own_tool` (`subagents/parent.rs`) still comes first, so the hub's own tools don't ask.
+- A subagent's request shows in the docked card for other chats. Writers ask; reviewers and QA stay refused.
+- The cards say "Claude Code" and "Claude CLI" in fixed text; that has to name the agent that asks.
 
 ## Verification
 To do: the same request in Accept edits gets its answer.
