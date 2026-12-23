@@ -1,4 +1,4 @@
-//! Keeps a chat's CLI from starting agents of its own while Settings › Subagents is on (T-139):
+//! Keeps a chat's CLI from starting agents of its own while the chat uses the owner's team (T-139):
 //! they run the CLI's own models, whatever the owner enabled. Each CLI asks Central before an
 //! agent starts (all found by probe, see the ticket) and only its search and web helpers pass.
 //! Nothing goes into the owner's or the project's config files:
@@ -94,11 +94,10 @@ pub fn check(asker: Asker, call: &Value) -> Value {
             _ => "no agent of Codex's own (search the code yourself)".to_string(),
         };
         let reason = format!(
-            "Not started: with Settings › Subagents on, {only} may start here, because other \
-             agents would ignore the models the user enabled. Use hub_start_subagent of the \
-             {SERVER} tools instead: pick a model from hub_list_models and the nearest role \
-             (reviewer, qa, coder or writer), and put what this agent should do in the task. If \
-             no model fits, do the work yourself and say so."
+            "Not started: this chat works with the user's team, so {only} may start here. Use \
+             hub_start_subagent of the {SERVER} tools instead: pick the nearest member from \
+             hub_list_models and put what this agent should do in the task. If no member fits, do \
+             the work yourself and say so."
         );
         match asker {
             Asker::Antigravity => json!({ "decision": "deny", "reason": reason }),
@@ -508,7 +507,7 @@ mod tests {
 
     #[test]
     fn answers_are_plain_ascii_and_read_back_the_same() {
-        let v = json!({ "reason": "Settings › Subagents é 😀 \"q\"" });
+        let v = json!({ "reason": "Use the team › é 😀 \"q\"" });
         let text = ascii(&v);
         assert!(text.is_ascii());
         assert_eq!(serde_json::from_str::<Value>(&text).unwrap(), v);

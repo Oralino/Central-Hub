@@ -10,7 +10,7 @@ import { useLiveChat } from "../chats/liveRuns";
 import { formatDuration } from "../lib/time";
 import { useNow } from "../lib/useNow";
 import { Badge, Button } from "../ui";
-import { ProviderDot, SUBAGENT_STATE, hubLine, isLive, openSubagentTab } from "./SubagentParts";
+import { ProviderDot, SUBAGENT_STATE, hubLine, isLive, memberName, openSubagentTab } from "./SubagentParts";
 
 export function SubagentCards({ chat }: { chat: ChatRef }) {
   const subs = (useLiveChat(chat).subagents ?? []).filter((s) => s.hub);
@@ -36,7 +36,7 @@ function SubagentCard({ sub, now, onOpen }: { sub: Subagent; now: number; onOpen
       <div className="flex items-center gap-2">
         <ProviderDot provider={hub.provider} />
         <span className="min-w-0 truncate font-medium text-text" title={hub.model}>
-          {hub.model}
+          {memberName(hub)}
         </span>
         <span className="min-w-0 flex-1 truncate text-text-muted" title={hubLine(hub)}>
           · {hubLine(hub)}
@@ -45,7 +45,7 @@ function SubagentCard({ sub, now, onOpen }: { sub: Subagent; now: number; onOpen
           {state.word}
           {time}
         </Badge>
-        <Button size="sm" variant="ghost" onClick={onOpen} aria-label={`Open ${hub.model}`}>
+        <Button size="sm" variant="ghost" onClick={onOpen} aria-label={`Open ${memberName(hub)}`}>
           Open
         </Button>
       </div>

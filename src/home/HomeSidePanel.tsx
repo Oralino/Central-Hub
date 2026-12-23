@@ -1,8 +1,7 @@
 // Home's right column (mockups/01-home.png): the usage of each connected plan (T-143), the job
-// running now, and the default team that a new job starts with. Each section folds (T-145).
+// running now, and the team the next new chat works with (T-144). Each section folds (T-145).
 import { useEffect, useId, useState, type ReactNode } from "react";
 import type { Job } from "../jobs/api";
-import type { RosterPresetOption } from "../jobs/StartJobDialog";
 import { bucketTasks, isJobActive, jobSpan } from "../jobs/display";
 import { TaskStrip } from "../jobs/TaskStrip";
 import { formatDuration } from "../lib/time";
@@ -10,7 +9,11 @@ import { useLoaded } from "../lib/useLoaded";
 import { useNow } from "../lib/useNow";
 import { api as usageApi } from "../usage/client";
 import { longWindowName, type ProviderQuota } from "../usage/api";
+import { PROVIDER_META, type RosterPreset } from "../roster/api";
+import { NO_TEAM, canDo, chatHelpers } from "../roster/team";
+import { useTeamStatus } from "../roster/useTeamStatus";
 import {
+  Badge,
   Button,
   Icon,
   MascotAvatar,
@@ -18,20 +21,34 @@ import {
   SectionHeader,
   StatusDot,
   creatureFor,
+  inputClass,
   providerName,
   toProvider,
 } from "../ui";
+
+/** The new chat's team as App holds it. */
+export interface NewChatTeam {
+  teams: RosterPreset[];
+  defaultId: string | null;
+  /** A team's id, or `NO_TEAM`. */
+  picked: string;
+  /** Settings: chats may use a team at all. */
+  chatsOn: boolean;
+  /** The model picked for the new chat. */
+  lead: { provider: string; label: string } | null;
+  onPick: (id: string) => void;
+  onTurnOn: () => void;
+  onEdit: () => void;
+}
 
 export function HomeSidePanel({
   jobs,
   team,
   onOpenJob,
-  onEditTeam,
 }: {
   jobs: Job[];
-  team?: RosterPresetOption;
+  team: NewChatTeam;
   onOpenJob: (jobId: string) => void;
-  onEditTeam: () => void;
 }) {
   const liveJob = jobs.find(isJobActive) ?? null;
   return (
@@ -44,7 +61,7 @@ export function HomeSidePanel({
           <p className="text-[12px] text-text-muted">No job running. Ask the assistant to build something.</p>
         )}
       </FoldSection>
-      {team && <TeamSection team={team} onEdit={onEditTeam} />}
+      {team.teams.length > 0 && <TeamSection team={team} />}
     </>
   );
 }
@@ -310,54 +327,133 @@ function LiveJobCard({ job, onOpen }: { job: Job; onOpen: () => void }) {
   );
 }
 
-function TeamSection({ team, onEdit }: { team: RosterPresetOption; onEdit: () => void }) {
-  // One line per model: the orchestrator first, then workers grouped with a count.
-  const workers = new Map<string, { provider: string; model: string; count: number }>();
-  for (const w of team.workers) {
-    const key = `${w.provider}:${w.model}`;
-    const entry = workers.get(key) ?? { provider: w.provider, model: w.model, count: 0 };
-    entry.count += 1;
-    workers.set(key, entry);
-  }
-  const rows = [
-    ...(team.orchestratorModel
-      ? [{ provider: team.orchestratorProvider ?? "", model: team.orchestratorModel, count: 1, role: "lead" }]
-      : []),
-    ...Array.from(workers.values(), (w) => ({ ...w, role: w.count > 1 ? "workers" : "worker" })),
-  ];
-
-  const agents = rows.reduce((n, r) => n + r.count, 0);
+/**
+ * The team the next new chat works with (T-144): who leads (the model picked for the chat), the
+ * members that can help now, and how many can't. The menu picks another team or none, for that chat
+ * only. With teams off for chats it says so and offers to turn them on.
+ */
+function TeamSection({ team: t }: { team: NewChatTeam }) {
+  const team = t.teams.find((x) => x.id === t.picked);
+  const statuses = useTeamStatus(t.chatsOn ? team : undefined);
+  const { ready, switchedOff, broken } = chatHelpers(team, statuses);
+  const away = switchedOff + broken;
+  const leadProvider = toProvider(t.lead?.provider ?? "");
   return (
     <FoldSection
       id="team"
-      title={team.name}
-      foldedMeta={agents === 1 ? "1 agent" : `${agents} agents`}
+      title="Team for this chat"
+      foldedMeta={!t.chatsOn ? "Off" : team ? team.name : "No team"}
       action={
-        <Button variant="ghost" size="sm" onClick={onEdit}>
+        <Button variant="ghost" size="sm" aria-label="Edit teams in the Roster" onClick={t.onEdit}>
           Edit
         </Button>
       }
     >
-      <ul className="flex flex-col gap-2.5">
-        {rows.map((row) => {
-          const provider = toProvider(row.provider);
-          return (
-            <li key={`${row.role}:${row.provider}:${row.model}`} className="flex items-center gap-2.5">
-              <MascotAvatar
-                creature={creatureFor(row.provider, row.model)}
-                provider={row.provider}
-                status="idle"
-                label={provider ? providerName(provider) : row.model}
+      {!t.chatsOn ? (
+        <>
+          <p className="text-[12px] text-text-muted">
+            Chats don't use your team right now. The model you chat with works without it; build jobs still use it.
+          </p>
+          <div>
+            <Button size="sm" onClick={t.onTurnOn}>
+              Use the team in chats
+            </Button>
+          </div>
+        </>
+      ) : (
+        <>
+          <select
+            aria-label="Team for this chat"
+            value={t.picked}
+            onChange={(e) => t.onPick(e.target.value)}
+            className={inputClass({ size: "sm" })}
+          >
+            {t.teams.map((x) => (
+              <option key={x.id} value={x.id}>
+                {x.name}
+                {x.id === t.defaultId ? " (default)" : ""}
+              </option>
+            ))}
+            <option value={NO_TEAM}>No team</option>
+          </select>
+          <ul className="flex flex-col gap-2.5">
+            {t.lead && (
+              <TeamLine
+                provider={t.lead.provider}
+                model={t.lead.label}
+                label={leadProvider ? providerName(leadProvider) : t.lead.label}
+                name={t.lead.label}
+                detail="The model you're talking to"
+                trail={<Badge>Lead</Badge>}
               />
-              <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-text">
-                {row.model}
-                {row.count > 1 && <span className="text-text-muted"> ×{row.count}</span>}
-              </span>
-              <span className="shrink-0 text-[11px] text-text-muted">{row.role}</span>
-            </li>
-          );
-        })}
-      </ul>
+            )}
+            {ready.map((a) => (
+              <TeamLine
+                key={a.id}
+                provider={a.provider}
+                model={a.model}
+                label={PROVIDER_META[a.provider].label}
+                name={a.count > 1 ? `${a.role} ×${a.count}` : a.role}
+                detail={`${canDo(a)} · ${a.model}`}
+                trail={
+                  statuses?.has(a.id) ? (
+                    <span className="flex items-center gap-1.5 text-[11px] text-text-muted">
+                      <StatusDot status="done" label={undefined} />
+                      Ready
+                    </span>
+                  ) : (
+                    <span className="text-[11px] text-text-muted">Checking…</span>
+                  )
+                }
+              />
+            ))}
+          </ul>
+          {!team && <p className="text-[12px] text-text-muted">This chat's model works without your team.</p>}
+          {team && ready.length === 0 && (
+            <p className="text-[12px] text-text-muted">Nobody on this team can work in chats yet.</p>
+          )}
+          {away > 0 && (
+            <p className="text-[11px] text-text-muted">
+              {away} can't work in chats:{" "}
+              {[switchedOff && `${switchedOff} switched off`, broken && `${broken} with a problem`]
+                .filter(Boolean)
+                .join(", ")}
+              . Edit shows why.
+            </p>
+          )}
+        </>
+      )}
     </FoldSection>
+  );
+}
+
+function TeamLine({
+  provider,
+  model,
+  label,
+  name,
+  detail,
+  trail,
+}: {
+  provider: string;
+  model: string;
+  label: string;
+  name: string;
+  detail: string;
+  trail: ReactNode;
+}) {
+  return (
+    <li className="flex items-center gap-2.5">
+      <MascotAvatar creature={creatureFor(provider, model)} provider={provider} status="idle" label={label} />
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="truncate text-[13px] text-text" title={name}>
+          {name}
+        </span>
+        <span className="truncate text-[11px] text-text-muted" title={detail}>
+          {detail}
+        </span>
+      </span>
+      {trail}
+    </li>
   );
 }

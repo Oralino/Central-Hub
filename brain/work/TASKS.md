@@ -3,12 +3,14 @@
 Index of open and in-progress tickets. Closed ones: [DONE.md](DONE.md). Template: [tickets/_TEMPLATE.md](tickets/_TEMPLATE.md).
 
 ## In progress
+- [T-144 One team for chats and build jobs](tickets/in-progress/T-144-roster-in-chats.md): the Roster decides who a chat can hand work to and replaces Settings › Subagents; a used-up budget ends in a handoff and the owner's choice
 - [T-145 Fold Home's Activity sections](tickets/in-progress/T-145-fold-home-sections.md): Plans, Live job and the team open and close from their titles; same PR as T-143
 - [T-143 Each plan's usage on Home](tickets/in-progress/T-143-home-plan-usage.md): the Plans section from PR 116 replaces the quota rings; the rest of PRs 115 and 116 is left out
 - [T-142 Subagent chats out of Projects](tickets/in-progress/T-142-hide-subagent-chats.md): they show only on their card and in Activity
 - [T-141 Subagent local models](tickets/in-progress/T-141-subagent-local-models.md): collapsible model list, Central starts Ollama and Strata for a subagent
 
 ## Open
+- [T-146 A Codex member sometimes says it has no tools](tickets/open/T-146-codex-member-without-tools.md): at Low effort it gives up without reading anything
 - [T-140 Antigravity's research helper fails in Accept edits](tickets/open/T-140-antigravity-research-in-accept-edits.md): Central refuses the shell command it searches with
 - [T-138 A build job blocks when a worker doesn't commit its files](tickets/open/T-138-uncommitted-worker-files.md): the lead sees an empty diff, the merge waits for a review, and the tasks end as stuck
 - [T-137 Rules imported with @file don't reach Codex and Antigravity](tickets/open/T-137-imports-in-codex-and-antigravity.md): they see only the `@docs/rules.md` line

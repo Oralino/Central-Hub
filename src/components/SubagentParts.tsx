@@ -1,6 +1,6 @@
 // Shared pieces for hub subagents (T-130): the provider dot, the "provider · role · access" line,
-// the state words, and the call that opens a subagent's tab. Used by the Subagents row, the inline
-// cards, the subagent tab and Settings, so they all say the same thing the same way.
+// the state words, and the call that opens a subagent's tab. Used by the Team row, the inline cards
+// and the subagent tab, so they all say the same thing the same way.
 import type { HubSubagentInfo, Subagent, SubagentProvider } from "../chats/api";
 import { openArtifact } from "../artifacts/store";
 import type { Status } from "../ui/StatusDot";
@@ -32,6 +32,9 @@ export function ProviderDot({ provider }: { provider: SubagentProvider }) {
   return <span aria-hidden="true" className={`inline-block size-2 shrink-0 rounded-full ${DOT_CLASS[provider]}`} />;
 }
 
+/** The team member's name; its model for logs saved before teams (T-144). */
+export const memberName = (hub: HubSubagentInfo) => hub.member || hub.model;
+
 /** "reviewer · read only": the role the main agent asked for and what that lets the subagent do. */
 export const roleAccess = (hub: HubSubagentInfo) =>
   `${hub.role} · ${hub.access === "write" ? "can edit" : "read only"}`;
@@ -59,6 +62,6 @@ export function openSubagentTab(chatKey: string, sub: Subagent) {
     subagentId: sub.id,
     chatKey,
     hub: !!sub.hub,
-    title: sub.hub?.model || sub.description || sub.agentType || "Subagent",
+    title: (sub.hub && memberName(sub.hub)) || sub.description || sub.agentType || "Subagent",
   });
 }

@@ -16,6 +16,7 @@ import {
   type RoleKind,
 } from "./api";
 import { Button, Callout, Dialog, Field, FormField, inputClass } from "../ui";
+import { StrataLoadChoice } from "./StrataLoadChoice";
 
 export type LiveModels = Partial<Record<ProviderKind, string[]>>;
 
@@ -31,7 +32,7 @@ interface AgentModalProps {
 }
 
 const EFFORT_OPTIONS: Array<{ value: Effort | ""; label: string }> = [
-  { value: "", label: "Off" },
+  { value: "", label: "Default" },
   { value: "low", label: EFFORT_LABELS.low },
   { value: "medium", label: EFFORT_LABELS.medium },
   { value: "high", label: EFFORT_LABELS.high },
@@ -159,13 +160,13 @@ export function AgentModal({
 
   function handleSubmit() {
     if (isOrchestrator && (provider === "openAi" || provider === "codex")) {
-      setError("Pick Claude Code, Antigravity, or an API/local provider for the orchestrator.");
+      setError("Pick Claude Code, Antigravity, or an API or local provider for the lead.");
       return;
     }
 
     const trimmedRole = role.trim();
     if (!trimmedRole) {
-      setError("Enter a role name for this agent.");
+      setError("Enter a name for this member.");
       return;
     }
 
@@ -182,7 +183,9 @@ export function AgentModal({
       return;
     }
 
-    const id = agent ? agent.id : uniqueId(slugifyId(trimmedRole, "agent"), existingIds);
+    const id = agent ? agent.id : uniqueId(slugifyId(trimmedRole, "member"), existingIds);
+    // A choice made for the row stays, unless the member moves between free and billed.
+    const sameBilling = !!agent && PROVIDER_META[agent.provider].billed === meta.billed;
 
     onSave({
       id,
@@ -193,6 +196,7 @@ export function AgentModal({
       effort: effortUnused || effort === "" ? null : effort,
       harness,
       count: parsedCount,
+      useInChats: sameBilling ? agent.useInChats : null,
     });
   }
 
@@ -200,7 +204,7 @@ export function AgentModal({
     <Dialog
       open
       onClose={onClose}
-      title={agent ? `Edit ${agent.role}` : "Add agent"}
+      title={isOrchestrator ? "Edit build job lead" : agent ? `Edit ${agent.role}` : "Add member"}
       onSubmit={handleSubmit}
       footer={
         <>
@@ -208,7 +212,7 @@ export function AgentModal({
             Cancel
           </Button>
           <Button variant="primary" size="sm" type="submit">
-            {agent ? "Save changes" : "Add agent"}
+            {isOrchestrator ? "Save lead" : agent ? "Save member" : "Add member"}
           </Button>
         </>
       }
@@ -216,13 +220,13 @@ export function AgentModal({
       <div className="flex flex-col gap-4">
         {isOrchestrator && (
           <Callout tone="info">
-            The Assistant orchestrates build jobs, splitting work across the workers below and reviewing their results.
+            The lead splits a build job across the members and reviews their results. Chats never use it.
           </Callout>
         )}
 
         <div className="grid grid-cols-[minmax(0,1fr)_160px] gap-3">
           <Field
-            label="Role"
+            label="Name"
             value={role}
             onChange={(e) => setRole(e.target.value)}
             disabled={isOrchestrator}
@@ -251,8 +255,8 @@ export function AgentModal({
         {!isOrchestrator && roleKind !== "writer" && (
           <p className="-mt-2 text-[11px] text-text-muted">
             {roleKind === "reviewer"
-              ? "Reads a job's diff and answers with a verdict. It should run on another provider or model than the writer."
-              : "Runs the repository's own checks for a job. It makes no edits."}
+              ? "Reads the changes and says what's wrong with them. It should run on another provider or model than the writer."
+              : "Runs the project's own checks. It makes no edits."}
           </p>
         )}
 
@@ -325,12 +329,21 @@ export function AgentModal({
 
         {!isAvailable && (
           <Callout tone="warning">
-            {meta.label} is not installed or running on this PC. You can still save this row in your roster; it stays
-            muted until available.
+            {meta.label} is not installed or running on this PC. You can still save this member; it can work once
+            {meta.label} is there.
           </Callout>
         )}
 
-        <div className="grid grid-cols-3 gap-3">
+        {meta.billed && !isOrchestrator && (
+          <Callout tone="info">
+            {agent?.useInChats && PROVIDER_META[agent.provider].billed
+              ? "Billed per use, also in chats: this member is switched on for them."
+              : "Billed per use, so it starts switched off for chats. Turn it on in the list when you want chats to use it."}
+          </Callout>
+        )}
+        {provider === "strata" && !isOrchestrator && <StrataLoadChoice modelId={modelSelect} />}
+
+        <div className="grid grid-cols-2 gap-3">
           <FormField label="Effort">
             {(control) => (
               <select
@@ -353,23 +366,6 @@ export function AgentModal({
             )}
           </FormField>
 
-          <FormField label="Harness">
-            {(control) => (
-              <select
-                {...control}
-                value={harness}
-                onChange={(e) => setHarness(e.target.value as HarnessKind)}
-                className={inputClass()}
-              >
-                {meta.harnesses.map((h) => (
-                  <option key={h} value={h}>
-                    {HARNESS_LABELS[h]}
-                  </option>
-                ))}
-              </select>
-            )}
-          </FormField>
-
           <Field
             label="Count (1–16)"
             type="number"
@@ -382,7 +378,32 @@ export function AgentModal({
           />
         </div>
 
-        <p className="text-[11px] leading-relaxed text-text-muted">{HARNESS_HINTS[harness]}</p>
+        <details>
+          <summary className="cursor-pointer rounded-xs text-[12px] text-text-secondary outline-none focus-visible:shadow-focus">
+            Build job options
+          </summary>
+          <div className="mt-3 flex flex-col gap-1.5">
+            <FormField label="Harness">
+              {(control) => (
+                <select
+                  {...control}
+                  value={harness}
+                  onChange={(e) => setHarness(e.target.value as HarnessKind)}
+                  className={inputClass()}
+                >
+                  {meta.harnesses.map((h) => (
+                    <option key={h} value={h}>
+                      {HARNESS_LABELS[h]}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </FormField>
+            <p className="text-[11px] leading-relaxed text-text-muted">
+              {HARNESS_HINTS[harness]} Only build jobs use this; Central picks it for chats.
+            </p>
+          </div>
+        </details>
 
         {error && <Callout tone="danger">{error}</Callout>}
       </div>

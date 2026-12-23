@@ -776,7 +776,16 @@ pub fn send_chat_message(
     if backend.as_ref().is_some_and(|b| b.source == "anthropic") {
         add_budget(&app, &mut cmd, tool, &id);
     }
-    let start = cli_start(&app, tool, cmd, parser, mode, Some(id.clone()), backend);
+    let start = cli_start(
+        &app,
+        tool,
+        cmd,
+        parser,
+        mode,
+        Some(id.clone()),
+        backend,
+        None,
+    );
     launch(&app, &runs, tool, id, Launch::Reply, start)
 }
 
@@ -828,7 +837,9 @@ struct HubRun {
 
 /// The start step of a CLI run, for `launch`: spawns the process tree. A Claude Code run in
 /// Ask or Plan mode first opens its approvals (T-065), so each permission request reaches the
-/// owner; `chat_id` is `None` for a new chat, whose id arrives with the run's first line.
+/// owner; `chat_id` is `None` for a new chat, whose id arrives with the run's first line, and
+/// `new_team` is the team picked for that new chat.
+#[allow(clippy::too_many_arguments)]
 fn cli_start(
     app: &AppHandle,
     tool: Tool,
@@ -837,12 +848,38 @@ fn cli_start(
     mode: PermissionMode,
     chat_id: Option<String>,
     local: Option<ChatBackend>,
+    new_team: Option<String>,
 ) -> impl FnOnce(&str) -> Result<RunningTask, String> {
     let budget_ids = chat_id
         .as_deref()
         .map(|id| subagent_budget_ids(app, tool, id))
         .unwrap_or_default();
-    cli_start_with_budget(app, tool, cmd, parser, mode, chat_id, local, budget_ids)
+    let team = match chat_id.as_deref() {
+        Some(id) => chat_team(app, tool, id),
+        None => new_team,
+    };
+    cli_start_with_budget(
+        app, tool, cmd, parser, mode, chat_id, local, budget_ids, team,
+    )
+}
+
+/// The team the owner picked for the conversation `chat_id` belongs to (T-144).
+fn chat_team(app: &AppHandle, tool: Tool, chat_id: &str) -> Option<String> {
+    app.state::<crate::subagents::Subagents>()
+        .team_of_chat(&cost_cap_ids(app, tool, chat_id))
+}
+
+/// A conversation's session ids: all of them, and those since its last context reset, which
+/// share the team's token budget. Called by `subagents::get_chat_team`.
+pub(crate) fn conversation_ids(
+    app: &AppHandle,
+    tool: Tool,
+    chat_id: &str,
+) -> (Vec<String>, Vec<String>) {
+    (
+        cost_cap_ids(app, tool, chat_id),
+        subagent_budget_ids(app, tool, chat_id),
+    )
 }
 
 /// Like `cli_start`, with an explicit list of session ids whose subagent token budgets belong
@@ -859,6 +896,7 @@ fn cli_start_with_budget(
     chat_id: Option<String>,
     local: Option<ChatBackend>,
     budget_ids: Vec<String>,
+    team: Option<String>,
 ) -> impl FnOnce(&str) -> Result<RunningTask, String> {
     let all_approvals =
         (tool == Tool::ClaudeCode).then(|| app.state::<Approvals>().inner().clone());
@@ -891,14 +929,15 @@ fn cli_start_with_budget(
                 .as_ref()
                 .map(|b| (b.source.as_str(), b.model.as_str())),
         )?;
-        // Subagents on other models (T-130): the hub agents tools with this run's token, when
-        // Settings › Subagents is on. Ended in `launch_with_reservation` with the run.
+        // The chat's team (T-130, T-144): the hub agents tools with this run's token, when chats
+        // use a team. Ended in `launch_with_reservation` with the run.
         let parser = subagents.arm_parent(
             tool,
             run_id,
             mode,
             chat_id.clone(),
             budget_ids,
+            team,
             &mut cmd,
             parser,
         );
@@ -2542,6 +2581,7 @@ pub fn start_chat(
     mode: PermissionMode,
     source: Option<String>,
     engine: Option<Engine>,
+    team: Option<String>,
 ) -> Result<String, String> {
     if prompt.trim().is_empty() {
         return Err("Type a message first.".into());
@@ -2560,6 +2600,7 @@ pub fn start_chat(
                 &model,
                 folder.as_deref(),
                 prompt,
+                team.as_deref(),
             );
         }
         let (mut cmd, parser, backend) = plan_new_local(
@@ -2591,6 +2632,7 @@ pub fn start_chat(
                 mode,
                 None,
                 Some(backend),
+                team,
             ),
         );
     }
@@ -2611,7 +2653,7 @@ pub fn start_chat(
             tool,
             String::new(),
             Launch::New(None),
-            cli_start(&app, tool, cmd, parser, mode, None, None),
+            cli_start(&app, tool, cmd, parser, mode, None, None, team),
         );
     }
     let agy = if tool == Tool::Antigravity {
@@ -2639,13 +2681,14 @@ pub fn start_chat(
         tool,
         String::new(),
         Launch::New(None),
-        cli_start(&app, tool, cmd, parser, mode, None, None),
+        cli_start(&app, tool, cmd, parser, mode, None, None, team),
     )
 }
 
 /// Starts a new Plain chat (T-035): checks the source, model and engine against what the
 /// sources list now, saves the chat with the owner's first message, and starts the model.
 /// The chat's `Started` event carries its Hub id, which the chat view adopts.
+#[allow(clippy::too_many_arguments)]
 fn start_plain_chat(
     app: &AppHandle,
     chats: &ChatsState,
@@ -2654,6 +2697,7 @@ fn start_plain_chat(
     model: &str,
     folder: Option<&str>,
     prompt: String,
+    team: Option<&str>,
 ) -> Result<String, String> {
     let folder = plan_new_plain(
         &chats.roots,
@@ -2669,6 +2713,9 @@ fn start_plain_chat(
         Arc::new(WindowsCredentialStore),
     )?;
     let chat = chats.hub.create(folder, source, model, &prompt)?;
+    // A Plain chat has no tools to use a team with, but one may join when it switches model.
+    app.state::<crate::subagents::Subagents>()
+        .set_chat_team(&chat.id, team);
     let hub = HubRun {
         id: chat.id.clone(),
         source: source.to_string(),
@@ -2696,7 +2743,7 @@ pub const NOT_STEERABLE: &str = "This reply can't take a message while it runs."
 
 /// A random version-4 UUID for a steered message's id (T-110): Claude Code echoes it back
 /// when it reads the message. Not for anything secret. Called by `ChatRuns::steer`.
-fn new_uuid() -> String {
+pub(crate) fn new_uuid() -> String {
     use std::hash::{BuildHasher, Hasher};
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -3282,6 +3329,7 @@ pub fn switch_chat_model(
                 mode,
                 Some(sb.chat_id.clone()),
                 local,
+                None,
             ),
         )?;
         // Switch-back resumed another session, so end the old session's background workers now
@@ -3432,7 +3480,7 @@ pub fn switch_chat_model(
                     next_segment,
                 },
             },
-            cli_start(&app, tool, cmd, parser, mode, Some(id.clone()), local),
+            cli_start(&app, tool, cmd, parser, mode, Some(id.clone()), local, None),
         )?;
         return Ok(SwitchChatResult {
             run_id,
@@ -3613,6 +3661,8 @@ pub fn switch_chat_model(
     } else {
         subagent_budget_ids_for_thread(&thread)
     };
+    // The conversation keeps its team across a model switch and a reset.
+    let team = chat_team(&app, tool, &id);
     let local = backend.clone();
     let run_id = launch_with_reservation(
         &app,
@@ -3637,6 +3687,7 @@ pub fn switch_chat_model(
             None,
             local,
             budget_ids,
+            team,
         ),
     )?;
     // The switch started a new CLI session, so end the old session's background workers now

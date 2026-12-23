@@ -134,7 +134,7 @@ pub(crate) fn dispatch(
                 "protocolVersion": params["protocolVersion"].as_str().unwrap_or("2025-03-26"),
                 "capabilities": { "tools": {} },
                 "serverInfo": { "name": "central-hub-agents", "version": "0.1.0" },
-                "instructions": "Central's subagents: start other AI models (Claude, Gemini, GPT, local models) as subagents for review, QA, or coding. Do the work yourself unless a subagent clearly pays: each one starts without your context and adds its own cost. Good uses: an independent review of finished work, searches or test runs with long output you don't need to see, and separate parts that can be done at the same time. Not for small edits, files you have already read, or steps that depend on this conversation. One subagent per job is usually enough, on the cheapest model that can do it. What the user or their rules ask for comes first. When they name an agent of another tool, such as code-reviewer or qa-checker, start the nearest role here with that agent's instructions in the task. For a review, prefer a model from another provider than your own. Call hub_list_models first to check which models are allowed and how much quota each has — never pick a model listed as out of quota. In git repos every coder/writer works in its own isolated worktree; if a subagent fails or runs out of quota, hub_wait_subagent returns its handoff, worktree path, branch, changed files, and which models still have quota left so you can continue the work with continue_from on another model or finish it yourself."
+                "instructions": "The user's team: other AI models (Claude, Gemini, GPT, local models) they set up in Central's Roster to work for you as writers, reviewers or QA. You lead. Do the work yourself unless a member clearly pays: each one starts without your context and adds its own cost. Good uses: an independent review of finished work, searches or test runs with long output you don't need to see, and separate parts that can be done at the same time. Not for small edits, files you have already read, or steps that depend on this conversation. One member per job is usually enough. What the user or their rules ask for comes first. When they name an agent of another tool, such as code-reviewer or qa-checker, start the nearest member here with that agent's instructions in the task. For a review, prefer a member from another provider than your own. Call hub_list_models first to see who is on the team, what each may do and how much quota each has — never pick one listed as unable to work. In git repos every writer works in its own isolated worktree; if a member fails or runs out of quota, hub_wait_subagent returns its handoff, worktree path, branch, changed files, and which members still have quota left so you can continue the work with continue_from on another member or finish it yourself. If the team's token budget runs out, follow what hub_wait_subagent says about the remaining work."
             }
         }),
         "ping" => json!({ "jsonrpc": "2.0", "id": id, "result": {} }),
@@ -166,18 +166,17 @@ pub fn tool_definitions() -> Value {
     json!([
         {
             "name": "hub_list_models",
-            "description": "Lists the AI models you may start as subagents through Central (Claude, Gemini, GPT, local models), each with its access and remaining plan quota, plus this chat's subagent limits and remaining token budget. Call it before hub_start_subagent and avoid models marked OUT OF QUOTA.",
+            "description": "Lists the user's team for this chat: each member's id, role, model and remaining plan quota, plus this chat's limits and remaining token budget. Call it before hub_start_subagent and avoid members listed as unable to work.",
             "inputSchema": { "type": "object", "properties": {} },
             "annotations": { "readOnlyHint": true }
         },
         {
             "name": "hub_start_subagent",
-            "description": "Starts a subagent on another model and returns its id at once; then call hub_wait_subagent. Worth its cost for an independent review, work with long output you don't need, or parts that can run at the same time; otherwise do it yourself, unless the user or their rules ask for one. The subagent sees only `task` (plus an automatic handoff when `continue_from` is set), the project's and the owner's rules, and the `diff` you ask for, so include everything else it needs: the files, the question and the answer format you want. Roles: reviewer and qa are read only; coder and writer may edit files and each gets its own git worktree. Pass `continue_from` with a failed/stopped subagent's id to hand off its progress and reuse its worktree on another model, or with a finished reviewer's or qa's id to ask it a follow-up (such as checking your fix): it remembers its earlier work, so that costs less than a new one.",
+            "description": "Starts a team member on a task as a subagent and returns the subagent's id at once; then call hub_wait_subagent. Worth its cost for an independent review, work with long output you don't need, or parts that can run at the same time; otherwise do it yourself, unless the user or their rules ask for one. The subagent sees only `task` (plus an automatic handoff when `continue_from` is set), the project's and the owner's rules, and the `diff` you ask for, so include everything else it needs: the files, the question and the answer format you want. A member's role decides what it may do: reviewers and QA are read only; writers may edit files and each gets its own git worktree. Pass `continue_from` with a failed/stopped subagent's id to hand off its progress and reuse its worktree with the same or another member, or with a finished reviewer's or qa's id to ask it a follow-up (such as checking your fix): it remembers its earlier work, so that costs less than a new one.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "model": { "type": "string", "description": "A key from hub_list_models, e.g. agy:gemini-4-carbon" },
-                    "role": { "type": "string", "enum": ["reviewer", "qa", "coder", "writer"] },
+                    "member": { "type": "string", "description": "A member's id from hub_list_models, e.g. gemini-coder" },
                     "diff": {
                         "type": "object",
                         "description": "For work on changes, such as a review: Central runs git diff in this chat's folder and adds it to the task, without lock files, generated files and files that may hold secrets. Don't paste the diff yourself. Without head: everything since base, uncommitted changes included. With head: what head changed since it left base.",
@@ -188,11 +187,10 @@ pub fn tool_definitions() -> Value {
                         }
                     },
                     "task": { "type": "string", "description": "The whole brief for the subagent (or what remains to finish when continuing)." },
-                    "effort": { "type": "string", "enum": ["low", "medium", "high"], "description": "How hard it thinks. Default: high for reviewer, low for qa, the tool's own for coder and writer. A follow-up keeps its first one." },
                     "title": { "type": "string", "description": "A few words shown to the owner." },
-                    "continue_from": { "type": "string", "description": "Optional id (hub-...) of a failed or stopped subagent to continue from (its handoff is added and a writer's worktree reused), or of a finished reviewer or qa for a follow-up on the same `model`." }
+                    "continue_from": { "type": "string", "description": "Optional id (hub-...) of a failed or stopped subagent to continue from (its handoff is added and a writer's worktree reused), or of a finished reviewer or QA for a follow-up with the same member." }
                 },
-                "required": ["model", "role", "task"]
+                "required": ["member", "task"]
             }
         },
         {

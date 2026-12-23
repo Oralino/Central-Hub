@@ -1,0 +1,313 @@
+<!doctype html>
+<!-- Clickable version of roster-in-chats-proposal.html: one Roster for chats and build jobs. Sample data only. -->
+<html lang="en" class="dark charcoal">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width" />
+<title>Roster in chats and jobs: interactive mockup</title>
+<link rel="stylesheet" href="../brand/tokens.css" />
+<style>
+  @font-face { font-family: G; src: url(../../../node_modules/@fontsource-variable/geist/files/geist-latin-wght-normal.woff2); font-weight: 100 900; }
+  @font-face { font-family: GM; src: url(../../../node_modules/@fontsource-variable/geist-mono/files/geist-mono-latin-wght-normal.woff2); font-weight: 100 900; }
+  * { box-sizing: border-box; }
+  body { margin: 0; height: 100vh; display: flex; flex-direction: column; background: var(--bg); color: var(--text); font: 13px/1.45 G, "Segoe UI", sans-serif; }
+  button, select, input, textarea { font: inherit; color: inherit; }
+  button { cursor: pointer; } button:disabled { opacity: .45; cursor: default; }
+  :focus-visible { outline: 2px solid var(--text-secondary); outline-offset: 2px; }
+  .mono { font-family: GM, monospace; font-size: 12px; } .mut { color: var(--text-muted); font-size: 11px; } .grow { flex: 1; min-width: 0; }
+  .row { display: flex; align-items: center; gap: 10px; }
+  .btn { border: 1px solid var(--line-strong); border-radius: 8px; padding: 5px 11px; font-size: 12px; white-space: nowrap; background: transparent; }
+  .btn:hover:not(:disabled) { background: var(--surface-raised); }
+  .pri { background: var(--primary); color: var(--on-primary); border-color: var(--primary); } .pri:hover:not(:disabled) { background: var(--primary); opacity: .88; }
+  .ghost { border-color: transparent; color: var(--text-secondary); } .red { color: var(--danger); }
+  .link { background: none; border: 0; padding: 0; text-decoration: underline; color: var(--text-secondary); font-size: 11px; }
+  .badge { border: 1px solid var(--line-strong); border-radius: 6px; padding: 1px 7px; font-size: 11px; color: var(--text-secondary); margin-left: 6px; white-space: nowrap; }
+  select, input[type=text], input[type=number], textarea { background: var(--surface-sunk); border: 1px solid var(--line-strong); border-radius: 8px; padding: 6px 10px; }
+  option { background: var(--surface-overlay); color: var(--text); }
+  .strip { display: flex; align-items: center; gap: 10px; padding: 5px 14px; font-size: 11px; color: var(--text-muted); background: var(--surface-sunk); border-bottom: 1px solid var(--line); }
+  .app { flex: 1; min-height: 0; display: grid; grid-template-columns: 200px minmax(0, 1fr); }
+  .side { border-right: 1px solid var(--line-strong); padding: 14px 10px; display: flex; flex-direction: column; gap: 2px; }
+  .side b { padding: 0 10px 12px; font-size: 14px; }
+  .nav { text-align: left; border: 0; background: none; padding: 7px 10px; border-radius: 8px; color: var(--text-secondary); }
+  .nav:hover, .nav[aria-current=page] { background: var(--surface-raised); color: var(--text); }
+  main { min-width: 0; min-height: 0; overflow: auto; }
+  .top { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 12px 20px; border-bottom: 1px solid var(--line-strong); } h1 { font-size: 16px; font-weight: 600; margin: 0 6px 0 0; }
+  .body { padding: 18px 20px; display: flex; flex-direction: column; gap: 14px; max-width: 1400px; }
+  .card { border: 1px solid var(--line-strong); border-radius: 10px; background: var(--surface-card); overflow-x: auto; }
+  .set { display: flex; align-items: center; gap: 16px; padding: 12px 16px; } .set + .set { border-top: 1px solid var(--line-strong); }
+  .note { display: flex; align-items: center; gap: 10px; border: 1px solid var(--line-strong); border-radius: 10px; padding: 10px 14px; }
+  .tog { width: 34px; height: 20px; border-radius: 10px; border: 1px solid var(--line-strong); background: var(--surface-raised); position: relative; flex: none; padding: 0; }
+  .tog::after { content: ""; position: absolute; left: 2px; top: 2px; width: 14px; height: 14px; border-radius: 7px; background: var(--text-muted); transition: left .12s; }
+  .tog[aria-checked=true] { background: var(--primary); } .tog[aria-checked=true]::after { left: 16px; background: var(--on-primary); }
+  table { width: 100%; border-collapse: collapse; min-width: 860px; } th { text-align: left; font-weight: 400; font-size: 11px; color: var(--text-muted); padding: 9px 16px; }
+  td { padding: 10px 16px; border-top: 1px solid var(--line-strong); } td .mut { display: block; } tr.dim td:not(:last-child) { opacity: .85; }
+  .prov { width: 16px; height: 16px; flex: none; } .ok { color: var(--success); } .warn { color: var(--warning); } .run { color: var(--accent); }
+  .sec { font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--text-secondary); }
+  .chat { display: grid; grid-template-columns: minmax(0, 1fr) 330px; height: 100%; }
+  .talk { display: flex; flex-direction: column; min-height: 0; } .log { flex: 1; overflow: auto; padding: 24px; display: flex; flex-direction: column; gap: 14px; max-width: 760px; width: 100%; margin: 0 auto; }
+  .me { align-self: flex-end; background: var(--surface-card); border: 1px solid var(--line-strong); border-radius: 12px; padding: 9px 14px; max-width: 80%; } .ai { font-size: 14px; }
+  .comp { margin: 0 auto 20px; width: calc(100% - 48px); max-width: 712px; border: 1px solid var(--line-strong); background: var(--surface-card); border-radius: 14px; padding: 12px; }
+  .comp textarea { width: 100%; border: 0; background: none; resize: none; outline: 0; padding: 4px; }
+  .act { border-left: 1px solid var(--line-strong); padding: 16px 18px; overflow: auto; display: flex; flex-direction: column; gap: 12px; }
+  .meter { height: 4px; border-radius: 2px; background: var(--surface-raised); overflow: hidden; } .meter i { display: block; height: 100%; background: var(--text); } .meter i.w { background: var(--warning); } .meter i.d { background: var(--danger); }
+  .ask { border: 1px solid var(--line-strong); border-radius: 10px; background: var(--surface-card); padding: 14px 16px; } .ask p { margin: 4px 0 10px; color: var(--text-secondary); } .ask .row { flex-wrap: wrap; } .ask details { margin: 0 0 12px; } .ask pre { font: 12px/1.5 GM, monospace; white-space: pre-wrap; margin: 8px 0 0; color: var(--text-secondary); }
+  .line { height: 1px; background: var(--line-strong); }
+  dialog { border: 1px solid var(--line-strong); border-radius: 12px; background: var(--surface-overlay); color: var(--text); padding: 20px; width: 540px; max-width: calc(100vw - 32px); } dialog::backdrop { background: rgb(0 0 0 / .55); }
+  dialog h2 { font-size: 15px; margin: 0 0 14px; } .g { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 12px; }
+  .f { font-size: 11px; color: var(--text-secondary); display: block; } .f input, .f select { display: block; width: 100%; margin-top: 4px; font-size: 13px; color: var(--text); }
+  .toast { position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%); background: var(--surface-overlay); border: 1px solid var(--line-strong); border-radius: 10px; padding: 9px 16px; box-shadow: var(--shadow-overlay); opacity: 0; pointer-events: none; transition: opacity .15s; } .toast.on { opacity: 1; }
+  @media (max-width: 1000px) { .app { grid-template-columns: 130px minmax(0, 1fr); } .chat { grid-template-columns: minmax(0, 1fr) 260px; } }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<div class="strip"><span class="grow">Interactive mockup with sample data. Nothing here changes your real teams or runs a model.</span><label class="row" style="gap:6px;cursor:pointer"><input type="checkbox" id="demo">Try it: make the token budget run out in the next new chat</label><button class="link" data-act="reset">Start over</button></div>
+<div class="app">
+  <nav class="side" id="nav" aria-label="Main"></nav>
+  <main id="main"></main>
+</div>
+<dialog id="dlg" aria-labelledby="dlgTitle"></dialog>
+<div class="toast" id="toast" role="status"></div>
+<script>
+const LOGO = "../brand/providers/";
+const PROV = {
+  claudeCode: { label: "Claude Code", logo: "claude-code.svg", pays: "plan", left: 87, models: ["opus", "sonnet", "haiku", "fable"] },
+  antigravity: { label: "Antigravity", logo: "antigravity.svg", pays: "quota", left: 49, models: ["gemini-4-neon", "gemini-4-carbon", "gemini-4-hydrogen", "claude-sonnet-5-5"] },
+  codex: { label: "Codex", logo: "codex-on-dark.svg", pays: "plan", left: 71, models: ["gpt-6-luna", "gpt-5.6-luna"] },
+  strata: { label: "Strata", logo: "strata.svg", pays: "local", models: ["qwen4-35b-a3b-ud-iq4_xs"] },
+  ollama: { label: "Ollama", logo: "ollama-on-dark.svg", pays: "local", models: ["qwen38-27b-64k", "llama3.1:8b"] },
+  anthropicApi: { label: "Anthropic API", logo: "anthropic-on-dark.svg", pays: "billed", models: ["claude-sonnet-5-6", "claude-opus-5-6", "claude-haiku-5-5", "claude-sonnet-5-5"] },
+};
+const KIND = { writer: ["Writer", "Edits files"], reviewer: ["Reviewer", "Reads only"], qa: ["QA", "Reads only"] };
+const EFFORT = ["Low", "Medium", "High", "Extra high", "Max"];
+const HARNESS = { claudeCode: ["Claude Code"], antigravity: ["agy CLI"], codex: ["Native"], strata: ["Claude Code", "Hub tool loop"], ollama: ["Claude Code", "Hub tool loop"], anthropicApi: ["Hub tool loop", "Claude Code"] };
+/** Models a chat can be started on, and the ones that can lead a build job. */
+const CHAT = [["claudeCode", "Opus 5.6"], ["claudeCode", "Sonnet 5.6"], ["antigravity", "Gemini Neon"], ["codex", "GPT-6 Luna"]];
+const LEADS = [["claudeCode", "opus"], ["claudeCode", "sonnet"], ["antigravity", "gemini-4-neon"], ["strata", "qwen4-35b-a3b-ud-iq4_xs"]];
+let uid = 0;
+const mk = (name, kind, prov, model, effort = "Medium", count = 1) => ({ id: "m" + ++uid, name, kind, prov, model, effort, count, chats: PROV[prov].pays !== "billed", load: "ask", harness: HARNESS[prov][0] });
+const fresh = () => ({
+  view: "roster", cur: "claude", def: "claude", useInChats: true, note: true, atOnce: 4, budget: 1000000, onOut: "ask", merge: true, used: 0, cap: 1000000, out: false,
+  chatTeam: null, chatModel: "Opus 5.6", draft: "Add a dark mode switch to the settings page", log: [], runs: [], busy: false,
+  teams: [
+    { id: "claude", name: "Claude Orchestrator", lead: { prov: "claudeCode", model: "opus", effort: "Medium" }, members: [
+      mk("Gemini Coder", "writer", "antigravity", "gemini-4-neon"), mk("Codex QA", "qa", "codex", "gpt-6-luna"),
+      mk("Sonnet API Coder", "writer", "anthropicApi", "claude-sonnet-5-5"), mk("Codex Reviewer", "reviewer", "codex", "gpt-6.1-terra", "High"),
+      mk("Local Light Coder", "writer", "strata", "strata", "High")] },
+    { id: "gemini", name: "Gemini Orchestrator", lead: { prov: "antigravity", model: "gemini-4-neon", effort: "Medium" }, members: [
+      mk("Coder Qwen 4 Strata", "writer", "strata", "qwen4-35b-a3b-ud-iq4_xs"), mk("Coder Gemini Hydrogen", "writer", "antigravity", "gemini-4-hydrogen"),
+      mk("Easy Reviewer", "reviewer", "claudeCode", "haiku", "High"), mk("GPT QA", "qa", "codex", "gpt-6-luna", "High")] },
+    { id: "default", name: "Default Team", lead: { prov: "claudeCode", model: "opus", effort: "Medium" }, members: [mk("Worker", "writer", "claudeCode", "sonnet", "Medium", 2)] },
+  ],
+});
+let S = fresh(), timers = [], edit = null, tick = null;
+const $ = (q) => document.querySelector(q);
+const esc = (t) => String(t).replace(/[&<>"']/g, (c) => "&#" + c.charCodeAt(0) + ";");
+const team = (id = S.cur) => S.teams.find((t) => t.id === id);
+const logo = (p) => `<img class="prov" src="${LOGO}${PROV[p].logo}" alt="${PROV[p].label}">`;
+const opts = (list, val) => list.map(([v, l]) => `<option value="${esc(v)}"${v === val ? " selected" : ""}>${esc(l)}</option>`).join("");
+const toggle = (key, label) => `<button class="tog" role="switch" aria-checked="${S[key]}" aria-label="${label}" data-act="toggle" data-key="${key}"></button>`;
+const found = (m) => PROV[m.prov].models.includes(m.model);
+/** ready: works in chats and jobs; jobs: switched off for chats (billed members start that way); missing: the model isn't there. */
+const status = (m) => (!found(m) ? "missing" : !m.chats ? "jobs" : "ready");
+const chatTeamId = () => (S.chatTeam === null ? S.def : S.chatTeam);
+function toast(t) { const el = $("#toast"); el.textContent = t; el.classList.add("on"); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove("on"), 2200); }
+
+function render() {
+  $("#nav").innerHTML = `<b>Central</b>` + [["chat", "New chat"], ["roster", "Roster"]].map(([v, l]) => `<button class="nav" data-act="view" data-v="${v}"${S.view === v ? ' aria-current="page"' : ""}>${l}</button>`).join("") + `<span class="grow"></span><button class="nav" data-act="settings">Settings</button>`;
+  $("#main").innerHTML = S.view === "roster" ? roster() : chat();
+  if (S.view === "chat") live();
+}
+
+function statusCell(m) {
+  const p = PROV[m.prov], st = status(m);
+  if (st === "missing") return [`<span class="warn">⚠ Model not found</span><span class="mut">${esc(p.label)} doesn't list it</span>`, `<button class="btn" data-act="edit" data-id="${m.id}">Pick a model</button>`];
+  const how = p.pays === "billed" ? "$ billed per use" : p.pays === "local" ? "runs on this PC" : p.left + "% quota left";
+  return [`<span class="ok">● Ready</span><span class="mut">${S.useInChats && st === "ready" ? "Chats and build jobs" : "Build jobs only"} · ${how}</span>`, ""];
+}
+
+function roster() {
+  const t = team(), l = t.lead;
+  const note = S.note && S.cur === "claude" ? `<div class="note"><div class="grow">Gemini Hydrogen and Qwen4 35B were allowed in chats, but they aren't on this team.<div class="mut">Shown once, after the old Subagents settings move here.</div></div><button class="btn" data-act="noteNo">Dismiss</button><button class="btn" data-act="noteAdd">Add both</button></div>` : "";
+  const rows = t.members.map((m) => { const [s, a] = statusCell(m); return `<tr><td>${esc(m.name)}<span class="badge">${KIND[m.kind][0]}</span></td><td><div class="row">${logo(m.prov)}<span class="mono">${esc(m.model)}</span></div></td><td>${m.effort}</td><td>${KIND[m.kind][1]}</td><td>${m.count}</td><td>${s}</td><td><button class="tog" role="switch" aria-checked="${m.chats && found(m)}" aria-label="Use ${esc(m.name)} in chats" title="${!S.useInChats ? "Turn on Use the team in chats first" : !found(m) ? "Pick a model first" : ""}" data-act="allow" data-id="${m.id}"${S.useInChats && found(m) ? "" : " disabled"}></button></td><td><div class="row" style="justify-content:flex-end">${a}<button class="btn ghost" data-act="edit" data-id="${m.id}" aria-label="Edit ${esc(m.name)}">Edit</button></div></td></tr>`; }).join("");
+  return `<div class="top"><h1>Roster</h1>
+    <select data-act="team" aria-label="Team">${opts(S.teams.map((x) => [x.id, x.name]), S.cur)}</select>
+    ${S.def === t.id ? `<span class="badge" style="margin:0">Default team</span>` : `<button class="btn" data-act="makeDef">Make default</button>`}
+    <span class="grow"></span><button class="btn ghost" data-act="dup">Duplicate team</button>${S.teams.length > 1 ? `<button class="btn ghost red" data-act="del">Delete team</button>` : ""}<button class="btn pri" data-act="add">+ Add member</button></div>
+  <div class="body">${note}
+    <div class="card"><div class="set"><div class="grow">Use the team in chats<div class="mut">Whichever model you chat with leads, and can hand work to these members.</div></div>${toggle("useInChats", "Use the team in chats")}</div></div>
+    <div class="card"><table><thead><tr><th>Member</th><th>Model</th><th>Effort</th><th>Can</th><th>Count</th><th>Status</th><th>Use in chats</th><th><span class="mut" style="display:none">Actions</span></th></tr></thead><tbody>${rows}</tbody></table></div>
+    <div class="sec" style="margin-top:6px">Build jobs only</div>
+    <div class="card"><div class="set"><div class="grow">Build job lead<div class="mut">Splits a build job across the members. Chats never use it: there, the model you're talking to leads.</div></div>${logo(l.prov)}<select data-act="lead" aria-label="Build job lead">${opts(LEADS.map(([p, m]) => [p + "|" + m, PROV[p].label + " · " + m]), l.prov + "|" + l.model)}</select></div></div>
+    <div class="sec" style="margin-top:6px">Limits in chats · all teams</div>
+    <div class="card">
+      <div class="set"><div class="grow">Working at once, per chat<div class="mut">Others wait their turn. Local models run one at a time.</div></div><input type="number" min="1" max="8" style="width:110px" value="${S.atOnce}" data-num="atOnce" aria-label="Working at once, per chat"></div>
+      <div class="set"><div class="grow">Token budget per chat<div class="mut">Counts the members' tokens, not the lead's. At 90%, members stop starting new work and write a handoff.</div></div><input type="number" min="10000" max="5000000" step="10000" style="width:110px" value="${S.budget}" data-num="budget" aria-label="Token budget per chat"></div>
+      <div class="set"><div class="grow">When the budget runs out<div class="mut">Nothing is lost either way: edits stay on the member's branch and the handoff is saved.</div></div><select data-act="onOut" aria-label="When the budget runs out">${opts([["ask", "Ask me"], ["lead", "The lead finishes alone"]], S.onOut)}</select></div>
+      <div class="set"><div class="grow">Merge finished work automatically<div class="mut">Off: use "Merge into chat" on the member's card.</div></div>${toggle("merge", "Merge finished work automatically")}</div>
+    </div></div>`;
+}
+
+function chat() {
+  return `<div class="chat"><div class="talk"><div class="top"><h1 id="title"></h1></div>
+    <div class="log" id="log" aria-live="polite"></div>
+    <div class="comp"><textarea id="draft" rows="2" aria-label="Message" placeholder="Reply to your assistant">${esc(S.draft)}</textarea><div class="row"><select data-act="chatModel" aria-label="Chat model">${opts(CHAT.map(([p, m]) => [m, PROV[p].label + " · " + m]), S.chatModel)}</select><span class="grow"></span><button class="btn pri" id="send" data-act="send">Send</button></div></div></div>
+    <aside class="act" id="act" aria-label="Activity"></aside></div>`;
+}
+
+/** Redraws only the messages and the Team panel, so typing isn't interrupted while members work. */
+function live() {
+  if (S.view !== "chat") return;
+  $("#log").innerHTML = S.log.length ? S.log.map((m) => `<div class="${m.me ? "me" : "ai"}">${esc(m.t)}</div>`).join("") : `<div class="ai" style="color:var(--text-muted)">Press Send to see how the chat hands work to the team. Try another team, "No team", or a team with members that need fixing.</div>`;
+  $("#title").textContent = S.log.length ? "Dark mode switch" : "New chat";
+  if (S.out) $("#log").insertAdjacentHTML("beforeend", outCard());
+  $("#log").scrollTop = 1e6; $("#send").disabled = S.busy;
+  const id = chatTeamId(), t = id === "none" ? null : team(id);
+  let h = `<div class="row"><span class="sec grow">${S.log.length ? "Team" : "Team for this chat"}</span><button class="link" data-act="view" data-v="roster">Edit in Roster</button></div>`;
+  if (!S.useInChats) h += `<div>Chats don't use a team right now.</div><div class="mut">This chat's model works alone. Build jobs still use your default team.</div><div><button class="btn" data-act="turnOn">Use the team in chats</button></div>`;
+  else {
+    if (!S.log.length) h += `<select data-act="chatTeam" aria-label="Team for this chat">${opts([...S.teams.map((x) => [x.id, x.name + (x.id === S.def ? " (default)" : "")]), ["none", "No team"]], id)}</select>`;
+    else h += `<div>${t ? esc(t.name) : "No team"}</div>`;
+    h += `<div class="row">${logo(CHAT.find((c) => c[1] === S.chatModel)[0])}<div class="grow">${S.chatModel}<div class="mut">The model you're talking to</div></div><span class="badge">Lead</span></div>`;
+    if (t && S.log.length) { const pct = Math.min(100, Math.round((S.used / S.cap) * 100)); h += `<div><div class="row mut"><span class="grow">Team tokens</span>${pct >= 100 ? `<span class="red">Used up</span>` : pct >= 90 ? `<span class="warn">Almost used up</span>` : ""}<span>${k(S.used)} of ${k(S.cap)}</span></div><div class="meter" style="margin-top:5px"><i class="${pct >= 90 ? "d" : pct >= 75 ? "w" : ""}" style="width:${pct}%"></i></div></div>`; }
+    if (!t) h += `<div class="mut">This chat's model works alone.</div>`;
+    else if (S.runs.length) h += S.runs.map((r) => `<div class="row">${logo(r.m.prov)}<div class="grow">${esc(r.label)}<div class="mut">${r.st === "Working" ? r.doing : r.st === "Waiting" ? "Waiting for its turn" : r.st === "Stopped" ? "Stopped by you" : r.st === "Handed off" ? "Progress saved in its handoff" : r.st === "Lead has it" ? "The lead is finishing this" : r.done}</div>${r.merge ? `<button class="btn" style="margin-top:4px" data-act="merge" data-id="${r.id}">Merge into chat</button>` : ""}</div>${r.st === "Working" ? `<button class="link" data-act="stop" data-id="${r.id}">Stop</button>` : ""}<span class="mut ${r.st === "Working" ? "run" : r.st === "Done" ? "ok" : ""}">${r.st === "Working" ? "● " + Math.floor((Date.now() - r.at) / 1000) + "s" : r.st}</span></div>`).join("");
+    else {
+      const by = (s) => t.members.filter((m) => status(m) === s);
+      h += by("ready").map((m) => `<div class="row">${logo(m.prov)}<div class="grow">${esc(m.name)}${m.count > 1 ? ` <span class="mut">×${m.count}</span>` : ""}<div class="mut">${KIND[m.kind][1]}</div></div><span class="mut ok">● Ready</span></div>`).join("") || `<div>No member can work in chats yet.</div>`;
+      const j = by("jobs").length, x = by("missing").length;
+      if (j + x) h += `<div class="line"></div><div class="mut">${j + x} can't work in chats yet: ${[j && j + " switched off", x && x + " with no model"].filter(Boolean).join(", ")}. <button class="link" data-act="review">Review</button></div>`;
+    }
+  }
+  $("#act").innerHTML = h;
+}
+
+const k = (n) => (n >= 1e6 ? +(n / 1e6).toFixed(2) + "M" : Math.round(n / 1000) + "k");
+const left = () => S.runs.filter((r) => ["Handed off", "Waiting"].includes(r.st));
+function outCard() {
+  const h = S.runs.filter((r) => r.st === "Handed off"), w = S.runs.filter((r) => r.st === "Waiting");
+  const text = [...h.map((r) => `${r.label}\n  Done: ${r.m.kind === "writer" ? "added the switch and saved the choice" : "went through 3 of 5 files"}\n  Left: ${r.m.kind === "writer" ? "use the choice when the app starts, add a test" : "the last 2 files"}${r.m.kind === "writer" ? "\n  Edits: 2 files, kept on its branch" : ""}`), ...w.map((r) => `${r.label}\n  Not started`)].join("\n\n");
+  return `<div class="ask" role="group" aria-label="Team token budget used up"><b>The team's token budget for this chat ran out</b><p>${[h.length && h.map((r) => r.label).join(", ") + " wrote a handoff", w.length && w.map((r) => r.label).join(", ") + " didn't start"].filter(Boolean).join(". ")}. No work was lost.</p>
+    <details><summary class="mut">View handoff</summary><pre>${esc(text)}</pre></details>
+    <div class="row"><button class="btn pri" data-act="outAdd">Add 500k and continue</button><button class="btn" data-act="outLead">Let ${S.chatModel} finish</button><button class="btn" data-act="outFresh">Start fresh with handoff</button></div></div>`;
+}
+function resume(line) { S.out = false; S.busy = true; S.log.push({ t: line }); left().forEach((r) => { if (r.st === "Handed off") r.doing = "Continuing from its handoff"; r.st = "Waiting"; r.wrap = 0; r.need = 3000; }); clearInterval(tick); tick = setInterval(pump, 300); pump(); }
+function leadFinishes() { S.out = false; S.busy = true; left().forEach((r) => (r.st = "Lead has it")); S.log.push({ t: "The team is out of budget, so I'm finishing the rest myself from the handoff." }); later(() => { S.runs.forEach((r) => { if (r.st === "Lead has it") { r.st = "Done"; r.done = "Finished by " + S.chatModel; } }); S.busy = false; S.log.push({ t: "Done. I finished what was left and checked it." }); live(); }, 2500); live(); }
+
+const later = (fn, ms) => timers.push(setTimeout(fn, ms));
+const stopAll = () => { timers.forEach(clearTimeout); timers = []; clearInterval(tick); };
+
+/** Pretend run: writers first, then reviewers and QA, never more at once than the limit. */
+function send() {
+  const text = $("#draft").value.trim();
+  if (!text || S.busy) return;
+  $("#draft").value = S.draft = ""; if (!S.log.length) { S.cap = S.budget; S.used = $("#demo").checked ? S.cap * 0.84 : 0; }
+  S.log.push({ me: 1, t: text }); S.busy = true; S.runs = []; S.out = false; S.slow = $("#demo").checked && S.used === S.cap * 0.84;
+  const id = chatTeamId(), t = S.useInChats && id !== "none" ? team(id) : null;
+  const ready = t ? t.members.filter((m) => status(m) === "ready") : [];
+  if (ready.length && S.used >= S.cap * 0.9) { later(() => { S.log.push({ t: "Done. I did this myself, because the team has no budget left in this chat." }); S.busy = false; live(); }, 1200); return live(); }
+  if (!ready.length) { later(() => { S.log.push({ t: t ? "No one on this team can work in a chat yet, so I'm doing this myself. Done: the switch is in Settings." : "Done. I did this myself, because this chat has no team." }); S.busy = false; live(); }, 1200); return live(); }
+  S.runs = ready.flatMap((m) => Array.from({ length: m.count }, (_, i) => ({ id: "r" + ++uid, m, label: m.name + (m.count > 1 ? " #" + (i + 1) : ""), st: "Waiting", need: (S.slow ? 9000 : 3500) + 900 * i, doing: m.kind === "writer" ? "Editing files" : m.kind === "qa" ? "Running the checks" : "Reading the changes", done: m.kind === "writer" ? (S.merge ? "Changes merged into the chat" : "Changes ready to merge") : m.kind === "qa" ? "All checks passed" : "No problems found" })));
+  S.log.push({ t: "I'll split this up and hand it to the team." });
+  tick = setInterval(pump, 300); pump();
+}
+function pump() {
+  const local = (r) => PROV[r.m.prov].pays === "local", now = Date.now();
+  for (const r of S.runs) if (r.st === "Working" && now - r.at >= r.need) { r.st = "Done"; r.merge = r.m.kind === "writer" && !S.merge; }
+  for (const r of S.runs) if (r.st === "Working") S.used = Math.min(S.cap, S.used + (S.slow ? S.cap * 0.008 : 4000));
+  const low = S.used >= S.cap * 0.9;
+  // Members get the last 10% to write their handoff; at 100% they stop with what Central saved.
+  if (low) for (const r of S.runs) if (r.st === "Working") { r.doing = "Writing a handoff"; r.wrap ||= now; if (now - r.wrap > 2200 || S.used >= S.cap) r.st = "Handed off"; }
+  if (low && !S.runs.some((r) => r.st === "Working") && left().length) {
+    clearInterval(tick); S.busy = false; S.slow = false;
+    if (S.onOut === "lead") return leadFinishes();
+    S.out = true; return live();
+  }
+  const open = (r) => r.st === "Waiting" || r.st === "Working";
+  const writing = S.runs.some((r) => r.m.kind === "writer" && open(r));
+  for (const r of S.runs) {
+    const working = S.runs.filter((x) => x.st === "Working");
+    if (r.st === "Waiting" && working.length < S.atOnce && !(writing && r.m.kind !== "writer") && !(local(r) && working.some(local))) { r.st = "Working"; r.at = now; }
+  }
+  if (!S.runs.some(open)) {
+    clearInterval(tick); S.busy = false;
+    const n = S.runs.filter((r) => r.st === "Done").map((r) => r.label);
+    S.log.push({ t: n.length ? `Done. ${n.join(", ")} finished, and I put the results together.` : "You stopped the team, so nothing was changed." });
+  }
+  live();
+}
+
+function memberDialog(m) { edit = m ? { ...m } : { ...mk("", "writer", "claudeCode", "sonnet"), isNew: true }; drawDialog(); $("#dlg").showModal(); }
+function drawDialog() {
+  const m = edit, p = PROV[m.prov], ok = found(m), more = $("#more")?.open;
+  $("#dlg").innerHTML = `<form method="dialog" id="mf"><h2 id="dlgTitle">${m.isNew ? "Add member" : "Edit " + esc(m.name)}</h2>
+    <div class="g"><label class="f">Name<input type="text" data-f="name" maxlength="40" value="${esc(m.name)}" placeholder="For example Backend coder"></label>
+      <label class="f">Kind<select data-f="kind">${opts(Object.entries(KIND).map(([k, v]) => [k, v[0] + " · " + v[1].toLowerCase()]), m.kind)}</select></label></div>
+    <div class="g"><label class="f">Provider<select data-f="prov">${opts(Object.entries(PROV).map(([k, v]) => [k, v.label + " · " + v.pays]), m.prov)}</select></label>
+      <label class="f">Model<select data-f="model">${ok ? "" : `<option value="" selected>Pick a model</option>`}${opts(p.models.map((x) => [x, x]), m.model)}</select></label></div>
+    <div class="g"><label class="f">Effort<select data-f="effort">${opts(EFFORT.map((e) => [e, e]), m.effort)}</select></label>
+      <label class="f">Count<input type="number" min="1" max="16" data-f="count" value="${m.count}"></label></div>
+    ${ok ? "" : `<p class="warn">⚠ ${esc(p.label)} doesn't list "${esc(m.model)}". Pick one it has.</p>`}
+    ${p.pays === "billed" ? `<p class="mut">$ Billed per use.${m.isNew ? " It starts switched off for chats; turn it on in the list." : ""}</p>` : ""}
+    ${m.prov === "strata" ? `<label class="f" style="margin-bottom:12px">When a chat needs it and it isn't loaded<select data-f="load">${opts([["ask", "Ask me every time"], ["auto", "Load without asking"]], m.load)}</select></label>` : ""}
+    <details id="more"${more ? " open" : ""}><summary class="mut">Build job options</summary><label class="f" style="margin-top:8px">Harness<select data-f="harness">${opts(HARNESS[m.prov].map((x) => [x, x]), m.harness)}</select></label><p class="mut">Only build jobs use this. Central picks it for chats.</p></details>
+    <p class="red" id="err" role="alert"></p>
+    <div class="row">${m.isNew ? "" : `<button type="button" class="btn ghost red" data-act="remove">Remove from team</button>`}<span class="grow"></span><button type="button" class="btn" data-act="close">Cancel</button><button type="submit" class="btn pri">${m.isNew ? "Add member" : "Save member"}</button></div></form>`;
+}
+function saveMember(e) {
+  e.preventDefault(); const m = edit; m.name = m.name.trim(); m.count = Number(m.count);
+  const bad = !m.name ? "Enter a name for this member." : !found(m) ? "Pick a model." : !(Number.isInteger(m.count) && m.count >= 1 && m.count <= 16) ? "Count must be between 1 and 16." : "";
+  if (bad) return ($("#err").textContent = bad);
+  const list = team().members, isNew = m.isNew; delete m.isNew;
+  if (isNew) list.push(m); else list[list.findIndex((x) => x.id === m.id)] = m;
+  $("#dlg").close(); render(); toast(isNew ? m.name + " added" : m.name + " saved");
+}
+function plainDialog(html) { edit = null; $("#dlg").innerHTML = html; $("#dlg").showModal(); }
+
+const ACT = {
+  reset() { stopAll(); $("#demo").checked = false; S = fresh(); render(); toast("Mockup reset"); },
+  view(b) { S.view = b.dataset.v; if (S.view === "chat") return ACT.newChat(); render(); },
+  toggle(b) { const k = b.dataset.key; S[k] = !S[k]; render(); $(`[data-key=${k}]`)?.focus(); },
+  turnOn() { S.useInChats = true; live(); },
+  makeDef() { S.def = S.cur; render(); toast(team().name + " is now the default team"); },
+  dup() { const t = team(), c = { ...structuredClone(t), id: "t" + ++uid, name: t.name + " copy" }; c.members.forEach((m) => (m.id = "m" + ++uid)); S.teams.push(c); S.cur = c.id; render(); toast("Team duplicated"); },
+  del() { plainDialog(`<h2 id="dlgTitle">Delete ${esc(team().name)}?</h2><p>Its ${team().members.length} members are removed with it. Chats and jobs already running keep going.</p><div class="row"><span class="grow"></span><button class="btn" data-act="close">Cancel</button><button class="btn red" data-act="delYes">Delete team</button></div>`); },
+  delYes() { S.teams = S.teams.filter((t) => t.id !== S.cur); if (S.def === S.cur) S.def = S.teams[0].id; if (S.chatTeam === S.cur) S.chatTeam = null; S.cur = S.def; $("#dlg").close(); render(); toast("Team deleted"); },
+  add() { memberDialog(null); },
+  edit(b) { memberDialog(team().members.find((m) => m.id === b.dataset.id)); },
+  allow(b) { const m = team().members.find((x) => x.id === b.dataset.id); m.chats = !m.chats; render(); $(`.tog[data-id=${m.id}]`).focus(); toast(m.name + (m.chats ? " can work in chats" : " works in build jobs only")); },
+  remove() { const t = team(); t.members = t.members.filter((m) => m.id !== edit.id); $("#dlg").close(); render(); toast("Removed from the team"); },
+  noteNo() { S.note = false; render(); },
+  noteAdd() { team("claude").members.push(mk("Gemini Hydrogen", "writer", "antigravity", "gemini-4-hydrogen"), mk("Qwen4 35B", "reviewer", "strata", "qwen4-35b-a3b-ud-iq4_xs")); S.note = false; render(); toast("Both added to the team"); },
+  review() { S.cur = chatTeamId(); S.view = "roster"; render(); },
+  close() { $("#dlg").close(); },
+  settings() { plainDialog(`<h2 id="dlgTitle">Settings</h2><p class="mut">Subagents is gone from this list.</p>${["General", "Appearance", "Rules", "Build-job workers", "Job limits", "Model switching", "Providers", "Tools"].map((x) => `<div style="padding:6px 0;color:var(--text-secondary)">${x}</div>`).join("")}<div class="row"><span class="grow"></span><button class="btn" data-act="close">Close</button></div>`); },
+  send, newChat() { stopAll(); S.log = []; S.runs = []; S.busy = S.out = false; S.used = 0; S.chatTeam = null; S.draft = "Add a dark mode switch to the settings page"; render(); },
+  outAdd() { S.cap += 500000; resume("Thanks. The team is picking up from the handoff."); },
+  outLead() { leadFinishes(); },
+  outFresh() { S.used = 0; S.cap = S.budget; S.log = []; S.runs = left(); resume("Fresh start: I have the handoff from the last conversation, and the team has a new budget."); },
+  stop(b) { S.runs.find((r) => r.id === b.dataset.id).st = "Stopped"; pump(); },
+  merge(b) { const r = S.runs.find((x) => x.id === b.dataset.id); r.merge = false; r.done = "Changes merged into the chat"; live(); },
+};
+document.addEventListener("click", (e) => { const b = e.target.closest("button[data-act]"); if (b && !b.disabled) ACT[b.dataset.act](b); });
+document.addEventListener("input", (e) => { const d = e.target.dataset; if (e.target.id === "draft") S.draft = e.target.value; else if (edit && (d.f === "name" || d.f === "count")) edit[d.f] = e.target.value; });
+document.addEventListener("change", (e) => {
+  const el = e.target, d = el.dataset;
+  if (d.act === "team") { S.cur = el.value; render(); }
+  else if (d.act === "lead") { const [prov, model] = el.value.split("|"); Object.assign(team().lead, { prov, model }); render(); $("[data-act=lead]").focus(); toast("Build job lead saved"); }
+  else if (d.act === "onOut") { S.onOut = el.value; toast("Saved"); }
+  else if (d.act === "chatModel") { S.chatModel = el.value; live(); }
+  else if (d.act === "chatTeam") { S.chatTeam = el.value; live(); $("[data-act=chatTeam]")?.focus(); }
+  else if (d.num) { const v = Math.min(+el.max, Math.max(+el.min, Math.round(+el.value) || +el.min)); S[d.num] = v; el.value = v; toast("Saved"); }
+  else if (edit && d.f && d.f !== "name" && d.f !== "count") {
+    edit[d.f] = el.type === "checkbox" ? el.checked : el.value;
+    if (d.f === "prov") { edit.model = PROV[edit.prov].models[0]; edit.harness = HARNESS[edit.prov][0]; edit.chats = PROV[edit.prov].pays !== "billed"; }
+    if (d.f === "prov" || d.f === "model") { drawDialog(); $(`[data-f=${d.f}]`).focus(); }
+  }
+});
+document.addEventListener("submit", (e) => { if (e.target.id === "mf") saveMember(e); });
+document.addEventListener("keydown", (e) => { if (e.target.id === "draft" && e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } });
+render();
+</script>
+</body>
+</html>

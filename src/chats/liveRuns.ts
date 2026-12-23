@@ -563,6 +563,8 @@ export function startNewChat(
   mode: PermissionMode,
   /** A Local · API model: Claude Code pointed at that source (T-034), or a Hub chat (T-035). */
   local: { source: LocalSourceId; engine: Engine } | null = null,
+  /** The team picked for it (T-144); null follows the default one. */
+  team: string | null = null,
 ): string {
   const key = `new:${++nextNew}`;
   const title = promptTitle(prompt);
@@ -590,6 +592,7 @@ export function startNewChat(
         mode,
         local?.source ?? null,
         local?.engine ?? null,
+        team,
       );
       runToChat.set(id, key);
       update(key, (c) => ({ ...c, run: c.run && { ...c.run, id } }));

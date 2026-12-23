@@ -1,6 +1,9 @@
 // Stand-in for the chat commands so `npm run dev` in a plain browser shows the sidebar tree
 // and a transcript. Chosen by client.ts only when __TAURI_INTERNALS__ is absent.
 import type {
+  ChatTeamStatus,
+  PendingHandoff,
+  TeamBudgetChoice,
   BranchFate,
   ChatWorktree,
   CreateWorktreeResult,
@@ -1264,4 +1267,33 @@ export const reconnectMcpServer = (runId: string, _server: string) => {
 export const onChatEvent = (handler: (e: ChatEvent) => void) => {
   handlers.add(handler);
   return Promise.resolve(() => void handlers.delete(handler));
+};
+
+/** The team preview (T-144): `?mock=budget` shows the budget card with one handoff and one waiting. */
+let teamPending: PendingHandoff[] =
+  new URLSearchParams(location.search).get("mock") === "budget"
+    ? [
+        {
+          id: "hub-0123456789ab",
+          member: "UI builder",
+          memberId: "ui-builder",
+          handoff:
+            "## Its own handoff\nDone: added the switch and saved the choice.\nLeft: use it when the app starts, add a test.",
+          started: true,
+        },
+        { id: "hub-0123456789ac", member: "Code reviewer", memberId: "code-reviewer", handoff: "", started: false },
+      ]
+    : [];
+let teamLimit = 400_000;
+export const getChatTeam = (_tool: ChatTool, _id: string): Promise<ChatTeamStatus> =>
+  pause({
+    team: null,
+    usedTokens: teamPending.length > 0 ? 372_000 : 88_000,
+    limitTokens: teamLimit,
+    pending: teamPending,
+  });
+export const chooseTeamBudget = (_tool: ChatTool, _id: string, choice: TeamBudgetChoice): Promise<string> => {
+  teamPending = [];
+  if (choice === "add") teamLimit += 500_000;
+  return pause(choice === "dismiss" ? "" : `Carry on (${choice}).`);
 };

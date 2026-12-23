@@ -244,6 +244,17 @@ pub fn start_interactive_plain(
     start_inner(cmd, parse, limits, Input::Plain, None)
 }
 
+/// For a Claude Code subagent (T-144): its input stays open while it replies, so a message can
+/// reach it, but its run ends with the reply as a one-shot run's does. A background command it
+/// left behind doesn't keep it up, since nobody waits for that. Called by `subagents::launch_real`.
+pub fn start_steerable(
+    cmd: CliCommand,
+    parse: LineParser,
+    limits: Limits,
+) -> io::Result<RunningTask> {
+    start_inner(cmd, parse, limits, Input::Steerable, None)
+}
+
 /// How a run's stdin is used.
 #[derive(Clone, Copy, PartialEq)]
 enum Input {
@@ -253,6 +264,8 @@ enum Input {
     Claude,
     /// Kept open for a JSON-RPC client (T-110); closed when the reply ends.
     Plain,
+    /// Kept open for messages into the reply; closed when it ends, background tasks or not.
+    Steerable,
 }
 
 /// `start`, where the idle limit doesn't count while `hold` is above zero: the CLI is waiting
@@ -503,11 +516,11 @@ fn start_inner(
                     let terminal = event.is_terminal();
                     let done = matches!(event, ProviderEvent::Done { .. });
                     if let (Some(ctl), ProviderEvent::BackgroundTasks { tasks }) = (&ctl, &event) {
-                        let active = !tasks.is_empty();
+                        let active = !tasks.is_empty() && input_kind != Input::Steerable;
                         had_tasks = active;
                         ctl.tasks_active.store(active, Ordering::SeqCst);
                         let seen = ctl.tasks_seen.fetch_add(1, Ordering::SeqCst) + 1;
-                        if ended && !active {
+                        if ended && !active && input_kind != Input::Steerable {
                             // The last task ended after the reply: let the CLI exit once the
                             // list has stayed empty for `EMPTY_LIST_SETTLE` (a waking subagent
                             // is listed again at once), and start its grace period now.
@@ -2036,6 +2049,20 @@ process.stdin.on("data", (d) => {
         ));
         assert!(!control.is_open());
         assert!(control.send_line(STOP_T1).is_err());
+        let _ = std::fs::remove_file(script);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_steerable_run_takes_messages_but_ends_with_its_reply() {
+        // The same CLI as above, whose background task keeps an interactive run up.
+        let (cmd, script) = fake_cli("steerable", "tasks");
+        let task = start_steerable(cmd, fake_parser(), fast()).unwrap();
+        let control = task.control().expect("a message can reach it");
+        assert!(control.is_open());
+        let events = collect(&task, Duration::from_secs(10));
+        assert!(events.contains(&done()));
+        assert!(!control.is_open());
         let _ = std::fs::remove_file(script);
     }
 

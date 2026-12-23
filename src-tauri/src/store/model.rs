@@ -106,6 +106,30 @@ pub struct AgentSpec {
     pub effort: Option<Effort>,
     pub harness: HarnessKind,
     pub count: u8,
+    /// Whether chats may hand it work (T-144); `None` takes the provider's default, see `in_chats`.
+    #[serde(default)]
+    pub use_in_chats: Option<bool>,
+}
+
+impl AgentSpec {
+    /// Whether chats may use this member: the owner's choice, else yes unless its provider bills
+    /// per use, so an update never starts spending on an API key by itself (owner, 2026-12-22).
+    pub fn in_chats(&self) -> bool {
+        self.use_in_chats.unwrap_or(!matches!(
+            self.provider,
+            ProviderKind::AnthropicApi | ProviderKind::OpenAi
+        ))
+    }
+
+    /// The build job's orchestrator row. A chat never uses it: there the chat's model leads.
+    /// Mirrors `isOrchestratorAgent` in `src/roster/api.ts`.
+    pub fn is_lead(&self) -> bool {
+        let lead = |s: &str| {
+            let s = s.trim();
+            s.eq_ignore_ascii_case("assistant") || s.eq_ignore_ascii_case("orchestrator")
+        };
+        lead(&self.id) || lead(&self.role)
+    }
 }
 
 /// Named collection of agents that can be selected for a build job.
@@ -664,6 +688,7 @@ pub fn default_rosters() -> Vec<RosterPreset> {
                 effort: Some(Effort::Medium),
                 harness: HarnessKind::ClaudeCode,
                 count: 1,
+                use_in_chats: None,
             },
             AgentSpec {
                 id: "worker".to_string(),
@@ -674,6 +699,7 @@ pub fn default_rosters() -> Vec<RosterPreset> {
                 effort: Some(Effort::Medium),
                 harness: HarnessKind::ClaudeCode,
                 count: 2,
+                use_in_chats: None,
             },
         ],
         built_in: true,
@@ -865,6 +891,7 @@ pub fn validate_agent(agent: &AgentSpec) -> Result<AgentSpec, String> {
         effort: agent.effort,
         harness: agent.harness,
         count: agent.count,
+        use_in_chats: agent.use_in_chats,
     })
 }
 
@@ -967,8 +994,8 @@ pub fn validate_settings(settings: &AppSettings) -> Result<(), String> {
     validate_custom_themes(settings)
 }
 
-/// How far a model may be used as a subagent (T-130): not at all, for reviewer and QA work
-/// only, or also for coder and writer work.
+/// How far a model could be used as a subagent before teams decided it (T-130 to T-143). Read only
+/// to offer those models for the owner's team once.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SubagentAccess {
@@ -977,12 +1004,23 @@ pub enum SubagentAccess {
     Write,
 }
 
-/// Settings › Subagents (T-130). `models` holds only the owner's choices by model key
-/// (`claude:opus`, `agy:<family>`, ...); a missing key takes the model's default, which
-/// `subagents::catalog` decides (paid APIs off, the rest read and write).
+/// What happens to unfinished work when a chat's team budget runs out (T-144).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum BudgetOut {
+    /// The chat shows the handoffs and asks the owner.
+    #[default]
+    Ask,
+    /// The chat's own model finishes from the handoffs.
+    Lead,
+}
+
+/// How chats use the owner's team (T-130, T-144; set in the Roster). Which members and models is
+/// the team's own business (`RosterPreset`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct SubagentSettings {
+    /// Chats may hand work to their team. On for new installs (owner, 2026-12-22).
     pub enabled: bool,
     /// Subagents running at once per chat; more wait their turn.
     pub max_running: u8,
@@ -991,16 +1029,20 @@ pub struct SubagentSettings {
     /// Apply a finished worktree writer's changes to the chat's folder by itself (owner,
     /// 2026-12-20); off, the card's "Merge into chat" button does it.
     pub auto_merge: bool,
+    pub on_budget_out: BudgetOut,
+    /// What Settings › Subagents allowed before T-144, by model key. The Roster offers these
+    /// models once and then empties it.
     pub models: std::collections::BTreeMap<String, SubagentAccess>,
 }
 
 impl Default for SubagentSettings {
     fn default() -> Self {
         Self {
-            enabled: false,
+            enabled: true,
             max_running: 3,
             budget_tokens: 400_000,
             auto_merge: true,
+            on_budget_out: BudgetOut::Ask,
             models: Default::default(),
         }
     }

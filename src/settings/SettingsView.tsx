@@ -50,11 +50,10 @@ import { WorktreeFolderCard } from "./WorktreeFolderCard";
 import { GithubAccountsCard } from "./GithubAccountsCard";
 import { RoutingRules } from "./RoutingRules";
 import { ToolsSection } from "./ToolsSection";
-import { SubagentsSettings } from "./SubagentsSettings";
 import { RulesSettingsPage } from "./RulesSettings";
 
 export type SettingsSection =
-  "general" | "appearance" | "rules" | "workers" | "limits" | "switching" | "subagents" | "providers" | "tools";
+  "general" | "appearance" | "rules" | "workers" | "limits" | "switching" | "providers" | "tools";
 
 const SECTIONS: { id: SettingsSection; label: string; icon: IconName }[] = [
   { id: "general", label: "General", icon: "settings" },
@@ -63,7 +62,6 @@ const SECTIONS: { id: SettingsSection; label: string; icon: IconName }[] = [
   { id: "workers", label: "Build-job workers", icon: "tool" },
   { id: "limits", label: "Job limits", icon: "gauge" },
   { id: "switching", label: "Model switching", icon: "branch" },
-  { id: "subagents", label: "Subagents", icon: "robot" },
   { id: "providers", label: "Providers", icon: "plug" },
   { id: "tools", label: "Tools", icon: "download" },
 ];
@@ -1927,13 +1925,6 @@ export default function SettingsView({
                 <RulesSettingsPage
                   value={settings.rules}
                   onChange={(rules) => void persistSettings({ ...latestRef.current, rules })}
-                />
-              )}
-
-              {section === "subagents" && (
-                <SubagentsSettings
-                  value={settings.subagents}
-                  onChange={(subagents) => void persistSettings({ ...latestRef.current, subagents })}
                 />
               )}
 
