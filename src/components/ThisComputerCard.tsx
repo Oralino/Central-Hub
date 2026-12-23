@@ -24,7 +24,7 @@ export const ON_THIS_PC: LocalSourceId[] = ["ollama", "strata"];
 const POLL_MS = 2000;
 /** How often an unknown model need is asked again. */
 const RETRY_MS = 30_000;
-/** The context panel is hidden below this width (ContextPanel.tsx). */
+/** Below this width the side panel starts hidden (usePanel.ts). */
 const PANEL_QUERY = "(min-width: 1200px)";
 const MB = 1024 * 1024;
 

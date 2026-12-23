@@ -87,6 +87,8 @@ export interface Artifact {
   versions: ArtifactVersion[];
   /** Bumped when files under its folder change, so the body reloads. */
   rev: number;
+  /** The chat's agent opened it by itself and the owner hasn't seen it yet (T-151). */
+  unseen?: boolean;
 }
 
 interface PanelState {
@@ -279,15 +281,35 @@ export function openBrowserTab(url?: string): string {
  * artifact asked for at a line moves to it.
  */
 export function openArtifact(spec: ArtifactSpec, openedBy: "agent" | "owner" = "owner", owner = frontOwner) {
+  return open(spec, openedBy, owner, false);
+}
+
+/**
+ * Opens an artifact the chat's agent asked for without showing it (T-151): the panel never opens or
+ * changes by itself. It is marked `unseen`, which the rail shows, until `markSeen`.
+ */
+export function openQuietly(spec: ArtifactSpec, owner: string) {
+  return open(spec, "agent", owner, true);
+}
+
+/** The owner is looking at this artifact now. */
+export function markSeen(id: string) {
+  if (state.open.some((a) => a.id === id && a.unseen))
+    set({ ...state, open: state.open.map((a) => (a.id === id ? { ...a, unseen: false } : a)) });
+}
+
+function open(spec: ArtifactSpec, openedBy: "agent" | "owner", owner: string, quiet: boolean) {
+  const shown = (id: string) => (quiet ? {} : { activeId: id, focus: state.focus + 1 });
   const key = artifactId(spec);
   const existing = state.open.find((a) => a.owner === owner && a.key === key);
   if (existing) {
     const id = existing.id;
     set({
       ...state,
-      activeId: id,
-      focus: state.focus + 1,
-      open: state.open.map((a) => (a.id === id ? { ...a, spec: { ...a.spec, ...spec } as ArtifactSpec } : a)),
+      ...shown(id),
+      open: state.open.map((a) =>
+        a.id === id ? { ...a, spec: { ...a.spec, ...spec } as ArtifactSpec, unseen: quiet || a.unseen } : a,
+      ),
     });
     return id;
   }
@@ -299,8 +321,8 @@ export function openArtifact(spec: ArtifactSpec, openedBy: "agent" | "owner" = "
   // unique, and a counter covers a key reopened in a new chat after the first moved on.
   let id = `${key}@${owner}`;
   for (let n = 2; state.open.some((a) => a.id === id); n++) id = `${key}@${owner}#${n}`;
-  const art: Artifact = { id, key, owner, spec, title, openedBy, versions: [], rev: 0 };
-  set({ ...state, open: [...state.open, art], activeId: id, focus: state.focus + 1 });
+  const art: Artifact = { id, key, owner, spec, title, openedBy, versions: [], rev: 0, unseen: quiet };
+  set({ ...state, open: [...state.open, art], ...shown(id) });
   return id;
 }
 

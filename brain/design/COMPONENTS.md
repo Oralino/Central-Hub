@@ -449,16 +449,17 @@ type LedgerRowProps = { icon: IconName; label: string; value?: ReactNode; onClic
 
 ![TabStrip](components/img/TabStrip.png)
 
-The open artifacts at the top of the artifacts panel (T-064): one row of tabs that scrolls sideways when it overflows.
+The open items of a side panel tool (T-151) and of the Jobs drawer (T-064): one row of tabs that scrolls sideways when it overflows.
 
 - Tabs fill the header's height, 96 to 220px wide, separated by hairlines: a 13px icon, the label (12px, `text-muted` at rest), an optional 11px mono `meta` (a version such as "v3") and a close `x` that shows on hover, keyboard focus and the active tab.
 - The active tab lifts to `surface-card` with `text` and a 2px `accent` bottom border. A `marker` dot before the label flags unsaved edits or new agent changes.
 - `role="tablist"` with roving focus: Left/Right/Home/End move and select, Delete closes the focused tab, middle-click closes. The active tab scrolls into view.
 - `title` carries the full path for the tooltip; labels truncate.
+- `closable: false` makes a tab that always stays, such as the side panel's "All files": no `x`, and Delete and middle-click do nothing.
 
 #### Props
 ```ts
-type TabItem = { id: string; label: string; icon?: IconName; meta?: string; title?: string; marker?: ReactNode }
+type TabItem = { id: string; label: string; icon?: IconName; meta?: string; title?: string; marker?: ReactNode; closable?: boolean }
 type TabStripProps = { tabs: TabItem[]; activeId: string | null; onSelect: (id: string) => void; onClose?: (id: string) => void; "aria-label": string }
 ```
 
@@ -477,20 +478,21 @@ type TabsItem = { id: string; label: string; count?: number }
 type TabsProps = { tabs: TabsItem[]; activeId: string; onSelect: (id: string) => void; panelId: string; "aria-label": string }
 ```
 
-### ChromeTabs
+### Rail
 
-The side panel's tab strip (T-077; screenshots in `work/tickets/shots/T-077/`, no reference image in `components/img/` yet): the tabs of the open artifacts drawn like a browser's. Use it only for the side panel; the artifacts drawer in Jobs keeps [TabStrip](#tabstrip).
+The column of tool buttons at the window's right edge (T-151, no reference image in `components/img/` yet; mockup `mockups/side-panel-redesign.html`).
 
-- A 38px row on a `surface-sunk` strip. The selected tab is `surface-raised` with `text`, 10px curved shoulders and flows into the row below; the other tabs are flat, `text-muted`, with a thin `line-strong` divider between them and a `surface-raised` wash on hover. Each tab has a 14px icon, a 12px title and a 20px round close button (shown on the selected tab and on any tab at least 100px wide).
-- Tabs share the room the strip leaves them: up to 190px each, shrinking together to 30px (icon only) as more open; the selected one never goes below 96px. The room is the strip's width minus the `+` button and the panel switch.
-- `role="tablist"`, roving tabindex: Left/Right move and select, Delete closes the focused tab, middle-click closes. The full path goes in `title`.
-- The styles are the `.sp-tab` rules in `src/styles.css`; they use tokens only.
+- `Rail`: a 64px `nav` (`RAIL_WIDTH`) on `surface-sunk` with a `line-strong` left hairline, above a panel that slides over.
+- `RailButton`: 56 x 50px, an 18px icon over an 11px name. `text-muted` at rest, `text` on `surface-raised` on hover and while pressed (`aria-pressed`). A `count` badge (mono, "99+" at most) or a `live` dot sits top right. `detail` says in words what they mean and joins the button's name and tooltip, so neither is colour or number alone.
+- `ShareRing`: an 18px ring that fills with a share, `warning` from 75% and `danger` from 90%. Decorative: put the number in words beside it or in the button's `detail`.
 
 #### Props
 ```ts
-type ChromeTab = { id: string; label: string; icon: IconName; title?: string }
-type ChromeTabsProps = { tabs: ChromeTab[]; activeId: string | null; onSelect: (id: string) => void; onClose: (id: string) => void; room: number; "aria-label": string }
+type RailProps = { children: ReactNode; className?: string; "aria-label": string }
+type RailButtonProps = { icon: IconName | ReactNode; label: string; shortcut?: string; pressed: boolean; count?: number; live?: boolean; detail?: string; onClick: () => void }
+type ShareRingProps = { pct: number; size?: number }
 ```
+
 ### ListRow
 
 ![ListRow](components/img/ListRow.png)

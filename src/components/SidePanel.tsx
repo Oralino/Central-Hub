@@ -1,158 +1,185 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Button, ChromeTabs, Kbd, Menu, MenuItem, type ChromeTab } from "../ui";
+import { useEffect, type ReactNode } from "react";
+import { Button, EmptyState, RAIL_WIDTH, TabStrip, type TabItem } from "../ui";
 import { PanelResizer } from "./PanelResizer";
-import { SideSwitch } from "./PanelSwitches";
-import { LAUNCHERS, type LauncherKind } from "./sideTabs";
-import { SIDE_DEFAULT, SIDE_MAX, SIDE_MIN, type SideMode } from "./usePanel";
+import { PANEL_MAX, PANEL_MIN, toolInfo, type PanelTool } from "./panelTools";
+import type { PanelMode } from "./usePanel";
 
 /**
- * The side panel (T-077): one column with a Chrome-style tab strip. Each tab is an open artifact of
- * the chat. The selected tab is lighter and flows into the row under it; the others sit flat on
- * the strip with thin dividers; each has an icon, a title and a close button, and a + lists what
- * can be opened. With no tab open the panel lists the same launchers, with the shortcuts. In a
- * narrow window it slides over the chat. The panel's own switch sits at the right end of the strip.
+ * The side panel (T-151): one column that shows the tool picked on the rail. A header with the tool's
+ * name and what can be done with the open item, a tab strip when the tool has more than one thing open,
+ * then the body. Overview's body is `overview`; every other tool shows artifacts, whose bodies
+ * (`children`, an `ArtifactHost`) stay mounted while hidden, so unsaved edits and web pages survive.
+ * `full` fills the window up to the rail. In a narrow window it slides over the chat.
  */
 export function SidePanel({
   mode,
+  tool,
   width,
   onWidth,
+  onHide,
+  full,
+  onFull,
   tabs,
   active,
   onActivate,
   onClose,
-  onOpen,
-  canOpenFolder,
-  onHide,
+  onNew,
+  folder,
+  actions,
+  overview,
   children,
-  closed = false,
 }: {
-  mode: SideMode;
+  /** Null keeps it mounted but out of sight. */
+  mode: PanelMode | null;
+  tool: PanelTool;
   width: number;
-  onWidth: (w: number) => void;
-  tabs: ChromeTab[];
+  /** Null goes back to the tool's own width. */
+  onWidth: (w: number | null) => void;
+  onHide: () => void;
+  full: boolean;
+  onFull: (full: boolean) => void;
+  tabs: TabItem[];
   active: string | null;
   onActivate: (id: string) => void;
   onClose: (id: string) => void;
-  onOpen: (kind: LauncherKind) => void;
-  /** Whether the chat has a folder; Changes, Files, History and Terminal need one. */
-  canOpenFolder: boolean;
-  onHide: () => void;
-  /** The artifact bodies (`ArtifactHost`): always mounted, only the front one shown, so unsaved
-   * edits survive tab switches. */
+  /** Opens one more of the tool's items; undefined when it has only one. */
+  onNew?: () => void;
+  /** The chat's folder; Changes, Files and Terminal need one. */
+  folder: string | null;
+  /** Buttons for the open item (`ArtifactActions`). */
+  actions?: ReactNode;
+  overview: ReactNode;
   children?: ReactNode;
-  /** Kept mounted but out of sight, so pages in its tabs keep running while the panel is closed. */
-  closed?: boolean;
 }) {
-  // The strip measures itself so the tabs can use the room there is. What is not for tabs: the
-  // strip's padding, the + button and the switch, and the selected tab's 10px curved shoulders.
-  const strip = useRef<HTMLDivElement>(null);
-  const [stripWidth, setStripWidth] = useState(0);
+  const info = toolInfo(tool);
+  const overlay = mode === "overlay";
+  const showsOverview = tool === "overview" && !active;
   useEffect(() => {
-    const el = strip.current;
-    if (!el) return;
-    const measure = () => setStripWidth(el.clientWidth);
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, []);
-  const needsFolder = (kind: LauncherKind) => kind !== "browser" && !canOpenFolder;
-  const showEmpty = !active || !tabs.some((t) => t.id === active);
-  const panel = (
-    <aside
-      data-area="side"
-      hidden={closed}
-      aria-label="Side panel"
-      className={`relative flex min-h-0 min-w-0 flex-col border-l border-line-strong bg-bg ${mode === "overlay" ? "h-full w-full shadow-overlay" : ""}`}
-    >
-      {mode === "docked" && (
-        <PanelResizer
-          label="Resize side panel"
-          width={width}
-          min={SIDE_MIN}
-          max={SIDE_MAX}
-          initial={SIDE_DEFAULT}
-          onWidth={onWidth}
+    if (!full && !overlay) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      // In a terminal Escape belongs to the program running there.
+      if (e.target instanceof Element && e.target.closest(".xterm")) return;
+      if (full) onFull(false);
+      else onHide();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [full, overlay, onFull, onHide]);
+
+  const place = full
+    ? "fixed inset-y-0 left-0 z-40"
+    : overlay
+      ? "fixed inset-y-0 z-40 max-w-[calc(100%-104px)] shadow-overlay"
+      : "relative col-start-3 row-start-1";
+  return (
+    <>
+      {overlay && !full && (
+        <button
+          type="button"
+          aria-label="Close the side panel"
+          tabIndex={-1}
+          onClick={onHide}
+          style={{ right: RAIL_WIDTH }}
+          className="fixed inset-y-0 left-0 z-30 bg-bg/60"
         />
       )}
-      <div ref={strip} className="flex h-14 shrink-0 items-end border-b border-line bg-surface-sunk pr-3 pl-2">
-        <ChromeTabs
-          aria-label="Open tabs"
-          tabs={tabs}
-          activeId={active}
-          onSelect={onActivate}
-          onClose={onClose}
-          room={Math.max(0, stripWidth - 110)}
-        />
-        {/* Beside the tabs it sits level with them; alone it is level with the switch and the
-            chat header's buttons. */}
-        <div className={`ml-1.5 shrink-0 ${tabs.length === 0 ? "self-center" : "mb-1"}`}>
-          <Menu
-            label="Open in the side panel"
-            placement="bottom-start"
-            width={250}
-            trigger={(props) => (
-              <Button {...props} variant="ghost" size="sm" iconOnly icon="plus" aria-label="Open a new tab" />
-            )}
-          >
-            {LAUNCHERS.map((l) => (
-              <MenuItem
-                key={l.kind}
-                icon={l.icon}
-                shortcut={l.keys}
-                disabled={needsFolder(l.kind)}
-                onSelect={() => onOpen(l.kind)}
-              >
-                {l.label}
-              </MenuItem>
-            ))}
-          </Menu>
-        </div>
-        <span className="flex-1" />
-        <div className="ml-2 flex h-14 shrink-0 items-center">
-          <SideSwitch on onClick={onHide} />
-        </div>
-      </div>
-      <div className="hub-side-text flex min-h-0 flex-1 flex-col">
-        {children}
-        {showEmpty && (
-          <div className="flex flex-1 flex-col items-center justify-center gap-1 px-4">
-            {LAUNCHERS.map((l) => (
-              <Button
-                key={l.kind}
-                variant="ghost"
-                icon={l.icon}
-                disabled={needsFolder(l.kind)}
-                onClick={() => onOpen(l.kind)}
-                className="w-full max-w-72 justify-start"
-              >
-                <span className="flex-1 text-left">{l.label}</span>
-                {l.keys && <Kbd>{l.keys}</Kbd>}
-              </Button>
-            ))}
-            {!canOpenFolder && (
-              <p className="mt-2 max-w-72 text-center text-[12px] text-text-muted">
-                Open a chat in a folder to browse its files, changes and history.
-              </p>
+      <aside
+        // Overview is the area a custom theme's background can show through.
+        data-area={showsOverview ? "panel" : "side"}
+        hidden={!mode}
+        aria-label={`Side panel: ${info.label}`}
+        style={full ? { right: RAIL_WIDTH } : overlay ? { right: RAIL_WIDTH, width } : undefined}
+        className={`${mode ? "flex" : "hidden"} min-h-0 min-w-0 flex-col border-l border-line-strong bg-bg ${place}`}
+      >
+        {!full && (
+          <PanelResizer
+            label="Resize the side panel"
+            width={width}
+            min={PANEL_MIN}
+            max={PANEL_MAX}
+            offset={RAIL_WIDTH}
+            onWidth={onWidth}
+            onShut={onHide}
+          />
+        )}
+        <header className="flex h-14 shrink-0 items-center gap-0.5 border-b border-line pr-2.5 pl-4">
+          <h2 className="mr-auto truncate text-[14px] font-medium text-text">{info.label}</h2>
+          {actions}
+          <Button
+            variant="ghost"
+            size="sm"
+            iconOnly
+            icon={full ? "minimize" : "maximize"}
+            aria-label={full ? "Back to the side" : "Fill the window"}
+            title={full ? "Back to the side (Esc)" : "Fill the window"}
+            onClick={() => onFull(!full)}
+          />
+        </header>
+        {(tabs.length > 1 || tabs.some((t) => t.closable !== false)) && (
+          <div className="flex h-9 shrink-0 items-stretch border-b border-line">
+            <TabStrip
+              aria-label={`Open in ${info.label}`}
+              tabs={tabs}
+              activeId={active ?? "overview"}
+              onSelect={onActivate}
+              onClose={onClose}
+            />
+            {onNew && (
+              <div className="flex shrink-0 items-center px-1">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  iconOnly
+                  icon="plus"
+                  aria-label="New page"
+                  title="New page"
+                  onClick={onNew}
+                />
+              </div>
             )}
           </div>
         )}
-      </div>
-    </aside>
-  );
-  if (mode === "docked") return panel;
-  return (
-    <div hidden={closed} className="fixed inset-0 z-40 flex justify-end">
-      <button
-        type="button"
-        aria-label="Close the side panel"
-        tabIndex={-1}
-        onClick={onHide}
-        className="absolute inset-0 bg-bg/60"
-      />
-      <div className="relative flex h-full max-w-full" style={{ width }}>
-        {panel}
-      </div>
-    </div>
+        {showsOverview && mode && (
+          <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto px-4 py-5">{overview}</div>
+        )}
+        <div className={`hub-side-text min-h-0 flex-1 flex-col ${showsOverview ? "hidden" : "flex"}`}>
+          {children}
+          {!active && !showsOverview && (
+            <div className="grid flex-1 place-items-center">
+              {info.needsFolder && !folder ? (
+                <EmptyState icon={info.icon} title="No folder yet">
+                  {info.label} shows a chat's folder, once the chat has started in one.
+                </EmptyState>
+              ) : tool === "terminal" ? (
+                <EmptyState
+                  icon="terminal"
+                  title="No terminal open"
+                  action={
+                    <Button size="sm" onClick={() => onActivate("new")}>
+                      Open a terminal
+                    </Button>
+                  }
+                >
+                  It opens in this chat's folder.
+                </EmptyState>
+              ) : tool === "browser" ? (
+                <EmptyState
+                  icon="globe"
+                  title="No page open"
+                  action={
+                    <Button size="sm" onClick={() => onActivate("new")}>
+                      Open a page
+                    </Button>
+                  }
+                >
+                  The chat's agent can use the same pages.
+                </EmptyState>
+              ) : null}
+            </div>
+          )}
+        </div>
+      </aside>
+    </>
   );
 }

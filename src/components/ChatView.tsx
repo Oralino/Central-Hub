@@ -93,7 +93,7 @@ import { ChatTasks } from "./ChatTasks";
 import { useComposer, type HubAction } from "./composer/useComposer";
 import { CommandCards } from "./composer/CommandCards";
 import { addCard, updateCard } from "./composer/cards";
-import { ArtifactsMenu, ChangedFilesDock } from "../artifacts/ChatArtifacts";
+import { ChangedFilesDock } from "../artifacts/ChatArtifacts";
 import { foldStepLine, WorkingIndicator } from "./ActivityTrail";
 import { foldTitle, groupReplies, hasFold, placeInReplies, type Block, type ReplyNote } from "../chats/replyGroups";
 import { trimShownByLive } from "../chats/liveTranscript";
@@ -165,8 +165,6 @@ export default function ChatView({
   onTasksChange,
   onLeadChange,
   newTeam = null,
-  headerExtra,
-  reserveRight = false,
   settingsVersion = 0,
   onChangeApprovalTimeout,
   seed = null,
@@ -188,7 +186,7 @@ export default function ChatView({
   /** The new-chat picker's or pending switch's Local · API model, for the context panel's
    * "This computer" card (T-039, T-046); null when another kind of model is active. */
   onPickedLocal?: (local: { source: LocalSourceId; model: string } | null) => void;
-  /** Live context window breakdown & actions for the active chat, shown in ContextPanel (T-046). */
+  /** Live context window breakdown & actions for the active chat, shown in the side panel's Overview (T-046). */
   onChatContextChange?: (state: ChatContextPanelState | null) => void;
   /** The task list the chat shows, for the context panel's Plan (T-072). */
   onTasksChange?: (tasks: PlanTask[] | null) => void;
@@ -196,10 +194,6 @@ export default function ChatView({
   onLeadChange?: (lead: ChatLead | null) => void;
   /** The team picked for the next new chat (T-144); null follows the default one. */
   newTeam?: string | null;
-  /** The Activity switch (T-077), drawn at the end of the header while the side panel is docked. */
-  headerExtra?: ReactNode;
-  /** The panel switches float over the end of this header (nothing docked beside the chat). */
-  reserveRight?: boolean;
   /** Incremented by App when Settings closes so ChatView reloads switching/quota settings. */
   settingsVersion?: number;
   /** Opens Settings on the approval timeout (the timed-out line's "Change timeout", T-065). */
@@ -1656,9 +1650,7 @@ ${d}`
         />
       )}
       <ReadingLayer rootRef={feedRef} resetKey={currentChatKey} />
-      <header
-        className={`flex h-14 shrink-0 items-center gap-3 border-b border-line ${reserveRight ? "pr-24 pl-6" : "px-6"}`}
-      >
+      <header className="flex h-14 shrink-0 items-center gap-3 border-b border-line px-6">
         <div className="flex min-w-0 flex-col">
           <span className="truncate text-title text-text">
             {chat ? chat.title : blank ? "Cleared chat" : "New chat"}
@@ -1679,13 +1671,11 @@ ${d}`
           )}
           {composer.draftNote}
           {live.run && <RunningTimer startedAt={live.run.startedAt} />}
-          {chat?.folder && <ArtifactsMenu folder={chat.folder} />}
           {jobFolder && (
             <Button size="sm" icon="jobs" onClick={() => setJobDialogOpen(true)}>
               Start build job
             </Button>
           )}
-          {headerExtra}
         </div>
       </header>
 

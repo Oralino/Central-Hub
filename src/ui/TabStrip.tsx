@@ -13,6 +13,8 @@ export interface TabItem {
   title?: string;
   /** A dot before the label: unsaved edits or new agent changes. */
   marker?: ReactNode;
+  /** False for a tab that always stays, such as the side panel's "All files". */
+  closable?: boolean;
 }
 
 export function TabStrip({
@@ -44,7 +46,7 @@ export function TabStrip({
     else if (e.key === "ArrowLeft") focusAt(i - 1);
     else if (e.key === "Home") focusAt(0);
     else if (e.key === "End") focusAt(tabs.length - 1);
-    else if (e.key === "Delete" && onClose) onClose(id);
+    else if (e.key === "Delete" && onClose && tabs[i].closable !== false) onClose(id);
     else return;
     e.preventDefault();
   };
@@ -73,7 +75,7 @@ export function TabStrip({
               title={t.title ?? t.label}
               onClick={() => onSelect(t.id)}
               onAuxClick={(e) => {
-                if (e.button === 1 && onClose) onClose(t.id);
+                if (e.button === 1 && onClose && t.closable !== false) onClose(t.id);
               }}
               onKeyDown={(e) => onKey(e, i, t.id)}
               className="flex h-full min-w-0 flex-1 items-center gap-2 pr-1 pl-3"
@@ -83,7 +85,7 @@ export function TabStrip({
               <span className="truncate">{t.label}</span>
               {t.meta && <span className="shrink-0 font-mono text-[11px] text-text-tertiary">{t.meta}</span>}
             </button>
-            {onClose && (
+            {onClose && t.closable !== false && (
               <button
                 type="button"
                 tabIndex={-1}

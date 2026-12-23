@@ -11,7 +11,7 @@ export { Segmented } from "./Segmented";
 export { Slider } from "./Slider";
 export { TabStrip, type TabItem } from "./TabStrip";
 export { Tabs, type TabsItem } from "./Tabs";
-export { ChromeTabs, type ChromeTab } from "./ChromeTabs";
+export { Rail, RAIL_WIDTH, RailButton, ShareRing } from "./Rail";
 export { ListRow } from "./ListRow";
 export { Chip } from "./Chip";
 export { AttachChip } from "./AttachChip";

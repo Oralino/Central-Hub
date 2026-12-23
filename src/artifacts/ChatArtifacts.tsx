@@ -1,5 +1,5 @@
 // The chat's side of the artifacts panel (T-064), kept small because it loads with the chat:
-// the header's Artifacts menu, and the changed-files bar docked on the message box (T-097) that
+// the changed-files bar docked on the message box (T-097) that
 // lists the files the agent edited in this session, its previews and Review. It also forwards the
 // agent's edits and shell commands to open artifacts, and lets diff comments land in this chat's
 // message box.
@@ -22,58 +22,6 @@ import {
   setCommentSink,
   toRelative,
 } from "./store";
-
-/** Header menu: open the folder's changes, files, history or a terminal. */
-export function ArtifactsMenu({ folder }: { folder: string }) {
-  return (
-    <Menu
-      label="Artifacts"
-      placement="bottom-end"
-      width={220}
-      trigger={(t) => (
-        <MenuButton trigger={t} icon="layers" aria-label="Open an artifact">
-          Artifacts
-        </MenuButton>
-      )}
-    >
-      <MenuItem
-        icon="diff"
-        onSelect={() => openArtifact({ kind: "diff", root: folder })}
-        description="What changed since the last commit"
-      >
-        Changes
-      </MenuItem>
-      <MenuItem
-        icon="folder"
-        onSelect={() => openArtifact({ kind: "tree", root: folder })}
-        description="Files with their git status"
-      >
-        Files
-      </MenuItem>
-      <MenuItem
-        icon="branch"
-        onSelect={() => openArtifact({ kind: "git", root: folder })}
-        description="Commits and branches"
-      >
-        History
-      </MenuItem>
-      <MenuItem
-        icon="terminal"
-        onSelect={() => openArtifact({ kind: "terminal", root: folder })}
-        description="Run a command here"
-      >
-        Terminal
-      </MenuItem>
-      <MenuItem
-        icon="globe"
-        onSelect={() => openArtifact({ kind: "browser", root: "" })}
-        description="Web pages the agent can use too"
-      >
-        Browser
-      </MenuItem>
-    </Menu>
-  );
-}
 
 /** What the agent edited or started in this chat, as `useAgentEdits` finds it. */
 export interface AgentEditsState {

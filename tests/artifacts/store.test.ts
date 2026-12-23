@@ -4,8 +4,10 @@ import {
   closeAllArtifacts,
   closeArtifactsOf,
   JOBS_OWNER,
+  markSeen,
   moveArtifacts,
   openArtifact,
+  openQuietly,
   setFrontOwner,
   artifactsSnapshot,
 } from "../../src/artifacts/store.ts";
@@ -67,4 +69,22 @@ test("a removed chat's artifacts close; other chats keep theirs", () => {
     open().map((x) => x.owner),
     ["claudeCode:kept"],
   );
+});
+
+test("a page the agent opens by itself waits, marked unseen, without taking the front (T-151)", () => {
+  closeAllArtifacts();
+  setFrontOwner("claudeCode:a");
+  const mine = openArtifact({ kind: "tree", root: "D:\\repo" });
+  const { focus } = artifactsSnapshot();
+  const page = openQuietly({ kind: "browser", root: "", url: "http://127.0.0.1:1" }, "claudeCode:a");
+  assert.equal(artifactsSnapshot().activeId, mine);
+  assert.equal(artifactsSnapshot().focus, focus, "nothing asks the panel to show it");
+  assert.equal(open().find((x) => x.id === page)?.unseen, true);
+  markSeen(page);
+  assert.equal(open().find((x) => x.id === page)?.unseen, false);
+  // A later page in the same browser is news again, and takes the new address.
+  assert.equal(openQuietly({ kind: "browser", root: "", url: "http://127.0.0.1:2" }, "claudeCode:a"), page);
+  const again = open().find((x) => x.id === page);
+  assert.equal(again?.unseen, true);
+  assert.equal(again?.spec.kind === "browser" && again.spec.url, "http://127.0.0.1:2");
 });

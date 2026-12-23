@@ -46,8 +46,33 @@ Part colours are chart tokens 4, 2, 3 and 6 in that order: neighbours pass the c
 
 Open for the build: where the other artifact kinds (images, PDF, sheets, component, design system) open, proposed as files in Files; and the native browser page, which draws over the app's own menus (T-067), next to a split and the status bar popover.
 
+### Build steps
+1. **Rail and single panel** (this branch): done. Overview still shows Activity's old content.
+2. **New Overview**: the clear boxes, dividers and context card.
+3. **Two tools at once and the status bar.** Until then, opening a tool hides Overview; the rail shows the context used and whether something runs.
+
+Decided while building step 1:
+- The header's Artifacts menu is gone (owner, 2026-12-23): all five entries are on the rail.
+- A page the chat's agent opens doesn't open the panel. It is marked `unseen`, Browser gets a dot, and pressing Browser shows that page.
+- Closing a tab shows the one to its left, so a commit opened from History goes back to History.
+- Escape in a terminal goes to the program there, not to the panel.
+- One terminal per chat, as before. The mockup's several terminals are not built.
+
 ## Changes
-Mockup only: `brain/design/mockups/side-panel-redesign.html` and `.js`. Nothing in `src/`.
+Branch `feat/T-151-side-panel`, on top of T-152.
+- Mockup: `brain/design/mockups/side-panel-redesign.html` and `.js`.
+- Step 1: new `panelTools.ts`, `PanelRail.tsx` (`src/components/`) and `src/ui/Rail.tsx`; rewritten `usePanel.ts` and `SidePanel.tsx`; changed `App.tsx`, `ArtifactPanel.tsx`, `store.ts`, `browserEvents.ts`, `ChatArtifacts.tsx`, `ChatView.tsx`, `PanelResizer.tsx`, `TabStrip.tsx`, `styles.css`. Removed `ContextPanel`, `PanelSwitches`, `sideTabs` and `ChromeTabs`. DESIGN.md, COMPONENTS.md and ARCHITECTURE.md updated.
 
 ## Verification
-The mockup was driven in headless Edge with real mouse and key events: 85 checks passed (every tool, the context card at seven levels, drag to resize and split, comments, reject and undo, a running reply, narrow window, reload). Screenshots were checked in charcoal and light. Not tested: a screen reader, or inside Central's own browser. The app itself is unchanged and was not tested.
+**Mockup:** driven in headless Edge, 85 checks passed; looked at in charcoal, dark and light.
+
+**Step 1, in the dev app** (`cdp.mjs`, real data, no message sent and no command run):
+- Every tool opens, a second press hides, and the shortcuts work. Uncommitted and History, a commit's changes, a file from Files, two browser pages, and closing tabs.
+- Widths: dragging, a width per tool, dragging the panel shut and getting it back, double-click to reset. The drag used scripted pointer events.
+- Fill the window and Escape, also from a terminal. The same terminal survives switching tools, and is there again after switching chats.
+- An agent's page, by sending the event the core sends: the panel stays, the dot shows, and pressing Browser shows that page.
+- A new chat with no folder, a chat whose folder is gone, a 1090px wide window (slides over, closes by click and Escape), and the Jobs drawer.
+- Looked at in the owner's charcoal custom theme and in light.
+- **Checks:** build, typecheck, lint, format and 133 unit tests (4 new) pass. No Rust changed since T-152.
+- **Review:** done by the lead with the spec in CLAUDE.md. The owner wants every model on Low, no team member is set to Low, and other agents can't start in this chat. It found the Escape problem. **An independent review is still to do before the pull request.**
+- **Not tested:** a real agent opening a page during a reply, task and agent logs as tabs in Overview, a screen reader, and unsaved edits in the code editor across tool switches.

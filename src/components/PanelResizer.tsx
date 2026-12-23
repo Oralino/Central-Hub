@@ -1,38 +1,52 @@
-import { useEffect, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 
 const STEP = 16;
+/** Released below this share of the minimum width, the panel hides. */
+const SHUT_SHARE = 0.6;
 
 /**
  * The drag handle on the left edge of a right-hand panel (T-077): an accessible vertical
- * separator. The panel sits against the window's right edge, so its width is the distance from
- * the cursor to that edge.
+ * separator. The panel ends `offset` pixels from the window's right edge (the rail beside it), so its
+ * width is the distance from the cursor to there. Letting go far below the minimum width hides it.
  */
 export function PanelResizer({
   label,
   width,
   min,
   max,
-  initial,
+  offset = 0,
   onWidth,
+  onShut,
 }: {
   label: string;
   width: number;
   min: number;
   max: number;
-  initial: number;
-  onWidth: (w: number) => void;
+  offset?: number;
+  /** Null resets to the default width. */
+  onWidth: (w: number | null) => void;
+  onShut: () => void;
 }) {
   const [dragging, setDragging] = useState(false);
+  // The width before the drag, so a panel dragged shut comes back at a useful size.
+  const startWidth = useRef(width);
+  const widthAt = (e: PointerEvent) => window.innerWidth - offset - e.clientX;
   const down = (e: PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
     e.preventDefault();
     e.currentTarget.setPointerCapture(e.pointerId);
+    startWidth.current = width;
     setDragging(true);
   };
   const move = (e: PointerEvent<HTMLDivElement>) => {
-    if (dragging) onWidth(window.innerWidth - e.clientX);
+    if (dragging) onWidth(widthAt(e));
   };
   const up = (e: PointerEvent<HTMLDivElement>) => {
+    // On release, not while dragging: hiding the panel mid-drag would take the handle with it.
+    if (dragging && e.type === "pointerup" && widthAt(e) < min * SHUT_SHARE) {
+      onWidth(startWidth.current);
+      onShut();
+    }
     if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
     setDragging(false);
   };
@@ -43,7 +57,7 @@ export function PanelResizer({
       onWidth(width + by);
     } else if (e.key === "Home") {
       e.preventDefault();
-      onWidth(initial);
+      onWidth(null);
     }
   };
   useEffect(() => {
@@ -71,7 +85,7 @@ export function PanelResizer({
       onPointerMove={move}
       onPointerUp={up}
       onPointerCancel={up}
-      onDoubleClick={() => onWidth(initial)}
+      onDoubleClick={() => onWidth(null)}
       onKeyDown={key}
       className="group absolute top-0 -left-[3px] z-10 h-full w-1.5 cursor-col-resize outline-none"
     >
