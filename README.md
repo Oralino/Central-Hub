@@ -2,7 +2,7 @@
 
 A lightweight Windows desktop app for running a team of AI coding agents. Set up an agent roster, launch isolated build jobs where each worker runs in its own git worktree, review changes, and merge into a dedicated job branch.
 
-**Status:** Beta (`v0.1.6`) for Windows 10/11 (x64). Core MVP features and the LLM orchestrator (raw model API, Claude Code CLI or Antigravity, via ephemeral localhost MCP) are implemented.
+**Status:** Beta (`v0.1.6`) for Windows 10/11 (x64). Core MVP features and the LLM orchestrator (raw model API, Claude Code CLI or Antigravity, via ephemeral localhost MCP) are implemented. <!-- x-release-please-version -->
 
 ## Download (Beta)
 
@@ -48,10 +48,11 @@ cargo test             # Rust unit tests
 
 Central checks standard GitHub Releases (`releases/latest/download/latest.json`) on startup and every 4 hours, downloads and verifies Ed25519-signed NSIS installers in the background, and prompts to restart when ready (configurable in **Settings > General**).
 
-To publish a new auto-updating release:
-1. Ensure the `TAURI_SIGNING_PRIVATE_KEY` secret is configured in GitHub repository **Settings > Secrets and variables > Actions** (matching `plugins.updater.pubkey` in `src-tauri/tauri.conf.json`).
-2. Bump the version to `X.Y.Z` in `package.json`, `src-tauri/Cargo.toml`, and `src-tauri/tauri.conf.json` (and in `package-lock.json` and `src-tauri/Cargo.lock`), update the version under **Status** above, then merge to `main`.
-3. Push a matching tag `vX.Y.Z` (`git tag vX.Y.Z && git push origin vX.Y.Z`). The `.github/workflows/release.yml` workflow builds the signed NSIS installer, generates `latest.json`, and publishes the GitHub Release.
+Releases are prepared automatically. Every merge to `main` with a `fix:` or `feat:` commit updates one open pull request, "chore: release X.Y.Z", which holds the next version number and the changelog. To publish:
+1. Run the release checks on that pull request and wait for CI to pass.
+2. Merge it. The `v` tag, the signed installer and `latest.json` follow by themselves, and the GitHub Release is published once its files are uploaded. If the build doesn't start or fails, run `gh workflow run release.yml --ref vX.Y.Z`.
+
+Set up in `.github/workflows/release-please.yml` and `.github/release-please-config.json`. It needs **Settings > Actions > General > Allow GitHub Actions to create and approve pull requests**, and the `TAURI_SIGNING_PRIVATE_KEY` secret matching `plugins.updater.pubkey` in `src-tauri/tauri.conf.json`.
 
 Icons: [Tabler Icons](https://tabler.io/icons) (MIT).
 
