@@ -6,7 +6,7 @@ Index of open and in-progress tickets. Closed ones: [DONE.md](DONE.md). Template
 - [T-153 The whole window gets a scrollbar while a subagent works](tickets/in-progress/T-153-whole-window-scrolls.md): hidden labels in a long list stretched the window
 - [T-152 Chats lose the browser after a second Central has run](tickets/in-progress/T-152-browser-tools-after-second-instance.md): each running Central now keeps its own run files
 - [T-150 A Codex update can leave Codex unable to start](tickets/in-progress/T-150-codex-half-published-update.md): Central installed a release before its Windows program was published
-- [T-151 One right-hand panel instead of two](tickets/in-progress/T-151-side-panel-redesign.md): five fixed tools, status always visible, two tools at once; built, waiting for review and the pull request
+- [T-151 One right-hand panel instead of two](tickets/in-progress/T-151-side-panel-redesign.md): five fixed tools, status always visible, two tools at once, several terminals; built, in PR 145
 - [T-149 Finished subagents and tasks move into the chat](tickets/in-progress/T-149-finished-cards-in-chat.md): they stay with the reply that did the work
 - [T-148 Prepare releases in an automatic pull request](tickets/in-progress/T-148-release-pr.md): one open PR holds the next version and changelog; merging it releases
 - [T-147 The Roster doesn't list Strata's models](tickets/in-progress/T-147-roster-strata-models.md): the member dialog offered only a placeholder

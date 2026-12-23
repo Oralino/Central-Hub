@@ -56,7 +56,7 @@ Decided while building step 1:
 - A page the chat's agent opens doesn't open the panel. It is marked `unseen`, Browser gets a dot, and pressing Browser shows that page.
 - Closing a tab shows the one to its left, so a commit opened from History goes back to History.
 - Escape in a terminal goes to the program there, not to the panel.
-- One terminal per chat, as before. The mockup's several terminals are not built.
+- One terminal per chat at first; several came with the finishing round below.
 
 Decided while building step 2:
 - No "Compacted from ..." line in the context card: the chat already shows a card for it.
@@ -70,6 +70,11 @@ Decided for step 3:
 - The lower tool is kept for the session only. Two tools share one width of their own.
 - Changes starts at 640px: its toolbar is cramped below that.
 
+Decided in the finishing round (owner, 2026-12-23: finish the panel before T-140):
+- Several terminals per chat, as in the mockup. The first is the one "Open in terminal pane" and Run on a code block use.
+- Closing a file with unsaved edits asks first. Before, the edits were lost without a word.
+- The rail's Changes count stays "changed since the chat was opened", while the Uncommitted tab lists everything not committed.
+
 ## Changes
 Pull request: https://github.com/Oralino/Central-Hub/pull/145
 
@@ -80,6 +85,8 @@ Branch `feat/T-151-side-panel`, on top of T-152.
 - Step 2: new `src/ui/PanelBox.tsx`, `ChatOverview.tsx`, `ChatResultSection.tsx`, `chatResult.ts`, `contextParts.ts`; rewritten `ChatContextCard.tsx`; steps, background tasks, plan, team, totals, `ThisComputerCard` and `HomeSidePanel` turned into blocks and boxes. Removed `ChatPanelRows`, `ChatChangesSection`, `ChatOutputsSection` and `chatPanelParts`.
 
 - Step 3: new `PanelStatus.tsx`; layout rules in `panelTools.ts`, `useRailDrag` in `usePanel.ts`, `SplitResizer` in `PanelResizer.tsx`, the grid in `SidePanel.tsx` and `ArtifactPanel.tsx`, `ChatContextBody` split out of the context card.
+
+- Finishing round: new `TerminalRunningDot.tsx`; `openTerminalTab` and `setUnsaved` in `store.ts`, `useUnsaved` and a wrapping `SubHeader` in `parts.tsx`, `focusTerminal` in `terminal/sessions.ts`; changed `useCloseArtifacts.tsx`, `DiffArtifact.tsx`, `App.tsx`, `SidePanel.tsx`, `usePanel.ts`, `ChatOverview.tsx`, `Rail.tsx`, and the column widths in `HomeOverview.tsx`.
 
 ## Verification
 **Mockup:** driven in headless Edge, 85 checks passed; looked at in charcoal, dark and light.
@@ -108,3 +115,15 @@ Branch `feat/T-151-side-panel`, on top of T-152.
 - **Checks:** build, typecheck, lint, format and 142 unit tests (5 new) pass.
 - **Not tested:** the divider with a real mouse, light theme, and unsaved edits in the code editor while swapping.
 - **Review:** Codex QA, continuing its earlier review. One finding, fixed and retested in the dev app: a drag's window listeners stayed behind if the app went away mid-drag. The lead ran the QA searches over the 43 changed files: no secrets, personal details, debug code, unused files or broken links.
+
+**Finishing round, in the dev app:**
+- Terminals: three at once, numbering after closing, the keyboard going to the opened or picked one, arrow keys staying on the tabs, the running dot, and the question before closing a busy one.
+- Changes at 416px and filling the window: the list folds, opens and folds again after picking a file; nothing is cut off.
+- Unsaved edits: kept while moving between halves; closing asks, for a code file and a Markdown file; a file without edits closes at once.
+- With a real mouse: the divider, and dragging a tool to the top half, the lower half and outside the panel.
+- Light theme, switched on the page only: Changes with Terminal below, the status bar, and Overview.
+- A real Haiku chat in a scratch folder: its agent opened a page, the panel stayed, the dot showed and Browser showed the page (which also confirms T-152 in a chat). Compact and Reset with handoff pressed for real. Plan limits match the message box afterwards.
+- **Checks:** build, typecheck, lint, format and 143 unit tests (1 new) pass. No Rust changed.
+- **Not tested:** a chat on a local model (Ollama wasn't running), a build job in Team, unsaved edits in a spreadsheet or diagram, and a screen reader.
+
+- **Review:** Codex QA (Medium). One finding, fixed and confirmed by it: a waiting focus request could take the keyboard after the owner had moved on. Its QA searches found nothing.
