@@ -3,6 +3,7 @@
 Index of open and in-progress tickets. Closed ones: [DONE.md](DONE.md). Template: [tickets/_TEMPLATE.md](tickets/_TEMPLATE.md).
 
 ## In progress
+- [T-156 Finished subagents pile up in the Team box](tickets/in-progress/T-156-team-list-one-row-per-member.md): one row per member that opens to its runs; built
 - [T-153 The whole window gets a scrollbar while a subagent works](tickets/in-progress/T-153-whole-window-scrolls.md): hidden labels in a long list stretched the window
 - [T-152 Chats lose the browser after a second Central has run](tickets/in-progress/T-152-browser-tools-after-second-instance.md): each running Central now keeps its own run files
 - [T-150 A Codex update can leave Codex unable to start](tickets/in-progress/T-150-codex-half-published-update.md): Central installed a release before its Windows program was published

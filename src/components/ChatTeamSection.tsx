@@ -1,7 +1,7 @@
 // Overview's Team box (T-084, T-144, T-151): the chat's team with the tokens it has used, the model
-// that leads, every subagent the chat started, and the newest build job started from this chat with
+// that leads, one row per member the chat gave work to (T-156), and the newest build job started from this chat with
 // one line per agent. A line opens that subagent's or agent's tab in the artifacts panel.
-import type { ChatRef } from "../chats/api";
+import { chatKey, type ChatRef } from "../chats/api";
 import { useChatTeam } from "../chats/chatTeam";
 import type { Job } from "../jobs/api";
 import { agentStatusDot, isOrchestratorAgent } from "../jobs/display";
@@ -91,7 +91,7 @@ export function ChatTeamSection({
               }
             />
           )}
-          {subs.length > 0 && <SubagentList chat={chat} subs={subs} />}
+          {subs.length > 0 && <SubagentList key={chatKey(chat)} chat={chat} subs={subs} />}
         </PanelBlock>
       )}
       {job && <JobTeam job={job} done={jobDone} onOpenJob={onOpenJob} onOpenAgent={onOpenAgent} />}

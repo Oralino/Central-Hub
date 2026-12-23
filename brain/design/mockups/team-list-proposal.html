@@ -1,0 +1,70 @@
+<!doctype html>
+<!-- Mockup for T-156: Overview's Team box with one row per team member instead of one per run. Sample data only. -->
+<html lang="en" class="dark charcoal">
+<head>
+<meta charset="utf-8" />
+<title>Team list: one row per member</title>
+<link rel="stylesheet" href="../brand/tokens.css" />
+<style>
+  @font-face { font-family: G; src: url(../../../node_modules/@fontsource-variable/geist/files/geist-latin-wght-normal.woff2); font-weight: 100 900; }
+  @font-face { font-family: GM; src: url(../../../node_modules/@fontsource-variable/geist-mono/files/geist-mono-latin-wght-normal.woff2); font-weight: 100 900; }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 28px; background: var(--bg); color: var(--text); font: 13px/1.5 G, "Segoe UI", sans-serif; }
+  main { display: flex; gap: 28px; align-items: flex-start; }
+  h2, p { margin: 0; }
+  h2 { font-size: 13px; font-weight: 500; }
+  .cap { color: var(--text-muted); font-size: 12px; margin: 2px 0 12px; min-height: 36px; }
+  .panel { width: 350px; }
+  .box { border: 1px solid var(--line); border-radius: 12px; padding: 0 14px; }
+  .r { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .g { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .m { color: var(--text-muted); font-size: 12px; white-space: nowrap; }
+  .s { font-size: 11px; }
+  .mono { font-family: GM, Consolas, monospace; font-variant-numeric: tabular-nums; }
+  .blk { border-top: 1px solid var(--line); padding: 14px 0; }
+  .blk.first { border: 0; padding-top: 4px; }
+  .meter { height: 4px; border-radius: 9px; background: var(--surface-raised); margin: 6px 0 10px; }
+  .meter i { display: block; height: 100%; width: 75%; border-radius: 9px; background: var(--warning); }
+  .dot { width: 7px; height: 7px; border-radius: 9px; background: var(--success); flex: none; }
+  .dot.bad { background: var(--danger); }
+  .dot.live { background: var(--accent); box-shadow: var(--shadow-live); }
+  .logo { width: 14px; height: 14px; flex: none; }
+  .mem { padding: 6px; margin: 0 -6px; border-radius: 6px; }
+  .mem.open { background: var(--surface-raised); }
+  .mem .two { padding-left: 37px; }
+  .name { color: var(--text-secondary); }
+  .runs { margin: 2px 0 6px 9px; padding-left: 12px; border-left: 1px solid var(--line-strong); }
+  .run { height: 26px; font-size: 12px; color: var(--text-secondary); }
+  .chev { flex: none; color: var(--text-muted); width: 12px; }
+  .danger { color: var(--danger); }
+</style>
+</head>
+<body>
+<main id="root"></main>
+<script>
+  const chev = (open) => `<svg class="chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" ${open ? 'style="transform:rotate(90deg)"' : ""}><path d="M6 3.5 10.5 8 6 12.5"/></svg>`;
+  const logo = { codex: "codex-on-dark", agy: "antigravity" };
+  const run = (dot, title, tok) => `<div class="r run"><span class="dot ${dot}"></span><span class="g">${title}</span><span class="m s mono">${tok}</span></div>`;
+  const mem = (o) => `<div class="mem ${o.open ? "open" : ""}">
+    <div class="r"><span class="dot ${o.dot ?? ""}"></span><img class="logo" src="../brand/providers/${logo[o.p]}.svg" alt="">
+      <span class="g name">${o.name}</span><span class="m s">${o.right}</span>${o.single ? '<span class="chev"></span>' : chev(o.open)}</div>
+    <div class="r two m s"><span class="g">${o.line}</span></div></div>${o.runs ? `<div class="runs">${o.runs.join("")}</div>` : ""}`;
+  const t = (n) => `<span class="mono">${n} tok</span>`;
+  const reviewer = { p: "codex", name: "Codex Reviewer", right: "4 runs", line: `Finished · read only · ${t("90.1k")}` };
+  const qar = { p: "codex", name: "Codex QA and Reviewer", right: "6 runs", line: `Finished · read only · ${t("172k")}` };
+  const coder = { p: "agy", name: "Gemini Coder", right: "2 runs", line: `Finished · <span class="danger">1 failed</span> · can edit · ${t("461k")}` };
+  const qa = { p: "codex", name: "Codex QA", right: "1 run", single: true, line: `Finished · read only · ${t("30.2k")}` };
+  const box = (title, cap, meta, tok, rows) => `<section class="panel"><h2>${title}</h2><p class="cap">${cap}</p><div class="box">
+    <div class="r" style="height:40px"><span class="g name">Team</span><span class="m">${meta}</span>${chev(true)}</div>
+    <div class="blk first r"><span class="g">Claude Orchestrator<br><span class="m s">Led by claude-sonnet-5-6 via Anthropic API</span></span><span class="name" style="font-size:12px;font-weight:500">Edit</span></div>
+    <div class="blk"><div class="r"><span class="g name" style="font-size:12px">Budget</span><span class="mono s" style="color:var(--warning)">${tok} / 1.00M tok</span></div><div class="meter"><i></i></div>${rows.map(mem).join("")}</div></div></section>`;
+  document.getElementById("root").innerHTML = [
+    box("1. Everything finished", "The 13 rows from your screenshot become 4, one per member, newest work first.", "12 done · 1 failed", "752k", [reviewer, qar, coder, qa]),
+    box("2. A member opened", "Its runs with what each was asked, newest first. A click on a run opens its conversation.", "12 done · 1 failed", "752k",
+      [reviewer, qar, { ...coder, open: true, runs: [run("", "Finish the settings page", "315k tok"), run("bad", "Build the settings page", "146k tok")] }, qa]),
+    box("3. While one works", "It moves to the top and its running task shows by itself. When it ends, the row folds back.", '<span class="dot live" style="display:inline-block;margin-right:6px"></span>1 working · 12 done · 1 failed', "756k",
+      [{ ...reviewer, dot: "live", right: "5 runs", line: `Working · read only · ${t("94.3k")}`, runs: [run("live", "Check the fixes", "0:42")] }, qar, coder, qa]),
+  ].join("");
+</script>
+</body>
+</html>
