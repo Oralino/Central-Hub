@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.9](https://github.com/Oralino/Central-Hub/compare/v0.1.8...v0.1.9) (2026-12-23)
+
+
+### Bug Fixes
+
+* show one row per member in the Team box (T-156) ([540fa9e](https://github.com/Oralino/Central-Hub/commit/540fa9e3894de061f696172a3b8746ad9e718f34))
+* show one row per member in the Team box instead of one per run (T-156) ([2fe6cb5](https://github.com/Oralino/Central-Hub/commit/2fe6cb5600720e7526f2f4b24c1b5149faa1a0a3))
+
 ## [0.1.8](https://github.com/Oralino/Central-Hub/compare/v0.1.7...v0.1.8) (2026-12-23)
 
 
