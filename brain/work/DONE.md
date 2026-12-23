@@ -3,6 +3,22 @@
 Closed tickets and releases, newest first. Open work: [TASKS.md](TASKS.md).
 
 
+- 2026-12-23: [T-156 Finished subagents pile up in the Team box](tickets/done/T-156-team-list-one-row-per-member.md), PR #146
+- 2026-12-23: [T-155 Result misses what a new chat writes in its first reply](tickets/done/T-155-result-misses-new-chats-first-write.md), PR #145
+- 2026-12-23: [T-154 A page in the built-in browser could reach Central's commands](tickets/done/T-154-browser-can-load-central.md), PR #145
+- 2026-12-23: [T-153 The whole window gets a scrollbar while a subagent works](tickets/done/T-153-whole-window-scrolls.md), PR #145
+- 2026-12-23: [T-152 Chats lose the browser after a second Central has run](tickets/done/T-152-browser-tools-after-second-instance.md), PR #145
+- 2026-12-23: [T-151 One right-hand panel instead of two](tickets/done/T-151-side-panel-redesign.md), PR #145
+- 2026-12-23: [T-140 Antigravity couldn't ask before a command](tickets/done/T-140-antigravity-research-in-accept-edits.md), PR #145
+- 2026-12-22: [T-150 A Codex update can leave Codex unable to start](tickets/done/T-150-codex-half-published-update.md), PR #143
+- 2026-12-22: [T-149 Finished subagents and tasks move into the chat](tickets/done/T-149-finished-cards-in-chat.md), PR #141
+- 2026-12-22: [T-148 Prepare releases in an automatic pull request](tickets/done/T-148-release-pr.md), PR #140
+- 2026-12-22: [T-147 The Roster doesn't list Strata's models](tickets/done/T-147-roster-strata-models.md), PR #136
+- 2026-12-22: [T-145 Fold Home's Activity sections](tickets/done/T-145-fold-home-sections.md), PR #134
+- 2026-12-22: [T-144 One team for chats and build jobs](tickets/done/T-144-roster-in-chats.md), PR #135
+- 2026-12-22: [T-143 Each plan's usage on Home](tickets/done/T-143-home-plan-usage.md), PR #134
+- 2026-12-22: [T-142 Subagent chats out of Projects](tickets/done/T-142-hide-subagent-chats.md), PR #133
+- 2026-12-22: [T-141 Subagent local models](tickets/done/T-141-subagent-local-models.md), PR #133
 - 2026-12-22: [T-139 A CLI's own agents ignore Settings › Subagents](tickets/done/T-139-built-in-agents-ignore-subagent-settings.md), PR #131
 - 2026-12-22: [T-136 Send nearly identical rule files once](tickets/done/T-136-near-identical-rule-files.md), PR #130
 - 2026-12-22: [T-132 Update the CLI tools automatically](tickets/done/T-132-tool-auto-update.md), PR #128

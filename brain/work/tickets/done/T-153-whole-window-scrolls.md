@@ -1,8 +1,8 @@
 # T-153: The whole window gets a scrollbar while a subagent works
 
 - **Type:** bug
-- **Status:** in progress
-- **Opened:** 2026-12-23 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-23 · **Closed:** 2026-12-23
 - **GitHub Issue:** -
 
 ## Summary
@@ -23,3 +23,7 @@ Pull request: https://github.com/Oralino/Central-Hub/pull/145
 
 ## Verification
 Browser mock, a chat with working subagents and changed files: 284px of extra window scroll without the fixes, 0 with both and with either one alone. In the dev app the window doesn't scroll with every section open. Not reproduced in the released 0.1.7 itself; its Activity panel is built the same way.
+
+## Closed
+Merged in [PR 145](https://github.com/Oralino/Central-Hub/pull/145). Commits:
+- `736a05e` fix: keep the window from scrolling as a whole (T-153)

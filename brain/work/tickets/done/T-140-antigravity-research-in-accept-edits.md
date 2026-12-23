@@ -1,8 +1,8 @@
 # T-140: Antigravity's research helper fails in Accept edits
 
 - **Type:** bug
-- **Status:** in progress
-- **Opened:** 2026-12-22 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-22 · **Closed:** 2026-12-23
 - **GitHub Issue:** -
 
 ## Summary
@@ -51,3 +51,10 @@ Display fixes, same day, after the owner asked for them:
 - A write is "Editing" while it waits and "Denied" when refused, also after the chat is reread from Antigravity's history, and is only counted once it lands.
 
 Checked in the dev app: allow, deny and reopen; the docked card at 1000, 1280 and 1920 wide. Checks: 1109 Rust and 143 frontend tests, clippy, lint, build. Review (GPT-6-Luna): one finding (a late Claude Code refusal could mark the wrong step), fixed; no more on the recheck. Claude Code's own refusals were not tried in the app.
+
+## Closed
+Merged in [PR 145](https://github.com/Oralino/Central-Hub/pull/145). Commits:
+- `64c59d3` feat: ask the owner on a card in Antigravity chats, keep Central's commands to its own window (T-140, T-154)
+- `5ff614a` feat: show what an Antigravity agent says its command does (T-140)
+- `bea628c` fix: show one approval card in an Antigravity chat, record T-140 and T-154 (T-140, T-154)
+- `782717c` fix: keep approval cards clear, call a step done only when it was, and count a new chat's first write (T-140, T-155)

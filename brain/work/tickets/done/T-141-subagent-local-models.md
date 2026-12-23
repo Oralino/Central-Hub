@@ -1,8 +1,8 @@
 # T-141: Subagent local models: collapsible list, Central starts them
 
 - **Type:** feature
-- **Status:** in progress
-- **Dates:** opened 2026-12-22
+- **Status:** done
+- **Dates:** opened 2026-12-22, closed 2026-12-22
 - **Branch:** `feat/T-141-subagent-local-models`, PR https://github.com/Oralino/Central-Hub/pull/133
 
 ## Summary
@@ -43,3 +43,8 @@ The group headers were then changed to the `ListRow` component (UI rule: no hand
 Checks: format, typecheck, lint, `cargo fmt --check`, clippy clean; `cargo test` 1080 passed; frontend build passed.
 
 Review: Gemini Hydrogen through Central; six findings, then two on the follow-up, all fixed.
+
+## Closed
+Merged in [PR 133](https://github.com/Oralino/Central-Hub/pull/133). Commits:
+- `18a69ac` feat: list and start local models for subagents, collapsible provider groups (T-141)
+- `dbea3d2` fix: use ListRow for the subagent group headers, add screenshots (T-141)

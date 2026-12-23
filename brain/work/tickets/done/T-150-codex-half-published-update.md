@@ -1,8 +1,8 @@
 # T-150: A Codex update can leave Codex unable to start
 
 - **Type:** bug
-- **Status:** in progress
-- **Opened:** 2026-12-22 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-22 · **Closed:** 2026-12-22
 - **GitHub Issue:** -
 
 ## Summary
@@ -54,3 +54,7 @@ Branch `fix/T-150-codex-half-published-update`, [PR 143](https://github.com/Oral
   `codex --version` prints `codex-cli 0.180.0`.
 - Not tested: the rollback, the unattended repair with auto-update on, and a release that is
   still being published (unit test only); light theme.
+
+## Closed
+Merged in [PR 143](https://github.com/Oralino/Central-Hub/pull/143). Commits:
+- `66f0312` fix: don't leave Codex broken by a half-published release (T-150)

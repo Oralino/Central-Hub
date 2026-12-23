@@ -1,8 +1,8 @@
 # T-156: Finished subagents pile up in the Team box
 
 - **Type:** bug
-- **Status:** in progress
-- **Opened:** 2026-12-23 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-23 · **Closed:** 2026-12-23
 - **GitHub Issue:** -
 
 ## Summary
@@ -27,3 +27,7 @@ Branch `fix/T-156-team-list-one-row-per-member`: `src/chats/memberRuns.ts` (grou
 - Browser mock: four subagents working at once came first with their step and time, one of them with earlier runs, and folded when they ended; failed, stopped, waiting to merge, a very long name; light theme with finished rows.
 - Review (Codex Reviewer, Roster), before the list was moved 8px to line up with the budget bar: no bugs. It noted the missing role (kept, see Decision), `duration-[120ms]` (used across `src/ui/`, kept) and this ticket's old status (fixed).
 - Not run: a live subagent in the dev app, a screen reader, cargo checks (no Rust change).
+
+## Closed
+Merged in [PR 146](https://github.com/Oralino/Central-Hub/pull/146). Commits:
+- `2fe6cb5` fix: show one row per member in the Team box instead of one per run (T-156)
