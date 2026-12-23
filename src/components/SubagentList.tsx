@@ -38,7 +38,7 @@ export function useChatSubagents(chat: ChatRef): Subagent[] {
   const key = chatKey(chat);
   // Read again when the live list changes: it empties on the next message, and they'd drop out.
   // Also when a reply ends: right after a handoff the new session isn't saved yet, and the first
-  // read fails (T-148).
+  // read fails (T-149).
   const liveIds = running.map((s) => `${s.id}:${s.status}`).join();
   useEffect(() => {
     let alive = true;

@@ -1,4 +1,4 @@
-// The work a reply started (T-148): its hub subagents and its finished task list, drawn inside that
+// The work a reply started (T-149): its hub subagents and its finished task list, drawn inside that
 // reply so they scroll up with it. Full cards while something is running or still waits for the
 // owner; once all is done, one line that opens. Rendered by ReplyView in ChatView.
 import { useState, type ReactNode } from "react";

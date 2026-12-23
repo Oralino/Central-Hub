@@ -1,9 +1,11 @@
-# T-148: Finished subagents and tasks move into the chat
+# T-149: Finished subagents and tasks move into the chat
 
 - **Type:** change
 - **Status:** in progress
 - **Opened:** 2026-12-22 · **Closed:** -
 - **GitHub Issue:** -
+
+First numbered T-148, which the release pull request had also taken: commits before the renumbering end in `(T-148)`.
 
 ## Summary
 Subagent cards sat under the newest reply, and a finished task list stayed above the message box. They should stay with the reply that did the work and scroll up with it (owner).

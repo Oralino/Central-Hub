@@ -1522,7 +1522,7 @@ ${d}`
   const transcriptTasks = transcript?.tasks?.some((t) => t.status !== "completed") ? transcript.tasks : undefined;
   const taskSource = live.tasks === undefined ? transcriptTasks : live.tasks;
   const shownTasks = taskSource && taskSource.length > 0 ? taskSource : null;
-  // A finished list leaves its pinned spot for the reply that did the work (T-148).
+  // A finished list leaves its pinned spot for the reply that did the work (T-149).
   const tasksFinished = !!chat && !running && !!shownTasks && shownTasks.every((t) => t.status === "completed");
   const onTasksRef = useRef(onTasksChange);
   onTasksRef.current = onTasksChange;
@@ -2618,7 +2618,7 @@ function NoteLine({ item, toolName }: { item: ReplyNote; toolName: string }) {
 const NEWEST_FOLD_ID = "reply-fold-newest";
 
 /** The transcript: the owner's messages, model switch markers and one block per reply (T-097). */
-/** A saved chat's transcript, with each reply's subagents and finished task lists (T-148). Called
+/** A saved chat's transcript, with each reply's subagents and finished task lists (T-149). Called
  * by ChatView; the new-chat view uses TranscriptBlocks directly. */
 function ChatTranscript({
   chat,
@@ -2654,7 +2654,7 @@ function TranscriptBlocks({
   onAnswerQuestion,
 }: {
   blocks: Block[];
-  /** What a reply started (T-148); absent before the chat exists. */
+  /** What a reply started (T-149); absent before the chat exists. */
   workFor?: (replyKey: string) => ReactNode;
   toolName: string;
   chatId: string | null;
@@ -2732,7 +2732,7 @@ function ReplyView({
   chatId: string | null;
   runStartedAt: number | null;
   newest: boolean;
-  /** Its subagents and finished task list (T-148). */
+  /** Its subagents and finished task list (T-149). */
   work: ReactNode;
   stepsRequest: number;
   onFoldOpen?: (open: boolean) => void;

@@ -28,7 +28,7 @@ export type Block =
       kind: "user";
       key: string;
       text: string;
-      /** When it was sent, when known (T-148). */
+      /** When it was sent, when known (T-149). */
       atMs?: number;
       /** Sent into a running reply, not read yet (T-110). */ steering?: boolean;
     }
@@ -211,7 +211,7 @@ export function foldTitle(b: Extract<Block, { kind: "reply" }>): string {
 }
 
 /**
- * Which reply each thing started at `startedMs` belongs to (T-148): the reply to the last message
+ * Which reply each thing started at `startedMs` belongs to (T-149): the reply to the last message
  * sent before it. Histories that keep no send times (Antigravity) can't say, so those go to the
  * last reply before the first timed message, or to the newest reply when none is timed.
  * Called by ChatView for subagent cards and finished task lists.

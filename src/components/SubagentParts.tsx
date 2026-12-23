@@ -66,12 +66,12 @@ export function openSubagentTab(chatKey: string, sub: Subagent) {
   });
 }
 
-/** A finished worktree writer whose changes still wait to be merged (T-148): its card stays open.
+/** A finished worktree writer whose changes still wait to be merged (T-149): its card stays open.
  * The core keeps "ready" on a writer that changed nothing and says so in its note. */
 export const needsOwner = (s: Subagent) =>
   (s.hub?.merge === "ready" || s.hub?.merge === "merging") && !/didn't change anything/i.test(s.hub.mergeNote ?? "");
 
-/** "3 subagents done", or "2 done · 1 failed" when not all went well (T-148). */
+/** "3 subagents done", or "2 done · 1 failed" when not all went well (T-149). */
 export function subagentsLine(subs: Subagent[]): string {
   const count = (status: Subagent["status"]) => subs.filter((s) => s.status === status).length;
   const done = count("done");

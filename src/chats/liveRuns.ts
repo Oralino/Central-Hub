@@ -61,7 +61,7 @@ export interface LiveChat {
   /** Claude Code's task list from this session's runs (T-048): null once a new message was
    * sent (hide the old list), undefined when no run here reported one (use the transcript's). */
   tasks?: PlanTask[] | null;
-  /** When `tasks` last changed, and the finished lists of earlier replies (T-148). */
+  /** When `tasks` last changed, and the finished lists of earlier replies (T-149). */
   tasksAt?: number;
   pastTasks?: PastTasks[];
   /** Every tool step the chat's runs reported since the app opened it, oldest first (T-083).
@@ -641,7 +641,7 @@ export interface PastTasks {
   tasks: PlanTask[];
 }
 
-/** The finished lists to keep once a new message replaces the current one (T-148). Called by
+/** The finished lists to keep once a new message replaces the current one (T-149). Called by
  * `sendMessage` and `switchChat`. */
 function keepFinishedTasks(c: LiveChat): PastTasks[] | undefined {
   if (!c.tasks?.length || c.tasks.some((t) => t.status !== "completed")) return c.pastTasks;

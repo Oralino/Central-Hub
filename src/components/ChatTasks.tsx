@@ -5,7 +5,7 @@ import { Button, Icon, Spinner } from "../ui";
 /**
  * Claude Code's task list (T-048), pinned between the chat and the composer while it is
  * unfinished: open while a reply runs, one line when it ends. A finished list moves into its reply
- * (T-148). Rendered by ChatView from live `tasks` events, or from the transcript when a chat opens.
+ * (T-149). Rendered by ChatView from live `tasks` events, or from the transcript when a chat opens.
  */
 export function ChatTasks({ tasks, running }: { tasks: PlanTask[]; running: boolean }) {
   const [open, setOpen] = useState(running);
@@ -31,7 +31,7 @@ export function ChatTasks({ tasks, running }: { tasks: PlanTask[]; running: bool
   );
 }
 
-/** The list's rows. Used by ChatTasks and by a reply's finished-list line (T-148). */
+/** The list's rows. Used by ChatTasks and by a reply's finished-list line (T-149). */
 export function TaskRows({ tasks }: { tasks: PlanTask[] }) {
   return (
     <ul className="mt-1 mb-1 flex flex-col gap-1 px-2.5" aria-label="Tasks">

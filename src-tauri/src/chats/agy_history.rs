@@ -24,7 +24,7 @@ const AGENT_TEXT: &[u32] = &[20, 1];
 const TOOL_NAME: &[u32] = &[5, 4, 2];
 /// The tool call's arguments as JSON, beside its name (mapped 2026-12-15, T-121).
 const TOOL_ARGS: &[u32] = &[5, 4, 3];
-/// When the step was written, whole seconds since the Unix epoch (mapped 2026-12-22, T-148).
+/// When the step was written, whole seconds since the Unix epoch (mapped 2026-12-22, T-149).
 const STEP_SECONDS: &[u32] = &[5, 1, 1];
 
 /// Tool steps carry the tool's whole output; the name sits in the first few hundred bytes,

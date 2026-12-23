@@ -1,7 +1,7 @@
 // Inline cards for the subagents a chat's agent started through the hub (T-130): one small card per
 // subagent with its model, state and brief, and Open for its tab; a finished writer that worked in its
 // own worktree also gets "Merge into chat" (the owner's action only). Drawn by ReplyWork inside the
-// reply that started them, from the live run and the saved subagent logs (T-148).
+// reply that started them, from the live run and the saved subagent logs (T-149).
 import { useEffect, useState } from "react";
 import type { ChatRef, Subagent } from "../chats/api";
 import { api } from "../chats/client";
