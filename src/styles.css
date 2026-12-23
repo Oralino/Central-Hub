@@ -335,6 +335,11 @@ body,
   height: 100%;
   margin: 0;
 }
+/* The window never scrolls as a whole (T-153): only its areas do. Without this, anything placed past the
+ * bottom edge, such as a screen-reader label in a long list, gave the whole app a scrollbar. */
+#root {
+  overflow: clip;
+}
 
 body {
   background: var(--bg);
