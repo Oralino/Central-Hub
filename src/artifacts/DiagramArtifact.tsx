@@ -10,7 +10,7 @@ import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirro
 import { Button, Icon, Segmented, useToast } from "../ui";
 import { api } from "./client";
 import { changedField, changedLines, changedTheme, hubHighlight, hubTheme, setChanged } from "./codemirror";
-import { BodyState, SubHeader, VersionPicker, useArtifactExport } from "./parts";
+import { BodyState, SubHeader, VersionPicker, useArtifactExport, useUnsaved } from "./parts";
 import type { BodyProps } from "./ArtifactPanel";
 import { addVersion, baseName, refreshArtifact, takePendingSource, type FileSpec } from "./store";
 
@@ -120,6 +120,7 @@ export default function DiagramArtifact({ artifact, active }: BodyProps) {
   const shownN = viewing ?? versions[versions.length - 1]?.n ?? 0;
   const previousText = versions.find((v) => v.n === shownN - 1)?.text;
   const dirty = draft !== null && draft !== text;
+  useUnsaved(artifact.id, dirty);
 
   const save = useCallback(async () => {
     if (draft === null || draft === text) return;

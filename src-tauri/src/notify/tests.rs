@@ -139,6 +139,8 @@ fn request(id: &str, source: ApprovalSource) -> ApprovalRequest {
     ApprovalRequest {
         id: id.into(),
         source,
+        agent: "Claude Code".into(),
+        asker: None,
         cwd: "C:/work".into(),
         tool_name: "Bash".into(),
         input: json!({ "command": "git push" }),

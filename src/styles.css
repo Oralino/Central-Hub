@@ -335,6 +335,11 @@ body,
   height: 100%;
   margin: 0;
 }
+/* The window never scrolls as a whole (T-153): only its areas do. Without this, anything placed past the
+ * bottom edge, such as a screen-reader label in a long list, gave the whole app a scrollbar. */
+#root {
+  overflow: clip;
+}
 
 body {
   background: var(--bg);
@@ -599,59 +604,6 @@ html[data-bg-panel] [data-area="panel"] .bg-surface-card {
     animation: none;
   }
 }
-/* Side panel tabs (T-077): Chrome-style. The selected tab is lighter, has curved shoulders and
- * flows into the row under it; the others are flat on the strip with a thin divider. */
-.sp-tab {
-  position: relative;
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 4px;
-  height: 38px;
-  margin-bottom: -1px;
-  padding: 0 6px 0 12px;
-  border-radius: 10px 10px 0 0;
-  color: var(--text-muted);
-  font-size: 12px;
-}
-.sp-tab:not([data-on="true"]):not(:first-child) {
-  background-image: linear-gradient(var(--line-strong), var(--line-strong));
-  background-repeat: no-repeat;
-  background-position: left center;
-  background-size: 1px 16px;
-}
-.sp-tab:hover:not([data-on="true"]) {
-  background-color: color-mix(in srgb, var(--surface-raised) 70%, transparent);
-  background-image: none;
-  color: var(--text);
-}
-.sp-tab[data-on="true"] + .sp-tab,
-.sp-tab:hover + .sp-tab {
-  background-image: none;
-}
-.sp-tab[data-on="true"] {
-  z-index: 2;
-  background: var(--surface-raised);
-  color: var(--text);
-}
-.sp-tab[data-on="true"]::before,
-.sp-tab[data-on="true"]::after {
-  content: "";
-  position: absolute;
-  bottom: 0;
-  width: 10px;
-  height: 10px;
-  pointer-events: none;
-}
-.sp-tab[data-on="true"]::before {
-  left: -10px;
-  background: radial-gradient(circle at 0 0, transparent 9.5px, var(--surface-raised) 10px);
-}
-.sp-tab[data-on="true"]::after {
-  right: -10px;
-  background: radial-gradient(circle at 100% 0, transparent 9.5px, var(--surface-raised) 10px);
-}
-
 /* Slider (src/ui/Slider.tsx): a thin track filled to the value, a round thumb. */
 .ui-slider {
   appearance: none;

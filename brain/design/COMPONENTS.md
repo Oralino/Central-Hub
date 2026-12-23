@@ -413,7 +413,7 @@ type NavItemProps = { icon?: IconName; status?: Status; label: string; current?:
 
 ![Disclosure](components/img/Disclosure.jpg)
 
-A section of the context panel that shows as one summary row and opens in place (T-053), so the panel stays short however many sections it gets.
+A section that shows as one summary row and opens in place (T-053). Used in the terminal and the review panels; the side panel's Overview uses [PanelBox](#panelbox).
 
 - The row is a full-width button (`aria-expanded`, `aria-controls`): a 16px icon (or a small `lead` mark), the title, a short summary value at the end, and a 12px `chev-r` that turns down when open. Hover lifts to `--surface-raised`. The open body sits on `--surface-sunk` under the row.
 - `status` puts a StatusDot just before the chevron, such as the local model's load state in This computer (its word as tooltip and screen-reader text).
@@ -428,11 +428,25 @@ A section of the context panel that shows as one summary row and opens in place 
 type DisclosureProps = { id: string; title: string; icon?: IconName; lead?: ReactNode; summary?: ReactNode; status?: ReactNode; stacked?: boolean; attention?: boolean; defaultOpen?: boolean; onActivate?: () => void; children?: ReactNode }
 ```
 
+### PanelBox
+
+One section of the side panel's Overview (T-151, no reference image in `components/img/` yet; mockup `mockups/side-panel-redesign.html`).
+
+- `PanelBox`: a `line` outline with `rounded-lg` and no fill. Its title is a button (`h3`, `aria-expanded`) that folds it; `meta` is a few words at the end of the title line, shown folded or not, so a folded box still says what matters. `action` is one small button beside the title. The owner's choice is kept under `storageKey` ("1" is folded).
+- `PanelBlock`: one part of a box, with an optional small title and something at its end (`trail`). Hairlines split the blocks. A block that has nothing to show renders nothing, so no stray line is left.
+- Never put a box, card or shadow inside a box: use blocks, `ListRow` and `LedgerRow`.
+
+#### Props
+```ts
+type PanelBoxProps = { title: string; meta?: ReactNode; action?: ReactNode; storageKey: string; children?: ReactNode }
+type PanelBlockProps = { title?: ReactNode; trail?: ReactNode; children?: ReactNode }
+```
+
 ### LedgerRow
 
 ![LedgerRow](components/img/LedgerRow.png)
 
-One line of the chat's side panel (T-080): icon, label, a short value, a hairline above and a chevron. It replaces the box-per-section look for rows, so an empty section no longer weighs as much as the Context card. Boxes stay for the few things that earn one (the Context card, a row with live controls such as This computer).
+One line in the Setup box of the side panel's Overview (T-080, T-151): icon, label, a short value, a hairline above and a chevron.
 
 - With `children` it opens in place under itself behind a thin `line-strong` rule at the left, with no card. With `onClick` it is a plain line for what opens in a dialog. With neither it is just a line.
 - A pressable line shows a pointer cursor and a `surface-raised` hover background that reaches 8px past the text on each side. The chevron turns down when open (`aria-expanded`, `aria-controls`).
@@ -449,16 +463,17 @@ type LedgerRowProps = { icon: IconName; label: string; value?: ReactNode; onClic
 
 ![TabStrip](components/img/TabStrip.png)
 
-The open artifacts at the top of the artifacts panel (T-064): one row of tabs that scrolls sideways when it overflows.
+The open items of a side panel tool (T-151) and of the Jobs drawer (T-064): one row of tabs that scrolls sideways when it overflows.
 
 - Tabs fill the header's height, 96 to 220px wide, separated by hairlines: a 13px icon, the label (12px, `text-muted` at rest), an optional 11px mono `meta` (a version such as "v3") and a close `x` that shows on hover, keyboard focus and the active tab.
 - The active tab lifts to `surface-card` with `text` and a 2px `accent` bottom border. A `marker` dot before the label flags unsaved edits or new agent changes.
 - `role="tablist"` with roving focus: Left/Right/Home/End move and select, Delete closes the focused tab, middle-click closes. The active tab scrolls into view.
 - `title` carries the full path for the tooltip; labels truncate.
+- `closable: false` makes a tab that always stays, such as the side panel's "All files": no `x`, and Delete and middle-click do nothing.
 
 #### Props
 ```ts
-type TabItem = { id: string; label: string; icon?: IconName; meta?: string; title?: string; marker?: ReactNode }
+type TabItem = { id: string; label: string; icon?: IconName; meta?: string; title?: string; marker?: ReactNode; closable?: boolean }
 type TabStripProps = { tabs: TabItem[]; activeId: string | null; onSelect: (id: string) => void; onClose?: (id: string) => void; "aria-label": string }
 ```
 
@@ -477,20 +492,21 @@ type TabsItem = { id: string; label: string; count?: number }
 type TabsProps = { tabs: TabsItem[]; activeId: string; onSelect: (id: string) => void; panelId: string; "aria-label": string }
 ```
 
-### ChromeTabs
+### Rail
 
-The side panel's tab strip (T-077; screenshots in `work/tickets/shots/T-077/`, no reference image in `components/img/` yet): the tabs of the open artifacts drawn like a browser's. Use it only for the side panel; the artifacts drawer in Jobs keeps [TabStrip](#tabstrip).
+The column of tool buttons at the window's right edge (T-151, no reference image in `components/img/` yet; mockup `mockups/side-panel-redesign.html`).
 
-- A 38px row on a `surface-sunk` strip. The selected tab is `surface-raised` with `text`, 10px curved shoulders and flows into the row below; the other tabs are flat, `text-muted`, with a thin `line-strong` divider between them and a `surface-raised` wash on hover. Each tab has a 14px icon, a 12px title and a 20px round close button (shown on the selected tab and on any tab at least 100px wide).
-- Tabs share the room the strip leaves them: up to 190px each, shrinking together to 30px (icon only) as more open; the selected one never goes below 96px. The room is the strip's width minus the `+` button and the panel switch.
-- `role="tablist"`, roving tabindex: Left/Right move and select, Delete closes the focused tab, middle-click closes. The full path goes in `title`.
-- The styles are the `.sp-tab` rules in `src/styles.css`; they use tokens only.
+- `Rail`: a 64px `nav` (`RAIL_WIDTH`) on `surface-sunk` with a `line-strong` left hairline, above a panel that slides over.
+- `RailButton`: 56 x 50px, an 18px icon over an 11px name. `text-muted` at rest, `text` on `surface-raised` on hover and while pressed (`aria-pressed`). A `count` badge (mono, "99+" at most) or a `live` dot sits top right. `detail` says in words what they mean and joins the button's name and tooltip, so neither is colour or number alone.
+- `ShareRing`: an 18px ring that fills with a share, `warning` from 75% and `danger` from 90%. Decorative: put the number in words beside it or in the button's `detail`.
 
 #### Props
 ```ts
-type ChromeTab = { id: string; label: string; icon: IconName; title?: string }
-type ChromeTabsProps = { tabs: ChromeTab[]; activeId: string | null; onSelect: (id: string) => void; onClose: (id: string) => void; room: number; "aria-label": string }
+type RailProps = { children: ReactNode; className?: string; "aria-label": string }
+type RailButtonProps = { icon: IconName | ReactNode; label: string; shortcut?: string; pressed: boolean; count?: number; live?: boolean; detail?: string; onClick: () => void; onPointerDown?: (e: PointerEvent<HTMLButtonElement>) => void }
+type ShareRingProps = { pct: number; size?: number }
 ```
+
 ### ListRow
 
 ![ListRow](components/img/ListRow.png)

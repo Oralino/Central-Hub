@@ -4,9 +4,9 @@
 //! anything left, forgets the token and deletes the config file.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::AtomicUsize;
 use std::sync::mpsc;
+use std::sync::{Arc, OnceLock};
 
 use super::Broker;
 use crate::providers::process::{self, CliCommand, Limits, LineParser};
@@ -15,11 +15,12 @@ use crate::providers::{PermissionMode, ProviderEvent, RunningTask, claude_cli};
 /// The variable Claude Code reads for how long an MCP tool call may take, in milliseconds.
 pub const MCP_TOOL_TIMEOUT_ENV: &str = "MCP_TOOL_TIMEOUT";
 
-/// Approvals for one Claude Code run, opened by `Approvals::open`.
+/// Approvals for one run, opened by `Approvals::open` (Claude Code) or `open_acp` (Antigravity).
 pub struct ApprovalSession {
     broker: Broker,
     id: String,
-    config_path: PathBuf,
+    /// `None` for an Antigravity run, which asks over its own output.
+    config_path: Option<PathBuf>,
     waiting: Arc<AtomicUsize>,
 }
 
@@ -27,7 +28,7 @@ impl ApprovalSession {
     pub(super) fn new(
         broker: Broker,
         id: String,
-        config_path: PathBuf,
+        config_path: Option<PathBuf>,
         waiting: Arc<AtomicUsize>,
     ) -> Self {
         Self {
@@ -40,7 +41,7 @@ impl ApprovalSession {
 
     /// The run's `--mcp-config` file (holds the token; deleted when the session ends).
     pub fn config_path(&self) -> &Path {
-        &self.config_path
+        self.config_path.as_deref().unwrap_or(Path::new(""))
     }
 
     /// Adds `--mcp-config` and `--permission-prompt-tool` to `cmd` when `mode` asks the owner,
@@ -48,7 +49,7 @@ impl ApprovalSession {
     /// about 60 s by default, far shorter than the owner's approval timeout, so it is set to
     /// that timeout (read now, at spawn) plus a minute, and a day when it is "never".
     pub fn arm(&self, cmd: &mut CliCommand, mode: PermissionMode) -> bool {
-        let armed = claude_cli::add_approval_tool(cmd, mode, &self.config_path);
+        let armed = claude_cli::add_approval_tool(cmd, mode, self.config_path());
         if armed {
             cmd.env.retain(|(k, _)| k != MCP_TOOL_TIMEOUT_ENV);
             cmd.env.push((
@@ -63,7 +64,7 @@ impl ApprovalSession {
     /// the mode (used for Accept edits chats: the CLI itself waves edits through and asks only
     /// about what it would not allow on its own, such as an install or a network call).
     pub fn arm_asking(&self, cmd: &mut CliCommand) {
-        claude_cli::add_question_tool(cmd, &self.config_path, true);
+        claude_cli::add_question_tool(cmd, self.config_path(), true);
         cmd.env.retain(|(k, _)| k != MCP_TOOL_TIMEOUT_ENV);
         cmd.env.push((
             MCP_TOOL_TIMEOUT_ENV.into(),
@@ -75,7 +76,7 @@ impl ApprovalSession {
     /// ask a question card; every other request is refused (see `Session::questions_only`).
     pub fn arm_questions_only(&self, cmd: &mut CliCommand) {
         // No plan tool here: nothing in this mode can approve a plan, so the agent is not offered one.
-        claude_cli::add_question_tool(cmd, &self.config_path, false);
+        claude_cli::add_question_tool(cmd, self.config_path(), false);
         self.broker.set_questions_only(&self.id);
         cmd.env.retain(|(k, _)| k != MCP_TOOL_TIMEOUT_ENV);
         cmd.env.push((
@@ -110,6 +111,28 @@ impl ApprovalSession {
             limits,
             Some(Arc::clone(&self.waiting)),
         )?;
+        Ok(self.watch(task))
+    }
+
+    /// `start` for an Antigravity run (T-140): what it asks goes to the owner (`acp::ask_owner`).
+    pub fn start_acp(
+        self,
+        cmd: CliCommand,
+        parser: LineParser,
+        limits: Limits,
+    ) -> std::io::Result<RunningTask> {
+        let control = Arc::new(OnceLock::new());
+        let parser = super::acp::ask_owner(
+            self.broker.clone(),
+            self.id.clone(),
+            Arc::clone(&control),
+            parser,
+        );
+        let task =
+            process::start_plain_with_hold(cmd, parser, limits, Some(Arc::clone(&self.waiting)))?;
+        if let Some(input) = task.control() {
+            let _ = control.set(input);
+        }
         Ok(self.watch(task))
     }
 
@@ -156,6 +179,8 @@ impl ApprovalSession {
 impl Drop for ApprovalSession {
     fn drop(&mut self) {
         self.broker.close_session(&self.id);
-        let _ = std::fs::remove_file(&self.config_path);
+        if let Some(path) = &self.config_path {
+            let _ = std::fs::remove_file(path);
+        }
     }
 }

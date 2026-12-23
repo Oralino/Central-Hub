@@ -38,7 +38,8 @@ export type ArtifactSpec =
   /** Working-tree changes against `base` (default HEAD), or one commit's patch. */
   | { kind: "diff"; root: string; base?: string; path?: string; commit?: string; label?: string; jobId?: string }
   | { kind: "tree"; root: string }
-  | { kind: "terminal"; root: string }
+  /** A shell in `root`. `tab` marks one the owner opened as an extra (T-151). */
+  | { kind: "terminal"; root: string; tab?: string }
   | { kind: "git"; root: string }
   /** One React component file rendered in the sandbox (T-066). */
   | { kind: "component"; root: string; path: string; exportName?: string }
@@ -87,6 +88,8 @@ export interface Artifact {
   versions: ArtifactVersion[];
   /** Bumped when files under its folder change, so the body reloads. */
   rev: number;
+  /** The chat's agent opened it by itself and the owner hasn't seen it yet (T-151). */
+  unseen?: boolean;
 }
 
 interface PanelState {
@@ -157,6 +160,8 @@ export function artifactId(spec: ArtifactSpec): string {
     case "browser":
       // A chat's agent browser is the one without a `tab`; the owner can open more (T-078).
       return spec.tab ? `browser:${spec.tab}` : "browser";
+    case "terminal":
+      return spec.tab ? `terminal:${root}:${spec.tab}` : `terminal:${root}`;
     case "task":
       return `task:${spec.chatId}:${spec.taskId}`;
     case "agentlog":
@@ -274,33 +279,71 @@ export function openBrowserTab(url?: string): string {
   return openArtifact({ kind: "browser", root: "", tab: `t${browserSeq}`, ...(url ? { url } : {}) }, "owner");
 }
 
+let terminalSeq = 0;
+
+/**
+ * Opens one more shell in `root`, however many are open (T-151). The first has no `tab`: it is the
+ * one "Open in terminal pane" and Run on a code block use. Called by the side panel.
+ */
+export function openTerminalTab(root: string): string {
+  const main: ArtifactSpec = { kind: "terminal", root };
+  const key = artifactId(main);
+  if (!state.open.some((a) => a.owner === frontOwner && a.key === key)) return openArtifact(main);
+  terminalSeq += 1;
+  return openArtifact({ ...main, tab: `t${terminalSeq}` });
+}
+
 /**
  * Opens (or focuses) an artifact of `owner`, by default the chat in front (T-125). A code
  * artifact asked for at a line moves to it.
  */
 export function openArtifact(spec: ArtifactSpec, openedBy: "agent" | "owner" = "owner", owner = frontOwner) {
+  return open(spec, openedBy, owner, false);
+}
+
+/**
+ * Opens an artifact the chat's agent asked for without showing it (T-151): the panel never opens or
+ * changes by itself. It is marked `unseen`, which the rail shows, until `markSeen`.
+ */
+export function openQuietly(spec: ArtifactSpec, owner: string) {
+  return open(spec, "agent", owner, true);
+}
+
+/** The owner is looking at this artifact now. */
+export function markSeen(id: string) {
+  if (state.open.some((a) => a.id === id && a.unseen))
+    set({ ...state, open: state.open.map((a) => (a.id === id ? { ...a, unseen: false } : a)) });
+}
+
+function open(spec: ArtifactSpec, openedBy: "agent" | "owner", owner: string, quiet: boolean) {
+  const shown = (id: string) => (quiet ? {} : { activeId: id, focus: state.focus + 1 });
   const key = artifactId(spec);
   const existing = state.open.find((a) => a.owner === owner && a.key === key);
   if (existing) {
     const id = existing.id;
     set({
       ...state,
-      activeId: id,
-      focus: state.focus + 1,
-      open: state.open.map((a) => (a.id === id ? { ...a, spec: { ...a.spec, ...spec } as ArtifactSpec } : a)),
+      ...shown(id),
+      open: state.open.map((a) =>
+        a.id === id ? { ...a, spec: { ...a.spec, ...spec } as ArtifactSpec, unseen: quiet || a.unseen } : a,
+      ),
     });
     return id;
   }
-  // Browsers after the first in a chat are numbered, so their tabs can be told apart.
-  const browsers = state.open.filter((a) => a.owner === owner && a.spec.kind === "browser").length;
+  // Browsers and terminals after the first in a chat are numbered, so their tabs can be told
+  // apart: the lowest number no open one has.
   const base = artifactTitle(spec);
-  const title = spec.kind === "browser" && browsers > 0 ? `${base} ${browsers + 1}` : base;
+  let title = base;
+  if (spec.kind === "browser" || spec.kind === "terminal") {
+    const taken = new Set(state.open.filter((a) => a.owner === owner).map((a) => a.title));
+    for (let n = 2; taken.has(title); n++) title = `${base} ${n}`;
+  }
   // The key keeps its kind prefix (the close check looks for `terminal:`); the owner makes it
   // unique, and a counter covers a key reopened in a new chat after the first moved on.
   let id = `${key}@${owner}`;
   for (let n = 2; state.open.some((a) => a.id === id); n++) id = `${key}@${owner}#${n}`;
-  const art: Artifact = { id, key, owner, spec, title, openedBy, versions: [], rev: 0 };
-  set({ ...state, open: [...state.open, art], activeId: id, focus: state.focus + 1 });
+  const art: Artifact = { id, key, owner, spec, title, openedBy, versions: [], rev: 0, unseen: quiet };
+  set({ ...state, open: [...state.open, art], ...shown(id) });
   return id;
 }
 
@@ -431,6 +474,17 @@ export function toRelative(root: string, p: string): string | null {
   if (full.toLowerCase().startsWith(r.toLowerCase() + "/")) return full.slice(r.length + 1);
   return null;
 }
+
+/** Artifacts holding edits that aren't on disk, by id. Editors keep it up to date with `useUnsaved`
+ * (parts.tsx); closing a tab asks first when its artifact is here (useCloseArtifacts). */
+const unsaved = new Set<string>();
+
+export function setUnsaved(id: string, on: boolean) {
+  if (on) unsaved.add(id);
+  else unsaved.delete(id);
+}
+
+export const isUnsaved = (id: string) => unsaved.has(id);
 
 // What the active artifact offers to the header's Copy, Download and Open buttons. Bodies
 // register it while mounted; it is not React state, so typing in the editor re-renders nothing.

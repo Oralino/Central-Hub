@@ -1,13 +1,14 @@
 // The open chat's own totals (T-072, combined with T-080/T-083 rows): tokens, cost, time, tokens
-// per turn, memory and the models it ran, as one LedgerRow of the right-hand panel.
+// per turn, memory, the models it ran and what its subagents used, as one LedgerRow of Overview's Setup.
 import { memo, useEffect, useMemo, useState } from "react";
 import { api } from "../chats/client";
 import { useLiveChat, type LiveItem } from "../chats/liveRuns";
-import { chatKey, type ChatStats, type ChatSummary } from "../chats/api";
+import { chatKey, type ChatSpend, type ChatStats, type ChatSummary } from "../chats/api";
 import { formatMb, formatTokens, formatUsd } from "../lib/format";
 import { formatDuration } from "../lib/time";
 import { chatRam, useRamNow } from "../ram/useRam";
 import { LedgerRow, ProviderMark, toProvider } from "../ui";
+import { WholeChat } from "./ChatContextCard";
 
 /** The peak RAM the chat's last finished reply reported, scanning back without copying. */
 function lastPeakMb(items: LiveItem[]): number | undefined {
@@ -23,7 +24,7 @@ function lastPeakMb(items: LiveItem[]): number | undefined {
  * what it shows, so the row itself re-renders when a reply starts or ends, not per token. Keyed
  * by chat, so switching chats never shows the previous chat's totals.
  */
-export function ChatTotals({ chat }: { chat: ChatSummary }) {
+export function ChatTotals({ chat, spend }: { chat: ChatSummary; spend: ChatSpend | null }) {
   const live = useLiveChat(chat);
   const { doneCount } = live;
   // A "worked" line is added when a reply ends, so the scan only reruns then.
@@ -32,6 +33,7 @@ export function ChatTotals({ chat }: { chat: ChatSummary }) {
     <ChatTotalsRow
       key={chatKey(chat)}
       chat={chat}
+      spend={spend}
       running={live.run !== null}
       runId={live.run?.id ?? ""}
       lastPeakMb={peak}
@@ -46,12 +48,14 @@ const BILLING_LABEL = { plan: "plan", api: "API", quota: "quota", local: "local"
 
 const ChatTotalsRow = memo(function ChatTotalsRow({
   chat,
+  spend,
   running,
   runId,
   lastPeakMb,
   tick,
 }: {
   chat: ChatSummary;
+  spend: ChatSpend | null;
   running: boolean;
   runId: string;
   lastPeakMb: number | undefined;
@@ -99,13 +103,7 @@ const ChatTotalsRow = memo(function ChatTotalsRow({
 
   if (!stats) {
     return (
-      <LedgerRow
-        icon="usage"
-        label="This chat"
-        value={waitingForNew ? "—" : "…"}
-        autoOpen
-        storageKey="hub.ledger.panel.chat"
-      >
+      <LedgerRow icon="usage" label="This chat" value={waitingForNew ? "—" : "…"} storageKey="hub.ledger.panel.totals">
         <span className="text-[12px] text-text-muted">
           {waitingForNew ? "Totals show after the first reply." : "Reading totals…"}
         </span>
@@ -124,8 +122,7 @@ const ChatTotalsRow = memo(function ChatTotalsRow({
       icon={stats.costUsd !== null ? "dollar" : "usage"}
       label="This chat"
       value={<span className="tabular-nums">{stats.costUsd !== null ? costLabel : `${formatTokens(tokens)} tok`}</span>}
-      autoOpen
-      storageKey="hub.ledger.panel.chat"
+      storageKey="hub.ledger.panel.totals"
     >
       <div className="flex flex-col gap-1.5">
         <Row
@@ -169,6 +166,7 @@ const ChatTotalsRow = memo(function ChatTotalsRow({
           <Row label="Memory" value={`peak ${formatMb(peakMb)}`} />
         ) : null}
       </div>
+      {spend && spend.subagentCount > 0 && <WholeChat spend={spend} className="border-t border-line pt-2" />}
       {stats.models.length > 0 && (
         <>
           <div className="h-px bg-line" aria-hidden="true" />

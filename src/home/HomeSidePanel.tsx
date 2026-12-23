@@ -1,6 +1,6 @@
 // Home's right column (mockups/01-home.png): the usage of each connected plan (T-143), the job
-// running now, and the team the next new chat works with (T-144). Each section folds (T-145).
-import { useEffect, useId, useState, type ReactNode } from "react";
+// running now, and the team the next new chat works with (T-144). Each is a box that folds (T-145, T-151).
+import { useEffect, useState, type ReactNode } from "react";
 import type { Job } from "../jobs/api";
 import { bucketTasks, isJobActive, jobSpan } from "../jobs/display";
 import { TaskStrip } from "../jobs/TaskStrip";
@@ -18,7 +18,8 @@ import {
   Icon,
   MascotAvatar,
   ProviderMark,
-  SectionHeader,
+  PanelBlock,
+  PanelBox,
   StatusDot,
   creatureFor,
   inputClass,
@@ -54,73 +55,21 @@ export function HomeSidePanel({
   return (
     <>
       <PlansSection />
-      <FoldSection id="job" title="Live job" foldedMeta={liveJob ? "1 running" : "None running"}>
-        {liveJob ? (
-          <LiveJobCard job={liveJob} onOpen={() => onOpenJob(liveJob.id)} />
-        ) : (
-          <p className="text-[12px] text-text-muted">No job running. Ask the assistant to build something.</p>
-        )}
-      </FoldSection>
+      <PanelBox title="Live job" storageKey={`${FOLD_KEY}job`} meta={liveJob ? "1 running" : "None running"}>
+        <PanelBlock>
+          {liveJob ? (
+            <LiveJobCard job={liveJob} onOpen={() => onOpenJob(liveJob.id)} />
+          ) : (
+            <p className="text-[12px] text-text-muted">No job running. Ask the assistant to build something.</p>
+          )}
+        </PanelBlock>
+      </PanelBox>
       {team.teams.length > 0 && <TeamSection team={team} />}
     </>
   );
 }
 
 const FOLD_KEY = "hub.home.folded.";
-
-/**
- * One section of Home's panel, folded and opened by its title (T-145); the choice is kept on this
- * PC. Folded, `foldedMeta` says in a few words what is inside. Used by every section below.
- */
-function FoldSection({
-  id,
-  title,
-  meta,
-  foldedMeta,
-  action,
-  children,
-}: {
-  id: string;
-  title: string;
-  meta?: ReactNode;
-  foldedMeta?: ReactNode;
-  action?: ReactNode;
-  children: ReactNode;
-}) {
-  const bodyId = useId();
-  const [folded, setFolded] = useState(() => {
-    try {
-      return localStorage.getItem(FOLD_KEY + id) === "1";
-    } catch {
-      return false;
-    }
-  });
-  const toggle = () => {
-    setFolded(!folded);
-    try {
-      localStorage.setItem(FOLD_KEY + id, folded ? "0" : "1");
-    } catch {
-      // Storage off: the fold still works for this session.
-    }
-  };
-  return (
-    <section aria-label={title} className="flex flex-col gap-3">
-      <SectionHeader
-        title={title}
-        meta={folded ? foldedMeta : meta}
-        action={action}
-        collapsed={folded}
-        onToggle={toggle}
-        controls={bodyId}
-      />
-      {!folded && (
-        <div id={bodyId} className="flex flex-col gap-3">
-          {children}
-        </div>
-      )}
-    </section>
-  );
-}
 
 /** One window of a plan: the five hours, or the long one (a week, or a month on Codex free). */
 interface PlanWindow {
@@ -224,14 +173,13 @@ function PlansSection() {
   }, [quotas]);
   const plans = fresh ?? lastGood ?? [];
   if ((fresh ?? lastGood) !== null && plans.length === 0) return null;
-  // Folded, the section still says how close the nearest limit is.
+  // The title says how close the nearest limit is, folded or not.
   const most = Math.max(0, ...plans.flatMap((p) => p.windows.map((w) => 100 - w.left)));
   return (
-    <FoldSection
-      id="plans"
+    <PanelBox
       title="Plans"
-      meta={plans.length > 1 ? `${plans.length} connected` : undefined}
-      foldedMeta={
+      storageKey={`${FOLD_KEY}plans`}
+      meta={
         plans.length === 0 ? (
           quotas.status === "failed" && "Couldn't check"
         ) : (
@@ -242,9 +190,12 @@ function PlansSection() {
         )
       }
     >
-      {quotas.status === "loading" && !lastGood && <p className="text-[12px] text-text-muted">Checking your plans…</p>}
-      {quotas.status === "failed" && !lastGood && (
-        <p className="text-[12px] text-text-muted">Couldn't check your plans.</p>
+      {plans.length === 0 && (
+        <PanelBlock>
+          <p className="text-[12px] text-text-muted">
+            {quotas.status === "failed" ? "Couldn't check your plans." : "Checking your plans…"}
+          </p>
+        </PanelBlock>
       )}
       {plans.map((plan) => {
         // The window closest to its limit is the one with the least left.
@@ -259,7 +210,7 @@ function PlansSection() {
           .filter(Boolean)
           .join(" · ");
         return (
-          <div key={plan.key} className="flex flex-col gap-1.5">
+          <PanelBlock key={plan.key}>
             <div className="flex min-w-0 items-center gap-2">
               {provider && (
                 <span aria-hidden="true" className="flex">
@@ -291,10 +242,10 @@ function PlansSection() {
               ))}
             </ul>
             {resets && <span className="text-[11px] text-text-muted">{resets}</span>}
-          </div>
+          </PanelBlock>
         );
       })}
-    </FoldSection>
+    </PanelBox>
   );
 }
 
@@ -312,7 +263,7 @@ function LiveJobCard({ job, onOpen }: { job: Job; onOpen: () => void }) {
     <button
       type="button"
       onClick={onOpen}
-      className="flex flex-col gap-2.5 rounded-lg border border-line bg-surface-card p-3 text-left transition-colors hover:border-line-strong"
+      className="-mx-2 flex cursor-pointer flex-col gap-2.5 rounded-md px-2 py-1.5 text-left transition-colors outline-none hover:bg-surface-raised focus-visible:shadow-focus"
     >
       <span className="flex items-center gap-2">
         <StatusDot status="running" />
@@ -339,91 +290,93 @@ function TeamSection({ team: t }: { team: NewChatTeam }) {
   const away = switchedOff + broken;
   const leadProvider = toProvider(t.lead?.provider ?? "");
   return (
-    <FoldSection
-      id="team"
+    <PanelBox
       title="Team for this chat"
-      foldedMeta={!t.chatsOn ? "Off" : team ? team.name : "No team"}
+      storageKey={`${FOLD_KEY}team`}
+      meta={!t.chatsOn ? "Off" : team ? undefined : "No team"}
       action={
         <Button variant="ghost" size="sm" aria-label="Edit teams in the Roster" onClick={t.onEdit}>
           Edit
         </Button>
       }
     >
-      {!t.chatsOn ? (
-        <>
-          <p className="text-[12px] text-text-muted">
-            Chats don't use your team right now. The model you chat with works without it; build jobs still use it.
-          </p>
-          <div>
-            <Button size="sm" onClick={t.onTurnOn}>
-              Use the team in chats
-            </Button>
-          </div>
-        </>
-      ) : (
-        <>
-          <select
-            aria-label="Team for this chat"
-            value={t.picked}
-            onChange={(e) => t.onPick(e.target.value)}
-            className={inputClass({ size: "sm" })}
-          >
-            {t.teams.map((x) => (
-              <option key={x.id} value={x.id}>
-                {x.name}
-                {x.id === t.defaultId ? " (default)" : ""}
-              </option>
-            ))}
-            <option value={NO_TEAM}>No team</option>
-          </select>
-          <ul className="flex flex-col gap-2.5">
-            {t.lead && (
-              <TeamLine
-                provider={t.lead.provider}
-                model={t.lead.label}
-                label={leadProvider ? providerName(leadProvider) : t.lead.label}
-                name={t.lead.label}
-                detail="The model you're talking to"
-                trail={<Badge>Lead</Badge>}
-              />
-            )}
-            {ready.map((a) => (
-              <TeamLine
-                key={a.id}
-                provider={a.provider}
-                model={a.model}
-                label={PROVIDER_META[a.provider].label}
-                name={a.count > 1 ? `${a.role} ×${a.count}` : a.role}
-                detail={`${canDo(a)} · ${a.model}`}
-                trail={
-                  statuses?.has(a.id) ? (
-                    <span className="flex items-center gap-1.5 text-[11px] text-text-muted">
-                      <StatusDot status="done" label={undefined} />
-                      Ready
-                    </span>
-                  ) : (
-                    <span className="text-[11px] text-text-muted">Checking…</span>
-                  )
-                }
-              />
-            ))}
-          </ul>
-          {!team && <p className="text-[12px] text-text-muted">This chat's model works without your team.</p>}
-          {team && ready.length === 0 && (
-            <p className="text-[12px] text-text-muted">Nobody on this team can work in chats yet.</p>
-          )}
-          {away > 0 && (
-            <p className="text-[11px] text-text-muted">
-              {away} can't work in chats:{" "}
-              {[switchedOff && `${switchedOff} switched off`, broken && `${broken} with a problem`]
-                .filter(Boolean)
-                .join(", ")}
-              . Edit shows why.
+      <PanelBlock>
+        {!t.chatsOn ? (
+          <>
+            <p className="text-[12px] text-text-muted">
+              Chats don't use your team right now. The model you chat with works without it; build jobs still use it.
             </p>
-          )}
-        </>
-      )}
-    </FoldSection>
+            <div>
+              <Button size="sm" onClick={t.onTurnOn}>
+                Use the team in chats
+              </Button>
+            </div>
+          </>
+        ) : (
+          <>
+            <select
+              aria-label="Team for this chat"
+              value={t.picked}
+              onChange={(e) => t.onPick(e.target.value)}
+              className={inputClass({ size: "sm" })}
+            >
+              {t.teams.map((x) => (
+                <option key={x.id} value={x.id}>
+                  {x.name}
+                  {x.id === t.defaultId ? " (default)" : ""}
+                </option>
+              ))}
+              <option value={NO_TEAM}>No team</option>
+            </select>
+            <ul className="flex flex-col gap-2.5">
+              {t.lead && (
+                <TeamLine
+                  provider={t.lead.provider}
+                  model={t.lead.label}
+                  label={leadProvider ? providerName(leadProvider) : t.lead.label}
+                  name={t.lead.label}
+                  detail="The model you're talking to"
+                  trail={<Badge>Lead</Badge>}
+                />
+              )}
+              {ready.map((a) => (
+                <TeamLine
+                  key={a.id}
+                  provider={a.provider}
+                  model={a.model}
+                  label={PROVIDER_META[a.provider].label}
+                  name={a.count > 1 ? `${a.role} ×${a.count}` : a.role}
+                  detail={`${canDo(a)} · ${a.model}`}
+                  trail={
+                    statuses?.has(a.id) ? (
+                      <span className="flex items-center gap-1.5 text-[11px] text-text-muted">
+                        <StatusDot status="done" label={undefined} />
+                        Ready
+                      </span>
+                    ) : (
+                      <span className="text-[11px] text-text-muted">Checking…</span>
+                    )
+                  }
+                />
+              ))}
+            </ul>
+            {!team && <p className="text-[12px] text-text-muted">This chat's model works without your team.</p>}
+            {team && ready.length === 0 && (
+              <p className="text-[12px] text-text-muted">Nobody on this team can work in chats yet.</p>
+            )}
+            {away > 0 && (
+              <p className="text-[11px] text-text-muted">
+                {away} can't work in chats:{" "}
+                {[switchedOff && `${switchedOff} switched off`, broken && `${broken} with a problem`]
+                  .filter(Boolean)
+                  .join(", ")}
+                . Edit shows why.
+              </p>
+            )}
+          </>
+        )}
+      </PanelBlock>
+    </PanelBox>
   );
 }
 

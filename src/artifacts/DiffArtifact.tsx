@@ -60,6 +60,9 @@ const STATUS_LETTER: Record<DiffFile["status"], { letter: string; tone: string; 
   copied: { letter: "C", tone: "text-warning", label: "Copied" },
 };
 
+/** Narrower than this, the file list starts folded: it is 224px wide and code needs the rest. */
+const LIST_MIN_WIDTH = 600;
+
 export default function DiffArtifact({ artifact }: BodyProps) {
   const spec = artifact.spec as DiffSpec;
   const toast = useToast();
@@ -79,7 +82,22 @@ export default function DiffArtifact({ artifact }: BodyProps) {
   const [confirmRejectAll, setConfirmRejectAll] = useState(false);
   const [confirmSend, setConfirmSend] = useState(false);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
-  const [showList, setShowList] = useState(true);
+  // The file list folds away in a narrow panel, where it would leave the changes no room, until the
+  // owner shows or hides it (T-151). Picking a file there folds it again.
+  const [listChoice, setListChoice] = useState<boolean | null>(null);
+  const [narrow, setNarrow] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = rootRef.current;
+    if (!el) return;
+    const observer = new ResizeObserver(() => {
+      // Zero while another tab is in front: keep what it was.
+      if (el.clientWidth > 0) setNarrow(el.clientWidth < LIST_MIN_WIDTH);
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  const showList = listChoice ?? !narrow;
   const commentSeq = useRef(0);
   const fileRefs = useRef(new Map<string, HTMLElement>());
   // With review on, a job diff shows the reviewer's and the owner's comments as one thread and a
@@ -250,6 +268,7 @@ export default function DiffArtifact({ artifact }: BodyProps) {
 
   const jump = (path: string) => {
     setSelected(path);
+    if (narrow) setListChoice(null);
     fileRefs.current.get(path)?.scrollIntoView({ block: "start", behavior: "smooth" });
   };
 
@@ -258,8 +277,9 @@ export default function DiffArtifact({ artifact }: BodyProps) {
     : `Changes against ${result?.baseLabel ?? spec.base ?? "HEAD"}`;
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div ref={rootRef} className="flex min-h-0 flex-1 flex-col">
       <SubHeader
+        wrap
         right={
           <>
             <Button
@@ -270,7 +290,7 @@ export default function DiffArtifact({ artifact }: BodyProps) {
               aria-label={showList ? "Hide the file list" : "Show the file list"}
               aria-pressed={showList}
               title="File list"
-              onClick={() => setShowList((v) => !v)}
+              onClick={() => setListChoice(!showList)}
             />
             <Segmented
               size="sm"
@@ -419,24 +439,28 @@ export default function DiffArtifact({ artifact }: BodyProps) {
                   <span className={`font-mono text-[11px] font-semibold ${STATUS_LETTER[f.status].tone}`}>
                     {STATUS_LETTER[f.status].letter}
                   </span>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="min-w-0 font-mono"
-                    title="Open the file"
-                    disabled={f.status === "deleted"}
-                    onClick={() =>
-                      openArtifact({ kind: "code", root: spec.root, path: f.path, line: f.hunks[0]?.newStart })
-                    }
-                  >
-                    <span className="truncate">{f.status === "renamed" ? `${f.oldPath} → ${f.newPath}` : f.path}</span>
-                  </Button>
-                  <span className="font-mono text-[11px]">
+                  <span className="min-w-0 overflow-hidden">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="max-w-full font-mono"
+                      title={`Open ${f.path}`}
+                      disabled={f.status === "deleted"}
+                      onClick={() =>
+                        openArtifact({ kind: "code", root: spec.root, path: f.path, line: f.hunks[0]?.newStart })
+                      }
+                    >
+                      <span className="truncate">
+                        {f.status === "renamed" ? `${f.oldPath} → ${f.newPath}` : narrow ? baseName(f.path) : f.path}
+                      </span>
+                    </Button>
+                  </span>
+                  <span className="shrink-0 font-mono text-[11px]">
                     <span className="text-success">+{f.added}</span> <span className="text-danger">−{f.removed}</span>
                   </span>
                   {threaded && <FileThreadBadge comments={threaded.comments.filter((c) => c.path === f.path)} />}
                   {live && f.hunks.length > 1 && (
-                    <span className="ml-auto flex gap-1.5">
+                    <span className="ml-auto flex shrink-0 gap-1.5">
                       <Button size="sm" variant="ghost" busy={busy === f.path} onClick={() => void reject(f, null)}>
                         Reject file
                       </Button>

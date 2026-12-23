@@ -12,7 +12,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent }
 import { Button, Callout, Icon, TabStrip, inputClass, useToast } from "../ui";
 import { api } from "./client";
 import { csvLine, guessSeparator, parseCsv, parseCsvRows, spliceCsv, toCsv, type CsvRow } from "./csv";
-import { BodyState, SubHeader, VersionPicker, useArtifactExport } from "./parts";
+import { BodyState, SubHeader, VersionPicker, useArtifactExport, useUnsaved } from "./parts";
 import { CellText, formatBytes } from "./SqliteArtifact";
 import type { BodyProps } from "./ArtifactPanel";
 import type { Cell, Sheet } from "./api";
@@ -81,6 +81,7 @@ export default function SheetArtifact({ artifact }: BodyProps) {
   const [viewing, setViewing] = useState<number | null>(null);
   const [editing, setEditing] = useState<{ pos: Pos; text: string } | null>(null);
   const [dirty, setDirty] = useState(false);
+  useUnsaved(artifact.id, dirty);
   const [source, setSource] = useState<CsvSource | null>(null);
   const grid = useRef<HTMLDivElement>(null);
 

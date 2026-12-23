@@ -792,6 +792,7 @@ impl ChatsState {
                     thought_seconds: None,
                     detail: None,
                     at_ms: None,
+                    denied: false,
                 });
             }
 

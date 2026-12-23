@@ -16,7 +16,7 @@ import { api } from "./client";
 import { DOCUMENT_CSS } from "./exportCss";
 import { hubHighlight, hubTheme, languageFor } from "./codemirror";
 import { blockHunks, diffWords, rejectHunk, slug, splitBlocks, type Hunk } from "./docDiff";
-import { BodyState, SubHeader, VersionPicker, useArtifactExport, versionLabel } from "./parts";
+import { BodyState, SubHeader, VersionPicker, useArtifactExport, useUnsaved, versionLabel } from "./parts";
 import type { BodyProps } from "./ArtifactPanel";
 import { addVersion, baseName, refreshArtifact, sendToAgent, takePendingSource, type FileSpec } from "./store";
 
@@ -462,11 +462,13 @@ export default function DocumentArtifact({ artifact, active }: BodyProps) {
     openPath: spec.path,
   });
 
+  const dirty = draft !== null && draft !== text;
+  useUnsaved(artifact.id, dirty);
+
   if (loadError && text === null) return <BodyState error={loadError} onRetry={() => refreshArtifact(artifact.id)} />;
   if (text === null) return <BodyState loading />;
 
   const stem = baseName(spec.path).replace(/\.[^.]+$/, "");
-  const dirty = draft !== null && draft !== text;
   const fmt =
     (pre: string, post = pre) =>
     () => {

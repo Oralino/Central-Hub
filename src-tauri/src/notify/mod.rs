@@ -341,7 +341,10 @@ fn chat_toast(request: &ApprovalRequest) -> Toast {
     };
     Toast {
         kind: ToastKind::Blocked,
-        title: "A chat is waiting for your approval".into(),
+        title: match request.asker {
+            Some(_) => "A subagent is waiting for your approval".into(),
+            None => "A chat is waiting for your approval".into(),
+        },
         body: line(&what, MAX_BODY),
         target: Target::Chat { chat_id },
     }

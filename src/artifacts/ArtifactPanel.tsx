@@ -1,8 +1,7 @@
-﻿// Artifacts panel (T-064): the right-hand column that shows what the agent made or changed.
-// Tabs along the top, the active tab's tools on the right (copy, download, open in the
-// Windows app, full screen, close). This file and each body are lazy chunks: App loads the
-// panel only once something is opened, and a body's code (CodeMirror for files) loads only
-// when a tab of that kind opens. Closing every tab unmounts the panel.
+﻿// Artifact bodies (T-064) and what surrounds them: `ArtifactHost` and `ArtifactActions` for the side
+// panel (T-151), and the drawer the Jobs screen opens them in, with its own tabs and toolbar. This
+// file and each body are lazy chunks: App loads it only once something is opened, and a body's code
+// (CodeMirror for files) loads only when a tab of that kind opens.
 import {
   lazy,
   Suspense,
@@ -13,6 +12,7 @@ import {
   type ComponentType,
   type KeyboardEvent,
   type PointerEvent,
+  type ReactNode,
 } from "react";
 import { Button, TabStrip, useToast } from "../ui";
 import { api } from "./client";
@@ -60,39 +60,15 @@ const BODIES: Record<ArtifactKind, ComponentType<BodyProps>> = {
 };
 
 /**
- * The toolbar (copy, download, open, full screen, close) and the bodies of the artifacts in `ids`.
- * Every body stays mounted, only the front one shown, so unsaved edits survive switching tabs.
- * Used inside the side panel (one tab per artifact) and inside the Jobs drawer below.
+ * What can be done with the artifact in front: copy, download, open in the Windows app. Shown in the
+ * side panel's header and in the Jobs drawer's toolbar. Nothing for the browser, which has its own.
  */
-export function ArtifactHost({
-  ids,
-  activeId,
-  visible = true,
-  onClose,
-}: {
-  ids: string[];
-  activeId: string | null;
-  visible?: boolean;
-  /** Close button of the toolbar: the whole panel in the drawer, the one tab in the side panel. */
-  onClose: () => void;
-}) {
-  const { open, fullscreen } = useArtifacts();
+export function ArtifactActions({ activeId }: { activeId: string | null }) {
+  const active = useArtifacts().open.find((a) => a.id === activeId) ?? null;
   const toast = useToast();
-  const mine = open.filter((a) => ids.includes(a.id));
-  const active = mine.find((a) => a.id === activeId) ?? null;
-  // Re-render only when what the header buttons can do changes; read the export at click time.
+  // Re-render only when what the buttons can do changes; read the export at click time.
   useSyncExternalStore(subscribeExports, () => exportKey(activeId));
   const exp = getExport(activeId);
-  const full = fullscreen && visible && !!active;
-
-  useEffect(() => {
-    if (!full) return;
-    const onKey = (e: globalThis.KeyboardEvent) => {
-      if (e.key === "Escape" && !e.defaultPrevented) setFullscreen(false);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [full]);
 
   const copy = useCallback(async () => {
     const text = getExport(activeId)?.text?.();
@@ -127,73 +103,117 @@ export function ArtifactHost({
     }
   }, [active, activeId, toast]);
 
-  if (!mine.length) return null;
+  if (!active || active.spec.kind === "browser") return null;
   const canText = !!exp?.text;
   const canOpen = !!exp?.openPath || !!exp?.openFolder;
+  return (
+    <>
+      <Button
+        variant="ghost"
+        size="sm"
+        iconOnly
+        icon="copy"
+        aria-label="Copy"
+        title="Copy"
+        disabled={!canText}
+        onClick={copy}
+      />
+      <Button
+        variant="ghost"
+        size="sm"
+        iconOnly
+        icon="download"
+        aria-label="Download"
+        title="Download"
+        disabled={!canText}
+        onClick={download}
+      />
+      <Button
+        variant="ghost"
+        size="sm"
+        iconOnly
+        icon="external"
+        aria-label="Open in the Windows app"
+        title="Open in the Windows app"
+        disabled={!canOpen}
+        onClick={openExternal}
+      />
+    </>
+  );
+}
 
+/**
+ * The bodies of the artifacts in `ids`. Every body stays mounted, only the front one(s) shown, so
+ * unsaved edits, terminals and web pages survive switching tabs or moving between halves. In `grid`
+ * mode (used by the side panel), the wrapper is `display: contents` and each visible body is placed
+ * on row 3 (top half) or row 7 (lower half) without moving DOM nodes. Without `grid`, it renders a
+ * plain flex host for the Jobs drawer and parked browsers.
+ */
+export function ArtifactHost({
+  ids,
+  activeId,
+  belowActiveId = null,
+  visible = true,
+  toolbar,
+  full = false,
+  grid = false,
+}: {
+  ids: string[];
+  activeId: string | null;
+  /** Artifact id in front in the side panel's lower half (only in `grid` mode). */
+  belowActiveId?: string | null;
+  visible?: boolean;
+  toolbar?: ReactNode;
+  /** Covers the whole window (the drawer's full screen; the side panel grows by itself). */
+  full?: boolean;
+  /** Places each visible body directly into the parent CSS grid via `display: contents`. */
+  grid?: boolean;
+}) {
+  const mine = useArtifacts().open.filter((a) => ids.includes(a.id));
+  if (!mine.length) return null;
+  if (grid) {
+    return (
+      <div className="contents">
+        {mine.map((a) => {
+          const Body = BODIES[a.spec.kind];
+          const isTop = visible && a.id === activeId;
+          const isBelow = visible && !isTop && belowActiveId !== null && a.id === belowActiveId;
+          const on = isTop || isBelow;
+          const slot = isTop ? "col-start-1 row-start-3" : isBelow ? "col-start-1 row-start-7" : "";
+          return (
+            <div
+              key={a.id}
+              role="tabpanel"
+              aria-label={a.title}
+              hidden={!on}
+              className={`hub-side-text min-h-0 min-w-0 flex-col bg-bg ${on ? `flex ${slot}` : "hidden"}`}
+            >
+              <Suspense
+                fallback={
+                  <div className="flex flex-1 items-center justify-center text-xs text-text-muted">Loading…</div>
+                }
+              >
+                <Body artifact={a} active={on} />
+              </Suspense>
+            </div>
+          );
+        })}
+      </div>
+    );
+  }
   return (
     <div
       hidden={!visible}
       className={`min-h-0 min-w-0 flex-1 flex-col bg-bg ${visible ? (full ? "fixed inset-0 z-40 flex" : "flex") : "hidden"}`}
     >
-      {/* The browser has its own toolbar. */}
-      <div
-        hidden={active?.spec.kind === "browser"}
-        className="flex h-11 shrink-0 items-center justify-end gap-0.5 border-b border-line px-2"
-      >
-        <span className="mr-auto truncate pl-2 text-[12px] text-text-muted" title={active?.spec.root}>
-          {active?.spec.root}
-        </span>
-        <Button
-          variant="ghost"
-          size="sm"
-          iconOnly
-          icon="copy"
-          aria-label="Copy"
-          title="Copy"
-          disabled={!canText}
-          onClick={copy}
-        />
-        <Button
-          variant="ghost"
-          size="sm"
-          iconOnly
-          icon="download"
-          aria-label="Download"
-          title="Download"
-          disabled={!canText}
-          onClick={download}
-        />
-        <Button
-          variant="ghost"
-          size="sm"
-          iconOnly
-          icon="external"
-          aria-label="Open in the Windows app"
-          title="Open in the Windows app"
-          disabled={!canOpen}
-          onClick={openExternal}
-        />
-        <Button
-          variant="ghost"
-          size="sm"
-          iconOnly
-          icon={fullscreen ? "minimize" : "maximize"}
-          aria-label={fullscreen ? "Exit full screen" : "Full screen"}
-          title={fullscreen ? "Exit full screen (Esc)" : "Full screen"}
-          onClick={() => setFullscreen(!fullscreen)}
-        />
-        <Button variant="ghost" size="sm" iconOnly icon="x" aria-label="Close" title="Close" onClick={onClose} />
-      </div>
+      {toolbar}
       {mine.map((a) => {
         const Body = BODIES[a.spec.kind];
         const on = a.id === activeId;
         return (
           <div key={a.id} role="tabpanel" aria-label={a.title} hidden={!on} className="flex min-h-0 flex-1 flex-col">
             <Suspense
-              fallback={
-                <div className="flex flex-1 items-center justify-center text-[12px] text-text-muted">Loading…</div>
-              }
+              fallback={<div className="flex flex-1 items-center justify-center text-xs text-text-muted">Loading…</div>}
             >
               <Body artifact={a} active={on && visible} />
             </Suspense>
@@ -214,7 +234,44 @@ export default function ArtifactPanel({ width, onWidth }: { width: number; onWid
     ? artifacts.activeId
     : (open[open.length - 1]?.id ?? null);
   const { closeTabs, dialog } = useCloseArtifacts();
+  const full = fullscreen && open.length > 0;
+  useEffect(() => {
+    if (!full) return;
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key === "Escape" && !e.defaultPrevented) setFullscreen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [full]);
   if (!open.length) return null;
+  const active = open.find((a) => a.id === activeId);
+  // The browser has its own toolbar.
+  const toolbar = active && active.spec.kind !== "browser" && (
+    <div className="flex h-11 shrink-0 items-center justify-end gap-0.5 border-b border-line px-2">
+      <span className="mr-auto truncate pl-2 text-[12px] text-text-muted" title={active.spec.root}>
+        {active.spec.root}
+      </span>
+      <ArtifactActions activeId={activeId} />
+      <Button
+        variant="ghost"
+        size="sm"
+        iconOnly
+        icon={fullscreen ? "minimize" : "maximize"}
+        aria-label={fullscreen ? "Exit full screen" : "Full screen"}
+        title={fullscreen ? "Exit full screen (Esc)" : "Full screen"}
+        onClick={() => setFullscreen(!fullscreen)}
+      />
+      <Button
+        variant="ghost"
+        size="sm"
+        iconOnly
+        icon="x"
+        aria-label="Close"
+        title="Close"
+        onClick={() => closeTabs(open.map((a) => a.id))}
+      />
+    </div>
+  );
   return (
     <aside
       data-area="artifacts"
@@ -243,7 +300,7 @@ export default function ArtifactPanel({ width, onWidth }: { width: number; onWid
           onClose={(id) => closeTabs([id])}
         />
       </div>
-      <ArtifactHost ids={open.map((a) => a.id)} activeId={activeId} onClose={() => closeTabs(open.map((a) => a.id))} />
+      <ArtifactHost ids={open.map((a) => a.id)} activeId={activeId} full={full} toolbar={toolbar} />
       {dialog}
     </aside>
   );

@@ -4,7 +4,7 @@
 //! fields mapped on 2026-12-11 (see the T-024 ticket). Called by `ChatsState::transcript`.
 //! Read-only: the file is opened with SQLITE_OPEN_READ_ONLY.
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::path::Path;
 
 use rusqlite::{Connection, OpenFlags};
@@ -52,29 +52,37 @@ fn read_transcript_inner(path: &Path, keep: Option<usize>) -> Result<(Vec<Messag
     // Antigravity may be writing; wait a little rather than fail with SQLITE_BUSY.
     conn.busy_timeout(std::time::Duration::from_secs(2))
         .map_err(|e| e.to_string())?;
+    let denied = denied_steps(&conn);
     let mut stmt = conn
         .prepare(
             "SELECT step_type, CASE WHEN step_type = ?1 THEN substr(step_payload, 1, ?2) \
-             ELSE step_payload END \
+             ELSE step_payload END, idx \
              FROM steps WHERE step_type IN (?3, ?4, ?1) AND step_format = 0 ORDER BY idx",
         )
         .map_err(|e| e.to_string())?;
     let rows = stmt
         .query_map(
             rusqlite::params![TOOL_STEP, TOOL_PREFIX_BYTES, USER_INPUT, AGENT_RESPONSE],
-            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<Vec<u8>>>(1)?)),
+            |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, Option<Vec<u8>>>(1)?,
+                    r.get::<_, i64>(2)?,
+                ))
+            },
         )
         .map_err(|e| e.to_string())?;
 
     let mut out: VecDeque<Message> = VecDeque::new();
     let mut truncated = false;
     for row in rows {
-        let Ok((kind, Some(payload))) = row else {
+        let Ok((kind, Some(payload), idx)) = row else {
             continue;
         };
-        let Some(message) = step_message(kind, &payload) else {
+        let Some(mut message) = step_message(kind, &payload) else {
             continue;
         };
+        message.denied = denied.contains(&idx);
         // An agent turn spans several response steps around its tool calls: join text
         // that follows text, as the Claude Code reader does.
         if let (Some(last), Role::Assistant) = (out.back_mut(), message.role)
@@ -95,6 +103,20 @@ fn read_transcript_inner(path: &Path, keep: Option<usize>) -> Result<(Vec<Messag
     Ok((out.into(), truncated))
 }
 
+/// The tool steps that ended because they weren't allowed (T-140): status 7 (failed) with
+/// "denied" in the error details, as `agy` 1.6.2 saves a rejected request (read 2026-12-23).
+/// Empty for a file without those columns. Called by `read_transcript_inner`.
+fn denied_steps(conn: &Connection) -> HashSet<i64> {
+    let sql = "SELECT idx FROM steps WHERE step_type = ?1 AND status = 7 \
+               AND instr(error_details, CAST('denied' AS BLOB)) > 0";
+    let Ok(mut stmt) = conn.prepare(sql) else {
+        return HashSet::new();
+    };
+    stmt.query_map([TOOL_STEP], |r| r.get(0))
+        .map(|rows| rows.filter_map(Result::ok).collect())
+        .unwrap_or_default()
+}
+
 /// One step as a message, or None for steps with no text to show.
 pub fn step_message(kind: i64, payload: &[u8]) -> Option<Message> {
     let (role, path) = match kind {
@@ -111,6 +133,10 @@ pub fn step_message(kind: i64, payload: &[u8]) -> Option<Message> {
     };
     // A question asked with `ask_question` (T-121) reads back as the ` ```question ` block the
     // chat draws as a card, as it showed during the reply, instead of a tool line.
+    // What Central told the agent after a denied step (T-140) isn't the owner's message.
+    if role == Role::User && text.starts_with(crate::providers::antigravity_acp::DENIED_NOTE) {
+        return None;
+    }
     if role == Role::Tool && text == "ask_question" {
         let args = string_at(payload, TOOL_ARGS)
             .and_then(|a| serde_json::from_str::<serde_json::Value>(&a).ok())?;
@@ -221,5 +247,28 @@ mod send_time_tests {
         ];
         let m = step_message(USER_INPUT, &payload).unwrap();
         assert_eq!((m.text.as_str(), m.at_ms), ("hi", Some(100_000)));
+    }
+
+    /// What Central tells the agent after a denied step isn't shown as the owner's words (T-140).
+    #[test]
+    fn a_denial_note_is_left_out() {
+        let note = format!("{}No.", crate::providers::antigravity_acp::DENIED_NOTE);
+        let mut payload = vec![0x9a, 0x01, note.len() as u8 + 2, 0x12, note.len() as u8];
+        payload.extend(note.as_bytes());
+        assert!(step_message(USER_INPUT, &payload).is_none());
+    }
+
+    #[test]
+    fn only_a_failed_tool_step_that_was_denied_counts_as_denied() {
+        let conn = Connection::open_in_memory().unwrap();
+        assert!(denied_steps(&conn).is_empty(), "a file without the table");
+        conn.execute_batch(
+            "CREATE TABLE steps (idx INTEGER, step_type INTEGER, status INTEGER, error_details BLOB);
+             INSERT INTO steps VALUES (1, 132, 7, CAST('permission denied' AS BLOB));
+             INSERT INTO steps VALUES (2, 132, 7, CAST('exit code 1' AS BLOB));
+             INSERT INTO steps VALUES (3, 132, 9, NULL);",
+        )
+        .unwrap();
+        assert_eq!(denied_steps(&conn), HashSet::from([1]));
     }
 }

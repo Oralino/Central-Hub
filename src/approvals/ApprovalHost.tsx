@@ -1,7 +1,7 @@
 // Shows the approval requests (T-065): a modal for the chat in view (mockup a, b, d), and a card
 // docked bottom right for job workers and other chats (c, g) with the queue count. The card has
 // Deny and Review only: the owner allows after seeing the full request. Mounted once by App.
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Job } from "../jobs/api";
 import { api as chatsApi } from "../chats/client";
 import { Badge, Button, Icon } from "../ui";
@@ -9,6 +9,42 @@ import type { ApprovalRequest } from "./api";
 import { ApprovalDialog } from "./ApprovalDialog";
 import { shortAction } from "./describe";
 import { answer, setChatInView, useApprovals } from "./store";
+
+/** The docked card's width and edge gap, and the room the changed-files chip takes above the message box. */
+const DOCK_WIDTH = 300;
+const EDGE = 16;
+const CHIP_ROOM = 32;
+/** Once lifted, the card also steps left of the rail, whose buttons it would reach. */
+const PAST_RAIL = 80;
+
+/** Where the docked card sits, from the bottom and the right: above the message box when the window is so narrow
+ * that the card would cover it (T-140), else at the corner. Measured again on every render of the
+ * host (a view change) and whenever the box or the window changes size. */
+function useClearOfComposer(card: React.RefObject<HTMLElement | null>): { bottom: number; right: number } {
+  const [bottom, setBottom] = useState(EDGE);
+  const [right, setRight] = useState(EDGE);
+  useLayoutEffect(() => {
+    const box = document.querySelector("[data-composer]");
+    const place = () => {
+      const r = box?.getBoundingClientRect();
+      const height = card.current?.offsetHeight ?? 0;
+      const covers = !!r && r.width > 0 && r.right > window.innerWidth - DOCK_WIDTH - EDGE;
+      const above = covers ? window.innerHeight - r.top + CHIP_ROOM : EDGE;
+      setBottom(Math.max(EDGE, Math.min(above, window.innerHeight - height - EDGE)));
+      setRight(covers ? PAST_RAIL : EDGE);
+    };
+    place();
+    const ro = new ResizeObserver(place);
+    ro.observe(document.body);
+    if (box) ro.observe(box);
+    window.addEventListener("resize", place);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener("resize", place);
+    };
+  });
+  return { bottom, right };
+}
 
 export function ApprovalHost({
   chatInView,
@@ -23,6 +59,8 @@ export function ApprovalHost({
   const { pending } = useApprovals();
   const [reviewing, setReviewing] = useState<string | null>(null);
   const titles = useChatTitles(pending);
+  const card = useRef<HTMLElement>(null);
+  const place = useClearOfComposer(card);
 
   useEffect(() => setChatInView(chatInView), [chatInView]);
 
@@ -50,7 +88,7 @@ export function ApprovalHost({
   const jobOf = (r: ApprovalRequest) =>
     r.source.kind === "job" ? jobs.find((j) => j.id === (r.source as { jobId: string }).jobId) : undefined;
   const chatTitle = (r: ApprovalRequest) =>
-    r.source.kind === "chat" && r.source.chatId ? titles[r.source.chatId] : undefined;
+    r.asker ? undefined : r.source.kind === "chat" && r.source.chatId ? titles[r.source.chatId] : undefined;
 
   if (modal) {
     return (
@@ -73,12 +111,14 @@ export function ApprovalHost({
   const where =
     first.source.kind === "job"
       ? `${job?.title ?? first.source.jobId} · ${first.source.role}`
-      : (chatTitle(first) ?? "Another chat");
+      : (first.asker ?? chatTitle(first) ?? "Another chat");
   return (
     <aside
+      ref={card}
+      style={place}
       aria-label="Approval waiting"
       aria-live="polite"
-      className="fixed right-4 bottom-4 z-40 flex w-[300px] flex-col gap-2 rounded-xl border border-line-strong bg-surface-overlay px-3.5 py-3 shadow-overlay"
+      className="fixed z-40 flex w-[300px] flex-col gap-2 rounded-xl border border-line-strong bg-surface-overlay px-3.5 py-3 shadow-overlay"
     >
       <div className="flex min-w-0 items-center gap-2 text-[12px]">
         <Badge tone="warning" dot="review">

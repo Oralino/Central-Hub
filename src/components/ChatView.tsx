@@ -93,7 +93,7 @@ import { ChatTasks } from "./ChatTasks";
 import { useComposer, type HubAction } from "./composer/useComposer";
 import { CommandCards } from "./composer/CommandCards";
 import { addCard, updateCard } from "./composer/cards";
-import { ArtifactsMenu, ChangedFilesDock } from "../artifacts/ChatArtifacts";
+import { ChangedFilesDock } from "../artifacts/ChatArtifacts";
 import { foldStepLine, WorkingIndicator } from "./ActivityTrail";
 import { foldTitle, groupReplies, hasFold, placeInReplies, type Block, type ReplyNote } from "../chats/replyGroups";
 import { trimShownByLive } from "../chats/liveTranscript";
@@ -165,8 +165,6 @@ export default function ChatView({
   onTasksChange,
   onLeadChange,
   newTeam = null,
-  headerExtra,
-  reserveRight = false,
   settingsVersion = 0,
   onChangeApprovalTimeout,
   seed = null,
@@ -188,7 +186,7 @@ export default function ChatView({
   /** The new-chat picker's or pending switch's Local · API model, for the context panel's
    * "This computer" card (T-039, T-046); null when another kind of model is active. */
   onPickedLocal?: (local: { source: LocalSourceId; model: string } | null) => void;
-  /** Live context window breakdown & actions for the active chat, shown in ContextPanel (T-046). */
+  /** Live context window breakdown & actions for the active chat, shown in the side panel's Overview (T-046). */
   onChatContextChange?: (state: ChatContextPanelState | null) => void;
   /** The task list the chat shows, for the context panel's Plan (T-072). */
   onTasksChange?: (tasks: PlanTask[] | null) => void;
@@ -196,10 +194,6 @@ export default function ChatView({
   onLeadChange?: (lead: ChatLead | null) => void;
   /** The team picked for the next new chat (T-144); null follows the default one. */
   newTeam?: string | null;
-  /** The Activity switch (T-077), drawn at the end of the header while the side panel is docked. */
-  headerExtra?: ReactNode;
-  /** The panel switches float over the end of this header (nothing docked beside the chat). */
-  reserveRight?: boolean;
   /** Incremented by App when Settings closes so ChatView reloads switching/quota settings. */
   settingsVersion?: number;
   /** Opens Settings on the approval timeout (the timed-out line's "Change timeout", T-065). */
@@ -322,7 +316,10 @@ export default function ChatView({
   // T-089: Ctrl+F finds in the messages; the Quote button puts text in the message box.
   const feedRef = useRef<HTMLDivElement>(null);
   const find = useFindInChat(feedRef, currentChatKey);
-  const asked = useApprovals().pending.some((r) => r.source.kind === "chat" && r.source.chatId === (chat?.id ?? null));
+  const askedCount = useApprovals().pending.filter(
+    (r) => r.source.kind === "chat" && r.source.chatId === (chat?.id ?? null),
+  ).length;
+  const asked = askedCount > 0;
   useEffect(() => {
     const onInsert = (e: Event) => {
       const { text } = (e as CustomEvent<InsertIntoComposer>).detail;
@@ -635,6 +632,11 @@ export default function ChatView({
     if (live.items[live.items.length - 1]?.kind === "user") follow.current = true;
     if (follow.current) end.current?.scrollIntoView({ block: "end" });
   }, [transcript, live.items, chatJobs.length]);
+  // A request's card adds no live item, so follow the end here too, or its buttons stay under the
+  // message box (T-140).
+  useEffect(() => {
+    if (follow.current && askedCount) end.current?.scrollIntoView({ block: "end" });
+  }, [askedCount]);
   const onFeedScroll = (e: React.UIEvent) => {
     const box = e.target as HTMLElement;
     if (jumping.current || !end.current || !box.contains(end.current)) return;
@@ -1656,9 +1658,7 @@ ${d}`
         />
       )}
       <ReadingLayer rootRef={feedRef} resetKey={currentChatKey} />
-      <header
-        className={`flex h-14 shrink-0 items-center gap-3 border-b border-line ${reserveRight ? "pr-24 pl-6" : "px-6"}`}
-      >
+      <header className="flex h-14 shrink-0 items-center gap-3 border-b border-line px-6">
         <div className="flex min-w-0 flex-col">
           <span className="truncate text-title text-text">
             {chat ? chat.title : blank ? "Cleared chat" : "New chat"}
@@ -1679,13 +1679,11 @@ ${d}`
           )}
           {composer.draftNote}
           {live.run && <RunningTimer startedAt={live.run.startedAt} />}
-          {chat?.folder && <ArtifactsMenu folder={chat.folder} />}
           {jobFolder && (
             <Button size="sm" icon="jobs" onClick={() => setJobDialogOpen(true)}>
               Start build job
             </Button>
           )}
-          {headerExtra}
         </div>
       </header>
 
@@ -1964,6 +1962,7 @@ ${d}`
                 />
               )}
               <div
+                data-composer
                 className="relative rounded-xl border border-line-strong bg-surface-card px-3 pt-3 pb-2.5 transition-[border-color,box-shadow] duration-[120ms] focus-within:border-accent focus-within:shadow-focus"
                 {...composer.dropProps}
               >
@@ -2002,7 +2001,6 @@ ${d}`
                       {(pendingSwitch ? pendingEngine !== "plain" : chat.tool !== "hub") && (
                         <PermissionPicker
                           mode={mode}
-                          tool={pendingSwitch ? pendingSwitch.tool : (transcript?.tool ?? chat.tool)}
                           onChange={(m) => {
                             setMode(m);
                             saveMode(chat, m);
@@ -2039,9 +2037,7 @@ ${d}`
                         />
                       )}
                       {/* Plain chat has no tools, so nothing to permit (T-033). */}
-                      {newChat.engine !== "plain" && (
-                        <PermissionPicker mode={mode} tool={newChat.picks.tool} onChange={setMode} />
-                      )}
+                      {newChat.engine !== "plain" && <PermissionPicker mode={mode} onChange={setMode} />}
                     </>
                   )}
                   <div className="flex-1" />
@@ -2767,7 +2763,7 @@ function ReplyView({
           title={foldTitle(block)}
           items={block.steps.map((s): FoldItem => {
             if (s.kind !== "step") return s;
-            return { kind: "step", running: s.running, ...foldStepLine(s.tool, s.detail, s.running) };
+            return { kind: "step", running: s.running, ...foldStepLine(s.tool, s.detail, s.running, s.denied) };
           })}
           running={block.running}
           defaultOpen={newest}
@@ -2850,20 +2846,7 @@ function formatResetLabel(raw: string | null): string | null {
   return raw;
 }
 
-/** Why a mode can't be picked for `tool`, or null. Antigravity's CLI has no way to ask (T-065). */
-function modeBlocked(m: PermissionMode, tool: ChatTool): string | null {
-  return m === "ask" && tool === "antigravity" ? "Antigravity cannot ask before acting" : null;
-}
-
-function PermissionPicker({
-  mode,
-  tool,
-  onChange,
-}: {
-  mode: PermissionMode;
-  tool: ChatTool;
-  onChange: (m: PermissionMode) => void;
-}) {
+function PermissionPicker({ mode, onChange }: { mode: PermissionMode; onChange: (m: PermissionMode) => void }) {
   const current = MODES.find((m) => m.mode === mode) ?? MODES[1];
   return (
     <Menu
@@ -2887,13 +2870,7 @@ function PermissionPicker({
       {MODES.map((m) => (
         <span key={m.mode} className="contents">
           {m.mode === "fullAccess" && <MenuSeparator />}
-          <MenuItem
-            checked={m.mode === mode}
-            description={modeBlocked(m.mode, tool) ?? m.hint}
-            hint={modeBlocked(m.mode, tool) ? "No prompts" : undefined}
-            disabled={modeBlocked(m.mode, tool) !== null}
-            onSelect={() => onChange(m.mode)}
-          >
+          <MenuItem checked={m.mode === mode} description={m.hint} onSelect={() => onChange(m.mode)}>
             {m.label}
           </MenuItem>
         </span>

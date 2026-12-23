@@ -898,8 +898,8 @@ fn cli_start_with_budget(
     budget_ids: Vec<String>,
     team: Option<String>,
 ) -> impl FnOnce(&str) -> Result<RunningTask, String> {
-    let all_approvals =
-        (tool == Tool::ClaudeCode).then(|| app.state::<Approvals>().inner().clone());
+    let all_approvals = matches!(tool, Tool::ClaudeCode | Tool::Antigravity)
+        .then(|| app.state::<Approvals>().inner().clone());
     // A chat sent in Plan or Full access has left the modes that ask: its saved "Allow for this
     // chat" rules go, so choosing Ask again later starts from nothing (T-065). Accept edits also
     // asks (T-089), so it keeps them.
@@ -911,9 +911,15 @@ fn cli_start_with_budget(
     // Every Claude Code chat gets the approval server: in Accept edits it carries what the CLI
     // would ask about, in Full access only the agent's questions (cards).
     let approvals = all_approvals;
+    let new_chat_app = chat_id.is_none().then(|| app.clone());
     let subagents = app.state::<crate::subagents::Subagents>().inner().clone();
     move |run_id: &str| {
         let failed = |e: std::io::Error| format!("Couldn't start {}: {e}.", tool.label());
+        // What the folder holds before a new chat's agent touches it, for Overview's Result.
+        if let Some(app) = &new_chat_app {
+            app.state::<super::workspace_info::WorkspaceBaselines>()
+                .begin(run_id, &cmd.cwd);
+        }
         // The browser tools' config sends this back with every call, so the hub knows which
         // chat's browser the agent means (T-125).
         cmd.env
@@ -949,7 +955,18 @@ fn cli_start_with_budget(
             claude_cli::make_interactive(&mut cmd);
         }
         match approvals {
-            Some(a) => {
+            // Antigravity asks over its own output (T-140); in Full access it never does.
+            Some(a) if tool == Tool::Antigravity && mode != PermissionMode::FullAccess => {
+                let source = ApprovalSource::Chat {
+                    chat_id,
+                    model: None,
+                };
+                let session = a.open_acp(source, &cmd.cwd.clone(), None)?;
+                session
+                    .start_acp(cmd, parser, Limits::default())
+                    .map_err(failed)
+            }
+            Some(a) if tool == Tool::ClaudeCode => {
                 let cwd = cmd.cwd.clone();
                 let session = a.open(
                     ApprovalSource::Chat {
@@ -974,15 +991,15 @@ fn cli_start_with_budget(
                 }
                 .map_err(failed)
             }
-            None if interactive => {
+            _ if interactive => {
                 process::start_interactive(cmd, parser, Limits::default()).map_err(failed)
             }
             // An Antigravity chat runs `agy acp`, a Codex chat `codex app-server` (T-110):
             // JSON-RPC both ways while it replies, so a message can be steered into it.
-            None if matches!(tool, Tool::Antigravity | Tool::Codex) => {
+            _ if matches!(tool, Tool::Antigravity | Tool::Codex) => {
                 process::start_interactive_plain(cmd, parser, Limits::default()).map_err(failed)
             }
-            None => process::start(cmd, parser, Limits::default()).map_err(failed),
+            _ => process::start(cmd, parser, Limits::default()).map_err(failed),
         }
     }
 }
@@ -1297,6 +1314,8 @@ fn launch_with_reservation(
     std::thread::spawn(move || {
         let _strata_use = strata_use;
         let free = || {
+            app.state::<super::workspace_info::WorkspaceBaselines>()
+                .forget(&forward_id);
             app.state::<ChatRuns>()
                 .runs
                 .lock()
@@ -1416,6 +1435,8 @@ fn launch_with_reservation(
                 {
                     r.chat_id = session_id.clone();
                 }
+                app.state::<super::workspace_info::WorkspaceBaselines>()
+                    .adopt(&forward_id, tool, session_id);
                 app.state::<ChatRuns>()
                     .set_background_chat(&forward_id, session_id);
                 app.state::<crate::subagents::Subagents>()
