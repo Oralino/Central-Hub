@@ -58,12 +58,15 @@ export function ThisComputerCard({ local, named = false }: { local: LocalModel; 
         </p>
       ) : (
         <>
-          <NeedLine
-            model={local.model}
-            need={need}
-            gpuFreeMb={memory.gpus.length > 0 ? gpuFree : null}
-            ramFreeMb={memory.ramFreeMb}
-          />
+          {/* Whether it fits is a question only until it is loaded: then the free memory is without it. */}
+          {loadState.loaded !== true && (
+            <NeedLine
+              model={local.model}
+              need={need}
+              gpuFreeMb={memory.gpus.length > 0 ? gpuFree : null}
+              ramFreeMb={memory.ramFreeMb}
+            />
+          )}
           {memory.gpus.length > 0 ? (
             <UsageRow label="Graphics memory" freeMb={gpuFree} totalMb={gpuTotal} />
           ) : (

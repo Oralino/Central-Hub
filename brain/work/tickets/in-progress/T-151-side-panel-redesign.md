@@ -124,6 +124,9 @@ Branch `feat/T-151-side-panel`, on top of T-152.
 - Light theme, switched on the page only: Changes with Terminal below, the status bar, and Overview.
 - A real Haiku chat in a scratch folder: its agent opened a page, the panel stayed, the dot showed and Browser showed the page (which also confirms T-152 in a chat). Compact and Reset with handoff pressed for real. Plan limits match the message box afterwards.
 - **Checks:** build, typecheck, lint, format and 143 unit tests (1 new) pass. No Rust changed.
-- **Not tested:** a chat on a local model (Ollama wasn't running), a build job in Team, unsaved edits in a spreadsheet or diagram, and a screen reader.
+- A real chat on a local model (Ollama): context, memory, status bar, no Compact button, Load and Unload. Fixed: it said the model may not fit after it was loaded.
+- A real build job started from a chat: Team shows its progress and agents, an agent's log opens as a tab, and it ends after Cancel.
+- Unsaved edits in a spreadsheet and a diagram: closing asks, and the files on disk stay as they were.
+- What a screen reader gets: all 59 controls of the rail and Overview have a name and their state. Not listened to with a screen reader.
 
 - **Review:** Codex QA (Medium). One finding, fixed and confirmed by it: a waiting focus request could take the keyboard after the owner had moved on. Its QA searches found nothing.
