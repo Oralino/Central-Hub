@@ -20,7 +20,7 @@ In the Roster's member dialog, choosing Strata offered only a placeholder called
 - No warning for a chat member whose Strata model is installed, because Central loads it on demand. The build job lead keeps the warning: build jobs don't load Strata. Other members in a build job need the model loaded first as well, and the dialog doesn't say so.
 
 ## Changes
-`src/roster/RosterView.tsx`, `src/roster/AgentModal.tsx`, `src/components/NewChatControls.tsx`. Branch `fix/T-147-roster-strata-models`.
+`src/roster/RosterView.tsx`, `src/roster/AgentModal.tsx`, `src/components/NewChatControls.tsx`. Branch `fix/T-147-roster-strata-models`, PR https://github.com/Oralino/Central-Hub/pull/136
 
 ## Verification
 Dev app over the debug port, with Strata and Ollama stopped. No member was saved.
