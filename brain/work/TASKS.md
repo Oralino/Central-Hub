@@ -3,6 +3,7 @@
 Index of open and in-progress tickets. Closed ones: [DONE.md](DONE.md). Template: [tickets/_TEMPLATE.md](tickets/_TEMPLATE.md).
 
 ## In progress
+- [T-152 Chats lose the browser after a second Central has run](tickets/in-progress/T-152-browser-tools-after-second-instance.md): each running Central now keeps its own run files
 - [T-150 A Codex update can leave Codex unable to start](tickets/in-progress/T-150-codex-half-published-update.md): Central installed a release before its Windows program was published
 - [T-149 Finished subagents and tasks move into the chat](tickets/in-progress/T-149-finished-cards-in-chat.md): they stay with the reply that did the work
 - [T-148 Prepare releases in an automatic pull request](tickets/in-progress/T-148-release-pr.md): one open PR holds the next version and changelog; merging it releases

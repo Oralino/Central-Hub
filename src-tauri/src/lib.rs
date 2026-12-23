@@ -18,6 +18,7 @@ pub mod orchestrator;
 pub mod providers;
 pub mod ram;
 pub mod rules;
+mod run_dir;
 pub mod store;
 pub mod subagents;
 pub mod system;
@@ -86,7 +87,10 @@ pub fn run() {
             app.manage(browser::BrowserState::default());
             // Claude's own Explore and Artifacts pages (T-088), kept out of BrowserState.
             app.manage(claude_web::ClaudeWebState::default());
-            if let Err(e) = browser::mcp::start(app.handle().clone(), &data_dir.join("runtime")) {
+            // Files only this run can answer for go in its own folder, so a second Central (a dev
+            // app beside the installed one) leaves them alone (T-152).
+            let run_dir = run_dir::prepare(&data_dir.join("runtime"));
+            if let Err(e) = browser::mcp::start(app.handle().clone(), &run_dir) {
                 eprintln!("central-hub: browser tools unavailable: {e}");
             }
             // Hidden pages are suspended, then discarded, so they stop costing memory (T-079).
@@ -137,7 +141,7 @@ pub fn run() {
                         approvals::Timeouts::from_minutes(s.approval_timeout_minutes.0)
                     }),
                 );
-                approvals::Approvals::new(broker, data_dir.join("runtime").join("approvals"))
+                approvals::Approvals::new(broker, run_dir.join("approvals"))
             };
             app.manage(approvals.clone());
             // Strata models the hub starts (T-038): stop what a crash left running, then

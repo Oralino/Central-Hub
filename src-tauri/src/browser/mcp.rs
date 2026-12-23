@@ -1,8 +1,8 @@
 //! The browser's MCP server (T-067): one localhost Streamable-HTTP server for the whole app
 //! run, started at launch, protected by a random bearer token. Claude Code (and the local
 //! models that run through it) reach it with `--mcp-config <file>` on each chat command;
-//! `claude_args` gives those flags. The config file holds the token, so it sits in the app's
-//! data folder and is rewritten on every launch. Reuses the HTTP and JSON-RPC helpers of the
+//! `claude_args` gives those flags. The config file holds the token and this run's port,
+//! so it sits in the run's own folder (`run_dir`), which a second Central never writes to. Reuses the HTTP and JSON-RPC helpers of the
 //! job orchestrator's MCP server.
 
 use std::net::{TcpListener, TcpStream};
@@ -55,7 +55,7 @@ pub fn claude_args() -> Vec<String> {
     }
 }
 
-/// Starts the server and writes its config into `dir`. Errors leave chats without the browser.
+/// Starts the server and writes its config into `dir`, this run's own folder. Errors leave chats without the browser.
 pub fn start(app: AppHandle, dir: &Path) -> Result<(), String> {
     let token = generate_hex_token()?;
     let listener = TcpListener::bind("127.0.0.1:0").map_err(|e| format!("bind: {e}"))?;
