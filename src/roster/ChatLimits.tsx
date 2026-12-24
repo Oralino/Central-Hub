@@ -1,49 +1,48 @@
-// How chats use the team (T-144), on the Roster page: the switch, the limits for every team, and
-// what happens when a chat's budget runs out. Saves through `onChange`; the core enforces all of it.
+// The Roster's Chat limits view (T-144, T-160): what every chat's team may use, and what happens when
+// the budget runs out. Rendered by RosterView; saves through `onChange`, and the core enforces it.
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type { SubagentSettings } from "../settings/api";
-import { SectionHeader, Toggle, inputClass } from "../ui";
-
-type Change = (next: Partial<SubagentSettings>) => void;
+import { Answer } from "./Answer";
+import { SectionHeader, Segmented, Toggle, inputClass } from "../ui";
 
 /** One setting: its name and a line about it on the left, its control on the right. */
 function Row({ title, hint, children }: { title: string; hint: string; children: ReactNode }) {
   return (
-    <div className="flex items-center justify-between gap-4 px-4 py-3">
-      <div className="min-w-0 flex-1">
-        <div className="text-[13px] text-text">{title}</div>
-        <div className="text-[11px] text-text-muted">{hint}</div>
+    <div className="flex flex-wrap items-center gap-x-6 gap-y-2.5 border-t border-line px-2 py-3">
+      <div className="min-w-0 flex-1 basis-64">
+        <div className="text-text">{title}</div>
+        <div className="text-[12px] text-text-muted">{hint}</div>
       </div>
       {children}
     </div>
   );
 }
 
-export function UseInChatsCard({ value, onChange }: { value: SubagentSettings; onChange: Change }) {
+export function ChatLimits({
+  value,
+  onChange,
+}: {
+  value: SubagentSettings;
+  onChange: (next: Partial<SubagentSettings>) => void;
+}) {
+  const { maxRunning, budgetTokens, onBudgetOut } = value;
   return (
-    <div className="rounded-lg border border-line bg-surface-card">
-      <Row
-        title="Use the team in chats"
-        hint="Whichever model you chat with leads, and can hand work to these members. Off, build jobs still use the team."
+    <>
+      <Answer
+        icon="check"
+        tone="ok"
+        title={`Up to ${maxRunning} ${maxRunning === 1 ? "member works" : "members work"} at once, sharing ${budgetTokens.toLocaleString("en-US")} tokens per chat`}
       >
-        <Toggle
-          checked={value.enabled}
-          aria-label="Use the team in chats"
-          onChange={(enabled) => onChange({ enabled })}
-        />
-      </Row>
-    </div>
-  );
-}
-
-export function ChatLimitsCard({ value, onChange }: { value: SubagentSettings; onChange: Change }) {
-  return (
-    <section aria-label="Limits in chats" className="flex flex-col gap-2.5">
-      <SectionHeader title="Limits in chats" meta="all teams" />
-      <div className="divide-y divide-line rounded-lg border border-line bg-surface-card">
-        <Row title="Working at once, per chat" hint="Up to 8. Others wait their turn. Local models run one at a time.">
+        {onBudgetOut === "ask"
+          ? "When the tokens run out, Central asks you."
+          : "When the tokens run out, the lead finishes alone."}{" "}
+        These limits apply to every team.
+      </Answer>
+      <section>
+        <SectionHeader title="In every chat" className="mb-2" />
+        <Row title="Working at once" hint="Up to 8. Others wait their turn. Local models run one at a time.">
           <NumberField
-            label="Working at once, per chat"
+            label="Working at once"
             value={value.maxRunning}
             min={1}
             max={8}
@@ -53,11 +52,11 @@ export function ChatLimitsCard({ value, onChange }: { value: SubagentSettings; o
           />
         </Row>
         <Row
-          title="Token budget per chat"
+          title="Token budget"
           hint="Counts the members' tokens, not the lead's. At 90%, nobody new starts and members at work write a handoff."
         >
           <NumberField
-            label="Token budget per chat"
+            label="Token budget"
             value={value.budgetTokens}
             min={10_000}
             max={5_000_000}
@@ -70,17 +69,16 @@ export function ChatLimitsCard({ value, onChange }: { value: SubagentSettings; o
           title="When the budget runs out"
           hint="Nothing is lost either way: edits stay on the member's branch and the handoff is kept."
         >
-          <div className="w-52 shrink-0">
-            <select
-              aria-label="When the budget runs out"
-              value={value.onBudgetOut}
-              onChange={(e) => onChange({ onBudgetOut: e.target.value as SubagentSettings["onBudgetOut"] })}
-              className={inputClass()}
-            >
-              <option value="ask">Ask me</option>
-              <option value="lead">The lead finishes alone</option>
-            </select>
-          </div>
+          <Segmented
+            size="sm"
+            aria-label="When the budget runs out"
+            value={value.onBudgetOut}
+            onChange={(onBudgetOut) => onChange({ onBudgetOut })}
+            options={[
+              { value: "ask", label: "Ask me" },
+              { value: "lead", label: "The lead finishes alone" },
+            ]}
+          />
         </Row>
         <Row
           title="Merge finished work automatically"
@@ -92,8 +90,8 @@ export function ChatLimitsCard({ value, onChange }: { value: SubagentSettings; o
             onChange={(autoMerge) => onChange({ autoMerge })}
           />
         </Row>
-      </div>
-    </section>
+      </section>
+    </>
   );
 }
 

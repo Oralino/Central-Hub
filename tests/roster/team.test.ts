@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { AgentSpec, MemberStatus, RosterPreset } from "../../src/roster/api.ts";
-import { chatHelpers, freeId, inChats, kindOf, legacyMembers, memberState } from "../../src/roster/team.ts";
+import { chatHelpers, freeId, inChats, kindOf, legacyMembers, memberNote, teamHealth } from "../../src/roster/team.ts";
 
 const member = (id: string, over: Partial<AgentSpec> = {}): AgentSpec => ({
   id,
@@ -41,19 +41,33 @@ test("a role without a kind is read by whole words, like the core does", () => {
   assert.equal(kindOf(member("Aqua")), "writer");
 });
 
-test("a member's state says where it works and what it costs", () => {
-  const plan = member("a", { provider: "antigravity" });
-  assert.deepEqual(memberState(plan, status("a", { quotaLeft: 48.6 }), true), {
-    word: "Ready",
-    detail: "Chats and build jobs · 49% quota left",
-    tone: "ok",
-  });
-  assert.equal(memberState(plan, status("a"), false).detail, "Build jobs only");
-  const paid = member("a", { provider: "anthropicApi" });
-  assert.equal(memberState(paid, status("a"), true).detail, "Build jobs only · $ billed per use");
-  assert.equal(memberState(plan, status("a", { exhausted: true }), true).word, "Out of quota");
-  assert.equal(memberState(plan, status("a", { state: "notFound", reason: "why" }), true).detail, "why");
-  assert.equal(memberState(plan, null, true).word, "Checking…");
+test("a member's row says what it costs, or what is wrong", () => {
+  const plan = member("a");
+  const note = (a: AgentSpec, s: MemberStatus | null) => memberNote(a, s).text;
+  assert.equal(note(plan, status("a", { quotaLeft: 48.6 })), "49% quota left");
+  assert.equal(note(plan, status("a")), "Ready");
+  assert.equal(note(member("a", { provider: "anthropicApi" }), status("a")), "$ per use");
+  assert.equal(note(member("a", { provider: "strata" }), status("a")), "On this PC");
+  assert.equal(note(plan, null), "Checking…");
+  assert.deepEqual(memberNote(plan, status("a", { exhausted: true })), { text: "Out of quota", warn: true });
+  assert.deepEqual(memberNote(plan, status("a", { state: "notFound" })), { text: "Can't work", warn: true });
+});
+
+test("the Roster's answer puts each member in one list, never the lead", () => {
+  const t = team(
+    member("orchestrator"),
+    member("ok"),
+    member("off", { useInChats: false }),
+    member("gone", { useInChats: false }),
+    member("empty"),
+  );
+  const of = new Map(
+    [status("gone", { state: "notFound" }), status("empty", { exhausted: true })].map((s) => [s.agentId, s]),
+  );
+  const ids = (list: AgentSpec[]) => list.map((a) => a.id);
+  const h = teamHealth(t, of);
+  assert.deepEqual([h.total, ids(h.broken), ids(h.exhausted), ids(h.switchedOff)], [4, ["gone"], ["empty"], ["off"]]);
+  assert.deepEqual(ids(teamHealth(t, null).switchedOff), ["off", "gone"]);
 });
 
 test("the new-chat panel lists who can help and counts the rest", () => {

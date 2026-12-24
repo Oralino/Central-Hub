@@ -1,8 +1,8 @@
 # T-159: A calmer Extensions tab
 
 - **Type:** change
-- **Status:** in progress (built, not pushed)
-- **Opened:** 2026-12-24, **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-24, **Closed:** 2026-12-24 (PR #151)
 - **GitHub Issue:** -
 
 ## Summary
@@ -25,7 +25,7 @@ Approved by the owner on 2026-12-24 from the interactive mockup [extensions-rede
 - Rejected: cards and two columns (too bloated, from T-157).
 
 ## Changes
-Branch `feat/T-159-extensions-redesign`, on top of the T-157 branch.
+Branch `feat/T-159-extensions-redesign`, PR #151, commits `c7bf759` (code) and `28429b6` (docs).
 - `src/extensions/`: `ExtensionsView` and `ExtensionRow` rewritten; new `list.ts` (filters, tested), `Verdict`, `ExtensionDetails`; `ExtensionCard` and `DetailsPanel` removed; three middle dots removed and the folder added to the ESLint rule (T-158).
 - `src/ui/`: `ExpandRow` (`trailing`, `itemId`), `Segmented` (`provider`), `ProviderLogo`.
 - `DESIGN.md`, `COMPONENTS.md`.
