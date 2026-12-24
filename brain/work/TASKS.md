@@ -20,6 +20,7 @@ Index of open and in-progress tickets. Closed ones: [DONE.md](DONE.md). Template
 - [T-143 Each plan's usage on Home](tickets/in-progress/T-143-home-plan-usage.md): the Plans section from PR 116 replaces the quota rings; the rest of PRs 115 and 116 is left out
 - [T-142 Subagent chats out of Projects](tickets/in-progress/T-142-hide-subagent-chats.md): they show only on their card and in Activity
 - [T-141 Subagent local models](tickets/in-progress/T-141-subagent-local-models.md): collapsible model list, Central starts Ollama and Strata for a subagent
+Nothing right now.
 
 ## Open
 - [T-158 Remove the middle dot from the rest of the app](tickets/open/T-158-no-middle-dots.md): Usage and Home are clean, about 240 uses remain

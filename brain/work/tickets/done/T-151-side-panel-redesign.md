@@ -1,8 +1,8 @@
 # T-151: One right-hand panel instead of two
 
 - **Type:** change
-- **Status:** in progress (design approved by the owner 2026-12-23; build started)
-- **Opened:** 2026-12-23 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-23 · **Closed:** 2026-12-23
 - **GitHub Issue:** -
 
 ## Summary
@@ -130,3 +130,13 @@ Branch `feat/T-151-side-panel`, on top of T-152.
 - What a screen reader gets: all 59 controls of the rail and Overview have a name and their state. Not listened to with a screen reader.
 
 - **Review:** Codex QA (Medium). One finding, fixed and confirmed by it: a waiting focus request could take the keyboard after the owner had moved on. Its QA searches found nothing.
+
+## Closed
+Merged in [PR 145](https://github.com/Oralino/Central-Hub/pull/145). Commits:
+- `147e095` feat: one side panel with a rail of tools (T-151)
+- `7d16587` feat: group the panel's Overview into boxes (T-151)
+- `84b7174` fix: one total for the context card's figures (T-151)
+- `8ce7fbe` feat: show two panel tools at once and a status bar (T-151)
+- `6942251` fix: end a rail drag when the app goes away (T-151)
+- `19676dd` feat: several terminals, unsaved-edit warning and a narrow Changes view (T-151)
+- `88afcba` fix: don't say a loaded model may not fit (T-151)

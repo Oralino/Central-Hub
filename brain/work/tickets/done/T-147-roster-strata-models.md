@@ -1,8 +1,8 @@
 # T-147: The Roster doesn't list Strata's models
 
 - **Type:** bug
-- **Status:** in progress
-- **Opened:** 2026-12-22 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-22 · **Closed:** 2026-12-22
 - **GitHub Issue:** -
 
 ## Summary
@@ -35,3 +35,8 @@ Not tested: Ollama and FreeLLMAPI while running, a failing Strata read, a narrow
 Checks: lint, format, typecheck and build pass; 124 frontend tests pass. No Rust changes, so cargo was not run.
 
 Review: Sonnet Reviewer through Central, four findings; three fixed, the one about build jobs is recorded under Decision.
+
+## Closed
+Merged in [PR 136](https://github.com/Oralino/Central-Hub/pull/136). Commits:
+- `148b7dc` fix: list Strata's installed models in the Roster (T-147)
+- `13640ed` chore: bump version to 0.1.6 for the release (T-147)

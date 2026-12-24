@@ -1,8 +1,8 @@
 # T-145: Fold Home's Activity sections
 
 - **Type:** change
-- **Status:** in progress
-- **Opened:** 2026-12-22 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-22 · **Closed:** 2026-12-22
 - **GitHub Issue:** -
 
 ## Summary
@@ -23,3 +23,7 @@ The owner wants the sections in Home's Activity panel (Plans, Live job, the team
 - **Browser version with made-up quotas:** a plan at 92% shows "Highest 92% used" in red with the alert icon while folded.
 - **Review** (Gemini Hydrogen through Central): three findings. Fixed: "1 agents"; a blank folded header when the first reading fails. Not changed: a very long team name can squeeze the header, as before (the shared `SectionHeader`).
 - **Not tested:** the installed release build.
+
+## Closed
+Merged in [PR 134](https://github.com/Oralino/Central-Hub/pull/134). Commits:
+- `13c2e5e` feat: fold Home's Activity sections (T-145)
