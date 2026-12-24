@@ -50,7 +50,7 @@ function bands(history: RamSample[], now: RamNow | null): AreaSeries[] {
     { key: "app", label: "Central", tone: "neutral", values: history.map((s) => s.appMb) },
     ...[...families].map(([family, f]) => ({
       key: family,
-      label: names[family] ? `${f.name} · ${names[family]}` : f.name,
+      label: names[family] ? `${f.name}: ${names[family]}` : f.name,
       tone: f.tone,
       values: rows.map((r) => r[family] ?? 0),
     })),
@@ -92,8 +92,8 @@ interface Row {
 
 function trackedWhat(t: Tracked): string {
   if (t.kind === "chat") return "Chat reply";
-  if (t.kind === "agent") return `Job ${t.jobId} · ${t.label}`;
-  return `${t.label} · loaded model`;
+  if (t.kind === "agent") return `Job ${t.jobId}, ${t.label}`;
+  return `${t.label}, loaded model`;
 }
 
 function rowsOf(now: RamNow): Row[] {
@@ -102,7 +102,7 @@ function rowsOf(now: RamNow): Row[] {
       key: `local:${l.provider}`,
       provider: l.provider,
       name: nameOf(l.provider),
-      what: l.models.length ? `${l.models.join(", ")} · loaded` : "Running, no model loaded",
+      what: l.models.length ? `${l.models.join(", ")}, loaded` : "Running, no model loaded",
       mb: l.mb,
       peak: null,
       running: true,
@@ -159,8 +159,8 @@ export function MemorySection() {
   const local = sum(now.sample.localMb);
   const running = now.tracked.filter((t) => t.kind !== "local" && t.running).length;
   const loaded = [
-    ...now.local.flatMap((l) => l.models.map((m) => `${toneOf(l.provider).name} · ${m}`)),
-    ...now.tracked.filter((t) => t.kind === "local" && t.running).map((t) => `Strata · ${t.label}`),
+    ...now.local.flatMap((l) => l.models.map((m) => `${toneOf(l.provider).name}: ${m}`)),
+    ...now.tracked.filter((t) => t.kind === "local" && t.running).map((t) => `Strata: ${t.label}`),
   ];
   const overBudget = appMb > now.appBudgetMb;
   const parts = [
@@ -237,8 +237,8 @@ export function MemorySection() {
               <span aria-hidden="true" className="flex">
                 {provider && <ProviderMark provider={provider} size="sm" />}
               </span>
-              <span className="truncate text-[13px] text-text" title={`${r.name} · ${r.what}`}>
-                {r.name} <span className="text-[12px] text-text-muted">{r.running ? r.what : `${r.what} · ended`}</span>
+              <span className="truncate text-[13px] text-text" title={`${r.name}: ${r.what}`}>
+                {r.name} <span className="text-[12px] text-text-muted">{r.running ? r.what : `${r.what}, ended`}</span>
               </span>
               <span aria-hidden="true" className="hidden h-1 rounded-full bg-line-strong @2xl:block">
                 <span

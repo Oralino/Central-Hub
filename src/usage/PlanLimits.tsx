@@ -38,7 +38,7 @@ const isClaude = (provider: string) => toProvider(provider) === "claudeCode" || 
 
 function limitName(l: PlanLimit): string {
   const base = usageProviderName(l.provider);
-  return l.pool ? `${base} · ${l.pool}` : base;
+  return l.pool ? `${base} (${l.pool})` : base;
 }
 
 export function PlanLimits({
@@ -161,8 +161,8 @@ export function PlanLimits({
         <div className="flex min-h-9.5 flex-wrap items-center gap-x-2 border-t border-line px-2 py-1 text-[12px] text-text-muted">
           {others.map((q, i) => (
             <span key={q.provider} title={q.message ?? undefined}>
-              {i > 0 && "· "}
               {usageProviderName(q.provider)} {STATUS_WORDS[q.status]}
+              {i < others.length - 1 && ","}
             </span>
           ))}
           {claudeMissing && checkNow}

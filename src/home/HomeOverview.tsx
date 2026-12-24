@@ -29,16 +29,16 @@ export function HomeOverview({ jobs, onOpenChat }: { jobs: Job[]; onOpenChat: (c
       <div>
         <h2 className="text-[20px] font-semibold tracking-tight text-text">{greeting(new Date())}</h2>
         <p className="mt-0.5 text-[13px] text-text-tertiary">
-          {new Date().toLocaleDateString(undefined, { weekday: "long" })} ·{" "}
+          {new Date().toLocaleDateString(undefined, { weekday: "long" })},{" "}
           {running === 0 ? "no jobs running" : `${running} ${running === 1 ? "job" : "jobs"} running`}
         </p>
       </div>
 
       <section className="grid grid-cols-3 gap-3" aria-label="Today">
         <StatCard label="Tokens today" {...tokensCard(today)} />
-        <StatCard label="API spend · 7 days" {...spendCard(week)} />
+        <StatCard label="API spend in 7 days" {...spendCard(week)} />
         <StatCard
-          label="Tasks merged · this session"
+          label="Tasks merged this session"
           value={String(mergedTasks)}
           sub={`across ${jobs.length} ${jobs.length === 1 ? "job" : "jobs"}`}
         />
@@ -110,7 +110,7 @@ function tokensCard(today: Loaded<UsageSummary>) {
 
 function spendCard(week: Loaded<UsageSummary>) {
   if (week.status !== "ready") return { value: "—", sub: week.status === "loading" ? "Loading" : "Usage unavailable" };
-  return { value: formatUsd(week.value.apiCostUsd), sub: "API keys only · plans excluded" };
+  return { value: formatUsd(week.value.apiCostUsd), sub: "API keys only, plans excluded" };
 }
 
 /** The newest chats across every folder and the loose ones. */

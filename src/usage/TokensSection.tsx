@@ -160,7 +160,7 @@ function Tokens({
       <div className="mt-4 mb-4.5 flex flex-wrap gap-x-11 gap-y-3.5">
         <Figure
           value={formatTokens(totalTokens)}
-          label={`tokens · ${formatTokens(inputTokens)} in, ${formatTokens(outputTokens)} out`}
+          label={`tokens, ${formatTokens(inputTokens)} in and ${formatTokens(outputTokens)} out`}
         />
         <Figure value={formatUsd(summary.apiCostUsd)} label="billed to API keys, plans not included" />
       </div>
@@ -190,7 +190,7 @@ function Tokens({
               >
                 <span aria-hidden="true" className={`size-2 shrink-0 rounded-xs ${providerBar(picked.provider)}`} />
                 <span className="truncate">
-                  {itemName(picked)} · {Math.round((picked.tokens / totalTokens) * 100)}%
+                  {itemName(picked)}, {Math.round((picked.tokens / totalTokens) * 100)}%
                 </span>
                 <Icon name="x" size={12} className="shrink-0" />
               </Button>

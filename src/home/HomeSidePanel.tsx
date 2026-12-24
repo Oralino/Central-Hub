@@ -81,11 +81,11 @@ function usedTone(used: number): { ink: string; text: string } {
 
 const QUOTA_RELOAD_MS = 5 * 60_000;
 
-/** "Claude Code", or "Antigravity · Gemini" for a provider with several model groups. */
+/** "Claude Code", or "Antigravity (Gemini)" for a provider with several model groups. */
 function planName(plan: PlanLimit): string {
   const provider = toProvider(plan.provider);
   const base = provider ? providerName(provider) : plan.provider;
-  return plan.pool ? `${base} · ${plan.pool}` : base;
+  return plan.pool ? `${base} (${plan.pool})` : base;
 }
 
 /**
@@ -148,7 +148,7 @@ function PlansSection() {
             return at ? `${w.kind} resets ${at}` : null;
           })
           .filter(Boolean)
-          .join(" · ");
+          .join(", ");
         return (
           <PanelBlock key={plan.key}>
             <div className="flex min-w-0 items-center gap-2">
@@ -213,7 +213,7 @@ function LiveJobCard({ job, onOpen }: { job: Job; onOpen: () => void }) {
         </span>
       </span>
       <TaskStrip tasks={job.tasks} label={parts.join(", ")} />
-      <span className="text-[12px] text-text-tertiary">{parts.join(" · ")}</span>
+      <span className="text-[12px] text-text-tertiary">{parts.join(", ")}</span>
     </button>
   );
 }
@@ -286,7 +286,7 @@ function TeamSection({ team: t }: { team: NewChatTeam }) {
                   model={a.model}
                   label={PROVIDER_META[a.provider].label}
                   name={a.count > 1 ? `${a.role} ×${a.count}` : a.role}
-                  detail={`${canDo(a)} · ${a.model}`}
+                  detail={`${canDo(a)}, ${a.model}`}
                   trail={
                     statuses?.has(a.id) ? (
                       <span className="flex items-center gap-1.5 text-[11px] text-text-muted">

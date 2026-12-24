@@ -16,6 +16,7 @@ Mockup `brain/design/mockups/usage-redesign.html` (today's tab: `usage-redesign-
 - **Memory is its own view** in the tab, since it is about this PC, not plans or a period.
 - **A chat's row counts its subagents and every model it switched to**, as "Whole chat" does. Deleted chats and tokens outside a chat share one row.
 - **Big windows** (the owner uses 21:9): still one column, up to 1600px wide instead of 1120px, and the bar chart takes the spare height up to 440px (`useSpareHeight.ts`). Rejected by the owner after mockups: filling the space with Memory, both charts and longer lists (too bloated), and limits beside tokens.
+- **No middle dots** in the text of Usage and Home (owner rule, now in UI-RULES.md and checked by ESLint for those folders); the rest of the app is T-158.
 - The pace is the average rate over the window so far, shown only with a real reset time and once a tenth of the window has passed.
 
 ## Changes

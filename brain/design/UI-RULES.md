@@ -36,6 +36,7 @@ Read this before writing or changing any UI in Central. It is the short, enforce
 - Sentence case. Buttons are verb + object ("Run job", "Delete worktree"). No "please", no exclamation marks, no "Success!".
 - Name the thing: "Job #142 merged into hub/job-142". Errors say what happened and what to do.
 - Costs and tokens always carry units ("$3.10", "412k tok").
+- NEVER use a middle dot (U+00B7) as a separator or decoration (owner, 2026-12-24). Use a comma ("5 done, 2 running"), brackets ("Antigravity (Gemini)"), a colon ("Ollama: qwen3:14b"), a sentence or a new line. This also covers text the Rust core sends to the UI, and mockups. ESLint checks the folders already cleaned; the rest is T-158.
 
 ### Accessibility
 - Text contrast 4.5:1 in both themes (the tokens already pass; do not lighten them).
