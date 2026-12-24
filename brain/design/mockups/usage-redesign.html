@@ -1,0 +1,372 @@
+<!doctype html>
+<!-- Interactive mockup: a calmer Usage tab. Sample data only, nothing is read from or saved to this PC. -->
+<html lang="en" class="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Usage redesign: interactive mockup</title>
+<link rel="stylesheet" href="../brand/tokens.css" />
+<style>
+  @font-face { font-family: G; src: url(../../../node_modules/@fontsource-variable/geist/files/geist-latin-wght-normal.woff2); font-weight: 100 900; }
+  @font-face { font-family: GM; src: url(../../../node_modules/@fontsource-variable/geist-mono/files/geist-mono-latin-wght-normal.woff2); font-weight: 100 900; }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; height: 100vh; display: flex; flex-direction: column; overflow: hidden; background: var(--bg); color: var(--text); font: 13px/1.5 G, "Segoe UI", sans-serif; }
+  button, select { font: inherit; color: inherit; }
+  button { cursor: pointer; background: none; border: 0; padding: 0; text-align: left; }
+  :focus-visible { outline: none; box-shadow: var(--shadow-focus); }
+  h1, h2, h3, p { margin: 0; font-weight: inherit; font-size: inherit; }
+  svg { flex: none; display: block; }
+  ::-webkit-scrollbar { width: 10px; height: 10px; } ::-webkit-scrollbar-thumb { background: var(--line-strong); border-radius: 9px; border: 3px solid transparent; background-clip: content-box; }
+  .mono { font-family: GM, Consolas, monospace; font-variant-numeric: tabular-nums; }
+  .mut { color: var(--text-muted); } .sec { color: var(--text-secondary); } .ter { color: var(--text-tertiary); }
+  .s11 { font-size: 11px; } .s12 { font-size: 12px; }
+  .warn { color: var(--warning); } .bad { color: var(--danger); } .ok { color: var(--success); }
+  .row { display: flex; align-items: center; gap: 8px; min-width: 0; } .grow { flex: 1; min-width: 0; }
+  .tr { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+
+  /* Test strip: belongs to the mockup, not to Central */
+  .strip { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 6px 12px; font-size: 12px; color: var(--text-secondary); background: var(--surface-sunk); border-bottom: 1px dashed var(--line-strong); flex: none; }
+  .strip label { display: inline-flex; align-items: center; gap: 6px; }
+  .strip select { height: 24px; padding: 0 4px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--surface-overlay); font-size: 12px; }
+
+  .app { flex: 1; min-height: 0; display: grid; grid-template-columns: 240px minmax(0, 1fr); width: 100%; margin: 0 auto; }
+  .app.small { max-width: 960px; border-inline: 1px dashed var(--line-strong); }
+  .side { background: var(--surface-sunk); border-right: 1px solid var(--line); padding: 14px 10px; display: flex; flex-direction: column; gap: 1px; min-height: 0; overflow: hidden; }
+  .nav { display: flex; align-items: center; gap: 10px; height: 30px; padding: 0 8px; border-radius: 8px; color: var(--text-tertiary); flex: none; }
+  .nav.on { background: var(--surface-raised); color: var(--text); }
+  @media (max-width: 860px) { .app { grid-template-columns: minmax(0, 1fr); } .side { display: none; } }
+
+  .main { display: flex; flex-direction: column; min-width: 0; min-height: 0; container-type: inline-size; }
+  .head { min-height: 56px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 8px 24px; border-bottom: 1px solid var(--line); flex: none; }
+  .head h1 { font-size: 15px; font-weight: 600; letter-spacing: -.01em; }
+  .body { flex: 1; min-height: 0; overflow-y: auto; padding: 20px 24px 28px; }
+  .page { max-width: 1120px; margin: 0 auto; display: flex; flex-direction: column; gap: 28px; }
+
+  .seg { display: inline-flex; gap: 2px; padding: 3px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-sunk); flex: none; }
+  .seg button { height: 22px; padding: 0 10px; border-radius: 8px; font-size: 11px; color: var(--text-tertiary); white-space: nowrap; }
+  .seg button:hover { color: var(--text); } .seg button[aria-pressed=true] { background: var(--surface-raised); color: var(--text); box-shadow: inset 0 0 0 1px var(--line-strong); }
+  .btn { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: 8px; font-size: 12px; font-weight: 500; white-space: nowrap; flex: none; }
+  .btn:hover { background: var(--surface-raised); } .btn.gh { border-color: transparent; color: var(--text-secondary); } .btn.ico { width: 28px; padding: 0; justify-content: center; }
+  .busy svg { animation: spin .8s linear infinite; } @keyframes spin { to { transform: rotate(360deg); } }
+
+  .sh { display: flex; align-items: center; gap: 12px; } .sh > .t { font-size: 11px; font-weight: 500; letter-spacing: .04em; text-transform: uppercase; color: var(--text-tertiary); white-space: nowrap; }
+  .sh > .rule { flex: 1; height: 1px; background: var(--line); }
+
+  /* The answer first */
+  .verdict { display: flex; gap: 12px; align-items: flex-start; margin: 14px 0 12px; }
+  .verdict .big { font-size: 20px; line-height: 1.3; font-weight: 400; letter-spacing: -.015em; }
+  .verdict svg { margin-top: 4px; }
+
+  /* Plans: one row each */
+  .plans { --cols: minmax(192px, 1fr) minmax(0, 1.35fr) minmax(0, 1.35fr) 16px; }
+  .pgrid { display: grid; grid-template-columns: var(--cols); column-gap: 20px; align-items: center; width: 100%; }
+  .phead { padding: 0 8px 6px; font-size: 11px; color: var(--text-muted); }
+  .prow { min-height: 42px; padding: 0 8px; border-top: 1px solid var(--line); }
+  button.prow:hover, .prow.open { background: var(--surface-sunk); }
+  .win { display: grid; grid-template-columns: minmax(32px, 1fr) 40px 96px; gap: 10px; align-items: center; font-size: 12px; }
+  .win .k { display: none; } .phead .win { font-size: 11px; } .phead .win > :first-child { white-space: nowrap; }
+  .win .p { text-align: right; } .win .r { font-size: 11px; color: var(--text-muted); white-space: nowrap; }
+  .bar { position: relative; height: 4px; border-radius: 9px; background: var(--line-strong); }
+  .bar i { position: absolute; inset: 0 auto 0 0; border-radius: 9px; background: var(--text); transition: width .3s ease; }
+  .bar.warn i { background: var(--warning); } .bar.bad i { background: var(--danger); }
+  .bar b { position: absolute; top: -4px; width: 2px; height: 12px; margin-left: -1px; background: var(--text-muted); box-shadow: 0 0 0 1px var(--bg); border-radius: 1px; }
+  .chev { color: var(--text-muted); transition: transform .12s; } .open .chev { transform: rotate(90deg); }
+  .pmore { padding: 4px 8px 14px 32px; background: var(--surface-sunk); font-size: 12px; color: var(--text-secondary); display: flex; flex-direction: column; gap: 6px; }
+  @container (max-width: 720px) {
+    .phead { display: none; } .plans { --cols: minmax(0, 1fr) 16px; }
+    .pgrid.prow { padding: 10px 8px; row-gap: 6px; } .prow .nm { grid-column: 1; } .prow .chev { grid-column: 2; grid-row: 1; }
+    .prow .win { grid-column: 1 / -1; grid-template-columns: 36px minmax(32px, 1fr) 40px 88px; } .win .k { display: block; }
+  }
+
+  /* Tokens */
+  .figs { display: flex; flex-wrap: wrap; gap: 14px 44px; margin: 16px 0 18px; }
+  .fig .v { font-size: 28px; font-weight: 300; letter-spacing: -.02em; line-height: 1.1; font-variant-numeric: tabular-nums; }
+  .two { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2.4fr); gap: 24px 40px; }
+  @container (max-width: 820px) { .two { grid-template-columns: minmax(0, 1fr); } }
+  @container (max-width: 480px) { .head, .body { padding-inline: 14px; } .head .when { display: none; } .sh { flex-wrap: wrap; } }
+  .toolbar { height: 30px; display: flex; align-items: center; gap: 10px; margin-bottom: 14px; }
+  .chip { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 4px 0 8px; border: 1px solid var(--line-strong); border-radius: 8px; font-size: 12px; min-width: 0; }
+  .chip:hover { background: var(--surface-raised); }
+
+  .plot { display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 8px; }
+  .yax { position: relative; font-size: 10px; color: var(--text-muted); } .yax span { position: absolute; right: 0; transform: translateY(-50%); }
+  .cv { position: relative; height: 184px; }
+  .cv .g { position: absolute; left: 0; right: 0; border-top: 1px solid var(--chart-grid); } .cv .g.base { border-color: var(--line-strong); }
+  .cols { position: absolute; inset: 0; display: flex; gap: 2px; }
+  .c { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; border-radius: 4px 4px 0 0; }
+  .c:hover { background: var(--surface-raised); }
+  .c span { width: 72%; max-width: 24px; transition: height .3s ease; } .c .rest { background: var(--chart-input); border-radius: 4px 4px 0 0; } .c:hover .rest { background: var(--text-muted); }
+  .c .sel { margin-top: 2px; } .c .sel:first-child { border-radius: 4px 4px 0 0; margin-top: 0; }
+  .xax { grid-column: 2; display: flex; font-size: 10px; color: var(--text-muted); } .xax span { flex: 1; min-width: 0; text-align: center; white-space: nowrap; } .xax.many span:last-child { display: flex; justify-content: flex-end; }
+
+  .heat { display: grid; grid-template-columns: 28px repeat(24, minmax(0, 1fr)); gap: 3px; font-size: 10px; color: var(--text-muted); }
+  .heat i { height: 21px; border-radius: 3px; } .heat i:hover { box-shadow: 0 0 0 1px var(--text); }
+
+  .brow { display: grid; grid-template-columns: 16px minmax(0, 1.5fr) minmax(24px, 1fr) 52px 46px; gap: 10px; align-items: center; width: 100%; height: 34px; padding: 0 8px; border-radius: 8px; font-size: 12px; }
+  .brow:hover, .brow[aria-pressed=true] { background: var(--surface-raised); } .brow .n { font-size: 13px; }
+  .brow .t { height: 4px; border-radius: 9px; background: var(--chart-input); } .brow .num { text-align: right; }
+  .dim .brow:not([aria-pressed=true]) .n { color: var(--text-tertiary); }
+  .logo { width: 16px; height: 16px; object-fit: contain; flex: none; }
+
+  /* Memory */
+  .ram { display: flex; gap: 2px; height: 12px; margin: 4px 0 14px; } .ram i { border-radius: 3px; min-width: 3px; }
+  .legend { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 14px 24px; }
+  .sw { width: 8px; height: 8px; border-radius: 3px; flex: none; }
+  .mrow { display: grid; grid-template-columns: 16px minmax(0, 1fr) minmax(24px, .6fr) 64px 92px; gap: 12px; align-items: center; height: 38px; padding: 0 8px; border-top: 1px solid var(--line); font-size: 12px; }
+
+  .empty { padding: 18px 0; color: var(--text-secondary); display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+  #tip { position: fixed; z-index: 9; pointer-events: none; min-width: 150px; padding: 8px 10px; background: var(--surface-overlay); border: 1px solid var(--line-strong); border-radius: 8px; box-shadow: var(--shadow-overlay); font-size: 12px; }
+  #tip .l { display: flex; align-items: center; gap: 8px; justify-content: space-between; }
+  .current { overflow: auto; flex: 1; min-height: 0; background: var(--bg); } .current img { display: block; margin: 0 auto; max-width: 100%; }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+</style>
+</head>
+<body>
+<div class="strip" aria-label="Mockup controls">
+  <b>Mockup</b>
+  <label>Show <select id="sVer"><option value="new">New design</option><option value="old">Current tab</option></select></label>
+  <label>State <select id="sState"><option value="near">Near a limit</option><option value="room">Room everywhere</option><option value="out">Limit reached</option><option value="one">One plan signed in</option><option value="none">Brand new install</option></select></label>
+  <label>Theme <select id="sTheme"><option value="dark">Dark</option><option value="dark warm">Warm dark</option><option value="dark charcoal">Charcoal</option><option value="">Light</option></select></label>
+  <label>Window <select id="sWin"><option value="">Full</option><option value="small">Small</option></select></label>
+</div>
+
+<div class="current" id="old" hidden tabindex="0"><img src="usage-redesign-current.png" alt="The Usage tab as it is today, full length, with sample data" /></div>
+
+<div class="app" id="app">
+  <nav class="side" id="side" aria-label="Main"></nav>
+  <main class="main">
+    <header class="head">
+      <h1>Usage</h1>
+      <div class="seg" role="group" aria-label="Usage view" id="tabs"></div>
+      <span class="grow"></span>
+      <span class="s11 mut when" id="when" aria-live="polite">Limits checked 2m ago</span>
+      <button class="btn gh ico" id="refresh" aria-label="Refresh limits" title="Refresh limits"></button>
+    </header>
+    <div class="body"><div class="page" id="page"></div></div>
+  </main>
+</div>
+<div id="tip" hidden></div>
+
+<script>
+"use strict";
+const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
+/* Paths copied from brain/design/brand/icons */
+const P = { usage:'<path d="M4 19.5h16M6.5 16v-4M11 16V6M15.5 16v-7M20 16v-2.5"/>', alert:'<path d="M12 4 21 19.5H3zM12 10v4"/><path d="M12 17h.01" stroke-width="3"/>', refresh:'<path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.5v4.5H15"/>', check:'<path d="M5 12.5l4.5 4.5L19 7.5"/>', chevr:'<path d="M9.5 6l6 6-6 6"/>', chevd:'<path d="M6 9.5l6 6 6-6"/>', plus:'<path d="M12 5v14M5 12h14"/>', jobs:'<path d="M3 12h3.5l2.5-6 4 12 2.5-6H21"/>', roster:'<path d="M9 11a3.2 3.2 0 1 0 0-6.4A3.2 3.2 0 0 0 9 11zM3.5 19.5c0-3 2.5-5.5 5.5-5.5s5.5 2.5 5.5 5.5M16 4.8a3.2 3.2 0 0 1 0 6M20.5 19.5c0-2.6-1.5-4.6-3.8-5.3"/>', ext:'<path d="M4 9V5h4a2 2 0 1 1 4 0h4v4a2 2 0 1 1 0 4v4h-4a2 2 0 1 0-4 0H4v-4a2 2 0 1 0 0-4z"/>', globe:'<path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3z"/>', layers:'<path d="M12 3.5 20.5 8 12 12.5 3.5 8zM3.5 12.5 12 17l8.5-4.5"/>', settings:'<path d="M4 7h9M17 7h3M4 17h3M11 17h9M15 4.5v5M9 14.5v5"/>', x:'<path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/>' };
+const ico = (n, s = 14, c = "") => `<svg class="${c}" width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${P[n]}</svg>`;
+
+const S = { tab: "overview", period: "week", chart: "day", by: "provider", sel: null, hover: null, more: false, open: null, state: "near", hour: false };
+const light = () => !document.documentElement.classList.contains("dark");
+const logo = (k) => { const d = light() ? "light" : "dark"; const f = { claude:"claude-code", anthropic:`anthropic-on-${d}`, openai:`codex-on-${d}`, codex:`codex-on-${d}`, ollama:`ollama-on-${d}`, agy:"antigravity", freellm:"freellm", strata:"strata" }[k]; return `<img class="logo" src="../brand/providers/${f}.svg" alt="">`; };
+const tint = { claude:"claude", anthropic:"claude", openai:"codex", agy:"antigravity", ollama:"ollama", freellm:"freellm", strata:"strata" };
+const col = (k) => `var(--provider-${tint[k]})`;
+const tok = (n) => n >= 1e6 ? (n / 1e6).toFixed(2) + "M" : n >= 1e3 ? Math.round(n / 1e3) + "k" : String(Math.round(n));
+const seg = (opts, val, act) => opts.map(([v, l]) => `<button type="button" data-${act}="${v}" aria-pressed="${v === val}">${l}</button>`).join("");
+
+/* ---------- Plans ---------- */
+const MIN = 60e3, H5 = 300, WK = 10080;
+const plan = (key, id, name, five, fr, week, wr) => ({ key, id, name, w: [{ k: "5h", n: "5-hour window", used: five, left: fr, len: H5 }, { k: "week", n: "Weekly window", used: week, left: wr, len: WK }] });
+const plansFor = (s) => {
+  if (s === "none") return [];
+  const c = plan("claude", "claude", "Claude Code", s === "out" ? 100 : 32, s === "out" ? 96 : 134, s === "out" ? 58 : 19, 5600);
+  if (s === "one") return [c];
+  return [c, plan("agy", "gem", "Antigravity · Gemini", 16, 180, 8, 4900), plan("agy", "cg", "Antigravity · Claude/GPT", s === "near" ? 82 : 41, 65, 46, 4900), plan("codex", "codex", "Codex", 26, 205, s === "room" ? 38 : 62, 3000)];
+};
+const dur = (m) => [m >= 60 && `${Math.floor(m / 60)}h`, Math.round(m % 60) && `${Math.round(m % 60)}m`].filter(Boolean).join(" ");
+const clock = (m) => new Date(Date.now() + m * MIN).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+const day = (m) => new Date(Date.now() + m * MIN).toLocaleDateString([], { weekday: "short" });
+const resets = (m) => m < 1440 ? `in ${dur(m)}` : `${day(m)} ${clock(m)}`;
+const at = (m) => m < 1440 ? clock(m) : `${day(m)} ${clock(m)}`;
+const gone = (w) => Math.round((1 - w.left / w.len) * 100);
+/* Minutes until the window is full at the average rate so far; null when it lasts until the reset. */
+const fullIn = (w) => { const passed = w.len - w.left; if (!w.used || passed < w.len * .1) return null; const m = (100 - w.used) / (w.used / passed); return m < w.left ? m : null; };
+const tone = (u) => u >= 90 ? "bad" : u >= 75 ? "warn" : "";
+const gap = (m) => m >= 1440 ? `${Math.round(m / 1440)} days` : m >= 60 ? dur(m) : `${Math.round(m)} min`;
+
+function verdict(plans) {
+  const all = plans.flatMap((p) => p.w.map((w) => ({ p, w }))).sort((a, b) => b.w.used - a.w.used);
+  const { p, w } = all[0], win = w.k === "5h" ? "5-hour window" : "weekly limit";
+  const v = (ic, c, big, sub) => `<div class="verdict"><span class="${c}">${ico(ic, 20)}</span><div><p class="big">${big}</p><p class="s12 sec">${sub}</p></div></div>`;
+  if (w.used >= 100) {
+    const rest = plans.filter((q) => q !== p && q.w.every((x) => x.used < 90)).map((q) => q.name);
+    return v("alert", "bad", `${p.name} is paused until ${at(w.left)}`, `Its ${win} is full. ${rest.length ? `Still have room: ${rest.join(", ")}.` : "No other plan is signed in."}`);
+  }
+  if (w.used >= 75) {
+    const f = fullIn(w);
+    return v("alert", tone(w.used), `${p.name} is close to its limit`, `${w.used}% of its ${win} is used. ` + (f ? `At this pace it fills around ${at(f)}, ${gap(w.left - f)} before it resets.` : `At this pace it lasts until it resets at ${at(w.left)}.`));
+  }
+  return v("check", "ok", plans.length > 1 ? "All plans have room" : `${p.name} has room`, `${plans.length > 1 ? `Closest is ${p.name}: ` : ""}${w.used}% of its ${win} is used, resets ${resets(w.left)}.`);
+}
+const winCell = (w) => `<span class="win"><span class="k mono mut s11">${w.k}</span><span class="bar ${tone(w.used)}" aria-hidden="true"><i style="width:${w.used}%"></i><b style="left:${gone(w)}%"></b></span><span class="mono p ${tone(w.used)}">${w.used}%<span class="sr"> of the ${w.n} used, resets </span></span><span class="r mono">${resets(w.left)}</span></span>`;
+function paceLine(w) {
+  if (w.used >= 100) return `<b>${w.n}:</b> full. New messages work again at ${at(w.left)}.`;
+  const f = fullIn(w);
+  return `<b>${w.n}:</b> ${w.used}% used with ${gone(w)}% of the time gone. ${f ? `At this pace it fills around ${at(f)}, before it resets at ${at(w.left)}.` : `On pace to last until it resets at ${at(w.left)}.`}`;
+}
+function plansHtml() {
+  const plans = plansFor(S.state);
+  const head = `<div class="sh"><h2 class="t">Plan limits</h2><span class="rule"></span>${plans.length ? '<span class="s11 mut">Share used</span>' : ""}</div>`;
+  if (!plans.length) return `<section>${head}<div class="empty"><span>No plan is signed in. Connect Claude Code, Antigravity or Codex to see its limits here.</span><button class="btn" type="button">Set up providers</button></div></section>`;
+  return `<section>${head}${verdict(plans)}<div class="plans">
+    <div class="pgrid phead"><span>Plan</span><span class="win"><span>5-hour window</span><span></span><span class="r">Resets</span></span><span class="win"><span>Weekly window</span><span></span><span class="r">Resets</span></span><span></span></div>
+    ${plans.map((p) => { const o = S.open === p.id; return `<button type="button" class="pgrid prow ${o ? "open" : ""}" data-plan="${p.id}" aria-expanded="${o}"><span class="row nm">${logo(p.key)}<span class="tr">${p.name}</span></span>${p.w.map(winCell).join("")}${ico("chevr", 14, "chev")}</button>
+      ${o ? `<div class="pmore">${p.w.map((w) => `<p>${paceLine(w)}</p>`).join("")}<div class="row" style="flex-wrap:wrap;margin-top:4px">${p.key !== "codex" ? `<button class="btn" type="button" data-jump="${p.key}">Show its tokens</button>` : ""}${p.key === "claude" ? `<button class="btn gh" type="button" data-check>${ico("refresh")}Check now</button><span class="s11 mut">Read 4m ago. Checking spends a few plan tokens.</span>` : ""}</div></div>` : ""}`; }).join("")}
+    ${S.state === "one" ? '<div class="prow row s12 mut" style="min-height:38px">Antigravity not signed in · Codex not installed</div>' : ""}
+    <p class="s11 mut" style="padding:8px 8px 0;border-top:1px solid var(--line)"><span aria-hidden="true" style="display:inline-block;width:2px;height:10px;background:var(--text-muted);vertical-align:-1px;margin-right:6px"></span>marks how much of the window's time has passed. A bar past its mark is running hot.</p>
+  </div></section>`;
+}
+
+/* ---------- Tokens (totals match the app's own sample data) ---------- */
+const PROV = { claude:["Claude Code","plan"], agy:["Antigravity","quota"], ollama:["Ollama","local"], freellm:["FreeLLMAPI","quota"], strata:["Strata","local"], anthropic:["Anthropic API","api"], openai:["OpenAI API","api"] };
+const T = { /* total, output, cost */
+  today: { claude:[102400,20000], agy:[44800,8600], ollama:[38200,6800], freellm:[26400,4600], strata:[19400,3200], anthropic:[13600,2800,.48] },
+  week: { claude:[612400,104000], ollama:[302100,51000], agy:[294000,50000], freellm:[150800,26300], strata:[116400,19000], anthropic:[74800,13600,3.12], openai:[22600,4200,.72] },
+  month: { claude:[2640000,430000], agy:[1380000,230000], ollama:[980000,160000], freellm:[615000,105000], strata:[490000,80000], anthropic:[268000,46000,11.45], openai:[82000,14000,2.75] },
+  all: { claude:[5120000,810000], agy:[2740000,450000], ollama:[1850000,300000], freellm:[1150000,190000], strata:[890000,145000], anthropic:[470000,80000,21.3], openai:[145000,25000,5.6] } };
+const SPLIT = {
+  model: { claude:[["Opus 5.5",.58],["Sonnet 5.5",.34],["Haiku 4.5",.08]], agy:[["Gemini 3 Pro",.7],["Claude Sonnet via Antigravity",.3]], ollama:[["qwen3:14b",1]], freellm:[["FreeLLMAPI router",1]], strata:[["qwen2.5-7b-instruct",1]], anthropic:[["Sonnet 5.5 (API)",1]], openai:[["GPT-5.6 Sol (API)",1]] },
+  chat: { claude:[["Fix billing webhook",.46],["Refactor auth middleware",.33],["Usage export",.21]], agy:[["Marketplace page plan",.64],["CRM sync retries",.36]], ollama:[["Rename test fixtures",1]], freellm:[["Summarise release notes",1]], strata:[["Classify log lines",1]], anthropic:[["Migrate billing tables",1]], openai:[["Compare schema options",1]] } };
+const rnd = (n) => { const x = Math.sin(n * 127.1) * 43758.5; return x - Math.floor(x); };
+const startOfDay = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
+function buckets(period) {
+  const now = new Date(), t = startOfDay(now), out = [], add = (n) => new Date(t.getFullYear(), t.getMonth(), t.getDate() - n);
+  const sd = (d) => d.toLocaleDateString([], { month: "short", day: "numeric" }), ld = (d) => d.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" });
+  if (period === "today") for (let h = 0; h < 24; h++) out.push({ x: h % 6 ? "" : `${String(h).padStart(2, "0")}:00`, t: `Today ${String(h).padStart(2, "0")}:00`, w: h > 18 ? 0 : h < 8 ? .04 : h < 13 ? .5 : 1 });
+  else if (period === "all") for (let i = 10; i >= 0; i--) { const d = add(i * 7); out.push({ x: i % 5 ? "" : i ? sd(d) : "This week", t: `Week of ${ld(d)}`, w: 1 - i * .06 }); }
+  else { const n = period === "week" ? 7 : 30; for (let i = n - 1; i >= 0; i--) { const d = add(i), we = d.getDay() % 6 === 0; out.push({ x: n === 7 ? (i ? d.toLocaleDateString([], { weekday: "short" }) : "Today") : (i % 7 ? "" : i ? sd(d) : "Today"), t: ld(d), w: (we ? .35 : 1) * (i ? 1 : .5) }); } }
+  return out;
+}
+const spread = (total, bs, seed) => { const w = bs.map((b, i) => b.w * (.35 + rnd(seed * 31 + i * 7 + bs.length))); const s = w.reduce((a, b) => a + b, 0); return w.map((v) => total * v / s); };
+const provs = () => S.state === "none" ? {} : S.state === "one" ? { claude: T[S.period].claude } : T[S.period];
+function items() {
+  const data = provs(), rows = [];
+  for (const [k, [total, out, cost]] of Object.entries(data)) {
+    const parts = S.by === "provider" ? [[PROV[k][0], 1]] : SPLIT[S.by][k];
+    parts.forEach(([name, f]) => rows.push({ id: `${S.by}:${k}:${name}`, k, name, f, total: total * f, paid: cost ? `$${(cost * f).toFixed(2)}` : PROV[k][1] }));
+  }
+  return rows.sort((a, b) => b.total - a.total);
+}
+function chartData() {
+  const bs = buckets(S.period), by = {};
+  Object.entries(provs()).forEach(([k, v], i) => (by[k] = spread(v[0], bs, i + 1)));
+  bs.forEach((b, i) => { b.by = Object.entries(by).map(([k, a]) => [k, a[i]]).sort((a, c) => c[1] - a[1]); b.total = b.by.reduce((s, x) => s + x[1], 0); });
+  return bs;
+}
+const nice = (m) => { const e = 10 ** Math.floor(Math.log10(m)); return [1, 1.5, 2, 3, 4, 5, 6, 8, 10].map((x) => x * e).find((x) => x >= m); };
+const active = () => { const id = S.hover ?? S.sel; return id ? items().find((r) => r.id === id) : null; };
+
+function chartHtml() {
+  const a = active(), ink = a ? col(a.k) : "";
+  if (S.chart === "hour" && S.period !== "today") {
+    const f = a ? (provs()[a.k][0] * a.f) : Object.values(provs()).reduce((s, v) => s + v[0], 0);
+    const raw = Array.from({ length: 168 }, (_, i) => { const d = Math.floor(i / 24), h = i % 24; return (h >= 14 && h <= 21 ? 1 : h >= 9 ? .3 : .02) * (d > 4 ? .4 : 1) * (.3 + rnd(i + (a ? a.name.length * 9 : 3))); });
+    const sum = raw.reduce((x, y) => x + y, 0), v = raw.map((x) => x / sum * f), max = Math.max(...v), D = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"], b = v.indexOf(max), hh = (h) => String(h).padStart(2, "0") + ":00";
+    return `<div class="heat" role="img" aria-label="Tokens by weekday and hour">${D.map((d, r) => `<span style="align-self:center">${d}</span>` + v.slice(r * 24, r * 24 + 24).map((x, h) => `<i data-tip="${d} ${hh(h)}|${tok(x)} tokens" style="background:var(--heat-${x < max * .04 ? 0 : x < max * .25 ? 1 : x < max * .5 ? 2 : x < max * .78 ? 3 : 4})"></i>`).join("")).join("")}<span></span>${Array.from({ length: 24 }, (_, h) => `<span class="mono">${h % 6 ? "" : h}</span>`).join("")}</div><p class="s12 mut" style="margin-top:8px">Busiest: ${D[Math.floor(b / 24)]} ${hh(b % 24)}, ${tok(max)} tokens</p>`;
+  }
+  const bs = chartData(), top = nice(Math.max(1, ...bs.map((b) => b.total)));
+  return `<div class="plot"><div class="yax mono" aria-hidden="true"><span style="top:0">${tok(top)}</span><span style="top:50%">${tok(top / 2)}</span><span style="top:100%">0</span></div>
+    <div class="cv"><span class="g" style="top:0"></span><span class="g" style="top:50%"></span><span class="g base" style="top:100%"></span><div class="cols">${bs.map((b, i) => {
+      const s = a ? b.by.find((x) => x[0] === a.k)[1] * a.f : 0, h = (n) => `${(n / top * 100).toFixed(2)}%`;
+      return `<div class="c" tabindex="0" role="img" data-bar="${i}" aria-label="${b.t}: ${tok(b.total)} tokens">${b.total - s > 1 ? `<span class="rest" style="height:${h(b.total - s)}"></span>` : ""}${a ? `<span class="sel" style="height:${h(s)};background:${ink}"></span>` : ""}</div>`; }).join("")}</div></div>
+    <div class="xax mono ${bs.length > 24 ? "many" : ""}" aria-hidden="true">${bs.map((b) => `<span>${b.x}</span>`).join("")}</div></div>`;
+}
+function rowsHtml() {
+  const all = items(), max = all[0]?.total ?? 1, show = S.more ? all : all.slice(0, 5);
+  return `<div class="${S.sel ? "dim" : ""}">${show.map((r) => `<button type="button" class="brow" data-row="${r.id}" aria-pressed="${S.sel === r.id}">${logo(r.k)}<span class="n tr" title="${r.name}">${r.name}</span><span class="t" aria-hidden="true" style="width:${Math.max(2, r.total / max * 100)}%;${S.sel === r.id ? `background:${col(r.k)}` : ""}"></span><span class="num mono">${tok(r.total)}</span><span class="num s11 ${r.paid[0] === "$" ? "mono" : "mut"}">${r.paid}</span></button>`).join("")}</div>
+    ${all.length > 5 ? `<button type="button" class="btn gh" data-more style="margin-top:4px">${S.more ? "Show fewer" : `Show ${all.length - 5} more`}</button>` : ""}`;
+}
+function tokensHtml() {
+  const head = `<div class="sh"><h2 class="t">Tokens</h2><span class="rule"></span><div class="seg" role="group" aria-label="Period">${seg([["today", "Today"], ["week", "7 days"], ["month", "30 days"], ["all", "All time"]], S.period, "period")}</div></div>`;
+  const v = Object.values(provs());
+  if (!v.length) return `<section>${head}<div class="empty">No tokens yet. They show up here after your first chat or job.</div></section>`;
+  const total = v.reduce((s, x) => s + x[0], 0), out = v.reduce((s, x) => s + x[1], 0), cost = v.reduce((s, x) => s + (x[2] ?? 0), 0);
+  const a = S.sel && items().find((r) => r.id === S.sel);
+  return `<section>${head}
+    <div class="figs"><div class="fig"><div class="v">${tok(total)}</div><div class="s12 mut">tokens · ${tok(total - out)} in, ${tok(out)} out</div></div><div class="fig"><div class="v">$${cost.toFixed(2)}</div><div class="s12 mut">billed to API keys, plans not included</div></div></div>
+    <div class="two"><div><div class="toolbar">${S.period === "today" ? '<span class="s12 ter">By hour</span>' : `<div class="seg" role="group" aria-label="Chart">${seg([["day", S.period === "all" ? "By week" : "By day"], ["hour", "Time of day"]], S.chart, "chart")}</div>`}<span class="grow"></span>${a ? `<button type="button" class="chip" data-clear aria-label="Clear ${a.name}"><span class="sw" style="background:${col(a.k)}"></span><span class="tr">${a.name} · ${Math.round(a.total / total * 100)}%</span>${ico("x", 12)}</button>` : ""}</div><div id="chart">${chartHtml()}</div></div>
+    <div><div class="toolbar"><div class="seg" role="group" aria-label="Group by">${seg([["provider", "Provider"], ["model", "Model"], ["chat", "Chat"]], S.by, "by")}</div><span class="grow"></span><span class="s11 mut">Click to highlight</span></div>${rowsHtml()}</div></div></section>`;
+}
+
+/* ---------- Memory ---------- */
+const GB = (m) => m >= 1024 ? (m / 1024).toFixed(1) + " GB" : Math.round(m) + " MB";
+function memoryHtml() {
+  const idle = S.state === "none", app = 138, ag = idle ? 0 : 487, loc = idle ? 0 : 5325, total = 32563, free = idle ? 19100 : 13312, other = total - free - app - ag - loc;
+  const parts = [["Central", app, "--text", "of its 200 MB budget"], ["Agents", ag, "--chart-2", ag ? "2 running" : "None running"], ["Local models", loc, "--chart-1", loc ? "Ollama · qwen3:14b" : "None loaded"], ["Other programs", other, "--chart-input", "Everything else on this PC"], ["Free", free, "--surface-raised", `of ${GB(total)}`]];
+  const rows = idle ? [["claude", "Central", app, "peak 168 MB"]] : [["ollama", "qwen3:14b", loc, "loaded"], ["claude", "Job 42 · Backend", 280, "peak 351 MB"], ["claude", "Job 42 · Assistant", 207, "peak 224 MB"], [null, "Central", app, "peak 168 MB"]];
+  const mark = `<img class="logo" src="../brand/logo/mark-on-${light() ? "light" : "dark"}.svg" alt="">`;
+  return `<section><div class="sh"><h2 class="t">This computer</h2><span class="rule"></span><span class="s11 mut">Live, every 5 s</span></div>
+    <div class="figs"><div class="fig"><div class="v">${GB(app + ag + loc)}</div><div class="s12 mut">used by Central, its agents and local models</div></div><div class="fig"><div class="v">${GB(free)}</div><div class="s12 mut">free</div></div></div>
+    <div class="ram" role="img" aria-label="${parts.map((p) => `${p[0]} ${GB(p[1])}`).join(", ")}">${parts.filter((p) => p[1]).map((p) => `<i data-tip="${p[0]}|${GB(p[1])}" style="flex:${p[1]} 0 0;background:var(${p[2]})${p[0] === "Free" ? ";box-shadow:inset 0 0 0 1px var(--line-strong)" : ""}"></i>`).join("")}</div>
+    <div class="legend">${parts.map((p) => `<div><div class="row s12"><span class="sw" style="background:var(${p[2]});box-shadow:inset 0 0 0 1px var(--line-strong)"></span>${p[0]}</div><div class="mono" style="padding-left:16px">${GB(p[1])}</div><div class="s11 mut tr" style="padding-left:16px">${p[3]}</div></div>`).join("")}</div></section>
+  <section><div class="sh" style="margin-bottom:8px"><h2 class="t">What's running</h2><span class="rule"></span></div>${rows.map((r) => `<div class="mrow">${r[1] === "Central" ? mark : logo(r[0])}<span class="tr">${r[1]}</span><span class="bar" aria-hidden="true"><i style="width:${Math.max(3, r[2] / rows[0][2] * 100)}%;background:var(--text-tertiary)"></i></span><span class="mono" style="text-align:right">${GB(r[2])}</span><span class="mono s11 mut" style="text-align:right">${r[3]}</span></div>`).join("")}</section>
+  <section><div class="sh"><h2 class="t"><button type="button" data-hour aria-expanded="${S.hour}" class="row" style="gap:6px;text-transform:inherit;letter-spacing:inherit">${ico(S.hour ? "chevd" : "chevr", 12)}Last hour</button></h2><span class="rule"></span><span class="s11 mut">Peak ${GB(idle ? 168 : 5990)}</span></div>${S.hour ? hourHtml(idle) : ""}</section>`;
+}
+const hourAt = (i, idle) => Math.round((idle ? 130 : i < 11 ? 140 : i < 20 ? 640 : 5880) + rnd(i) * 40);
+function hourHtml(idle) {
+  const top = idle ? 200 : 6144;
+  return `<div class="plot" style="margin-top:16px"><div class="yax mono" aria-hidden="true"><span style="top:0">${GB(top)}</span><span style="top:50%">${GB(top / 2)}</span><span style="top:100%">0</span></div><div class="cv" style="height:120px"><span class="g" style="top:0"></span><span class="g" style="top:50%"></span><span class="g base" style="top:100%"></span><div class="cols">${Array.from({ length: 60 }, (_, i) => `<div class="c" data-tip="${59 - i ? 59 - i + " min ago" : "Now"}|${GB(hourAt(i, idle))}"><span class="rest" style="width:100%;height:${hourAt(i, idle) / top * 100}%;border-radius:2px 2px 0 0"></span></div>`).join("")}</div></div><div class="xax mono" aria-hidden="true"><span style="text-align:left">60 min ago</span><span style="text-align:right">Now</span></div></div>`;
+}
+
+/* ---------- Render and events ---------- */
+function render() {
+  const f = document.activeElement, key = f?.closest("#app") && [...f.attributes].find((x) => x.name.startsWith("data-"));
+  $("#tabs").innerHTML = seg([["overview", "Overview"], ["memory", "Memory"]], S.tab, "tab");
+  $("#page").innerHTML = S.tab === "overview" ? plansHtml() + tokensHtml() : memoryHtml();
+  $("#when").hidden = $("#refresh").hidden = S.tab !== "overview" || S.state === "none";
+  $("#tip").hidden = true;
+  if (key) $(`[${key.name}="${CSS.escape(key.value)}"]`, $("#app"))?.focus({ preventScroll: true });
+}
+function side() {
+  const n = (i, l, on, b = "") => `<div class="nav ${on ? "on" : ""}">${ico(i, 16)}<span class="grow">${l}</span>${b}</div>`;
+  $("#side").innerHTML = `<div class="row" style="padding:0 6px 14px"><img src="../brand/logo/mark-on-${light() ? "light" : "dark"}.svg" width="20" alt=""><b class="grow" style="font-size:14px;font-weight:600">Central</b><span class="mono s11 mut">beta</span></div><div class="btn" style="margin-bottom:12px;height:32px">${ico("plus")}<span class="grow">New chat</span><span class="mono s11 mut">ctrl n</span></div>` +
+    n("alert", "Needs you") + n("jobs", "Jobs", 0, '<span class="mono s11" style="color:var(--accent)">1 running</span>') + n("roster", "Roster") + n("ext", "Extensions") + n("usage", "Usage", 1) + n("globe", "Explore") + n("layers", "Claude artifacts") +
+    `<div class="sh" style="padding:18px 6px 6px"><span class="t">Projects</span><span class="rule"></span></div>` + ["acme-shop", "invoice-api", "pixel-garden", "docs-site"].map((x) => `<div class="nav">${ico("chevr", 12)}<span>${x}</span></div>`).join("") + `<span class="grow"></span>` + n("settings", "Settings");
+}
+const refresh = (b) => { b.classList.add("busy"); $("#when").textContent = "Checking limits…"; setTimeout(() => { b.classList.remove("busy"); $("#when").textContent = "Limits checked just now"; }, 900); };
+
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("button"); if (!b) return; const d = b.dataset;
+  if (b.id === "refresh") return refresh(b);
+  if ("check" in d) return refresh(b);
+  if (d.tab) S.tab = d.tab;
+  else if (d.period) { S.period = d.period; if (S.sel && !items().some((r) => r.id === S.sel)) S.sel = null; }
+  else if (d.chart) S.chart = d.chart;
+  else if (d.by) { S.by = d.by; S.sel = S.hover = null; S.more = false; }
+  else if (d.plan) S.open = S.open === d.plan ? null : d.plan;
+  else if (d.jump) { S.by = "provider"; S.sel = `provider:${d.jump}:${PROV[d.jump][0]}`; S.chart = "day"; render(); $("#chart").scrollIntoView({ behavior: "smooth", block: "center" }); return; }
+  else if (d.row) { S.sel = S.sel === d.row ? null : d.row; S.hover = null; }
+  else if ("clear" in d) S.sel = null;
+  else if ("more" in d) S.more = !S.more;
+  else if ("hour" in d) S.hour = !S.hour;
+  else return;
+  render();
+});
+/* Pointing at a row previews it in the chart. */
+document.addEventListener("mouseover", (e) => {
+  const id = e.target.closest?.("[data-row]")?.dataset.row ?? null;
+  if (id !== S.hover) { S.hover = id; const c = $("#chart"); if (c) c.innerHTML = chartHtml(); }
+});
+const tip = $("#tip");
+function showTip(el, x, y) {
+  if (el.dataset.tip) { const [t, v] = el.dataset.tip.split("|"); tip.innerHTML = `<div class="mut s11">${t}</div><div class="mono">${v}</div>`; }
+  else {
+    const b = chartData()[+el.dataset.bar], a = active(), l = (c, n, v) => `<div class="l"><span class="row">${c ? `<span class="sw" style="background:${c}"></span>` : ""}${n}</span><span class="mono">${tok(v)}</span></div>`;
+    const rest = b.by.slice(3).reduce((s, q) => s + q[1], 0);
+    tip.innerHTML = `<div class="mut s11">${b.t}</div>` + l("", "Total", b.total) + `<div style="border-top:1px solid var(--line-strong);margin:4px 0"></div>` + (a ? l(col(a.k), a.name, b.by.find((q) => q[0] === a.k)[1] * a.f) : b.by.slice(0, 3).map((q) => l("", PROV[q[0]][0], q[1])).join("") + (rest > 0 ? l("", `${b.by.length - 3} others`, rest) : ""));
+  }
+  tip.hidden = false; const r = tip.getBoundingClientRect();
+  tip.style.left = Math.max(6, Math.min(innerWidth - r.width - 6, x + 14)) + "px"; tip.style.top = Math.max(6, y - r.height - 12) + "px";
+}
+document.addEventListener("mousemove", (e) => { const el = e.target.closest?.("[data-bar],[data-tip]"); el ? showTip(el, e.clientX, e.clientY) : (tip.hidden = true); });
+document.addEventListener("focusin", (e) => { if (e.target.matches("[data-bar]") && e.target.matches(":focus-visible")) { const r = e.target.getBoundingClientRect(); showTip(e.target, r.left, r.top + 40); } });
+document.addEventListener("focusout", () => (tip.hidden = true));
+
+$("#sVer").onchange = (e) => { const old = e.target.value === "old"; $("#old").hidden = !old; $("#app").hidden = old; };
+$("#sState").onchange = (e) => { S.state = e.target.value; S.open = S.sel = S.hover = null; render(); };
+$("#sTheme").onchange = (e) => { document.documentElement.className = e.target.value; side(); render(); };
+$("#sWin").onchange = (e) => $("#app").classList.toggle("small", !!e.target.value);
+$("#refresh").innerHTML = ico("refresh"); side(); render();
+</script>
+</body>
+</html>

@@ -9,10 +9,10 @@ The catalogue of Central's base components (v2 "Telemetry", T-021). **Build UI f
 ## Index
 - **Actions:** [Button](#button), [Segmented](#segmented), [Chip](#chip)
 - **Inputs:** [Field](#field), [Toggle](#toggle), [Slider](#slider), [Menu](#menu), [MenuFlyout](#menuflyout), [Suggest](#suggest), [AttachChip](#attachchip), [Composer](#composer)
-- **Layout:** [SectionHeader](#sectionheader), [StatCard](#statcard), [DataTable](#datatable), [JobCard](#jobcard), [NavItem](#navitem), [Disclosure](#disclosure), [LedgerRow](#ledgerrow), [FileCard](#filecard), [TableFrame](#tableframe)
+- **Layout:** [SectionHeader](#sectionheader), [StatCard](#statcard), [DataTable](#datatable), [JobCard](#jobcard), [NavItem](#navitem), [Disclosure](#disclosure), [ExpandRow](#expandrow), [LedgerRow](#ledgerrow), [FileCard](#filecard), [TableFrame](#tableframe)
 - **Status:** [Badge](#badge), [StatusDot](#statusdot), [ProviderMark](#providermark), [MascotAvatar](#mascotavatar), [Meter](#meter)
 - **Feedback:** [Dialog](#dialog), [Toast](#toast), [Callout](#callout), [GatePrompt](#gateprompt), [Tooltip](#tooltip), [EmptyState](#emptystate), [Message](#message), [Markdown](#markdown), [Thought](#thought), [ReplyFold](#replyfold), [FindBar](#findbar), [Palette](#palette), [QuestionCard](#questioncard), [SelectionBar](#selectionbar), [ImageViewer](#imageviewer)
-- **Charts:** [Sparkline](#sparkline), [TokenBars](#tokenbars), [Heatmap](#heatmap), [Timeline](#timeline), [QuotaRing](#quotaring), [UsageDial](#usagedial)
+- **Charts:** [Sparkline](#sparkline), [HighlightBars](#highlightbars), [PaceBar](#pacebar), [ShareRow](#sharerow), [Heatmap](#heatmap), [Timeline](#timeline), [QuotaRing](#quotaring), [UsageDial](#usagedial)
 
 ## Actions
 
@@ -428,6 +428,14 @@ A section that shows as one summary row and opens in place (T-053). Used in the 
 type DisclosureProps = { id: string; title: string; icon?: IconName; lead?: ReactNode; summary?: ReactNode; status?: ReactNode; stacked?: boolean; attention?: boolean; defaultOpen?: boolean; onActivate?: () => void; children?: ReactNode }
 ```
 
+### ExpandRow
+A table-like row between hairlines that opens in place to its details (T-157). The caller lays out the cells and owns the open state. For a section on its own card use Disclosure.
+
+#### Props
+```ts
+type ExpandRowProps = { open: boolean; onToggle: () => void; details: ReactNode; children: ReactNode /* cells */ }
+```
+
 ### PanelBox
 
 One section of the side panel's Overview (T-151, no reference image in `components/img/` yet; mockup `mockups/side-panel-redesign.html`).
@@ -779,23 +787,33 @@ Smooth curve (Catmull-Rom), 1.5px stroke, a gradient fill from 25% to 0, and a 2
 type SparklineProps = { values: number[]; width?: number; height?: number; color?: string /* a token var, default --text-tertiary */; label: string /* aria */ }
 ```
 
-### TokenBars
+### HighlightBars
+An amount over time as grey bars, with one part picked out (T-157; replaced TokenBars). Example: `mockups/usage-redesign.html`.
 
-![TokenBars](components/img/TokenBars.png)
-
-Tokens over time as a mirrored bar chart: input rises above the baseline, output hangs below it.
-
-- Input in `--chart-input` (neutral grey), output in `--accent`: output is what the agents produced, so it gets the one colour.
-- 4px rounded data ends, a 2px gap between bars, dashed `--chart-grid` lines, mono axis labels in `--text-muted`.
-- Each column has a full-height hover target and a Tooltip with the hour, input and output.
-- A legend sits above the chart (`TokenBarsLegend`). Pair it with a Segmented range control (24h, 7d, 30d).
-- Input and output each have their own scale (input is often 100x output); the y axis shows both maxima, half the input maximum and 0 at the baseline. The x axis labels the first, middle and last columns only.
-- Columns are tab stops with an `aria-label` that reads the values, so the chart works from the keyboard. Built in `src/ui/TokenBars.tsx` (T-042).
+- Bars in `--chart-input`; the picked part grows from the baseline in its provider's colour, 2px below the grey rest. Without a pick everything is grey, so many providers never turn into a rainbow.
+- One y-axis from 0 to a round number, solid `--chart-grid` lines, 11px mono labels in `--text-muted`. Up to 8 bars all have an x label; more show the first, middle and last.
+- Each column is a full-height hover target and tab stop with a Tooltip (the caller fills it) and an `aria-label` with its values. The pick is named in text beside the chart, never by colour alone.
 
 #### Props
 ```ts
-type TokenBucket = { label: string /* axis */; title?: string /* tooltip heading */; input: number; output: number }
-type TokenBarsProps = { buckets: TokenBucket[]; height?: number; label: string /* aria */ }
+type HighlightBar = { label: string /* axis */; title: string /* screen readers */; value: number; part: number /* of value */ }
+type HighlightBarsProps = { bars: HighlightBar[]; partClass: string /* token class */; format: (v: number) => string; tooltip: (i: number) => ReactNode; height?: number; label: string /* aria */ }
+```
+
+### PaceBar
+How much of a limit is used, with a mark at the share of its time that has passed (T-157). A bar past its mark is running ahead. 4px, `--text` ink, `--warning` from 75%, `--danger` from 90%; the caller prints the number beside it. `role="meter"`, and the mark is read out too. For a plain quantity against a limit use Meter.
+
+#### Props
+```ts
+type PaceBarProps = { used: number /* 0-100 */; mark: number | null /* 0-100 */; label: string /* aria */ }
+```
+
+### ShareRow
+One part of a whole as a pressable row: mark, name, a bar against the largest part, amount and a short note (T-157). Grey bar; its own colour while pressed (`aria-pressed`). Pointing at it can preview the pick in a chart beside the list. Long names are cut with a title.
+
+#### Props
+```ts
+type ShareRowProps = { lead?: ReactNode; name: string; pct: number; value: string; note?: ReactNode; pressed: boolean; barClass: string /* token class */; onToggle: () => void; onPreview?: (on: boolean) => void }
 ```
 
 ### Heatmap

@@ -8,7 +8,7 @@ import { formatDuration } from "../lib/time";
 import { useLoaded } from "../lib/useLoaded";
 import { useNow } from "../lib/useNow";
 import { api as usageApi } from "../usage/client";
-import { longWindowName, type ProviderQuota } from "../usage/api";
+import { planLimits, resetShort, usedLevel, windowsOf, type PlanLimit } from "../usage/pace";
 import { PROVIDER_META, type RosterPreset } from "../roster/api";
 import { NO_TEAM, canDo, chatHelpers } from "../roster/team";
 import { useTeamStatus } from "../roster/useTeamStatus";
@@ -71,81 +71,21 @@ export function HomeSidePanel({
 
 const FOLD_KEY = "hub.home.folded.";
 
-/** One window of a plan: the five hours, or the long one (a week, or a month on Codex free). */
-interface PlanWindow {
-  label: "5h" | "week" | "month";
-  left: number;
-  resets: string | null;
-}
-
-/** One connected provider's plan (or one pool of it, for Antigravity's model groups). */
-interface Plan {
-  key: string;
-  provider: string;
-  name: string;
-  windows: PlanWindow[];
-}
-
-/** Amber from 75% used, red from 90%. */
+/** The bar and text colour for a share used (`usedLevel`). */
 function usedTone(used: number): { ink: string; text: string } {
-  if (used >= 90) return { ink: "bg-danger", text: "text-danger" };
-  if (used >= 75) return { ink: "bg-warning", text: "text-warning" };
+  const level = usedLevel(used);
+  if (level === "danger") return { ink: "bg-danger", text: "text-danger" };
+  if (level === "warning") return { ink: "bg-warning", text: "text-warning" };
   return { ink: "bg-text", text: "text-text-secondary" };
-}
-
-/** A reset time in as few words as it needs: "in 3h 25m" within a day, "Mon 2:00 AM" within a
- * week, else "Jan 13"; null for text that isn't a time. */
-function resetShort(raw: string | null, now: number): string | null {
-  if (!raw) return null;
-  // Only an ISO time is read as a time (Date.parse also accepts loose words and guesses).
-  const ms = /^\d{4}-\d{2}-\d{2}T/.test(raw) ? Date.parse(raw) : Number.NaN;
-  // Some readers pass on the CLI's own words: keep "Resets in 2h" as "in 2h", drop anything else.
-  if (Number.isNaN(ms)) return /^resets\s+/i.test(raw) ? raw.replace(/^resets\s+/i, "") : null;
-  const mins = Math.round((ms - now) / 60000);
-  if (mins <= 0) return "any moment now";
-  if (mins < 24 * 60) return `in ${mins >= 60 ? `${Math.floor(mins / 60)}h ` : ""}${mins % 60}m`;
-  const at = new Date(ms);
-  // A weekday alone would read as this week's (Codex free resets monthly).
-  if (mins >= 7 * 24 * 60) return at.toLocaleDateString([], { month: "short", day: "numeric" });
-  return `${at.toLocaleDateString([], { weekday: "short" })} ${at.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
 }
 
 const QUOTA_RELOAD_MS = 5 * 60_000;
 
-/** A whole percentage from 0 to 100, so the colour always agrees with the number shown. */
-const clampPct = (v: number | null): number | null =>
-  v === null || !Number.isFinite(v) ? null : Math.round(Math.max(0, Math.min(100, v)));
-
-/**
- * The plans to show: only signed-in providers, each window it reports and nothing it doesn't.
- * Claude Code first (the owner reads its usage first), then the others in the order the core
- * lists them. The quota command names providers in snake case, so ids go through toProvider.
- */
-function plansOf(quotas: ProviderQuota[]): Plan[] {
-  const plans = quotas
-    .filter((q) => q.status === "available")
-    .flatMap((q) => {
-      const provider = toProvider(q.provider);
-      const base = provider ? providerName(provider) : q.provider;
-      return q.pools.map((pool): Plan => {
-        const five = clampPct(pool.fiveHourRemainingPct);
-        const long = clampPct(pool.weeklyRemainingPct);
-        const windows: PlanWindow[] = [];
-        if (five !== null) windows.push({ label: "5h", left: five, resets: pool.fiveHourResets });
-        if (long !== null)
-          windows.push({
-            label: longWindowName(pool) === "monthly" ? "month" : "week",
-            left: long,
-            resets: pool.weeklyResets,
-          });
-        // Several pools (Antigravity's model groups): name the pool beside the provider.
-        const name = q.pools.length > 1 ? `${base} · ${pool.name.replace(/\s*pool$/i, "")}` : base;
-        return { key: `${q.provider}:${pool.name}`, provider: q.provider, name, windows };
-      });
-    })
-    .filter((p) => p.windows.length > 0);
-  const rank = (p: Plan) => (toProvider(p.provider) === "claudeCode" ? 0 : 1);
-  return plans.sort((a, b) => rank(a) - rank(b));
+/** "Claude Code", or "Antigravity · Gemini" for a provider with several model groups. */
+function planName(plan: PlanLimit): string {
+  const provider = toProvider(plan.provider);
+  const base = provider ? providerName(provider) : plan.provider;
+  return plan.pool ? `${base} · ${plan.pool}` : base;
 }
 
 /**
@@ -165,8 +105,8 @@ function PlansSection() {
   // Claude Code's first reading can land after Home opens.
   useEffect(() => usageApi.onClaudeQuotaUpdated(reload), [reload]);
   // A failed reload keeps the last good reading instead of blanking the plans.
-  const [lastGood, setLastGood] = useState<Plan[] | null>(null);
-  const fresh = quotas.status === "ready" ? plansOf(quotas.value) : null;
+  const [lastGood, setLastGood] = useState<PlanLimit[] | null>(null);
+  const fresh = quotas.status === "ready" ? planLimits(quotas.value) : null;
   useEffect(() => {
     if (fresh) setLastGood(fresh);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only a new reading matters
@@ -174,7 +114,7 @@ function PlansSection() {
   const plans = fresh ?? lastGood ?? [];
   if ((fresh ?? lastGood) !== null && plans.length === 0) return null;
   // The title says how close the nearest limit is, folded or not.
-  const most = Math.max(0, ...plans.flatMap((p) => p.windows.map((w) => 100 - w.left)));
+  const most = Math.max(0, ...plans.flatMap((p) => windowsOf(p).map((w) => w.used)));
   return (
     <PanelBox
       title="Plans"
@@ -198,14 +138,14 @@ function PlansSection() {
         </PanelBlock>
       )}
       {plans.map((plan) => {
-        // The window closest to its limit is the one with the least left.
-        const low = plan.windows.reduce((m, w) => (w.left < m.left ? w : m));
-        const lowUsed = 100 - low.left;
+        // The window closest to its limit is the one used most.
+        const windows = windowsOf(plan);
+        const topUsed = Math.max(...windows.map((w) => w.used));
         const provider = toProvider(plan.provider);
-        const resets = plan.windows
+        const resets = windows
           .map((w) => {
             const at = resetShort(w.resets, now);
-            return at ? `${w.label} resets ${at}` : null;
+            return at ? `${w.kind} resets ${at}` : null;
           })
           .filter(Boolean)
           .join(" · ");
@@ -217,26 +157,26 @@ function PlansSection() {
                   <ProviderMark provider={provider} size="sm" />
                 </span>
               )}
-              <span className="min-w-0 flex-1 truncate text-[13px] text-text">{plan.name}</span>
+              <span className="min-w-0 flex-1 truncate text-[13px] text-text">{planName(plan)}</span>
               <span
-                className={`flex shrink-0 items-center gap-1 font-mono text-[12px] tabular-nums ${usedTone(lowUsed).text}`}
+                className={`flex shrink-0 items-center gap-1 font-mono text-[12px] tabular-nums ${usedTone(topUsed).text}`}
               >
-                {lowUsed >= 75 && <Icon name="alert" size={12} />}
-                {lowUsed}% used
+                {topUsed >= 75 && <Icon name="alert" size={12} />}
+                {topUsed}% used
               </span>
             </div>
             <ul className="grid grid-cols-[40px_minmax(0,1fr)_36px] items-center gap-x-2 gap-y-1">
-              {plan.windows.map((w) => (
-                <li key={w.label} className="contents">
-                  <span className="font-mono text-[11px] text-text-muted">{w.label}</span>
+              {windows.map((w) => (
+                <li key={w.kind} className="contents">
+                  <span className="font-mono text-[11px] text-text-muted">{w.kind}</span>
                   <span aria-hidden="true" className="h-1 overflow-hidden rounded-full bg-surface-raised">
                     <span
-                      className={`block h-full rounded-full ${usedTone(100 - w.left).ink}`}
-                      style={{ width: `${100 - w.left}%` }}
+                      className={`block h-full rounded-full ${usedTone(w.used).ink}`}
+                      style={{ width: `${w.used}%` }}
                     />
                   </span>
                   <span className="text-right font-mono text-[11px] text-text-muted tabular-nums">
-                    {100 - w.left}%<span className="sr-only"> used in the {w.label} window</span>
+                    {w.used}%<span className="sr-only"> used in the {w.kind} window</span>
                   </span>
                 </li>
               ))}
