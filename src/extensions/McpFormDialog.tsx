@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import type { ArgInput, Change, Extension, McpForm, Plan, SecretInput, Tool, ToolStatus, Transport } from "./api";
 import { errorText } from "./api";
 import { api } from "./client";
-import { TOOL_LABEL } from "./ui";
+import { TOOL_LABEL } from "./list";
 import { Button, Chip, Dialog, inputClass, Segmented, textareaClass } from "../ui";
 
 export type FormMode = { kind: "add" } | { kind: "edit"; ext: Extension };
@@ -228,7 +228,7 @@ export default function McpFormDialog({
                   aria-disabled="true"
                   onClick={() => setToolNote("Codex is not installed on this PC, so there is nothing to add to.")}
                 >
-                  Codex · not installed
+                  Codex (not installed)
                 </Button>
               )}
             </div>

@@ -1,6 +1,7 @@
-// Segmented control (COMPONENTS.md "Segmented"): 2 to 5 mutually exclusive options. An option can
-// carry a marker (an amber icon with a word for screen readers), such as "waiting for you" on a tab.
+// Segmented control (COMPONENTS.md "Segmented"): 2 to 6 mutually exclusive options. An option can
+// start with a provider's logo (filters by tool) and can carry a marker (an amber icon with a word for screen readers), such as "waiting for you" on a tab.
 import { Icon, type IconName } from "./icons";
+import { ProviderLogo, type Provider } from "./ProviderMark";
 
 export function Segmented<T extends string>({
   options,
@@ -11,7 +12,7 @@ export function Segmented<T extends string>({
   optionSuffix,
   ...rest
 }: {
-  options: { value: T; label: string; marker?: { icon: IconName; label: string } }[];
+  options: { value: T; label: string; provider?: Provider; marker?: { icon: IconName; label: string } }[];
   value: T;
   onChange: (v: T) => void;
   size?: "md" | "sm";
@@ -42,6 +43,7 @@ export function Segmented<T extends string>({
                 : "text-text-tertiary hover:text-text"
             }`}
           >
+            {o.provider && <ProviderLogo provider={o.provider} />}
             {o.label}
             {optionSuffix && <span className="sr-only"> for {optionSuffix}</span>}
             {o.marker && (

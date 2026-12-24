@@ -60,6 +60,11 @@ function LogoImage({ logo, size, alt }: { logo: Logo; size: number; alt: string 
   );
 }
 
+/** The bare logo, decorative, for a control that already names the provider (a Segmented option). */
+export function ProviderLogo({ provider }: { provider: Provider }) {
+  return <LogoImage logo={LOGO[provider]} size={12} alt="" />;
+}
+
 export function ProviderMark({
   provider,
   size = "md",
