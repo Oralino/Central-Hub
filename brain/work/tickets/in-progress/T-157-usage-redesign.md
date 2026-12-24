@@ -22,7 +22,7 @@ Mockup `brain/design/mockups/usage-redesign.html` (today's tab: `usage-redesign-
 ## Changes
 - Core: `get_usage_series` takes `by` (provider, model, chat) and returns groups plus points (`usage/ledger.rs`, `model.rs`, `mod.rs`); `usage/names.rs` resolves chat titles, threads, jobs and subagents; `Subagents::chat_parents`.
 - UI: `usage/UsageView.tsx` split into `PlanLimits.tsx`, `TokensSection.tsx` and `MemorySection.tsx`; logic in `pace.ts`, `breakdown.ts` and `series.ts`. New `src/ui/`: `HighlightBars` (replaces `TokenBars`), `PaceBar`, `ExpandRow`, `ShareRow`. Home's Plans box uses the same `pace.ts`.
-- Branch `feat/T-157-usage-redesign`.
+- Branch `feat/T-157-usage-redesign`, commits `77ac75c` (core), `d07f45d` (UI), `2d7106d` (wider column), `6915e38` (middle dots). Screenshots with sample data: [overview](T-157-img/overview.png), [21:9 with a row picked](T-157-img/overview-21x9.png), [light](T-157-img/light.png), [memory](T-157-img/memory.png).
 
 ## Verification
 - **Checks:** `cargo fmt --check`, clippy with `-D warnings`, `cargo test` (1,115 passed, 14 ignored); typecheck, lint, format check, build, `npm test` (157 passed, 9 of them new).
