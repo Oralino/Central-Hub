@@ -1,51 +1,15 @@
-// Small shared pieces for the Extensions screen: labels, source chip, status dot, match
-// highlight. Used by the list, details panel and dialogs.
+// Small shared pieces for the Extensions screen: the source chip and the search highlight.
+// Used by the rows, their details and the backups dialog.
 import type { ReactNode } from "react";
-import type { Kind, Tool } from "./api";
-import { Icon, ProviderChip, StatusDot as Dot } from "../ui";
+import type { Tool } from "./api";
+import { TOOL_LABEL } from "./list";
+import { ProviderChip, type Provider } from "../ui";
 
-export const KIND_LABEL: Record<Kind, string> = {
-  mcp: "MCP server",
-  plugin: "Plugin",
-  skill: "Skill",
-  agent: "Agent",
-  connector: "Connector",
-};
-
-export const TOOL_LABEL: Record<Tool, string> = {
-  claudeCode: "Claude Code",
-  antigravity: "Antigravity",
-  codex: "Codex",
-  claudeAi: "claude.ai",
-};
-
-export function KindIcon({ kind }: { kind: Kind }) {
-  const p = { size: 16, "aria-hidden": true as const, className: "shrink-0 text-text-secondary" };
-  switch (kind) {
-    case "mcp":
-      return <Icon name="plug" {...p} />;
-    case "plugin":
-      return <Icon name="extensions" {...p} />;
-    case "skill":
-      return <Icon name="bolt" {...p} />;
-    case "agent":
-      return <Icon name="robot" {...p} />;
-    case "connector":
-      return <Icon name="cloud" {...p} />;
-  }
-}
+/** The logo that stands for a tool. */
+export const toolProvider = (tool: Tool): Provider => (tool === "claudeAi" ? "claude" : tool);
 
 export function SourceChip({ tool }: { tool: Tool }) {
-  return <ProviderChip provider={tool === "claudeAi" ? "claude" : tool}>{TOOL_LABEL[tool]}</ProviderChip>;
-}
-
-// Status is a dot plus text, never colour alone.
-export function StatusDot({ enabled }: { enabled: boolean }) {
-  return (
-    <span className="shrink-0">
-      <Dot status={enabled ? "done" : "idle"} label={enabled ? "On" : "Off"} />
-    </span>
-  );
+  return <ProviderChip provider={toolProvider(tool)}>{TOOL_LABEL[tool]}</ProviderChip>;
 }
 
 // Wraps case-insensitive matches of `q` in <mark>. Text stays text; React escapes it.
@@ -58,7 +22,7 @@ export function Highlight({ text, q }: { text: string; q: string }): ReactNode {
   for (let at = lower.indexOf(needle); at >= 0; at = lower.indexOf(needle, pos)) {
     if (at > pos) out.push(text.slice(pos, at));
     out.push(
-      <mark key={at} className="rounded-sm bg-warning-tint text-text">
+      <mark key={at} className="rounded-xs bg-line-strong text-text">
         {text.slice(at, at + needle.length)}
       </mark>,
     );

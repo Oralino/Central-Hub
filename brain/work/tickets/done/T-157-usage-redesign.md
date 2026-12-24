@@ -1,8 +1,8 @@
 # T-157: A calmer Usage tab
 
 - **Type:** change
-- **Status:** in progress
-- **Opened:** 2026-12-24 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-24, **Closed:** 2026-12-24 (PR #149)
 - **GitHub Issue:** -
 
 ## Summary
