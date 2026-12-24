@@ -1,0 +1,349 @@
+<!doctype html>
+<!-- Interactive mockup: a calmer Extensions tab (T-159). Sample data only, nothing is read from or saved to this PC. -->
+<html lang="en" class="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Extensions redesign: interactive mockup</title>
+<link rel="stylesheet" href="../brand/tokens.css" />
+<style>
+  @font-face { font-family: G; src: url(../../../node_modules/@fontsource-variable/geist/files/geist-latin-wght-normal.woff2); font-weight: 100 900; }
+  @font-face { font-family: GM; src: url(../../../node_modules/@fontsource-variable/geist-mono/files/geist-mono-latin-wght-normal.woff2); font-weight: 100 900; }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; height: 100vh; display: flex; flex-direction: column; overflow: hidden; background: var(--bg); color: var(--text); font: 13px/1.5 G, "Segoe UI", sans-serif; }
+  button, select, input { font: inherit; color: inherit; }
+  button { cursor: pointer; background: none; border: 0; padding: 0; text-align: left; }
+  :focus-visible { outline: none; box-shadow: var(--shadow-focus); }
+  h1, h2, h3, p, dl, dd, dt { margin: 0; font-weight: inherit; font-size: inherit; }
+  svg { flex: none; display: block; }
+  mark { background: var(--line-strong); color: inherit; border-radius: 3px; }
+  ::-webkit-scrollbar { width: 10px; height: 10px; } ::-webkit-scrollbar-thumb { background: var(--line-strong); border-radius: 9px; border: 3px solid transparent; background-clip: content-box; }
+  .mono { font-family: GM, Consolas, monospace; font-variant-numeric: tabular-nums; }
+  .mut { color: var(--text-muted); } .sec { color: var(--text-secondary); }
+  .s11 { font-size: 11px; } .s12 { font-size: 12px; }
+  .warn { color: var(--warning); } .bad { color: var(--danger); } .ok { color: var(--success); }
+  .row { display: flex; align-items: center; gap: 8px; min-width: 0; } .grow { flex: 1; min-width: 0; }
+  .tr { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .logo { width: 16px; height: 16px; object-fit: contain; flex: none; }
+
+  /* Test strip: belongs to the mockup, not to Central */
+  .strip { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 6px 12px; font-size: 12px; color: var(--text-secondary); background: var(--surface-sunk); border-bottom: 1px dashed var(--line-strong); flex: none; }
+  .strip label { display: inline-flex; align-items: center; gap: 6px; }
+  .strip select { height: 24px; padding: 0 4px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--surface-overlay); font-size: 12px; }
+
+  .app { flex: 1; min-height: 0; display: grid; grid-template-columns: 240px minmax(0, 1fr); width: 100%; margin: 0 auto; }
+  .app.small { max-width: 960px; border-inline: 1px dashed var(--line-strong); }
+  .side { background: var(--surface-sunk); border-right: 1px solid var(--line); padding: 14px 10px; display: flex; flex-direction: column; gap: 1px; min-height: 0; overflow: hidden; }
+  .nav { display: flex; align-items: center; gap: 10px; height: 30px; padding: 0 8px; border-radius: 8px; color: var(--text-tertiary); flex: none; }
+  .nav.on { background: var(--surface-raised); color: var(--text); }
+  @media (max-width: 860px) { .app { grid-template-columns: minmax(0, 1fr); } .side { display: none; } }
+
+  .main { display: flex; flex-direction: column; min-width: 0; min-height: 0; container-type: inline-size; }
+  .head { min-height: 56px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 8px 24px; border-bottom: 1px solid var(--line); flex: none; }
+  .head h1 { font-size: 15px; font-weight: 600; letter-spacing: -.01em; }
+  .body { flex: 1; min-height: 0; overflow-y: auto; padding: 20px 24px 28px; }
+  .page { max-width: 1600px; margin: 0 auto; }
+
+  .seg { display: inline-flex; gap: 2px; padding: 3px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-sunk); flex: none; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+  .seg button { height: 22px; padding: 0 10px; border-radius: 8px; font-size: 11px; color: var(--text-tertiary); white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; flex: none; }
+  .seg button:hover { color: var(--text); } .seg button[aria-pressed=true] { background: var(--surface-raised); color: var(--text); box-shadow: inset 0 0 0 1px var(--line-strong); }
+  .seg button:focus-visible { box-shadow: inset 0 0 0 2px var(--text-muted); }
+  .seg .logo { width: 13px; height: 13px; }
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 28px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: 8px; font-size: 12px; font-weight: 500; white-space: nowrap; flex: none; }
+  .btn:hover { background: var(--surface-raised); } .btn.gh { border-color: transparent; color: var(--text-secondary); } .btn.ico { width: 28px; padding: 0; }
+  .btn.pri { background: var(--text); color: var(--bg); border-color: transparent; } .btn.pri:hover { opacity: .88; }
+  .btn.del { color: var(--danger); }
+  .busy svg { animation: spin .8s linear infinite; } @keyframes spin { to { transform: rotate(360deg); } }
+  .link { color: var(--text); text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 3px; border-radius: 3px; } .link:hover { text-decoration-color: currentColor; }
+
+  /* The answer first */
+  .verdict { display: flex; gap: 12px; align-items: flex-start; margin-bottom: 20px; }
+  .verdict .big { font-size: 20px; line-height: 1.3; letter-spacing: -.015em; } .verdict svg { margin-top: 4px; }
+
+  .tools { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 22px; }
+  .find { position: relative; flex: 1 1 220px; max-width: 420px; } .find svg { position: absolute; left: 9px; top: 8px; color: var(--text-muted); pointer-events: none; }
+  .inp { width: 100%; height: 30px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface-sunk); } .find .inp { padding: 0 30px; }
+  .inp::placeholder { color: var(--text-muted); } .find kbd { position: absolute; right: 9px; top: 6px; font: 11px GM, monospace; color: var(--text-muted); }
+
+  .list { display: flex; flex-direction: column; gap: 26px; }
+  .sh { display: flex; align-items: center; gap: 12px; min-height: 28px; }
+  .sh .t { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 500; letter-spacing: .04em; text-transform: uppercase; color: var(--text-tertiary); white-space: nowrap; border-radius: 4px; }
+  button.t:hover { color: var(--text); } .sh .rule { flex: 1; height: 1px; background: var(--line); }
+
+  /* One extension, one line. The switch is a sibling of the button that opens the row. */
+  .item { border-top: 1px solid var(--line); } .rule + .item, .sh + .item { border-top-color: transparent; }
+  .item.open { background: var(--surface-sunk); }
+  .line { position: relative; display: flex; align-items: center; min-height: 42px; } .line:hover { background: var(--surface-sunk); }
+  .open1 { flex: 1; min-width: 0; align-self: stretch; display: grid; grid-template-columns: 16px minmax(120px, 220px) minmax(0, 1fr); gap: 12px; align-items: center; padding: 6px 12px 6px 8px; }
+  .open1:focus-visible { box-shadow: inset 0 0 0 2px var(--text-muted); border-radius: 6px; }
+  .open1 .d { color: var(--text-muted); font-size: 12px; } .off .open1 .n { color: var(--text-muted); } .off .open1 .logo { opacity: .5; }
+  .state { width: 76px; display: flex; justify-content: flex-end; align-items: center; font-size: 11px; color: var(--text-muted); white-space: nowrap; flex: none; }
+  .chev { color: var(--text-muted); margin: 0 8px 0 14px; transition: transform .12s; } .open .chev { transform: rotate(90deg); }
+  .sw { position: relative; width: 30px; height: 18px; border-radius: 9px; background: var(--line-strong); transition: background .12s; flex: none; }
+  .sw::after { content: ""; position: absolute; top: 3px; left: 3px; width: 12px; height: 12px; border-radius: 9px; background: var(--text-muted); transition: transform .12s, background .12s; }
+  .sw[aria-checked=true] { background: var(--text); } .sw[aria-checked=true]::after { transform: translateX(12px); background: var(--bg); } .sw:disabled { opacity: .45; cursor: default; }
+
+  .more { padding: 4px 8px 16px 36px; font-size: 12px; color: var(--text-secondary); }
+  .facts { display: grid; grid-template-columns: 116px minmax(0, 1fr); gap: 8px 16px; max-width: 860px; } .facts dt { color: var(--text-muted); } .facts dd { overflow-wrap: anywhere; }
+  .share { display: flex; flex-wrap: wrap; gap: 6px 22px; margin-bottom: 4px; } .share label { display: inline-flex; align-items: center; gap: 8px; color: var(--text); }
+  .kids { display: grid; grid-template-columns: minmax(100px, max-content) minmax(0, 1fr); gap: 3px 16px; }
+  .acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; max-width: 860px; }
+  .foot { border-top: 1px solid var(--line); padding: 6px 0 0; display: flex; flex-wrap: wrap; gap: 4px; }
+  .empty { padding: 28px 0; color: var(--text-secondary); display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+
+  @container (max-width: 640px) {
+    .open1 { grid-template-columns: 16px minmax(0, 1fr); row-gap: 0; padding-block: 8px; } .open1 .d { grid-column: 2; }
+    .facts, .kids { grid-template-columns: minmax(0, 1fr); gap: 2px; } .facts dd { margin-bottom: 8px; } .kids > :nth-child(even) { margin-bottom: 4px; }
+    .head, .body { padding-inline: 14px; } .head .when { display: none; }
+  }
+
+  /* Dialogs and the toast, as they are in the app today */
+  .scrim { position: fixed; inset: 0; z-index: 9; display: flex; align-items: center; justify-content: center; padding: 16px; background: color-mix(in srgb, var(--bg) 70%, transparent); }
+  .dlg { width: 520px; max-width: 100%; max-height: 85vh; display: flex; flex-direction: column; overflow: hidden; background: var(--surface-overlay); border: 1px solid var(--line-strong); border-radius: 14px; box-shadow: var(--shadow-overlay); outline: none; }
+  .dlg header { display: flex; align-items: flex-start; gap: 12px; padding: 12px 16px; border-bottom: 1px solid var(--line); } .dlg header h2 { font-size: 14px; font-weight: 500; }
+  .dlg .in { padding: 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; } .dlg footer { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 16px; background: var(--surface-sunk); border-top: 1px solid var(--line); }
+  .diff { padding: 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-card); font-size: 11px; overflow-x: auto; } .diff div { white-space: pre; color: var(--text-secondary); }
+  .diff .add { color: var(--success); background: var(--success-tint); } .diff .del { color: var(--danger); background: var(--danger-tint); }
+  .note { display: flex; gap: 8px; padding: 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-card); }
+  .fld > span { display: block; font-size: 11px; color: var(--text-muted); margin-bottom: 3px; }
+  #toast { position: fixed; right: 20px; bottom: 20px; z-index: 8; display: flex; align-items: center; gap: 12px; padding: 10px 10px 10px 14px; background: var(--surface-overlay); border: 1px solid var(--line-strong); border-radius: 10px; box-shadow: var(--shadow-overlay); }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+</style>
+</head>
+<body>
+<div class="strip" aria-label="Mockup controls">
+  <b>Mockup</b>
+  <label>State <select id="sState"><option value="off">Two turned off</option><option value="on">Everything on</option><option value="skip">A file could not be read</option><option value="many">A lot installed</option><option value="none">Nothing installed</option></select></label>
+  <label>Theme <select id="sTheme"><option value="dark">Dark</option><option value="dark warm">Warm dark</option><option value="dark charcoal">Charcoal</option><option value="">Light</option></select></label>
+  <label>Window <select id="sWin"><option value="">Full</option><option value="small">Small</option></select></label>
+</div>
+
+
+<div class="app" id="app">
+  <nav class="side" id="side" aria-label="Main"></nav>
+  <main class="main">
+    <header class="head">
+      <h1>Extensions</h1>
+      <div class="seg" role="group" aria-label="Type" id="types"></div>
+      <span class="grow"></span>
+      <span class="s11 mut when" id="when" aria-live="polite">Scanned just now</span>
+      <span class="row" style="gap:4px"><button class="btn gh ico" id="rescan" aria-label="Rescan" title="Rescan"></button><button class="btn gh ico" id="backups" aria-label="Backups" title="Backups"></button><button class="btn" id="add"></button></span>
+    </header>
+    <div class="body"><div class="page">
+      <div id="verdict"></div>
+      <div class="tools" id="tools">
+        <div class="find"><span id="fico"></span><input class="inp" id="q" placeholder="Search extensions" aria-label="Search extensions" autocomplete="off" /><kbd id="kbd" aria-hidden="true">/</kbd></div>
+        <div class="seg" role="group" aria-label="From" id="from"></div>
+        <span id="offchip"></span>
+      </div>
+      <div class="list" id="list"></div>
+    </div></div>
+  </main>
+</div>
+<div id="dlg"></div>
+<div id="toast" role="status" hidden></div>
+
+<script>
+"use strict";
+const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
+/* Paths copied from brain/design/brand/icons */
+const P = { usage:'<path d="M4 19.5h16M6.5 16v-4M11 16V6M15.5 16v-7M20 16v-2.5"/>', alert:'<path d="M12 4 21 19.5H3zM12 10v4"/><path d="M12 17h.01" stroke-width="3"/>', refresh:'<path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.5v4.5H15"/>', check:'<path d="M5 12.5l4.5 4.5L19 7.5"/>', chevr:'<path d="M9.5 6l6 6-6 6"/>', chevd:'<path d="M6 9.5l6 6 6-6"/>', plus:'<path d="M12 5v14M5 12h14"/>', jobs:'<path d="M3 12h3.5l2.5-6 4 12 2.5-6H21"/>', roster:'<path d="M9 11a3.2 3.2 0 1 0 0-6.4A3.2 3.2 0 0 0 9 11zM3.5 19.5c0-3 2.5-5.5 5.5-5.5s5.5 2.5 5.5 5.5M16 4.8a3.2 3.2 0 0 1 0 6M20.5 19.5c0-2.6-1.5-4.6-3.8-5.3"/>', ext:'<path d="M4 9V5h4a2 2 0 1 1 4 0h4v4a2 2 0 1 1 0 4v4h-4a2 2 0 1 0-4 0H4v-4a2 2 0 1 0 0-4z"/>', globe:'<path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3z"/>', layers:'<path d="M12 3.5 20.5 8 12 12.5 3.5 8zM3.5 12.5 12 17l8.5-4.5"/>', settings:'<path d="M4 7h9M17 7h3M4 17h3M11 17h9M15 4.5v5M9 14.5v5"/>', x:'<path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/>', search:'<path d="M10.5 17.5a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4.5-4.5"/>', clock:'<path d="M12 20.5a8.5 8.5 0 1 0 0-17 8.5 8.5 0 0 0 0 17zM12 7.5V12l3 2"/>', folder:'<path d="M3.5 7.5A1.5 1.5 0 0 1 5 6h4l2 2h8a1.5 1.5 0 0 1 1.5 1.5v8A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5z"/>', trash:'<path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l.9 13h9.2l.9-13M10 11v5.5M14 11v5.5"/>', archive:'<path d="M4 5h16v4H4zM5.5 9v10h13V9M10 13h4"/>' };
+const ico = (n, s = 14, c = "") => `<svg class="${c}" width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${P[n]}</svg>`;
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const light = () => !document.documentElement.classList.contains("dark");
+const TOOL = { cc: "Claude Code", agy: "Antigravity", codex: "Codex", ai: "claude.ai" };
+const logo = (t) => `<img class="logo" src="../brand/providers/${{ cc: "claude-code", agy: "antigravity", ai: "claude", codex: `codex-on-${light() ? "light" : "dark"}` }[t]}.svg" alt="${TOOL[t]}" title="${TOOL[t]}">`;
+const KIND = [["mcp", "MCP servers"], ["plugin", "Plugins"], ["skill", "Skills"], ["agent", "Agents"], ["connector", "Connectors"]];
+
+/* ---------- Sample data (the same items as src/extensions/devMock.ts) ---------- */
+const mk = (kind, tool, name, desc, o = {}) => ({ id: `${kind}-${tool}-${name}`, kind, tool, name, desc, on: true, can: false, provides: [], shared: [], ...o });
+const mcp = (tool, name, desc, provides, o) => mk("mcp", tool, name, desc, { can: true, edit: true, share: true, provides, path: tool === "agy" ? "~/.gemini/antigravity/mcp_config.json" : "~/.claude.json", ...o });
+const plug = (tool, name, desc, provides) => mk("plugin", tool, name, desc, { can: true, provides, path: `~/.claude/plugins/${name}` });
+const kid = (parent, name, desc) => mk("skill", "cc", name, desc, { parent, path: `~/.claude/plugins/${parent}/skills/${name}`, ro: `Part of the ${parent} plugin. Turn that plugin off to turn this off.` });
+function sample(state) {
+  if (state === "none") return [];
+  const off = { on: state === "on" };
+  const r = [
+    mcp("cc", "gateway", "Local API gateway for free-tier models", ["Command: node", "4 tools"], { shared: ["agy"] }), mcp("cc", "github", "Issues, pull requests and code search", ["URL: https://api.example.com/mcp"]),
+    mcp("cc", "filesystem", "Read and write files in chosen folders", ["Command: npx"]), mcp("cc", "mumo", "Music library helper", ["Command: python"], off),
+    mcp("cc", "playwright", "Drive a browser for UI checks", ["Command: npx"]), mcp("cc", "context7", "Up-to-date library documentation", ["URL: https://mcp.example.com"]),
+    mcp("agy", "gateway", "Local API gateway for free-tier models", ["Command: node"]), mcp("agy", "sqlite", "Query a local SQLite database", ["Command: uvx"]),
+    mk("mcp", "cc", "billing-api", "Project server from .mcp.json", { path: "~/work/shop/.mcp.json", provides: ["URL: https://billing.example.com/mcp"], ro: "This server lives in a project file. Edit that file in the project to change it." }),
+    plug("cc", "superpowers", "Planning, debugging and review workflows", ["3 skills", "1 agent"]), plug("cc", "frontend-design", "Distinctive, production-grade interfaces", ["1 skill"]),
+    plug("cc", "code-review", "Pull request review commands", ["2 skills"]), plug("cc", "vercel", "Deploy and inspect Vercel projects", ["MCP server: vercel"]), plug("agy", "agy-theme-pack", "Colour themes for the Antigravity editor", ["4 themes"]),
+    kid("superpowers", "brainstorming", "Explore intent and design before building"), kid("superpowers", "writing-plans", "Turn a spec into a step-by-step plan"), kid("superpowers", "test-driven-development", "Write the failing test first"), kid("frontend-design", "design-critique", "Review a UI against its design system"),
+    mk("skill", "cc", "pdf", "Read, merge and fill PDF files"), mk("skill", "cc", "xlsx", "Create and edit spreadsheets", { can: true, ...off }), mk("skill", "cc", "docx", "Create and edit Word documents", { can: true }), mk("skill", "agy", "workflow-notes", "Keep running notes during a long task"),
+    ...[["engineer", "Standard coding tasks from a written brief"], ["code-reviewer", "Read-only review of a diff"], ["qa-checker", "Lint, tests, builds and scans"], ["design-advisor", "Design direction and UI critiques"], ["senior-engineer", "Hard coding that needs judgement"]].map((a) => mk("agent", "cc", ...a, { path: `~/.claude/agents/${a[0]}.md` })), mk("agent", "agy", "planner", "Breaks a goal into tasks", { path: "~/.gemini/antigravity/agents/planner.md" }),
+    ...[["Gmail", "Search and read mail"], ["Google Drive", "Find and read files in Drive"], ["Render", "Manage Render services and logs"]].map((a) => mk("connector", "ai", ...a, { path: "Your claude.ai account", ro: "Connectors are managed in your claude.ai settings. Central only lists them.", noReveal: true })),
+  ];
+  if (state === "many") {
+    "linear sentry figma notion slack postgres redis stripe".split(" ").forEach((n, i) => r.push(mcp(i % 3 ? "cc" : "agy", n, `Work with ${n} from a chat`, ["Command: npx"], { on: i % 4 !== 1 })));
+    "ai-sdk auth cdn-caching deploy domains env-vars firewall flags functions queues sandbox schedules storage tracing workflow".split(" ").forEach((n) => r.push(kid("vercel", n, `Guidance for ${n.replace("-", " ")} on Vercel`)));
+    "commit-notes changelog api-docs sql-review test-plan release-check brand-voice screenshots".split(" ").forEach((n, i) => r.push(mk("skill", i % 3 ? "cc" : "agy", n, `Steps for ${n.replace("-", " ")}`, { can: true, on: i !== 4 })));
+    "Calendar Indeed Vercel Slack Notion".split(" ").forEach((n) => r.push(mk("connector", "ai", n, `Use ${n} from Claude`, { path: "Your claude.ai account", ro: "Connectors are managed in your claude.ai settings. Central only lists them.", noReveal: true })));
+  }
+  return r.map((e) => ({ path: `~/.claude/skills/${e.name}`, ...e }));
+}
+
+const S = { kind: "all", tool: "all", q: "", off: false, open: null, more: new Set(), folded: new Set(), kids: false, state: "off", undo: null };
+let rows = sample("off");
+const label = (e) => e.name;
+const hit = (e) => { const q = S.q.trim().toLowerCase(); return (S.tool === "all" || e.tool === S.tool) && (!S.off || !e.on) && (!q || [e.name, e.desc, TOOL[e.tool], e.parent ?? "", KIND.find((k) => k[0] === e.kind)[1], ...e.provides].some((f) => f.toLowerCase().includes(q))); };
+const hl = (t) => { const q = S.q.trim(), i = q ? t.toLowerCase().indexOf(q.toLowerCase()) : -1; return i < 0 ? esc(t) : `${esc(t.slice(0, i))}<mark>${esc(t.slice(i, i + q.length))}</mark>${esc(t.slice(i + q.length))}`; };
+const seg = (opts, val, act) => opts.map(([v, l, pre = ""]) => `<button type="button" data-${act}="${v}" aria-pressed="${v === val}">${pre}${l}</button>`).join("");
+
+function verdictHtml() {
+  const v = (ic, c, big, sub) => `<div class="verdict"><span class="${c}">${ico(ic, 20)}</span><div><p class="big">${big}</p><p class="s12 sec">${sub}</p></div></div>`;
+  if (!rows.length) return v("ext", "mut", "No extensions yet", "Add a server or a plugin here, or in Claude Code or Antigravity. Central finds it on the next scan.");
+  const off = rows.filter((e) => !e.on), n = rows.length;
+  const names = off.slice(0, 3).map((e) => `<button type="button" class="link" data-goto="${e.id}">${esc(e.name)}</button>`).join(", ") + (off.length > 3 ? ` and <button type="button" class="link" data-offonly>${off.length - 3} more</button>` : "");
+  const offText = off.length ? `Turned off: ${names}` : "Nothing is turned off";
+  if (S.state === "skip") return v("alert", "warn", "The scan skipped a file", `Could not read <span class="mono s11">~/.gemini/old-config.json</span>, so anything set up there is missing below. ${n - off.length} of ${n} others are on.`);
+  return v("check", "ok", off.length ? `${n - off.length} of ${n} extensions are on` : `All ${n} extensions are on`, `${offText}. Codex is not installed.`);
+}
+
+function detailsHtml(e) {
+  const kids = rows.filter((x) => x.parent === e.name && e.kind === "plugin");
+  const f = [["From", TOOL[e.tool] + (e.parent ? `, in the ${e.parent} plugin` : "")], ["Defined in", `<span class="mono s11">${esc(e.path)}</span>`]];
+  if (e.provides.length) f.push(["Provides", e.provides.map(esc).join(", ")]);
+  if (kids.length) f.push(["Skills inside", `<div class="kids">${kids.map((k) => `<span style="color:var(--text)">${esc(k.name)}</span><span>${esc(k.desc)}</span>`).join("")}</div>`]);
+  if (e.share) f.push(["Agents can use it", `<div class="share">${["cc", "agy", "codex"].map((t) => { const own = t === e.tool, miss = t === "codex"; return `<label>${logo(t)}${TOOL[t]}${own ? '<span class="mut s11">its own</span>' : miss ? '<span class="mut s11">not installed</span>' : ""}<button type="button" role="switch" class="sw" data-share="${e.id}|${t}" aria-checked="${own || e.shared.includes(t)}" aria-label="Share ${esc(e.name)} with agents on ${TOOL[t]}" ${own || miss ? "disabled" : ""}></button></label>`; }).join("")}</div><span class="mut">Only for agents Central starts. It never writes to the other tool's config.</span>`]);
+  if (e.ro) f.push(["Read-only", esc(e.ro)]);
+  const acts = (e.edit ? `<button type="button" class="btn" data-edit="${e.id}">Edit</button>` : "") + (e.noReveal ? "" : `<button type="button" class="btn" data-reveal>${ico("folder")}Show in folder</button>`) + (e.can && e.kind !== "skill" ? `<button type="button" class="btn gh del" data-remove="${e.id}">${ico("trash")}${e.kind === "plugin" ? "Uninstall" : "Remove"}</button>` : "");
+  return `<div class="more" id="more-${esc(e.id)}"><dl class="facts">${f.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>${acts ? `<div class="acts">${acts}</div>` : ""}</div>`;
+}
+function itemHtml(e) {
+  const o = S.open === e.id, also = e.shared.length ? `, shared with ${e.shared.map((t) => TOOL[t]).join(" and ")}` : "";
+  const state = e.can ? `<button type="button" role="switch" class="sw" data-toggle="${e.id}" aria-checked="${e.on}" aria-label="${esc(e.name)}, ${TOOL[e.tool]}"></button>` : e.ro ? "Read-only" : "On";
+  return `<div class="item ${o ? "open" : ""} ${e.on ? "" : "off"}"><div class="line"><button type="button" class="open1" data-ext="${e.id}" aria-expanded="${o}">${logo(e.tool)}<span class="n tr" title="${esc(e.name)}">${hl(e.name)}</span><span class="d tr">${hl(e.desc)}${also}${e.parent ? `, in ${hl(e.parent)}` : ""}</span></button><span class="state">${state}</span>${ico("chevr", 14, "chev")}</div>${o ? detailsHtml(e) : ""}</div>`;
+}
+function listHtml() {
+  if (!rows.length) return `<div class="empty"><button type="button" class="btn" data-add>${ico("plus")}Add an extension</button></div>`;
+  const narrowed = S.q.trim() !== "" || S.off;
+  const out = KIND.filter(([k]) => S.kind === "all" || S.kind === k).map(([k, name]) => {
+    let items = rows.filter((e) => e.kind === k && hit(e)).sort((a, b) => a.name.localeCompare(b.name) || a.tool.localeCompare(b.tool));
+    if (!items.length) return "";
+    /* Skills that come with a plugin sit inside that plugin; a search still finds them here. */
+    const inside = narrowed ? [] : items.filter((e) => e.parent), total = items.length, offN = items.filter((e) => !e.on).length;
+    if (inside.length && !S.kids) items = items.filter((e) => !e.parent);
+    const folded = S.kind === "all" && !narrowed && S.folded.has(k);
+    const all = narrowed || S.kind !== "all" || S.more.has(k) || items.length <= 6, show = all ? items : items.slice(0, 5);
+    const title = S.kind === "all" && !narrowed ? `<h2><button type="button" class="t" data-fold="${k}" aria-expanded="${!folded}">${ico(folded ? "chevr" : "chevd", 12)}${name}</button></h2>` : `<h2 class="t">${name}</h2>`;
+    const foot = (S.kind === "all" && !narrowed && items.length > 6 ? `<button type="button" class="btn gh" data-more="${k}">${all ? "Show fewer" : `Show ${items.length - 5} more`}</button>` : "") + (inside.length ? `<button type="button" class="btn gh" data-kids>${S.kids ? "Hide skills that come with plugins" : `Show ${inside.length} that come with plugins`}</button>` : "");
+    return `<section>${`<div class="sh">${title}<span class="rule"></span><span class="s11 mut">${total}${offN && !S.off ? `, ${offN} off` : ""}</span></div>`}${folded ? "" : show.map(itemHtml).join("") + (foot ? `<div class="foot">${foot}</div>` : "")}</section>`;
+  }).join("");
+  if (out) return out;
+  return `<div class="empty"><span>${S.q.trim() ? `Nothing matches "${esc(S.q.trim())}"` : "Nothing here"}${S.tool !== "all" ? ` from ${TOOL[S.tool]}` : ""}${S.kind !== "all" ? ` in ${KIND.find((k) => k[0] === S.kind)[1]}` : ""}.</span><button type="button" class="btn" data-clear>Clear filters</button></div>`;
+}
+
+function render() {
+  const f = document.activeElement, key = f?.closest("#app") && [...f.attributes].find((x) => x.name.startsWith("data-"));
+  $("#types").innerHTML = seg([["all", "All"], ...KIND], S.kind, "kind");
+  $("#from").innerHTML = seg([["all", "All tools"], ...["cc", "agy", "ai"].map((t) => [t, TOOL[t], logo(t)])], S.tool, "tool");
+  $("#verdict").innerHTML = verdictHtml();
+  $("#tools").hidden = $("#types").hidden = !rows.length;
+  $("#offchip").innerHTML = S.off ? `<button type="button" class="btn" data-offonly aria-label="Stop showing only what is off">Only turned off ${ico("x", 12)}</button>` : "";
+  $("#kbd").hidden = !!S.q;
+  $("#list").innerHTML = listHtml();
+  if (key) $(`[${key.name}="${CSS.escape(key.value)}"]`, $("#app"))?.focus({ preventScroll: true });
+}
+function side() {
+  const n = (i, l, on, b = "") => `<div class="nav ${on ? "on" : ""}">${ico(i, 16)}<span class="grow">${l}</span>${b}</div>`;
+  $("#side").innerHTML = `<div class="row" style="padding:0 6px 14px"><img src="../brand/logo/mark-on-${light() ? "light" : "dark"}.svg" width="20" alt=""><b class="grow" style="font-size:14px;font-weight:600">Central</b><span class="mono s11 mut">beta</span></div><div class="btn" style="margin-bottom:12px;height:32px">${ico("plus")}<span class="grow">New chat</span><span class="mono s11 mut">ctrl n</span></div>` +
+    n("alert", "Needs you") + n("jobs", "Jobs", 0, '<span class="mono s11" style="color:var(--accent)">1 running</span>') + n("roster", "Roster") + n("ext", "Extensions", 1) + n("usage", "Usage") + n("globe", "Explore") + n("layers", "Claude artifacts") +
+    `<div class="sh" style="padding:18px 6px 6px"><span class="t">Projects</span><span class="rule"></span></div>` + ["acme-shop", "invoice-api", "pixel-garden", "docs-site"].map((x) => `<div class="nav">${ico("chevr", 12)}<span>${x}</span></div>`).join("") + `<span class="grow"></span>` + n("settings", "Settings");
+}
+
+/* ---------- Dialogs: every write is previewed first, as today ---------- */
+let back = null, onSave = null;
+function dialog(title, sub, body, ok, save) {
+  if (!$("#dlg").innerHTML) { const a = document.activeElement, k = [...(a?.attributes ?? [])].find((x) => x.name.startsWith("data-")); back = k ? `[${k.name}="${CSS.escape(k.value)}"]` : a?.id ? `#${a.id}` : null; }
+  onSave = save;
+  $("#dlg").innerHTML = `<div class="scrim"><form class="dlg" role="dialog" aria-modal="true" aria-label="${esc(title)}" tabindex="-1"><header><div class="grow"><h2>${esc(title)}</h2>${sub ? `<p class="s12 mut">${sub}</p>` : ""}</div><button type="button" class="btn gh ico" data-close aria-label="Close">${ico("x")}</button></header><div class="in sec">${body}</div><footer><button type="button" class="btn" data-close>${ok ? "Cancel" : "Close"}</button>${ok ? `<button class="btn pri">${ok}</button>` : ""}</footer></form></div>`;
+  ($("#dlg .in input") ?? $("#dlg .dlg")).focus();
+}
+function close() { $("#dlg").innerHTML = ""; onSave = null; if (back) $(back)?.focus(); }
+function toast(msg, undo) { S.undo = undo; $("#toast").innerHTML = `<span class="ok">${ico("check")}</span><span>${esc(msg)}</span>${undo ? '<button type="button" class="btn" data-undo>Undo</button>' : ""}<button type="button" class="btn gh ico" data-untoast aria-label="Dismiss">${ico("x")}</button>`; $("#toast").hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => ($("#toast").hidden = true), 8000); }
+function preview(title, tool, o, done) {
+  const file = tool === "agy" ? "~/.gemini/antigravity/mcp_config.json" : "~/.claude.json";
+  dialog(title, `${TOOL[tool]} reads this on its next start.`, (o.cmd ? `<div class="fld"><span>Command Central will run</span><div class="mono s11">${esc(o.cmd)}</div></div>` : `<div class="fld"><span>${o.move ? "Folder to move" : "File to change"}</span><div class="mono s11">${o.move ?? file}</div></div><div class="diff mono">${o.diff.map(([c, t]) => `<div class="${c}">${{ add: "+ ", del: "- " }[c] ?? "  "}${esc(t)}</div>`).join("")}</div>`) +
+    `<p class="s12 mut">Running sessions keep the old setting until they restart.</p>` + (o.move ? "" : `<div class="note">${ico("archive", 16)}<div><div>Backup first</div><div class="mono s11" style="overflow-wrap:anywhere">~/.central-hub/backups/${file.split("/").pop().replace(/^\./, "")}.2026-12-24T14-00.bak</div></div></div>`), "Back up and save", () => { const old = rows; done(); close(); render(); toast(`${title.replace("Turn off", "Turned off").replace("Turn on", "Turned on").replace("Remove", "Removed").replace("Uninstall", "Uninstalled").replace("Edit", "Saved").replace(/^Add/, "Added").replace("Restore", "Restored")}. Backup kept.`, () => { rows = old; render(); toast("Change undone."); }); });
+}
+function toggle(e) {
+  const t = `${e.on ? "Turn off" : "Turn on"} ${e.name}`, A = `~/.claude/skills/${e.name}`, B = `~/.claude/skills-off/${e.name}`;
+  preview(t, e.tool, e.kind === "skill" ? { move: e.on ? A : B, diff: [["del", e.on ? A : B], ["add", e.on ? B : A]] } : { diff: [["", `"${e.name}": {`], ["del", `  "disabled": ${!e.on}`], ["add", `  "disabled": ${e.on}`], ["", "}"]] },
+    () => { rows = rows.map((x) => x.id === e.id || (e.kind === "plugin" && x.parent === e.name) ? { ...x, on: !e.on } : x); });
+}
+const field = (id, l, v, ph = "") => `<label class="fld"><span>${l}</span><input class="inp" id="${id}" value="${esc(v)}" placeholder="${esc(ph)}"></label>`;
+function form(e) {
+  dialog(e ? `Edit ${e.name}` : "Add MCP server", "This form stays as it is today; shortened here.", field("fName", "Name", e?.name ?? "", "my-server") + field("fCmd", "Command", e ? "npx" : "", "npx") + field("fArgs", "Arguments", e ? "-y @scope/server" : "", "-y @scope/server"), "Preview", () => {
+    const name = $("#fName").value.trim(), cmd = $("#fCmd").value.trim(); if (!name || !cmd) return $(name ? "#fCmd" : "#fName").focus();
+    preview(`${e ? "Edit" : "Add"} ${name}`, e?.tool ?? "cc", { diff: [[e ? "" : "add", `"${name}": {`], ["add", `  "command": "${cmd}"`], [e ? "" : "add", "}"]] }, () => { rows = e ? rows.map((x) => x.id === e.id ? { ...x, name, provides: [`Command: ${cmd}`] } : x) : [...rows.filter((x) => x.id !== `mcp-cc-${name}`), mcp("cc", name, "Added just now", [`Command: ${cmd}`])]; });
+  });
+}
+function backups() {
+  const b = (l, w, id) => `<div class="row" style="min-height:42px;border-top:1px solid var(--line)"><span class="grow tr" style="color:var(--text)">${l}</span><span class="mono s11 mut">${w}</span><button type="button" class="btn" data-restore="${id}">Restore</button></div>`;
+  dialog("Backups", "Central keeps a copy before every change.", `<div><div class="row" style="padding-bottom:6px">${logo("cc")}<span class="mono s11">~/.claude.json</span></div>${b("Before turning off mumo", "1h ago", "cc")}${b("Before adding playwright", "yesterday", "cc")}</div><div><div class="row" style="padding-bottom:6px">${logo("agy")}<span class="mono s11">~/.gemini/antigravity/mcp_config.json</span></div>${b("Older backup", "Dec 12", "agy")}</div>`);
+}
+
+/* ---------- Events ---------- */
+const byId = (id) => rows.find((e) => e.id === id);
+function reveal(id) {
+  const e = byId(id); if (!e) return;
+  Object.assign(S, { kind: "all", tool: "all", q: "", off: false, open: id }); $("#q").value = ""; S.folded.delete(e.kind); S.more.add(e.kind); if (e.parent) S.kids = true;
+  render(); const el = $(`[data-ext="${CSS.escape(id)}"]`); el?.focus({ preventScroll: true }); el?.scrollIntoView({ block: "center", behavior: "smooth" });
+}
+const flip = (set, k) => set.delete(k) || set.add(k);
+document.addEventListener("click", (ev) => {
+  if (ev.target.classList.contains("scrim")) return close();
+  const b = ev.target.closest("button");
+  if (!b) { if (ev.target.closest(".line") && !ev.target.closest(".state")) $("[data-ext]", ev.target.closest(".line")).click(); return; }
+  const d = b.dataset;
+  if (b.id === "rescan") { b.classList.add("busy"); $("#when").textContent = "Scanning"; return void setTimeout(() => { b.classList.remove("busy"); $("#when").textContent = "Scanned just now"; }, 900); }
+  if (b.id === "backups") return backups();
+  if (b.id === "add" || "add" in d) return form();
+  if ("close" in d) return close();
+  if ("undo" in d) return S.undo?.();
+  if ("untoast" in d) return void ($("#toast").hidden = true);
+  if ("reveal" in d) return toast("The real app opens the folder here.");
+  if (d.toggle) return toggle(byId(d.toggle));
+  if (d.edit) return form(byId(d.edit));
+  if (d.remove) { const e = byId(d.remove); return preview(`${e.kind === "plugin" ? "Uninstall" : "Remove"} ${e.name}`, e.tool, e.kind === "plugin" ? { cmd: `claude plugin uninstall ${e.name}` } : { diff: [["del", `"${e.name}": {`], ["del", '  "command": "npx"'], ["del", "}"]] }, () => { rows = rows.filter((x) => x.id !== e.id && !(e.kind === "plugin" && x.parent === e.name)); }); }
+  if (d.restore) return preview("Restore this backup", d.restore, { diff: [["", '"mcpServers": {'], ["del", '  "gateway": { "command": "node" }'], ["add", '  "gateway": { "command": "npx" }'], ["", "}"]] }, () => {});
+  if (d.goto) return reveal(d.goto);
+  if (d.share) { const [id, t] = d.share.split("|"); rows = rows.map((e) => e.id === id ? { ...e, shared: e.shared.includes(t) ? e.shared.filter((x) => x !== t) : [...e.shared, t] } : e); }
+  else if (d.kind) S.kind = d.kind;
+  else if (d.tool) S.tool = d.tool;
+  else if (d.ext) S.open = S.open === d.ext ? null : d.ext;
+  else if (d.fold) flip(S.folded, d.fold);
+  else if (d.more) flip(S.more, d.more);
+  else if ("kids" in d) S.kids = !S.kids;
+  else if ("offonly" in d) S.off = !S.off;
+  else if ("clear" in d) { Object.assign(S, { q: "", off: false, tool: "all", kind: "all" }); $("#q").value = ""; }
+  else return;
+  render();
+});
+document.addEventListener("submit", (e) => { e.preventDefault(); onSave?.(); });
+$("#q").addEventListener("input", (e) => { S.q = e.target.value; render(); });
+document.addEventListener("keydown", (e) => {
+  const dlg = $("#dlg .dlg"), typing = /INPUT|SELECT/.test(document.activeElement.tagName);
+  if (dlg) {
+    if (e.key === "Escape") close();
+    if (e.key === "Tab") { const f = $$("button, input", dlg), a = f[0], z = f[f.length - 1], at = document.activeElement; if (e.shiftKey ? at === a || at === dlg : at === z) { e.preventDefault(); (e.shiftKey ? z : a).focus(); } }
+    return;
+  }
+  if (e.key === "/" && !typing) { e.preventDefault(); $("#q").focus(); }
+  else if (e.key === "Escape") { if (S.q) { S.q = $("#q").value = ""; render(); } else if (S.open) { const id = S.open; S.open = null; render(); $(`[data-ext="${CSS.escape(id)}"]`)?.focus(); } }
+  else if ((e.key === "ArrowDown" || e.key === "ArrowUp") && (document.activeElement.dataset.ext || document.activeElement.id === "q")) {
+    const all = $$("[data-ext]"), i = all.indexOf(document.activeElement), n = all[i + (e.key === "ArrowDown" ? 1 : -1)]; e.preventDefault(); if (n) n.focus(); else if (i === 0) $("#q").focus();
+  }
+});
+
+$("#sState").onchange = (e) => { rows = sample(e.target.value); Object.assign(S, { state: e.target.value, open: null, off: false, q: "", kind: "all", tool: "all", kids: false }); S.more.clear(); S.folded.clear(); $("#q").value = ""; render(); };
+$("#sTheme").onchange = (e) => { document.documentElement.className = e.target.value; side(); render(); };
+$("#sWin").onchange = (e) => $("#app").classList.toggle("small", !!e.target.value);
+$("#rescan").innerHTML = ico("refresh"); $("#backups").innerHTML = ico("clock"); $("#add").innerHTML = ico("plus") + "Add"; $("#fico").innerHTML = ico("search"); side(); render();
+</script>
+</body>
+</html>

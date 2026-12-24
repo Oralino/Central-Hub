@@ -51,15 +51,16 @@ A hint shows in a [Tooltip](#tooltip), never the native `title`: `tooltip`, else
 
 ![Segmented](components/img/Segmented.png)
 
-A segmented control switches between 2 to 5 views or ranges of the same data.
+A segmented control switches between 2 to 6 views or ranges of the same data.
 
-Use it for time ranges (24h, 7d, 30d, All) above charts and for view modes (Timeline, Board, List). The selected segment carries `aria-pressed="true"` and is lifted on `--surface-raised` with a `--line-strong` inner ring. Put filters in one row above the charts they control. More than five options: use a Menu.
+Use it for time ranges (24h, 7d, 30d, All) above charts and for view modes (Timeline, Board, List). The selected segment carries `aria-pressed="true"` and is lifted on `--surface-raised` with a `--line-strong` inner ring. Put filters in one row above the charts they control. More than six options: use a Menu.
 
 #### Props
 ```ts
-type SegmentedProps<T extends string> = { options: { value: T; label: string; marker?: { icon: IconName; label: string } }[]; value: T; onChange: (v: T) => void; size?: "md" | "sm"; fill?: boolean; "aria-label": string }
+type SegmentedProps<T extends string> = { options: { value: T; label: string; provider?: Provider; marker?: { icon: IconName; label: string } }[]; value: T; onChange: (v: T) => void; size?: "md" | "sm"; fill?: boolean; "aria-label": string }
 // fill stretches it to its container, the options sharing the width equally: the model menu's Claude and Local tabs (T-089).
 ```
+An option's `provider` puts that provider's logo before the label, for filters by tool.
 An option's `marker` is a 12px amber icon after the label with a screen-reader word (`label`), for a tab that holds something the owner must act on: the Review tab shows a pause icon while a review or QA prompt waits. Use it only for "waiting for you"; the icon is never the only signal because the word is read out.
 
 ### Chip
@@ -429,12 +430,13 @@ type DisclosureProps = { id: string; title: string; icon?: IconName; lead?: Reac
 ```
 
 ### ExpandRow
-A table-like row between hairlines that opens in place to its details (T-157). The caller lays out the cells and owns the open state. For a section on its own card use Disclosure.
+A table-like row between hairlines that opens in place to its details (T-157). The caller lays out the cells and owns the open state. The Extensions tab uses it too (T-159). For a section on its own card use Disclosure.
 
 #### Props
 ```ts
-type ExpandRowProps = { open: boolean; onToggle: () => void; details: ReactNode; children: ReactNode /* cells */ }
+type ExpandRowProps = { open: boolean; onToggle: () => void; details: ReactNode; trailing?: ReactNode; itemId?: string; children: ReactNode /* cells */ }
 ```
+`trailing` is a control that sits before the chevron, such as a switch. It goes beside the row's button because buttons cannot nest, and the rest of the line still opens the row. `itemId` becomes `data-row-id`, so a list can move focus between rows.
 
 ### PanelBox
 
