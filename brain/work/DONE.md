@@ -3,6 +3,7 @@
 Closed tickets and releases, newest first. Open work: [TASKS.md](TASKS.md).
 
 
+- 2026-12-24: [T-157 The steps list reopens after the owner collapses it](tickets/done/T-157-steps-stay-collapsed.md)
 - 2026-12-22: [T-139 A CLI's own agents ignore Settings › Subagents](tickets/done/T-139-built-in-agents-ignore-subagent-settings.md), PR #131
 - 2026-12-22: [T-136 Send nearly identical rule files once](tickets/done/T-136-near-identical-rule-files.md), PR #130
 - 2026-12-22: [T-132 Update the CLI tools automatically](tickets/done/T-132-tool-auto-update.md), PR #128
