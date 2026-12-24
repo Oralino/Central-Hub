@@ -197,14 +197,46 @@ pub struct ProviderUsageSummary {
     pub cost_usd: Option<f64>,
 }
 
-/// Token totals for one time bucket of the Usage charts (T-042).
+/// How the Usage chart splits its series into groups (T-157).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum UsageGroupBy {
+    Provider,
+    Model,
+    Chat,
+}
+
+/// One named series in a `UsageSeries` (T-157): one provider and billing kind, plus a
+/// group key (`""` for Provider, model id for Model, chat/thread/`job:<id>` for Chat).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UsageGroup {
+    pub provider: String,
+    pub billing: BillingKind,
+    pub key: String,
+    pub title: Option<String>,
+    /// Present only when `billing == BillingKind::ApiBilled`.
+    pub cost_usd: Option<f64>,
+}
+
+/// Token totals for one group in one time bucket of a `UsageSeries` (T-157).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct UsageBucket {
+pub struct UsagePoint {
     /// Bucket start, ms since the epoch (UTC).
     pub start_ms: u64,
+    /// Index into `UsageSeries::groups`.
+    pub group: usize,
     pub input_tokens: u64,
     pub output_tokens: u64,
+}
+
+/// Split usage time series for the Usage charts, with points ordered oldest first (T-157).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UsageSeries {
+    pub groups: Vec<UsageGroup>,
+    pub points: Vec<UsagePoint>,
 }
 
 /// Aggregated usage summary for a time period.

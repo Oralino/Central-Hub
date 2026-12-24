@@ -4,8 +4,10 @@ import type {
   ProviderUsageSummary,
   QuotaRefresh,
   TokenTotals,
-  UsageBucket,
+  UsageGroup,
+  UsageGroupBy,
   UsagePeriod,
+  UsageSeries,
   UsageSummary,
 } from "./api";
 import { todayStartMs } from "./api";
@@ -264,6 +266,9 @@ const MOCK_PROVIDERS: Record<UsagePeriod, ProviderUsageSummary[]> = {
   ],
 };
 
+/** An ISO reset `minutes` from now, as the providers report it. */
+const resetIn = (minutes: number) => new Date(Date.now() + minutes * 60_000).toISOString();
+
 const MOCK_QUOTAS: ProviderQuota[] = [
   {
     provider: "claudeCode",
@@ -273,8 +278,8 @@ const MOCK_QUOTAS: ProviderQuota[] = [
         name: "Claude Code",
         fiveHourRemainingPct: 68,
         weeklyRemainingPct: 81,
-        fiveHourResets: "Resets in 2h 14m",
-        weeklyResets: "Resets Thu 00:00",
+        fiveHourResets: resetIn(134),
+        weeklyResets: resetIn(5600),
       },
     ],
     message: null,
@@ -288,15 +293,15 @@ const MOCK_QUOTAS: ProviderQuota[] = [
         name: "Gemini pool",
         fiveHourRemainingPct: 84,
         weeklyRemainingPct: 92,
-        fiveHourResets: "Neon, Carbon, Hydrogen",
-        weeklyResets: "Resets Mon 00:00",
+        fiveHourResets: resetIn(180),
+        weeklyResets: resetIn(4900),
       },
       {
         name: "Claude/GPT pool",
         fiveHourRemainingPct: 18,
         weeklyRemainingPct: 54,
-        fiveHourResets: "Resets in 1h 05m",
-        weeklyResets: "Resets Mon 00:00",
+        fiveHourResets: resetIn(65),
+        weeklyResets: resetIn(4900),
       },
     ],
     message: null,
@@ -310,8 +315,8 @@ const MOCK_QUOTAS: ProviderQuota[] = [
         name: "Codex",
         fiveHourRemainingPct: 74,
         weeklyRemainingPct: 38,
-        fiveHourResets: "2026-12-15T18:40:00Z",
-        weeklyResets: "2026-12-19T09:00:00Z",
+        fiveHourResets: resetIn(205),
+        weeklyResets: resetIn(3000),
       },
     ],
     message: null,
@@ -386,24 +391,85 @@ export async function checkClaudeQuota(): Promise<ProviderQuota> {
 }
 
 const QUARTER_MS = 15 * 60 * 1000;
-const PERIOD_DAYS: Record<UsagePeriod, number> = { today: 0, week: 7, month: 30, all: 75 };
+const PERIOD_DAYS: Record<UsagePeriod, number> = { today: 0, week: 6, month: 29, all: 75 };
 
-/** Busy weekday afternoons and evenings, quiet nights, a lighter weekend; repeatable. */
-export async function getUsageSeries(period: UsagePeriod): Promise<UsageBucket[]> {
+/** Models and chats behind each provider, with their share of its tokens. */
+const MOCK_SPLIT: Record<"model" | "chat", Record<string, [key: string, title: string | null, share: number][]>> = {
+  model: {
+    claudeCode: [
+      ["claude-opus-5-6", null, 0.55],
+      ["claude-sonnet-5-6", null, 0.35],
+      ["claude-haiku-5-5", null, 0.1],
+    ],
+    antigravity: [
+      ["Gemini 4 Neon", null, 0.7],
+      ["Claude Sonnet 5.5", null, 0.3],
+    ],
+    ollama: [["qwen38-27b-64k:latest", null, 1]],
+    freellm: [["auto", null, 1]],
+    strata: [["qwen2.5-7b-instruct", null, 1]],
+    anthropic: [["claude-sonnet-5-6", null, 1]],
+    openai: [["gpt-5.6-sol", null, 1]],
+  },
+  chat: {
+    claudeCode: [
+      ["c1", "Fix billing webhook", 0.42],
+      ["c2", "Refactor auth middleware", 0.31],
+      ["c3", "Usage export", 0.17],
+      ["gone", null, 0.1],
+    ],
+    antigravity: [
+      ["c4", "Marketplace page plan", 0.64],
+      ["c1", "Fix billing webhook", 0.36],
+    ],
+    ollama: [["c5", "Rename test fixtures", 1]],
+    freellm: [["c6", "Summarise release notes", 1]],
+    strata: [["c7", "Classify log lines", 1]],
+    anthropic: [["job:42", "Migrate billing tables", 1]],
+    openai: [["c8", "Compare schema options", 1]],
+  },
+};
+
+/** Busy weekday afternoons and evenings, quiet nights, a lighter weekend; repeatable, and adding up
+ * to the period's provider totals above. */
+export async function getUsageSeries(period: UsagePeriod, by: UsageGroupBy): Promise<UsageSeries> {
   const now = Date.now();
-  const since = period === "today" ? todayStartMs() : now - PERIOD_DAYS[period] * 86_400_000;
-  const out: UsageBucket[] = [];
+  const today = new Date(todayStartMs());
+  const since = new Date(today.getFullYear(), today.getMonth(), today.getDate() - PERIOD_DAYS[period]).getTime();
+  const times: { t: number; weight: number }[] = [];
   for (let t = Math.ceil(since / QUARTER_MS) * QUARTER_MS; t <= now; t += QUARTER_MS) {
     const d = new Date(t);
     const hour = d.getHours();
     const weekend = d.getDay() === 0 || d.getDay() === 6;
-    const seed = Math.sin(t / QUARTER_MS) * 10_000;
-    const noise = seed - Math.floor(seed);
     const busy = hour >= 9 && hour <= 23 ? (hour >= 14 && hour <= 20 ? 1 : 0.45) : 0.04;
-    const chance = busy * (weekend ? 0.5 : 1);
-    if (noise > chance) continue;
-    const input = Math.round(40_000 + noise * 260_000 * busy);
-    out.push({ startMs: t, inputTokens: input, outputTokens: Math.round(input * (0.03 + noise * 0.05)) });
+    times.push({ t, weight: busy * (weekend ? 0.4 : 1) });
   }
-  return out;
+  const groups: UsageGroup[] = [];
+  const points: UsageSeries["points"] = [];
+  MOCK_PROVIDERS[period].forEach((row, r) => {
+    const split = by === "provider" ? [["", null, 1] as const] : MOCK_SPLIT[by][row.provider];
+    split.forEach(([key, title, share], k) => {
+      const group = groups.length;
+      const costUsd = row.costUsd === null ? null : row.costUsd * share;
+      groups.push({ provider: row.provider, billing: row.billing, key, title, costUsd });
+      const weights = times.map(({ weight }, i) => {
+        const seed = Math.sin((i + 1) * (r * 7 + k * 3 + 1)) * 10_000;
+        const noise = seed - Math.floor(seed);
+        return noise > weight ? 0 : weight * (0.3 + noise);
+      });
+      const sum = weights.reduce((a, b) => a + b, 0) || 1;
+      weights.forEach((w, i) => {
+        if (w === 0) return;
+        const part = (w / sum) * share;
+        points.push({
+          startMs: times[i].t,
+          group,
+          inputTokens: Math.round(row.inputTokens * part),
+          outputTokens: Math.round(row.outputTokens * part),
+        });
+      });
+    });
+  });
+  points.sort((a, b) => a.startMs - b.startMs);
+  return { groups, points };
 }

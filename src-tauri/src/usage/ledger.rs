@@ -1,7 +1,7 @@
 //! SQLite usage ledger (`<app data>/usage.db`) recording per-job, per-agent, and
 //! per-chat usage events (T-015).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -9,7 +9,8 @@ use rusqlite::{Connection, params};
 
 use super::model::{
     AgentUsageTotals, BillingBreakdown, BillingKind, ChatUsageEvent, JobUsageTotals,
-    ProviderUsageSummary, TokenTotals, UsageBucket, UsageEntry, UsagePeriod, UsageSummary,
+    ProviderUsageSummary, TokenTotals, UsageEntry, UsageGroup, UsageGroupBy, UsagePeriod,
+    UsagePoint, UsageSeries, UsageSummary,
 };
 
 const MS_PER_DAY: u64 = 86_400_000;
@@ -385,35 +386,112 @@ impl UsageLedger {
         .map_err(|e| format!("query chat totals: {e}"))
     }
 
-    /// Token totals per time bucket since `since_ms`, oldest first, for the Usage charts (T-042).
-    /// Buckets start at multiples of `bucket_ms` since the epoch; empty buckets are left out.
-    pub fn series(&self, since_ms: u64, bucket_ms: u64) -> Result<Vec<UsageBucket>, String> {
+    /// Token totals per time bucket since `since_ms`, split by `by` and ordered oldest first,
+    /// for the Usage charts (T-042, T-157). Called by `UsageState::series`; buckets start at
+    /// multiples of `bucket_ms` since the epoch and group keys come only from fixed SQL clauses.
+    pub fn series(
+        &self,
+        since_ms: u64,
+        bucket_ms: u64,
+        by: UsageGroupBy,
+    ) -> Result<UsageSeries, String> {
         let bucket = i64::try_from(bucket_ms.max(1)).unwrap_or(i64::MAX);
+        let since = i64::try_from(since_ms).unwrap_or(i64::MAX);
+        let key_expr = match by {
+            UsageGroupBy::Provider => "''",
+            UsageGroupBy::Model => "model",
+            UsageGroupBy::Chat => {
+                "CASE WHEN job_id IS NOT NULL THEN 'job:' || job_id \
+                 WHEN chat_id IS NOT NULL THEN chat_id \
+                 ELSE '' END"
+            }
+        };
+        let sql = format!(
+            "SELECT (timestamp_ms / ?2) * ?2 AS bucket,
+                    provider,
+                    billing_kind,
+                    {key_expr} AS group_key,
+                    SUM(input_tokens),
+                    SUM(output_tokens),
+                    SUM(CASE WHEN billing_kind = 'apiBilled' THEN COALESCE(cost_usd, 0.0) ELSE 0.0 END)
+             FROM usage_events
+             WHERE timestamp_ms >= ?1
+             GROUP BY bucket, provider, billing_kind, group_key
+             ORDER BY bucket, provider, billing_kind, group_key"
+        );
         let mut stmt = self
             .conn
-            .prepare(
-                "SELECT (timestamp_ms / ?2) * ?2 AS bucket,
-                        SUM(input_tokens), SUM(output_tokens)
-                 FROM usage_events
-                 WHERE timestamp_ms >= ?1
-                 GROUP BY bucket
-                 ORDER BY bucket",
-            )
+            .prepare(&sql)
             .map_err(|e| format!("prepare usage series: {e}"))?;
         let rows = stmt
-            .query_map(params![since_ms as i64, bucket], |r| {
+            .query_map(params![since, bucket], |r| {
                 let start: i64 = r.get(0)?;
-                let input: i64 = r.get(1)?;
-                let output: i64 = r.get(2)?;
-                Ok(UsageBucket {
-                    start_ms: start.max(0) as u64,
-                    input_tokens: input.max(0) as u64,
-                    output_tokens: output.max(0) as u64,
-                })
+                let provider: String = r.get(1)?;
+                let billing_str: String = r.get(2)?;
+                let key: String = r.get(3)?;
+                let input: i64 = r.get(4)?;
+                let output: i64 = r.get(5)?;
+                let cost: f64 = r.get(6)?;
+                Ok((
+                    start.max(0) as u64,
+                    provider,
+                    billing_str,
+                    key,
+                    input.max(0) as u64,
+                    output.max(0) as u64,
+                    if cost.is_finite() { cost.max(0.0) } else { 0.0 },
+                ))
             })
             .map_err(|e| format!("query usage series: {e}"))?;
-        rows.collect::<Result<Vec<_>, _>>()
-            .map_err(|e| format!("read usage series row: {e}"))
+
+        let mut groups: Vec<UsageGroup> = Vec::new();
+        let mut group_index: HashMap<(String, BillingKind, String), usize> = HashMap::new();
+        let mut points: Vec<UsagePoint> = Vec::new();
+        let mut point_index: HashMap<(u64, usize), usize> = HashMap::new();
+
+        for row in rows {
+            let (start_ms, provider, billing_str, key, input, output, cost) =
+                row.map_err(|e| format!("read usage series row: {e}"))?;
+            let Some(billing) = BillingKind::from_db(&billing_str) else {
+                continue;
+            };
+            let lookup = (provider.clone(), billing, key.clone());
+            let group = match group_index.get(&lookup) {
+                Some(&idx) => {
+                    if billing == BillingKind::ApiBilled {
+                        *groups[idx].cost_usd.get_or_insert(0.0) += cost;
+                    }
+                    idx
+                }
+                None => {
+                    let idx = groups.len();
+                    groups.push(UsageGroup {
+                        provider,
+                        billing,
+                        key,
+                        title: None,
+                        cost_usd: (billing == BillingKind::ApiBilled).then_some(cost),
+                    });
+                    group_index.insert(lookup, idx);
+                    idx
+                }
+            };
+            if let Some(&p_idx) = point_index.get(&(start_ms, group)) {
+                points[p_idx].input_tokens = points[p_idx].input_tokens.saturating_add(input);
+                points[p_idx].output_tokens = points[p_idx].output_tokens.saturating_add(output);
+            } else {
+                let p_idx = points.len();
+                point_index.insert((start_ms, group), p_idx);
+                points.push(UsagePoint {
+                    start_ms,
+                    group,
+                    input_tokens: input,
+                    output_tokens: output,
+                });
+            }
+        }
+
+        Ok(UsageSeries { groups, points })
     }
 }
 

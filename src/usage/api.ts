@@ -69,11 +69,32 @@ export interface ProviderQuota {
   asOfMs: number | null;
 }
 
-/** One 15-minute bucket of the Usage charts (T-042); `startMs` is UTC. */
-export interface UsageBucket {
+/** What the Usage chart and its rows are split by (T-157). */
+export type UsageGroupBy = "provider" | "model" | "chat";
+
+export interface UsageGroup {
+  provider: string;
+  billing: BillingKind;
+  /** The model id, or the chat ("job:<id>" for a build job, "" for neither); "" by provider. */
+  key: string;
+  /** The chat's or job's title, when it still exists. */
+  title: string | null;
+  /** USD, only for `apiBilled` groups. */
+  costUsd: number | null;
+}
+
+/** Tokens of one group in one 15-minute bucket; `startMs` is UTC, `group` an index into `groups`. */
+export interface UsagePoint {
   startMs: number;
+  group: number;
   inputTokens: number;
   outputTokens: number;
+}
+
+export interface UsageSeries {
+  groups: UsageGroup[];
+  /** Oldest first. */
+  points: UsagePoint[];
 }
 
 /** Local midnight today, so "Today" follows the PC's clock rather than UTC. */
@@ -84,8 +105,8 @@ export function todayStartMs(now = new Date()): number {
 export const getUsageSummary = (period: UsagePeriod) =>
   invoke<UsageSummary>("get_usage_summary", { period, todayStartMs: todayStartMs() });
 
-export const getUsageSeries = (period: UsagePeriod) =>
-  invoke<UsageBucket[]>("get_usage_series", { period, todayStartMs: todayStartMs() });
+export const getUsageSeries = (period: UsagePeriod, by: UsageGroupBy) =>
+  invoke<UsageSeries>("get_usage_series", { period, todayStartMs: todayStartMs(), by });
 
 /** Plan quotas per provider. Programs run only for the providers in `refresh`, and on the
  * backend's own triggers (startup, an Antigravity run ended, a reset time passed); the rest are
