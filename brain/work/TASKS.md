@@ -3,7 +3,7 @@
 Index of open and in-progress tickets. Closed ones: [DONE.md](DONE.md). Template: [tickets/_TEMPLATE.md](tickets/_TEMPLATE.md).
 
 ## In progress
-- [T-160 A calmer Roster](tickets/in-progress/T-160-roster-redesign.md): rows that open in place to edit, chat limits in their own view; built, in review
+None.
 
 ## Open
 - [T-158 Remove the middle dot from the rest of the app](tickets/open/T-158-no-middle-dots.md): Usage, Home, Extensions, Roster and Strata's forms are clean, about 240 uses remain
