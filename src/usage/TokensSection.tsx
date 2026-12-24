@@ -1,7 +1,7 @@
 // Usage > Tokens (T-157, mockup usage-redesign.html): the period's totals, tokens over time or by
 // time of day, and where they went by provider, model or chat. Picking a row shows its part in the
 // chart. Rendered by UsageView, which loads the data; the grouping is in breakdown.ts and series.ts.
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { formatTokens, formatUsd } from "../lib/format";
 import {
   Button,
@@ -20,6 +20,7 @@ import type { UsageGroupBy, UsagePeriod, UsageSeries, UsageSummary } from "./api
 import { breakdown, paidLabel, type UsageItem } from "./breakdown";
 import { providerBar, usageProviderName } from "./providerLook";
 import { buildHeat, buildSlots, WEEKDAY_LABELS, WEEKDAY_NAMES } from "./series";
+import { useSpareHeight } from "./useSpareHeight";
 
 const PERIODS: { value: UsagePeriod; label: string }[] = [
   { value: "today", label: "Today" },
@@ -32,6 +33,9 @@ const GROUPS: { value: UsageGroupBy; label: string }[] = [
   { value: "model", label: "Model" },
   { value: "chat", label: "Chat" },
 ];
+/** The chart is this tall, plus what a tall window has to spare up to the maximum. */
+const CHART_HEIGHT = 184;
+const CHART_HEIGHT_MAX = 440;
 const ROWS_SHOWN = 5;
 /** "Show more" adds this many, since a long history has hundreds of chats. */
 const ROWS_MORE = 15;
@@ -135,8 +139,12 @@ function Tokens({
     [heatOpen, series, itemOf, activeId],
   );
 
+  const hasTokens = summary.tokens.totalTokens > 0;
+  const chartRef = useRef<HTMLDivElement>(null);
+  const spare = useSpareHeight(chartRef, CHART_HEIGHT_MAX - CHART_HEIGHT, hasTokens && !heatOpen);
+
   const { totalTokens, inputTokens, outputTokens } = summary.tokens;
-  if (totalTokens === 0)
+  if (!hasTokens)
     return (
       <p className="py-4 text-text-secondary">
         {period === "all"
@@ -157,7 +165,7 @@ function Tokens({
         <Figure value={formatUsd(summary.apiCostUsd)} label="billed to API keys, plans not included" />
       </div>
       <div className="grid grid-cols-1 gap-y-6 @3xl:grid-cols-2 @3xl:gap-x-7 @4xl:grid-cols-[minmax(0,3fr)_minmax(0,2.4fr)] @4xl:gap-x-10">
-        <div className="min-w-0">
+        <div ref={chartRef} className="min-w-0 self-start">
           <div className="mb-4 flex h-7.5 items-center justify-between gap-2.5">
             {period === "today" ? (
               <span className="text-[12px] text-text-tertiary">By hour</span>
@@ -208,6 +216,7 @@ function Tokens({
           ) : (
             <HighlightBars
               label={chartName}
+              height={CHART_HEIGHT + spare}
               partClass={active ? providerBar(active.provider) : ""}
               format={formatTokens}
               bars={slots.map((s) => ({

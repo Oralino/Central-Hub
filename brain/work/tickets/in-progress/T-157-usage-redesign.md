@@ -15,6 +15,7 @@ Mockup `brain/design/mockups/usage-redesign.html` (today's tab: `usage-redesign-
 - **One chart, one list.** Time and time of day share a slot. Bars are grey; the picked provider, model or chat takes its provider's colour. Rejected: stacking every provider's colour (up to seven, two of them the same). Input and output moved from the chart to the totals line and the tooltip.
 - **Memory is its own view** in the tab, since it is about this PC, not plans or a period.
 - **A chat's row counts its subagents and every model it switched to**, as "Whole chat" does. Deleted chats and tokens outside a chat share one row.
+- **Big windows** (the owner uses 21:9): still one column, up to 1600px wide instead of 1120px, and the bar chart takes the spare height up to 440px (`useSpareHeight.ts`). Rejected by the owner after mockups: filling the space with Memory, both charts and longer lists (too bloated), and limits beside tokens.
 - The pace is the average rate over the window so far, shown only with a real reset time and once a tenth of the window has passed.
 
 ## Changes
@@ -28,3 +29,4 @@ Mockup `brain/design/mockups/usage-redesign.html` (today's tab: `usage-redesign-
 - **Browser mock (headless Edge):** 960px wide, a failed load of a period and of a grouping, a full window, worded resets, signed-out plans, no plans.
 - **Review (GPT-6-Luna through Central):** two findings, both fixed: a failed period load left the old numbers under the new period's name, and IMPLEMENTATION.md still named TokenBars. The follow-up found nothing.
 - **Not tested:** Check now (it spends plan tokens), Warm dark, a packaged build, a history over 60 days (unit test only).
+- **Wider column (after the first review):** dev app at the owner's 21:9 window (2752 x 1130) with real data: page 1600px, chart 440px, no scrolling; Show more doesn't resize the chart, opening a plan row shrinks it so the page still fits. Browser mock, resized live through nine sizes from 960 x 700 to 3840 x 1080: stable heights, no console errors; scrolls 27px at 1366 x 768 and more at 960 x 700. Checks re-run (UI only) and the reviewer's follow-up found nothing.

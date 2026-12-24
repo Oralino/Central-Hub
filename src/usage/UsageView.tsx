@@ -13,6 +13,7 @@ import { api } from "./client";
 import { MemorySection } from "./MemorySection";
 import { PlanLimits } from "./PlanLimits";
 import { TokensSection, type UsageData } from "./TokensSection";
+import { SCROLL_ATTR } from "./useSpareHeight";
 
 type UsageTab = "overview" | "memory";
 
@@ -151,8 +152,8 @@ export default function UsageView() {
         )}
       </header>
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-6 pt-5 pb-5">
-        <div className="@container mx-auto flex max-w-280 flex-col gap-7">
+      <div {...{ [SCROLL_ATTR]: "" }} className="min-h-0 flex-1 overflow-y-auto px-6 pt-5 pb-5">
+        <div className="@container mx-auto flex max-w-400 flex-col gap-7">
           {tab === "memory" ? (
             <MemorySection />
           ) : (
