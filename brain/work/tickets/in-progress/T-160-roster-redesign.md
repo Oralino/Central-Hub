@@ -1,7 +1,7 @@
 # T-160: A calmer Roster
 
 - **Type:** change
-- **Status:** in progress (built, not pushed)
+- **Status:** in progress (built, in review)
 - **Opened:** 2026-12-24, **Closed:** -
 - **GitHub Issue:** -
 
@@ -26,7 +26,7 @@ Approved by the owner on 2026-12-24 from the interactive mockup [roster-redesign
 - **Strata's load settings** open inside the member's row instead of a pop-up on top of it (owner, 2026-12-24, from the same mockup). The locked Model and Version boxes repeated the row. One Save covers the member and its load settings; if only those changed, the team isn't saved. When a chat needs the model Central still asks in a pop-up, with the same lines. This also ends a bug: the pop-up's form sat inside the member's form, so its Save could save the member too.
 
 ## Changes
-Branch `feat/T-160-roster-redesign`, on top of the T-159 branch. No Rust change.
+Branch `feat/T-160-roster-redesign`, commits `cc12314` (code) and `0f43a00` (docs). No Rust change.
 - `src/roster/`: `RosterView` reworked; `AgentModal` is now `MemberEditor`, `ChatTeamSettings` is now `ChatLimits`; new `MemberRow` and `Answer`; `team.ts` has `memberNote` and `teamHealth` instead of `memberState`. Middle dots removed, folder added to the ESLint rule (T-158).
 - `src/strata/`: new `loadSettings.ts` (tested) and `LoadRows`, shared by the Roster and `StrataLoadDialog`, which lost its save-only mode; `StrataLoadChoice` became `src/roster/StrataLoads.tsx`.
 - `DESIGN.md`.

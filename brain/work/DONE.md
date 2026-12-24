@@ -3,6 +3,7 @@
 Closed tickets and releases, newest first. Open work: [TASKS.md](TASKS.md).
 
 
+- 2026-12-24: [T-159 A calmer Extensions tab](tickets/done/T-159-extensions-redesign.md), PR #151
 - 2026-12-24: [T-157 A calmer Usage tab](tickets/done/T-157-usage-redesign.md), PR #149
 - 2026-12-23: [T-156 Finished subagents pile up in the Team box](tickets/done/T-156-team-list-one-row-per-member.md), PR #146
 - 2026-12-23: [T-155 Result misses what a new chat writes in its first reply](tickets/done/T-155-result-misses-new-chats-first-write.md), PR #145
