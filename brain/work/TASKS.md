@@ -3,8 +3,7 @@
 Index of open and in-progress tickets. Closed ones: [DONE.md](DONE.md). Template: [tickets/_TEMPLATE.md](tickets/_TEMPLATE.md).
 
 ## In progress
-- [T-157 A calmer Usage tab](tickets/in-progress/T-157-usage-redesign.md): plan limits first, one chart and one list, memory in its own view; built
-- [T-159 A calmer Extensions tab](tickets/in-progress/T-159-extensions-redesign.md): rows instead of cards, details in place; built, not pushed
+- [T-159 A calmer Extensions tab](tickets/in-progress/T-159-extensions-redesign.md): rows instead of cards, details in place; built, in review
 
 ## Open
 - [T-158 Remove the middle dot from the rest of the app](tickets/open/T-158-no-middle-dots.md): Usage, Home and Extensions are clean, about 240 uses remain

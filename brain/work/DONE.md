@@ -3,6 +3,7 @@
 Closed tickets and releases, newest first. Open work: [TASKS.md](TASKS.md).
 
 
+- 2026-12-24: [T-157 A calmer Usage tab](tickets/done/T-157-usage-redesign.md), PR #149
 - 2026-12-23: [T-156 Finished subagents pile up in the Team box](tickets/done/T-156-team-list-one-row-per-member.md), PR #146
 - 2026-12-23: [T-155 Result misses what a new chat writes in its first reply](tickets/done/T-155-result-misses-new-chats-first-write.md), PR #145
 - 2026-12-23: [T-154 A page in the built-in browser could reach Central's commands](tickets/done/T-154-browser-can-load-central.md), PR #145
