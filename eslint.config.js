@@ -21,7 +21,7 @@ export default tseslint.config(
   },
   {
     // No middle dots in text people read (UI-RULES.md, Copy). Add folders as T-158 cleans them.
-    files: ["src/usage/**/*.{ts,tsx}", "src/home/**/*.{ts,tsx}", "src/extensions/**/*.{ts,tsx}"],
+    files: ["src/usage/**/*.{ts,tsx}", "src/home/**/*.{ts,tsx}", "src/extensions/**/*.{ts,tsx}", "src/roster/**/*.{ts,tsx}", "src/strata/**/*.{ts,tsx}"],
     rules: {
       "no-restricted-syntax": [
         "error",
