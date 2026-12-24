@@ -818,6 +818,16 @@ impl Subagents {
             .collect()
     }
 
+    /// Snapshot of subagent-to-parent chat links (`subagent chat id -> parent chat id`).
+    /// Called by `usage::get_usage_series` so subagent usage rolls into its parent chat (T-157).
+    pub fn chat_parents(&self) -> HashMap<String, String> {
+        self.state()
+            .chat_links
+            .iter()
+            .map(|(sub, chat)| (sub.clone(), chat.clone()))
+            .collect()
+    }
+
     /// The parent run's process tree is gone (its event stream closed) or it never started:
     /// its token stops working and every subagent it started is stopped.
     pub fn parent_ended(&self, run_id: &str) {

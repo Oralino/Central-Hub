@@ -5,6 +5,7 @@ pub mod ledger;
 pub mod limits;
 pub mod meter;
 pub mod model;
+pub mod names;
 pub mod pricing;
 pub mod quota;
 
@@ -14,7 +15,7 @@ mod tests;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-use tauri::State;
+use tauri::{Manager, State};
 
 use crate::extensions::roots::Roots;
 
@@ -24,7 +25,7 @@ pub use meter::{MeterDelta, RunMeter, SessionBaseline};
 pub use model::{
     AgentUsageTotals, ApiBilledTotals, BillingBreakdown, BillingKind, JobUsageTotals, LimitConfig,
     LimitStatus, ProviderQuota, ProviderUsageSummary, QuotaPool, QuotaStatus, TokenTotals,
-    UsageBucket, UsageEntry, UsagePeriod, UsageSummary,
+    UsageEntry, UsageGroup, UsageGroupBy, UsagePeriod, UsagePoint, UsageSeries, UsageSummary,
 };
 pub use quota::{parse_agy_usage, read_agy_quota, read_provider_quotas};
 
@@ -112,17 +113,19 @@ impl UsageState {
             })
     }
 
-    /// Token totals per `SERIES_BUCKET_MS` bucket for the period, for the Usage charts.
+    /// Token totals per `SERIES_BUCKET_MS` bucket for the period, split by `by`, for the Usage
+    /// charts (T-157). Called by `get_usage_series`; releases the ledger lock before returning.
     pub fn series(
         &self,
         period: UsagePeriod,
         local_day_start_ms: Option<u64>,
-    ) -> Result<Vec<UsageBucket>, String> {
+        by: UsageGroupBy,
+    ) -> Result<UsageSeries, String> {
         let since = period_start_ms(period, now_ms(), local_day_start_ms);
         self.ledger
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .series(since, SERIES_BUCKET_MS)
+            .series(since, SERIES_BUCKET_MS, by)
     }
 
     pub fn chat_events(&self, chat_id: &str) -> Result<Vec<model::ChatUsageEvent>, String> {
@@ -345,15 +348,74 @@ pub fn get_usage_summary(
     state.summarize_local(period, today_start_ms)
 }
 
-/// Returns input and output tokens per 15-minute bucket for the period (T-042). The UI groups
-/// them into local hours and days; 15 minutes keeps half- and quarter-hour time zones exact.
+/// Returns input and output tokens per 15-minute bucket for the period, split by `by`
+/// (T-042, T-157). For `UsageGroupBy::Chat`, resolves chat, thread, subagent and job titles
+/// from managed state after the ledger lock has been dropped.
 #[tauri::command(async)]
 pub fn get_usage_series(
+    app: tauri::AppHandle,
     state: State<'_, UsageState>,
     period: UsagePeriod,
     today_start_ms: Option<u64>,
-) -> Result<Vec<UsageBucket>, String> {
-    state.series(period, today_start_ms)
+    by: UsageGroupBy,
+) -> Result<UsageSeries, String> {
+    let series = state.series(period, today_start_ms, by)?;
+    if by == UsageGroupBy::Chat && !series.groups.is_empty() {
+        return Ok(collect_chat_names(&app).apply(series));
+    }
+    Ok(series)
+}
+
+/// Gathers chat titles, multi-segment threads, job titles and subagent parent links from Tauri
+/// managed state without holding the usage ledger lock. Called by `get_usage_series` for
+/// `UsageGroupBy::Chat`; missing managed states leave their maps empty.
+fn collect_chat_names(app: &tauri::AppHandle) -> names::ChatNames {
+    let mut out = names::ChatNames::default();
+    if let Some(chats) = app.try_state::<crate::chats::ChatsState>() {
+        let index = chats.list();
+        for folder in index.folders {
+            for tool_group in folder.tools {
+                for chat in tool_group.chats {
+                    if !chat.title.trim().is_empty() {
+                        out.titles.insert(chat.id, chat.title);
+                    }
+                }
+            }
+        }
+        for chat in index.loose {
+            if !chat.title.trim().is_empty() {
+                out.titles.insert(chat.id, chat.title);
+            }
+        }
+        for chat in chats.list_archived().chats {
+            if !chat.title.trim().is_empty() {
+                out.titles.entry(chat.id).or_insert(chat.title);
+            }
+        }
+        // Only multi-segment threads collapse into one conversation; a single-segment thread
+        // keeps its live chat title so later renames still show.
+        for thread in chats.threads.all() {
+            if thread.segments.len() >= 2 {
+                for seg in thread.segments {
+                    if !seg.chat_id.is_empty() {
+                        out.conversations
+                            .insert(seg.chat_id, (thread.id.clone(), thread.title.clone()));
+                    }
+                }
+            }
+        }
+    }
+    if let Some(orchestrator) = app.try_state::<crate::orchestrator::OrchestratorState>() {
+        for job in orchestrator.list_jobs() {
+            if !job.title.trim().is_empty() {
+                out.jobs.insert(job.id, job.title);
+            }
+        }
+    }
+    if let Some(subs) = app.try_state::<crate::subagents::Subagents>() {
+        out.parents = subs.chat_parents();
+    }
+    out
 }
 
 /// Reads remaining 5-hour and weekly quotas for installed plan/quota providers. `refresh` names
