@@ -15,7 +15,7 @@ A collapsed steps list opened again when the reply finished, on every new turn a
 Remember the choice: collapsing a fold that opens by itself (running or newest reply) keeps those closed in every chat and after a restart, until the owner opens one. Older replies' folds don't change the setting. The Tasks box is unchanged.
 
 ## Changes
-`src/chats/foldPreference.ts` (new), `src/ui/ReplyFold.tsx`, `tests/chats/foldPreference.test.ts`, `brain/design/COMPONENTS.md`. Branch `fix/T-167-steps-stay-collapsed`. Screenshots: `T-167-img/`. Numbered T-157 in its first commit; renumbered because `main` had taken that id.
+`src/chats/foldPreference.ts` (new), `src/ui/ReplyFold.tsx`, `tests/chats/foldPreference.test.ts`, `brain/design/COMPONENTS.md`. Branch `fix/T-167-steps-stay-collapsed`. PR https://github.com/Oralino/Central-Hub/pull/156. Screenshots: `T-167-img/`. Numbered T-157 in its first commit; renumbered because `main` had taken that id.
 
 ## Verification
 - Reproduced before the fix in the browser mock: the fold reopened on finish and the view ended 172px short of the end.

@@ -3,7 +3,7 @@
 Closed tickets and releases, newest first. Open work: [TASKS.md](TASKS.md).
 
 
-- 2026-12-25: [T-167 The steps list reopens after the owner collapses it](tickets/done/T-167-steps-stay-collapsed.md)
+- 2026-12-25: [T-167 The steps list reopens after the owner collapses it](tickets/done/T-167-steps-stay-collapsed.md), PR #156
 - 2026-12-25: [T-165 A calmer Home](tickets/done/T-165-home-redesign.md), PR #154
 - 2026-12-24: [T-164 A refused request to Central's local servers could end in a connection reset](tickets/done/T-164-refused-request-reset.md), PR #153
 - 2026-12-24: [T-161 A calmer Jobs tab](tickets/done/T-161-jobs-redesign.md), PR #153
