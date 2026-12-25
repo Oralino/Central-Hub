@@ -598,7 +598,7 @@ fn index_merges_folders_across_tools_and_sorts() {
 #[test]
 fn index_groups_switched_thread_under_its_starting_tool() {
     // A Hub chat switched to Antigravity: the active segment is Antigravity, but the
-    // sidebar keeps it under Hub, including in a scratch folder Hub chats are shown in.
+    // sidebar keeps it under Hub. In a temp folder it stays listed, under Chats (T-168).
     let switched = ChatSummary {
         group_tool: Some(Tool::Hub),
         ..chat(Tool::Antigravity, "a1", Some("C:\\Code\\App"), 50)
@@ -613,7 +613,9 @@ fn index_groups_switched_thread_under_its_starting_tool() {
         )
     };
     let idx = build_index(vec![switched, scratch], vec![], vec![]);
-    assert_eq!(idx.folders.len(), 2);
+    assert_eq!(idx.folders.len(), 1);
+    assert_eq!(idx.loose.len(), 1);
+    assert_eq!(idx.loose[0].id, "a2");
     for f in &idx.folders {
         let tools: Vec<Tool> = f.tools.iter().map(|g| g.tool).collect();
         assert_eq!(tools, vec![Tool::Hub]);
@@ -1563,6 +1565,16 @@ fn archive_and_unarchive_sync_hub_claude_and_antigravity() {
         "archived Claude transcript can still be opened"
     );
 
+    // Antigravity's CLI writes its own flag back to 0: the chat must stay in Archived (T-169).
+    rusqlite::Connection::open(roots.agy_app_db())
+        .unwrap()
+        .execute("UPDATE conversations_fts SET archived = 0", [])
+        .unwrap();
+    assert!(state.list().folders.is_empty());
+    let kept = state.list_archived().chats;
+    assert_eq!(kept.iter().filter(|c| c.id == "a_1").count(), 1);
+    assert_eq!(kept.len(), 4);
+
     // Unarchive reverses Hub + source tools cleanly, preserving original .bak content.
     state
         .set_archived(Tool::ClaudeCode, "c_desk", false)
@@ -1840,5 +1852,49 @@ fn job_folder_sessions_are_left_out_of_the_lists() {
     assert_eq!(
         chats.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(),
         ["chat-worktree", "look-alike", "no-folder"]
+    );
+}
+
+#[test]
+fn scratch_named_folders_go_to_chats_not_projects() {
+    let index = build_index(
+        vec![
+            chat(
+                Tool::ClaudeCode,
+                "suffix",
+                Some("C:\\Users\\a\\t130-scratch"),
+                9,
+            ),
+            chat(Tool::Codex, "pad", Some("C:/work/Scratchpad/probe"), 8),
+            chat(Tool::ClaudeCode, "plain", Some("C:\\work\\scratch\\"), 7),
+            chat(
+                Tool::Hub,
+                "hub-temp",
+                Some("C:\\Users\\a\\AppData\\Local\\Temp\\p"),
+                6,
+            ),
+            chat(
+                Tool::ClaudeCode,
+                "real",
+                Some("C:\\work\\llm-from-scratch"),
+                5,
+            ),
+            chat(
+                Tool::ClaudeCode,
+                "my-pad",
+                Some("C:\\work\\my_scratchpad"),
+                3,
+            ),
+            chat(Tool::ClaudeCode, "inside", Some("C:\\scratch\\my-app"), 4),
+        ],
+        vec![],
+        vec![],
+    );
+    let ids: Vec<_> = index.loose.iter().map(|c| c.id.as_str()).collect();
+    assert_eq!(ids, ["suffix", "pad", "plain", "hub-temp", "my-pad"]);
+    let projects: Vec<_> = index.folders.iter().map(|f| f.path.as_str()).collect();
+    assert_eq!(
+        projects,
+        ["C:\\work\\llm-from-scratch", "C:\\scratch\\my-app"]
     );
 }

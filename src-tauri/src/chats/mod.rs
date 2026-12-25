@@ -255,7 +255,13 @@ impl ChatsState {
         // Any thread with an archived segment contributes all its segments so thread folding
         // yields one archived row under the active segment.
         let mut thread_claude_ids = claude_ids.clone();
-        let mut thread_agy_ids = HashSet::new();
+        // Antigravity's CLI writes its own archive flag back to 0, so go by Central's list too, or
+        // the chat is in neither the sidebar nor Archived (T-169).
+        let mut thread_agy_ids: HashSet<String> = hub_archived
+            .iter()
+            .filter_map(|k| k.strip_prefix("antigravity:"))
+            .map(str::to_string)
+            .collect();
         for t in self.threads.all() {
             if t.segments
                 .iter()
@@ -1123,6 +1129,25 @@ fn is_scratch_folder(path: &str) -> bool {
     has_path_segment(path, &PATTERNS)
 }
 
+/// True when the owner's own folder is a scratch folder by its name (T-168, owner): `scratchpad`
+/// anywhere in the path, or a last folder called `scratch` or `scratch-pad`, or ending in
+/// `-scratch` or `-scratchpad` (but not `-from-scratch`, a usual project name). Called by `build_index_with`, which files these chats
+/// under Chats, where they stay reachable, instead of listing the folder as a project.
+fn is_scratch_named(path: &str) -> bool {
+    let last = path
+        .trim_end_matches(['/', '\\'])
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase()
+        .replace('_', "-");
+    path.split(['/', '\\'])
+        .any(|s| s.eq_ignore_ascii_case("scratchpad"))
+        || matches!(last.as_str(), "scratch" | "scratch-pad")
+        || last.ends_with("-scratchpad")
+        || (last.ends_with("-scratch") && !last.ends_with("from-scratch"))
+}
+
 /// True when a chat isn't hidden inside an internal scratch/temp folder.
 fn is_visible_chat(chat: &ChatSummary) -> bool {
     !(chat
@@ -1179,10 +1204,18 @@ pub fn build_index_with(
     for chat in chats {
         match chat.folder.as_deref().filter(|f| !f.trim().is_empty()) {
             Some(f) if is_claude_scratch_workspace(f) => loose.push(chat),
-            // Hub chats are the hub's own: never hidden, whatever folder they're filed in.
-            Some(f) if is_scratch_folder(f) && chat.group() != Tool::Hub => continue,
+            // Hub chats are the hub's own: never hidden, only kept out of Projects.
+            Some(f) if is_scratch_folder(f) => {
+                if chat.group() == Tool::Hub {
+                    loose.push(chat);
+                }
+            }
             Some(f) => {
                 let (key, display) = folder_key(&repo_of(f).unwrap_or_else(|| f.to_string()));
+                if is_scratch_named(&display) {
+                    loose.push(chat);
+                    continue;
+                }
                 folders
                     .entry(key)
                     .or_insert_with(|| (display, Vec::new()))
