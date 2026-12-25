@@ -1,10 +1,10 @@
 # T-168: Build job tasks and some subagents show as projects in the sidebar
 
 - **Type:** bug
-- **Status:** in progress
-- **Opened:** 2026-12-25 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-25 · **Closed:** 2026-12-25
 - **GitHub Issue:** -
-- **Branch:** `fix/T-168-job-workers-in-sidebar`
+- **Branch:** `fix/T-168-job-workers-in-sidebar`, PR https://github.com/Oralino/Central-Hub/pull/157
 
 ## Summary
 The sidebar's Projects list filled up with entries named `task-1`, `task-2` and so on, and a few chat subagents were listed again after T-142 had hidden them.
@@ -23,6 +23,10 @@ The sidebar's Projects list filled up with entries named `task-1`, `task-2` and 
 
 ## Changes
 `src-tauri/src/chats/mod.rs` (`without_job_folders`, `is_scratch_named`, `build_index_with`), `src-tauri/src/subagents/mod.rs` (`merge_saved_labels`, `restore_labels`, `load_sessions`, `session_labels`, `label_session`), tests for both, ARCHITECTURE, CLAUDE.md (test chats).
+
+Commits:
+- `f4fa6a5` fix: keep build job tasks and subagents out of the sidebar's projects (T-168)
+- `c7acb36` fix: keep scratch chats out of Projects and archived Antigravity chats in Archived (T-168, T-169)
 
 ## Verification
 Dev app over the debug port, on the real chat list:
