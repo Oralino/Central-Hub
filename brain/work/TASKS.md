@@ -3,7 +3,6 @@
 Index of open and in-progress tickets. Closed ones: [DONE.md](DONE.md). Template: [tickets/_TEMPLATE.md](tickets/_TEMPLATE.md).
 
 ## In progress
-- [T-161 A calmer Jobs tab](tickets/in-progress/T-161-jobs-redesign.md): built, reviewed and tested with real jobs; waits for the owner's look
 
 ## Open
 - [T-164 A refused request to Central's local servers can end in a connection reset](tickets/open/T-164-refused-request-reset.md): makes one Rust test fail about 1 time in 40

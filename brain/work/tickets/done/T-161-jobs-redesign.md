@@ -1,8 +1,8 @@
 # T-161: A calmer Jobs tab
 
 - **Type:** change
-- **Status:** in progress
-- **Opened:** 2026-12-24, **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-24, **Closed:** 2026-12-24
 - **GitHub Issue:** -
 
 ## Summary
@@ -36,7 +36,8 @@ Approved by the owner on 2026-12-24 from the interactive mockup [jobs-redesign.h
 - **One steady line announces the answer** (`Announcer`): a live title was lost when the view changed the component around it.
 
 ## Changes
-Branch `feat/T-161-jobs-redesign`, made from `feat/T-160-roster-redesign` (merged since, PR #152).
+Branch `feat/T-161-jobs-redesign`, made from `feat/T-160-roster-redesign` (merged since, PR #152). PR [#153](https://github.com/Oralino/Central-Hub/pull/153).
+- Commits: `edf8465` fix: messages to an agent name the branch of the waiting work, and GitHub logs are readable; `c390a55` feat: a calmer Jobs tab and Review view; `8dfba89` docs: Jobs and Review mockup, design notes and tickets.
 - `src-tauri/src/`: `waiting_branch` (`orchestrator/review.rs`), `diff_comments_message` and `readable_log` (`github/mod.rs`), with tests.
 - `src/review/messages.ts` and `src/jobs/currentTasks.ts`, each with a test; `openChatWith` in `src/claudeweb/seed.ts`, heard by `App`.
 - `src/jobs/`: `JobsView`, `JobList`, `TaskBoard`, `JobTimeline` and `LiveLog` rewritten; new `JobAnswer`, `TaskPanel`, `HeldShell`, `JobActivity`; `JobMetrics`, `AgentPanel`, `TerminalsDock`, `DockResizer`, `useDockLayout`, `dockFormat` and `dockTerminals` removed.
