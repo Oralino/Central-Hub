@@ -1,8 +1,8 @@
 # T-165: A calmer Home
 
 - **Type:** change
-- **Status:** in progress
-- **Opened:** 2026-12-25, **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-25, **Closed:** 2026-12-25
 - **GitHub Issue:** -
 
 ## Summary
@@ -25,7 +25,8 @@ Approved by the owner on 2026-12-25 from the interactive mockup [home-redesign.h
 - Different from the mockup: a chat's branch shows only for chats in their own worktree, since for the others Central doesn't know it.
 
 ## Changes
-Branch `feat/T-165-home-redesign`.
+Branch `feat/T-165-home-redesign`, PR [#154](https://github.com/Oralino/Central-Hub/pull/154).
+- Commits: `c16175d` feat: a calmer Home that says first what matters now; `eea0be7` docs: Home mockup, design notes and ticket.
 - `src/home/`: `HomeOverview.tsx` (sentence, numbers), `RecentChats.tsx`, `home.ts` (pure logic), `useAwayJobs.ts`, `pausedPlan.ts`, `HomeSidePanel.tsx`.
 - `src/components/ThisComputerCard.tsx` (`compact`), `ChatView.tsx` and `src/App.tsx` (what Home needs; the message box now says "Ask anything, or say what to build").
 - `tests/home/home.test.ts`.
