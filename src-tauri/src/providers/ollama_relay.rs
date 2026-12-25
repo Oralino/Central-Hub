@@ -19,7 +19,9 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use crate::orchestrator::hub_mcp::{constant_time_eq, find_header_end, generate_hex_token};
+use crate::orchestrator::hub_mcp::{
+    close_cleanly, constant_time_eq, find_header_end, generate_hex_token,
+};
 
 const MAX_HEADER_BYTES: usize = 64 * 1024;
 /// Claude Code sends the whole conversation with each request; images make it large.
@@ -281,7 +283,10 @@ fn handle(mut client: TcpStream, upstream: &str, tokens: &Mutex<HashSet<String>>
         Ok(Some(r)) => r,
         Ok(None) => return,
         Err((status, reason, msg)) => {
-            let _ = reply_error(&mut client, status, reason, &msg);
+            // Refused with its body mostly unread.
+            if reply_error(&mut client, status, reason, &msg).is_ok() {
+                close_cleanly(&mut client);
+            }
             return;
         }
     };
@@ -770,6 +775,26 @@ mod tests {
         s.read_to_string(&mut out).unwrap();
         assert!(out.starts_with("HTTP/1.1 401"), "{out}");
         assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    /// The same, with the body on its way: the client must still get the answer, not a reset (T-164).
+    #[test]
+    fn a_refused_request_gets_its_answer_while_it_still_sends() {
+        let relay = Relay::start("http://127.0.0.1:9").unwrap();
+        let body = vec![b' '; 256 * 1024];
+        let mut s = send(
+            relay.port,
+            &format!(
+                "POST /v1/messages HTTP/1.1\r\nAuthorization: Bearer nope\r\nContent-Length: {}\r\n\r\n",
+                body.len()
+            ),
+        );
+        // Long enough for the relay to have answered.
+        std::thread::sleep(Duration::from_millis(100));
+        s.write_all(&body).unwrap();
+        let mut out = String::new();
+        s.read_to_string(&mut out).unwrap();
+        assert!(out.starts_with("HTTP/1.1 401"), "{out}");
     }
 
     #[test]

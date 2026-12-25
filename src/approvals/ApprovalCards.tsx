@@ -85,7 +85,7 @@ export function DecidedGroup({ records }: { records: DecisionRecord[] }) {
 function titleOf(request: ApprovalRequest): string {
   if (request.kind === "plan") return "Approve this plan?";
   if (request.kind === "file") return `Allow ${request.toolName} to ${relativePath(request.target, request.cwd)}?`;
-  if (request.kind === "command") return "Allow Claude Code to run this command?";
+  if (request.kind === "command") return `Allow ${request.agent} to run this command?`;
   return `Allow ${request.toolName}?`;
 }
 

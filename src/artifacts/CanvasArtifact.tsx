@@ -404,7 +404,7 @@ export default function CanvasArtifact({ artifact }: BodyProps) {
         </span>
         <span className="truncate font-mono">
           {frames.length} screen{frames.length === 1 ? "" : "s"}
-          {changedCount ? ` · ${changedCount} changed` : ""}
+          {changedCount ? `, ${changedCount} changed` : ""}
         </span>
       </SubHeader>
       <div className="flex min-h-0 flex-1">
@@ -461,7 +461,7 @@ export default function CanvasArtifact({ artifact }: BodyProps) {
                   style={{ fontSize: 13 / Math.max(view.k, 0.35), height: LABEL }}
                 >
                   <span className={selected === f.name ? "text-text" : "text-text-muted"}>
-                    {i + 1} · {f.name}
+                    {i + 1}. {f.name}
                   </span>
                   {f.changed && <Badge tone="success">changed</Badge>}
                 </div>

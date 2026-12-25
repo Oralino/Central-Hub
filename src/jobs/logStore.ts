@@ -3,7 +3,7 @@
 // own lines and its job's state without App re-rendering on every line. Kept in memory only,
 // like the logs themselves.
 import { useMemo, useSyncExternalStore } from "react";
-import type { AgentState, Job } from "./api";
+import type { AgentState, Job, Task } from "./api";
 import type { LogEntry } from "./LiveLog";
 
 type Logs = Record<string, LogEntry[]>;
@@ -30,6 +30,10 @@ function subscribe(l: () => void) {
     listeners.delete(l);
   };
 }
+
+/** The lines of one task, oldest first. An agent works on several tasks, so its lines carry the task's id. */
+export const taskLog = (logs: LogEntry[], task: Pick<Task, "id" | "assigneeId">): LogEntry[] =>
+  logs.filter((e) => (e.taskId ? e.taskId === task.id : e.agentId === task.assigneeId));
 
 /** The log lines of one agent of one job, oldest first. */
 export function useAgentLog(jobId: string, agentId: string): LogEntry[] {

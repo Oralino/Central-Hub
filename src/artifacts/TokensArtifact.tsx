@@ -282,8 +282,8 @@ export default function TokensArtifact({ artifact }: BodyProps) {
       >
         <span className="truncate text-text">{stem}</span>
         <span className="shrink-0 font-mono">
-          {set.tokens.length} tokens · {set.modes.length} mode{set.modes.length === 1 ? "" : "s"}
-          {changed.size ? ` · ${changed.size} changed` : ""}
+          {set.tokens.length} tokens, {set.modes.length} mode{set.modes.length === 1 ? "" : "s"}
+          {changed.size ? `, ${changed.size} changed` : ""}
         </span>
       </SubHeader>
       <div className="flex min-h-0 flex-1">
@@ -380,7 +380,7 @@ export default function TokensArtifact({ artifact }: BodyProps) {
                     return (
                       <div key={t.name} className="grid grid-cols-[140px_1fr] items-baseline gap-4">
                         <span className="font-mono text-[11px] opacity-60">
-                          {t.name} · {values.get(t.name)}
+                          {t.name}: {values.get(t.name)}
                         </span>
                         <span className="truncate" style={{ fontSize: size ? Math.min(size, 64) : undefined }}>
                           {size && size >= 24 ? "Payment terms" : "Invoices are due thirty days after the issue date."}
@@ -526,7 +526,7 @@ export default function TokensArtifact({ artifact }: BodyProps) {
                   </div>
                   {ui.mono && (
                     <code style={{ fontFamily: ui.mono, fontSize: 12, color: ui.muted ?? ui.text }}>
-                      POST /invoices · 201 Created
+                      POST /invoices: 201 Created
                     </code>
                   )}
                 </div>

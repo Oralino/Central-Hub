@@ -1,5 +1,5 @@
 // What the Roster, the new-chat panel and a chat's Team row share about a team (T-144): who may
-// work in chats, how a member's state reads, and the models Settings > Subagents allowed before.
+// work in chats, what a member's row says, and the models Settings > Subagents allowed before.
 // Pure, so it can be tested; the core decides the same things in `src-tauri/src/subagents/team.rs`.
 import {
   PROVIDER_META,
@@ -27,26 +27,24 @@ export const inChats = (a: AgentSpec) => a.useInChats ?? !PROVIDER_META[a.provid
 
 export const membersOf = (team: RosterPreset | undefined) => team?.agents.filter((a) => !isOrchestratorAgent(a)) ?? [];
 
-/** A member's state in words, with the tone its text takes. `status` is null while it is checked. */
-export function memberState(
-  a: AgentSpec,
-  status: MemberStatus | null,
-  chatsOn: boolean,
-): { word: string; detail: string; tone: "ok" | "warn" | "muted" } {
-  if (!status) return { word: "Checking…", detail: "", tone: "muted" };
-  if (status.state === "notFound") return { word: "Model not found", detail: status.reason ?? "", tone: "warn" };
-  if (status.state === "unavailable") return { word: "Can't work here", detail: status.reason ?? "", tone: "warn" };
-  const meta = PROVIDER_META[a.provider];
-  const where = chatsOn && inChats(a) ? "Chats and build jobs" : "Build jobs only";
-  if (status.exhausted) return { word: "Out of quota", detail: where, tone: "warn" };
-  const cost = meta.billed
-    ? "$ billed per use"
-    : status.quotaLeft !== null
-      ? `${Math.round(status.quotaLeft)}% quota left`
-      : a.provider === "ollama" || a.provider === "strata"
-        ? "runs on this PC"
-        : null;
-  return { word: "Ready", detail: cost ? `${where} · ${cost}` : where, tone: "ok" };
+/** What a member's row says at its end: what it costs or has left, or what is wrong. `status` is null while it is checked. */
+export function memberNote(a: AgentSpec, status: MemberStatus | null): { text: string; warn: boolean } {
+  if (!status) return { text: "Checking…", warn: false };
+  if (status.state !== "ready") return { text: "Can't work", warn: true };
+  if (status.exhausted) return { text: "Out of quota", warn: true };
+  if (PROVIDER_META[a.provider].billed) return { text: "$ per use", warn: false };
+  if (status.quotaLeft !== null) return { text: `${Math.round(status.quotaLeft)}% quota left`, warn: false };
+  if (a.provider === "ollama" || a.provider === "strata") return { text: "On this PC", warn: false };
+  return { text: a.provider === "freeLlmApi" ? "Free gateway" : "Ready", warn: false };
+}
+
+/** The members the Roster's answer names: each is in one list only, the worst first. */
+export function teamHealth(team: RosterPreset, statuses: Map<string, MemberStatus> | null) {
+  const members = membersOf(team);
+  const broken = members.filter((a) => (statuses?.get(a.id)?.state ?? "ready") !== "ready");
+  const exhausted = members.filter((a) => !broken.includes(a) && !!statuses?.get(a.id)?.exhausted);
+  const switchedOff = members.filter((a) => !broken.includes(a) && !exhausted.includes(a) && !inChats(a));
+  return { total: members.length, broken, exhausted, switchedOff };
 }
 
 /** Who can help in a chat now, and how many can't and why, for the new-chat panel. */

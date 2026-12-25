@@ -1,9 +1,9 @@
-// GatePrompt and GateStepper (COMPONENTS.md "GatePrompt"): the banner on a job that says what the
-// review and QA gate wants of the owner, with the steps of the job and the actions. It has the Callout
-// look: amber while the job waits for the owner, neutral while a reviewer or QA really runs. Blue is
-// never used for the box; only the running dot of a step is blue.
+// GatePrompt and GateStepper (COMPONENTS.md "GatePrompt"): what the review and QA gate wants of the owner, as
+// the answer at the top of a job (T-161): one sentence, the steps of the job and the actions. Amber or red
+// only while the job waits for the owner; blue while a reviewer or QA really runs. Used by GateBanner.
 import type { ReactNode } from "react";
-import { Icon } from "./icons";
+import { Answer, type AnswerTone } from "./Answer";
+import { Icon, type IconName } from "./icons";
 import { StatusDot } from "./StatusDot";
 
 export type GateStepState = "done" | "current" | "running" | "problem" | "failed" | "skipped" | "later";
@@ -66,64 +66,42 @@ export function GateStepper({ steps, className = "" }: { steps: GateStepItem[]; 
   );
 }
 
-const BOX = {
-  waiting: "border-warning/40 bg-warning-tint",
-  running: "border-line bg-surface-card",
-} as const;
-
 export function GatePrompt({
   tone,
   label,
   icon,
   title,
-  tag,
-  aside,
   steps,
   detail,
   actions,
   hint,
-  className = "",
   children,
 }: {
-  /** "waiting": the owner must act (amber). "running": something is working (neutral box). */
-  tone: keyof typeof BOX;
+  tone: AnswerTone;
   /** Names the region for screen readers. */
   label: string;
-  icon?: ReactNode;
-  title: ReactNode;
-  /** A Badge next to the title: "Ready for review". */
-  tag?: ReactNode;
-  /** The right end of the header: how long it has waited. */
-  aside?: ReactNode;
+  icon: IconName;
+  title: string;
   steps?: GateStepItem[];
   /** Extra content under the steps: a meter, the rounds, a failing check. */
   detail?: ReactNode;
   /** The action row: one primary Button, then the others. */
   actions?: ReactNode;
   hint?: ReactNode;
-  className?: string;
   /** The sentence under the title. */
   children?: ReactNode;
 }) {
   return (
-    <section
-      aria-label={label}
-      aria-live="polite"
-      className={`flex shrink-0 flex-col gap-3 rounded-lg border p-4 ${BOX[tone]} ${className}`}
-    >
-      <header className="flex items-start justify-between gap-3">
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          {icon}
-          <h3 className="text-[14px] font-medium text-text">{title}</h3>
-          {tag}
-        </div>
-        {aside && <div className="shrink-0">{aside}</div>}
-      </header>
-      {children && <div className="text-[13px] text-text-secondary">{children}</div>}
-      {steps && <GateStepper steps={steps} />}
-      {detail}
-      {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
-      {hint && <p className="text-[12px] text-text-muted">{hint}</p>}
+    <section aria-label={label} className="flex flex-col gap-3">
+      <Answer icon={icon} tone={tone} title={title}>
+        {children}
+      </Answer>
+      <div className="flex flex-col gap-3 pl-8">
+        {steps && <GateStepper steps={steps} />}
+        {detail}
+        {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
+        {hint && <p className="text-[12px] text-text-muted">{hint}</p>}
+      </div>
     </section>
   );
 }

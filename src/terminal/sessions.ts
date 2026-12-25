@@ -58,7 +58,7 @@ function readVar(style: CSSStyleDeclaration, name: string): string {
 }
 
 /** The xterm theme, built from the app's CSS variables so it follows light and dark. */
-export function buildTheme(): ITheme {
+function buildTheme(): ITheme {
   const s = getComputedStyle(document.documentElement);
   const v = (name: string) => readVar(s, name);
   return {
@@ -165,8 +165,8 @@ export function shellId(artifactId: string): string {
   return `term-${h.toString(16).padStart(8, "0")}`;
 }
 
-/** An xterm with the hub's theme, font and addons (fit, web links). Shared with the Jobs Terminals dock (T-094). */
-export function newXterm(options: { cursorBlink?: boolean; disableStdin?: boolean } = {}): {
+/** An xterm with the hub's theme, font and addons (fit, web links). */
+function newXterm(options: { cursorBlink?: boolean; disableStdin?: boolean } = {}): {
   term: Terminal;
   fit: FitAddon;
 } {
@@ -190,9 +190,6 @@ export function newXterm(options: { cursorBlink?: boolean; disableStdin?: boolea
   );
   return { term, fit };
 }
-
-/** The mono font stack, for a terminal that measures its own cells. */
-export const terminalFont = monoFont;
 
 function createEntry(id: string, cwd: string | null): Entry {
   const { term, fit } = newXterm();
@@ -348,6 +345,29 @@ export function hasTerminal(tabId: string): boolean {
 /** The artifact's terminal object, for the component (selection, clear, focus). */
 export function getTerminal(tabId: string): Terminal | null {
   return entries.get(tabId)?.term ?? null;
+}
+
+let focusRequest = 0;
+
+/**
+ * Gives an artifact's terminal the keyboard once it is on screen (T-151): a new one still loads and
+ * draws when it is asked for. Gives up after two seconds, when another terminal is asked for, or when
+ * the owner moves the focus elsewhere. Called by App when the owner opens or picks a terminal.
+ */
+export function focusTerminal(tabId: string): void {
+  const request = ++focusRequest;
+  const until = Date.now() + 2000;
+  const from = document.activeElement;
+  const tick = () => {
+    if (request !== focusRequest) return;
+    const now = document.activeElement;
+    const entry = entries.get(tabId);
+    const moved = now !== from && now !== document.body && !entry?.el.contains(now);
+    if (moved) return;
+    if (entry?.opened && entry.el.offsetParent) entry.term.focus();
+    else if (Date.now() < until) requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
 }
 
 /** Status of an artifact's terminal, live. */

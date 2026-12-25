@@ -9,23 +9,25 @@ import {
   useState,
   type CSSProperties,
 } from "react";
+import { createPortal } from "react-dom";
 import Sidebar, { type View } from "./components/Sidebar";
 import { syncModelOptions } from "./chats/modelOptions";
 import { useSidebarWidth } from "./components/SidebarResizer";
 import ChatView, { type ChatLead } from "./components/ChatView";
-import ContextPanel from "./components/ContextPanel";
-import { NEW_CHAT_KEY, usePanel } from "./components/usePanel";
-import { ActivitySwitch, SideSwitch } from "./components/PanelSwitches";
-import { SidePanel } from "./components/SidePanel";
-import { useFrontTab, type LauncherKind } from "./components/sideTabs";
+import { NEW_CHAT_KEY, useFrontTabs, usePanel, useRailDrag } from "./components/usePanel";
+import { PanelRail } from "./components/PanelRail";
+import { PanelStatus } from "./components/PanelStatus";
+import { FIXED_TABS, fixedSpec, toolForKey, toolInfo, toolOf, type PanelTool } from "./components/panelTools";
+import { SidePanel, type SidePanelHalf } from "./components/SidePanel";
 import { ON_THIS_PC, ThisComputerCard, type LocalModel } from "./components/ThisComputerCard";
-import { ChatPanelRows } from "./components/ChatPanelRows";
+import { ChatOverview, OverviewMenu, useHiddenSections } from "./components/ChatOverview";
 import { ChatContextCard, type ChatContextPanelState } from "./components/ChatContextCard";
 import { StrataLoadHost } from "./strata/StrataLoadHost";
 import { HomeSidePanel } from "./home/HomeSidePanel";
+import { useAwayJobs } from "./home/useAwayJobs";
 import ClaudeArtifactsView from "./claudeweb/ClaudeArtifactsView";
 import ExploreView from "./claudeweb/ExploreView";
-import type { ChatSeed } from "./claudeweb/seed";
+import { START_CHAT_EVENT, type ChatSeed, type StartChatRequest } from "./claudeweb/seed";
 import ExtensionsView from "./extensions/ExtensionsView";
 import JobsView, { type JobFocusRequest, type JobLimitConfig } from "./jobs/JobsView";
 import { mockInitialView } from "./jobs/mockGate";
@@ -52,24 +54,30 @@ import ThemeBackground from "./components/ThemeBackground";
 import type { AppSettings, CustomTheme } from "./settings/api";
 import { chatKey, type ChatSummary, type PlanTask } from "./chats/api";
 import { useUpdater } from "./updater/useUpdater";
-import { ConfirmDialog, type ChromeTab } from "./ui";
+import { ConfirmDialog, Icon, PanelBox, RAIL_WIDTH, type TabItem } from "./ui";
 import { useBrowserOpenRequests } from "./artifacts/browserEvents";
 import {
+  artifactId,
   closeArtifactsOf,
   JOBS_OWNER,
+  markSeen,
   moveArtifacts,
   openArtifact,
   openBrowserTab,
+  openTerminalTab,
   setActiveArtifact,
   setFrontOwner,
+  setFullscreen,
   useArtifacts,
 } from "./artifacts/store";
+import { TerminalRunningDot } from "./artifacts/TerminalRunningDot";
 import { useCloseArtifacts } from "./artifacts/useCloseArtifacts";
 import { KIND_ICON } from "./artifacts/kinds";
 
 // The artifact bodies (T-064) load only once an artifact opens: the Jobs drawer and the side panel's host.
 const ArtifactPanel = lazy(() => import("./artifacts/ArtifactPanel"));
 const ArtifactHost = lazy(() => import("./artifacts/ArtifactPanel").then((m) => ({ default: m.ArtifactHost })));
+const ArtifactActions = lazy(() => import("./artifacts/ArtifactPanel").then((m) => ({ default: m.ArtifactActions })));
 import { ApprovalHost } from "./approvals/ApprovalHost";
 import { useWorktrees, worktreeFor } from "./chats/worktrees";
 import { ChatSearchHost } from "./components/ChatSearch";
@@ -101,8 +109,11 @@ function rosterToOption(r: RosterPreset): RosterPresetOption {
   };
 }
 
-// App shell from DESIGN.md "Layout": sidebar (240px, resizable 200 to 420, T-022) | main | one docked
-// right-hand panel: Activity or the side panel (T-077). Below 1200px window width a panel slides over the chat.
+// App shell from DESIGN.md "Layout": sidebar (240px, resizable 200 to 420, T-022) | main | on the chat
+// screen the side panel and its rail (T-151). Below 1200px window width the panel slides over the chat.
+/** Puts the keyboard in a terminal of the side panel; its code is a chunk of its own. */
+const focusTerminal = (id: string) => void import("./terminal/sessions").then((s) => s.focusTerminal(id));
+
 export default function App() {
   const { closeTabs, dialog: closeDialog } = useCloseArtifacts();
   // `?mock=<state>` (plain-browser dev mock only) opens the screen of a "Waiting for you" state.
@@ -125,6 +136,15 @@ export default function App() {
     setSeed({ ...s, n: ++seedCount.current });
     setView("chat");
   }, []);
+  // T-161: a finished job's CI failure goes to a new chat in the job's folder.
+  useEffect(() => {
+    const onStart = (ev: Event) => {
+      const { text, folder } = (ev as CustomEvent<StartChatRequest>).detail;
+      startFromArtifact({ text, mode: null, folder });
+    };
+    window.addEventListener(START_CHAT_EVENT, onStart);
+    return () => window.removeEventListener(START_CHAT_EVENT, onStart);
+  }, [startFromArtifact]);
   // T-039: the new-chat picker's Local · API model, reported by ChatView.
   const [pickedLocal, setPickedLocal] = useState<LocalModel | null>(null);
   // T-046: live chat context card state reported by ChatView.
@@ -226,6 +246,14 @@ export default function App() {
     () => blockedChatIds(jobs, approvals.pending, needsYou.items),
     [jobs, approvals.pending, needsYou.items],
   );
+
+  // Jobs that ended while the owner was in another window, for Home (T-165); the Jobs tab shows them too.
+  const { awayJobs, clearAwayJobs } = useAwayJobs(jobs);
+  useEffect(() => {
+    if (view !== "jobs") return;
+    clearAwayJobs();
+    return clearAwayJobs;
+  }, [view, clearAwayJobs]);
 
   // Jumps to the chat, job or task a "Needs you" row or a clicked toast is about.
   function openTarget(target: NotifyTarget) {
@@ -381,16 +409,18 @@ export default function App() {
     };
   }, [view]);
 
-  // The right-hand panels (T-077): Activity and the side panel, each with its own switch. The side
-  // panel belongs to each chat: its open state and its front tab are kept per chat in memory.
+  // The side panel (T-151): one or two stacked tools, picked on the rail or from each half's header.
+  // It stays as it is when the chat changes; only the tab in front belongs to each chat.
   const panelKey = chat ? chatKey(chat) : NEW_CHAT_KEY;
-  const panel = usePanel(panelKey);
-  const [front, setFront] = useFrontTab(panelKey);
+  const panel = usePanel();
+  const panelRef = useRef<HTMLDivElement>(null);
+  const [fronts, setFront] = useFrontTabs(panelKey);
+  const [hiddenSections, toggleSection] = useHiddenSections();
   // Every artifact belongs to the chat it was opened in (T-125): code, changes, files, history,
-  // terminals, browsers, task output and agent logs show as tabs of that chat's side panel only,
-  // even when two chats share a folder. A chat's agent opens its browser in its own chat, whichever
-  // chat is in front. Other chats' browsers stay mounted, hidden, so their pages keep running and
-  // their agents can use them. Artifacts live in their own store; in Jobs they open as a drawer.
+  // terminals, browsers, task output and agent logs show in that chat's side panel only, even when
+  // two chats share a folder. A chat's agent opens its browser in its own chat, whichever chat is in
+  // front. Other chats' browsers stay mounted, hidden, so their pages keep running and their agents
+  // can use them. Artifacts live in their own store; in Jobs they open as a drawer.
   const artifacts = useArtifacts();
   useBrowserOpenRequests();
   const chatFolder = chat?.folder ?? null;
@@ -407,72 +437,202 @@ export default function App() {
       : artifacts.open
           .filter((a) => a.spec.kind === "browser" && !(view === "jobs" && a.owner === JOBS_OWNER))
           .map((a) => a.id);
-  const artifactTabs: ChromeTab[] = mine.map((a) => ({
-    id: a.id,
-    label: a.title,
-    icon: a.spec.kind === "task" && a.spec.agent ? "robot" : KIND_ICON[a.spec.kind],
-    title:
-      a.spec.kind === "task" || a.spec.kind === "agentlog" || a.spec.kind === "subagent"
-        ? a.spec.title
-        : "path" in a.spec && a.spec.path
-          ? a.spec.path
-          : a.spec.root || undefined,
-  }));
-  const frontArtifact = artifactTabs.some((t) => t.id === front) ? front : null;
+
+  const panelShown = view === "chat" && panel.mode !== null;
   const [drawerWidth, setDrawerWidth] = useState(560);
-  const openLauncher = (kind: LauncherKind) => {
-    if (kind === "browser") openBrowserTab();
-    else if (chatFolder) openArtifact({ kind, root: chatFolder });
+
+  // Opens one of a tool's items. A shell or a page starts only when the owner asks for one.
+  const openIn = (t: PanelTool) => {
+    if (t === "browser") openBrowserTab();
+    else if (t === "terminal" && chatFolder) focusTerminal(openTerminalTab(chatFolder));
   };
-  // Something asked for an artifact (the Artifacts menu, an edit card, a diff comment, an agent's
-  // browser call): show it. One for a chat that isn't in front waits until that chat is opened.
+
+  /** Builds the tabs, active artifact, handlers and header actions for one half of the side panel. */
+  const buildHalf = (t: PanelTool) => {
+    const ofTool = mine.filter((a) => toolOf(a.spec.kind) === t);
+    const fixed = chatFolder
+      ? (FIXED_TABS[t] ?? []).map((ft) => {
+          const spec = fixedSpec(ft.kind, chatFolder);
+          return { ...ft, spec, id: ofTool.find((a) => a.key === artifactId(spec))?.id ?? `open:${ft.kind}` };
+        })
+      : [];
+    const others = ofTool.filter((a) => !fixed.some((ft) => ft.id === a.id));
+    const wantedFront = fronts[t];
+    // Overview is itself unless one of its logs was picked; a tool without a choice shows its first tab.
+    const active = ofTool.some((a) => a.id === wantedFront)
+      ? wantedFront!
+      : t === "overview"
+        ? null
+        : ([...fixed, ...others].find((x) => ofTool.some((a) => a.id === x.id))?.id ?? null);
+    const tabs: TabItem[] = [
+      ...(t === "overview" ? [{ id: "overview", label: "Overview", icon: "list" as const, closable: false }] : []),
+      ...fixed.map((ft) => ({ id: ft.id, label: ft.label, icon: KIND_ICON[ft.kind], closable: false })),
+      ...others.map((a) => ({
+        id: a.id,
+        label: a.title,
+        icon: a.spec.kind === "task" && a.spec.agent ? ("robot" as const) : KIND_ICON[a.spec.kind],
+        marker: a.spec.kind === "terminal" && panelShown ? <TerminalRunningDot id={a.id} /> : undefined,
+        title:
+          a.spec.kind === "task" || a.spec.kind === "agentlog" || a.spec.kind === "subagent"
+            ? a.spec.title
+            : "path" in a.spec && a.spec.path
+              ? a.spec.path
+              : a.spec.root || undefined,
+      })),
+    ];
+    const onActivate = (id: string) => {
+      const missing = fixed.find((ft) => ft.id === id && id.startsWith("open:"));
+      if (missing) openArtifact(missing.spec);
+      else if (id === "new") openIn(t);
+      else {
+        setFront(t, id === "overview" ? undefined : id);
+        if (id !== "overview") setActiveArtifact(id);
+        // Arrow keys on the tabs keep the keyboard there.
+        if (t === "terminal" && !document.activeElement?.matches("[role=tab]:focus-visible")) focusTerminal(id);
+      }
+    };
+    const actions = active ? (
+      <Suspense fallback={null}>
+        <ArtifactActions activeId={active} />
+      </Suspense>
+    ) : t === "overview" && chat ? (
+      <OverviewMenu hidden={hiddenSections} onToggle={toggleSection} />
+    ) : undefined;
+    const half: SidePanelHalf = {
+      tool: t,
+      tabs,
+      active,
+      onActivate,
+      onClose: (id) => closeTabs([id]),
+      onNew: t === "browser" || (t === "terminal" && chatFolder) ? () => openIn(t) : undefined,
+      actions,
+    };
+    return {
+      half,
+      wantedFront,
+      tabIds: tabs.map((tab) => tab.id).join("\n"),
+      firstFixed: panelShown && chatFolder && !active ? (FIXED_TABS[t]?.[0]?.kind ?? null) : null,
+    };
+  };
+
+  const { tool, below } = panel;
+  const topBuilt = buildHalf(tool);
+  const belowBuilt = below ? buildHalf(below) : null;
+
+  // Closing the tab in front shows the one to its left: a commit opened from History goes back there.
+  const tabOrder = useRef<Partial<Record<PanelTool, string[]>>>({});
+  const topTabIds = topBuilt.tabIds;
+  const topWantedFront = topBuilt.wantedFront;
+  const belowTabIds = belowBuilt?.tabIds ?? "";
+  const belowWantedFront = belowBuilt?.wantedFront;
+  useEffect(() => {
+    const sync = (t: PanelTool, idsJoined: string, wanted: string | undefined) => {
+      const ids = idsJoined ? idsJoined.split("\n") : [];
+      const prev = tabOrder.current[t] ?? [];
+      if (wanted && !ids.includes(wanted)) {
+        const left = prev[prev.indexOf(wanted) - 1];
+        setFront(t, left === "overview" ? undefined : left);
+      }
+      tabOrder.current[t] = ids;
+    };
+    sync(tool, topTabIds, topWantedFront);
+    if (below) sync(below, belowTabIds, belowWantedFront);
+  }, [tool, topTabIds, topWantedFront, below, belowTabIds, belowWantedFront, setFront]);
+
+  /** Prepares a tool before showing it: focuses Overview/unseen items and opens a first shell or page. */
+  const prepareTool = (t: PanelTool) => {
+    if (t === "overview") setFront("overview", undefined);
+    // The page the rail's dot is about, rather than the one the owner looked at last.
+    const news = mine.find((a) => a.unseen && toolOf(a.spec.kind) === t);
+    if (news) setFront(t, news.id);
+    const items = mine.filter((a) => toolOf(a.spec.kind) === t);
+    if ((t === "browser" || t === "terminal") && !items.length) openIn(t);
+    else if (t === "terminal") focusTerminal(items.some((a) => a.id === fronts[t]) ? fronts[t]! : items[0].id);
+  };
+
+  const switchTop = (t: PanelTool) => {
+    prepareTool(t);
+    panel.setTop(t);
+  };
+  const switchBelow = (t: PanelTool) => {
+    prepareTool(t);
+    panel.setBelow(t);
+  };
+
+  const { drag, startDrag, consumeDragClick } = useRailDrag({
+    panelRef,
+    panelShown,
+    onOpenPanel: () => {
+      if (!panelShown) panel.toggle();
+    },
+    onDrop: (t, zone) => {
+      if (zone === "below") switchBelow(t);
+      else switchTop(t);
+    },
+  });
+
+  // The rail: pressing a shown tool removes it; pressing another replaces the top half.
+  const pressTool = (t: PanelTool) => {
+    if (consumeDragClick()) return;
+    const removing = panelShown && (t === tool || t === below);
+    if (!removing) prepareTool(t);
+    panel.pressTool(t);
+  };
+
+  // Changes and Files show the chat's folder as soon as they are on screen, in whichever half.
+  const topFirstFixed = topBuilt.firstFixed;
+  const belowFirstFixed = belowBuilt?.firstFixed ?? null;
+  useEffect(() => {
+    if (topFirstFixed && chatFolder) openArtifact(fixedSpec(topFirstFixed, chatFolder));
+    if (belowFirstFixed && chatFolder) openArtifact(fixedSpec(belowFirstFixed, chatFolder));
+  }, [topFirstFixed, belowFirstFixed, chatFolder]);
+  // The owner asked for an artifact (a file in a reply, Review, an agent's row): show it in its tool.
   const lastFocus = useRef(artifacts.focus);
-  const waitingToShow = useRef<Record<string, string>>({});
   useEffect(() => {
     if (artifacts.focus === lastFocus.current) return;
     lastFocus.current = artifacts.focus;
     const wanted = artifacts.open.find((a) => a.id === artifacts.activeId);
-    if (!wanted || wanted.owner === JOBS_OWNER) return;
-    if (view !== "chat" || wanted.owner !== panelKey) {
-      waitingToShow.current[wanted.owner] = wanted.id;
-      return;
-    }
-    setFront(wanted.id);
-    panel.showSide();
+    if (!wanted || view !== "chat" || wanted.owner !== panelKey) return;
+    const t = toolOf(wanted.spec.kind);
+    setFront(t, wanted.id);
+    panel.show(t);
   }, [artifacts.focus, artifacts.open, artifacts.activeId, view, panelKey, panel, setFront]);
+  // What the agent opened by itself stops being news once it is on screen.
+  const topActiveId = topBuilt.half.active;
+  const belowActiveId = belowBuilt?.half.active ?? null;
   useEffect(() => {
-    if (view !== "chat") return;
-    const id = waitingToShow.current[panelKey];
-    if (!id) return;
-    delete waitingToShow.current[panelKey];
-    if (!artifacts.open.some((a) => a.id === id && a.owner === panelKey)) return;
-    setFront(id);
-    panel.showSide();
-  }, [view, panelKey, artifacts.open, panel, setFront]);
-  // Ctrl+Shift+B opens the browser and Ctrl+` a terminal in the side panel.
-  const openLauncherRef = useRef(openLauncher);
-  openLauncherRef.current = openLauncher;
+    if (panelShown && topActiveId) markSeen(topActiveId);
+    if (panelShown && belowActiveId) markSeen(belowActiveId);
+  }, [panelShown, topActiveId, belowActiveId, artifacts.open]);
+  // Filling the window ends with the panel or the chat screen.
+  const panelFull = panelShown && artifacts.fullscreen;
+  useEffect(() => {
+    if (view === "chat" && !panelShown) setFullscreen(false);
+  }, [view, panelShown]);
+  // Ctrl+Shift+A, D, F and B, Ctrl+` and Ctrl+\ (panelTools.ts).
+  const pressRef = useRef({ pressTool, toggle: panel.toggle });
+  pressRef.current = { pressTool, toggle: panel.toggle };
   useEffect(() => {
     if (view !== "chat") return;
     const onKey = (e: KeyboardEvent) => {
-      if (!e.ctrlKey || e.altKey || e.metaKey) return;
-      if (e.shiftKey && e.code === "KeyB") {
-        e.preventDefault();
-        openLauncherRef.current("browser");
-      } else if (!e.shiftKey && e.code === "Backquote") {
-        e.preventDefault();
-        openLauncherRef.current("terminal");
-      }
+      const t = toolForKey(e);
+      if (!t || e.repeat) return;
+      e.preventDefault();
+      if (t === "toggle") pressRef.current.toggle();
+      else pressRef.current.pressTool(t);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [view]);
-  const dockedPanel = panel.side === "docked" ? "side" : panel.activity === "docked" ? "activity" : null;
   const cols =
-    view === "chat" && dockedPanel
-      ? "grid-cols-[var(--sidebar-w)_minmax(0,1fr)_var(--panel-w)]"
-      : "grid-cols-[var(--sidebar-w)_minmax(0,1fr)]"; // The model the "This computer" card is about (T-039, T-046): ChatView reports the active
-  // or pending-switch Local · API model for both open chats and new chats.
+    view === "chat"
+      ? "grid-cols-[var(--sidebar-w)_minmax(0,1fr)_var(--panel-w)_auto]"
+      : "grid-cols-[var(--sidebar-w)_minmax(0,1fr)]";
+  // The chat keeps at least 380px beside a docked panel, whatever width the owner dragged it to.
+  const panelColumn =
+    panel.mode === "docked"
+      ? `max(280px, min(${panel.width}px, calc(100vw - ${sidebarWidth + RAIL_WIDTH + 380}px)))`
+      : "0px";
   const thisPcModel = pickedLocal && ON_THIS_PC.includes(pickedLocal.source) ? pickedLocal : null;
   return (
     <>
@@ -483,7 +643,7 @@ export default function App() {
         style={
           {
             "--sidebar-w": `${sidebarWidth}px`,
-            "--panel-w": `${dockedPanel === "side" ? panel.sideWidth : panel.activityWidth}px`,
+            "--panel-w": panelColumn,
           } as CSSProperties
         }
       >
@@ -543,7 +703,7 @@ export default function App() {
         {parkedBrowsers.length > 0 && (
           <div hidden>
             <Suspense fallback={null}>
-              <ArtifactHost ids={parkedBrowsers} activeId={null} visible={false} onClose={() => {}} />
+              <ArtifactHost ids={parkedBrowsers} activeId={null} visible={false} />
             </Suspense>
           </div>
         )}
@@ -577,71 +737,54 @@ export default function App() {
               onTasksChange={setChatTasks}
               onLeadChange={setChatLead}
               newTeam={newTeam ?? teams?.[0]?.id ?? null}
-              headerExtra={
-                panel.side === "docked" ? <ActivitySwitch on={panel.activityOn} onClick={panel.toggleActivity} /> : null
-              }
-              reserveRight={panel.side !== "docked" && panel.activity !== "docked"}
               settingsVersion={settingsVersion}
               onChangeApprovalTimeout={() => {
                 setSettingsFocus("approvalTimeout");
                 setSettingsSection("workers");
               }}
+              home={{ needsYou, blockedChatIds: blockedChats, awayJobs, onOpenTarget: openTarget, onOpenView: setView }}
               onJobStarted={(startedJob) => {
                 setJobFocus({ id: startedJob.id, seq: ++jobFocusSeq.current, job: startedJob, focus: false });
               }}
             />
-            {/* The two switches sit at the window's top right. With the side panel open, its own switch is
-                at the end of its tab strip and Activity's stays in the chat header. */}
-            {panel.side !== "docked" && (
-              <div className="absolute top-0 right-3 z-30 flex h-14 items-center gap-1">
-                <ActivitySwitch on={panel.activityOn} onClick={panel.toggleActivity} />
-                <SideSwitch on={panel.sideOn} onClick={panel.toggleSide} />
-              </div>
-            )}
             {/* Stays mounted (hidden) while closed, so pages in its tabs keep running. */}
             <SidePanel
-              closed={panel.side === null}
-              mode={panel.side ?? "docked"}
-              width={panel.sideWidth}
-              onWidth={panel.setSideWidth}
-              tabs={artifactTabs}
-              active={frontArtifact}
-              onActivate={(id) => {
-                setFront(id);
-                setActiveArtifact(id);
-              }}
-              onClose={(id) => closeTabs([id])}
-              onOpen={openLauncher}
-              canOpenFolder={!!chatFolder}
-              onHide={panel.hideSide}
-            >
-              {hostIds.length > 0 && (
-                <Suspense fallback={null}>
-                  <ArtifactHost
-                    ids={hostIds}
-                    activeId={frontArtifact}
-                    visible={frontArtifact !== null && panel.side !== null}
-                    onClose={() => frontArtifact && closeTabs([frontArtifact])}
+              mode={panel.mode}
+              top={topBuilt.half}
+              below={belowBuilt?.half ?? null}
+              split={panel.split}
+              onSplit={panel.setSplit}
+              onSwitchTop={switchTop}
+              onSwitchBelow={switchBelow}
+              onSwap={panel.swap}
+              onCloseBelow={panel.closeBelow}
+              width={panel.width}
+              onWidth={panel.setWidth}
+              onHide={panel.hide}
+              full={panelFull}
+              onFull={setFullscreen}
+              folder={chatFolder}
+              drag={drag}
+              panelRef={panelRef}
+              status={
+                chat && tool !== "overview" && below !== "overview" ? (
+                  <PanelStatus
+                    chat={chat}
+                    context={chatContext}
+                    tasks={chatTasks}
+                    onOpenOverview={() => switchTop("overview")}
                   />
-                </Suspense>
-              )}
-            </SidePanel>
-            {panel.activity && (
-              <ContextPanel
-                title="Activity"
-                mode={panel.activity}
-                width={panel.activityWidth}
-                onWidth={panel.setActivityWidth}
-                floatRight={panel.side === "docked" ? panel.sideWidth : 0}
-                onHide={panel.hideActivity}
-              >
-                {/* Disclosure rows sit close together (T-053); Home's sections keep the panel's gap. */}
-                <div className="flex flex-col gap-2 empty:hidden">
-                  {thisPcModel && <ThisComputerCard local={thisPcModel} />}
-                  {chat && chatContext && <ChatContextCard {...chatContext} />}
+                ) : undefined
+              }
+              overview={
+                <>
                   {chat && (
-                    <ChatPanelRows
+                    <ChatOverview
                       chat={chat}
+                      hidden={hiddenSections}
+                      context={chatContext && <ChatContextCard {...chatContext} />}
+                      thisComputer={thisPcModel && <ThisComputerCard local={thisPcModel} named />}
+                      spend={chatContext?.spend ?? null}
                       tasks={chatTasks}
                       teams={{
                         teams: teams ?? [],
@@ -654,25 +797,65 @@ export default function App() {
                       onOpenAgent={openAgentLog}
                     />
                   )}
-                </div>
-                {!chat && (
-                  <HomeSidePanel
-                    jobs={jobs}
-                    team={{
-                      teams: teams ?? [],
-                      defaultId: teams?.[0]?.id ?? null,
-                      picked: newTeam ?? teams?.[0]?.id ?? NO_TEAM,
-                      chatsOn: teamInChats,
-                      lead: chatLead,
-                      onPick: setNewTeam,
-                      onTurnOn: turnOnTeam,
-                      onEdit: () => setView("roster"),
-                    }}
-                    onOpenJob={openJob}
+                  {!chat && thisPcModel && (
+                    <PanelBox title="This computer" storageKey="hub.home.folded.computer">
+                      <ThisComputerCard local={thisPcModel} compact />
+                    </PanelBox>
+                  )}
+                  {!chat && (
+                    <HomeSidePanel
+                      team={{
+                        teams: teams ?? [],
+                        defaultId: teams?.[0]?.id ?? null,
+                        picked: newTeam ?? teams?.[0]?.id ?? NO_TEAM,
+                        chatsOn: teamInChats,
+                        lead: chatLead,
+                        onPick: setNewTeam,
+                        onTurnOn: turnOnTeam,
+                        onEdit: () => setView("roster"),
+                      }}
+                    />
+                  )}
+                </>
+              }
+            >
+              {hostIds.length > 0 && (
+                <Suspense fallback={null}>
+                  <ArtifactHost
+                    ids={hostIds}
+                    activeId={topActiveId}
+                    belowActiveId={belowActiveId}
+                    visible={panel.mode !== null && (topActiveId !== null || belowActiveId !== null)}
+                    grid
                   />
-                )}
-              </ContextPanel>
-            )}{" "}
+                </Suspense>
+              )}
+            </SidePanel>
+            <PanelRail
+              chat={chat}
+              contextPct={
+                chat && chatContext && chatContext.info.windowTokens > 0
+                  ? Math.min(100, (chatContext.info.usedTokens / chatContext.info.windowTokens) * 100)
+                  : null
+              }
+              agentPage={mine.some((a) => a.unseen && a.spec.kind === "browser")}
+              shown={panel.mode ? (below ? [tool, below] : [tool]) : []}
+              onTool={pressTool}
+              onDragTool={startDrag}
+              onToggle={panel.toggle}
+            />
+            {drag &&
+              createPortal(
+                <div
+                  aria-hidden="true"
+                  style={{ left: drag.x + 10, top: drag.y + 10 }}
+                  className="pointer-events-none fixed z-50 flex items-center gap-2 rounded-md border border-line-strong bg-surface-overlay px-3 py-1.5 text-xs font-medium text-text shadow-overlay"
+                >
+                  <Icon name={toolInfo(drag.tool).icon} size={14} />
+                  <span>{toolInfo(drag.tool).label}</span>
+                </div>,
+                document.body,
+              )}
           </>
         ) : view === "jobs" ? null : view === "needsyou" ? (
           <NeedsYouView
@@ -715,7 +898,7 @@ export default function App() {
         )}
         {/* "Ask every time" requests (T-065): a modal for the chat in view, else a docked card. */}
         <ApprovalHost
-          chatInView={view === "chat" && chat?.tool === "claudeCode" && settingsSection === null ? chat.id : null}
+          chatInView={view === "chat" && settingsSection === null ? (chat?.id ?? null) : null}
           newChatShowing={view === "chat" && !chat && settingsSection === null}
           jobs={jobs}
         />

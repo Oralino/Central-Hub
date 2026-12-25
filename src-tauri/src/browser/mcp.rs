@@ -1,8 +1,8 @@
 //! The browser's MCP server (T-067): one localhost Streamable-HTTP server for the whole app
 //! run, started at launch, protected by a random bearer token. Claude Code (and the local
 //! models that run through it) reach it with `--mcp-config <file>` on each chat command;
-//! `claude_args` gives those flags. The config file holds the token, so it sits in the app's
-//! data folder and is rewritten on every launch. Reuses the HTTP and JSON-RPC helpers of the
+//! `claude_args` gives those flags. The config file holds the token and this run's port,
+//! so it sits in the run's own folder (`run_dir`), which a second Central never writes to. Reuses the HTTP and JSON-RPC helpers of the
 //! job orchestrator's MCP server.
 
 use std::net::{TcpListener, TcpStream};
@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use tauri::{AppHandle, Manager};
 
 use crate::orchestrator::hub_mcp::{
-    ReadError, generate_hex_token, json_rpc_error, read_http_request, write_http_response,
+    generate_hex_token, json_rpc_error, read_http_request, refuse, write_http_response,
 };
 
 /// The MCP server's name; Claude Code prefixes its tools with `mcp__hub-browser__`.
@@ -55,7 +55,7 @@ pub fn claude_args() -> Vec<String> {
     }
 }
 
-/// Starts the server and writes its config into `dir`. Errors leave chats without the browser.
+/// Starts the server and writes its config into `dir`, this run's own folder. Errors leave chats without the browser.
 pub fn start(app: AppHandle, dir: &Path) -> Result<(), String> {
     let token = generate_hex_token()?;
     let listener = TcpListener::bind("127.0.0.1:0").map_err(|e| format!("bind: {e}"))?;
@@ -97,18 +97,7 @@ fn handle(mut stream: TcpStream, app: &AppHandle, token: &str) {
         crate::orchestrator::hub_mcp::is_authorized(h, token)
     }) {
         Ok(r) => r,
-        Err(ReadError::Empty) => return,
-        Err(e) => {
-            let (code, reason) = match e {
-                ReadError::Unauthorized => (401, "Unauthorized"),
-                ReadError::PayloadTooLarge => (413, "Payload Too Large"),
-                ReadError::NotFound => (404, "Not Found"),
-                ReadError::MethodNotAllowed => (405, "Method Not Allowed"),
-                _ => (400, "Bad Request"),
-            };
-            let _ = write_http_response(&mut stream, code, reason, "text/plain", reason.as_bytes());
-            return;
-        }
+        Err(why) => return refuse(&mut stream, why),
     };
     if req.path != "/mcp" || !req.method.eq_ignore_ascii_case("POST") {
         let _ = write_http_response(&mut stream, 404, "Not Found", "text/plain", b"not found");

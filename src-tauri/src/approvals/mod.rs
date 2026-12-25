@@ -6,6 +6,7 @@
 //! it is stopped, ends or the app quits, so nothing waits forever and no entry is left over.
 //! "Allow for this chat/job" saves the exact rule (tool + exact command or path) in memory.
 
+mod acp;
 pub mod server;
 pub(crate) mod session;
 
@@ -86,6 +87,10 @@ pub enum RequestKind {
 pub struct ApprovalRequest {
     pub id: String,
     pub source: ApprovalSource,
+    /// The tool that asks, as the cards name it: "Claude Code" or "Antigravity" (T-140).
+    pub agent: String,
+    /// Who asks when it isn't the chat's own agent: a subagent of some chat (T-140).
+    pub asker: Option<String>,
     /// The run's work folder (chat folder or worker worktree).
     pub cwd: String,
     pub tool_name: String,
@@ -253,6 +258,8 @@ struct State {
 
 struct Session {
     source: ApprovalSource,
+    agent: String,
+    asker: Option<String>,
     cwd: PathBuf,
     token: String,
     /// Set by "Approve, accept edits" on a plan: later file edits pass without asking.
@@ -323,6 +330,8 @@ impl Broker {
             id.clone(),
             Session {
                 source,
+                agent: "Claude Code".into(),
+                asker: None,
                 cwd,
                 token: token.clone(),
                 accept_edits: false,
@@ -331,6 +340,14 @@ impl Broker {
             },
         );
         Ok(OpenedSession { id, token, waiting })
+    }
+
+    /// Names who asks in this run, for the cards (T-140). A run is Claude Code's own until told.
+    pub(crate) fn set_asker(&self, session: &str, agent: &str, asker: Option<String>) {
+        if let Some(s) = self.lock().sessions.get_mut(session) {
+            s.agent = agent.into();
+            s.asker = asker;
+        }
     }
 
     /// Marks a run as questions-only (see `Session::questions_only`).
@@ -401,8 +418,10 @@ impl Broker {
             let Some(s) = st.sessions.get(session) else {
                 return Waiter::ready(Decision::cancelled());
             };
-            let (source, cwd, waiting, accept_edits) = (
+            let (source, agent, asker, cwd, waiting, accept_edits) = (
                 s.source.clone(),
+                s.agent.clone(),
+                s.asker.clone(),
                 s.cwd.clone(),
                 Arc::clone(&s.waiting),
                 s.accept_edits,
@@ -448,6 +467,8 @@ impl Broker {
             let request = ApprovalRequest {
                 id: format!("ap-{}", st.next),
                 source,
+                agent,
+                asker,
                 cwd: cwd.to_string_lossy().into_owned(),
                 tool_name: tool_name.to_string(),
                 input,
@@ -887,6 +908,8 @@ fn rule_for(tool: &str, input: &Value, cwd: &Path) -> (RequestKind, String, Resu
     if let Some(cmd) = input.get("command").and_then(Value::as_str) {
         let rule = if cmd.trim().is_empty() {
             Err("An empty command can't be saved.".into())
+        } else if input["cwd"].as_str().is_some_and(|d| !same_dir(cwd, d)) {
+            Err("This command runs in another folder, so it can only be allowed once.".into())
         } else if once_only_command(cmd) {
             Err(
                 "Commands with pipes, redirects, chaining or delete verbs can only be allowed once."
@@ -920,6 +943,16 @@ fn rule_for(tool: &str, input: &Value, cwd: &Path) -> (RequestKind, String, Resu
         crate::providers::tool_detail_line(input),
         Err("Only an exact command or file path can be saved; allow this once.".into()),
     )
+}
+
+/// True when `dir`, as an agent wrote it, is the work folder itself. Compared as text.
+fn same_dir(cwd: &Path, dir: &str) -> bool {
+    let norm = |s: &str| {
+        s.replace('/', "\\")
+            .trim_end_matches('\\')
+            .to_ascii_lowercase()
+    };
+    dir == "." || norm(&cwd.to_string_lossy()) == norm(dir)
 }
 
 /// Commands that can never be saved as a rule: anything that pipes, redirects, chains or
@@ -1087,7 +1120,26 @@ impl Approvals {
         Ok(ApprovalSession::new(
             self.inner.broker.clone(),
             opened.id,
-            path,
+            Some(path),
+            opened.waiting,
+        ))
+    }
+
+    /// Opens approvals for one Antigravity run in `cwd` (T-140): its requests come over its own
+    /// output (`acp`), so it needs neither the server nor a config file. `asker` names a subagent.
+    pub fn open_acp(
+        &self,
+        source: ApprovalSource,
+        cwd: &Path,
+        asker: Option<String>,
+    ) -> Result<ApprovalSession, String> {
+        let broker = &self.inner.broker;
+        let opened = broker.open_session(source, cwd.to_path_buf())?;
+        broker.set_asker(&opened.id, "Antigravity", asker);
+        Ok(ApprovalSession::new(
+            broker.clone(),
+            opened.id,
+            None,
             opened.waiting,
         ))
     }

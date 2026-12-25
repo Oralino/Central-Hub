@@ -12,7 +12,7 @@ export type FoldStep =
   | { kind: "thought"; text: string; seconds: number | null; live: boolean }
   | { kind: "update"; text: string }
   /** A tool step (T-116): `running` while it is the newest thing in the running reply. */
-  | { kind: "step"; tool: string; detail: string; running: boolean };
+  | { kind: "step"; tool: string; detail: string; running: boolean; denied?: boolean };
 
 export interface Worked {
   seconds: number;
@@ -49,7 +49,7 @@ export type Block =
 type Piece =
   | { kind: "thought"; text: string; seconds: number | null; live: boolean }
   | { kind: "text"; text: string; modelLabel?: string; live: boolean }
-  | { kind: "tool"; tool: string; detail: string };
+  | { kind: "tool"; tool: string; detail: string; denied?: boolean };
 
 interface Turn {
   pieces: Piece[];
@@ -90,7 +90,7 @@ export function groupReplies(messages: readonly Message[], items: readonly LiveI
     } else if (m.role === "assistant") {
       cur().pieces.push({ kind: "text", text: m.text, modelLabel: m.modelLabel, live: false });
     } else if (m.role === "tool") {
-      cur().pieces.push({ kind: "tool", tool: m.text, detail: m.detail ?? "" });
+      cur().pieces.push({ kind: "tool", tool: m.text, detail: m.detail ?? "", ...(m.denied && { denied: true }) });
     }
   }
 
@@ -119,7 +119,7 @@ export function groupReplies(messages: readonly Message[], items: readonly LiveI
         break;
       }
       case "tool":
-        cur().pieces.push({ kind: "tool", tool: it.tool, detail: it.detail });
+        cur().pieces.push({ kind: "tool", tool: it.tool, detail: it.detail, ...(it.denied && { denied: true }) });
         break;
       case "worked":
         cur().worked = { seconds: it.seconds, summary: it.summary, peakMb: it.peakMb };
@@ -158,7 +158,13 @@ function replyBlock(key: string, t: Turn, running: boolean): Block {
   pieces.forEach((p, i) => {
     if (p.kind === "thought") steps.push({ kind: "thought", text: p.text, seconds: p.seconds, live: p.live });
     else if (p.kind === "tool")
-      steps.push({ kind: "step", tool: p.tool, detail: p.detail, running: running && i === pieces.length - 1 });
+      steps.push({
+        kind: "step",
+        tool: p.tool,
+        detail: p.detail,
+        running: running && i === pieces.length - 1,
+        ...(p.denied && { denied: true }),
+      });
     else if (p.kind === "text") {
       if (i === answerAt || hasRichContent(p.text)) parts.push(p);
       else steps.push({ kind: "update", text: p.text });

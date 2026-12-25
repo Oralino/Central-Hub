@@ -7,8 +7,9 @@ use super::ledger::{UsageLedger, period_start_ms};
 use super::limits::check_limits;
 use super::model::{
     BillingKind, JobUsageTotals, LimitConfig, LimitStatus, ProviderQuota, QuotaPool, QuotaStatus,
-    TokenTotals, UsageBucket, UsageEntry, UsagePeriod,
+    TokenTotals, UsageEntry, UsageGroup, UsageGroupBy, UsagePeriod, UsagePoint, UsageSeries,
 };
+use super::names::ChatNames;
 use super::quota::{
     agy_reset_passed, agy_stale, parse_agy_usage, read_agy_quota, read_provider_quotas,
 };
@@ -571,28 +572,458 @@ fn series_sums_tokens_per_bucket_oldest_first() {
     record_tokens(&ledger, base + quarter - 1, 20, 2); // same bucket as the one above
     record_tokens(&ledger, base - 1, 999, 999); // before `since`, left out
 
-    let series = ledger.series(base, quarter).unwrap();
+    let series = ledger
+        .series(base, quarter, UsageGroupBy::Provider)
+        .unwrap();
     assert_eq!(
         series,
-        vec![
-            UsageBucket {
-                start_ms: base,
-                input_tokens: 30,
-                output_tokens: 3,
+        UsageSeries {
+            groups: vec![UsageGroup {
+                provider: "claude_code".into(),
+                billing: BillingKind::Plan,
+                key: String::new(),
+                title: None,
+                cost_usd: None,
+            }],
+            points: vec![
+                UsagePoint {
+                    start_ms: base,
+                    group: 0,
+                    input_tokens: 30,
+                    output_tokens: 3,
+                },
+                UsagePoint {
+                    start_ms: base + 5 * quarter,
+                    group: 0,
+                    input_tokens: 30,
+                    output_tokens: 3,
+                },
+            ],
+        }
+    );
+    let empty = ledger
+        .series(base + 6 * quarter, quarter, UsageGroupBy::Provider)
+        .unwrap();
+    assert!(empty.groups.is_empty() && empty.points.is_empty());
+}
+
+#[test]
+fn series_splits_by_provider_and_billing_with_cost_only_on_api_billed() {
+    let ledger = UsageLedger::open_in_memory().unwrap();
+    let quarter = 15 * 60 * 1000;
+    let base = 1_700_000_100 * 1000 / quarter * quarter;
+    let usage = |i, o| Usage {
+        input_tokens: i,
+        output_tokens: o,
+        cache_read_tokens: 0,
+        cache_write_tokens: 0,
+    };
+
+    ledger
+        .record(&UsageEntry::from_provider_usage(
+            base + 100,
+            "claudeCode",
+            "opus",
+            BillingKind::Plan,
+            usage(100, 10),
+            Some(9.0),
+        ))
+        .unwrap();
+    ledger
+        .record(&UsageEntry::from_provider_usage(
+            base + 200,
+            "claudeCode",
+            "opus",
+            BillingKind::ApiBilled,
+            usage(200, 20),
+            Some(0.25),
+        ))
+        .unwrap();
+    ledger
+        .record(&UsageEntry::from_provider_usage(
+            base + quarter + 100,
+            "claudeCode",
+            "sonnet",
+            BillingKind::ApiBilled,
+            usage(300, 30),
+            Some(0.75),
+        ))
+        .unwrap();
+
+    let series = ledger
+        .series(base, quarter, UsageGroupBy::Provider)
+        .unwrap();
+    assert_eq!(series.groups.len(), 2);
+    let api_idx = series
+        .groups
+        .iter()
+        .position(|g| g.billing == BillingKind::ApiBilled)
+        .unwrap();
+    let plan_idx = series
+        .groups
+        .iter()
+        .position(|g| g.billing == BillingKind::Plan)
+        .unwrap();
+    assert_eq!(series.groups[api_idx].key, "");
+    assert_eq!(series.groups[api_idx].title, None);
+    assert!((series.groups[api_idx].cost_usd.unwrap() - 1.0).abs() < 1e-9);
+    assert_eq!(series.groups[plan_idx].cost_usd, None);
+    assert_eq!(series.points.len(), 3);
+    assert!(
+        series
+            .points
+            .windows(2)
+            .all(|w| w[0].start_ms <= w[1].start_ms)
+    );
+    let api_tokens: u64 = series
+        .points
+        .iter()
+        .filter(|p| p.group == api_idx)
+        .map(|p| p.input_tokens)
+        .sum();
+    assert_eq!(api_tokens, 500);
+}
+
+#[test]
+fn series_splits_by_model() {
+    let ledger = UsageLedger::open_in_memory().unwrap();
+    let quarter = 15 * 60 * 1000;
+    let base = 1_700_000_100 * 1000 / quarter * quarter;
+    let usage = |i, o| Usage {
+        input_tokens: i,
+        output_tokens: o,
+        cache_read_tokens: 0,
+        cache_write_tokens: 0,
+    };
+
+    ledger
+        .record(&UsageEntry::from_provider_usage(
+            base + 10,
+            "anthropicApi",
+            "claude-opus",
+            BillingKind::ApiBilled,
+            usage(400, 40),
+            Some(1.5),
+        ))
+        .unwrap();
+    ledger
+        .record(&UsageEntry::from_provider_usage(
+            base + 20,
+            "anthropicApi",
+            "claude-sonnet",
+            BillingKind::ApiBilled,
+            usage(150, 15),
+            Some(0.2),
+        ))
+        .unwrap();
+
+    let series = ledger.series(base, quarter, UsageGroupBy::Model).unwrap();
+    assert_eq!(series.groups.len(), 2);
+    let opus = series
+        .groups
+        .iter()
+        .find(|g| g.key == "claude-opus")
+        .unwrap();
+    let sonnet = series
+        .groups
+        .iter()
+        .find(|g| g.key == "claude-sonnet")
+        .unwrap();
+    assert!((opus.cost_usd.unwrap() - 1.5).abs() < 1e-9);
+    assert!((sonnet.cost_usd.unwrap() - 0.2).abs() < 1e-9);
+    assert_eq!(series.points.len(), 2);
+}
+
+#[test]
+fn series_splits_by_chat_with_job_and_untagged_keys() {
+    let ledger = UsageLedger::open_in_memory().unwrap();
+    let quarter = 15 * 60 * 1000;
+    let base = 1_700_000_100 * 1000 / quarter * quarter;
+    let usage = |i, o| Usage {
+        input_tokens: i,
+        output_tokens: o,
+        cache_read_tokens: 0,
+        cache_write_tokens: 0,
+    };
+
+    // job_id wins over chat_id when both are present.
+    ledger
+        .record(
+            &UsageEntry::from_provider_usage(
+                base + 10,
+                "claudeCode",
+                "opus",
+                BillingKind::Plan,
+                usage(100, 10),
+                None,
+            )
+            .with_job("j-42")
+            .with_chat("c-ignored"),
+        )
+        .unwrap();
+    ledger
+        .record(
+            &UsageEntry::from_provider_usage(
+                base + 20,
+                "claudeCode",
+                "opus",
+                BillingKind::Plan,
+                usage(200, 20),
+                None,
+            )
+            .with_chat("c-1"),
+        )
+        .unwrap();
+    ledger
+        .record(&UsageEntry::from_provider_usage(
+            base + 30,
+            "claudeCode",
+            "opus",
+            BillingKind::Plan,
+            usage(50, 5),
+            None,
+        ))
+        .unwrap();
+
+    let series = ledger.series(base, quarter, UsageGroupBy::Chat).unwrap();
+    let keys: Vec<&str> = series.groups.iter().map(|g| g.key.as_str()).collect();
+    assert_eq!(keys, vec!["", "c-1", "job:j-42"]);
+    assert!(series.groups.iter().all(|g| g.title.is_none()));
+}
+
+#[test]
+fn chat_names_rolls_subagents_into_parent_and_resolves_jobs() {
+    let mut names = ChatNames::default();
+    names.parents.insert("sub-1".into(), "chat-1".into());
+    names
+        .parents
+        .insert("sub-orphan".into(), "root-gone".into());
+    names.titles.insert("chat-1".into(), "Main chat".into());
+    names.jobs.insert("j-1".into(), "Nightly build".into());
+
+    let raw = UsageSeries {
+        groups: vec![
+            UsageGroup {
+                provider: "anthropicApi".into(),
+                billing: BillingKind::ApiBilled,
+                key: "chat-1".into(),
+                title: None,
+                cost_usd: Some(0.5),
             },
-            UsageBucket {
-                start_ms: base + 5 * quarter,
-                input_tokens: 30,
-                output_tokens: 3,
+            UsageGroup {
+                provider: "anthropicApi".into(),
+                billing: BillingKind::ApiBilled,
+                key: "sub-1".into(),
+                title: None,
+                cost_usd: Some(0.25),
+            },
+            UsageGroup {
+                provider: "claudeCode".into(),
+                billing: BillingKind::Plan,
+                key: "sub-orphan".into(),
+                title: None,
+                cost_usd: None,
+            },
+            UsageGroup {
+                provider: "claudeCode".into(),
+                billing: BillingKind::Plan,
+                key: "job:j-1".into(),
+                title: None,
+                cost_usd: None,
+            },
+            UsageGroup {
+                provider: "claudeCode".into(),
+                billing: BillingKind::Plan,
+                key: "job:j-missing".into(),
+                title: None,
+                cost_usd: None,
+            },
+        ],
+        points: vec![
+            UsagePoint {
+                start_ms: 1000,
+                group: 0,
+                input_tokens: 100,
+                output_tokens: 10,
+            },
+            UsagePoint {
+                start_ms: 1000,
+                group: 1,
+                input_tokens: 40,
+                output_tokens: 4,
+            },
+            UsagePoint {
+                start_ms: 2000,
+                group: 2,
+                input_tokens: 15,
+                output_tokens: 2,
+            },
+        ],
+    };
+
+    let out = names.apply(raw);
+    assert_eq!(out.groups.len(), 4);
+    assert_eq!(out.groups[0].key, "chat-1");
+    assert_eq!(out.groups[0].title.as_deref(), Some("Main chat"));
+    assert!((out.groups[0].cost_usd.unwrap() - 0.75).abs() < 1e-9);
+    // Orphan subagent falls back to its root key with no title.
+    assert_eq!(out.groups[1].key, "root-gone");
+    assert_eq!(out.groups[1].title, None);
+    // Job keeps its "job:<id>" key and gets its title when known.
+    assert_eq!(out.groups[2].key, "job:j-1");
+    assert_eq!(out.groups[2].title.as_deref(), Some("Nightly build"));
+    assert_eq!(out.groups[3].key, "job:j-missing");
+    assert_eq!(out.groups[3].title, None);
+
+    assert_eq!(
+        out.points,
+        vec![
+            UsagePoint {
+                start_ms: 1000,
+                group: 0,
+                input_tokens: 140,
+                output_tokens: 14,
+            },
+            UsagePoint {
+                start_ms: 2000,
+                group: 1,
+                input_tokens: 15,
+                output_tokens: 2,
             },
         ]
     );
-    assert!(
-        ledger
-            .series(base + 6 * quarter, quarter)
-            .unwrap()
-            .is_empty()
+}
+
+#[test]
+fn chat_names_merges_thread_segments_sums_points_and_keeps_oldest_first() {
+    let mut names = ChatNames::default();
+    names
+        .conversations
+        .insert("seg-a".into(), ("thr-1".into(), "Switched thread".into()));
+    names
+        .conversations
+        .insert("seg-b".into(), ("thr-1".into(), "Switched thread".into()));
+
+    let raw = UsageSeries {
+        groups: vec![
+            UsageGroup {
+                provider: "openaiApi".into(),
+                billing: BillingKind::ApiBilled,
+                key: "seg-a".into(),
+                title: None,
+                cost_usd: Some(0.3),
+            },
+            UsageGroup {
+                provider: "openaiApi".into(),
+                billing: BillingKind::ApiBilled,
+                key: "seg-b".into(),
+                title: None,
+                cost_usd: Some(0.7),
+            },
+        ],
+        points: vec![
+            UsagePoint {
+                start_ms: 1000,
+                group: 0,
+                input_tokens: 50,
+                output_tokens: 5,
+            },
+            UsagePoint {
+                start_ms: 2000,
+                group: 0,
+                input_tokens: 60,
+                output_tokens: 6,
+            },
+            UsagePoint {
+                start_ms: 2000,
+                group: 1,
+                input_tokens: 40,
+                output_tokens: 4,
+            },
+            UsagePoint {
+                start_ms: 3000,
+                group: 1,
+                input_tokens: 80,
+                output_tokens: 8,
+            },
+        ],
+    };
+
+    let out = names.apply(raw);
+    assert_eq!(out.groups.len(), 1);
+    assert_eq!(out.groups[0].key, "thr-1");
+    assert_eq!(out.groups[0].title.as_deref(), Some("Switched thread"));
+    assert!((out.groups[0].cost_usd.unwrap() - 1.0).abs() < 1e-9);
+    assert_eq!(
+        out.points,
+        vec![
+            UsagePoint {
+                start_ms: 1000,
+                group: 0,
+                input_tokens: 50,
+                output_tokens: 5,
+            },
+            UsagePoint {
+                start_ms: 2000,
+                group: 0,
+                input_tokens: 100,
+                output_tokens: 10,
+            },
+            UsagePoint {
+                start_ms: 3000,
+                group: 0,
+                input_tokens: 80,
+                output_tokens: 8,
+            },
+        ]
     );
+}
+
+#[test]
+fn chat_names_leaves_unknown_chat_untitled_and_breaks_parent_cycles() {
+    let mut names = ChatNames::default();
+    names.parents.insert("cyc-a".into(), "cyc-b".into());
+    names.parents.insert("cyc-b".into(), "cyc-a".into());
+
+    let raw = UsageSeries {
+        groups: vec![
+            UsageGroup {
+                provider: "claudeCode".into(),
+                billing: BillingKind::Plan,
+                key: "unknown-chat".into(),
+                title: None,
+                cost_usd: None,
+            },
+            UsageGroup {
+                provider: "claudeCode".into(),
+                billing: BillingKind::Plan,
+                key: "cyc-a".into(),
+                title: None,
+                cost_usd: None,
+            },
+        ],
+        points: vec![
+            UsagePoint {
+                start_ms: 1000,
+                group: 0,
+                input_tokens: 10,
+                output_tokens: 1,
+            },
+            UsagePoint {
+                start_ms: 1000,
+                group: 1,
+                input_tokens: 20,
+                output_tokens: 2,
+            },
+        ],
+    };
+
+    let out = names.apply(raw);
+    assert_eq!(out.groups.len(), 2);
+    assert_eq!(out.groups[0].key, "unknown-chat");
+    assert_eq!(out.groups[0].title, None);
+    assert_eq!(out.groups[1].key, "cyc-a");
+    assert_eq!(out.groups[1].title, None);
 }
 
 #[test]

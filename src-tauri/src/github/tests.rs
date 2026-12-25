@@ -839,3 +839,53 @@ fn the_notice_hook_uses_the_blocked_and_pr_ready_switches() {
     notifier.pr_notice(&job, &failed);
     assert_eq!(sender.0.lock().unwrap().len(), 2);
 }
+
+/// The same words as tests/review/messages.test.ts: the window shows this text before it is sent.
+#[test]
+fn the_agent_is_told_where_the_waiting_work_is() {
+    let comment = |path: &str, line, side: &str, code: &str, text: &str| DiffComment {
+        path: path.into(),
+        line,
+        side: side.into(),
+        code: code.into(),
+        text: text.into(),
+    };
+    assert_eq!(
+        diff_comments_message(
+            "hub/job-1",
+            Some("hub/job-1-task-2"),
+            &[comment("", 0, "new", "", " Return 0 for text. ")]
+        ),
+        "Return 0 for text.\n\nYour reviewed work is on branch `hub/job-1-task-2`. Start by running `git merge hub/job-1-task-2` in your worktree so your fixes sit on top of it, then apply the fixes and commit.\nTouch nothing unrelated, run the checks, and commit."
+    );
+    assert_eq!(
+        diff_comments_message(
+            "hub/job-1",
+            None,
+            &[
+                comment("a.rs", 12, "new", "let x = 1;", "Use a constant"),
+                comment("b.rs", 3, "old", "", "Why?"),
+                comment("c.rs", 1, "new", "", "  "),
+            ]
+        ),
+        "Review comments on your changes on `hub/job-1`:\n\n- a.rs:12: Use a constant\n  > let x = 1;\n- b.rs:3 (removed line): Why?\n\nAddress this on the job branch `hub/job-1`, run the checks, and push again."
+    );
+}
+
+#[test]
+fn a_github_log_is_readable() {
+    let log = "Tests\tRun npm test\t\u{feff}2026-12-24T22:01:50.6405738Z ##[group]Run npm test\n\
+Tests\tRun npm test\t2026-12-24T22:01:50.6406551Z \u{1b}[36;1mnpm test\u{1b}[0m\n\
+Tests\tRun npm test\t2026-12-24T22:01:50.6406600Z ^[[31mred^[[0m a[0] ^[[x\n\
+Tests\tRun npm test\t2026-12-24T22:01:51.1000000Z \n\
+Tests\tRun npm test\t2026-12-24T22:01:51.2000000Z ##[error]Process completed with exit code 1.\n\
+plain line, 2026-12-24T22:01:51.2000000Z kept";
+    assert_eq!(
+        readable_log(log),
+        "Run npm test\nnpm test\nred a[0] ^[[x\n\nError: Process completed with exit code 1.\nplain line, 2026-12-24T22:01:51.2000000Z kept"
+    );
+    // Shaped like a time, with a character that is cut in half at the fourth byte.
+    let odd = "aa€aaaaaTaaaaaaaaaaZ rest";
+    assert_eq!(odd.as_bytes()[10], b'T');
+    assert_eq!(readable_log(odd), odd);
+}

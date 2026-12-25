@@ -818,6 +818,16 @@ impl Subagents {
             .collect()
     }
 
+    /// Snapshot of subagent-to-parent chat links (`subagent chat id -> parent chat id`).
+    /// Called by `usage::get_usage_series` so subagent usage rolls into its parent chat (T-157).
+    pub fn chat_parents(&self) -> HashMap<String, String> {
+        self.state()
+            .chat_links
+            .iter()
+            .map(|(sub, chat)| (sub.clone(), chat.clone()))
+            .collect()
+    }
+
     /// The parent run's process tree is gone (its event stream closed) or it never started:
     /// its token stops working and every subagent it started is stopped.
     pub fn parent_ended(&self, run_id: &str) {
@@ -2364,9 +2374,11 @@ impl Subagents {
             } else {
                 if s.error.is_none() && s.stop_reason.is_none() {
                     s.error = Some(if s.refused > 0 {
+                        let writes = s.info.hub.as_deref().is_some_and(|h| h.role == "writer");
                         format!(
-                            "It ended without an answer; {} of its steps were refused (it runs read only).",
-                            s.refused
+                            "It ended without an answer; {} of its steps were refused{}.",
+                            s.refused,
+                            if writes { "" } else { " (it runs read only)" }
                         )
                     } else {
                         "It ended without an answer.".into()
@@ -3535,11 +3547,21 @@ fn launch_real(app: &AppHandle, spec: &LaunchSpec) -> Result<Launched, String> {
                 )?,
             };
             let parser = arm(Tool::Antigravity, &mut cmd, parser, None)?;
-            (
-                process::start_interactive_plain(cmd, parser, Limits::default()).map_err(failed)?,
-                Tool::Antigravity,
-                None,
-            )
+            // A writer asks the owner what its mode doesn't allow, on a card (T-140); reviewers
+            // and QA are read only, so what they ask is refused.
+            let task = if job == Job::Write {
+                let source = crate::approvals::ApprovalSource::Chat {
+                    chat_id: resume.map(str::to_string),
+                    model: Some(model.label.clone()),
+                };
+                let asker = Some(format!("Subagent · {}", model.label));
+                app.state::<crate::approvals::Approvals>()
+                    .open_acp(source, &cmd.cwd.clone(), asker)?
+                    .start_acp(cmd, parser, Limits::default())
+            } else {
+                process::start_interactive_plain(cmd, parser, Limits::default())
+            };
+            (task.map_err(failed)?, Tool::Antigravity, None)
         }
         "codex" => {
             let (mut cmd, parser) = match resume {

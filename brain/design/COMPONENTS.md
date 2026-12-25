@@ -9,10 +9,10 @@ The catalogue of Central's base components (v2 "Telemetry", T-021). **Build UI f
 ## Index
 - **Actions:** [Button](#button), [Segmented](#segmented), [Chip](#chip)
 - **Inputs:** [Field](#field), [Toggle](#toggle), [Slider](#slider), [Menu](#menu), [MenuFlyout](#menuflyout), [Suggest](#suggest), [AttachChip](#attachchip), [Composer](#composer)
-- **Layout:** [SectionHeader](#sectionheader), [StatCard](#statcard), [DataTable](#datatable), [JobCard](#jobcard), [NavItem](#navitem), [Disclosure](#disclosure), [LedgerRow](#ledgerrow), [FileCard](#filecard), [TableFrame](#tableframe)
+- **Layout:** [SectionHeader](#sectionheader), [StatCard](#statcard), [DataTable](#datatable), [JobCard](#jobcard), [NavItem](#navitem), [Disclosure](#disclosure), [Answer](#answer), [ExpandRow](#expandrow), [LedgerRow](#ledgerrow), [FileCard](#filecard), [TableFrame](#tableframe)
 - **Status:** [Badge](#badge), [StatusDot](#statusdot), [ProviderMark](#providermark), [MascotAvatar](#mascotavatar), [Meter](#meter)
 - **Feedback:** [Dialog](#dialog), [Toast](#toast), [Callout](#callout), [GatePrompt](#gateprompt), [Tooltip](#tooltip), [EmptyState](#emptystate), [Message](#message), [Markdown](#markdown), [Thought](#thought), [ReplyFold](#replyfold), [FindBar](#findbar), [Palette](#palette), [QuestionCard](#questioncard), [SelectionBar](#selectionbar), [ImageViewer](#imageviewer)
-- **Charts:** [Sparkline](#sparkline), [TokenBars](#tokenbars), [Heatmap](#heatmap), [Timeline](#timeline), [QuotaRing](#quotaring), [UsageDial](#usagedial)
+- **Charts:** [Sparkline](#sparkline), [HighlightBars](#highlightbars), [PaceBar](#pacebar), [ShareRow](#sharerow), [Heatmap](#heatmap), [Timeline](#timeline), [QuotaRing](#quotaring), [UsageDial](#usagedial)
 
 ## Actions
 
@@ -33,7 +33,7 @@ Buttons start, confirm or stop work; there is one primary button per view region
 | `--icon` | Square, icon only. Must carry `aria-label`. |
 
 #### States
-Hover lifts the fill one step (`--surface-raised` to `--line-strong`), press moves 1px down, focus shows the blue ring (`--shadow-focus`). Busy: set `aria-busy="true"`, swap the icon for `.ch-spin` and change the label to the present participle ("Merging…"). Disabled: 40% opacity, and say why in a Tooltip.
+Hover lifts the fill one step (`--surface-raised` to `--line-strong`), press moves 1px down, focus shows the blue ring (`--shadow-focus`). Busy: set `aria-busy="true"`, swap the icon for `.ch-spin` and change the label to the present participle ("Merging…"). A busy button takes no clicks (`busy`, with `aria-disabled`), so nothing is sent twice, and it keeps the focus. Disabled: 40% opacity, and say why in a Tooltip.
 
 #### Rules
 - Label with a verb and its object: "Run job", not "OK". Sentence case.
@@ -51,15 +51,16 @@ A hint shows in a [Tooltip](#tooltip), never the native `title`: `tooltip`, else
 
 ![Segmented](components/img/Segmented.png)
 
-A segmented control switches between 2 to 5 views or ranges of the same data.
+A segmented control switches between 2 to 6 views or ranges of the same data.
 
-Use it for time ranges (24h, 7d, 30d, All) above charts and for view modes (Timeline, Board, List). The selected segment carries `aria-pressed="true"` and is lifted on `--surface-raised` with a `--line-strong` inner ring. Put filters in one row above the charts they control. More than five options: use a Menu.
+Use it for time ranges (24h, 7d, 30d, All) above charts and for view modes (Timeline, Board, List). The selected segment carries `aria-pressed="true"` and is lifted on `--surface-raised` with a `--line-strong` inner ring. Put filters in one row above the charts they control. More than six options: use a Menu.
 
 #### Props
 ```ts
-type SegmentedProps<T extends string> = { options: { value: T; label: string; marker?: { icon: IconName; label: string } }[]; value: T; onChange: (v: T) => void; size?: "md" | "sm"; fill?: boolean; "aria-label": string }
+type SegmentedProps<T extends string> = { options: { value: T; label: string; provider?: Provider; marker?: { icon: IconName; label: string } }[]; value: T; onChange: (v: T) => void; size?: "md" | "sm"; fill?: boolean; "aria-label": string }
 // fill stretches it to its container, the options sharing the width equally: the model menu's Claude and Local tabs (T-089).
 ```
+An option's `provider` puts that provider's logo before the label, for filters by tool.
 An option's `marker` is a 12px amber icon after the label with a screen-reader word (`label`), for a tab that holds something the owner must act on: the Review tab shows a pause icon while a review or QA prompt waits. Use it only for "waiting for you"; the icon is never the only signal because the word is read out.
 
 ### Chip
@@ -323,7 +324,7 @@ type SectionHeaderProps = { title: string; meta?: ReactNode; action?: ReactNode;
 
 ![StatCard](components/img/StatCard.png)
 
-One headline number with its label, change and trend; the home screen's top row is four of them.
+One headline number with its label, change and trend. No screen uses it since T-165 (Home's numbers are one line now).
 
 - Label in the `label` style (uppercase, `--text-tertiary`) with a 14px icon on the right in `--text-muted`.
 - The number in `stat-xl` (34px, weight 300, tabular figures). Units stay small: write "4.82M", "$31.20".
@@ -413,7 +414,7 @@ type NavItemProps = { icon?: IconName; status?: Status; label: string; current?:
 
 ![Disclosure](components/img/Disclosure.jpg)
 
-A section of the context panel that shows as one summary row and opens in place (T-053), so the panel stays short however many sections it gets.
+A section that shows as one summary row and opens in place (T-053). Used in the terminal and the review panels; the side panel's Overview uses [PanelBox](#panelbox).
 
 - The row is a full-width button (`aria-expanded`, `aria-controls`): a 16px icon (or a small `lead` mark), the title, a short summary value at the end, and a 12px `chev-r` that turns down when open. Hover lifts to `--surface-raised`. The open body sits on `--surface-sunk` under the row.
 - `status` puts a StatusDot just before the chevron, such as the local model's load state in This computer (its word as tooltip and screen-reader text).
@@ -428,11 +429,52 @@ A section of the context panel that shows as one summary row and opens in place 
 type DisclosureProps = { id: string; title: string; icon?: IconName; lead?: ReactNode; summary?: ReactNode; status?: ReactNode; stacked?: boolean; attention?: boolean; defaultOpen?: boolean; onActivate?: () => void; children?: ReactNode }
 ```
 
+### Answer
+The headline sentence at the top of a view (T-160, T-161): a 20px icon in a state colour (`ok`, `warn`, `danger` or `muted`), a 20px sentence beside it and an optional muted line of details underneath. Used by Home and the Roster, Extensions, Usage and Jobs tabs. `running` (blue) is for work that is really going on.
+
+#### Props
+```ts
+type AnswerProps = { icon: IconName; tone: "running" | "ok" | "warn" | "danger" | "muted"; title: ReactNode; announceAll?: boolean; className?: string; children?: ReactNode }
+```
+The title carries `aria-live="polite"`; pass `announceAll` to move it to the wrapper when changes in the details should be announced too. When `children` is omitted, the details row is not rendered. Inside an [Announcer](#announcer) the title is not live itself.
+
+### Announcer
+Says a view's Answer to screen readers through one hidden status line that stays in the page (T-161). A live title is lost when the view swaps the component around it, because a new element is not a change of an old one. Put it once around a view whose answer comes from several components, as Jobs does. An Answer inside reports its title by itself and clears it when it goes away; one Answer at a time.
+
+#### Props
+```ts
+type AnnouncerProps = { children: ReactNode }
+function useAnnounced(title: ReactNode): boolean // for Answer: false when there is no Announcer around it
+```
+
+### ExpandRow
+A table-like row between hairlines that opens in place to its details (T-157). The caller lays out the cells and owns the open state. The Extensions tab uses it too (T-159). For a section on its own card use Disclosure.
+
+#### Props
+```ts
+type ExpandRowProps = { open: boolean; onToggle: () => void; details: ReactNode; trailing?: ReactNode; itemId?: string; children: ReactNode /* cells */ }
+```
+`trailing` is a control that sits before the chevron, such as a switch. It goes beside the row's button because buttons cannot nest, and the rest of the line still opens the row. `itemId` becomes `data-row-id`, so a list can move focus between rows.
+
+### PanelBox
+
+One section of the side panel's Overview (T-151, no reference image in `components/img/` yet; mockup `mockups/side-panel-redesign.html`).
+
+- `PanelBox`: a `line` outline with `rounded-lg` and no fill. Its title is a button (`h3`, `aria-expanded`) that folds it; `meta` is a few words at the end of the title line, shown folded or not, so a folded box still says what matters. `action` is one small button beside the title. The owner's choice is kept under `storageKey` ("1" is folded).
+- `PanelBlock`: one part of a box, with an optional small title and something at its end (`trail`). Hairlines split the blocks. A block that has nothing to show renders nothing, so no stray line is left.
+- Never put a box, card or shadow inside a box: use blocks, `ListRow` and `LedgerRow`.
+
+#### Props
+```ts
+type PanelBoxProps = { title: string; meta?: ReactNode; action?: ReactNode; storageKey: string; children?: ReactNode }
+type PanelBlockProps = { title?: ReactNode; trail?: ReactNode; children?: ReactNode }
+```
+
 ### LedgerRow
 
 ![LedgerRow](components/img/LedgerRow.png)
 
-One line of the chat's side panel (T-080): icon, label, a short value, a hairline above and a chevron. It replaces the box-per-section look for rows, so an empty section no longer weighs as much as the Context card. Boxes stay for the few things that earn one (the Context card, a row with live controls such as This computer).
+One line in the Setup box of the side panel's Overview (T-080, T-151): icon, label, a short value, a hairline above and a chevron.
 
 - With `children` it opens in place under itself behind a thin `line-strong` rule at the left, with no card. With `onClick` it is a plain line for what opens in a dialog. With neither it is just a line.
 - A pressable line shows a pointer cursor and a `surface-raised` hover background that reaches 8px past the text on each side. The chevron turns down when open (`aria-expanded`, `aria-controls`).
@@ -449,16 +491,17 @@ type LedgerRowProps = { icon: IconName; label: string; value?: ReactNode; onClic
 
 ![TabStrip](components/img/TabStrip.png)
 
-The open artifacts at the top of the artifacts panel (T-064): one row of tabs that scrolls sideways when it overflows.
+The open items of a side panel tool (T-151) and of the Jobs drawer (T-064): one row of tabs that scrolls sideways when it overflows.
 
 - Tabs fill the header's height, 96 to 220px wide, separated by hairlines: a 13px icon, the label (12px, `text-muted` at rest), an optional 11px mono `meta` (a version such as "v3") and a close `x` that shows on hover, keyboard focus and the active tab.
 - The active tab lifts to `surface-card` with `text` and a 2px `accent` bottom border. A `marker` dot before the label flags unsaved edits or new agent changes.
 - `role="tablist"` with roving focus: Left/Right/Home/End move and select, Delete closes the focused tab, middle-click closes. The active tab scrolls into view.
 - `title` carries the full path for the tooltip; labels truncate.
+- `closable: false` makes a tab that always stays, such as the side panel's "All files": no `x`, and Delete and middle-click do nothing.
 
 #### Props
 ```ts
-type TabItem = { id: string; label: string; icon?: IconName; meta?: string; title?: string; marker?: ReactNode }
+type TabItem = { id: string; label: string; icon?: IconName; meta?: string; title?: string; marker?: ReactNode; closable?: boolean }
 type TabStripProps = { tabs: TabItem[]; activeId: string | null; onSelect: (id: string) => void; onClose?: (id: string) => void; "aria-label": string }
 ```
 
@@ -477,20 +520,21 @@ type TabsItem = { id: string; label: string; count?: number }
 type TabsProps = { tabs: TabsItem[]; activeId: string; onSelect: (id: string) => void; panelId: string; "aria-label": string }
 ```
 
-### ChromeTabs
+### Rail
 
-The side panel's tab strip (T-077; screenshots in `work/tickets/shots/T-077/`, no reference image in `components/img/` yet): the tabs of the open artifacts drawn like a browser's. Use it only for the side panel; the artifacts drawer in Jobs keeps [TabStrip](#tabstrip).
+The column of tool buttons at the window's right edge (T-151, no reference image in `components/img/` yet; mockup `mockups/side-panel-redesign.html`).
 
-- A 38px row on a `surface-sunk` strip. The selected tab is `surface-raised` with `text`, 10px curved shoulders and flows into the row below; the other tabs are flat, `text-muted`, with a thin `line-strong` divider between them and a `surface-raised` wash on hover. Each tab has a 14px icon, a 12px title and a 20px round close button (shown on the selected tab and on any tab at least 100px wide).
-- Tabs share the room the strip leaves them: up to 190px each, shrinking together to 30px (icon only) as more open; the selected one never goes below 96px. The room is the strip's width minus the `+` button and the panel switch.
-- `role="tablist"`, roving tabindex: Left/Right move and select, Delete closes the focused tab, middle-click closes. The full path goes in `title`.
-- The styles are the `.sp-tab` rules in `src/styles.css`; they use tokens only.
+- `Rail`: a 64px `nav` (`RAIL_WIDTH`) on `surface-sunk` with a `line-strong` left hairline, above a panel that slides over.
+- `RailButton`: 56 x 50px, an 18px icon over an 11px name. `text-muted` at rest, `text` on `surface-raised` on hover and while pressed (`aria-pressed`). A `count` badge (mono, "99+" at most) or a `live` dot sits top right. `detail` says in words what they mean and joins the button's name and tooltip, so neither is colour or number alone.
+- `ShareRing`: an 18px ring that fills with a share, `warning` from 75% and `danger` from 90%. Decorative: put the number in words beside it or in the button's `detail`.
 
 #### Props
 ```ts
-type ChromeTab = { id: string; label: string; icon: IconName; title?: string }
-type ChromeTabsProps = { tabs: ChromeTab[]; activeId: string | null; onSelect: (id: string) => void; onClose: (id: string) => void; room: number; "aria-label": string }
+type RailProps = { children: ReactNode; className?: string; "aria-label": string }
+type RailButtonProps = { icon: IconName | ReactNode; label: string; shortcut?: string; pressed: boolean; count?: number; live?: boolean; detail?: string; onClick: () => void; onPointerDown?: (e: PointerEvent<HTMLButtonElement>) => void }
+type ShareRingProps = { pct: number; size?: number }
 ```
+
 ### ListRow
 
 ![ListRow](components/img/ListRow.png)
@@ -520,11 +564,12 @@ A modal that asks the owner to confirm a step that cannot be undone, or to fill 
 - The title is the question, naming the thing: "Delete worktree for job #139?". The body says exactly what will be lost.
 - Buttons repeat the verb: "Delete worktree" and "Keep worktree", never "OK" and "Cancel". The safe one is on the left.
 - Esc and the safe button close it; focus starts on the safe button for destructive dialogs.
+- `bodyDescribes`: a screen reader says the body with the title. ConfirmDialog always does; use it when the body is what the owner has to know before answering, not for forms or long text.
 
 #### Props
 ```ts
 // A form or any modal content; the footer holds its buttons, safe action first.
-type DialogProps = { open: boolean; onClose: () => void; title: string; description?: ReactNode; size?: "sm" | "md" | "lg"; footer?: ReactNode; onSubmit?: () => void; closeDisabled?: boolean; children?: ReactNode }
+type DialogProps = { open: boolean; onClose: () => void; title: string; description?: ReactNode; size?: "sm" | "md" | "lg"; footer?: ReactNode; onSubmit?: () => void; closeDisabled?: boolean; bodyDescribes?: boolean; children?: ReactNode }
 // Confirming one step that cannot be undone.
 type ConfirmDialogProps = { open: boolean; title: string; tone?: "default" | "danger"; children?: ReactNode; confirmLabel: string; cancelLabel: string; onConfirm: () => void; onCancel: () => void; busy?: boolean }
 ```
@@ -600,30 +645,26 @@ type CalloutProps = { tone: "danger" | "warning" | "success" | "info"; icon?: Ic
 
 No reference image: the approved design is the "Waiting for you" mockup (`ch_review_prompt_mockup`, states 1 to 6), kept in the owner's workspace.
 
-The banner on a job that says what the review and QA gate wants of the owner, with the job's steps and the actions. It has the Callout look and replaces the plain "Blocked" notice while a review or QA prompt waits. One component serves every prompt and running state; the words and buttons come from the caller (`src/review/GateBanner.tsx`).
+What the review and QA gate wants of the owner, as the answer at the top of a job (since T-161; it was an amber box before). It takes the place of the job's own answer. One component serves every prompt and running state; the words and buttons come from the caller (`src/review/GateBanner.tsx`).
 
 #### Variants
-| `tone` | Look | Use |
-|---|---|---|
-| `waiting` | `--warning-tint` fill, `--warning` border at 40% | The job waits for the owner: Run review, Run QA, QA failed, changes requested, round limit. |
-| `running` | `--surface-card` fill, `--line` border | A reviewer or QA really runs. Blue appears only as the running dot of the step and the tag, never as the box. |
+The tones of [Answer](#answer): `warn` (pause or alert icon) while the job waits for the owner, `danger` for a failed QA or the round limit, `running` (blue) while a reviewer or QA really runs.
 
 #### Parts
-- Header: an optional icon, the title (14px, medium), a `Badge` tag ("Ready for review", "QA failed") and on the right how long it has waited ("Waiting 7m", mono, amber, with a clock icon).
-- Sentence under the title in `--text-secondary`.
+- An Answer: one sentence ("Ready for your review step", "QA failed: npm test"), and below it the task, what is asked and how long it has waited.
 - `GateStepper`: Work, Review, QA, Finish in one row, each with an icon and a word. Step states: `done` (check, green), `current` (pause, amber, "waiting for you"), `running` (blue dot), `problem` (alert, amber), `failed` (alert, red), `skipped` (x, muted), `later` (hollow dot, muted). Every amber or red step carries its icon and its word.
 - `detail` slot: a `Meter` for the rounds, the rounds list, the failing check with its log tail, or the read-only check list.
-- Action row: one primary `Button`, the others secondary, "Open Review tab" ghost. Buttons are verb + object ("Run review", "Skip review for this task").
+- Action row: one primary `Button`, the others secondary, "Open Review tab" ghost (left out inside the Review view, which also shows the steps itself). Buttons are verb + object ("Run review", "Skip review").
 - Hint in `--text-muted` under the buttons.
 
 #### States
-Static: it has no hover or focus state of its own; its buttons have theirs. A busy action shows the Button's busy state. Disabled actions say why in the hint. The region is `aria-live="polite"`, so a step that changes is announced once.
+Static: it has no hover or focus state of its own; its buttons have theirs. A busy action shows the Button's busy state. Disabled actions say why in the hint. The title is `aria-live="polite"`, so a prompt that changes is announced once.
 
 #### Props
 ```ts
 type GateStepState = "done" | "current" | "running" | "problem" | "failed" | "skipped" | "later"
 type GateStepItem = { label: string; state: GateStepState; note?: string }
-type GatePromptProps = { tone: "waiting" | "running"; label: string; icon?: ReactNode; title: ReactNode; tag?: ReactNode; aside?: ReactNode; steps?: GateStepItem[]; detail?: ReactNode; actions?: ReactNode; hint?: ReactNode; className?: string; children?: ReactNode }
+type GatePromptProps = { tone: AnswerTone; label: string; icon: IconName; title: string; steps?: GateStepItem[]; detail?: ReactNode; actions?: ReactNode; hint?: ReactNode; children?: ReactNode }
 type GateStepperProps = { steps: GateStepItem[]; className?: string }
 ```
 
@@ -764,23 +805,33 @@ Smooth curve (Catmull-Rom), 1.5px stroke, a gradient fill from 25% to 0, and a 2
 type SparklineProps = { values: number[]; width?: number; height?: number; color?: string /* a token var, default --text-tertiary */; label: string /* aria */ }
 ```
 
-### TokenBars
+### HighlightBars
+An amount over time as grey bars, with one part picked out (T-157; replaced TokenBars). Example: `mockups/usage-redesign.html`.
 
-![TokenBars](components/img/TokenBars.png)
-
-Tokens over time as a mirrored bar chart: input rises above the baseline, output hangs below it.
-
-- Input in `--chart-input` (neutral grey), output in `--accent`: output is what the agents produced, so it gets the one colour.
-- 4px rounded data ends, a 2px gap between bars, dashed `--chart-grid` lines, mono axis labels in `--text-muted`.
-- Each column has a full-height hover target and a Tooltip with the hour, input and output.
-- A legend sits above the chart (`TokenBarsLegend`). Pair it with a Segmented range control (24h, 7d, 30d).
-- Input and output each have their own scale (input is often 100x output); the y axis shows both maxima, half the input maximum and 0 at the baseline. The x axis labels the first, middle and last columns only.
-- Columns are tab stops with an `aria-label` that reads the values, so the chart works from the keyboard. Built in `src/ui/TokenBars.tsx` (T-042).
+- Bars in `--chart-input`; the picked part grows from the baseline in its provider's colour, 2px below the grey rest. Without a pick everything is grey, so many providers never turn into a rainbow.
+- One y-axis from 0 to a round number, solid `--chart-grid` lines, 11px mono labels in `--text-muted`. Up to 8 bars all have an x label; more show the first, middle and last.
+- Each column is a full-height hover target and tab stop with a Tooltip (the caller fills it) and an `aria-label` with its values. The pick is named in text beside the chart, never by colour alone.
 
 #### Props
 ```ts
-type TokenBucket = { label: string /* axis */; title?: string /* tooltip heading */; input: number; output: number }
-type TokenBarsProps = { buckets: TokenBucket[]; height?: number; label: string /* aria */ }
+type HighlightBar = { label: string /* axis */; title: string /* screen readers */; value: number; part: number /* of value */ }
+type HighlightBarsProps = { bars: HighlightBar[]; partClass: string /* token class */; format: (v: number) => string; tooltip: (i: number) => ReactNode; height?: number; label: string /* aria */ }
+```
+
+### PaceBar
+How much of a limit is used, with a mark at the share of its time that has passed (T-157). A bar past its mark is running ahead. 4px, `--text` ink, `--warning` from 75%, `--danger` from 90%; the caller prints the number beside it. `role="meter"`, and the mark is read out too. For a plain quantity against a limit use Meter.
+
+#### Props
+```ts
+type PaceBarProps = { used: number /* 0-100 */; mark: number | null /* 0-100 */; label: string /* aria */ }
+```
+
+### ShareRow
+One part of a whole as a pressable row: mark, name, a bar against the largest part, amount and a short note (T-157). Grey bar; its own colour while pressed (`aria-pressed`). Pointing at it can preview the pick in a chart beside the list. Long names are cut with a title.
+
+#### Props
+```ts
+type ShareRowProps = { lead?: ReactNode; name: string; pct: number; value: string; note?: ReactNode; pressed: boolean; barClass: string /* token class */; onToggle: () => void; onPreview?: (on: boolean) => void }
 ```
 
 ### Heatmap
@@ -803,7 +854,7 @@ Steps come from the largest value (`heatStep`): 0 is no activity, then 1 to 4 by
 
 A Gantt of what each worker did during a job, with a "now" line.
 
-- One row per worker, with its provider dot and name. Segments by state: done solid `--text-muted`, running striped `--accent` (moving), review outlined `--warning`, failed outlined `--danger`. State is told by fill and outline as well as colour.
+- One row per agent that worked, the lead first, with its logo and name; the others share one muted line. The name is a button that filters the output below. Segments by state: done and cancelled `--line-strong`, running `--accent`, review outlined, blocked and failed outlined in `--warning` and `--danger`. Each segment names its state in its label.
 - A dashed `--text` "now" line. Hovering a segment shows its task, duration and tokens.
 - Built for the Jobs screen as `src/jobs/JobTimeline.tsx`: a segment runs from the task's creation to its last update. The orchestrator's row shows one line for the whole job.
 

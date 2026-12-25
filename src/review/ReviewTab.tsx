@@ -1,79 +1,81 @@
-// Review tab of a job (T-091, T-092): a five-cell strip (Review, QA, PR, CI, Merge), then the
-// screen of the step the job is at. The reviewer and QA gates come first: the diff with its
-// comment threads, the QA checks, or the choices when the review ran out of rounds. Then the pull
-// request, its CI checks and Merge. Every step is started by the owner; Merge is never the
-// primary button and asks first, with Cancel focused. Both gates off collapses it to two switches.
+// Review view of a job (T-091, T-092, redesigned in T-161): the answer with its buttons, the five steps (Review,
+// QA, Pull request, CI, Merge) in a strip, and one section at a time below: Changes, Comments, Checks or Pull
+// request, opening on the one the step is about. Every step is started by the owner; Merge asks first.
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { openUrl } from "@tauri-apps/plugin-opener";
-import {
-  Badge,
-  Button,
-  Callout,
-  Card,
-  Dialog,
-  Field,
-  Icon,
-  Markdown,
-  Segmented,
-  SectionHeader,
-  Spinner,
-  textareaClass,
-  useToast,
-} from "../ui";
-import { JOBS_OWNER, sendToAgent, type Artifact } from "../artifacts/store";
-import type { CiCheck, Job } from "../jobs/api";
-import type { PrDraft, ReviewState, Sent } from "./api";
+import { Button, Callout, ProviderLogo, Segmented, Spinner, toProvider } from "../ui";
+import { JOBS_OWNER, type Artifact } from "../artifacts/store";
+import { useFillHeight } from "../lib/useFillHeight";
+import type { Job, Task } from "../jobs/api";
+import { toTimestampMs } from "../lib/time";
+import type { ReviewComment, ReviewState } from "./api";
 import { reviewApi } from "./client";
+import { CommentsSection } from "./CommentsSection";
 import {
-  checkMark,
-  checkTally,
-  ciFailureText,
-  createPrReasons,
+  agentName,
+  gateMode,
+  gateTask,
   latestVerdict,
-  mergeReasons,
+  reviewerNote,
   reviewOf,
   reviewPhase,
-  stepSkip,
   stripCells,
+  timeoutText,
   type StripCell,
 } from "./display";
 import { MarkIcon } from "./MarkIcon";
-import { AllComments, BlockedView, errorText, FinishCard, GateCard, QaSection, ReviewSwitches } from "./ReviewPanels";
+import { CiSection, PullRequestCard, PullRequestForm, useAccount, useCi } from "./PullRequest";
+import { ReviewAnswer } from "./ReviewAnswer";
+import { QaSection, ReviewSwitches } from "./ReviewPanels";
 import { setThreadController, type ThreadController } from "./threadStore";
-import { RoundsList, VerdictCard, WriterCard } from "./VerdictCard";
 
 const DiffArtifact = lazy(() => import("../artifacts/DiffArtifact"));
 
 /** How often the state is read again while a review or QA run is going; the core's events do the same job. */
 const POLL_MS = 2000;
+const MIN_DIFF_HEIGHT = 440;
 
-function openLink(url: string) {
-  if (!/^https?:/i.test(url)) return;
-  if ("__TAURI_INTERNALS__" in window) void openUrl(url).catch(() => undefined);
-  else window.open(url, "_blank", "noopener,noreferrer");
+/** The job's branch as the source of Changes, beside the tasks that wait for review. */
+const MERGED = "merged";
+const shorten = (text: string) => (text.length > 40 ? `${text.slice(0, 39).trimEnd()}…` : text);
+
+type Section = "changes" | "comments" | "checks" | "pr";
+
+/** The section the job's step is about. */
+function sectionFor(job: Job): Section {
+  const r = reviewOf(job);
+  const phase = reviewPhase(job);
+  if (phase === "pr") return job.pr?.state === "open" ? "checks" : "pr";
+  if (phase === "qa") return "checks";
+  if (job.status === "completed" && (phase === "ready" || phase === "off")) return "pr";
+  if (phase === "blocked") return "comments";
+  return !r.reviewing && gateMode(job) === "reviewChanges" ? "comments" : "changes";
 }
 
 export function ReviewTab({
   job,
   visible = true,
   onJobChange,
+  onCancelJob,
+  onOpenTask,
+  cancelling = false,
 }: {
   job: Job;
   visible?: boolean;
   onJobChange: (job: Job) => void;
+  onCancelJob: () => void;
+  /** Shows a task in Tasks. */
+  onOpenTask: (taskId: string) => void;
+  cancelling?: boolean;
 }) {
-  const toast = useToast();
   const r = reviewOf(job);
-  const phase = reviewPhase(job);
-  const finished = job.status === "completed";
-  const ended = finished || job.status === "failed" || job.status === "cancelled";
-  const pr = job.pr ?? null;
+  const ended = job.status === "completed" || job.status === "failed" || job.status === "cancelled";
 
   // The latest job and callback, so timers and the diff's controller never act on a stale copy.
   const jobRef = useRef(job);
   jobRef.current = job;
   const changeRef = useRef(onJobChange);
   changeRef.current = onJobChange;
+  const pushJob = useCallback((next: Job) => changeRef.current(next), []);
   const pushReview = useCallback((review: ReviewState) => changeRef.current({ ...jobRef.current, review }), []);
 
   // While a review or QA run is going, read the state again every few seconds.
@@ -91,12 +93,35 @@ export function ReviewTab({
     return () => window.clearInterval(id);
   }, [going, job.id, pushReview]);
 
+  // The owner's choice of section holds until the job moves to another step.
+  const suggested = sectionFor(job);
+  const [section, setSection] = useState<Section>(suggested);
+  useEffect(() => setSection(suggested), [suggested]);
+  // The diff is made when Changes is first opened, then stays, so a comment being typed is not lost.
+  const [diffOpened, setDiffOpened] = useState(false);
+  useEffect(() => {
+    if (section === "changes") setDiffOpened(true);
+  }, [section]);
+
+  // Work under review is not on the job's branch yet, so its own diff is what there is to read. The gate's task
+  // is the one the reviewer read; the job's branch comes last, with what was merged before.
+  const waiting = job.tasks.filter((t) => t.status === "review" && t.worktreePath && !t.mergedCommit);
+  const gate = gateTask(job);
+  const underReview = waiting.find((t) => t.id === gate?.id)?.id ?? MERGED;
+  const [picked, setSource] = useState<string>(underReview);
+  useEffect(() => setSource(underReview), [underReview]);
+  // A picked task leaves the list once it is merged or thrown away; the work under review takes its place.
+  const source = picked === MERGED || waiting.some((t) => t.id === picked) ? picked : underReview;
+
   // The diff shows the job's comments under their lines and adds the owner's through this.
+  const [focus, setFocus] = useState<ThreadController["focus"]>(null);
+  const canWrite = r.config.review && !ended;
   const controller = useMemo<ThreadController>(
     () => ({
       comments: r.comments,
-      enabled: r.config.review && !ended,
+      enabled: canWrite,
       reopens: !r.override && latestVerdict(r) === "approved",
+      focus,
       add: async (comment) => {
         await reviewApi.addReviewComment(job.id, comment);
         pushReview(await reviewApi.getReviewState(job.id));
@@ -104,160 +129,104 @@ export function ReviewTab({
       dismiss: async (commentId) => pushReview(await reviewApi.dismissReviewComment(job.id, commentId)),
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [r.comments, r.config.review, r.override, r.rounds, ended, job.id, pushReview],
+    [r.comments, canWrite, r.override, r.rounds, focus, job.id, pushReview],
   );
   useEffect(() => setThreadController(job.id, controller), [job.id, controller]);
   useEffect(() => () => setThreadController(job.id, null), [job.id]);
-
-  const [starting, setStarting] = useState(false);
-  const runReview = async () => {
-    setStarting(true);
-    try {
-      pushReview(await reviewApi.startReview(job.id));
-    } catch (e) {
-      toast.show({ tone: "danger", message: errorText(e) });
-    } finally {
-      setStarting(false);
-    }
+  const showLine = (c: ReviewComment) => {
+    setSource(underReview);
+    setFocus({ path: c.path, line: c.line, side: c.side });
+    setSection("changes");
   };
-  const [stopping, setStopping] = useState(false);
-  const stopReview = async () => {
-    setStopping(true);
-    try {
-      pushReview(await reviewApi.stopReview(job.id));
-    } catch (e) {
-      toast.show({ tone: "danger", message: errorText(e) });
-    } finally {
-      setStopping(false);
-    }
-  };
-  const canRunReview = phase === "review" && !r.reviewing && !r.reviewBlocker && !r.override;
-  const dismiss = async (commentId: string) => pushReview(await reviewApi.dismissReviewComment(job.id, commentId));
 
-  const waitingForReview =
-    r.config.review && !r.override && latestVerdict(r) !== "approved" && !pr && !stepSkip(job, "review");
-  const showSwitches = !pr && !ended && phase !== "off";
-  const diffSection = <JobDiff job={job} visible={visible} />;
-
-  let body: ReactNode;
-  if (phase === "off") {
-    body = (
-      <>
-        <ReviewSwitches job={job} onChange={pushReview} />
-        <Callout tone="warning">
-          <p className="font-medium">No agent has read this diff</p>
-          <p className="mt-0.5">
-            Only GitHub CI will check it once the pull request is open. Turn review on if you want a second pair of eyes
-            first.
-          </p>
-        </Callout>
-        {!finished && <Callout tone="info">The pull request step opens when the job has finished.</Callout>}
-        {finished && (
-          <div className="grid grid-cols-[minmax(0,1fr)_326px] gap-5">
-            <div className="flex min-w-0 flex-col gap-5">
-              {diffSection}
-              <PrTextSection job={job} />
-            </div>
-            <aside className="flex min-w-0 flex-col gap-5">
-              <CreatePrCard job={job} reasons={createPrReasons(job)} onJobChange={onJobChange} />
-            </aside>
-          </div>
-        )}
-      </>
-    );
-  } else if (phase === "blocked") {
-    body = <BlockedView job={job} onState={pushReview} onJobChange={onJobChange} />;
-  } else if (phase === "review") {
-    body = (
-      <div className="grid grid-cols-[minmax(0,1fr)_326px] gap-5">
-        <div className="flex min-w-0 flex-col gap-5">
-          {diffSection}
-          <AllComments job={job} onDismiss={dismiss} />
-        </div>
-        <aside className="flex min-w-0 flex-col gap-5">
-          <VerdictCard
-            job={job}
-            running={starting || r.reviewing}
-            onRunReview={canRunReview ? () => void runReview() : undefined}
-            onStopReview={() => void stopReview()}
-            stopping={stopping}
-          />
-          <WriterCard job={job} />
-          <RoundsList review={r} />
-          <GateCard job={job} />
-        </aside>
-      </div>
-    );
-  } else if (phase === "qa") {
-    body = (
-      <div className="grid grid-cols-[minmax(0,1fr)_326px] gap-5">
-        <div className="flex min-w-0 flex-col gap-5">
-          <QaSection job={job} onState={pushReview} />
-          <AllComments job={job} onDismiss={dismiss} />
-        </div>
-        <aside className="flex min-w-0 flex-col gap-5">
-          {r.config.review && <VerdictCard job={job} onStopReview={() => void stopReview()} stopping={stopping} />}
-          <RoundsList review={r} />
-          <GateCard job={job} />
-        </aside>
-      </div>
-    );
-  } else if (phase === "ready") {
-    body = (
-      <div className="grid grid-cols-[minmax(0,1fr)_326px] gap-5">
-        <div className="flex min-w-0 flex-col gap-5">
-          {finished ? (
-            <>
-              {diffSection}
-              <PrTextSection job={job} />
-            </>
-          ) : (
-            <Callout tone="info">Finish the job to build the pull request text from its task summaries.</Callout>
-          )}
-        </div>
-        <aside className="flex min-w-0 flex-col gap-5">
-          {r.config.review && <VerdictCard job={job} />}
-          <FinishCard job={job} onJobChange={onJobChange} />
-          {finished ? (
-            <CreatePrCard job={job} reasons={createPrReasons(job)} onJobChange={onJobChange} />
-          ) : (
-            <GateCard job={job} />
-          )}
-        </aside>
-      </div>
-    );
-  } else {
-    body = (
-      <div className="grid grid-cols-[minmax(0,1fr)_326px] gap-5">
-        <div className="flex min-w-0 flex-col gap-5">
-          {diffSection}
-          <ChecksSection job={job} onJobChange={onJobChange} />
-        </div>
-        <aside className="flex min-w-0 flex-col gap-5">
-          <MergeCard job={job} onJobChange={onJobChange} />
-        </aside>
-      </div>
-    );
-  }
+  const [account, setAccount] = useAccount(job.repoPath);
+  const ci = useCi(job, pushJob);
+  const open = r.comments.filter((c) => c.status === "open" || c.status === "fixing").length;
+  // The text is built from the task summaries, so there is none before the job has finished.
+  const canDraft = job.status === "completed" && !job.pr;
 
   return (
     <div className="flex flex-col gap-5">
-      <ReviewStrip job={job} />
-      {showSwitches && <ReviewSwitches job={job} compact onChange={pushReview} />}
-      {r.config.review && r.reviewBlocker && waitingForReview && (
-        <Callout tone="warning">
-          <p className="font-medium">Review cannot start</p>
-          <p className="mt-0.5">{r.reviewBlocker}</p>
-        </Callout>
-      )}
+      <ReviewAnswer
+        job={job}
+        account={account}
+        ci={ci}
+        onState={pushReview}
+        onJobChange={pushJob}
+        onCancelJob={onCancelJob}
+        onOpenTask={onOpenTask}
+        cancelling={cancelling}
+      />
       {r.error && <Callout tone="danger">{r.error}</Callout>}
-      {!r.config.review && phase !== "off" && !pr && (
-        <Callout tone="warning">
-          <p className="font-medium">No agent has read this diff</p>
-          <p className="mt-0.5">Review is off for this job. Only QA and GitHub CI will check it.</p>
-        </Callout>
+      <ReviewStrip job={job} />
+      <ReviewFacts job={job} onChange={pushReview} />
+      <div className="max-w-full self-start overflow-x-auto">
+        <Segmented
+          size="sm"
+          aria-label="Show"
+          value={section}
+          onChange={setSection}
+          options={[
+            { value: "changes", label: "Changes" },
+            { value: "comments", label: open > 0 ? `Comments ${open}` : "Comments" },
+            { value: "checks", label: "Checks" },
+            { value: "pr", label: "Pull request" },
+          ]}
+        />
+      </div>
+
+      {diffOpened && (
+        <div hidden={section !== "changes"} className="flex flex-col gap-3">
+          {waiting.length > 0 && (
+            <div className="max-w-full self-start overflow-x-auto">
+              <Segmented
+                size="sm"
+                aria-label="Whose changes"
+                value={source}
+                onChange={setSource}
+                options={[
+                  ...waiting.map((t) => ({ value: t.id, label: shorten(t.title) })),
+                  { value: MERGED, label: "Merged so far" },
+                ]}
+              />
+            </div>
+          )}
+          <JobDiff
+            key={`${job.id}:${source}`}
+            job={job}
+            task={waiting.find((t) => t.id === source) ?? null}
+            visible={visible && section === "changes"}
+          />
+        </div>
       )}
-      {body}
+      {section === "comments" && (
+        <CommentsSection
+          review={r}
+          canWrite={canWrite}
+          onDismiss={canWrite ? controller.dismiss : undefined}
+          onShow={showLine}
+        />
+      )}
+      {section === "checks" && (
+        <div className="flex flex-col gap-7">
+          {job.pr && <CiSection job={job} refreshing={ci.refreshing} onRefresh={ci.refresh} onSend={ci.ask} />}
+          <QaSection job={job} onState={pushReview} />
+          {!job.pr && <CiSection job={job} refreshing={ci.refreshing} onRefresh={ci.refresh} onSend={ci.ask} />}
+        </div>
+      )}
+      {section === "pr" &&
+        (job.pr ? (
+          <PullRequestCard job={job} />
+        ) : canDraft ? (
+          <PullRequestForm key={job.id} job={job} account={account} onAccount={setAccount} />
+        ) : (
+          <p className="text-[12px] text-text-muted">
+            {ended
+              ? "This job has no pull request."
+              : "Its text is written from the finished tasks. You can change it here before anything is pushed, once the job is finished."}
+          </p>
+        ))}
+      {ci.dialog}
     </div>
   );
 }
@@ -267,7 +236,7 @@ function ReviewStrip({ job }: { job: Job }) {
   return (
     <ol
       aria-label="Review steps"
-      className="grid grid-cols-5 overflow-hidden rounded-lg border border-line bg-surface-card"
+      className="overflow-hidden rounded-lg border border-line bg-surface-card @2xl:grid @2xl:grid-cols-5"
     >
       {cells.map((cell) => (
         <StripCellView key={cell.key} cell={cell} current={cell.key === current} />
@@ -276,44 +245,127 @@ function ReviewStrip({ job }: { job: Job }) {
   );
 }
 
+/** One step: beside each other on a wide page, one line each on a narrow one. */
 function StripCellView({ cell, current }: { cell: StripCell; current: boolean }) {
   return (
     <li
       aria-current={current ? "step" : undefined}
-      className={`flex min-w-0 flex-col gap-1 border-b-2 px-4 py-3 ${current ? "border-text" : "border-transparent"}`}
+      className={`flex min-w-0 items-center gap-3 border-l-2 px-4 py-1.5 @2xl:flex-col @2xl:items-start @2xl:gap-1 @2xl:border-b-2 @2xl:border-l-0 @2xl:py-3 ${current ? "border-text" : "border-transparent"}`}
     >
-      <span className="text-label text-text-tertiary">{cell.label}</span>
-      <span className="flex items-center gap-1.5 text-[13px] font-medium text-text">
+      <span className="w-24 shrink-0 truncate text-label text-text-tertiary @2xl:w-auto">
+        {cell.label}
+        <span className="sr-only">: </span>
+      </span>
+      <span className="flex shrink-0 items-center gap-1.5 text-[13px] font-medium text-text">
         <MarkIcon mark={cell.mark} />
         {cell.mark.word}
+        <span className="sr-only">, </span>
       </span>
-      <span className="truncate text-[12px] text-text-muted" title={cell.detail}>
+      <span className="min-w-0 truncate text-[12px] text-text-muted @2xl:max-w-full" title={cell.detail}>
         {cell.detail}
       </span>
-      <span className="text-[11px] text-text-muted">{cell.owner}</span>
     </li>
   );
 }
 
-/** The job branch against its base, with line comments the owner can send to the agent. */
-function JobDiff({ job, visible }: { job: Job; visible: boolean }) {
+/** Who reviews and who writes; Details has the switches of this job, the limits and what the owner decided. */
+function ReviewFacts({ job, onChange }: { job: Job; onChange: (review: ReviewState) => void }) {
+  const [open, setOpen] = useState(false);
+  const r = reviewOf(job);
+  const round = [...r.rounds].reverse().find((x) => x.reviewerId !== "user");
+  const note = reviewerNote(r);
+  const who = (provider: string, does: string) => {
+    const p = toProvider(provider);
+    return (
+      <span className="inline-flex items-center gap-1.5">
+        {p && <ProviderLogo provider={p} />}
+        {agentName(provider)} {does}
+      </span>
+    );
+  };
+  return (
+    <div className="flex flex-col gap-3 text-[12px] text-text-muted">
+      <div className="flex min-h-7 flex-wrap items-center gap-x-4.5 gap-y-1">
+        {round && who(round.provider, "reviews")}
+        {r.writerProvider && who(r.writerProvider, "writes")}
+        <Button
+          variant="ghost"
+          size="sm"
+          className={round || r.writerProvider ? "-mx-2" : "-ml-2.5"}
+          aria-expanded={open}
+          onClick={() => setOpen(!open)}
+        >
+          {open ? "Hide details" : "Details"}
+        </Button>
+      </div>
+      {open && (
+        <dl className="grid max-w-225 gap-x-4 gap-y-2 @2xl:grid-cols-[7.5rem_minmax(0,1fr)]">
+          <Fact name="For this job">
+            <ReviewSwitches job={job} onChange={onChange} />
+          </Fact>
+          {round && (
+            <Fact name="Reviewer">
+              {agentName(round.provider)} <span className="font-mono">{round.model}</span>
+            </Fact>
+          )}
+          {r.writerProvider && (
+            <Fact name="Writer">
+              {agentName(r.writerProvider)} <span className="font-mono">{r.writerModel}</span>
+            </Fact>
+          )}
+          {note && <Fact name="Independence">{note}</Fact>}
+          <Fact name="Limits">
+            {r.config.maxRounds} rounds, {timeoutText(r)} each
+          </Fact>
+          {r.override && <Fact name="You accepted it">{r.override.reason}</Fact>}
+          <Fact name="Branch">
+            <span className="font-mono">{job.jobBranch}</span>
+          </Fact>
+        </dl>
+      )}
+    </div>
+  );
+}
+
+function Fact({ name, children }: { name: string; children: ReactNode }) {
+  return (
+    <>
+      <dt>{name}</dt>
+      <dd className="wrap-anywhere text-text-secondary">{children}</dd>
+    </>
+  );
+}
+
+/** One waiting task's work, or the job branch against its base, with the review's line comments. Fills the window. */
+function JobDiff({ job, task, visible }: { job: Job; task: Task | null; visible: boolean }) {
+  const root = useRef<HTMLDivElement>(null);
+  const height = useFillHeight(root, visible, MIN_DIFF_HEIGHT);
+  const id = task ? `jobdiff:${job.id}:${task.id}` : `jobdiff:${job.id}`;
+  const worktree = task?.worktreePath ?? null;
+  // Read again when the task was worked on, or when another one was merged.
+  const rev = task ? toTimestampMs(task.updatedAt) : job.tasks.filter((t) => t.mergedCommit).length;
   const artifact = useMemo<Artifact>(
     () => ({
-      id: `jobdiff:${job.id}`,
-      key: `jobdiff:${job.id}`,
+      id,
+      key: id,
       owner: JOBS_OWNER,
-      spec: { kind: "diff", root: job.repoPath, base: job.jobBranch, jobId: job.id, label: "Job changes" },
+      spec: worktree
+        ? { kind: "diff", root: worktree, base: job.jobBranch, reviewJob: job.id, label: "Task changes" }
+        : { kind: "diff", root: job.repoPath, base: job.jobBranch, jobId: job.id, label: "Job changes" },
       title: "Job changes",
       openedBy: "owner",
       versions: [],
-      rev: 0,
+      rev,
     }),
-    [job.id, job.repoPath, job.jobBranch],
+    [id, worktree, rev, job.id, job.repoPath, job.jobBranch],
   );
   return (
-    <section aria-label="Job changes" className="flex flex-col gap-2">
-      <SectionHeader title="Changes" meta={job.jobBranch} />
-      <Card className="flex h-[440px] min-h-0 flex-col overflow-hidden">
+    <section aria-label="Job changes">
+      <div
+        ref={root}
+        style={{ height }}
+        className="flex min-h-0 flex-col overflow-hidden rounded-lg border border-line bg-surface-card"
+      >
         <Suspense
           fallback={
             <div className="flex flex-1 items-center justify-center">
@@ -323,522 +375,7 @@ function JobDiff({ job, visible }: { job: Job; visible: boolean }) {
         >
           <DiffArtifact artifact={artifact} active={visible} />
         </Suspense>
-      </Card>
-    </section>
-  );
-}
-
-/** The repository's GitHub account: a name only, the token stays with `gh`. */
-function useAccount(repoPath: string) {
-  const [account, setAccount] = useState<string | null | undefined>(undefined);
-  useEffect(() => {
-    let live = true;
-    reviewApi
-      .getGithubAccount(repoPath)
-      .then((a) => live && setAccount(a))
-      .catch(() => live && setAccount(null));
-    return () => {
-      live = false;
-    };
-  }, [repoPath]);
-  return [account, setAccount] as const;
-}
-
-// The text offered for the PR lives here so the left (text) and right (Create PR) columns share it.
-const drafts = new Map<string, Pick<PrDraft, "title" | "body">>();
-const draftListeners = new Set<() => void>();
-const setDraftFor = (jobId: string, draft: Pick<PrDraft, "title" | "body">) => {
-  drafts.set(jobId, draft);
-  draftListeners.forEach((l) => l());
-};
-
-function useDraft(job: Job) {
-  const [draft, setDraft] = useState(() => drafts.get(job.id) ?? null);
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    const sync = () => setDraft(drafts.get(job.id) ?? null);
-    draftListeners.add(sync);
-    return () => void draftListeners.delete(sync);
-  }, [job.id]);
-  useEffect(() => {
-    if (drafts.has(job.id)) return;
-    let live = true;
-    reviewApi
-      .buildPrDraft(job.id)
-      .then((d) => live && !drafts.has(job.id) && setDraftFor(job.id, { title: d.title, body: d.body }))
-      .catch((e) => live && setError(errorText(e)));
-    return () => {
-      live = false;
-    };
-  }, [job.id]);
-  return { draft, error, update: (next: Pick<PrDraft, "title" | "body">) => setDraftFor(job.id, next) };
-}
-
-/** State 4: the title and body to edit before the pull request is made. */
-function PrTextSection({ job }: { job: Job }) {
-  const { draft, error, update } = useDraft(job);
-  const [mode, setMode] = useState<"preview" | "markdown">("preview");
-  return (
-    <section aria-label="Pull request text" className="flex flex-col gap-3">
-      <SectionHeader title="Pull request" meta={`${job.jobBranch} into the base branch`} />
-      {error && <Callout tone="danger">{error}</Callout>}
-      {!draft && !error ? (
-        <div className="flex items-center gap-2 text-[13px] text-text-muted">
-          <Spinner /> Building the text from the task summaries…
-        </div>
-      ) : (
-        draft && (
-          <>
-            <Field
-              label="Title"
-              value={draft.title}
-              onChange={(e) => update({ ...draft, title: e.target.value })}
-              maxLength={200}
-            />
-            <div className="flex flex-col gap-1.5">
-              <div className="flex items-center justify-between">
-                <label htmlFor={`pr-body-${job.id}`} className="text-[12px] text-text-secondary">
-                  Description
-                </label>
-                <Segmented
-                  size="sm"
-                  aria-label="Description view"
-                  value={mode}
-                  onChange={setMode}
-                  options={[
-                    { value: "preview", label: "Preview" },
-                    { value: "markdown", label: "Markdown" },
-                  ]}
-                />
-              </div>
-              {mode === "markdown" ? (
-                <textarea
-                  id={`pr-body-${job.id}`}
-                  rows={12}
-                  value={draft.body}
-                  onChange={(e) => update({ ...draft, body: e.target.value })}
-                  className={`${textareaClass} font-mono text-[12px]`}
-                />
-              ) : (
-                <Card className="min-h-40 p-4 text-[13px] text-text-secondary">
-                  <Markdown text={draft.body || "_No description._"} />
-                </Card>
-              )}
-            </div>
-          </>
-        )
-      )}
-    </section>
-  );
-}
-
-/** The repository's account field, shared by the Create PR card and Settings. */
-function AccountField({
-  repoPath,
-  account,
-  onSaved,
-}: {
-  repoPath: string;
-  account: string | null | undefined;
-  onSaved: (account: string | null) => void;
-}) {
-  const [text, setText] = useState(account ?? "");
-  const [error, setError] = useState<string | undefined>();
-  const [busy, setBusy] = useState(false);
-  useEffect(() => setText(account ?? ""), [account]);
-  const save = async () => {
-    setBusy(true);
-    setError(undefined);
-    try {
-      await reviewApi.setGithubAccount(repoPath, text);
-      onSaved(text.trim() || null);
-    } catch (e) {
-      setError(errorText(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <div className="flex flex-col gap-2">
-      <Field
-        label="GitHub account"
-        mono
-        value={text}
-        onChange={(e) => setText(e.target.value)}
-        error={error}
-        hint="Name only. The login stays with the GitHub CLI (gh auth login)."
-        placeholder="octocat"
-        autoComplete="off"
-      />
-      <Button size="sm" busy={busy} disabled={text.trim() === (account ?? "")} onClick={() => void save()}>
-        Save account
-      </Button>
-    </div>
-  );
-}
-
-/** State 4, right column: the account and the one click that pushes and opens the PR. */
-function CreatePrCard({
-  job,
-  reasons,
-  onJobChange,
-}: {
-  job: Job;
-  /** What the review and QA gates still ask for; Create PR stays locked while any row is here. */
-  reasons: string[];
-  onJobChange: (job: Job) => void;
-}) {
-  const toast = useToast();
-  const [account, setAccount] = useAccount(job.repoPath);
-  const { draft } = useDraft(job);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const ready = !!account && !!draft && draft.title.trim() !== "" && reasons.length === 0;
-
-  const create = async () => {
-    if (!draft) return;
-    setBusy(true);
-    setError(null);
-    try {
-      const updated = await reviewApi.createPr(job.id, draft.title, draft.body);
-      onJobChange(updated);
-      toast.show({ tone: "success", message: `Pull request #${updated.pr?.number ?? ""} opened.` });
-    } catch (e) {
-      setError(errorText(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <Card className="flex flex-col gap-4 p-4">
-      <h3 className="text-[13px] font-medium text-text">Create pull request</h3>
-      <AccountField repoPath={job.repoPath} account={account} onSaved={setAccount} />
-      <ul className="flex flex-col gap-1 text-[12px] text-text-secondary">
-        <li className="flex items-center gap-1.5">
-          <Icon name="branch" size={12} className="text-text-muted" />
-          <span className="font-mono">{job.jobBranch}</span> is pushed to origin
-        </li>
-        <li className="flex items-center gap-1.5">
-          <Icon name="shield" size={12} className="text-text-muted" />
-          Nothing is pushed until you click.
-        </li>
-      </ul>
-      {error && <Callout tone="danger">{error}</Callout>}
-      <Button variant="primary" icon="merge" busy={busy} disabled={!ready} onClick={() => void create()}>
-        Create PR
-      </Button>
-      {reasons.length > 0 && (
-        <ul className="flex flex-col gap-1.5">
-          {reasons.map((reason) => (
-            <li key={reason} className="flex items-start gap-1.5 text-[12px] text-text-secondary">
-              <Icon name="x" size={12} className="mt-0.5 shrink-0 text-text-muted" />
-              {reason}
-            </li>
-          ))}
-        </ul>
-      )}
-      {!account && account !== undefined && (
-        <p className="text-[12px] text-text-muted">Set the GitHub account to enable Create PR.</p>
-      )}
-    </Card>
-  );
-}
-
-/** State 5, left column: the PR header and the checks. */
-function ChecksSection({ job, onJobChange }: { job: Job; onJobChange: (job: Job) => void }) {
-  const pr = job.pr!;
-  const ci = job.ci ?? null;
-  const toast = useToast();
-  const [refreshing, setRefreshing] = useState(false);
-  const [preview, setPreview] = useState<{ check: string; text: string } | null>(null);
-  const [sending, setSending] = useState(false);
-  const [leftover, setLeftover] = useState<Sent | null>(null);
-
-  const copyMessage = async (text: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
-      toast.show({ tone: "info", message: "Copied." });
-    } catch {
-      toast.show({ tone: "danger", message: "Couldn't copy. Select the text and copy it yourself." });
-    }
-  };
-
-  const refresh = async () => {
-    setRefreshing(true);
-    try {
-      onJobChange(await reviewApi.refreshPrChecks(job.id));
-    } catch (e) {
-      toast.show({ tone: "danger", message: errorText(e) });
-    } finally {
-      setRefreshing(false);
-    }
-  };
-
-  // Shows the exact text first; the owner confirms before anything goes to the agent.
-  const askToSend = async (check: string) => {
-    let log = "";
-    try {
-      log = await reviewApi.prCheckLog(job.id, check);
-    } catch {
-      // The text is still useful without the log.
-    }
-    setPreview({ check, text: ciFailureText(job.jobBranch, check, log) });
-  };
-
-  const send = async () => {
-    if (!preview) return;
-    setSending(true);
-    try {
-      const sent = await reviewApi.sendCiFailureToWorker(job.id, preview.check);
-      if (sent.delivery.kind === "assigned") {
-        toast.show({ tone: "success", message: "Failure sent to the agent as a new task." });
-        setLeftover(null);
-      } else if (sendToAgent(sent.message)) {
-        toast.show({ tone: "info", message: "No agent can take it, so it is in the chat's message box." });
-      } else {
-        setLeftover(sent);
-      }
-      void refresh();
-    } catch (e) {
-      toast.show({ tone: "danger", message: errorText(e) });
-    } finally {
-      setSending(false);
-      setPreview(null);
-    }
-  };
-
-  return (
-    <section aria-label="Pull request checks" className="flex flex-col gap-3">
-      <SectionHeader
-        title="Pull request"
-        meta={ci ? checkTally(ci.checks) : undefined}
-        action={
-          <Button size="sm" variant="ghost" icon="refresh" busy={refreshing} onClick={() => void refresh()}>
-            Refresh
-          </Button>
-        }
-      />
-      <Card className="flex items-center gap-3 px-4 py-3">
-        <Icon name="branch" size={16} className="shrink-0 text-text-tertiary" />
-        <div className="min-w-0 flex-1">
-          <div className="truncate text-[13px] font-medium text-text">
-            <span className="font-mono text-text-secondary">#{pr.number}</span> {pr.title}
-          </div>
-          <div className="font-mono text-[11px] text-text-muted">
-            {job.jobBranch} into {pr.base}
-          </div>
-        </div>
-        <PrBadge state={pr.state} />
-        <Button
-          size="sm"
-          icon="external"
-          onClick={() => openLink(pr.url)}
-          aria-label={`Open pull request #${pr.number} on GitHub`}
-        >
-          GitHub
-        </Button>
-      </Card>
-
-      {leftover && (
-        <Callout tone="info" icon="send">
-          <p>
-            {leftover.delivery.kind === "notDelivered" ? leftover.delivery.reason : ""} Paste this to the agent
-            yourself:
-          </p>
-          <pre className="mt-2 max-h-48 overflow-auto rounded-md bg-surface-sunk p-2 font-mono text-[11px] whitespace-pre-wrap text-text-secondary">
-            {leftover.message}
-          </pre>
-          <Button size="sm" className="mt-2" icon="copy" onClick={() => void copyMessage(leftover.message)}>
-            Copy message
-          </Button>
-        </Callout>
-      )}
-
-      {!ci || ci.checks.length === 0 ? (
-        <p className="text-[13px] text-text-muted">
-          No checks have reported yet. They show here as GitHub starts them.
-        </p>
-      ) : (
-        <ul
-          className="flex flex-col divide-y divide-line overflow-hidden rounded-lg border border-line bg-surface-card"
-          aria-live="polite"
-        >
-          {ci.checks.map((c) => (
-            <CheckRow key={c.name} jobId={job.id} check={c} onSend={() => void askToSend(c.name)} />
-          ))}
-        </ul>
-      )}
-
-      <Dialog
-        open={preview !== null}
-        onClose={() => setPreview(null)}
-        title="Send this failure to the agent?"
-        description="This is the exact message. The agent gets it as a new task on the job branch."
-        footer={
-          <>
-            <Button size="sm" onClick={() => setPreview(null)} data-autofocus>
-              Cancel
-            </Button>
-            <Button size="sm" variant="primary" icon="send" busy={sending} onClick={() => void send()}>
-              Send to agent
-            </Button>
-          </>
-        }
-      >
-        <pre className="max-h-72 overflow-auto rounded-md bg-surface-sunk p-3 font-mono text-[12px] whitespace-pre-wrap text-text-secondary">
-          {preview?.text}
-        </pre>
-      </Dialog>
-    </section>
-  );
-}
-
-function PrBadge({ state }: { state: "open" | "merged" | "closed" }) {
-  if (state === "merged")
-    return (
-      <Badge tone="success" icon="merge">
-        Merged
-      </Badge>
-    );
-  if (state === "closed")
-    return (
-      <Badge tone="neutral" icon="x">
-        Closed
-      </Badge>
-    );
-  return <Badge icon="branch">Open</Badge>;
-}
-
-function CheckRow({ jobId, check, onSend }: { jobId: string; check: CiCheck; onSend: () => void }) {
-  const mark = checkMark(check.state);
-  const [log, setLog] = useState<string | null>(null);
-  const [showLog, setShowLog] = useState(false);
-  const [logError, setLogError] = useState<string | null>(null);
-  const failed = check.state === "fail";
-
-  const toggleLog = useCallback(async () => {
-    const next = !showLog;
-    setShowLog(next);
-    if (!next || log !== null) return;
-    try {
-      setLog((await reviewApi.prCheckLog(jobId, check.name)) || "No log was available for this check.");
-    } catch (e) {
-      setLogError(errorText(e));
-    }
-  }, [showLog, log, jobId, check.name]);
-
-  return (
-    <li className="flex flex-col">
-      <div className="flex items-center gap-3 px-4 py-2.5">
-        <span className="flex w-5 shrink-0 justify-center">
-          <MarkIcon mark={mark} />
-        </span>
-        <span className="min-w-0 flex-1 truncate text-[13px] text-text">{check.name}</span>
-        {check.durationSecs != null && (
-          <span className="font-mono text-[11px] text-text-muted tabular-nums">{check.durationSecs}s</span>
-        )}
-        <span className="w-16 text-[12px] text-text-secondary">{mark.word}</span>
-        {failed && (
-          <>
-            <Button size="sm" variant="ghost" aria-expanded={showLog} onClick={() => void toggleLog()}>
-              {showLog ? "Hide log" : "Show log"}
-            </Button>
-            <Button size="sm" variant="primary" icon="send" onClick={onSend}>
-              Send to agent
-            </Button>
-          </>
-        )}
       </div>
-      {failed && showLog && (
-        <pre
-          aria-live="polite"
-          className="max-h-60 overflow-auto border-t border-line bg-surface-sunk px-4 py-3 font-mono text-[11px] whitespace-pre-wrap text-text-secondary"
-        >
-          {logError ?? log ?? "Loading the log…"}
-        </pre>
-      )}
-    </li>
-  );
-}
-
-/** State 5, right column: Merge, locked with a reason per row until every check is green. */
-function MergeCard({ job, onJobChange }: { job: Job; onJobChange: (job: Job) => void }) {
-  const pr = job.pr!;
-  const toast = useToast();
-  const [confirm, setConfirm] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const reasons = mergeReasons(job);
-  const locked = reasons.length > 0;
-  const merged = pr.state === "merged";
-
-  const merge = async () => {
-    setBusy(true);
-    try {
-      onJobChange(await reviewApi.mergePr(job.id));
-      toast.show({ tone: "success", message: `Pull request #${pr.number} merged into ${pr.base}.` });
-    } catch (e) {
-      toast.show({ tone: "danger", message: errorText(e) });
-    } finally {
-      setBusy(false);
-      setConfirm(false);
-    }
-  };
-
-  return (
-    <Card className="flex flex-col gap-3 p-4">
-      <h3 className="flex items-center gap-2 text-[13px] font-medium text-text">
-        <Icon
-          name={merged ? "merge" : locked ? "shield" : "check"}
-          size={14}
-          className={merged || !locked ? "text-success" : "text-text-muted"}
-        />
-        {merged ? "Merged" : locked ? "Merge is locked" : "Ready to merge"}
-      </h3>
-      {merged ? (
-        <p className="text-[12px] text-text-secondary">
-          Pull request #{pr.number} is merged into <span className="font-mono">{pr.base}</span>.
-        </p>
-      ) : locked ? (
-        <ul className="flex flex-col gap-1.5">
-          {reasons.map((r) => (
-            <li key={r} className="flex items-start gap-1.5 text-[12px] text-text-secondary">
-              <Icon name="x" size={12} className="mt-0.5 shrink-0 text-text-muted" />
-              {r}
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <p className="text-[12px] text-text-secondary">Every check passed. Merging cannot be undone from here.</p>
-      )}
-      {!merged && (
-        <Button icon="merge" disabled={locked || pr.state !== "open"} onClick={() => setConfirm(true)}>
-          Merge pull request
-        </Button>
-      )}
-      <Dialog
-        open={confirm}
-        onClose={() => !busy && setConfirm(false)}
-        closeDisabled={busy}
-        size="sm"
-        title={`Merge pull request #${pr.number} into ${pr.base}?`}
-        description="The merge happens on GitHub and cannot be undone from the hub."
-        footer={
-          <>
-            <Button size="sm" onClick={() => setConfirm(false)} disabled={busy} data-autofocus>
-              Cancel
-            </Button>
-            <Button size="sm" icon="merge" busy={busy} onClick={() => void merge()}>
-              Merge #{pr.number}
-            </Button>
-          </>
-        }
-      >
-        <p>
-          <span className="font-mono">{job.jobBranch}</span> goes into <span className="font-mono">{pr.base}</span> with
-          the checks as they are now.
-        </p>
-      </Dialog>
-    </Card>
+    </section>
   );
 }

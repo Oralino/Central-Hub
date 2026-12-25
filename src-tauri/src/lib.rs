@@ -18,6 +18,7 @@ pub mod orchestrator;
 pub mod providers;
 pub mod ram;
 pub mod rules;
+mod run_dir;
 pub mod store;
 pub mod subagents;
 pub mod system;
@@ -27,6 +28,23 @@ mod tray;
 pub mod updater;
 pub mod usage;
 pub mod workspace;
+
+/// Lets only the app's own webview call Central's commands (T-154). The web pages Central shows are
+/// webviews of the same window, and Tauri offers every command to a page it loads from the app's
+/// own address, whichever webview shows it.
+fn main_webview_only(
+    commands: impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static,
+) -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
+    move |invoke| {
+        if invoke.message.webview_ref().label() == "main" {
+            return commands(invoke);
+        }
+        invoke
+            .resolver
+            .reject("Only Central's own window can do this.");
+        true
+    }
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -86,7 +104,10 @@ pub fn run() {
             app.manage(browser::BrowserState::default());
             // Claude's own Explore and Artifacts pages (T-088), kept out of BrowserState.
             app.manage(claude_web::ClaudeWebState::default());
-            if let Err(e) = browser::mcp::start(app.handle().clone(), &data_dir.join("runtime")) {
+            // Files only this run can answer for go in its own folder, so a second Central (a dev
+            // app beside the installed one) leaves them alone (T-152).
+            let run_dir = run_dir::prepare(&data_dir.join("runtime"));
+            if let Err(e) = browser::mcp::start(app.handle().clone(), &run_dir) {
                 eprintln!("central-hub: browser tools unavailable: {e}");
             }
             // Hidden pages are suspended, then discarded, so they stop costing memory (T-079).
@@ -137,7 +158,7 @@ pub fn run() {
                         approvals::Timeouts::from_minutes(s.approval_timeout_minutes.0)
                     }),
                 );
-                approvals::Approvals::new(broker, data_dir.join("runtime").join("approvals"))
+                approvals::Approvals::new(broker, run_dir.join("approvals"))
             };
             app.manage(approvals.clone());
             // Strata models the hub starts (T-038): stop what a crash left running, then
@@ -242,7 +263,7 @@ pub fn run() {
             tray::setup_tray(app)?;
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![
+        .invoke_handler(main_webview_only(tauri::generate_handler![
             artifacts::artifact_tree,
             artifacts::artifact_read_file,
             artifacts::artifact_write_file,
@@ -436,7 +457,7 @@ pub fn run() {
             approvals::list_approvals,
             approvals::answer_approval,
             notify::needs_you_list,
-        ])
+        ]))
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 tray::on_close_requested(window, api);

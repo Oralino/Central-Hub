@@ -1,14 +1,14 @@
-// The chat panel's Team row (T-084, T-144): the chat's team with the tokens it has used, the model
-// that leads, every subagent the chat started, and the newest build job started from this chat with
+// Overview's Team box (T-084, T-144, T-151): the chat's team with the tokens it has used, the model
+// that leads, one row per member the chat gave work to (T-156), and the newest build job started from this chat with
 // one line per agent. A line opens that subagent's or agent's tab in the artifacts panel.
-import type { ChatRef } from "../chats/api";
+import { chatKey, type ChatRef } from "../chats/api";
 import { useChatTeam } from "../chats/chatTeam";
 import type { Job } from "../jobs/api";
 import { agentStatusDot, isOrchestratorAgent } from "../jobs/display";
 import { formatTokens } from "../lib/format";
 import type { RosterPreset } from "../roster/api";
 import { NO_TEAM } from "../roster/team";
-import { Badge, Button, Icon, LedgerRow, ListRow, Meter, StatusDot } from "../ui";
+import { Button, Icon, ListRow, Meter, PanelBlock, PanelBox, StatusDot } from "../ui";
 import { SubagentList, subagentSummary, useChatSubagents } from "./SubagentList";
 import { isLive } from "./SubagentParts";
 
@@ -44,56 +44,58 @@ export function ChatTeamSection({
   const team = off ? null : (teams.teams.find((t) => t.id === status?.team) ?? teams.teams[0] ?? null);
   const value =
     subagentSummary(subs) ||
-    (job ? `${jobDone} of ${job.tasks.length} tasks` : team ? team.name : status || !teams.chatsOn ? "None" : "");
+    (job ? `${jobDone} of ${job.tasks.length} tasks` : team ? "No work yet" : status || !teams.chatsOn ? "None" : "");
+  const budget = team && status && status.usedTokens > 0;
   return (
-    <LedgerRow
-      icon="roster"
-      label="Team"
-      value={
-        <span className="inline-flex min-w-0 items-center gap-1.5">
+    <PanelBox
+      title="Team"
+      storageKey="hub.overview.folded.team"
+      meta={
+        <>
           {working && <StatusDot status="running" />}
           <span className="truncate">{value}</span>
-        </span>
+        </>
       }
-      autoOpen={working || !!job}
-      storageKey="hub.ledger.panel.team"
     >
-      <div className="flex flex-col gap-3">
+      <PanelBlock>
         <div className="flex items-center justify-between gap-2">
-          <span className="min-w-0 truncate text-[13px] text-text">
-            {team ? team.name : teams.chatsOn ? "No team in this chat" : "Chats don't use your team right now"}
+          <span className="flex min-w-0 flex-col">
+            <span className="truncate text-text">
+              {team ? team.name : teams.chatsOn ? "No team in this chat" : "Chats don't use your team right now"}
+            </span>
+            {team && teams.leadName && (
+              <span className="truncate text-[11px] text-text-muted">Led by {teams.leadName}</span>
+            )}
           </span>
           <Button variant="ghost" size="sm" aria-label="Edit teams in the Roster" onClick={teams.onEdit}>
             Edit
           </Button>
         </div>
-        {team && teams.leadName && (
-          <div className="flex items-center justify-between gap-2 text-[12px]">
-            <span className="min-w-0 truncate text-text-secondary">{teams.leadName}</span>
-            <Badge>Lead</Badge>
-          </div>
-        )}
-        {team && status && status.usedTokens > 0 && (
-          <Meter
-            label="Team budget"
-            value={Math.min(status.usedTokens, status.limitTokens)}
-            max={status.limitTokens}
-            warnAt={75}
-            dangerAt={90}
-            format={() =>
-              `${formatTokens(status.usedTokens)} of ${formatTokens(status.limitTokens)} tok${
-                status.usedTokens >= status.limitTokens * 0.9 ? " · used up" : ""
-              }`
-            }
-          />
-        )}
-        {subs.length > 0 && <SubagentList chat={chat} subs={subs} />}
         {subs.length === 0 && !job && team && (
           <p className="text-[12px] text-text-muted">Nobody has been given work in this chat yet.</p>
         )}
-        {job && <JobTeam job={job} done={jobDone} onOpenJob={onOpenJob} onOpenAgent={onOpenAgent} />}
-      </div>
-    </LedgerRow>
+      </PanelBlock>
+      {(budget || subs.length > 0) && (
+        <PanelBlock>
+          {budget && (
+            <Meter
+              label="Budget"
+              value={Math.min(status.usedTokens, status.limitTokens)}
+              max={status.limitTokens}
+              warnAt={75}
+              dangerAt={90}
+              format={() =>
+                `${formatTokens(status.usedTokens)} / ${formatTokens(status.limitTokens)} tok${
+                  status.usedTokens >= status.limitTokens * 0.9 ? " · used up" : ""
+                }`
+              }
+            />
+          )}
+          {subs.length > 0 && <SubagentList key={chatKey(chat)} chat={chat} subs={subs} />}
+        </PanelBlock>
+      )}
+      {job && <JobTeam job={job} done={jobDone} onOpenJob={onOpenJob} onOpenAgent={onOpenAgent} />}
+    </PanelBox>
   );
 }
 
@@ -112,7 +114,7 @@ function JobTeam({
   // The lead first, then the workers in the order the job lists them.
   const agents = [...job.agents].sort((a, b) => Number(isOrchestratorAgent(b)) - Number(isOrchestratorAgent(a)));
   return (
-    <div className="flex flex-col gap-3">
+    <PanelBlock>
       <div className="flex flex-col gap-2">
         <div className="flex items-baseline justify-between gap-2">
           <span className="min-w-0 truncate text-[13px] font-medium text-text" title={job.title}>
@@ -150,6 +152,6 @@ function JobTeam({
           <Icon name="chev-r" size={12} />
         </Button>
       </div>
-    </div>
+    </PanelBlock>
   );
 }

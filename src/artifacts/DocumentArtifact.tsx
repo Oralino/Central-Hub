@@ -16,7 +16,7 @@ import { api } from "./client";
 import { DOCUMENT_CSS } from "./exportCss";
 import { hubHighlight, hubTheme, languageFor } from "./codemirror";
 import { blockHunks, diffWords, rejectHunk, slug, splitBlocks, type Hunk } from "./docDiff";
-import { BodyState, SubHeader, VersionPicker, useArtifactExport, versionLabel } from "./parts";
+import { BodyState, SubHeader, VersionPicker, useArtifactExport, useUnsaved, versionLabel } from "./parts";
 import type { BodyProps } from "./ArtifactPanel";
 import { addVersion, baseName, refreshArtifact, sendToAgent, takePendingSource, type FileSpec } from "./store";
 
@@ -462,11 +462,13 @@ export default function DocumentArtifact({ artifact, active }: BodyProps) {
     openPath: spec.path,
   });
 
+  const dirty = draft !== null && draft !== text;
+  useUnsaved(artifact.id, dirty);
+
   if (loadError && text === null) return <BodyState error={loadError} onRetry={() => refreshArtifact(artifact.id)} />;
   if (text === null) return <BodyState loading />;
 
   const stem = baseName(spec.path).replace(/\.[^.]+$/, "");
-  const dirty = draft !== null && draft !== text;
   const fmt =
     (pre: string, post = pre) =>
     () => {
@@ -542,8 +544,8 @@ export default function DocumentArtifact({ artifact, active }: BodyProps) {
       >
         <span className="truncate text-text">{headings[0]?.text || stem}</span>
         <span className="shrink-0 font-mono">
-          {docx ? "Word" : "Markdown"} · v{shownN}
-          {docx ? " · read-only" : ""}
+          {docx ? "Word" : "Markdown"}, v{shownN}
+          {docx ? ", read-only" : ""}
         </span>
       </SubHeader>
       {mode === "edit" && !docx && (
@@ -584,7 +586,7 @@ export default function DocumentArtifact({ artifact, active }: BodyProps) {
             }}
           />
           <span className="flex-1" />
-          <span className="pr-2 text-[11px] text-text-muted">{dirty ? "Unsaved · Ctrl+S" : "Saved"}</span>
+          <span className="pr-2 text-[11px] text-text-muted">{dirty ? "Unsaved (Ctrl+S)" : "Saved"}</span>
         </div>
       )}
       <div className="flex min-h-0 flex-1">
@@ -612,8 +614,8 @@ export default function DocumentArtifact({ artifact, active }: BodyProps) {
           ))}
           <h3 className="pt-5 pb-1.5 text-[11px] font-medium tracking-[0.08em] text-text-muted uppercase">Document</h3>
           <p className="text-text-muted">
-            {words.toLocaleString()} words · {Math.max(1, Math.round(words / 230))} min read
-            {tables ? ` · ${tables} table${tables === 1 ? "" : "s"}` : ""}
+            {words.toLocaleString()} words, {Math.max(1, Math.round(words / 230))} min read
+            {tables ? `, ${tables} table${tables === 1 ? "" : "s"}` : ""}
           </p>
         </nav>
         <div className="min-w-0 flex-1 overflow-auto bg-surface-sunk">

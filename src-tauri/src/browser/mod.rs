@@ -328,11 +328,24 @@ pub fn parse_url(raw: &str) -> Result<Url, String> {
         u
     };
     match url.scheme() {
+        "http" | "https" if is_app_address(&url) => {
+            Err("That is Central's own address; the browser doesn't open it.".into())
+        }
         "http" | "https" => Ok(url),
         other => Err(format!(
             "The browser opens only http and https pages, not {other}:."
         )),
     }
+}
+
+/// The addresses Tauri serves the app, its commands and its files under (T-154). No website uses
+/// them. In development the app is on a normal localhost port, which stays open for testing;
+/// `main_webview_only` in lib.rs keeps its commands from any page here.
+fn is_app_address(u: &Url) -> bool {
+    matches!(
+        u.host_str(),
+        Some("tauri.localhost" | "ipc.localhost" | "asset.localhost")
+    )
 }
 
 fn rect(x: f64, y: f64, w: f64, h: f64) -> Rect {
@@ -418,10 +431,11 @@ fn create_page(
     let app_dl = app.clone();
     let builder = WebviewBuilder::new(&label, WebviewUrl::External(start.clone()))
         .initialization_script(DEVTOOLS_JS)
-        .on_navigation(|u| matches!(u.scheme(), "http" | "https" | "about"))
+        .on_navigation(|u| matches!(u.scheme(), "http" | "https" | "about") && !is_app_address(u))
         // A page that opens a new window loads in this browser instead.
         .on_new_window(move |u, _| {
             if matches!(u.scheme(), "http" | "https")
+                && !is_app_address(&u)
                 && let Some(wv) = app_new.get_webview(&label_new)
             {
                 let _ = wv.navigate(u);
@@ -1048,6 +1062,28 @@ pub fn tool_definitions() -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn centrals_own_addresses_are_refused_and_local_dev_servers_are_not() {
+        for own in [
+            "http://tauri.localhost/",
+            "https://TAURI.localhost/index.html",
+            "http://ipc.localhost/list_chats",
+            "http://asset.localhost/x.png",
+        ] {
+            assert!(
+                parse_url(own).unwrap_err().contains("Central's own"),
+                "{own}"
+            );
+        }
+        for fine in [
+            "http://localhost:1420/",
+            "http://app.localhost:3000",
+            "https://example.com",
+        ] {
+            assert!(parse_url(fine).is_ok(), "{fine}");
+        }
+    }
 
     #[test]
     fn a_pause_holds_only_its_own_browser() {

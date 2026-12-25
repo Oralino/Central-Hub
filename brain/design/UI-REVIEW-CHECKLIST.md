@@ -12,7 +12,7 @@ Paste this into every PR that changes UI, tick each line, and attach screenshots
 - [ ] Icons from the hub set at the right size; no other icon library or emoji
 - [ ] Mono for machine text (tokens, costs, paths, ids); serif only in orchestrator replies
 - [ ] One primary button per region; destructive actions go through a Dialog that names the thing
-- [ ] Copy: sentence case, verb + object buttons, units on costs and tokens, errors say what to do
+- [ ] Copy: sentence case, verb + object buttons, units on costs and tokens, errors say what to do; no middle dots
 - [ ] Keyboard: reachable, visible focus ring, Esc closes overlays; icon-only buttons have aria-label
 - [ ] Contrast unchanged (tokens not lightened); works in dark and light
 - [ ] Empty, loading, error and long-text states handled (truncate with a tooltip)

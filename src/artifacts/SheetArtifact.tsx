@@ -12,7 +12,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent }
 import { Button, Callout, Icon, TabStrip, inputClass, useToast } from "../ui";
 import { api } from "./client";
 import { csvLine, guessSeparator, parseCsv, parseCsvRows, spliceCsv, toCsv, type CsvRow } from "./csv";
-import { BodyState, SubHeader, VersionPicker, useArtifactExport } from "./parts";
+import { BodyState, SubHeader, VersionPicker, useArtifactExport, useUnsaved } from "./parts";
 import { CellText, formatBytes } from "./SqliteArtifact";
 import type { BodyProps } from "./ArtifactPanel";
 import type { Cell, Sheet } from "./api";
@@ -81,6 +81,7 @@ export default function SheetArtifact({ artifact }: BodyProps) {
   const [viewing, setViewing] = useState<number | null>(null);
   const [editing, setEditing] = useState<{ pos: Pos; text: string } | null>(null);
   const [dirty, setDirty] = useState(false);
+  useUnsaved(artifact.id, dirty);
   const [source, setSource] = useState<CsvSource | null>(null);
   const grid = useRef<HTMLDivElement>(null);
 
@@ -369,7 +370,7 @@ export default function SheetArtifact({ artifact }: BodyProps) {
         </span>
         <span className="shrink-0 font-mono">
           {formatBytes(size)}
-          {csv ? (dirty ? " · edited" : " · double-click a cell to edit") : " · read-only"}
+          {csv ? (dirty ? ", edited" : ", double-click a cell to edit") : ", read-only"}
         </span>
       </SubHeader>
       <div className="flex h-9 shrink-0 items-center gap-3 border-b border-line bg-surface-sunk px-3 font-mono text-[12px]">
@@ -520,7 +521,7 @@ export default function SheetArtifact({ artifact }: BodyProps) {
           />
         </div>
         <span className="shrink-0 font-mono text-[11px] text-text-muted">
-          {stats.count > 0 ? `Sum ${fmt(stats.sum)} · Avg ${fmt(stats.sum / stats.count)} · ` : ""}Count {stats.filled}
+          {stats.count > 0 ? `Sum ${fmt(stats.sum)}, Avg ${fmt(stats.sum / stats.count)}, ` : ""}Count {stats.filled}
           {changed.size > 0 && (
             <span className="ml-2 text-success">
               <Icon name="check" size={11} /> {changed.size} changed

@@ -1,18 +1,19 @@
-import { memo, useEffect, useRef } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import type { ChatRef } from "../chats/api";
 import { useLiveChat, type LiveItem } from "../chats/liveRuns";
 import { formatElapsed } from "../lib/format";
 import { formatDuration } from "../lib/time";
 import { useNow } from "../lib/useNow";
-import { Icon, LedgerRow, StatusDot, type IconName } from "../ui";
+import { Button, Icon, PanelBlock, StatusDot, type IconName } from "../ui";
 import { currentActivity, liveThought, stepLine } from "./ActivityTrail";
 
+/** Steps shown before "All N steps". */
+const SHOWN = 3;
+
 /**
- * What the agent is doing and has done in the open chat (T-083 Steps, with T-072's live line).
- * Closed, the line says "Working 0:42" while a reply runs, or how many tool calls the chat made.
- * Open, it leads with the current step (or how long the last reply took), then every tool call
- * since the app opened the chat, scrolling, newest at the bottom. It opens by itself while a
- * reply runs, until the owner opens or closes it.
+ * What the agent is doing and has done in the open chat (T-083, T-072), the first block of Overview's
+ * Now box: "Working 0:42" or how long the last reply took, then the newest tool calls, newest last.
+ * "All N steps" lists every call since the app opened the chat.
  */
 export function ChatStepsSection({ chat }: { chat: ChatRef }) {
   // The live chat changes on every streamed delta; the row gets only what it shows, as values
@@ -54,7 +55,7 @@ const StepsRow = memo(function StepsRow({
   workedSeconds,
   workedAt,
 }: {
-  steps: { tool: string; detail: string; at: number }[] | undefined;
+  steps: { tool: string; detail: string; at: number; denied?: boolean }[] | undefined;
   running: boolean;
   startedAt: number | null;
   activityIcon: IconName | null;
@@ -64,47 +65,46 @@ const StepsRow = memo(function StepsRow({
 }) {
   const steps = liveSteps ?? [];
   const now = useNow(running ? 1000 : 30_000);
+  const [all, setAll] = useState(false);
   const box = useRef<HTMLUListElement>(null);
   useEffect(() => {
     const el = box.current;
     if (el) el.scrollTop = el.scrollHeight;
-  }, [steps.length]);
-
-  const calls = steps.length === 0 ? "None yet" : `${steps.length} ${steps.length === 1 ? "call" : "calls"}`;
-  const value = running ? (
-    <>
-      <StatusDot status="running" />
-      <span>Working{startedAt ? ` ${formatElapsed(Math.floor((now - startedAt) / 1000))}` : ""}</span>
-    </>
-  ) : (
-    calls
-  );
+  }, [steps.length, all]);
+  const from = all ? 0 : Math.max(0, steps.length - SHOWN);
 
   return (
-    <LedgerRow icon="tool" label="Steps" value={value} autoOpen={running} storageKey="hub.ledger.panel.steps">
-      {running ? (
-        <div className="flex min-w-0 items-center gap-2 text-[13px] text-text">
-          <Icon name={activityIcon ?? "sparkle"} size={14} className="shrink-0 text-text-tertiary" />
-          <span className="min-w-0 flex-1 truncate">{activityText ?? "Thinking…"}</span>
-        </div>
-      ) : (
-        <span className="text-[12px] text-text-secondary">
-          {workedSeconds !== null
-            ? `Last reply took ${formatElapsed(workedSeconds)}${
-                workedAt ? `, ${now - workedAt < 60_000 ? "just now" : `${formatDuration(now - workedAt)} ago`}` : ""
-              }.`
-            : "Waiting for your next message."}
+    <PanelBlock>
+      <div className="flex min-h-7 items-center gap-2">
+        <StatusDot status={running ? "running" : workedSeconds !== null ? "done" : "idle"} />
+        <span className="font-medium text-text">
+          {running ? "Working" : workedSeconds !== null ? "Finished" : "Waiting for your message"}
         </span>
-      )}
-      {steps.length === 0 ? (
-        <p className="text-[12px] text-text-muted">The tools the agent runs in this chat are listed here.</p>
-      ) : (
-        <ul ref={box} aria-label="Tool calls" className="flex max-h-40 flex-col gap-1 overflow-y-auto text-[12px]">
-          {steps.map((s, i) => {
-            const line = stepLine(s.tool, s.detail);
-            const current = running && i === steps.length - 1;
+        <span className="font-mono text-[12px] text-text-muted tabular-nums">
+          {running
+            ? startedAt && formatElapsed(Math.floor((now - startedAt) / 1000))
+            : workedSeconds !== null && formatElapsed(workedSeconds)}
+        </span>
+        {!running && workedAt && (
+          <span className="min-w-0 truncate text-[12px] text-text-muted">
+            {now - workedAt < 60_000 ? "just now" : `${formatDuration(now - workedAt)} ago`}
+          </span>
+        )}
+        {steps.length > SHOWN && (
+          <span className="ml-auto">
+            <Button variant="ghost" size="sm" aria-expanded={all} onClick={() => setAll(!all)}>
+              {all ? `Last ${SHOWN}` : `All ${steps.length} steps`}
+            </Button>
+          </span>
+        )}
+      </div>
+      {(steps.length > 0 || running) && (
+        <ul ref={box} aria-label="Tool calls" className="flex max-h-56 flex-col gap-1.5 overflow-y-auto text-[12px]">
+          {steps.slice(from).map((s, i) => {
+            const current = running && !!activityIcon && from + i === steps.length - 1;
+            const line = stepLine(s.tool, s.detail, s.denied ? "denied" : current ? "running" : undefined);
             return (
-              <li key={i} className="flex min-w-0 items-center gap-2 whitespace-nowrap">
+              <li key={from + i} className="flex min-w-0 items-center gap-2 whitespace-nowrap">
                 <Icon
                   name={line.icon}
                   size={12}
@@ -122,8 +122,15 @@ const StepsRow = memo(function StepsRow({
               </li>
             );
           })}
+          {/* Between tool calls the agent thinks or writes. */}
+          {running && !activityIcon && (
+            <li className="flex items-center gap-2 text-text-secondary">
+              <Icon name="sparkle" size={12} className="shrink-0 text-accent" />
+              {activityText}
+            </li>
+          )}
         </ul>
       )}
-    </LedgerRow>
+    </PanelBlock>
   );
 });

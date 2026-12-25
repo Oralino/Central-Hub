@@ -119,8 +119,8 @@ const plain = (s: string) =>
   s
     .replace(/^#{1,6}\s+/, "")
     .replace(/^\s*\|?(\s*:?-{3,}:?\s*\|)+\s*$/gm, "")
-    .replace(/\s*\|\s*/g, " · ")
-    .replace(/^ · | · $/gm, "")
+    .replace(/\s*\|\s*/g, ", ")
+    .replace(/^, |, $/gm, "")
     .replace(/[*_`]/g, "")
     .replace(/\s+/g, " ")
     .trim();

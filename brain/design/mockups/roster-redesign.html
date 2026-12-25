@@ -1,0 +1,330 @@
+<!doctype html>
+<!-- Interactive mockup: a calmer Roster (T-160). Sample data only, nothing is read from or saved to this PC. -->
+<html lang="en" class="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Roster redesign: interactive mockup</title>
+<link rel="stylesheet" href="../brand/tokens.css" />
+<style>
+  @font-face { font-family: G; src: url(../../../node_modules/@fontsource-variable/geist/files/geist-latin-wght-normal.woff2); font-weight: 100 900; }
+  @font-face { font-family: GM; src: url(../../../node_modules/@fontsource-variable/geist-mono/files/geist-mono-latin-wght-normal.woff2); font-weight: 100 900; }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; height: 100vh; display: flex; flex-direction: column; overflow: hidden; background: var(--bg); color: var(--text); font: 13px/1.5 G, "Segoe UI", sans-serif; }
+  button, select, input { font: inherit; color: inherit; }
+  button { cursor: pointer; background: none; border: 0; padding: 0; text-align: left; }
+  :focus-visible { outline: none; box-shadow: var(--shadow-focus); }
+  h1, h2, h3, p, dl, dd, dt { margin: 0; font-weight: inherit; font-size: inherit; }
+  svg { flex: none; display: block; }
+  mark { background: var(--line-strong); color: inherit; border-radius: 3px; }
+  ::-webkit-scrollbar { width: 10px; height: 10px; } ::-webkit-scrollbar-thumb { background: var(--line-strong); border-radius: 9px; border: 3px solid transparent; background-clip: content-box; }
+  .mono { font-family: GM, Consolas, monospace; font-variant-numeric: tabular-nums; }
+  .mut { color: var(--text-muted); } .sec { color: var(--text-secondary); }
+  .s11 { font-size: 11px; } .s12 { font-size: 12px; }
+  .warn { color: var(--warning); } .bad { color: var(--danger); } .ok { color: var(--success); }
+  .row { display: flex; align-items: center; gap: 8px; min-width: 0; } .grow { flex: 1; min-width: 0; }
+  .tr { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .logo { width: 16px; height: 16px; object-fit: contain; flex: none; }
+
+  /* Test strip: belongs to the mockup, not to Central */
+  .strip { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 6px 12px; font-size: 12px; color: var(--text-secondary); background: var(--surface-sunk); border-bottom: 1px dashed var(--line-strong); flex: none; }
+  .strip label { display: inline-flex; align-items: center; gap: 6px; }
+  .strip select { height: 24px; padding: 0 4px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--surface-overlay); font-size: 12px; }
+
+  .app { flex: 1; min-height: 0; display: grid; grid-template-columns: 240px minmax(0, 1fr); width: 100%; margin: 0 auto; }
+  .app.small { max-width: 960px; border-inline: 1px dashed var(--line-strong); }
+  .side { background: var(--surface-sunk); border-right: 1px solid var(--line); padding: 14px 10px; display: flex; flex-direction: column; gap: 1px; min-height: 0; overflow: hidden; }
+  .nav { display: flex; align-items: center; gap: 10px; height: 30px; padding: 0 8px; border-radius: 8px; color: var(--text-tertiary); flex: none; }
+  .nav.on { background: var(--surface-raised); color: var(--text); }
+  @media (max-width: 860px) { .app { grid-template-columns: minmax(0, 1fr); } .side { display: none; } }
+
+  .main { display: flex; flex-direction: column; min-width: 0; min-height: 0; container-type: inline-size; }
+  .head { min-height: 56px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 8px 24px; border-bottom: 1px solid var(--line); flex: none; }
+  .head h1 { font-size: 15px; font-weight: 600; letter-spacing: -.01em; }
+  .body { flex: 1; min-height: 0; overflow-y: auto; padding: 20px 24px 28px; }
+  .page { max-width: 1600px; margin: 0 auto; }
+
+  .seg { display: inline-flex; gap: 2px; padding: 3px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-sunk); flex: none; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+  .seg button { height: 22px; padding: 0 10px; border-radius: 8px; font-size: 11px; color: var(--text-tertiary); white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; flex: none; }
+  .seg button:hover { color: var(--text); } .seg button[aria-pressed=true] { background: var(--surface-raised); color: var(--text); box-shadow: inset 0 0 0 1px var(--line-strong); }
+  .seg button:focus-visible { box-shadow: inset 0 0 0 2px var(--text-muted); }
+  .seg .logo { width: 13px; height: 13px; }
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 28px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: 8px; font-size: 12px; font-weight: 500; white-space: nowrap; flex: none; }
+  .btn:hover { background: var(--surface-raised); } .btn.gh { border-color: transparent; color: var(--text-secondary); } .btn.ico { width: 28px; padding: 0; }
+  .btn.pri { background: var(--text); color: var(--bg); border-color: transparent; } .btn.pri:hover { opacity: .88; }
+  .btn.del { color: var(--danger); }
+  .busy svg { animation: spin .8s linear infinite; } @keyframes spin { to { transform: rotate(360deg); } }
+  .link { color: var(--text); text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 3px; border-radius: 3px; } .link:hover { text-decoration-color: currentColor; }
+
+  /* The answer first */
+  .verdict { display: flex; gap: 12px; align-items: flex-start; margin-bottom: 20px; }
+  .verdict .big { font-size: 20px; line-height: 1.3; letter-spacing: -.015em; } .verdict svg { margin-top: 4px; }
+
+  .tools { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 22px; }
+  .find { position: relative; flex: 1 1 220px; max-width: 420px; } .find svg { position: absolute; left: 9px; top: 8px; color: var(--text-muted); pointer-events: none; }
+  .inp { width: 100%; height: 30px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface-sunk); } .find .inp { padding: 0 30px; }
+  .inp::placeholder { color: var(--text-muted); } .find kbd { position: absolute; right: 9px; top: 6px; font: 11px GM, monospace; color: var(--text-muted); }
+
+  .list { display: flex; flex-direction: column; gap: 26px; }
+  .sh { display: flex; align-items: center; gap: 12px; min-height: 28px; }
+  .sh .t { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 500; letter-spacing: .04em; text-transform: uppercase; color: var(--text-tertiary); white-space: nowrap; border-radius: 4px; }
+  button.t:hover { color: var(--text); } .sh .rule { flex: 1; height: 1px; background: var(--line); }
+
+  /* One extension, one line. The switch is a sibling of the button that opens the row. */
+  .item { border-top: 1px solid var(--line); } .rule + .item, .sh + .item { border-top-color: transparent; }
+  .item.open { background: var(--surface-sunk); }
+  .line { position: relative; display: flex; align-items: center; min-height: 42px; } .line:hover { background: var(--surface-sunk); }
+  .open1 { flex: 1; min-width: 0; align-self: stretch; display: grid; grid-template-columns: 16px minmax(120px, 220px) minmax(0, 1fr); gap: 12px; align-items: center; padding: 6px 12px 6px 8px; }
+  .open1:focus-visible { box-shadow: inset 0 0 0 2px var(--text-muted); border-radius: 6px; }
+  .open1 .d { color: var(--text-muted); font-size: 12px; } .off .open1 .n { color: var(--text-muted); } .off .open1 .logo { opacity: .5; }
+  .state { width: 76px; display: flex; justify-content: flex-end; align-items: center; font-size: 11px; color: var(--text-muted); white-space: nowrap; flex: none; }
+  .chev { color: var(--text-muted); margin: 0 8px 0 14px; transition: transform .12s; } .open .chev { transform: rotate(90deg); }
+  .sw { position: relative; width: 30px; height: 18px; border-radius: 9px; background: var(--line-strong); transition: background .12s; flex: none; }
+  .sw::after { content: ""; position: absolute; top: 3px; left: 3px; width: 12px; height: 12px; border-radius: 9px; background: var(--text-muted); transition: transform .12s, background .12s; }
+  .sw[aria-checked=true] { background: var(--text); } .sw[aria-checked=true]::after { transform: translateX(12px); background: var(--bg); } .sw:disabled { opacity: .45; cursor: default; }
+
+  .more { padding: 4px 8px 16px 36px; font-size: 12px; color: var(--text-secondary); }
+  .facts { display: grid; grid-template-columns: 116px minmax(0, 1fr); gap: 8px 16px; max-width: 860px; } .facts dt { color: var(--text-muted); } .facts dd { overflow-wrap: anywhere; }
+  .share { display: flex; flex-wrap: wrap; gap: 6px 22px; margin-bottom: 4px; } .share label { display: inline-flex; align-items: center; gap: 8px; color: var(--text); }
+  .kids { display: grid; grid-template-columns: minmax(100px, max-content) minmax(0, 1fr); gap: 3px 16px; }
+  .acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; max-width: 860px; }
+  .foot { border-top: 1px solid var(--line); padding: 6px 0 0; display: flex; flex-wrap: wrap; gap: 4px; }
+  .empty { padding: 28px 0; color: var(--text-secondary); display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+
+  @container (max-width: 640px) {
+    .open1 { grid-template-columns: 16px minmax(0, 1fr); row-gap: 0; padding-block: 8px; } .open1 .d { grid-column: 2; }
+    .facts, .kids { grid-template-columns: minmax(0, 1fr); gap: 2px; } .facts dd { margin-bottom: 8px; } .kids > :nth-child(even) { margin-bottom: 4px; }
+    .head, .body { padding-inline: 14px; } .head .when { display: none; }
+  }
+
+  /* Dialogs and the toast, as they are in the app today */
+  .scrim { position: fixed; inset: 0; z-index: 9; display: flex; align-items: center; justify-content: center; padding: 16px; background: color-mix(in srgb, var(--bg) 70%, transparent); }
+  .dlg { width: 520px; max-width: 100%; max-height: 85vh; display: flex; flex-direction: column; overflow: hidden; background: var(--surface-overlay); border: 1px solid var(--line-strong); border-radius: 14px; box-shadow: var(--shadow-overlay); outline: none; }
+  .dlg header { display: flex; align-items: flex-start; gap: 12px; padding: 12px 16px; border-bottom: 1px solid var(--line); } .dlg header h2 { font-size: 14px; font-weight: 500; }
+  .dlg .in { padding: 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; } .dlg footer { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 16px; background: var(--surface-sunk); border-top: 1px solid var(--line); }
+  .diff { padding: 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-card); font-size: 11px; overflow-x: auto; } .diff div { white-space: pre; color: var(--text-secondary); }
+  .diff .add { color: var(--success); background: var(--success-tint); } .diff .del { color: var(--danger); background: var(--danger-tint); }
+  .note { display: flex; gap: 8px; padding: 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-card); }
+  .fld > span { display: block; font-size: 11px; color: var(--text-muted); margin-bottom: 3px; }
+  #toast { position: fixed; right: 20px; bottom: 20px; z-index: 8; display: flex; align-items: center; gap: 12px; padding: 10px 10px 10px 14px; background: var(--surface-overlay); border: 1px solid var(--line-strong); border-radius: 10px; box-shadow: var(--shadow-overlay); }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+
+  /* Roster */
+  .open1.mrow { grid-template-columns: 16px minmax(120px, 1.1fr) minmax(130px, 1fr) minmax(150px, 1.7fr) 116px; } .mrow .q { text-align: right; justify-self: end; }
+  .state { width: 44px; } .list { gap: 28px; }
+  .ed .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px 14px; max-width: 1080px; } .ed .acts { max-width: 1080px; align-items: center; }
+  .btn:disabled { opacity: .4; cursor: default; } select.inp { background: var(--surface-overlay); color: var(--text); } .ed .inp { color: var(--text); font-size: 12px; }
+  .loadbox { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); max-width: 1080px; } .loadbox .hd { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; } .loadbox .hd p { flex: 1 1 300px; }
+  .opts { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 0 32px; margin-top: 8px; } .opt { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; border-top: 1px solid var(--line); } .opt > span:first-child { color: var(--text); } .opt small { display: block; font-size: 11px; color: var(--text-muted); } .opt select { width: 170px; flex: none; }
+  .set { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 24px; padding: 12px 8px; } .set .grow { flex: 1 1 260px; } .step { display: flex; align-items: center; gap: 10px; } .step b { min-width: 14px; text-align: center; font-weight: 500; }
+  .pop { position: relative; } .menu { position: absolute; top: 32px; left: 0; z-index: 5; width: 170px; padding: 4px; display: flex; flex-direction: column; background: var(--surface-overlay); border: 1px solid var(--line-strong); border-radius: 10px; box-shadow: var(--shadow-overlay); } .menu button { padding: 6px 10px; border-radius: 6px; font-size: 12px; } .menu button:hover:enabled { background: var(--surface-raised); } .menu button:disabled { opacity: .4; cursor: default; }
+  @container (max-width: 820px) { .open1.mrow { grid-template-columns: 16px minmax(0, 1fr) auto; row-gap: 0; padding-block: 8px; } .mrow .n { grid-column: 2; } .mrow .q { grid-column: 3; grid-row: 1 / span 3; } .mrow .k, .mrow .m { grid-column: 2; } }
+</style>
+</head>
+<body>
+<div class="strip" aria-label="Mockup controls">
+  <b>Mockup</b>
+  <label>State <select id="sState"><option value="load">Load settings</option><option value="ready">Everyone is ready</option><option value="fix">Two need attention</option><option value="quota">Out of quota</option><option value="off">Off in chats</option><option value="many">A big team</option><option value="none">No members</option></select></label>
+  <button type="button" class="btn" id="pop" style="height:24px">Show the load pop-up from a chat</button>
+  <label>Theme <select id="sTheme"><option value="dark">Dark</option><option value="dark warm">Warm dark</option><option value="dark charcoal">Charcoal</option><option value="">Light</option></select></label>
+  <label>Window <select id="sWin"><option value="">Full</option><option value="small">Small</option></select></label>
+</div>
+<div class="app" id="app">
+  <nav class="side" id="side" aria-label="Main"></nav>
+  <main class="main">
+    <header class="head">
+      <h1>Roster</h1>
+      <div class="seg" role="group" aria-label="Roster view" id="views"></div>
+      <span class="grow"></span>
+      <button class="btn" data-add id="add"></button>
+    </header>
+    <div class="body"><div class="page" id="page"></div></div>
+  </main>
+</div>
+<div id="dlg"></div>
+<div id="toast" role="status" hidden></div>
+<script>
+"use strict";
+const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
+/* Paths copied from brain/design/brand/icons */
+const P = { usage:'<path d="M4 19.5h16M6.5 16v-4M11 16V6M15.5 16v-7M20 16v-2.5"/>', alert:'<path d="M12 4 21 19.5H3zM12 10v4"/><path d="M12 17h.01" stroke-width="3"/>', refresh:'<path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.5v4.5H15"/>', check:'<path d="M5 12.5l4.5 4.5L19 7.5"/>', chevr:'<path d="M9.5 6l6 6-6 6"/>', chevd:'<path d="M6 9.5l6 6 6-6"/>', plus:'<path d="M12 5v14M5 12h14"/>', jobs:'<path d="M3 12h3.5l2.5-6 4 12 2.5-6H21"/>', roster:'<path d="M9 11a3.2 3.2 0 1 0 0-6.4A3.2 3.2 0 0 0 9 11zM3.5 19.5c0-3 2.5-5.5 5.5-5.5s5.5 2.5 5.5 5.5M16 4.8a3.2 3.2 0 0 1 0 6M20.5 19.5c0-2.6-1.5-4.6-3.8-5.3"/>', ext:'<path d="M4 9V5h4a2 2 0 1 1 4 0h4v4a2 2 0 1 1 0 4v4h-4a2 2 0 1 0-4 0H4v-4a2 2 0 1 0 0-4z"/>', globe:'<path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3z"/>', layers:'<path d="M12 3.5 20.5 8 12 12.5 3.5 8zM3.5 12.5 12 17l8.5-4.5"/>', settings:'<path d="M4 7h9M17 7h3M4 17h3M11 17h9M15 4.5v5M9 14.5v5"/>', x:'<path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/>', search:'<path d="M10.5 17.5a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4.5-4.5"/>', clock:'<path d="M12 20.5a8.5 8.5 0 1 0 0-17 8.5 8.5 0 0 0 0 17zM12 7.5V12l3 2"/>', folder:'<path d="M3.5 7.5A1.5 1.5 0 0 1 5 6h4l2 2h8a1.5 1.5 0 0 1 1.5 1.5v8A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5z"/>', trash:'<path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l.9 13h9.2l.9-13M10 11v5.5M14 11v5.5"/>', more:'<path d="M6 12h.01M12 12h.01M18 12h.01" stroke-width="3"/>', archive:'<path d="M4 5h16v4H4zM5.5 9v10h13V9M10 13h4"/>' };
+const ico = (n, s = 14, c = "") => `<svg class="${c}" width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${P[n]}</svg>`;
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const light = () => !document.documentElement.classList.contains("dark");
+const PROV = { claude: ["Claude Code", "claude-code", ["opus", "sonnet", "haiku"]], agy: ["Antigravity", "antigravity", ["gemini-4-neon", "gemini-4-carbon", "gemini-4-hydrogen"]], codex: ["Codex", "codex-on-*", ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6-luna"]], freellm: ["FreeLLMAPI", "freellm", ["auto", "gemini-2.5-pro", "deepseek-r1"]], ollama: ["Ollama", "ollama-on-*", ["qwen38-27b-64k", "llama4-8b-32k"]], strata: ["Strata", "strata", ["qwen4-35b-a3b-ud-iq4_xs", "qwen4-35b-a3b", "qwen2.5-7b-instruct"]], anthropic: ["Anthropic API", "anthropic-on-*", ["claude-opus-5-5", "claude-sonnet-5-5"]], openai: ["OpenAI API", "codex-on-*", ["gpt-5.2", "gpt-5.2-mini"]] };
+const billed = (p) => p === "anthropic" || p === "openai", local = (p) => p === "ollama" || p === "strata";
+const logo = (p) => `<img class="logo" src="../brand/providers/${PROV[p][1].replace("*", light() ? "light" : "dark")}.svg" alt="${PROV[p][0]}" title="${PROV[p][0]}">`;
+const KIND = { writer: ["Writer", "edits files"], reviewer: ["Reviewer", "reads only"], qa: ["QA", "reads only"] };
+const EFFORT = ["Default", "Low", "Medium", "High", "Extra high", "Max"];
+let uid = 0;
+const mem = (name, kind, p, model, effort = "Medium", o = {}) => ({ id: "m" + ++uid, name, kind, p, model, effort, n: 1, on: !billed(p), ...o });
+function sample(s) {
+  uid = 0;
+  const base = [mem("Backend builder", "writer", "claude", "sonnet", "Medium", { n: 2 }), mem("UI builder", "writer", "agy", "gemini-4-neon", "High"), mem("Code reviewer", "reviewer", "codex", "gpt-6-luna"), mem("Quick fixer", "writer", "ollama", "qwen38-27b-64k", "Low"), mem("Second opinion", "reviewer", "anthropic", "claude-opus-5-5", "High")];
+  if (s === "load") base[3] = mem("Local light coder", "writer", "strata", "qwen4-35b-a3b-ud-iq4_xs");
+  if (s === "fix") { base[3] = mem("Quick fixer", "writer", "strata", "old-local-model", "Low", { bad: 'Strata doesn\'t list "old-local-model".' }); base[2].bad = "Codex isn't installed, or its model list couldn't be read."; }
+  if (s === "quota") base[1].out = true;
+  if (s === "many") base.push(mem("Test writer", "writer", "claude", "haiku", "Low"), mem("Researcher", "writer", "freellm", "auto"), mem("QA checker", "qa", "agy", "gemini-4-carbon"), mem("Docs drafter", "writer", "strata", "qwen4-35b-a3b", "Low"), mem("Release QA", "qa", "codex", "gpt-6-luna", "Low"));
+  const lead = (p, model) => ({ id: "lead", lead: true, name: "Build job lead", p, model, effort: "Medium", n: 1 });
+  return [{ id: "t1", name: "Everyday team", agents: s === "none" ? [] : base, lead: lead("claude", "opus") }, { id: "t2", name: "Deep review", agents: [mem("Core implementer", "writer", "claude", "opus", "High", { n: 2 }), mem("QA checker", "qa", "agy", "gemini-4-carbon", "High")], lead: lead("claude", "opus") }, { id: "t0", name: "Default team", builtIn: true, agents: [mem("Builder", "writer", "claude", "sonnet"), mem("Reviewer", "reviewer", "agy", "gemini-4-carbon")], lead: lead("claude", "opus") }];
+}
+/* Load settings belong to the model, so every member on it shares them. */
+const LOAD = { "qwen4-35b-a3b-ud-iq4_xs": { auto: true, ctx: "128K", draft: "Auto", room: true, loop: false, pics: false } }, FRESH = { auto: false, ctx: "64K", draft: "Auto", room: true, loop: false, pics: false };
+const loadOf = (m) => LOAD[m] ?? FRESH, same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const loadSays = (l) => `${l.auto ? "Loads by itself when a chat needs it" : "Asks you before it loads"}, with ${l.ctx} context, ${l.room ? "leaving room for your work" : "at full performance"}${l.loop ? ", looping twice" : ""}${l.pics ? ", and reads pictures" : ""}.`;
+const opts = (l, dlg) => { const sw = (k, on) => `<button type="button" role="switch" class="sw" data-lsw="${k}" aria-checked="${on}" aria-label="${k}"></button>`, sel = (k, vals, v) => `<select class="inp" data-lsel="${k}" aria-label="${k}">${vals.map((x) => opt(x, x === "Auto" ? "Auto (recommended)" : x, v)).join("")}</select>`, row = (t, h, c) => `<div class="opt"><span>${t}<small>${h}</small></span>${c}</div>`;
+  return `<div class="opts" ${dlg ? 'style="grid-template-columns:1fr;margin:0"' : ""}>${dlg ? "" : row("Load by itself", "Off: Central asks you each time", sw("auto", l.auto))}${row("Context", "How much it can keep in mind", sel("ctx", ["32K", "64K", "128K", "256K"], l.ctx))}${row("Leave room for my work", "Off: full performance", sw("room", l.room))}${row("Drafting", "Guesses ahead to answer faster", sel("draft", ["Auto", "MTP", "DFlash2", "DFly", "Off"], l.draft))}${row("Loop twice", "Slower, better answers with less thinking", sw("loop", l.loop))}${row("Read pictures", "Lets it look at images", sw("pics", l.pics))}${dlg ? row("Load by itself from now on", "Agents then don't ask", sw("auto", l.auto)) : ""}</div>`; };
+const MEM = "Needs 32 GB of memory. Free now: 12.6 GB of graphics memory and 21.4 GB of RAM.";
+let teams = sample("load"), S = { view: "team", team: "t1", def: "t1", chats: true, open: null, draft: null, adding: false, menu: false, more: false, lim: { max: 4, budget: 1000000, out: "ask", merge: true } };
+const team = () => teams.find((t) => t.id === S.team), QUOTA = { claude: 87, agy: 49, codex: 63 };
+const cost = (a) => billed(a.p) ? "$ per use" : local(a.p) ? "On this PC" : a.p === "freellm" ? "Free gateway" : `${QUOTA[a.p]}% quota left`;
+const seg = (opts, val, act) => opts.map(([v, l]) => `<button type="button" data-${act}="${v}" aria-pressed="${v === val}">${l}</button>`).join("");
+const list = (a) => a.length < 2 ? a.join("") : `${a.slice(0, -1).join(", ")} and ${a.at(-1)}`;
+const go = (a) => `<button type="button" class="link" data-goto="${a.id}">${esc(a.name)}</button>`;
+const num = (n) => n >= 1e6 ? `${n / 1e6} million` : `${Math.round(n / 1000)},000`;
+
+function verdict(ic, c, big, sub) { return `<div class="verdict"><span class="${c}">${ico(ic, 20)}</span><div><p class="big">${big}</p><p class="s12 sec">${sub}</p></div></div>`; }
+function teamVerdict(t) {
+  const bad = t.agents.filter((a) => a.bad), out = t.agents.filter((a) => a.out), idle = t.agents.filter((a) => !a.on && !a.bad), n = t.agents.length;
+  const use = t.id === S.def ? "New chats start with this team." : `New chats start with ${esc(teams.find((x) => x.id === S.def).name)}.`;
+  if (!n) return verdict("roster", "mut", "This team has no members yet", "Add a model you'd like to hand work to. Whichever model you chat with leads.");
+  if (bad.length) return verdict("alert", "warn", bad.length === 1 ? `${esc(bad[0].name)} can't work right now` : `${bad.length} members can't work right now`, `Open ${list(bad.map(go))} to see why. The other ${n - bad.length} can help.`);
+  if (out.length) return verdict("alert", "warn", `${esc(out[0].name)} is out of quota`, `${go(out[0])} can work again when its plan resets. The other ${n - 1} can help until then.`);
+  if (!S.chats) return verdict("roster", "mut", "Chats work without the team", "Build jobs still use it. Turn on Use in chats to let the model you talk to hand work out.");
+  const on = n - idle.length;
+  return verdict("check", "ok", idle.length ? `${on} of ${n} members can help in chats` : `All ${n} members can help in chats`, `${idle.length ? `Only in build jobs: ${list(idle.map(go))}. ` : ""}${use}`);
+}
+const opt = (v, l, cur) => `<option value="${esc(v)}" ${v === cur ? "selected" : ""}>${esc(l)}</option>`;
+function editor(a, isNew) {
+  const d = S.draft, models = PROV[d.p][2].includes(d.model) || d.custom ? PROV[d.p][2] : [d.model, ...PROV[d.p][2]];
+  const f = (l, html, c = "") => `<label class="fld ${c}"><span>${l}</span>${html}</label>`;
+  const changed = isNew || ["name", "kind", "p", "model", "effort", "n"].some((k) => d[k] !== a[k]) || (d.load && !same(d.load, loadOf(d.model)));
+  if (d.p === "strata" && !a.lead && d.model) d.load ??= { ...loadOf(d.model) }; else delete d.load;
+  const provs = Object.entries(PROV).filter(([k]) => !a.lead || (k !== "codex" && k !== "openai"));
+  return `<div class="more ed">${a.bad ? `<p class="warn row" style="margin-bottom:10px">${ico("alert", 13)}${esc(a.bad)} Pick another model, or keep it until it's back.</p>` : ""}
+    <div class="grid">${a.lead ? "" : f("Name", `<input class="inp" data-f="name" value="${esc(d.name)}" placeholder="Backend builder">`) + f("Job", `<select class="inp" data-f="kind">${Object.entries(KIND).map(([k, v]) => opt(k, `${v[0]}, ${v[1]}`, d.kind)).join("")}</select>`)}
+      ${f("Provider", `<select class="inp" data-f="p">${provs.map(([k, v]) => opt(k, v[0], d.p)).join("")}</select>`)}
+      ${f("Model", d.custom ? `<input class="inp mono" data-f="model" value="${esc(d.model)}" placeholder="Model name">` : `<select class="inp mono" data-f="model">${models.map((m) => opt(m, m, d.model)).join("")}<option value="__own">Another model…</option></select>`)}
+      ${f("Effort", `<select class="inp" data-f="effort">${EFFORT.map((e) => opt(e, e, d.effort)).join("")}</select>`)}
+      ${a.lead ? "" : f("Copies", `<input class="inp mono" type="number" min="1" max="16" data-f="n" value="${d.n}">`)}</div>
+    <p class="mut" style="margin-top:8px">${a.lead ? "Splits a build job across the members and reviews their results. In a chat, the model you're talking to leads." : billed(d.p) ? "Billed per use, so chats only use it if you switch it on." : local(d.p) ? "Runs on this PC. Local models work one at a time." : d.p === "freellm" ? "A free gateway: don't send it private code." : `Uses your ${PROV[d.p][0]} plan, ${QUOTA[d.p]}% left.`}</p>
+    ${d.load ? `<div class="loadbox"><div class="hd"><p><span style="color:var(--text)">${loadSays(d.load)}</span><br><span class="mut">${S.loadOpen ? `${MEM} Every member on this model shares these settings.` : MEM}</span></p><button type="button" class="btn" data-lopen aria-expanded="${S.loadOpen}">${S.loadOpen ? "Hide load settings" : "Load settings"}</button></div>${S.loadOpen ? opts(d.load) : ""}</div>` : ""}
+    <div class="acts">${`<button type="button" class="btn ${changed ? "pri" : ""}" data-save ${changed ? "" : "disabled"}>${isNew ? "Add to team" : "Save changes"}</button>`}${changed ? `<button type="button" class="btn" data-cancel>${isNew ? "Cancel" : "Discard"}</button>` : ""}${a.lead || isNew ? "" : `<span class="grow"></span><button type="button" class="btn gh" data-dup="${a.id}">Duplicate</button><button type="button" class="btn gh del" data-remove="${a.id}">${ico("trash")}Remove</button>`}</div></div>`;
+}
+function rowHtml(a) {
+  const o = S.open === a.id, dim = !a.lead && (!a.on || !S.chats);
+  const status = a.bad ? `<span class="warn row" style="gap:5px">${ico("alert", 12)}Can't work</span>` : a.out ? `<span class="warn row" style="gap:5px">${ico("alert", 12)}Out of quota</span>` : cost(a);
+  return `<div class="item ${o ? "open" : ""}"><div class="line"><button type="button" class="open1 mrow" data-ext="${a.id}" aria-expanded="${o}">${logo(a.p)}<span class="n tr">${esc(a.name)}${a.n > 1 ? ` <span class="mut s12">x${a.n}</span>` : ""}</span><span class="d k tr">${a.lead ? "Splits the work" : `${KIND[a.kind][0]}, ${KIND[a.kind][1]}`}</span><span class="m tr"><span class="mono s12">${esc(a.model)}</span><span class="d">, ${a.effort === "Default" ? "default" : a.effort.toLowerCase()} effort</span></span><span class="d q">${status}</span></button><span class="state">${a.lead ? "" : `<button type="button" role="switch" class="sw" data-toggle="${a.id}" aria-checked="${a.on && S.chats && !a.bad}" aria-label="Use ${esc(a.name)} in chats" title="${!S.chats ? "Turn on Use in chats first" : a.bad ? "Fix its model first" : ""}" ${!S.chats || a.bad ? "disabled" : ""}></button>`}</span>${ico("chevr", 14, "chev")}</div>${o ? editor(a) : ""}</div>`;
+}
+function teamHtml() {
+  const t = team(), d = t.id === S.def, long = t.agents.length > 9 && !S.more, rows = long ? t.agents.slice(0, 8) : t.agents;
+  return teamVerdict(t) + `<div class="tools"><div class="seg" role="group" aria-label="Team">${seg(teams.map((x) => [x.id, esc(x.name)]), S.team, "team")}</div>${d ? '<span class="s12 mut">Default for new chats</span>' : '<button type="button" class="btn" data-default>Make default</button>'}
+    <span class="pop"><button type="button" class="btn gh ico" data-menu aria-expanded="${S.menu}" aria-label="Team actions">${ico("more", 16)}</button>${S.menu ? `<span class="menu"><button type="button" data-new>New team</button><button type="button" data-tdup>Duplicate team</button><button type="button" data-rename ${t.builtIn ? "disabled" : ""}>Rename team</button><button type="button" class="bad" data-tdel ${t.builtIn ? "disabled" : ""}>Delete team</button></span>` : ""}</span>
+    <span class="grow"></span><label class="row s12">Use in chats<button type="button" role="switch" class="sw" data-chats aria-checked="${S.chats}" aria-label="Use the team in chats"></button></label></div>
+  <div class="list"><section><div class="sh"><h2 class="t">Members</h2><span class="rule"></span><span class="s11 mut">${t.agents.length ? "In chats" : ""}</span><span style="width:22px"></span></div>${rows.map(rowHtml).join("")}${S.adding ? `<div class="item open"><div class="line" style="padding:0 8px"><span style="color:var(--text)">New member</span></div>${editor(S.draft, true)}</div>` : ""}
+    ${long || S.more ? `<div class="foot"><button type="button" class="btn gh" data-more>${S.more ? "Show fewer" : `Show ${t.agents.length - 8} more`}</button></div>` : !t.agents.length && !S.adding ? `<div class="empty"><button type="button" class="btn" data-add>${ico("plus")}Add member</button></div>` : ""}</section>
+  <section><div class="sh"><h2 class="t">Build jobs only</h2><span class="rule"></span></div>${rowHtml(t.lead)}</section></div>
+  ${t.builtIn ? '<p class="s12 mut" style="margin-top:18px">This team comes with Central. Changing it makes your own copy, and this one stays as it is.</p>' : ""}`;
+}
+function limitsHtml() {
+  const l = S.lim, r = (t, h, c) => `<div class="item set"><div class="grow"><div>${t}</div><div class="s12 mut">${h}</div></div>${c}</div>`;
+  return verdict("check", "ok", `Up to ${l.max} ${l.max === 1 ? "member works" : "members work"} at once, sharing ${num(l.budget)} tokens per chat`, `${l.out === "ask" ? "When the tokens run out, Central asks you." : "When the tokens run out, the lead finishes alone."} These limits apply to every team.`) +
+    `<section><div class="sh"><h2 class="t">In every chat</h2><span class="rule"></span></div>
+    ${r("Working at once", "Up to 8. Others wait their turn, and local models run one at a time.", `<span class="step"><button type="button" class="btn ico" data-step="-1" aria-label="Fewer" ${l.max < 2 ? "disabled" : ""}>−</button><b class="mono">${l.max}</b><button type="button" class="btn ico" data-step="1" aria-label="More" ${l.max > 7 ? "disabled" : ""}>+</button></span>`)}
+    ${r("Token budget", "Counts the members' tokens, not the lead's. At 90%, nobody new starts and members hand over their work.", `<span class="row"><input class="inp mono" style="width:120px" type="number" min="10000" max="5000000" step="10000" data-l="budget" value="${l.budget}" aria-label="Token budget"><span class="s12 mut">tokens</span></span>`)}
+    ${r("When the budget runs out", "Nothing is lost either way: edits stay on the member's branch.", `<div class="seg" role="group" aria-label="When the budget runs out">${seg([["ask", "Ask me"], ["lead", "The lead finishes alone"]], l.out, "out")}</div>`)}
+    ${r("Merge finished work automatically", "Off: you press Merge into chat on the member's card.", `<button type="button" role="switch" class="sw" data-merge aria-checked="${l.merge}" aria-label="Merge finished work automatically"></button>`)}</section>`;
+}
+function side() {
+  const n = (i, l, on, b = "") => `<div class="nav ${on ? "on" : ""}">${ico(i, 16)}<span class="grow">${l}</span>${b}</div>`;
+  $("#side").innerHTML = `<div class="row" style="padding:0 6px 14px"><img src="../brand/logo/mark-on-${light() ? "light" : "dark"}.svg" width="20" alt=""><b class="grow" style="font-size:14px;font-weight:600">Central</b><span class="mono s11 mut">beta</span></div><div class="btn" style="margin-bottom:12px;height:32px">${ico("plus")}<span class="grow">New chat</span><span class="mono s11 mut">ctrl n</span></div>` +
+    n("alert", "Needs you") + n("jobs", "Jobs", 0, '<span class="mono s11" style="color:var(--accent)">1 running</span>') + n("roster", "Roster", 1) + n("ext", "Extensions") + n("usage", "Usage") + n("globe", "Explore") + n("layers", "Claude artifacts") +
+    `<div class="sh" style="padding:18px 6px 6px"><span class="t">Projects</span><span class="rule"></span></div>` + ["acme-shop", "invoice-api", "pixel-garden", "docs-site"].map((x) => `<div class="nav">${ico("chevr", 12)}<span>${x}</span></div>`).join("") + `<span class="grow"></span>` + n("settings", "Settings");
+}
+
+function render() {
+  const f = document.activeElement, key = f?.closest("#app") && [...f.attributes].find((x) => x.name.startsWith("data-"));
+  $("#views").innerHTML = seg([["team", "Team"], ["limits", "Chat limits"]], S.view, "view"); $("#add").hidden = S.view !== "team";
+  $("#page").innerHTML = S.view === "team" ? teamHtml() : limitsHtml();
+  if (key) $(`#app [${key.name}="${CSS.escape(key.value)}"]`)?.focus({ preventScroll: true });
+}
+let back;
+function dialog(title, body, ok, save, bad) { onSave = save; $("#dlg").innerHTML = `<div class="scrim"><form class="dlg" style="width:440px" role="dialog" aria-modal="true" aria-label="${esc(title)}" tabindex="-1"><header><h2 class="grow">${esc(title)}</h2><button type="button" class="btn gh ico" data-close aria-label="Close">${ico("x")}</button></header><div class="in sec">${body}</div><footer><button type="button" class="btn" data-close>Cancel</button><button class="btn ${bad ? "del" : "pri"}">${ok}</button></footer></form></div>`; ($("#dlg input") ?? $("#dlg .dlg")).focus(); }
+let onSave = null; const close = () => { S.pop = null; $("#dlg").innerHTML = ""; onSave = null; };
+function toast(msg, undo) { S.undo = undo; $("#toast").innerHTML = `<span class="ok">${ico("check")}</span><span>${esc(msg)}</span>${undo ? '<button type="button" class="btn" data-undo>Undo</button>' : ""}<button type="button" class="btn gh ico" data-untoast aria-label="Dismiss">${ico("x")}</button>`; $("#toast").hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => ($("#toast").hidden = true), 8000); }
+/* The same settings when a chat needs the model: still a pop-up, since something is waiting for the answer. */
+function popup() { dialog("Load qwen4-35b-a3b-ud-iq4_xs?", `<div><p style="color:var(--text)">Local light coder needs this model for "Draft the release notes" and waits for you.</p><p class="s12 mut" style="margin-top:4px">${MEM}</p></div>${opts(S.pop, true)}`, "Load model", () => { LOAD["qwen4-35b-a3b-ud-iq4_xs"] = { ...S.pop }; close(); render(); toast("Loading qwen4-35b-a3b-ud-iq4_xs."); }); $("#dlg footer [data-close]").textContent = "Don't load"; }
+/* Changes the team; the built-in one becomes the owner's own copy first. */
+function edit(fn, msg) {
+  const was = teams, at = S.team, def = S.def; let t = structuredClone(team());
+  if (t.builtIn) { t = { ...t, id: "t" + Date.now(), name: "My team", builtIn: false }; msg = 'Saved as your own team, "My team"'; teams = [...teams, t]; if (S.def === at) S.def = t.id; S.team = t.id; }
+  fn(t); teams = teams.map((x) => x.id === t.id ? t : x); S.open = S.draft = null; S.adding = false; render();
+  if (msg) toast(`${msg}.`, () => { teams = was; S.team = at; S.def = def; render(); toast("Change undone."); });
+}
+const find = (t, id) => id === "lead" ? t.lead : t.agents.find((a) => a.id === id);
+function openRow(id) { S.adding = false; S.open = S.open === id ? null : id; S.draft = S.open ? { ...find(team(), id) } : null; }
+function nameDialog(title, value, ok, done) { dialog(title, `<label class="fld"><span>Name</span><input class="inp" id="tname" value="${esc(value)}"></label>`, ok, () => { const v = $("#tname").value.trim(); if (v) { close(); done(v); render(); } }); }
+document.addEventListener("click", (ev) => {
+  if (ev.target.classList.contains("scrim")) return close();
+  const b = ev.target.closest("button"), d = b?.dataset;
+  if (S.menu && !(d && "menu" in d)) { S.menu = false; if (!b) return render(); }
+  if (!b) { if (ev.target.closest(".line") && !ev.target.closest(".state")) $("[data-ext]", ev.target.closest(".line"))?.click(); return; }
+  const t = team();
+  if ("close" in d) return close(); if ("undo" in d) return S.undo?.(); if ("untoast" in d) return void ($("#toast").hidden = true);
+  const L = $("#dlg .dlg") ? S.pop : S.draft?.load;
+  if (d.lsw) { L[d.lsw] = !L[d.lsw]; return S.pop ? popup() : render(); }
+  if ("lopen" in d) { S.loadOpen = !S.loadOpen; return render(); }
+  if (b.id === "pop") { S.pop = { ...loadOf("qwen4-35b-a3b-ud-iq4_xs"), auto: false }; return popup(); }
+  if (d.view) S.view = d.view;
+  else if (d.team) { S.team = d.team; S.open = S.draft = null; S.adding = S.more = false; }
+  else if ("menu" in d) S.menu = !S.menu;
+  else if ("default" in d) { S.def = t.id; toast(`New chats now start with ${t.name}.`); }
+  else if ("chats" in d) S.chats = !S.chats;
+  else if (d.ext) openRow(d.ext);
+  else if (d.goto) { S.more = true; S.open = null; openRow(d.goto); render(); const el = $(`[data-ext="${d.goto}"]`); el.focus(); return el.scrollIntoView({ block: "center", behavior: "smooth" }); }
+  else if (d.toggle) return edit((x) => { const a = find(x, d.toggle); a.on = !a.on; });
+  else if ("add" in d) { S.view = "team"; S.open = null; S.adding = true; S.draft = { ...mem("", "writer", "claude", "sonnet") }; render(); const el = $('[data-f="name"]'); el.focus(); return el.scrollIntoView({ block: "center", behavior: "smooth" }); }
+  else if ("save" in d) {
+    const n = { ...S.draft, name: S.draft.name.trim(), n: Math.min(16, Math.max(1, Math.round(S.draft.n) || 1)) }; if (n.load) LOAD[n.model] = n.load; delete n.load; delete n.custom;
+    if (!n.name) return $('[data-f="name"]').focus(); if (!n.model) return $('[data-f="model"]').focus();
+    const old = S.adding ? null : find(t, n.id); if (old && (old.p !== n.p || old.model !== n.model)) { delete n.bad; delete n.out; if (billed(old.p) !== billed(n.p)) n.on = !billed(n.p); }
+    if (!old) n.on = !billed(n.p);
+    return edit((x) => { if (n.lead) x.lead = n; else if (old) x.agents = x.agents.map((a) => a.id === n.id ? n : a); else x.agents.push(n); }, old ? `Saved ${n.name}` : `Added ${n.name}`);
+  }
+  else if ("cancel" in d) { if (S.adding) { S.adding = false; S.draft = null; } else S.draft = { ...find(t, S.open) }; }
+  else if (d.dup) { const a = find(t, d.dup); return edit((x) => x.agents.push({ ...a, id: "m" + ++uid + "c", name: `${a.name} copy` }), `Duplicated ${a.name}`); }
+  else if (d.remove) { const a = find(t, d.remove); return edit((x) => { x.agents = x.agents.filter((y) => y.id !== a.id); }, `Removed ${a.name}`); }
+  else if ("more" in d) S.more = !S.more;
+  else if ("new" in d || "tdup" in d) nameDialog("new" in d ? "New team" : "Duplicate team", "new" in d ? "" : `${t.name} copy`, "new" in d ? "Create team" : "Duplicate team", (v) => { const c = { ...structuredClone(t), id: "t" + Date.now(), name: v, builtIn: false }; if ("new" in d) c.agents = []; teams = [...teams, c]; S.team = c.id; S.open = null; });
+  else if ("rename" in d) nameDialog("Rename team", t.name, "Rename team", (v) => { teams = teams.map((x) => x.id === t.id ? { ...x, name: v } : x); });
+  else if ("tdel" in d) dialog(`Delete "${t.name}"?`, `Its ${t.agents.length} members go with it. Chats that use it move to the default team.`, "Delete team", () => { teams = teams.filter((x) => x !== t); if (S.def === t.id) S.def = teams[0].id; S.team = S.def; S.open = null; close(); render(); }, true);
+  else if (d.step) S.lim.max += +d.step;
+  else if (d.out) S.lim.out = d.out;
+  else if ("merge" in d) S.lim.merge = !S.lim.merge;
+  else return;
+  render();
+});
+document.addEventListener("submit", (e) => { e.preventDefault(); onSave?.(); });
+document.addEventListener("change", (e) => {
+  const ls = e.target.dataset.lsel; if (ls) { (S.pop ?? S.draft.load)[ls] = e.target.value; return S.pop ? popup() : render(); }
+  const k = e.target.dataset.f, l = e.target.dataset.l; if (l) { S.lim[l] = Math.min(5e6, Math.max(1e4, Math.round(+e.target.value || 1e6))); return void setTimeout(render, 200); }
+  if (!k || e.target.tagName === "INPUT") return; const v = e.target.value;
+  if (k === "p") Object.assign(S.draft, { p: v, model: PROV[v][2][0], custom: false, load: undefined }); else if (v === "__own") Object.assign(S.draft, { model: "", custom: true }); else { S.draft[k] = k === "n" ? +v : v; if (k === "model") delete S.draft.load; }
+  render();
+});
+document.addEventListener("input", (e) => { const k = e.target.dataset.f; if (e.target.tagName === "INPUT" && k) { S.draft[k] = k === "n" ? +e.target.value : e.target.value; const s = $("[data-save]"); if (s.disabled) { const p = e.target.selectionStart; render(); const el = $(`[data-f="${k}"]`); if (k !== "n") el.setSelectionRange(p, p); } } });
+document.addEventListener("keydown", (e) => {
+  if ($("#dlg .dlg")) { if (e.key === "Escape") close(); return; }
+  if (e.key === "Escape") { const id = S.open; S.menu = S.adding = false; S.open = S.draft = null; render(); if (id) $(`[data-ext="${id}"]`)?.focus(); }
+  else if (e.key === "Enter" && e.target.dataset.f && e.target.tagName === "INPUT") { e.preventDefault(); $("[data-save]")?.click(); }
+  else if (/^Arrow(Up|Down)$/.test(e.key) && e.target.dataset?.ext) { const all = $$("[data-ext]"); e.preventDefault(); all[all.indexOf(e.target) + (e.key === "ArrowDown" ? 1 : -1)]?.focus(); }
+});
+$("#sState").onchange = (e) => { teams = sample(e.target.value); Object.assign(S, { view: "team", team: "t1", def: "t1", chats: e.target.value !== "off", open: null, draft: null, adding: false, more: false }); if (e.target.value === "load") showLoad(); render(); };
+$("#sTheme").onchange = (e) => { document.documentElement.className = e.target.value; side(); render(); };
+$("#sWin").onchange = (e) => $("#app").classList.toggle("small", !!e.target.value);
+const showLoad = () => { S.loadOpen = true; openRow(teams[0].agents[3].id); };
+$("#add").innerHTML = ico("plus") + "Add member"; side(); showLoad(); render();
+</script>
+</body>
+</html>

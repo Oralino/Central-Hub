@@ -15,7 +15,7 @@ Steps 1 to 4 and most of step 5 landed in T-021 (PR #16):
 - Home is what a new chat shows above its composer, so the chat stays the home screen (DESIGN.md "Chat (home)"): greeting, today's numbers, recent chats, and in the context panel quota left, the live job and the default team. Numbers come from the core only; there is no made-up trend line.
 - Tooling: Prettier (with the Tailwind class order plugin) and ESLint run in CI. `npm run format`, `npm run lint`, and `npm run icons` regenerates `src/ui/icons.tsx` with `scripts/generate-icons.mjs`.
 
-Still to do: Tooltip (charts use the native title for now), TokenBars and Heatmap on Usage, and the RAM check on the packaged app.
+Still to do: the RAM check on the packaged app.
 
 ## Target layout
 ```
@@ -31,7 +31,7 @@ src/
     Badge.tsx  StatusDot.tsx  Meter.tsx
     SectionHeader.tsx  StatCard.tsx  DataTable.tsx  JobCard.tsx  NavItem.tsx
     Dialog.tsx  Toast.tsx  Tooltip.tsx  EmptyState.tsx  Message.tsx
-    charts/ Sparkline.tsx  TokenBars.tsx  Heatmap.tsx  Timeline.tsx  QuotaRing.tsx
+    charts/ Sparkline.tsx  HighlightBars.tsx  Heatmap.tsx  Timeline.tsx  QuotaRing.tsx
   assets/providers/*.svg   copied from brain/design/brand/providers/
 ```
 Props for each component are specified in [COMPONENTS.md](COMPONENTS.md). Styles come from Tailwind utilities on tokens; [brand/components.css](brand/components.css) is the visual reference for every state, not a file to import.
@@ -49,7 +49,7 @@ Each step is small enough to review, keeps CI green and leaves the app usable. E
    - Replace `@tabler/icons-react` imports file by file; remove the dependency when none are left.
 3. **Base components**: Button, Field, Switch, Checkbox, Menu, Dialog, Badge, StatusDot, Tooltip, Toast, SectionHeader, EmptyState in `src/ui/`. Replace `BTN_PRIMARY`, `BTN_SECONDARY` and `INPUT` in `src/extensions/ui.tsx` with them.
 4. **Shell**: Sidebar (NavItem, new logo, recent chats with StatusDot), Composer, context panel.
-5. **Screens**, one PR each, matching the mockups: Home (a new start screen in the mockups with StatCards, recent chats and quota rings; DESIGN.md v1 makes the chat the home, so this one needs the owner's explicit OK), Chat (Message, JobCard inline), Jobs (Timeline, board), Roster, Usage (TokenBars, Heatmap), Extensions, Settings.
+5. **Screens**, one PR each, matching the mockups: Home (a new start screen in the mockups with StatCards, recent chats and quota rings; DESIGN.md v1 makes the chat the home, so this one needs the owner's explicit OK), Chat (Message, JobCard inline), Jobs (Timeline, board), Roster, Usage (HighlightBars, Heatmap), Extensions, Settings.
 6. **Cleanup**: delete the v1 alias block in `styles.css`, any leftover v1 class strings, and the `@tabler/icons-react` dependency. Close T-021.
 
 ## Tailwind utility names (v2)

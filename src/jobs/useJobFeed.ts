@@ -334,6 +334,7 @@ export function useJobFeed(): JobFeed {
               textClass: line.error ? "text-danger" : meta.textClass,
               text: line.text,
               kind: logKindOf(event.event),
+              taskId: event.taskId,
             },
             line.stream,
           );

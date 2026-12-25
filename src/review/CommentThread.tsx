@@ -48,7 +48,9 @@ function Author({ comment }: { comment: ReviewComment }) {
           Y
         </span>
         <span className="text-[12px] font-medium text-text">You</span>
-        <Badge>You</Badge>
+        <span aria-hidden="true" className="inline-flex">
+          <Badge>You</Badge>
+        </span>
       </>
     );
   }
@@ -57,7 +59,9 @@ function Author({ comment }: { comment: ReviewComment }) {
     <>
       {provider && <ProviderMark provider={provider} />}
       <span className="text-[12px] font-medium text-text">{agentName(a.provider)}</span>
+      <span className="sr-only">, </span>
       <Badge>Agent</Badge>
+      {a.model && <span className="sr-only">, </span>}
       {a.model && <span className="truncate font-mono text-[11px] text-text-muted">{a.model}</span>}
     </>
   );
@@ -71,12 +75,15 @@ const SEVERITY_TONE: Record<ReviewComment["severity"], { tone: Tone; icon: "aler
 export function CommentThread({
   comments,
   onDismiss,
+  onShow,
   showPlace = false,
   className = "",
 }: {
   comments: ReviewComment[];
   /** Offered on comments that are still open; omit to make the thread read only. */
   onDismiss?: (commentId: string) => Promise<void> | void;
+  /** Offered as "Show in the changes" on a comment that belongs to a line. */
+  onShow?: (comment: ReviewComment) => void;
   /** Names the file and line above each comment, for lists that are not inside the diff. */
   showPlace?: boolean;
   className?: string;
@@ -100,20 +107,30 @@ export function CommentThread({
         <li key={c.id} className={`flex flex-col gap-1.5 px-3 py-2.5 ${c.status === "dismissed" ? "opacity-70" : ""}`}>
           <div className="flex flex-wrap items-center gap-2">
             <Author comment={c} />
+            <span className="sr-only">, </span>
             <span className="ml-auto flex shrink-0 items-center gap-1.5">
               <Badge tone={SEVERITY_TONE[c.severity].tone} icon={SEVERITY_TONE[c.severity].icon}>
                 {SEVERITY_LABEL[c.severity]}
               </Badge>
+              <span className="sr-only">, </span>
               <StatusBadge status={c.status} />
+              <span className="sr-only">, </span>
             </span>
           </div>
           {showPlace && <span className="font-mono text-[11px] text-text-muted">{commentPlace(c)}</span>}
           <p className="text-[13px] whitespace-pre-wrap text-text">{c.text}</p>
-          {onDismiss && c.status === "open" && (
-            <div>
-              <Button size="sm" variant="ghost" busy={busy === c.id} onClick={() => void dismiss(c.id)}>
-                Dismiss
-              </Button>
+          {((onDismiss && c.status === "open") || (onShow && c.path)) && (
+            <div className="-ml-2.5 flex flex-wrap">
+              {onDismiss && c.status === "open" && (
+                <Button size="sm" variant="ghost" busy={busy === c.id} onClick={() => void dismiss(c.id)}>
+                  Dismiss
+                </Button>
+              )}
+              {onShow && c.path && (
+                <Button size="sm" variant="ghost" onClick={() => onShow(c)}>
+                  Show in the changes
+                </Button>
+              )}
             </div>
           )}
         </li>

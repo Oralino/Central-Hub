@@ -4,7 +4,8 @@
 //! file and takes it out again afterwards: an existing file is kept and restored byte for
 //! byte, a new one is deleted. A `guard` per run is refcounted per folder (two replies in one
 //! folder share one entry). The file holds the run's token, so leftovers from a crash are
-//! restored at the next launch (`recover`), from a list kept in the app's data folder.
+//! restored at the next launch (`recover`, called by `run_dir`), from a list kept in the run's
+//! own folder.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -14,6 +15,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 const SERVER: &str = "hub-browser";
+/// The list of config files a run has touched, in that run's folder.
+pub(crate) const LEFTOVERS: &str = "browser-agy-leftovers.json";
 
 #[derive(Serialize, Deserialize, Clone)]
 struct Entry {
@@ -45,17 +48,21 @@ fn reg() -> std::sync::MutexGuard<'static, Registry> {
     REG.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Keeps what is still written in `dir/browser-agy-leftovers.json`, and restores whatever an
-/// earlier run left behind. Called once at launch.
+/// Keeps the list of touched files in `dir`, this run's own folder. Called once at launch.
 pub fn init(dir: &Path) {
-    let list = dir.join("browser-agy-leftovers.json");
+    reg().list = Some(dir.join(LEFTOVERS));
+}
+
+/// Restores what an earlier run left behind, from the list in its folder `dir`, and deletes the
+/// list. Only for a run that is gone (`run_dir` checks): a running one still uses those files.
+pub(crate) fn recover(dir: &Path) {
+    let list = dir.join(LEFTOVERS);
     if let Ok(bytes) = std::fs::read(&list)
         && let Ok(old) = serde_json::from_slice::<Vec<Entry>>(&bytes)
     {
         old.iter().for_each(restore);
     }
     let _ = std::fs::remove_file(&list);
-    reg().list = Some(list);
 }
 
 fn persist(r: &Registry) {

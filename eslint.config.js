@@ -19,4 +19,28 @@ export default tseslint.config(
       "@typescript-eslint/no-unused-vars": ["error", { argsIgnorePattern: "^_", varsIgnorePattern: "^_" }],
     },
   },
+  {
+    // No middle dots in text people read (UI-RULES.md, Copy). Add folders as T-158 cleans them.
+    files: [
+      "src/usage/**/*.{ts,tsx}",
+      "src/home/**/*.{ts,tsx}",
+      "src/extensions/**/*.{ts,tsx}",
+      "src/roster/**/*.{ts,tsx}",
+      "src/strata/**/*.{ts,tsx}",
+      "src/review/**/*.{ts,tsx}",
+      "src/jobs/**/*.{ts,tsx}",
+      "src/artifacts/**/*.{ts,tsx}",
+    ],
+    rules: {
+      "no-restricted-syntax": [
+        "error",
+        ...["Literal[value=/\\u00b7/]", "TemplateElement[value.raw=/\\u00b7/]", "JSXText[value=/\\u00b7/]"].map(
+          (selector) => ({
+            selector,
+            message: "No middle dot in UI text: use a comma, brackets, a colon or a new line (UI-RULES.md, Copy).",
+          }),
+        ),
+      ],
+    },
+  },
 );

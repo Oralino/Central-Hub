@@ -98,6 +98,24 @@ export function isOrchestratorAgent(agent: Pick<AgentState, "id">): boolean {
   return id === "orchestrator" || id === "orch";
 }
 
+/** The error of a job its owner cancelled (`OWNER_CANCEL` in the core); any other text says what stopped it. */
+export const OWNER_CANCEL_TEXT = "Cancelled by user";
+
+/** The id of the terminal that is the owner's shell in a held task's folder (T-094). */
+export const heldShellKey = (jobId: string, taskId: string) => `dock:${jobId}:${taskId}`;
+
+/** Take over only makes sense while the agent runs (or waits on the owner) and is a process the hub can hold. */
+export function canTakeOver(task: Task): boolean {
+  return task.takeoverable === true && !task.held && (task.status === "running" || task.status === "blocked");
+}
+
+/** The last folder of a path, for "Your shell in <folder>". */
+export function folderName(path: string | null): string {
+  if (!path) return "its folder";
+  const parts = path.split(/[\\/]+/).filter(Boolean);
+  return parts[parts.length - 1] ?? path;
+}
+
 export type TaskBuckets = Record<TaskStatus, Task[]>;
 
 export function bucketTasks(tasks: Task[]): TaskBuckets {

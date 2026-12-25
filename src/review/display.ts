@@ -2,7 +2,7 @@
 // state has an icon or dot and a word, so colour never stands alone; blue is for running only.
 import { providerName, toProvider, type GateStepItem, type IconName } from "../ui";
 import type { CheckState, CiCheck, CiSummary, Job, Task } from "../jobs/api";
-import { QA_FAILED_PREFIX, gateBlock } from "../jobs/display";
+import { QA_FAILED_PREFIX, gateBlock, isJobActive } from "../jobs/display";
 import type {
   CommentStatus,
   GateStep,
@@ -58,14 +58,14 @@ export function mergeReasons(job: Job): string[] {
   const waiting = ci.checks.filter((c) => c.state === "running" || c.state === "pending");
   const skipped = ci.checks.filter((c) => c.state === "notRun");
   if (failing.length) {
-    const names = failing.map((c) => c.name).join(", ");
-    reasons.push(`${names} ${failing.length === 1 ? "is" : "are"} failing.`);
+    reasons.push(`Failed: ${failing.map((c) => c.name).join(", ")}.`);
   }
   if (waiting.length) reasons.push(`${count(waiting.length, "check")} still running.`);
   if (skipped.length) reasons.push(`${count(skipped.length, "check")} did not run.`);
   return reasons;
 }
 
+const allChecks = (n: number) => (n === 1 ? "The one check" : `All ${n} checks`);
 const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
 
 /** "5 passed, 1 failed, 1 not run" for the header of the check list. */
@@ -85,8 +85,6 @@ export interface StripCell {
   label: string;
   mark: StateMark;
   detail: string;
-  /** Who acts on this step. */
-  owner: string;
 }
 
 /** The five cells of the status strip: review and QA from the job's review state (T-092), then PR, CI and merge. */
@@ -95,12 +93,11 @@ export function stripCells(job: Job): { cells: StripCell[]; current: StripCell["
   const ci: CiSummary | null = job.ci ?? null;
   const finished = job.status === "completed";
 
-  const cell = (key: StripCell["key"], label: string, mark: StateMark, detail: string, owner: string): StripCell => ({
+  const cell = (key: StripCell["key"], label: string, mark: StateMark, detail: string): StripCell => ({
     key,
     label,
     mark,
     detail,
-    owner,
   });
   const waiting: StateMark = { icon: "clock", word: "Waiting", tone: "text-text-muted" };
   const merged: StateMark = { icon: "merge", word: "Merged", tone: "text-success" };
@@ -108,40 +105,44 @@ export function stripCells(job: Job): { cells: StripCell[]; current: StripCell["
   let prCell: StripCell;
   if (!pr) {
     prCell = finished
-      ? cell("pr", "PR", { icon: "branch", word: "Not opened", tone: "text-text-secondary" }, job.jobBranch, "You")
-      : cell("pr", "PR", waiting, "Waits for the job to finish", "You");
+      ? cell("pr", "Pull request", { icon: "branch", word: "Not opened", tone: "text-text-secondary" }, job.jobBranch)
+      : cell("pr", "Pull request", waiting, "After the job");
   } else if (pr.state === "merged") {
-    prCell = cell("pr", "PR", merged, `#${pr.number}`, "GitHub");
+    prCell = cell("pr", "Pull request", merged, `#${pr.number}`);
   } else if (pr.state === "closed") {
-    prCell = cell("pr", "PR", { icon: "x", word: "Closed", tone: "text-text-muted" }, `#${pr.number}`, "GitHub");
+    prCell = cell("pr", "Pull request", { icon: "x", word: "Closed", tone: "text-text-muted" }, `#${pr.number}`);
   } else {
     const open: StateMark = { icon: "branch", word: "Open", tone: "text-text-secondary" };
-    prCell = cell("pr", "PR", open, `#${pr.number} into ${pr.base}`, "GitHub");
+    prCell = cell("pr", "Pull request", open, `#${pr.number} into ${pr.base}`);
   }
 
   let ciCell: StripCell;
-  if (!pr || pr.state !== "open" || !ci || ci.checks.length === 0) {
-    ciCell = cell("ci", "CI", waiting, pr ? "No result yet" : "No PR yet", "GitHub");
+  if (!pr || !ci || ci.checks.length === 0) {
+    // A merged or closed pull request gets no new result; one without a saved result just says so.
+    ciCell =
+      pr && pr.state !== "open"
+        ? cell("ci", "CI", { icon: "x", word: "Unknown", tone: "text-text-muted" }, "No result was saved")
+        : cell("ci", "CI", waiting, pr ? "No result yet" : "No pull request yet");
   } else if (ci.overall === "failing") {
     const failing = ci.checks.find((c) => c.state === "fail");
-    ciCell = cell("ci", "CI", checkMark("fail"), failing ? failing.name : "A check failed", "GitHub");
+    ciCell = cell("ci", "CI", checkMark("fail"), failing ? failing.name : "A check failed");
   } else if (ci.overall === "passing") {
-    ciCell = cell("ci", "CI", checkMark("pass"), `All ${ci.checks.length} checks`, "GitHub");
+    ciCell = cell("ci", "CI", checkMark("pass"), allChecks(ci.checks.length));
   } else {
     const done = ci.checks.filter((c) => c.state === "pass").length;
-    ciCell = cell("ci", "CI", checkMark("running"), `${done} of ${ci.checks.length} done`, "GitHub");
+    ciCell = cell("ci", "CI", checkMark("running"), `${done} of ${ci.checks.length} done`);
   }
 
   const reasons = mergeReasons(job);
   let mergeCell: StripCell;
   if (pr?.state === "merged") {
-    mergeCell = cell("merge", "Merge", merged, `Into ${pr.base}`, "You");
+    mergeCell = cell("merge", "Merge", merged, `Into ${pr.base}`);
   } else if (reasons.length === 0) {
     const ready: StateMark = { icon: "check", word: "Ready", tone: "text-success" };
-    mergeCell = cell("merge", "Merge", ready, "All checks passed", "You");
+    mergeCell = cell("merge", "Merge", ready, "All checks passed");
   } else {
     const locked: StateMark = { icon: "shield", word: "Locked", tone: "text-text-muted" };
-    mergeCell = cell("merge", "Merge", locked, reasons[0], "You");
+    mergeCell = cell("merge", "Merge", locked, pr ? reasons[0] : "After the checks");
   }
 
   const cells: StripCell[] = [reviewCell(job), qaCell(job), prCell, ciCell, mergeCell];
@@ -187,6 +188,12 @@ export function gateTask(job: Pick<Job, "tasks">): Task | null {
   return job.tasks[job.tasks.length - 1] ?? null;
 }
 
+/** The branch of the work that waits in Review, where a fix has to start; null once it is merged (`waiting_branch`). */
+export function waitingBranch(job: Pick<Job, "tasks">): string | null {
+  const task = gateTask(job);
+  return task?.status === "review" ? task.branch : null;
+}
+
 /** The owner's skip of `step` for `taskId` (the gate's task by default), or null. */
 export function stepSkip(job: Job, step: GateStep, taskId: string | null = gateTask(job)?.id ?? null): StepSkip | null {
   if (taskId === null) return null;
@@ -217,8 +224,6 @@ export const qaIsFresh = (r: ReviewState, run: QaRun | null = latestQa(r)): bool
 /** Comments the writer still has to deal with: asked for and not dismissed or fixed. */
 export const openMust = (r: ReviewState): ReviewComment[] =>
   r.comments.filter((c) => c.severity === "must" && (c.status === "open" || c.status === "fixing"));
-
-export const dismissedCount = (r: ReviewState) => r.comments.filter((c) => c.status === "dismissed").length;
 
 /** The round cap was reached and the latest verdict still asks for changes: only the owner can go on. */
 export const isCapped = (r: ReviewState): boolean =>
@@ -302,65 +307,39 @@ const OFF: StateMark = { icon: "x", word: "Off", tone: "text-text-muted" };
 
 function reviewCell(job: Job): StripCell {
   const r = reviewOf(job);
-  const cell = (mark: StateMark, detail: string, owner: string): StripCell => ({
-    key: "review",
-    label: "Review",
-    mark,
-    detail,
-    owner,
-  });
-  if (!r.config.review) return cell(OFF, "Per-job setting", "You");
-  if (r.override) return cell({ icon: "shield", word: "Overridden", tone: "text-warning" }, r.override.reason, "You");
+  const cell = (mark: StateMark, detail: string): StripCell => ({ key: "review", label: "Review", mark, detail });
+  if (!r.config.review) return cell(OFF, "Per-job setting");
+  if (r.override) return cell({ icon: "shield", word: "Accepted", tone: "text-warning" }, r.override.reason);
   const skip = stepSkip(job, "review");
-  if (skip)
-    return cell({ icon: "x", word: "Skipped", tone: "text-text-muted" }, `By you at ${clockTime(skip.at)}`, "You");
+  if (skip) return cell({ icon: "x", word: "Skipped", tone: "text-text-muted" }, `By you at ${clockTime(skip.at)}`);
   const last = latestRound(r);
-  const reviewer = last && last.reviewerId !== "user" ? agentName(last.provider) : "Agent";
-  const rounds = `round ${Math.max(r.rounds.length, 1)} of ${r.config.maxRounds}`;
+  const n = Math.max(r.rounds.length, 1);
+  // The owner's own comment on an approval is a round too, even past the limit.
+  const rounds =
+    n > r.config.maxRounds ? `Round ${n}, limit ${r.config.maxRounds}` : `Round ${n} of ${r.config.maxRounds}`;
   if (r.reviewing)
     return cell(
       { icon: "running", word: "Reviewing", tone: "text-accent" },
-      `round ${r.rounds.length + 1} of ${r.config.maxRounds}`,
-      reviewer,
+      `Round ${r.rounds.length + 1} of ${r.config.maxRounds}`,
     );
   if (isCapped(r))
-    return cell(
-      { icon: "pause", word: "Blocked", tone: "text-warning" },
-      `${rounds} · ${plural(openMust(r).length, "must fix")} open`,
-      "You",
-    );
-  if (!last)
-    return cell(
-      NOT_STARTED,
-      r.reviewBlocker ? "No reviewer can start" : "Not started",
-      r.reviewBlocker ? "You" : "Agent",
-    );
+    return cell({ icon: "pause", word: "Not approved", tone: "text-warning" }, `${rounds}, ${openMust(r).length} open`);
+  if (!last) return cell(NOT_STARTED, r.reviewBlocker ? "No reviewer can start" : "Not started");
   if (last.verdict === "approved")
     return cell(
       { icon: "check", word: "Approved", tone: "text-success" },
-      `${rounds} · ${r.comments.filter((c) => c.status === "open").length} open`,
-      reviewer,
+      `${rounds}, ${r.comments.filter((c) => c.status === "open").length} open`,
     );
-  return cell(
-    { icon: "alert", word: "Changes requested", tone: "text-warning" },
-    `${rounds} · ${plural(openMust(r).length, "must fix")} open`,
-    reviewer,
-  );
+  return cell({ icon: "alert", word: "Needs fixes", tone: "text-warning" }, `${rounds}, ${openMust(r).length} open`);
 }
 
 function qaCell(job: Job): StripCell {
   const r = reviewOf(job);
-  const cell = (mark: StateMark, detail: string, owner = "Hub"): StripCell => ({
-    key: "qa",
-    label: "QA",
-    mark,
-    detail,
-    owner,
-  });
-  if (!r.config.qa) return cell(OFF, "Per-job setting", "You");
+  const cell = (mark: StateMark, detail: string): StripCell => ({ key: "qa", label: "QA", mark, detail });
+  if (!r.config.qa) return cell(OFF, "Per-job setting");
+  if (r.override) return cell({ icon: "shield", word: "Accepted", tone: "text-warning" }, "Covered by your decision");
   const skip = stepSkip(job, "qa");
-  if (skip)
-    return cell({ icon: "x", word: "Skipped", tone: "text-text-muted" }, `By you at ${clockTime(skip.at)}`, "You");
+  if (skip) return cell({ icon: "x", word: "Skipped", tone: "text-text-muted" }, `By you at ${clockTime(skip.at)}`);
   const run = latestQa(r);
   if (r.qaRunning || (run && run.endedAt === null)) {
     const done = run ? run.checks.filter((c) => c.state === "pass" || c.state === "fail").length : 0;
@@ -371,33 +350,17 @@ function qaCell(job: Job): StripCell {
   }
   if (!run) {
     const after = r.config.review && !r.override && latestVerdict(r) !== "approved";
-    return cell(NOT_STARTED, after ? "Starts after approval" : "Not run yet");
+    return cell(NOT_STARTED, after ? "After approval" : "Not run yet");
   }
   if (!qaIsFresh(r, run))
     return cell({ icon: "clock", word: "Out of date", tone: "text-warning" }, "A review round came after it");
   const passed = run.checks.filter((c) => c.state === "pass").length;
-  if (run.passed)
-    return cell({ icon: "check", word: "Passed", tone: "text-success" }, `All ${run.checks.length} checks`);
+  if (run.passed) return cell({ icon: "check", word: "Passed", tone: "text-success" }, allChecks(run.checks.length));
   const bad = failingCheck(run);
   return cell(
     { icon: "alert", word: "Failed", tone: "text-danger" },
-    `${bad ? `${bad.name} · ` : ""}${passed} of ${run.checks.length} passed`,
+    bad ? `${bad.name} (${passed} of ${run.checks.length} passed)` : `${passed} of ${run.checks.length} passed`,
   );
-}
-
-/** The word and icon of the verdict card. */
-export function verdictMark(r: ReviewState): StateMark {
-  if (r.override) return { icon: "shield", word: "Overridden", tone: "text-warning" };
-  if (r.reviewing) return { icon: "running", word: "Reviewing", tone: "text-accent" };
-  if (isCapped(r)) return { icon: "pause", word: "Blocked", tone: "text-warning" };
-  switch (latestVerdict(r)) {
-    case "approved":
-      return { icon: "check", word: "Approved", tone: "text-success" };
-    case "changesRequested":
-      return { icon: "alert", word: "Changes requested", tone: "text-warning" };
-    default:
-      return { icon: "clock", word: "Waiting for a review", tone: "text-text-muted" };
-  }
 }
 
 export const SEVERITY_LABEL: Record<Severity, string> = { must: "Must fix", suggestion: "Suggestion" };
@@ -408,17 +371,18 @@ export const COMMENT_STATUS_LABEL: Record<CommentStatus, string> = {
   dismissed: "Dismissed",
 };
 
-/** "3 comments · 1 fixed · 1 dismissed" for a round's row in the list of rounds. */
+/** "3 comments: 1 fixed, 1 dismissed" for a round's row in the list of rounds. */
 export function roundSummary(r: ReviewState, round: ReviewRound): string {
   const mine = r.comments.filter((c) => c.round === round.n);
   if (mine.length === 0) return round.verdict === "approved" ? "No comments" : "No line comments";
   const part = (s: CommentStatus) => mine.filter((c) => c.status === s).length;
-  const parts = [plural(mine.length, "comment")];
+  const parts: string[] = [];
   if (part("fixed")) parts.push(`${part("fixed")} fixed`);
   if (part("fixing")) parts.push(`${part("fixing")} fixing`);
   if (part("dismissed")) parts.push(`${part("dismissed")} dismissed`);
   if (part("open")) parts.push(`${part("open")} open`);
-  return parts.join(" · ");
+  const head = plural(mine.length, "comment");
+  return parts.length ? `${head}: ${parts.join(", ")}` : head;
 }
 
 /** "6m 10s" from two Unix-second stamps. */
@@ -454,10 +418,34 @@ export function gateMode(job: Job): GateMode | null {
   if (r.qaRunning) return "qaRunning";
   const block = gateBlock(job);
   if (!block) return null;
-  if (block.kind === "reviewCap") return "cap";
+  // The prompt can outlive its question: accepting the work leaves a QA prompt in place in the core.
+  const phase = reviewPhase(job);
+  if (phase === "ready") return null;
+  if (phase === "qa" && block.kind !== "qaPending") return "qaPending";
+  if (block.kind === "reviewCap") {
+    // Instructions sent after the last round start a new task while this prompt stays: until that task is over
+    // it is the agent, or what the agent asks for, that counts.
+    const busy = job.tasks.some((t) => t.status === "queued" || t.status === "running" || t.status === "blocked");
+    return busy ? null : "cap";
+  }
   if (block.kind === "qaPending") return block.reason.startsWith(QA_FAILED_PREFIX) ? "qaFailed" : "qaPending";
-  // The reviewer asked for changes and nobody has dealt with them: the owner sends them back or overrides.
-  return latestVerdict(r) === "changesRequested" && openMust(r).length > 0 ? "reviewChanges" : "reviewPending";
+  // The reviewer asked for changes and nobody has dealt with them: the owner sends them back or accepts the work.
+  // Comments the writer was already given are "fixing"; when it is done with them, another review is next.
+  const undelivered = openMust(r).some((c) => c.status === "open");
+  return latestVerdict(r) === "changesRequested" && undelivered ? "reviewChanges" : "reviewPending";
+}
+
+/**
+ * Review and QA are settled and nobody works any more, so all that is left is the owner's Finish. The core
+ * sets no prompt for this after a passed QA run, so it is read from the tasks.
+ */
+export function readyToFinish(job: Job): boolean {
+  if (!isJobActive(job) || job.pr || gateMode(job) !== null || reviewPhase(job) !== "ready") return false;
+  const busy =
+    job.agents.some((a) => a.status === "running") ||
+    job.tasks.some((t) => t.status === "queued" || t.status === "running" || t.status === "blocked");
+  // The core sets a gate prompt only while nobody works (`gate_block`), so with one there is nothing to check.
+  return gateBlock(job) !== null || (!busy && job.tasks.some((t) => t.status === "review"));
 }
 
 /** A prompt (not a running banner): the job waits for the owner. */

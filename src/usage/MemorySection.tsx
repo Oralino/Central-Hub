@@ -1,20 +1,22 @@
-// Usage > Memory (T-063): RAM of the hub app, its agents and local models right now, the last
-// hour stacked by part, and one row per process tree. Fed by the 5 s sampler in `ram/mod.rs`.
-import { useMemo } from "react";
+// Usage > Memory (T-063, T-157): this computer's RAM as one bar split into Central, its agents,
+// local models, other programs and free, then one row per process tree, and the last hour behind
+// a fold. Fed by the 5 s sampler in `ram/mod.rs`.
+import { useMemo, useState } from "react";
 import { formatMb } from "../lib/format";
 import type { RamNow, RamSample, Tracked } from "../ram/api";
 import { useRamHistory, useRamNow } from "../ram/useRam";
 import {
   Callout,
-  ProviderChip,
+  Icon,
+  ProviderMark,
   providerName,
   toProvider,
   SectionHeader,
   StackedArea,
-  StatCard,
   type AreaSeries,
   type AreaTone,
 } from "../ui";
+import { Figure } from "./TokensSection";
 
 /** The chart colour of a provider key (backend `ram` keys and job ProviderKind ids). */
 function toneOf(provider: string): { tone: AreaTone; family: string; name: string } {
@@ -45,10 +47,10 @@ function bands(history: RamSample[], now: RamNow | null): AreaSeries[] {
   const rows = history.map((s) => addInto(byFamily(s.agentsMb), byFamily(s.localMb)));
   const names = now?.local.length ? localNames(now) : {};
   return [
-    { key: "app", label: "Hub app", tone: "neutral", values: history.map((s) => s.appMb) },
+    { key: "app", label: "Central", tone: "neutral", values: history.map((s) => s.appMb) },
     ...[...families].map(([family, f]) => ({
       key: family,
-      label: names[family] ? `${f.name} · ${names[family]}` : f.name,
+      label: names[family] ? `${f.name}: ${names[family]}` : f.name,
       tone: f.tone,
       values: rows.map((r) => r[family] ?? 0),
     })),
@@ -90,8 +92,8 @@ interface Row {
 
 function trackedWhat(t: Tracked): string {
   if (t.kind === "chat") return "Chat reply";
-  if (t.kind === "agent") return `Job ${t.jobId} · ${t.label}`;
-  return `${t.label} · loaded model`;
+  if (t.kind === "agent") return `Job ${t.jobId}, ${t.label}`;
+  return `${t.label}, loaded model`;
 }
 
 function rowsOf(now: RamNow): Row[] {
@@ -100,7 +102,7 @@ function rowsOf(now: RamNow): Row[] {
       key: `local:${l.provider}`,
       provider: l.provider,
       name: nameOf(l.provider),
-      what: l.models.length ? `${l.models.join(", ")} · loaded` : "Running, no model loaded",
+      what: l.models.length ? `${l.models.join(", ")}, loaded` : "Running, no model loaded",
       mb: l.mb,
       peak: null,
       running: true,
@@ -123,8 +125,8 @@ function rowsOf(now: RamNow): Row[] {
   rows.push({
     key: "app",
     provider: "hub",
-    name: "Hub app",
-    what: "Central (window and WebView2)",
+    name: "Central",
+    what: "Window and WebView2",
     mb: now.sample.appMb,
     peak: now.appPeakMb,
     running: true,
@@ -133,119 +135,148 @@ function rowsOf(now: RamNow): Row[] {
 }
 
 const sum = (parts: Record<string, number>) => Object.values(parts).reduce((a, b) => a + b, 0);
-const value = (mb: number) => formatMb(mb).split(" ");
+
+const HOUR_ID = "usage-memory-hour";
 
 export function MemorySection() {
   const now = useRamNow();
   const history = useRamHistory();
-  const series = useMemo(() => bands(history, now), [history, now]);
-  const trend = (pick: (s: RamSample) => number) => history.slice(-24).map(pick);
+  const [hourOpen, setHourOpen] = useState(false);
+  const series = useMemo(() => (hourOpen ? bands(history, now) : []), [hourOpen, history, now]);
 
-  if (now && !now.supported) {
+  if (!now) return <p className="text-text-secondary">Reading memory…</p>;
+  if (!now.supported) {
     return (
-      <section className="space-y-2.5">
-        <SectionHeader title="Memory" />
+      <section className="space-y-3">
+        <SectionHeader title="This computer" />
         <Callout tone="info">RAM readings are only available on Windows.</Callout>
       </section>
     );
   }
 
-  const agents = now ? sum(now.sample.agentsMb) : 0;
-  const local = now ? sum(now.sample.localMb) : 0;
-  const running = now?.tracked.filter((t) => t.kind !== "local" && t.running) ?? [];
-  const agentPeak = Math.max(0, ...history.map((s) => sum(s.agentsMb)));
-  const loaded = now?.local.flatMap((l) => l.models.map((m) => `${toneOf(l.provider).name} · ${m}`)) ?? [];
-  const strata = now?.tracked.filter((t) => t.kind === "local" && t.running).map((t) => `Strata · ${t.label}`) ?? [];
-  const rows = now ? rowsOf(now) : [];
+  const { appMb, freeMb } = now.sample;
+  const agents = sum(now.sample.agentsMb);
+  const local = sum(now.sample.localMb);
+  const running = now.tracked.filter((t) => t.kind !== "local" && t.running).length;
+  const loaded = [
+    ...now.local.flatMap((l) => l.models.map((m) => `${toneOf(l.provider).name}: ${m}`)),
+    ...now.tracked.filter((t) => t.kind === "local" && t.running).map((t) => `Strata: ${t.label}`),
+  ];
+  const overBudget = appMb > now.appBudgetMb;
+  const parts = [
+    { name: "Central", mb: appMb, fill: "bg-text", note: `of its ${now.appBudgetMb} MB budget`, warn: overBudget },
+    { name: "Agents", mb: agents, fill: "bg-chart-2", note: running > 0 ? `${running} running` : "None running" },
+    { name: "Local models", mb: local, fill: "bg-chart-1", note: loaded.join(", ") || "None loaded" },
+    {
+      name: "Other programs",
+      mb: Math.max(0, now.ramTotalMb - freeMb - appMb - agents - local),
+      fill: "bg-chart-input",
+      note: "Everything else on this PC",
+    },
+    { name: "Free", mb: freeMb, fill: "bg-surface-raised", note: `of ${formatMb(now.ramTotalMb)}` },
+  ];
+  const rows = rowsOf(now);
   const maxMb = Math.max(1, ...rows.map((r) => r.mb));
-  const [appValue, appUnit] = value(now?.sample.appMb ?? 0);
-  const [agentValue, agentUnit] = value(agents);
-  const [localValue, localUnit] = value(local);
-  const [freeValue, freeUnit] = value(now?.sample.freeMb ?? 0);
+  const peak = Math.max(0, ...history.map((s) => s.appMb + sum(s.agentsMb) + sum(s.localMb)));
 
   return (
-    <section className="space-y-2.5">
-      <SectionHeader title="Memory" meta="Right now · sampled every 5 s" />
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <StatCard
-          label="Hub app"
-          value={now ? appValue : "…"}
-          unit={now ? appUnit : undefined}
-          bar={
-            now
-              ? {
-                  pct: Math.min(100, (now.sample.appMb / now.appBudgetMb) * 100),
-                  tone: now.sample.appMb > now.appBudgetMb ? "warning" : "text",
-                }
-              : undefined
-          }
-          sub={now ? `of the ${now.appBudgetMb} MB budget · peak ${formatMb(now.appPeakMb)}` : "Window and WebView2"}
-          subTone={now && now.sample.appMb > now.appBudgetMb ? "warning" : "muted"}
-          trend={history.length > 1 ? trend((s) => s.appMb) : undefined}
-        />
-        <StatCard
-          label="Agents"
-          value={now ? agentValue : "…"}
-          unit={now ? agentUnit : undefined}
-          sub={running.length ? `${running.length} running · peak ${formatMb(agentPeak)}` : "None running"}
-          trend={agents > 0 && history.length > 1 ? trend((s) => sum(s.agentsMb)) : undefined}
-        />
-        <StatCard
-          label="Local models"
-          value={now ? localValue : "…"}
-          unit={now ? localUnit : undefined}
-          sub={[...loaded, ...strata].join(", ") || "None loaded"}
-        />
-        <StatCard
-          label="Free RAM"
-          value={now ? freeValue : "…"}
-          unit={now ? freeUnit : undefined}
-          bar={
-            now && now.ramTotalMb > 0 ? { pct: (now.sample.freeMb / now.ramTotalMb) * 100, tone: "text" } : undefined
-          }
-          sub={now && now.ramTotalMb > 0 ? `of ${formatMb(now.ramTotalMb)} on this computer` : "This computer"}
-        />
-      </div>
-
-      {history.length > 1 && (
-        <div className="rounded-lg border border-line bg-surface-card p-3.5">
-          <StackedArea
-            series={series}
-            format={formatMb}
-            pointLabel={(i) => minutesAgo(history, i)}
-            axis={[minutesAgo(history, 0), "Now"]}
-            label="RAM of the hub app, agents and local models over the last hour"
-          />
+    <>
+      <section>
+        <SectionHeader title="This computer" meta="Live, every 5 s" />
+        <div className="mt-4 mb-4.5 flex flex-wrap gap-x-11 gap-y-3.5">
+          <Figure value={formatMb(appMb + agents + local)} label="used by Central, its agents and local models" />
+          <Figure value={formatMb(freeMb)} label="free" />
         </div>
-      )}
+        <div
+          role="img"
+          aria-label={parts.map((p) => `${p.name} ${formatMb(p.mb)}`).join(", ")}
+          className="mb-3.5 flex h-3 gap-0.5"
+        >
+          {parts
+            .filter((p) => p.mb > 0)
+            .map((p) => (
+              <span
+                key={p.name}
+                className={`min-w-1 basis-0 rounded-xs ${p.fill} ${p.name === "Free" ? "ring-1 ring-line-strong ring-inset" : ""}`}
+                style={{ flexGrow: p.mb }}
+              />
+            ))}
+        </div>
+        <dl className="grid grid-cols-2 gap-x-6 gap-y-3.5 @lg:grid-cols-3 @3xl:grid-cols-5">
+          {parts.map((p) => (
+            <div key={p.name} className="min-w-0">
+              <dt className="flex items-center gap-2 text-[12px] text-text-secondary">
+                <span
+                  aria-hidden="true"
+                  className={`size-2 shrink-0 rounded-xs ring-1 ring-line-strong ring-inset ${p.fill}`}
+                />
+                {p.name}
+              </dt>
+              <dd className="pl-4 font-mono text-text tabular-nums">{formatMb(p.mb)}</dd>
+              <dd
+                title={p.note}
+                className={`flex items-center gap-1 pl-4 text-[11px] ${p.warn ? "text-warning" : "text-text-muted"}`}
+              >
+                {p.warn && <Icon name="alert" size={12} className="shrink-0" />}
+                <span className="truncate">{p.warn ? `over its ${now.appBudgetMb} MB budget` : p.note}</span>
+              </dd>
+            </div>
+          ))}
+        </dl>
+      </section>
 
-      {rows.length > 0 && (
-        <div className="divide-y divide-line rounded-lg border border-line bg-surface-card">
-          {rows.map((r) => (
+      <section>
+        <SectionHeader title="What's running" className="mb-2" />
+        {rows.map((r) => {
+          const provider = toProvider(r.provider);
+          return (
             <div
               key={r.key}
-              className="grid grid-cols-[152px_minmax(0,1fr)_160px_74px_90px] items-center gap-3 px-3.5 py-2.5"
+              className="grid h-9.5 grid-cols-[1.25rem_minmax(0,1fr)_4rem_5.5rem] items-center gap-3 border-t border-line px-2 text-[12px] @2xl:grid-cols-[1.25rem_minmax(0,1fr)_minmax(2rem,0.6fr)_4rem_5.5rem]"
             >
-              <div className="min-w-0">
-                <ProviderChip provider={r.provider}>{r.name}</ProviderChip>
-              </div>
-              <span className={`truncate text-[12px] ${r.running ? "text-text-secondary" : "text-text-tertiary"}`}>
-                {r.running ? r.what : `${r.what} · ended`}
+              <span aria-hidden="true" className="flex">
+                {provider && <ProviderMark provider={provider} size="sm" />}
               </span>
-              <div className="h-2 overflow-hidden rounded-full border border-line" aria-hidden="true">
-                <div
-                  className="h-full rounded-full bg-text-tertiary"
+              <span className="truncate text-[13px] text-text" title={`${r.name}: ${r.what}`}>
+                {r.name} <span className="text-[12px] text-text-muted">{r.running ? r.what : `${r.what}, ended`}</span>
+              </span>
+              <span aria-hidden="true" className="hidden h-1 rounded-full bg-line-strong @2xl:block">
+                <span
+                  className="block h-full rounded-full bg-text-tertiary"
                   style={{ width: `${r.mb > 0 ? Math.max(3, (r.mb / maxMb) * 100) : 0}%` }}
                 />
-              </div>
-              <span className="text-right text-[12px] text-text tabular-nums">{r.running ? formatMb(r.mb) : "–"}</span>
-              <span className="text-right font-mono text-[11px] text-text-tertiary tabular-nums">
+              </span>
+              <span className="text-right font-mono text-text tabular-nums">{r.running ? formatMb(r.mb) : "–"}</span>
+              <span className="text-right font-mono text-[11px] text-text-muted tabular-nums">
                 {r.peak ? `peak ${formatMb(r.peak)}` : ""}
               </span>
             </div>
-          ))}
-        </div>
+          );
+        })}
+      </section>
+
+      {history.length > 1 && (
+        <section>
+          <SectionHeader
+            title="Last hour"
+            meta={`Peak ${formatMb(peak)}`}
+            collapsed={!hourOpen}
+            onToggle={() => setHourOpen((o) => !o)}
+            controls={HOUR_ID}
+          />
+          {hourOpen && (
+            <div id={HOUR_ID} className="mt-4">
+              <StackedArea
+                series={series}
+                format={formatMb}
+                pointLabel={(i) => minutesAgo(history, i)}
+                axis={[minutesAgo(history, 0), "Now"]}
+                label="RAM of Central, agents and local models over the last hour"
+              />
+            </div>
+          )}
+        </section>
       )}
-    </section>
+    </>
   );
 }

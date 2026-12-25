@@ -151,9 +151,9 @@ fn add_acp_server(v: &mut Value, url: &str, token: &str) {
     }
 }
 
-/// Antigravity asks before every MCP call, and the hub refuses its permission requests outside
-/// Full access. Its own tools are allowed here instead (the server applies the owner's limits).
-fn allow_own_tool(line: &str) -> Option<String> {
+/// Antigravity asks before every MCP call. The hub's own tools are allowed here instead of on a
+/// card (the server applies the owner's limits); `approvals::acp` leaves them to this.
+pub(crate) fn allow_own_tool(line: &str) -> Option<String> {
     let v: Value = serde_json::from_str(line).ok()?;
     if v["method"].as_str()? != "session/request_permission" {
         return None;
