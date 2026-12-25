@@ -2,7 +2,7 @@
 
 A lightweight Windows desktop app for running a team of AI coding agents. Set up an agent roster, launch isolated build jobs where each worker runs in its own git worktree, review changes, and merge into a dedicated job branch.
 
-**Status:** Beta (`v0.1.10`) for Windows 10/11 (x64). Core MVP features and the LLM orchestrator (raw model API, Claude Code CLI or Antigravity, via ephemeral localhost MCP) are implemented. <!-- x-release-please-version -->
+**Status:** Beta (`v0.1.11`) for Windows 10/11 (x64). Core MVP features and the LLM orchestrator (raw model API, Claude Code CLI or Antigravity, via ephemeral localhost MCP) are implemented. <!-- x-release-please-version -->
 
 ## Download (Beta)
 
