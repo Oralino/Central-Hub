@@ -4,6 +4,8 @@ Closed tickets and releases, newest first. Open work: [TASKS.md](TASKS.md).
 
 
 - 2026-12-25: [T-167 The steps list reopens after the owner collapses it](tickets/done/T-167-steps-stay-collapsed.md), PR #156
+- 2026-12-25: [T-169 Archived Antigravity chats disappear from Archived](tickets/done/T-169-archived-antigravity-chats.md), PR #157
+- 2026-12-25: [T-168 Build job tasks and some subagents show as projects in the sidebar](tickets/done/T-168-job-workers-in-sidebar.md), PR #157
 - 2026-12-25: [T-165 A calmer Home](tickets/done/T-165-home-redesign.md), PR #154
 - 2026-12-24: [T-164 A refused request to Central's local servers could end in a connection reset](tickets/done/T-164-refused-request-reset.md), PR #153
 - 2026-12-24: [T-161 A calmer Jobs tab](tickets/done/T-161-jobs-redesign.md), PR #153
