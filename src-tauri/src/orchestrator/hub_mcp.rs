@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
@@ -21,6 +21,8 @@ const MAX_HEADER_BYTES: usize = 64 * 1024;
 const MAX_BODY_BYTES: usize = 1024 * 1024;
 const MAX_ACTIVE_CONNECTIONS: usize = 32;
 const SOCKET_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long a finished connection waits for its client to stop sending and close.
+const CLOSE_WAIT: Duration = Duration::from_secs(1);
 /// How often a streamed reply sends a comment while it waits (see `serve_json_rpc_streaming`).
 const STREAM_PING: Duration = Duration::from_secs(15);
 
@@ -292,51 +294,7 @@ pub(crate) fn serve_json_rpc_streaming(
 
     let req = match read_http_request(&mut stream, authorize) {
         Ok(req) => req,
-        Err(ReadError::Empty) => return,
-        Err(ReadError::BadRequest(msg)) => {
-            let _ = write_http_response(
-                &mut stream,
-                400,
-                "Bad Request",
-                "text/plain",
-                msg.as_bytes(),
-            );
-            return;
-        }
-        Err(ReadError::Unauthorized) => {
-            let _ = write_http_response(
-                &mut stream,
-                401,
-                "Unauthorized",
-                "text/plain",
-                b"unauthorized",
-            );
-            return;
-        }
-        Err(ReadError::PayloadTooLarge) => {
-            let _ = write_http_response(
-                &mut stream,
-                413,
-                "Payload Too Large",
-                "text/plain",
-                b"request body exceeds 1 MiB limit",
-            );
-            return;
-        }
-        Err(ReadError::NotFound) => {
-            let _ = write_http_response(&mut stream, 404, "Not Found", "text/plain", b"not found");
-            return;
-        }
-        Err(ReadError::MethodNotAllowed) => {
-            let _ = write_http_response(
-                &mut stream,
-                405,
-                "Method Not Allowed",
-                "text/plain",
-                b"method not allowed",
-            );
-            return;
-        }
+        Err(why) => return refuse(&mut stream, why),
     };
 
     if req.path != "/mcp" {
@@ -686,13 +644,44 @@ fn write_event_stream(
     Ok(())
 }
 
-/// Ends a reply that has no length. Its end is the close itself, and Windows can turn a plain
-/// drop into a reset, which a client may take for a failed call: say that nothing more comes,
-/// then give the client a moment to close first.
-fn close_cleanly(stream: &mut TcpStream) {
+/// Ends a reply whose client may still be sending, or whose end is the close itself. Windows turns
+/// a drop with unread data into a reset, and the client loses the answer (T-164): say that nothing
+/// more comes, then throw away what still arrives until the client closes, for `CLOSE_WAIT` at most.
+/// Used here and by the Ollama relay.
+pub(crate) fn close_cleanly(stream: &mut TcpStream) {
     let _ = stream.shutdown(std::net::Shutdown::Write);
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(1)));
-    let _ = stream.read(&mut [0u8; 64]);
+    let until = Instant::now() + CLOSE_WAIT;
+    let mut rest = [0u8; 8192];
+    loop {
+        let left = until.saturating_duration_since(Instant::now());
+        // A zero timeout is an error, and an unlimited wait if it were ignored.
+        if left.is_zero() || stream.set_read_timeout(Some(left)).is_err() {
+            return;
+        }
+        match stream.read(&mut rest) {
+            Ok(n) if n > 0 => {}
+            Err(e) if e.kind() == ErrorKind::Interrupted => {}
+            _ => return,
+        }
+    }
+}
+
+/// Answers a request that `read_http_request` refused, mostly with its body still unread. Used by
+/// `serve_json_rpc_streaming` and the browser tools' server.
+pub(crate) fn refuse(stream: &mut TcpStream, why: ReadError) {
+    let (status, reason, text) = match why {
+        ReadError::Empty => return,
+        ReadError::BadRequest(msg) => (400, "Bad Request", msg),
+        ReadError::Unauthorized => (401, "Unauthorized", "unauthorized"),
+        ReadError::PayloadTooLarge => {
+            (413, "Payload Too Large", "request body exceeds 1 MiB limit")
+        }
+        ReadError::NotFound => (404, "Not Found", "not found"),
+        ReadError::MethodNotAllowed => (405, "Method Not Allowed", "method not allowed"),
+    };
+    if write_http_response(stream, status, reason, "text/plain", text.as_bytes()).is_ok() {
+        close_cleanly(stream);
+    }
 }
 
 pub(crate) fn write_http_response(
@@ -803,6 +792,37 @@ mod tests {
         let line = data.strip_suffix("\n\n").unwrap();
         let sent: Value = serde_json::from_str(line).unwrap();
         assert_eq!(sent["result"], "two\nlines");
+    }
+
+    /// A client that still sends its body when the refusal comes: closing with that body unread resets the
+    /// connection on Windows, and the answer is lost (T-164).
+    #[test]
+    fn a_refused_request_gets_its_answer_while_it_still_sends() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            serve_json_rpc(stream, &mut |_| false, &mut |_, _, _| Value::Null);
+        });
+        let body = vec![b' '; 256 * 1024];
+        let mut client = TcpStream::connect(addr).unwrap();
+        client
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        write!(
+            client,
+            "POST /mcp HTTP/1.1\r\nContent-Length: {}\r\n\r\n",
+            body.len()
+        )
+        .unwrap();
+        // Long enough for the server to have answered.
+        thread::sleep(Duration::from_millis(100));
+        client.write_all(&body).unwrap();
+        let mut out = String::new();
+        client.read_to_string(&mut out).unwrap();
+        assert!(out.starts_with("HTTP/1.1 401"), "{out}");
+        drop(client);
+        server.join().unwrap();
     }
 
     fn init_repo() -> (TempDir, PathBuf) {

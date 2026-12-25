@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use tauri::{AppHandle, Manager};
 
 use crate::orchestrator::hub_mcp::{
-    ReadError, generate_hex_token, json_rpc_error, read_http_request, write_http_response,
+    generate_hex_token, json_rpc_error, read_http_request, refuse, write_http_response,
 };
 
 /// The MCP server's name; Claude Code prefixes its tools with `mcp__hub-browser__`.
@@ -97,18 +97,7 @@ fn handle(mut stream: TcpStream, app: &AppHandle, token: &str) {
         crate::orchestrator::hub_mcp::is_authorized(h, token)
     }) {
         Ok(r) => r,
-        Err(ReadError::Empty) => return,
-        Err(e) => {
-            let (code, reason) = match e {
-                ReadError::Unauthorized => (401, "Unauthorized"),
-                ReadError::PayloadTooLarge => (413, "Payload Too Large"),
-                ReadError::NotFound => (404, "Not Found"),
-                ReadError::MethodNotAllowed => (405, "Method Not Allowed"),
-                _ => (400, "Bad Request"),
-            };
-            let _ = write_http_response(&mut stream, code, reason, "text/plain", reason.as_bytes());
-            return;
-        }
+        Err(why) => return refuse(&mut stream, why),
     };
     if req.path != "/mcp" || !req.method.eq_ignore_ascii_case("POST") {
         let _ = write_http_response(&mut stream, 404, "Not Found", "text/plain", b"not found");
