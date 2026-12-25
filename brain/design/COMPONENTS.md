@@ -9,7 +9,7 @@ The catalogue of Central's base components (v2 "Telemetry", T-021). **Build UI f
 ## Index
 - **Actions:** [Button](#button), [Segmented](#segmented), [Chip](#chip)
 - **Inputs:** [Field](#field), [Toggle](#toggle), [Slider](#slider), [Menu](#menu), [MenuFlyout](#menuflyout), [Suggest](#suggest), [AttachChip](#attachchip), [Composer](#composer)
-- **Layout:** [SectionHeader](#sectionheader), [StatCard](#statcard), [DataTable](#datatable), [JobCard](#jobcard), [NavItem](#navitem), [Disclosure](#disclosure), [ExpandRow](#expandrow), [LedgerRow](#ledgerrow), [FileCard](#filecard), [TableFrame](#tableframe)
+- **Layout:** [SectionHeader](#sectionheader), [StatCard](#statcard), [DataTable](#datatable), [JobCard](#jobcard), [NavItem](#navitem), [Disclosure](#disclosure), [Answer](#answer), [ExpandRow](#expandrow), [LedgerRow](#ledgerrow), [FileCard](#filecard), [TableFrame](#tableframe)
 - **Status:** [Badge](#badge), [StatusDot](#statusdot), [ProviderMark](#providermark), [MascotAvatar](#mascotavatar), [Meter](#meter)
 - **Feedback:** [Dialog](#dialog), [Toast](#toast), [Callout](#callout), [GatePrompt](#gateprompt), [Tooltip](#tooltip), [EmptyState](#emptystate), [Message](#message), [Markdown](#markdown), [Thought](#thought), [ReplyFold](#replyfold), [FindBar](#findbar), [Palette](#palette), [QuestionCard](#questioncard), [SelectionBar](#selectionbar), [ImageViewer](#imageviewer)
 - **Charts:** [Sparkline](#sparkline), [HighlightBars](#highlightbars), [PaceBar](#pacebar), [ShareRow](#sharerow), [Heatmap](#heatmap), [Timeline](#timeline), [QuotaRing](#quotaring), [UsageDial](#usagedial)
@@ -33,7 +33,7 @@ Buttons start, confirm or stop work; there is one primary button per view region
 | `--icon` | Square, icon only. Must carry `aria-label`. |
 
 #### States
-Hover lifts the fill one step (`--surface-raised` to `--line-strong`), press moves 1px down, focus shows the blue ring (`--shadow-focus`). Busy: set `aria-busy="true"`, swap the icon for `.ch-spin` and change the label to the present participle ("Merging…"). Disabled: 40% opacity, and say why in a Tooltip.
+Hover lifts the fill one step (`--surface-raised` to `--line-strong`), press moves 1px down, focus shows the blue ring (`--shadow-focus`). Busy: set `aria-busy="true"`, swap the icon for `.ch-spin` and change the label to the present participle ("Merging…"). A busy button takes no clicks (`busy`, with `aria-disabled`), so nothing is sent twice, and it keeps the focus. Disabled: 40% opacity, and say why in a Tooltip.
 
 #### Rules
 - Label with a verb and its object: "Run job", not "OK". Sentence case.
@@ -429,6 +429,24 @@ A section that shows as one summary row and opens in place (T-053). Used in the 
 type DisclosureProps = { id: string; title: string; icon?: IconName; lead?: ReactNode; summary?: ReactNode; status?: ReactNode; stacked?: boolean; attention?: boolean; defaultOpen?: boolean; onActivate?: () => void; children?: ReactNode }
 ```
 
+### Answer
+The headline sentence at the top of a view (T-160, T-161): a 20px icon in a state colour (`ok`, `warn`, `danger` or `muted`), a 20px sentence beside it and an optional muted line of details underneath. Used by the Roster, Extensions, Usage and Jobs tabs. `running` (blue) is for work that is really going on.
+
+#### Props
+```ts
+type AnswerProps = { icon: IconName; tone: "running" | "ok" | "warn" | "danger" | "muted"; title: ReactNode; announceAll?: boolean; className?: string; children?: ReactNode }
+```
+The title carries `aria-live="polite"`; pass `announceAll` to move it to the wrapper when changes in the details should be announced too. When `children` is omitted, the details row is not rendered. Inside an [Announcer](#announcer) the title is not live itself.
+
+### Announcer
+Says a view's Answer to screen readers through one hidden status line that stays in the page (T-161). A live title is lost when the view swaps the component around it, because a new element is not a change of an old one. Put it once around a view whose answer comes from several components, as Jobs does. An Answer inside reports its title by itself and clears it when it goes away; one Answer at a time.
+
+#### Props
+```ts
+type AnnouncerProps = { children: ReactNode }
+function useAnnounced(title: ReactNode): boolean // for Answer: false when there is no Announcer around it
+```
+
 ### ExpandRow
 A table-like row between hairlines that opens in place to its details (T-157). The caller lays out the cells and owns the open state. The Extensions tab uses it too (T-159). For a section on its own card use Disclosure.
 
@@ -546,11 +564,12 @@ A modal that asks the owner to confirm a step that cannot be undone, or to fill 
 - The title is the question, naming the thing: "Delete worktree for job #139?". The body says exactly what will be lost.
 - Buttons repeat the verb: "Delete worktree" and "Keep worktree", never "OK" and "Cancel". The safe one is on the left.
 - Esc and the safe button close it; focus starts on the safe button for destructive dialogs.
+- `bodyDescribes`: a screen reader says the body with the title. ConfirmDialog always does; use it when the body is what the owner has to know before answering, not for forms or long text.
 
 #### Props
 ```ts
 // A form or any modal content; the footer holds its buttons, safe action first.
-type DialogProps = { open: boolean; onClose: () => void; title: string; description?: ReactNode; size?: "sm" | "md" | "lg"; footer?: ReactNode; onSubmit?: () => void; closeDisabled?: boolean; children?: ReactNode }
+type DialogProps = { open: boolean; onClose: () => void; title: string; description?: ReactNode; size?: "sm" | "md" | "lg"; footer?: ReactNode; onSubmit?: () => void; closeDisabled?: boolean; bodyDescribes?: boolean; children?: ReactNode }
 // Confirming one step that cannot be undone.
 type ConfirmDialogProps = { open: boolean; title: string; tone?: "default" | "danger"; children?: ReactNode; confirmLabel: string; cancelLabel: string; onConfirm: () => void; onCancel: () => void; busy?: boolean }
 ```
@@ -626,30 +645,26 @@ type CalloutProps = { tone: "danger" | "warning" | "success" | "info"; icon?: Ic
 
 No reference image: the approved design is the "Waiting for you" mockup (`ch_review_prompt_mockup`, states 1 to 6), kept in the owner's workspace.
 
-The banner on a job that says what the review and QA gate wants of the owner, with the job's steps and the actions. It has the Callout look and replaces the plain "Blocked" notice while a review or QA prompt waits. One component serves every prompt and running state; the words and buttons come from the caller (`src/review/GateBanner.tsx`).
+What the review and QA gate wants of the owner, as the answer at the top of a job (since T-161; it was an amber box before). It takes the place of the job's own answer. One component serves every prompt and running state; the words and buttons come from the caller (`src/review/GateBanner.tsx`).
 
 #### Variants
-| `tone` | Look | Use |
-|---|---|---|
-| `waiting` | `--warning-tint` fill, `--warning` border at 40% | The job waits for the owner: Run review, Run QA, QA failed, changes requested, round limit. |
-| `running` | `--surface-card` fill, `--line` border | A reviewer or QA really runs. Blue appears only as the running dot of the step and the tag, never as the box. |
+The tones of [Answer](#answer): `warn` (pause or alert icon) while the job waits for the owner, `danger` for a failed QA or the round limit, `running` (blue) while a reviewer or QA really runs.
 
 #### Parts
-- Header: an optional icon, the title (14px, medium), a `Badge` tag ("Ready for review", "QA failed") and on the right how long it has waited ("Waiting 7m", mono, amber, with a clock icon).
-- Sentence under the title in `--text-secondary`.
+- An Answer: one sentence ("Ready for your review step", "QA failed: npm test"), and below it the task, what is asked and how long it has waited.
 - `GateStepper`: Work, Review, QA, Finish in one row, each with an icon and a word. Step states: `done` (check, green), `current` (pause, amber, "waiting for you"), `running` (blue dot), `problem` (alert, amber), `failed` (alert, red), `skipped` (x, muted), `later` (hollow dot, muted). Every amber or red step carries its icon and its word.
 - `detail` slot: a `Meter` for the rounds, the rounds list, the failing check with its log tail, or the read-only check list.
-- Action row: one primary `Button`, the others secondary, "Open Review tab" ghost. Buttons are verb + object ("Run review", "Skip review for this task").
+- Action row: one primary `Button`, the others secondary, "Open Review tab" ghost (left out inside the Review view, which also shows the steps itself). Buttons are verb + object ("Run review", "Skip review").
 - Hint in `--text-muted` under the buttons.
 
 #### States
-Static: it has no hover or focus state of its own; its buttons have theirs. A busy action shows the Button's busy state. Disabled actions say why in the hint. The region is `aria-live="polite"`, so a step that changes is announced once.
+Static: it has no hover or focus state of its own; its buttons have theirs. A busy action shows the Button's busy state. Disabled actions say why in the hint. The title is `aria-live="polite"`, so a prompt that changes is announced once.
 
 #### Props
 ```ts
 type GateStepState = "done" | "current" | "running" | "problem" | "failed" | "skipped" | "later"
 type GateStepItem = { label: string; state: GateStepState; note?: string }
-type GatePromptProps = { tone: "waiting" | "running"; label: string; icon?: ReactNode; title: ReactNode; tag?: ReactNode; aside?: ReactNode; steps?: GateStepItem[]; detail?: ReactNode; actions?: ReactNode; hint?: ReactNode; className?: string; children?: ReactNode }
+type GatePromptProps = { tone: AnswerTone; label: string; icon: IconName; title: string; steps?: GateStepItem[]; detail?: ReactNode; actions?: ReactNode; hint?: ReactNode; children?: ReactNode }
 type GateStepperProps = { steps: GateStepItem[]; className?: string }
 ```
 
@@ -838,7 +853,7 @@ Steps come from the largest value (`heatStep`): 0 is no activity, then 1 to 4 by
 
 A Gantt of what each worker did during a job, with a "now" line.
 
-- One row per worker, with its provider dot and name. Segments by state: done solid `--text-muted`, running striped `--accent` (moving), review outlined `--warning`, failed outlined `--danger`. State is told by fill and outline as well as colour.
+- One row per agent that worked, the lead first, with its logo and name; the others share one muted line. The name is a button that filters the output below. Segments by state: done and cancelled `--line-strong`, running `--accent`, review outlined, blocked and failed outlined in `--warning` and `--danger`. Each segment names its state in its label.
 - A dashed `--text` "now" line. Hovering a segment shows its task, duration and tokens.
 - Built for the Jobs screen as `src/jobs/JobTimeline.tsx`: a segment runs from the task's creation to its last update. The orchestrator's row shows one line for the whole job.
 
