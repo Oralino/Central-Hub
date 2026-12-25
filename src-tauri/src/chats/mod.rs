@@ -57,6 +57,9 @@ pub struct ChatsState {
     pub archives: archives::ArchiveStore,
     /// Background worker queue updating chat handoffs (T-046).
     pub handoffs: handoff::HandoffManager,
+    /// `<app data>/worktrees`: build-job workers run in `hub` (`workspace::JobWorkspace`), an
+    /// Antigravity job lead in `runtime` (`orchestrator::driver`).
+    worktrees_root: std::path::PathBuf,
 }
 
 /// Cleaned `User`/`Assistant` messages across a chat or thread, used for handoff rendering
@@ -101,6 +104,7 @@ impl ChatsState {
             worktrees: worktrees::WorktreeStore::load(data_dir),
             archives: archives::ArchiveStore::load(data_dir),
             handoffs: handoff::HandoffManager::new(),
+            worktrees_root: data_dir.join("worktrees"),
         }
     }
 
@@ -169,10 +173,11 @@ impl ChatsState {
 
         // Fold switched threads BEFORE `build_index` so only each thread's active segment appears.
         let mut chats = self.threads.fold_summaries(chats);
-        // Subagent sessions stay in `last` (deleting one still works), and are left out of every
+        // Subagent and job worker sessions stay in `last` (deleting one still works), left out of every
         // list and count below.
         *self.last.lock().unwrap_or_else(|e| e.into_inner()) = chats.clone();
         without_subagents(&mut chats, &crate::subagents::session_labels());
+        without_job_folders(&mut chats, &self.worktrees_root);
         let tools = vec![
             status(Tool::ClaudeCode, self.roots.claude_dir().is_dir(), &chats),
             status(
@@ -250,7 +255,13 @@ impl ChatsState {
         // Any thread with an archived segment contributes all its segments so thread folding
         // yields one archived row under the active segment.
         let mut thread_claude_ids = claude_ids.clone();
-        let mut thread_agy_ids = HashSet::new();
+        // Antigravity's CLI writes its own archive flag back to 0, so go by Central's list too, or
+        // the chat is in neither the sidebar nor Archived (T-169).
+        let mut thread_agy_ids: HashSet<String> = hub_archived
+            .iter()
+            .filter_map(|k| k.strip_prefix("antigravity:"))
+            .map(str::to_string)
+            .collect();
         for t in self.threads.all() {
             if t.segments
                 .iter()
@@ -304,6 +315,7 @@ impl ChatsState {
         let mut chats = self.threads.fold_summaries(chats);
         chats.retain(is_visible_chat);
         without_subagents(&mut chats, &crate::subagents::session_labels());
+        without_job_folders(&mut chats, &self.worktrees_root);
         chats.sort_by(|a, b| {
             b.updated_ms
                 .cmp(&a.updated_ms)
@@ -1117,6 +1129,25 @@ fn is_scratch_folder(path: &str) -> bool {
     has_path_segment(path, &PATTERNS)
 }
 
+/// True when the owner's own folder is a scratch folder by its name (T-168, owner): `scratchpad`
+/// anywhere in the path, or a last folder called `scratch` or `scratch-pad`, or ending in
+/// `-scratch` or `-scratchpad` (but not `-from-scratch`, a usual project name). Called by `build_index_with`, which files these chats
+/// under Chats, where they stay reachable, instead of listing the folder as a project.
+fn is_scratch_named(path: &str) -> bool {
+    let last = path
+        .trim_end_matches(['/', '\\'])
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase()
+        .replace('_', "-");
+    path.split(['/', '\\'])
+        .any(|s| s.eq_ignore_ascii_case("scratchpad"))
+        || matches!(last.as_str(), "scratch" | "scratch-pad")
+        || last.ends_with("-scratchpad")
+        || (last.ends_with("-scratch") && !last.ends_with("from-scratch"))
+}
+
 /// True when a chat isn't hidden inside an internal scratch/temp folder.
 fn is_visible_chat(chat: &ChatSummary) -> bool {
     !(chat
@@ -1133,6 +1164,20 @@ fn is_visible_chat(chat: &ChatSummary) -> bool {
 /// `collect_archived`.
 fn without_subagents(chats: &mut Vec<ChatSummary>, sessions: &HashMap<String, String>) {
     chats.retain(|c| !sessions.contains_key(&c.id));
+}
+
+/// Drops the sessions that ran in a build job's own folders (T-168, owner): every task has one, so
+/// each showed as a project of its own. They are read in Jobs. A lead that runs in the owner's
+/// project folder stays. Called by `ChatsState::list` and `collect_archived`.
+fn without_job_folders(chats: &mut Vec<ChatSummary>, worktrees_root: &std::path::Path) {
+    let root = branches::same_path_key(&worktrees_root.to_string_lossy());
+    let job_dirs = [format!("{root}/hub/"), format!("{root}/runtime/")];
+    chats.retain(|c| {
+        !c.folder
+            .as_deref()
+            .map(branches::same_path_key)
+            .is_some_and(|f| job_dirs.iter().any(|d| f.starts_with(d)))
+    });
 }
 
 /// Merges chats into folders: folders by newest activity, tool rows in `TOOL_ORDER`
@@ -1159,10 +1204,18 @@ pub fn build_index_with(
     for chat in chats {
         match chat.folder.as_deref().filter(|f| !f.trim().is_empty()) {
             Some(f) if is_claude_scratch_workspace(f) => loose.push(chat),
-            // Hub chats are the hub's own: never hidden, whatever folder they're filed in.
-            Some(f) if is_scratch_folder(f) && chat.group() != Tool::Hub => continue,
+            // Hub chats are the hub's own: never hidden, only kept out of Projects.
+            Some(f) if is_scratch_folder(f) => {
+                if chat.group() == Tool::Hub {
+                    loose.push(chat);
+                }
+            }
             Some(f) => {
                 let (key, display) = folder_key(&repo_of(f).unwrap_or_else(|| f.to_string()));
+                if is_scratch_named(&display) {
+                    loose.push(chat);
+                    continue;
+                }
                 folders
                     .entry(key)
                     .or_insert_with(|| (display, Vec::new()))

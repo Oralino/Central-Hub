@@ -17,10 +17,10 @@ pub mod quota;
 pub mod server;
 pub mod team;
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -3379,12 +3379,27 @@ fn subagent_from_json(v: &Value) -> Option<Subagent> {
 static SESSIONS: LazyLock<Mutex<VecDeque<(String, String)>>> = LazyLock::new(Default::default);
 /// Labels kept; the oldest go first.
 const MAX_SESSION_LABELS: usize = 2000;
+/// Where `load_sessions` found the labels, so `session_labels` can read what another Central added.
+static SESSIONS_DIR: OnceLock<PathBuf> = OnceLock::new();
+
+/// Adds the labels in `<dir>/sessions.json` that `list` doesn't have. A dev app and the installed
+/// one share the file, so each must keep what the other wrote (T-168). Called by `label_session`,
+/// `load_sessions` and `session_labels`.
+fn merge_saved_labels(list: &mut VecDeque<(String, String)>, dir: &Path) {
+    let Ok(bytes) = std::fs::read(dir.join("sessions.json")) else {
+        return;
+    };
+    let saved: Vec<(String, String)> = serde_json::from_slice(&bytes).unwrap_or_default();
+    let known: HashSet<String> = list.iter().map(|(id, _)| id.clone()).collect();
+    list.extend(saved.into_iter().filter(|(id, _)| !known.contains(id)));
+}
 
 fn label_session(dir: &Path, session_id: &str, label: &str) {
     let mut list = SESSIONS.lock().unwrap_or_else(|e| e.into_inner());
     if list.iter().any(|(id, l)| id == session_id && l == label) {
         return;
     }
+    merge_saved_labels(&mut list, dir);
     list.retain(|(id, _)| id != session_id);
     list.push_back((session_id.to_string(), label.to_string()));
     while list.len() > MAX_SESSION_LABELS {
@@ -3392,34 +3407,73 @@ fn label_session(dir: &Path, session_id: &str, label: &str) {
     }
     if let Ok(bytes) = serde_json::to_vec(&*list) {
         let _ = std::fs::create_dir_all(dir);
-        let tmp = dir.join("sessions.json.tmp");
+        let tmp = dir.join(format!("sessions.json.{}.tmp", std::process::id()));
         if std::fs::write(&tmp, bytes).is_ok() {
             let _ = std::fs::rename(&tmp, dir.join("sessions.json"));
         }
     }
 }
 
-/// Reads the subagent session labels (oldest first); called once at startup.
+/// Reads the subagent session labels (oldest first), then restores lost ones from the saved logs
+/// on a thread of its own; called once at startup.
 pub fn load_sessions(data_dir: &Path) {
-    let path = data_dir.join("subagents").join("sessions.json");
-    if let Ok(bytes) = std::fs::read(path)
-        && let Ok(list) = serde_json::from_slice::<Vec<(String, String)>>(&bytes)
-    {
-        SESSIONS
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .extend(list);
+    let dir = data_dir.join("subagents");
+    merge_saved_labels(
+        &mut SESSIONS.lock().unwrap_or_else(|e| e.into_inner()),
+        &dir,
+    );
+    let _ = SESSIONS_DIR.set(dir.clone());
+    std::thread::spawn(move || restore_labels(&dir));
+}
+
+/// Labels the sessions named in the saved subagent logs that have no label, because another
+/// Central overwrote it before T-168. Called by `load_sessions`.
+fn restore_labels(dir: &Path) {
+    #[derive(serde::Deserialize)]
+    struct Saved {
+        subagent: Value,
+        events: Vec<Value>,
+    }
+    let known = session_labels();
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        let is_log = path.extension().is_some_and(|e| e == "json")
+            && path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .is_some_and(valid_sub_id);
+        if !is_log {
+            continue;
+        }
+        let Some(log) = std::fs::read(&path)
+            .ok()
+            .and_then(|b| serde_json::from_slice::<Saved>(&b).ok())
+        else {
+            continue;
+        };
+        let hub = &log.subagent["hub"];
+        let (Some(role), Some(model)) = (hub["role"].as_str(), hub["model"].as_str()) else {
+            continue;
+        };
+        for id in log
+            .events
+            .iter()
+            .filter(|e| e["kind"] == "started")
+            .filter_map(|e| e["session_id"].as_str())
+            .filter(|id| !id.is_empty() && !known.contains_key(*id))
+        {
+            label_session(dir, id, &format!("subagent · {role} · {model}"));
+        }
     }
 }
 
-/// The labels of subagent sessions, by session id.
+/// The labels of subagent sessions, by session id, with those another running Central added.
 pub fn session_labels() -> HashMap<String, String> {
-    SESSIONS
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .iter()
-        .cloned()
-        .collect()
+    let mut list = SESSIONS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(dir) = SESSIONS_DIR.get() {
+        merge_saved_labels(&mut list, dir);
+    }
+    list.iter().cloned().collect()
 }
 
 /// Starts a subagent on the real CLIs through the same builders as a new chat

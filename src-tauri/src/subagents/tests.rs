@@ -820,6 +820,40 @@ fn session_labels_keep_the_newest() {
 }
 
 #[test]
+fn session_labels_keep_what_another_central_saved() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("sessions.json");
+    std::fs::write(&file, r#"[["t168-other","subagent · qa · M"]]"#).unwrap();
+    label_session(dir.path(), "t168-mine", "subagent · qa · M");
+    let saved = std::fs::read_to_string(&file).unwrap();
+    assert!(
+        saved.contains("t168-other") && saved.contains("t168-mine"),
+        "{saved}"
+    );
+}
+
+#[test]
+fn lost_session_labels_come_back_from_the_saved_logs() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = json!({
+        "subagent": { "hub": { "role": "writer", "model": "M" } },
+        "events": [
+            { "kind": "started", "model": "m", "session_id": "t168-lost" },
+            { "kind": "started", "model": "m", "session_id": "" },
+        ],
+    });
+    std::fs::write(dir.path().join("hub-0123456789ab.json"), log.to_string()).unwrap();
+    std::fs::write(dir.path().join("hub-0123456789ac.json"), "not json").unwrap();
+    restore_labels(dir.path());
+    let saved = std::fs::read_to_string(dir.path().join("sessions.json")).unwrap();
+    assert!(
+        saved.contains(r#"["t168-lost","subagent · writer · M"]"#),
+        "{saved}"
+    );
+    assert!(!saved.contains(r#"["","#), "{saved}");
+}
+
+#[test]
 fn auto_merge_applies_finished_worktree_writers_automatically() {
     let h = harness();
     h.parent("run-1", "t1");
