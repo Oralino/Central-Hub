@@ -36,9 +36,10 @@ pub use model::{
     Delivery, Job, JobEvent, JobStatus, PrState, PrStatus, StartJobRequest, Task, TaskStatus,
     WorkerSpec,
 };
+pub(crate) use review::merge_hint;
 pub use review::{
     QaRunner, ReviewComment, ReviewConfig, ReviewState, ReviewVerdict, Reviewer, gate_task,
-    review_gate,
+    review_gate, waiting_branch,
 };
 pub use routing::{RouteInfo, RouteSource, RoutingConfig, RoutingRule, TaskKind};
 pub use tools::{

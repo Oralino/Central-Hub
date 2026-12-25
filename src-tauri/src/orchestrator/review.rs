@@ -374,6 +374,14 @@ pub fn gate_task(job: &Job) -> Option<&Task> {
         .or(job.tasks.last())
 }
 
+/// The branch of the work that waits in Review: where a fix has to start, because it is not on the job branch yet.
+/// `None` once everything is merged. A failed or cancelled try after it does not count.
+pub fn waiting_branch(job: &Job) -> Option<String> {
+    gate_task(job)
+        .filter(|t| t.status == TaskStatus::Review)
+        .and_then(|t| t.branch.clone())
+}
+
 /// What the owner has to do now, if the job idles on the gate: a finished task waits in Review,
 /// nothing runs (no worker, review or QA run, no other blocked task) and the gate is not
 /// satisfied. `ReviewPending` while the review step is open, `ReviewCap` when its rounds are
@@ -954,7 +962,7 @@ fn undo_changes(dir: &Path, before: &TreeSnapshot) -> Option<String> {
 
 // ---- Messages to the worker -----------------------------------------------------------------
 
-fn merge_hint(task_branch: Option<&str>) -> String {
+pub(crate) fn merge_hint(task_branch: Option<&str>) -> String {
     match task_branch {
         Some(b) => format!(
             "\n\nYour reviewed work is on branch `{b}`. Start by running `git merge {b}` in your worktree so your fixes sit on top of it, then apply the fixes and commit."
@@ -1645,11 +1653,7 @@ impl OrchestratorState {
             return Err("A comment needs some text.".into());
         }
         let path = clip(comment.path.trim(), MAX_PATH);
-        let task_branch = self
-            .get_job(job_id)?
-            .tasks
-            .last()
-            .and_then(|t| t.branch.clone());
+        let task_branch = waiting_branch(&self.get_job(job_id)?);
         let (added, followup) = self.change_review_if(
             job_id,
             |job, state, _| {
@@ -1975,11 +1979,7 @@ impl OrchestratorState {
             .iter()
             .find(|c| c.state == CheckState::Fail)
             .ok_or("The latest QA run has no failing check.")?;
-        let branch = self
-            .get_job(job_id)?
-            .tasks
-            .last()
-            .and_then(|t| t.branch.clone());
+        let branch = waiting_branch(&self.get_job(job_id)?);
         let message = qa_failure_message(branch.as_deref(), check);
         let delivery = self.deliver_to_worker(
             job_id,
