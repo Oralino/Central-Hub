@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.1.12](https://github.com/Oralino/Central-Hub/compare/v0.1.11...v0.1.12) (2026-12-25)
+
+
+### Bug Fixes
+
+* keep build job tasks and subagents out of the sidebar's projects (T-168) ([f4fa6a5](https://github.com/Oralino/Central-Hub/commit/f4fa6a55deef04adfec260a9186ee98e6195eecd))
+* keep job tasks, subagents and scratch chats out of Projects (T-168, T-169) ([ca63e8c](https://github.com/Oralino/Central-Hub/commit/ca63e8c61b791474757c616c19ea9d92111bd276))
+* keep reply steps closed once the owner collapses them (T-167) ([844fdb0](https://github.com/Oralino/Central-Hub/commit/844fdb0b7b6f2bb03722f068d6c21a8b8eefd0ae))
+* keep scratch chats out of Projects and archived Antigravity chats in Archived (T-168, T-169) ([c7acb36](https://github.com/Oralino/Central-Hub/commit/c7acb365c53d06685ba619ab5b04ec1a74493df1))
+
 ## [0.1.11](https://github.com/Oralino/Central-Hub/compare/v0.1.10...v0.1.11) (2026-12-25)
 
 
