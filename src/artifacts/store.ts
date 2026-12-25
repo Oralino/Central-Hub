@@ -282,10 +282,20 @@ export function previewHost(url: string): string {
 
 let browserSeq = 0;
 
-/** Opens one more browser tab, however many are open (T-078). */
-export function openBrowserTab(url?: string): string {
+/** Opens one more browser tab, however many are open (T-078). `root`: the chat's folder, whose HTML files can be
+ * opened by path. */
+export function openBrowserTab(root = ""): string {
   browserSeq += 1;
-  return openArtifact({ kind: "browser", root: "", tab: `t${browserSeq}`, ...(url ? { url } : {}) }, "owner");
+  return openArtifact({ kind: "browser", root, tab: `t${browserSeq}` }, "owner");
+}
+
+/** Files the built-in browser opens as a page (`is_page` in browser/site.rs). SVGs have the image view. */
+export const isWebPage = (path: string) => /\.html?$/i.test(path);
+
+/** Opens an HTML file of the project in the built-in browser (T-170); one tab per file, so asking again shows it. */
+export function openPageInBrowser(root: string, path: string): string {
+  const tab = `page:${root.toLowerCase()}:${path.toLowerCase()}`;
+  return openArtifact({ kind: "browser", root, tab, url: path }, "owner");
 }
 
 let terminalSeq = 0;

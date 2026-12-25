@@ -13,11 +13,11 @@ export function useBrowserOpenRequests() {
     let gone = false;
     void import("./api").then(({ artifactsApi }) =>
       artifactsApi
-        .onBrowserOpen((url, owner) => {
+        .onBrowserOpen((url, owner, root) => {
           // The core always names the chat; an older build's request without one is ignored
           // rather than guessed (T-125).
           if (!owner) return;
-          openQuietly(url ? { kind: "browser", root: "", url } : { kind: "browser", root: "" }, owner);
+          openQuietly(url ? { kind: "browser", root, url } : { kind: "browser", root }, owner);
         })
         .then((un) => (gone ? un() : (off = un))),
     );

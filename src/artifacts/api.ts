@@ -228,14 +228,15 @@ export const artifactsApi = {
   /** The folder's github.com page, or null when it has none. */
   repoUrl: (root: string) => invoke<string | null>("artifact_repo_url", { root }),
   openRepo: (root: string) => invoke<void>("artifact_open_repo", { root }),
-  /** `owner` is the chat the browser belongs to: only that chat's agent drives it (T-125). */
-  browserOpen: (id: string, url: string, r: BrowserRect, visible: boolean, owner: string) =>
-    invoke<void>("browser_open", { id, url, x: r.x, y: r.y, w: r.w, h: r.h, visible, owner }),
+  /** `owner` is the chat the browser belongs to: only that chat's agent drives it (T-125). `root` is that chat's
+   * folder (empty: none), whose HTML files can be opened by path (T-170). */
+  browserOpen: (id: string, url: string, r: BrowserRect, visible: boolean, owner: string, root: string) =>
+    invoke<void>("browser_open", { id, url, x: r.x, y: r.y, w: r.w, h: r.h, visible, owner, root }),
   browserSetOwner: (id: string, owner: string) => invoke<void>("browser_set_owner", { id, owner }),
   browserBounds: (id: string, r: BrowserRect, visible: boolean) =>
     invoke<void>("browser_bounds", { id, x: r.x, y: r.y, w: r.w, h: r.h, visible }),
-  browserGo: (id: string, action: "go" | "back" | "forward" | "reload" | "stop", url?: string) =>
-    invoke<void>("browser_go", { id, action, url: url ?? null }),
+  browserGo: (id: string, action: "go" | "back" | "forward" | "reload" | "stop", url?: string, root?: string) =>
+    invoke<void>("browser_go", { id, action, url: url ?? null, root: root ?? null }),
   browserClose: (id: string) => invoke<void>("browser_close", { id }),
   /** A PNG data URL of the page, shown while a hub overlay covers the native webview. */
   /** What the page's devtools script collected since the last call (console, requests, picks). */
@@ -252,8 +253,10 @@ export const artifactsApi = {
     listen<BrowserState>("browser://state", (e) => cb(e.payload)),
   /** A chat's agent asked for its browser; `url` is set only when it has none open yet. `owner`
    * is that chat's key (T-125). */
-  onBrowserOpen: (cb: (url: string | null, owner: string) => void): Promise<UnlistenFn> =>
-    listen<{ url: string | null; owner: string }>("browser://open", (e) => cb(e.payload.url, e.payload.owner)),
+  onBrowserOpen: (cb: (url: string | null, owner: string, root: string) => void): Promise<UnlistenFn> =>
+    listen<{ url: string | null; owner: string; root: string | null }>("browser://open", (e) =>
+      cb(e.payload.url, e.payload.owner, e.payload.root ?? ""),
+    ),
   // Web artifacts (T-066, preview.rs).
   /** Dev servers answering on this PC now, as `http://localhost:<port>`. */
   previewPorts: () => invoke<string[]>("artifact_preview_ports"),

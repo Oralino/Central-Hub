@@ -63,6 +63,17 @@ const oneLine = (t: string, n: number) =>
 // last size, so its agent gets a page laid out at a usable size, not 1x1 (T-125).
 let lastPanelRect: BrowserRect = { x: 0, y: 0, w: 1280, h: 800 };
 
+/** The address bar's text: a project page (browser/site.rs) shows its path in the project, not its local address. */
+function shownAddress(url: string): string {
+  const m = /^http:\/\/[0-9a-f]{32}\.localhost:\d+\/([^?#]+)/.exec(url);
+  if (!m) return url;
+  try {
+    return decodeURIComponent(m[1]);
+  } catch {
+    return url;
+  }
+}
+
 const isDevHost = (url: string) => /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/i.test(url);
 
 export default function BrowserArtifact({ artifact, active }: BodyProps) {
@@ -75,6 +86,9 @@ export default function BrowserArtifact({ artifact, active }: BodyProps) {
   // The chat this browser belongs to (T-125); a new chat's moves to the chat once it exists.
   const ownerRef = useRef(artifact.owner);
   ownerRef.current = artifact.owner;
+  // The chat's folder, whose HTML files can be typed as a path (T-170).
+  const rootRef = useRef(spec.root);
+  rootRef.current = spec.root;
   // The webview is created on the first address; until then the tab shows the start page.
   const [started, setStarted] = useState(!!spec.url);
   const [live, setLive] = useState(false);
@@ -118,7 +132,7 @@ export default function BrowserArtifact({ artifact, active }: BodyProps) {
       // Created even while out of sight (agent asked, panel hidden), then hidden.
       created.current = true;
       api
-        .browserOpen(id, lastUrl.current ?? "", r ?? lastPanelRect, visible, ownerRef.current)
+        .browserOpen(id, lastUrl.current ?? "", r ?? lastPanelRect, visible, ownerRef.current, rootRef.current)
         .then(() => setLive(true))
         .catch((e) => {
           created.current = false;
@@ -207,7 +221,7 @@ export default function BrowserArtifact({ artifact, active }: BodyProps) {
       .onBrowserState((e) => {
         if (e.id !== id) return;
         setPage({ url: e.url, title: e.title, loading: e.loading });
-        if (!typing.current) setAddress(e.url);
+        if (!typing.current) setAddress(shownAddress(e.url));
       })
       .then((un) => (gone ? un() : (off = un)));
     return () => {
@@ -235,7 +249,9 @@ export default function BrowserArtifact({ artifact, active }: BodyProps) {
       lastUrl.current = spec.url;
       setAddress(spec.url);
       if (created.current) {
-        void api.browserGo(id, "go", spec.url).catch((e) => toast.show({ tone: "danger", message: String(e) }));
+        void api
+          .browserGo(id, "go", spec.url, rootRef.current)
+          .catch((e) => toast.show({ tone: "danger", message: String(e) }));
       } else {
         setStarted(true);
       }
@@ -247,7 +263,9 @@ export default function BrowserArtifact({ artifact, active }: BodyProps) {
     const url = toAddress(raw);
     if (!url) return;
     if (created.current) {
-      void api.browserGo(id, "go", url).catch((e) => toast.show({ tone: "danger", message: String(e) }));
+      void api
+        .browserGo(id, "go", url, rootRef.current)
+        .catch((e) => toast.show({ tone: "danger", message: String(e) }));
     } else {
       lastUrl.current = url;
       setAddress(url);
@@ -326,7 +344,7 @@ export default function BrowserArtifact({ artifact, active }: BodyProps) {
     if (!active && picking) stopPick();
   }, [active, picking, stopPick]);
 
-  const where = page.url || spec.url || "the browser";
+  const where = shownAddress(page.url || spec.url || "the browser");
   const askToFix = () => {
     const lines = dev.problems
       .slice(-12)
@@ -406,7 +424,7 @@ export default function BrowserArtifact({ artifact, active }: BodyProps) {
             onKeyDown={(e) => {
               if (e.key === "Enter") submit();
               if (e.key === "Escape") {
-                setAddress(page.url);
+                setAddress(shownAddress(page.url));
                 e.currentTarget.blur();
               }
             }}

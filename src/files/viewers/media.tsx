@@ -1,6 +1,7 @@
 // Viewers for pictures, PDFs, sound, video and web pages (T-089). Pictures, PDFs and media load
 // through the asset protocol (one checked file at a time), so nothing big crosses the bridge.
 import { useState } from "react";
+import { openPageInBrowser } from "../../artifacts/store";
 import { Button, Segmented } from "../../ui";
 import { PartialNote, PreText, ViewerBar, textBytes, useFileUrl, useText, type ViewerProps } from "./common";
 
@@ -115,13 +116,17 @@ export function HtmlViewer(p: ViewerProps) {
             { value: "source", label: "Source" },
           ]}
         />
+        <Button size="sm" icon="globe" onClick={() => openPageInBrowser(p.root, p.rel)}>
+          Open in browser
+        </Button>
       </ViewerBar>
       {slice?.truncated && <PartialNote shown={textBytes(slice.text)} size={slice.size} />}
       {slice &&
         (mode === "preview" ? (
           <>
             <p className="border-b border-line px-3 py-1.5 text-[12px] text-text-muted">
-              Scripts, forms and links are switched off in this preview, and files next to the page don't load.
+              Scripts, forms and links are switched off in this preview, and files next to the page don't load. Open it
+              in the browser to see it as it is.
             </p>
             {/* An empty sandbox: no scripts, no same-origin access, no navigation, no popups. */}
             <iframe
