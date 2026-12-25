@@ -36,7 +36,16 @@ export type ArtifactSpec =
   /** One file of any type in `root`, in the read-only file viewer (T-089). */
   | { kind: "file"; root: string; path: string }
   /** Working-tree changes against `base` (default HEAD), or one commit's patch. */
-  | { kind: "diff"; root: string; base?: string; path?: string; commit?: string; label?: string; jobId?: string }
+  | {
+      kind: "diff";
+      root: string;
+      base?: string;
+      path?: string;
+      commit?: string;
+      label?: string;
+      jobId?: string;
+      reviewJob?: string;
+    }
   | { kind: "tree"; root: string }
   /** A shell in `root`. `tab` marks one the owner opened as an extra (T-151). */
   | { kind: "terminal"; root: string; tab?: string }
@@ -192,13 +201,13 @@ export function artifactTitle(spec: ArtifactSpec): string {
     case "diff":
       if (spec.label) return spec.label;
       if (spec.commit) return `Commit ${spec.commit.slice(0, 7)}`;
-      return spec.path ? `Changes · ${baseName(spec.path)}` : `Changes · ${baseName(spec.root)}`;
+      return spec.path ? `Changes, ${baseName(spec.path)}` : `Changes, ${baseName(spec.root)}`;
     case "tree":
       return baseName(spec.root);
     case "terminal":
       return "Terminal";
     case "git":
-      return `Git · ${baseName(spec.root)}`;
+      return `Git, ${baseName(spec.root)}`;
     case "component":
     case "data":
     case "sqlite":

@@ -1,0 +1,501 @@
+<!doctype html>
+<!-- Interactive mockup: a calmer Jobs tab (T-161). Sample data only, nothing is read from or saved to this PC. -->
+<html lang="en" class="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Jobs redesign: interactive mockup</title>
+<link rel="stylesheet" href="../brand/tokens.css" />
+<style>
+  @font-face { font-family: G; src: url(../../../node_modules/@fontsource-variable/geist/files/geist-latin-wght-normal.woff2); font-weight: 100 900; }
+  @font-face { font-family: GM; src: url(../../../node_modules/@fontsource-variable/geist-mono/files/geist-mono-latin-wght-normal.woff2); font-weight: 100 900; }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; height: 100vh; display: flex; flex-direction: column; overflow: hidden; background: var(--bg); color: var(--text); font: 13px/1.5 G, "Segoe UI", sans-serif; }
+  button, select, input { font: inherit; color: inherit; }
+  button { cursor: pointer; background: none; border: 0; padding: 0; text-align: left; }
+  :focus-visible { outline: none; box-shadow: var(--shadow-focus); }
+  h1, h2, h3, p, dl, dd, dt { margin: 0; font-weight: inherit; font-size: inherit; }
+  svg { flex: none; display: block; }
+  mark { background: var(--line-strong); color: inherit; border-radius: 3px; }
+  ::-webkit-scrollbar { width: 10px; height: 10px; } ::-webkit-scrollbar-thumb { background: var(--line-strong); border-radius: 9px; border: 3px solid transparent; background-clip: content-box; }
+  .mono { font-family: GM, Consolas, monospace; font-variant-numeric: tabular-nums; }
+  .mut { color: var(--text-muted); } .sec { color: var(--text-secondary); }
+  .s11 { font-size: 11px; } .s12 { font-size: 12px; }
+  .warn { color: var(--warning); } .bad { color: var(--danger); } .ok { color: var(--success); }
+  .row { display: flex; align-items: center; gap: 8px; min-width: 0; } .grow { flex: 1; min-width: 0; }
+  .tr { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .logo { width: 16px; height: 16px; object-fit: contain; flex: none; }
+
+  /* Test strip: belongs to the mockup, not to Central */
+  .strip { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 6px 12px; font-size: 12px; color: var(--text-secondary); background: var(--surface-sunk); border-bottom: 1px dashed var(--line-strong); flex: none; }
+  .strip label { display: inline-flex; align-items: center; gap: 6px; }
+  .strip select { height: 24px; padding: 0 4px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--surface-overlay); font-size: 12px; }
+
+  .app { flex: 1; min-height: 0; display: grid; grid-template-columns: 240px minmax(0, 1fr); width: 100%; margin: 0 auto; }
+  .app.small { max-width: 960px; border-inline: 1px dashed var(--line-strong); }
+  .side { background: var(--surface-sunk); border-right: 1px solid var(--line); padding: 14px 10px; display: flex; flex-direction: column; gap: 1px; min-height: 0; overflow: hidden; }
+  .nav { display: flex; align-items: center; gap: 10px; height: 30px; padding: 0 8px; border-radius: 8px; color: var(--text-tertiary); flex: none; }
+  .nav.on { background: var(--surface-raised); color: var(--text); }
+  @media (max-width: 860px) { .app { grid-template-columns: minmax(0, 1fr); } .side { display: none; } }
+
+  .main { display: flex; flex-direction: column; min-width: 0; min-height: 0; container-type: inline-size; }
+  .head { min-height: 56px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 8px 24px; border-bottom: 1px solid var(--line); flex: none; }
+  .head h1 { font-size: 15px; font-weight: 600; letter-spacing: -.01em; }
+  .body { flex: 1; min-height: 0; overflow-y: auto; padding: 20px 24px 28px; }
+  .page { max-width: 1600px; margin: 0 auto; }
+
+  .seg { display: inline-flex; gap: 2px; padding: 3px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-sunk); flex: none; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+  .seg button { height: 22px; padding: 0 10px; border-radius: 8px; font-size: 11px; color: var(--text-tertiary); white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; flex: none; }
+  .seg button:hover { color: var(--text); } .seg button[aria-pressed=true] { background: var(--surface-raised); color: var(--text); box-shadow: inset 0 0 0 1px var(--line-strong); }
+  .seg button:focus-visible { box-shadow: inset 0 0 0 2px var(--text-muted); }
+  .seg .logo { width: 13px; height: 13px; }
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 28px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: 8px; font-size: 12px; font-weight: 500; white-space: nowrap; flex: none; }
+  .btn:hover { background: var(--surface-raised); } .btn.gh { border-color: transparent; color: var(--text-secondary); } .btn.ico { width: 28px; padding: 0; }
+  .btn.pri { background: var(--text); color: var(--bg); border-color: transparent; } .btn.pri:hover { opacity: .88; }
+  .btn.del { color: var(--danger); }
+  .busy svg { animation: spin .8s linear infinite; } @keyframes spin { to { transform: rotate(360deg); } }
+  .link { color: var(--text); text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 3px; border-radius: 3px; } .link:hover { text-decoration-color: currentColor; }
+
+  /* The answer first */
+  .verdict { display: flex; gap: 12px; align-items: flex-start; margin-bottom: 20px; }
+  .verdict .big { font-size: 20px; line-height: 1.3; letter-spacing: -.015em; } .verdict svg { margin-top: 4px; }
+
+  .tools { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 22px; }
+  .find { position: relative; flex: 1 1 220px; max-width: 420px; } .find svg { position: absolute; left: 9px; top: 8px; color: var(--text-muted); pointer-events: none; }
+  .inp { width: 100%; height: 30px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface-sunk); } .find .inp { padding: 0 30px; }
+  .inp::placeholder { color: var(--text-muted); } .find kbd { position: absolute; right: 9px; top: 6px; font: 11px GM, monospace; color: var(--text-muted); }
+
+  .list { display: flex; flex-direction: column; gap: 26px; }
+  .sh { display: flex; align-items: center; gap: 12px; min-height: 28px; }
+  .sh .t { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 500; letter-spacing: .04em; text-transform: uppercase; color: var(--text-tertiary); white-space: nowrap; border-radius: 4px; }
+  button.t:hover { color: var(--text); } .sh .rule { flex: 1; height: 1px; background: var(--line); }
+
+  /* One extension, one line. The switch is a sibling of the button that opens the row. */
+  .item { border-top: 1px solid var(--line); } .rule + .item, .sh + .item { border-top-color: transparent; }
+  .item.open { background: var(--surface-sunk); }
+  .line { position: relative; display: flex; align-items: center; min-height: 42px; } .line:hover { background: var(--surface-sunk); }
+  .open1 { flex: 1; min-width: 0; align-self: stretch; display: grid; grid-template-columns: 16px minmax(120px, 220px) minmax(0, 1fr); gap: 12px; align-items: center; padding: 6px 12px 6px 8px; }
+  .open1:focus-visible { box-shadow: inset 0 0 0 2px var(--text-muted); border-radius: 6px; }
+  .open1 .d { color: var(--text-muted); font-size: 12px; } .off .open1 .n { color: var(--text-muted); } .off .open1 .logo { opacity: .5; }
+  .state { width: 76px; display: flex; justify-content: flex-end; align-items: center; font-size: 11px; color: var(--text-muted); white-space: nowrap; flex: none; }
+  .chev { color: var(--text-muted); margin: 0 8px 0 14px; transition: transform .12s; } .open .chev { transform: rotate(90deg); }
+  .sw { position: relative; width: 30px; height: 18px; border-radius: 9px; background: var(--line-strong); transition: background .12s; flex: none; }
+  .sw::after { content: ""; position: absolute; top: 3px; left: 3px; width: 12px; height: 12px; border-radius: 9px; background: var(--text-muted); transition: transform .12s, background .12s; }
+  .sw[aria-checked=true] { background: var(--text); } .sw[aria-checked=true]::after { transform: translateX(12px); background: var(--bg); } .sw:disabled { opacity: .45; cursor: default; }
+
+  .more { padding: 4px 8px 16px 36px; font-size: 12px; color: var(--text-secondary); }
+  .facts { display: grid; grid-template-columns: 116px minmax(0, 1fr); gap: 8px 16px; max-width: 860px; } .facts dt { color: var(--text-muted); } .facts dd { overflow-wrap: anywhere; }
+  .share { display: flex; flex-wrap: wrap; gap: 6px 22px; margin-bottom: 4px; } .share label { display: inline-flex; align-items: center; gap: 8px; color: var(--text); }
+  .kids { display: grid; grid-template-columns: minmax(100px, max-content) minmax(0, 1fr); gap: 3px 16px; }
+  .acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; max-width: 860px; }
+  .foot { border-top: 1px solid var(--line); padding: 6px 0 0; display: flex; flex-wrap: wrap; gap: 4px; }
+  .empty { padding: 28px 0; color: var(--text-secondary); display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+
+  @container (max-width: 640px) {
+    .open1 { grid-template-columns: 16px minmax(0, 1fr); row-gap: 0; padding-block: 8px; } .open1 .d { grid-column: 2; }
+    .facts, .kids { grid-template-columns: minmax(0, 1fr); gap: 2px; } .facts dd { margin-bottom: 8px; } .kids > :nth-child(even) { margin-bottom: 4px; }
+    .head, .body { padding-inline: 14px; } .head .when { display: none; }
+  }
+
+  /* Dialogs and the toast, as they are in the app today */
+  .scrim { position: fixed; inset: 0; z-index: 9; display: flex; align-items: center; justify-content: center; padding: 16px; background: color-mix(in srgb, var(--bg) 70%, transparent); }
+  .dlg { width: 520px; max-width: 100%; max-height: 85vh; display: flex; flex-direction: column; overflow: hidden; background: var(--surface-overlay); border: 1px solid var(--line-strong); border-radius: 14px; box-shadow: var(--shadow-overlay); outline: none; }
+  .dlg header { display: flex; align-items: flex-start; gap: 12px; padding: 12px 16px; border-bottom: 1px solid var(--line); } .dlg header h2 { font-size: 14px; font-weight: 500; }
+  .dlg .in { padding: 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; } .dlg footer { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 16px; background: var(--surface-sunk); border-top: 1px solid var(--line); }
+  .diff { padding: 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-card); font-size: 11px; overflow-x: auto; } .diff div { white-space: pre; color: var(--text-secondary); }
+  .diff .add { color: var(--success); background: var(--success-tint); } .diff .del { color: var(--danger); background: var(--danger-tint); }
+  .note { display: flex; gap: 8px; padding: 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-card); }
+  .fld > span { display: block; font-size: 11px; color: var(--text-muted); margin-bottom: 3px; }
+  #toast { position: fixed; right: 20px; bottom: 20px; z-index: 8; display: flex; align-items: center; gap: 12px; padding: 10px 10px 10px 14px; background: var(--surface-overlay); border: 1px solid var(--line-strong); border-radius: 10px; box-shadow: var(--shadow-overlay); }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+
+
+  /* Jobs */
+  .open1.jrow { grid-template-columns: 16px minmax(160px, 1fr) minmax(90px, 200px) 190px 60px; }
+  /* The board: columns between hairlines, not boxes */
+  .board { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); margin: 0 -12px; }
+  .col { min-width: 0; padding: 0 12px; } .col + .col { border-left: 1px solid var(--line); }
+  .colh { display: flex; align-items: center; gap: 8px; height: 28px; margin-bottom: 6px; font-size: 12px; font-weight: 500; } .colh .mono { font-weight: 400; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr)); gap: 8px; } .board.multi .cards { grid-template-columns: minmax(0, 1fr); }
+  .card { display: flex; flex-direction: column; gap: 6px; width: 100%; min-height: 74px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-card); }
+  .card:hover { border-color: var(--line-strong); } .quiet .card { background: none; } .quiet .card .n { color: var(--text-secondary); }
+  .card.need { border-color: var(--warning); } .card.fail { border-color: var(--danger); } .card.on, .quiet .card.on { background: var(--surface-raised); } .card.on:not(.need):not(.fail) { border-color: var(--text-muted); }
+  .card .n { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.4; }
+  .card .b { display: flex; align-items: center; gap: 7px; margin-top: auto; font-size: 12px; color: var(--text-muted); min-width: 0; } .card .logo { width: 14px; height: 14px; } .card .now { font-size: 12px; min-width: 0; }
+  .none { font-size: 12px; color: var(--text-muted); padding: 6px 0; }
+  .panel { margin-top: 20px; border: 1px solid var(--line-strong); border-radius: 12px; background: var(--surface-sunk); } .panel header { display: flex; align-items: center; gap: 10px; padding: 8px 8px 8px 14px; } .panel header h2 { font-weight: 500; } .panel .more { padding: 2px 14px 14px; }
+  .open1 .r { text-align: right; } .chev { margin-left: 4px; }
+  .acc { color: var(--accent); } .st { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+  .dot { width: 7px; height: 7px; border-radius: 9px; background: currentColor; flex: none; } .dot.live { animation: pulse 1.6s ease-in-out infinite; } @keyframes pulse { 50% { opacity: .35; } }
+  .strip2 { display: inline-flex; gap: 2px; width: 84px; flex: none; } .strip2 i { flex: 1; height: 3px; border-radius: 2px; background: var(--line-strong); } .strip2 .done { background: var(--text-muted); } .strip2 .running { background: var(--accent); } .strip2 .failed { background: var(--danger); } .strip2 .blocked { background: var(--warning); } .strip2 .review { background: var(--text-muted); opacity: .6; }
+  .verdict { margin-bottom: 14px; } .verdict .acts { margin-top: 12px; }
+  .meta { display: flex; flex-wrap: wrap; gap: 4px 18px; align-items: center; padding-left: 32px; margin-bottom: 26px; font-size: 12px; color: var(--text-muted); } .meta .st svg { color: var(--text-muted); }
+  .det { margin: -14px 0 26px 32px; font-size: 12px; } .det .facts { max-width: 900px; }
+  .gate { display: flex; flex-wrap: wrap; gap: 6px 20px; margin-top: 10px; font-size: 12px; }
+  .term { margin-top: 8px; height: 220px; overflow-y: auto; padding: 10px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); font: 12px/1.65 GM, Consolas, monospace; color: var(--text-secondary); } .term.tall { height: max(260px, calc(100vh - 470px)); }
+  .term div { overflow-wrap: anywhere; } .term b { font-weight: 500; color: var(--text); } .term input { width: 60%; border: 0; background: none; font: inherit; color: var(--text); outline: none; }
+  .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; } .bar .btn { height: 26px; }
+  .more .why { color: var(--text); margin-bottom: 10px; max-width: 860px; }
+  .crumb { display: inline-flex; align-items: center; gap: 8px; min-width: 0; } .crumb h1 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tl { display: grid; grid-template-columns: 170px minmax(0, 1fr); } .tl > button { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 8px; border-radius: 6px 0 0 6px; min-width: 0; } .tl .on { background: var(--surface-raised); }
+  .lane { position: relative; height: 32px; border-left: 1px solid var(--line); } .lane.on { border-radius: 0 6px 6px 0; }
+  .lane span { position: absolute; top: 7px; height: 18px; padding: 0 6px; border-radius: 4px; font: 11px/18px GM, monospace; overflow: hidden; white-space: nowrap; background: var(--line-strong); color: var(--text); } .lane .running { background: var(--accent); color: var(--bg); } .lane .failed { background: var(--danger-tint); color: var(--danger); box-shadow: inset 0 0 0 1px var(--danger); } .lane .review { background: none; color: var(--text-secondary); box-shadow: inset 0 0 0 1px var(--line-strong); } .lane .blocked { background: var(--warning-tint); color: var(--warning); box-shadow: inset 0 0 0 1px var(--warning); } .lane .leadline { top: 15px; height: 2px; padding: 0; }
+  .axis { position: relative; height: 20px; font: 10px GM, monospace; color: var(--text-muted); } .axis span { position: absolute; transform: translateX(-50%); } .axis span:first-child { transform: none; } .axis span:last-child { transform: translateX(-100%); }
+  .dlg label.fld .inp, .dlg textarea.inp { width: 100%; } textarea.inp { height: 96px; padding: 8px 10px; resize: vertical; font: inherit; color: var(--text); } .dlg select.inp { background: var(--surface-overlay); }
+  /* Review */
+  .steps5 { display: flex; flex-wrap: wrap; gap: 6px 10px; margin: 10px 0 0; padding: 0; list-style: none; font-size: 12px; } .steps5 li { display: flex; align-items: center; gap: 6px; } .steps5 li + li::before { content: ""; width: 18px; height: 1px; margin-right: 4px; background: var(--line-strong); } .steps5 b { font-weight: 500; } .steps5 li > span:first-child, .inl > p:first-child { display: flex; align-items: center; gap: 8px; } .crow .d.s .warn { color: var(--warning); } .krow .d.bad { color: var(--danger); } .krow .d.acc { color: var(--accent); } .open > .line .crow .n { white-space: normal; padding-block: 5px; }
+  .ring { display: inline-block; width: 7px; height: 7px; border: 1px solid var(--text-muted); border-radius: 9px; flex: none; }
+  .open1.crow { grid-template-columns: 16px minmax(160px, 1fr) minmax(90px, 170px) 96px; } .open1.krow { grid-template-columns: 16px minmax(120px, 220px) minmax(0, 1fr) 72px 44px; } .you { width: 16px; height: 16px; display: grid; place-items: center; border: 1px solid var(--line-strong); border-radius: 4px; font-size: 10px; color: var(--text); }
+  .rnd { display: flex; align-items: center; gap: 12px; min-height: 40px; padding: 6px 8px; } .log { margin: 0; max-height: 240px; overflow: auto; padding: 10px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); font: 12px/1.6 GM, Consolas, monospace; white-space: pre-wrap; color: var(--text-secondary); }
+  .diffs { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; } .file + .file { border-top: 1px solid var(--line); } .fh { display: flex; align-items: center; gap: 10px; width: 100%; height: 36px; padding: 0 12px; background: var(--surface-sunk); } .fh:focus-visible, .cl:focus-visible { box-shadow: inset 0 0 0 2px var(--text-muted); } .fh .down { transform: rotate(90deg); } .fh svg { color: var(--text-muted); } .fh .warn svg { color: inherit; }
+  .code { overflow-x: auto; padding: 4px 0; } .cl { display: grid; grid-template-columns: 44px 18px minmax(0, 1fr); width: 100%; min-width: 560px; font: 12px/1.7 GM, Consolas, monospace; color: var(--text-secondary); } .cl span { white-space: pre; } .cl span:first-child { text-align: right; padding-right: 10px; color: var(--text-muted); } .cl:hover:enabled { box-shadow: inset 2px 0 0 var(--text-muted); } .cl:disabled { cursor: default; } .plus { background: var(--success-tint); color: var(--text); } .minus { background: var(--danger-tint); color: var(--text); }
+  .inl { position: sticky; left: 0; max-width: min(760px, 100% - 74px); margin: 6px 12px 8px 62px; padding: 8px 12px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface-card); font-size: 12px; } .inl.m { border-color: var(--warning); } .inl .btn.gh { margin: 4px 0 -2px -10px; height: 24px; }
+  .strip5 { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); margin: 4px 0 14px; padding: 0; list-style: none; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--surface-card); } .strip5 li { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 10px 16px; border-bottom: 2px solid transparent; font-size: 12px; } .strip5 .cur { border-color: var(--text); } .strip5 .t { font-size: 11px; font-weight: 500; letter-spacing: .04em; text-transform: uppercase; color: var(--text-tertiary); } .strip5 b { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 500; white-space: nowrap; } .strip5 b > span { display: flex; }
+  .meta.m2 { padding-left: 0; margin-bottom: 18px; } .m2 + .det { margin-left: 0; margin-top: -6px; }
+  .frame { margin: 8px 0 0; padding: 0; list-style: none; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--surface-card); } .frame > li + li { border-top: 1px solid var(--line); } .frame > .item:first-child { border-top-color: transparent; }
+  .cmt { display: flex; flex-direction: column; gap: 6px; padding: 12px 16px; } .cmt b, .scard b, .prc b { font-weight: 500; } .cmt.dim { opacity: .7; } .cmt .btn { height: 26px; } .tile { width: 24px; height: 24px; display: grid; place-items: center; flex: none; border: 1px solid var(--line); border-radius: 7px; background: var(--surface-raised); font-size: 11px; } .tile .logo { width: 14px; height: 14px; }
+  .bdg { display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 7px; border-radius: 6px; background: var(--surface-raised); font-size: 11px; font-weight: 500; color: var(--text-secondary); white-space: nowrap; } .bbad { color: var(--danger); background: var(--danger-tint); } .bwarn { color: var(--warning); background: var(--warning-tint); } .bok { color: var(--success); background: var(--success-tint); }
+  .prc { display: flex; align-items: center; gap: 12px; padding: 12px 16px; margin: 0; } .prc b { display: block; } .frame .rnd { align-items: flex-start; padding: 10px 16px; font-size: 12px; }
+  .two { display: grid; grid-template-columns: minmax(0, 1fr) 326px; gap: 20px; align-items: start; } .two aside { display: flex; flex-direction: column; gap: 20px; } .scard { display: flex; flex-direction: column; gap: 12px; padding: 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-card); } .bar3 { height: 5px; margin-top: 6px; border-radius: 9px; background: var(--line-strong); overflow: hidden; } .bar3 i { display: block; height: 100%; background: var(--text); }
+  @container (max-width: 860px) { .two { grid-template-columns: minmax(0, 1fr); } } @container (max-width: 640px) { .strip5 { grid-template-columns: minmax(0, 1fr); } .strip5 li { flex-direction: row; align-items: center; gap: 12px; padding: 7px 14px; } .strip5 .t { width: 92px; flex: none; } }
+  .prv { max-width: 860px; } .md { padding: 12px 16px; border: 1px solid var(--line); border-radius: 10px; color: var(--text-secondary); } .md h3 { font-weight: 500; color: var(--text); margin: 0 0 4px; } .md p { margin-bottom: 12px; } .md ul { margin: 0; padding-left: 18px; } .set0 { border: 0; }
+  @container (max-width: 860px) {
+    .open1.crow { grid-template-columns: 16px minmax(0, 1fr) auto; row-gap: 0; padding-block: 8px; } .crow .n { grid-column: 2; } .crow .s { grid-column: 3; grid-row: 1; } .crow .a { grid-column: 2 / 4; } .open1.krow { grid-template-columns: 16px minmax(0, 1fr) auto auto; } .krow .a { display: none; } .rnd .d { display: none; } .steps5 li + li::before { display: none; } .inl { margin-left: 12px; max-width: calc(100% - 24px); }
+  }
+  @container (max-width: 860px) {
+    .open1.jrow { grid-template-columns: 16px minmax(0, 1fr) auto; row-gap: 0; padding-block: 8px; } .jrow .n { grid-column: 2; } .jrow .r { grid-column: 3; grid-row: 1; } .jrow .a, .jrow .s { grid-column: 2 / 4; }
+    .meta, .det { padding-left: 0; } .det { margin-left: 0; } .tl { grid-template-columns: 116px minmax(0, 1fr); }
+  }
+  /* Too narrow for columns: they stack, and empty ones go */
+  @container (max-width: 700px) {
+    .board { display: flex; flex-direction: column; gap: 20px; margin: 0; } .col { padding: 0; } .col + .col { border-left: 0; } .col.nil { display: none; } .board.multi .cards { grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr)); }
+  }
+</style>
+</head>
+<body>
+<div class="strip" aria-label="Mockup controls">
+  <b>Mockup</b>
+  <label>State <select id="sState"></select></label>
+  <label>Theme <select id="sTheme"><option value="dark">Dark</option><option value="dark warm">Warm dark</option><option value="dark charcoal">Charcoal</option><option value="">Light</option></select></label>
+  <label>Window <select id="sWin"><option value="">Full</option><option value="small">Small</option></select></label>
+  <label>Review layout <select id="sSide"><option value="">One column</option><option value="1">With side cards, as today</option></select></label>
+  <span class="mut">Sample data. Buttons work, nothing runs.</span>
+</div>
+<div class="app" id="app">
+  <nav class="side" id="side" aria-label="Main"></nav>
+  <main class="main"><header class="head" id="head"></header><div class="body"><div class="page" id="page"></div></div></main>
+</div>
+<div id="dlg"></div>
+<div id="toast" role="status" hidden></div>
+<script>
+"use strict";
+const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
+/* Copied from brain/design/brand/icons */
+const P = {"alert":"<path d=\"M12 4 21 19.5H3zM12 10v4\"/><path d=\"M12 17h.01\" stroke-width=\"3\"/>","arrow-left":"<path d=\"M19 12H5M11 6l-6 6 6 6\"/>","branch":"<path d=\"M7 4.5v10M7 19.5a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM17 8.5a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM17 8.5c0 4.5-10 3.5-10 7\"/>","check":"<path d=\"M5 12.5l4.5 4.5L19 7.5\"/>","chev-r":"<path d=\"M9.5 6l6 6-6 6\"/>","clock":"<path d=\"M12 20.5a8.5 8.5 0 1 0 0-17 8.5 8.5 0 0 0 0 17zM12 7.5V12l3 2\"/>","diff":"<path d=\"M7 4.5v7M3.5 8h7M14 16h7M17.5 4.5 13 19.5\"/>","extensions":"<path d=\"M4 9V5h4a2 2 0 1 1 4 0h4v4a2 2 0 1 1 0 4v4h-4a2 2 0 1 0-4 0H4v-4a2 2 0 1 0 0-4z\"/>","external":"<path d=\"M14 4.5h5.5V10M19.5 4.5l-8.5 8.5M17.5 14v5.5h-13v-13H10\"/>","eye":"<path d=\"M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12zM12 14.8a2.8 2.8 0 1 0 0-5.6 2.8 2.8 0 0 0 0 5.6z\"/>","folder":"<path d=\"M3.5 7.5A1.5 1.5 0 0 1 5 6h4l2 2h8a1.5 1.5 0 0 1 1.5 1.5v8A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5z\"/>","globe":"<path d=\"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3z\"/>","jobs":"<path d=\"M3 12h3.5l2.5-6 4 12 2.5-6H21\"/>","layers":"<path d=\"M12 3.5 20.5 8 12 12.5 3.5 8zM3.5 12.5 12 17l8.5-4.5\"/>","pause":"<path d=\"M8.5 5.5v13M15.5 5.5v13\"/>","play":"<path d=\"M8 5.5v13l10.5-6.5z\"/>","plus":"<path d=\"M12 5v14M5 12h14\"/>","refresh":"<path d=\"M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.5v4.5H15\"/>","roster":"<path d=\"M9 11a3.2 3.2 0 1 0 0-6.4A3.2 3.2 0 0 0 9 11zM3.5 19.5c0-3 2.5-5.5 5.5-5.5s5.5 2.5 5.5 5.5M16 4.8a3.2 3.2 0 0 1 0 6M20.5 19.5c0-2.6-1.5-4.6-3.8-5.3\"/>","search":"<path d=\"M10.5 17.5a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4.5-4.5\"/>","settings":"<path d=\"M4 7h9M17 7h3M4 17h3M11 17h9M15 4.5v5M9 14.5v5\"/>","shield":"<path d=\"M12 3.5l7 2.8v5.4c0 4.2-2.9 7.3-7 8.8-4.1-1.5-7-4.6-7-8.8V6.3z\"/>","stop":"<path d=\"M7.5 7.5h9v9h-9z\"/>","terminal":"<path d=\"M4 5h16v14H4zM8 10l2.5 2L8 14M13 14.5h3\"/>","undo":"<path d=\"M9 14 4.5 9.5 9 5M4.5 9.5h10a5.5 5.5 0 0 1 0 11h-3\"/>","usage":"<path d=\"M4 19.5h16M6.5 16v-4M11 16V6M15.5 16v-7M20 16v-2.5\"/>","x":"<path d=\"M6.5 6.5l11 11M17.5 6.5l-11 11\"/>","comment":"<path d=\"M4 5h16v11h-9.5L6 19.5V16H4z\"/>","merge":"<path d=\"M7 4.5v15M7 8.5c0 5 10 3 10 8v3M7 6.5a2 2 0 1 0 0-.01\"/>","send":"<path d=\"M12 19V5.5M6.5 11 12 5.5 17.5 11\"/>"};
+const ico = (n, s = 14, c = "") => `<svg class="${c}" width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${P[n]}</svg>`;
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const light = () => !document.documentElement.classList.contains("dark");
+const PROV = { claude: ["Claude Code", "claude-code"], agy: ["Antigravity", "antigravity"], codex: ["Codex", "codex-on-*"], freellm: ["FreeLLMAPI", "freellm"], ollama: ["Ollama", "ollama-on-*"], strata: ["Strata", "strata"], anthropic: ["Anthropic API", "anthropic-on-*"] };
+const logo = (p) => `<img class="logo" src="../brand/providers/${PROV[p][1].replace("*", light() ? "light" : "dark")}.svg" alt="${PROV[p][0]}" title="${PROV[p][0]}">`;
+const AG = { "Backend builder": ["claude", "sonnet"], "UI builder": ["agy", "gemini-4-neon"], "Code reviewer": ["anthropic", "claude-opus-5-5"], "Local tester": ["strata", "qwen4-35b-a3b"], "Quick fixer": ["ollama", "qwen38-27b-64k"], "Docs helper": ["freellm", "auto"] };
+const dur = (m) => m < 1 ? "now" : m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${m % 60}m`;
+const k = (n) => n < 1000 ? n : `${Math.round(n / 1000)}k`, usd = (n) => `$${n.toFixed(2)}`;
+const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
+const T = (id, title, who, st, a, b, o = {}) => ({ id, title, who, st, a, b, tok: 14 + (id.charCodeAt(3) % 7) * 4, by: "Chosen by the lead", ...o });
+const auth = () => [
+  T("t-05", "Retry failed requests with a growing delay", "Backend builder", "running", 22, 33, { now: "Running npm test -- retry" }),
+  T("t-06", "Check token refresh for race conditions", "Code reviewer", "running", 24, 33, { now: "Reading src/auth/refresh.ts", inside: true, cost: .31 }),
+  T("t-04", "Show a banner when the session expires", "UI builder", "review", 7, 27, { sum: "Added the banner and 6 tests.", by: "Rule: UI and styling" }),
+  T("t-07", "Test the command line with an expired token", "Backend builder", "queued", 0, 0), T("t-08", "Update the API docs", "Docs helper", "queued", 0, 0, { by: "Rule: Docs and README" }),
+  T("t-03", "Keep the expiry time in the sign-in state", "Backend builder", "done", 12, 21, { sum: "The expiry time is stored and read in one place." }), T("t-02", "Build a test server for sign-in", "Local tester", "done", 1, 15, { sum: "14 fixture tests pass." }), T("t-01", "Store refresh tokens", "Backend builder", "done", 0, 11, { sum: "Added the storage adapter with tests.", by: "Rule: Auth and login" })];
+const allDone = () => auth().map((t, i) => t.st === "done" ? t : { ...t, st: "done", now: "", a: t.a || 28 + i, b: Math.max(t.b, 34 + i), sum: t.sum ?? "Finished with tests passing." });
+const mk = (id, title, st, tasks, o = {}) => ({ id, title, st, tasks, goal: `${title}. Keep the public API as it is, add tests for the error cases, and don't touch the database schema.`, repo: "acme-shop", team: "Everyday team", lead: ["claude", "opus"], min: 33, tin: 93000, tout: 35000, cost: .79, limit: 5, age: 0, ...o });
+const past = () => [
+  mk("job-041", "Add CSV export to the invoices page", "done", allDone().slice(0, 5), { repo: "invoice-api", min: 26, age: 190, cost: 0, pr: 48 }),
+  mk("job-040", "Speed up the product search", "done", allDone().map((t, i) => i === 2 ? { ...t, st: "failed", sum: "The benchmark was slower than before, so it was dropped." } : t), { min: 48, age: 1500, cost: 1.13 }),
+  mk("job-039", "Move the settings page to the new form", "failed", [T("t-02", "Replace the old form fields", "UI builder", "failed", 6, 19, { sum: "Its tests failed twice: 3 of 11 in SettingsForm.test.tsx." }), T("t-03", "Remove the old styles", "UI builder", "cancelled", 0, 0), T("t-01", "List every field in use", "Local tester", "done", 0, 6, { sum: "Found 23 fields." })], { repo: "pixel-garden", min: 19, age: 2900, cost: 0 }),
+  mk("job-038", "Create a hello file", "cancelled", [T("t-01", "Create hello.txt", "Local tester", "cancelled", 0, 1)], { repo: "docs-site", team: "Default team", min: 1, age: 4400, cost: 0, tin: 0, tout: 842 })];
+const TITLE = "Refresh sign-in tokens before they expire";
+const STATES = {
+  run: ["A job is running", () => mk("job-042", TITLE, "running", auth())],
+  block: ["A task needs you", () => mk("job-042", TITLE, "blocked", auth().map((t) => t.id === "t-05" ? { ...t, st: "blocked", now: "", why: "It tried to run a command your worker settings don't allow: npm install p-retry", kind: "permission" } : t))],
+  stuck: ["An agent went quiet", () => mk("job-042", TITLE, "blocked", auth().map((t) => t.id === "t-05" ? { ...t, st: "blocked", now: "", why: "No output for 10 minutes. It may be stuck, or waiting on something slow.", kind: "stuck" } : t))],
+  review: ["Ready for review", () => mk("job-042", TITLE, "blocked", allDone(), { gate: "review" })],
+  qa: ["QA failed", () => mk("job-042", TITLE, "blocked", allDone(), { gate: "qafail" })],
+  limit: ["Close to the cost limit", () => mk("job-042", TITLE, "running", auth(), { cost: 4.35 })],
+  done: ["Finished", () => mk("job-042", TITLE, "done", allDone(), { min: 41 })],
+  mixed: ["Finished, one task failed", () => past()[1]], failed: ["Failed", () => past()[2]], cancelled: ["Cancelled", () => past()[3]],
+  big: ["A big job, 24 tasks", () => mk("job-042", TITLE, "running", [...auth(), ...Array.from({ length: 16 }, (_, i) => T(`t-${i + 9}`, `Move screen ${i + 1} to the new sign-in`, ["UI builder", "Quick fixer", "Local tester"][i % 3], i < 10 ? "done" : "queued", i < 10 ? i : 0, i < 10 ? i + 4 : 0, { sum: i < 10 ? "Moved, tests pass." : "" }))])],
+  list: ["Jobs list", () => null], many: ["Jobs list, many jobs", () => null], idle: ["Jobs list, nothing running", () => null], none: ["No jobs yet", () => null] };
+let jobs = [], S = {}, LOG = {};
+const LINES = { "Backend builder": ["Read src/api/client.ts", "Edit src/api/retry.ts", "The delay doubles each time, with a cap of 30 seconds.", "Bash npm test -- retry", "9 passed, 1 failed: cancels while waiting", "Edit src/api/retry.ts"], "Code reviewer": ["Read src/auth/refresh.ts", "Two callers can both see an expired token before either takes the lock.", "Read src/auth/mutex.ts"], "UI builder": ["Read src/ui/StatusBar.tsx", "Edit src/ui/ExpiryBanner.tsx", "Bash npm test -- ExpiryBanner", "6 passed"], "Local tester": ["Edit test/fixture-server.ts", "Bash npm test -- fixture", "14 passed"], "Quick fixer": ["Edit src/screens/Login.tsx", "Bash npm test", "31 passed"], "Docs helper": ["Read docs/api.md", "Edit docs/api.md", "Described the two new error codes."], Lead: ["Split the goal into tasks.", "Merged t-01 into the job branch.", "Merged t-02 into the job branch.", "Merged t-03 into the job branch."] };
+const line = (who, i) => ({ who, at: `14:${String(2 + i * 3 % 57).padStart(2, "0")}`, x: LINES[who][i % LINES[who].length] });
+const say = (l, name) => { const m = l.x.match(/^(Read|Edit|Bash) (.*)/); return `<div><span class="mut">${l.at}</span> ${name ? `<span class="mut">${esc(l.who)}</span> ` : ""}${m ? `<b>${m[1]}</b> <span class="mut">${esc(m[2])}</span>` : esc(l.x)}</div>`; };
+const job = () => jobs.find((j) => j.id === S.job), live = (j) => ["running", "blocked"].includes(j.st), count = (j, ...s) => j.tasks.filter((t) => s.includes(t.st)).length;
+function start(s) {
+  const j = STATES[s][1](); jobs = s === "none" ? [] : s === "idle" ? past() : [j && live(j) || s === "done" || s.startsWith("r-") ? j : mk("job-042", TITLE, "running", auth()), ...past()];
+  if (s === "many") jobs = [jobs[0], mk("job-043", "Translate the checkout to French", "blocked", allDone(), { gate: "review", repo: "pixel-garden", age: 0, min: 52 }), ...past(), ...["Add dark mode to the emails", "Fix the rounding in totals", "Upgrade the router", "Write docs for webhooks", "Remove unused images", "Add a health check", "Tidy the test helpers"].map((t, i) => mk(`job-0${30 - i}`, t, i === 2 ? "failed" : "done", allDone().slice(0, 3 + i % 4), { age: 5800 + i * 1500, repo: ["acme-shop", "invoice-api", "docs-site"][i % 3] }))];
+  LOG = {}; for (const w in LINES) LOG[w] = Array.from({ length: 9 }, (_, i) => line(w, i));
+  S = { side: S.side ?? false, done: false, rview: "changes", rp: "", dv: "u", md: "p", cm: null, ck: null, cl: null, jump: null, shut: [], acct: s === "r-noacct" ? "" : "acme-dev", state: s, job: j ? j.id : null, view: s.startsWith("r-") ? "review" : "tasks", open: j?.tasks.find((t) => t.st === "blocked")?.id ?? null, who: null, all: false, det: false, find: "", show: "all", out: null }; $("#sState").value = s; render();
+}
+const WORD = { running: ["Working", "acc"], blocked: ["Needs you", "warn"], review: ["Lead is checking it", "sec"], queued: ["Waiting its turn", "mut"], done: ["Merged", "mut"], failed: ["Failed", "bad"], cancelled: ["Cancelled", "mut"], held: ["You took over", "sec"] };
+const icon = { running: '<i class="dot live"></i>', blocked: ico("alert", 12), review: ico("eye", 12), queued: ico("clock", 12), done: ico("check", 12), failed: ico("alert", 12), cancelled: ico("x", 12), held: ico("terminal", 12) };
+const status = (t) => { const s = t.held ? "held" : t.st, [w, c] = WORD[s]; return `<span class="st ${c}" style="max-width:100%">${icon[s]}<span class="tr">${s === "running" && t.now ? esc(t.now) : w}</span></span>`; };
+const sh = (t, r = "") => `<div class="sh"><h2 class="t">${t}</h2><span class="rule"></span>${r}</div>`;
+const btn = (l, a, i, c = "") => `<button type="button" class="btn ${c}" data-${a.includes("=") ? a.replace("=", '="') + '"' : a}>${i ? ico(i) : ""}${l}</button>`;
+const verdict = (ic, c, big, sub, more = "") => `<div class="verdict"><span class="${c}">${ico(ic, 20)}</span><div class="grow" style="min-width:0"><p class="big">${big}</p><p class="s12 sec">${sub}</p>${more}</div></div>`;
+const goT = (t) => `<button type="button" class="link" data-goto="${t.id}">${esc(t.title)}</button>`, goJ = (j) => `<button type="button" class="link" data-job="${j.id}">${esc(j.title)}</button>`;
+
+function jobVerdict(j) {
+  const n = j.tasks.length, d = count(j, "done"), run = j.tasks.filter((t) => t.st === "running" && !t.held), bad = j.tasks.filter((t) => t.st === "failed"), need = j.tasks.find((t) => t.st === "blocked"), held = j.tasks.find((t) => t.held);
+  const step = (l, s, note) => `<span class="st ${s === "now" ? "warn" : s === "bad" ? "bad" : s === "run" ? "acc" : "mut"}">${s === "ok" ? ico("check", 12) : s === "run" ? '<i class="dot live"></i>' : s === "bad" ? ico("alert", 12) : s === "now" ? ico("pause", 12) : ico("clock", 12)}${l}: ${note}</span>`;
+  const gate = (a, b, c) => `<div class="gate">${step("Work", "ok", "finished")}${step("Review", ...a)}${step("QA", ...b)}${step("Finish", "", c ?? "after QA")}</div>`;
+  if (j.rv && live(j) && j.rv !== "early") { const [i, c, b, s, a, st] = RV[j.rv](j); return verdict(i, c, b, s, stepsHtml(st) + `<div class="acts">${a}${btn("See the changes", "view=review", "diff", "gh")}</div>`); }
+  if (j.gate === "review") return verdict("pause", "warn", "All 8 tasks are done. Ready for your review step", "Your team asks for a review and QA before the job finishes. Nothing starts until you click.", gate(["now", "waiting for you"], ["", "after review"]) + `<div class="acts">${btn("Run review", "gate=reviewing", "play", "pri")}${btn("Skip review", "skip")}${btn("See the changes", "view=review", "diff", "gh")}</div>`);
+  if (j.gate === "reviewing") return verdict("jobs", "acc", "A reviewer is reading the changes", "Codex, round 1 of 3. It stops by itself after 15 minutes.", gate(["run", "round 1 of 3"], ["", "after review"]) + `<div class="acts">${btn("Stop review", "gate=review", "stop")}${btn("See the changes", "view=review", "diff", "gh")}</div>`);
+  if (j.gate === "qafail") return verdict("alert", "bad", "QA failed: 2 tests don't pass", '<span class="mono">npm test</span> ended with exit code 1 after 41 seconds. The checks after it didn\'t run.', gate(["ok", "approved, round 1"], ["bad", "failed on npm test"]) + `<div class="acts">${btn("Send back to the agent", "gate=sent", "undo", "pri")}${btn("Run QA again", "gate=qarun", "refresh")}${btn("Accept anyway", "accept", "shield")}${btn("Show the output", "view=review", "", "gh")}</div>`);
+  if (j.gate === "qarun") return verdict("jobs", "acc", "QA is running", "Check 2 of 4: npm test. It stops at the first failure.", gate(["ok", "approved, round 1"], ["run", "check 2 of 4"]));
+  if (need) return verdict("alert", "warn", `${need.who} needs you`, `${need.kind === "permission" ? "It wants to do something it isn't allowed to" : "It has been quiet for 10 minutes"} in ${goT(need)}. ${run.length ? `${run.length === 1 ? "One other task carries" : `${run.length} other tasks carry`} on.` : ""}`);
+  if (j.st === "running") return verdict("jobs", "acc", run.length ? `${plural(run.length, "agent")} working, ${d} of ${n} tasks done` : `Starting the next task, ${d} of ${n} done`, held ? `You took over ${goT(held)}. Hand it back when you're finished.` : `Nothing needs you. ${plural(count(j, "queued"), "task")} still to start.`);
+  if (j.st === "done") return verdict("check", bad.length ? "sec" : "ok", bad.length ? `Finished, but ${bad.length === 1 ? "one task" : `${bad.length} tasks`} failed` : `Finished: all ${n} tasks are merged`, `${bad.length ? `${goT(bad[0])} is not in the result. The other ${d} are` : "The work is"} on its own branch, and your files haven't changed.`, `<div class="acts">${j.pr ? btn(`Pull request #${j.pr}`, "view=review", "external") : btn("Look at the changes", "view=review", "diff", "pri")}</div>`);
+  if (j.st === "failed") return verdict("alert", "bad", `Stopped: ${esc(bad[0].who)} couldn't finish`, `${goT(bad[0])} failed twice, so the job ended. ${plural(d, "task")} finished before that, and your files haven't changed.`);
+  return verdict("x", "mut", "You cancelled this job", `${d} of ${n} ${n === 1 ? "task was" : "tasks were"} done. Your files haven't changed.`);
+}
+function meta(j) {
+  const pct = Math.round(j.cost / j.limit * 100), near = live(j) && pct >= 80;
+  return `<div class="meta"><span class="st">${ico("folder", 12)}${j.repo}</span><span class="st">${ico("clock", 12)}${dur(j.min)}${live(j) ? " so far" : ""}</span><span>${k(j.tin + j.tout)} tokens</span><span class="${near ? "warn st" : ""}">${near ? ico("alert", 12) : ""}${j.cost ? `${usd(j.cost)}${live(j) ? ` of your ${usd(j.limit)} limit` : " billed"}` : "No extra cost"}</span>${near ? btn("Change limit", "limit") : ""}<button type="button" class="link" data-det aria-expanded="${S.det}">${S.det ? "Hide details" : "Details"}</button></div>` +
+    (S.det ? `<div class="det"><dl class="facts"><dt>What you asked for</dt><dd style="color:var(--text)">${esc(j.goal)}</dd><dt>Branch</dt><dd class="mono">hub/${j.id}</dd><dt>Folder</dt><dd class="mono">C:/Projects/${j.repo}</dd><dt>Team</dt><dd>${j.team}, led by ${PROV[j.lead[0]][0]} (${j.lead[1]})</dd><dt>Tokens</dt><dd>${k(j.tin)} in, ${k(j.tout)} out</dd><dt>Billed per use</dt><dd>${usd(j.cost)} of ${usd(j.limit)}. Work on your plans isn't billed. <button type="button" class="link" data-limit>Change limit</button></dd>${live(j) ? "<dt>Memory</dt><dd>484 MB for the agents now</dd>" : ""}</dl><div class="acts">${btn("Branch history", "hist", "branch")}</div></div>` : "");
+}
+function taskMore(t, j) {
+  const w = live(j) && (t.st === "running" || t.st === "blocked"), out = w || S.out === t.id, has = t.st !== "queued" && (t.b || w);
+  const acts = t.held ? btn("Hand back", "back", "play", "pri") : w && !t.inside && !(t.st === "blocked" && t.kind === "permission") ? btn("Take over", "take", "terminal") : "";
+  return `<div class="more">${t.why && t.st === "blocked" ? `<p class="why">${esc(t.why)}</p><div class="acts" style="margin:0 0 16px">${t.kind === "permission" ? btn("Try again", "ok", "refresh", "pri") + btn("Allow and try again", "allow", "shield") + btn("Worker settings", "limit", "", "gh") : btn("Keep waiting", "ok", "clock", "pri") + btn("Cancel task", "stop", "stop")}${t.kind === "permission" ? btn("Dismiss", "ok", "", "gh") : ""}</div>` : ""}
+    ${t.sum ? `<p class="why ${t.st === "failed" ? "bad" : ""}">${esc(t.sum)}</p>` : t.st === "queued" ? '<p class="why">Starts when an agent is free.</p>' : ""}
+    ${out ? `<div class="bar"><span class="grow">${t.held ? `Your shell in <span class="mono">${j.id}/${t.id}</span>. ${esc(t.who)} is paused.` : `What ${esc(t.who)} is doing`.replace("is doing", w && t.kind !== "permission" ? "is doing" : "did")}</span>${acts}${w && !t.held && t.st !== "blocked" ? btn("Stop agent", "stop", "stop") : ""}</div>
+      <div class="term" data-term="${esc(t.who)}" tabindex="0" aria-label="Output of ${esc(t.who)}">${t.held ? `<div class="mut">The agent waits until you hand the task back.</div><div>PS ${t.id}&gt; <input aria-label="Shell" data-shell></div>` : LOG[t.who].map((l) => say(l)).join("")}</div>${w && t.inside ? '<p class="mut" style="margin-top:6px">This agent runs inside Central, so you can stop it but not take it over.</p>' : ""}` : ""}
+    <div class="acts">${has ? btn("Changes", "changes", "diff") + (t.st !== "done" ? btn("Files", "files", "folder") : "") : ""}${has && !w ? btn(out ? "Hide output" : "Show output", "out", "terminal") : ""}<span class="mut" style="align-self:center">${AG[t.who][1]}, ${t.st === "queued" ? "" : `${t.tok}k tokens, ${t.cost ? `${usd(t.cost)} billed, ` : ""}`}${t.by.charAt(0).toLowerCase() + t.by.slice(1)}</span></div></div>`;
+}
+/* A card says what its column doesn't: what a working agent does right now, or that you took over. */
+const card = (t) => { const o = S.open === t.id; return `<button type="button" class="card ${o ? "on" : ""} ${t.st === "blocked" ? "need" : t.st === "failed" ? "fail" : ""}" data-task="${t.id}" aria-expanded="${o}"><span class="n">${esc(t.title)}</span>${t.st === "running" || t.held ? `<span class="now tr">${status(t)}</span>` : t.st === "blocked" ? `<span class="now tr warn">${t.kind === "permission" ? "Wants permission" : "Quiet for 10 minutes"}</span>` : ""}<span class="b">${logo(AG[t.who][0])}<span class="tr grow">${esc(t.who)}</span>${t.st === "queued" || !t.b ? "" : `<span class="mono s11">${dur(t.b - t.a)}</span>`}</span></button>`; };
+function tasksHtml(j) {
+  const g = (s) => j.tasks.filter((t) => t.st === s), t = j.tasks.find((x) => x.id === S.open), on = live(j) && !j.gate;
+  /* A working job keeps its four columns, so cards can be seen moving; an ended one drops the empty ones. */
+  const cols = [["need", "Needs you", ico("alert", 13), "warn", g("blocked")], ["next", "Next", ico("clock", 13), "mut", g("queued"), "Nothing left to start", 1], ["work", "Working", `<i class="dot ${count(j, "running") ? "live" : ""}"></i>`, "acc", g("running"), "Nobody is working"], ["check", "Checking", ico("eye", 13), "sec", g("review"), "Nothing to check"], ["fail", "Failed", ico("alert", 13), "bad", g("failed")], ["done", "Done", ico("check", 13), "ok", g("done"), "Nothing done yet", 1], ["off", "Cancelled", ico("x", 13), "mut", g("cancelled"), "", 1]].filter((c) => c[4].length || (on && ["next", "work", "check", "done"].includes(c[0])));
+  const col = ([key, name, ic, c, l, empty, quiet]) => { const cap = on ? 3 : 8, long = l.length > cap + 1, all = S.all === true || S.all === key; return `<section class="col ${quiet ? "quiet" : ""} ${l.length ? "" : "nil"}" aria-label="${name}"><h2 class="colh"><span class="st ${l.length ? c : "mut"}">${ic}</span>${name}<span class="mono s11 mut">${l.length}</span></h2>${l.length ? `<div class="cards">${(long && !all ? l.slice(0, cap) : l).map(card).join("")}</div>` : `<p class="none">${empty}</p>`}${long ? `<button type="button" class="btn gh" style="margin-top:4px" data-all="${key}">${all ? "Show fewer" : `Show ${l.length - cap} more`}</button>` : ""}</section>`; };
+  return `<div class="board ${on ? "multi" : ""}" ${on ? "" : `style="grid-template-columns:${cols.map((c) => `minmax(0, ${c[0] === "done" ? 3 : 1}fr)`).join(" ")}"`}>${cols.map(col).join("")}</div>${t ? `<section class="panel" id="panel" aria-label="${esc(t.title)}"><header>${logo(AG[t.who][0])}<h2 class="tr">${esc(t.title)}</h2><span class="s12 tr">${status(t)}</span><span class="grow"></span><button type="button" class="btn gh ico" data-shut aria-label="Close">${ico("x")}</button></header>${taskMore(t, j)}</section>` : ""}`;
+}
+const showPanel = () => $("#panel")?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+function activityHtml(j) {
+  const did = j.tasks.filter((t) => t.b), whos = [...new Set(did.map((t) => t.who))], span = Math.max(1, ...did.map((t) => t.b)), pct = (m) => m / span * 100, idle = Object.keys(AG).filter((a) => !whos.includes(a));
+  const lane = (w, p, bars) => { const on = S.who === w ? "on" : ""; return `<button type="button" class="${on}" data-who="${w}" aria-pressed="${!!on}">${logo(p)}<span class="tr">${w}</span></button><div class="lane ${on}">${bars}</div>`; };
+  return `<section>${sh("When each agent worked", S.who ? btn("Show everyone", "who=", "", "gh") : '<span class="s11 mut">Pick an agent to see only its output</span>')}<div class="tl"><span></span><div class="axis">${[0, .25, .5, .75, 1].map((f) => `<span style="left:${f * 100}%">${f === 1 && live(j) ? "now" : `${Math.round(span * f)}m`}</span>`).join("")}</div>${lane("Lead", j.lead[0], `<span class="leadline" style="left:0;width:100%"></span>`)}${whos.map((w) => lane(w, AG[w][0], did.filter((t) => t.who === w).map((t) => `<span class="${t.st}" title="${esc(t.title)}, ${dur(t.b - t.a)}" style="left:${pct(t.a)}%;width:max(4px, calc(${pct(t.b - t.a)}% - 2px))">${esc(t.title)}</span>`).join(""))).join("")}</div>${idle.length ? `<p class="s12 mut" style="margin:8px">Had nothing to do: ${idle.join(", ")}</p>` : ""}</section>
+  <section style="margin-top:24px">${sh(S.who ? `Output of ${S.who}` : "Output of everyone")}<div class="term tall" data-term="${S.who ?? "*"}" tabindex="0" aria-label="Output">${(S.who ? LOG[S.who] : ["Lead", ...whos].flatMap((w) => LOG[w]).sort((a, b) => a.at.localeCompare(b.at))).map((l) => say(l, !S.who)).join("")}</div></section>`;
+}
+/* ---- Review view ---- */
+const C = (id, sev, place, who, text, st, round, reply) => ({ id, sev, place, who, text, st, round, reply });
+const CMTS = () => [
+  C("c1", "must", "src/auth/refresh.ts:40", "codex", "Two callers can both see an expired token before either takes the lock, so the token is refreshed twice. Take the lock first, then check again.", "open", 1),
+  C("c2", "must", "src/api/retry.ts:12", "codex", "Nothing stops the retries when the user signs out. Cancel the queue there.", "open", 1),
+  C("c3", "tip", "src/api/retry.ts:14", "codex", "The cap of 30 seconds could be a named constant.", "open", 1),
+  C("c4", "must", "src/ui/ExpiryBanner.tsx:8", "you", "Say how long is left, not only that it expires.", "fixed", 1),
+  C("c5", "tip", "test/fixture-server.ts:3", "codex", "The port is fixed. A free port avoids clashes.", "dismissed", 1)];
+const DIFF = [
+  { f: "src/auth/refresh.ts", l: [["", 37, "export async function refresh(store: TokenStore) {"], ["-", 38, "  const token = await store.read();"], ["-", 39, "  if (!token.expired) return token;"], ["+", 38, "  const token = await store.read();"], ["+", 39, "  if (token.expiresAt - now() > MARGIN) return token;"], ["+", 40, "  const lock = await store.lock();"], ["+", 41, "  const next = await client.refresh(token);"], ["", 42, "  return store.write(next);"], ["", 43, "}"]] },
+  { f: "src/api/retry.ts", l: [["+", 10, "export class RetryQueue {"], ["+", 11, "  add(request: Request) {"], ["+", 12, "    this.waiting.push(request);"], ["+", 13, "  }"], ["+", 14, "  delay = (n: number) => Math.min(30_000, 500 * 2 ** n);"], ["+", 15, "}"]] },
+  { f: "src/ui/ExpiryBanner.tsx", l: [["", 7, "  return ("], ["-", 8, "    <Banner>Your session expires soon</Banner>"], ["+", 8, "    <Banner>Your session expires in {minutes} minutes</Banner>"], ["", 9, "  );"]] }];
+const QA = (bad, run) => [["Format", "npm run format:check", 8], ["Lint", "npm run lint", 31], ["Tests", "npm test", 41], ["Build", "npm run build", 64]].map(([n, c, d], i) => ({ n, c, d, st: bad ? (i < 2 ? "ok" : i === 2 ? "bad" : "no") : run ? (i < 1 ? "ok" : i === 1 ? "run" : "wait") : "ok" }));
+const QALOG = "retry queue\n  ok   doubles the delay each time\n  ok   stops after 6 tries\n  FAIL cancels while waiting\n       expected 0 waiting requests, got 1\n  FAIL cancels on sign out\n\n2 failed, 39 passed";
+const CI = (bad, run) => [["Install npm packages", 22], ["Frontend format", 8], ["Frontend lint", 31], ["Typecheck and build", 64], ["Rust format", 5], ["Rust lint", 118], ["Rust tests", 96]].map(([n, d], i) => ({ n, d, st: bad ? (i < 5 ? "ok" : i === 5 ? "bad" : "no") : run ? (i < 3 ? "ok" : i === 3 ? "run" : "wait") : "ok" }));
+const CILOG = "error: this loop could be written as a `for` loop\n  --> src-tauri/src/auth/retry.rs:48:9\n   |\n48 |         while let Some(job) = queue.next() {\n   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n\nerror: could not compile `acme-shop` due to 1 previous error";
+const phaseOf = (j) => j.rv ?? { review: "wait", reviewing: "reviewing", qafail: "qafail", qarun: "qarun" }[j.gate] ?? (j.pr ? "merged" : j.st === "done" ? "create" : live(j) ? "early" : "ended");
+const cmts = (j) => j.cm ??= ["wait", "early", "ended", "off", "blocked"].includes(phaseOf(j)) ? [] : ["changes", "reviewing", "cap"].includes(phaseOf(j)) ? CMTS() : CMTS().map((c) => c.st === "open" ? { ...c, st: "fixed" } : c);
+const must = (j) => cmts(j).filter((c) => c.sev === "must" && c.st === "open").length;
+/* icon, tone, sentence, line below, buttons, the five steps, what shows first */
+const RV = {
+  early: (j) => ["jobs", "acc", "The agents are still working", "The review starts when the tasks are done. You can already look at the changes so far.", "", [["later", "after the work"], ["later"], ["later"], ["later"], ["later"]], "changes"],
+  ended: (j) => ["x", "mut", j.st === "failed" ? "This job failed before its review" : "This job was cancelled before its review", "The finished tasks are still on the job's branch.", "", [["skip", "not started"], ["skip"], ["skip"], ["skip"], ["skip"]], "changes"],
+  wait: () => ["pause", "warn", "Ready for your review step", "Another model reads the changes. Nothing starts until you click. Waiting for 7m.", btn("Run review", "rv=reviewing", "play", "pri") + btn("Skip review", "ask=skip"), [["now", "waiting for you"], ["later"], ["later"], ["later"], ["later"]], "changes"],
+  blocked: () => ["alert", "warn", "The review can't start", "Your team has no reviewer from another provider or model than the writer.", btn("Open the Roster", "limit", "roster", "pri") + btn("Skip review", "ask=skip"), [["now", "no reviewer"], ["later"], ["later"], ["later"], ["later"]], "changes"],
+  reviewing: () => ["jobs", "acc", "Codex is reading the changes", "Round 2 of 3, 4 minutes so far. It stops by itself after 20 minutes.", btn("Stop review", "rv=changes", "stop"), [["run", "round 2 of 3"], ["later"], ["later"], ["later"], ["later"]], "changes"],
+  changes: (j) => ["alert", "warn", must(j) ? `The review asks for ${plural(must(j), "change")}` : "No must-fix comments are left", must(j) ? "Codex, round 1 of 3. The writer starts on them when you send them back." : "Run the review again, or accept the work.", (must(j) ? btn("Send back to the agent", "ask=send", "undo", "pri") : btn("Run review round 2", "rv=reviewing", "play", "pri")) + btn("Accept anyway", "ask=override", "shield"), [["warn", "round 1 of 3"], ["later"], ["later"], ["later"], ["later"]], "comments"],
+  cap: (j) => ["alert", "bad", "Still not approved after 3 rounds", `${plural(must(j), "must-fix comment")} still open. No agent is working on it, so it's your call.`, btn("Take over", "take2", "terminal", "pri") + btn("Send instructions", "ask=instr", "send") + btn("Accept anyway", "ask=override", "shield"), [["bad", "round 3 of 3"], ["later"], ["later"], ["later"], ["later"]], "comments"],
+  qaready: () => ["pause", "warn", "Approved, ready for QA", "Codex approved round 2. QA runs this folder's own checks on the job's branch, and changes nothing.", btn("Run QA", "rv=qarun", "play", "pri") + btn("Skip QA", "ask=skipqa"), [["ok", "round 2 of 3"], ["now", "waiting for you"], ["later"], ["later"], ["later"]], "checks"],
+  qarun: () => ["jobs", "acc", "QA is running, 1 of 4 checks done", "It stops at the first failure.", "", [["ok", "round 2 of 3"], ["run", "2 of 4"], ["later"], ["later"], ["later"]], "checks"],
+  qafail: () => ["alert", "bad", "QA failed: Tests", '<span class="mono">npm test</span> ended with exit code 1 after 41 seconds. The checks after it didn\'t run.', btn("Send back to the agent", "ask=sendqa", "undo", "pri") + btn("Run QA again", "rv=qarun", "refresh") + btn("Accept anyway", "ask=override", "shield"), [["ok", "round 2 of 3"], ["bad", "Tests failed"], ["later"], ["later"], ["later"]], "checks"],
+  finish: () => ["check", "ok", "Review and QA are done", "Finish the job to put the tasks together on its branch. Nothing is pushed.", btn("Finish job", "rv=create", "check", "pri"), [["ok", "round 2 of 3"], ["ok", "4 checks"], ["later", "after you finish"], ["later"], ["later"]], "changes"],
+  create: () => S.acct ? ["check", "ok", "Ready for a pull request", "Check the text below. Nothing is pushed until you click.", btn("Create pull request", "rv=cirun", "merge", "pri"), [["ok", "round 2 of 3"], ["ok", "4 checks"], ["now", "your turn"], ["later"], ["later"]], "pr"] : ["alert", "warn", "Add your GitHub account first", "Central needs to know which account opens the pull request for this folder.", "", [["ok", "round 2 of 3"], ["ok", "4 checks"], ["now", "account missing"], ["later"], ["later"]], "pr"],
+  cirun: () => ["jobs", "acc", "GitHub is checking pull request #71", "3 of 7 checks passed so far.", btn("Open on GitHub", "gh", "external"), [["ok", "round 2 of 3"], ["ok", "4 checks"], ["ok", "#71 into main"], ["run", "3 of 7"], ["later"]], "checks"],
+  cifail: () => ["alert", "bad", "Rust lint fails on GitHub", "Pull request #71 can't be merged yet. One check after it didn't run.", btn("Send back to the agent", "ask=sendci", "undo", "pri") + btn("Check again", "rv=cirun", "refresh") + btn("Open on GitHub", "gh", "external", "gh"), [["ok", "round 2 of 3"], ["ok", "4 checks"], ["ok", "#71 into main"], ["bad", "Rust lint"], ["later", "locked"]], "checks"],
+  merge: () => ["check", "ok", "Everything passed, ready to merge", "Pull request #71 goes into main. This can't be undone from here.", btn("Merge pull request", "ask=merge", "merge") + btn("Open on GitHub", "gh", "external", "gh"), [["ok", "round 2 of 3"], ["ok", "4 checks"], ["ok", "#71 into main"], ["ok", "7 checks"], ["now", "your turn"]], "changes"],
+  merged: (j) => ["merge", "ok", `Merged into main`, `Pull request #${j.pr ?? 71} is in. There is nothing left to do here.`, btn("Open on GitHub", "gh", "external"), [["ok", "round 2 of 3"], ["ok", "4 checks"], ["ok", `#${j.pr ?? 71}`], ["ok", "7 checks"], ["ok", "merged"]], "changes"],
+  off: () => ["shield", "warn", "No agent has read these changes", "Review and QA are off for this job, so only GitHub checks it once the pull request is open.", btn("Turn on review", "rv=wait", "eye") + btn("Create pull request", "rv=cirun", "merge", "pri"), [["skip", "off"], ["skip", "off"], ["now", "your turn"], ["later"], ["later"]], "pr"] };
+const STEP = { ok: ["ok", ico("check", 12)], now: ["warn", ico("pause", 12)], warn: ["warn", ico("alert", 12)], bad: ["bad", ico("alert", 12)], run: ["acc", '<i class="dot live"></i>'], later: ["mut", '<i class="ring"></i>'], skip: ["mut", ico("x", 12)] };
+const stepsHtml = (s) => `<ol class="steps5" aria-label="Steps">${["Review", "QA", "Pull request", "CI", "Merge"].map((n, i) => { const [k, note] = s[i], [c, ic] = STEP[k]; return `<li><span class="${k === "ok" ? "ok" : c}">${ic}</span><b class="${k === "later" || k === "skip" ? "mut" : ""}">${n}</b>${note ? `<span class="${["now", "warn", "bad", "run"].includes(k) ? c : "mut"}">${note}</span>` : ""}</li>`; }).join("")}</ol>`;
+const WORDS = { ok: ["Approved", "Passed", "Open", "Passed", "Merged"], now: ["Your turn", "Your turn", "Your turn", "Your turn", "Your turn"], warn: ["Needs fixes", "", "", "", ""], bad: ["Not approved", "Failed", "", "Failed", ""], run: ["Reviewing", "Running", "", "Running", ""], later: ["Later", "Waiting", "Waiting", "Waiting", "Locked"], skip: ["Off", "Off", "Off", "Off", "Off"] };
+const stripHtml = (st, p) => { const cur = Math.max(0, st.findIndex(([k]) => ["now", "warn", "bad", "run"].includes(k))), at = p === "merged" ? 4 : p === "finish" ? 2 : cur; return `<ol class="strip5" aria-label="Review steps">${["Review", "QA", "Pull request", "CI", "Merge"].map((n, i) => { const [k, note] = st[i], [c, ic] = STEP[k], word = p === "merged" && i === 2 ? "Merged" : p === "ended" ? "Not started" : WORDS[k][i]; const d = note && note.toLowerCase() !== word.toLowerCase() ? note : { later: ["", "after approval", "after QA", "no pull request yet", "after the checks"][i] }[k] ?? ""; return `<li class="${i === at ? "cur" : ""}" ${i === at ? 'aria-current="step"' : ""}><span class="t">${n}</span><b><span class="${c}">${ic}</span>${word}</b><span class="tr mut">${d.charAt(0).toUpperCase() + d.slice(1)}</span></li>`; }).join("")}</ol>`; };
+const badge = (l, c, ic) => `<span class="bdg ${c}">${ic ?? ""}${l}</span>`;
+const tile = (p) => `<span class="tile">${p === "you" ? "Y" : logo(p)}</span>`;
+const CST = { open: ["Open", "warn", ico("alert", 12)], fixing: ["Being fixed", "acc", '<i class="dot live"></i>'], fixed: ["Fixed", "mut", ico("check", 12)], dismissed: ["Dismissed", "mut", ico("x", 12)] };
+const by = (c) => c.who === "you" ? "You" : "Codex";
+function cmtCard(c, j) {
+  const st = phaseOf(j) === "reviewing" && c.st === "open" ? "fixed" : c.st;
+  return `<li class="cmt ${st === "dismissed" ? "dim" : ""}"><div class="row" style="flex-wrap:wrap">${tile(c.who)}<b>${by(c)}</b>${c.who === "you" ? "" : badge("Agent", "") + '<span class="mono s11 mut">gpt-6-luna</span>'}<span class="grow"></span>${c.sev === "must" ? badge("Must fix", "bbad", ico("alert", 12)) : badge("Suggestion", "", ico("comment", 12))}${{ open: badge("Open", "bwarn", '<i class="dot"></i>'), fixed: badge("Fixed", "bok", ico("check", 12)), dismissed: badge("Dismissed", "", ico("x", 12)) }[st]}</div><p class="mono s11 mut">${c.place}, round ${c.round}</p><p style="color:var(--text)">${esc(c.text)}</p>${st === "open" ? `<div class="row" style="gap:4px;margin-left:-10px">${btn("Dismiss", `drop=${c.id}`, "", "gh")}${btn("Show in the changes", `jump=${c.place}`, "", "gh")}</div>` : ""}</li>`;
+}
+function roundsHtml(j) {
+  const p = phaseOf(j), l = !cmts(j).length ? [] : p === "cap" ? [[1, 0, "1 comment: 1 fixed"], [2, 0, "3 comments: 1 dismissed, 2 open"], [3, 0, "1 comment: 1 open"]] : p === "changes" || p === "reviewing" ? [[1, 0, "5 comments: 1 fixed, 1 dismissed, 3 open"]] : [[1, 0, "5 comments: 4 fixed, 1 dismissed"], [2, 1, "No comments"]];
+  return l.length ? `<section>${sh("Rounds")}<ul class="frame">${l.map(([n, ok, t]) => `<li class="rnd"><span class="mono" style="color:var(--text)">R${n}</span><span class="grow"><span class="st" style="color:var(--text)"><span class="${ok ? "ok" : "warn"}">${ico(ok ? "check" : "alert", 12)}</span>${ok ? "Approved" : "Changes requested"}</span><br><span class="mut">${t}</span></span><span class="mono s11 mut">3m</span></li>`).join("")}</ul></section>` : "";
+}
+function commentsHtml(j) {
+  const all = cmts(j), open = all.filter((c) => c.st === "open").sort((a, b) => (a.sev === "tip") - (b.sev === "tip")), done = all.filter((c) => c.st !== "open");
+  if (!all.length) return `<p class="none">Nobody has commented yet. In Changes, click a line to write a comment yourself.</p>`;
+  const frame = (l) => `<ul class="frame">${l.map((c) => cmtCard(c, j)).join("")}</ul>`;
+  return `<div class="list">${open.length ? `<section>${sh("Open", `<span class="mono s11 mut">${open.length}</span>`)}${frame(open)}</section>` : ""}${done.length ? `<section>${sh("Fixed or dismissed", btn(S.done ? "Hide" : `Show ${done.length}`, "done", "", "gh"))}${S.done ? frame(done) : ""}</section>` : ""}${S.side ? "" : roundsHtml(j)}</div>`;
+}
+function changesHtml(j) {
+  const open = cmts(j).filter((c) => c.st === "open" || S.jump === c.place), canWrite = live(j) && phaseOf(j) !== "early";
+  return `<div class="bar" style="margin-bottom:10px"><span class="s12 sec">3 files, <span class="ok">+13</span> <span class="bad">-3</span> against main</span><span class="grow"></span><div class="seg" role="group" aria-label="Diff view">${[["u", "Unified"], ["s", "Split"]].map(([v, l]) => `<button type="button" data-dv="${v}" aria-pressed="${S.dv === v}">${l}</button>`).join("")}</div></div>
+  <div class="diffs">${DIFF.map((d, fi) => { const shut = S.shut.includes(d.f), n = open.filter((c) => c.place.startsWith(d.f)).length, plus = d.l.filter((x) => x[0] === "+").length, minus = d.l.filter((x) => x[0] === "-").length;
+    return `<div class="file"><button type="button" class="fh" data-file="${d.f}" aria-expanded="${!shut}">${ico("chev-r", 13, shut ? "" : "down")}<span class="mono s12 tr">${d.f}</span><span class="mono s11 ok">+${plus}</span>${minus ? `<span class="mono s11 bad">-${minus}</span>` : ""}<span class="grow"></span>${n ? `<span class="s12 warn st">${ico("comment", 12)}${n}</span>` : ""}</button>${shut ? "" : `<div class="code">${d.l.map(([k, no, t], li) => { const at = `${d.f}:${no}`, here = k === "-" ? [] : open.filter((c) => c.place === at), id = `${fi}:${li}`; return `<button type="button" class="cl ${k === "+" ? "plus" : k === "-" ? "minus" : ""}" data-cl="${id}" ${canWrite ? `title="Comment on this line"` : "disabled"}><span>${no}</span><span>${k || " "}</span><span>${esc(t)}</span></button>${here.map((c) => `<div class="inl ${c.sev === "must" ? "m" : ""}"><p><span class="${c.sev === "must" ? "warn" : "mut"} st">${ico(c.sev === "must" ? "alert" : "comment", 12)}${c.sev === "must" ? "Must fix" : "Suggestion"}</span> <span class="mut">${by(c)}</span></p><p style="color:var(--text)">${esc(c.text)}</p>${c.st === "open" ? btn("Dismiss", `drop=${c.id}`, "", "gh") : ""}</div>`).join("")}${S.cl === id ? `<div class="inl"><textarea class="inp" id="ctext" placeholder="What should change here?" aria-label="Your comment" style="width:100%;height:64px"></textarea><div class="acts" style="margin-top:8px">${btn("Add as must-fix", `add=must|${at}`, "", "pri")}${btn("Add as suggestion", `add=tip|${at}`)}${btn("Cancel", "cl", "", "gh")}</div></div>` : ""}`; }).join("")}</div>`}</div>`; }).join("")}</div>`;
+}
+function checkRows(kind, l, log) {
+  const W = { ok: ["Passed", "mut", ico("check", 13)], bad: ["Failed", "bad", ico("alert", 13)], run: ["Running", "acc", '<i class="dot live"></i>'], wait: ["Waiting", "mut", '<i class="ring"></i>'], no: ["Didn't run", "mut", ico("x", 13)] };
+  return l.map((c) => { const [w, t, ic] = W[c.st], id = kind + c.n, o = S.ck === id || (S.ck === null && c.st === "bad"); return `<div class="item ${o ? "open" : ""}"><div class="line"><button type="button" class="open1 krow" data-ck="${id}" aria-expanded="${o}"><span class="${c.st === "ok" ? "ok" : t}" style="display:flex;justify-content:center">${ic}</span><span class="n tr">${c.n}</span><span class="d a mono tr">${c.c ?? ""}</span><span class="d s ${t}">${w}</span><span class="d r mono">${c.st === "ok" || c.st === "bad" ? `${c.d}s` : ""}</span></button>${ico("chev-r", 14, "chev")}</div>${o ? `<div class="more">${c.st === "bad" ? `<pre class="log">${esc(log)}</pre><div class="acts">${btn("Send back to the agent", kind === "q" ? "ask=sendqa" : "ask=sendci", "undo")}${btn("Copy log", "copy", "", "gh")}</div>` : `<p>${c.st === "ok" ? "Passed, so there is no log to show." : c.st === "no" ? "A check before it failed." : c.st === "run" ? "Its output shows here while it runs." : "Its turn comes after the checks above."}</p>`}</div>` : ""}</div>`; }).join("");
+}
+function checksHtml(j) {
+  const p = phaseOf(j), hasQa = !["early", "ended", "wait", "blocked", "reviewing", "changes", "cap", "qaready", "off"].includes(p), hasCi = ["cirun", "cifail", "merge", "merged"].includes(p);
+  /* A section where everything passed is one line until it is opened. */
+  const rows = (kind, l, log) => l.every((c) => c.st === "ok") && !S.sec.includes(kind) ? `<div class="item"><div class="line"><button type="button" class="open1 krow" data-sec="${kind}" aria-expanded="false"><span class="ok" style="display:flex;justify-content:center">${ico("check", 13)}</span><span class="n">All ${l.length} passed</span><span class="d a tr">${l.map((c) => c.n).join(", ")}</span><span class="d s"></span><span class="d r mono"></span></button>${ico("chev-r", 14, "chev")}</div></div>` : checkRows(kind, l, log);
+  const qa = `<section>${sh("QA, on this PC", hasQa && p !== "qarun" && live(j) ? btn("Run again", "rv=qarun", "refresh", "gh") : "")}${hasQa ? `<div class="frame">${rows("q", QA(p === "qafail", p === "qarun"), QALOG)}</div>` : `<p class="none">${p === "off" ? "Off for this job." : "Not run yet. It comes after the review."}</p>`}</section>`, ci = `<section>${sh("CI, on GitHub", hasCi && p !== "merged" ? btn("Refresh", "rv=" + p, "refresh", "gh") : "")}${hasCi ? `<div class="frame">${rows("c", CI(p === "cifail", p === "cirun"), CILOG)}</div>` : '<p class="none">Starts by itself once the pull request is open.</p>'}</section>`;
+  return `<div class="list">${hasCi ? ci + qa : qa + ci}</div>`;
+}
+function prHtml(j) {
+  const p = phaseOf(j), open = ["cirun", "cifail", "merge", "merged"].includes(p), body = `<h3>Summary</h3><p>Tokens are refreshed before they expire, and failed requests wait in a queue.</p><h3>Changes</h3><ul>${j.tasks.filter((t) => t.st === "done").slice(0, 6).map((t) => `<li>${esc(t.title)}</li>`).join("")}</ul>`;
+  if (open) return `<div class="prv"><div class="frame prc"><span class="mut">${ico("branch", 16)}</span><span class="grow" style="min-width:0"><b class="tr"><span class="mono">#${j.pr ?? 71}</span> ${esc(j.title)}</b><span class="mono s11 mut">hub/${j.id} into main</span></span>${p === "merged" ? badge("Merged", "bok", ico("merge", 12)) : badge("Open", "", ico("branch", 12))}${btn("GitHub", "gh", "external")}</div><div class="md" style="margin-top:12px">${body}</div></div>`;
+  if (!["create", "off"].includes(p)) return `<p class="none">Its text is written from the finished tasks. You can change it here before anything is pushed, once review and QA are done.</p>`;
+  return `<div class="prv"><div class="item set0"><label class="fld grow"><span>GitHub account</span><span class="row"><input class="inp mono" id="acct" value="${S.acct}" placeholder="octocat" style="max-width:240px">${S.acct ? "" : btn("Save account", "acct", "", "pri")}</span></label></div><p class="s12 mut" style="margin:4px 0 16px">Only the name. Your login stays with the GitHub CLI.</p>
+    <label class="fld"><span>Title</span><input class="inp" value="${esc(j.title)}"></label><div class="bar" style="margin:14px 0 6px"><span class="s11 mut grow">Description</span><div class="seg" role="group" aria-label="Description view">${[["p", "Preview"], ["m", "Edit"]].map(([v, l]) => `<button type="button" data-md="${v}" aria-pressed="${S.md === v}">${l}</button>`).join("")}</div></div>${S.md === "p" ? `<div class="md">${body}</div>` : `<textarea class="inp mono" style="width:100%;height:220px;font-size:12px" aria-label="Description">## Summary\nTokens are refreshed before they expire, and failed requests wait in a queue.\n\n## Changes\n${j.tasks.filter((t) => t.st === "done").slice(0, 6).map((t) => `- ${esc(t.title)}`).join("\n")}</textarea>`}</div>`;
+}
+function sideHtml(j) {
+  const p = phaseOf(j), ok = !["wait", "blocked", "early", "ended", "off", "reviewing", "changes", "cap"].includes(p), n = p === "cap" ? 3 : p === "changes" ? 1 : ok || p === "reviewing" ? 2 : 0, [c, ic, l] = p === "off" ? ["mut", ico("x", 14), "Review is off"] : ok ? ["ok", ico("check", 14), "Approved"] : p === "reviewing" ? ["acc", '<i class="dot live"></i>', "Reviewing"] : n ? ["warn", ico("alert", 14), "Changes requested"] : ["mut", ico("clock", 14), "Not reviewed yet"];
+  const who = (g, m, t) => `<div class="row">${tile(g)}<b>${PROV[g][0]}</b><span class="mono s11 mut tr">${m}</span><span class="grow"></span>${badge(t, "")}</div>`;
+  return `<div class="scard"><b class="row"><span class="${c}">${ic}</span>${l}</b><div><div class="row s12 sec"><span class="grow">Review rounds</span><span class="mono">Round ${n} of 3</span></div><div class="bar3"><i style="width:${n / 3 * 100}%"></i></div></div>${who("codex", "gpt-6-luna", "Reviewer")}${who("claude", "sonnet", "Writer")}<p class="s12 mut">Another provider than the writer. 20 minutes per round.</p></div>${roundsHtml(j)}`;
+}
+function reviewHtml(j) {
+  const p = phaseOf(j), [ic, tone, big, sub, acts, steps, first] = RV[p](j); if (S.rp !== p + j.id) { S.rp = p + j.id; S.rview = first; S.ck = null; S.sec = []; S.done = false; S.cl = null; S.cm = null; }
+  const n = cmts(j).filter((c) => c.st === "open").length, locked = !live(j) || ["reviewing", "qarun"].includes(p), sw = (l, k, on) => `<label class="row" style="gap:8px"><button type="button" role="switch" class="sw" data-gsw="${k}" aria-checked="${on}" aria-label="${l}" ${locked ? "disabled" : ""}></button>${l}</label>`;
+  return verdict(ic, tone, big, sub, (acts ? `<div class="acts">${acts}</div>` : "")) +
+    stripHtml(steps, p) + `<div class="meta m2"><span class="st">${logo("codex")}Codex reviews</span><span class="st">${logo("claude")}Claude Code writes</span><button type="button" class="link" data-det aria-expanded="${S.det}">${S.det ? "Hide details" : "Details"}</button></div>` +
+    (S.det ? `<div class="det"><dl class="facts"><dt>For this job</dt><dd style="display:flex;gap:22px">${sw("Review", "review", p !== "off")}${sw("QA", "qa", p !== "off")}${locked ? '<span class="mut">Can\'t be changed now.</span>' : ""}</dd><dt>Reviewer</dt><dd>Codex <span class="mono">gpt-6-luna</span>, another provider than the writer</dd><dt>Writer</dt><dd>Claude Code <span class="mono">sonnet</span></dd><dt>Limits</dt><dd>3 rounds, 20 minutes each</dd><dt>Branch</dt><dd class="mono">hub/${j.id}</dd></dl></div>` : "") +
+    `<div class="tools" style="margin-bottom:16px"><div class="seg" role="group" aria-label="Show">${[["changes", "Changes"], ["comments", n ? `Comments ${n}` : "Comments"], ["checks", "Checks"], ["pr", "Pull request"]].map(([v, l]) => `<button type="button" data-rview="${v}" aria-pressed="${S.rview === v}">${l}</button>`).join("")}</div></div>` + (S.side ? `<div class="two"><div style="min-width:0">` : "") + { changes: changesHtml, comments: commentsHtml, checks: checksHtml, pr: prHtml }[S.rview](j) + (S.side ? `</div><aside>${sideHtml(j)}</aside></div>` : "");
+}
+/* Every button of the Review view; true when it was one of them. */
+function reviewClick(d, j) {
+  const go = (p, msg) => { j.rv = p; j.gate = null; j.cm = ["reviewing", "changes", "cap"].includes(p) && j.cm?.length ? j.cm : undefined; j.st = ["create", "cirun", "cifail", "merge", "merged"].includes(p) ? "done" : ["wait", "changes", "cap", "qaready", "qafail", "finish"].includes(p) ? "blocked" : "running"; close(); render(); if (msg) toast(msg); };
+  const sendTo = (title, text) => dialog(title, `<p>This is the exact message. The agent gets it as a new task on the job's branch.</p><pre class="log">${esc(text)}</pre>`, "Send to the agent", () => go("early", "Sent to Backend builder as a new task."));
+  if (d.rview) { S.rview = d.rview; S.jump = null; } else if (d.dv) S.dv = d.dv; else if (d.md) S.md = d.md;
+  else if (d.cm) S.cm = S.cm === d.cm ? null : d.cm; else if ("done" in d) S.done = !S.done; else if (d.sec) S.sec = [...S.sec, d.sec]; else if (d.ck) S.ck = S.ck === d.ck || (S.ck === null && /Tests|Rust lint/.test(d.ck)) ? "" : d.ck;
+  else if (d.file) S.shut = S.shut.includes(d.file) ? S.shut.filter((x) => x !== d.file) : [...S.shut, d.file];
+  else if ("cl" in d) { S.cl = d.cl && S.cl !== d.cl ? d.cl : null; render(); $("#ctext")?.focus(); return true; }
+  else if (d.add) { const [sev, place] = d.add.split("|"), text = $("#ctext").value.trim(); if (!text) { $("#ctext").focus(); return true; } cmts(j).push(C("n" + Date.now(), sev, place, "you", text, "open", 1)); S.cl = null; if (sev === "must" && ["wait", "qaready", "finish"].includes(phaseOf(j))) { j.rv = "changes"; j.gate = null; S.rp = "changes" + j.id; } toast(sev === "must" ? "Added. The work now waits for this fix." : "Added."); }
+  else if (d.drop) { const c = cmts(j).find((x) => x.id === d.drop); c.st = "dismissed"; toast("Dismissed."); }
+  else if (d.jump) { S.rview = "changes"; S.jump = d.jump; S.shut = S.shut.filter((f) => !d.jump.startsWith(f)); render(); [...document.querySelectorAll(".inl")].find((e) => e.previousElementSibling && e.closest(".file").textContent.includes(d.jump.split(":")[0]))?.scrollIntoView({ block: "center", behavior: "smooth" }); return true; }
+  else if (d.rv) go(d.rv, { create: "The job is finished.", cirun: "Pull request #71 is open." }[d.rv]);
+  else if ("acct" in d) { const v = $("#acct").value.trim(); if (!v) { $("#acct").focus(); return true; } S.acct = v; S.rp = ""; toast("Account saved for this folder."); }
+  else if (d.gsw) go(phaseOf(j) === "off" ? "wait" : "off");
+  else if ("take2" in d) { toast("Opens a terminal in the writer's folder, as today."); return true; } else if ("gh" in d) { toast("Opens GitHub in your browser."); return true; } else if ("copy" in d) { toast("Copied."); return true; }
+  else if (d.ask === "skip") dialog("Skip the review?", "<p>The job goes on without anyone reading the changes. It keeps a note that you skipped it.</p>", "Skip review", () => go("qaready"), true);
+  else if (d.ask === "skipqa") dialog("Skip QA?", "<p>The job goes on without running its checks. It keeps a note that you skipped them.</p>", "Skip QA", () => go("finish"), true);
+  else if (d.ask === "override") dialog("Accept the work as it is?", '<label class="fld"><span>Why? This is saved with the job</span><textarea class="inp"></textarea></label>', "Accept anyway", () => { const t = $("#dlg textarea"); if (!t.value.trim()) return t.focus(); go("finish"); });
+  else if (d.ask === "instr") dialog("Send instructions to the agent", '<p>The agent gets exactly this text as a new task on the job\'s branch.</p><label class="fld"><span>Instructions</span><textarea class="inp" placeholder="What should it do?"></textarea></label>', "Send to the agent", () => { const t = $("#dlg textarea"); if (!t.value.trim()) return t.focus(); go("early", "Sent to Backend builder as a new task."); });
+  else if (d.ask === "send") sendTo("Send these comments back?", cmts(j).filter((c) => c.sev === "must" && c.st === "open").map((c) => `- ${c.place}: ${c.text}`).join("\n"));
+  else if (d.ask === "sendqa") sendTo("Send this failure to the agent?", `npm test failed with exit code 1:\n\n${QALOG}`); else if (d.ask === "sendci") sendTo("Send this failure to the agent?", `Rust lint failed on GitHub:\n\n${CILOG}`);
+  else if (d.ask === "merge") dialog("Merge pull request #71 into main?", "<p>The merge happens on GitHub and can't be undone from here. All 7 checks passed.</p>", "Merge #71", () => go("merged", "Merged into main."));
+  else return false;
+  if (!d.ask && !d.rv && !d.gsw) render();
+  return true;
+}
+const RSTATES = { wait: "Ready for review", blocked: "Review can't start", reviewing: "Being reviewed", changes: "Changes requested", cap: "Not approved after 3 rounds", qaready: "Ready for QA", qarun: "QA running", qafail: "QA failed", finish: "Ready to finish", create: "Ready for a pull request", noacct: "GitHub account missing", cirun: "GitHub is checking", cifail: "A GitHub check fails", merge: "Ready to merge", merged: "Merged", off: "Review and QA off" };
+for (const s in RSTATES) STATES["r-" + s] = [RSTATES[s], () => { const p = s === "noacct" ? "create" : s; return mk("job-042", TITLE, ["create", "cirun", "cifail", "merge", "merged", "off"].includes(p) ? "done" : ["reviewing", "qarun"].includes(p) ? "running" : "blocked", allDone(), { rv: p }); }];
+function listHtml() {
+  if (!jobs.length) return `<div style="padding-top:12vh">${verdict("jobs", "mut", "No build jobs yet", "Give a team a goal. A lead splits it into tasks and agents work on them on a separate branch, so your files stay as they are until you merge.", `<div class="acts">${btn("New job", "new", "plus", "pri")}</div>`)}</div>`;
+  const on = jobs.filter(live), need = on.filter((j) => j.st === "blocked"), many = jobs.length > 8;
+  const nw = (j) => j.gate ? "Ready for your review step" : `${j.tasks.find((t) => t.st === "blocked")?.who} needs you`;
+  const top = need.length ? verdict("alert", "warn", need.length === 1 ? "One job is waiting for you" : `${need.length} jobs are waiting for you`, need.map((j) => `${goJ(j)}: ${nw(j).toLowerCase()}`).join(". ") + ".") : on.length ? verdict("jobs", "acc", on.length === 1 ? "One job is running" : `${on.length} jobs are running`, "Nothing needs you.") : verdict("check", "mut", "Nothing is running", `The last job was ${goJ(jobs[0])}.`);
+  const age = (m) => m < 60 ? "now" : m < 1440 ? `${Math.round(m / 60)}h ago` : `${Math.round(m / 1440)}d ago`;
+  const row = (j) => { const c = { running: ["acc", '<i class="dot live"></i>', "Running"], blocked: ["warn", ico("alert", 14), "Needs you"], done: ["mut", ico("check", 14), "Finished"], failed: ["bad", ico("alert", 14), "Failed"], cancelled: ["mut", ico("x", 14), "Cancelled"] }[j.st], f = count(j, "failed");
+    return `<div class="item"><div class="line"><button type="button" class="open1 jrow" data-job="${j.id}"><span class="${c[0]}" style="display:flex;justify-content:center">${c[1]}</span><span class="n tr">${esc(j.title)}</span><span class="d a tr">${j.repo}</span><span class="d s st"><span class="strip2" aria-hidden="true">${["done", "running", "review", "blocked", "failed", "queued", "cancelled"].flatMap((s) => j.tasks.filter((t) => t.st === s).map(() => `<i class="${s}"></i>`)).join("")}</span><span class="tr ${j.st === "blocked" ? "warn" : j.st === "failed" ? "bad" : ""}">${j.st === "failed" || j.st === "cancelled" || j.st === "blocked" ? c[2] : f ? `${f} failed` : `${count(j, "done")} of ${j.tasks.length}`}</span></span><span class="d r">${live(j) ? dur(j.min) : age(j.age)}</span></button>${ico("chev-r", 14, "chev")}</div></div>`; };
+  const q = S.find.toLowerCase(), old = jobs.filter((j) => !live(j) && (S.show === "all" || (S.show === "done" ? j.st === "done" : j.st !== "done")) && (!q || (j.title + j.repo).toLowerCase().includes(q))), cut = old.length > 6 && !S.all && !q;
+  return top + (many ? `<div class="tools"><span class="find">${ico("search")}<input class="inp" id="find" placeholder="Find a job" value="${esc(S.find)}" aria-label="Find a job"></span><div class="seg" role="group" aria-label="Show">${[["all", "All"], ["done", "Finished"], ["bad", "Failed or cancelled"]].map(([v, l]) => `<button type="button" data-show="${v}" aria-pressed="${S.show === v}">${l}</button>`).join("")}</div></div>` : "") +
+    `<div class="list">${on.length ? `<section>${sh("Now")}${[...need, ...on.filter((j) => j.st !== "blocked")].map(row).join("")}</section>` : ""}<section>${sh("Earlier")}${(cut ? old.slice(0, 5) : old).map(row).join("") || '<div class="empty">No job matches.</div>'}${old.length > 6 && !q ? `<div class="foot">${btn(S.all ? "Show fewer" : `Show ${old.length - 5} more`, "all", "", "gh")}</div>` : ""}</section></div>`;
+}
+function side() {
+  const n = (i, l, on, b = "") => `<div class="nav ${on ? "on" : ""}">${ico(i, 16)}<span class="grow">${l}</span>${b}</div>`, w = jobs.filter((j) => j.st === "blocked").length, r = jobs.filter((j) => j.st === "running").length;
+  $("#side").innerHTML = `<div class="row" style="padding:0 6px 14px"><img src="../brand/logo/mark-on-${light() ? "light" : "dark"}.svg" width="20" alt=""><b class="grow" style="font-size:14px;font-weight:600">Central</b><span class="mono s11 mut">beta</span></div><div class="btn" style="margin-bottom:12px;height:32px">${ico("plus")}<span class="grow">New chat</span><span class="mono s11 mut">ctrl n</span></div>` + n("alert", "Needs you", 0, w ? `<span class="mono s11 warn">${w}</span>` : "") + n("jobs", "Jobs", 1, w ? `<span class="mono s11 warn">${w} waiting</span>` : r ? `<span class="mono s11 acc">${r} running</span>` : "") + n("roster", "Roster") + n("extensions", "Extensions") + n("usage", "Usage") + n("globe", "Explore") + n("layers", "Claude artifacts") +
+    `<div class="sh" style="padding:18px 6px 6px"><span class="t">Projects</span><span class="rule"></span></div>` + ["acme-shop", "invoice-api", "pixel-garden", "docs-site"].map((x) => `<div class="nav">${ico("chev-r", 12)}<span>${x}</span></div>`).join("") + `<span class="grow"></span>` + n("settings", "Settings");
+}
+function render() {
+  const f = document.activeElement, key = f?.closest("#app") && [...f.attributes].find((x) => x.name.startsWith("data-")), j = job(), y = $(".body").scrollTop;
+  $("#head").innerHTML = j ? `<span class="crumb"><button type="button" class="btn gh ico" data-list aria-label="All jobs" title="All jobs">${ico("arrow-left", 16)}</button><h1>${esc(j.title)}</h1></span><div class="seg" role="group" aria-label="Job view">${[["tasks", "Tasks"], ["activity", "Activity"], ["review", "Review"]].map(([v, l]) => `<button type="button" data-view="${v}" aria-pressed="${S.view === v}">${l}${v === "review" && ["wait", "changes", "cap", "qaready", "qafail", "blocked", "finish"].includes(phaseOf(j)) && live(j) ? `<span class="warn" title="Waiting for you">${ico("pause", 11)}</span>` : ""}</button>`).join("")}</div><span class="grow"></span>${live(j) ? btn("Cancel job", "cancel", "stop") : btn("Start again", "again", "refresh")}` : `<h1>Jobs</h1><span class="grow"></span>${jobs.length ? btn("New job", "new", "plus") : ""}`;
+  $("#page").innerHTML = !j ? listHtml() : S.view === "tasks" ? jobVerdict(j) + meta(j) + tasksHtml(j) : S.view === "activity" ? activityHtml(j) : reviewHtml(j);
+  side(); $(".body").scrollTop = y; $$(".term").forEach((t) => (t.scrollTop = t.scrollHeight));
+  if (key) $(`#app [${key.name}="${CSS.escape(key.value)}"]`)?.focus({ preventScroll: true }); else if (f?.id === "find") { $("#find").focus(); $("#find").setSelectionRange(99, 99); }
+}
+let onSave = null, last = null; const close = () => { $("#dlg").innerHTML = ""; onSave = null; last?.focus?.(); };
+function dialog(title, body, ok, save, bad) { last = document.activeElement; onSave = save; $("#dlg").innerHTML = `<div class="scrim"><form class="dlg" role="dialog" aria-modal="true" aria-label="${esc(title)}" tabindex="-1"><header><h2 class="grow">${esc(title)}</h2><button type="button" class="btn gh ico" data-close aria-label="Close">${ico("x")}</button></header><div class="in sec">${body}</div><footer><button type="button" class="btn" data-close>${bad ? "Keep it" : "Cancel"}</button><button class="btn ${bad ? "del" : "pri"}">${ok}</button></footer></form></div>`; ($("#dlg textarea") ?? $("#dlg footer .btn")).focus(); }
+function toast(msg) { $("#toast").innerHTML = `<span class="ok">${ico("check")}</span><span>${esc(msg)}</span><button type="button" class="btn gh ico" data-untoast aria-label="Dismiss">${ico("x")}</button>`; $("#toast").hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => ($("#toast").hidden = true), 5000); }
+function newJob(goal = "", repo = "acme-shop") { dialog(goal ? "Start this job again" : "New job", `<label class="fld"><span>What should the team build?</span><textarea class="inp" id="goal" placeholder="Add CSV export to the invoices page, with tests">${esc(goal)}</textarea></label><label class="fld"><span>Folder</span><select class="inp">${["acme-shop", "invoice-api", "pixel-garden", "docs-site"].map((r) => `<option ${r === repo ? "selected" : ""}>${r}</option>`).join("")}</select></label><label class="fld"><span>Team</span><select class="inp"><option>Everyday team</option><option>Default team</option></select></label><p class="s12 mut">The work happens on its own branch. Your files stay as they are.</p>`, "Start job", () => { const g = $("#goal").value.trim(); if (!g) return $("#goal").focus(); const n = mk("job-0" + (44 + jobs.length), g.slice(0, 70), "running", auth().map((t, i) => ({ ...t, st: i ? "queued" : "running", a: 0, b: i ? 0 : 1 })), { goal: g, min: 0, cost: 0, tin: 900, tout: 200 }); jobs.unshift(n); Object.assign(S, { job: n.id, view: "tasks", open: null, det: false }); close(); render(); toast("Job started."); }); }
+document.addEventListener("click", (ev) => {
+  if (ev.target.classList.contains("scrim")) return close();
+  const b = ev.target.closest("button"); if (!b) { ev.target.closest(".line")?.querySelector("button")?.click(); return; }
+  const d = b.dataset, j = job(), t = j?.tasks.find((x) => x.id === S.open), resume = () => { t.st = "running"; t.now = "Reading src/api/client.ts"; if (!j.tasks.some((x) => x.st === "blocked")) j.st = "running"; };
+  if ("close" in d) return close(); if ("untoast" in d) return void ($("#toast").hidden = true);
+  if (j && (S.view === "review" || d.rv || d.ask) && reviewClick(d, j)) return;
+  if (d.job) Object.assign(S, { job: d.job, view: "tasks", all: false, det: false, out: null, who: null, open: jobs.find((x) => x.id === d.job).tasks.find((x) => x.st === "blocked")?.id ?? null });
+  else if ("list" in d) { const id = S.job; Object.assign(S, { job: null, all: false }); render(); return $(`.jrow[data-job="${id}"]`)?.focus(); }
+  else if (d.view) { S.view = d.view; $(".body").scrollTop = 0; }
+  else if (d.task) { S.open = S.open === d.task ? null : d.task; render(); return showPanel(); }
+  else if ("shut" in d) { const id = S.open; S.open = null; render(); return $(`[data-task="${id}"]`)?.focus(); }
+  else if (d.goto) { S.open = d.goto; S.all = true; render(); $(`[data-task="${d.goto}"]`).focus({ preventScroll: true }); return showPanel(); }
+  else if ("det" in d) S.det = !S.det; else if ("all" in d) { const v = d.all || true; S.all = S.all === v ? false : v; } else if (d.show) S.show = d.show;
+  else if ("out" in d) S.out = S.out === t.id ? null : t.id;
+  else if ("who" in d) S.who = d.who && S.who !== d.who ? d.who : null;
+  else if ("new" in d) return newJob(); else if ("again" in d) return newJob(j.goal, j.repo);
+  else if ("take" in d) { if (t.st === "blocked") resume(); t.held = true; render(); return $("[data-shell]").focus(); }
+  else if ("back" in d) { t.held = false; toast(`${t.who} carries on.`); }
+  else if ("ok" in d) { resume(); toast(`${t.who} carries on.`); }
+  else if ("allow" in d) return dialog("Allow full access for this task?", "<p>The agent can then run any command on this PC without asking, also outside its own folder. This counts for this task only.</p>", "Allow and try again", () => { resume(); close(); render(); }, true);
+  else if ("stop" in d) return dialog(`Stop ${t.who}?`, "<p>The task ends now. Work it hasn't committed is lost, and the other agents carry on.</p>", "Stop agent", () => { resume(); t.st = "cancelled"; t.held = false; close(); render(); }, true);
+  else if ("cancel" in d) return dialog("Cancel this job?", `<p>All agents stop now. Finished tasks stay on the branch, but work that isn't committed yet is lost.</p>`, "Cancel job", () => { j.st = "cancelled"; j.gate = null; j.tasks.forEach((x) => { x.held = false; if (x.st !== "done" && x.st !== "failed") x.st = "cancelled"; }); close(); render(); }, true);
+  else if (d.gate) { if (d.gate === "sent") { j.gate = null; j.st = "running"; j.tasks.unshift(T("t-09", "Fix the 2 failing tests", "Backend builder", "running", 41, 42, { now: "Reading the test output" })); toast("Sent to Backend builder as a new task."); } else { j.gate = d.gate; j.st = d.gate === "review" ? "blocked" : "running"; } }
+  else if ("skip" in d) return dialog("Skip the review?", "<p>The job goes on without anyone reading the changes. The task keeps a note that you skipped it.</p>", "Skip review", () => { j.gate = "qarun"; j.st = "running"; close(); render(); }, true);
+  else if ("accept" in d) return dialog("Accept the work as it is?", '<label class="fld"><span>Why? This is saved with the job</span><textarea class="inp"></textarea></label>', "Accept anyway", () => { j.gate = null; j.st = "done"; close(); render(); }, true);
+  else if ("changes" in d || "files" in d || "hist" in d) return toast("Opens in the side panel, as today."); else if ("limit" in d) return toast("Opens Settings, as today.");
+  else return;
+  render();
+});
+document.addEventListener("submit", (e) => { e.preventDefault(); onSave?.(); });
+document.addEventListener("input", (e) => { if (e.target.id === "find") { S.find = e.target.value; render(); } });
+document.addEventListener("keydown", (e) => {
+  if ($("#dlg .dlg")) { if (e.key === "Escape") close(); return; }
+  if (e.target.matches("[data-shell]")) { if (e.key === "Enter") { const o = document.createElement("div"); o.textContent = `> ${e.target.value}`; e.target.parentElement.before(o); e.target.value = ""; } return; }
+  if (e.key === "Escape" && S.open) { const id = S.open; S.open = null; render(); $(`[data-task="${id}"]`)?.focus(); }
+  else if (/^Arrow/.test(e.key) && e.target.classList?.contains("card")) {
+    e.preventDefault(); let c = e.target.closest(".col"); const all = $$(".card", c), i = all.indexOf(e.target);
+    if (/Up|Down/.test(e.key)) return all[i + (e.key === "ArrowDown" ? 1 : -1)]?.focus();
+    do c = e.key === "ArrowRight" ? c.nextElementSibling : c.previousElementSibling; while (c && !$(".card", c));
+    if (c) { const o = $$(".card", c); o[Math.min(i, o.length - 1)].focus(); }
+  }
+  else if (/^Arrow(Up|Down)$/.test(e.key) && e.target.classList?.contains("open1")) { const all = $$(".open1"); e.preventDefault(); all[all.indexOf(e.target) + (e.key === "ArrowDown" ? 1 : -1)]?.focus(); }
+});
+/* Agents keep talking, so live output can be judged */
+setInterval(() => { const j = job(); if (j?.st !== "running" && j?.st !== "blocked") return; for (const t of j.tasks.filter((x) => x.st === "running" && !x.held)) { const l = { ...line(t.who, LOG[t.who].length), at: "14:35" }; LOG[t.who].push(l); if (LOG[t.who].length > 80) LOG[t.who].shift(); $$(".term").forEach((e) => { if (e.dataset.term === t.who || e.dataset.term === "*") { const end = e.scrollHeight - e.scrollTop - e.clientHeight < 30; e.insertAdjacentHTML("beforeend", say(l, e.dataset.term === "*")); if (end) e.scrollTop = e.scrollHeight; } }); } }, 2500);
+{ const o = (f) => Object.entries(STATES).filter(([v]) => v.startsWith("r-") === f).map(([v, [l]]) => `<option value="${v}">${l}</option>`).join(""); $("#sState").innerHTML = `<optgroup label="Review view (new)">${o(true)}</optgroup><optgroup label="Jobs and Tasks (built)">${o(false)}</optgroup>`; }
+$("#sState").onchange = (e) => start(e.target.value);
+$("#sTheme").onchange = (e) => { document.documentElement.className = e.target.value; render(); };
+$("#sSide").onchange = (e) => { S.side = !!e.target.value; render(); };
+$("#sWin").onchange = (e) => $("#app").classList.toggle("small", !!e.target.value);
+start("r-changes");
+</script>
+</body>
+</html>

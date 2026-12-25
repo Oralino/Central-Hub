@@ -14,6 +14,7 @@ export type ButtonProps = {
   size?: "lg" | "md" | "sm";
   icon?: IconName;
   iconOnly?: boolean;
+  /** Its action is running: shows a spinner and takes no clicks, so nothing is sent twice. It keeps the focus. */
   busy?: boolean;
   shortcut?: string;
   /** Hint shown on hover and keyboard focus. */
@@ -59,6 +60,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
     className = "",
     children,
     type,
+    onClick,
     ...rest
   },
   ref,
@@ -71,8 +73,11 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
         ref={ref}
         type={type ?? "button"}
         aria-busy={busy || undefined}
+        aria-disabled={busy || undefined}
         className={`${buttonClass({ variant, size, iconOnly })} ${className}`}
         {...rest}
+        // preventDefault also stops a submit button, and Enter in its form, which clicks it.
+        onClick={busy ? (e) => e.preventDefault() : onClick}
       >
         {busy ? <Spinner /> : icon ? <Icon name={icon} size={iconSize} className="shrink-0" /> : null}
         {!iconOnly && children}

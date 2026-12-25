@@ -28,8 +28,8 @@ export default function AgentLogArtifact({ artifact }: BodyProps) {
       <div className="flex h-11 shrink-0 items-center gap-2 border-b border-line px-4 text-[12px] text-text-muted">
         <span className="min-w-0 flex-1 truncate text-text-secondary" title={job?.title}>
           {spec.title}
-          {agent && <span className="text-text-muted"> · {agent.role}</span>}
-          {job && <span className="text-text-muted"> · {job.title}</span>}
+          {agent && <span className="text-text-muted">, {agent.role}</span>}
+          {job && <span className="text-text-muted">, {job.title}</span>}
         </span>
         {dot && <StatusDot status={dot.status} label={dot.label} />}
       </div>

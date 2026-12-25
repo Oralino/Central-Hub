@@ -370,7 +370,7 @@ export default function SheetArtifact({ artifact }: BodyProps) {
         </span>
         <span className="shrink-0 font-mono">
           {formatBytes(size)}
-          {csv ? (dirty ? " · edited" : " · double-click a cell to edit") : " · read-only"}
+          {csv ? (dirty ? ", edited" : ", double-click a cell to edit") : ", read-only"}
         </span>
       </SubHeader>
       <div className="flex h-9 shrink-0 items-center gap-3 border-b border-line bg-surface-sunk px-3 font-mono text-[12px]">
@@ -521,7 +521,7 @@ export default function SheetArtifact({ artifact }: BodyProps) {
           />
         </div>
         <span className="shrink-0 font-mono text-[11px] text-text-muted">
-          {stats.count > 0 ? `Sum ${fmt(stats.sum)} · Avg ${fmt(stats.sum / stats.count)} · ` : ""}Count {stats.filled}
+          {stats.count > 0 ? `Sum ${fmt(stats.sum)}, Avg ${fmt(stats.sum / stats.count)}, ` : ""}Count {stats.filled}
           {changed.size > 0 && (
             <span className="ml-2 text-success">
               <Icon name="check" size={11} /> {changed.size} changed

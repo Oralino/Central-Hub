@@ -168,7 +168,7 @@ export default function SqliteArtifact({ artifact, active }: BodyProps) {
           {spec.path}
         </span>
         <span className="shrink-0 font-mono">
-          SQLite {schema.sqliteVersion} · {formatBytes(schema.size)}
+          SQLite {schema.sqliteVersion}, {formatBytes(schema.size)}
         </span>
       </SubHeader>
       <div className="flex min-h-0 flex-1">
@@ -233,7 +233,7 @@ export default function SqliteArtifact({ artifact, active }: BodyProps) {
               <span className="flex items-center gap-1.5 text-success">
                 <Icon name="check" size={13} />
                 {result.rows.length.toLocaleString()} row{result.rows.length === 1 ? "" : "s"}
-                {result.truncated ? " shown (more were cut)" : ""} · {result.ms} ms
+                {result.truncated ? " shown (more were cut)" : ""}, {result.ms} ms
               </span>
             ) : null}
             <span className="flex-1" />

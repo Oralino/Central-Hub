@@ -1,8 +1,6 @@
-// Jobs timeline (COMPONENTS.md "Timeline"): one row per agent, one bar per task it worked on,
-// from when the task was created to its last update (or now, while it runs). Done bars are
-// solid grey, running bars striped blue, review and failed bars outlined, so state reads from
-// fill and outline as well as colour. A dashed line marks now while the job runs.
-import { ProviderMark, SectionHeader, toProvider } from "../ui";
+// Jobs timeline (T-161): one row per agent that worked, with bars showing when each task ran.
+// Rendered by JobActivity; clicking an agent row filters the live output below it.
+import { Button, ProviderMark, SectionHeader, toProvider } from "../ui";
 import { formatDuration, toTimestampMs } from "../lib/time";
 import type { AgentState, Job, Task, TaskStatus } from "./api";
 import { isJobActive, isOrchestratorAgent, jobSpan } from "./display";
@@ -13,7 +11,17 @@ const MIN_BAR_PCT = 1.5;
 
 type Bar = { task: Task; leftPct: number; widthPct: number };
 
-export function JobTimeline({ job, nowMs }: { job: Job; nowMs: number }) {
+export function JobTimeline({
+  job,
+  nowMs,
+  agentId,
+  onAgent,
+}: {
+  job: Job;
+  nowMs: number;
+  agentId: string | null;
+  onAgent: (id: string | null) => void;
+}) {
   const { startMs, endMs } = jobSpan(job, nowMs);
   const step = tickStepMs(endMs - startMs);
   // The axis ends on a whole tick, a little past the last activity.
@@ -21,72 +29,138 @@ export function JobTimeline({ job, nowMs }: { job: Job; nowMs: number }) {
   const pct = (ms: number) => ((ms - startMs) / axisMs) * 100;
   const ticks = Array.from({ length: Math.round(axisMs / step) + 1 }, (_, i) => i * step);
   const tickPcts = ticks.map((t) => (t / axisMs) * 100);
-  const nowPct = isJobActive(job) ? pct(nowMs) : null;
+  const active = isJobActive(job);
+  const nowPct = active ? pct(nowMs) : null;
 
-  const rows = [...job.agents]
-    .sort((a, b) => Number(isOrchestratorAgent(b)) - Number(isOrchestratorAgent(a)))
-    .map((agent) => ({
-      agent,
-      bars: barsFor(agent, job.tasks, { startMs, nowMs, pct }),
-      // The lead plans, reviews and merges for the whole job; its row shows that as one line.
-      leadPct: isOrchestratorAgent(agent) ? pct(endMs) : null,
-    }));
+  const sortedAgents = [...job.agents].sort((a, b) => Number(isOrchestratorAgent(b)) - Number(isOrchestratorAgent(a)));
+  const rows: { agent: AgentState; label: string; bars: Bar[]; leadPct: number | null }[] = [];
+  const idleAgents: AgentState[] = [];
+
+  for (const agent of sortedAgents) {
+    const isLead = isOrchestratorAgent(agent);
+    const bars = barsFor(agent, job.tasks, { startMs, nowMs, pct });
+    if (isLead || bars.length > 0) {
+      rows.push({
+        agent,
+        label: isLead ? "Lead" : agent.role,
+        bars,
+        // The lead plans, reviews and merges for the whole job; its row shows that as one line.
+        leadPct: isLead ? pct(endMs) : null,
+      });
+    } else {
+      idleAgents.push(agent);
+    }
+  }
 
   return (
-    <section className="flex shrink-0 flex-col gap-3" aria-label="Timeline">
-      <SectionHeader title="Timeline" action={<Legend />} />
-      <div className="grid grid-cols-[168px_minmax(0,1fr)] gap-x-3 rounded-lg border border-line bg-surface-card px-4 py-3">
-        <div />
-        <div className="relative h-5" aria-hidden="true">
-          {ticks.map((t, i) => (
-            <span
-              key={t}
-              className="absolute top-0 -translate-x-1/2 font-mono text-[10px] text-text-muted first:translate-x-0 last:-translate-x-full"
-              style={{ left: `${tickPcts[i]}%` }}
-            >
-              {Math.round(t / 60_000)}m
-            </span>
-          ))}
-          {nowPct !== null && (
-            <span
-              className="absolute top-0 -translate-x-1/2 bg-surface-card px-1 font-mono text-[10px] text-text"
-              style={{ left: `${nowPct}%` }}
-            >
-              now
-            </span>
-          )}
+    <section className="@container flex shrink-0 flex-col gap-3" aria-label="When each agent worked">
+      <SectionHeader
+        title="When each agent worked"
+        meta={agentId === null ? "Pick an agent to see only its output" : undefined}
+        action={
+          agentId !== null ? (
+            <Button variant="ghost" size="sm" onClick={() => onAgent(null)}>
+              Show everyone
+            </Button>
+          ) : undefined
+        }
+      />
+
+      <div className="flex flex-col">
+        <div className="grid grid-cols-[116px_minmax(0,1fr)] gap-x-3 @xl:grid-cols-[170px_minmax(0,1fr)]">
+          <div />
+          <div className="relative h-5" aria-hidden="true">
+            {ticks.map((t, i) => (
+              <span
+                key={t}
+                className="absolute top-0 -translate-x-1/2 font-mono text-[11px] text-text-muted first:translate-x-0 last:-translate-x-full"
+                style={{ left: `${tickPcts[i]}%` }}
+              >
+                {Math.round(t / 60_000)}m
+              </span>
+            ))}
+            {nowPct !== null && (
+              <span
+                className={`absolute top-0 bg-bg px-1 font-mono text-[11px] text-text ${
+                  nowPct > 92 ? "-translate-x-full" : "-translate-x-1/2"
+                }`}
+                style={{ left: `${nowPct}%` }}
+              >
+                now
+              </span>
+            )}
+          </div>
         </div>
 
-        {rows.map(({ agent, bars, leadPct }) => (
-          <TimelineRow key={agent.id} agent={agent} bars={bars} leadPct={leadPct} tickPcts={tickPcts} nowPct={nowPct} />
-        ))}
+        {rows.map(({ agent, label, bars, leadPct }) => {
+          const selected = agentId === agent.id;
+          return (
+            <TimelineRow
+              key={agent.id}
+              agent={agent}
+              label={label}
+              bars={bars}
+              leadPct={leadPct}
+              tickPcts={tickPcts}
+              nowPct={nowPct}
+              nowMs={nowMs}
+              selected={selected}
+              onToggle={() => onAgent(selected ? null : agent.id)}
+            />
+          );
+        })}
       </div>
+
+      {idleAgents.length > 0 && (
+        <p className="text-[12px] text-text-muted">Had nothing to do: {idleAgents.map((a) => a.role).join(", ")}</p>
+      )}
     </section>
   );
 }
 
+// One agent row across both label and lane; clicking the label toggles output filtering.
 function TimelineRow({
   agent,
+  label,
   bars,
   leadPct,
   tickPcts,
   nowPct,
+  nowMs,
+  selected,
+  onToggle,
 }: {
   agent: AgentState;
+  label: string;
   bars: Bar[];
   leadPct: number | null;
   tickPcts: number[];
   nowPct: number | null;
+  nowMs: number;
+  selected: boolean;
+  onToggle: () => void;
 }) {
   const provider = toProvider(agent.provider);
   return (
-    <>
-      <div className="flex h-8 min-w-0 items-center gap-2">
+    <div
+      className={`grid grid-cols-[116px_minmax(0,1fr)] items-center gap-x-3 rounded-sm transition-colors @xl:grid-cols-[170px_minmax(0,1fr)] ${
+        selected ? "bg-surface-raised" : ""
+      }`}
+    >
+      <button
+        type="button"
+        aria-pressed={selected}
+        onClick={onToggle}
+        className={`flex h-8 min-w-0 cursor-pointer items-center gap-2 rounded-sm px-1.5 text-left outline-none focus-visible:shadow-focus ${
+          selected ? "" : "hover:bg-surface-sunk"
+        }`}
+      >
         {provider && <ProviderMark provider={provider} size="sm" />}
-        <span className="truncate text-[13px] text-text">{agent.role}</span>
-        {isOrchestratorAgent(agent) && <span className="shrink-0 text-[11px] text-text-muted">lead</span>}
-      </div>
-      <div className="relative h-8" role="list" aria-label={`${agent.role}'s tasks`}>
+        <span className="truncate text-[13px] text-text" title={label}>
+          {label}
+        </span>
+      </button>
+      <div className="relative h-8" role="list" aria-label={`${label}'s tasks`}>
         {tickPcts.map((left) => (
           <span
             key={left}
@@ -103,7 +177,7 @@ function TimelineRow({
           />
         )}
         {bars.map(({ task, leftPct, widthPct }) => (
-          <TaskBar key={task.id} task={task} leftPct={leftPct} widthPct={widthPct} />
+          <TaskBar key={task.id} task={task} leftPct={leftPct} widthPct={widthPct} nowMs={nowMs} />
         ))}
         {nowPct !== null && (
           <span
@@ -113,55 +187,35 @@ function TimelineRow({
           />
         )}
       </div>
-    </>
+    </div>
   );
 }
 
 const BAR_STYLE: Record<Exclude<TaskStatus, "queued">, string> = {
-  done: "border-transparent bg-text-muted text-bg",
-  running: "border-transparent bg-accent bg-hatched text-on-primary",
-  review: "border-warning bg-warning-tint text-warning",
+  done: "border-transparent bg-line-strong text-text",
+  running: "border-transparent bg-accent text-on-primary",
+  review: "border-line-strong bg-transparent text-text-secondary",
   blocked: "border-warning bg-warning-tint text-warning",
   failed: "border-danger bg-danger-tint text-danger",
-  cancelled: "border-danger bg-danger-tint text-danger",
+  cancelled: "border-transparent bg-line-strong text-text-muted",
 };
 
-function TaskBar({ task, leftPct, widthPct }: { task: Task; leftPct: number; widthPct: number }) {
+function TaskBar({ task, leftPct, widthPct, nowMs }: { task: Task; leftPct: number; widthPct: number; nowMs: number }) {
   const status = task.status === "queued" ? "running" : task.status;
-  const duration = formatDuration(toTimestampMs(task.updatedAt) - toTimestampMs(task.createdAt));
+  const from = toTimestampMs(task.createdAt);
+  const to = task.status === "running" || task.status === "blocked" ? nowMs : toTimestampMs(task.updatedAt);
+  const duration = formatDuration(Math.max(0, to - from));
   const description = `${task.id} ${task.title}, ${status}, ${duration}`;
   return (
     <div
       role="listitem"
       title={description}
       aria-label={description}
-      className={`absolute top-1.5 flex h-5 items-center overflow-hidden rounded-xs border px-1.5 text-[11px] whitespace-nowrap ${BAR_STYLE[status]}`}
+      className={`absolute top-1/2 flex h-4.5 -translate-y-1/2 items-center overflow-hidden rounded-xs border px-1.5 text-[11px] whitespace-nowrap ${BAR_STYLE[status]}`}
       style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
     >
-      <span className="truncate">
-        <span className="font-mono">{task.id}</span> {task.title}
-      </span>
+      <span className="truncate">{task.title}</span>
     </div>
-  );
-}
-
-function Legend() {
-  const items: { label: string; swatch: string }[] = [
-    { label: "done", swatch: "bg-text-muted" },
-    { label: "running", swatch: "bg-accent bg-hatched" },
-    { label: "review", swatch: "border border-warning" },
-    { label: "blocked", swatch: "border border-dashed border-warning" },
-    { label: "failed", swatch: "border border-danger" },
-  ];
-  return (
-    <span className="flex items-center gap-3 text-[11px] text-text-muted">
-      {items.map((item) => (
-        <span key={item.label} className="flex items-center gap-1.5">
-          <span aria-hidden="true" className={`size-2.5 rounded-xs ${item.swatch}`} />
-          {item.label}
-        </span>
-      ))}
-    </span>
   );
 }
 

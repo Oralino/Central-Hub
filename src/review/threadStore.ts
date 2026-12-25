@@ -3,7 +3,7 @@
 // per job here and the diff reads it. Without a controller (review off, or a diff of something
 // else) the diff keeps its own local comment queue.
 import { useSyncExternalStore } from "react";
-import type { NewComment, ReviewComment } from "./api";
+import type { CommentSide, NewComment, ReviewComment } from "./api";
 
 export interface ThreadController {
   comments: ReviewComment[];
@@ -11,6 +11,8 @@ export interface ThreadController {
   enabled: boolean;
   /** The verdict is Approved, so a comment from the owner opens it again. */
   reopens: boolean;
+  /** The line "Show in the changes" asked for; a new object each time. */
+  focus: { path: string; line: number; side: CommentSide } | null;
   add: (comment: NewComment) => Promise<void>;
   dismiss: (commentId: string) => Promise<void>;
 }

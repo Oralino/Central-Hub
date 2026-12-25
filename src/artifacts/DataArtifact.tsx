@@ -396,7 +396,7 @@ export default function DataArtifact({ artifact }: BodyProps) {
               />
               {parsed.error
                 ? `Invalid ${yaml ? "YAML" : "JSON"}`
-                : `Valid ${yaml ? "YAML" : "JSON"}${warnings.length ? ` · ${warnings.length} schema warning${warnings.length === 1 ? "" : "s"}` : ""}`}
+                : `Valid ${yaml ? "YAML" : "JSON"}${warnings.length ? `, ${warnings.length} schema warning${warnings.length === 1 ? "" : "s"}` : ""}`}
             </p>
             {doc !== undefined && warnings.length > 0 && (
               <p className="text-text-muted">Checked against the OpenAPI rules for responses.</p>
@@ -453,8 +453,8 @@ export default function DataArtifact({ artifact }: BodyProps) {
             </section>
           )}
           <p className="mt-auto font-mono text-[11px] text-text-muted">
-            {baseName(spec.path)} · {lines.toLocaleString()} lines
-            {changed.size > 0 && ` · ${changed.size} changed`}
+            {baseName(spec.path)}, {lines.toLocaleString()} lines
+            {changed.size > 0 && `, ${changed.size} changed`}
           </p>
           <Button
             size="sm"

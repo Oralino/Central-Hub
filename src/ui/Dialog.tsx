@@ -19,6 +19,7 @@ export function Dialog({
   onSubmit,
   closeDisabled = false,
   backdropClose = true,
+  bodyDescribes = false,
   children,
 }: {
   open: boolean;
@@ -34,11 +35,14 @@ export function Dialog({
   closeDisabled?: boolean;
   /** False when a stray click must not answer the dialog (approvals, T-065); Esc and the close button still do. */
   backdropClose?: boolean;
+  /** The body is what the owner has to know before answering, so a screen reader says it with the title. */
+  bodyDescribes?: boolean;
   children?: ReactNode;
 }) {
   const panelRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
   const descriptionId = useId();
+  const bodyId = useId();
   const close = () => {
     if (!closeDisabled) onClose();
   };
@@ -47,7 +51,9 @@ export function Dialog({
 
   const content = (
     <>
-      <div className="min-h-0 flex-1 overflow-y-auto p-4 text-[13px] text-text-secondary">{children}</div>
+      <div id={bodyId} className="min-h-0 flex-1 overflow-y-auto p-4 text-[13px] text-text-secondary">
+        {children}
+      </div>
       {footer && (
         <footer className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-line bg-surface-sunk px-4 py-3">
           {footer}
@@ -73,7 +79,9 @@ export function Dialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        aria-describedby={description ? descriptionId : undefined}
+        aria-describedby={
+          [description && descriptionId, bodyDescribes && children && bodyId].filter(Boolean).join(" ") || undefined
+        }
         className={`flex max-h-[85vh] max-w-full flex-col overflow-hidden rounded-xl border border-line-strong bg-surface-overlay shadow-overlay outline-none ${WIDTH[size]}`}
       >
         <header className="flex shrink-0 items-start justify-between gap-3 border-b border-line px-4 py-3">
@@ -149,6 +157,7 @@ export function ConfirmDialog({
       open={open}
       onClose={onCancel}
       title={title}
+      bodyDescribes
       size="sm"
       closeDisabled={busy}
       footer={

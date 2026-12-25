@@ -218,7 +218,7 @@ export default function GitArtifact({ artifact }: BodyProps) {
                     <Icon name="commit" size={14} className="text-text-tertiary" />
                     <span className="font-mono text-[12px] text-text-secondary">{detail.sha.slice(0, 12)}</span>
                     <span className="text-[12px] text-text-muted">
-                      {detail.author} · {new Date(detail.timeMs).toLocaleString()}
+                      {detail.author}, {new Date(detail.timeMs).toLocaleString()}
                     </span>
                   </div>
                   <p className="text-[13px] font-medium text-text">{detail.message.split("\n")[0]}</p>

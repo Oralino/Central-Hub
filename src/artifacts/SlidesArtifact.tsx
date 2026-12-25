@@ -189,7 +189,7 @@ export default function SlidesArtifact({ artifact }: BodyProps) {
       >
         <span className="truncate text-text">{deck.slides[0]?.title || baseName(spec.path)}</span>
         <span className="shrink-0 font-mono">
-          {count} slide{count === 1 ? "" : "s"} · {Math.round((deck.width / deck.height) * 9) === 16 ? "16:9" : "4:3"} ·{" "}
+          {count} slide{count === 1 ? "" : "s"}, {Math.round((deck.width / deck.height) * 9) === 16 ? "16:9" : "4:3"},{" "}
           {formatBytes(deck.size)}
         </span>
       </SubHeader>
@@ -290,7 +290,7 @@ export default function SlidesArtifact({ artifact }: BodyProps) {
           <>
             <SlideView deck={deck} slide={slide} width={screenW} media={media} />
             <span className="absolute bottom-4 left-1/2 flex -translate-x-1/2 items-center gap-2 text-[11px] text-text-muted">
-              {at + 1} / {count} · <Kbd>←</Kbd> <Kbd>→</Kbd> · <Kbd>Esc</Kbd> to leave
+              {at + 1} / {count}, <Kbd>←</Kbd> <Kbd>→</Kbd> to move, <Kbd>Esc</Kbd> to leave
             </span>
           </>
         )}

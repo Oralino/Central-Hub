@@ -251,6 +251,7 @@ export default function ChatView({
   const currentChatKey = chat ? chatKey(chat) : null;
   activeChatKeyRef.current = currentChatKey;
   const newChat = useNewChatPicks(defaultFolder);
+  const setNewPicks = newChat.setPicks;
   const live = useLiveChat(chat ?? pendingKey);
   const running = live.run !== null;
   // T-101: the chat's worktree (if it runs in one), the new chat's Worktree choice, and the
@@ -540,8 +541,10 @@ export default function ChatView({
     // Words already typed in the new-chat box stay; the prepared message goes under them.
     setDraft((d) => (d.trim() ? `${d.replace(/\s+$/, "")}\n\n${seed.text}` : seed.text));
     if (seed.mode) setMode(seed.mode);
+    const { folder } = seed;
+    if (folder) setNewPicks((p) => ({ ...p, folder }));
     onSeedUsed?.();
-  }, [seed, chat, onSeedUsed]);
+  }, [seed, chat, onSeedUsed, setNewPicks]);
 
   useEffect(() => {
     if (!chatTool || !chatId) {

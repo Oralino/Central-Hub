@@ -291,7 +291,7 @@ export default function PdfArtifact({ artifact, active }: BodyProps) {
         />
         <span className="truncate text-text">{title ?? baseName(spec.path)}</span>
         <span className="shrink-0 font-mono">
-          {pdf.doc.numPages} page{pdf.doc.numPages === 1 ? "" : "s"} · {formatBytes(bytes)}
+          {pdf.doc.numPages} page{pdf.doc.numPages === 1 ? "" : "s"}, {formatBytes(bytes)}
         </span>
       </SubHeader>
       <div className="flex min-h-0 flex-1">
@@ -328,7 +328,7 @@ export default function PdfArtifact({ artifact, active }: BodyProps) {
                   </span>
                   <span className={`font-mono text-[10.5px] ${page === i + 1 ? "text-text" : "text-text-muted"}`}>
                     {i + 1}
-                    {hit ? ` · ${hit.count}` : ""}
+                    {hit ? ` (${hit.count})` : ""}
                   </span>
                 </Button>
               );

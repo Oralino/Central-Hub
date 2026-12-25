@@ -364,7 +364,7 @@ export default function ComponentArtifact({ artifact, active }: BodyProps) {
           {baseName(spec.path)}
         </span>
         <Badge icon="shield" title="The component can't use the network or read files, and can't reach the hub.">
-          Sandbox · no network, no files
+          Sandbox: no network, no files
         </Badge>
         {status && (
           <span className="flex shrink-0 items-center gap-1.5 font-mono text-[11px] whitespace-nowrap text-success">
@@ -469,7 +469,7 @@ export default function ComponentArtifact({ artifact, active }: BodyProps) {
             <span className={errors.length ? "text-danger" : "text-text-muted"}>
               {errors.length} error{errors.length === 1 ? "" : "s"}
             </span>
-            <span className="ml-auto text-text-muted">React 19{tailwind.on ? " · Tailwind" : ""}</span>
+            <span className="ml-auto text-text-muted">React 19{tailwind.on ? ", Tailwind" : ""}</span>
           </div>
         </div>
       </div>

@@ -29,7 +29,7 @@ use crate::chats::handoff::redact_secrets;
 use crate::orchestrator::model::now_secs;
 use crate::orchestrator::{
     CheckState, CiCheck, CiOverall, CiSummary, Delivery, EventSink, Job, JobEvent, JobStatus,
-    OrchestratorState, PrState, PrStatus, TaskStatus, review_gate,
+    OrchestratorState, PrState, PrStatus, TaskStatus, merge_hint, review_gate, waiting_branch,
 };
 use crate::store::StoreState;
 use crate::workspace::git::{run_command, run_git};
@@ -104,6 +104,66 @@ pub fn repo_key(path: &str) -> String {
         .replace('\\', "/")
         .trim_end_matches('/')
         .to_lowercase()
+}
+
+/// A log as people and agents read it: `gh` puts the job, the step and a time before every line, and the tools
+/// write colour codes. Lines that have neither stay as they are.
+pub fn readable_log(log: &str) -> String {
+    log.lines()
+        .map(|line| {
+            let text = line.splitn(3, '\t').nth(2).unwrap_or(line);
+            let text = text.trim_start_matches('\u{feff}');
+            // "2026-12-24T22:01:50.6405738Z rest"
+            let text = match text.split_once(' ').unwrap_or((text, "")) {
+                (time, rest) if is_log_time(time) => rest,
+                _ => text,
+            };
+            let text = without_colours(text);
+            match text.strip_prefix("##[") {
+                Some(rest) => match rest.split_once(']') {
+                    Some(("error", message)) => format!("Error: {message}"),
+                    Some((_, message)) => message.to_string(),
+                    None => text,
+                },
+                None => text,
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn is_log_time(word: &str) -> bool {
+    word.len() >= 20
+        && word.ends_with('Z')
+        && word.as_bytes().get(10) == Some(&b'T')
+        && word.bytes().take(4).all(|b| b.is_ascii_digit())
+}
+
+/// Drops `ESC [ ... m`, which some terminals print as the two characters `^[`.
+fn without_colours(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    loop {
+        let found = ["\u{1b}[", "^[["]
+            .iter()
+            .filter_map(|start| rest.find(start).map(|at| (at, start.len())))
+            .min();
+        let Some((at, len)) = found else {
+            out.push_str(rest);
+            return out;
+        };
+        let after = &rest[at + len..];
+        let codes = after
+            .find(|c: char| !c.is_ascii_digit() && c != ';')
+            .unwrap_or(after.len());
+        if after[codes..].starts_with('m') {
+            out.push_str(&rest[..at]);
+            rest = &after[codes + 1..];
+        } else {
+            out.push_str(&rest[..at + len]);
+            rest = after;
+        }
+    }
 }
 
 /// The last `lines` lines of a log, cut to `max_bytes` from the end at a character boundary,
@@ -364,7 +424,11 @@ impl GitHubApi for GhCli {
         if !out.success() && out.stdout.trim().is_empty() {
             return Err(redact_secrets(&out.combined_error()));
         }
-        Ok(tail_excerpt(&out.stdout, LOG_LINES, LOG_MAX_BYTES))
+        Ok(tail_excerpt(
+            &readable_log(&out.stdout),
+            LOG_LINES,
+            LOG_MAX_BYTES,
+        ))
     }
 
     fn merge_pr(&self, repo: &Path, account: &str, number: u64) -> Result<(), String> {
@@ -686,7 +750,8 @@ impl GitHub {
             return Err("There are no comments to send.".into());
         }
         let job = self.jobs.get_job(job_id)?;
-        let message = diff_comments_message(&job.job_branch, comments);
+        let message =
+            diff_comments_message(&job.job_branch, waiting_branch(&job).as_deref(), comments);
         let delivery = self
             .jobs
             .deliver_to_worker(job_id, "Address review comments", &message);
@@ -869,28 +934,49 @@ pub fn ci_failure_message(branch: &str, check: &str, excerpt: &str) -> String {
     text
 }
 
-/// The text sent to the agent for the owner's diff comments.
-pub fn diff_comments_message(branch: &str, comments: &[DiffComment]) -> String {
-    let mut text = format!("Review comments on your changes on `{branch}`:\n\n");
-    for c in comments.iter().filter(|c| !c.text.trim().is_empty()) {
-        let old = if c.side == "old" {
-            " (removed line)"
-        } else {
-            ""
-        };
-        text.push_str(&format!(
-            "- {}:{}{old}: {}\n",
-            c.path,
-            c.line,
-            c.text.trim()
-        ));
-        if !c.code.trim().is_empty() {
-            text.push_str(&format!("  > {}\n", c.code.trim()));
+/// The text sent to the agent for the owner's diff comments and instructions (a comment without a path). Work that
+/// waits in Review is not on the job branch, so the agent is told to start from its branch. The UI shows the same
+/// text before it is sent (`src/review/messages.ts`); a test on each side pins it.
+pub fn diff_comments_message(
+    job_branch: &str,
+    task_branch: Option<&str>,
+    comments: &[DiffComment],
+) -> String {
+    let given = || comments.iter().filter(|c| !c.text.trim().is_empty());
+    let mut text = if given().all(|c| c.path.is_empty()) {
+        given()
+            .map(|c| c.text.trim())
+            .collect::<Vec<_>>()
+            .join("\n\n")
+    } else {
+        let mut text = format!("Review comments on your changes on `{job_branch}`:\n\n");
+        for c in given() {
+            let old = if c.side == "old" {
+                " (removed line)"
+            } else {
+                ""
+            };
+            let place = if c.path.is_empty() {
+                String::new()
+            } else {
+                format!("{}:{}{old}: ", c.path, c.line)
+            };
+            text.push_str(&format!("- {place}{}\n", c.text.trim()));
+            if !c.code.trim().is_empty() {
+                text.push_str(&format!("  > {}\n", c.code.trim()));
+            }
         }
+        text.trim_end().to_string()
+    };
+    match task_branch {
+        Some(branch) => {
+            text.push_str(&merge_hint(Some(branch)));
+            text.push_str("\nTouch nothing unrelated, run the checks, and commit.");
+        }
+        None => text.push_str(&format!(
+            "\n\nAddress this on the job branch `{job_branch}`, run the checks, and push again."
+        )),
     }
-    text.push_str(&format!(
-        "\nAddress them on the job branch `{branch}`, run the checks, and push again."
-    ));
     text
 }
 
