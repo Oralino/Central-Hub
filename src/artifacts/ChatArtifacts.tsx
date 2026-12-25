@@ -155,7 +155,7 @@ export function useAgentEdits(
   // A dev server takes a few seconds to listen; look twice. The client (and its dev mock) loads
   // only here, so a chat without dev servers never pays for it.
   const findServers = (command: string) => {
-    const startedBy = `${command.split(/\s+/).slice(0, 3).join(" ")} · started by the agent`;
+    const startedBy = `${command.split(/\s+/).slice(0, 3).join(" ")} (started by the agent)`;
     for (const wait of [2500, 8000])
       setTimeout(() => {
         void import("./client").then(({ api }) =>

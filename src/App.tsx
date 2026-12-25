@@ -26,7 +26,7 @@ import { StrataLoadHost } from "./strata/StrataLoadHost";
 import { HomeSidePanel } from "./home/HomeSidePanel";
 import ClaudeArtifactsView from "./claudeweb/ClaudeArtifactsView";
 import ExploreView from "./claudeweb/ExploreView";
-import type { ChatSeed } from "./claudeweb/seed";
+import { START_CHAT_EVENT, type ChatSeed, type StartChatRequest } from "./claudeweb/seed";
 import ExtensionsView from "./extensions/ExtensionsView";
 import JobsView, { type JobFocusRequest, type JobLimitConfig } from "./jobs/JobsView";
 import { mockInitialView } from "./jobs/mockGate";
@@ -135,6 +135,15 @@ export default function App() {
     setSeed({ ...s, n: ++seedCount.current });
     setView("chat");
   }, []);
+  // T-161: a finished job's CI failure goes to a new chat in the job's folder.
+  useEffect(() => {
+    const onStart = (ev: Event) => {
+      const { text, folder } = (ev as CustomEvent<StartChatRequest>).detail;
+      startFromArtifact({ text, mode: null, folder });
+    };
+    window.addEventListener(START_CHAT_EVENT, onStart);
+    return () => window.removeEventListener(START_CHAT_EVENT, onStart);
+  }, [startFromArtifact]);
   // T-039: the new-chat picker's Local · API model, reported by ChatView.
   const [pickedLocal, setPickedLocal] = useState<LocalModel | null>(null);
   // T-046: live chat context card state reported by ChatView.

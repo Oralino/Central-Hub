@@ -43,7 +43,7 @@ const SOURCE_LABEL: Record<ArtifactVersion["source"], string> = {
   refresh: "Reloaded",
 };
 
-export const versionLabel = (v: ArtifactVersion) => `v${v.n} · ${SOURCE_LABEL[v.source]}`;
+export const versionLabel = (v: ArtifactVersion) => `v${v.n}: ${SOURCE_LABEL[v.source]}`;
 
 /**
  * Picks which version to view. `viewing` null means the latest (live) one; older versions

@@ -1,260 +1,263 @@
-// The job's task board: Queued, Running, Review and Done columns. Failed tasks sit at the top
-// of Done with a red edge. Clicking a task filters the live log to its agent. A task with work
-// on disk offers its changes and files as artifacts (T-064). Tasks waiting for the owner get a
-// Blocked column of their own (first, only while there are any), each card with its reason (T-090).
-import { Badge, Button, Callout, ProviderMark, SectionHeader, StatusDot, toProvider, type Status } from "../ui";
-import { openArtifact } from "../artifacts/store";
-import type { StepSkip } from "../review/api";
-import { skipTagText } from "../review/display";
-import { providerMeta, type AgentState, type Task } from "./api";
-import { BlockedActions } from "./BlockedActions";
-import type { TaskBuckets } from "./display";
-import { RoutedBadge } from "./RoutedBadge";
+// The board of a job's Tasks view (T-161): Next, Working, Checking and Done between hairlines, plus Needs you,
+// Failed and Cancelled only while they hold a card. A working job keeps its four columns so cards can be seen
+// moving; an ended one drops the empty ones. A card opens its task in TaskPanel, below the board (JobsView).
+import { useMemo, useState, type KeyboardEvent } from "react";
+import { formatDuration, toTimestampMs } from "../lib/time";
+import { Button, Icon, ProviderLogo, StatusDot, toProvider, type IconName } from "../ui";
+import type { AgentState, Job, Task } from "./api";
+import { bucketTasks, gateBlock, isJobActive } from "./display";
+import type { LogEntry } from "./LiveLog";
 
-type Column = { title: string; status: Status; tasks: Task[]; empty: string; failed?: Task[]; cancelled?: Task[] };
-type Variant = "done" | "failed" | "cancelled" | "blocked";
+interface Column {
+  key: string;
+  title: string;
+  /** "running" stands for the blue dot; the rest are icons. */
+  icon: IconName | "running";
+  ink: string;
+  tasks: Task[];
+  /** Said while the column is empty; a column without it only shows with cards in it. */
+  empty?: string;
+  /** Waiting and finished work steps back. */
+  quiet?: boolean;
+}
+
+/** Cards shown before "Show more": fewer while the board has all its columns. */
+const LIVE_CAP = 3;
+const ENDED_CAP = 8;
 
 export function TaskBoard({
-  jobId,
-  repoPath,
-  jobBranch,
-  buckets,
-  total,
-  agentsById,
-  filterAgentId,
-  onToggleAgent,
-  onTaskChange,
-  onOpenWorkerSettings,
-  skips = [],
+  job,
+  logs,
+  nowMs,
+  openId,
+  onOpen,
 }: {
-  jobId: string;
-  repoPath: string;
-  jobBranch: string;
-  buckets: TaskBuckets;
-  total: number;
-  agentsById: Map<string, AgentState>;
-  filterAgentId: string | null;
-  onToggleAgent: (agentId: string) => void;
-  /** A blocked task's block was dismissed or retried; the task the command returned. */
-  onTaskChange?: (task: Task) => void;
-  /** Opens Settings on Build-job workers, for a permission block. */
-  onOpenWorkerSettings?: () => void;
-  /** Steps the owner skipped, shown on their task as a neutral tag ("Review skipped by owner"). */
-  skips?: StepSkip[];
+  job: Job;
+  logs: LogEntry[];
+  nowMs: number;
+  openId: string | null;
+  /** Opens a task, or closes the open one. */
+  onOpen: (taskId: string) => void;
 }) {
-  const columns: Column[] = [
-    ...(buckets.blocked.length > 0
-      ? [{ title: "Blocked", status: "blocked" as const, tasks: buckets.blocked, empty: "Nothing blocked" }]
-      : []),
-    { title: "Queued", status: "queued", tasks: buckets.queued, empty: "No queued tasks" },
-    { title: "Running", status: "running", tasks: buckets.running, empty: "No running tasks" },
-    { title: "Review", status: "review", tasks: buckets.review, empty: "Nothing in review" },
+  const [expanded, setExpanded] = useState<string | null>(null);
+  const doing = useMemo(() => lastToolLines(logs), [logs]);
+  const doingNow = (t: Task) =>
+    inFolder(doing.get(t.id) ?? doing.get(`agent:${t.assigneeId}`) ?? "Working", t.worktreePath);
+  const b = bucketTasks(job.tasks);
+  // At the review and QA steps the work is over, so the empty columns say nothing.
+  const working = isJobActive(job) && (!gateBlock(job) || b.running.length + b.blocked.length > 0);
+  const agents = new Map(job.agents.map((a) => [a.id, a]));
+  const all: Column[] = [
+    { key: "blocked", title: "Needs you", icon: "alert", ink: "text-warning", tasks: b.blocked },
     {
-      title: "Done",
-      status: "done",
-      tasks: buckets.done,
-      empty: "No completed tasks",
-      failed: buckets.failed,
-      cancelled: buckets.cancelled,
+      key: "next",
+      title: "Next",
+      icon: "clock",
+      ink: "text-text-muted",
+      tasks: b.queued,
+      empty: "Nothing left to start",
+      quiet: true,
     },
+    { key: "working", title: "Working", icon: "running", ink: "", tasks: b.running, empty: "Nobody is working" },
+    {
+      key: "checking",
+      title: "Checking",
+      icon: "eye",
+      ink: "text-text-secondary",
+      tasks: b.review,
+      empty: "Nothing to check",
+    },
+    { key: "failed", title: "Failed", icon: "alert", ink: "text-danger", tasks: b.failed },
+    {
+      key: "done",
+      title: "Done",
+      icon: "check",
+      ink: "text-success",
+      tasks: newestFirst(b.done),
+      empty: "Nothing done yet",
+      quiet: true,
+    },
+    { key: "cancelled", title: "Cancelled", icon: "x", ink: "text-text-muted", tasks: b.cancelled, quiet: true },
   ];
+  const columns = all.filter((c) => c.tasks.length > 0 || (working && c.empty));
+  const cap = working ? LIVE_CAP : ENDED_CAP;
 
-  const card = (task: Task, variant?: Variant) => (
-    <TaskCard
-      key={task.id}
-      jobId={jobId}
-      task={task}
-      variant={variant}
-      onTaskChange={onTaskChange}
-      onOpenWorkerSettings={onOpenWorkerSettings}
-      skips={skips.filter((s) => s.taskId === task.id)}
-      assignee={task.assigneeId ? agentsById.get(task.assigneeId) : undefined}
-      highlighted={task.assigneeId !== null && task.assigneeId === filterAgentId}
-      onToggleAgent={onToggleAgent}
-      repoPath={repoPath}
-      jobBranch={jobBranch}
-    />
-  );
+  // Up and Down move inside a column, Left and Right to the next one that has cards.
+  function onArrow(ev: KeyboardEvent<HTMLDivElement>) {
+    const card = (ev.target as HTMLElement).closest<HTMLElement>("[data-task-id]");
+    if (!card || !ev.key.startsWith("Arrow")) return;
+    ev.preventDefault();
+    const cols = [...ev.currentTarget.children].map((c) => [...c.querySelectorAll<HTMLElement>("[data-task-id]")]);
+    const x = cols.findIndex((c) => c.includes(card));
+    const y = cols[x].indexOf(card);
+    if (ev.key === "ArrowUp" || ev.key === "ArrowDown") {
+      cols[x][y + (ev.key === "ArrowDown" ? 1 : -1)]?.focus();
+      return;
+    }
+    const side = ev.key === "ArrowRight" ? cols.slice(x + 1) : cols.slice(0, x).reverse();
+    const target = side.find((c) => c.length > 0);
+    target?.[Math.min(y, target.length - 1)].focus();
+  }
 
+  if (columns.length === 0) return <p className="text-[12px] text-text-muted">This job has no tasks.</p>;
   return (
-    <section className="flex shrink-0 flex-col gap-3" aria-label="Task board">
-      <SectionHeader
-        title="Task board"
-        meta={`${total} tasks`}
-        action={
-          <Button size="sm" variant="ghost" icon="branch" onClick={() => openArtifact({ kind: "git", root: repoPath })}>
-            History
-          </Button>
-        }
-      />
-      <div className={`grid gap-3 ${columns.length > 4 ? "grid-cols-5" : "grid-cols-4"}`}>
-        {columns.map((col) => {
-          const failed = col.failed ?? [];
-          const cancelled = col.cancelled ?? [];
-          return (
-            <div
-              key={col.title}
-              className="flex max-h-[260px] flex-col gap-2 overflow-y-auto rounded-lg border border-line bg-surface-card p-2.5"
-            >
-              <div className="flex items-center gap-2 px-1 py-0.5">
-                {/* The pulsing blue dot means work is happening, so an empty Running column shows a still one. */}
-                <StatusDot status={col.status === "running" && col.tasks.length === 0 ? "queued" : col.status} />
-                <span className="text-[12px] font-medium text-text">{col.title}</span>
-                <span className="font-mono text-[11px] text-text-muted tabular-nums">{col.tasks.length}</span>
-                {(failed.length > 0 || cancelled.length > 0) && (
-                  <span className="ml-auto flex items-center gap-1">
-                    {failed.length > 0 && (
-                      <Badge tone="danger" dot="failed">
-                        {failed.length} failed
-                      </Badge>
-                    )}
-                    {cancelled.length > 0 && <Badge dot="failed">{cancelled.length} cancelled</Badge>}
-                  </span>
-                )}
-              </div>
-              {failed.map((task) => card(task, "failed"))}
-              {cancelled.map((task) => card(task, "cancelled"))}
-              {col.tasks.map((task) =>
-                card(task, col.status === "done" ? "done" : col.status === "blocked" ? "blocked" : undefined),
+    <div
+      onKeyDown={onArrow}
+      className="flex flex-col gap-5 @2xl:-mx-3 @2xl:grid @2xl:auto-cols-fr @2xl:grid-flow-col @2xl:gap-0"
+      // Once the work is over, Done takes the width the other columns don't need.
+      style={
+        working
+          ? undefined
+          : { gridTemplateColumns: columns.map((c) => `minmax(0, ${c.key === "done" ? 3 : 1}fr)`).join(" ") }
+      }
+    >
+      {columns.map((col) => {
+        const open = expanded === col.key || col.tasks.slice(cap).some((t) => t.id === openId);
+        const long = col.tasks.length > cap + 1;
+        const shown = long && !open ? col.tasks.slice(0, cap) : col.tasks;
+        return (
+          <section
+            key={col.key}
+            aria-label={`${col.title}, ${col.tasks.length}`}
+            className={`min-w-0 flex-col gap-1.5 @2xl:flex @2xl:border-l @2xl:border-line @2xl:px-3 @2xl:first:border-l-0 ${
+              col.tasks.length === 0 ? "hidden" : "flex"
+            }`}
+          >
+            <h2 className="flex h-7 items-center gap-2 text-[12px] font-medium text-text">
+              {col.icon === "running" ? (
+                // The pulsing blue dot means work is happening, so an empty column shows a still one.
+                <StatusDot status={col.tasks.length > 0 ? "running" : "queued"} />
+              ) : (
+                <Icon name={col.icon} size={13} className={col.tasks.length > 0 ? col.ink : "text-text-muted"} />
               )}
-              {col.tasks.length === 0 && failed.length === 0 && cancelled.length === 0 && (
-                <div className="px-1 py-2 text-[12px] text-text-muted">{col.empty}</div>
-              )}
-            </div>
-          );
-        })}
-      </div>
-    </section>
+              {col.title}
+              <span className="font-mono text-[11px] font-normal text-text-muted tabular-nums">{col.tasks.length}</span>
+            </h2>
+            {shown.length === 0 ? (
+              <p className="py-1.5 text-[12px] text-text-muted">{col.empty}</p>
+            ) : (
+              <ul
+                className={`grid grid-cols-[repeat(auto-fill,minmax(min(100%,14.5rem),1fr))] gap-2 ${working ? "@2xl:grid-cols-1" : ""}`}
+              >
+                {shown.map((task) => (
+                  <li key={task.id} className="flex min-w-0">
+                    <TaskCard
+                      task={task}
+                      agent={task.assigneeId ? agents.get(task.assigneeId) : undefined}
+                      doing={task.status === "running" && !task.held ? doingNow(task) : null}
+                      nowMs={nowMs}
+                      quiet={!!col.quiet}
+                      open={task.id === openId}
+                      onOpen={() => onOpen(task.id)}
+                    />
+                  </li>
+                ))}
+              </ul>
+            )}
+            {long && (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="self-start"
+                onClick={() => setExpanded(open ? null : col.key)}
+              >
+                {open ? "Show fewer" : `Show ${col.tasks.length - cap} more`}
+              </Button>
+            )}
+          </section>
+        );
+      })}
+    </div>
   );
 }
 
 function TaskCard({
-  jobId,
   task,
-  variant,
-  assignee,
-  highlighted,
-  onToggleAgent,
-  onTaskChange,
-  onOpenWorkerSettings,
-  skips,
-  repoPath,
-  jobBranch,
+  agent,
+  doing,
+  nowMs,
+  quiet,
+  open,
+  onOpen,
 }: {
-  jobId: string;
   task: Task;
-  skips: StepSkip[];
-  onTaskChange?: (task: Task) => void;
-  onOpenWorkerSettings?: () => void;
-  variant?: Variant;
-  assignee?: AgentState;
-  highlighted: boolean;
-  onToggleAgent: (agentId: string) => void;
-  repoPath: string;
-  jobBranch: string;
+  agent?: AgentState;
+  /** What the agent is doing right now. */
+  doing: string | null;
+  nowMs: number;
+  quiet: boolean;
+  open: boolean;
+  onOpen: () => void;
 }) {
-  const provider = toProvider(assignee?.provider ?? "");
-  const billed = providerMeta(assignee?.provider ?? "").billed;
-  const note = task.reviewNote || task.summary;
+  const provider = toProvider(agent?.provider ?? "");
   const edge =
-    variant === "failed"
-      ? "border-danger"
-      : variant === "blocked"
-        ? "border-warning"
-        : highlighted
-          ? "border-accent"
-          : "border-line";
-
-  // A merged task's work is its merge commit on the job branch; an unmerged one is in its worktree.
-  const changes = task.mergedCommit
-    ? () => openArtifact({ kind: "diff", root: repoPath, commit: task.mergedCommit!, label: `${task.id} · merged` })
-    : task.worktreePath
-      ? () => openArtifact({ kind: "diff", root: task.worktreePath!, base: jobBranch, label: `Changes · ${task.id}` })
-      : null;
-
+    task.status === "blocked"
+      ? "border-warning"
+      : task.status === "failed"
+        ? "border-danger"
+        : open
+          ? "border-text-muted"
+          : "border-line hover:border-line-strong";
+  const ms = taskMs(task, nowMs);
   return (
-    <div className="flex flex-col gap-1">
-      <button
-        type="button"
-        onClick={() => task.assigneeId && onToggleAgent(task.assigneeId)}
-        title={note || task.description || task.title}
-        className={`w-full rounded-md border bg-surface-sunk px-3 py-2.5 text-left transition-colors hover:border-line-strong dark:bg-surface-raised ${edge}`}
-      >
-        <div className={`text-[13px] leading-snug ${variant === "done" ? "text-text-tertiary" : "text-text"}`}>
-          <span className="mr-1.5 font-mono text-[11px] text-text-muted">{task.id}</span>
-          {task.title}
-        </div>
-        {variant === "failed" && note && <div className="mt-1 truncate text-[11px] text-danger">{note}</div>}
-        {variant === "cancelled" && note && <div className="mt-1 truncate text-[11px] text-text-muted">{note}</div>}
-        {task.routedBy && (
-          <div className="mt-1.5 space-y-1">
-            <RoutedBadge info={task.routedBy} />
-            <div className="line-clamp-2 text-[11px] leading-snug text-text-muted">{task.routedBy.reason}</div>
-          </div>
-        )}
-        <div className="mt-2 flex items-center justify-between gap-1.5">
-          <span className="flex min-w-0 items-center gap-1.5 text-[12px] text-text-tertiary">
-            {provider && <ProviderMark provider={provider} size="sm" />}
-            <span className="truncate">
-              {task.assigneeRole || assignee?.role || "Unassigned"}
-              {billed ? " · API $" : ""}
-            </span>
-          </span>
-          {variant === "failed" && <StatusDot status="failed" label />}
-          {variant === "cancelled" && <StatusDot status="failed" label="Cancelled" />}
-          {variant === "blocked" && <StatusDot status="blocked" label />}
-          {variant === "done" && (
-            <span className="shrink-0 font-mono text-[11px] text-text-muted">
-              {task.mergedCommit ? "merged" : "done"}
-            </span>
-          )}
-        </div>
-        {skips.length > 0 && (
-          <div className="mt-2 flex flex-wrap gap-1">
-            {skips.map((s) => (
-              <Badge key={s.step} icon="x">
-                {skipTagText(s.step)}
-              </Badge>
-            ))}
-          </div>
-        )}
-      </button>
-      {variant === "blocked" && (
-        <>
-          <Callout tone="warning" icon="pause">
-            {task.blocked?.reason || "Waiting for you."}
-          </Callout>
-          <BlockedActions
-            jobId={jobId}
-            taskId={task.id}
-            kind={task.blocked?.kind}
-            live={
-              assignee?.status === "running" && assignee.currentTaskId === task.id
-                ? { agentId: assignee.id, takeoverable: task.takeoverable }
-                : null
-            }
-            onChanged={onTaskChange}
-            onOpenWorkerSettings={onOpenWorkerSettings}
-          />
-        </>
-      )}
-      {changes && (
-        <div className="flex gap-1">
-          <Button size="sm" variant="ghost" icon="diff" onClick={changes}>
-            Changes
-          </Button>
-          {task.worktreePath && !task.mergedCommit && (
-            <Button
-              size="sm"
-              variant="ghost"
-              icon="folder"
-              onClick={() => openArtifact({ kind: "tree", root: task.worktreePath! })}
-            >
-              Files
-            </Button>
-          )}
-        </div>
-      )}
-    </div>
+    <button
+      type="button"
+      data-task-id={task.id}
+      aria-expanded={open}
+      onClick={onOpen}
+      className={`flex min-h-18.5 w-full min-w-0 cursor-pointer flex-col gap-1.5 rounded-lg border px-3 py-2.5 text-left transition-colors duration-[120ms] outline-none focus-visible:shadow-focus ${edge} ${
+        open ? "bg-surface-raised" : quiet ? "" : "bg-surface-card"
+      }`}
+    >
+      <span className={`line-clamp-2 leading-snug ${quiet ? "text-text-secondary" : "text-text"}`}>{task.title}</span>
+      {task.held ? (
+        <span className="flex items-center gap-1.5 text-[12px] text-text-secondary">
+          <Icon name="terminal" size={12} />
+          You took over
+        </span>
+      ) : doing !== null ? (
+        <span className="flex min-w-0 items-center gap-1.5 text-[12px] text-accent">
+          <StatusDot status="running" />
+          <span className="truncate">{doing}</span>
+        </span>
+      ) : task.status === "blocked" ? (
+        <span className="truncate text-[12px] text-warning">{task.blocked?.reason || "Waiting for you"}</span>
+      ) : null}
+      <span className="mt-auto flex min-w-0 items-center gap-1.5 text-[12px] text-text-muted">
+        {provider && <ProviderLogo provider={provider} named />}
+        <span className="min-w-0 flex-1 truncate">
+          <span className="sr-only">, </span>
+          {task.assigneeRole || agent?.role || "No agent yet"}
+          <span className="sr-only">, </span>
+        </span>
+        {ms !== null && <span className="shrink-0 font-mono text-[11px] tabular-nums">{formatDuration(ms)}</span>}
+      </span>
+    </button>
   );
+}
+
+const newestFirst = (tasks: Task[]) =>
+  [...tasks].sort((a, b) => toTimestampMs(b.updatedAt) - toTimestampMs(a.updatedAt));
+
+/** How long a task took, or has taken so far; null before it starts. */
+function taskMs(task: Task, nowMs: number): number | null {
+  if (task.status === "queued") return null;
+  const from = toTimestampMs(task.createdAt);
+  if (!from) return null;
+  const to = task.status === "running" || task.status === "blocked" ? nowMs : toTimestampMs(task.updatedAt);
+  return Math.max(0, to - from);
+}
+
+/** The last tool line ("Edit src/api/retry.ts") of each task, or of its agent for lines without a task. */
+function lastToolLines(logs: LogEntry[]): Map<string, string> {
+  const last = new Map<string, string>();
+  for (const l of logs) if (l.kind === "tool") last.set(l.taskId || `agent:${l.agentId}`, l.text);
+  return last;
+}
+
+/** Paths in the agent's own folder read from there: "Read calc.py". Tools write them with either slash. */
+function inFolder(text: string, folder: string | null): string {
+  if (!folder) return text;
+  const plain = folder.replace(/[\\/]+$/, "");
+  return [plain, plain.replace(/\\/g, "/")].reduce((t, p) => t.split(`${p}\\`).join("").split(`${p}/`).join(""), text);
 }

@@ -13,7 +13,7 @@ const NAME: Record<GateStep, string> = { review: "Review", qa: "QA" };
 /** Button words per step; a QA prompt after a failed run runs it "again". */
 export const runLabel = (step: GateStep, again = false) =>
   `${step === "review" ? "Run review" : "Run QA"}${again ? " again" : ""}`;
-export const skipLabel = (step: GateStep) => `Skip ${step === "review" ? "review" : "QA"} for this task`;
+export const skipLabel = (step: GateStep) => `Skip ${step === "review" ? "review" : "QA"}`;
 
 /** Runs or skips a step for a job; the failure of either is shown as a toast. */
 export function useGateStep(jobId: string, onState?: (review: ReviewState) => void) {

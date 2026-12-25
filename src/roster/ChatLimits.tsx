@@ -2,8 +2,7 @@
 // the budget runs out. Rendered by RosterView; saves through `onChange`, and the core enforces it.
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type { SubagentSettings } from "../settings/api";
-import { Answer } from "./Answer";
-import { SectionHeader, Segmented, Toggle, inputClass } from "../ui";
+import { Answer, SectionHeader, Segmented, Toggle, inputClass } from "../ui";
 
 /** One setting: its name and a line about it on the left, its control on the right. */
 function Row({ title, hint, children }: { title: string; hint: string; children: ReactNode }) {

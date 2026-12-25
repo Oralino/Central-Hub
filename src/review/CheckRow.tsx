@@ -40,10 +40,7 @@ export function CheckRow({
         <span className="w-16 text-[12px] text-text-secondary">{mark.word}</span>
       </div>
       {showLog && (
-        <pre
-          aria-live={state === "running" ? "polite" : undefined}
-          className="mx-4 mb-3 max-h-60 overflow-auto rounded-md border border-line bg-surface-sunk px-3 py-2 font-mono text-[11px] whitespace-pre-wrap text-text-secondary"
-        >
+        <pre className="mx-4 mb-3 max-h-60 overflow-auto rounded-md border border-line bg-surface-sunk px-3 py-2 font-mono text-[11px] whitespace-pre-wrap text-text-secondary">
           {log?.trimEnd()}
         </pre>
       )}

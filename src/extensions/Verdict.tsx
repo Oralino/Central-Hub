@@ -2,7 +2,7 @@
 // extensions are on, with the ones that are off as links to their rows. Rendered by ExtensionsView.
 import type { Extension, Inventory } from "./api";
 import { byName, TOOL_LABEL } from "./list";
-import { Button, Icon } from "../ui";
+import { Answer, Button } from "../ui";
 
 /** Names listed before the rest is behind "and 4 more". */
 const NAMES = 3;
@@ -35,47 +35,42 @@ export default function Verdict({
     </Button>
   );
 
+  const hasDetails = skipped > 0 || off.length > 0 || missing.length > 0;
   return (
-    <div className="flex items-start gap-3">
-      <Icon
-        name={skipped ? "alert" : "check"}
-        size={20}
-        className={`mt-1 shrink-0 ${skipped ? "text-warning" : "text-success"}`}
-      />
-      <div className="min-w-0 flex-1">
-        <p className="text-[20px] leading-snug tracking-tight text-text" aria-live="polite">
-          {title}
-        </p>
-        <div className="text-[12px] text-text-secondary">
+    <Answer icon={skipped ? "alert" : "check"} tone={skipped ? "warn" : "ok"} title={title}>
+      {hasDetails && (
+        <div className="w-full min-w-0">
           {inv.warnings.map((w, i) => (
             <p key={i} className="wrap-anywhere">
               {w}
             </p>
           ))}
           {skipped > 0 && <p>What it sets up is missing below. {count}.</p>}
-          <div className="flex flex-wrap items-center gap-x-1.5">
-            {off.length > 0 && (
-              <>
-                <span>Turned off:</span>
-                {off.slice(0, NAMES).map((e) => (
-                  <span key={e.id}>{link(e.name, () => onReveal(e))}</span>
-                ))}
-                {off.length > NAMES && link(`and ${off.length - NAMES} more`, onOffOnly)}
-                {inside > 0 && (
-                  <span className="text-text-muted">
-                    with {inside} {inside === 1 ? "item" : "items"} inside
-                  </span>
-                )}
-              </>
-            )}
-            {missing.length > 0 && (
-              <span className="text-text-muted">
-                {missing.join(" and ")} {missing.length > 1 ? "are" : "is"} not installed.
-              </span>
-            )}
-          </div>
+          {(off.length > 0 || missing.length > 0) && (
+            <div className="flex flex-wrap items-center gap-x-1.5">
+              {off.length > 0 && (
+                <>
+                  <span>Turned off:</span>
+                  {off.slice(0, NAMES).map((e) => (
+                    <span key={e.id}>{link(e.name, () => onReveal(e))}</span>
+                  ))}
+                  {off.length > NAMES && link(`and ${off.length - NAMES} more`, onOffOnly)}
+                  {inside > 0 && (
+                    <span className="text-text-muted">
+                      with {inside} {inside === 1 ? "item" : "items"} inside
+                    </span>
+                  )}
+                </>
+              )}
+              {missing.length > 0 && (
+                <span className="text-text-muted">
+                  {missing.join(" and ")} {missing.length > 1 ? "are" : "is"} not installed.
+                </span>
+              )}
+            </div>
+          )}
         </div>
-      </div>
-    </div>
+      )}
+    </Answer>
   );
 }

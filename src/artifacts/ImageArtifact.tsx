@@ -382,16 +382,16 @@ export default function ImageArtifact({ artifact }: BodyProps) {
                   SVG (.svg)
                 </MenuItem>
               )}
-              <MenuItem onSelect={() => void exportPng()}>PNG (.png){isSvg ? " · 512 px" : ""}</MenuItem>
-              <MenuItem onSelect={() => void exportIco()}>Icon (.ico) · 16 to 256 px</MenuItem>
+              <MenuItem onSelect={() => void exportPng()}>PNG (.png){isSvg ? ", 512 px" : ""}</MenuItem>
+              <MenuItem onSelect={() => void exportIco()}>Icon (.ico), 16 to 256 px</MenuItem>
             </Menu>
           </>
         }
       >
         <span className="max-w-48 shrink-0 truncate text-text">{baseName(spec.path)}</span>
         <span className="truncate font-mono">
-          {dims ? `${dims.w} × ${dims.h} · ` : ""}
-          {formatBytes(bytes)} · {ext.toUpperCase()}
+          {dims ? `${dims.w} × ${dims.h}, ` : ""}
+          {formatBytes(bytes)}, {ext.toUpperCase()}
         </span>
       </SubHeader>
       <div className="flex min-h-0 flex-1">

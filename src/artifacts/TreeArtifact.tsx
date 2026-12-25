@@ -220,7 +220,7 @@ export default function TreeArtifact({ artifact }: BodyProps) {
         )}
         {listing && (
           <span className="shrink-0 font-mono text-[11px]">
-            {listing.files.length} files{changed ? ` · ${changed} changed` : ""}
+            {listing.files.length} files{changed ? `, ${changed} changed` : ""}
           </span>
         )}
       </SubHeader>

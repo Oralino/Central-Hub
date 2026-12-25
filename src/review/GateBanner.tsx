@@ -1,21 +1,21 @@
-// The banner on a job that says what the review and QA gate wants (the "Waiting for you" design):
+// The top of a job while the review and QA gate wants something (T-161: it takes the place of JobAnswer):
 // a prompt per step with Run and Skip, the failed QA and changes-requested prompts with Send back and
 // Override, the round-limit prompt with Take over, and the running states. Every step is started by
 // the owner. A job loaded after the hub closed shows the prompt but offers only Open Review tab and
 // Cancel job, because its agents are gone and the core would refuse Run and Skip.
 import { useState, type ReactNode } from "react";
-import { Badge, Button, Dialog, GatePrompt, Icon, Meter, useToast } from "../ui";
+import { Button, Dialog, GatePrompt, Meter, useToast, type AnswerTone, type IconName } from "../ui";
 import { useNow } from "../lib/useNow";
 import { formatAge, toTimestampMs } from "../lib/time";
 import type { Job } from "../jobs/api";
 import { isRestartedBlock } from "../jobs/display";
-import type { GateStep, ReviewState } from "./api";
+import type { DiffComment, GateStep, ReviewState } from "./api";
 import { reviewApi } from "./client";
+import { diffCommentsText } from "./messages";
 import { CheckRow } from "./CheckRow";
 import {
   agentName,
   clockTime,
-  commentPlace,
   durationText,
   gateMode,
   gateSteps,
@@ -28,10 +28,10 @@ import {
   reviewOf,
   stepSkip,
   timeoutText,
+  waitingBranch,
 } from "./display";
 import { SkipStepDialog, runLabel, skipLabel, useGateStep } from "./GateActions";
-import { OverrideVerdictDialog, errorText, useSentResult, useTakeOver } from "./ReviewPanels";
-import { RoundsList } from "./VerdictCard";
+import { InstructionsDialog, OverrideVerdictDialog, errorText, useSentResult, useTakeOver } from "./ReviewPanels";
 
 export function GateBanner({
   job,
@@ -39,22 +39,26 @@ export function GateBanner({
   onOpenReviewTab,
   onCancelJob,
   cancelling = false,
+  inReview = false,
 }: {
   job: Job;
   /** The review state a command returned; the core's job events carry the rest. */
   onState: (review: ReviewState) => void;
-  onOpenReviewTab: () => void;
+  onOpenReviewTab?: () => void;
   onCancelJob?: () => void;
   cancelling?: boolean;
+  /** At the top of the Review view, which shows the steps, the rounds and the checks itself. */
+  inReview?: boolean;
 }) {
   const mode = gateMode(job);
   const toast = useToast();
   const now = useNow(30_000, mode !== null && isWaitingMode(mode));
-  const { handle, notice } = useSentResult();
+  const { handle, notice } = useSentResult(job.repoPath);
   const gate = useGateStep(job.id, onState);
   const takeOver = useTakeOver(job);
   const [skipping, setSkipping] = useState<GateStep | null>(null);
   const [override, setOverride] = useState(false);
+  const [instruct, setInstruct] = useState(false);
   const [preview, setPreview] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [stopping, setStopping] = useState(false);
@@ -77,7 +81,7 @@ export function GateBanner({
     </>
   );
 
-  const openTab = (
+  const openTab = !inReview && (
     <Button size="sm" variant="ghost" icon="external" onClick={onOpenReviewTab}>
       Open Review tab
     </Button>
@@ -89,14 +93,21 @@ export function GateBanner({
   );
   const overrideButton = (
     <Button size="sm" icon="shield" disabled={busy} onClick={() => setOverride(true)}>
-      Override verdict
+      Accept anyway
     </Button>
   );
 
-  // What "Send back to worker" sends, shown in full before it goes.
+  // What "Send back to the agent" sends, shown in full before it goes.
+  const undealt: DiffComment[] = must.map((c) => ({
+    path: c.path,
+    line: c.line,
+    side: c.side,
+    code: "",
+    text: c.text,
+  }));
   const askSendBack = () => {
-    if (mode === "qaFailed" && failing) setPreview(qaFailureText(task?.branch ?? null, failing));
-    else if (mode === "reviewChanges") setPreview(must.map((c) => `- ${commentPlace(c)}: ${c.text}`).join("\n"));
+    if (mode === "qaFailed" && failing) setPreview(qaFailureText(waitingBranch(job), failing));
+    else if (mode === "reviewChanges") setPreview(diffCommentsText(job.jobBranch, waitingBranch(job), undealt));
   };
   const sendBack = async () => {
     setSending(true);
@@ -104,10 +115,7 @@ export function GateBanner({
       const sent =
         mode === "qaFailed"
           ? await reviewApi.sendQaFailureToWorker(job.id)
-          : await reviewApi.sendDiffComments(
-              job.id,
-              must.map((c) => ({ path: c.path, line: c.line, side: c.side, code: "", text: c.text })),
-            );
+          : await reviewApi.sendDiffComments(job.id, undealt);
       handle(sent, "Sent to the writer as a new task.");
     } catch (e) {
       toast.show({ tone: "danger", message: errorText(e) });
@@ -118,7 +126,7 @@ export function GateBanner({
   };
   const sendBackButton = (primary: boolean) => (
     <Button size="sm" variant={primary ? "primary" : "secondary"} icon="undo" disabled={busy} onClick={askSendBack}>
-      Send back to worker
+      Send back to the agent
     </Button>
   );
   const stopReview = async () => {
@@ -132,13 +140,12 @@ export function GateBanner({
     }
   };
 
-  let icon: ReactNode = null;
-  let title: ReactNode;
-  let tag: ReactNode = null;
+  let icon: IconName = "pause";
+  let tone: AnswerTone = "warn";
+  let title: string;
   let text: ReactNode = null;
   let detail: ReactNode = null;
   let actions: ReactNode = null;
-  let hint: ReactNode = null;
 
   const required = r.config.review && r.config.qa ? "review and QA" : r.config.review ? "review" : "QA";
   const meter = (value: number, danger: boolean) => (
@@ -156,13 +163,19 @@ export function GateBanner({
 
   switch (mode) {
     case "reviewPending":
-      title = taskName;
-      tag = (
-        <Badge tone="warning" dot="blocked">
-          Ready for review
-        </Badge>
+      if (r.reviewBlocker) icon = "alert";
+      title = r.reviewBlocker
+        ? "The review can't start"
+        : rounds > 0
+          ? "The work changed, ready for another review"
+          : "Ready for your review step";
+      text = (
+        <span>
+          {taskName}.{" "}
+          {r.reviewBlocker ??
+            `Your team requires ${required} before this job can finish. Nothing starts until you click.`}
+        </span>
       );
-      text = `${rounds > 0 ? "The work changed since the last review. " : ""}Your team requires ${required} before this job can finish. Nothing starts until you click.`;
       actions = (
         <>
           <Button
@@ -179,21 +192,16 @@ export function GateBanner({
           {openTab}
         </>
       );
-      hint = r.reviewBlocker ?? (
-        <>
-          Up to {r.config.maxRounds} rounds, {timeoutText(r)} each. Skipping is recorded on the task as owner-skipped.
-        </>
-      );
       break;
     case "reviewChanges":
-      icon = <Icon name="alert" size={16} className="text-warning" />;
-      title = <>Review asked for changes on {taskName}</>;
-      tag = (
-        <Badge tone="warning" icon="alert">
-          Changes requested
-        </Badge>
+      icon = "alert";
+      title = "The review asked for changes";
+      text = (
+        <span>
+          {taskName}. {agentName(latestRound(r)?.provider ?? "")}, round {rounds} of {r.config.maxRounds}: {must.length}{" "}
+          must-fix {must.length === 1 ? "comment" : "comments"} still open.
+        </span>
       );
-      text = `${agentName(latestRound(r)?.provider ?? "")}, round ${rounds} of ${r.config.maxRounds}: ${must.length} must-fix comment${must.length === 1 ? "" : "s"} still open.`;
       detail = meter(rounds, false);
       actions = (
         <>
@@ -202,64 +210,46 @@ export function GateBanner({
           {openTab}
         </>
       );
-      hint = `Send back delivers the ${must.length} open must-fix comment${must.length === 1 ? "" : "s"} to the writer, who starts the next round of work.`;
       break;
     case "cap":
-      icon = <Icon name="alert" size={16} className="text-danger" />;
-      title = (
-        <>
-          Review used all {r.config.maxRounds} rounds on {taskName}
-        </>
+      icon = "alert";
+      tone = "danger";
+      title = `The review used all ${r.config.maxRounds} rounds`;
+      text = (
+        <span>{taskName}. The reviewer still asks for changes and no agent is working on it, so it is your call.</span>
       );
-      tag = (
-        <Badge tone="danger" icon="alert">
-          Round limit reached
-        </Badge>
-      );
-      text = `The reviewer still asks for changes after ${r.config.maxRounds} rounds. Take over the task yourself, or override the verdict with a reason.`;
-      detail = (
-        <>
-          {meter(rounds, true)}
-          <RoundsList review={r} />
-        </>
-      );
+      detail = <>{meter(rounds, true)}</>;
       actions = (
         <>
           <Button size="sm" variant="primary" icon="terminal" disabled={busy} onClick={takeOver}>
             Take over task
           </Button>
+          <Button size="sm" icon="send" disabled={busy} onClick={() => setInstruct(true)}>
+            Send instructions
+          </Button>
           {overrideButton}
           {openTab}
         </>
       );
-      hint = "Take over opens a terminal in the writer's worktree. Override asks for a reason and records it.";
       break;
     case "qaPending": {
       const approved = rounds > 0 && !r.override && r.config.review && !reviewSkip;
-      icon = approved ? <Icon name="check" size={16} className="text-success" /> : null;
-      title = approved ? (
-        "Review approved, ready for QA"
-      ) : reviewSkip ? (
-        "Review skipped by you, ready for QA"
-      ) : (
-        <>Ready for QA: {taskName}</>
-      );
-      tag = (
-        <Badge tone="warning" dot="blocked">
-          Ready for QA
-        </Badge>
-      );
+      title = approved
+        ? "Review approved, ready for QA"
+        : reviewSkip
+          ? "Review skipped by you, ready for QA"
+          : "Ready for QA";
       text = approved ? (
-        <>
-          {agentName(latestRound(r)?.provider ?? "")} approved round {rounds}. Your team also requires QA, which runs
-          the repository's checks on the job branch.
-        </>
+        <span>
+          {taskName}. {agentName(latestRound(r)?.provider ?? "")} approved round {rounds}. QA runs the repository's own
+          checks on the job branch and changes nothing.
+        </span>
       ) : reviewSkip ? (
-        <>
-          {taskName}: you skipped review at {clockTime(reviewSkip.at)}. QA is still required by your team.
-        </>
+        <span>
+          {taskName}. You skipped the review at {clockTime(reviewSkip.at)}. Your team still requires QA.
+        </span>
       ) : (
-        "Your team requires QA before this job can finish. Nothing starts until you click."
+        <span>{taskName}. Your team requires QA before this job can finish. Nothing starts until you click.</span>
       );
       actions = (
         <>
@@ -277,19 +267,18 @@ export function GateBanner({
           {openTab}
         </>
       );
-      hint = "QA runs repository commands, not an agent. Skipping is recorded on the task as owner-skipped.";
       break;
     }
     case "qaFailed":
-      icon = <Icon name="alert" size={16} className="text-danger" />;
-      title = <>QA failed on {taskName}</>;
-      tag = (
-        <Badge tone="danger" icon="alert">
-          QA failed
-        </Badge>
+      icon = "alert";
+      tone = "danger";
+      title = failing ? `QA failed: ${failing.name}` : "QA failed";
+      text = (
+        <span>
+          {taskName}. The checks after it didn't run.{" "}
+          {reviewSkip && "You skipped the review, so it can't be sent back to the writer."}
+        </span>
       );
-      text =
-        "QA stopped at the first failing check. Send it back to the writer, or override and accept the work as it is.";
       detail = failing && (
         <ul className="overflow-hidden rounded-md border border-line bg-surface-sunk">
           <CheckRow
@@ -298,7 +287,7 @@ export function GateBanner({
             state="fail"
             duration={[failing.exitCode === null ? "" : `exit ${failing.exitCode}`, durationText(failing.durationMs)]
               .filter(Boolean)
-              .join(" · ")}
+              .join(", ")}
             log={failing.logTail}
           />
         </ul>
@@ -322,18 +311,16 @@ export function GateBanner({
           {openTab}
         </>
       );
-      hint = reviewSkip
-        ? "Send back is not offered because you skipped the review of this task. Override asks for a reason and records it."
-        : "Send back delivers the failing command, exit code and log excerpt to the writer. Override asks for a reason and records it.";
       break;
     case "reviewing":
-      title = <>A reviewer is checking {taskName}</>;
-      tag = (
-        <Badge tone="accent" dot="running">
-          Round {rounds + 1} of {r.config.maxRounds}
-        </Badge>
+      icon = "jobs";
+      tone = "running";
+      title = "A reviewer is reading the changes";
+      text = (
+        <span>
+          {taskName}. A review round times out after {timeoutText(r)}.
+        </span>
       );
-      text = `The reviewer reads the task diff on ${job.jobBranch}. A review round times out after ${timeoutText(r)}.`;
       detail = meter(rounds + 1, false);
       actions = (
         <>
@@ -346,13 +333,10 @@ export function GateBanner({
       break;
     case "qaRunning": {
       const done = run?.checks.filter((c) => c.state === "pass" || c.state === "fail").length ?? 0;
-      title = <>QA is running on {taskName}</>;
-      tag = (
-        <Badge tone="accent" dot="running">
-          {done} of {run?.checks.length ?? 0} checks
-        </Badge>
-      );
-      text = "Checks run one after another and stop at the first failure.";
+      icon = "jobs";
+      tone = "running";
+      title = `QA is running, ${done} of ${run?.checks.length ?? 0} checks done`;
+      text = <span>{taskName}. Checks run one after another and stop at the first failure.</span>;
       detail = run && (
         <ul className="divide-y divide-line overflow-hidden rounded-md border border-line bg-surface-sunk">
           {run.checks.map((c) => (
@@ -384,7 +368,6 @@ export function GateBanner({
         {openTab}
       </>
     );
-    hint = null;
   }
 
   const age = block ? formatAge(toTimestampMs(block.since), now) : "now";
@@ -392,30 +375,23 @@ export function GateBanner({
   return (
     <>
       <GatePrompt
-        tone={waiting ? "waiting" : "running"}
+        tone={tone}
         label={waiting ? "Waiting for you" : "Review and QA"}
         icon={icon}
         title={title}
-        tag={tag}
-        aside={
-          waiting && block ? (
-            <span className="inline-flex items-center gap-1.5 font-mono text-[12px] text-warning">
-              <Icon name="clock" size={12} />
-              Waiting {age === "now" ? "just now" : age}
-            </span>
-          ) : undefined
-        }
         detail={
           <>
-            {detail}
+            {!inReview && detail}
             {notice}
           </>
         }
-        steps={gateSteps(job, mode)}
+        steps={inReview ? undefined : gateSteps(job, mode)}
         actions={actions}
-        hint={hint}
       >
         {text}
+        {waiting && block && (
+          <span className="text-text-muted">{age === "now" ? "It has just asked." : `Waiting for ${age}.`}</span>
+        )}
       </GatePrompt>
       {skipping && taskIdNow && (
         <SkipStepDialog
@@ -429,6 +405,12 @@ export function GateBanner({
           onCancel={() => setSkipping(null)}
         />
       )}
+      <InstructionsDialog
+        job={job}
+        open={instruct}
+        onClose={() => setInstruct(false)}
+        onSent={(sent) => handle(sent, "Instructions sent to the writer as a new task.")}
+      />
       <OverrideVerdictDialog job={job} open={override} onClose={() => setOverride(false)} onState={onState} />
       <Dialog
         open={preview !== null}

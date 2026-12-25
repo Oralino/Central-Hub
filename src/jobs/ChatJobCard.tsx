@@ -28,7 +28,7 @@ export default function ChatJobCard({ job, onOpenJob, onCancel, cancelling = fal
 
   switch (job.status) {
     case "running":
-      statusText = `Running on ${job.jobBranch} · ${activeWorkers} active ${activeWorkers === 1 ? "worker" : "workers"}`;
+      statusText = `Running on ${job.jobBranch}, ${activeWorkers} active ${activeWorkers === 1 ? "worker" : "workers"}`;
       break;
     case "blocked":
       iconClass = "text-warning";

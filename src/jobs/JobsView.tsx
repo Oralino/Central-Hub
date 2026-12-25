@@ -1,28 +1,35 @@
-// Jobs screen (T-013 / T-014, redesigned in T-021 after mockups/03-jobs.png): the job list on
-// the left; on the right the chosen job's metrics, timeline, task board, agents and live log.
-// Live state comes from useJobFeed; this file owns selection, filters and the job actions.
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
-import { Badge, Button, Callout, EmptyState, Icon, Segmented } from "../ui";
+// The Jobs tab (T-161): the list of jobs, or one job over the full width with a way back. A job has three
+// views: Tasks (the answer, the board and the opened task), Activity (when each agent worked and what it
+// wrote) and Review. Live state comes from useJobFeed; this file owns what is open and the job's actions.
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Announcer, Answer, Button, Callout, ConfirmDialog, EmptyState, Segmented } from "../ui";
 import { ReviewTab } from "../review/ReviewTab";
 import { GateBanner } from "../review/GateBanner";
 import type { ReviewState } from "../review/api";
-import { gateMode } from "../review/display";
+import { gateMode, readyToFinish } from "../review/display";
+import { FinishAnswer } from "../review/ReviewAnswer";
 import { useNow } from "../lib/useNow";
 import { api } from "./client";
-import type { AgentState, Job, Task } from "./api";
-import { AgentPanel } from "./AgentPanel";
-import { bucketTasks, gateBlock, isJobActive, jobStatusBadge, upsertJob, waitingJobCount } from "./display";
+import type { Job, Task } from "./api";
+import {
+  OWNER_CANCEL_TEXT,
+  blockedSummary,
+  gateBlock,
+  heldShellKey,
+  isJobActive,
+  upsertJob,
+  waitingJobCount,
+} from "./display";
+import { currentTasks } from "./currentTasks";
+import { JobActivity } from "./JobActivity";
+import { JobAnswer, JobFacts, type JobLimitConfig } from "./JobAnswer";
 import { JobList } from "./JobList";
-import { JobMetrics, type JobLimitConfig } from "./JobMetrics";
-import { JobTimeline } from "./JobTimeline";
-import { LiveLog } from "./LiveLog";
+import { mockInitialJob } from "./mockGate";
 import StartJobDialog, { type RosterPresetOption } from "./StartJobDialog";
 import { TaskBoard } from "./TaskBoard";
+import { TaskPanel } from "./TaskPanel";
 import { publishJobLogs, publishJobs } from "./logStore";
 import { useJobFeed } from "./useJobFeed";
-
-// Loaded on first use, so xterm stays out of the main bundle (T-094).
-const TerminalsDock = lazy(() => import("./TerminalsDock").then((m) => ({ default: m.TerminalsDock })));
 
 export type { JobLimitConfig };
 
@@ -31,7 +38,7 @@ export interface JobFocusRequest {
   seq: number;
   job?: Job;
   focus?: boolean;
-  /** Also filter the log to this task's agent (a "Needs you" row or a toast for a task, T-090). */
+  /** Also open this task (a "Needs you" row or a toast for a task, T-090). */
   taskId?: string;
 }
 
@@ -52,7 +59,23 @@ export interface JobsViewProps {
   visible?: boolean;
 }
 
-export default function JobsView({
+type JobTab = "tasks" | "activity" | "review";
+
+const NO_LOGS: never[] = [];
+
+/** The task shown when a job is opened: the one that waits for the owner, if any. */
+const taskInNeed = (job: Job | undefined) => job?.tasks.find((t) => t.status === "blocked")?.id ?? null;
+
+/** The tab inside one Announcer, so a status is said whichever part of the tab shows it. */
+export default function JobsView(props: JobsViewProps) {
+  return (
+    <Announcer>
+      <Jobs {...props} />
+    </Announcer>
+  );
+}
+
+function Jobs({
   jobRequest = null,
   projectFolders = [],
   rosters,
@@ -65,25 +88,38 @@ export default function JobsView({
   visible = true,
 }: JobsViewProps) {
   const { jobs, setJobs, loading, loadError, liveError, logsByJob } = useJobFeed();
-  const [selectedJobId, setSelectedJobId] = useState<string | null>(jobRequest?.id ?? null);
-  const [filterAgentId, setFilterAgentId] = useState<string | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
+  /** The open job; null shows the list. */
+  const [jobId, setJobId] = useState<string | null>(jobRequest?.id ?? mockInitialJob());
+  const [taskId, setTaskId] = useState<string | null>(null);
+  const [tab, setTab] = useState<JobTab>("tasks");
+  /** Why cancelling a job failed; shown on that job only. */
+  const [cancelError, setCancelError] = useState<{ jobId: string; message: string } | null>(null);
   const [startDialog, setStartDialog] = useState<{ goal: string; folder: string | null } | null>(null);
-  const [jobTab, setJobTab] = useState<"overview" | "review">("overview");
-  const [cancellingJob, setCancellingJob] = useState(false);
+  const [confirmCancel, setConfirmCancel] = useState(false);
+  /** The job being cancelled. */
+  const [cancellingId, setCancellingId] = useState<string | null>(null);
   const [stoppingAgents, setStoppingAgents] = useState<Set<string>>(() => new Set());
+  const root = useRef<HTMLElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
   const jobsRef = useRef(jobs);
   jobsRef.current = jobs;
+
+  function openJob(id: string, task: string | null) {
+    setJobId(id);
+    setTaskId(task);
+    setTab("tasks");
+    setCancelError(null);
+    setConfirmCancel(false);
+  }
 
   useEffect(() => {
     if (!jobRequest) return;
     const started = jobRequest.job;
     if (started) setJobs((prev) => upsertJob(prev, started));
-    if (jobRequest.focus !== false) selectJob(jobRequest.id);
-    const assignee = jobsRef.current
-      .find((j) => j.id === jobRequest.id)
-      ?.tasks.find((t) => t.id === jobRequest.taskId)?.assigneeId;
-    if (assignee) setFilterAgentId(assignee);
+    if (jobRequest.focus === false) return;
+    const known = started ?? jobsRef.current.find((j) => j.id === jobRequest.id);
+    openJob(jobRequest.id, jobRequest.taskId ?? taskInNeed(known));
   }, [jobRequest, setJobs]);
 
   // The artifacts panel's agent log tabs read the logs and jobs from here (T-084).
@@ -97,13 +133,25 @@ export default function JobsView({
     onWaitingCountChange?.(waitingJobCount(jobs));
   }, [jobs, onRunningCountChange, onWaitingCountChange, onJobsChange]);
 
-  const activeJob = jobs.find((j) => j.id === selectedJobId) ?? jobs[0] ?? null;
-  const now = useNow(1000, visible && activeJob !== null && isJobActive(activeJob));
-
-  // Drop the agent filter when the shown job has no such agent.
+  // A task that stops being held (handed back, or it ended) closes its shell, whether or not it is on screen.
+  // The terminal module is loaded only then, so xterm stays out of the main bundle.
+  const heldShells = useRef(new Set<string>());
   useEffect(() => {
-    if (filterAgentId && !activeJob?.agents.some((a) => a.id === filterAgentId)) setFilterAgentId(null);
-  }, [activeJob, filterAgentId]);
+    const held = new Set(jobs.flatMap((j) => j.tasks.filter((t) => t.held).map((t) => heldShellKey(j.id, t.id))));
+    const ended = [...heldShells.current].filter((key) => !held.has(key));
+    heldShells.current = held;
+    if (ended.length > 0) void import("../terminal/sessions").then((m) => ended.forEach(m.closeTerminal));
+  }, [jobs]);
+
+  const job = jobs.find((j) => j.id === jobId) ?? null;
+  // Opening a job replaces the row that had the focus: the heading takes it, so a screen reader says where it is
+  // and Tab goes on from there. Not while another control has it, such as a dialog.
+  const openedId = job?.id ?? null;
+  useEffect(() => {
+    if (openedId && visible && document.activeElement === document.body) heading.current?.focus();
+  }, [openedId, visible]);
+  const task = job?.tasks.find((t) => t.id === taskId) ?? null;
+  const now = useNow(1000, visible && (job ? isJobActive(job) : jobs.some(isJobActive)));
 
   const knownFolders = useMemo(() => {
     const set = new Set<string>(projectFolders);
@@ -111,59 +159,85 @@ export default function JobsView({
     return Array.from(set);
   }, [projectFolders, jobs]);
 
-  function selectJob(jobId: string) {
-    setSelectedJobId(jobId);
-    setFilterAgentId(null);
-    setActionError(null);
+  // An opened task is brought into view, since it sits below the board.
+  function openTask(id: string) {
+    setTab("tasks");
+    setTaskId(id);
+    requestAnimationFrame(() =>
+      panel.current?.scrollIntoView({
+        block: "nearest",
+        behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+      }),
+    );
   }
+  function closeTask() {
+    const id = taskId;
+    setTaskId(null);
+    if (id) focusOn(`[data-task-id="${CSS.escape(id)}"]`);
+  }
+  function backToList() {
+    const id = jobId;
+    setJobId(null);
+    setTaskId(null);
+    setCancelError(null);
+    if (id) focusOn(`[data-row-id="${CSS.escape(id)}"]`);
+  }
+  const focusOn = (selector: string) =>
+    requestAnimationFrame(() => root.current?.querySelector<HTMLElement>(selector)?.focus());
 
   function openStartDialog(goal = "", folder: string | null = null) {
-    setStartDialog({ goal, folder: folder ?? activeJob?.repoPath ?? projectFolders[0] ?? null });
+    setStartDialog({ goal, folder: folder ?? job?.repoPath ?? projectFolders[0] ?? null });
   }
 
-  async function runJobAction(action: () => Promise<Job>) {
-    setActionError(null);
+  async function cancelJob(id: string) {
+    if (cancellingId) return;
+    setCancellingId(id);
+    setCancelError(null);
     try {
-      const updated = await action();
+      const updated = await api.cancelJob(id);
       setJobs((prev) => upsertJob(prev, updated));
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : String(err));
+      setCancelError({ jobId: id, message: err instanceof Error ? err.message : String(err) });
+    } finally {
+      setCancellingId(null);
+      setConfirmCancel(false);
     }
   }
 
-  async function cancelJob(job: Job) {
-    if (cancellingJob) return;
-    setCancellingJob(true);
-    await runJobAction(() => api.cancelJob(job.id));
-    setCancellingJob(false);
+  // Agent ids repeat between jobs of the same team, so a stop is remembered per job. Rejects when the core
+  // refuses: TaskPanel says why beside its button.
+  async function stopAgent(id: string, agentId: string) {
+    const key = `${id}:${agentId}`;
+    if (stoppingAgents.has(key)) return;
+    setStoppingAgents((prev) => new Set(prev).add(key));
+    try {
+      const updated = await api.cancelAgent(id, agentId);
+      setJobs((prev) => upsertJob(prev, updated));
+    } finally {
+      setStoppingAgents((prev) => {
+        const next = new Set(prev);
+        next.delete(key);
+        return next;
+      });
+    }
   }
 
-  async function stopAgent(jobId: string, agentId: string) {
-    if (stoppingAgents.has(agentId)) return;
-    setStoppingAgents((prev) => new Set(prev).add(agentId));
-    await runJobAction(() => api.cancelAgent(jobId, agentId));
-    setStoppingAgents((prev) => {
-      const next = new Set(prev);
-      next.delete(agentId);
-      return next;
-    });
-  }
-
-  // A task returned by take over or hand back (T-094); the task_updated event says the same.
-  const replaceTask = (jobId: string, task: Task) =>
+  // A task returned by take over, hand back or a block action; the task_updated event says the same.
+  // A retry returns the fresh task that takes the old one's place, so that one is shown.
+  function taskChanged(id: string, changed: Task) {
     setJobs((prev) =>
-      prev.map((j) => (j.id === jobId ? { ...j, tasks: j.tasks.map((t) => (t.id === task.id ? task : t)) } : j)),
+      prev.map((j) => (j.id === id ? { ...j, tasks: j.tasks.map((t) => (t.id === changed.id ? changed : t)) } : j)),
     );
-
-  const toggleAgentFilter = (agentId: string) => setFilterAgentId((prev) => (prev === agentId ? null : agentId));
+    setTaskId((open) => (open === null ? null : changed.id));
+  }
 
   const startJobDialog = (
     <StartJobDialog
       open={startDialog !== null}
       onClose={() => setStartDialog(null)}
-      onStarted={(job) => {
-        setJobs((prev) => upsertJob(prev, job));
-        selectJob(job.id);
+      onStarted={(started) => {
+        setJobs((prev) => upsertJob(prev, started));
+        openJob(started.id, null);
       }}
       projectFolders={knownFolders}
       defaultFolder={startDialog?.folder ?? null}
@@ -172,216 +246,254 @@ export default function JobsView({
     />
   );
 
-  if (!activeJob) {
+  if (!job) {
     return (
-      <main data-area="chat" className="flex min-h-0 flex-col bg-bg">
-        <header className="flex h-14 shrink-0 items-center justify-between border-b border-line px-6">
+      <main ref={root} data-area="chat" className="flex min-h-0 flex-col bg-bg">
+        <header className="flex min-h-14 shrink-0 items-center justify-between gap-3 border-b border-line px-6 py-2">
           <h1 className="text-title text-text">Jobs</h1>
-        </header>
-        <div className="flex flex-1 flex-col items-center justify-center">
-          {loading ? (
-            <p className="text-[13px] text-text-muted">Loading jobs…</p>
-          ) : (
-            <EmptyState
-              icon="jobs"
-              title="No build jobs yet"
-              action={
-                <Button icon="play" onClick={() => openStartDialog()}>
-                  Start job
-                </Button>
-              }
-            >
-              Start a job to run an orchestrator and workers on an isolated git branch without touching your checked-out
-              branch.
-              {loadError && (
-                <span role="alert" className="mt-2 block text-[12px] text-danger">
-                  {loadError}
-                </span>
-              )}
-            </EmptyState>
+          {jobs.length > 0 && (
+            <Button size="sm" icon="plus" onClick={() => openStartDialog()}>
+              New job
+            </Button>
           )}
-        </div>
+        </header>
+        {jobs.length > 0 ? (
+          <div className="min-h-0 flex-1 overflow-y-auto px-6 pt-5 pb-7">
+            <div className="@container mx-auto flex max-w-400 flex-col gap-5">
+              {liveError && <Callout tone="danger">{liveError}</Callout>}
+              <JobsAnswer jobs={jobs} onOpen={(j) => openJob(j.id, taskInNeed(j))} />
+              <JobList jobs={jobs} now={now} onOpen={(id) => openJob(id, taskInNeed(jobs.find((j) => j.id === id)))} />
+            </div>
+          </div>
+        ) : (
+          <div className="flex flex-1 flex-col items-center justify-center">
+            {loading ? (
+              <p className="text-[13px] text-text-muted">Loading your jobs</p>
+            ) : (
+              <EmptyState
+                icon="jobs"
+                title="No build jobs yet"
+                action={
+                  <Button icon="plus" onClick={() => openStartDialog()}>
+                    New job
+                  </Button>
+                }
+              >
+                Give a team a goal. A lead splits it into tasks, and agents work on them on a separate branch, so your
+                own branch stays as it is.
+                {loadError && (
+                  <span role="alert" className="mt-2 block text-[12px] text-danger">
+                    {loadError}
+                  </span>
+                )}
+              </EmptyState>
+            )}
+          </div>
+        )}
         {startJobDialog}
       </main>
     );
   }
 
-  const buckets = bucketTasks(activeJob.tasks);
-  const agentsById = new Map<string, AgentState>(activeJob.agents.map((a) => [a.id, a]));
-  const tasksById = new Map<string, Task>(activeJob.tasks.map((t) => [t.id, t]));
-  const filterAgent = filterAgentId ? (agentsById.get(filterAgentId) ?? null) : null;
-  const logs = logsByJob[activeJob.id] ?? [];
-  const errorText = actionError || liveError || activeJob.error;
-  // A review or QA prompt has its own banner; any other block keeps the plain "Blocked" notice.
-  const gateWaiting = gateBlock(activeJob) !== null && gateMode(activeJob) !== null;
+  const logs = logsByJob[job.id] ?? NO_LOGS;
+  /** The job without the tries that were replaced, for the answer and the board. */
+  const current = { ...job, tasks: currentTasks(job.tasks) };
+  const live = isJobActive(job);
+  const mode = gateMode(job);
+  const canFinish = readyToFinish(job);
+  const gateWaiting = canFinish || (gateBlock(job) !== null && mode !== null);
+  // A task that waits for the owner comes before a reviewer or QA that is merely running.
+  const showGate = mode !== null && (gateWaiting || taskInNeed(job) === null);
+  // A failed or cancelled job says its error in the answer.
+  const answered = job.status === "failed" || job.status === "cancelled" || job.error === OWNER_CANCEL_TEXT;
+  const cancelling = cancellingId === job.id;
+  const failedCancel = cancelError?.jobId === job.id ? cancelError.message : null;
+  const errorText = liveError || (answered ? null : job.error);
   const setReview = (review: ReviewState) =>
-    setJobs((prev) => prev.map((j) => (j.id === activeJob.id ? { ...j, review } : j)));
+    setJobs((prev) => prev.map((j) => (j.id === job.id ? { ...j, review } : j)));
 
   return (
-    <main data-area="chat" className="grid min-h-0 grid-cols-[264px_minmax(0,1fr)] bg-bg">
-      <JobList jobs={jobs} selectedId={activeJob.id} onSelect={selectJob} onNewJob={() => openStartDialog()} />
-
-      <div className="flex min-h-0 flex-col">
-        <JobHeader
-          job={activeJob}
-          cancelling={cancellingJob}
-          onCancel={() => void cancelJob(activeJob)}
-          onRestart={() => openStartDialog(activeJob.goal, activeJob.repoPath)}
-        />
-
-        <div className="flex shrink-0 items-center px-6 pt-3">
-          <Segmented
-            aria-label="Job view"
-            value={jobTab}
-            onChange={setJobTab}
-            options={[
-              { value: "overview", label: "Overview" },
-              {
-                value: "review",
-                label: "Review",
-                marker: gateWaiting ? { icon: "pause", label: "waiting for you" } : undefined,
-              },
-            ]}
+    <main
+      ref={root}
+      data-area="chat"
+      className="flex min-h-0 min-w-0 flex-col bg-bg"
+      onKeyDown={(ev) => {
+        // Esc closes the open task, but belongs to the shell or a dialog when those have the keyboard.
+        if (ev.key !== "Escape" || ev.defaultPrevented || !task || tab !== "tasks") return;
+        if ((ev.target as HTMLElement).closest('.xterm, [role="dialog"], [role="menu"]')) return;
+        closeTask();
+      }}
+    >
+      <header className="flex min-h-14 shrink-0 flex-wrap items-center gap-x-3.5 gap-y-1.5 border-b border-line px-6 py-2">
+        <div className="flex max-w-full min-w-0 items-center gap-1.5">
+          <Button
+            variant="ghost"
+            size="sm"
+            icon="arrow-left"
+            className="-ml-2"
+            aria-label="All jobs"
+            title="All jobs"
+            onClick={backToList}
           />
+          <h1
+            ref={heading}
+            tabIndex={-1}
+            className="truncate rounded-xs text-title text-text outline-none"
+            title={job.title}
+          >
+            {job.title}
+          </h1>
         </div>
+        <Segmented
+          size="sm"
+          aria-label="Job view"
+          value={tab}
+          onChange={setTab}
+          options={[
+            { value: "tasks", label: "Tasks" },
+            { value: "activity", label: "Activity" },
+            {
+              value: "review",
+              label: "Review",
+              marker: gateWaiting ? { icon: "pause", label: "waiting for you" } : undefined,
+            },
+          ]}
+        />
+        <span className="ml-auto">
+          {live ? (
+            <Button size="sm" icon="stop" busy={cancelling} onClick={() => setConfirmCancel(true)}>
+              Cancel job
+            </Button>
+          ) : (
+            <Button size="sm" icon="refresh" onClick={() => openStartDialog(job.goal, job.repoPath)}>
+              Start again
+            </Button>
+          )}
+        </span>
+      </header>
 
-        {jobTab === "review" && (
-          <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-6 py-5">
-            {errorText && (
-              <Callout tone="danger" className="shrink-0">
-                {errorText}
-              </Callout>
-            )}
+      <div key={`${job.id}:${tab}`} className="min-h-0 flex-1 overflow-y-auto px-6 pt-5 pb-7">
+        <div className="@container mx-auto flex max-w-400 flex-col gap-4">
+          {failedCancel && (
+            <div ref={(el) => el?.scrollIntoView({ block: "nearest" })}>
+              <Callout tone="danger">The job could not be cancelled: {failedCancel}</Callout>
+            </div>
+          )}
+          {errorText && <Callout tone="danger">{errorText}</Callout>}
+          {tab === "review" && (
             <ReviewTab
-              job={activeJob}
+              job={job}
               visible={visible}
               onJobChange={(updated) => setJobs((prev) => upsertJob(prev, updated))}
+              onCancelJob={() => setConfirmCancel(true)}
+              onOpenTask={openTask}
+              cancelling={cancelling}
             />
-          </div>
-        )}
-
-        <div
-          className={`${jobTab === "review" ? "hidden" : "flex"} min-h-0 flex-1 flex-col gap-6 overflow-y-auto px-6 py-5`}
-        >
-          {activeJob.status === "blocked" && !gateWaiting && (
-            <Callout tone="warning" icon="pause" className="shrink-0">
-              <span className="font-medium">Blocked: </span>
-              {activeJob.blocked?.reason || "This job is waiting for you."}
-            </Callout>
           )}
-          <GateBanner
-            job={activeJob}
-            onState={setReview}
-            onOpenReviewTab={() => setJobTab("review")}
-            onCancelJob={() => void cancelJob(activeJob)}
-            cancelling={cancellingJob}
-          />
-          {errorText && (
-            <Callout tone="danger" className="shrink-0">
-              {errorText}
-            </Callout>
+          {tab === "activity" && <JobActivity job={job} logs={logs} nowMs={now} visible={visible} />}
+          {tab === "tasks" && (
+            <>
+              {showGate ? (
+                <GateBanner
+                  job={job}
+                  onState={setReview}
+                  onOpenReviewTab={() => setTab("review")}
+                  onCancelJob={() => setConfirmCancel(true)}
+                  cancelling={cancelling}
+                />
+              ) : canFinish ? (
+                <FinishAnswer job={job} onJobChange={(updated) => setJobs((prev) => upsertJob(prev, updated))} />
+              ) : (
+                <JobAnswer job={current} onOpenTask={openTask} onOpenReview={() => setTab("review")} />
+              )}
+              <JobFacts job={job} nowMs={now} limits={limitConfig} onOpenSettings={onOpenSettings} />
+              <TaskBoard
+                job={current}
+                logs={logs}
+                nowMs={now}
+                openId={task?.id ?? null}
+                onOpen={(id) => (id === taskId ? closeTask() : openTask(id))}
+              />
+              {task && (
+                <div ref={panel} className="scroll-my-5">
+                  <TaskPanel
+                    key={`${job.id}:${task.id}`}
+                    job={job}
+                    task={task}
+                    logs={logs}
+                    visible={visible}
+                    stopping={stoppingAgents.has(`${job.id}:${task.assigneeId}`)}
+                    onStop={(agentId) => stopAgent(job.id, agentId)}
+                    onTaskChange={(changed) => taskChanged(job.id, changed)}
+                    onOpenWorkerSettings={onOpenWorkerSettings}
+                    onClose={closeTask}
+                  />
+                </div>
+              )}
+            </>
           )}
-          {activeJob.summary && activeJob.status === "completed" && (
-            <Callout tone="success" className="shrink-0">
-              {activeJob.summary}
-            </Callout>
-          )}
-
-          <JobMetrics job={activeJob} buckets={buckets} limits={limitConfig} onOpenSettings={onOpenSettings} />
-          <JobTimeline job={activeJob} nowMs={now} />
-          <TaskBoard
-            jobId={activeJob.id}
-            onTaskChange={(task) => replaceTask(activeJob.id, task)}
-            onOpenWorkerSettings={onOpenWorkerSettings}
-            repoPath={activeJob.repoPath}
-            jobBranch={activeJob.jobBranch}
-            skips={activeJob.review?.skips}
-            buckets={buckets}
-            total={activeJob.tasks.length}
-            agentsById={agentsById}
-            filterAgentId={filterAgentId}
-            onToggleAgent={toggleAgentFilter}
-          />
-
-          <section className="grid h-[340px] shrink-0 grid-cols-[300px_minmax(0,1fr)] gap-3">
-            <AgentPanel
-              jobId={activeJob.id}
-              agents={activeJob.agents}
-              tasksById={tasksById}
-              filterAgentId={filterAgentId}
-              stoppingIds={stoppingAgents}
-              onToggleAgent={toggleAgentFilter}
-              onClearFilter={() => setFilterAgentId(null)}
-              onStop={(agentId) => void stopAgent(activeJob.id, agentId)}
-            />
-            <LiveLog
-              entries={filterAgentId ? logs.filter((l) => l.agentId === filterAgentId) : logs}
-              agentName={filterAgent?.role ?? null}
-              onClearFilter={() => setFilterAgentId(null)}
-              visible={visible}
-            />
-          </section>
         </div>
-
-        <Suspense fallback={null}>
-          <TerminalsDock job={activeJob} logs={logs} onTaskChange={replaceTask} />
-        </Suspense>
       </div>
 
+      <ConfirmDialog
+        open={confirmCancel && live}
+        title="Cancel this job?"
+        tone="danger"
+        confirmLabel="Cancel job"
+        cancelLabel="Keep running"
+        busy={cancelling}
+        onConfirm={() => void cancelJob(job.id)}
+        onCancel={() => setConfirmCancel(false)}
+      >
+        <p>
+          All agents stop now. Finished tasks stay on the job's branch, but work an agent has not committed yet is lost.
+        </p>
+      </ConfirmDialog>
       {startJobDialog}
     </main>
   );
 }
 
-function JobHeader({
-  job,
-  cancelling,
-  onCancel,
-  onRestart,
-}: {
-  job: Job;
-  cancelling: boolean;
-  onCancel: () => void;
-  onRestart: () => void;
-}) {
-  const badge = jobStatusBadge(job.status, job.blocked?.kind);
+/** The answer above the list: the jobs that wait for the owner, else what is running. */
+function JobsAnswer({ jobs, onOpen }: { jobs: Job[]; onOpen: (job: Job) => void }) {
+  const waiting = jobs.filter((j) => j.status === "blocked");
+  const running = jobs.filter((j) => isJobActive(j) && j.status !== "blocked");
+  const link = (job: Job) => (
+    <Button variant="ghost" size="sm" className="-mx-1 max-w-full" onClick={() => onOpen(job)}>
+      <span className="truncate">{job.title}</span>
+    </Button>
+  );
+  if (waiting.length > 0)
+    return (
+      <Answer
+        icon="alert"
+        tone="warn"
+        title={waiting.length === 1 ? "One job is waiting for you" : `${waiting.length} jobs are waiting for you`}
+      >
+        {waiting.length === 1 ? (
+          <>
+            {link(waiting[0])}
+            <span className="min-w-0 truncate">{blockedSummary(waiting[0])}</span>
+          </>
+        ) : (
+          <span>They come first below.</span>
+        )}
+      </Answer>
+    );
+  if (running.length > 0)
+    return (
+      <Answer
+        icon="jobs"
+        tone="running"
+        title={running.length === 1 ? "One job is running" : `${running.length} jobs are running`}
+      >
+        Nothing needs you.
+      </Answer>
+    );
   return (
-    <header className="flex shrink-0 items-center justify-between gap-4 border-b border-line px-6 py-3">
-      <div className="min-w-0">
-        <div className="flex items-center gap-2.5">
-          <h2 className="truncate text-title text-text">{job.title}</h2>
-          <span role="status" aria-live="polite">
-            <Badge tone={badge.tone} dot={badge.dot}>
-              {badge.label}
-            </Badge>
-          </span>
-        </div>
-        <div className="mt-1 flex flex-wrap items-center gap-2 font-mono text-[11px] text-text-muted">
-          <span className="inline-flex items-center gap-1">
-            <Icon name="branch" size={12} />
-            {job.jobBranch}
-          </span>
-          {job.rosterName && (
-            <>
-              <span aria-hidden="true">·</span>
-              <span className="font-sans">{job.rosterName}</span>
-            </>
-          )}
-          <span aria-hidden="true">·</span>
-          <span className="truncate" title={job.repoPath}>
-            {job.repoPath}
-          </span>
-        </div>
-      </div>
-      {isJobActive(job) ? (
-        <Button size="sm" variant="danger" icon="stop" busy={cancelling} onClick={onCancel}>
-          {cancelling ? "Cancelling…" : "Cancel job"}
-        </Button>
-      ) : (
-        <Button size="sm" icon="refresh" onClick={onRestart}>
-          Start again
-        </Button>
-      )}
-    </header>
+    <Answer icon="check" tone="muted" title="Nothing is running">
+      <span>Last job:</span>
+      {link(jobs[0])}
+    </Answer>
   );
 }

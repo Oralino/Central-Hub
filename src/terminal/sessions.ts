@@ -58,7 +58,7 @@ function readVar(style: CSSStyleDeclaration, name: string): string {
 }
 
 /** The xterm theme, built from the app's CSS variables so it follows light and dark. */
-export function buildTheme(): ITheme {
+function buildTheme(): ITheme {
   const s = getComputedStyle(document.documentElement);
   const v = (name: string) => readVar(s, name);
   return {
@@ -165,8 +165,8 @@ export function shellId(artifactId: string): string {
   return `term-${h.toString(16).padStart(8, "0")}`;
 }
 
-/** An xterm with the hub's theme, font and addons (fit, web links). Shared with the Jobs Terminals dock (T-094). */
-export function newXterm(options: { cursorBlink?: boolean; disableStdin?: boolean } = {}): {
+/** An xterm with the hub's theme, font and addons (fit, web links). */
+function newXterm(options: { cursorBlink?: boolean; disableStdin?: boolean } = {}): {
   term: Terminal;
   fit: FitAddon;
 } {
@@ -190,9 +190,6 @@ export function newXterm(options: { cursorBlink?: boolean; disableStdin?: boolea
   );
   return { term, fit };
 }
-
-/** The mono font stack, for a terminal that measures its own cells. */
-export const terminalFont = monoFont;
 
 function createEntry(id: string, cwd: string | null): Entry {
   const { term, fit } = newXterm();

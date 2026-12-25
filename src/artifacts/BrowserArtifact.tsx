@@ -473,10 +473,10 @@ export default function BrowserArtifact({ artifact, active }: BodyProps) {
           />
           <span className="min-w-0 flex-1 truncate">
             {agent.paused ? (
-              <>Paused · the agent waits for you</>
+              <>Paused: the agent waits for you</>
             ) : (
               <>
-                The agent is using this page · <span className="font-mono">{agent.text}</span>
+                The agent is using this page: <span className="font-mono">{agent.text}</span>
               </>
             )}
           </span>

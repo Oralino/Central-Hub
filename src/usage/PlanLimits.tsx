@@ -5,7 +5,7 @@ import { useState } from "react";
 import { OPEN_SETTINGS_EVENT } from "../components/ModelControl";
 import { formatAge } from "../lib/time";
 import { useNow } from "../lib/useNow";
-import { Button, Callout, ExpandRow, Icon, PaceBar, ProviderMark, SectionHeader, toProvider } from "../ui";
+import { Answer, Button, Callout, ExpandRow, PaceBar, ProviderMark, SectionHeader, toProvider } from "../ui";
 import type { ProviderQuota, QuotaStatus } from "./api";
 import {
   closest,
@@ -247,16 +247,14 @@ function Verdict({ limits, now }: { limits: PlanLimit[]; now: number }) {
     detail = `${limits.length > 1 ? `Closest is ${name}: ` : ""}${w.used}% of its ${kind} is used${resets ? `, resets ${resets}` : ""}.`;
   }
   return (
-    <div className="mt-3.5 mb-3 flex items-start gap-3" aria-live="polite">
-      <Icon
-        name={level === "ok" ? "check" : "alert"}
-        size={20}
-        className={`mt-1 shrink-0 ${level === "ok" ? "text-success" : LEVEL_TEXT[level]}`}
-      />
-      <div className="min-w-0">
-        <p className="text-[20px] leading-snug tracking-tight text-text">{title}</p>
-        <p className="text-[12px] text-text-secondary">{detail}</p>
-      </div>
-    </div>
+    <Answer
+      icon={level === "ok" ? "check" : "alert"}
+      tone={level === "warning" ? "warn" : level}
+      title={title}
+      announceAll
+      className="mt-3.5 mb-3"
+    >
+      {detail}
+    </Answer>
   );
 }

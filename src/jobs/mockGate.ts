@@ -50,6 +50,12 @@ export function mockGateParam(): MockGateState | "all" | null {
   return (MOCK_GATE_STATES as readonly string[]).includes(value ?? "") ? (value as MockGateState) : null;
 }
 
+/** The job the Jobs screen opens on for the chosen state; null opens the list. */
+export function mockInitialJob(): string | null {
+  const mock = mockGateParam();
+  return mock && mock !== "all" && mock !== "needs-you" ? MOCK_GATE_JOB[mock] : null;
+}
+
 /** The screen the app opens on for the chosen state; null leaves the default. */
 export function mockInitialView(): "jobs" | "needsyou" | null {
   const mock = mockGateParam();

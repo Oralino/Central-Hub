@@ -1,35 +1,8 @@
-// The answer at the top of both Roster views (T-160): one sentence with an icon and a line below it.
-// TeamAnswer says who can help in chats, or who can't work; ChatLimits says what the limits come to.
-import type { ReactNode } from "react";
+// The answer at the top of a Roster team view (T-160, T-161): says who can help in chats, or who
+// can't work, with buttons to open those members. Rendered by RosterView using the shared Answer.
 import type { AgentSpec, MemberStatus, RosterPreset } from "./api";
 import { teamHealth } from "./team";
-import { Button, Icon, type IconName } from "../ui";
-
-const ICON_TONE = { ok: "text-success", warn: "text-warning", muted: "text-text-muted" } as const;
-
-export function Answer({
-  icon,
-  tone,
-  title,
-  children,
-}: {
-  icon: IconName;
-  tone: keyof typeof ICON_TONE;
-  title: string;
-  children: ReactNode;
-}) {
-  return (
-    <div className="flex items-start gap-3">
-      <Icon name={icon} size={20} className={`mt-1 shrink-0 ${ICON_TONE[tone]}`} />
-      <div className="min-w-0 flex-1">
-        <p className="text-[20px] leading-snug tracking-tight text-text" aria-live="polite">
-          {title}
-        </p>
-        <div className="flex flex-wrap items-center gap-x-1.5 text-[12px] text-text-secondary">{children}</div>
-      </div>
-    </div>
-  );
-}
+import { Answer, Button } from "../ui";
 
 export function TeamAnswer({
   team,
