@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.1.11](https://github.com/Oralino/Central-Hub/compare/v0.1.10...v0.1.11) (2026-12-25)
+
+
+### Features
+
+* a calmer Home that says first what matters now (T-165) ([b09020a](https://github.com/Oralino/Central-Hub/commit/b09020a983aeaffa99184d307ec09c6440c11a06))
+* a calmer Home that says first what matters now (T-165) ([c16175d](https://github.com/Oralino/Central-Hub/commit/c16175dd4eba7ddff7f6b0da51145b7c71a463c4))
+* a failing pull request on Home names its project (T-165) ([02e30f8](https://github.com/Oralino/Central-Hub/commit/02e30f8988db5f7aba37a67790dab3bbb077a024))
+
 ## [0.1.10](https://github.com/Oralino/Central-Hub/compare/v0.1.9...v0.1.10) (2026-12-25)
 
 
