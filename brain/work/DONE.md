@@ -3,6 +3,7 @@
 Closed tickets and releases, newest first. Open work: [TASKS.md](TASKS.md).
 
 
+- 2026-12-25: [T-167 The steps list reopens after the owner collapses it](tickets/done/T-167-steps-stay-collapsed.md), PR #156
 - 2026-12-25: [T-169 Archived Antigravity chats disappear from Archived](tickets/done/T-169-archived-antigravity-chats.md), PR #157
 - 2026-12-25: [T-168 Build job tasks and some subagents show as projects in the sidebar](tickets/done/T-168-job-workers-in-sidebar.md), PR #157
 - 2026-12-25: [T-165 A calmer Home](tickets/done/T-165-home-redesign.md), PR #154

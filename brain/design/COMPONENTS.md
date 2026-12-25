@@ -740,6 +740,7 @@ type ThoughtProps = { text: string; seconds?: number | null; live?: boolean }
 - Done (T-116, owner 2026-12-15): the chat's **newest** reply stays open, so what the agent did stays in view; older replies start closed. Any fold can be opened or closed by hand.
 - A short thought that ended with no summary shows only its "Thought for 3s" label.
 - Fold from the top and the bottom (T-119, mockup `mockups/fold-a-live.html`, owner 2026-12-15): while open, the header sticks to the top of the chat (`bg-bg`, a `line` rule under it), and a ghost "Collapse steps" button (`chev-u`) ends the body. Collapsing from the bottom scrolls so the closed header lands where the button was and focuses it.
+- Remembered (T-167): collapsing a running or newest reply's fold keeps those folds closed, in every chat and after a restart (localStorage `hub.replyFold.collapsed`), until the owner opens one; opening or closing an older reply's fold changes only that row.
 - Sections (T-119): each progress text or thought heads the steps after it, up to the next text (`src/chats/foldSections.ts`). Every section starts folded, the running one too: a `chev-r`, the text, and a count in 11px mono `text-muted` on the right ("2 commands · 1 file"), with a spinner while one of its steps runs. Open, its steps sit behind a `line` rule. Steps before the first text are listed as they are; a text with no steps after it has no chevron.
 
 ```ts

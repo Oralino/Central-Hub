@@ -5,15 +5,18 @@
 // or closed by hand. The thought still being written is left out: the Working row shows it (T-116).
 // Muted, set off by a rule, never the serif voice, so it never reads as the answer. A reply with
 // nothing to open (only a "Worked for" line) shows the row without a chevron.
+// T-167: collapsing a fold that opened by itself is remembered (`chats/foldPreference.ts`): the next
+// ones stay closed until the owner opens one again.
 // T-119 (mockup `fold-a-live.html`): while open, the header sticks to the top of the chat and a
 // "Collapse steps" row closes it from the bottom; each progress text or thought heads a section of
 // the steps after it, folded by default to a count ("2 commands · 1 file").
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Icon, type IconName } from "./icons";
 import { Spinner } from "./Spinner";
 import { Button } from "./Button";
 import { formatElapsed } from "../lib/format";
 import { foldSections, stepCount } from "../chats/foldSections";
+import { foldOpen, setStepsCollapsed, stepsCollapsed, subscribeStepsCollapsed } from "../chats/foldPreference";
 
 export type FoldItem =
   | { kind: "thought"; text: string; seconds: number | null; live: boolean }
@@ -66,7 +69,7 @@ export function ReplyFold({
   const headRef = useRef<HTMLButtonElement>(null);
   // "Collapse steps" at the bottom: where it was on screen, so the closed row lands there (T-119).
   const anchorY = useRef<number | null>(null);
-  // The owner's choice holds for this run only: when the run ends the row goes back to its default (closed).
+  // What was done to this row holds until its run starts or ends; then it follows its default again.
   useEffect(() => setManual(null), [running]);
   useEffect(() => {
     if (openRequest) setManual(true);
@@ -75,8 +78,16 @@ export function ReplyFold({
   // nothing a step row doesn't (its time still counts in the header) (T-116).
   const shown = items.filter((i) => !(i.kind === "thought" && (i.live || !i.text.trim())));
   const hasBody = shown.length > 0 || extra != null;
-  // Open by default while the reply runs and, for the newest reply, after it; the owner can fold it.
-  const open = hasBody && (manual ?? (running || defaultOpen));
+  // Open by default while the reply runs and, for the newest reply, after it, unless the owner keeps
+  // steps closed (T-167).
+  const keepClosed = useSyncExternalStore(subscribeStepsCollapsed, stepsCollapsed);
+  const opensByItself = running || defaultOpen;
+  const open = hasBody && foldOpen(manual, keepClosed, opensByItself);
+  // Opening or closing an older reply's fold says nothing about the ones that open by themselves.
+  const choose = (next: boolean) => {
+    setManual(next);
+    if (opensByItself) setStepsCollapsed(!next);
+  };
   useEffect(() => onOpenChange?.(open), [open, onOpenChange]);
   // Gone, or no longer the newest reply's fold: it isn't open for the Working row any more. Cleanups run
   // before the next fold reports, so the new newest fold's state wins.
@@ -94,7 +105,7 @@ export function ReplyFold({
   }, [open]);
   const collapseFromBottom = (e: React.MouseEvent<HTMLButtonElement>) => {
     anchorY.current = e.currentTarget.getBoundingClientRect().top;
-    setManual(false);
+    choose(false);
   };
   const toggleSection = (n: number) =>
     setOpenSections((prev) => {
@@ -121,7 +132,7 @@ export function ReplyFold({
           <button
             ref={headRef}
             type="button"
-            onClick={() => setManual(!open)}
+            onClick={() => choose(!open)}
             aria-expanded={open}
             aria-controls={bodyId}
             className="flex w-fit max-w-full items-center gap-2 rounded-xs text-[12px] text-text-tertiary transition-colors duration-[120ms] hover:text-text-secondary"
