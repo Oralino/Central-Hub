@@ -324,7 +324,7 @@ type SectionHeaderProps = { title: string; meta?: ReactNode; action?: ReactNode;
 
 ![StatCard](components/img/StatCard.png)
 
-One headline number with its label, change and trend; the home screen's top row is four of them.
+One headline number with its label, change and trend. No screen uses it since T-165 (Home's numbers are one line now).
 
 - Label in the `label` style (uppercase, `--text-tertiary`) with a 14px icon on the right in `--text-muted`.
 - The number in `stat-xl` (34px, weight 300, tabular figures). Units stay small: write "4.82M", "$31.20".
@@ -430,7 +430,7 @@ type DisclosureProps = { id: string; title: string; icon?: IconName; lead?: Reac
 ```
 
 ### Answer
-The headline sentence at the top of a view (T-160, T-161): a 20px icon in a state colour (`ok`, `warn`, `danger` or `muted`), a 20px sentence beside it and an optional muted line of details underneath. Used by the Roster, Extensions, Usage and Jobs tabs. `running` (blue) is for work that is really going on.
+The headline sentence at the top of a view (T-160, T-161): a 20px icon in a state colour (`ok`, `warn`, `danger` or `muted`), a 20px sentence beside it and an optional muted line of details underneath. Used by Home and the Roster, Extensions, Usage and Jobs tabs. `running` (blue) is for work that is really going on.
 
 #### Props
 ```ts
