@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.1.10](https://github.com/Oralino/Central-Hub/compare/v0.1.9...v0.1.10) (2026-12-25)
+
+
+### Features
+
+* a calmer Extensions tab with rows that open in place (T-159) ([dd2077d](https://github.com/Oralino/Central-Hub/commit/dd2077d31d484528bfc9831b57616e07fb86f4e6))
+* a calmer Jobs tab and Review view (T-161) ([561f782](https://github.com/Oralino/Central-Hub/commit/561f78210bf743ad9cdff522fb3dd229d5caeb15))
+* a calmer Jobs tab and Review view (T-161) ([c390a55](https://github.com/Oralino/Central-Hub/commit/c390a554f2677916689d05d1a4541482c9e54157))
+* a calmer Roster with rows that open in place (T-160) ([a260f06](https://github.com/Oralino/Central-Hub/commit/a260f06f97aee75a30fee9a96b50af27e91719e9))
+* a calmer Usage tab built around plan limits (T-157) ([0adc168](https://github.com/Oralino/Central-Hub/commit/0adc168240507f4579b498ad3c39389394137991))
+* rebuild the Extensions tab as one calm list (T-159) ([c7bf759](https://github.com/Oralino/Central-Hub/commit/c7bf759f8ac7c4e5f9ae1b9a2e91e98c9573722d))
+* redesign the Usage tab around plan limits and one chart (T-157) ([d07f45d](https://github.com/Oralino/Central-Hub/commit/d07f45dd016f052a451ba4a89d47853ffaa8423f))
+* Roster rows that open in place, with load settings inside (T-160) ([cc12314](https://github.com/Oralino/Central-Hub/commit/cc12314150dd09b4a0812a1c41f0a65e8d8c90cd))
+* split the usage series by provider, model and chat (T-157) ([77ac75c](https://github.com/Oralino/Central-Hub/commit/77ac75c797cc0e7dacd54630f6952737d74639f5))
+* widen the Usage page and grow its chart on big windows (T-157) ([2d7106d](https://github.com/Oralino/Central-Hub/commit/2d7106d5115dbf3c0e65a4cc7018608cea133c1d))
+
+
+### Bug Fixes
+
+* a refused request to a local server gets its answer instead of a connection reset (T-164) ([1eb45fd](https://github.com/Oralino/Central-Hub/commit/1eb45fd7903a2762a0e360b8bdd6090ceeccd3f8))
+* messages to an agent name the branch of the waiting work, and GitHub logs are readable (T-161) ([edf8465](https://github.com/Oralino/Central-Hub/commit/edf8465b15acc79b333f0a9575f7d8ca66759fbb))
+
 ## [0.1.9](https://github.com/Oralino/Central-Hub/compare/v0.1.8...v0.1.9) (2026-12-23)
 
 
