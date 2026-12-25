@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { LocalSourceId } from "../chats/api";
 import type { StrataRun } from "../strata/api";
 import { api as strataApi } from "../strata/client";
@@ -11,7 +11,7 @@ import {
   unloadOtherLocalModels,
   useOllamaPhase,
 } from "../system/localLoad";
-import { Button, Meter, PanelBlock, StatusDot, useToast } from "../ui";
+import { Button, Icon, Meter, PanelBlock, StatusDot, useToast } from "../ui";
 
 /** A model that runs on this PC, picked in the new-chat picker or behind an open chat. */
 export interface LocalModel {
@@ -33,15 +33,95 @@ const gb = (mb: number) => (mb / 1024).toFixed(1);
  * "This computer" (T-039): graphics memory and RAM free right now, what the picked local model needs,
  * and its Load or Unload button. A block of Overview's Now box in a chat (`named` puts "This computer"
  * in its title) and of its own box on Home. Polls `system_memory` every 2 s, only while it is on screen
- * and the window is visible, so it costs nothing otherwise.
+ * and the window is visible, so it costs nothing otherwise. `compact` (Home) is one row (model, state,
+ * short load button) that opens to the memory lines.
  */
-export function ThisComputerCard({ local, named = false }: { local: LocalModel; named?: boolean }) {
+export function ThisComputerCard({
+  local,
+  named = false,
+  compact = false,
+}: {
+  local: LocalModel;
+  named?: boolean;
+  compact?: boolean;
+}) {
   const { memory, failed } = useMemoryWhileShown();
   const need = useModelNeed(local);
   const loadState = useLoadedState(local);
   const ollamaPhase = useOllamaPhase(local.source === "ollama" ? local.model : "");
   const gpuTotal = memory?.gpus.reduce((s, g) => s + g.totalMb, 0) ?? 0;
   const gpuFree = memory?.gpus.reduce((s, g) => s + g.freeMb, 0) ?? 0;
+  const [open, setOpen] = useState(false);
+  const detailsId = useId();
+  const details =
+    memory === null ? (
+      <p className="text-[12px] text-text-tertiary">
+        {failed ? "Couldn't read this computer's memory. Retrying." : "Reading memory…"}
+      </p>
+    ) : (
+      <>
+        {/* Whether it fits is a question only until it is loaded: then the free memory is without it. */}
+        {loadState.loaded !== true && (
+          <NeedLine
+            model={local.model}
+            need={need}
+            gpuFreeMb={memory.gpus.length > 0 ? gpuFree : null}
+            ramFreeMb={memory.ramFreeMb}
+          />
+        )}
+        {memory.gpus.length > 0 ? (
+          <UsageRow label="Graphics memory" freeMb={gpuFree} totalMb={gpuTotal} />
+        ) : (
+          <p className="text-[12px] text-text-secondary">{memory.gpuNote}</p>
+        )}
+        {memory.ramTotalMb > 0 && <UsageRow label="RAM" freeMb={memory.ramFreeMb} totalMb={memory.ramTotalMb} />}
+      </>
+    );
+  const status = <LoadStatus local={local} state={loadState} ollamaPhase={ollamaPhase} />;
+  if (compact) {
+    // Once loaded or changing, the free memory already counts the model, so the question is past.
+    const mayNotFit =
+      memory !== null &&
+      loadState.loaded !== true &&
+      !busyKind(local, loadState, ollamaPhase) &&
+      fitOf(need, memory.gpus.length > 0 ? gpuFree : null, memory.ramFreeMb)?.tight === true;
+    return (
+      <PanelBlock>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            aria-expanded={open}
+            aria-controls={open ? detailsId : undefined}
+            onClick={() => setOpen(!open)}
+            className="-ml-2 flex min-h-8.5 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-2 text-left outline-none hover:bg-surface-sunk focus-visible:shadow-focus"
+          >
+            <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-text" title={local.model}>
+              {local.model}
+            </span>
+            {mayNotFit ? (
+              <span className="flex shrink-0 items-center gap-1 text-[11px] text-warning">
+                <Icon name="alert" size={12} />
+                May not fit
+              </span>
+            ) : (
+              <span className="flex shrink-0 text-[11px] text-text-muted">{status}</span>
+            )}
+            <Icon
+              name="chev-r"
+              size={12}
+              className={`shrink-0 text-text-muted transition-transform duration-[120ms] motion-reduce:transition-none ${open ? "rotate-90" : ""}`}
+            />
+          </button>
+          <LoadSwitch local={local} state={loadState} ollamaPhase={ollamaPhase} compact />
+        </div>
+        {open && (
+          <div id={detailsId} className="flex flex-col gap-2">
+            {details}
+          </div>
+        )}
+      </PanelBlock>
+    );
+  }
   return (
     <PanelBlock
       title={
@@ -50,31 +130,9 @@ export function ThisComputerCard({ local, named = false }: { local: LocalModel; 
           <span className="font-mono">{local.model}</span>
         </>
       }
-      trail={<LoadStatus local={local} state={loadState} ollamaPhase={ollamaPhase} />}
+      trail={status}
     >
-      {memory === null ? (
-        <p className="text-[12px] text-text-tertiary">
-          {failed ? "Couldn't read this computer's memory. Retrying." : "Reading memory…"}
-        </p>
-      ) : (
-        <>
-          {/* Whether it fits is a question only until it is loaded: then the free memory is without it. */}
-          {loadState.loaded !== true && (
-            <NeedLine
-              model={local.model}
-              need={need}
-              gpuFreeMb={memory.gpus.length > 0 ? gpuFree : null}
-              ramFreeMb={memory.ramFreeMb}
-            />
-          )}
-          {memory.gpus.length > 0 ? (
-            <UsageRow label="Graphics memory" freeMb={gpuFree} totalMb={gpuTotal} />
-          ) : (
-            <p className="text-[12px] text-text-secondary">{memory.gpuNote}</p>
-          )}
-          {memory.ramTotalMb > 0 && <UsageRow label="RAM" freeMb={memory.ramFreeMb} totalMb={memory.ramTotalMb} />}
-        </>
-      )}
+      {details}
       <LoadSwitch local={local} state={loadState} ollamaPhase={ollamaPhase} />
     </PanelBlock>
   );
@@ -88,18 +146,19 @@ const clock = (ms: number) => {
 type LoadState = ReturnType<typeof useLoadedState>;
 type OllamaPhase = ReturnType<typeof useOllamaPhase>;
 
+/** Which way the model is changing now, if it is: Ollama's phase, or Strata's run in progress.
+ * For LoadStatus and Home's compact row. */
+function busyKind(local: LocalModel, state: LoadState, ollamaPhase: OllamaPhase): "loading" | "unloading" | undefined {
+  if (local.source === "ollama") return ollamaPhase?.kind;
+  const run = state.strataRun;
+  if (!run || !["preparing", "starting", "stopping"].includes(run.state)) return undefined;
+  return run.state === "stopping" ? "unloading" : "loading";
+}
+
 /** The load state at the end of the title: green when loaded, blue while it changes, hollow when not
  * loaded, always with its word. Nothing until the first reading. */
 function LoadStatus({ local, state, ollamaPhase }: { local: LocalModel; state: LoadState; ollamaPhase: OllamaPhase }) {
-  const run = state.strataRun;
-  const busy =
-    local.source === "ollama"
-      ? ollamaPhase?.kind
-      : run && ["preparing", "starting", "stopping"].includes(run.state)
-        ? run.state === "stopping"
-          ? "unloading"
-          : "loading"
-        : undefined;
+  const busy = busyKind(local, state, ollamaPhase);
   if (!busy && state.loaded === null) return null;
   const [status, word] = busy
     ? (["running", busy === "loading" ? "Loading" : "Unloading"] as const)
@@ -113,9 +172,20 @@ function LoadStatus({ local, state, ollamaPhase }: { local: LocalModel; state: L
  * The picked model's Load / Unload button at the bottom of the open row (T-041; a button since
  * T-053, owner mockup): "Loading m:ss" or "Unloading…" while it changes. Ollama loads and unloads
  * here (`localLoad`, so a load Send started shows too); Strata opens its Load form and stops on
- * unload, and leaves a model started in the Strata app alone.
+ * unload, and leaves a model started in the Strata app alone. `compact` is the short button beside
+ * Home's row.
  */
-function LoadSwitch({ local, state, ollamaPhase }: { local: LocalModel; state: LoadState; ollamaPhase: OllamaPhase }) {
+function LoadSwitch({
+  local,
+  state,
+  ollamaPhase,
+  compact = false,
+}: {
+  local: LocalModel;
+  state: LoadState;
+  ollamaPhase: OllamaPhase;
+  compact?: boolean;
+}) {
   const toast = useToast();
   const strataRun = state.strataRun;
   const [unloading, setUnloading] = useState<{ key: string; since: number } | null>(null);
@@ -202,6 +272,15 @@ function LoadSwitch({ local, state, ollamaPhase }: { local: LocalModel; state: L
         }
       });
   };
+  const text = busy
+    ? busy.kind === "loading"
+      ? `Loading ${clock(now - busy.since)}`
+      : "Unloading…"
+    : external
+      ? compact
+        ? "In Strata"
+        : "Started in Strata"
+      : `${loaded ? "Unload" : "Load"}${compact ? "" : " model"}`;
   return (
     <Button
       size="sm"
@@ -209,18 +288,12 @@ function LoadSwitch({ local, state, ollamaPhase }: { local: LocalModel; state: L
       busy={busy !== null}
       disabled={busy !== null || external}
       title={external ? "Started in Strata. The hub won't stop it." : `${loaded ? "Unload" : "Load"} ${local.model}`}
-      className="mt-1 w-full justify-center"
+      // The short words don't say which model, so the name is added for a screen reader.
+      aria-label={compact ? `${text} (${local.model})` : undefined}
+      className={compact ? "shrink-0 tabular-nums" : "mt-1 w-full justify-center"}
       onClick={() => toggle(!loaded)}
     >
-      {busy
-        ? busy.kind === "loading"
-          ? `Loading ${clock(now - busy.since)}`
-          : "Unloading…"
-        : external
-          ? "Started in Strata"
-          : loaded
-            ? "Unload model"
-            : "Load model"}
+      {text}
     </Button>
   );
 }

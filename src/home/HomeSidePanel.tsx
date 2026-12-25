@@ -1,10 +1,7 @@
-// Home's right column (mockups/01-home.png): the usage of each connected plan (T-143), the job
-// running now, and the team the next new chat works with (T-144). Each is a box that folds (T-145, T-151).
-import { useEffect, useState, type ReactNode } from "react";
-import type { Job } from "../jobs/api";
-import { bucketTasks, isJobActive, jobSpan } from "../jobs/display";
-import { TaskStrip } from "../jobs/TaskStrip";
-import { formatDuration } from "../lib/time";
+// Home's right column (mockups/01-home.png), rendered by App: the usage of each connected plan
+// (T-143) and the team the next new chat works with (T-144). Each is a box that folds (T-145, T-151),
+// with one line per plan and one for the team's helpers, each opening in place.
+import { useEffect, useId, useState, type ReactNode } from "react";
 import { useLoaded } from "../lib/useLoaded";
 import { useNow } from "../lib/useNow";
 import { api as usageApi } from "../usage/client";
@@ -13,7 +10,6 @@ import { PROVIDER_META, type RosterPreset } from "../roster/api";
 import { NO_TEAM, canDo, chatHelpers } from "../roster/team";
 import { useTeamStatus } from "../roster/useTeamStatus";
 import {
-  Badge,
   Button,
   Icon,
   MascotAvatar,
@@ -42,28 +38,11 @@ export interface NewChatTeam {
   onEdit: () => void;
 }
 
-export function HomeSidePanel({
-  jobs,
-  team,
-  onOpenJob,
-}: {
-  jobs: Job[];
-  team: NewChatTeam;
-  onOpenJob: (jobId: string) => void;
-}) {
-  const liveJob = jobs.find(isJobActive) ?? null;
+/** Plans, then the new chat's team. Used by App beside Home. */
+export function HomeSidePanel({ team }: { team: NewChatTeam }) {
   return (
     <>
       <PlansSection />
-      <PanelBox title="Live job" storageKey={`${FOLD_KEY}job`} meta={liveJob ? "1 running" : "None running"}>
-        <PanelBlock>
-          {liveJob ? (
-            <LiveJobCard job={liveJob} onOpen={() => onOpenJob(liveJob.id)} />
-          ) : (
-            <p className="text-[12px] text-text-muted">No job running. Ask the assistant to build something.</p>
-          )}
-        </PanelBlock>
-      </PanelBox>
       {team.teams.length > 0 && <TeamSection team={team} />}
     </>
   );
@@ -81,6 +60,30 @@ function usedTone(used: number): { ink: string; text: string } {
 
 const QUOTA_RELOAD_MS = 5 * 60_000;
 
+/** A full-width row that opens what is below it. */
+const ROW =
+  "-mx-2 flex min-h-8.5 cursor-pointer items-center gap-1.5 rounded-md px-2 text-left outline-none hover:bg-surface-sunk focus-visible:shadow-focus";
+
+/** The chevron at a row's end, turned down while the row is open (as PanelBox does). */
+function RowChevron({ open }: { open: boolean }) {
+  return (
+    <Icon
+      name="chev-r"
+      size={12}
+      className={`shrink-0 text-text-muted transition-transform duration-[120ms] motion-reduce:transition-none ${open ? "rotate-90" : ""}`}
+    />
+  );
+}
+
+/** A plan window's bar, filled as far as it is used. Decorative: the number beside it says the same. */
+function UsedBar({ used, className }: { used: number; className: string }) {
+  return (
+    <span aria-hidden="true" className={`overflow-hidden rounded-full bg-surface-raised ${className}`}>
+      <span className={`block h-full rounded-full ${usedTone(used).ink}`} style={{ width: `${used}%` }} />
+    </span>
+  );
+}
+
 /** "Claude Code", or "Antigravity (Gemini)" for a provider with several model groups. */
 function planName(plan: PlanLimit): string {
   const provider = toProvider(plan.provider);
@@ -89,14 +92,15 @@ function planName(plan: PlanLimit): string {
 }
 
 /**
- * Plans (T-143): one block per connected plan, its logo and name with the share used in the
- * window that is closer to its limit, then one thin line per window ("5h", "week") that fills
- * as the plan is used, with its share used, and when each resets. Shown as used, like the
+ * Plans (T-143), for HomeSidePanel: one row per connected plan with the share used in the window
+ * closest to its limit, opening to one line per window and when it resets. Shown as used, like the
  * composer's usage chip, so both read the same way. Hidden when no plan is signed in.
  */
 function PlansSection() {
   const [quotas, reload] = useLoaded(() => usageApi.getProviderQuotas());
   const now = useNow(60_000);
+  const [openKey, setOpenKey] = useState<string | null>(null);
+  const detailsId = useId();
   // The core caches each reading for a few minutes; ask again so a Home left open stays true.
   useEffect(() => {
     const timer = setInterval(reload, QUOTA_RELOAD_MS);
@@ -114,7 +118,10 @@ function PlansSection() {
   const plans = fresh ?? lastGood ?? [];
   if ((fresh ?? lastGood) !== null && plans.length === 0) return null;
   // The title says how close the nearest limit is, folded or not.
-  const most = Math.max(0, ...plans.flatMap((p) => windowsOf(p).map((w) => w.used)));
+  const tops = plans.map((p) => Math.max(...windowsOf(p).map((w) => w.used)));
+  const most = Math.max(0, ...tops);
+  const usedUp = most >= 100;
+  const near = tops.filter((used) => used >= (usedUp ? 100 : 75)).length;
   return (
     <PanelBox
       title="Plans"
@@ -122,106 +129,87 @@ function PlansSection() {
       meta={
         plans.length === 0 ? (
           quotas.status === "failed" && "Couldn't check"
+        ) : most < 75 ? (
+          "All have room"
         ) : (
-          <span className={`flex items-center gap-1 ${most >= 75 ? usedTone(most).text : ""}`}>
-            {most >= 75 && <Icon name="alert" size={12} />}
-            Highest {most}% used
+          <span className={`flex items-center gap-1 ${usedTone(most).text}`}>
+            <Icon name="alert" size={12} />
+            {near === 1 ? "One is" : `${near} are`} {usedUp ? "used up" : "nearly used up"}
           </span>
         )
       }
     >
-      {plans.length === 0 && (
-        <PanelBlock>
+      <PanelBlock>
+        {plans.length === 0 && (
           <p className="text-[12px] text-text-muted">
             {quotas.status === "failed" ? "Couldn't check your plans." : "Checking your plans…"}
           </p>
-        </PanelBlock>
-      )}
-      {plans.map((plan) => {
-        // The window closest to its limit is the one used most.
-        const windows = windowsOf(plan);
-        const topUsed = Math.max(...windows.map((w) => w.used));
-        const provider = toProvider(plan.provider);
-        const resets = windows
-          .map((w) => {
-            const at = resetShort(w.resets, now);
-            return at ? `${w.kind} resets ${at}` : null;
-          })
-          .filter(Boolean)
-          .join(", ");
-        return (
-          <PanelBlock key={plan.key}>
-            <div className="flex min-w-0 items-center gap-2">
-              {provider && (
-                <span aria-hidden="true" className="flex">
-                  <ProviderMark provider={provider} size="sm" />
-                </span>
-              )}
-              <span className="min-w-0 flex-1 truncate text-[13px] text-text">{planName(plan)}</span>
-              <span
-                className={`flex shrink-0 items-center gap-1 font-mono text-[12px] tabular-nums ${usedTone(topUsed).text}`}
-              >
-                {topUsed >= 75 && <Icon name="alert" size={12} />}
-                {topUsed}% used
-              </span>
-            </div>
-            <ul className="grid grid-cols-[40px_minmax(0,1fr)_36px] items-center gap-x-2 gap-y-1">
-              {windows.map((w) => (
-                <li key={w.kind} className="contents">
-                  <span className="font-mono text-[11px] text-text-muted">{w.kind}</span>
-                  <span aria-hidden="true" className="h-1 overflow-hidden rounded-full bg-surface-raised">
+        )}
+        {plans.length > 0 && (
+          <ul className="flex flex-col gap-1">
+            {plans.map((plan, i) => {
+              // The window closest to its limit is the one used most.
+              const windows = windowsOf(plan);
+              const topUsed = Math.max(...windows.map((w) => w.used));
+              const provider = toProvider(plan.provider);
+              const open = openKey === plan.key;
+              // By position: a plan's key has spaces, which aria-controls would read as several ids.
+              const id = `${detailsId}-${i}`;
+              return (
+                <li key={plan.key} className="flex flex-col">
+                  <button
+                    type="button"
+                    aria-expanded={open}
+                    aria-controls={open ? id : undefined}
+                    onClick={() => setOpenKey(open ? null : plan.key)}
+                    className={ROW}
+                  >
+                    {provider && (
+                      <span aria-hidden="true" className="flex">
+                        <ProviderMark provider={provider} size="sm" />
+                      </span>
+                    )}
+                    <span className="min-w-0 flex-1 truncate text-[13px] text-text">{planName(plan)}</span>
+                    <UsedBar used={topUsed} className="h-0.75 w-11 shrink-0" />
                     <span
-                      className={`block h-full rounded-full ${usedTone(w.used).ink}`}
-                      style={{ width: `${w.used}%` }}
-                    />
-                  </span>
-                  <span className="text-right font-mono text-[11px] text-text-muted tabular-nums">
-                    {w.used}%<span className="sr-only"> used in the {w.kind} window</span>
-                  </span>
+                      className={`flex min-w-7.5 shrink-0 items-center justify-end gap-1 font-mono text-[12px] tabular-nums ${usedTone(topUsed).text}`}
+                    >
+                      {topUsed >= 75 && <Icon name="alert" size={12} />}
+                      {topUsed}%<span className="sr-only"> used</span>
+                    </span>
+                    <RowChevron open={open} />
+                  </button>
+                  {open && (
+                    <ul id={id} className="flex flex-col gap-1 pt-1 pb-1.5">
+                      {windows.map((w) => {
+                        const at = resetShort(w.resets, now);
+                        return (
+                          <li key={w.kind} className="flex items-center gap-2">
+                            <span className="w-9 shrink-0 font-mono text-[11px] text-text-muted">{w.kind}</span>
+                            <UsedBar used={w.used} className="h-1 min-w-0 flex-1" />
+                            <span className="shrink-0 text-[11px] text-text-muted tabular-nums">
+                              {w.used}% used{at ? `, resets ${at}` : ""}
+                            </span>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
                 </li>
-              ))}
-            </ul>
-            {resets && <span className="text-[11px] text-text-muted">{resets}</span>}
-          </PanelBlock>
-        );
-      })}
+              );
+            })}
+          </ul>
+        )}
+      </PanelBlock>
     </PanelBox>
   );
 }
 
-function LiveJobCard({ job, onOpen }: { job: Job; onOpen: () => void }) {
-  const now = useNow(1000);
-  const { startMs } = jobSpan(job, now);
-  const tasks = bucketTasks(job.tasks);
-  const parts = [
-    `${tasks.done.length} done`,
-    `${tasks.running.length} running`,
-    tasks.review.length > 0 ? `${tasks.review.length} in review` : null,
-    tasks.queued.length > 0 ? `${tasks.queued.length} queued` : null,
-  ].filter(Boolean);
-  return (
-    <button
-      type="button"
-      onClick={onOpen}
-      className="-mx-2 flex cursor-pointer flex-col gap-2.5 rounded-md px-2 py-1.5 text-left transition-colors outline-none hover:bg-surface-raised focus-visible:shadow-focus"
-    >
-      <span className="flex items-center gap-2">
-        <StatusDot status="running" />
-        <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-text">{job.title}</span>
-        <span className="shrink-0 font-mono text-[11px] text-text-muted tabular-nums">
-          {formatDuration(now - startMs)}
-        </span>
-      </span>
-      <TaskStrip tasks={job.tasks} label={parts.join(", ")} />
-      <span className="text-[12px] text-text-tertiary">{parts.join(", ")}</span>
-    </button>
-  );
-}
-
 /**
- * The team the next new chat works with (T-144): who leads (the model picked for the chat), the
- * members that can help now, and how many can't. The menu picks another team or none, for that chat
- * only. With teams off for chats it says so and offers to turn them on.
+ * The team the next new chat works with (T-144), for HomeSidePanel: who leads (the model picked for
+ * the chat), one row for the members that can help now (opening to who they are), and how many can't.
+ * The menu picks another team or none, for that chat only. With teams off for chats it offers to turn
+ * them on.
  */
 function TeamSection({ team: t }: { team: NewChatTeam }) {
   const team = t.teams.find((x) => x.id === t.picked);
@@ -229,6 +217,9 @@ function TeamSection({ team: t }: { team: NewChatTeam }) {
   const { ready, switchedOff, broken } = chatHelpers(team, statuses);
   const away = switchedOff + broken;
   const leadProvider = toProvider(t.lead?.provider ?? "");
+  const [open, setOpen] = useState(false);
+  const helpersId = useId();
+  const checking = ready.every((a) => !statuses?.has(a.id));
   return (
     <PanelBox
       title="Team for this chat"
@@ -268,38 +259,68 @@ function TeamSection({ team: t }: { team: NewChatTeam }) {
               ))}
               <option value={NO_TEAM}>No team</option>
             </select>
-            <ul className="flex flex-col gap-2.5">
-              {t.lead && (
+            {t.lead && (
+              <ul>
                 <TeamLine
                   provider={t.lead.provider}
                   model={t.lead.label}
                   label={leadProvider ? providerName(leadProvider) : t.lead.label}
                   name={t.lead.label}
-                  detail="The model you're talking to"
-                  trail={<Badge>Lead</Badge>}
+                  trail={<span className="text-[11px] text-text-muted">Leads</span>}
                 />
-              )}
-              {ready.map((a) => (
-                <TeamLine
-                  key={a.id}
-                  provider={a.provider}
-                  model={a.model}
-                  label={PROVIDER_META[a.provider].label}
-                  name={a.count > 1 ? `${a.role} ×${a.count}` : a.role}
-                  detail={`${canDo(a)}, ${a.model}`}
-                  trail={
-                    statuses?.has(a.id) ? (
-                      <span className="flex items-center gap-1.5 text-[11px] text-text-muted">
-                        <StatusDot status="done" label={undefined} />
-                        Ready
-                      </span>
-                    ) : (
-                      <span className="text-[11px] text-text-muted">Checking…</span>
-                    )
-                  }
-                />
-              ))}
-            </ul>
+              </ul>
+            )}
+            {ready.length > 0 && (
+              <div className="flex flex-col gap-2">
+                <button
+                  type="button"
+                  aria-expanded={open}
+                  aria-controls={open ? helpersId : undefined}
+                  onClick={() => setOpen(!open)}
+                  className={ROW}
+                >
+                  <span aria-hidden="true" className="flex shrink-0 -space-x-3">
+                    {ready.slice(0, 4).map((a) => (
+                      <MascotAvatar
+                        key={a.id}
+                        creature={creatureFor(a.provider, a.model)}
+                        provider={a.provider}
+                        status="idle"
+                        label={PROVIDER_META[a.provider].label}
+                      />
+                    ))}
+                  </span>
+                  <span className="min-w-0 flex-1 truncate text-[13px] text-text">
+                    {checking ? `Checking ${ready.length}` : `${ready.length} can help`}
+                  </span>
+                  <RowChevron open={open} />
+                </button>
+                {open && (
+                  <ul id={helpersId} className="flex flex-col gap-2.5">
+                    {ready.map((a) => (
+                      <TeamLine
+                        key={a.id}
+                        provider={a.provider}
+                        model={a.model}
+                        label={PROVIDER_META[a.provider].label}
+                        name={a.count > 1 ? `${a.role} ×${a.count}` : a.role}
+                        detail={`${canDo(a)}, ${a.model}`}
+                        trail={
+                          statuses?.has(a.id) ? (
+                            <span className="flex items-center gap-1.5 text-[11px] text-text-muted">
+                              <StatusDot status="done" label={undefined} />
+                              Ready
+                            </span>
+                          ) : (
+                            <span className="text-[11px] text-text-muted">Checking…</span>
+                          )
+                        }
+                      />
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
             {!team && <p className="text-[12px] text-text-muted">This chat's model works without your team.</p>}
             {team && ready.length === 0 && (
               <p className="text-[12px] text-text-muted">Nobody on this team can work in chats yet.</p>
@@ -320,6 +341,7 @@ function TeamSection({ team: t }: { team: NewChatTeam }) {
   );
 }
 
+/** One member in TeamSection: mascot, name, an optional second line and what is at the end. */
 function TeamLine({
   provider,
   model,
@@ -332,7 +354,7 @@ function TeamLine({
   model: string;
   label: string;
   name: string;
-  detail: string;
+  detail?: string;
   trail: ReactNode;
 }) {
   return (
@@ -342,9 +364,11 @@ function TeamLine({
         <span className="truncate text-[13px] text-text" title={name}>
           {name}
         </span>
-        <span className="truncate text-[11px] text-text-muted" title={detail}>
-          {detail}
-        </span>
+        {detail && (
+          <span className="truncate text-[11px] text-text-muted" title={detail}>
+            {detail}
+          </span>
+        )}
       </span>
       {trail}
     </li>

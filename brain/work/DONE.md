@@ -3,6 +3,7 @@
 Closed tickets and releases, newest first. Open work: [TASKS.md](TASKS.md).
 
 
+- 2026-12-25: [T-165 A calmer Home](tickets/done/T-165-home-redesign.md), PR #154
 - 2026-12-24: [T-164 A refused request to Central's local servers could end in a connection reset](tickets/done/T-164-refused-request-reset.md), PR #153
 - 2026-12-24: [T-161 A calmer Jobs tab](tickets/done/T-161-jobs-redesign.md), PR #153
 - 2026-12-24: [T-160 A calmer Roster](tickets/done/T-160-roster-redesign.md), PR #152
