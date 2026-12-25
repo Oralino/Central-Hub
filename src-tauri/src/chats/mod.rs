@@ -57,6 +57,9 @@ pub struct ChatsState {
     pub archives: archives::ArchiveStore,
     /// Background worker queue updating chat handoffs (T-046).
     pub handoffs: handoff::HandoffManager,
+    /// `<app data>/worktrees`: build-job workers run in `hub` (`workspace::JobWorkspace`), an
+    /// Antigravity job lead in `runtime` (`orchestrator::driver`).
+    worktrees_root: std::path::PathBuf,
 }
 
 /// Cleaned `User`/`Assistant` messages across a chat or thread, used for handoff rendering
@@ -101,6 +104,7 @@ impl ChatsState {
             worktrees: worktrees::WorktreeStore::load(data_dir),
             archives: archives::ArchiveStore::load(data_dir),
             handoffs: handoff::HandoffManager::new(),
+            worktrees_root: data_dir.join("worktrees"),
         }
     }
 
@@ -169,10 +173,11 @@ impl ChatsState {
 
         // Fold switched threads BEFORE `build_index` so only each thread's active segment appears.
         let mut chats = self.threads.fold_summaries(chats);
-        // Subagent sessions stay in `last` (deleting one still works), and are left out of every
+        // Subagent and job worker sessions stay in `last` (deleting one still works), left out of every
         // list and count below.
         *self.last.lock().unwrap_or_else(|e| e.into_inner()) = chats.clone();
         without_subagents(&mut chats, &crate::subagents::session_labels());
+        without_job_folders(&mut chats, &self.worktrees_root);
         let tools = vec![
             status(Tool::ClaudeCode, self.roots.claude_dir().is_dir(), &chats),
             status(
@@ -304,6 +309,7 @@ impl ChatsState {
         let mut chats = self.threads.fold_summaries(chats);
         chats.retain(is_visible_chat);
         without_subagents(&mut chats, &crate::subagents::session_labels());
+        without_job_folders(&mut chats, &self.worktrees_root);
         chats.sort_by(|a, b| {
             b.updated_ms
                 .cmp(&a.updated_ms)
@@ -1133,6 +1139,20 @@ fn is_visible_chat(chat: &ChatSummary) -> bool {
 /// `collect_archived`.
 fn without_subagents(chats: &mut Vec<ChatSummary>, sessions: &HashMap<String, String>) {
     chats.retain(|c| !sessions.contains_key(&c.id));
+}
+
+/// Drops the sessions that ran in a build job's own folders (T-168, owner): every task has one, so
+/// each showed as a project of its own. They are read in Jobs. A lead that runs in the owner's
+/// project folder stays. Called by `ChatsState::list` and `collect_archived`.
+fn without_job_folders(chats: &mut Vec<ChatSummary>, worktrees_root: &std::path::Path) {
+    let root = branches::same_path_key(&worktrees_root.to_string_lossy());
+    let job_dirs = [format!("{root}/hub/"), format!("{root}/runtime/")];
+    chats.retain(|c| {
+        !c.folder
+            .as_deref()
+            .map(branches::same_path_key)
+            .is_some_and(|f| job_dirs.iter().any(|d| f.starts_with(d)))
+    });
 }
 
 /// Merges chats into folders: folders by newest activity, tool rows in `TOOL_ORDER`

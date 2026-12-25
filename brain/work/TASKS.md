@@ -3,6 +3,7 @@
 Index of open and in-progress tickets. Closed ones: [DONE.md](DONE.md). Template: [tickets/_TEMPLATE.md](tickets/_TEMPLATE.md).
 
 ## In progress
+- [T-168 Build job tasks and some subagents show as projects in the sidebar](tickets/in-progress/T-168-job-workers-in-sidebar.md): waits for its pull request
 
 ## Open
 - [T-166 A pull request stays "failed" when its folder is gone](tickets/open/T-166-pull-request-without-its-folder.md): Central can only refresh it from inside the folder

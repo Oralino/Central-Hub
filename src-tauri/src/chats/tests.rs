@@ -1806,3 +1806,39 @@ fn subagent_sessions_are_left_out_of_the_lists() {
         ["mine"]
     );
 }
+
+#[test]
+fn job_folder_sessions_are_left_out_of_the_lists() {
+    let mut chats = vec![
+        chat(
+            Tool::ClaudeCode,
+            "worker",
+            Some("c:/Data/worktrees/hub/job-1-1/task-1"),
+            1,
+        ),
+        chat(
+            Tool::Codex,
+            "chat-worktree",
+            Some("C:\\Data\\worktrees\\chats\\x"),
+            2,
+        ),
+        chat(
+            Tool::Codex,
+            "look-alike",
+            Some("C:\\Data\\worktrees\\hubble"),
+            3,
+        ),
+        chat(Tool::ClaudeCode, "no-folder", None, 4),
+        chat(
+            Tool::Antigravity,
+            "lead",
+            Some("C:\\Data\\worktrees\\runtime\\1-1"),
+            5,
+        ),
+    ];
+    super::without_job_folders(&mut chats, std::path::Path::new("C:\\Data\\worktrees"));
+    assert_eq!(
+        chats.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(),
+        ["chat-worktree", "look-alike", "no-folder"]
+    );
+}
