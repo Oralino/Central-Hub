@@ -78,6 +78,12 @@ test("the one thing that waits is named after its block", () => {
   assert.equal(say({ id: "ci:job-1" }), "A pull request failed its checks");
 });
 
+test("a failing pull request names its project", () => {
+  const ci = item("ci:a", 1, { target: { kind: "job", jobId: "a" } });
+  const jobs = [{ ...job("a", "completed"), repoPath: "C:/Code/shop/" }];
+  assert.equal(waitingRows([ci], [], () => 0, jobs)[0].sentence, "A pull request in shop failed its checks");
+});
+
 test("a job that waits isn't also running", () => {
   const jobs = [job("a", "running"), job("b", "running"), job("c", "completed"), job("d", "pending")];
   const waiting = waitingRows([item("a", 1)], [], () => 0);

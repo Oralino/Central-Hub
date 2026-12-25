@@ -99,7 +99,7 @@ function Now({
 }) {
   const now = useNow(30_000);
   const { items, loading, error } = home.needsYou;
-  const waiting = waitingRows(items, jobs.filter(readyToFinish), (j) => toTimestampMs(j.updatedAt));
+  const waiting = waitingRows(items, jobs.filter(readyToFinish), (j) => toTimestampMs(j.updatedAt), jobs);
   const running = runningJobs(jobs, waiting);
   const away = awayJob(home.awayJobs, jobs, waiting);
   const runningFor = (job: Job) => formatDuration(now - jobSpan(job, now).startMs);

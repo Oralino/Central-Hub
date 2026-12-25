@@ -22,6 +22,7 @@ Approved by the owner on 2026-12-25 from the interactive mockup [home-redesign.h
 - **The right panel has one line per thing**, opening in place: plans, the team's helpers, the local model. The Live job box is gone, because the sentence says it.
 - **"While you were away"** means the window had no focus when the job ended. App keeps the list, since Home isn't on screen then; opening Jobs clears it. A cancelled job isn't announced: it was the owner's choice.
 - **A job where only Finish is left** is added by Home itself, because the core's list misses it (T-162). "Open Needs you" doesn't show that one until then.
+- **A failing pull request names its project** ("A pull request in shop failed its checks"): without it the owner took it for the one just opened.
 - Different from the mockup: a chat's branch shows only for chats in their own worktree, since for the others Central doesn't know it.
 
 ## Changes
@@ -33,7 +34,7 @@ Branch `feat/T-165-home-redesign`, PR [#154](https://github.com/Oralino/Central-
 - `StatCard` is no longer used by any screen; it stays in the catalogue.
 
 ## Verification
-- Checks: lint, format, typecheck, build and all 184 frontend tests pass (11 of them new). No Rust changed.
+- Checks: lint, format, typecheck, build and all 185 frontend tests pass (12 of them new). No Rust changed.
 - Dev app over the debug port, real data, at 2752 x 1130, 1600 x 900, 1280 x 800 and 900 x 700: the page and the message box share their edges; no job chats in the list; the chevron by keyboard; the project switch; show more and fewer; "New chat in"; the numbers and rows open their tabs.
 - Two real jobs (Haiku, scratch repository): planning, "0 of 1 task done" and then waiting showed live. A cancelled job was not announced; one that finished without focus was, and opening it cleared the line.
 - Used-up plan: real app with made-up answers for the quotas and the "Needs you" list. The sentence, the panel and "Pick a model" (opens the menu) work.

@@ -19,11 +19,19 @@ export interface NowRow {
 
 const QA_FAILED = /^QA failed/;
 
-/** The sentence for the one thing that waits, in the words of its block. */
-function waitingSentence(item: NeedsYouItem): string {
+/** The sentence for the one thing that waits, in the words of its block. A pull request names its project:
+ * the owner may have others open elsewhere. */
+function waitingSentence(item: NeedsYouItem, jobs: Job[]): string {
   if (item.kind === "approval") return "A chat is waiting for your OK";
   // The core's row for a failing pull request has no block kind, only this id (notify/mod.rs).
-  if (item.id.startsWith("ci:")) return "A pull request failed its checks";
+  if (item.id.startsWith("ci:")) {
+    const project = jobs
+      .find((j) => j.id === jobIdOf(item.target))
+      ?.repoPath.split(/[\\/]/)
+      .filter(Boolean)
+      .pop();
+    return `A pull request${project ? ` in ${project}` : ""} failed its checks`;
+  }
   switch (item.blockKind) {
     case "reviewPending":
       return "A job is ready for its review";
@@ -45,9 +53,15 @@ const jobIdOf = (target: NotifyTarget) => (target.kind === "chat" ? null : targe
 
 /**
  * Everything that waits for the owner, longest first: the "Needs you" list, and the jobs where only Finish
- * is left, which that list doesn't hold yet (T-162). `updatedMs` reads a job's last change.
+ * is left, which that list doesn't hold yet (T-162). `updatedMs` reads a job's last change;
+ * `jobs` names the project of a pull request.
  */
-export function waitingRows(items: NeedsYouItem[], finishable: Job[], updatedMs: (job: Job) => number): NowRow[] {
+export function waitingRows(
+  items: NeedsYouItem[],
+  finishable: Job[],
+  updatedMs: (job: Job) => number,
+  jobs: Job[] = [],
+): NowRow[] {
   const listed = new Set(items.map((i) => jobIdOf(i.target)));
   const rows = items.map((item): NowRow => ({
     id: item.id,
@@ -56,7 +70,7 @@ export function waitingRows(items: NeedsYouItem[], finishable: Job[], updatedMs:
     detail: item.reason,
     sinceMs: item.since * 1000,
     target: item.target,
-    sentence: waitingSentence(item),
+    sentence: waitingSentence(item, jobs),
   }));
   for (const job of finishable)
     if (!listed.has(job.id))
