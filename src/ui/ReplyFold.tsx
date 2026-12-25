@@ -5,7 +5,7 @@
 // or closed by hand. The thought still being written is left out: the Working row shows it (T-116).
 // Muted, set off by a rule, never the serif voice, so it never reads as the answer. A reply with
 // nothing to open (only a "Worked for" line) shows the row without a chevron.
-// T-157: collapsing a fold that opened by itself is remembered (`chats/foldPreference.ts`): the next
+// T-167: collapsing a fold that opened by itself is remembered (`chats/foldPreference.ts`): the next
 // ones stay closed until the owner opens one again.
 // T-119 (mockup `fold-a-live.html`): while open, the header sticks to the top of the chat and a
 // "Collapse steps" row closes it from the bottom; each progress text or thought heads a section of
@@ -79,7 +79,7 @@ export function ReplyFold({
   const shown = items.filter((i) => !(i.kind === "thought" && (i.live || !i.text.trim())));
   const hasBody = shown.length > 0 || extra != null;
   // Open by default while the reply runs and, for the newest reply, after it, unless the owner keeps
-  // steps closed (T-157).
+  // steps closed (T-167).
   const keepClosed = useSyncExternalStore(subscribeStepsCollapsed, stepsCollapsed);
   const opensByItself = running || defaultOpen;
   const open = hasBody && foldOpen(manual, keepClosed, opensByItself);

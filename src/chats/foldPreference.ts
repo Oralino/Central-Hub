@@ -1,4 +1,4 @@
-// The owner's choice to keep reply folds closed (T-157). A fold that would open by itself (a running
+// The owner's choice to keep reply folds closed (T-167). A fold that would open by itself (a running
 // reply, or the chat's newest one) stays closed once they have collapsed such a fold, in every chat
 // and after a restart, until they open one again.
 
