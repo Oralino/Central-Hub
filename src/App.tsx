@@ -24,6 +24,7 @@ import { ChatOverview, OverviewMenu, useHiddenSections } from "./components/Chat
 import { ChatContextCard, type ChatContextPanelState } from "./components/ChatContextCard";
 import { StrataLoadHost } from "./strata/StrataLoadHost";
 import { HomeSidePanel } from "./home/HomeSidePanel";
+import { useAwayJobs } from "./home/useAwayJobs";
 import ClaudeArtifactsView from "./claudeweb/ClaudeArtifactsView";
 import ExploreView from "./claudeweb/ExploreView";
 import { START_CHAT_EVENT, type ChatSeed, type StartChatRequest } from "./claudeweb/seed";
@@ -245,6 +246,14 @@ export default function App() {
     () => blockedChatIds(jobs, approvals.pending, needsYou.items),
     [jobs, approvals.pending, needsYou.items],
   );
+
+  // Jobs that ended while the owner was in another window, for Home (T-165); the Jobs tab shows them too.
+  const { awayJobs, clearAwayJobs } = useAwayJobs(jobs);
+  useEffect(() => {
+    if (view !== "jobs") return;
+    clearAwayJobs();
+    return clearAwayJobs;
+  }, [view, clearAwayJobs]);
 
   // Jumps to the chat, job or task a "Needs you" row or a clicked toast is about.
   function openTarget(target: NotifyTarget) {
@@ -733,6 +742,7 @@ export default function App() {
                 setSettingsFocus("approvalTimeout");
                 setSettingsSection("workers");
               }}
+              home={{ needsYou, blockedChatIds: blockedChats, awayJobs, onOpenTarget: openTarget, onOpenView: setView }}
               onJobStarted={(startedJob) => {
                 setJobFocus({ id: startedJob.id, seq: ++jobFocusSeq.current, job: startedJob, focus: false });
               }}
@@ -789,12 +799,11 @@ export default function App() {
                   )}
                   {!chat && thisPcModel && (
                     <PanelBox title="This computer" storageKey="hub.home.folded.computer">
-                      <ThisComputerCard local={thisPcModel} />
+                      <ThisComputerCard local={thisPcModel} compact />
                     </PanelBox>
                   )}
                   {!chat && (
                     <HomeSidePanel
-                      jobs={jobs}
                       team={{
                         teams: teams ?? [],
                         defaultId: teams?.[0]?.id ?? null,
@@ -805,7 +814,6 @@ export default function App() {
                         onTurnOn: turnOnTeam,
                         onEdit: () => setView("roster"),
                       }}
-                      onOpenJob={openJob}
                     />
                   )}
                 </>

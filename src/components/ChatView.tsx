@@ -83,7 +83,8 @@ import {
 } from "../chats/queuedSend";
 import { api as usageApi } from "../usage/client";
 import type { ProviderQuota } from "../usage/api";
-import { HomeOverview } from "../home/HomeOverview";
+import { HomeOverview, type HomeLinks } from "../home/HomeOverview";
+import { pausedPlan } from "../home/pausedPlan";
 import ChatJobCard from "../jobs/ChatJobCard";
 import StartJobDialog, { type RosterPresetOption } from "../jobs/StartJobDialog";
 import { api as jobsApi } from "../jobs/client";
@@ -169,6 +170,7 @@ export default function ChatView({
   onChangeApprovalTimeout,
   seed = null,
   onSeedUsed,
+  home,
 }: {
   chat: ChatSummary | null;
   defaultFolder: string | null;
@@ -202,6 +204,8 @@ export default function ChatView({
   seed?: ChatSeed | null;
   /** Called once the seed is in the composer, so App can drop it. */
   onSeedUsed?: () => void;
+  /** What waits, runs or ended, for Home above a new chat's message box (T-165). */
+  home: HomeLinks;
 }) {
   const [transcript, setTranscript] = useState<Transcript | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -1804,14 +1808,27 @@ ${d}`
           </div>
         </div>
       ) : (
-        <div className="min-h-0 flex-1 overflow-y-auto px-6 py-6">
+        // The gutter on both sides keeps Home as wide as the message box, scrolling or not.
+        <div className="min-h-0 flex-1 [scrollbar-gutter:stable_both-edges] overflow-y-auto px-3.5 py-6">
           {blank ? (
             <div className="flex h-full flex-col items-center justify-center gap-1 text-center">
               <p className="text-title text-text">Chat cleared</p>
               <p className="text-text-muted">The agent has no memory of it. Start a new task below.</p>
             </div>
           ) : (
-            <HomeOverview jobs={jobs} onOpenChat={onOpenChat} />
+            <HomeOverview
+              jobs={jobs}
+              home={home}
+              folder={newChat.picks.folder}
+              paused={pausedPlan(quotas, newChat.picks.tool, newChat.picks.model, newChat.picks.source)}
+              onPickModel={() => modelButtonRef.current?.click()}
+              onOpenChat={onOpenChat}
+              onNewChatIn={(folder) => {
+                if (wtBusyRef.current) return;
+                newChat.setPicks((p) => ({ ...p, folder }));
+                composer.textareaRef.current?.focus();
+              }}
+            />
           )}
         </div>
       )}
@@ -2116,9 +2133,9 @@ ${d}`
                               ? `Message ${toolName} while it works…`
                               : chat
                                 ? `Reply in this ${toolName} chat`
-                                : "Reply to your assistant"
+                                : "Ask anything, or say what to build"
                     }
-                    aria-label={chat ? `Reply in this ${toolName} chat` : "Reply to your assistant"}
+                    aria-label={chat ? `Reply in this ${toolName} chat` : "Ask anything, or say what to build"}
                     className="max-h-60 min-h-8 w-full resize-none overflow-y-auto bg-transparent px-1 py-1 text-[14px] text-text outline-none placeholder:text-text-muted focus-visible:shadow-none!"
                   />
                   {ghost && (

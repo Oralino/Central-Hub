@@ -1,130 +1,398 @@
-// Home (mockups/01-home.png): what a new chat shows above its composer. A greeting, today's
-// numbers, and the chats to pick up again. Every number comes from the core; a card whose
-// source can't be read says so instead of showing zero.
+// Home (T-165, mockups/home-redesign.html): what a new chat shows above its message box. First one sentence
+// with what matters now and its one button, then today's numbers in a line, then the chats to pick up again.
+// Rendered by ChatView; every number comes from the core, and one that can't be read says so.
+import type { ReactNode } from "react";
+import type { ChatSummary } from "../chats/api";
 import { api as chatsApi } from "../chats/client";
-import { useWorktrees, worktreeFor } from "../chats/worktrees";
-import { TOOL_NAME } from "../chats/ProjectsTree";
-import type { ChatIndex, ChatSummary } from "../chats/api";
 import type { Job } from "../jobs/api";
-import { isJobActive } from "../jobs/display";
+import { jobSpan } from "../jobs/display";
+import { TaskStrip } from "../jobs/TaskStrip";
 import { formatTokens, formatUsd } from "../lib/format";
-import { formatAge } from "../lib/time";
-import { useLoaded, type Loaded } from "../lib/useLoaded";
+import { formatAge, formatDuration, toTimestampMs } from "../lib/time";
+import { useLoaded } from "../lib/useLoaded";
+import { useNow } from "../lib/useNow";
+import type { NeedsYouItem, NotifyTarget } from "../needsyou/api";
+import { openLabel, waitingFor } from "../needsyou/display";
+import { readyToFinish } from "../review/display";
 import { api as usageApi } from "../usage/client";
-import type { UsageSummary } from "../usage/api";
-import { ProviderMark, SectionHeader, StatCard } from "../ui";
+import { Answer, Button, Icon, StatusDot, type AnswerTone, type IconName } from "../ui";
+import { awayJob, jobProgress, recentChats, runningJobs, waitingRows, type NowRow } from "./home";
+import { RecentChats, useRecentChats } from "./RecentChats";
 
-const RECENT_CHATS = 6;
+/** What App knows and Home needs; passed through ChatView. */
+export interface HomeLinks {
+  needsYou: { items: NeedsYouItem[]; loading: boolean; error: string | null };
+  /** Chats with an open approval or a blocked job. */
+  blockedChatIds: ReadonlySet<string>;
+  /** Jobs that ended while the owner was in another window, newest first. */
+  awayJobs: string[];
+  onOpenTarget: (target: NotifyTarget) => void;
+  onOpenView: (view: "usage" | "jobs" | "needsyou") => void;
+}
 
-export function HomeOverview({ jobs, onOpenChat }: { jobs: Job[]; onOpenChat: (chat: ChatSummary) => void }) {
-  const [today] = useLoaded(() => usageApi.getUsageSummary("today"));
-  const [week] = useLoaded(() => usageApi.getUsageSummary("week"));
-  const [chats] = useLoaded(() => chatsApi.listChats().then(recentChats));
+/** The picked model's plan when it is used up. */
+export interface PausedPlan {
+  name: string;
+  /** "7:51 PM"; null when the provider gave no time. */
+  until: string | null;
+}
 
-  const running = jobs.filter(isJobActive).length;
-  const mergedTasks = jobs.reduce((n, job) => n + job.tasks.filter((t) => t.mergedCommit).length, 0);
+const MAX_ROWS = 5;
+const ROW_TONE = { waiting: "text-warning", finished: "text-success", failed: "text-danger" } as const;
 
+export function HomeOverview({
+  jobs,
+  home,
+  folder,
+  paused,
+  onPickModel,
+  onOpenChat,
+  onNewChatIn,
+}: {
+  jobs: Job[];
+  home: HomeLinks;
+  folder: string | null;
+  paused: PausedPlan | null;
+  onPickModel: () => void;
+  onOpenChat: (chat: ChatSummary) => void;
+  onNewChatIn: (folder: string) => void;
+}) {
+  const [chats, retryChats] = useRecentChats(() => chatsApi.listChats().then(recentChats));
+  const empty = chats.status === "ready" && chats.value.length === 0;
   return (
-    <div className="mx-auto flex w-full max-w-[880px] flex-col gap-6">
-      <div>
-        <h2 className="text-[20px] font-semibold tracking-tight text-text">{greeting(new Date())}</h2>
-        <p className="mt-0.5 text-[13px] text-text-tertiary">
-          {new Date().toLocaleDateString(undefined, { weekday: "long" })},{" "}
-          {running === 0 ? "no jobs running" : `${running} ${running === 1 ? "job" : "jobs"} running`}
-        </p>
-      </div>
-
-      <section className="grid grid-cols-3 gap-3" aria-label="Today">
-        <StatCard label="Tokens today" {...tokensCard(today)} />
-        <StatCard label="API spend in 7 days" {...spendCard(week)} />
-        <StatCard
-          label="Tasks merged this session"
-          value={String(mergedTasks)}
-          sub={`across ${jobs.length} ${jobs.length === 1 ? "job" : "jobs"}`}
+    <div className="@container mx-auto flex w-full max-w-198 flex-col gap-8 pt-2">
+      <section aria-label="Right now" className="flex flex-col">
+        <p className="mb-1 pl-8 text-[13px] text-text-muted">{greeting(new Date())}</p>
+        <Now jobs={jobs} home={home} paused={paused} first={empty && jobs.length === 0} onPickModel={onPickModel} />
+        {!(empty && jobs.length === 0) && <Numbers jobs={jobs} onOpenView={home.onOpenView} />}
+      </section>
+      {!empty && (
+        <RecentChats
+          chats={chats}
+          onRetry={retryChats}
+          folder={folder}
+          blockedChatIds={home.blockedChatIds}
+          onOpenChat={onOpenChat}
+          onNewChatIn={onNewChatIn}
         />
-      </section>
-
-      <section className="flex flex-col gap-2.5">
-        <SectionHeader title="Pick up where you left off" meta="all projects" />
-        <RecentChats chats={chats} onOpenChat={onOpenChat} />
-      </section>
+      )}
     </div>
   );
 }
 
-function RecentChats({ chats, onOpenChat }: { chats: Loaded<ChatSummary[]>; onOpenChat: (chat: ChatSummary) => void }) {
-  const worktrees = useWorktrees();
-  if (chats.status !== "ready") {
-    return (
-      <p className="py-2 text-[13px] text-text-muted">
-        {chats.status === "loading" ? "Reading your chats…" : "Couldn't read your chats."}
-      </p>
-    );
+/**
+ * The sentence. What waits for the owner comes first, then a used-up plan (it stops the next message), then
+ * a job that ended while they were away, then what runs. The rest of what goes on is listed under it.
+ */
+function Now({
+  jobs,
+  home,
+  paused,
+  first,
+  onPickModel,
+}: {
+  jobs: Job[];
+  home: HomeLinks;
+  paused: PausedPlan | null;
+  first: boolean;
+  onPickModel: () => void;
+}) {
+  const now = useNow(30_000);
+  const { items, loading, error } = home.needsYou;
+  const waiting = waitingRows(items, jobs.filter(readyToFinish), (j) => toTimestampMs(j.updatedAt));
+  const running = runningJobs(jobs, waiting);
+  const away = awayJob(home.awayJobs, jobs, waiting);
+  const runningFor = (job: Job) => formatDuration(now - jobSpan(job, now).startMs);
+  const runningRow = (job: Job): NowRow => ({
+    id: job.id,
+    kind: "running",
+    title: job.title,
+    detail: `Running, ${jobProgress(job)}`,
+    sinceMs: jobSpan(job, now).startMs,
+    target: { kind: "job", jobId: job.id },
+    sentence: "",
+  });
+  // Said in a line of its own when something else has the sentence, so a finished job is never lost.
+  const awayRow: NowRow[] = away
+    ? [
+        {
+          ...runningRow(away),
+          kind: away.status === "failed" ? "failed" : "finished",
+          detail: `${away.status === "failed" ? "Failed" : "Finished"} while you were away`,
+          sinceMs: jobSpan(away, now).endMs,
+        },
+      ]
+    : [];
+  const working = running.map(runningRow);
+  const rows = [...awayRow, ...working];
+  const openJob = (job: Job) => home.onOpenTarget({ kind: "job", jobId: job.id });
+  const line = (rest: Omit<Parameters<typeof Sentence>[0], "now" | "onOpen">) => (
+    <Sentence {...rest} now={now} onOpen={home.onOpenTarget} />
+  );
+
+  if (waiting.length === 1) {
+    const [one] = waiting;
+    return line({
+      icon: "alert",
+      tone: "warn",
+      title: one.sentence,
+      detail: `${endSentence(one.title)} ${endSentence(one.detail)} Waiting ${waitedFor(one, now)}`,
+      action: (
+        <Button variant="primary" size="sm" onClick={() => home.onOpenTarget(one.target)}>
+          {openLabel(one.target)}
+        </Button>
+      ),
+      rows,
+    });
   }
-  if (chats.value.length === 0) {
-    return <p className="py-2 text-[13px] text-text-muted">No chats yet. Ask your assistant below to start one.</p>;
+  if (waiting.length > 1)
+    return line({
+      icon: "alert",
+      tone: "warn",
+      title: `${waiting.length} things are waiting for you`,
+      detail: "The one waiting longest is first",
+      action: items.length > 0 && (
+        <Button size="sm" onClick={() => home.onOpenView("needsyou")}>
+          Open Needs you
+        </Button>
+      ),
+      rows: [...waiting, ...rows],
+    });
+  if (error)
+    return line({
+      icon: "alert",
+      tone: "warn",
+      title: "Couldn't check what needs you",
+      detail: error,
+      rows,
+    });
+  if (loading) return line({ icon: "clock", tone: "muted", title: "Checking what's going on", rows: [] });
+  if (paused)
+    return line({
+      icon: "alert",
+      tone: "warn",
+      title: paused.until ? `${paused.name} is paused until ${paused.until}` : `${paused.name} is used up for now`,
+      detail: "The picked model's plan is used up. Pick another model to start now",
+      action: (
+        <Button size="sm" onClick={onPickModel}>
+          Pick a model
+        </Button>
+      ),
+      rows,
+    });
+  if (away) {
+    const failed = away.status === "failed";
+    const { startMs, endMs } = jobSpan(away, now);
+    return line({
+      icon: failed ? "alert" : "check",
+      tone: failed ? "danger" : "ok",
+      title: `A job ${failed ? "failed" : "finished"} while you were away`,
+      detail: `${endSentence(away.title)} ${jobProgress(away)}, in ${formatDuration(endMs - startMs)}`,
+      action: (
+        <Button size="sm" onClick={() => openJob(away)}>
+          Open job
+        </Button>
+      ),
+      rows: working,
+    });
   }
-  const columns = "grid grid-cols-[24px_minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)_48px] items-center gap-3";
-  // A chat in its own worktree (T-101) belongs to its repo's project.
-  const project = (folder: string | null) => folderName(worktreeFor(worktrees, folder)?.repo ?? folder);
+  if (running.length === 1) {
+    const [job] = running;
+    return line({
+      icon: "jobs",
+      tone: "running",
+      title: job.tasks.length === 0 ? "A job is starting" : `A job is running, ${jobProgress(job)}`,
+      detail: `${job.title}, ${runningFor(job)} so far`,
+      extra: job.tasks.length > 0 && <TaskStrip tasks={job.tasks} label={jobProgress(job)} />,
+      action: (
+        <Button size="sm" onClick={() => openJob(job)}>
+          Open job
+        </Button>
+      ),
+      rows: [],
+    });
+  }
+  if (running.length > 1)
+    return line({
+      icon: "jobs",
+      tone: "running",
+      title: `${running.length} jobs are running`,
+      detail: "Nothing needs you",
+      rows,
+    });
+  if (first)
+    return line({
+      icon: "chat",
+      tone: "muted",
+      title: "What are we building?",
+      detail: "Pick a folder and a model below, then ask",
+      rows: [],
+    });
+  const last = jobs.filter((j) => j.status === "completed").sort((a, b) => jobSpan(b).endMs - jobSpan(a).endMs)[0];
+  return line({
+    icon: "check",
+    tone: "muted",
+    title: "Nothing needs you",
+    detail: last ? (
+      <>
+        <span className="shrink-0">Last finished:</span>
+        <Button variant="ghost" size="sm" className="-mx-1 max-w-full min-w-0 shrink!" onClick={() => openJob(last)}>
+          <span className="truncate">{last.title}</span>
+        </Button>
+        <span className="shrink-0 text-text-muted">{agoOf(jobSpan(last).endMs, now)}</span>
+      </>
+    ) : (
+      "No jobs running"
+    ),
+    rows: [],
+  });
+}
+
+/** The Answer with its one button beside it, a job's progress under it and up to five lines below. */
+function Sentence({
+  icon,
+  tone,
+  title,
+  detail,
+  extra,
+  action,
+  rows,
+  now,
+  onOpen,
+}: {
+  icon: IconName;
+  tone: AnswerTone;
+  title: string;
+  detail?: ReactNode;
+  extra?: ReactNode;
+  action?: ReactNode;
+  rows: NowRow[];
+  now: number;
+  onOpen: (target: NotifyTarget) => void;
+}) {
+  const hidden = rows.length - MAX_ROWS;
   return (
-    <div className="flex flex-col">
-      <div className={`${columns} border-b border-line px-2 pb-2 text-[11px] text-text-muted`} aria-hidden="true">
-        <span />
-        <span>chat</span>
-        <span>project</span>
-        <span>tool</span>
-        <span className="text-right">when</span>
+    <>
+      <div className="flex flex-col gap-x-4 gap-y-2.5 @xl:flex-row @xl:items-start">
+        <Answer icon={icon} tone={tone} title={title} className="min-w-0 flex-1">
+          {typeof detail === "string" ? <span className="line-clamp-2 min-w-0 break-words">{detail}</span> : detail}
+        </Answer>
+        {action && <div className="ml-8 @xl:mt-0.5 @xl:ml-0">{action}</div>}
       </div>
-      <ul>
-        {chats.value.map((chat) => (
-          <li key={`${chat.tool}:${chat.id}`} className="border-b border-line">
-            <button
-              type="button"
-              onClick={() => onOpenChat(chat)}
-              className={`${columns} h-10 w-full rounded-sm px-2 text-left text-[13px] transition-colors hover:bg-surface-raised`}
-            >
-              <ProviderMark provider={chat.tool} size="sm" />
-              <span className="truncate text-text">{chat.title}</span>
-              <span className="truncate text-text-secondary">{project(chat.folder)}</span>
-              <span className="truncate text-text-secondary">{TOOL_NAME[chat.tool]}</span>
-              <span className="text-right font-mono text-[11px] text-text-muted">{formatAge(chat.updatedMs)}</span>
-            </button>
-          </li>
-        ))}
-      </ul>
+      {extra && <div className="mt-2.5 ml-8 max-w-65">{extra}</div>}
+      {rows.length > 0 && (
+        <ul className="mt-3 ml-8 divide-y divide-line border-t border-line">
+          {rows.slice(0, MAX_ROWS).map((row) => (
+            <li key={row.id}>
+              <button
+                type="button"
+                onClick={() => onOpen(row.target)}
+                className="flex min-h-9.5 w-full cursor-pointer items-center gap-2.5 rounded-md py-1.5 pr-2 pl-1 text-left text-[13px] outline-none hover:bg-surface-sunk focus-visible:shadow-focus"
+              >
+                <span className="flex w-3 shrink-0 justify-center">
+                  {row.kind === "running" ? (
+                    <StatusDot status="running" />
+                  ) : (
+                    <Icon name={row.kind === "finished" ? "check" : "alert"} size={12} className={ROW_TONE[row.kind]} />
+                  )}
+                </span>
+                {row.kind === "waiting" && <span className="sr-only">Waiting for you: </span>}
+                <span className="flex min-w-0 flex-1 flex-col @xl:flex-row @xl:items-baseline @xl:gap-2.5">
+                  <span className="max-w-full truncate text-text @xl:max-w-3/5 @xl:shrink-0">{row.title}</span>
+                  <span className="sr-only">, </span>
+                  <span className="min-w-0 truncate text-[12px] text-text-muted">{row.detail}</span>
+                </span>
+                <span className="sr-only">, </span>
+                <span className="shrink-0 font-mono text-[11px] text-text-muted">{formatAge(row.sinceMs, now)}</span>
+              </button>
+            </li>
+          ))}
+          {hidden > 0 && <li className="py-2 pl-6.5 text-[12px] text-text-muted">And {hidden} more</li>}
+        </ul>
+      )}
+    </>
+  );
+}
+
+/** Today's numbers in one quiet line; each opens the tab it comes from. */
+function Numbers({ jobs, onOpenView }: { jobs: Job[]; onOpenView: HomeLinks["onOpenView"] }) {
+  const [today, retryToday] = useLoaded(() => usageApi.getUsageSummary("today"));
+  const [week, retryWeek] = useLoaded(() => usageApi.getUsageSummary("week"));
+  const merged = jobs.reduce((n, job) => n + job.tasks.filter((t) => t.mergedCommit).length, 0);
+  const failed = today.status === "failed" || week.status === "failed";
+  const loading = today.status === "loading" || week.status === "loading";
+  const cached = () => {
+    if (today.status !== "ready") return undefined;
+    const { inputTokens, cacheReadTokens } = today.value.tokens;
+    const read = inputTokens + cacheReadTokens;
+    return read > 0 ? `${Math.round((cacheReadTokens / read) * 100)}% of what was read came from the cache` : undefined;
+  };
+  return (
+    <div className="mt-3.5 ml-5.5 flex flex-wrap items-center gap-x-1 text-[12px] text-text-muted">
+      {today.status === "ready" && (
+        <Figure
+          value={formatTokens(today.value.tokens.totalTokens)}
+          label="tokens today"
+          hint={cached()}
+          onClick={() => onOpenView("usage")}
+        />
+      )}
+      {week.status === "ready" && (
+        <Figure
+          value={formatUsd(week.value.apiCostUsd)}
+          label="API spend in 7 days"
+          hint="API keys only, plans not included"
+          onClick={() => onOpenView("usage")}
+        />
+      )}
+      {merged > 0 && (
+        <Figure
+          value={String(merged)}
+          label={merged === 1 ? "task merged" : "tasks merged"}
+          hint={`In ${jobs.length} ${jobs.length === 1 ? "job" : "jobs"}`}
+          onClick={() => onOpenView("jobs")}
+        />
+      )}
+      {loading && <span className="px-2.5 leading-7">Reading your usage…</span>}
+      {failed && (
+        <span className="flex items-center pl-2.5">
+          Couldn't read your usage.
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => {
+              if (today.status === "failed") retryToday();
+              if (week.status === "failed") retryWeek();
+            }}
+          >
+            Try again
+          </Button>
+        </span>
+      )}
     </div>
   );
 }
 
-function tokensCard(today: Loaded<UsageSummary>) {
-  if (today.status !== "ready")
-    return { value: "—", sub: today.status === "loading" ? "Loading" : "Usage unavailable" };
-  const { totalTokens, inputTokens, cacheReadTokens } = today.value.tokens;
-  const read = inputTokens + cacheReadTokens;
-  return {
-    value: formatTokens(totalTokens),
-    sub: read > 0 ? `${Math.round((cacheReadTokens / read) * 100)}% served from cache` : "No tokens yet today",
-  };
+function Figure({ value, label, hint, onClick }: { value: string; label: string; hint?: string; onClick: () => void }) {
+  return (
+    <Button variant="ghost" size="sm" tooltip={hint} onClick={onClick} className="gap-1.5! font-normal!">
+      <span className="font-mono tabular-nums">{value}</span>
+      <span className="text-text-muted">{label}</span>
+    </Button>
+  );
 }
 
-function spendCard(week: Loaded<UsageSummary>) {
-  if (week.status !== "ready") return { value: "—", sub: week.status === "loading" ? "Loading" : "Usage unavailable" };
-  return { value: formatUsd(week.value.apiCostUsd), sub: "API keys only, plans excluded" };
+const waitedFor = (row: NowRow, now: number) => waitingFor(row.sinceMs / 1000, now).replace(/ ago$/, "");
+const endSentence = (text: string) => (/[.!?…]$/.test(text.trim()) ? text.trim() : `${text.trim()}.`);
+
+function agoOf(ms: number, now: number): string {
+  const age = formatAge(ms, now);
+  return age === "now" ? "just now" : `${age} ago`;
 }
 
-/** The newest chats across every folder and the loose ones. */
-function recentChats(index: ChatIndex): ChatSummary[] {
-  return [...index.folders.flatMap((f) => f.tools.flatMap((t) => t.chats)), ...index.loose]
-    .sort((a, b) => b.updatedMs - a.updatedMs)
-    .slice(0, RECENT_CHATS);
-}
-
-function folderName(folder: string | null): string {
-  return folder?.split("\\").filter(Boolean).pop() ?? "No folder";
-}
-
+/** "Good morning, it's Friday". */
 function greeting(now: Date): string {
   const hour = now.getHours();
-  return hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
+  const hello = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
+  return `${hello}, it's ${now.toLocaleDateString("en", { weekday: "long" })}`;
 }
