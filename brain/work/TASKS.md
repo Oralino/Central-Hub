@@ -3,6 +3,7 @@
 Index of open and in-progress tickets. Closed ones: [DONE.md](DONE.md). Template: [tickets/_TEMPLATE.md](tickets/_TEMPLATE.md).
 
 ## In progress
+- [T-178 Explore and Claude artifacts in a card of their own](tickets/in-progress/T-178-sidebar-claude-card.md): below the Central card, titled From Claude
 - [T-177 Mock data in the release, copied helpers and huge functions](tickets/in-progress/T-177-code-cleanup.md): cleanup after the audit
 - [T-176 Ending a build job deleted work that was never merged](tickets/in-progress/T-176-keep-unmerged-job-work.md): unmerged branches and uncommitted files are kept now
 
