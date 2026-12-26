@@ -175,6 +175,9 @@ pub(super) struct JobHandle {
     history: Arc<JobHistory>,
     /// Held while a snapshot is taken and written, so saves land in order (T-043).
     save_lock: Mutex<()>,
+    /// Held while the job's state is read and reported, so reports land in order (T-171).
+    /// Locked before `job`, never while it is held.
+    report_lock: Mutex<()>,
     /// What the job needs from the owner and where it goes back to (T-090). Locked only while
     /// `job` is held.
     block: Mutex<BlockBook>,
@@ -197,25 +200,36 @@ impl JobHandle {
             .unwrap_or_else(|| "Cancelled by the owner".into())
     }
 
+    /// Sends one event to the UI and saves the job when it changed. Called everywhere with no
+    /// job lock held. A `JobUpdated` goes through `report_job` instead of being sent as given.
     pub(super) fn emit(&self, event: JobEvent) {
+        if matches!(event, JobEvent::JobUpdated { .. }) {
+            return self.report_job();
+        }
         let changed = matches!(
             event,
-            JobEvent::JobUpdated { .. }
-                | JobEvent::TaskUpdated { .. }
+            JobEvent::TaskUpdated { .. }
                 | JobEvent::AgentUpdated { .. }
                 | JobEvent::ReviewUpdated { .. }
         );
-        let status = match &event {
-            JobEvent::JobUpdated { status, .. } => Some(*status),
-            _ => None,
-        };
         (self.sink)(event);
         if changed {
             self.save();
         }
-        if let (Some(status), Some(hook)) = (status, &self.status_hook) {
-            let snapshot = self.job.lock().unwrap_or_else(|e| e.into_inner()).clone();
-            hook(&snapshot, status);
+    }
+
+    /// Tells the UI and the status hook (notifications) the job's state as it is now, one report
+    /// at a time (T-171). Events are sent after the job lock is released, so one thread's could
+    /// land after a newer change of another and bring back a prompt the owner had already dealt
+    /// with. Two quick changes may be reported as one. Called by `emit`; the sink and the hook must
+    /// not send job events themselves.
+    fn report_job(&self) {
+        let _turn = self.report_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let now = self.job.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        (self.sink)(job_updated(&now));
+        self.save();
+        if let Some(hook) = &self.status_hook {
+            hook(&now, now.status);
         }
     }
 
@@ -731,6 +745,7 @@ impl OrchestratorState {
             sink,
             history: Arc::clone(&self.inner.history),
             save_lock: Mutex::new(()),
+            report_lock: Mutex::new(()),
             block: Mutex::new(BlockBook::default()),
             review_ctl: Mutex::new(ReviewControl::default()),
             status_hook: self

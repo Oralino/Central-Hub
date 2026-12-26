@@ -25,7 +25,8 @@ export default function BrowserStart({ onOpen }: { onOpen: (url: string) => void
       <div>
         <h3 className="text-[14px] font-medium text-text">Open a page</h3>
         <p className="mt-1 text-[12px] text-text-muted">
-          Dev servers on this PC, or any http(s) address. The agent in this chat can use the same page.
+          Dev servers on this PC, any http(s) address, or the path of an HTML file in this project. The agent in this
+          chat can use the same page.
         </p>
       </div>
       <section aria-label="Dev servers on this PC" className="flex flex-col">

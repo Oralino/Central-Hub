@@ -443,7 +443,7 @@ export default function App() {
 
   // Opens one of a tool's items. A shell or a page starts only when the owner asks for one.
   const openIn = (t: PanelTool) => {
-    if (t === "browser") openBrowserTab();
+    if (t === "browser") openBrowserTab(chatFolder ?? "");
     else if (t === "terminal" && chatFolder) focusTerminal(openTerminalTab(chatFolder));
   };
 

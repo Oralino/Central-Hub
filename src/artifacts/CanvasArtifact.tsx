@@ -479,7 +479,7 @@ export default function CanvasArtifact({ artifact }: BodyProps) {
                       srcDoc={page(f.html)}
                       width={f.w}
                       height={f.h}
-                      className="pointer-events-none block border-0"
+                      className="artifact-paper pointer-events-none block border-0"
                       tabIndex={-1}
                     />
                   ) : (

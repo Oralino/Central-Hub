@@ -1097,10 +1097,19 @@ impl Rig {
         (job.status, job.blocked.map(|b| b.kind))
     }
 
+    /// Waits until the status hook has reported `n` separate Blocked prompts. The report comes
+    /// just after the change, from the thread that made it, so an owner step taken before it
+    /// lands would rightly replace it (T-171).
+    fn prompted(&self, n: usize) {
+        self.wait_until("the prompt is reported", |r| {
+            let seen = r.status_changes();
+            seen.last() == Some(&JobStatus::Blocked)
+                && seen.iter().filter(|s| **s == JobStatus::Blocked).count() == n
+        });
+    }
+
     /// The statuses the status hook saw, consecutive repeats dropped.
     fn status_changes(&self) -> Vec<JobStatus> {
-        // The hook runs just after the job is saved, so let a call that is still in flight land.
-        std::thread::sleep(Duration::from_millis(150));
         let mut seen = self.statuses.lock().unwrap().clone();
         seen.dedup();
         seen
@@ -1139,7 +1148,7 @@ fn a_task_reaching_review_blocks_the_job_with_the_review_prompt() {
     );
     let why = rig.job().blocked.unwrap();
     assert!(why.since > 0 && !why.reason.is_empty() && !why.reason.contains('\n'));
-    assert!(rig.status_changes().contains(&JobStatus::Blocked));
+    rig.prompted(1);
     // Nothing started by itself.
     assert!(rig.review_state().rounds.is_empty());
     assert!(rig.reviewer.calls.lock().unwrap().is_empty());
@@ -1149,6 +1158,7 @@ fn a_task_reaching_review_blocks_the_job_with_the_review_prompt() {
 fn running_the_review_clears_the_prompt_and_an_approval_asks_for_qa_without_starting_it() {
     let rig = Rig::new(vec![Ok(approved())]);
     rig.work();
+    rig.prompted(1);
     let blocking = rig.hang(None);
     rig.state.request_review(&rig.job_id).unwrap();
     // While the reviewer runs nothing waits for the owner.
@@ -1165,6 +1175,7 @@ fn running_the_review_clears_the_prompt_and_an_approval_asks_for_qa_without_star
         rig.prompt(),
         (JobStatus::Blocked, Some(BlockKind::ReviewPending))
     );
+    rig.prompted(2);
 
     rig.state
         .set_reviewer(Arc::new(FakeReviewer::new(vec![Ok(approved())])));
@@ -1178,15 +1189,38 @@ fn running_the_review_clears_the_prompt_and_an_approval_asks_for_qa_without_star
     assert!(rig.qa.ran.lock().unwrap().is_empty());
     let reason = rig.job().blocked.unwrap().reason;
     assert!(reason.contains("QA"), "{reason}");
+    rig.prompted(3);
 
     rig.qa_run();
     assert_eq!(rig.prompt(), (JobStatus::Running, None));
     assert!(review_gate(&rig.job()).is_ok());
     // Review prompt, running, QA prompt, running: one prompt per step.
+    rig.wait_until("the last change is reported", |r| {
+        r.status_changes().last() == Some(&JobStatus::Running)
+    });
     let changes = rig.status_changes();
     let blocked = changes.iter().filter(|s| **s == JobStatus::Blocked).count();
     assert_eq!(blocked, 3, "{changes:?}");
-    assert_eq!(*changes.last().unwrap(), JobStatus::Running);
+}
+
+#[test]
+fn a_late_job_event_never_reports_an_older_state() {
+    let rig = Rig::new(vec![Ok(approved())]);
+    rig.work();
+    rig.prompted(1);
+    // One thread changed the job to Blocked and is slow to send its event ...
+    let late = super::engine::job_updated(&rig.job());
+    let _blocking = rig.hang(None);
+    // ... and the owner starts the review before it is sent.
+    rig.state.request_review(&rig.job_id).unwrap();
+    assert_eq!(rig.prompt(), (JobStatus::Running, None));
+    rig.state.get_handle(&rig.job_id).unwrap().emit(late);
+    assert_eq!(
+        rig.statuses.lock().unwrap().last(),
+        Some(&JobStatus::Running)
+    );
+    rig.state.stop_review(&rig.job_id).unwrap();
+    rig.idle();
 }
 
 #[test]
@@ -1305,6 +1339,7 @@ fn a_failed_qa_run_asks_the_owner_with_a_qa_failed_prompt() {
 fn a_fix_task_that_ends_in_review_asks_again_and_the_fix_loop_shows_no_prompt_meanwhile() {
     let rig = Rig::new(vec![Ok(changes("Fix it.", &[("a.rs", 1, "bad")]))]);
     rig.work();
+    rig.prompted(1);
     rig.review();
     // The fix task ran and is back in Review: the owner decides on the next review.
     let job = rig.job();
@@ -1321,6 +1356,7 @@ fn a_fix_task_that_ends_in_review_asks_again_and_the_fix_loop_shows_no_prompt_me
             .reason
             .contains("Run the review again")
     );
+    rig.prompted(2);
     // Create, first prompt, review running (fixes follow), second prompt: nothing in between.
     assert_eq!(
         rig.status_changes(),

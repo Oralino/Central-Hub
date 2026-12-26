@@ -335,7 +335,7 @@ function DockTray({ stateKey, folder, items, running, onDraft, onRoomChange }: D
       icon: "globe" as const,
       label: s.url.replace(/^https?:\/\//, ""),
       hint: "Preview",
-      open: () => openArtifact({ kind: "browser", root: "", url: s.url, startedBy: s.startedBy }, "agent"),
+      open: () => openArtifact({ kind: "browser", root: folder ?? "", url: s.url, startedBy: s.startedBy }, "agent"),
     })),
     ...components.map((p) => ({
       key: p,

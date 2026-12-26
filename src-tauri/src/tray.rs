@@ -62,16 +62,17 @@ pub fn setup_tray(app: &App) -> tauri::Result<()> {
 }
 
 /// Restores, shows, and focuses the main hub window and returns WebView2 to normal memory.
-/// Called from tray left-click and the tray context menu's "Open Central" item.
+/// Called from tray left-click, the tray context menu's "Open Central" item and a clicked
+/// notification. Not `get_webview_window`: it finds nothing while the built-in browser has a page
+/// open, as the window then holds more than one webview (T-173).
 pub fn show_main_window(app: &AppHandle) {
-    let win = app
-        .get_webview_window("main")
-        .or_else(|| app.webview_windows().into_values().next());
-    if let Some(win) = win {
+    if let Some(win) = app.get_window("main") {
         let _ = win.unminimize();
         let _ = win.show();
         let _ = win.set_focus();
-        crate::memory::set_window_low_memory(&win, false);
+    }
+    if let Some(webview) = app.get_webview("main") {
+        crate::memory::set_window_low_memory(&webview, false);
     }
 }
 
@@ -92,7 +93,7 @@ pub fn on_close_requested(window: &Window, api: &CloseRequestApi) {
     }
     api.prevent_close();
     let _ = window.hide();
-    if let Some(webview) = window.app_handle().get_webview_window(window.label()) {
+    if let Some(webview) = window.app_handle().get_webview(window.label()) {
         crate::memory::set_window_low_memory(&webview, true);
     }
 }

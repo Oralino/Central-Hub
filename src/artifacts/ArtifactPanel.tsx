@@ -28,6 +28,8 @@ import {
   useArtifacts,
   type Artifact,
   type ArtifactKind,
+  isWebPage,
+  openPageInBrowser,
 } from "./store";
 
 export interface BodyProps {
@@ -104,6 +106,7 @@ export function ArtifactActions({ activeId }: { activeId: string | null }) {
   }, [active, activeId, toast]);
 
   if (!active || active.spec.kind === "browser") return null;
+  const { spec } = active;
   const canText = !!exp?.text;
   const canOpen = !!exp?.openPath || !!exp?.openFolder;
   return (
@@ -128,6 +131,17 @@ export function ArtifactActions({ activeId }: { activeId: string | null }) {
         disabled={!canText}
         onClick={download}
       />
+      {spec.kind === "code" && isWebPage(spec.path) && (
+        <Button
+          variant="ghost"
+          size="sm"
+          iconOnly
+          icon="globe"
+          aria-label="Open in browser"
+          title="Open in browser"
+          onClick={() => openPageInBrowser(spec.root, spec.path)}
+        />
+      )}
       <Button
         variant="ghost"
         size="sm"

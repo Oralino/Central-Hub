@@ -3,7 +3,8 @@
 //! the chat's agent drive it (navigate, read, click, type, scroll). The panel's
 //! `BrowserArtifact.tsx` owns the toolbar and tells us where the body is; agents call
 //! `agent_call` through the MCP server. Pages get no Tauri IPC (the capability sets no `remote`
-//! URLs), only http(s) is allowed, and page text is passed to agents as data.
+//! URLs), only http(s) is allowed, and page text is passed to agents as data. HTML files of the
+//! chat's folder open through `site.rs`, a read-only local server (T-170).
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -22,6 +23,7 @@ mod capture;
 pub mod mcp;
 mod memory;
 mod scripts;
+mod site;
 
 pub use mcp::claude_args;
 pub use memory::start as start_memory_rules;
@@ -338,6 +340,15 @@ pub fn parse_url(raw: &str) -> Result<Url, String> {
     }
 }
 
+/// The address to load for what was typed: a file of the chat's folder `root` through the local
+/// project server (`site.rs`), anything else by `parse_url`. Called for the owner and the agents.
+fn open_address(raw: &str, root: Option<&str>) -> Result<Url, String> {
+    match site::local_path(raw) {
+        Some(path) => site::page_url(root, path),
+        None => parse_url(raw),
+    }
+}
+
 /// The addresses Tauri serves the app, its commands and its files under (T-154). No website uses
 /// them. In development the app is on a normal localhost port, which stays open for testing;
 /// `main_webview_only` in lib.rs keeps its commands from any page here.
@@ -370,6 +381,7 @@ pub async fn browser_open(
     h: f64,
     visible: bool,
     owner: Option<String>,
+    root: Option<String>,
 ) -> Result<(), String> {
     let _turn = gate().lock().await;
     let state = app.state::<BrowserState>();
@@ -387,6 +399,11 @@ pub async fn browser_open(
         }
         state.with(|i| i.pages.remove(&id));
     }
+    // A discarded page comes back at the address it had, not at `url`.
+    let url = match state.with(|i| i.discarded.contains_key(&id)) {
+        true => url,
+        false => open_address(&url, root.as_deref())?.into(),
+    };
     create_page(&app, id, url, (x, y, w, h), visible)
 }
 
@@ -708,13 +725,14 @@ pub async fn browser_go(
     id: String,
     action: String,
     url: Option<String>,
+    root: Option<String>,
 ) -> Result<(), String> {
     let state = app.state::<BrowserState>();
     let label = state.label_of(&id).ok_or("The browser isn't open.")?;
     let wv = app.get_webview(&label).ok_or("The browser isn't open.")?;
     match action.as_str() {
         "go" => {
-            let u = parse_url(url.as_deref().unwrap_or_default())?;
+            let u = open_address(url.as_deref().unwrap_or_default(), root.as_deref())?;
             state.update(&app, &id, |p| p.loading = true);
             wv.navigate(u).map_err(|e| e.to_string())
         }
@@ -786,11 +804,13 @@ fn eval_json(_: &AppHandle, _: &str, _: String) -> Result<Value, String> {
 pub type Caller = String;
 
 /// The browser an agent call acts on. With none open for the calling chat it asks the panel
-/// to open one at `url` for that chat (event `browser://open`) and waits for it.
+/// to open one at `url` for that chat (event `browser://open`) and waits for it. `root` is the
+/// chat's folder, so the owner can type a project file's path in that tab too.
 fn ensure_browser(
     app: &AppHandle,
     url: Option<&str>,
     owner: &str,
+    root: Option<&str>,
 ) -> Result<(String, String, bool), String> {
     let state = app.state::<BrowserState>();
     // A page of this chat's that was closed to save memory loads again, hidden, where it was:
@@ -815,7 +835,10 @@ fn ensure_browser(
     }
     let existed = state.current(app, owner).is_some();
     let url = url.filter(|_| !existed);
-    let _ = app.emit("browser://open", json!({ "url": url, "owner": owner }));
+    let _ = app.emit(
+        "browser://open",
+        json!({ "url": url, "owner": owner, "root": root }),
+    );
     let deadline = Instant::now() + OPEN_WAIT;
     loop {
         if let Some(found) = state.current(app, owner) {
@@ -924,8 +947,13 @@ fn agent_text(
     // The caller holds the turn (`take_turn`).
     let state = app.state::<BrowserState>();
     if tool == "browser_navigate" {
-        let url = parse_url(args["url"].as_str().unwrap_or_default())?;
-        let (id, label, created) = ensure_browser(app, Some(url.as_str()), owner)?;
+        let raw = args["url"].as_str().unwrap_or_default();
+        let folder = app
+            .state::<crate::chats::ChatsState>()
+            .browser_folder(owner);
+        let url = open_address(raw, folder.as_deref())?;
+        let (id, label, created) =
+            ensure_browser(app, Some(url.as_str()), owner, folder.as_deref())?;
         announce(app, &id, step, tool, Some(url.as_str()));
         // A browser the panel just created already opens at this address.
         if !created {
@@ -1023,7 +1051,7 @@ pub fn tool_definitions() -> Value {
     json!([
         {
             "name": "browser_navigate",
-            "description": "Open a web page in the Central browser panel (visible to the user) and return its text and clickable elements. Opens the panel if it is closed. Only http and https.",
+            "description": "Open a web page in the Central browser panel (visible to the user) and return its text and clickable elements. Takes an http(s) address, or the path of an HTML file in this chat's folder (for example design/mockup.html), which opens with its styles and scripts. The user sees the page under Browser in the side panel.",
             "inputSchema": { "type": "object", "properties": { "url": { "type": "string" } }, "required": ["url"] }
         },
         {

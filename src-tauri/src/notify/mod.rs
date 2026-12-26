@@ -350,9 +350,10 @@ fn chat_toast(request: &ApprovalRequest) -> Toast {
     }
 }
 
-/// Whether the hub window is visible, not minimised and has the focus.
+/// Whether the hub window is visible, not minimised and has the focus, also while the built-in
+/// browser has a page open in it (T-173).
 pub fn window_focused(app: &AppHandle) -> bool {
-    let Some(win) = app.get_webview_window("main") else {
+    let Some(win) = app.get_window("main") else {
         return false;
     };
     win.is_visible().unwrap_or(false)

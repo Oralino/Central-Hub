@@ -1,0 +1,5 @@
+# Finds nothing while the built-in browser has a page open: the main window then holds more than one webview (T-173).
+disallowed-methods = [
+  { path = "tauri::Manager::get_webview_window", reason = "use get_window or get_webview (T-173)" },
+  { path = "tauri::Manager::webview_windows", reason = "use windows or webviews (T-173)" },
+]
