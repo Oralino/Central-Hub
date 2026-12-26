@@ -278,6 +278,11 @@ fn e2e_mock_provider_two_workers_produces_reviewable_job_branch() {
     let final_job = state.get_job(&job.id).unwrap();
     assert_eq!(final_job.status, JobStatus::Completed);
     assert!(final_job.tasks.iter().all(|t| t.status == TaskStatus::Done));
+    // Each run's end was noted when the worker stopped (T-175).
+    assert!(final_job.tasks.iter().all(|t| {
+        t.ended_at
+            .is_some_and(|e| e >= t.created_at && e <= t.updated_at)
+    }));
     assert_eq!(
         final_job.total_usage.total(),
         final_job.tasks.iter().map(|t| t.usage.total()).sum::<u64>()
