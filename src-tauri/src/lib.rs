@@ -291,7 +291,6 @@ pub fn run() {
             terminal::terminal_resize,
             terminal::terminal_close,
             terminal::terminal_is_busy,
-            terminal::terminal_info,
             artifacts::preview::artifact_preview_ports,
             artifacts::preview::artifact_sandbox_url,
             browser::browser_open,

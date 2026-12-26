@@ -14,6 +14,7 @@ import {
   type ProviderEvent,
 } from "./api";
 import { isJobActive, isOrchestratorAgent, upsertJob } from "./display";
+import { DEV_MOCK_INITIAL_LOGS } from "./devMockLogs";
 import type { LogEntry, LogKind } from "./LiveLog";
 import { isEditTool, notifyFilesChanged } from "../artifacts/store";
 
@@ -43,106 +44,6 @@ function logKindOf(ev: ProviderEvent): LogKind {
   }
 }
 
-const DEV_MOCK_INITIAL_LOGS: Record<string, LogEntry[]> = {
-  "job-042": [
-    // Seeds are tool lines; the entries after them show the other kinds in the Terminals dock (T-094).
-    ...[
-      {
-        id: "seed-1",
-        ts: "14:20:04",
-        agentId: "orchestrator",
-        who: "Assistant",
-        textClass: "text-provider-claude",
-        text: "Created job branch hub/job-042 from HEAD (a84f2c1)",
-      },
-      {
-        id: "seed-2",
-        ts: "14:20:09",
-        agentId: "orchestrator",
-        who: "Assistant",
-        textClass: "text-provider-claude",
-        text: "assign_task t-01 -> Backend #1 (worktree hub/job-042/t-01)",
-      },
-      {
-        id: "seed-3",
-        ts: "14:21:12",
-        agentId: "a5",
-        who: "Local tester",
-        textClass: "text-provider-strata",
-        text: "run_command cargo test oauth_fixture -- 14 passed",
-      },
-      {
-        id: "seed-4",
-        ts: "14:21:40",
-        agentId: "orchestrator",
-        who: "Assistant",
-        textClass: "text-provider-claude",
-        text: "merge_task t-02 (mock OAuth fixture) -> hub/job-042 clean",
-      },
-      {
-        id: "seed-5",
-        ts: "14:22:08",
-        agentId: "a2",
-        who: "UI builder",
-        textClass: "text-provider-antigravity",
-        text: "write_file src/components/TokenExpiryBanner.tsx (+64 -4)",
-      },
-      {
-        id: "seed-6",
-        ts: "14:22:19",
-        agentId: "a1",
-        who: "Backend #1",
-        textClass: "text-provider-claude",
-        text: "run_command cargo test retry_queue -- running 6 tests",
-      },
-      {
-        id: "seed-7",
-        ts: "14:22:31",
-        agentId: "a3",
-        who: "Code reviewer",
-        textClass: "text-provider-claude",
-        text: "read_file src/auth/refresh_lock.rs (lines 1-140)",
-      },
-    ].map((e): LogEntry => ({ ...e, kind: "tool" })),
-    {
-      id: "seed-8",
-      kind: "text",
-      ts: "14:22:40",
-      agentId: "a1",
-      who: "Backend #1",
-      textClass: "text-provider-claude",
-      text: "The retry queue needs a cap on attempts. I will add max_attempts and test the cancel path.",
-    },
-    {
-      id: "seed-9",
-      kind: "refused",
-      ts: "14:22:51",
-      agentId: "a1",
-      who: "Backend #1",
-      textClass: "text-danger",
-      text: "refused Bash rm -rf target (outside the allowed commands)",
-    },
-    {
-      id: "seed-10",
-      kind: "tool",
-      ts: "14:23:02",
-      agentId: "a3",
-      who: "Code reviewer",
-      textClass: "text-provider-claude",
-      text: "read_file src/auth/retry_queue.rs (lines 1-90)",
-    },
-    {
-      id: "seed-11",
-      kind: "done",
-      ts: "14:23:10",
-      agentId: "a5",
-      who: "Local tester",
-      textClass: "text-provider-strata",
-      text: "finished",
-    },
-  ],
-};
-
 export interface JobFeed {
   jobs: Job[];
   setJobs: Dispatch<SetStateAction<Job[]>>;
@@ -161,7 +62,7 @@ export function useJobFeed(): JobFeed {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [liveError, setLiveError] = useState<string | null>(null);
   const [logsByJob, setLogsByJob] = useState<Record<string, LogEntry[]>>(() =>
-    "__TAURI_INTERNALS__" in window ? {} : DEV_MOCK_INITIAL_LOGS,
+    !import.meta.env.DEV || "__TAURI_INTERNALS__" in window ? {} : DEV_MOCK_INITIAL_LOGS,
   );
   const logSeqRef = useRef(0);
   const jobsRef = useRef<Job[]>(jobs);

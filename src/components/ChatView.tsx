@@ -1,13 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../chats/client";
 import { INSERT_INTO_COMPOSER, type InsertIntoComposer } from "../chats/composerEvents";
 import { useFindInChat } from "../chats/findInChat";
-import { nextPromptOf, stripHubNote, stripNextPrompt } from "../chats/nextPrompt";
-import { ApprovalCards, DecidedGroup, useDecided } from "../approvals/ApprovalCards";
-import { AnsweredGroup, QuestionCards, useAnsweredQuestions } from "./QuestionCards";
+import { nextPromptOf, stripNextPrompt } from "../chats/nextPrompt";
+import { ApprovalCards } from "../approvals/ApprovalCards";
+import { QuestionCards } from "./QuestionCards";
 import { ReadingLayer } from "./ReadingLayer";
-import { ReplyWork } from "./ReplyWork";
-import { useChatSubagents } from "./SubagentList";
 import { TeamBudgetCard } from "./TeamBudgetCard";
 import { chooseTeamBudget } from "../chats/chatTeam";
 import {
@@ -23,7 +21,6 @@ import {
   type ModelFamily,
   type PermissionMode,
   type TeamBudgetChoice,
-  type ChatRef,
   type PlanTask,
   type SwitchCarry,
   type SwitchTarget,
@@ -42,7 +39,6 @@ import {
   stopReply,
   switchChat,
   useLiveChat,
-  type PastTasks,
 } from "../chats/liveRuns";
 import {
   pauseFollowUps,
@@ -62,7 +58,6 @@ import { refreshWorktrees, useWorktrees, worktreeFor } from "../chats/worktrees"
 import { FitRow } from "./composer/ToolbarRow";
 import { BOTTOM_ROW, TOP_ROW } from "./composer/fitRow";
 import { ModelControl } from "./ModelControl";
-import { splitAttached } from "./composer/attachedText";
 import { buildModelControlProps } from "./modelControlProps";
 import { UsageDialButton } from "./UsageDialButton";
 import { useApplyKeepAlive } from "../chats/useApplyKeepAlive";
@@ -73,14 +68,7 @@ import type { AppSettings } from "../settings/api";
 import { api as strataApi } from "../strata/client";
 import { api as systemApi } from "../system/client";
 import { openStrataLoad, setOllamaLoaded, unloadOtherLocalModels } from "../system/localLoad";
-import {
-  cancelQueued,
-  queueSend,
-  retryQueued,
-  takeQueuedText,
-  useQueuedSend,
-  type QueuedSend,
-} from "../chats/queuedSend";
+import { cancelQueued, queueSend, retryQueued, takeQueuedText, useQueuedSend } from "../chats/queuedSend";
 import { api as usageApi } from "../usage/client";
 import type { ProviderQuota } from "../usage/api";
 import { HomeOverview, type HomeLinks } from "../home/HomeOverview";
@@ -95,17 +83,12 @@ import { useComposer, type HubAction } from "./composer/useComposer";
 import { CommandCards } from "./composer/CommandCards";
 import { addCard, updateCard } from "./composer/cards";
 import { ChangedFilesDock } from "../artifacts/ChatArtifacts";
-import { foldStepLine, WorkingIndicator } from "./ActivityTrail";
-import { foldTitle, groupReplies, hasFold, placeInReplies, type Block, type ReplyNote } from "../chats/replyGroups";
+import { WorkingIndicator } from "./ActivityTrail";
+import { groupReplies } from "../chats/replyGroups";
 import { trimShownByLive } from "../chats/liveTranscript";
-import { adoptQuestions, dismissTimedOut, forgetUnscopedQuestions, useApprovals } from "../approvals/store";
-import { actionNoun, clock, shortAction } from "../approvals/describe";
-import { FolderColumn, useChatFolder } from "../files/folderContext";
-import { StreamingReply } from "../files/MarkdownBlocks";
-import { ReplyQuestion } from "../files/QuestionFence";
-import { cleanEmbeds, fenceBareQuestions } from "../files/directives";
-import { isBareQuestion, lastQuestionSource } from "../files/questions";
-import { ReplyWithFiles } from "../files/ReplyFiles";
+import { adoptQuestions, forgetUnscopedQuestions, useApprovals } from "../approvals/store";
+import { FolderColumn } from "../files/folderContext";
+import { lastQuestionSource } from "../files/questions";
 import { formatTokens } from "../lib/format";
 import { formatAge, toTimestampMs } from "../lib/time";
 import {
@@ -114,29 +97,18 @@ import {
   Callout,
   Dialog,
   FindBar,
-  Icon,
-  Menu,
-  MenuButton,
-  MenuItem,
   MenuNote,
   MenuSeparator,
   ProviderMark,
-  ReplyFold,
-  type FoldItem,
   Segmented,
   StatusDot,
   useMenuClose,
   useToast,
-  type IconName,
 } from "../ui";
-
-/** `short` is the one-word form the chat box uses when it is tight, before it shows only the icon. */
-const MODES: { mode: PermissionMode; label: string; short: string; hint: string }[] = [
-  { mode: "ask", label: "Ask every time", short: "Ask", hint: "Asks you before each edit and risky command" },
-  { mode: "acceptEdits", label: "Accept edits", short: "Edits", hint: "File edits yes, risky commands ask you" },
-  { mode: "plan", label: "Plan only", short: "Plan", hint: "Reads and plans, changes nothing" },
-  { mode: "fullAccess", label: "Full access", short: "Full", hint: "Edits and runs any command without asking" },
-];
+import { ChatTranscript, TranscriptBlocks, replyText } from "./chat/ChatTranscript";
+import { QueuedMessage, RunningTimer, TimedOutLines } from "./chat/ChatWaits";
+import { PermissionPicker } from "./chat/PermissionPicker";
+import { useFollowEnd } from "./chat/useFollowEnd";
 
 /** The model leading a chat: its provider or local source, and its name. */
 export interface ChatLead {
@@ -231,7 +203,6 @@ export default function ChatView({
   // The changed-files bar is up over the bottom of the chat, so the transcript leaves room under it (T-097).
   // T-097: pixels the changed-files bar covers above the message box (0 when hidden).
   const [trayRoom, setTrayRoom] = useState(0);
-  const prevTrayRoom = useRef(0);
   const [viewHandoff, setViewHandoff] = useState<{ text: string; tokens?: number } | null>(null);
   const [dismissedWarnKey, setDismissedWarnKey] = useState<string | null>(null);
   const [contextInfo, setContextInfo] = useState<ChatContextInfo | null>(null);
@@ -317,7 +288,6 @@ export default function ChatView({
   const followUps = useFollowUps(currentChatKey);
   // A chat the hub just started isn't in the index until its first reply finishes.
   const waitingForNew = !!chat?.isNew && live.doneCount === 0;
-  const end = useRef<HTMLDivElement>(null);
   // T-089: Ctrl+F finds in the messages; the Quote button puts text in the message box.
   const feedRef = useRef<HTMLDivElement>(null);
   const find = useFindInChat(feedRef, currentChatKey);
@@ -621,79 +591,14 @@ export default function ChatView({
     [onOpenChat],
   );
 
-  // Braces matter: newer Chromium returns a Promise from scrollIntoView, and React treats an
-  // effect's return value as its cleanup.
-  // Follows the end only while the owner is there (T-116): reading up, or after "Jump to steps", the
-  // view stays put. Sending a message or opening another chat follows the end again.
-  const follow = useRef(true);
-  // While "Jump to steps" scrolls up smoothly, its first scroll events are still near the end, which
-  // would turn following back on so the next streamed word pulls the view down again (T-119). Scroll
-  // events are ignored until that scroll ends.
-  const jumping = useRef(false);
-  /** Ends the current jump's ignore window early (a second click starts a new one). */
-  const endJump = useRef<(() => void) | null>(null);
-  useEffect(() => {
-    follow.current = true;
-  }, [currentChatKey]);
-  useEffect(() => {
-    if (live.items[live.items.length - 1]?.kind === "user") follow.current = true;
-    if (follow.current) end.current?.scrollIntoView({ block: "end" });
-  }, [transcript, live.items, chatJobs.length]);
-  // A request's card adds no live item, so follow the end here too, or its buttons stay under the
-  // message box (T-140).
-  useEffect(() => {
-    if (follow.current && askedCount) end.current?.scrollIntoView({ block: "end" });
-  }, [askedCount]);
-  const onFeedScroll = (e: React.UIEvent) => {
-    const box = e.target as HTMLElement;
-    if (jumping.current || !end.current || !box.contains(end.current)) return;
-    follow.current = box.scrollHeight - box.scrollTop - box.clientHeight < 120;
-  };
-  // "Jump to steps" in the Working row: bring the running reply's fold into view (T-119: it shows only
-  // while that fold is open, which the fold reports back).
-  const [stepsRequest, setStepsRequest] = useState(0);
-  const [newestFoldOpen, setNewestFoldOpen] = useState(false);
-  useEffect(() => setStepsRequest(0), [currentChatKey]);
-  const showSteps = () => {
-    endJump.current?.();
-    follow.current = false;
-    jumping.current = true;
-    setStepsRequest((n) => n + 1);
-    requestAnimationFrame(() => {
-      const fold = document.getElementById(NEWEST_FOLD_ID);
-      const box = fold?.closest(".overflow-y-auto");
-      const settle = () => {
-        if (endJump.current !== settle) return;
-        endJump.current = null;
-        jumping.current = false;
-        clearTimeout(timer);
-        box?.removeEventListener("scrollend", settle);
-      };
-      endJump.current = settle;
-      box?.addEventListener("scrollend", settle);
-      // No scrollend when there was nothing to scroll; never leave scroll events ignored.
-      const timer = setTimeout(settle, 1500);
-      fold?.scrollIntoView({
-        block: "start",
-        behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
-      });
-    });
-  };
-
-  // T-097: the changed-files bar covers the bottom of the transcript and the column gets extra
-  // padding for it. When the owner was reading the end, follow it up so the last answer stays in
-  // view; when they had scrolled up, leave the view alone.
-  useEffect(() => {
-    const grew = trayRoom - prevTrayRoom.current;
-    prevTrayRoom.current = trayRoom;
-    if (grew <= 0) return;
-    const el = end.current;
-    const box = el?.closest(".overflow-y-auto");
-    if (!el || !box) return;
-    // The padding already grew by `grew`; measure from where the end was before that.
-    if (box.scrollHeight - box.scrollTop - box.clientHeight - grew < 120)
-      el.scrollIntoView({ block: "end", behavior: "smooth" });
-  }, [trayRoom]);
+  const { end, onFeedScroll, stepsRequest, newestFoldOpen, setNewestFoldOpen, showSteps } = useFollowEnd({
+    openChat: currentChatKey,
+    transcript,
+    items: live.items,
+    jobCount: chatJobs.length,
+    askedCount,
+    trayRoom,
+  });
 
   const handleCancelJob = async (jobId: string) => {
     if (cancellingJobIds.has(jobId)) return;
@@ -2391,455 +2296,6 @@ function formatAgeAgo(ms: number): string {
   return age === "now" ? "just now" : `${age} ago`;
 }
 
-/** A sent message, with a "Steering" status while a message sent into a running reply is unread (T-110). The file list the hub adds for Claude Code (`withAttachments`) is shown as file
- * chips, not as the instruction text the agent reads. */
-function UserBubble({ text, steering = false }: { text: string; steering?: boolean }) {
-  const { text: typed, files } = splitAttached(stripHubNote(text));
-  return (
-    <>
-      <div className="max-w-[80%] self-end rounded-xl border border-line-strong bg-surface-raised px-4 py-2.5 text-[14px] break-words text-text">
-        {typed && <div className="whitespace-pre-wrap">{typed}</div>}
-        {files.length > 0 && (
-          <div className={`flex flex-wrap gap-1.5 ${typed ? "mt-2" : ""}`}>
-            {files.map((f) => (
-              <span
-                key={f.path}
-                title={f.path}
-                className="inline-flex h-7 max-w-full items-center gap-1.5 rounded-md border border-line bg-surface-card px-2 text-[12px] text-text-secondary"
-              >
-                <Icon
-                  name={/\.(png|jpe?g|webp|gif)$/i.test(f.name) ? "image" : "file"}
-                  size={12}
-                  className="shrink-0"
-                />
-                <span className="truncate">{f.name}</span>
-              </span>
-            ))}
-          </div>
-        )}
-      </div>
-      {steering && (
-        <p className="flex items-center gap-1 self-end text-[11px] text-text-muted">
-          <Icon name="clock" size={12} className="shrink-0" />
-          Steering · read after the current step
-        </p>
-      )}
-    </>
-  );
-}
-
-/** A reply's text as the chat draws it (T-121): Codex embed lines become file paths, and a bare
- * question object a model wrote without its fence becomes a question block. */
-const replyText = (text: string) => fenceBareQuestions(cleanEmbeds(text), isBareQuestion);
-
-/** An agent's reply, rendered as Markdown (T-026) in the serif voice. */
-function Reply({ text, live = false }: { text: string; live?: boolean }) {
-  const root = useChatFolder();
-  return (
-    <StreamingReply.Provider value={live}>
-      <ReplyWithFiles
-        text={replyText(stripNextPrompt(text, live))}
-        root={root}
-        className="hub-leading font-voice text-[16px] text-text"
-      />
-    </StreamingReply.Provider>
-  );
-}
-
-function ToolLine({ tool, detail, refused }: { tool: string; detail?: string; refused?: boolean }) {
-  return (
-    <div
-      className={`flex min-w-0 items-center gap-2 font-mono text-[12px] ${refused ? "text-warning" : "text-text-muted"}`}
-    >
-      <Icon name={refused ? "alert" : toolIcon(tool)} size={13} className="shrink-0" />
-      <span className={`shrink-0 ${refused ? "" : "text-text-secondary"}`}>{refused ? `Refused: ${tool}` : tool}</span>
-      {detail && (
-        <span className="min-w-0 truncate" title={detail}>
-          {detail}
-        </span>
-      )}
-    </div>
-  );
-}
-
-/** Approval requests of this chat that nobody answered in time (T-065, mockup e). The compact
- * "Denied (no answer)" row says what was denied; the Callout under it says why, with Retry
- * (asks the agent to try the step again), Change timeout (opens Settings on it) and Dismiss.
- * `chatId` null is a new chat whose id hasn't arrived. `retryBlocked` is why a message can't
- * be sent to this chat right now (null when it can): Retry then shows disabled with that reason.
- * Only chats get this line; a build job has no place in the UI to send its worker a message. */
-function TimedOutLines({
-  chatId,
-  retryBlocked,
-  onRetry,
-  onChangeTimeout,
-}: {
-  chatId: string | null;
-  retryBlocked: string | null;
-  onRetry: (text: string) => void;
-  onChangeTimeout?: () => void;
-}) {
-  const { timedOut } = useApprovals();
-  const mine = timedOut.filter((t) => t.request.source.kind === "chat" && t.request.source.chatId === chatId);
-  return mine.map((item) => {
-    const { request } = item;
-    const waited = request.expiresAtMs !== null ? clock(request.expiresAtMs - request.createdAtMs) : null;
-    const plan = actionNoun(request) === "plan";
-    const blocked = item.devRetryBlocked ?? retryBlocked;
-    return (
-      <div key={request.id} className="flex flex-col gap-2">
-        <div className="flex min-w-0 items-center gap-2 font-mono text-[12px] text-warning">
-          <Icon name="alert" size={13} className="shrink-0" />
-          <span className="shrink-0">Denied (no answer)</span>
-          <span className="min-w-0 truncate" title={shortAction(request)}>
-            {shortAction(request)}
-          </span>
-        </div>
-        <Callout tone="warning">
-          <div className="space-y-1.5">
-            <p className="font-medium">{waited ? `Nobody answered in ${waited}.` : "Nobody answered in time."}</p>
-            <p className="text-text-secondary">
-              {plan
-                ? "The agent was told to keep planning. Nothing was changed."
-                : "Nothing was changed. The agent was told the request timed out and carried on without it."}
-            </p>
-            <div className="flex flex-wrap items-center gap-2 pt-1">
-              <Button
-                size="sm"
-                icon="refresh"
-                disabled={blocked !== null}
-                onClick={() => {
-                  onRetry(
-                    plan
-                      ? "Please present the plan again for my approval."
-                      : `Please try the denied step again: ${shortAction(request)}.`,
-                  );
-                  dismissTimedOut(request.id);
-                }}
-              >
-                Ask the agent to retry
-              </Button>
-              {onChangeTimeout && (
-                <Button size="sm" variant="ghost" icon="clock" onClick={onChangeTimeout}>
-                  Change timeout
-                </Button>
-              )}
-              <Button size="sm" variant="ghost" onClick={() => dismissTimedOut(request.id)}>
-                Dismiss
-              </Button>
-            </div>
-            {blocked && <p className="text-[11px] text-text-muted">{blocked}</p>}
-          </div>
-        </Callout>
-      </div>
-    );
-  });
-}
-
-/** The queued message's bubble and its waiting or "Not sent" line (T-047). Rendered by
- * ChatView under the live items, in an open chat or a new one. */
-function QueuedMessage({
-  queued,
-  onOpenLoad,
-  onCancel,
-  onRetry,
-  onEdit,
-}: {
-  queued: QueuedSend;
-  onOpenLoad: () => void;
-  onCancel: () => void;
-  onRetry: () => void;
-  onEdit: () => void;
-}) {
-  if (queued.failed) {
-    return (
-      <div className="flex flex-col items-end gap-2">
-        <div className="max-w-[80%] rounded-xl border border-dashed border-line-strong px-4 py-2.5 text-[14px] break-words whitespace-pre-wrap text-text-muted">
-          {queued.text}
-        </div>
-        <div className="flex flex-wrap items-center justify-end gap-2 text-[12px]" role="status">
-          <span className="text-danger">Not sent: {queued.failed}</span>
-          <Button size="sm" onClick={onRetry}>
-            Try again
-          </Button>
-          <Button size="sm" onClick={onEdit}>
-            Edit message
-          </Button>
-        </div>
-      </div>
-    );
-  }
-  return (
-    <>
-      <UserBubble text={queued.text} />
-      <div className="flex flex-wrap items-center gap-2 text-[12px] text-text-muted">
-        <WaitingTimer since={queued.since} model={queued.model} />
-        <span className="ml-auto flex items-center gap-1">
-          <Button variant="ghost" size="sm" onClick={onOpenLoad}>
-            Open Load form
-          </Button>
-          <Button variant="ghost" size="sm" onClick={onCancel}>
-            Cancel
-          </Button>
-        </span>
-      </div>
-      <p className="-mt-2 text-[12px] text-text-muted">Sends by itself once the model is ready.</p>
-    </>
-  );
-}
-
-/** Pulsing badge with the time spent waiting for a Strata model to load (T-047). */
-function WaitingTimer({ since, model }: { since: number; model: string }) {
-  const [now, setNow] = useState(Date.now());
-  useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(t);
-  }, []);
-  const s = Math.max(0, Math.floor((now - since) / 1000));
-  return (
-    <span role="status" className="min-w-0">
-      <Badge tone="accent" dot="running">
-        Waiting for {model} to load · {Math.floor(s / 60)}:{String(s % 60).padStart(2, "0")}
-      </Badge>
-    </span>
-  );
-}
-
-/** A refusal, stop, failure or cost limit notice of a reply: these stay in the chat because the owner may need to act. */
-function NoteLine({ item, toolName }: { item: ReplyNote; toolName: string }) {
-  switch (item.kind) {
-    case "refused":
-      return <ToolLine tool={item.tool} detail={item.detail} refused />;
-    case "notice":
-      return <p className="text-[13px] text-warning">{item.text}</p>;
-    case "stopped":
-      return (
-        <p className="text-[13px] text-text-tertiary">
-          {item.spared
-            ? "Stopped. Background tasks keep running."
-            : `Stopped. Everything ${toolName} started for this reply was closed.`}
-        </p>
-      );
-    case "failed":
-      return (
-        <p className="text-[13px] text-danger">
-          Failed: {item.error.replace(/\.$/, "")}.{" "}
-          <span className="text-text-tertiary">Send the message again to retry.</span>
-        </p>
-      );
-  }
-}
-
-/** The newest reply's fold, which "Jump to steps" scrolls to (T-116, T-119). */
-const NEWEST_FOLD_ID = "reply-fold-newest";
-
-/** The transcript: the owner's messages, model switch markers and one block per reply (T-097). */
-/** A saved chat's transcript, with each reply's subagents and finished task lists (T-149). Called
- * by ChatView; the new-chat view uses TranscriptBlocks directly. */
-function ChatTranscript({
-  chat,
-  doneTasks,
-  ...props
-}: Omit<Parameters<typeof TranscriptBlocks>[0], "workFor"> & {
-  chat: ChatRef;
-  /** The current task list once it is finished. */
-  doneTasks: PastTasks | null;
-}) {
-  const subs = useChatSubagents(chat).filter((s) => s.hub);
-  const pastTasks = useLiveChat(chat).pastTasks ?? [];
-  const lists = doneTasks ? [...pastTasks, doneTasks] : pastTasks;
-  const subsIn = placeInReplies(props.blocks, subs, (s) => s.startedMs);
-  const tasksIn = placeInReplies(props.blocks, lists, (p) => p.atMs);
-  return (
-    <TranscriptBlocks
-      {...props}
-      workFor={(key) => <ReplyWork chat={chat} subs={subsIn.get(key) ?? []} taskLists={tasksIn.get(key) ?? []} />}
-    />
-  );
-}
-
-function TranscriptBlocks({
-  blocks,
-  workFor,
-  toolName,
-  chatId,
-  runStartedAt,
-  onViewHandoff,
-  stepsRequest,
-  onNewestFoldOpen,
-  onAnswerQuestion,
-}: {
-  blocks: Block[];
-  /** What a reply started (T-149); absent before the chat exists. */
-  workFor?: (replyKey: string) => ReactNode;
-  toolName: string;
-  chatId: string | null;
-  runStartedAt: number | null;
-  onViewHandoff: (h: { text: string; tokens?: number }) => void;
-  /** Bumped by "Jump to steps" in the Working row: opens the newest reply's fold. */
-  stepsRequest: number;
-  /** Told whether the newest reply's fold is open (T-119). */
-  onNewestFoldOpen: (open: boolean) => void;
-  /** Sends a question card's answer (T-121); absent when the chat can't take a message. */
-  onAnswerQuestion?: (text: string) => Promise<void>;
-}) {
-  const newestKey = [...blocks].reverse().find((b) => b.kind === "reply")?.key;
-  /** The owner's message after the reply at `i` (model switch markers skipped): its questions' answer. */
-  const answerAfter = (i: number): string | null => {
-    const next = blocks.slice(i + 1).find((b) => b.kind !== "switch");
-    return next?.kind === "user" ? stripHubNote(next.text) : null;
-  };
-  return (
-    <>
-      {blocks.map((b, i) =>
-        b.kind === "user" ? (
-          <UserBubble key={b.key} text={b.text} steering={b.steering} />
-        ) : b.kind === "switch" ? (
-          <div key={b.key} className="my-1 flex items-center gap-2.5 text-[11px] text-text-muted">
-            <span aria-hidden="true" className="h-px flex-1 bg-line-strong" />
-            <span className="shrink-0">{b.message.text}</span>
-            {b.message.handoffText && (
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => onViewHandoff({ text: b.message.handoffText ?? "", tokens: b.message.handoffTokens })}
-              >
-                View handoff
-              </Button>
-            )}
-            <span aria-hidden="true" className="h-px flex-1 bg-line-strong" />
-          </div>
-        ) : (
-          <ReplyView
-            key={b.key}
-            block={b}
-            toolName={toolName}
-            chatId={chatId}
-            runStartedAt={runStartedAt}
-            newest={b.key === newestKey}
-            work={workFor?.(b.key)}
-            stepsRequest={b.key === newestKey ? stepsRequest : 0}
-            onFoldOpen={b.key === newestKey ? onNewestFoldOpen : undefined}
-            questionAnswer={answerAfter(i)}
-            onAnswerQuestion={b.key === newestKey ? onAnswerQuestion : undefined}
-          />
-        ),
-      )}
-    </>
-  );
-}
-
-/** One reply: its fold (thoughts, progress texts, answered approvals and questions), then the answer, then
- * any refusal or failure. The newest reply's fold stays open once it is done (T-116). */
-function ReplyView({
-  block,
-  toolName,
-  chatId,
-  runStartedAt,
-  newest,
-  work,
-  stepsRequest,
-  onFoldOpen,
-  questionAnswer,
-  onAnswerQuestion,
-}: {
-  block: Extract<Block, { kind: "reply" }>;
-  toolName: string;
-  chatId: string | null;
-  runStartedAt: number | null;
-  newest: boolean;
-  /** Its subagents and finished task list (T-149). */
-  work: ReactNode;
-  stepsRequest: number;
-  onFoldOpen?: (open: boolean) => void;
-  /** The owner's message after this reply, which answers a question card in it (T-121). */
-  questionAnswer: string | null;
-  onAnswerQuestion?: (text: string) => Promise<void>;
-}) {
-  const answerText = block.answer?.text ?? "";
-  const liveAnswer = Boolean(block.answer?.live && block.running);
-  const question = useMemo(
-    () => ({
-      answer: questionAnswer,
-      onAnswer: onAnswerQuestion,
-      last: lastQuestionSource(replyText(stripNextPrompt(answerText, liveAnswer))),
-    }),
-    [questionAnswer, onAnswerQuestion, answerText, liveAnswer],
-  );
-  const decided = useDecided(chatId, block.running ? runStartedAt : null);
-  const answered = useAnsweredQuestions(chatId, block.running ? runStartedAt : null);
-  const extra =
-    decided.length > 0 || answered.length > 0 ? (
-      <>
-        {answered.length > 0 && <AnsweredGroup records={answered} />}
-        {decided.length > 0 && <DecidedGroup records={decided} />}
-      </>
-    ) : undefined;
-  return (
-    <>
-      {hasFold(block, decided.length + answered.length) && (
-        <ReplyFold
-          id={newest ? NEWEST_FOLD_ID : undefined}
-          title={foldTitle(block)}
-          items={block.steps.map((s): FoldItem => {
-            if (s.kind !== "step") return s;
-            return { kind: "step", running: s.running, ...foldStepLine(s.tool, s.detail, s.running, s.denied) };
-          })}
-          running={block.running}
-          defaultOpen={newest}
-          openRequest={stepsRequest}
-          extra={extra}
-          onOpenChange={onFoldOpen}
-        />
-      )}
-      {work}
-      {block.answer && (
-        <div className="flex flex-col gap-0.5">
-          {block.answer.modelLabel && <span className="text-[11px] text-text-muted">{block.answer.modelLabel}</span>}
-          <ReplyQuestion.Provider value={question}>
-            <Reply text={block.answer.text} live={block.answer.live && block.running} />
-          </ReplyQuestion.Provider>
-        </div>
-      )}
-      {block.notes.map((n, i) => (
-        <NoteLine key={i} item={n} toolName={toolName} />
-      ))}
-    </>
-  );
-}
-
-/** Running dot and elapsed time beside the tool chip while a reply runs. */
-function RunningTimer({ startedAt }: { startedAt: number }) {
-  const [now, setNow] = useState(Date.now());
-  useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(t);
-  }, []);
-  const s = Math.max(0, Math.floor((now - startedAt) / 1000));
-  return (
-    <span role="status">
-      <Badge tone="accent" dot="running" mono>
-        Running {Math.floor(s / 60)}:{String(s % 60).padStart(2, "0")}
-      </Badge>
-    </span>
-  );
-}
-
-// Icon for a tool call line, by the tool's name (Read, Edit, Bash, start_job ...).
-// Picks an icon for a tool from the words providers use in its name; first match wins.
-const TOOL_ICONS: [words: string[], icon: IconName][] = [
-  [["read", "view", "edit", "write"], "file"],
-  [["grep", "search", "glob", "find"], "search"],
-  [["bash", "command", "shell"], "terminal"],
-  [["job", "task"], "jobs"],
-  [["web", "fetch"], "cloud"],
-];
-
-function toolIcon(tool: string): IconName {
-  const name = tool.toLowerCase();
-  return TOOL_ICONS.find(([words]) => words.some((w) => name.includes(w)))?.[1] ?? "tool";
-}
-
 function MenuViewHandoffButton({ onView }: { onView: () => void }) {
   const closeMenu = useMenuClose();
   return (
@@ -2864,37 +2320,4 @@ function formatResetLabel(raw: string | null): string | null {
     return `resets at ${time}`;
   }
   return raw;
-}
-
-function PermissionPicker({ mode, onChange }: { mode: PermissionMode; onChange: (m: PermissionMode) => void }) {
-  const current = MODES.find((m) => m.mode === mode) ?? MODES[1];
-  return (
-    <Menu
-      label="Permissions"
-      placement="top-start"
-      width={288}
-      trigger={(trigger) => (
-        <MenuButton
-          trigger={trigger}
-          icon="shield"
-          size="sm"
-          tooltip={`Permissions: ${current.label}`}
-          aria-label={`Permissions: ${current.label}`}
-          fit={{ iconAt: TOP_ROW.permIcon, short: { text: current.short, from: TOP_ROW.permShort } }}
-        >
-          {current.label}
-        </MenuButton>
-      )}
-    >
-      <MenuNote>What the agent may do without asking</MenuNote>
-      {MODES.map((m) => (
-        <span key={m.mode} className="contents">
-          {m.mode === "fullAccess" && <MenuSeparator />}
-          <MenuItem checked={m.mode === mode} description={m.hint} onSelect={() => onChange(m.mode)}>
-            {m.label}
-          </MenuItem>
-        </span>
-      ))}
-    </Menu>
-  );
 }

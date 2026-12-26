@@ -1,9 +1,9 @@
 // How jobs, tasks and agents are shown: status words, dots and the task counts used by the
 // job list, the metric cards and the board. Pure functions, shared by the Jobs screen,
 // the chat's job card and Home.
-import type { Status, Tone } from "../ui";
+import type { Status } from "../ui";
 import { toTimestampMs } from "../lib/time";
-import type { AgentState, AgentStatus, BlockKind, Blocked, Job, JobStatus, Task, TaskStatus } from "./api";
+import type { AgentState, AgentStatus, BlockKind, Blocked, Job, Task, TaskStatus } from "./api";
 
 /** The blocks that mean "your team asks for review or QA": the two prompts and the round limit. */
 export type GateBlockKind = "reviewPending" | "qaPending" | "reviewCap";
@@ -36,30 +36,6 @@ export function gateWaitLabel(blocked: Pick<Blocked, "kind" | "reason">): string
   if (blocked.kind === "reviewCap") return "round limit";
   if (blocked.kind === "qaPending") return blocked.reason.startsWith(QA_FAILED_PREFIX) ? "QA failed" : "QA";
   return "review";
-}
-
-/**
- * The badge of a job. A job blocked on the review or QA gate is "Waiting for you" (amber, pause icon):
- * only the owner can move it. Any other block keeps the word "Blocked".
- */
-export function jobStatusBadge(
-  status: JobStatus,
-  blockKind?: BlockKind | null,
-): { label: string; tone: Tone; dot: Status } {
-  switch (status) {
-    case "running":
-      return { label: "Running", tone: "accent", dot: "running" };
-    case "blocked":
-      return { label: isGateBlockKind(blockKind) ? "Waiting for you" : "Blocked", tone: "warning", dot: "blocked" };
-    case "pending":
-      return { label: "Pending", tone: "neutral", dot: "queued" };
-    case "completed":
-      return { label: "Done", tone: "success", dot: "done" };
-    case "failed":
-      return { label: "Failed", tone: "danger", dot: "failed" };
-    case "cancelled":
-      return { label: "Cancelled", tone: "danger", dot: "failed" };
-  }
 }
 
 export function agentStatusDot(status: AgentStatus): { label: string; status: Status } {

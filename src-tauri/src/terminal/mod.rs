@@ -531,15 +531,6 @@ pub async fn terminal_is_busy(state: State<'_, TerminalState>, id: String) -> Re
     Ok(state.get(&id).map(|s| s.is_busy()).unwrap_or(false))
 }
 
-#[tauri::command]
-pub async fn terminal_info(
-    state: State<'_, TerminalState>,
-    id: String,
-) -> Result<TerminalInfo, String> {
-    check_id(&id)?;
-    Ok(state.get(&id)?.info.clone())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

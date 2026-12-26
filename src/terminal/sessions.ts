@@ -338,10 +338,6 @@ export async function terminalBusy(tabId: string): Promise<boolean> {
   }
 }
 
-export function hasTerminal(tabId: string): boolean {
-  return entries.has(tabId);
-}
-
 /** The artifact's terminal object, for the component (selection, clear, focus). */
 export function getTerminal(tabId: string): Terminal | null {
   return entries.get(tabId)?.term ?? null;

@@ -26,6 +26,8 @@
 //! - Every path the UI sends must be a worktree this store created, under its own root, and one
 //!   write runs at a time.
 
+use crate::providers::now_ms;
+use crate::store::io::JsonFile;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -139,7 +141,7 @@ impl Data {
 /// The record file `<app data>/chat-worktrees.json` and the folder worktrees live in,
 /// `<app data>/worktrees/chats` (next to the build jobs' worktrees).
 pub struct WorktreeStore {
-    file: PathBuf,
+    file: JsonFile,
     /// `<app data>/worktrees/chats`, used unless the owner chose another folder.
     default_root: PathBuf,
     data: Mutex<Data>,
@@ -230,10 +232,6 @@ pub struct WorktreeSettings {
     pub location: String,
 }
 
-fn now_ms() -> u64 {
-    crate::providers::now_ms()
-}
-
 fn heads(name: &str) -> String {
     format!("refs/heads/{name}")
 }
@@ -241,15 +239,7 @@ fn heads(name: &str) -> String {
 impl WorktreeStore {
     /// Loads the record file; a missing one starts empty, a corrupt one is kept as `.bad`.
     pub fn load(data_dir: &Path) -> Self {
-        let file = data_dir.join("chat-worktrees.json");
-        let data = match std::fs::read(&file) {
-            Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|e| {
-                eprintln!("central-hub: chat-worktrees.json is unreadable ({e}); kept as .bad");
-                let _ = std::fs::rename(&file, file.with_extension("json.bad"));
-                Data::default()
-            }),
-            Err(_) => Data::default(),
-        };
+        let (file, data) = JsonFile::open(data_dir.join("chat-worktrees.json"));
         Self {
             file,
             default_root: real_path_lenient(&data_dir.join("worktrees").join("chats")),
@@ -263,13 +253,9 @@ impl WorktreeStore {
     }
 
     fn save(&self, data: &Data) -> Result<(), String> {
-        if let Some(dir) = self.file.parent() {
-            std::fs::create_dir_all(dir).map_err(|e| format!("Couldn't save worktrees: {e}."))?;
-        }
-        let json = serde_json::to_vec_pretty(data).map_err(|e| e.to_string())?;
-        let tmp = self.file.with_extension("json.tmp");
-        std::fs::write(&tmp, json).map_err(|e| format!("Couldn't save worktrees: {e}."))?;
-        std::fs::rename(&tmp, &self.file).map_err(|e| format!("Couldn't save worktrees: {e}."))
+        self.file
+            .save(data)
+            .map_err(|e| format!("Couldn't save worktrees: {e}"))
     }
 
     /// Every record, for the sidebar and the picker.

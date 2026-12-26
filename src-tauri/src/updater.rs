@@ -3,8 +3,9 @@
 //! downloads and cryptographically verifies NSIS updates in the background, and installs only
 //! on an explicit user restart (bypassing `close_to_tray` so NSIS can close cleanly).
 
+use crate::providers::now_ms;
 use std::sync::Mutex;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -277,13 +278,6 @@ impl UpdaterState {
         inner.snapshot.error = Some(message);
         inner.snapshot.clone()
     }
-}
-
-fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
 }
 
 fn normalize_notes(raw: Option<&str>) -> Option<String> {

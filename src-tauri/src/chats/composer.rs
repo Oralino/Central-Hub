@@ -5,6 +5,7 @@
 //! Only `save_chat_attachment` writes, and only inside `<folder>/.hub-attachments/` (with a
 //! `.gitignore` of `*` so the files never show up in the owner's repository).
 
+use crate::files::percent_decode;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -443,25 +444,6 @@ pub fn list_chat_files(folder: String) -> Result<ChatFiles, String> {
 }
 
 // ---- attachments -----------------------------------------------------------------------
-
-fn percent_decode(text: &str) -> String {
-    let bytes = text.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' && i + 2 < bytes.len() {
-            let hex = std::str::from_utf8(&bytes[i + 1..i + 3]).ok();
-            if let Some(v) = hex.and_then(|h| u8::from_str_radix(h, 16).ok()) {
-                out.push(v);
-                i += 3;
-                continue;
-            }
-        }
-        out.push(bytes[i]);
-        i += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
 
 /// A file name that is safe inside the attachments folder. Letters and digits of any script are kept
 /// (a Cyrillic or accented name stays readable); everything else, spaces and path characters

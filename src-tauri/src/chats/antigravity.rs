@@ -4,6 +4,7 @@
 //! titles, times and workspaces are used. Subagent conversations (`nesting_depth > 0`)
 //! and archived conversations are left out.
 
+use crate::files::percent_decode;
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -234,30 +235,6 @@ pub fn first_workspace(uris: &str) -> Option<String> {
         path.pop();
     }
     (!path.is_empty()).then_some(path)
-}
-
-/// Decodes `%xx`; a malformed escape is kept as written rather than losing the path.
-fn percent_decode(s: &str) -> String {
-    let bytes = s.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        let hex = bytes
-            .get(i + 1..i + 3)
-            .and_then(|h| std::str::from_utf8(h).ok())
-            .and_then(|h| u8::from_str_radix(h, 16).ok());
-        match (bytes[i], hex) {
-            (b'%', Some(v)) => {
-                out.push(v);
-                i += 3;
-            }
-            (b, _) => {
-                out.push(b);
-                i += 1;
-            }
-        }
-    }
-    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// `2026-11-30 04:17:05.1071503+00:00` (also `T` and `Z` forms) to Unix milliseconds.

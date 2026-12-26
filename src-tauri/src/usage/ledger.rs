@@ -1,9 +1,10 @@
 //! SQLite usage ledger (`<app data>/usage.db`) recording per-job, per-agent, and
 //! per-chat usage events (T-015).
 
+pub use crate::providers::now_ms;
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use rusqlite::{Connection, params};
 
@@ -14,14 +15,6 @@ use super::model::{
 };
 
 const MS_PER_DAY: u64 = 86_400_000;
-
-/// Current Unix epoch time in milliseconds.
-pub fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
-}
 
 /// Persistent SQLite store for usage events.
 pub struct UsageLedger {

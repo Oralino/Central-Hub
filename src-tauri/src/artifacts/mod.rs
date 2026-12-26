@@ -19,6 +19,7 @@ mod slides_tests;
 #[cfg(test)]
 mod tests;
 
+use crate::files::percent_decode;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -1010,27 +1011,6 @@ pub fn artifact_download_bytes(
         .map(percent_decode)
         .unwrap_or_else(|| "export".into());
     save_as(&app, &name, bytes)
-}
-
-/// `%XX` escapes back to bytes (the UI sends the name with encodeURIComponent).
-pub(crate) fn percent_decode(s: &str) -> String {
-    let b = s.as_bytes();
-    let mut out = Vec::with_capacity(b.len());
-    let mut i = 0;
-    while i < b.len() {
-        if b[i] == b'%'
-            && i + 2 < b.len()
-            && s.is_char_boundary(i + 3)
-            && let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16)
-        {
-            out.push(v);
-            i += 3;
-            continue;
-        }
-        out.push(b[i]);
-        i += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
 }
 
 fn save_as(app: &tauri::AppHandle, file_name: &str, bytes: &[u8]) -> Result<bool, String> {

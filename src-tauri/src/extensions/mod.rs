@@ -13,6 +13,7 @@ pub mod scan;
 pub mod share;
 pub mod writer;
 
+use crate::store::io::{load_or_default, write_atomic_verified};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -43,7 +44,7 @@ pub struct ExtensionsState {
 impl ExtensionsState {
     pub fn new(roots: Roots, data_dir: PathBuf) -> Self {
         let shares = share::load(&data_dir.join("extensions.json"));
-        let undo = load_undo(&data_dir.join("undo.json"));
+        let undo = load_or_default(&data_dir.join("undo.json"));
         Self {
             roots,
             data_dir,
@@ -179,25 +180,10 @@ impl ExtensionsState {
     }
 }
 
-/// A file that doesn't parse is kept as `undo.json.bad` rather than overwritten later.
-fn load_undo(path: &std::path::Path) -> HashMap<String, UndoRecord> {
-    let Ok(bytes) = std::fs::read(path) else {
-        return HashMap::new();
-    };
-    serde_json::from_slice(&bytes).unwrap_or_else(|_| {
-        let _ = std::fs::rename(path, path.with_extension("json.bad"));
-        HashMap::new()
-    })
-}
-
-/// Paths, fingerprints and labels only; written through a temp file.
-fn save_undo(path: &std::path::Path, undo: &HashMap<String, UndoRecord>) -> std::io::Result<()> {
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, serde_json::to_vec_pretty(undo)?)?;
-    std::fs::rename(&tmp, path)
+/// Paths, fingerprints and labels only.
+fn save_undo(path: &std::path::Path, undo: &HashMap<String, UndoRecord>) -> Result<(), String> {
+    let bytes = serde_json::to_vec_pretty(undo).map_err(|e| e.to_string())?;
+    write_atomic_verified(path, &bytes)
 }
 
 // Commands are async so file and process work stays off the UI thread.

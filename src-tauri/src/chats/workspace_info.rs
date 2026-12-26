@@ -9,10 +9,11 @@
 //! app session, the content of every file that is already changed is fingerprinted
 //! (`Baseline`); later reads list only files that are new or different from that.
 
+use crate::providers::now_ms;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, UNIX_EPOCH};
 
 use serde::Serialize;
 use tauri::State;
@@ -144,13 +145,6 @@ impl WorkspaceBaselines {
             .unwrap_or_else(|e| e.into_inner())
             .remove(run_id);
     }
-}
-
-fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
 }
 
 fn is_repo(dir: &Path) -> bool {

@@ -1090,7 +1090,11 @@ fn review_fixes_undo_records_are_used_once_and_checked() {
 
     std::fs::write(&undo_path, b"{ broken").unwrap();
     let _ = ExtensionsState::new(Roots::new(e.home.clone()), e.state.data_dir.clone());
-    assert!(e.state.data_dir.join("undo.json.bad").is_file());
+    let mut names = std::fs::read_dir(&e.state.data_dir).unwrap().flatten();
+    assert!(names.any(|f| {
+        let n = f.file_name().to_string_lossy().into_owned();
+        n.starts_with("undo.json.") && n.ends_with(".bad")
+    }));
 }
 
 #[test]

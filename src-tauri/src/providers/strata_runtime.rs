@@ -7,12 +7,13 @@
 //! started are listed in `<app data>/strata-started.json` and stopped at the next start if a
 //! crash left them running. Called by the `strata_*` commands and `chats::runs` (idle touch).
 
+use crate::providers::now_ms;
 use std::collections::{BTreeMap, HashMap};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -248,13 +249,6 @@ fn strata_paths() -> Result<Paths, String> {
         );
     }
     Ok(Paths { control, python })
-}
-
-fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
 }
 
 /// Strata's ids and names as command-line values: never a flag, nothing a shell could read.
