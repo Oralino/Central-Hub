@@ -15,6 +15,7 @@ import {
 } from "./api";
 import { isJobActive, isOrchestratorAgent, upsertJob } from "./display";
 import { DEV_MOCK_INITIAL_LOGS } from "./devMockLogs";
+import { joinLog } from "./logJoin";
 import type { LogEntry, LogKind } from "./LiveLog";
 import { isEditTool, notifyFilesChanged } from "../artifacts/store";
 
@@ -105,27 +106,26 @@ export function useJobFeed(): JobFeed {
     let disposed = false;
 
     // Streamed text pieces are joined onto the open line of the same agent until a newline
-    // or any other event for that agent closes it.
-    const openStream = new Map<string, string>();
+    // or any other event for that agent closes it. `raw` keeps the untrimmed text (T-181).
+    const openStream = new Map<string, { id: string; raw: string }>();
 
+    /** Adds a line to a job's log, or joins a streamed piece onto the agent's open line
+     * (joinLog). Called by handleEvent. */
     function appendLog(jobId: string, entry: Omit<LogEntry, "id">, stream = false) {
       const key = `${jobId}\u0000${entry.agentId}`;
-      const openId = openStream.get(key);
-      if (stream && openId) {
-        const text = entry.text;
-        if (text.includes("\n")) openStream.delete(key);
+      const line = stream ? openStream.get(key) : undefined;
+      const joined = joinLog(line?.raw ?? "", entry.text);
+      const id = line?.id ?? `log-${++logSeqRef.current}`;
+      if (stream && joined.open) openStream.set(key, { id, raw: joined.raw });
+      else openStream.delete(key);
+      if (line) {
         setLogsByJob((prev) => ({
           ...prev,
-          [jobId]: (prev[jobId] ?? []).map((l) =>
-            l.id === openId ? { ...l, text: (l.text + text).replace(/\s+$/, "") } : l,
-          ),
+          [jobId]: (prev[jobId] ?? []).map((l) => (l.id === id ? { ...l, text: joined.text } : l)),
         }));
         return;
       }
-      const id = `log-${++logSeqRef.current}`;
-      if (stream && !entry.text.includes("\n")) openStream.set(key, id);
-      else openStream.delete(key);
-      entry = { ...entry, text: entry.text.replace(/\s+$/, "") };
+      entry = { ...entry, text: joined.text };
       setLogsByJob((prev) => {
         const list = prev[jobId] ?? [];
         const next =
