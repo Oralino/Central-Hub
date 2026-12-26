@@ -7,6 +7,7 @@ import { ApprovalCards, DecidedGroup, useDecided } from "../approvals/ApprovalCa
 import { AnsweredGroup, QuestionCards, useAnsweredQuestions } from "./QuestionCards";
 import { ReadingLayer } from "./ReadingLayer";
 import { ReplyWork } from "./ReplyWork";
+import { createTranscriptCache } from "../chats/transcriptCache";
 import { useChatSubagents } from "./SubagentList";
 import { TeamBudgetCard } from "./TeamBudgetCard";
 import { chooseTeamBudget } from "../chats/chatTeam";
@@ -143,6 +144,9 @@ export interface ChatLead {
   provider: string;
   label: string;
 }
+
+/** Kept outside the view, so leaving Chat for another tab does not lose it (T-170). */
+const transcripts = createTranscriptCache<Awaited<ReturnType<typeof api.loadTranscript>>>();
 
 // Main chat screen from DESIGN.md "Chat (home)". With `chat` set it shows an imported chat's
 // history (T-009) and continues it from the hub (T-010): replies stream in from the tool's
@@ -563,10 +567,14 @@ export default function ChatView({
     if (waitingForNewTranscript) return;
     if (runningRef.current && transcriptLoadedKeyRef.current === key) return;
     let alive = true;
+    // A chat opened before shows at once; the read below brings it up to date (T-170).
+    const cached = transcriptLoadedKeyRef.current === key ? undefined : transcripts.get(key);
+    if (cached) setTranscript(trimShownByLive(cached, liveItemsRef.current));
     api
       .loadTranscript(chatTool, chatId)
       .then((t) => {
         if (!alive) return;
+        transcripts.set(key, t);
         const stillRunning = runningRef.current;
         transcriptLoadedKeyRef.current = key;
         setError(null);
@@ -635,6 +643,28 @@ export default function ChatView({
   useEffect(() => {
     follow.current = true;
   }, [currentChatKey]);
+  // Pictures, cards and late history grow the chat after it was scrolled to the end, which left the
+  // view partway up (T-170). Stay at the end while following, except right after the owner opens or
+  // closes a fold, which must not move under the pointer.
+  const toggledAt = useRef(0);
+  const noteToggle = (e: React.MouseEvent) => {
+    const target = e.target as HTMLElement;
+    if (feedRef.current?.contains(target) && target.closest("[aria-expanded], summary"))
+      toggledAt.current = performance.now();
+  };
+  useEffect(() => {
+    const column = feedRef.current;
+    if (!column) return;
+    const observer = new ResizeObserver(() => {
+      if (!follow.current) return;
+      if (performance.now() - toggledAt.current > 500) return void end.current?.scrollIntoView({ block: "end" });
+      // A fold the owner opened may have pushed the end away: then stop following it.
+      const box = column.parentElement;
+      if (box) follow.current = box.scrollHeight - box.scrollTop - box.clientHeight < 120;
+    });
+    observer.observe(column);
+    return () => observer.disconnect();
+  }, [currentChatKey, feedRef]);
   useEffect(() => {
     if (live.items[live.items.length - 1]?.kind === "user") follow.current = true;
     if (follow.current) end.current?.scrollIntoView({ block: "end" });
@@ -1652,7 +1682,12 @@ ${d}`
   });
 
   return (
-    <main data-area="chat" className="relative flex min-h-0 flex-col bg-bg" onScrollCapture={onFeedScroll}>
+    <main
+      data-area="chat"
+      className="relative flex min-h-0 flex-col bg-bg"
+      onScrollCapture={onFeedScroll}
+      onClickCapture={noteToggle}
+    >
       {find.open && (
         <FindBar
           className="absolute top-16 right-5 z-20"
@@ -1723,6 +1758,7 @@ ${d}`
             <ChatTranscript
               blocks={blocks}
               chat={chat}
+              loading={!transcript && !waitingForNewTranscript}
               doneTasks={tasksFinished ? { atMs: live.tasksAt ?? 0, tasks: shownTasks } : null}
               toolName={toolName}
               chatId={chat.id}
@@ -2639,14 +2675,22 @@ const NEWEST_FOLD_ID = "reply-fold-newest";
 function ChatTranscript({
   chat,
   doneTasks,
+  loading,
   ...props
 }: Omit<Parameters<typeof TranscriptBlocks>[0], "workFor"> & {
   chat: ChatRef;
   /** The current task list once it is finished. */
   doneTasks: PastTasks | null;
+  /** The history is still being read. */
+  loading: boolean;
 }) {
-  const subs = useChatSubagents(chat).filter((s) => s.hub);
-  const pastTasks = useLiveChat(chat).pastTasks ?? [];
+  const allSubs = useChatSubagents(chat).filter((s) => s.hub);
+  const kept = useLiveChat(chat).pastTasks ?? [];
+  // Until the history is here, the replies that own the earlier lists are not on screen, and all of
+  // them would pile up on the one reply that is (T-170).
+  const pastTasks = loading ? [] : kept;
+  const since = props.runStartedAt ?? Infinity;
+  const subs = loading ? allSubs.filter((s) => s.startedMs >= since) : allSubs;
   const lists = doneTasks ? [...pastTasks, doneTasks] : pastTasks;
   const subsIn = placeInReplies(props.blocks, subs, (s) => s.startedMs);
   const tasksIn = placeInReplies(props.blocks, lists, (p) => p.atMs);
