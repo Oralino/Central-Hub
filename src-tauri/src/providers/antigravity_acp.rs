@@ -432,6 +432,7 @@ impl Parser {
                 hub: None,
                 id: id.to_string(),
                 agent_type: type_name.to_string(),
+                model: String::new(),
                 description: shorten(description.trim(), 80),
                 status: "spawning".into(),
                 started_ms: now_ms(),

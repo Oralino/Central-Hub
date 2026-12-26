@@ -241,6 +241,8 @@ export interface Subagent {
   id: string;
   /** Its type (Claude Code) or model (Antigravity); may be empty. */
   agentType: string;
+  /** The model it runs on, when the tool says (T-171); older events have none. */
+  model?: string;
   description: string;
   /** "stopped" is only for hub subagents (T-130): ended by the owner, the main agent or the token budget. */
   status: "spawning" | "running" | "done" | "failed" | "stopped";

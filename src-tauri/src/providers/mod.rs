@@ -122,6 +122,8 @@ pub struct Subagent {
     /// when unknown.
     /// Not `kind`: the event's own tag uses that name.
     pub agent_type: String,
+    /// The model it runs on, when the tool says (Claude Code); empty otherwise (T-171).
+    pub model: String,
     pub description: String,
     /// "spawning", "running", "done", "failed", or "stopped" for a hub subagent (T-130) that the
     /// owner, its parent or the token budget ended.

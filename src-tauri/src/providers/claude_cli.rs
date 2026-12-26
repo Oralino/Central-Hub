@@ -844,6 +844,8 @@ impl Parser {
                 .as_str()
                 .unwrap_or("general-purpose")
                 .to_string(),
+            // The one asked for, if any; its own messages then name the real one.
+            model: input["model"].as_str().unwrap_or_default().to_string(),
             description: shorten(text.lines().next().unwrap_or(text).trim(), 80),
             status: "spawning".to_string(),
             started_ms: now_ms(),
@@ -893,7 +895,12 @@ impl Parser {
                     .trim()
                     .to_string()
             });
+        let model = v["message"]["model"].as_str().unwrap_or_default();
         self.change_subagent(parent, |s| {
+            // "<synthetic>" marks a message no model wrote, such as an error.
+            if !model.is_empty() && !model.starts_with('<') {
+                s.model = model.to_string();
+            }
             if s.status == "spawning" {
                 s.status = "running".into();
             }
@@ -1191,6 +1198,15 @@ fn result(v: &Value, session_cost: bool) -> Vec<ProviderEvent> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_subagents_model_is_the_one_its_own_messages_name() {
+        let mut p = Parser::default();
+        let spawned = subagents(p.line(r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"tu1","name":"Agent","input":{"description":"d","model":"haiku"}}]},"parent_tool_use_id":null}"#));
+        assert_eq!(spawned[0].model, "haiku");
+        let ran = subagents(p.line(r#"{"type":"assistant","message":{"model":"claude-haiku-5-5","content":[]},"parent_tool_use_id":"tu1"}"#));
+        assert_eq!(ran[0].model, "claude-haiku-5-5");
+    }
 
     /// T-126: every hub chat is told to wait for its tasks' end, not to start sleep timers,
     /// whether or not the task tools could be read. Exercises `add_chat_tools_with` directly so

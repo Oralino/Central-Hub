@@ -3,12 +3,12 @@
 // one line per agent. A line opens that subagent's or agent's tab in the artifacts panel.
 import { chatKey, type ChatRef } from "../chats/api";
 import { useChatTeam } from "../chats/chatTeam";
-import type { Job } from "../jobs/api";
+import { providerMeta, type Job } from "../jobs/api";
 import { agentStatusDot, isOrchestratorAgent } from "../jobs/display";
 import { formatTokens } from "../lib/format";
 import type { RosterPreset } from "../roster/api";
 import { NO_TEAM } from "../roster/team";
-import { Button, Icon, ListRow, Meter, PanelBlock, PanelBox, StatusDot } from "../ui";
+import { Button, Icon, ListRow, MascotAvatar, Meter, PanelBlock, PanelBox, StatusDot, creatureFor } from "../ui";
 import { SubagentList, subagentSummary, useChatSubagents } from "./SubagentList";
 import { isLive } from "./SubagentParts";
 
@@ -135,7 +135,17 @@ function JobTeam({
               <ListRow
                 pointer
                 title="Show its log in the panel"
-                lead={<StatusDot status={dot.status} label={undefined} />}
+                lead={
+                  <span className="flex items-center gap-2">
+                    <StatusDot status={dot.status} label={undefined} />
+                    <MascotAvatar
+                      creature={creatureFor(agent.provider, agent.model)}
+                      provider={agent.provider}
+                      status={dot.status}
+                      label={`${providerMeta(agent.provider).label}, ${dot.label}`}
+                    />
+                  </span>
+                }
                 detail={`${agent.role} · ${task?.title ?? "waiting for a task"}`}
                 onClick={() => onOpenAgent(job, agent)}
               >

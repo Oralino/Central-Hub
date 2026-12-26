@@ -1,11 +1,22 @@
 import { useState } from "react";
-import type { BackgroundTask, ChatRef } from "../chats/api";
+import type { BackgroundTask, ChatRef, Subagent } from "../chats/api";
 import { api } from "../chats/client";
 import { openArtifact } from "../artifacts/store";
 import { useLiveChat } from "../chats/liveRuns";
 import { formatDuration } from "../lib/time";
 import { useNow } from "../lib/useNow";
-import { Button, Icon, PanelBlock, StatusDot } from "../ui";
+import { providerMeta } from "../jobs/api";
+import { Button, MascotAvatar, PanelBlock, StatusDot, creatureFor } from "../ui";
+
+/** The model of the newest subagent doing this task. A subagent's description is the task's in one
+ * line, cut with "…" when long (`shorten` in Rust). */
+function modelOf(subagents: Subagent[] | undefined, task: string): string | undefined {
+  const flat = task.trim().split("\n")[0].split(/\s+/).join(" ").trim();
+  const same = (d: string) => (d.endsWith("…") ? flat.startsWith(d.slice(0, -1)) : flat === d);
+  const matches = (subagents ?? []).filter((s) => same(s.description));
+  const running = matches.filter((s) => s.status === "running" || s.status === "spawning");
+  return (running.pop() ?? matches.pop())?.model;
+}
 
 /**
  * Background tasks of the open chat (T-055): the commands and subagents Claude Code left
@@ -16,6 +27,7 @@ import { Button, Icon, PanelBlock, StatusDot } from "../ui";
 export function BackgroundTasksRow({ chat }: { chat: ChatRef }) {
   const live = useLiveChat(chat);
   const tasks = live.backgroundTasks ?? [];
+  const subagents = live.subagents;
   const runId = live.backgroundRunId;
   const now = useNow(1000, tasks.length > 0);
   // Tasks whose Stop was pressed, until the CLI drops them from the list.
@@ -53,11 +65,13 @@ export function BackgroundTasksRow({ chat }: { chat: ChatRef }) {
       <ul className="flex flex-col gap-1.5">
         {tasks.map((task) => (
           <li key={task.id} className="flex items-center gap-2 text-[12px]">
-            <Icon
-              name={task.kind === "local_agent" ? "robot" : "terminal"}
-              size={14}
-              className="shrink-0 text-text-tertiary"
-              label={task.kind === "local_agent" ? "Subagent" : "Command"}
+            <MascotAvatar
+              creature={
+                task.kind === "local_agent" ? creatureFor(chat.tool, modelOf(subagents, task.description)) : "terminal"
+              }
+              provider={chat.tool}
+              status="running"
+              label={`${providerMeta(chat.tool).label} ${task.kind === "local_agent" ? "subagent" : "command"}, running`}
             />
             <button
               type="button"
