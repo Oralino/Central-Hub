@@ -1,0 +1,23 @@
+# T-172: The HTML preview was unreadable in the dark theme
+
+- **Type:** bug
+- **Status:** in progress
+- **Opened:** 2026-12-26 · **Closed:** -
+- **GitHub Issue:** -
+
+## Summary
+In the dark theme, the file viewer's HTML preview showed black text on the dark panel when the page sets no colours of its own.
+
+## Cause
+The preview frame asks for a light page (`color-scheme: light`), so text is black, but a frame without a background is transparent and showed the panel behind it. A design canvas frame holding a full HTML page had the same gap.
+
+## Decision
+The frames get the existing `artifact-paper` class (white in every theme, as PDF pages have). A page with its own background covers it. Rejected: following the theme, because a page without colours is black on white in a browser too.
+
+## Changes
+Branch `feat/T-170-open-project-html`. `src/files/viewers/media.tsx`, `src/artifacts/CanvasArtifact.tsx`.
+
+## Verification
+- **Dev app, 2026-12-26:** in the dark theme a page without colours is black on white and a page with its own background keeps it; the light theme looks as before ([screenshot](T-172-img/preview-themes.png)).
+- **Not tested in the app:** the canvas frame, which uses the same class.
+- **Checks:** Prettier, ESLint, typecheck, build, clippy with warnings as errors and `cargo fmt --check` pass; `cargo test` passed twice in a row (1129 tests). Reviewed by GPT-6-Luna (Codex): no findings.

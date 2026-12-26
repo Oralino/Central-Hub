@@ -128,14 +128,17 @@ export function HtmlViewer(p: ViewerProps) {
               Scripts, forms and links are switched off in this preview, and files next to the page don't load. Open it
               in the browser to see it as it is.
             </p>
-            {/* An empty sandbox: no scripts, no same-origin access, no navigation, no popups. */}
-            <iframe
-              title={p.rel}
-              sandbox=""
-              srcDoc={slice.text}
-              style={{ colorScheme: "light" }}
-              className="min-h-0 w-full flex-1 border-0"
-            />
+            {/* An empty sandbox: no scripts, no same-origin access, no navigation, no popups. On paper, as in
+                a browser: a page that sets no background is black text on white in every theme (T-172). */}
+            <div className="flex min-h-0 flex-1 overflow-hidden">
+              <iframe
+                title={p.rel}
+                sandbox=""
+                srcDoc={slice.text}
+                style={{ colorScheme: "light" }}
+                className="artifact-paper min-h-0 w-full flex-1 border-0"
+              />
+            </div>
           </>
         ) : (
           <PreText text={slice.text} />
