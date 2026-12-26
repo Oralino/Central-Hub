@@ -1,8 +1,8 @@
 # T-172: The HTML preview was unreadable in the dark theme
 
 - **Type:** bug
-- **Status:** in progress
-- **Opened:** 2026-12-26 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-26 · **Closed:** 2026-12-26
 - **GitHub Issue:** -
 
 ## Summary
@@ -16,6 +16,10 @@ The frames get the existing `artifact-paper` class (white in every theme, as PDF
 
 ## Changes
 Branch `feat/T-170-open-project-html`. `src/files/viewers/media.tsx`, `src/artifacts/CanvasArtifact.tsx`.
+
+PR https://github.com/Oralino/Central-Hub/pull/160. Commits:
+- `1c2c061` docs: record the notification and canvas tests (T-171, T-172)
+- `4eb68e2` fix: show the HTML preview on white paper in the dark theme (T-172)
 
 ## Verification
 - **Dev app, 2026-12-26:** in the dark theme a page without colours is black on white and a page with its own background keeps it; the light theme looks as before ([screenshot](T-172-img/preview-themes.png)).

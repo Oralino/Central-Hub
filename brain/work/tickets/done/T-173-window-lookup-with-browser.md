@@ -1,8 +1,8 @@
 # T-173: With a browser page open, Central couldn't find its own window
 
 - **Type:** bug
-- **Status:** in progress
-- **Opened:** 2026-12-26 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-26 · **Closed:** 2026-12-26
 - **GitHub Issue:** -
 
 ## Summary
@@ -21,6 +21,9 @@ Use `get_window("main")` for the window and `get_webview("main")` for the app's 
 
 ## Changes
 Branch `feat/T-170-open-project-html`. `notify/mod.rs`, `tray.rs`, `memory.rs`, `src-tauri/clippy.toml` (new).
+
+PR https://github.com/Oralino/Central-Hub/pull/160. Commits:
+- `1f59e5c` fix: Central finds its own window while a browser page is open (T-173)
 
 ## Verification
 - **Dev app, 2026-12-26, with a page open in the browser:** before the fix a job's prompt gave a notification while Central was in front; after it, none. Clicking a real notification while Central was minimised restored it, brought it to the front and sent the "open this job" event once.

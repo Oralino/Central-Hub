@@ -1,8 +1,8 @@
 # T-170: Open the project's HTML files in the built-in browser
 
 - **Type:** feature
-- **Status:** in progress
-- **Opened:** 2026-12-25 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-25 · **Closed:** 2026-12-26
 - **GitHub Issue:** -
 
 ## Summary
@@ -18,6 +18,9 @@ A read-only loopback server for the chat's folder (`src-tauri/src/browser/site.r
 
 ## Changes
 Branch `feat/T-170-open-project-html`. New `browser/site.rs`; `browser/mod.rs` (`open_address`), `chats/mod.rs` (`browser_folder`), `artifacts/preview.rs` and `files/mod.rs` (shared helpers); `BrowserArtifact.tsx`, `BrowserStart.tsx`, `ArtifactPanel.tsx`, `store.ts`, `api.ts`, `browserEvents.ts`, `ChatArtifacts.tsx`, `media.tsx`, `App.tsx`.
+
+PR https://github.com/Oralino/Central-Hub/pull/160. Commits:
+- `43c1d99` feat: open the project's HTML files in the built-in browser (T-170)
 
 ## Verification
 - **Dev app over the debug port, 2026-12-25** (dark theme): opened `jobs-redesign.html` from the code editor's button, a page from the HTML preview's button, and pages by relative path, drive path and `file:` address; styles, scripts, fonts and logos loaded, a button in the page worked, Reload showed an edited file, and asking for the same file again reused its tab. A missing file, `C:\Windows\win.ini` and `../x.html` were refused with a reason; `example.com` still opened.

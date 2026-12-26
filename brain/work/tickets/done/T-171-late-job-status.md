@@ -1,8 +1,8 @@
 # T-171: A late job status report could bring back an old prompt
 
 - **Type:** bug
-- **Status:** in progress
-- **Opened:** 2026-12-25 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-25 · **Closed:** 2026-12-26
 - **GitHub Issue:** -
 
 ## Summary
@@ -19,6 +19,10 @@
 
 ## Changes
 Branch `feat/T-170-open-project-html`. `orchestrator/engine.rs` (`emit`, `report_job`), `orchestrator/review_tests.rs` (new `a_late_job_event_never_reports_an_older_state`).
+
+PR https://github.com/Oralino/Central-Hub/pull/160. Commits:
+- `1c2c061` docs: record the notification and canvas tests (T-171, T-172)
+- `d53ff66` fix: a late job status report no longer brings back an old prompt (T-171)
 
 ## Verification
 - **Tests:** the failing test passed 150 of 150 runs with 10 copies at once; it and three related ones passed 72 of 72 runs with 12 at once. The new test sends an outdated event on purpose.

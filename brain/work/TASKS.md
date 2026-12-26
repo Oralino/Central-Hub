@@ -4,11 +4,6 @@ Index of open and in-progress tickets. Closed ones: [DONE.md](DONE.md). Template
 
 ## In progress
 
-- [T-173 With a browser page open, Central couldn't find its own window](tickets/in-progress/T-173-window-lookup-with-browser.md): wrong notifications, and the tray couldn't reopen the window
-- [T-172 The HTML preview was unreadable in the dark theme](tickets/in-progress/T-172-html-preview-paper.md): black text on the dark panel
-- [T-171 A late job status report could bring back an old prompt](tickets/in-progress/T-171-late-job-status.md): also made a review test fail now and then
-- [T-170 Open the project's HTML files in the built-in browser](tickets/in-progress/T-170-open-project-html.md): mockups open with styles and scripts, for the owner and the agent
-
 ## Open
 - [T-166 A pull request stays "failed" when its folder is gone](tickets/open/T-166-pull-request-without-its-folder.md): Central can only refresh it from inside the folder
 - [T-163 Allow and retry disappears when the lead reports the task as stuck](tickets/open/T-163-allow-and-retry-disappears.md): the block loses its permission kind
