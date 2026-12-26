@@ -245,15 +245,18 @@ static LATEST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(
 /// Ctrl+K (T-089): chats whose title or message text holds every word of `query`.
 #[tauri::command]
 pub async fn search_chats(app: tauri::AppHandle, query: String) -> Result<ChatSearch, String> {
-    use std::sync::atomic::Ordering;
-    use tauri::Manager;
-    let mine = LATEST.fetch_add(1, Ordering::SeqCst) + 1;
-    tauri::async_runtime::spawn_blocking(move || {
-        app.state::<ChatsState>()
-            .search(&query, &|| LATEST.load(Ordering::SeqCst) != mine)
+    crate::guard::answered(async move {
+        use std::sync::atomic::Ordering;
+        use tauri::Manager;
+        let mine = LATEST.fetch_add(1, Ordering::SeqCst) + 1;
+        tauri::async_runtime::spawn_blocking(move || {
+            app.state::<ChatsState>()
+                .search(&query, &|| LATEST.load(Ordering::SeqCst) != mine)
+        })
+        .await
+        .map_err(|e| format!("The chat search stopped unexpectedly: {e}."))
     })
     .await
-    .map_err(|e| format!("The chat search stopped unexpectedly: {e}."))
 }
 
 #[cfg(test)]

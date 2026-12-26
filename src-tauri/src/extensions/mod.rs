@@ -197,21 +197,17 @@ fn save_undo(path: &std::path::Path, undo: &HashMap<String, UndoRecord>) -> Resu
 // Commands are async so file and process work stays off the UI thread.
 
 #[tauri::command]
-pub async fn list_backups(
-    state: tauri::State<'_, ExtensionsState>,
-) -> Result<Vec<BackupFile>, String> {
+pub fn list_backups(state: tauri::State<'_, ExtensionsState>) -> Result<Vec<BackupFile>, String> {
     Ok(state.backups())
 }
 
 #[tauri::command]
-pub async fn list_extensions(
-    state: tauri::State<'_, ExtensionsState>,
-) -> Result<Inventory, String> {
+pub fn list_extensions(state: tauri::State<'_, ExtensionsState>) -> Result<Inventory, String> {
     Ok(state.list())
 }
 
 #[tauri::command]
-pub async fn get_mcp_form(
+pub fn get_mcp_form(
     state: tauri::State<'_, ExtensionsState>,
     id: String,
 ) -> Result<McpForm, String> {
@@ -219,7 +215,7 @@ pub async fn get_mcp_form(
 }
 
 #[tauri::command]
-pub async fn plan_change(
+pub fn plan_change(
     state: tauri::State<'_, ExtensionsState>,
     change: Change,
 ) -> Result<Plan, String> {
@@ -229,14 +225,17 @@ pub async fn plan_change(
 /// Runs on a blocking thread: a plugin install can take minutes.
 #[tauri::command]
 pub async fn apply_change(app: tauri::AppHandle, plan_id: String) -> Result<Applied, String> {
-    use tauri::Manager;
-    tauri::async_runtime::spawn_blocking(move || app.state::<ExtensionsState>().apply(&plan_id))
-        .await
-        .map_err(|e| format!("The change stopped unexpectedly: {e}."))?
+    crate::guard::answered(async move {
+        use tauri::Manager;
+        tauri::async_runtime::spawn_blocking(move || app.state::<ExtensionsState>().apply(&plan_id))
+            .await
+            .map_err(|e| format!("The change stopped unexpectedly: {e}."))?
+    })
+    .await
 }
 
 #[tauri::command]
-pub async fn discard_plan(
+pub fn discard_plan(
     state: tauri::State<'_, ExtensionsState>,
     plan_id: String,
 ) -> Result<(), String> {
@@ -245,7 +244,7 @@ pub async fn discard_plan(
 }
 
 #[tauri::command]
-pub async fn set_shared(
+pub fn set_shared(
     state: tauri::State<'_, ExtensionsState>,
     id: String,
     tools: Vec<Tool>,
@@ -254,7 +253,7 @@ pub async fn set_shared(
 }
 
 #[tauri::command]
-pub async fn reveal_extension(
+pub fn reveal_extension(
     state: tauri::State<'_, ExtensionsState>,
     id: String,
 ) -> Result<(), String> {

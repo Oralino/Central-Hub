@@ -1297,10 +1297,13 @@ pub fn build_index_with(
 
 #[tauri::command]
 pub async fn list_chats(app: tauri::AppHandle) -> Result<ChatIndex, String> {
-    use tauri::Manager;
-    tauri::async_runtime::spawn_blocking(move || app.state::<ChatsState>().list())
-        .await
-        .map_err(|e| format!("The chat scan stopped unexpectedly: {e}."))
+    crate::guard::answered(async move {
+        use tauri::Manager;
+        tauri::async_runtime::spawn_blocking(move || app.state::<ChatsState>().list())
+            .await
+            .map_err(|e| format!("The chat scan stopped unexpectedly: {e}."))
+    })
+    .await
 }
 
 #[tauri::command]
@@ -1309,28 +1312,31 @@ pub async fn load_transcript(
     tool: Tool,
     id: String,
 ) -> Result<Transcript, String> {
-    use tauri::Manager;
-    tauri::async_runtime::spawn_blocking(move || {
-        let chats = app.state::<ChatsState>();
-        let mut t = chats.transcript(tool, &id)?;
-        // An Antigravity chat that never switched models has no segment to name its model, so
-        // it comes from the conversation file, named as in the model picker (T-112).
-        if tool == Tool::Antigravity
-            && t.model.is_none()
-            && let Some(raw) = agy_conversation_file(&chats.roots, &id)
-                .and_then(|p| crate::providers::antigravity_acp::last_model(&p))
-        {
-            let (model, effort, label) =
-                runs::agy_model_named(&app.state::<runs::ChatRuns>(), &raw);
-            t.model = Some(model);
-            // The level in the model's own id is the one that matches it.
-            t.effort = effort.or(t.effort);
-            t.model_label = Some(label);
-        }
-        Ok(t)
+    crate::guard::answered(async move {
+        use tauri::Manager;
+        tauri::async_runtime::spawn_blocking(move || {
+            let chats = app.state::<ChatsState>();
+            let mut t = chats.transcript(tool, &id)?;
+            // An Antigravity chat that never switched models has no segment to name its model, so
+            // it comes from the conversation file, named as in the model picker (T-112).
+            if tool == Tool::Antigravity
+                && t.model.is_none()
+                && let Some(raw) = agy_conversation_file(&chats.roots, &id)
+                    .and_then(|p| crate::providers::antigravity_acp::last_model(&p))
+            {
+                let (model, effort, label) =
+                    runs::agy_model_named(&app.state::<runs::ChatRuns>(), &raw);
+                t.model = Some(model);
+                // The level in the model's own id is the one that matches it.
+                t.effort = effort.or(t.effort);
+                t.model_label = Some(label);
+            }
+            Ok(t)
+        })
+        .await
+        .map_err(|e| format!("Loading the chat stopped unexpectedly: {e}."))?
     })
     .await
-    .map_err(|e| format!("Loading the chat stopped unexpectedly: {e}."))?
 }
 
 /// "Continue a copy in the hub" on an Antigravity app chat (T-024): copies it for `agy`,
@@ -1340,25 +1346,31 @@ pub async fn copy_antigravity_chat(
     app: tauri::AppHandle,
     id: String,
 ) -> Result<Transcript, String> {
-    use tauri::Manager;
-    tauri::async_runtime::spawn_blocking(move || {
-        let state = app.state::<ChatsState>();
-        state
-            .summary(Tool::Antigravity, &id)
-            .ok_or("This chat is no longer in the list. Refresh and try again.")?;
-        copy_app_chat(&state.roots, &id)?;
-        state.transcript(Tool::Antigravity, &id)
+    crate::guard::answered(async move {
+        use tauri::Manager;
+        tauri::async_runtime::spawn_blocking(move || {
+            let state = app.state::<ChatsState>();
+            state
+                .summary(Tool::Antigravity, &id)
+                .ok_or("This chat is no longer in the list. Refresh and try again.")?;
+            copy_app_chat(&state.roots, &id)?;
+            state.transcript(Tool::Antigravity, &id)
+        })
+        .await
+        .map_err(|e| format!("Copying the chat stopped unexpectedly: {e}."))?
     })
     .await
-    .map_err(|e| format!("Copying the chat stopped unexpectedly: {e}."))?
 }
 
 #[tauri::command]
 pub async fn list_archived_chats(app: tauri::AppHandle) -> Result<ArchivedChats, String> {
-    use tauri::Manager;
-    tauri::async_runtime::spawn_blocking(move || app.state::<ChatsState>().list_archived())
-        .await
-        .map_err(|e| format!("Loading archived chats stopped unexpectedly: {e}."))
+    crate::guard::answered(async move {
+        use tauri::Manager;
+        tauri::async_runtime::spawn_blocking(move || app.state::<ChatsState>().list_archived())
+            .await
+            .map_err(|e| format!("Loading archived chats stopped unexpectedly: {e}."))
+    })
+    .await
 }
 
 #[tauri::command]
@@ -1367,32 +1379,35 @@ pub async fn archive_chat(
     tool: Tool,
     id: String,
 ) -> Result<ArchiveResult, String> {
-    use tauri::{Emitter, Manager};
-    let state = app.state::<ChatsState>();
-    let runs = app.state::<runs::ChatRuns>();
-    for (seg_tool, seg_id) in state.threads.thread_segments(tool, &id) {
-        if runs.is_chat_running(seg_tool, &seg_id) {
-            return Err("Stop this chat before archiving it.".into());
-        }
-    }
-    let app_for_emit = app.clone();
-    let segments = state.threads.thread_segments(tool, &id);
-    tauri::async_runtime::spawn_blocking(move || {
-        // A reply that ended but left background tasks going keeps its CLI alive: end it first.
+    crate::guard::answered(async move {
+        use tauri::{Emitter, Manager};
+        let state = app.state::<ChatsState>();
         let runs = app.state::<runs::ChatRuns>();
-        for (seg_tool, seg_id) in &segments {
-            // Checked again here: a message sent since the check above is a live reply, not a leftover.
-            if runs.is_chat_running(*seg_tool, seg_id) {
+        for (seg_tool, seg_id) in state.threads.thread_segments(tool, &id) {
+            if runs.is_chat_running(seg_tool, &seg_id) {
                 return Err("Stop this chat before archiving it.".into());
             }
-            runs.stop_background_of(*seg_tool, seg_id);
         }
-        let res = app.state::<ChatsState>().set_archived(tool, &id, true)?;
-        let _ = app_for_emit.emit("chats-changed", ());
-        Ok(res)
+        let app_for_emit = app.clone();
+        let segments = state.threads.thread_segments(tool, &id);
+        tauri::async_runtime::spawn_blocking(move || {
+            // A reply that ended but left background tasks going keeps its CLI alive: end it first.
+            let runs = app.state::<runs::ChatRuns>();
+            for (seg_tool, seg_id) in &segments {
+                // Checked again here: a message sent since the check above is a live reply, not a leftover.
+                if runs.is_chat_running(*seg_tool, seg_id) {
+                    return Err("Stop this chat before archiving it.".into());
+                }
+                runs.stop_background_of(*seg_tool, seg_id);
+            }
+            let res = app.state::<ChatsState>().set_archived(tool, &id, true)?;
+            let _ = app_for_emit.emit("chats-changed", ());
+            Ok(res)
+        })
+        .await
+        .map_err(|e| format!("Archiving the chat stopped unexpectedly: {e}."))?
     })
     .await
-    .map_err(|e| format!("Archiving the chat stopped unexpectedly: {e}."))?
 }
 
 #[tauri::command]
@@ -1401,15 +1416,18 @@ pub async fn unarchive_chat(
     tool: Tool,
     id: String,
 ) -> Result<ArchiveResult, String> {
-    use tauri::{Emitter, Manager};
-    let app_for_emit = app.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        let res = app.state::<ChatsState>().set_archived(tool, &id, false)?;
-        let _ = app_for_emit.emit("chats-changed", ());
-        Ok(res)
+    crate::guard::answered(async move {
+        use tauri::{Emitter, Manager};
+        let app_for_emit = app.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            let res = app.state::<ChatsState>().set_archived(tool, &id, false)?;
+            let _ = app_for_emit.emit("chats-changed", ());
+            Ok(res)
+        })
+        .await
+        .map_err(|e| format!("Unarchiving the chat stopped unexpectedly: {e}."))?
     })
     .await
-    .map_err(|e| format!("Unarchiving the chat stopped unexpectedly: {e}."))?
 }
 
 #[tauri::command]
@@ -1418,49 +1436,55 @@ pub async fn preview_delete_chat(
     tool: Tool,
     id: String,
 ) -> Result<DeletePreview, String> {
-    use tauri::Manager;
-    tauri::async_runtime::spawn_blocking(move || {
-        app.state::<ChatsState>().preview_delete(tool, &id)
+    crate::guard::answered(async move {
+        use tauri::Manager;
+        tauri::async_runtime::spawn_blocking(move || {
+            app.state::<ChatsState>().preview_delete(tool, &id)
+        })
+        .await
+        .map_err(|e| format!("Inspecting this chat stopped unexpectedly: {e}."))?
     })
     .await
-    .map_err(|e| format!("Inspecting this chat stopped unexpectedly: {e}."))?
 }
 
 #[tauri::command]
 pub async fn delete_chat(app: tauri::AppHandle, tool: Tool, id: String) -> Result<(), String> {
-    use tauri::{Emitter, Manager};
-    let state = app.state::<ChatsState>();
-    let runs = app.state::<runs::ChatRuns>();
-    let segments = state.threads.thread_segments(tool, &id);
-    for (seg_tool, seg_id) in &segments {
-        if runs.is_chat_running(*seg_tool, seg_id) {
-            return Err("Stop this chat before deleting it.".into());
-        }
-    }
-    let app_for_emit = app.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        // A reply that ended but left background tasks going keeps its CLI alive, and its files
-        // open: end it before the chat's files are removed.
+    crate::guard::answered(async move {
+        use tauri::{Emitter, Manager};
+        let state = app.state::<ChatsState>();
         let runs = app.state::<runs::ChatRuns>();
+        let segments = state.threads.thread_segments(tool, &id);
         for (seg_tool, seg_id) in &segments {
-            // Checked again here: a message sent since the check above is a live reply, not a leftover.
             if runs.is_chat_running(*seg_tool, seg_id) {
                 return Err("Stop this chat before deleting it.".into());
             }
-            runs.stop_background_of(*seg_tool, seg_id);
         }
-        app.state::<ChatsState>().delete_chat(tool, &id)?;
-        // The chat is gone, so are the "Allow for this chat" rules saved for it (T-065).
-        let approvals = app.state::<crate::approvals::Approvals>();
-        approvals.broker().forget_chat(&id);
-        for (_, seg_id) in &segments {
-            approvals.broker().forget_chat(seg_id);
-        }
-        let _ = app_for_emit.emit("chats-changed", ());
-        Ok(())
+        let app_for_emit = app.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            // A reply that ended but left background tasks going keeps its CLI alive, and its files
+            // open: end it before the chat's files are removed.
+            let runs = app.state::<runs::ChatRuns>();
+            for (seg_tool, seg_id) in &segments {
+                // Checked again here: a message sent since the check above is a live reply, not a leftover.
+                if runs.is_chat_running(*seg_tool, seg_id) {
+                    return Err("Stop this chat before deleting it.".into());
+                }
+                runs.stop_background_of(*seg_tool, seg_id);
+            }
+            app.state::<ChatsState>().delete_chat(tool, &id)?;
+            // The chat is gone, so are the "Allow for this chat" rules saved for it (T-065).
+            let approvals = app.state::<crate::approvals::Approvals>();
+            approvals.broker().forget_chat(&id);
+            for (_, seg_id) in &segments {
+                approvals.broker().forget_chat(seg_id);
+            }
+            let _ = app_for_emit.emit("chats-changed", ());
+            Ok(())
+        })
+        .await
+        .map_err(|e| format!("Deleting the chat stopped unexpectedly: {e}."))?
     })
     .await
-    .map_err(|e| format!("Deleting the chat stopped unexpectedly: {e}."))?
 }
 
 /// Segment coordinates (`start_index`, `left_at_count`) count messages other than

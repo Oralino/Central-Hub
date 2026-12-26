@@ -214,7 +214,7 @@ pub fn delete_in(dir: &Path, file: &str, settings: &AppSettings) -> Result<(), S
 /// Copies a picked file into the hub's backgrounds folder (see the module comment). Called
 /// by the Appearance editor after the file dialog; the source path is not kept.
 #[tauri::command]
-pub async fn import_theme_background(
+pub fn import_theme_background(
     state: tauri::State<'_, StoreState>,
     path: String,
 ) -> Result<ImportedBackground, String> {
@@ -224,7 +224,7 @@ pub async fn import_theme_background(
 
 /// Deletes an imported background that no saved theme uses (an abandoned pick).
 #[tauri::command]
-pub async fn delete_theme_background(
+pub fn delete_theme_background(
     state: tauri::State<'_, StoreState>,
     file: String,
 ) -> Result<(), String> {
@@ -233,7 +233,7 @@ pub async fn delete_theme_background(
 
 /// Absolute path of a background, for `convertFileSrc` in the UI.
 #[tauri::command]
-pub async fn theme_background_path(
+pub fn theme_background_path(
     state: tauri::State<'_, StoreState>,
     file: String,
 ) -> Result<String, String> {

@@ -515,7 +515,7 @@ pub(crate) fn chat_folder(
 }
 
 /// Where a chat runs: folder, git branch, instruction files (T-083).
-#[tauri::command(async)]
+#[tauri::command]
 pub fn get_chat_environment(
     chats: State<'_, ChatsState>,
     tool: Tool,
@@ -527,7 +527,7 @@ pub fn get_chat_environment(
 
 /// What changed in the chat's folder since this chat was first opened in this app session
 /// (T-083). Each chat has its own baseline, so chats in one repository do not share changes.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn get_chat_changes(
     chats: State<'_, ChatsState>,
     baselines: State<'_, WorkspaceBaselines>,

@@ -439,13 +439,7 @@ pub fn start_background_loop(app: AppHandle) {
                     tauri::async_runtime::block_on(run_check_and_download(&app, false));
                 });
                 if checked.is_none() {
-                    // Else it stays "Checking" and no later check may start.
-                    let snap = app.state::<UpdaterState>().finish_error(
-                        UpdateStatus::Idle,
-                        false,
-                        "Central had a problem during the update check.".into(),
-                    );
-                    emit_snapshot(&app, &snap);
+                    end_crashed_check(&app, false, crate::guard::COMMAND_CRASHED.into());
                 }
             }
             std::thread::sleep(BACKGROUND_CHECK_INTERVAL);
@@ -461,8 +455,21 @@ pub fn get_updater_state(state: State<'_, UpdaterState>) -> UpdaterSnapshot {
 
 /// Runs an interactive update check against GitHub Releases and downloads any verified update.
 #[tauri::command]
-pub async fn check_for_update(app: AppHandle) -> UpdaterSnapshot {
-    run_check_and_download(&app, true).await
+pub async fn check_for_update(app: AppHandle) -> Result<UpdaterSnapshot, String> {
+    let checked = async { Ok(run_check_and_download(&app, true).await) };
+    match crate::guard::answered(checked).await {
+        Ok(snap) => Ok(snap),
+        Err(e) => Ok(end_crashed_check(&app, true, e)),
+    }
+}
+
+/// Takes the updater out of "Checking" after a check that crashed; no later check could start
+/// otherwise (T-183).
+fn end_crashed_check(app: &AppHandle, interactive: bool, error: String) -> UpdaterSnapshot {
+    let state = app.state::<UpdaterState>();
+    let snap = state.finish_error(UpdateStatus::Idle, interactive, error);
+    emit_snapshot(app, &snap);
+    snap
 }
 
 /// Counts active build jobs and in-flight chat turns so the UI can confirm before restarting.
@@ -481,37 +488,41 @@ pub fn get_active_work_counts(
 /// Disables `close_to_tray` before invoking Windows NSIS so the installer can close cleanly.
 #[tauri::command]
 pub async fn install_update(app: AppHandle) -> Result<(), String> {
-    let (pending, installing_snap) = app.state::<UpdaterState>().take_for_install()?;
-    emit_snapshot(&app, &installing_snap);
+    crate::guard::answered(async move {
+        let (pending, installing_snap) = app.state::<UpdaterState>().take_for_install()?;
+        emit_snapshot(&app, &installing_snap);
 
-    crate::tray::set_allow_exit_for_update(true);
+        crate::tray::set_allow_exit_for_update(true);
 
-    let install_res =
-        tauri::async_runtime::spawn_blocking(move || pending.update.install(pending.bytes)).await;
+        let install_res =
+            tauri::async_runtime::spawn_blocking(move || pending.update.install(pending.bytes))
+                .await;
 
-    match install_res {
-        Ok(Ok(())) => {
-            app.restart();
+        match install_res {
+            Ok(Ok(())) => {
+                app.restart();
+            }
+            Ok(Err(e)) => {
+                crate::tray::set_allow_exit_for_update(false);
+                let msg = format!("Could not install update: {e}");
+                let snap = app
+                    .state::<UpdaterState>()
+                    .finish_install_error(msg.clone());
+                emit_snapshot(&app, &snap);
+                Err(msg)
+            }
+            Err(e) => {
+                crate::tray::set_allow_exit_for_update(false);
+                let msg = format!("Could not launch installer task: {e}");
+                let snap = app
+                    .state::<UpdaterState>()
+                    .finish_install_error(msg.clone());
+                emit_snapshot(&app, &snap);
+                Err(msg)
+            }
         }
-        Ok(Err(e)) => {
-            crate::tray::set_allow_exit_for_update(false);
-            let msg = format!("Could not install update: {e}");
-            let snap = app
-                .state::<UpdaterState>()
-                .finish_install_error(msg.clone());
-            emit_snapshot(&app, &snap);
-            Err(msg)
-        }
-        Err(e) => {
-            crate::tray::set_allow_exit_for_update(false);
-            let msg = format!("Could not launch installer task: {e}");
-            let snap = app
-                .state::<UpdaterState>()
-                .finish_install_error(msg.clone());
-            emit_snapshot(&app, &snap);
-            Err(msg)
-        }
-    }
+    })
+    .await
 }
 
 #[cfg(test)]

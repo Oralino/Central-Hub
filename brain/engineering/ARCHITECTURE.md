@@ -39,7 +39,7 @@ src/              UI, one folder per area; `app/` holds App's own hooks, `compon
 
 ## Built so far
 - `src-tauri/src/store/io.rs` (T-177): the one way hub JSON files are read and written. `write_atomic` (temp file, sync, rename, tried twice), `load_json_or_recover` (corrupt files kept as `<name>.<ms>.bad`), and `JsonFile`, which refuses to save over a file it couldn't read when the app started.
-- `src-tauri/src/guard.rs` (T-183): `caught` runs a background thread's work so a panic can be cleaned up after; panics are listed in `<app data>/crashes.log` (place only, no message). A new thread that holds state the owner sees must use it.
+- `src-tauri/src/guard.rs` (T-183): `caught` runs a background thread's work so a panic can be cleaned up after; panics are listed in `<app data>/crashes.log` (place only, no message). A new thread that holds state the owner sees must use it. Commands are guarded too: write a plain function with `#[tauri::command]` (`run_command` in `lib.rs` runs it off the UI thread and answers after a crash); an `async fn` command wraps its body in `guard::answered` and is listed in `ASYNC_COMMANDS`.
 - Browser mocks (`devMock*.ts`, `mockGate.ts`, `mockStates.ts`) are for `npm run dev` only: each `client.ts` picks its mock behind `import.meta.env.DEV`, and `vite.config.ts` marks them free of side effects, so a release holds none of their data (T-177).
 - `src/styles.css`: DESIGN.md colour tokens as CSS variables for light and `.dark`, mapped to Tailwind colours (`bg-side`, `text-fg-2`, `text-claude` and so on).
 - `src/theme.ts`: follows the Windows theme through `prefers-color-scheme` (WebView2 reports it), toggling `dark` on `<html>`.

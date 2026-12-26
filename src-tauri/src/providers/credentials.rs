@@ -221,21 +221,27 @@ pub fn provider_key_status(
 /// Tauri command: saves a provider API key into Windows Credential Manager (`CentralHub:<provider>`).
 #[tauri::command]
 pub async fn set_provider_key(provider: String, key: String) -> Result<KeyStatus, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        save_provider_key(&WindowsCredentialStore, &provider, &key)
+    crate::guard::answered(async move {
+        tauri::async_runtime::spawn_blocking(move || {
+            save_provider_key(&WindowsCredentialStore, &provider, &key)
+        })
+        .await
+        .map_err(|e| format!("Failed to store credential: {e}"))?
     })
     .await
-    .map_err(|e| format!("Failed to store credential: {e}"))?
 }
 
 /// Tauri command: deletes a provider API key from Windows Credential Manager.
 #[tauri::command]
 pub async fn delete_provider_key(provider: String) -> Result<KeyStatus, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        delete_provider_key_with(&WindowsCredentialStore, &provider)
+    crate::guard::answered(async move {
+        tauri::async_runtime::spawn_blocking(move || {
+            delete_provider_key_with(&WindowsCredentialStore, &provider)
+        })
+        .await
+        .map_err(|e| format!("Failed to delete credential: {e}"))?
     })
     .await
-    .map_err(|e| format!("Failed to delete credential: {e}"))?
 }
 
 #[cfg(windows)]

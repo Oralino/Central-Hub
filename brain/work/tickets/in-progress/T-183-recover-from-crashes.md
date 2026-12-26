@@ -17,13 +17,14 @@ Those threads released their state only as their last step, which a panic skips.
 - Background loops (pull requests, idle models, memory, browser pages, tool updates) guard each round, so one bad round doesn't end them.
 - Every panic leaves a line in `<app data>/crashes.log` with the time, version and place in the code, never the message, which can quote a chat.
 - Rejected: going back to closing the app on a panic, which loses every running chat and job.
-- Known limit: a panic inside a Tauri command never answers the UI call that made it. Starting a chat frees its busy mark then, but that button or chat waits until a restart.
+- Commands (a click, a send) always answer: Tauri drops the call of a command that panics, so the UI would wait forever. `run_command` in `lib.rs` runs every plain command on a blocking thread inside `caught` and rejects the call after a crash; an `async fn` command wraps its body in `guard::answered`. A test in `guard.rs` fails when a command skips this. Commands that ran on the UI thread no longer do, so they can't freeze the window.
 
 ## Changes
-Branch `fix/T-176-keep-unmerged-work`. New `src-tauri/src/guard.rs`; `chats/runs.rs`, `orchestrator/engine.rs`, `orchestrator/review.rs`, `tools/`, `updater.rs`, `github/mod.rs`, `providers/strata_runtime.rs`, `ram/mod.rs`, `browser/memory.rs`.
+Branch `fix/T-176-keep-unmerged-work`. New `src-tauri/src/guard.rs`; `chats/runs.rs`, `orchestrator/engine.rs`, `orchestrator/review.rs`, `tools/`, `updater.rs`, `github/mod.rs`, `providers/strata_runtime.rs`, `ram/mod.rs`, `browser/memory.rs`; every command's attribute, and the body of the `async fn` ones.
 
 ## Verification
 - New tests that really panic: a worker's thread (the task fails, the worker is free, the job can end), the same after the work was done (its result is kept), an orchestrator, a review and a QA run (both can be run again).
 - Dev app over the debug port with a temporary crash switch, since removed: a crash in the middle of a new chat's reply showed "Failed", wrote its line in `crashes.log`, and the same chat answered the next message; a stream that closed without an end did the same.
 - All checks pass. Review by Codex (GPT-6-Luna): one finding fixed (a late crash overwrote a finished task), one dropped (background runs are kept in a separate list and are ended before their entry goes).
+- Commands: tests for a crashed async command and for every command being guarded. In the dev app a temporary crash in Send and in search answered at once with "Central had a problem with that. Try again", and an unknown command got an error; afterwards a real reply, saving settings, terminal typing in order, 60 calls at once and every main view worked. Second review: no findings.
 - Not tested: real crashes in tool installs, updates and the background loops.

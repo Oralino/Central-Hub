@@ -725,7 +725,7 @@ pub fn find_claude(home: &Path) -> Option<PathBuf> {
 }
 
 /// Async so the PATH scan, spawn and thread snapshot stay off the UI thread.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn send_chat_message(
     app: AppHandle,
     chats: State<'_, ChatsState>,
@@ -2218,7 +2218,7 @@ fn read_agy_models(roots: &Roots, runs: &ChatRuns) -> Result<Vec<ModelFamily>, S
 }
 
 /// The models the new-chat picker offers. Each CLI's come from the CLI itself (T-131).
-#[tauri::command(async)]
+#[tauri::command]
 pub fn list_models(chats: State<'_, ChatsState>, runs: State<'_, ChatRuns>) -> ModelCatalog {
     let claude_exe = find_claude(&chats.roots.home);
     if let Some(exe) = &claude_exe {
@@ -2684,7 +2684,7 @@ pub fn plan_new_local(
 
 /// Starts a new chat in the tool's own CLI (T-011); returns the run id. The chat's id
 /// arrives in the run's `started` event.
-#[tauri::command(async)]
+#[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub fn start_chat(
     app: AppHandle,
@@ -2889,7 +2889,7 @@ pub(crate) fn new_uuid() -> String {
 
 /// Sends the owner's message into a running reply (T-110); see `ChatRuns::steer`. Returns
 /// the message's id, or `NOT_STEERABLE` when the chat should queue it instead.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn steer_chat_run(
     runs: State<'_, ChatRuns>,
     run_id: String,
@@ -2901,7 +2901,7 @@ pub fn steer_chat_run(
 /// Stops a run and everything it started. A run that already ended is not an error. Returns
 /// whether the run was still live here: when it was not, no `cancelled` event will come, so the
 /// chat ends the reply itself rather than show "Working" forever (T-126).
-#[tauri::command(async)]
+#[tauri::command]
 pub fn cancel_chat_run(runs: State<'_, ChatRuns>, run_id: String) -> bool {
     cancel_run(&runs, &run_id)
 }
@@ -2955,7 +2955,7 @@ fn workers_listening(control: &Control) -> bool {
 
 /// Stops one background task of a chat's run, such as a long command or a subagent (T-055).
 /// The run's process keeps going; the task list updates when the CLI confirms.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn stop_background_task(
     runs: State<'_, ChatRuns>,
     run_id: String,
@@ -2966,7 +2966,7 @@ pub fn stop_background_task(
 
 /// Reconnects one MCP server (connector) of a chat's live run (T-074). Works only while the
 /// run's process is up; the new state arrives as a `mcp_servers` event.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn reconnect_mcp_server(
     runs: State<'_, ChatRuns>,
     run_id: String,
@@ -2976,7 +2976,7 @@ pub fn reconnect_mcp_server(
 }
 
 /// Preview of the handoff or switch-back context that would be sent when switching to `target` (T-046).
-#[tauri::command(async)]
+#[tauri::command]
 pub fn get_chat_handoff(
     _app: AppHandle,
     chats: State<'_, ChatsState>,
@@ -3086,7 +3086,7 @@ pub fn get_chat_handoff(
 }
 
 /// Live context usage breakdown and reset/compact state for an open chat (T-046).
-#[tauri::command(async)]
+#[tauri::command]
 pub fn get_chat_context(
     _app: AppHandle,
     chats: State<'_, ChatsState>,
@@ -3257,7 +3257,7 @@ pub fn get_chat_context(
 }
 
 /// Triggers an immediate handoff summary refresh and returns the updated `HandoffInfo` (T-046).
-#[tauri::command(async)]
+#[tauri::command]
 pub fn refresh_chat_handoff(
     app: AppHandle,
     chats: State<'_, ChatsState>,
@@ -3283,7 +3283,7 @@ pub fn refresh_chat_handoff(
 }
 
 /// Switches an open chat to `target` with `carry` (Handoff or Full) and sends `prompt` (T-046).
-#[tauri::command(async)]
+#[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub fn switch_chat_model(
     app: AppHandle,

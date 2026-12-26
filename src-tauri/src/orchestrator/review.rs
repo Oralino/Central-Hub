@@ -2074,7 +2074,7 @@ pub fn set_review_config(
 }
 
 /// Starts the next review round (the answer arrives as `review_updated` events).
-#[tauri::command(async)]
+#[tauri::command]
 pub fn start_review(
     state: State<'_, OrchestratorState>,
     job_id: String,
@@ -2083,7 +2083,7 @@ pub fn start_review(
 }
 
 /// Owner only: stops the running review round without a verdict. Not a hub tool.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn stop_review(
     state: State<'_, OrchestratorState>,
     job_id: String,
@@ -2091,7 +2091,7 @@ pub fn stop_review(
     state.stop_review(&job_id)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn add_review_comment(
     state: State<'_, OrchestratorState>,
     job_id: String,
@@ -2110,7 +2110,7 @@ pub fn dismiss_review_comment(
 }
 
 /// Owner only: accepts the work without an approval or a green QA run. Not a hub tool.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn override_review_verdict(
     state: State<'_, OrchestratorState>,
     job_id: String,
@@ -2120,7 +2120,7 @@ pub fn override_review_verdict(
 }
 
 /// Starts a QA run (the result arrives as `review_updated` events).
-#[tauri::command(async)]
+#[tauri::command]
 pub fn start_qa(
     state: State<'_, OrchestratorState>,
     job_id: String,
@@ -2129,7 +2129,7 @@ pub fn start_qa(
 }
 
 /// Owner only: skips the review of a task that waits for it. Not a hub tool.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn skip_review(
     state: State<'_, OrchestratorState>,
     job_id: String,
@@ -2139,7 +2139,7 @@ pub fn skip_review(
 }
 
 /// Owner only: skips QA of a task whose review is done. Not a hub tool.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn skip_qa(
     state: State<'_, OrchestratorState>,
     job_id: String,
@@ -2148,7 +2148,7 @@ pub fn skip_qa(
     state.skip_qa(&job_id, &task_id)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn send_qa_failure_to_worker(
     state: State<'_, OrchestratorState>,
     job_id: String,
@@ -2157,7 +2157,7 @@ pub fn send_qa_failure_to_worker(
 }
 
 /// Finishes the job once review and QA are done (or overridden), so the PR can be opened.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn complete_job_after_review(
     state: State<'_, OrchestratorState>,
     job_id: String,

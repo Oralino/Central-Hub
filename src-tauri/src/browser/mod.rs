@@ -383,28 +383,31 @@ pub async fn browser_open(
     owner: Option<String>,
     root: Option<String>,
 ) -> Result<(), String> {
-    let _turn = gate().lock().await;
-    let state = app.state::<BrowserState>();
-    set_owner(&state, &id, owner);
-    if let Some(label) = state.label_of(&id) {
-        if let Some(wv) = app.get_webview(&label) {
-            wv.set_bounds(rect(x, y, w, h)).map_err(|e| e.to_string())?;
-            if visible {
-                wv.show().map_err(|e| e.to_string())?;
-                state.mark_shown(&app, &id);
-            } else {
-                state.mark_hidden(&id);
+    crate::guard::answered(async move {
+        let _turn = gate().lock().await;
+        let state = app.state::<BrowserState>();
+        set_owner(&state, &id, owner);
+        if let Some(label) = state.label_of(&id) {
+            if let Some(wv) = app.get_webview(&label) {
+                wv.set_bounds(rect(x, y, w, h)).map_err(|e| e.to_string())?;
+                if visible {
+                    wv.show().map_err(|e| e.to_string())?;
+                    state.mark_shown(&app, &id);
+                } else {
+                    state.mark_hidden(&id);
+                }
+                return Ok(());
             }
-            return Ok(());
+            state.with(|i| i.pages.remove(&id));
         }
-        state.with(|i| i.pages.remove(&id));
-    }
-    // A discarded page comes back at the address it had, not at `url`.
-    let url = match state.with(|i| i.discarded.contains_key(&id)) {
-        true => url,
-        false => open_address(&url, root.as_deref())?.into(),
-    };
-    create_page(&app, id, url, (x, y, w, h), visible)
+        // A discarded page comes back at the address it had, not at `url`.
+        let url = match state.with(|i| i.discarded.contains_key(&id)) {
+            true => url,
+            false => open_address(&url, root.as_deref())?.into(),
+        };
+        create_page(&app, id, url, (x, y, w, h), visible)
+    })
+    .await
 }
 
 /// Records which chat a browser belongs to (none: no chat, so no chat's agent drives it).
@@ -535,27 +538,30 @@ fn create_page(
 /// requests, a picked element, the owner's own input). The panel polls this while it shows.
 #[tauri::command]
 pub async fn browser_dev_drain(app: AppHandle, id: String) -> Result<Value, String> {
-    let Some(label) = app.state::<BrowserState>().label_of(&id) else {
-        return Ok(json!([]));
-    };
-    let raw = tauri::async_runtime::spawn_blocking(move || {
-        eval_json(
-            &app,
-            &label,
-            "(() => window.__hubDev ? window.__hubDev.drain() : '[]')()".into(),
-        )
+    crate::guard::answered(async move {
+        let Some(label) = app.state::<BrowserState>().label_of(&id) else {
+            return Ok(json!([]));
+        };
+        let raw = tauri::async_runtime::spawn_blocking(move || {
+            eval_json(
+                &app,
+                &label,
+                "(() => window.__hubDev ? window.__hubDev.drain() : '[]')()".into(),
+            )
+        })
+        .await
+        .map_err(|e| e.to_string())??;
+        // The page wrote this, so only well-formed, bounded messages go on to the panel.
+        Ok(Value::Array(
+            raw.as_array()
+                .into_iter()
+                .flatten()
+                .take(400)
+                .filter_map(clean_dev_message)
+                .collect(),
+        ))
     })
     .await
-    .map_err(|e| e.to_string())??;
-    // The page wrote this, so only well-formed, bounded messages go on to the panel.
-    Ok(Value::Array(
-        raw.as_array()
-            .into_iter()
-            .flatten()
-            .take(400)
-            .filter_map(clean_dev_message)
-            .collect(),
-    ))
 }
 
 /// Cuts page text to `n` characters on one line, without control characters.
@@ -625,14 +631,15 @@ fn clean_dev_message(m: &Value) -> Option<Value> {
 /// Tells the devtools script to `pick`, `unpick` or `unmark` (hide the agent's outline).
 #[tauri::command]
 pub async fn browser_dev_cmd(app: AppHandle, id: String, cmd: String) -> Result<(), String> {
-    if !matches!(cmd.as_str(), "pick" | "unpick" | "unmark") {
-        return Err("Unknown command.".into());
-    }
-    let Some(label) = app.state::<BrowserState>().label_of(&id) else {
-        return Ok(());
-    };
-    tauri::async_runtime::spawn_blocking(move || {
-        eval_json(
+    crate::guard::answered(async move {
+        if !matches!(cmd.as_str(), "pick" | "unpick" | "unmark") {
+            return Err("Unknown command.".into());
+        }
+        let Some(label) = app.state::<BrowserState>().label_of(&id) else {
+            return Ok(());
+        };
+        tauri::async_runtime::spawn_blocking(move || {
+            eval_json(
             &app,
             &label,
             format!(
@@ -640,9 +647,11 @@ pub async fn browser_dev_cmd(app: AppHandle, id: String, cmd: String) -> Result<
             ),
         )
         .map(|_| ())
+        })
+        .await
+        .map_err(|e| e.to_string())?
     })
     .await
-    .map_err(|e| e.to_string())?
 }
 
 /// The owner pauses or resumes the agent on one browser (its agent strip's buttons).
@@ -673,16 +682,19 @@ fn free_name(dir: &std::path::Path, name: &std::ffi::OsStr) -> std::path::PathBu
 /// toast covers the native webview. Runs off the main thread (it waits for the capture).
 #[tauri::command]
 pub async fn browser_capture(app: AppHandle, id: String) -> Result<String, String> {
-    let label = app
-        .state::<BrowserState>()
-        .label_of(&id)
-        .ok_or("The browser isn't open.")?;
-    tauri::async_runtime::spawn_blocking(move || {
-        capture::capture_png(&app, &label)
-            .map(|b| format!("data:image/png;base64,{}", capture::base64(&b)))
+    crate::guard::answered(async move {
+        let label = app
+            .state::<BrowserState>()
+            .label_of(&id)
+            .ok_or("The browser isn't open.")?;
+        tauri::async_runtime::spawn_blocking(move || {
+            capture::capture_png(&app, &label)
+                .map(|b| format!("data:image/png;base64,{}", capture::base64(&b)))
+        })
+        .await
+        .map_err(|e| e.to_string())?
     })
     .await
-    .map_err(|e| e.to_string())?
 }
 
 /// Moves and resizes the browser to follow its panel body, or hides it (tab not showing,
@@ -698,24 +710,27 @@ pub async fn browser_bounds(
     h: f64,
     visible: bool,
 ) -> Result<(), String> {
-    let state = app.state::<BrowserState>();
-    let Some(wv) = state.label_of(&id).and_then(|l| app.get_webview(&l)) else {
-        // A discarded page comes back when its tab is shown again (T-079).
-        if visible && state.with(|i| i.discarded.contains_key(&id)) {
-            let _turn = gate().lock().await;
-            return create_page(&app, id, String::new(), (x, y, w, h), true);
+    crate::guard::answered(async move {
+        let state = app.state::<BrowserState>();
+        let Some(wv) = state.label_of(&id).and_then(|l| app.get_webview(&l)) else {
+            // A discarded page comes back when its tab is shown again (T-079).
+            if visible && state.with(|i| i.discarded.contains_key(&id)) {
+                let _turn = gate().lock().await;
+                return create_page(&app, id, String::new(), (x, y, w, h), true);
+            }
+            return Ok(());
+        };
+        if visible {
+            wv.set_bounds(rect(x, y, w, h)).map_err(|e| e.to_string())?;
+            wv.show().map_err(|e| e.to_string())?;
+            state.mark_shown(&app, &id);
+        } else {
+            wv.hide().map_err(|e| e.to_string())?;
+            state.mark_hidden(&id);
         }
-        return Ok(());
-    };
-    if visible {
-        wv.set_bounds(rect(x, y, w, h)).map_err(|e| e.to_string())?;
-        wv.show().map_err(|e| e.to_string())?;
-        state.mark_shown(&app, &id);
-    } else {
-        wv.hide().map_err(|e| e.to_string())?;
-        state.mark_hidden(&id);
-    }
-    Ok(())
+        Ok(())
+    })
+    .await
 }
 
 /// Toolbar actions: `back`, `forward`, `reload`, `stop`, or `go` with a typed address.
@@ -727,39 +742,45 @@ pub async fn browser_go(
     url: Option<String>,
     root: Option<String>,
 ) -> Result<(), String> {
-    let state = app.state::<BrowserState>();
-    let label = state.label_of(&id).ok_or("The browser isn't open.")?;
-    let wv = app.get_webview(&label).ok_or("The browser isn't open.")?;
-    match action.as_str() {
-        "go" => {
-            let u = open_address(url.as_deref().unwrap_or_default(), root.as_deref())?;
-            state.update(&app, &id, |p| p.loading = true);
-            wv.navigate(u).map_err(|e| e.to_string())
+    crate::guard::answered(async move {
+        let state = app.state::<BrowserState>();
+        let label = state.label_of(&id).ok_or("The browser isn't open.")?;
+        let wv = app.get_webview(&label).ok_or("The browser isn't open.")?;
+        match action.as_str() {
+            "go" => {
+                let u = open_address(url.as_deref().unwrap_or_default(), root.as_deref())?;
+                state.update(&app, &id, |p| p.loading = true);
+                wv.navigate(u).map_err(|e| e.to_string())
+            }
+            "reload" => wv.reload().map_err(|e| e.to_string()),
+            "back" => wv.eval("history.back()").map_err(|e| e.to_string()),
+            "forward" => wv.eval("history.forward()").map_err(|e| e.to_string()),
+            "stop" => wv.eval("window.stop()").map_err(|e| e.to_string()),
+            other => Err(format!("Unknown browser action {other}.")),
         }
-        "reload" => wv.reload().map_err(|e| e.to_string()),
-        "back" => wv.eval("history.back()").map_err(|e| e.to_string()),
-        "forward" => wv.eval("history.forward()").map_err(|e| e.to_string()),
-        "stop" => wv.eval("window.stop()").map_err(|e| e.to_string()),
-        other => Err(format!("Unknown browser action {other}.")),
-    }
+    })
+    .await
 }
 
 /// Closes the browser's webview; called when its tab closes.
 #[tauri::command]
 pub async fn browser_close(app: AppHandle, id: String) -> Result<(), String> {
-    // A pause the owner left behind must not hold the next agent call.
-    set_paused(&id, false);
-    let _turn = gate().lock().await;
-    let state = app.state::<BrowserState>();
-    let label = state.with(|i| {
-        i.discarded.remove(&id);
-        i.owners.remove(&id);
-        i.pages.remove(&id).map(|p| p.label)
-    });
-    if let Some(wv) = label.and_then(|l| app.get_webview(&l)) {
-        let _ = wv.close();
-    }
-    Ok(())
+    crate::guard::answered(async move {
+        // A pause the owner left behind must not hold the next agent call.
+        set_paused(&id, false);
+        let _turn = gate().lock().await;
+        let state = app.state::<BrowserState>();
+        let label = state.with(|i| {
+            i.discarded.remove(&id);
+            i.owners.remove(&id);
+            i.pages.remove(&id).map(|p| p.label)
+        });
+        if let Some(wv) = label.and_then(|l| app.get_webview(&l)) {
+            let _ = wv.close();
+        }
+        Ok(())
+    })
+    .await
 }
 
 /// Runs `js` (an expression giving a JSON string) in the page and parses the result.

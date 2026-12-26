@@ -357,7 +357,7 @@ pub fn validate_folder(folder: &str) -> Result<PathBuf, String> {
 }
 
 /// Skills and commands for the `/` menu (read-only).
-#[tauri::command(async)]
+#[tauri::command]
 pub fn list_composer_commands(
     chats: State<'_, ChatsState>,
     folder: Option<String>,
@@ -437,7 +437,7 @@ pub fn scan_files(folder: &Path) -> ChatFiles {
 }
 
 /// Files in a chat's folder for the `@` picker (read-only).
-#[tauri::command(async)]
+#[tauri::command]
 pub fn list_chat_files(folder: String) -> Result<ChatFiles, String> {
     let folder = validate_folder(&folder)?;
     Ok(scan_files(&folder))
@@ -622,14 +622,14 @@ pub fn delete_attachment(folder: &Path, rel_path: &str) -> Result<(), String> {
 
 /// Removes an attached file that was saved in the chat's folder. `folder` and `path` are the values
 /// `save_chat_attachment` returned.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn delete_chat_attachment(folder: String, path: String) -> Result<(), String> {
     delete_attachment(Path::new(&folder), &path)
 }
 
 /// Saves an attached file into the chat's folder. The body is the raw file; the folder and
 /// the file name come in the `x-folder` and `x-name` headers, percent-encoded.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn save_chat_attachment(request: Request<'_>) -> Result<SavedAttachment, String> {
     let InvokeBody::Raw(data) = request.body() else {
         return Err("No file data was sent.".into());

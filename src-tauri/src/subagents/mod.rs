@@ -3904,27 +3904,31 @@ fn prepare_real(
 /// the model lists of the tools the team uses, side by side).
 #[tauri::command]
 pub async fn check_team(app: AppHandle, team: RosterPreset) -> Result<Vec<MemberStatus>, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let chats = app.state::<crate::chats::ChatsState>();
-        let runs = app.state::<crate::chats::runs::ChatRuns>();
-        let (roots, runs, app) = (&chats.roots, &*runs, &app);
-        let models: Vec<SubagentModel> = std::thread::scope(|scope| {
-            let reads: Vec<_> = team::groups_of(&team)
-                .into_iter()
-                .map(|g| {
-                    scope.spawn(move || catalog::group(roots, runs, g, &|| installed_local(app)))
-                })
-                .collect();
-            reads
-                .into_iter()
-                .flat_map(|r| r.join().unwrap_or_default())
-                .collect()
-        });
-        let quotas = crate::usage::quota::read_provider_quotas(roots, &[]);
-        member_statuses(&team, &models, &quotas)
+    crate::guard::answered(async move {
+        tauri::async_runtime::spawn_blocking(move || {
+            let chats = app.state::<crate::chats::ChatsState>();
+            let runs = app.state::<crate::chats::runs::ChatRuns>();
+            let (roots, runs, app) = (&chats.roots, &*runs, &app);
+            let models: Vec<SubagentModel> = std::thread::scope(|scope| {
+                let reads: Vec<_> = team::groups_of(&team)
+                    .into_iter()
+                    .map(|g| {
+                        scope
+                            .spawn(move || catalog::group(roots, runs, g, &|| installed_local(app)))
+                    })
+                    .collect();
+                reads
+                    .into_iter()
+                    .flat_map(|r| r.join().unwrap_or_default())
+                    .collect()
+            });
+            let quotas = crate::usage::quota::read_provider_quotas(roots, &[]);
+            member_statuses(&team, &models, &quotas)
+        })
+        .await
+        .map_err(|e| e.to_string())
     })
     .await
-    .map_err(|e| e.to_string())
 }
 
 /// Every worker of `team` against the models and quotas read now. Called by `check_team`.
@@ -3994,14 +3998,17 @@ pub fn get_subagent_log(
 /// The owner's "Merge into chat" on a finished writer that worked in its own worktree.
 #[tauri::command]
 pub async fn merge_subagent(app: AppHandle, subagent_id: String) -> Result<String, String> {
-    if !valid_sub_id(&subagent_id) {
-        return Err("That isn't a subagent id.".into());
-    }
-    tauri::async_runtime::spawn_blocking(move || {
-        app.state::<Subagents>().merge_into_chat(&subagent_id)
+    crate::guard::answered(async move {
+        if !valid_sub_id(&subagent_id) {
+            return Err("That isn't a subagent id.".into());
+        }
+        tauri::async_runtime::spawn_blocking(move || {
+            app.state::<Subagents>().merge_into_chat(&subagent_id)
+        })
+        .await
+        .map_err(|e| e.to_string())?
     })
     .await
-    .map_err(|e| e.to_string())?
 }
 
 /// The owner's Stop on a subagent; false when it had already ended.

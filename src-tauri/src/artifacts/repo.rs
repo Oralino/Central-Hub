@@ -36,13 +36,13 @@ fn origin(root: &Path) -> Option<String> {
 }
 
 /// The GitHub page of the folder's repository, or None.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn artifact_repo_url(root: String) -> Result<Option<String>, String> {
     Ok(origin(&super::resolve_root(&root)?))
 }
 
 /// Opens the folder's GitHub page in the default browser.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn artifact_open_repo(app: tauri::AppHandle, root: String) -> Result<(), String> {
     use tauri_plugin_opener::OpenerExt;
     let url = origin(&super::resolve_root(&root)?)

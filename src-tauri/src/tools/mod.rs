@@ -463,7 +463,7 @@ fn fallback_status(id: ToolId) -> ToolSetupStatus {
 }
 
 /// Status of every tool; the five version probes run in parallel threads.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn tool_setup_statuses() -> Vec<ToolSetupStatus> {
     let handles: Vec<_> = ToolId::ALL
         .into_iter()
@@ -477,7 +477,7 @@ pub fn tool_setup_statuses() -> Vec<ToolSetupStatus> {
 }
 
 /// Points the hub at an existing exe for `id` (the "Locate…" button).
-#[tauri::command(async)]
+#[tauri::command]
 pub fn tool_set_path(id: ToolId, path: String) -> Result<ToolSetupStatus, String> {
     let p = validate_path(id, &path)?;
     store_override(id, Some(p))?;
@@ -485,7 +485,7 @@ pub fn tool_set_path(id: ToolId, path: String) -> Result<ToolSetupStatus, String
 }
 
 /// Forgets the owner's choice for `id`; auto-detection applies again.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn tool_clear_path(id: ToolId) -> Result<ToolSetupStatus, String> {
     store_override(id, None)?;
     Ok(status_for(id))
@@ -611,7 +611,7 @@ impl Drop for InstallGuard {
 
 /// Starts the install for `id` on a background thread and returns at once. Progress and the
 /// result arrive as `tool-install` events. Rejects a second install of the same tool.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn tool_install(app: AppHandle, id: ToolId) -> Result<(), String> {
     if detect(id).is_some() {
         return Err(format!("{} is already installed.", id.label()));
@@ -664,7 +664,7 @@ pub fn tool_install(app: AppHandle, id: ToolId) -> Result<(), String> {
 }
 
 /// Cancels the running install of `id`; its whole process tree is killed.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn tool_install_cancel(id: ToolId) {
     if let Some(flag) = INSTALLS.lock().unwrap_or_else(|e| e.into_inner()).get(&id) {
         flag.store(true, Ordering::SeqCst);

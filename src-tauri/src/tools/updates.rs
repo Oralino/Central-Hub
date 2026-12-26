@@ -813,7 +813,7 @@ pub fn start(app: AppHandle) {
 
 /// "Check for updates" in Settings > Tools. Returns at once; results arrive as events. Does
 /// nothing while a check or an update runs.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn tool_check_updates(app: AppHandle) {
     std::thread::spawn(move || {
         if let Some(_pass) = try_pass() {
@@ -825,7 +825,7 @@ pub fn tool_check_updates(app: AppHandle) {
 
 /// "Update now" on one tool, with the switch on or off. If the tool is in use, or another
 /// update runs, it waits its turn.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn tool_update_now(app: AppHandle, id: ToolId) -> Result<(), String> {
     let known = status(id).is_some_and(|u| {
         u.latest.is_some()

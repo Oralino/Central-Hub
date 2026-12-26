@@ -1859,12 +1859,12 @@ fn set_folder(store: &WorktreeStore, choice: Option<&str>) -> Result<WorktreeFol
 use super::ChatsState;
 use tauri::State;
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn list_chat_worktrees(chats: State<'_, ChatsState>) -> Vec<ChatWorktree> {
     chats.worktrees.all()
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn create_chat_worktree(
     chats: State<'_, ChatsState>,
     folder: String,
@@ -1874,7 +1874,7 @@ pub fn create_chat_worktree(
     create(&chats.worktrees, &folder, &base, &title)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn chat_worktree_status(
     chats: State<'_, ChatsState>,
     path: String,
@@ -1883,7 +1883,7 @@ pub fn chat_worktree_status(
     status_with_size(&chats.worktrees, &path, include_size.unwrap_or(true))
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn chat_worktree_create_pr(
     app: tauri::AppHandle,
     chats: State<'_, ChatsState>,
@@ -1902,7 +1902,7 @@ fn github_account(app: &tauri::AppHandle, repo: &str) -> Option<String> {
         .cloned()
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn chat_worktree_merge_targets(
     chats: State<'_, ChatsState>,
     path: String,
@@ -1910,7 +1910,7 @@ pub fn chat_worktree_merge_targets(
     merge_targets(&chats.worktrees, &path)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn chat_worktree_merge(
     chats: State<'_, ChatsState>,
     path: String,
@@ -1919,7 +1919,7 @@ pub fn chat_worktree_merge(
     merge_to(&chats.worktrees, &path, &target)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn chat_worktree_branch_fate(
     app: tauri::AppHandle,
     chats: State<'_, ChatsState>,
@@ -1928,7 +1928,7 @@ pub fn chat_worktree_branch_fate(
     branch_fate(&chats.worktrees, &path, &|repo| github_account(&app, repo))
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn remove_chat_worktree(
     app: tauri::AppHandle,
     chats: State<'_, ChatsState>,
@@ -1937,12 +1937,12 @@ pub fn remove_chat_worktree(
     remove(&chats.worktrees, &path, &|repo| github_account(&app, repo))
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn chat_worktree_settings(chats: State<'_, ChatsState>, folder: String) -> WorktreeSettings {
     settings_of(&chats.worktrees, &folder)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn set_chat_worktree_setup(
     chats: State<'_, ChatsState>,
     folder: String,
@@ -1951,12 +1951,12 @@ pub fn set_chat_worktree_setup(
     chats.worktrees.set_setup_command(&folder, &command)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn chat_worktree_folder(chats: State<'_, ChatsState>) -> WorktreeFolder {
     folder_of(&chats.worktrees)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn set_chat_worktree_folder(
     chats: State<'_, ChatsState>,
     path: Option<String>,

@@ -1167,12 +1167,12 @@ pub fn set_github_account(
     Ok(store.save_settings(settings)?.github_accounts)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn build_pr_draft(github: State<'_, GitHub>, job_id: String) -> Result<PrDraft, String> {
     github.draft(&job_id)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn create_pr(
     github: State<'_, GitHub>,
     job_id: String,
@@ -1182,12 +1182,12 @@ pub fn create_pr(
     github.create_pr(&job_id, &title, &body)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn refresh_pr_checks(github: State<'_, GitHub>, job_id: String) -> Result<Job, String> {
     github.refresh(&job_id)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn pr_check_log(
     github: State<'_, GitHub>,
     job_id: String,
@@ -1196,7 +1196,7 @@ pub fn pr_check_log(
     github.check_log(&job_id, &check)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn send_ci_failure_to_worker(
     github: State<'_, GitHub>,
     job_id: String,
@@ -1205,7 +1205,7 @@ pub fn send_ci_failure_to_worker(
     github.send_ci_failure(&job_id, &check_name)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn send_diff_comments_to_worker(
     github: State<'_, GitHub>,
     job_id: String,
@@ -1216,12 +1216,12 @@ pub fn send_diff_comments_to_worker(
 
 /// Merges the job's pull request. Owner only: not a hub tool, and it refuses unless the
 /// checks read now are all green.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn merge_pr(github: State<'_, GitHub>, job_id: String) -> Result<Job, String> {
     github.merge(&job_id)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn job_diff(github: State<'_, GitHub>, job_id: String) -> Result<DiffResult, String> {
     github.job_diff(&job_id)
 }
