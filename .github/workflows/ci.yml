@@ -1,7 +1,7 @@
 # CI for every pull request and every push to main (T-007).
-# Windows only, like the app. Runs the same checks as CLAUDE.md "Commands": frontend format,
-# lint, typecheck and build, then Rust format, lint and tests. The frontend builds first because Tauri's
-# generate_context! needs ../dist to exist when the Rust crate compiles.
+# On Windows, like the app (only the closing `check` runs on Linux). Runs the same checks as CLAUDE.md "Commands" in three jobs at once
+# (T-174): the frontend, Rust format and lint, and the Rust tests. `check` at the end is the one
+# name main's branch rule requires; it passes only when all three did.
 name: CI
 
 on:
@@ -18,10 +18,15 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  # Nobody debugs a CI build: without debug info it compiles and links faster, and the cache is
+  # smaller. A failing test still names its file and line.
+  CARGO_PROFILE_DEV_DEBUG: 0
+
 jobs:
-  check:
+  frontend:
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
 
@@ -45,6 +50,16 @@ jobs:
       - name: Frontend tests
         run: npm test
 
+  rust-lint:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      # Tauri's generate_context! needs ../dist to exist when the crate compiles; it may be empty.
+      - name: Empty frontend folder
+        run: mkdir dist
+
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -61,6 +76,42 @@ jobs:
         working-directory: src-tauri
         run: cargo clippy --all-targets -- -D warnings
 
+  rust-tests:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Empty frontend folder
+        run: mkdir dist
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Build Rust tests
+        working-directory: src-tauri
+        run: cargo test --no-run
+
+      # The tests make many git repos and worktrees in the temp folder; the runner's own temp
+      # folder is on its faster work drive.
       - name: Rust tests
         working-directory: src-tauri
         run: cargo test
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+
+  check:
+    # always(): a skipped required check would count as passed.
+    if: always()
+    needs: [frontend, rust-lint, rust-tests]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: All jobs passed
+        run: |
+          echo "frontend: ${{ needs.frontend.result }}, rust-lint: ${{ needs.rust-lint.result }}, rust-tests: ${{ needs.rust-tests.result }}"
+          ${{ needs.frontend.result == 'success' && needs.rust-lint.result == 'success' && needs.rust-tests.result == 'success' }}

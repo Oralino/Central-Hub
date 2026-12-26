@@ -80,7 +80,7 @@ Besides lint, tests and build: a secret scan of the repo and bundle; a packaged-
 
 ## Git workflow
 - `main` plus feature branches (`feat/T-012-name`, `fix/T-013-name`); every change reaches `main` through a pull request on https://github.com/Oralino/Central-Hub (public).
-- CI (`.github/workflows/ci.yml`, T-007) runs on every PR and push to `main`: frontend format check, lint, typecheck and build, `cargo fmt --check`, clippy with warnings as errors, `cargo test`. Merge only when CI is green (owner rule, 2026-12-09); a red build gets fixed on the PR branch first.
+- CI (`.github/workflows/ci.yml`, T-007) runs on every PR and push to `main`, in parallel jobs with a final `check` that must pass (T-174): frontend format check, lint, typecheck and build, `cargo fmt --check`, clippy with warnings as errors, `cargo test`. Merge only when CI is green (owner rule, 2026-12-09); a red build gets fixed on the PR branch first.
 - Conventional Commits, one logical change per commit, message ends with the ticket ID: `feat: add Ollama adapter (T-004)`.
 - Commit after a task's checks and review pass. Only the main session commits.
 - Never commit secrets. Never push or force-push without asking the owner. Ask before committing if the tree has unrelated changes.
