@@ -3,6 +3,7 @@
 Index of open and in-progress tickets. Closed ones: [DONE.md](DONE.md). Template: [tickets/_TEMPLATE.md](tickets/_TEMPLATE.md).
 
 ## In progress
+- [T-175 Bars in a job's Activity timeline cover each other](tickets/in-progress/T-175-timeline-bars-overlap.md): a bar ran on until the merge
 
 ## Open
 - [T-166 A pull request stays "failed" when its folder is gone](tickets/open/T-166-pull-request-without-its-folder.md): Central can only refresh it from inside the folder

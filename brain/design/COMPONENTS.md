@@ -856,7 +856,7 @@ A Gantt of what each worker did during a job, with a "now" line.
 
 - One row per agent that worked, the lead first, with its logo and name; the others share one muted line. The name is a button that filters the output below. Segments by state: done and cancelled `--line-strong`, running `--accent`, review outlined, blocked and failed outlined in `--warning` and `--danger`. Each segment names its state in its label.
 - A dashed `--text` "now" line. Hovering a segment shows its task, duration and tokens.
-- Built for the Jobs screen as `src/jobs/JobTimeline.tsx`: a segment runs from the task's creation to its last update. The orchestrator's row shows one line for the whole job.
+- Built for the Jobs screen as `src/jobs/JobTimeline.tsx`: a segment runs from the task's creation to the end of its agent's run (`src/jobs/timelineBars.ts`), and segments in a row never cover each other. The orchestrator's row shows one line for the whole job.
 
 #### Props
 ```ts

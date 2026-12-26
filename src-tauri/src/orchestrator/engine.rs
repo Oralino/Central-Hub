@@ -1024,6 +1024,7 @@ impl OrchestratorState {
                 t.held = false;
                 t.takeoverable = false;
                 t.updated_at = now;
+                t.end_run(now);
                 changes.task = Some(t.clone());
             }
             changes.job |= book.settle(job, now);
@@ -1158,6 +1159,7 @@ impl OrchestratorState {
                 task.summary = Some("Cancelled by the owner".into());
                 task.blocked = None;
                 task.updated_at = now;
+                task.end_run(now);
             }
         }
         job.status = JobStatus::Cancelled;
@@ -1461,6 +1463,7 @@ impl OrchestratorState {
                 routed_by: Some(route.info),
                 held: false,
                 takeoverable: false,
+                ended_at: None,
                 created_at: now,
                 updated_at: now,
             };
@@ -2430,6 +2433,7 @@ impl OrchestratorState {
                     task.held = false;
                     task.takeoverable = false;
                     task.updated_at = now;
+                    task.end_run(now);
                     tasks_out.push(task.clone());
                 }
             }
@@ -2642,6 +2646,7 @@ fn mark_task_review(
             t.takeoverable = false;
             t.summary = Some(response);
             t.updated_at = now;
+            t.end_run(now);
         }
         let agent_snap = job.agents.iter_mut().find(|a| a.id == agent_id).map(|a| {
             a.status = AgentStatus::Idle;
@@ -2734,6 +2739,7 @@ fn mark_task_ended(
             t.takeoverable = false;
             t.summary = Some(reason);
             t.updated_at = now;
+            t.end_run(now);
         }
         let agent_snap = job.agents.iter_mut().find(|a| a.id == agent_id).map(|a| {
             a.status = agent_status;
