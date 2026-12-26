@@ -19,5 +19,5 @@ Branch `feat/T-170-open-project-html`. `src/files/viewers/media.tsx`, `src/artif
 
 ## Verification
 - **Dev app, 2026-12-26:** in the dark theme a page without colours is black on white and a page with its own background keeps it; the light theme looks as before ([screenshot](T-172-img/preview-themes.png)).
-- **Not tested in the app:** the canvas frame, which uses the same class.
+- **Design canvas, dev app:** a full page without colours is black on white, one with its own background keeps it, an HTML fragment looks as before, in both themes ([screenshot](T-172-img/canvas-themes.png)).
 - **Checks:** Prettier, ESLint, typecheck, build, clippy with warnings as errors and `cargo fmt --check` pass; `cargo test` passed twice in a row (1129 tests). Reviewed by GPT-6-Luna (Codex): no findings.

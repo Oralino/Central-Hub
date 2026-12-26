@@ -23,5 +23,6 @@ Branch `feat/T-170-open-project-html`. `orchestrator/engine.rs` (`emit`, `report
 ## Verification
 - **Tests:** the failing test passed 150 of 150 runs with 10 copies at once; it and three related ones passed 72 of 72 runs with 12 at once. The new test sends an outdated event on purpose.
 - **Dev app, 2026-12-26:** two mock-provider jobs in a scratch repo. After the first prompt, Skip review, Skip QA and Cancel, the last event the UI got matched the job's real state.
-- **Not tested in the app:** a running review (mock jobs can't start one: the reviewer needs another provider than the writer; the Rust tests cover it) and the Windows notification itself.
+- **Windows notifications, dev app,** read from Windows' own notification history: a job gave one for the review prompt and one for the QA prompt, none for skipping QA or cancelling. Skipping both the moment the prompt appeared, 5 jobs in a row, gave each job its review, QA and finished notifications once, in order, none late. None while Central was in front; with a browser page open that failed, which is [T-173](T-173-window-lookup-with-browser.md).
+- **Not tested in the app:** a running review (mock jobs can't start one: the reviewer needs another provider than the writer; the Rust tests cover it).
 - **Checks:** Prettier, ESLint, typecheck, build, clippy with warnings as errors and `cargo fmt --check` pass; `cargo test` passed twice in a row (1129 tests). Reviewed by GPT-6-Luna (Codex): no findings.
