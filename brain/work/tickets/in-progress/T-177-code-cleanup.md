@@ -15,7 +15,7 @@ An audit found code that costs more than it gives: over 5,000 lines of browser m
 - `switch_chat_model` and `launch_with_reservation` are split by what they do (`SwitchRequest`, `RunForwarder`, `run_backend`). App's side panel is `app/useChatPanel`, and ChatView's transcript, waiting lines, permission menu and scrolling are in `components/chat/`. Behaviour is unchanged.
 - One leak fixed on the way: the file-drop guard never removed its `dragleave` listener.
 - Kept: the git argument checks in the raw-model sandbox. Reviewer and QA workers there may run only `git` (`launchers.rs`), so those checks are what keeps them read-only. Writers keep `python` and `node`: they need them to run tests, and `cargo`, `npm` and `pytest` run project code anyway.
-- Left for the owner: whether the PowerPoint, design token and canvas viewers are worth keeping.
+- Kept: the PowerPoint, design token and canvas viewers, which the owner uses, and Settings gets no note about writers running code (owner, 2026-12-26).
 
 ## Changes
 Branch `fix/T-176-keep-unmerged-work` (its own commit).
