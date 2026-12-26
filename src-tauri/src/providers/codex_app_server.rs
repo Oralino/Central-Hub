@@ -833,6 +833,7 @@ impl Parser {
             hub: None,
             id: thread.to_string(),
             agent_type: model.filter(|m| !m.is_empty()).unwrap_or("subagent").into(),
+            model: String::new(),
             description: shorten(description, 80),
             status: "spawning".into(),
             started_ms: now_ms(),

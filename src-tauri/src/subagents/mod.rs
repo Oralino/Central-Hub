@@ -1336,6 +1336,7 @@ impl Subagents {
             let info = Subagent {
                 id: id.clone(),
                 agent_type: model.label.clone(),
+                model: String::new(),
                 description: title,
                 status: "spawning".into(),
                 started_ms: now_ms(),
@@ -3332,6 +3333,7 @@ fn subagent_from_json(v: &Value) -> Option<Subagent> {
     Some(Subagent {
         id: v["id"].as_str()?.to_string(),
         agent_type: s("agentType"),
+        model: String::new(),
         description: s("description"),
         status: s("status"),
         started_ms: v["startedMs"].as_u64().unwrap_or(0),

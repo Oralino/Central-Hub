@@ -292,6 +292,7 @@ impl Parser {
                             hub: None,
                             id: id.clone(),
                             agent_type: info["type_name"].as_str().unwrap_or_default().to_string(),
+                            model: String::new(),
                             description: shorten(description.trim(), 80),
                             status: "spawning".into(),
                             started_ms: now_ms(),

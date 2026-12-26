@@ -129,7 +129,7 @@ function MemberRow({
 }) {
   const latest = group.live.find((s) => s.status === "running") ?? group.live[0] ?? group.runs[0];
   const provider = latest.hub ? latest.hub.provider : tool;
-  const creature = latest.hub ? creatureFor(latest.hub.provider, latest.hub.model) : (creatureFor(tool) ?? "claude");
+  const creature = latest.hub ? creatureFor(latest.hub.provider, latest.hub.model) : creatureFor(tool, latest.model);
   const word = group.live.length > 1 ? `${group.live.length} working` : WORD[latest.status];
   // The state word already says it when the only failure is the latest run.
   const failures = group.failed > (latest.status === "failed" ? 1 : 0);
