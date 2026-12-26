@@ -147,7 +147,10 @@ export function BlockedActions({
           onConfirm={() => void run("cancel")}
           onCancel={() => setConfirmCancel(false)}
         >
-          <p>The worker stops now and the task ends as cancelled. Work it has not committed in its worktree is lost.</p>
+          <p>
+            The worker stops now and the task ends as cancelled. What it has done so far is kept on the task's own
+            branch.
+          </p>
           {error && (
             <Callout tone="danger" className="mt-3">
               {error}

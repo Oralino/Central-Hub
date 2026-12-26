@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 
 use super::blocked::{
     BlockBook, Changes, finish_refusal, has_live_work, not_finished_error, running_refusal,
+    unmerged_refusal,
 };
 use super::driver::{OrchestratorContext, OrchestratorLauncher, run_orchestrator_driver};
 use super::history::JobHistory;
@@ -33,7 +34,7 @@ use crate::providers::mock::MockProvider;
 use crate::providers::{PermissionMode, Provider, ProviderEvent, RunningTask, TaskRequest, Usage};
 use crate::store::RoleKind;
 use crate::usage::{LimitStatus, MeterDelta, RunMeter, pricing};
-use crate::workspace::{DEFAULT_MAX_DIFF_BYTES, JobWorkspace, MergeOutcome};
+use crate::workspace::{DEFAULT_MAX_DIFF_BYTES, JobWorkspace, KeptWork, MergeOutcome};
 
 /// Event callback used to stream `JobEvent`s to the Tauri frontend or test collectors.
 pub type EventSink = Arc<dyn Fn(JobEvent) + Send + Sync>;
@@ -2035,7 +2036,7 @@ impl OrchestratorState {
                 result,
                 MergeOutcome::Merged { .. } | MergeOutcome::NothingToMerge
             ) {
-                let _ = ws.remove_task_worktree(&input.task_id, true);
+                let _ = ws.remove_task_worktree(&input.task_id);
             }
             result
         };
@@ -2093,6 +2094,25 @@ impl OrchestratorState {
         Ok(outcome)
     }
 
+    /// The tasks waiting in Review whose work is not on the job branch yet. One that changed
+    /// nothing (a QA or review task) doesn't count. Called by `finish_job` and the drivers (T-176).
+    pub(super) fn unmerged_reviews(&self, job_id: &str) -> Vec<Task> {
+        let Ok(handle) = self.get_handle(job_id) else {
+            return Vec::new();
+        };
+        let mut waiting: Vec<Task> = {
+            let job = handle.job.lock().unwrap_or_else(|e| e.into_inner());
+            job.tasks
+                .iter()
+                .filter(|t| t.status == TaskStatus::Review)
+                .cloned()
+                .collect()
+        };
+        let ws = handle.workspace.lock().unwrap_or_else(|e| e.into_inner());
+        waiting.retain(|t| ws.as_ref().is_some_and(|ws| ws.has_unmerged_work(&t.id)));
+        waiting
+    }
+
     /// Hub tool `finish_job`: cleans up all worktrees while preserving the reviewable
     /// `hub/job-<id>` branch, and marks the job finished. Refuses while a worker runs (only the
     /// owner stops one), and a Completed request with a cancelled or failed task ends Failed.
@@ -2121,6 +2141,9 @@ impl OrchestratorState {
             }
             thread::sleep(Duration::from_millis(20));
         }
+
+        // Read before the job lock: git is slow, and a task in Review gets no new work.
+        let unmerged = self.unmerged_reviews(job_id);
 
         // Mark the job finished first, under the lock `assign_task` reserves under, so no new
         // task can start while the remaining workers are stopped and worktrees removed.
@@ -2152,6 +2175,12 @@ impl OrchestratorState {
             // cannot take the worker's fixes. See `review.rs` for the approach.
             if final_status == JobStatus::Completed
                 && let Some(why) = finish_blocker(&job)
+            {
+                return Err(why);
+            }
+            // Nor over finished work that never reached the job branch (T-176).
+            if final_status == JobStatus::Completed
+                && let Some(why) = unmerged_refusal(&unmerged)
             {
                 return Err(why);
             }
@@ -2187,13 +2216,11 @@ impl OrchestratorState {
         }
         wait_for_no_active_agents(&handle, Duration::from_secs(5));
 
-        // Clean up hub-managed worktrees while preserving `hub/job-<id>`.
-        {
+        // Clean up hub-managed worktrees while preserving `hub/job-<id>` and unmerged work.
+        let kept = {
             let mut ws_guard = handle.workspace.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(ws) = ws_guard.as_mut() {
-                let _ = ws.cleanup();
-            }
-        }
+            clean_workspace(ws_guard.as_mut())
+        };
         let _ = std::fs::remove_dir_all(&handle.runtime_dir);
 
         // Nothing of this job may run any more; also stops stray child tokens.
@@ -2210,6 +2237,7 @@ impl OrchestratorState {
             }
             job.clone()
         };
+        let job_snap = note_kept_work(&handle, job_id, &kept).unwrap_or(job_snap);
 
         handle.emit(JobEvent::HubToolCalled {
             job_id: job_id.to_string(),
@@ -2340,10 +2368,13 @@ impl OrchestratorState {
                 thread::sleep(Duration::from_millis(20));
             }
 
-            let mut ws_guard = handle.workspace.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(ws) = ws_guard.as_mut() {
-                let _ = ws.remove_task_worktree(&task_id, true);
-            }
+            let kept = {
+                let mut ws_guard = handle.workspace.lock().unwrap_or_else(|e| e.into_inner());
+                ws_guard
+                    .as_mut()
+                    .and_then(|ws| ws.remove_task_worktree(&task_id).ok().flatten())
+            };
+            note_kept_work(&handle, job_id, kept.as_slice());
         } else {
             // Mark idle agent cancelled if present.
             let mut job = handle.job.lock().unwrap_or_else(|e| e.into_inner());
@@ -2402,20 +2433,20 @@ impl OrchestratorState {
         // Wait for all active workers & driver to wind down with zero orphans.
         let _ = handle.wait_idle(Duration::from_secs(10));
 
-        // Clean up all worker worktrees + integration worktree while keeping `hub/job-<id>`.
-        {
+        // Clean up all worktrees while keeping `hub/job-<id>` and unmerged work.
+        let kept = {
             let mut ws_guard = handle.workspace.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(ws) = ws_guard.as_mut() {
-                let _ = ws.cleanup();
-            }
-        }
+            clean_workspace(ws_guard.as_mut())
+        };
         let _ = std::fs::remove_dir_all(&handle.runtime_dir);
 
         let (job_snap, cancelled_tasks, cancelled_agents) = {
             let mut job = handle.job.lock().unwrap_or_else(|e| e.into_inner());
             if job.status.is_terminal() {
                 // A `finish_job` that marked it before the cancel landed wins.
-                return Ok(job.clone());
+                let done = job.clone();
+                drop(job);
+                return Ok(note_kept_work(&handle, job_id, &kept).unwrap_or(done));
             }
             let now = now_secs();
             let mut tasks_out = Vec::new();
@@ -2460,6 +2491,7 @@ impl OrchestratorState {
                 agent,
             });
         }
+        let job_snap = note_kept_work(&handle, job_id, &kept).unwrap_or(job_snap);
         handle.emit(JobEvent::JobUpdated {
             job_id: job_id.to_string(),
             status: JobStatus::Cancelled,
@@ -2471,6 +2503,60 @@ impl OrchestratorState {
 
         Ok(job_snap)
     }
+}
+
+/// Cleans up a job's worktrees and returns the unmerged work that was kept. Called by
+/// `finish_job` and `stop_job`.
+fn clean_workspace(ws: Option<&mut JobWorkspace>) -> Vec<KeptWork> {
+    let Some(report) = ws.and_then(|ws| ws.cleanup().ok()) else {
+        return Vec::new();
+    };
+    for warning in &report.warnings {
+        eprintln!("[jobs] cleanup: {warning}");
+    }
+    report.kept
+}
+
+/// Says on each task where its unmerged work is, and returns the job as it is then (`None` when
+/// nothing was kept). Called when worktrees are removed: finish, cancel, limit stop (T-176).
+fn note_kept_work(handle: &JobHandle, job_id: &str, kept: &[KeptWork]) -> Option<Job> {
+    if kept.is_empty() {
+        return None;
+    }
+    let (tasks, job) = {
+        let mut job = handle.job.lock().unwrap_or_else(|e| e.into_inner());
+        let mut tasks = Vec::new();
+        for work in kept {
+            let Some(task) = job.tasks.iter_mut().find(|t| t.id == work.task_id) else {
+                continue;
+            };
+            let note = match (&work.folder, &work.why) {
+                (Some(folder), why) => format!(
+                    "Not merged. Its files couldn't be saved to a branch ({}), so they stay in {}.",
+                    why.as_deref().unwrap_or("unknown reason"),
+                    folder.display()
+                ),
+                (None, _) => format!("Not merged. Its work is kept on branch {}.", work.branch),
+            };
+            // The task panel shows the review note in place of the summary when there is one.
+            let shown = match task.review_note {
+                Some(_) => &mut task.review_note,
+                None => &mut task.summary,
+            };
+            let before = shown.take().unwrap_or_default();
+            *shown = Some(format!("{}\n\n{note}", before.trim_end()).trim().into());
+            task.updated_at = now_secs();
+            tasks.push(task.clone());
+        }
+        (tasks, job.clone())
+    };
+    for task in tasks {
+        handle.emit(JobEvent::TaskUpdated {
+            job_id: job_id.to_string(),
+            task,
+        });
+    }
+    Some(job)
 }
 
 enum WorkerOutcome {
@@ -2595,7 +2681,7 @@ fn release_assignment(
     if remove_worktree {
         let mut ws_guard = handle.workspace.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(ws) = ws_guard.as_mut() {
-            let _ = ws.remove_task_worktree(task_id, true);
+            let _ = ws.remove_task_worktree(task_id);
         }
     }
     let agent_status = if cancelled {
@@ -2904,7 +2990,9 @@ fn run_default_driver(
         return;
     }
 
-    let status = if failed_count > 0 && merged_count == 0 {
+    // A merge that conflicted leaves its task in Review: that job is not complete.
+    let unmerged = !engine.unmerged_reviews(job_id).is_empty();
+    let status = if failed_count > 0 && (merged_count == 0 || unmerged) {
         Some(JobStatus::Failed)
     } else {
         Some(JobStatus::Completed)

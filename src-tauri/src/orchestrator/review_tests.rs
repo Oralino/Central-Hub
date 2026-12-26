@@ -1584,3 +1584,104 @@ fn gate_block_is_the_one_rule_for_every_state() {
     });
     assert!(gate_block(&job).is_none());
 }
+
+// ---- Unmerged work survives the end of a job (T-176) --------------------------------------------
+
+impl Rig {
+    /// `work`, with a real file committed in the task's worktree.
+    fn real_work(&self) -> String {
+        let id = self.work();
+        let folder = PathBuf::from(self.task(&id).worktree_path.unwrap());
+        std::fs::write(folder.join("feature.txt"), "real work\n").unwrap();
+        run_git_ok(&folder, ["add", "-A"]).unwrap();
+        run_git_ok(&folder, ["commit", "-m", "work"]).unwrap();
+        id
+    }
+
+    fn task(&self, id: &str) -> super::model::Task {
+        self.job().tasks.into_iter().find(|t| t.id == id).unwrap()
+    }
+
+    fn has_file(&self, branch: &str) -> bool {
+        let repo = PathBuf::from(self.job().repo_path);
+        run_git_ok(&repo, ["cat-file", "-e", &format!("{branch}:feature.txt")]).is_ok()
+    }
+}
+
+fn ungated() -> Rig {
+    let (reviewer, qa) = (FakeReviewer::new(vec![]), FakeQaRunner::new(&[]));
+    Rig::build(reviewer, qa, ("mock-rev", "r1"), false)
+}
+
+#[test]
+fn a_job_is_not_completed_while_finished_work_is_unmerged() {
+    for gated in [false, true] {
+        let rig = if gated {
+            Rig::new(vec![Ok(approved())])
+        } else {
+            ungated()
+        };
+        let id = rig.real_work();
+        if gated {
+            rig.review();
+            rig.qa_run();
+        }
+        let why = rig.finish().unwrap_err();
+        assert!(why.contains("unmerged work") && why.contains(&id), "{why}");
+        assert!(!rig.job().status.is_terminal());
+
+        rig.merge(&id).unwrap();
+        let done = rig.finish().unwrap();
+        assert_eq!(done.status, JobStatus::Completed);
+        assert!(rig.has_file(&done.job_branch));
+    }
+}
+
+#[test]
+fn ending_a_job_keeps_unmerged_work_and_says_where_it_is() {
+    for how in ["cancel", "limit", "failed"] {
+        let rig = ungated();
+        let id = rig.real_work();
+        let ended = match how {
+            "cancel" => rig.state.cancel_job(&rig.job_id),
+            "limit" => rig.state.stop_job(&rig.job_id, "Stopped: cost limit"),
+            _ => rig.state.finish_job(
+                &rig.job_id,
+                FinishJobInput {
+                    summary: "Gave up".into(),
+                    status: Some(JobStatus::Failed),
+                },
+            ),
+        }
+        .unwrap();
+        let task = rig.task(&id);
+        let branch = task.branch.unwrap();
+        assert!(rig.has_file(&branch), "{how}: the work is gone");
+        let summary = task.summary.unwrap();
+        assert!(summary.contains(&branch), "{how}: {summary}");
+        assert_eq!(ended.tasks[0].summary.as_deref(), Some(summary.as_str()));
+    }
+}
+
+#[test]
+fn an_orchestrator_that_ends_without_merging_does_not_complete_the_job() {
+    // Nobody will merge it: the job fails, naming the task, and the work stays.
+    let rig = ungated();
+    let id = rig.real_work();
+    super::driver::finalize_if_open(&rig.state, &rig.job_id, None, Some("All done"));
+    let job = rig.job();
+    assert_eq!(job.status, JobStatus::Failed);
+    assert!(job.error.unwrap().contains(&id));
+    assert!(rig.has_file(&rig.task(&id).branch.unwrap()));
+
+    // With review on, the owner's Finish still merges it, so the job stays live.
+    let rig = Rig::new(vec![Ok(approved())]);
+    rig.real_work();
+    rig.review();
+    rig.qa_run();
+    super::driver::finalize_if_open(&rig.state, &rig.job_id, None, None);
+    assert!(!rig.job().status.is_terminal());
+    let done = rig.state.complete_after_review(&rig.job_id).unwrap();
+    assert_eq!(done.status, JobStatus::Completed);
+    assert!(rig.has_file(&done.job_branch));
+}

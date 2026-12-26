@@ -110,6 +110,27 @@ pub fn is_running_refusal(message: &str) -> bool {
     message.starts_with(RUNNING_PENDING)
 }
 
+/// Why `finish_job` must not end the job as Completed, if so: `unmerged` tasks passed their
+/// worker but never reached the job branch (`OrchestratorState::unmerged_reviews`, T-176).
+pub(super) fn unmerged_refusal(unmerged: &[Task]) -> Option<String> {
+    if unmerged.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "job has unmerged work: {} finished but not merged into the job branch. Call merge_task for each task you accept, or review_result with approve false for one you reject, then finish_job again.",
+        name_tasks(unmerged)
+    ))
+}
+
+/// "task-1 (Login form), task-2 (Tests)", for messages about several tasks.
+pub(super) fn name_tasks(tasks: &[Task]) -> String {
+    let names: Vec<String> = tasks
+        .iter()
+        .map(|t| format!("{} ({})", t.id, shorten(&t.title, 60)))
+        .collect();
+    names.join(", ")
+}
+
 /// One line naming the tasks that ended without a result and were not replaced: cancelled, or
 /// failed and not retried. `None` when the job's work all went through. A task is replaced by
 /// a later one with the same title that is `Done` or `Review`, or by a retry ("Retried as ...").
