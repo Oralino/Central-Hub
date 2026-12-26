@@ -435,7 +435,18 @@ pub fn start_background_loop(app: AppHandle) {
                 .auto_check_updates
                 .0;
             if enabled {
-                tauri::async_runtime::block_on(run_check_and_download(&app, false));
+                let checked = crate::guard::caught("the update check", || {
+                    tauri::async_runtime::block_on(run_check_and_download(&app, false));
+                });
+                if checked.is_none() {
+                    // Else it stays "Checking" and no later check may start.
+                    let snap = app.state::<UpdaterState>().finish_error(
+                        UpdateStatus::Idle,
+                        false,
+                        "Central had a problem during the update check.".into(),
+                    );
+                    emit_snapshot(&app, &snap);
+                }
             }
             std::thread::sleep(BACKGROUND_CHECK_INTERVAL);
         }

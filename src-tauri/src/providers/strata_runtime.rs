@@ -1024,34 +1024,36 @@ impl StrataRuntime {
         std::thread::spawn(move || {
             loop {
                 std::thread::sleep(Duration::from_secs(20));
-                let minutes = app
-                    .state::<crate::store::StoreState>()
-                    .get_settings()
-                    .strata_idle_minutes
-                    .0;
-                let Some(minutes) = minutes else {
-                    continue;
-                };
-                let rt = app.state::<StrataRuntime>();
-                let due = {
-                    let inner = rt.lock();
-                    let idle = inner.busy == 0
-                        && inner.last_use.is_some_and(|t| {
-                            t.elapsed() >= Duration::from_secs(u64::from(minutes) * 60)
-                        });
-                    inner
-                        .runs
-                        .values()
-                        .find(|h| h.run.state == RunState::Ready && idle)
-                        .map(|h| h.run.id.clone())
-                };
-                if let Some(id) = due {
-                    if Self::job_on_strata(&app) {
-                        rt.lock().last_use = Some(Instant::now());
-                        continue;
+                crate::guard::caught("the idle model check", || {
+                    let minutes = app
+                        .state::<crate::store::StoreState>()
+                        .get_settings()
+                        .strata_idle_minutes
+                        .0;
+                    let Some(minutes) = minutes else {
+                        return;
+                    };
+                    let rt = app.state::<StrataRuntime>();
+                    let due = {
+                        let inner = rt.lock();
+                        let idle = inner.busy == 0
+                            && inner.last_use.is_some_and(|t| {
+                                t.elapsed() >= Duration::from_secs(u64::from(minutes) * 60)
+                            });
+                        inner
+                            .runs
+                            .values()
+                            .find(|h| h.run.state == RunState::Ready && idle)
+                            .map(|h| h.run.id.clone())
+                    };
+                    if let Some(id) = due {
+                        if Self::job_on_strata(&app) {
+                            rt.lock().last_use = Some(Instant::now());
+                            return;
+                        }
+                        let _ = rt.stop(&app, &id);
                     }
-                    let _ = rt.stop(&app, &id);
-                }
+                });
             }
         });
     }

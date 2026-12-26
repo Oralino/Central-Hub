@@ -596,18 +596,24 @@ fn check_all(app: &AppHandle) {
         .map(|(id, exe)| {
             set(app, id, |u| u.state = UpdateState::Checking);
             let app = app.clone();
-            std::thread::spawn(move || {
+            let check = std::thread::spawn(move || {
                 let installed = probe_version(&exe).and_then(|v| version_number(&v));
                 let broken = installed.is_none() && id == ToolId::Codex && codex_is_broken(&exe);
                 let latest = latest(id, &exe);
                 set(&app, id, |u| {
                     *u = checked(installed, latest, u.requested, broken);
                 });
-            })
+            });
+            (id, check)
         })
         .collect();
-    for c in checks {
-        let _ = c.join();
+    for (id, check) in checks {
+        if check.join().is_err() {
+            set(app, id, |u| {
+                u.state = UpdateState::Unknown;
+                u.message = Some("Central had a problem during the check.".into());
+            });
+        }
     }
 }
 
@@ -754,7 +760,13 @@ fn update_due(app: &AppHandle) {
         let on = enabled(app);
         let Some(u) = status(id) else { continue };
         if is_due(&u, on) {
-            update_one(app, id);
+            if crate::guard::caught("a tool update", || update_one(app, id)).is_none() {
+                set(app, id, |u| {
+                    u.requested = false;
+                    u.state = UpdateState::Failed;
+                    u.message = Some("Central had a problem during the update.".into());
+                });
+            }
         } else if u.state == UpdateState::Waiting {
             // The switch was turned off while it waited.
             set(app, id, |u| {
@@ -786,14 +798,14 @@ pub fn start(app: AppHandle) {
         std::thread::sleep(FIRST_CHECK);
         let mut last: Option<Instant> = None;
         loop {
-            {
+            crate::guard::caught("the tool update check", || {
                 let _pass = pass();
                 if enabled(&app) && last.is_none_or(|t| t.elapsed() >= CHECK_EVERY) {
                     check_all(&app);
                     last = Some(Instant::now());
                 }
                 update_due(&app);
-            }
+            });
             std::thread::sleep(POLL);
         }
     });

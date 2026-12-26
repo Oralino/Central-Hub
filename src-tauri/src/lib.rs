@@ -16,6 +16,7 @@ pub mod claude_web;
 pub mod extensions;
 pub mod files;
 pub mod github;
+mod guard;
 pub mod harness;
 mod memory;
 pub mod notify;
@@ -69,6 +70,7 @@ pub fn run() {
             use tauri::Manager;
             let roots = extensions::roots::Roots::from_env().ok_or("USERPROFILE is not set")?;
             let data_dir = app.path().app_data_dir()?;
+            guard::log_panics(&data_dir);
             usage::quota::load_claude_reading(&data_dir);
             tools::load(&data_dir);
             rules::init(&data_dir, &roots.home);

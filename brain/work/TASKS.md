@@ -3,6 +3,7 @@
 Index of open and in-progress tickets. Closed ones: [DONE.md](DONE.md). Template: [tickets/_TEMPLATE.md](tickets/_TEMPLATE.md).
 
 ## In progress
+- [T-183 A crash in a background thread left things waiting forever](tickets/in-progress/T-183-recover-from-crashes.md): chats, jobs and checks recover now
 - [T-182 Very long output lines disappeared](tickets/in-progress/T-182-long-output-lines.md): they are cut and marked now
 - [T-181 Job logs glued words together](tickets/in-progress/T-181-glued-job-logs.md): spaces at the end of a streamed piece were lost
 - [T-180 Waiting messages could get lost or stuck](tickets/in-progress/T-180-waiting-messages.md): one waiting message per chat

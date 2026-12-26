@@ -12,7 +12,7 @@ Four places catch a panic so one failure (an odd line from a CLI, a handoff, a S
 The release profile set `panic = "abort"`, which ends the process before `catch_unwind` or a drop guard can run. Dev and test builds unwind, so nothing showed it.
 
 ## Decision
-The setting is gone, and `lib.rs` refuses to compile if it comes back. Locks taken with `.lock().unwrap()` outside tests now recover from a poisoned lock like the rest of the code, or one caught panic would fail every later use. Rejected: removing the guards, since they protect long-running work. Known limit: a panic in a thread without a guard now ends that thread quietly instead of the app.
+The setting is gone, and `lib.rs` refuses to compile if it comes back. Locks taken with `.lock().unwrap()` outside tests now recover from a poisoned lock like the rest of the code, or one caught panic would fail every later use. Rejected: removing the guards, since they protect long-running work. A panic in a thread without a guard no longer closes the app, so what such a thread leaves behind is handled in T-183.
 
 ## Changes
 Branch `fix/T-176-keep-unmerged-work`. `Cargo.toml`, `lib.rs` and the files with plain lock unwraps.

@@ -1685,3 +1685,121 @@ fn an_orchestrator_that_ends_without_merging_does_not_complete_the_job() {
     assert_eq!(done.status, JobStatus::Completed);
     assert!(rig.has_file(&done.job_branch));
 }
+
+// ---- A crash in a job's thread leaves nothing waiting for it (T-183) -----------------------------
+
+struct CrashingReviewer;
+
+impl super::review::Reviewer for CrashingReviewer {
+    fn review(
+        &self,
+        _: &super::review::ReviewRequest,
+    ) -> Result<super::review::ReviewOutput, String> {
+        panic!("test: the review crashes");
+    }
+}
+
+struct CrashingQa;
+
+impl super::review::QaRunner for CrashingQa {
+    fn plan(&self, dir: &std::path::Path) -> Vec<super::review::QaPlanItem> {
+        vec![super::review::QaPlanItem {
+            name: "Check".into(),
+            command: "check".into(),
+            cwd: dir.to_path_buf(),
+        }]
+    }
+
+    fn run(&self, _: &super::review::QaPlanItem) -> super::review::QaOutcome {
+        panic!("test: QA crashes");
+    }
+}
+
+#[test]
+fn a_crashed_review_or_qa_run_ends_and_can_be_run_again() {
+    let rig = Rig::new(vec![Ok(approved())]);
+    rig.work();
+    rig.state.set_reviewer(Arc::new(CrashingReviewer));
+    let state = rig.review();
+    assert!(!state.reviewing && state.rounds.is_empty());
+    assert!(state.error.unwrap().contains("problem"));
+
+    rig.state.set_reviewer(rig.reviewer.clone());
+    assert_eq!(rig.review().latest_verdict(), Some(ReviewVerdict::Approved));
+    rig.state.set_qa_runner(Arc::new(CrashingQa));
+    let state = rig.qa_run();
+    let run = state.qa_runs.last().unwrap();
+    assert!(run.ended_at.is_some() && !run.passed);
+
+    rig.state.set_qa_runner(rig.qa.clone());
+    assert!(rig.qa_run().qa_runs.last().unwrap().passed);
+}
+
+/// A job whose UI events crash the thread that sends them when `crash` says so, with one task run.
+fn crashing_job(
+    crash: fn(&super::model::JobEvent) -> bool,
+) -> (TempDir, OrchestratorState, Job, AssignTaskInput) {
+    let tmp = TempDir::new().unwrap();
+    let repo = init_repo(&tmp);
+    let home = tmp.path().join("home");
+    let state = OrchestratorState::with_worktrees_root(
+        Roots::new(home),
+        tmp.path().join("data"),
+        tmp.path().join("wt"),
+    );
+    let request = StartJobRequest {
+        goal: "Build".into(),
+        repo_path: repo.to_string_lossy().into_owned(),
+        workers: vec![spec("writer", "Builder", "mock", "m1", None)],
+        auto_run: Some(false),
+        review: Some(false),
+        qa: Some(false),
+        ..Default::default()
+    };
+    let sink = Arc::new(move |event| {
+        if crash(&event) {
+            panic!("test: the worker's thread crashes");
+        }
+    });
+    let job = state.create_job(request, sink).unwrap();
+    let input = AssignTaskInput {
+        title: "Form".into(),
+        description: "Build it".into(),
+        agent_id: Some("writer".into()),
+        ..AssignTaskInput::default()
+    };
+    state.assign_task(&job.id, input.clone()).unwrap();
+    assert!(
+        state
+            .wait_for_job_idle(&job.id, Duration::from_secs(10))
+            .unwrap()
+    );
+    let job = state.get_job(&job.id).unwrap();
+    (tmp, state, job, input)
+}
+
+#[test]
+fn a_crashed_worker_thread_fails_its_task_and_frees_the_job() {
+    use super::model::JobEvent;
+    let (_tmp, state, job, input) = crashing_job(|e| matches!(e, JobEvent::AgentLog { .. }));
+    assert_eq!(job.tasks[0].status, TaskStatus::Failed);
+    assert!(job.tasks[0].summary.as_deref().unwrap().contains("problem"));
+    // The worker is free again, and the job can still end.
+    state.assign_task(&job.id, input).unwrap();
+    assert!(
+        state
+            .wait_for_job_idle(&job.id, Duration::from_secs(10))
+            .unwrap()
+    );
+    let ended = state.cancel_job(&job.id).unwrap();
+    assert_eq!(ended.status, JobStatus::Cancelled);
+}
+
+#[test]
+fn a_crash_after_the_work_is_done_keeps_the_result() {
+    use super::model::JobEvent;
+    let (_tmp, _state, job, _) = crashing_job(
+        |e| matches!(e, JobEvent::TaskUpdated { task, .. } if task.status == TaskStatus::Review),
+    );
+    assert_eq!(job.tasks[0].status, TaskStatus::Review);
+}

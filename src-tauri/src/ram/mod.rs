@@ -333,19 +333,21 @@ pub fn start(app: AppHandle) {
         .spawn(move || {
             let own = std::process::id();
             loop {
-                let procs = probe::processes();
-                refresh_ollama_models(&procs);
-                let now = sample(
-                    &mut state(),
-                    own,
-                    &procs,
-                    &probe::private_bytes,
-                    &|job: &Job| job.pids(),
-                    crate::system::read_ram(),
-                    cfg!(windows),
-                    Instant::now(),
-                );
-                let _ = app.emit(EVENT, &now);
+                crate::guard::caught("the memory sampler", || {
+                    let procs = probe::processes();
+                    refresh_ollama_models(&procs);
+                    let now = sample(
+                        &mut state(),
+                        own,
+                        &procs,
+                        &probe::private_bytes,
+                        &|job: &Job| job.pids(),
+                        crate::system::read_ram(),
+                        cfg!(windows),
+                        Instant::now(),
+                    );
+                    let _ = app.emit(EVENT, &now);
+                });
                 std::thread::sleep(TICK);
             }
         })

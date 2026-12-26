@@ -1164,6 +1164,11 @@ fn launch_with_reservation(
         );
         run_id
     };
+    // Takes the chat's busy mark back however the start below fails, a crash included.
+    let mut entry = PendingRunGuard {
+        runs,
+        run_id: Some(run_id.clone()),
+    };
     // The previous reply's process may still be waiting on background tasks (T-055). A new
     // reply ends it first, so two processes never share one session.
     if !new_chat {
@@ -1173,26 +1178,15 @@ fn launch_with_reservation(
     // Held from before `start()` through the forwarded run thread so an idle stop or
     // auto-unload can never terminate Strata mid-launch or mid-reply (T-038, T-046).
     let strata_use = if on_strata {
-        match crate::providers::strata_runtime::StrataUse::try_new(app.clone()) {
-            Ok(u) => Some(u),
-            Err(e) => {
-                runs.runs
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .remove(&run_id);
-                return Err(e);
-            }
-        }
+        Some(crate::providers::strata_runtime::StrataUse::try_new(
+            app.clone(),
+        )?)
     } else {
         None
     };
     let task = match start(&run_id) {
         Ok(task) => task,
         Err(e) => {
-            runs.runs
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .remove(&run_id);
             app.state::<crate::subagents::Subagents>()
                 .parent_ended(&run_id);
             return Err(e);
@@ -1272,14 +1266,64 @@ fn launch_with_reservation(
         limit_warned: false,
         limit_tripped: false,
         held: None,
+        open: true,
         reply: String::new(),
         thinking: String::new(),
         thought_from: None,
         thought_for: Duration::ZERO,
         _strata_use: strata_use,
     };
-    std::thread::spawn(move || forwarder.run(&events));
+    entry.run_id = None; // the forwarder frees it from here
+    let (crash_app, crash_id) = (app.clone(), run_id.clone());
+    std::thread::spawn(move || {
+        // `events` goes with the closure, which ends the run's process tree.
+        if crate::guard::caught("a chat's reply", move || forwarder.run(&events)).is_none() {
+            end_crashed_run(&crash_app, &crash_id);
+        }
+    });
     Ok(run_id)
+}
+
+/// What the chat says when Central itself failed during a reply (T-183).
+const REPLY_CRASHED: &str = "Central had a problem while reading this reply and stopped it";
+
+/// Ends a run whose forwarding thread crashed: frees its chat and tells the UI, which would else
+/// show it as working until a restart (T-183). Called by `launch_with_reservation`.
+fn end_crashed_run(app: &AppHandle, run_id: &str) {
+    let runs = app.state::<ChatRuns>();
+    free_run(app, run_id);
+    if let Some(b) = runs
+        .background
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(run_id)
+    {
+        b.control.kill();
+    }
+    runs.untrack_background(run_id);
+    app.state::<crate::subagents::Subagents>()
+        .parent_ended(run_id);
+    let _ = app.emit(
+        "chat-event",
+        ChatEvent {
+            run_id: run_id.to_string(),
+            event: ProviderEvent::Failed {
+                error: REPLY_CRASHED.into(),
+            },
+        },
+    );
+    let _ = app.emit("chats-changed", ());
+}
+
+/// Marks a run's chat free for its next message.
+fn free_run(app: &AppHandle, run_id: &str) {
+    app.state::<super::workspace_info::WorkspaceBaselines>()
+        .forget(run_id);
+    app.state::<ChatRuns>()
+        .runs
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(run_id);
 }
 
 /// The Local · API source and model a run uses, or `None` for the tool's own plan: the Hub chat's,
@@ -1332,6 +1376,8 @@ struct RunForwarder {
     limit_tripped: bool,
     /// A new chat's final event, waiting for the chat to be listed, and since when.
     held: Option<(ProviderEvent, Instant)>,
+    /// A turn runs whose end hasn't come yet.
+    open: bool,
     reply: String,
     /// A Hub run's thinking, saved beside its reply (T-062), and when it began and ended.
     thinking: String,
@@ -1360,6 +1406,12 @@ impl RunForwarder {
             if self.hub.is_none() || !matches!(event, ProviderEvent::Started { .. }) {
                 self.handle(event);
             }
+        }
+        // Every turn ends with a final event, unless the thread that reads the tool crashed.
+        if self.open {
+            self.handle(ProviderEvent::Failed {
+                error: REPLY_CRASHED.into(),
+            });
         }
         self.finish();
     }
@@ -1421,22 +1473,18 @@ impl RunForwarder {
         }
     }
 
-    /// Frees the chat for its next message.
-    fn free(&self) {
-        self.app
-            .state::<super::workspace_info::WorkspaceBaselines>()
-            .forget(&self.run_id);
-        self.app
-            .state::<ChatRuns>()
-            .runs
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&self.run_id);
-    }
-
     fn handle(&mut self, event: ProviderEvent) {
         let terminal = event.is_terminal();
         let is_done = matches!(event, ProviderEvent::Done { .. });
+        self.open = match event {
+            _ if terminal => false,
+            // After the reply these start the CLI's own next turn (T-100).
+            ProviderEvent::TextDelta { .. }
+            | ProviderEvent::ThinkingDelta { .. }
+            | ProviderEvent::ThinkingStarted
+            | ProviderEvent::ToolUse { .. } => true,
+            _ => self.open,
+        };
         // A second final event never overwrites or doubles a held one: that one goes out first.
         if terminal {
             self.release_held();
@@ -1448,7 +1496,7 @@ impl RunForwarder {
             self.save_hub_reply(&event);
             // Free the chat as soon as its reply ends, so a quick follow-up isn't refused
             // while the CLI spends its grace period exiting (that tree is still closed).
-            self.free();
+            free_run(&self.app, &self.run_id);
             if let Some(id) = &self.created_id {
                 let chats = self.app.state::<ChatsState>();
                 chats.list();
@@ -1613,7 +1661,7 @@ impl RunForwarder {
                 &delta,
             );
         }
-        self.free();
+        free_run(&self.app, &self.run_id);
         self.app
             .state::<ChatRuns>()
             .untrack_background(&self.run_id);

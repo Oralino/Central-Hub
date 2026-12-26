@@ -831,19 +831,30 @@ impl OrchestratorState {
                         runtime_dir: rt_dir,
                         cancel: driver_cancel,
                     };
-                    run_orchestrator_driver(&engine, launcher.as_ref(), ctx);
-                    driver_handle.dec_active();
+                    let job_id = ctx.job_id.clone();
+                    let _active = ActiveGuard(driver_handle);
+                    let ran = crate::guard::caught("a build job's orchestrator", || {
+                        run_orchestrator_driver(&engine, launcher.as_ref(), ctx);
+                    });
+                    if ran.is_none() {
+                        end_crashed_driver(&engine, &job_id);
+                    }
                 });
             } else {
                 thread::spawn(move || {
-                    run_default_driver(
-                        &engine,
-                        &driver_job_id,
-                        &goal,
-                        &driver_workers,
-                        &driver_cancel,
-                    );
-                    driver_handle.dec_active();
+                    let _active = ActiveGuard(driver_handle);
+                    let ran = crate::guard::caught("a build job's built-in driver", || {
+                        run_default_driver(
+                            &engine,
+                            &driver_job_id,
+                            &goal,
+                            &driver_workers,
+                            &driver_cancel,
+                        );
+                    });
+                    if ran.is_none() {
+                        end_crashed_driver(&engine, &driver_job_id);
+                    }
                 });
             }
         }
@@ -1664,156 +1675,176 @@ impl OrchestratorState {
             .clone();
         let engine = self.clone();
 
+        let crash_handle = Arc::clone(&handle);
+        let (crash_job, crash_task) = (job_id.to_string(), task_id.clone());
+        let (crash_agent, crash_cancel) = (worker_spec.id.clone(), thread_cancel.clone());
         thread::spawn(move || {
-            let mcp_guard = mcp_guard;
-            let mut meter = RunMeter::new(
-                thread_provider.clone(),
-                thread_model.clone(),
-                pricing::billing_for(&thread_provider),
-                pricing::billing_from_tool(&thread_provider),
-            );
-            let mut final_outcome: Option<WorkerOutcome> = None;
-            // Adds one meter step to the task, agent and job, and records it.
-            let count = |meter: &RunMeter, delta: MeterDelta| {
-                let (job_total, job_cost) =
-                    apply_usage_delta(&thread_handle, &thread_agent_id, &thread_task_id, &delta);
-                thread_handle.emit(JobEvent::UsageUpdated {
-                    job_id: thread_job_id.clone(),
-                    agent_id: thread_agent_id.clone(),
-                    task_id: Some(thread_task_id.clone()),
-                    usage: meter.seen(),
-                    job_total,
-                    job_api_cost_usd: job_cost,
-                });
-                engine.apply_usage_hook(
-                    &thread_handle,
-                    usage_hook.as_ref(),
-                    &thread_job_id,
-                    &thread_agent_id,
-                    &delta,
-                    job_cost,
+            let collected = crate::guard::caught("a build job's worker", move || {
+                let mcp_guard = mcp_guard;
+                let mut meter = RunMeter::new(
+                    thread_provider.clone(),
+                    thread_model.clone(),
+                    pricing::billing_for(&thread_provider),
+                    pricing::billing_from_tool(&thread_provider),
                 );
-            };
-            let mut refusals = Refusals::default();
+                let mut final_outcome: Option<WorkerOutcome> = None;
+                // Adds one meter step to the task, agent and job, and records it.
+                let count = |meter: &RunMeter, delta: MeterDelta| {
+                    let (job_total, job_cost) = apply_usage_delta(
+                        &thread_handle,
+                        &thread_agent_id,
+                        &thread_task_id,
+                        &delta,
+                    );
+                    thread_handle.emit(JobEvent::UsageUpdated {
+                        job_id: thread_job_id.clone(),
+                        agent_id: thread_agent_id.clone(),
+                        task_id: Some(thread_task_id.clone()),
+                        usage: meter.seen(),
+                        job_total,
+                        job_api_cost_usd: job_cost,
+                    });
+                    engine.apply_usage_hook(
+                        &thread_handle,
+                        usage_hook.as_ref(),
+                        &thread_job_id,
+                        &thread_agent_id,
+                        &delta,
+                        job_cost,
+                    );
+                };
+                let mut refusals = Refusals::default();
 
-            for event in events_rx {
-                thread_handle.emit(JobEvent::AgentLog {
-                    job_id: thread_job_id.clone(),
-                    agent_id: thread_agent_id.clone(),
-                    task_id: Some(thread_task_id.clone()),
-                    event: event.clone(),
-                });
+                for event in events_rx {
+                    thread_handle.emit(JobEvent::AgentLog {
+                        job_id: thread_job_id.clone(),
+                        agent_id: thread_agent_id.clone(),
+                        task_id: Some(thread_task_id.clone()),
+                        event: event.clone(),
+                    });
 
-                if let Some(delta) = meter.observe(&event) {
+                    if let Some(delta) = meter.observe(&event) {
+                        count(&meter, delta);
+                    }
+                    match event {
+                        ProviderEvent::Done { response } => {
+                            final_outcome = Some(WorkerOutcome::Done(response));
+                        }
+                        ProviderEvent::Failed { error } => {
+                            final_outcome = Some(WorkerOutcome::Failed(error));
+                        }
+                        ProviderEvent::Cancelled => {
+                            final_outcome = Some(WorkerOutcome::Cancelled);
+                        }
+                        ProviderEvent::Refused { tool, detail } => refusals.add(&tool, &detail),
+                        _ => {}
+                    }
+                }
+
+                // A cost the worker never reported (stopped, crashed) is recorded as estimated.
+                if let Some(delta) = meter.finish() {
                     count(&meter, delta);
                 }
-                match event {
-                    ProviderEvent::Done { response } => {
-                        final_outcome = Some(WorkerOutcome::Done(response));
+                // The processes are gone: nothing is left to hold (T-094).
+                thread_handle
+                    .task_procs
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .remove(&thread_task_id);
+
+                let outcome = match final_outcome {
+                    Some(o) => o,
+                    None if thread_cancel.is_cancelled() => WorkerOutcome::Cancelled,
+                    None => WorkerOutcome::Failed(
+                        "worker stream closed without a terminal event".into(),
+                    ),
+                };
+
+                // A run that ended (Done or Failed, not Cancelled) after the saved worker mode
+                // refused steps may be incomplete: the task is blocked for the owner (T-090).
+                // Not for a run that had full access, nor in "Ask every time" where the owner answers.
+                let permission_block = match outcome {
+                    WorkerOutcome::Done(_) | WorkerOutcome::Failed(_) if !thread_full_access => {
+                        permission_block_reason(engine.permission_mode(), &refusals)
                     }
-                    ProviderEvent::Failed { error } => {
-                        final_outcome = Some(WorkerOutcome::Failed(error));
+                    _ => None,
+                };
+
+                match outcome {
+                    WorkerOutcome::Done(response) => {
+                        mark_task_review(
+                            &thread_handle,
+                            &thread_job_id,
+                            &thread_task_id,
+                            &thread_agent_id,
+                            response,
+                            permission_block.as_deref(),
+                        );
                     }
-                    ProviderEvent::Cancelled => {
-                        final_outcome = Some(WorkerOutcome::Cancelled);
-                    }
-                    ProviderEvent::Refused { tool, detail } => refusals.add(&tool, &detail),
-                    _ => {}
-                }
-            }
-
-            // A cost the worker never reported (stopped, crashed) is recorded as estimated.
-            if let Some(delta) = meter.finish() {
-                count(&meter, delta);
-            }
-            // The processes are gone: nothing is left to hold (T-094).
-            thread_handle
-                .task_procs
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .remove(&thread_task_id);
-
-            let outcome = match final_outcome {
-                Some(o) => o,
-                None if thread_cancel.is_cancelled() => WorkerOutcome::Cancelled,
-                None => {
-                    WorkerOutcome::Failed("worker stream closed without a terminal event".into())
-                }
-            };
-
-            // A run that ended (Done or Failed, not Cancelled) after the saved worker mode
-            // refused steps may be incomplete: the task is blocked for the owner (T-090).
-            // Not for a run that had full access, nor in "Ask every time" where the owner answers.
-            let permission_block = match outcome {
-                WorkerOutcome::Done(_) | WorkerOutcome::Failed(_) if !thread_full_access => {
-                    permission_block_reason(engine.permission_mode(), &refusals)
-                }
-                _ => None,
-            };
-
-            match outcome {
-                WorkerOutcome::Done(response) => {
-                    mark_task_review(
-                        &thread_handle,
-                        &thread_job_id,
-                        &thread_task_id,
-                        &thread_agent_id,
-                        response,
-                        permission_block.as_deref(),
-                    );
-                }
-                WorkerOutcome::Failed(err) => {
-                    mark_task_failed(
-                        &thread_handle,
-                        &thread_job_id,
-                        &thread_task_id,
-                        &thread_agent_id,
-                        err,
-                        AgentStatus::Failed,
-                        permission_block.as_deref(),
-                    );
-                }
-                WorkerOutcome::Cancelled => {
-                    let minutes = runtime_limit_hit.load(Ordering::SeqCst);
-                    if minutes > 0 {
-                        // The max-runtime watchdog stopped it, not the owner: the task failed.
+                    WorkerOutcome::Failed(err) => {
                         mark_task_failed(
                             &thread_handle,
                             &thread_job_id,
                             &thread_task_id,
                             &thread_agent_id,
-                            format!("Stopped: ran past the max runtime of {minutes} minutes"),
+                            err,
                             AgentStatus::Failed,
-                            None,
-                        );
-                    } else {
-                        mark_task_cancelled(
-                            &thread_handle,
-                            &thread_job_id,
-                            &thread_task_id,
-                            &thread_agent_id,
-                            thread_handle.cancel_summary(),
+                            permission_block.as_deref(),
                         );
                     }
+                    WorkerOutcome::Cancelled => {
+                        let minutes = runtime_limit_hit.load(Ordering::SeqCst);
+                        if minutes > 0 {
+                            // The max-runtime watchdog stopped it, not the owner: the task failed.
+                            mark_task_failed(
+                                &thread_handle,
+                                &thread_job_id,
+                                &thread_task_id,
+                                &thread_agent_id,
+                                format!("Stopped: ran past the max runtime of {minutes} minutes"),
+                                AgentStatus::Failed,
+                                None,
+                            );
+                        } else {
+                            mark_task_cancelled(
+                                &thread_handle,
+                                &thread_job_id,
+                                &thread_task_id,
+                                &thread_agent_id,
+                                thread_handle.cancel_summary(),
+                            );
+                        }
+                    }
                 }
+
+                // The task is marked before the active entry goes, so `finish_job` (which waits for
+                // `active_agents` to empty) never finishes ahead of this worker's last events.
+                thread_handle
+                    .active_agents
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .remove(&thread_agent_id);
+
+                // Release the agent token: the worker is over, so anything still waiting on it
+                // (the optional max-runtime watchdog) stops now instead of at its deadline.
+                thread_cancel.cancel();
+
+                // Remove the ephemeral MCP file before signaling worker completion so callers
+                // waiting for idle never observe a leftover config file.
+                drop(mcp_guard);
+                thread_handle.dec_active();
+            });
+            // Releasing the worker is the last thing it does, so a crash always came before that:
+            // the task fails and the job goes on (T-183).
+            if collected.is_none() {
+                crash_cancel.cancel();
+                crash_handle
+                    .task_procs
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .remove(&crash_task);
+                release_crashed_worker(&crash_handle, &crash_job, &crash_task, &crash_agent);
             }
-
-            // The task is marked before the active entry goes, so `finish_job` (which waits for
-            // `active_agents` to empty) never finishes ahead of this worker's last events.
-            thread_handle
-                .active_agents
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .remove(&thread_agent_id);
-
-            // Release the agent token: the worker is over, so anything still waiting on it
-            // (the optional max-runtime watchdog) stops now instead of at its deadline.
-            thread_cancel.cancel();
-
-            // Remove the ephemeral MCP file before signaling worker completion so callers
-            // waiting for idle never observe a leftover config file.
-            drop(mcp_guard);
-            thread_handle.dec_active();
         });
 
         Ok(running_task_snapshot)
@@ -2503,6 +2534,47 @@ impl OrchestratorState {
 
         Ok(job_snap)
     }
+}
+
+/// Releases a worker whose following thread crashed. Its task fails, unless it had already ended:
+/// finished work keeps its result (T-183). Called by `assign_task_inner`.
+fn release_crashed_worker(handle: &JobHandle, job_id: &str, task_id: &str, agent_id: &str) {
+    let ended = {
+        let job = handle.job.lock().unwrap_or_else(|e| e.into_inner());
+        job.tasks.iter().any(|t| {
+            t.id == task_id
+                && !matches!(
+                    t.status,
+                    TaskStatus::Queued | TaskStatus::Running | TaskStatus::Blocked
+                )
+        })
+    };
+    if !ended {
+        let why = "Central had a problem while following this worker and stopped it";
+        return release_assignment(handle, job_id, task_id, agent_id, false, why.into(), false);
+    }
+    handle
+        .active_agents
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(agent_id);
+    handle.dec_active();
+}
+
+/// Releases the job's active count when a driver, review or QA thread ends, however it ends.
+pub(super) struct ActiveGuard(pub(super) Arc<JobHandle>);
+
+impl Drop for ActiveGuard {
+    fn drop(&mut self) {
+        self.0.dec_active();
+    }
+}
+
+/// Ends a job whose driver crashed the way one whose orchestrator failed ends: running tasks wait
+/// for the owner, else the job finishes with the reason (T-183). Called by `create_job`.
+fn end_crashed_driver(engine: &OrchestratorState, job_id: &str) {
+    let why = "Central had a problem while running the orchestrator";
+    super::driver::finalize_if_open(engine, job_id, Some(why), None);
 }
 
 /// Cleans up a job's worktrees and returns the unmerged work that was kept. Called by

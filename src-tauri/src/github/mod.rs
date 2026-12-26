@@ -838,7 +838,10 @@ impl GitHub {
                     continue;
                 }
                 for job in open {
-                    if let Err(e) = this.refresh(&job.id) {
+                    let refreshed = crate::guard::caught("a pull request check", || {
+                        this.refresh(&job.id).map(|_| ())
+                    });
+                    if let Some(Err(e)) = refreshed {
                         eprintln!("[github] couldn't refresh checks of job {}: {e}", job.id);
                     }
                 }

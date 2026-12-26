@@ -22,6 +22,7 @@
 //! restored with git. The launchers have no read-only switch, so the prompt asks for read-only
 //! work and the check catches the rest.
 
+use super::engine::ActiveGuard;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -1131,15 +1132,6 @@ fn default_severity() -> Severity {
     Severity::Must
 }
 
-/// Releases the job's active count when a review or QA thread ends, however it ends.
-struct ActiveGuard(Arc<JobHandle>);
-
-impl Drop for ActiveGuard {
-    fn drop(&mut self) {
-        self.0.dec_active();
-    }
-}
-
 fn work_dir(job: &Job, merge_dir: Option<&Path>) -> Result<PathBuf, String> {
     if let Some(task) = job.tasks.last()
         && task.status == TaskStatus::Review
@@ -1372,7 +1364,16 @@ impl OrchestratorState {
         let id = job_id.to_string();
         std::thread::spawn(move || {
             let _active = ActiveGuard(Arc::clone(&thread_handle));
-            engine.run_review_round(&thread_handle, &id, plan);
+            let ran = crate::guard::caught("a review round", || {
+                engine.run_review_round(&thread_handle, &id, plan);
+            });
+            if ran.is_none() {
+                let _ = engine.change_review(&id, |_, state, _| {
+                    state.reviewing = false;
+                    state.error = Some("Central had a problem during the review".into());
+                    Ok(())
+                });
+            }
         });
         self.get_review_state(job_id)
     }
@@ -1896,7 +1897,25 @@ impl OrchestratorState {
         let id = job_id.to_string();
         std::thread::spawn(move || {
             let _active = ActiveGuard(Arc::clone(&thread_handle));
-            engine.run_qa_checks(&thread_handle, &id, runner, dir.0, dir.1);
+            let ran = crate::guard::caught("a QA run", || {
+                engine.run_qa_checks(&thread_handle, &id, runner, dir.0, dir.1);
+            });
+            if ran.is_none() {
+                let _ = engine.change_review(&id, |_, state, _| {
+                    state.qa_running = false;
+                    state.error = Some("Central had a problem during QA".into());
+                    if let Some(run) = state.qa_runs.last_mut().filter(|r| r.ended_at.is_none()) {
+                        run.ended_at = Some(now_secs());
+                        run.passed = false;
+                        for check in &mut run.checks {
+                            if check.state == CheckState::Running {
+                                check.state = CheckState::Fail;
+                            }
+                        }
+                    }
+                    Ok(())
+                });
+            }
         });
         self.get_review_state(job_id)
     }

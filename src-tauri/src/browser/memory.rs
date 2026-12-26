@@ -162,7 +162,9 @@ pub fn start(app: AppHandle) {
     std::thread::spawn(move || {
         loop {
             std::thread::sleep(SWEEP_EVERY);
-            tauri::async_runtime::block_on(sweep(&app));
+            crate::guard::caught("the browser memory sweep", || {
+                tauri::async_runtime::block_on(sweep(&app));
+            });
         }
     });
 }

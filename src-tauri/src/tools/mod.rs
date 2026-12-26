@@ -650,8 +650,11 @@ pub fn tool_install(app: AppHandle, id: ToolId) -> Result<(), String> {
                 let emit = |ev: InstallEvent| {
                     let _ = app.emit(INSTALL_EVENT, ev);
                 };
-                let result = run_install(&program, args, id, &cancel, INSTALL_TIMEOUT, &emit)
-                    .and_then(|()| verify_installed(id));
+                let result = crate::guard::caught("a tool install", || {
+                    run_install(&program, args, id, &cancel, INSTALL_TIMEOUT, &emit)
+                        .and_then(|()| verify_installed(id))
+                })
+                .unwrap_or_else(|| Err("Central had a problem during the install.".into()));
                 drop(guard);
                 emit(done(result));
             });
