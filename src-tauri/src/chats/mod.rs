@@ -352,6 +352,19 @@ impl ChatsState {
             .find(|c| c.tool == tool && c.id == id)
     }
 
+    /// The folder of the chat an agent's browser call came from (`owner`: `<tool>:<chat id>`), so
+    /// it can open that project's pages (T-170). A chat in its first reply may not be in the last
+    /// scan yet, so it scans once more before giving up.
+    pub fn browser_folder(&self, owner: &str) -> Option<String> {
+        let (tool, id) = owner.split_once(':')?;
+        let tool: Tool = serde_json::from_value(serde_json::Value::from(tool)).ok()?;
+        let find = || self.summary(tool, id).and_then(|c| c.folder);
+        find().or_else(|| {
+            self.list();
+            find()
+        })
+    }
+
     /// Returns the JSONL file path for a Claude Code session id, scanning once if not cached yet,
     /// and falling back to a direct projects walk so archived sessions are found too.
     pub fn claude_path(&self, id: &str) -> Option<std::path::PathBuf> {

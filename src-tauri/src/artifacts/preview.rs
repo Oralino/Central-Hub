@@ -50,9 +50,10 @@ const SANDBOX_HTML: &str = r#"<!doctype html>
 const SANDBOX_CSP: &str = "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; \
 style-src 'unsafe-inline'; img-src data: blob:; font-src data:; base-uri 'none'; form-action 'none'";
 
-struct Server {
-    port: u16,
-    alive: Arc<AtomicBool>,
+/// A loopback server; also used by the browser's project pages (`browser/site.rs`).
+pub(crate) struct Server {
+    pub(crate) port: u16,
+    pub(crate) alive: Arc<AtomicBool>,
 }
 
 #[derive(Default)]
@@ -116,7 +117,7 @@ pub fn listening_ports(skip: &[u16]) -> Vec<u16> {
         .collect()
 }
 
-fn start_server(
+pub(crate) fn start_server(
     name: &str,
     handler: impl Fn(TcpStream) + Send + Sync + 'static,
 ) -> Result<Server, String> {
@@ -182,7 +183,7 @@ impl Head {
 }
 
 /// Reads up to the end of the head. Returns the head and any bytes read past it.
-fn read_head(stream: &mut TcpStream) -> Option<(Head, Vec<u8>)> {
+pub(crate) fn read_head(stream: &mut TcpStream) -> Option<(Head, Vec<u8>)> {
     let mut buf = Vec::with_capacity(4096);
     let mut chunk = [0u8; 4096];
     loop {

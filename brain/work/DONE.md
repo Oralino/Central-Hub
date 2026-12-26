@@ -3,6 +3,10 @@
 Closed tickets and releases, newest first. Open work: [TASKS.md](TASKS.md).
 
 
+- 2026-12-26: [T-173 With a browser page open, Central couldn't find its own window](tickets/done/T-173-window-lookup-with-browser.md), PR #160
+- 2026-12-26: [T-172 The HTML preview was unreadable in the dark theme](tickets/done/T-172-html-preview-paper.md), PR #160
+- 2026-12-26: [T-171 A late job status report could bring back an old prompt](tickets/done/T-171-late-job-status.md), PR #160
+- 2026-12-26: [T-170 Open the project's HTML files in the built-in browser](tickets/done/T-170-open-project-html.md), PR #160
 - 2026-12-25: [T-167 The steps list reopens after the owner collapses it](tickets/done/T-167-steps-stay-collapsed.md), PR #156
 - 2026-12-25: [T-169 Archived Antigravity chats disappear from Archived](tickets/done/T-169-archived-antigravity-chats.md), PR #157
 - 2026-12-25: [T-168 Build job tasks and some subagents show as projects in the sidebar](tickets/done/T-168-job-workers-in-sidebar.md), PR #157
