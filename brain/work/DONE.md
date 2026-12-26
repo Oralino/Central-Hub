@@ -3,6 +3,7 @@
 Closed tickets and releases, newest first. Open work: [TASKS.md](TASKS.md).
 
 
+- 2026-12-26: [T-174 CI takes over six minutes](tickets/done/T-174-faster-ci.md), PR #161
 - 2026-12-26: [T-173 With a browser page open, Central couldn't find its own window](tickets/done/T-173-window-lookup-with-browser.md), PR #160
 - 2026-12-26: [T-172 The HTML preview was unreadable in the dark theme](tickets/done/T-172-html-preview-paper.md), PR #160
 - 2026-12-26: [T-171 A late job status report could bring back an old prompt](tickets/done/T-171-late-job-status.md), PR #160
