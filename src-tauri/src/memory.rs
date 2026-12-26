@@ -7,7 +7,7 @@ use tauri::{Manager, Window, WindowEvent};
 
 /// Sets WebView2's memory usage target to low (when hidden/minimized) or normal (when shown).
 /// Called by `on_window_event` on minimize/restore and by `tray` when hiding to or restoring from the tray.
-pub fn set_window_low_memory(webview: &tauri::WebviewWindow, low: bool) {
+pub fn set_window_low_memory(webview: &tauri::Webview, low: bool) {
     let _ = webview.with_webview(move |platform| set_low_memory(platform, low));
 }
 
@@ -20,7 +20,7 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
     let Ok(minimized) = window.is_minimized() else {
         return;
     };
-    let Some(webview) = window.app_handle().get_webview_window(window.label()) else {
+    let Some(webview) = window.app_handle().get_webview(window.label()) else {
         return;
     };
     set_window_low_memory(&webview, minimized);
