@@ -658,10 +658,10 @@ export default function ChatView({
   // Keyed per chat (null for new chat, undefined when idle) so a stalled unload can't leak across chats.
   const sendingKeyRef = useRef<string | null | undefined>(undefined);
   const sendSeqRef = useRef(0);
-  // One message waiting for its Strata model to load (T-047). `key` is the chat it belongs to
-  // (null for a new chat); `go` is the send it runs once the model is ready.
-  const queued = useQueuedSend();
-  const queuedHere = queued !== null && queued.key === currentChatKey;
+  // This chat's message waiting for its Strata model to load (T-047), one per chat (T-180);
+  // `go` is the send it runs once the model is ready.
+  const queued = useQueuedSend(currentChatKey);
+  const queuedHere = queued !== null;
   // A new-chat screen with nothing started forgets the question lines of an earlier new chat.
   useEffect(() => {
     if (!chat && !pendingKey && !queuedHere) forgetUnscopedQuestions();
@@ -723,10 +723,10 @@ export default function ChatView({
   };
   const queuedActions = {
     onOpenLoad: () => queued && openStrataLoad(queued.model),
-    onCancel: cancelQueued,
-    onRetry: retryQueued,
+    onCancel: () => cancelQueued(currentChatKey),
+    onRetry: () => retryQueued(currentChatKey),
     onEdit: () => {
-      const text = takeQueuedText();
+      const text = takeQueuedText(currentChatKey);
       if (text) setDraft((d) => (d ? `${text}\n\n${d}` : text));
     },
   };
@@ -805,7 +805,12 @@ export default function ChatView({
     // Background tasks still run: the queued message goes in alongside them (T-127).
     if (workers > 0) {
       removeFollowUp(key, next.id);
-      void steerIntoWorkers(next.text);
+      void steerIntoWorkers(next.text).then((sent) => {
+        if (sent) return;
+        // It left the queue above, so one that didn't go out is put back (T-180).
+        queueFollowUpFirst(key, next.text);
+        if (aliveRef.current && activeChatKeyRef.current === key) pauseFollowUps(key, "failed");
+      });
       return;
     }
     const sendMode = mode;
@@ -823,7 +828,13 @@ export default function ChatView({
         void sendMessage(chat, t, sendMode);
       },
       activePcLocal !== null,
-    );
+    ).then((sent) => {
+      // Not sent and not waiting (T-180): let it be drained again. Still on this chat, show the
+      // list as held; after leaving it, coming back sends it.
+      if (sent || drainingRef.current !== next.id) return;
+      drainingRef.current = null;
+      if (aliveRef.current && activeChatKeyRef.current === key) pauseFollowUps(key, "failed");
+    });
   };
   const drainNextRef = useRef(drainNext);
   drainNextRef.current = drainNext;
