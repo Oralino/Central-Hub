@@ -999,29 +999,40 @@ pub struct FakeGitHub {
 impl FakeGitHub {
     pub fn new() -> Arc<Self> {
         let fake = Self::default();
-        *fake.head_sha.lock().unwrap() = "sha-1".into();
+        *fake.head_sha.lock().unwrap_or_else(|e| e.into_inner()) = "sha-1".into();
         Arc::new(fake)
     }
 
     pub fn set_checks(&self, checks: Vec<CiCheck>) {
-        *self.checks.lock().unwrap() = checks;
+        *self.checks.lock().unwrap_or_else(|e| e.into_inner()) = checks;
     }
 
     pub fn calls(&self) -> Vec<String> {
-        self.calls.lock().unwrap().clone()
+        self.calls.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     fn record(&self, call: String) {
-        self.calls.lock().unwrap().push(call);
+        self.calls
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(call);
     }
 
     fn info(&self) -> PrInfo {
         PrInfo {
             number: 7,
             url: "https://github.com/o/r/pull/7".into(),
-            head_sha: self.head_sha.lock().unwrap().clone(),
+            head_sha: self
+                .head_sha
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone(),
             base: "main".into(),
-            state: self.pr_state.lock().unwrap().unwrap_or(PrStatus::Open),
+            state: self
+                .pr_state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .unwrap_or(PrStatus::Open),
         }
     }
 }
@@ -1046,7 +1057,7 @@ impl GitHubApi for FakeGitHub {
             "create_pr {} -> {} '{}' as {account}",
             request.head, request.base, request.title
         ));
-        *self.pr_state.lock().unwrap() = Some(PrStatus::Open);
+        *self.pr_state.lock().unwrap_or_else(|e| e.into_inner()) = Some(PrStatus::Open);
         Ok(self.info())
     }
 
@@ -1062,7 +1073,11 @@ impl GitHubApi for FakeGitHub {
         number: u64,
     ) -> Result<Vec<CiCheck>, String> {
         self.record(format!("list_checks {number}"));
-        Ok(self.checks.lock().unwrap().clone())
+        Ok(self
+            .checks
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone())
     }
 
     fn check_log_excerpt(
@@ -1073,12 +1088,12 @@ impl GitHubApi for FakeGitHub {
         check: &str,
     ) -> Result<String, String> {
         self.record(format!("log {number} {check}"));
-        Ok(self.log.lock().unwrap().clone())
+        Ok(self.log.lock().unwrap_or_else(|e| e.into_inner()).clone())
     }
 
     fn merge_pr(&self, _repo: &Path, account: &str, number: u64) -> Result<(), String> {
         self.record(format!("merge {number} as {account}"));
-        *self.pr_state.lock().unwrap() = Some(PrStatus::Merged);
+        *self.pr_state.lock().unwrap_or_else(|e| e.into_inner()) = Some(PrStatus::Merged);
         Ok(())
     }
 }

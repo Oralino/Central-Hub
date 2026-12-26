@@ -65,16 +65,20 @@ impl ExtensionsState {
     }
 
     pub fn list(&self) -> Inventory {
-        let shares = self.shares.lock().unwrap().clone();
+        let shares = self
+            .shares
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
         scan::scan(&self.roots, &shares)
     }
 
     /// Builds a preview and keeps it until applied, discarded or expired.
     pub fn plan(&self, change: &Change) -> Result<Plan, String> {
-        let undo = self.undo.lock().unwrap().clone();
+        let undo = self.undo.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let (mut plan, action) = writer::plan(change, &self.roots, &self.backups_dir(), &undo)?;
         plan.plan_id = self.next_id("plan");
-        let mut plans = self.plans.lock().unwrap();
+        let mut plans = self.plans.lock().unwrap_or_else(|e| e.into_inner());
         plans.retain(|_, p| p.created.elapsed() < writer::PLAN_TTL);
         plans.insert(
             plan.plan_id.clone(),
@@ -96,12 +100,12 @@ impl ExtensionsState {
         let pending = self
             .plans
             .lock()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .remove(plan_id)
             .ok_or("This preview is no longer available. Preview the change again.")?;
         self.plans
             .lock()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .retain(|_, p| p.created.elapsed() < writer::PLAN_TTL);
         if pending.created.elapsed() >= writer::PLAN_TTL {
             return Err("This preview expired. Preview the change again.".into());
@@ -109,7 +113,7 @@ impl ExtensionsState {
         let (mut applied, rec) = writer::apply(&pending.action, &self.backups_dir(), &self.roots)?;
         // Change ids must stay unique across restarts, since undo records are saved.
         applied.change_id = format!("change-{}-{}", writer::now_secs(), self.next_id("n"));
-        let mut undo = self.undo.lock().unwrap();
+        let mut undo = self.undo.lock().unwrap_or_else(|e| e.into_inner());
         // A used undo record is dropped, so a stale one can't act later; the undo itself
         // gets a record of its own (which works as redo).
         let consumed = pending
@@ -136,12 +140,12 @@ impl ExtensionsState {
 
     /// Backups for the Backups dialog (T-008).
     pub fn backups(&self) -> Vec<BackupFile> {
-        let undo = self.undo.lock().unwrap();
+        let undo = self.undo.lock().unwrap_or_else(|e| e.into_inner());
         backups::list(&self.roots, &self.backups_dir(), &undo)
     }
 
     pub fn discard(&self, plan_id: &str) {
-        let mut plans = self.plans.lock().unwrap();
+        let mut plans = self.plans.lock().unwrap_or_else(|e| e.into_inner());
         plans.remove(plan_id);
         plans.retain(|_, p| p.created.elapsed() < writer::PLAN_TTL);
     }
@@ -156,7 +160,7 @@ impl ExtensionsState {
         if !ext.shareable {
             return Err("Only MCP servers can be shared with other tools' agents for now.".into());
         }
-        let mut shares = self.shares.lock().unwrap();
+        let mut shares = self.shares.lock().unwrap_or_else(|e| e.into_inner());
         let mut next = shares.clone();
         share::set(&mut next, id, ext.kind, ext.tool, tools)?;
         share::save(&self.data_dir.join("extensions.json"), &next)?;
@@ -166,7 +170,11 @@ impl ExtensionsState {
 
     /// Worker MCP config for a job's worker of `target` (used by the job runner).
     pub fn worker_mcp_config(&self, target: Tool) -> serde_json::Value {
-        let shares = self.shares.lock().unwrap().clone();
+        let shares = self
+            .shares
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
         share::worker_mcp_config(&self.roots, &shares, target)
     }
 

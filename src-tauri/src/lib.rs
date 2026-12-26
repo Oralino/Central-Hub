@@ -3,6 +3,11 @@
 //! and `chats` (sidebar import of other tools' chats, T-009, continued from the hub in
 //! T-010 through the Claude Code and Antigravity CLI adapters) have code so far.
 
+// The guards that keep one failure from closing the app (`catch_unwind` in `providers::process`, the
+// drop guards in `subagents`) do nothing in a build that aborts on a panic (T-179).
+#[cfg(panic = "abort")]
+compile_error!("Central needs unwinding panics: don't set `panic = \"abort\"`.");
+
 pub mod approvals;
 pub mod artifacts;
 pub mod browser;
