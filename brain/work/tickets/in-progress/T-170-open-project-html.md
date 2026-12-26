@@ -24,7 +24,7 @@ Branch `feat/T-170-open-project-html`. New `browser/site.rs`; `browser/mod.rs` (
 - **From inside a project page:** `/.env`, its encoded and `::$DATA` forms, `/.git/config`, `/../`, `/CON` and `/nul` gave 404; requests to another site and to the app's address were blocked; Central's commands were refused.
 - **Agent:** a Haiku chat (Low) in a scratch folder opened a page by path and got the two refusals; its browser opened quietly under its own chat. Chat archived, folder removed.
 - **Not tested:** light theme (no colours changed), a narrow window, Antigravity and Codex agents, a release build.
-- **Checks:** clippy with warnings as errors, `cargo fmt --check`, Prettier, ESLint, typecheck and build pass. `cargo test`: last full run 1128 passed, 0 failed; the two full runs before it each had one failure, a job review test that also fails on unchanged `main` under load ([T-171](../open/T-171-flaky-review-prompt-test.md)).
+- **Checks:** clippy with warnings as errors, `cargo fmt --check`, Prettier, ESLint, typecheck and build pass. `cargo test`: last full run 1128 passed, 0 failed; the two full runs before it each had one failure, a job review test that also fails on unchanged `main` under load ([T-171](T-171-late-job-status.md)).
 - **Review:** GPT-6-Luna (Codex), 3 findings, no code change: `file:` input inside the folder is meant to work (wording above made clearer); a slow local client can hold connections for 30 s, as with the other loopback server; SVGs have no button on purpose. QA searches on the changed files clean.
 
 Screenshots: [preview button](T-170-img/preview-button.png), [editor button](T-170-img/editor-button.png), [mockup in the browser](T-170-img/mockup-in-browser.png).
