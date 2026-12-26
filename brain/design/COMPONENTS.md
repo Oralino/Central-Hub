@@ -277,7 +277,7 @@ A small round, animated pixel creature that stands for an agent, so the owner se
 - **Exception to the provider-logo rule:** the creature is original artwork made for this project, not a provider logo, and it is never used where the logo itself is the point (headers, chips, menus, sidebars keep `ProviderMark`).
 - `role="img"` with an `aria-label` that names the provider and the state, e.g. "Claude Code, Running".
 - Assets: `src/assets/mascots/<creature>-<mood>.png` (a horizontal strip of twelve frames; 37 files, about 170 KB), built in `src/ui/Mascot.tsx`, animation CSS in `src/styles.css` (`.mascot-*`).
-- Used in: the agent list of a job (Jobs) and the team list on Home.
+- Used in: the job timeline (Jobs), the team list on Home, and the chat panel's team, subagent and background rows.
 
 #### Props
 ```ts

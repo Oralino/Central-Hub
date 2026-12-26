@@ -1,9 +1,9 @@
 // Jobs timeline (T-161): one row per agent that worked, with bars showing when each task ran.
 // Rendered by JobActivity; clicking an agent row filters the live output below it.
-import { Button, ProviderMark, SectionHeader, toProvider } from "../ui";
+import { Button, MascotAvatar, SectionHeader, creatureFor } from "../ui";
 import { formatDuration, toTimestampMs } from "../lib/time";
-import type { AgentState, Job, Task, TaskStatus } from "./api";
-import { isJobActive, isOrchestratorAgent, jobSpan } from "./display";
+import { providerMeta, type AgentState, type Job, type Task, type TaskStatus } from "./api";
+import { agentStatusDot, isJobActive, isOrchestratorAgent, jobSpan } from "./display";
 
 const TICK_STEPS_MIN = [1, 2, 5, 10, 15, 30, 60, 120, 240];
 const TARGET_TICKS = 5;
@@ -140,7 +140,7 @@ function TimelineRow({
   selected: boolean;
   onToggle: () => void;
 }) {
-  const provider = toProvider(agent.provider);
+  const dot = agentStatusDot(agent.status);
   return (
     <div
       className={`grid grid-cols-[116px_minmax(0,1fr)] items-center gap-x-3 rounded-sm transition-colors @xl:grid-cols-[170px_minmax(0,1fr)] ${
@@ -151,16 +151,21 @@ function TimelineRow({
         type="button"
         aria-pressed={selected}
         onClick={onToggle}
-        className={`flex h-8 min-w-0 cursor-pointer items-center gap-2 rounded-sm px-1.5 text-left outline-none focus-visible:shadow-focus ${
+        className={`flex h-10 min-w-0 cursor-pointer items-center gap-2 rounded-sm px-1.5 text-left outline-none focus-visible:shadow-focus ${
           selected ? "" : "hover:bg-surface-sunk"
         }`}
       >
-        {provider && <ProviderMark provider={provider} size="sm" />}
+        <MascotAvatar
+          creature={creatureFor(agent.provider, agent.model)}
+          provider={agent.provider}
+          status={dot.status}
+          label={`${providerMeta(agent.provider).label}, ${dot.label}`}
+        />
         <span className="truncate text-[13px] text-text" title={label}>
           {label}
         </span>
       </button>
-      <div className="relative h-8" role="list" aria-label={`${label}'s tasks`}>
+      <div className="relative h-10" role="list" aria-label={`${label}'s tasks`}>
         {tickPcts.map((left) => (
           <span
             key={left}

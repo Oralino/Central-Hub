@@ -4,9 +4,10 @@ import { api } from "../chats/client";
 import { groupByMember, type MemberRuns } from "../chats/memberRuns";
 import { useLiveChat } from "../chats/liveRuns";
 import { chatKey } from "../chats/api";
+import { providerMeta } from "../jobs/api";
 import { formatDuration } from "../lib/time";
 import { useNow } from "../lib/useNow";
-import { Icon, ListRow, ProviderMark, StatusDot, toProvider } from "../ui";
+import { Icon, ListRow, MascotAvatar, StatusDot, creatureFor, toProvider } from "../ui";
 import type { Status } from "../ui/StatusDot";
 import { isLive, needsOwner, openSubagentTab } from "./SubagentParts";
 import { formatTokens } from "../lib/format";
@@ -91,6 +92,7 @@ export function SubagentList({ chat, subs }: { chat: ChatRef; subs: Subagent[] }
         return (
           <li key={group.key}>
             <MemberRow
+              tool={chat.tool}
               group={group}
               expanded={single ? undefined : expanded}
               onClick={() => (single ? openSubagentTab(chatKey(chat), group.runs[0]) : toggle(group.key))}
@@ -113,17 +115,21 @@ export function SubagentList({ chat, subs }: { chat: ChatRef; subs: Subagent[] }
 
 /** A member: state, logo, name and number of runs, then what it may do and its tokens in all. */
 function MemberRow({
+  tool,
   group,
   expanded,
   onClick,
 }: {
+  /** The chat's tool, which runs the subagents that are not team members. */
+  tool: ChatRef["tool"];
   group: MemberRuns;
   /** Undefined when the row opens its only run instead of a list. */
   expanded: boolean | undefined;
   onClick: () => void;
 }) {
   const latest = group.live.find((s) => s.status === "running") ?? group.live[0] ?? group.runs[0];
-  const provider = latest.hub && toProvider(latest.hub.provider);
+  const provider = latest.hub ? latest.hub.provider : tool;
+  const creature = latest.hub ? creatureFor(latest.hub.provider, latest.hub.model) : (creatureFor(tool) ?? "claude");
   const word = group.live.length > 1 ? `${group.live.length} working` : WORD[latest.status];
   // The state word already says it when the only failure is the latest run.
   const failures = group.failed > (latest.status === "failed" ? 1 : 0);
@@ -136,7 +142,12 @@ function MemberRow({
       lead={
         <span className="flex items-center gap-2">
           <StatusDot status={DOT[latest.status]} />
-          {provider ? <ProviderMark provider={provider} size="sm" /> : <Icon name="robot" size={13} />}
+          <MascotAvatar
+            creature={creature}
+            provider={toProvider(provider) ?? provider}
+            status={DOT[latest.status]}
+            label={`${providerMeta(provider).label} subagent, ${WORD[latest.status].toLowerCase()}`}
+          />
         </span>
       }
       detail={
