@@ -1,8 +1,8 @@
 # T-175: Bars in a job's Activity timeline cover each other
 
 - **Type:** bug
-- **Status:** in progress
-- **Opened:** 2026-12-26, **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-26, **Closed:** 2026-12-26
 - **GitHub Issue:** -
 
 ## Summary
@@ -18,7 +18,7 @@ A bar ran from the task's `createdAt` to its `updatedAt`. The core moves `update
 - Rejected: stacking overlapping bars in extra lanes. It would show work at the same time that never happened.
 
 ## Changes
-Branch `fix/T-175-timeline-overlap`.
+Branch `fix/T-175-timeline-overlap`, PR [#163](https://github.com/Oralino/Central-Hub/pull/163). Commit: `03c3c34` fix: bars in a job's Activity timeline no longer cover each other.
 - `src-tauri/src/orchestrator/`: `Task.ended_at` and `end_run` (`model.rs`), called in `engine.rs` and `history.rs`, with tests.
 - `src/jobs/timelineBars.ts` (new, with `tests/jobs/timelineBars.test.ts`), used by `JobTimeline` and `TaskBoard`; `JobsView` gives the board all tasks.
 - `brain/design/COMPONENTS.md`: what a segment spans.
