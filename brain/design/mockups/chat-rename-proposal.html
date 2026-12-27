@@ -1,0 +1,68 @@
+<!doctype html>
+<!-- Mockup: renaming a chat from the sidebar's Projects tab. Sample data only. -->
+<html lang="en" class="dark charcoal">
+<head>
+<meta charset="utf-8" />
+<title>Rename a chat</title>
+<link rel="stylesheet" href="../brand/tokens.css" />
+<style>
+  @font-face { font-family: G; src: url(../../../node_modules/@fontsource-variable/geist/files/geist-latin-wght-normal.woff2); font-weight: 100 900; }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 24px; background: var(--bg); color: var(--text); font: 13px/1.5 G, "Segoe UI", sans-serif; display: flex; gap: 28px; align-items: flex-start; }
+  h2 { font-size: 13px; font-weight: 500; margin: 0 0 10px; }
+  .col { width: 300px; }
+  .side { border: 1px solid var(--line); border-radius: 12px; padding: 10px 8px; height: 320px; position: relative; }
+  .row { display: flex; align-items: center; gap: 8px; height: 28px; border-radius: 8px; padding: 0 8px; color: var(--text-tertiary); white-space: nowrap; }
+  .sel { background: var(--surface-raised); color: var(--text); }
+  .in { padding-left: 40px; }
+  .dots { margin-left: auto; letter-spacing: 1px; }
+  .menu { position: absolute; right: 8px; top: 132px; width: 196px; background: var(--surface-card, var(--surface-raised)); border: 1px solid var(--line-strong); border-radius: 10px; padding: 5px; box-shadow: 0 10px 30px #0008; }
+  .item { display: flex; gap: 9px; align-items: center; padding: 6px 8px; border-radius: 7px; }
+  .hover { background: var(--line-strong); }
+  .sep { height: 1px; background: var(--line); margin: 5px 0; }
+  .danger { color: var(--danger); }
+  .dlg { border: 1px solid var(--line-strong); border-radius: 14px; background: var(--surface-card, var(--surface-raised)); padding: 18px; }
+  .dlg h3 { margin: 0 0 4px; font-size: 15px; font-weight: 500; }
+  .sub { color: var(--text-muted); font-size: 12px; margin: 0 0 14px; }
+  label { display: block; font-size: 12px; color: var(--text-secondary); margin-bottom: 6px; }
+  .input { border: 1px solid var(--accent); background: var(--surface-sunk); border-radius: 8px; padding: 6px 10px; }
+  .foot { display: flex; gap: 8px; justify-content: flex-end; margin-top: 16px; align-items: center; }
+  .btn { border: 1px solid var(--line-strong); background: var(--surface-raised); border-radius: 7px; padding: 4px 11px; font-size: 12px; }
+  .primary { background: var(--primary); color: var(--on-primary); border-color: var(--primary); }
+  .ghost { margin-right: auto; border-color: transparent; background: none; color: var(--text-secondary); padding-left: 0; }
+</style>
+</head>
+<body>
+  <div class="col">
+    <h2>1. Row menu (··· or right-click)</h2>
+    <div class="side">
+      <div class="row">⌄ my-website</div>
+      <div class="row" style="padding-left:22px">✳ Claude Code</div>
+      <div class="row in">Add a contact form</div>
+      <div class="row in sel">take a look into the fol…<span class="dots">···</span></div>
+      <div class="row in">Fix the header on mobile</div>
+      <div class="menu">
+        <div class="item hover">✎ Rename</div>
+        <div class="item">▤ Archive</div>
+        <div class="sep"></div>
+        <div class="item danger">🗑 Delete</div>
+      </div>
+    </div>
+  </div>
+  <div class="col">
+    <h2>2. Rename dialog</h2>
+    <div class="dlg">
+      <h3>Rename chat</h3>
+      <p class="sub">Claude Code, my-website. The name shows in Central only.</p>
+      <label>Chat name</label>
+      <div class="input">Shrink the project folder</div>
+      <div class="foot">
+        <span class="btn ghost">Use original name</span>
+        <span class="btn">Cancel</span>
+        <span class="btn primary">Rename</span>
+      </div>
+    </div>
+    <p class="sub" style="margin-top:8px">"Use original name" appears only on a chat you have renamed.</p>
+  </div>
+</body>
+</html>

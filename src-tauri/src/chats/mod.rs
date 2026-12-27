@@ -16,6 +16,8 @@ pub mod handoff;
 pub mod hub;
 pub mod model;
 pub mod model_options;
+pub mod names;
+mod naming;
 pub mod next_prompt;
 pub mod runs;
 pub mod search;
@@ -55,6 +57,7 @@ pub struct ChatsState {
     pub worktrees: worktrees::WorktreeStore,
     /// Hub-side archived chat keys (T-050), kept in `<app data>/chat-archives.json`.
     pub archives: archives::ArchiveStore,
+    pub names: names::NameStore,
     /// Background worker queue updating chat handoffs (T-046).
     pub handoffs: handoff::HandoffManager,
     /// `<app data>/worktrees`: build-job workers run in `hub` (`workspace::JobWorkspace`), an
@@ -103,6 +106,7 @@ impl ChatsState {
             threads: threads::ThreadStore::load(data_dir),
             worktrees: worktrees::WorktreeStore::load(data_dir),
             archives: archives::ArchiveStore::load(data_dir),
+            names: names::NameStore::load(data_dir),
             handoffs: handoff::HandoffManager::new(),
             worktrees_root: data_dir.join("worktrees"),
         }
@@ -174,8 +178,9 @@ impl ChatsState {
         // Fold switched threads BEFORE `build_index` so only each thread's active segment appears.
         let mut chats = self.threads.fold_summaries(chats);
         // Subagent and job worker sessions stay in `last` (deleting one still works), left out of every
-        // list and count below.
+        // list and count below. It keeps the chats' own titles; `summary` puts Central's names over them.
         *self.last.lock().unwrap_or_else(|e| e.into_inner()) = chats.clone();
+        let renamed = self.apply_names(&mut chats);
         without_subagents(&mut chats, &crate::subagents::session_labels());
         without_job_folders(&mut chats, &self.worktrees_root);
         let tools = vec![
@@ -197,6 +202,7 @@ impl ChatsState {
             };
             (c.id.clone(), backend.label())
         }));
+        index.renamed = renamed;
         index.archived_count = self
             .collect_archived(
                 &hub_archived,
@@ -209,9 +215,79 @@ impl ChatsState {
         index
     }
 
+    /// The name-store keys of a chat: every segment of its thread, or just itself (T-186).
+    fn name_keys(&self, tool: Tool, id: &str) -> Vec<String> {
+        self.threads
+            .thread_segments(tool, id)
+            .iter()
+            .map(|(t, seg)| archives::archive_key(*t, seg))
+            .collect()
+    }
+
+    /// Puts Central's own names over the tools' titles and returns the keys of the rows the
+    /// owner named. Called by `list`, `list_archived` and `summary` (T-186).
+    fn apply_names(&self, chats: &mut [ChatSummary]) -> Vec<String> {
+        let mut renamed = Vec::new();
+        for c in chats {
+            let keys = self.name_keys(c.tool, &c.id);
+            if let Some(name) = self.names.get(&keys) {
+                c.title = name;
+            }
+            if self.names.is_renamed(&keys) {
+                renamed.push(archives::archive_key(c.tool, &c.id));
+            }
+        }
+        renamed
+    }
+
+    /// Whether a new chat still waits for a name from a model (`naming`).
+    fn is_unnamed(&self, tool: Tool, id: &str) -> bool {
+        self.names.is_unnamed(&self.name_keys(tool, id))
+    }
+
+    /// A chat's title as shown, without a new scan. For an open chat's header (`chat_title`).
+    pub fn title(&self, tool: Tool, id: &str) -> Option<String> {
+        self.names
+            .get(&self.name_keys(tool, id))
+            .or_else(|| self.own_summary(tool, id).map(|c| c.title))
+    }
+
+    /// The title of a switched chat as shown: Central's name for any of its segments, else the one
+    /// it had when it first switched. Called by `stitched_transcript` and the Usage page.
+    pub fn thread_title(&self, thread: &threads::Thread) -> String {
+        let keys: Vec<String> = thread
+            .segments
+            .iter()
+            .map(|s| archives::archive_key(s.tool, &s.chat_id))
+            .collect();
+        self.names
+            .get(&keys)
+            .unwrap_or_else(|| thread.title.clone())
+    }
+
+    /// The owner's rename; `None` goes back to the chat's own title (T-186).
+    pub fn rename(&self, tool: Tool, id: &str, name: Option<&str>) -> Result<(), String> {
+        if !runs::valid_id(id) {
+            return Err("This chat's id isn't valid.".into());
+        }
+        let name = match name {
+            Some(n) => Some(names::clean(n).ok_or("Enter a name for the chat.")?),
+            None => None,
+        };
+        self.names
+            .rename(&self.name_keys(tool, id), name.as_deref())
+    }
+
     /// Lists archived chats across tools (folded by thread, newest first) for the sidebar's
     /// Archived view (T-050).
     pub fn list_archived(&self) -> ArchivedChats {
+        let mut archived = self.scan_archived();
+        archived.renamed = self.apply_names(&mut archived.chats);
+        archived
+    }
+
+    /// `list_archived` with the chats' own titles.
+    fn scan_archived(&self) -> ArchivedChats {
         let mut warnings = Vec::new();
         let hub_archived = self.archives.all();
         let app_db = self.roots.agy_app_db();
@@ -330,12 +406,24 @@ impl ChatsState {
             };
             (c.id.clone(), backend.label())
         }));
-        ArchivedChats { chats, via }
+        ArchivedChats {
+            chats,
+            via,
+            renamed: Vec::new(),
+        }
     }
 
     /// A chat from the last scan (or archived list when acted on from Archived);
     /// how T-010 finds a chat's folder without trusting the UI.
     pub fn summary(&self, tool: Tool, id: &str) -> Option<ChatSummary> {
+        let mut found = self.own_summary(tool, id)?;
+        self.apply_names(std::slice::from_mut(&mut found));
+        Some(found)
+    }
+
+    /// `summary` with the chat's own title, not Central's name for it. A thread is made from this
+    /// one, so "Use original name" still finds the original after a model switch (T-186).
+    pub fn own_summary(&self, tool: Tool, id: &str) -> Option<ChatSummary> {
         if let Some(found) = self
             .last
             .lock()
@@ -346,7 +434,7 @@ impl ChatsState {
         {
             return Some(found);
         }
-        self.list_archived()
+        self.scan_archived()
             .chats
             .into_iter()
             .find(|c| c.tool == tool && c.id == id)
@@ -587,6 +675,10 @@ impl ChatsState {
             ));
         }
         self.archives.unarchive(&archive_cleanup)?;
+        // A leftover name is harmless, so a failed save doesn't fail the delete.
+        if let Err(e) = self.names.forget(&archive_cleanup) {
+            eprintln!("central-hub: {e}");
+        }
         self.threads.remove_thread_for(tool, id)?;
         Ok(())
     }
@@ -879,7 +971,7 @@ impl ChatsState {
         Ok(Transcript {
             tool: active.tool,
             id: active.chat_id.clone(),
-            title: thread.title.clone(),
+            title: self.thread_title(thread),
             folder: summary
                 .and_then(|s| s.folder.clone())
                 .or_else(|| thread.folder.clone()),
@@ -1302,6 +1394,7 @@ pub fn build_index_with(
         warnings,
         via: HashMap::new(),
         archived_count: 0,
+        renamed: Vec::new(),
     }
 }
 
@@ -1382,6 +1475,33 @@ pub async fn list_archived_chats(app: tauri::AppHandle) -> Result<ArchivedChats,
         tauri::async_runtime::spawn_blocking(move || app.state::<ChatsState>().list_archived())
             .await
             .map_err(|e| format!("Loading archived chats stopped unexpectedly: {e}."))
+    })
+    .await
+}
+
+/// The open chat's title now, for its header after `chats-changed`.
+#[tauri::command]
+pub fn chat_title(chats: tauri::State<'_, ChatsState>, tool: Tool, id: String) -> Option<String> {
+    chats.title(tool, &id)
+}
+
+#[tauri::command]
+pub async fn rename_chat(
+    app: tauri::AppHandle,
+    tool: Tool,
+    id: String,
+    name: Option<String>,
+) -> Result<(), String> {
+    crate::guard::answered(async move {
+        use tauri::{Emitter, Manager};
+        tauri::async_runtime::spawn_blocking(move || {
+            app.state::<ChatsState>()
+                .rename(tool, &id, name.as_deref())?;
+            let _ = app.emit("chats-changed", ());
+            Ok(())
+        })
+        .await
+        .map_err(|e| format!("Renaming the chat stopped unexpectedly: {e}."))?
     })
     .await
 }

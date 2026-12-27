@@ -54,3 +54,27 @@ test("the hub's note is removed from a sent message, the owner's own text is kep
   const typed = "see <hub-note>x</hub-note> and more";
   assert.equal(stripHubNote(typed), typed);
 });
+
+test("the title line of a new chat's first reply is hidden", () => {
+  assert.equal(stripNextPrompt("<chat-title>Fix login</chat-title>\n\nDone."), "Done.");
+  assert.equal(stripNextPrompt("Sure.\n<chat-title>Fix login</chat-title>\nDone."), "Sure.\n\nDone.");
+  assert.equal(stripNextPrompt("<chat-title>Fix login</chat-title>"), "");
+  // The lead-in is counted in characters, as in Rust: an emoji is one.
+  const emoji = "🙂".repeat(150);
+  assert.equal(stripNextPrompt(`${emoji}\n<chat-title>Fix login</chat-title>`), emoji);
+  for (const part of ["<", "<chat-ti", "<chat-title>Fix", "<chat-title>Fix login</chat-ti"]) {
+    assert.equal(stripNextPrompt(part, true), "");
+    assert.equal(stripNextPrompt(`Sure.\n${part}`, true), "Sure.");
+  }
+});
+
+test("a reply that quotes the title tag keeps its text", () => {
+  for (const text of [
+    "Use <chat-title>x</chat-title> tags.",
+    "Like this:\n```\n<chat-title>x</chat-title>\n```",
+    `${"word ".repeat(50)}\n<chat-title>x</chat-title>\nend`,
+  ]) {
+    assert.equal(stripNextPrompt(text), text);
+    assert.equal(stripNextPrompt(text, true), text);
+  }
+});

@@ -3010,7 +3010,8 @@ fn build_handoff_from_sub(s: &Sub) -> String {
         let list: Vec<String> = s.steps.iter().map(|st| format!("- {st}")).collect();
         parts.push(format!("## Completed steps\n{}", list.join("\n")));
     }
-    let partial = crate::chats::next_prompt::strip_reply(&s.text).trim();
+    let partial = crate::chats::next_prompt::strip_reply(&s.text);
+    let partial = partial.trim();
     if !partial.is_empty() {
         let tail: String = if partial.chars().count() > 2_000 {
             let skip = partial.chars().count() - 2_000;

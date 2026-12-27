@@ -180,12 +180,20 @@ function replyBlock(key: string, t: Turn, running: boolean): Block {
       });
     else if (p.kind === "text") {
       if (i === answerAt || hasRichContent(p.text)) parts.push(p);
-      else steps.push({ kind: "update", text: p.text });
+      else {
+        // The first text of a new chat may be only its hidden title line (T-186).
+        const text = stripNextPrompt(p.text, p.live && running);
+        if (text.trim()) steps.push({ kind: "update", text });
+      }
     }
   });
   const last = parts[parts.length - 1];
   const answer: Extract<Block, { kind: "reply" }>["answer"] = last
-    ? { text: parts.map((p) => p.text).join("\n\n"), modelLabel: last.modelLabel, live: last.live }
+    ? {
+        text: parts.map((p) => (p === last ? p.text : stripNextPrompt(p.text))).join("\n\n"),
+        modelLabel: last.modelLabel,
+        live: last.live,
+      }
     : null;
   return { kind: "reply", key, steps, answer, worked: t.worked, running, notes: t.notes };
 }

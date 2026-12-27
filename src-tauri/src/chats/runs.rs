@@ -18,6 +18,7 @@ use super::backends::ChatBackend;
 use super::claude_models;
 use super::hub::{StoredMessage, StoredRole};
 use super::model::{ChatSummary, Tool};
+use super::names;
 use super::next_prompt;
 use crate::approvals::{ApprovalSource, Approvals};
 use crate::extensions::roots::Roots;
@@ -1250,6 +1251,9 @@ fn launch_with_reservation(
         }
     }
 
+    // A new chat's model names it in its first reply (T-186). A model switch also starts a new
+    // session, but that chat already has its name.
+    let naming = (new_chat && pending_switch.is_none()).then(String::new);
     let forwarder = RunForwarder {
         app: app.clone(),
         run_id: run_id.clone(),
@@ -1261,6 +1265,7 @@ fn launch_with_reservation(
         hub,
         backend,
         pending_switch,
+        naming,
         meter,
         cost_limit,
         limit_warned: false,
@@ -1369,6 +1374,8 @@ struct RunForwarder {
     hub: Option<HubRun>,
     backend: Option<ChatBackend>,
     pending_switch: Option<PendingSwitch>,
+    /// The start of a new chat's first reply, until its title line is found or given up on.
+    naming: Option<String>,
     meter: crate::usage::RunMeter,
     cost_limit: Option<f64>,
     /// Whether this reply already warned about, or was stopped at, the cost limit.
@@ -1490,6 +1497,7 @@ impl RunForwarder {
             self.release_held();
         }
         self.note(&event);
+        self.name_chat(&event);
         self.count(&event);
         if terminal {
             // The reply (or what the owner saw of it) is saved before the chat is listed.
@@ -1595,6 +1603,60 @@ impl RunForwarder {
         self.app
             .state::<crate::subagents::Subagents>()
             .bind_parent_chat(&self.run_id, session_id);
+    }
+
+    /// Saves the name a new chat's model opened its first reply with. Called by `handle`, after
+    /// `note` has given the chat its id.
+    fn name_chat(&mut self, event: &ProviderEvent) {
+        let Some(head) = &mut self.naming else {
+            // A chat that couldn't be named before (no connection, no quota, the app closed).
+            if matches!(event, ProviderEvent::Done { .. }) && !self.active().is_empty() {
+                super::naming::name_later(&self.app, self.tool, self.active());
+            }
+            return;
+        };
+        if let ProviderEvent::TextDelta { text } = event {
+            // The title line comes at the start: the rest of a long reply isn't kept.
+            if head.len() < 8000 {
+                head.push_str(text);
+            }
+        } else if matches!(event, ProviderEvent::ToolUse { .. }) {
+            // Text after a tool is a new piece, so a title there still starts its own line.
+            head.push('\n');
+        }
+        let found = names::name_in_reply(head).or_else(|| match event {
+            ProviderEvent::Done { response } => names::name_in_reply(response),
+            _ => None,
+        });
+        let done_looking = event.is_terminal();
+        match (found, self.created_id.as_deref()) {
+            (Some(name), Some(id)) if !id.is_empty() => {
+                let chats = self.app.state::<ChatsState>();
+                let key = super::archives::archive_key(self.tool, id);
+                if let Err(e) = chats.names.set_auto(&[key], &name) {
+                    eprintln!("central-hub: {e}");
+                }
+                let _ = self.app.emit("chats-changed", ());
+                self.naming = None;
+            }
+            (_, id) if done_looking => {
+                // Models skip the title line now and then: ask for a name in a call of its own.
+                // Not after a failure, which that call would meet too, nor over the cost limit:
+                // the chat's next reply asks then.
+                if let Some(id) = id.filter(|id| !id.is_empty()) {
+                    let chats = self.app.state::<ChatsState>();
+                    let key = super::archives::archive_key(self.tool, id);
+                    if let Err(e) = chats.names.set_unnamed(&key) {
+                        eprintln!("central-hub: {e}");
+                    }
+                    if !matches!(event, ProviderEvent::Failed { .. }) && !self.limit_tripped {
+                        super::naming::name_later(&self.app, self.tool, id);
+                    }
+                }
+                self.naming = None;
+            }
+            _ => {}
+        }
     }
 
     /// Records what an event cost and applies the chat's cost limit.
@@ -3352,7 +3414,9 @@ pub fn switch_chat_model(
         .read_raw_messages(tool, &id)
         .unwrap_or((Vec::new(), None));
     let initial_seg = super::handoff::build_initial_segment(&chats, &chat, raw_model.as_deref());
-    let thread = chats.threads.ensure_thread(&chat, initial_seg)?;
+    // The thread keeps the chat's own title; Central's name for it is applied when shown.
+    let own = chats.own_summary(tool, &id).unwrap_or_else(|| chat.clone());
+    let thread = chats.threads.ensure_thread(&own, initial_seg)?;
     let current_raw_len = chats.raw_message_len(tool, &id);
     let window = super::handoff::context_window_tokens(
         validated.tool,

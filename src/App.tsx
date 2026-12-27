@@ -213,6 +213,26 @@ export default function App() {
     };
   }, []);
 
+  // The open chat's title is a copy: follow a rename, or the name its model just gave it (T-186).
+  const openChatRef = useRef(chat);
+  openChatRef.current = chat;
+  useEffect(() => {
+    const off = chatsApi
+      .onChatsChanged(() => {
+        const open = openChatRef.current;
+        if (!open) return;
+        const key = chatKey(open);
+        void chatsApi
+          .chatTitle(open.tool, open.id)
+          .then((title) => {
+            if (title) setChat((cur) => (cur && chatKey(cur) === key && cur.title !== title ? { ...cur, title } : cur));
+          })
+          .catch(() => {});
+      })
+      .catch(() => null);
+    return () => void off.then((f) => f?.());
+  }, []);
+
   // The newest job started from the open chat, for the panel's Team row (T-084).
   const chatJob = chat
     ? jobs.reduce<Job | undefined>(

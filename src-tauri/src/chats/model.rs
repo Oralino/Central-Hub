@@ -81,6 +81,8 @@ pub struct ChatIndex {
     /// Number of archived chats across tools (T-050).
     #[serde(default)]
     pub archived_count: usize,
+    /// `"tool:id"` keys of the chats the owner renamed (T-186).
+    pub renamed: Vec<String>,
 }
 
 /// Archived chats list returned for the sidebar's Archived view (T-050).
@@ -89,6 +91,7 @@ pub struct ChatIndex {
 pub struct ArchivedChats {
     pub chats: Vec<ChatSummary>,
     pub via: std::collections::HashMap<String, String>,
+    pub renamed: Vec<String>,
 }
 
 /// Outcome of archiving or unarchiving a chat (T-050).
