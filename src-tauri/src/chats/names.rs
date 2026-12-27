@@ -2,14 +2,21 @@
 //! model gave itself. Persisted in `<app data>/chat-names.json`, keyed like the archive index.
 //! The other tools' chat files are never written, so their own titles stay as they were.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 
-/// Longest name kept, the same as a Hub chat's own title.
-pub const NAME_CHARS: usize = 60;
+use crate::store::io::JsonFile;
+
+/// Longest name kept, as long as the longest title a tool gives (`codex::scan`). The rename dialog
+/// has the same limit (`NAME_CHARS` in `src/chats/api.ts`).
+pub const NAME_CHARS: usize = 120;
+
+/// How much a model may say before its title line ("Sure, I'll look.").
+const LEAD_CHARS: usize = 200;
 
 const TAG_OPEN: &str = "<chat-title>";
 const TAG_CLOSE: &str = "</chat-title>";
@@ -39,65 +46,64 @@ pub fn clean(name: &str) -> Option<String> {
     (!cut.is_empty()).then(|| cut.to_string())
 }
 
-/// The name in a reply that opens with the title line. A reply that quotes the tag further in
-/// never renames the chat.
+/// Where a reply's title line is, and the name in it. It opens the reply, or follows a short
+/// lead-in on a line of its own; a tag quoted in a sentence or in code is not one.
+/// `findTitle` in `src/chats/nextPrompt.ts` follows the same rule.
+fn find_title(reply: &str) -> Option<(std::ops::Range<usize>, &str)> {
+    let start = reply.find(TAG_OPEN)?;
+    let name_at = start + TAG_OPEN.len();
+    let name_end = name_at + reply[name_at..].find(TAG_CLOSE)?;
+    let end = name_end + TAG_CLOSE.len();
+    let lead = &reply[..start];
+    if !lead.trim().is_empty() {
+        let own_line = lead.trim_end_matches([' ', '\t']).ends_with('\n')
+            && reply[end..]
+                .lines()
+                .next()
+                .is_none_or(|l| l.trim().is_empty());
+        if !own_line || lead.chars().count() > LEAD_CHARS || lead.contains("```") {
+            return None;
+        }
+    }
+    Some((start..end, &reply[name_at..name_end]))
+}
+
+/// The name a model gave its chat in this reply. Called by `RunForwarder::name_chat`.
 pub fn name_in_reply(reply: &str) -> Option<String> {
-    let rest = reply.trim_start().strip_prefix(TAG_OPEN)?;
-    let name = &rest[..rest.find(TAG_CLOSE)?];
+    let (_, name) = find_title(reply)?;
     if name.trim().eq_ignore_ascii_case("name") {
         return None;
     }
     clean(name)
 }
 
-/// A reply without its title line, for text handed to another model.
-pub fn strip_title(text: &str) -> &str {
-    let trimmed = text.trim_start();
-    if !trimmed.starts_with(TAG_OPEN) {
-        return text;
-    }
-    match trimmed.find(TAG_CLOSE) {
-        Some(i) => trimmed[i + TAG_CLOSE.len()..].trim_start(),
-        None => text,
+/// A reply without its title line. Called by `next_prompt::strip_reply`.
+pub fn strip_title(text: &str) -> Cow<'_, str> {
+    let Some((at, _)) = find_title(text) else {
+        return text.into();
+    };
+    let (lead, rest) = (text[..at.start].trim(), text[at.end..].trim_start());
+    match (lead.is_empty(), rest.is_empty()) {
+        (true, _) => rest.into(),
+        (_, true) => lead.into(),
+        _ => format!("{lead}\n\n{rest}").into(),
     }
 }
 
 /// Thread-safe store of chat names. Keys are `archives::archive_key` strings.
 pub struct NameStore {
-    path: PathBuf,
+    file: JsonFile,
     names: Mutex<NamesFile>,
-    /// The file is there but couldn't be read: saves refuse, so it is never overwritten.
-    read_only: bool,
 }
 
 impl NameStore {
-    /// Loads `chat-names.json`; missing starts empty, a corrupt file is moved aside to `.bad`.
+    /// Loads `chat-names.json` with `JsonFile`'s rules for a missing, corrupt or locked file.
     /// Called by `ChatsState::new`.
     pub fn load(data_dir: &Path) -> Self {
-        let path = data_dir.join("chat-names.json");
-        let mut read_only = false;
-        let names = match std::fs::read(&path) {
-            Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|e| {
-                eprintln!("central-hub: chat-names.json is unreadable ({e}); kept as .bad");
-                let ms = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map(|d| d.as_millis())
-                    .unwrap_or(0);
-                read_only =
-                    std::fs::rename(&path, path.with_extension(format!("{ms}.json.bad"))).is_err();
-                NamesFile::default()
-            }),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => NamesFile::default(),
-            Err(e) => {
-                eprintln!("central-hub: chat-names.json can't be read ({e})");
-                read_only = true;
-                NamesFile::default()
-            }
-        };
+        let (file, names) = JsonFile::open(data_dir.join("chat-names.json"));
         Self {
-            path,
+            file,
             names: Mutex::new(names),
-            read_only,
         }
     }
 
@@ -151,20 +157,10 @@ impl NameStore {
 
     /// Applies `change` to a copy and keeps it only once it is on disk.
     fn update(&self, change: impl FnOnce(&mut NamesFile)) -> Result<(), String> {
-        if self.read_only {
-            return Err("Chat names can't be saved: chat-names.json couldn't be read.".into());
-        }
         let mut guard = self.lock();
         let mut next = guard.clone();
         change(&mut next);
-        let fail = |e: std::io::Error| format!("Couldn't save the chat's name: {e}.");
-        let bytes = serde_json::to_vec_pretty(&next).map_err(|e| fail(e.into()))?;
-        if let Some(dir) = self.path.parent() {
-            std::fs::create_dir_all(dir).map_err(fail)?;
-        }
-        let tmp = self.path.with_extension("json.tmp");
-        std::fs::write(&tmp, bytes).map_err(fail)?;
-        std::fs::rename(&tmp, &self.path).map_err(fail)?;
+        self.file.save(&next)?;
         *guard = next;
         Ok(())
     }
@@ -176,20 +172,19 @@ mod tests {
 
     #[test]
     fn owner_name_wins_persists_and_can_be_removed() {
-        let dir = std::env::temp_dir().join(format!("central-names-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
         let keys = vec!["hub:a".to_string(), "claudeCode:b".to_string()];
-        let store = NameStore::load(&dir);
+        let store = NameStore::load(dir);
         store.set_auto("claudeCode:b", "From the model").unwrap();
         store.rename(&keys, Some("Mine")).unwrap();
-        let again = NameStore::load(&dir);
+        let again = NameStore::load(dir);
         assert_eq!(again.get(&keys).as_deref(), Some("Mine"));
         assert!(again.is_renamed(&keys));
         again.rename(&keys, None).unwrap();
         assert_eq!(again.get(&keys).as_deref(), Some("From the model"));
         again.forget(&keys).unwrap();
         assert_eq!(again.get(&keys), None);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -202,7 +197,13 @@ mod tests {
         let quoted = "Use <chat-title>x</chat-title> tags.";
         assert_eq!(name_in_reply(quoted), None);
         assert_eq!(strip_title(quoted), quoted);
+        let led = "Sure.\n<chat-title>Pasta tips</chat-title>\n\nBoil it.";
+        assert_eq!(name_in_reply(led).as_deref(), Some("Pasta tips"));
+        assert_eq!(strip_title(led), "Sure.\n\nBoil it.");
+        let code = "Like this:\n```\n<chat-title>x</chat-title>\n```";
+        assert_eq!(name_in_reply(code), None);
+        assert_eq!(strip_title(code), code);
         assert_eq!(clean("   "), None);
-        assert_eq!(clean(&"é".repeat(80)).unwrap().chars().count(), NAME_CHARS);
+        assert_eq!(clean(&"é".repeat(150)).unwrap().chars().count(), NAME_CHARS);
     }
 }

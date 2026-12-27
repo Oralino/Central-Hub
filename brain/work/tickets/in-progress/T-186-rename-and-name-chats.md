@@ -26,20 +26,39 @@ The sidebar had no way to rename a chat, and a new chat was often titled with th
 
 ## Verification
 Dev app, dark theme, test chats in a `-scratch` folder (all archived afterwards):
-- A new chat named itself on Claude Code (Haiku), Codex and Antigravity; the tag didn't show, also
+- A new chat named itself on Claude Code, Codex and Antigravity; the tag didn't show, also
   after a reload, and a second turn didn't name it again.
 - Rename from the row menu and from Archived; empty name, 200 characters, bad id, "Use original name";
   the chat header followed the new name.
-- Not run: a plain (local or API) chat, as Ollama and FreeLLMAPI were off; a model switch after a
-  rename in the app; narrow window.
+- Not run: a plain (local or API) chat, as Ollama and FreeLLMAPI were off; narrow window.
 
 Checks: typecheck, lint, Prettier, `cargo fmt`, clippy, `cargo test` (1131 passed on the last run; the timing test
 `a_closed_client_closes_the_upstream_request` failed once and passed alone).
 
-Review (Codex reviewer, GPT-6-Luna): one bug, a quoted title tag could rename a chat; fixed (the tag
+Review: one bug, a quoted title tag could rename a chat; fixed (the tag
 must open the reply), naming re-tested on Claude Code, and the follow-up found nothing. Only chats
 started from now on name themselves; old chats are left as they are.
 
 After merging `main` (0.1.13, the reworked run loop): 1147 Rust tests and every other check passed,
 a new chat named itself and was renamed in the dev app, and the reviewer found no regression.
 Light theme checked in the browser mock: ![menu](../shots/T-186/menu.png) ![dialog](../shots/T-186/dialog.png)
+
+### Audit before the merge
+A second look at the branch found four bugs the first tests missed, as they used one-line questions
+and no model switch. All are fixed:
+- The title line showed in the steps when the model used a tool after it (`replyGroups.ts`).
+- After a model switch "Use original name" gave the rename back: the thread was made with the shown
+  title. `ChatsState.last` now keeps own titles, `summary` puts Central's names over them.
+- Usage kept a switched chat's old name (`thread_title`).
+- Search matched and showed the hidden line.
+
+Also: a title after a short lead-in counts, the header follows a rename made in Archived, names go up
+to 120 characters like the tools' titles, `names.rs` uses the shared `JsonFile`, and the open chat's
+title comes from `chat_title` instead of a full scan.
+
+Dev app: a chat that wrote its title before a tool step showed no tag in the open steps; a renamed
+chat was switched to another model, renamed again (Usage followed) and reset to its first title;
+search for the tag found nothing; an archived chat's rename reached the open header. All test chats
+archived. Checks: 1149 Rust tests, 206 UI tests, clippy, fmt, lint, typecheck, build, Prettier.
+Second review: one mismatch in counting emoji between the UI and the core, fixed.
+PR: https://github.com/Oralino/Central-Hub/pull/166

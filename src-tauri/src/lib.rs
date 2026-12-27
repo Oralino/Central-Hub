@@ -404,6 +404,7 @@ pub fn run() {
             chats::archive_chat,
             chats::unarchive_chat,
             chats::rename_chat,
+            chats::chat_title,
             chats::preview_delete_chat,
             chats::delete_chat,
             chats::runs::send_chat_message,

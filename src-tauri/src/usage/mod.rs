@@ -396,10 +396,11 @@ fn collect_chat_names(app: &tauri::AppHandle) -> names::ChatNames {
         // keeps its live chat title so later renames still show.
         for thread in chats.threads.all() {
             if thread.segments.len() >= 2 {
+                let title = chats.thread_title(&thread);
                 for seg in thread.segments {
                     if !seg.chat_id.is_empty() {
                         out.conversations
-                            .insert(seg.chat_id, (thread.id.clone(), thread.title.clone()));
+                            .insert(seg.chat_id, (thread.id.clone(), title.clone()));
                     }
                 }
             }

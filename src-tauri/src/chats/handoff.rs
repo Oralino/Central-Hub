@@ -169,12 +169,8 @@ pub fn find_recent_handoff_file(
         .iter()
         .filter(|m| matches!(m.role, Role::User | Role::Assistant))
         .filter_map(|m| {
-            let txt = if m.role == Role::User {
-                strip_seeded_prompt(&m.text)
-            } else {
-                super::next_prompt::strip_reply(&m.text)
-            }
-            .trim();
+            let txt = spoken_text(m);
+            let txt = txt.trim();
             (!txt.is_empty()).then(|| txt.to_string())
         })
         .collect::<Vec<_>>()
@@ -446,6 +442,16 @@ pub fn wrap_seeded_prompt(seed: &str, user_prompt: &str) -> String {
     format!("{HANDOFF_START}\n{safe_seed}\n{HANDOFF_END}\n\n{user_prompt}")
 }
 
+/// A message as its writer meant it: the owner's without a handoff wrapper, a reply without the
+/// hidden lines written for Central.
+fn spoken_text(m: &Message) -> std::borrow::Cow<'_, str> {
+    if m.role == Role::User {
+        strip_seeded_prompt(&m.text).into()
+    } else {
+        super::next_prompt::strip_reply(&m.text)
+    }
+}
+
 /// Strips a leading `<!-- hub-handoff -->...<!-- /hub-handoff -->` wrapper if present,
 /// returning only the user's typed message.
 pub fn strip_seeded_prompt(text: &str) -> &str {
@@ -490,19 +496,16 @@ pub fn render_handoff(
     }
 
     let first = strip_seeded_prompt(first_request).trim();
-    let clean_recent: Vec<(Role, &str)> = recent
+    let spoken: Vec<(Role, String)> = recent
         .iter()
         .filter(|m| matches!(m.role, Role::User | Role::Assistant))
         .filter_map(|m| {
-            let txt = if m.role == Role::User {
-                strip_seeded_prompt(&m.text)
-            } else {
-                super::next_prompt::strip_reply(&m.text)
-            }
-            .trim();
-            (!txt.is_empty()).then_some((m.role, txt))
+            let txt = spoken_text(m);
+            let txt = txt.trim();
+            (!txt.is_empty()).then(|| (m.role, txt.to_string()))
         })
         .collect();
+    let clean_recent: Vec<(Role, &str)> = spoken.iter().map(|(r, t)| (*r, t.as_str())).collect();
 
     let format_turn = |(role, txt): (Role, &str)| {
         let prefix = match role {
@@ -651,12 +654,8 @@ fn format_turns_newest_first(messages: &[Message], budget_chars: usize) -> Strin
         if !matches!(m.role, Role::User | Role::Assistant) {
             continue;
         }
-        let txt = if m.role == Role::User {
-            strip_seeded_prompt(&m.text)
-        } else {
-            super::next_prompt::strip_reply(&m.text)
-        }
-        .trim();
+        let txt = spoken_text(m);
+        let txt = txt.trim();
         if txt.is_empty() {
             continue;
         }
@@ -1133,12 +1132,12 @@ fn collect_writer_context(
     tool: Tool,
     id: &str,
 ) -> Result<WriterContext, String> {
-    let summary = match chats.summary(tool, id) {
+    let summary = match chats.own_summary(tool, id) {
         Some(s) => s,
         None => {
             chats.list();
             chats
-                .summary(tool, id)
+                .own_summary(tool, id)
                 .ok_or("This chat is no longer in the list. Refresh and try again.")?
         }
     };
@@ -1280,12 +1279,8 @@ fn format_turns_oldest_first(messages: &[Message], budget_chars: usize) -> (Stri
             Role::Assistant => "Assistant: ",
             _ => continue,
         };
-        let txt = if m.role == Role::User {
-            strip_seeded_prompt(&m.text)
-        } else {
-            super::next_prompt::strip_reply(&m.text)
-        }
-        .trim();
+        let txt = spoken_text(m);
+        let txt = txt.trim();
         if txt.is_empty() {
             continue;
         }

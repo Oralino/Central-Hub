@@ -6,20 +6,41 @@ const TAG = /<next-prompt>([\s\S]*?)<\/next-prompt>/g;
 /** While a reply streams: a tag not closed yet, or its opening still arriving (`<next-pr`). */
 const OPEN_TAG = "<next-prompt>";
 const OPEN_TAIL = /<next-prompt>(?![\s\S]*<\/next-prompt>)[\s\S]*$/;
-/** The name a new chat's model gives itself in its first line (T-186, `chats/names.rs`). */
-const TITLE_LINE = /^\s*<chat-title>[\s\S]*?<\/chat-title>\s*/;
-const TITLE_TAG = "<chat-title>";
-
-/** The reply without its opening title line; a live one also hides a title still arriving. */
-function stripTitle(text: string, live: boolean): string {
-  const out = text.replace(TITLE_LINE, "");
-  if (!live || out !== text) return out;
-  const start = text.trimStart();
-  return start.startsWith(TITLE_TAG) || (start !== "" && TITLE_TAG.startsWith(start)) ? "" : text;
-}
 const MAX_CHARS = 160;
 const NOTE_OPEN = "<hub-note>";
 const NOTE_CLOSE = "</hub-note>";
+
+/** The line a new chat's model names it with (T-186). `chats/names.rs` reads it and has the same rule. */
+const TITLE_OPEN = "<chat-title>";
+const TITLE_CLOSE = "</chat-title>";
+/** How much a model may say before that line. */
+const LEAD_CHARS = 200;
+
+/** Where the title line is: it opens the reply, or follows a short lead-in on a line of its own. A tag
+ * quoted in a sentence or in code is not one. While `live`, also one that is still arriving. */
+function findTitle(text: string, live: boolean): [start: number, end: number] | null {
+  let start = text.indexOf(TITLE_OPEN);
+  if (start < 0 && live) {
+    const lt = text.lastIndexOf("<");
+    if (lt >= 0 && TITLE_OPEN.startsWith(text.slice(lt))) start = lt;
+  }
+  if (start < 0) return null;
+  const close = text.indexOf(TITLE_CLOSE, start);
+  if (close < 0 && !live) return null;
+  const end = close < 0 ? text.length : close + TITLE_CLOSE.length;
+  const lead = text.slice(0, start);
+  if (lead.trim() !== "") {
+    const ownLine = /\n[ \t]*$/.test(lead) && /^[ \t\r]*(\n|$)/.test(text.slice(end));
+    if (!ownLine || [...lead].length > LEAD_CHARS || lead.includes("```")) return null;
+  }
+  return [start, end];
+}
+
+function stripTitle(text: string, live: boolean): string {
+  const at = findTitle(text, live);
+  if (!at) return text;
+  return [text.slice(0, at[0]).trim(), text.slice(at[1]).trimStart()].filter(Boolean).join("\n\n");
+}
 
 /** Strips a partial `<next-prompt>` opening tag at the end of a streaming reply (e.g. `<next-pr`).
  * Called by `stripNextPrompt` only while `live` is true. */
@@ -30,8 +51,8 @@ function stripPartialOpen(text: string): string {
   return tail.length < OPEN_TAG.length && OPEN_TAG.startsWith(tail) ? text.slice(0, lt) : text;
 }
 
-/** The reply as shown, without its title line and `<next-prompt>` lines. A finished reply loses only complete tags,
- * so a reply that merely mentions the tag keeps its text; a live one also hides a tag still arriving. */
+/** The reply as shown, without its title line and `<next-prompt>` lines. A finished reply loses only
+ * complete tags, so a reply that merely mentions the tag keeps its text; a live one also hides a tag still arriving. */
 export function stripNextPrompt(reply: string, live = false): string {
   if (!reply.includes("<")) return reply;
   const text = stripTitle(reply, live);

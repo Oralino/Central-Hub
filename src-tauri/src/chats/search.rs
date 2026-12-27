@@ -162,7 +162,11 @@ pub(crate) fn scan(
                 .iter()
                 .rev()
                 .filter(|(role, _)| matches!(role, Role::User | Role::Assistant))
-                .find_map(|(_, text)| snippet(text, words));
+                .find_map(|(role, text)| match role {
+                    // Without the hidden lines the model writes for Central (T-101, T-186).
+                    Role::Assistant => snippet(&super::next_prompt::strip_reply(text), words),
+                    _ => snippet(text, words),
+                });
         }
         if title_match || found.is_some() {
             hits.push(ChatHit {

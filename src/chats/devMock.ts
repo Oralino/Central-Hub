@@ -194,6 +194,11 @@ export const listArchivedChats = (): Promise<ArchivedChats> => {
   return pause({ chats: chats.map(named), via: index.via, renamed: [...mockNames.keys()] });
 };
 
+export const chatTitle = (tool: ChatTool, id: string): Promise<string | null> => {
+  const found = allMockChats().find((c) => c.tool === tool && c.id === id);
+  return pause(found ? named(found).title : null);
+};
+
 export const renameChat = (tool: ChatTool, id: string, name: string | null): Promise<void> => {
   const key = chatKey({ tool, id });
   if (name === null) mockNames.delete(key);

@@ -1613,6 +1613,9 @@ impl RunForwarder {
         };
         if let ProviderEvent::TextDelta { text } = event {
             head.push_str(text);
+        } else if matches!(event, ProviderEvent::ToolUse { .. }) {
+            // Text after a tool is a new piece, so a title there still starts its own line.
+            head.push('\n');
         }
         let found = names::name_in_reply(head).or_else(|| match event {
             ProviderEvent::Done { response } => names::name_in_reply(response),
@@ -1626,7 +1629,6 @@ impl RunForwarder {
                 if let Err(e) = chats.names.set_auto(&key, &name) {
                     eprintln!("central-hub: {e}");
                 }
-                chats.list();
                 let _ = self.app.emit("chats-changed", ());
                 self.naming = None;
             }
@@ -3390,7 +3392,9 @@ pub fn switch_chat_model(
         .read_raw_messages(tool, &id)
         .unwrap_or((Vec::new(), None));
     let initial_seg = super::handoff::build_initial_segment(&chats, &chat, raw_model.as_deref());
-    let thread = chats.threads.ensure_thread(&chat, initial_seg)?;
+    // The thread keeps the chat's own title; Central's name for it is applied when shown.
+    let own = chats.own_summary(tool, &id).unwrap_or_else(|| chat.clone());
+    let thread = chats.threads.ensure_thread(&own, initial_seg)?;
     let current_raw_len = chats.raw_message_len(tool, &id);
     let window = super::handoff::context_window_tokens(
         validated.tool,

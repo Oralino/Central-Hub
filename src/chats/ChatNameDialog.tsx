@@ -2,7 +2,7 @@
 // by Central only; "Use original name" drops it again.
 import { useEffect, useState } from "react";
 import { Button, Dialog, Field } from "../ui";
-import type { ChatSummary } from "./api";
+import { NAME_CHARS, type ChatSummary } from "./api";
 
 export function ChatNameDialog({
   chat,
@@ -47,6 +47,8 @@ export function ChatNameDialog({
   const submit = () => {
     const clean = name.trim();
     if (!clean) return setError("Enter a name for the chat.");
+    // Unchanged: keep following the chat's own title.
+    if (clean === title) return onClose();
     void save(clean);
   };
   return (
@@ -76,7 +78,7 @@ export function ChatNameDialog({
       <Field
         label="Chat name"
         value={name}
-        maxLength={60}
+        maxLength={NAME_CHARS}
         autoFocus
         onChange={(e) => {
           setName(e.target.value);

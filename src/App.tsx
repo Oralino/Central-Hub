@@ -214,17 +214,18 @@ export default function App() {
   }, []);
 
   // The open chat's title is a copy: follow a rename, or the name its model just gave it (T-186).
+  const openChatRef = useRef(chat);
+  openChatRef.current = chat;
   useEffect(() => {
     const off = chatsApi
       .onChatsChanged(() => {
+        const open = openChatRef.current;
+        if (!open) return;
+        const key = chatKey(open);
         void chatsApi
-          .listChats()
-          .then((index) => {
-            const all = [...index.loose, ...index.folders.flatMap((f) => f.tools.flatMap((t) => t.chats))];
-            setChat((cur) => {
-              const found = cur && all.find((c) => c.tool === cur.tool && c.id === cur.id);
-              return cur && found && found.title !== cur.title ? { ...cur, title: found.title } : cur;
-            });
+          .chatTitle(open.tool, open.id)
+          .then((title) => {
+            if (title) setChat((cur) => (cur && chatKey(cur) === key && cur.title !== title ? { ...cur, title } : cur));
           })
           .catch(() => {});
       })

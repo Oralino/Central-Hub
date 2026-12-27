@@ -199,9 +199,13 @@ export const searchChats = (query: string) =>
     }),
   );
 export const archiveChat = (tool: ChatTool, id: string) => invoke<ArchiveResult>("archive_chat", { tool, id });
+/** Longest name `rename_chat` keeps, as in `chats/names.rs`. */
+export const NAME_CHARS = 120;
 /** The owner's own name for a chat, kept by Central only; null goes back to the chat's title (T-186). */
 export const renameChat = (tool: ChatTool, id: string, name: string | null) =>
   invoke<void>("rename_chat", { tool, id, name });
+/** A chat's title as shown now, without a new scan; null when the chat is gone (T-186). */
+export const chatTitle = (tool: ChatTool, id: string) => invoke<string | null>("chat_title", { tool, id });
 export const unarchiveChat = (tool: ChatTool, id: string) => invoke<ArchiveResult>("unarchive_chat", { tool, id });
 export const previewDeleteChat = (tool: ChatTool, id: string) =>
   invoke<DeletePreview>("preview_delete_chat", { tool, id });

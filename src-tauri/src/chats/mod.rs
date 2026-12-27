@@ -176,10 +176,10 @@ impl ChatsState {
 
         // Fold switched threads BEFORE `build_index` so only each thread's active segment appears.
         let mut chats = self.threads.fold_summaries(chats);
-        let renamed = self.apply_names(&mut chats);
         // Subagent and job worker sessions stay in `last` (deleting one still works), left out of every
-        // list and count below.
+        // list and count below. It keeps the chats' own titles; `summary` puts Central's names over them.
         *self.last.lock().unwrap_or_else(|e| e.into_inner()) = chats.clone();
+        let renamed = self.apply_names(&mut chats);
         without_subagents(&mut chats, &crate::subagents::session_labels());
         without_job_folders(&mut chats, &self.worktrees_root);
         let tools = vec![
@@ -224,7 +224,7 @@ impl ChatsState {
     }
 
     /// Puts Central's own names over the tools' titles and returns the keys of the rows the
-    /// owner named. Called by `list` and `collect_archived` (T-186).
+    /// owner named. Called by `list`, `list_archived` and `summary` (T-186).
     fn apply_names(&self, chats: &mut [ChatSummary]) -> Vec<String> {
         let mut renamed = Vec::new();
         for c in chats {
@@ -237,6 +237,26 @@ impl ChatsState {
             }
         }
         renamed
+    }
+
+    /// A chat's title as shown, without a new scan. For an open chat's header (`chat_title`).
+    pub fn title(&self, tool: Tool, id: &str) -> Option<String> {
+        self.names
+            .get(&self.name_keys(tool, id))
+            .or_else(|| self.own_summary(tool, id).map(|c| c.title))
+    }
+
+    /// The title of a switched chat as shown: Central's name for any of its segments, else the one
+    /// it had when it first switched. Called by `stitched_transcript` and the Usage page.
+    pub fn thread_title(&self, thread: &threads::Thread) -> String {
+        let keys: Vec<String> = thread
+            .segments
+            .iter()
+            .map(|s| archives::archive_key(s.tool, &s.chat_id))
+            .collect();
+        self.names
+            .get(&keys)
+            .unwrap_or_else(|| thread.title.clone())
     }
 
     /// The owner's rename; `None` goes back to the chat's own title (T-186).
@@ -255,6 +275,13 @@ impl ChatsState {
     /// Lists archived chats across tools (folded by thread, newest first) for the sidebar's
     /// Archived view (T-050).
     pub fn list_archived(&self) -> ArchivedChats {
+        let mut archived = self.scan_archived();
+        archived.renamed = self.apply_names(&mut archived.chats);
+        archived
+    }
+
+    /// `list_archived` with the chats' own titles.
+    fn scan_archived(&self) -> ArchivedChats {
         let mut warnings = Vec::new();
         let hub_archived = self.archives.all();
         let app_db = self.roots.agy_app_db();
@@ -357,7 +384,6 @@ impl ChatsState {
         }
         let mut chats = self.threads.fold_summaries(chats);
         chats.retain(is_visible_chat);
-        let renamed = self.apply_names(&mut chats);
         without_subagents(&mut chats, &crate::subagents::session_labels());
         without_job_folders(&mut chats, &self.worktrees_root);
         chats.sort_by(|a, b| {
@@ -377,13 +403,21 @@ impl ChatsState {
         ArchivedChats {
             chats,
             via,
-            renamed,
+            renamed: Vec::new(),
         }
     }
 
     /// A chat from the last scan (or archived list when acted on from Archived);
     /// how T-010 finds a chat's folder without trusting the UI.
     pub fn summary(&self, tool: Tool, id: &str) -> Option<ChatSummary> {
+        let mut found = self.own_summary(tool, id)?;
+        self.apply_names(std::slice::from_mut(&mut found));
+        Some(found)
+    }
+
+    /// `summary` with the chat's own title, not Central's name for it. A thread is made from this
+    /// one, so "Use original name" still finds the original after a model switch (T-186).
+    pub fn own_summary(&self, tool: Tool, id: &str) -> Option<ChatSummary> {
         if let Some(found) = self
             .last
             .lock()
@@ -394,7 +428,7 @@ impl ChatsState {
         {
             return Some(found);
         }
-        self.list_archived()
+        self.scan_archived()
             .chats
             .into_iter()
             .find(|c| c.tool == tool && c.id == id)
@@ -931,10 +965,7 @@ impl ChatsState {
         Ok(Transcript {
             tool: active.tool,
             id: active.chat_id.clone(),
-            title: self
-                .names
-                .get(&self.name_keys(active.tool, &active.chat_id))
-                .unwrap_or_else(|| thread.title.clone()),
+            title: self.thread_title(thread),
             folder: summary
                 .and_then(|s| s.folder.clone())
                 .or_else(|| thread.folder.clone()),
@@ -1440,6 +1471,12 @@ pub async fn list_archived_chats(app: tauri::AppHandle) -> Result<ArchivedChats,
             .map_err(|e| format!("Loading archived chats stopped unexpectedly: {e}."))
     })
     .await
+}
+
+/// The open chat's title now, for its header after `chats-changed`.
+#[tauri::command]
+pub fn chat_title(chats: tauri::State<'_, ChatsState>, tool: Tool, id: String) -> Option<String> {
+    chats.title(tool, &id)
 }
 
 #[tauri::command]
