@@ -3,9 +3,11 @@
 //! `server` answers the phones, `policy` says what they may do, `pairing` keeps them, `passkey`
 //! checks fingerprints, `tailscale` does the sharing. Off until the owner turns it on.
 
+pub mod grants;
 pub mod pairing;
 pub mod passkey;
 pub mod policy;
+pub mod push;
 pub mod server;
 pub mod tailscale;
 
@@ -16,12 +18,15 @@ use std::time::Duration;
 
 use serde::Serialize;
 use serde_json::Value;
+use tauri::http::{HeaderMap, HeaderName};
 use tauri::ipc::{CallbackFn, InvokeBody, InvokeResponse, InvokeResponseBody};
 use tauri::webview::InvokeRequest;
 use tauri::{AppHandle, Emitter, EventId, Listener, Manager, State};
 
+use crate::orchestrator::{JOB_EVENT_NAME, OrchestratorState};
+use crate::providers::credentials::WindowsCredentialStore;
 use pairing::Phones;
-use server::{Core, Shared};
+use server::{Args, Core, Reply, Shared};
 
 /// Fixed, so the address Tailscale forwards to stays the same after a restart.
 const PORT: u16 = 4190;
@@ -54,6 +59,7 @@ pub struct PhoneState {
     phones: Arc<Mutex<Phones>>,
     access: Mutex<Access>,
     switch: Mutex<()>,
+    push: push::Sender,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -62,12 +68,41 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 
 impl PhoneState {
     pub fn new(data_dir: &Path) -> Self {
+        let phones = Arc::new(Mutex::new(Phones::load(data_dir)));
         Self {
-            phones: Arc::new(Mutex::new(Phones::load(data_dir))),
+            push: push::Sender::new(Arc::clone(&phones), Arc::new(WindowsCredentialStore)),
+            phones,
             access: Mutex::default(),
             switch: Mutex::default(),
         }
     }
+}
+
+impl PhoneState {
+    /// Sends notifications to the phones, beside the Windows ones.
+    pub fn push(&self) -> push::Sender {
+        self.push.clone()
+    }
+}
+
+/// Counts a job's finished tasks on the phones that want that (the `job-event` of a done task).
+fn note_progress(app: &AppHandle, payload: &str) {
+    if !payload.contains(r#""kind":"task_updated""#) || !payload.contains(r#""status":"done""#) {
+        return;
+    }
+    let Some(id) = serde_json::from_str::<Value>(payload)
+        .ok()
+        .and_then(|e| e["jobId"].as_str().map(str::to_string))
+    else {
+        return;
+    };
+    // On another thread: the event is sent while the job is locked.
+    let app = app.clone();
+    std::thread::spawn(move || {
+        if let Ok(job) = app.state::<OrchestratorState>().get_job(&id) {
+            app.state::<PhoneState>().push().job_progress(&job);
+        }
+    });
 }
 
 /// The running app behind the server: commands go through the main webview's own handler, so a
@@ -75,7 +110,7 @@ impl PhoneState {
 struct App(AppHandle);
 
 impl Core for App {
-    fn invoke(&self, cmd: &str, args: Value) -> Result<String, Value> {
+    fn invoke(&self, cmd: &str, args: Args) -> Result<Reply, Value> {
         let fail = |text: &str| Value::String(text.into());
         let webview = self
             .0
@@ -83,13 +118,21 @@ impl Core for App {
             .ok_or_else(|| fail("Central's window isn't open."))?;
         let url = webview.url().map_err(|e| fail(&e.to_string()))?;
         let (tx, rx) = mpsc::channel();
+        let (body, headers) = match args {
+            Args::Json(json) => (InvokeBody::Json(json), Vec::new()),
+            Args::Raw(bytes, headers) => (InvokeBody::Raw(bytes), headers),
+        };
+        let headers = headers
+            .iter()
+            .filter_map(|(k, v)| Some((k.parse::<HeaderName>().ok()?, v.parse().ok()?)))
+            .collect::<HeaderMap>();
         let request = InvokeRequest {
             cmd: cmd.into(),
             callback: CallbackFn(0),
             error: CallbackFn(1),
             url,
-            body: InvokeBody::Json(args),
-            headers: Default::default(),
+            body,
+            headers,
             invoke_key: self.0.invoke_key().to_string(),
         };
         webview.on_message(
@@ -99,10 +142,8 @@ impl Core for App {
             }),
         );
         match rx.recv_timeout(COMMAND_LIMIT) {
-            Ok(InvokeResponse::Ok(InvokeResponseBody::Json(text))) => Ok(text),
-            Ok(InvokeResponse::Ok(InvokeResponseBody::Raw(_))) => {
-                Err(fail("Phones can't receive this kind of answer yet."))
-            }
+            Ok(InvokeResponse::Ok(InvokeResponseBody::Json(text))) => Ok(Reply::Json(text)),
+            Ok(InvokeResponse::Ok(InvokeResponseBody::Raw(bytes))) => Ok(Reply::Raw(bytes)),
             Ok(InvokeResponse::Err(e)) => Err(e.0),
             Err(_) => Err(fail("Central took too long to answer.")),
         }
@@ -176,6 +217,7 @@ fn start(app: &AppHandle, state: &PhoneState) -> Result<Running, Problem> {
         Arc::clone(&state.phones),
         vec![host.clone(), format!("localhost:{PORT}")],
         Arc::new(App(app.clone())),
+        state.push(),
     )
     .map_err(plain)?;
     let shared = Arc::new(shared);
@@ -183,7 +225,13 @@ fn start(app: &AppHandle, state: &PhoneState) -> Result<Running, Problem> {
         .iter()
         .map(|name| {
             let shared = Arc::clone(&shared);
-            app.listen_any(*name, move |event| shared.publish(name, event.payload()))
+            let handle = app.clone();
+            app.listen_any(*name, move |event| {
+                shared.publish(name, event.payload());
+                if *name == JOB_EVENT_NAME {
+                    note_progress(&handle, event.payload());
+                }
+            })
         })
         .collect();
     let serving = Arc::clone(&shared);
@@ -330,7 +378,7 @@ pub fn phone_remove(
 ) -> Result<(), String> {
     lock(&state.phones).remove(&id)?;
     if let Some(r) = &lock(&state.access).running {
-        r.shared.wake();
+        r.shared.forget(&id);
     }
     let _ = app.emit(CHANGED, ());
     Ok(())

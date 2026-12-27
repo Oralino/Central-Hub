@@ -51,9 +51,10 @@ import { GithubAccountsCard } from "./GithubAccountsCard";
 import { RoutingRules } from "./RoutingRules";
 import { ToolsSection } from "./ToolsSection";
 import { RulesSettingsPage } from "./RulesSettings";
+import { PhonesSettings } from "../phones/PhonesSettings";
 
 export type SettingsSection =
-  "general" | "appearance" | "rules" | "workers" | "limits" | "switching" | "providers" | "tools";
+  "general" | "appearance" | "rules" | "workers" | "limits" | "switching" | "providers" | "tools" | "phones";
 
 const SECTIONS: { id: SettingsSection; label: string; icon: IconName }[] = [
   { id: "general", label: "General", icon: "settings" },
@@ -64,6 +65,7 @@ const SECTIONS: { id: SettingsSection; label: string; icon: IconName }[] = [
   { id: "switching", label: "Model switching", icon: "branch" },
   { id: "providers", label: "Providers", icon: "plug" },
   { id: "tools", label: "Tools", icon: "download" },
+  { id: "phones", label: "Phones", icon: "phone" },
 ];
 
 /** The pages under Appearance (T-089). */
@@ -87,6 +89,8 @@ export interface SettingsViewProps {
   initialSection?: SettingsSection;
   /** A control to scroll to and focus once the section shows, e.g. the chat's "Change timeout" (T-065). */
   initialFocus?: SettingsFocus;
+  /** Sections left out: the phone can't manage phones (T-189). */
+  hidden?: SettingsSection[];
   /** Live auto-updater controller for the Updates card in General (T-054). */
   updater?: UpdaterController;
 }
@@ -354,10 +358,17 @@ export default function SettingsView({
   initialSection = "general",
   initialFocus,
   updater,
+  hidden,
 }: SettingsViewProps) {
   const [section, setSection] = useState<SettingsSection>(initialSection);
   const [appearancePage, setAppearancePage] = useState<AppearancePage>("themes");
   const panelRef = useRef<HTMLDivElement>(null);
+  // On the phone the sections are one row: bring the chosen one into view (T-189).
+  useEffect(() => {
+    panelRef.current
+      ?.querySelector('nav [aria-current="page"]')
+      ?.scrollIntoView({ block: "nearest", inline: "center" });
+  }, [section]);
   const titleId = useId();
   useFocusTrap(true, panelRef, onClose);
   // After the focus trap has moved focus into the panel: show and focus the requested control.
@@ -812,7 +823,7 @@ export default function SettingsView({
           <h2 id={titleId} className="px-2 pb-3 text-[16px] font-medium text-text max-sm:pb-0">
             Settings
           </h2>
-          {SECTIONS.map((sec) => (
+          {(hidden ? SECTIONS.filter((sec) => !hidden.includes(sec.id)) : SECTIONS).map((sec) => (
             <Fragment key={sec.id}>
               <NavItem
                 icon={sec.icon}
@@ -1628,7 +1639,7 @@ export default function SettingsView({
 
                         return (
                           <div key={canon} className="space-y-2.5 p-3.5">
-                            <div className="flex items-start justify-between gap-4">
+                            <div className="flex items-start justify-between gap-4 max-sm:flex-wrap">
                               <div className="space-y-1">
                                 <div className="flex items-center gap-2">
                                   <ProviderChip provider={isAnthropic ? "anthropicApi" : "openAi"}>
@@ -1940,6 +1951,8 @@ export default function SettingsView({
                   }
                 />
               )}
+
+              {section === "phones" && <PhonesSettings />}
             </div>
           </div>
         </div>

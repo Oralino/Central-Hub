@@ -97,3 +97,13 @@ body {
 [role="group"]::-webkit-scrollbar {
   display: none;
 }
+
+/* Settings: its sections are a row to swipe (SettingsView's max-sm layout). */
+nav[aria-label="Settings sections"] {
+  scrollbar-width: none;
+}
+
+nav[aria-label="Settings sections"] button {
+  width: auto;
+  padding-inline: 12px;
+}

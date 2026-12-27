@@ -8,6 +8,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 
 use super::passkey::{Passkey, encode, random, sha256};
+use super::push::Subscription;
 use crate::orchestrator::hub_mcp::constant_time_eq;
 use crate::store::io::{load_json_or_recover, write_atomic_verified};
 
@@ -29,6 +30,9 @@ pub struct Phone {
     pub last_used_ms: u64,
     #[serde(default)]
     pub passkey: Option<Passkey>,
+    /// Set while the phone wants notifications.
+    #[serde(default)]
+    pub push: Option<Subscription>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -208,6 +212,7 @@ impl Phones {
             added_ms: now_ms(),
             last_used_ms: now_ms(),
             passkey: None,
+            push: None,
         });
         self.save(next)?;
         self.code = None;
@@ -229,6 +234,17 @@ impl Phones {
             let _ = self.save(next);
         }
         Some(self.saved.phones[at].clone())
+    }
+
+    pub fn set_push(&mut self, id: &str, push: Option<Subscription>) -> Result<(), String> {
+        let mut next = self.saved.clone();
+        let phone = next
+            .phones
+            .iter_mut()
+            .find(|p| p.id == id)
+            .ok_or("This phone was removed.")?;
+        phone.push = push;
+        self.save(next)
     }
 
     pub fn set_passkey(&mut self, id: &str, passkey: Passkey) -> Result<(), String> {

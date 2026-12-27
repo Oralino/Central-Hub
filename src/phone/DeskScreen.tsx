@@ -1,9 +1,9 @@
 // The desktop's own screens inside the phone shell (T-189): chats, jobs, usage, roster, extensions
 // and settings. They talk to the PC through the same `api.ts` files, so what is added there is on the
 // phone too; phone.css adapts their size and layout. Loaded by PhoneApp when first opened.
-import { useCallback, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useMemo, useRef, useState } from "react";
 import { rosterToOption } from "../app/rosterOption";
-import type { ChatIndex, ChatSummary } from "../chats/api";
+import { chatKey, type ChatIndex, type ChatSummary } from "../chats/api";
 import ChatView from "../components/ChatView";
 import ExtensionsView from "../extensions/ExtensionsView";
 import type { Job } from "../jobs/api";
@@ -19,6 +19,9 @@ import { useUpdater } from "../updater/useUpdater";
 import UsageView from "../usage/UsageView";
 import { allChats } from "./ChatsScreen";
 import { chatHref, jobHref, type Route } from "./routes";
+
+// Its own chunk, so the chat stays light.
+const ToolsScreen = lazy(() => import("./ToolsScreen"));
 
 const go = (hash: string) => {
   window.location.hash = hash;
@@ -40,6 +43,8 @@ export default function DeskScreen(props: Props) {
     case "chat":
     case "new-chat":
       return <Chat {...props} />;
+    case "tools":
+      return <Tools {...props} />;
     case "jobs":
     case "job":
       return <Jobs {...props} />;
@@ -93,7 +98,7 @@ function Chat({ route, index, jobs, needsItems, waitingIds, teams }: Props) {
         chat={chat}
         defaultFolder={null}
         onOpenChat={open}
-        blank
+        blank="new"
         jobs={jobs}
         rosters={rosters}
         projectFolders={folders}
@@ -109,6 +114,29 @@ function Chat({ route, index, jobs, needsItems, waitingIds, teams }: Props) {
         }}
       />
     </>
+  );
+}
+
+/** A chat's tools screen, once the chat is found in the list. */
+function Tools({ route, index, jobs, teams, settings }: Props) {
+  const chat =
+    route.screen === "tools" ? allChats(index).find((c) => c.tool === route.tool && c.id === route.id) : null;
+  if (!chat)
+    return (
+      <div className="flex flex-1 items-center justify-center text-sm text-text-muted">
+        {index ? "This chat isn't on your PC any more." : <Spinner />}
+      </div>
+    );
+  return (
+    <Suspense fallback={<Spinner />}>
+      <ToolsScreen
+        key={chatKey(chat)}
+        chat={chat}
+        jobs={jobs}
+        teams={teams}
+        teamInChats={settings?.subagents.enabled ?? true}
+      />
+    </Suspense>
   );
 }
 
@@ -136,6 +164,7 @@ function Settings({ section }: { section: string | null }) {
     <SettingsView
       initialSection={(section as SettingsSection | null) ?? "general"}
       updater={updater}
+      hidden={["phones"]}
       onClose={() => window.history.back()}
     />
   );

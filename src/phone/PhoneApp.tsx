@@ -22,7 +22,7 @@ import { MoreScreen } from "./MoreScreen";
 import { NeedsScreen, partitionNeedsItems } from "./NeedsScreen";
 import { PairScreen } from "./PairScreen";
 import { PhoneScreen } from "./PhoneScreen";
-import { parentOf, readRoute, type PhoneTab, type Route } from "./routes";
+import { chatHref, parentOf, readRoute, toolsHref, type PhoneTab, type Route } from "./routes";
 import { useSession } from "./session";
 
 // The desktop's own screens are loaded when first opened, so Home appears fast on a phone.
@@ -233,12 +233,25 @@ function PhoneShell() {
               iconOnly
               icon="arrow-left"
               aria-label="Back"
-              onClick={() => (window.history.length > 1 ? window.history.back() : go(`#/${tab}`))}
+              onClick={() => {
+                if (window.history.length > 1) window.history.back();
+                else go(route.screen === "tools" ? chatHref(route) : `#/${tab}`);
+              }}
             />
           )}
           <h1 className={`min-w-0 flex-1 truncate text-base font-semibold text-text ${isTab ? "pl-2" : ""}`}>
             {title}
           </h1>
+          {route.screen === "chat" && chat && (
+            <Button
+              size="touch"
+              variant="ghost"
+              iconOnly
+              icon="panel"
+              aria-label="Changes, files, terminal and browser"
+              onClick={() => go(toolsHref(chat))}
+            />
+          )}
           {(route.screen === "home" || route.screen === "chats") && (
             <Button
               size="touch"

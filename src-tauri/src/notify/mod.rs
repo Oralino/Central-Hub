@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex};
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
 
-use crate::approvals::{ApprovalRequest, ApprovalSource, Approvals, BrokerEvent};
+use crate::approvals::{ApprovalRequest, ApprovalSource, Approvals, BrokerEvent, RequestKind};
 use crate::chats::claude::shorten;
 use crate::github::{PrNotice, ci_failed_reason, first_failing};
 use crate::orchestrator::blocked::clean_reason;
@@ -69,6 +69,8 @@ pub struct Toast {
     pub title: String,
     pub body: String,
     pub target: Target,
+    /// The request a yes or no answers, for the buttons on a phone's notification (T-190).
+    pub approval: Option<String>,
 }
 
 /// Shows a toast. The real one talks to Windows; tests record what they are given.
@@ -181,6 +183,7 @@ impl Notifier {
                 title: format!("CI failed on '{name}'"),
                 body: line(&ci_failed_reason(check), MAX_BODY),
                 target,
+                approval: None,
             },
             PrNotice::ReadyToMerge if settings.pr_ready => Toast {
                 kind: ToastKind::PrReady,
@@ -190,6 +193,7 @@ impl Notifier {
                     None => "All checks passed.".to_string(),
                 },
                 target,
+                approval: None,
             },
             _ => return,
         };
@@ -263,6 +267,7 @@ fn job_toast(kind: ToastKind, job: &Job) -> Toast {
                         job_id: job.id.clone(),
                     },
                 },
+                approval: None,
             }
         }
         // Sent by `Notifier::pr_notice`, never for a status change.
@@ -273,6 +278,7 @@ fn job_toast(kind: ToastKind, job: &Job) -> Toast {
             target: Target::Job {
                 job_id: job.id.clone(),
             },
+            approval: None,
         },
         ToastKind::Finished => Toast {
             kind,
@@ -281,6 +287,7 @@ fn job_toast(kind: ToastKind, job: &Job) -> Toast {
             target: Target::Job {
                 job_id: job.id.clone(),
             },
+            approval: None,
         },
         ToastKind::Failed => Toast {
             kind,
@@ -292,6 +299,7 @@ fn job_toast(kind: ToastKind, job: &Job) -> Toast {
             target: Target::Job {
                 job_id: job.id.clone(),
             },
+            approval: None,
         },
     }
 }
@@ -326,6 +334,7 @@ fn gate_toast(job: &Job, name: &str) -> Toast {
                 job_id: job.id.clone(),
             },
         },
+        approval: None,
     }
 }
 
@@ -347,7 +356,40 @@ fn chat_toast(request: &ApprovalRequest) -> Toast {
         },
         body: line(&what, MAX_BODY),
         target: Target::Chat { chat_id },
+        approval: request_answer(request),
     }
+}
+
+/// The id of a request Allow or Deny can answer without reading more: a command or a file, not a
+/// plan or a question.
+fn request_answer(request: &ApprovalRequest) -> Option<String> {
+    matches!(request.kind, RequestKind::Command | RequestKind::File).then(|| request.id.clone())
+}
+
+/// Whether the owner is at the hub window: it has the focus and the PC was used in the last two
+/// minutes. An owner who walked away with Central in front still gets notifications (T-190).
+pub fn owner_watching(app: &AppHandle) -> bool {
+    window_focused(app) && idle_ms().is_none_or(|ms| ms < 120_000)
+}
+
+/// Milliseconds since the last key press or mouse move on this PC.
+#[cfg(windows)]
+fn idle_ms() -> Option<u32> {
+    use windows_sys::Win32::System::SystemInformation::GetTickCount;
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+    let mut last = LASTINPUTINFO {
+        cbSize: size_of::<LASTINPUTINFO>() as u32,
+        dwTime: 0,
+    };
+    // SAFETY: `last` is a valid struct with its size set, as the call asks.
+    let ok = unsafe { GetLastInputInfo(&mut last) };
+    // SAFETY: no arguments and no memory involved.
+    (ok != 0).then(|| unsafe { GetTickCount() }.wrapping_sub(last.dwTime))
+}
+
+#[cfg(not(windows))]
+fn idle_ms() -> Option<u32> {
+    None
 }
 
 /// Whether the hub window is visible, not minimised and has the focus, also while the built-in

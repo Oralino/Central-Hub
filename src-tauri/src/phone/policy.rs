@@ -15,11 +15,22 @@ pub enum Rule {
     ConfirmIf(fn(&Value) -> bool),
     /// Needs it while the owner's build-job workers have Full access (a setting, not an argument).
     ConfirmIfWorkersFull,
+    /// Files: only in a folder Central works in, named by this argument (or `x-folder` header).
+    InFolder(&'static str),
+    /// The same, and a confirmation: writing a file can put code on the PC.
+    InFolderConfirm(&'static str),
+    /// Opens a terminal, after a confirmation. The phone may then use that one.
+    OpensTerminal,
+    /// Uses a terminal this phone opened itself.
+    OwnTerminal,
+    /// Opens a page in a chat's browser, after a confirmation.
+    OpensPage,
+    /// Uses a page: confirmed once per phone and page.
+    Page,
     /// Never from a phone; the text says why and is shown there.
     Desktop(&'static str),
 }
 
-const LATER: Rule = Rule::Desktop("This comes to the phone in a later step.");
 const PC_SCREEN: Rule = Rule::Desktop("This opens something on the PC's own screen.");
 const PHONES: Rule = Rule::Desktop("Phones are managed in Central on the PC.");
 
@@ -84,7 +95,9 @@ pub fn rule(cmd: &str) -> Option<Rule> {
         | "refresh_chat_handoff" => Yes,
         "send_chat_message" | "start_chat" | "switch_chat_model" => ConfirmIf(full_access),
         "delete_chat" | "merge_subagent" => Confirm,
-        "list_chat_files" | "save_chat_attachment" | "delete_chat_attachment" => LATER,
+        "list_chat_files" | "save_chat_attachment" | "delete_chat_attachment" => {
+            Rule::InFolder("folder")
+        }
 
         // Branches and worktrees. The setup command is a shell command Central runs later.
         "list_branches"
@@ -194,17 +207,53 @@ pub fn rule(cmd: &str) -> Option<Rule> {
         | "delete_theme_background"
         | "theme_background_path" => Desktop("The PC's look is set on the PC."),
 
-        // Files, terminal and browser take a folder or an id from the page, so each needs its
-        // own limits for phones before it opens up.
-        c if c.starts_with("terminal_") => LATER,
+        // Files, terminal and browser take a folder or an id from the page, so `grants` checks it.
+        "terminal_open" => Rule::OpensTerminal,
+        "terminal_write" | "terminal_resize" | "terminal_close" | "terminal_is_busy" => {
+            Rule::OwnTerminal
+        }
+        "browser_phone_list" => Yes,
+        "browser_phone_open" => Rule::OpensPage,
+        "browser_phone_view" | "browser_phone_touch" | "browser_go" => Rule::Page,
+        "artifact_write_file" => Rule::InFolderConfirm("root"),
+        "artifact_preview_ports" => Yes,
+        "artifact_sandbox_url" => PC_SCREEN,
         "artifact_open_external"
         | "artifact_open_repo"
         | "artifact_download"
         | "artifact_download_bytes"
         | "file_reveal"
         | "reveal_extension" => PC_SCREEN,
-        c if c.starts_with("artifact_") || c.starts_with("file_") => LATER,
-        c if c.starts_with("browser_") => LATER,
+        "artifact_tree"
+        | "artifact_read_file"
+        | "artifact_diff"
+        | "artifact_revert_hunk"
+        | "artifact_reapply_hunk"
+        | "artifact_git_log"
+        | "artifact_commit"
+        | "artifact_commit_diff"
+        | "artifact_repo_url"
+        | "artifact_sqlite_schema"
+        | "artifact_sqlite_query"
+        | "artifact_read_workbook"
+        | "artifact_read_deck"
+        | "artifact_pptx_media"
+        | "artifact_read_bytes"
+        | "file_probe"
+        | "file_read_text"
+        | "file_serve"
+        | "file_archive_list"
+        | "file_doc_text"
+        | "file_sheet"
+        | "file_toml_json" => Rule::InFolder("root"),
+        "browser_open"
+        | "browser_bounds"
+        | "browser_close"
+        | "browser_set_owner"
+        | "browser_capture"
+        | "browser_dev_drain"
+        | "browser_dev_cmd"
+        | "browser_agent_pause" => PC_SCREEN,
         c if c.starts_with("claude_") => PC_SCREEN,
 
         c if c.starts_with("phone_") => PHONES,
@@ -212,7 +261,7 @@ pub fn rule(cmd: &str) -> Option<Rule> {
     })
 }
 
-/// Core events a phone receives. Terminal and browser events stay out until those screens exist.
+/// Core events a phone receives. Terminal events go only to the phone that opened the terminal.
 pub const EVENTS: &[&str] = &[
     "chat-event",
     "chats-changed",
@@ -227,6 +276,8 @@ pub const EVENTS: &[&str] = &[
     "tool-install",
     "tool-update",
     "updater-status",
+    "terminal-output",
+    "terminal-exit",
 ];
 
 #[cfg(test)]
@@ -282,7 +333,7 @@ mod tests {
         ] {
             assert!(matches!(rule(cmd), Some(Rule::Confirm)), "{cmd}");
         }
-        for cmd in ["phone_set_confirm", "phone_start_pairing", "terminal_write"] {
+        for cmd in ["phone_set_confirm", "phone_start_pairing", "browser_open"] {
             assert!(matches!(rule(cmd), Some(Rule::Desktop(_))), "{cmd}");
         }
     }

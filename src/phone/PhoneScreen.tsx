@@ -1,9 +1,10 @@
 // More, This phone (T-188). Shows this phone's name, whether risky steps ask for
 // fingerprint or Face ID, a passkey setup button, and Unpair with confirmation.
-import { useState } from "react";
-import { Badge, Button, Callout, Card, Icon, SectionHeader, useToast } from "../ui";
+import { useEffect, useState } from "react";
+import { Badge, Button, Callout, Card, Icon, SectionHeader, Toggle, useToast } from "../ui";
 import { BottomSheet } from "./ConfirmSheet";
 import { setUpPasskey, unlockLabel } from "./passkey";
+import { pushProblem, readPush, testPush, turnOffPush, turnOnPush, type PushState } from "./push";
 import { refreshSession, unpairPhone, useSession } from "./session";
 
 /** Phone settings and connection details screen. */
@@ -103,6 +104,8 @@ export function PhoneScreen() {
         </Card>
       </section>
 
+      {!session.devPreview && <Notifications />}
+
       <section className="flex flex-col gap-3">
         <SectionHeader title="Connection" />
         <Button size="touch" variant="danger" onClick={() => setUnpairOpen(true)} className="w-full justify-center">
@@ -137,5 +140,90 @@ export function PhoneScreen() {
         </div>
       </BottomSheet>
     </div>
+  );
+}
+
+/** Turns this phone's notifications on and off. What is worth one is set in Settings, for the PC too. */
+function Notifications() {
+  const toast = useToast();
+  const [state, setState] = useState<PushState | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const problem = pushProblem();
+  const on = Boolean(state?.on) && !problem;
+
+  const read = () =>
+    readPush()
+      .then(setState)
+      .catch((e: Error) => setError(e.message));
+  useEffect(() => {
+    void read();
+  }, []);
+
+  const run = async (work: () => Promise<unknown>, done?: string) => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await work();
+      if (done) toast.show({ tone: "success", message: done });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      await read();
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section className="flex flex-col gap-3">
+      <SectionHeader title="Notifications" />
+      {(problem ?? error) && <Callout tone="warning">{problem ?? error}</Callout>}
+      <Card className="divide-y divide-line">
+        <div className="flex items-center justify-between gap-3 p-3.5">
+          <div className="min-w-0 flex-1">
+            <div className="text-sm text-text">Notify this phone</div>
+            <div className="text-xs text-text-muted">
+              When something needs you, finishes or fails while you're away from your PC
+            </div>
+          </div>
+          <Toggle
+            checked={on}
+            disabled={busy || !state || Boolean(problem)}
+            aria-label="Notify this phone"
+            onChange={(next) => void run(() => (next ? turnOnPush(state?.progress ?? false) : turnOffPush()))}
+          />
+        </div>
+        {on && (
+          <>
+            <div className="flex items-center justify-between gap-3 p-3.5">
+              <div className="min-w-0 flex-1">
+                <div className="text-sm text-text">Job progress</div>
+                <div className="text-xs text-text-muted">One quiet notification per job that counts its tasks</div>
+              </div>
+              <Toggle
+                checked={Boolean(state?.progress)}
+                disabled={busy}
+                aria-label="Job progress"
+                onChange={(next) => void run(() => turnOnPush(next))}
+              />
+            </div>
+            <div className="p-3.5">
+              <Button
+                size="touch"
+                busy={busy}
+                className="w-full justify-center"
+                onClick={() => void run(testPush, "Sent. It should show in a moment")}
+              >
+                Send a test
+              </Button>
+            </div>
+          </>
+        )}
+      </Card>
+      <p className="text-xs text-text-muted">
+        Android can hold notifications back while a phone has been lying still for a long time.
+      </p>
+    </section>
   );
 }

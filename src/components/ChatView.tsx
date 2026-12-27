@@ -151,8 +151,9 @@ export default function ChatView({
   defaultFolder: string | null;
   /** Opens a chat; null shows the new-chat screen. */
   onOpenChat: (chat: ChatSummary | null) => void;
-  /** Shows an empty chat (after /clear) instead of the home overview while no chat is open. */
-  blank?: boolean;
+  /** Shows an empty chat instead of the home overview while no chat is open: after /clear, or
+   * "new" on the phone, where Home is a screen of its own (T-189). */
+  blank?: boolean | "new";
   /** Called when /clear emptied the chat, just before the chat is closed. */
   onCleared?: () => void;
   jobs?: Job[];
@@ -1801,8 +1802,12 @@ ${d}`
         <div className="min-h-0 flex-1 [scrollbar-gutter:stable_both-edges] overflow-y-auto px-3.5 py-6">
           {blank ? (
             <div className="flex h-full flex-col items-center justify-center gap-1 text-center">
-              <p className="text-title text-text">Chat cleared</p>
-              <p className="text-text-muted">The agent has no memory of it. Start a new task below.</p>
+              <p className="text-title text-text">{blank === "new" ? "Start a new chat" : "Chat cleared"}</p>
+              <p className="text-text-muted">
+                {blank === "new"
+                  ? "Pick a folder and a model below, then say what you need."
+                  : "The agent has no memory of it. Start a new task below."}
+              </p>
             </div>
           ) : (
             <HomeOverview

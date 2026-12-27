@@ -70,6 +70,8 @@ windows-sys = { version = "0.61", features = [
     # Private working set per process for the RAM view (T-063).
     "Win32_System_ProcessStatus",
     "Win32_System_Threading",
+    # Last key press or mouse move, so notifications go out when the owner is away (T-190).
+    "Win32_UI_Input_KeyboardAndMouse",
 ] }
 
 

@@ -75,7 +75,7 @@ test("listen and unlisten deliver { event, id, payload } and stop after unlisten
 
   sources[0].emit({ id: 7, name: "approval-requested", payload: { id: "req-2" } });
   assert.equal(received.length, 1);
-  assert.equal(transport.tauriInternals.convertFileSrc("C:\\foo.png"), "");
+  assert.equal(transport.tauriInternals.convertFileSrc("C:/a b.png"), "/phone/api/file?path=QzovYSBiLnBuZw");
 });
 
 test("skips duplicate or older event ids and dispatches gap reload", async () => {
@@ -233,4 +233,26 @@ test("reopens EventSource after 25 s of silence and backs off on errors", () => 
   sources[3].fail();
   assert.equal(scheduled[2].delay, 4_000);
   assert.deepEqual(onlineStates, [true, false]);
+});
+
+test("bytes go out as base64url with their headers, and raw answers come back as bytes", async () => {
+  let sent: Record<string, unknown> = {};
+  const transport = createPhoneTransport({
+    fetchFn: (async (_url: string, init: RequestInit) => {
+      sent = JSON.parse(String(init.body)) as Record<string, unknown>;
+      return new Response(JSON.stringify({ raw: "AQL_" }), { status: 200 });
+    }) as typeof fetch,
+  });
+  const answer = await transport.tauriInternals.invoke("save_chat_attachment", new Uint8Array([1, 2, 255]), {
+    headers: { "x-name": "a.png" },
+  });
+  assert.deepEqual(sent, { cmd: "save_chat_attachment", args: {}, raw: "AQL_", headers: { "x-name": "a.png" } });
+  assert.deepEqual([...new Uint8Array(answer as ArrayBuffer)], [1, 2, 255]);
+});
+
+test("an unreachable PC is said in words, as a string like every command error", async () => {
+  const transport = createPhoneTransport({
+    fetchFn: (() => Promise.reject(new TypeError("Failed to fetch"))) as typeof fetch,
+  });
+  await assert.rejects(transport.tauriInternals.invoke("list_chats"), (e) => typeof e === "string" && /reach/.test(e));
 });

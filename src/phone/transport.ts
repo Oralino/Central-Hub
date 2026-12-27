@@ -37,8 +37,26 @@ export interface TauriEventMessage {
   payload: unknown;
 }
 
+export type InvokeInput = Record<string, unknown> | number[] | ArrayBuffer | Uint8Array;
+
+interface RawInput {
+  raw: string;
+  headers: Record<string, string>;
+}
+
+/** base64url without padding, in pieces: a photo is too long for one call. */
+function toBase64(bytes: Uint8Array): string {
+  let text = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(text).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function fromBase64(text: string): Uint8Array {
+  return Uint8Array.from(atob(text.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+}
+
 export interface TauriInternals {
-  invoke(cmd: string, args?: Record<string, unknown>, options?: unknown): Promise<unknown>;
+  invoke(cmd: string, args?: InvokeInput, options?: unknown): Promise<unknown>;
   transformCallback(callback?: (response: unknown) => void, once?: boolean): number;
   unregisterCallback(id: number): void;
   convertFileSrc(filePath: string, protocol?: string): string;
@@ -83,6 +101,12 @@ interface EventListenerEntry {
   eventId: number;
   handlerId: number;
 }
+
+/** The error of a command whose confirmation the owner cancelled. */
+export const NOT_CONFIRMED = "Not confirmed, nothing changed";
+
+/** Command errors are strings on the desktop, so they are here too. */
+const asText = (e: unknown) => (e instanceof Error ? e.message : e);
 
 const DEFAULT_SILENCE_MS = 25_000;
 const DEFAULT_BASE_BACKOFF_MS = 1_000;
@@ -159,20 +183,23 @@ export function createPhoneTransport(options: TransportOptions = {}): PhoneTrans
   async function sendInvoke(
     cmd: string,
     args: Record<string, unknown>,
+    raw: RawInput | null,
     proof?: PasskeyProof,
     didConfirm = false,
     didSetup = false,
   ): Promise<unknown> {
-    const body = proof ? { cmd, args, proof } : { cmd, args };
+    const body = { cmd, args, ...raw, ...(proof ? { proof } : {}) };
     const res = await fetchFn("/phone/api/invoke", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       credentials: "same-origin",
       body: JSON.stringify(body),
+    }).catch(() => {
+      throw "Can't reach your PC, so nothing changed.";
     });
     const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
 
-    if (res.status === 200) return data.result;
+    if (res.status === 200) return typeof data.raw === "string" ? fromBase64(data.raw).buffer : data.result;
 
     if (res.status === 401) {
       onUnpaired();
@@ -184,14 +211,18 @@ export function createPhoneTransport(options: TransportOptions = {}): PhoneTrans
         throw "Confirmation is required for this action.";
       }
       if (data.setup === true && !didSetup) {
-        const setupProof = await confirmHandler({ cmd, args, setup: true });
-        return sendInvoke(cmd, args, setupProof ?? undefined, Boolean(setupProof), true);
+        const setupProof = await confirmHandler({ cmd, args, setup: true }).catch((e) => {
+          throw asText(e);
+        });
+        return sendInvoke(cmd, args, raw, setupProof ?? undefined, Boolean(setupProof), true);
       }
       const confirm = data.confirm as ConfirmChallenge | undefined;
       if (confirm && typeof confirm.challenge === "string" && !didConfirm) {
-        const nextProof = await confirmHandler({ cmd, args, confirm });
-        if (!nextProof) throw new Error("Not confirmed, nothing changed");
-        return sendInvoke(cmd, args, nextProof, true, didSetup);
+        const nextProof = await confirmHandler({ cmd, args, confirm }).catch((e) => {
+          throw asText(e);
+        });
+        if (!nextProof) throw NOT_CONFIRMED;
+        return sendInvoke(cmd, args, raw, nextProof, true, didSetup);
       }
     }
 
@@ -199,7 +230,16 @@ export function createPhoneTransport(options: TransportOptions = {}): PhoneTrans
     throw `Request failed (${res.status})`;
   }
 
-  async function invoke(cmd: string, args: Record<string, unknown> = {}): Promise<unknown> {
+  async function invoke(cmd: string, input: InvokeInput = {}, options?: unknown): Promise<unknown> {
+    // Tauri takes bytes as the whole input, with what they are in the headers (attachments).
+    if (input instanceof ArrayBuffer || ArrayBuffer.isView(input) || Array.isArray(input)) {
+      const bytes = ArrayBuffer.isView(input)
+        ? new Uint8Array(input.buffer, input.byteOffset, input.byteLength)
+        : new Uint8Array(input);
+      const headers = Object.fromEntries(new Headers((options as { headers?: HeadersInit } | undefined)?.headers));
+      return sendInvoke(cmd, {}, { raw: toBase64(bytes), headers });
+    }
+    const args = input;
     if (cmd === "plugin:event|listen") {
       const event = String(args.event ?? "");
       const handlerId = Number(args.handler);
@@ -213,7 +253,7 @@ export function createPhoneTransport(options: TransportOptions = {}): PhoneTrans
       unregisterListener(String(args.event ?? ""), Number(args.eventId));
       return null;
     }
-    return sendInvoke(cmd, args);
+    return sendInvoke(cmd, args, null);
   }
 
   function clearReconnect(): void {
@@ -318,7 +358,8 @@ export function createPhoneTransport(options: TransportOptions = {}): PhoneTrans
       invoke,
       transformCallback,
       unregisterCallback,
-      convertFileSrc: () => "",
+      // The PC only sends files a viewer asked for with `file_serve`.
+      convertFileSrc: (path) => `/phone/api/file?path=${toBase64(new TextEncoder().encode(path))}`,
     },
     eventInternals: {
       unregisterListener,

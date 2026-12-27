@@ -16,6 +16,7 @@ import {
   setSessionUnpaired,
   type ServerSession,
 } from "./session";
+import { renewPush, startWorker } from "./push";
 import { getPhoneTransport, installPhoneTransport } from "./transport";
 
 /** Probes GET /phone/api/session; returns parsed session JSON or null when no PC backend answered. */
@@ -47,18 +48,11 @@ function onOnline(online: boolean): void {
     .catch(() => {});
 }
 
-/** The phone test (T-187) may have left its background worker on this address; it cuts the event stream. */
-async function removeTestWorker(): Promise<void> {
-  const found = (await navigator.serviceWorker?.getRegistrations().catch(() => [])) ?? [];
-  if (found.length === 0) return;
-  const controlled = Boolean(navigator.serviceWorker.controller);
-  await Promise.all(found.map((r) => r.unregister()));
-  if (controlled) window.location.reload();
-}
-
 async function bootstrap(): Promise<void> {
-  await removeTestWorker();
   const initial = await probeSession();
+
+  // Not in dev preview: the worker would keep old files of the dev server.
+  if (initial !== null || !import.meta.env.DEV) startWorker().catch(() => {});
 
   if (initial !== null) {
     const transport = installPhoneTransport({
@@ -69,7 +63,10 @@ async function bootstrap(): Promise<void> {
       },
     });
     setSessionFromServer(initial);
-    if (initial.paired) transport.connect();
+    if (initial.paired) {
+      transport.connect();
+      renewPush().catch(() => {});
+    }
   } else if (import.meta.env.DEV) {
     // Plain `npm run dev` without a PC side: leave __TAURI_INTERNALS__ unset so devMock files load.
     const pairRequested = window.location.hash.startsWith("#pair=");

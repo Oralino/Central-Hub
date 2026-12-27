@@ -185,10 +185,15 @@ pub fn run() {
             }
             // Hidden pages are suspended, then discarded, so they stop costing memory (T-079).
             browser::start_memory_rules(app.handle().clone());
+            app.manage(phone::PhoneState::new(&data_dir));
             // Windows toasts (T-090): shown only for what needs the owner, finished or failed
             // jobs, while the hub window is not the focused one.
             let notifier = std::sync::Arc::new(notify::Notifier::new(
-                std::sync::Arc::new(notify::WindowsToasts::new(app.handle().clone())),
+                // The phones get what Windows shows (T-190).
+                std::sync::Arc::new(phone::push::Everywhere(vec![
+                    std::sync::Arc::new(notify::WindowsToasts::new(app.handle().clone())),
+                    std::sync::Arc::new(app.state::<phone::PhoneState>().push()),
+                ])),
                 {
                     let handle = app.handle().clone();
                     std::sync::Arc::new(move || {
@@ -200,7 +205,7 @@ pub fn run() {
                 },
                 {
                     let handle = app.handle().clone();
-                    std::sync::Arc::new(move || notify::window_focused(&handle))
+                    std::sync::Arc::new(move || notify::owner_watching(&handle))
                 },
             ));
             // "Ask every time" approvals (T-065): requests go to the UI as events; the
@@ -249,7 +254,6 @@ pub fn run() {
                 providers::strata_runtime::StrataRuntime::watch_idle(app.handle().clone());
             }
             app.manage(usage::UsageState::new(roots.clone(), data_dir.clone()));
-            let phone_dir = data_dir.clone();
             let jobs = orchestrator::OrchestratorState::new(roots.clone(), data_dir);
             // Real workers (T-012): Claude Code, Antigravity and the raw-model providers.
             orchestrator::launchers::register_real_providers(
@@ -335,7 +339,6 @@ pub fn run() {
             // RAM of the hub, its agents and local models, every few seconds (T-063).
             ram::start(app.handle().clone());
             // Central on the owner's phone (T-188): starts only when the owner turned it on.
-            app.manage(phone::PhoneState::new(&phone_dir));
             phone::resume(app.handle());
             tray::setup_tray(app)?;
             Ok(())
@@ -379,6 +382,10 @@ pub fn run() {
             browser::browser_dev_drain,
             browser::browser_dev_cmd,
             browser::browser_agent_pause,
+            browser::phone::browser_phone_list,
+            browser::phone::browser_phone_open,
+            browser::phone::browser_phone_view,
+            browser::phone::browser_phone_touch,
             artifacts::data::artifact_sqlite_schema,
             artifacts::data::artifact_sqlite_query,
             artifacts::data::artifact_read_workbook,
