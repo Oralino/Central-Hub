@@ -24,7 +24,10 @@ export function PhoneScreen() {
     try {
       await setUpPasskey(session.name);
       await refreshSession();
-      toast.show({ tone: "success", message: `${unlock} is set up for this phone` });
+      toast.show({
+        tone: "success",
+        message: `${unlock === "Face ID" ? "Face ID" : "Fingerprint"} is set up for this phone`,
+      });
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {

@@ -6,9 +6,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tauri::{AppHandle, Manager};
 
-use super::{BrowserState, capture, ensure_browser, eval_json, open_address, wait_loaded};
+use super::{
+    BrowserState, HIDDEN_RECT, capture, ensure_browser, eval_json, open_address, rect, wait_loaded,
+};
 
 const TEXT_MAX: usize = 4000;
+/// Far outside any window: a page there is drawn, but not seen on the PC.
+const OUT_OF_SIGHT: f64 = -20_000.0;
 
 #[derive(Serialize)]
 pub struct PhonePage {
@@ -81,15 +85,52 @@ fn label(app: &AppHandle, id: &str) -> Result<String, String> {
         .ok_or_else(|| "This page was closed on the PC.".into())
 }
 
+/// Runs `f` while the page is drawn. Windows draws nothing for a hidden page, so one that isn't on
+/// screen on the PC is shown outside the window meanwhile, and hidden again unless the owner opened
+/// it there in between. Its time out of sight starts again, so it isn't closed while in use (T-079).
+fn drawn<T>(
+    app: &AppHandle,
+    id: &str,
+    label: &str,
+    f: impl FnOnce() -> Result<T, String>,
+) -> Result<T, String> {
+    let state = app.state::<BrowserState>();
+    let hidden = || state.with(|i| i.pages.get(id).is_some_and(|p| p.hidden_since.is_some()));
+    if !hidden() {
+        return f();
+    }
+    state.with(|i| {
+        if let Some(p) = i.pages.get_mut(id) {
+            p.hidden_since = Some(std::time::Instant::now());
+        }
+    });
+    let page = app
+        .get_webview(label)
+        .ok_or("This page was closed on the PC.")?;
+    let (_, _, w, h) = HIDDEN_RECT;
+    page.set_bounds(rect(OUT_OF_SIGHT, OUT_OF_SIGHT, w, h))
+        .map_err(|e| e.to_string())?;
+    page.show().map_err(|e| e.to_string())?;
+    // A few frames, so the picture isn't the blank or old one.
+    std::thread::sleep(std::time::Duration::from_millis(150));
+    let result = f();
+    if hidden() {
+        let _ = page.hide();
+    }
+    result
+}
+
 #[tauri::command]
 pub fn browser_phone_view(app: AppHandle, id: String) -> Result<PhoneView, String> {
     let label = label(&app, &id)?;
-    let size = eval_json(
-        &app,
-        &label,
-        "JSON.stringify({ w: innerWidth, h: innerHeight })".into(),
-    )?;
-    let image = capture::capture_png(&app, &label)?;
+    let (size, image) = drawn(&app, &id, &label, || {
+        let size = eval_json(
+            &app,
+            &label,
+            "JSON.stringify({ w: innerWidth, h: innerHeight })".into(),
+        )?;
+        Ok((size, capture::capture_png(&app, &label)?))
+    })?;
     let (url, title) = app.state::<BrowserState>().with(|i| {
         i.pages
             .get(&id)
@@ -148,9 +189,12 @@ fn messages(touch: &Touch) -> Result<Vec<(&'static str, Value)>, String> {
 #[tauri::command]
 pub fn browser_phone_touch(app: AppHandle, id: String, action: Touch) -> Result<(), String> {
     let label = label(&app, &id)?;
-    for (method, params) in messages(&action)? {
-        devtools(&app, &label, method, &params)?;
-    }
+    let messages = messages(&action)?;
+    drawn(&app, &id, &label, || {
+        messages
+            .iter()
+            .try_for_each(|(method, params)| devtools(&app, &label, method, params))
+    })?;
     // A tap may start loading another page; the next picture should show it.
     std::thread::sleep(std::time::Duration::from_millis(80));
     wait_loaded(&app, &id);

@@ -95,9 +95,8 @@ pub fn rule(cmd: &str) -> Option<Rule> {
         | "refresh_chat_handoff" => Yes,
         "send_chat_message" | "start_chat" | "switch_chat_model" => ConfirmIf(full_access),
         "delete_chat" | "merge_subagent" => Confirm,
-        "list_chat_files" | "save_chat_attachment" | "delete_chat_attachment" => {
-            Rule::InFolder("folder")
-        }
+        "list_chat_files" | "save_chat_attachment" => Rule::InFolder("folder"),
+        "delete_chat_attachment" => Rule::InFolderConfirm("folder"),
 
         // Branches and worktrees. The setup command is a shell command Central runs later.
         "list_branches"
@@ -215,7 +214,9 @@ pub fn rule(cmd: &str) -> Option<Rule> {
         "browser_phone_list" => Yes,
         "browser_phone_open" => Rule::OpensPage,
         "browser_phone_view" | "browser_phone_touch" | "browser_go" => Rule::Page,
-        "artifact_write_file" => Rule::InFolderConfirm("root"),
+        "artifact_write_file" | "artifact_revert_hunk" | "artifact_reapply_hunk" => {
+            Rule::InFolderConfirm("root")
+        }
         "artifact_preview_ports" => Yes,
         "artifact_sandbox_url" => PC_SCREEN,
         "artifact_open_external"
@@ -227,8 +228,6 @@ pub fn rule(cmd: &str) -> Option<Rule> {
         "artifact_tree"
         | "artifact_read_file"
         | "artifact_diff"
-        | "artifact_revert_hunk"
-        | "artifact_reapply_hunk"
         | "artifact_git_log"
         | "artifact_commit"
         | "artifact_commit_diff"
@@ -332,6 +331,14 @@ mod tests {
             "install_update",
         ] {
             assert!(matches!(rule(cmd), Some(Rule::Confirm)), "{cmd}");
+        }
+        for cmd in [
+            "artifact_write_file",
+            "artifact_revert_hunk",
+            "artifact_reapply_hunk",
+            "delete_chat_attachment",
+        ] {
+            assert!(matches!(rule(cmd), Some(Rule::InFolderConfirm(_))), "{cmd}");
         }
         for cmd in ["phone_set_confirm", "phone_start_pairing", "browser_open"] {
             assert!(matches!(rule(cmd), Some(Rule::Desktop(_))), "{cmd}");

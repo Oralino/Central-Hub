@@ -51,6 +51,13 @@ fn is_push_service(endpoint: &str) -> bool {
         return false;
     };
     let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+    // Nothing but a plain name: no user, port or backslash that another reader takes differently.
+    if !host
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
+    {
+        return false;
+    }
     host == "fcm.googleapis.com"
         || [
             ".push.apple.com",
@@ -58,7 +65,7 @@ fn is_push_service(endpoint: &str) -> bool {
             ".notify.windows.com",
         ]
         .iter()
-        .any(|s| host.ends_with(s) && !host.contains(['@', ':']))
+        .any(|s| host.ends_with(s))
 }
 
 impl Subscription {
@@ -475,6 +482,7 @@ mod tests {
             "https://a@b.push.apple.com/a",
             "https://x.push.apple.com:8080/a",
             "https://127.0.0.1/a",
+            "https://127.0.0.1\\.push.apple.com/a",
         ] {
             assert!(!is_push_service(bad), "{bad}");
         }

@@ -660,7 +660,7 @@ export default function DocumentArtifact({ artifact, active }: BodyProps) {
             </article>
           )}
         </div>
-        <aside className="flex w-60 shrink-0 flex-col gap-3 overflow-y-auto border-l border-line bg-surface-sunk p-3 text-[12px]">
+        <aside className="flex w-60 shrink-0 flex-col gap-3 overflow-y-auto border-l border-line bg-surface-sunk p-3 text-[12px] max-sm:hidden">
           <div className="flex items-center justify-between">
             <h3 className="text-[11px] font-medium tracking-[0.08em] text-text-muted uppercase">Suggestions</h3>
             {open.length > 1 && viewing === null && (

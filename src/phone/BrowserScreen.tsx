@@ -29,6 +29,7 @@ function usePicture(id: string | null) {
     let busy = false;
     let again = false;
     let soon = false;
+    let fails = 0;
     let timer: number | undefined;
     const schedule = (ms: number) => {
       window.clearTimeout(timer);
@@ -41,6 +42,7 @@ function usePicture(id: string | null) {
       busy = true;
       try {
         const next = await browserApi.view(id);
+        fails = 0;
         if (alive) {
           setView(next);
           setError(null);
@@ -48,14 +50,17 @@ function usePicture(id: string | null) {
       } catch (e) {
         busy = false;
         if (alive && e === NOT_CONFIRMED) return setRefused(true);
+        fails = Math.min(fails + 1, 4);
         if (alive) setError(String(e));
       }
       busy = false;
       soon = again;
       again = false;
-      schedule(soon ? AFTER_ACTION_MS : IDLE_MS);
+      const delay = fails > 0 ? Math.min(IDLE_MS * 2 ** fails, 30_000) : soon ? AFTER_ACTION_MS : IDLE_MS;
+      schedule(delay);
     };
     kick.current = () => {
+      fails = 0;
       if (busy) again = true;
       else if (!soon) {
         // Not pushed back by later actions, so a long drag still updates.
@@ -65,7 +70,10 @@ function usePicture(id: string | null) {
     };
     const onVisibility = () => {
       if (document.hidden) window.clearTimeout(timer);
-      else void run();
+      else {
+        fails = 0;
+        void run();
+      }
     };
     document.addEventListener("visibilitychange", onVisibility);
     void run();

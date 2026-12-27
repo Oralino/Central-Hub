@@ -22,7 +22,11 @@ Owner, 2026-12-27:
 5. **Desktop only:** window and tray, the folder picker dialog, opening files in Windows apps.
 
 ## Changes
-Branch `feat/T-187-phone-app`: `scripts/phone-test/` (server, push, mockup, test page, README), `tests/webPush.test.ts`, `npm run phone:test`, `.gitignore`.
+Branch `feat/T-187-phone-app`:
+- Mockup and phone test: `scripts/phone-test/`, `tests/webPush.test.ts`, `npm run phone:test`, `.gitignore`.
+- PC side & Settings > Phones: `src-tauri/src/phone/` (`mod`, `server`, `policy`, `pairing`, `passkey`, `tailscale`, `grants`, `push`), `src-tauri/src/browser/phone.rs`, `src-tauri/src/notify/mod.rs`, `src/phones/`, `src/ui/QrCode.tsx`, `src/settings/SettingsView.tsx`.
+- Phone web app & tools: `phone.html`, `public/phone-sw.js`, `src/phone/` (Home, Chats, Jobs, Needs you, More, Usage, Roster, Extensions, This computer, Settings, This phone, push notifications, Files/Changes/Terminal/Browser tools, ConfirmSheet), `src/artifacts/TreeArtifact.tsx`, `src/artifacts/DocumentArtifact.tsx`.
+- Tests: 37 Rust tests in `phone` / `browser::phone`, `tests/phoneTransport.test.ts`, `tests/phoneTools.test.ts`, `tests/phoneConfirmWords.test.ts`, `tests/phones.test.ts`.
 
 ## Verification
 2026-12-27, headless Chrome at 390 x 844 with a simulated fingerprint reader:
@@ -47,4 +51,11 @@ Branch `feat/T-187-phone-app`: `scripts/phone-test/` (server, push, mockup, test
   - Does not work: a number on the app icon (Firefox has no support for it).
   - **Open: a tapped notification opened a Firefox tab** instead of the home-screen app, and Home instead of the job. The address was also open in a tab at the time. To retest with that tab closed.
 
-Not tested yet: photos on the real phone, and an iPhone.
+- 2026-12-27, full dev app (`npm run dev:debug`, debug port 9223) + headless Chrome at 390 x 844 with a virtual WebAuthn authenticator over the real Tailscale address:
+  - Settings > Phones: off state, turning access on, generating QR and 8-char pairing code, live update on pair, removing phone (immediately disconnects phone to PairScreen), turning access off (closes server and removes Tailscale address).
+  - Phone screens: Home, Chats, Jobs, Needs you, More, Usage, Roster, Extensions, This computer, Settings, This phone, Chat, and Chat Tools all rendered with zero horizontal overflow (`overflowX=0`) and zero JS runtime errors.
+  - Passkey setup, Files single-tap open (`README.md` with `DocumentArtifact` sidebar hidden on narrow screens), Terminal open through named `ConfirmSheet` and fingerprint into `xterm`, Browser hidden-page capture (`drawn()` returned real 1280x800 PNG) and touch tap, and `artifact_revert_hunk` confirmation + cancel blocking execution.
+  - Checks: `npm run typecheck`, `npm run lint`, `npm run format:check`, all 225 `npm test`, `npm run build`, `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, all 1187 Rust tests (37 phone/browser tests re-run after fixes).
+  - Independent review + QA searches by Codex Reviewer (`GPT-6-Luna`) across Rust core, phone frontend, service worker, and Settings > Phones: fixed `artifact_revert_hunk`, `artifact_reapply_hunk`, and `delete_chat_attachment` confirmation gates + `ConfirmSheet` copy, added error backoff to `BrowserScreen` polling, guarded `window.innerWidth` in `Menu.tsx`, and capitalized the fingerprint setup toast. Follow-up review passed with no remaining issues.
+
+Not tested yet: this finished build on the owner's real Android phone (including notification tap opening the home-screen app vs a Firefox tab, and photos), an iPhone, and light theme.

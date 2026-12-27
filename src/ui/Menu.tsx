@@ -69,7 +69,7 @@ export function Menu({
   children: ReactNode;
 }) {
   // Never wider than the screen, which only happens on a phone (T-189).
-  const width = Math.min(wanted, window.innerWidth - 2 * EDGE);
+  const width = typeof window === "undefined" ? wanted : Math.min(wanted, window.innerWidth - 2 * EDGE);
   const [open, setOpen] = useState(false);
   const [position, setPosition] = useState<{ top: number; left: number; maxHeight: number } | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
