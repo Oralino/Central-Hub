@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button, Callout, Icon } from "../ui";
 import { claudeWebApi as api, type ClaudePage, type WebRect } from "./api";
+import { useOpenExternal } from "../lib/useOpenExternal";
 
 /** Hub UI drawn over the page: the native webview would hide it, so the page steps aside. */
 const OVERLAYS = '[role="dialog"],[role="menu"],[role="listbox"],[data-hub-toasts] > *';
@@ -36,6 +37,7 @@ export default function ClaudeWebView({
   startOnLogin?: boolean;
   onState?: (s: { url: string; loading: boolean }) => void;
 }) {
+  const openExternal = useOpenExternal();
   const host = useRef<HTMLDivElement>(null);
   const created = useRef(false);
   const [state, setState] = useState({ url: "", loading: true });
@@ -194,7 +196,7 @@ export default function ClaudeWebView({
           <Icon name={page === "explore" ? "globe" : "layers"} size={13} className="shrink-0" />
           <span className="truncate">{state.url.replace(/^https:\/\//, "") || "claude.ai"}</span>
         </div>
-        <Button size="sm" icon="external" onClick={() => void api.openExternal()}>
+        <Button size="sm" icon="external" onClick={() => openExternal(() => api.openExternal())}>
           Open in browser
         </Button>
       </div>
@@ -222,7 +224,7 @@ export default function ClaudeWebView({
                 <Button variant="primary" size="sm" onClick={() => setShowLogin(true)}>
                   Sign in with email
                 </Button>
-                <Button size="sm" icon="external" onClick={() => void api.openExternal()}>
+                <Button size="sm" icon="external" onClick={() => openExternal(() => api.openExternal())}>
                   Open claude.ai in browser
                 </Button>
               </div>

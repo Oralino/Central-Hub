@@ -13,6 +13,7 @@ import { claudeWebApi as api, type MyArtifact, type MyArtifacts } from "./api";
 import ClaudeWebView from "./ClaudeWebView";
 import { TEMPLATES, myArtifactPrompt, templatePrompt } from "./prompts";
 import type { ChatSeed } from "./seed";
+import { useOpenExternal } from "../lib/useOpenExternal";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -29,6 +30,7 @@ async function readWhenOpen(): Promise<MyArtifacts> {
 }
 
 export default function ClaudeArtifactsView({ onStart }: { onStart: (seed: Omit<ChatSeed, "n">) => void }) {
+  const openExternal = useOpenExternal();
   const [result, setResult] = useState<MyArtifacts | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [signingIn, setSigningIn] = useState(false);
@@ -116,7 +118,7 @@ export default function ClaudeArtifactsView({ onStart }: { onStart: (seed: Omit<
             className={inputClass({ size: "sm" })}
           />
         </div>
-        <Button size="sm" icon="external" onClick={() => void openUrl("https://claude.ai/artifacts")}>
+        <Button size="sm" icon="external" onClick={() => openExternal(() => openUrl("https://claude.ai/artifacts"))}>
           Open claude.ai/artifacts
         </Button>
       </div>
@@ -133,7 +135,11 @@ export default function ClaudeArtifactsView({ onStart }: { onStart: (seed: Omit<
                 <Button variant="primary" size="sm" onClick={() => setSigningIn(true)}>
                   Sign in to Claude
                 </Button>
-                <Button size="sm" icon="external" onClick={() => void openUrl("https://claude.ai/login")}>
+                <Button
+                  size="sm"
+                  icon="external"
+                  onClick={() => openExternal(() => openUrl("https://claude.ai/login"))}
+                >
                   Open claude.ai in browser
                 </Button>
               </div>
@@ -200,6 +206,7 @@ export default function ClaudeArtifactsView({ onStart }: { onStart: (seed: Omit<
 
 /** One of the owner's artifacts: name, type, date, access, and its two actions. */
 function Row({ a, onStart }: { a: MyArtifact; onStart: () => void }) {
+  const openExternal = useOpenExternal();
   return (
     <div className="flex items-center gap-3 border-b border-line py-2">
       <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-surface-raised text-text-muted">
@@ -218,7 +225,7 @@ function Row({ a, onStart }: { a: MyArtifact; onStart: () => void }) {
         iconOnly
         icon="external"
         aria-label={`Open ${a.title} on claude.ai`}
-        onClick={() => void openUrl(a.url)}
+        onClick={() => openExternal(() => openUrl(a.url))}
       />
     </div>
   );
