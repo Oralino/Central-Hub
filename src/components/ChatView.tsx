@@ -1644,7 +1644,7 @@ ${d}`
       )}
       <ReadingLayer rootRef={feedRef} resetKey={currentChatKey} />
       <header className="flex h-14 shrink-0 items-center gap-3 border-b border-line px-6">
-        <div className="flex min-w-0 flex-col">
+        <div data-phone="title" className="flex min-w-0 flex-col">
           <span className="truncate text-title text-text">
             {chat ? chat.title : blank ? "Cleared chat" : "New chat"}
           </span>

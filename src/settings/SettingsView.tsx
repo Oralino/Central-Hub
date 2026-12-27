@@ -791,7 +791,7 @@ export default function SettingsView({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-40 flex items-center justify-center bg-bg/70 p-6"
+      className="fixed inset-0 z-40 flex items-center justify-center bg-bg/70 p-6 max-sm:p-0"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -802,13 +802,14 @@ export default function SettingsView({
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className="grid h-[min(680px,90vh)] w-[min(920px,100%)] grid-cols-[200px_minmax(0,1fr)] overflow-hidden rounded-2xl border border-line-strong bg-surface-overlay shadow-overlay outline-none"
+        className="grid h-[min(680px,90vh)] w-[min(920px,100%)] grid-cols-[200px_minmax(0,1fr)] overflow-hidden rounded-2xl border border-line-strong bg-surface-overlay shadow-overlay outline-none max-sm:h-full max-sm:grid-cols-1 max-sm:grid-rows-[auto_minmax(0,1fr)] max-sm:rounded-none max-sm:border-0"
       >
         <nav
-          className="flex min-h-0 flex-col gap-px border-r border-line bg-surface-sunk px-2.5 py-4"
+          // On the phone (T-189) the sections are a row to swipe, above the page.
+          className="flex min-h-0 flex-col gap-px border-r border-line bg-surface-sunk px-2.5 py-4 max-sm:flex-row max-sm:items-center max-sm:overflow-x-auto max-sm:border-r-0 max-sm:border-b max-sm:py-2 max-sm:pr-14 max-sm:*:shrink-0"
           aria-label="Settings sections"
         >
-          <h2 id={titleId} className="px-2 pb-3 text-[16px] font-medium text-text">
+          <h2 id={titleId} className="px-2 pb-3 text-[16px] font-medium text-text max-sm:pb-0">
             Settings
           </h2>
           {SECTIONS.map((sec) => (
@@ -827,7 +828,7 @@ export default function SettingsView({
               {sec.id === "appearance" &&
                 section === "appearance" &&
                 APPEARANCE_PAGES.map((pg) => (
-                  <div key={pg.id} className="pl-6">
+                  <div key={pg.id} className="pl-6 max-sm:pl-0">
                     <NavItem
                       label={pg.label}
                       current={appearancePage === pg.id}
@@ -837,7 +838,7 @@ export default function SettingsView({
                 ))}
             </Fragment>
           ))}
-          <span className="mt-auto px-2 font-mono text-[11px] leading-relaxed text-text-muted">
+          <span className="mt-auto px-2 font-mono text-[11px] leading-relaxed text-text-muted max-sm:hidden">
             settings.json · Windows Credential Manager
           </span>
         </nav>
@@ -850,10 +851,10 @@ export default function SettingsView({
             aria-label="Close settings"
             title="Close (Esc)"
             onClick={onClose}
-            className="absolute top-3 right-3 z-10"
+            className="absolute top-3 right-3 z-10 max-sm:-top-12 max-sm:right-2"
           />
-          <div className="min-h-0 flex-1 overflow-y-auto px-6 pt-5 pb-6">
-            <div className="max-w-[640px] space-y-6 pr-8">
+          <div className="min-h-0 flex-1 overflow-y-auto px-6 pt-5 pb-6 max-sm:px-4">
+            <div className="max-w-[640px] space-y-6 pr-8 max-sm:pr-0">
               {error && <Callout tone="warning">{error}</Callout>}
 
               {section === "general" && (

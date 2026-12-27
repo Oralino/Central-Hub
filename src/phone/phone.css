@@ -39,3 +39,61 @@ body {
     animation: none;
   }
 }
+
+/* The desktop's screens in the phone shell (T-189). This file is only loaded by phone.html, so the
+ * desktop never sees these rules. */
+
+/* The shell already shows the screen's title. */
+.phone-desk [data-area="chat"] > header > h1.text-title,
+.phone-desk [data-phone="title"] {
+  display: none;
+}
+
+.phone-desk > * {
+  flex: 1;
+  min-height: 0;
+}
+
+.phone-desk [data-area="chat"] > header {
+  height: auto;
+  min-height: 48px;
+  flex-wrap: wrap;
+  padding: 4px 16px;
+}
+
+/* Fingers need more room than a mouse. */
+.phone-shell :is(button, [role="tab"], select):not([role="switch"], [data-phone="small"]),
+[role="dialog"] :is(button, [role="tab"], select):not([role="switch"], [data-phone="small"]),
+[role="menu"] :is(button, [role^="menuitem"]) {
+  min-height: 40px;
+}
+
+.phone-shell button[aria-label]:not([role="switch"], [data-phone="small"]) {
+  min-width: 40px;
+}
+
+[role="switch"] {
+  position: relative;
+}
+
+[role="switch"]::after {
+  content: "";
+  position: absolute;
+  inset: -12px -8px;
+}
+
+/* An iPhone zooms the page into any smaller text field. */
+:is(input, textarea, select):not([type="checkbox"], [type="radio"], [type="range"]) {
+  font-size: 16px;
+}
+
+/* Rows of tabs scroll with a finger; a scroll bar would only cover them. */
+[role="tablist"],
+[role="group"] {
+  scrollbar-width: none;
+}
+
+[role="tablist"]::-webkit-scrollbar,
+[role="group"]::-webkit-scrollbar {
+  display: none;
+}
