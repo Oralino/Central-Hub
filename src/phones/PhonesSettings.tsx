@@ -5,11 +5,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { openLink, useOpenExternal } from "../lib/useOpenExternal";
 import { errorText } from "../settings/api";
 import { Badge, Button, Callout, ConfirmDialog, Icon, QrCode, SectionHeader, Toggle, useToast } from "../ui";
-import type { PhoneRow, PhoneStatus, TailscaleState } from "./api";
+import { TAILSCALE_DOWNLOAD_URL, type PhoneRow, type PhoneStatus, type TailscaleState } from "./api";
 import { api } from "./client";
 import { formatCountdown, formatPairingCode, formatPhoneActivity, shortMachineName } from "./format";
 
-const TAILSCALE_DOWNLOAD_URL = "https://tailscale.com/download";
 const PAIRING_POLL_MS = 5_000;
 
 type PairingView = "closed" | "active" | "expired";
@@ -164,7 +163,7 @@ export function PhonesSettings() {
     try {
       await api.phoneSetEnabled(on);
       await refreshStatus();
-      if (!on) await refreshTailscale();
+      await refreshTailscale();
     } catch (e) {
       if (mountedRef.current) setError(errorText(e));
     } finally {
@@ -416,6 +415,11 @@ export function PhonesSettings() {
               <p className="text-text-secondary">Open the page, approve it, then try again. You do this once.</p>
             )}
             <div className="flex flex-wrap items-center gap-2">
+              {tailscale?.kind === "notInstalled" && (
+                <Button icon="external" onClick={() => openExternal(() => openLink(TAILSCALE_DOWNLOAD_URL))}>
+                  Get Tailscale
+                </Button>
+              )}
               {problem.link && (
                 <Button onClick={() => openExternal(() => openLink(problem.link ?? undefined))}>Open Tailscale</Button>
               )}

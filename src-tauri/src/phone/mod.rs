@@ -197,10 +197,18 @@ fn turn_on(app: &AppHandle) {
 
 fn start(app: &AppHandle, state: &PhoneState) -> Result<Running, Problem> {
     let plain = |text: String| Problem { text, link: None };
-    let tailscale::State::Ready { name } = tailscale::state() else {
-        return Err(plain(
-            "Tailscale isn't connected on this PC. Open it and sign in.".into(),
-        ));
+    let name = match tailscale::state() {
+        tailscale::State::Ready { name } => name,
+        tailscale::State::NotInstalled => {
+            return Err(plain(
+                "Tailscale isn't installed on this PC. Install it and sign in.".into(),
+            ));
+        }
+        tailscale::State::SignedOut => {
+            return Err(plain(
+                "Tailscale isn't connected on this PC. Open it and sign in.".into(),
+            ));
+        }
     };
     // Bound before it is shared, so Tailscale never points at another program's port.
     let listener = TcpListener::bind(("127.0.0.1", PORT)).map_err(|_| {
@@ -334,7 +342,7 @@ pub fn phone_status(state: State<'_, PhoneState>) -> PhoneStatus {
     }
 }
 
-/// What Tailscale is doing on this PC, for the steps shown before phone access is on.
+/// What Tailscale is doing on this PC, for the steps shown before a phone can connect.
 #[tauri::command]
 pub fn phone_tailscale() -> tailscale::State {
     tailscale::state()

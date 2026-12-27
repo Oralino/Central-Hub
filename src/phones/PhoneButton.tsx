@@ -4,15 +4,27 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useNow } from "../lib/useNow";
+import { openLink, useOpenExternal } from "../lib/useOpenExternal";
 import { errorText } from "../settings/api";
 import { Button, Callout, Icon, QrCode, RAIL_WIDTH, RailButton } from "../ui";
 import { useFocusTrap } from "../ui/useFocusTrap";
-import type { PhoneStatus } from "./api";
+import { TAILSCALE_DOWNLOAD_URL, type PhoneStatus, type TailscaleState } from "./api";
 import { api } from "./client";
 import { formatCountdown, formatPairingCode } from "./format";
 
 const WIDTH = 300;
 const GAP = 12;
+/** How often to look whether Tailscale is connected yet. */
+const TAILSCALE_CHECK_MS = 3000;
+
+/** Making and cancelling a code, one after the other: the PC runs commands side by side, so a quick
+ * close could else cancel before the code exists and leave it open. */
+let last: Promise<unknown> = Promise.resolve();
+function inOrder(command: () => Promise<void>): Promise<void> {
+  const next = last.then(command, command);
+  last = next;
+  return next;
+}
 
 export function PhoneButton({ onOpenSettings }: { onOpenSettings: () => void }) {
   const [open, setOpen] = useState(false);
@@ -53,6 +65,9 @@ function PhonePopup({
 }) {
   const panel = useRef<HTMLDivElement>(null);
   const [status, setStatus] = useState<PhoneStatus | null>(null);
+  const [tailscale, setTailscale] = useState<TailscaleState | null>(null);
+  /** Shows how to set up Tailscale on the phone instead of Central's code. */
+  const [help, setHelp] = useState(false);
   /** When the shown code stops working. */
   const [until, setUntil] = useState(0);
   /** A code was asked for, so having none means it was used up. */
@@ -61,7 +76,10 @@ function PhonePopup({
   const [error, setError] = useState<string | null>(null);
   /** The phones paired before the popup opened. */
   const known = useRef<Set<string> | null>(null);
+  /** Phone access was tried again after an earlier problem. */
+  const retried = useRef(false);
   const now = useNow(1000);
+  const openExternal = useOpenExternal();
   useFocusTrap(true, panel, onClose);
 
   const refresh = useCallback(async () => {
@@ -87,7 +105,7 @@ function PhonePopup({
     },
     [refresh],
   );
-  const newCode = useCallback(() => run(api.phoneStartPairing).then(() => setAsked(true)), [run]);
+  const newCode = useCallback(() => run(() => inOrder(api.phoneStartPairing)).then(() => setAsked(true)), [run]);
 
   useEffect(() => {
     const load = () => void refresh().catch((e) => setError(errorText(e)));
@@ -95,12 +113,39 @@ function PhonePopup({
     const off = api.onPhoneChanged(load);
     return () => {
       void off.then((stop) => stop());
-      void api.phoneStopPairing().catch(() => {});
+      void inOrder(api.phoneStopPairing).catch(() => {});
     };
   }, [refresh]);
 
+  // Until Tailscale is connected: installing it and signing in happen outside Central.
+  const connected = tailscale?.kind === "ready";
+  useEffect(() => {
+    if (connected) return;
+    let alive = true;
+    let timer: number | undefined;
+    const check = async () => {
+      const next = await api.phoneTailscale().catch((): TailscaleState => ({ kind: "signedOut" }));
+      if (!alive) return;
+      setTailscale(next);
+      timer = window.setTimeout(() => void check(), TAILSCALE_CHECK_MS);
+    };
+    void check();
+    return () => {
+      alive = false;
+      window.clearTimeout(timer);
+    };
+  }, [connected]);
+
+  // The problem may be from before Tailscale was connected, so try once more.
+  const problem = !!status?.enabled && !!status.problem;
+  useEffect(() => {
+    if (!connected || !problem || retried.current) return;
+    retried.current = true;
+    void run(() => api.phoneSetEnabled(true));
+  }, [connected, problem, run]);
+
   // Also once the owner turned phone access on here.
-  const ready = !!status?.enabled && !!status.address && !status.problem;
+  const ready = connected && !!status?.enabled && !!status.address && !status.problem;
   useEffect(() => {
     if (ready) void newCode();
   }, [ready, newCode]);
@@ -122,6 +167,8 @@ function PhonePopup({
       Open phone settings
     </Button>
   );
+
+  const waiting = <p className="text-xs text-text-muted">This goes on by itself once you're signed in.</p>;
 
   let title: ReactNode = "Central on your phone";
   let text = "";
@@ -146,8 +193,29 @@ function PhonePopup({
         Done
       </Button>
     );
-  } else if (!status) {
+  } else if (!status || !tailscale) {
     text = "Checking phone access…";
+  } else if (tailscale.kind === "notInstalled") {
+    title = "Get Tailscale first";
+    text =
+      "Your phone reaches this PC over Tailscale, a private network between your own devices. Install it and sign in.";
+    body = (
+      <>
+        <Button
+          variant="primary"
+          icon="external"
+          className="justify-center"
+          onClick={() => openExternal(() => openLink(TAILSCALE_DOWNLOAD_URL))}
+        >
+          Get Tailscale
+        </Button>
+        {waiting}
+      </>
+    );
+  } else if (tailscale.kind === "signedOut") {
+    title = "Open Tailscale and sign in";
+    text = "It is installed on this PC but not connected. Its icon is beside the Windows clock.";
+    body = waiting;
   } else if (!status.enabled) {
     text = "Phone access is off. Turning it on lets only your own Tailscale devices reach Central.";
     body = (
@@ -160,9 +228,32 @@ function PhonePopup({
         Turn on phone access
       </Button>
     );
+  } else if (status.problem && busy) {
+    text = "Starting phone access…";
   } else if (status.problem) {
     text = status.problem.text;
     body = settings;
+  } else if (help) {
+    title = "Set up Tailscale on your phone";
+    text = "Scan this one first. It opens Tailscale's download page and works on any phone.";
+    body = (
+      <>
+        <QrCode
+          value={TAILSCALE_DOWNLOAD_URL}
+          label="QR code that opens Tailscale's download page"
+          size={190}
+          className="self-center"
+        />
+        <ol className="flex list-decimal flex-col gap-1.5 pl-5 text-text-secondary">
+          <li>Install Tailscale and sign in with the same account as on this PC</li>
+          <li>Keep Use Tailscale DNS on in its settings</li>
+          <li>Come back here and scan Central's code</li>
+        </ol>
+        <Button variant="primary" className="justify-center" onClick={() => setHelp(false)}>
+          Show Central's code
+        </Button>
+      </>
+    );
   } else if (pairing && secondsLeft > 0) {
     text = "Scan with your phone's camera. Tailscale has to be on, signed in to your account.";
     body = (
@@ -175,6 +266,9 @@ function PhonePopup({
           <span className="text-xs text-text-muted tabular-nums">Works for {formatCountdown(secondsLeft)}</span>
         </div>
         <p className="text-xs text-text-muted">For one phone. Closing this cancels the code.</p>
+        <Button variant="ghost" size="sm" className="justify-center" onClick={() => setHelp(true)}>
+          Phone can't open it?
+        </Button>
       </>
     );
   } else if (asked && !busy) {
@@ -199,7 +293,18 @@ function PhonePopup({
       className="fixed z-50 flex flex-col gap-3 overflow-y-auto rounded-xl border border-line-strong bg-surface-overlay p-4 shadow-overlay outline-none"
     >
       <div>
-        <h2 className="text-title text-text">{title}</h2>
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="min-w-0 text-title text-text">{title}</h2>
+          <Button
+            variant="ghost"
+            size="sm"
+            iconOnly
+            icon="settings"
+            aria-label="Phone settings"
+            className="-mt-1 -mr-1"
+            onClick={onOpenSettings}
+          />
+        </div>
         {text && (
           <p role="status" className="text-xs text-text-muted">
             {text}

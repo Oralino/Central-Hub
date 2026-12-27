@@ -24,11 +24,16 @@ The popup also covers these states:
 - The phone has no version of the button, because it is for adding phones from the PC.
 - Mockup: [phone-qr-button.png](../../../design/mockups/phone-qr-button.png), approved by the owner 2026-12-27.
 
+- Without Tailscale the phone can't reach the page at all, so Central can't explain anything there. The help is on the PC: the popup checks Tailscale when it opens and shows **Get Tailscale** or "Open Tailscale and sign in" instead of a code, and goes on by itself. **Phone can't open it?** shows a second code for Tailscale's download page. Mockup: [phone-qr-tailscale.png](../../../design/mockups/phone-qr-tailscale.png), approved by the owner 2026-12-27.
+- An icon in the popup opens Settings, Phones (owner, 2026-12-27).
+- Making and cancelling a code are sent one after the other, because the PC runs commands side by side.
+
 ## Changes
 Branch `feat/T-192-phone-qr-button`.
 
 - `src/components/PanelRail.tsx`: the Phone button on the rail.
 - `src/phones/PhoneButton.tsx`: the popup with the QR code.
+- `src-tauri/src/phone/mod.rs`, `src/phones/PhonesSettings.tsx`: "not installed" has its own message, and Get Tailscale stays after a failed attempt.
 - `src/phone/InstallScreen.tsx`: the install screen (route `#/install`).
 - `src/phone/install.ts`: catches Chrome's install offer from page load.
 - `src/App.tsx`, `src/phone/PhoneApp.tsx`, `src/phone/routes.ts`, `src/phone/PairScreen.tsx`, `src/phone/main.tsx`.
@@ -45,10 +50,14 @@ Branch `feat/T-192-phone-qr-button`.
 
 In the browser mock: access off and turning it on, a problem and its settings link, a code that ran out and a new one, light theme, Firefox's steps, and the iPhone screen.
 
-Checks: typecheck, lint, format, 236 frontend tests, build. No Rust code changed, so the Rust checks were not run again.
+The Tailscale steps, in the browser mock: not installed and signed out, each going on to a code by itself; an older problem tried again; the download code and back. In the dev app, with Tailscale connected: the popup, the settings icon, and 20 quick opens and closes that left no code behind.
 
-Review by Gemini Hydrogen: two small findings, both fixed, retested and confirmed (an old error stayed on screen, a refused install prompt went unhandled).
+![Not installed, signed out, ready, and the help for the phone](../shots/T-192/tailscale-steps.png)
+
+Checks: typecheck, lint, format, 236 frontend tests, build, `cargo fmt`, clippy, 1189 Rust tests.
+
+Review by Gemini Hydrogen, Tailscale steps and command order included: two small findings, both fixed, retested and confirmed (an old error stayed on screen, a refused install prompt went unhandled).
 
 ![The popup on the PC, and the phone in Chrome and Firefox](../shots/T-192/phone-button.png)
 
-Not tested: scanning with a real phone's camera, a real install, an iPhone.
+Not tested: a PC that really lacks Tailscale or is signed out, scanning with a real phone's camera, a real install, an iPhone.
