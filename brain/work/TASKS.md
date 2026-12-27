@@ -3,7 +3,8 @@
 Index of open and in-progress tickets. Closed ones: [DONE.md](DONE.md). Template: [tickets/_TEMPLATE.md](tickets/_TEMPLATE.md).
 
 ## In progress
-- [T-187 Central on the phone](tickets/in-progress/T-187-phone-app.md): mockup and phone test ready, (owner) tries it on a real phone
+- [T-187 Central on the phone](tickets/in-progress/T-187-phone-app.md): mockup approved and tested on a real phone; built in steps, T-188 first
+- [T-188 Phone connection, pairing and the first live screens](tickets/in-progress/T-188-phone-connection.md): the PC side and the first screens
 - [T-186 Rename chats, and new chats name themselves](tickets/in-progress/T-186-rename-and-name-chats.md): in review
 
 ## Open
