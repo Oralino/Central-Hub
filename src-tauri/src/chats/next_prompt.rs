@@ -68,6 +68,7 @@ pub fn strip_note(text: &str) -> &str {
 /// A reply without its closing `<next-prompt>…</next-prompt>` line, for text handed to another
 /// model (handoffs and carried history on a model switch).
 pub fn strip_reply(text: &str) -> &str {
+    let text = super::names::strip_title(text);
     let trimmed = text.trim_end();
     match trimmed.rfind(TAG_OPEN) {
         Some(i) if trimmed.ends_with(TAG_CLOSE) => text[..i].trim_end(),

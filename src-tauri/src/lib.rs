@@ -332,6 +332,7 @@ pub fn run() {
             chats::search::search_chats,
             chats::archive_chat,
             chats::unarchive_chat,
+            chats::rename_chat,
             chats::preview_delete_chat,
             chats::delete_chat,
             chats::runs::send_chat_message,

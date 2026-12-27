@@ -6,6 +6,17 @@ const TAG = /<next-prompt>([\s\S]*?)<\/next-prompt>/g;
 /** While a reply streams: a tag not closed yet, or its opening still arriving (`<next-pr`). */
 const OPEN_TAG = "<next-prompt>";
 const OPEN_TAIL = /<next-prompt>(?![\s\S]*<\/next-prompt>)[\s\S]*$/;
+/** The name a new chat's model gives itself in its first line (T-175, `chats/names.rs`). */
+const TITLE_LINE = /^\s*<chat-title>[\s\S]*?<\/chat-title>\s*/;
+const TITLE_TAG = "<chat-title>";
+
+/** The reply without its opening title line; a live one also hides a title still arriving. */
+function stripTitle(text: string, live: boolean): string {
+  const out = text.replace(TITLE_LINE, "");
+  if (!live || out !== text) return out;
+  const start = text.trimStart();
+  return start.startsWith(TITLE_TAG) || (start !== "" && TITLE_TAG.startsWith(start)) ? "" : text;
+}
 const MAX_CHARS = 160;
 const NOTE_OPEN = "<hub-note>";
 const NOTE_CLOSE = "</hub-note>";
@@ -19,10 +30,11 @@ function stripPartialOpen(text: string): string {
   return tail.length < OPEN_TAG.length && OPEN_TAG.startsWith(tail) ? text.slice(0, lt) : text;
 }
 
-/** The reply as shown, without its `<next-prompt>` lines. A finished reply loses only complete tags,
+/** The reply as shown, without its title line and `<next-prompt>` lines. A finished reply loses only complete tags,
  * so a reply that merely mentions the tag keeps its text; a live one also hides a tag still arriving. */
-export function stripNextPrompt(text: string, live = false): string {
-  if (!text.includes("<")) return text;
+export function stripNextPrompt(reply: string, live = false): string {
+  if (!reply.includes("<")) return reply;
+  const text = stripTitle(reply, live);
   let out = text.replace(TAG, "");
   if (live) out = stripPartialOpen(out.replace(OPEN_TAIL, ""));
   return out === text ? text : out.trimEnd();

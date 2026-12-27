@@ -60,11 +60,14 @@ export interface ChatIndex {
   via: Record<string, string>;
   /** Number of archived chats across tools (T-050). */
   archivedCount?: number;
+  /** `chatKey`s of the chats the owner renamed (T-175). */
+  renamed: string[];
 }
 
 export interface ArchivedChats {
   chats: ChatSummary[];
   via: Record<string, string>;
+  renamed: string[];
 }
 
 export interface ArchiveResult {
@@ -194,6 +197,9 @@ export const searchChats = (query: string) =>
     }),
   );
 export const archiveChat = (tool: ChatTool, id: string) => invoke<ArchiveResult>("archive_chat", { tool, id });
+/** The owner's own name for a chat, kept by Central only; null goes back to the chat's title (T-175). */
+export const renameChat = (tool: ChatTool, id: string, name: string | null) =>
+  invoke<void>("rename_chat", { tool, id, name });
 export const unarchiveChat = (tool: ChatTool, id: string) => invoke<ArchiveResult>("unarchive_chat", { tool, id });
 export const previewDeleteChat = (tool: ChatTool, id: string) =>
   invoke<DeletePreview>("preview_delete_chat", { tool, id });

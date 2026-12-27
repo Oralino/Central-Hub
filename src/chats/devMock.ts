@@ -66,6 +66,7 @@ const hub = "C:\\Documents\\Script\\Central Hub";
 const game = "C:\\Code\\pixel-garden";
 
 const index: ChatIndex = {
+  renamed: [],
   folders: [
     ...readingFolders,
     {
@@ -123,6 +124,9 @@ const index: ChatIndex = {
 };
 
 const mockArchived = new Set<string>();
+/** chatKey -> the owner's name (T-175). */
+const mockNames = new Map<string, string>();
+const named = (c: ChatSummary): ChatSummary => ({ ...c, title: mockNames.get(chatKey(c)) ?? c.title });
 const mockDeleted = new Set<string>();
 const mockListeners = new Set<() => void>();
 const notifyMock = () => mockListeners.forEach((fn) => fn());
@@ -145,7 +149,17 @@ export const listChats = () => {
     loose: index.loose.filter(active),
     archivedCount: allMockChats().filter((c) => mockArchived.has(chatKey(c)) && !mockDeleted.has(chatKey(c))).length,
   };
-  return pause(withVia(filtered));
+  return pause(
+    withVia({
+      ...filtered,
+      folders: filtered.folders.map((f) => ({
+        ...f,
+        tools: f.tools.map((g) => ({ ...g, chats: g.chats.map(named) })),
+      })),
+      loose: filtered.loose.map(named),
+      renamed: [...mockNames.keys()],
+    }),
+  );
 };
 
 /** Browser stand-in for the Ctrl+K search (T-089): every word in the title or a message. */
@@ -177,7 +191,15 @@ export const listArchivedChats = (): Promise<ArchivedChats> => {
   const chats = allMockChats()
     .filter((c) => mockArchived.has(chatKey(c)) && !mockDeleted.has(chatKey(c)))
     .map((c) => (index.via[c.id] ? { ...c, via: index.via[c.id] } : c));
-  return pause({ chats, via: index.via });
+  return pause({ chats: chats.map(named), via: index.via, renamed: [...mockNames.keys()] });
+};
+
+export const renameChat = (tool: ChatTool, id: string, name: string | null): Promise<void> => {
+  const key = chatKey({ tool, id });
+  if (name === null) mockNames.delete(key);
+  else mockNames.set(key, name);
+  notifyMock();
+  return pause(undefined);
 };
 
 export const archiveChat = (tool: ChatTool, id: string): Promise<ArchiveResult> => {

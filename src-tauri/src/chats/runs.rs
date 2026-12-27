@@ -17,6 +17,7 @@ use super::backends::ChatBackend;
 use super::claude_models;
 use super::hub::{StoredMessage, StoredRole};
 use super::model::{ChatSummary, Tool};
+use super::names;
 use super::next_prompt;
 use crate::approvals::{ApprovalSource, Approvals};
 use crate::extensions::roots::Roots;
@@ -1326,6 +1327,9 @@ fn launch_with_reservation(
         let mut created_id: Option<String> = hub.as_ref().map(|h| h.id.clone());
         let mut held_terminal: Option<ProviderEvent> = None;
         let mut reply = String::new();
+        // A new chat's model names it in its first reply (T-175). A model switch also starts a
+        // new session, but that chat already has its name.
+        let mut naming = (new_chat && pending_switch.is_none()).then(String::new);
         // A Hub run's thinking, saved beside its reply (T-062), and when it began and ended.
         let mut thinking = String::new();
         let mut thought_from: Option<std::time::Instant> = None;
@@ -1475,6 +1479,28 @@ fn launch_with_reservation(
                 }
                 if let ProviderEvent::TextDelta { text } = &event {
                     reply.push_str(text);
+                }
+            }
+            if let Some(head) = &mut naming {
+                if let ProviderEvent::TextDelta { text } = &event {
+                    head.push_str(text);
+                }
+                let found = names::name_in_reply(head).or_else(|| match &event {
+                    ProviderEvent::Done { response } => names::name_in_reply(response),
+                    _ => None,
+                });
+                let id = created_id.as_deref().filter(|id| !id.is_empty());
+                if let (Some(name), Some(id)) = (found, id) {
+                    let chats = app.state::<ChatsState>();
+                    let key = super::archives::archive_key(tool, id);
+                    if let Err(e) = chats.names.set_auto(&key, &name) {
+                        eprintln!("central-hub: {e}");
+                    }
+                    chats.list();
+                    let _ = app.emit("chats-changed", ());
+                    naming = None;
+                } else if head.len() > 8000 || event.is_terminal() {
+                    naming = None;
                 }
             }
             if let Some(delta) = meter.observe(&event) {

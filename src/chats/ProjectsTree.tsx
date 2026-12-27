@@ -4,10 +4,12 @@
 // is kept in localStorage (folder keys, tool rows and whether Chats is open; never titles).
 // T-050 adds row Archive / Delete actions (hover/focus `···` & right-click menu), a Delete
 // confirmation Dialog, and an Archived sidebar view to inspect and unarchive chats.
+// T-175 adds Rename to the same menus; the name is Central's own (`rename_chat`).
 import { refreshWorktrees, useWorktrees, worktreeFor } from "./worktrees";
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { api } from "./client";
 import { useRunningChatKeys } from "./liveRuns";
+import { ChatNameDialog } from "./ChatNameDialog";
 import {
   chatKey,
   type ChatIndex,
@@ -150,6 +152,8 @@ function ProjectsTreeBody({
   // T-050: Archived view state and Delete confirmation dialog state.
   const [showArchived, setShowArchived] = useState(false);
   const [archivedList, setArchivedList] = useState<ChatSummary[] | null>(null);
+  const [archivedRenamed, setArchivedRenamed] = useState<string[]>([]);
+  const [renameTarget, setRenameTarget] = useState<ChatSummary | null>(null);
   const [archivedLoading, setArchivedLoading] = useState(false);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<ChatSummary | null>(null);
@@ -171,6 +175,7 @@ function ProjectsTreeBody({
       .then((res) => {
         if (mine !== archivedRequest.current) return;
         setArchivedList(res.chats);
+        setArchivedRenamed(res.renamed);
       })
       .catch((e) => {
         if (mine !== archivedRequest.current) return;
@@ -229,6 +234,15 @@ function ProjectsTreeBody({
     } finally {
       setBusyKey((cur) => (cur === k ? null : cur));
     }
+  };
+
+  const renamedKeys = showArchived ? archivedRenamed : (index?.renamed ?? []);
+
+  /** Saves the dialog's name (null: back to the chat's own title) and reads the lists again. */
+  const handleRename = async (c: ChatSummary, name: string | null) => {
+    await api.renameChat(c.tool, c.id, name);
+    setRenameTarget(null);
+    refresh();
   };
 
   const handleUnarchive = async (c: ChatSummary) => {
@@ -365,6 +379,7 @@ function ProjectsTreeBody({
             busyKey={busyKey}
             onSelect={onSelect}
             onUnarchive={handleUnarchive}
+            onRename={setRenameTarget}
             onRequestDelete={handleRequestDelete}
           />
         ) : (
@@ -387,6 +402,7 @@ function ProjectsTreeBody({
                   busyKey={busyKey}
                   onSelect={onSelect}
                   onArchive={handleArchive}
+                  onRename={setRenameTarget}
                   onRequestDelete={handleRequestDelete}
                 />
               ))}
@@ -441,6 +457,7 @@ function ProjectsTreeBody({
                     busyKey={busyKey}
                     onSelect={onSelect}
                     onArchive={handleArchive}
+                    onRename={setRenameTarget}
                     onRequestDelete={handleRequestDelete}
                     indent="pl-2"
                     showDot
@@ -457,6 +474,14 @@ function ProjectsTreeBody({
           </>
         )}
       </div>
+
+      <ChatNameDialog
+        chat={renameTarget}
+        where={renameTarget ? `${TOOL_NAME[renameTarget.tool]}, ${folderName(renameTarget.folder)}` : ""}
+        renamed={renameTarget !== null && renamedKeys.includes(chatKey(renameTarget))}
+        onClose={() => setRenameTarget(null)}
+        onRename={handleRename}
+      />
 
       <Dialog
         open={deleteTarget !== null}
@@ -541,6 +566,7 @@ function ArchivedChatsView({
   busyKey,
   onSelect,
   onUnarchive,
+  onRename,
   onRequestDelete,
 }: {
   chats: ChatSummary[] | null;
@@ -548,6 +574,7 @@ function ArchivedChatsView({
   busyKey: string | null;
   onSelect: (c: ChatSummary) => void;
   onUnarchive: (c: ChatSummary) => void;
+  onRename: (c: ChatSummary) => void;
   onRequestDelete: (c: ChatSummary) => void;
 }) {
   if (!chats && loading) {
@@ -608,6 +635,9 @@ function ArchivedChatsView({
                 <MenuItem icon="undo" onSelect={() => onUnarchive(c)}>
                   Unarchive
                 </MenuItem>
+                <MenuItem icon="edit" onSelect={() => onRename(c)}>
+                  Rename
+                </MenuItem>
                 <MenuSeparator />
                 <MenuItem icon="trash" tone="danger" onSelect={() => onRequestDelete(c)}>
                   Delete
@@ -629,6 +659,7 @@ function FolderRow({
   busyKey,
   onSelect,
   onArchive,
+  onRename,
   onRequestDelete,
 }: {
   folder: Folder;
@@ -638,6 +669,7 @@ function FolderRow({
   busyKey: string | null;
   onSelect: (c: ChatSummary) => void;
   onArchive: (c: ChatSummary) => void;
+  onRename: (c: ChatSummary) => void;
   onRequestDelete: (c: ChatSummary) => void;
 }) {
   const open = isOpen(folder.key);
@@ -687,6 +719,7 @@ function FolderRow({
                     busyKey={busyKey}
                     onSelect={onSelect}
                     onArchive={onArchive}
+                    onRename={onRename}
                     onRequestDelete={onRequestDelete}
                     indent="pl-12"
                     label={`${TOOL_NAME[g.tool]} chats in ${folder.name}`}
@@ -707,6 +740,7 @@ function ChatList({
   busyKey,
   onSelect,
   onArchive,
+  onRename,
   onRequestDelete,
   indent,
   showDot,
@@ -717,6 +751,7 @@ function ChatList({
   busyKey: string | null;
   onSelect: (c: ChatSummary) => void;
   onArchive: (c: ChatSummary) => void;
+  onRename: (c: ChatSummary) => void;
   onRequestDelete: (c: ChatSummary) => void;
   indent: string;
   showDot?: boolean;
@@ -746,6 +781,7 @@ function ChatList({
             showDot={showDot}
             onSelect={onSelect}
             onArchive={onArchive}
+            onRename={onRename}
             onRequestDelete={onRequestDelete}
           />
         );
@@ -786,6 +822,7 @@ function ChatRow({
   showDot,
   onSelect,
   onArchive,
+  onRename,
   onRequestDelete,
 }: {
   chat: ChatSummary;
@@ -798,6 +835,7 @@ function ChatRow({
   showDot?: boolean;
   onSelect: (c: ChatSummary) => void;
   onArchive: (c: ChatSummary) => void;
+  onRename: (c: ChatSummary) => void;
   onRequestDelete: (c: ChatSummary) => void;
 }) {
   const triggerBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -869,6 +907,9 @@ function ChatRow({
             />
           )}
         >
+          <MenuItem icon="edit" disabled={busy} onSelect={() => onRename(chat)}>
+            Rename
+          </MenuItem>
           <MenuItem
             icon="archive"
             disabled={running || busy}

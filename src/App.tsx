@@ -293,6 +293,25 @@ export default function App() {
     };
   }, []);
 
+  // The open chat's title is a copy: follow a rename, or the name its model just gave it (T-175).
+  useEffect(() => {
+    const off = chatsApi
+      .onChatsChanged(() => {
+        void chatsApi
+          .listChats()
+          .then((index) => {
+            const all = [...index.loose, ...index.folders.flatMap((f) => f.tools.flatMap((t) => t.chats))];
+            setChat((cur) => {
+              const found = cur && all.find((c) => c.tool === cur.tool && c.id === cur.id);
+              return cur && found && found.title !== cur.title ? { ...cur, title: found.title } : cur;
+            });
+          })
+          .catch(() => {});
+      })
+      .catch(() => null);
+    return () => void off.then((f) => f?.());
+  }, []);
+
   // The newest job started from the open chat, for the panel's Team row (T-084).
   const chatJob = chat
     ? jobs.reduce<Job | undefined>(
