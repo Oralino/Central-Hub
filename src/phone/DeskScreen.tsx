@@ -1,5 +1,5 @@
-// The desktop's own screens inside the phone shell (T-189): chats, jobs, usage, roster, extensions
-// and settings. They talk to the PC through the same `api.ts` files, so what is added there is on the
+// The desktop's own screens inside the phone shell (T-189): chats, jobs, usage, roster, extensions,
+// memory and settings. They talk to the PC through the same `api.ts` files, so what is added there is on the
 // phone too; phone.css adapts their size and layout. Loaded by PhoneApp when first opened.
 import { lazy, Suspense, useCallback, useMemo, useRef, useState } from "react";
 import { rosterToOption } from "../app/rosterOption";
@@ -16,6 +16,7 @@ import SettingsView, { type SettingsSection } from "../settings/SettingsView";
 import { StrataLoadHost } from "../strata/StrataLoadHost";
 import { Spinner } from "../ui";
 import { useUpdater } from "../updater/useUpdater";
+import { MemorySection } from "../usage/MemorySection";
 import UsageView from "../usage/UsageView";
 import { allChats } from "./ChatsScreen";
 import { chatHref, jobHref, type Route } from "./routes";
@@ -54,6 +55,12 @@ export default function DeskScreen(props: Props) {
       return <RosterView />;
     case "extensions":
       return <ExtensionsView />;
+    case "computer":
+      return (
+        <div className="@container flex flex-col gap-7">
+          <MemorySection />
+        </div>
+      );
     case "settings":
       return <Settings section={route.section} />;
     default:

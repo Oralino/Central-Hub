@@ -15,6 +15,7 @@ import type { RosterPreset } from "../roster/api";
 import { api as rosterApi } from "../roster/client";
 import type { AppSettings } from "../settings/api";
 import { api as settingsApi } from "../settings/client";
+import { applyTheme } from "../theme";
 import { Button, Icon, Spinner, ToastProvider, type IconName } from "../ui";
 import { allChats, ChatsScreen } from "./ChatsScreen";
 import { ConfirmSheetHost } from "./ConfirmSheet";
@@ -163,6 +164,17 @@ function useDeskData(enabled: boolean, screen: string) {
   return { teams, settings };
 }
 
+/** The phone looks like the PC: its theme, or a custom theme's base, also behind the status bar. */
+function useDeskTheme(settings: AppSettings | null) {
+  useEffect(() => {
+    if (!settings) return;
+    applyTheme(settings.theme, settings.customThemes.find((t) => t.id === settings.activeCustomTheme)?.base);
+    document
+      .querySelector('meta[name="theme-color"]')
+      ?.setAttribute("content", getComputedStyle(document.documentElement).getPropertyValue("--color-bg"));
+  }, [settings]);
+}
+
 function useRoute(): Route {
   const [route, setRoute] = useState<Route>(() => readRoute(window.location.hash));
   useEffect(() => {
@@ -190,6 +202,7 @@ function PhoneShell() {
   const paired = session.status === "paired";
   const live = usePhoneLiveData(paired);
   const desk = useDeskData(paired, route.screen);
+  useDeskTheme(desk.settings);
   const { blocked, unmatchedApprovals } = partitionNeedsItems(live.approvals, live.needsItems);
   const needsCount = live.approvals.length + blocked.length + unmatchedApprovals.length;
   const waitingIds = useMemo(

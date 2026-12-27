@@ -862,7 +862,7 @@ export default function SettingsView({
             aria-label="Close settings"
             title="Close (Esc)"
             onClick={onClose}
-            className="absolute top-3 right-3 z-10 max-sm:-top-12 max-sm:right-2"
+            className="absolute top-3 right-3 z-10 max-sm:-top-12 max-sm:right-2 max-sm:bg-surface-sunk"
           />
           <div className="min-h-0 flex-1 overflow-y-auto px-6 pt-5 pb-6 max-sm:px-4">
             <div className="max-w-[640px] space-y-6 pr-8 max-sm:pr-0">
