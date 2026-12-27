@@ -23,7 +23,7 @@ Owner, 2026-12-27:
 
 ## Changes
 Branch `feat/T-187-phone-app`:
-- Mockup and phone test: `scripts/phone-test/`, `tests/webPush.test.ts`, `npm run phone:test`, `.gitignore`.
+- Mockup and phone test: `scripts/phone-test/`, removed again on 2026-12-27 (owner) because the real app replaces it. It is in commit `9fddf98`.
 - PC side & Settings > Phones: `src-tauri/src/phone/` (`mod`, `server`, `policy`, `pairing`, `passkey`, `tailscale`, `grants`, `push`), `src-tauri/src/browser/phone.rs`, `src-tauri/src/notify/mod.rs`, `src/phones/`, `src/ui/QrCode.tsx`, `src/settings/SettingsView.tsx`.
 - Phone web app & tools: `phone.html`, `public/phone-sw.js`, `src/phone/` (Home, Chats, Jobs, Needs you, More, Usage, Roster, Extensions, This computer, Settings, This phone, push notifications, Files/Changes/Terminal/Browser tools, ConfirmSheet), `src/artifacts/TreeArtifact.tsx`, `src/artifacts/DocumentArtifact.tsx`.
 - Live bidirectional chat sync (desktop <-> phone): `src-tauri/src/providers/mod.rs` (`RunStarted`, `Steered`), `src-tauri/src/chats/runs.rs` (bounded live run ledger, `list_active_chat_runs`, sequenced `ChatEvent`, `chats-changed` on terminal), `src-tauri/src/lib.rs`, `src-tauri/src/phone/policy.rs`, `src/chats/api.ts`, `src/chats/devMock.ts`, `src/chats/liveRuns.ts` (`syncLiveRuns`, `ensureLiveRuns`, `onRemoteSwitch`, seq & steer deduplication), `src/App.tsx`, `src/components/ChatView.tsx`, `src/phone/PhoneApp.tsx`, `src/phone/ChatsScreen.tsx`, `src/phone/HomeScreen.tsx`.
@@ -77,5 +77,7 @@ Branch `feat/T-187-phone-app`:
   - Switching from Claude Haiku to Gemini Neon on the phone: the open chat moved to the new session on the desktop and the phone, with the answer on both. This started the switch command from the phone's page, not through its model menu.
   - A photo picked in the phone's message box was saved in the chat's folder, and the model named its colour.
   - Checks: typecheck, lint, format, 234 frontend tests (9 new for the live sync in `tests/chats/liveSync.test.ts`), build, `cargo fmt`, clippy, 1189 Rust tests.
+
+- 2026-12-27: the owner tested the finished build on their own phone, live sync included, and everything worked.
 
 Not tested: an iPhone (none available); a photo from a real phone's camera; tapping a notification on the real phone with the Firefox tab closed.
