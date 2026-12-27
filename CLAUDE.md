@@ -45,12 +45,16 @@ Opus diagnoses and designs, plus the checks and the reviewer (see Verification),
 - The hub's own tool loop for raw models: shell and file access limited to the worker's worktree plus a command allowlist.
 - Driving Antigravity through its `agy` CLI, and any provider settings: they go only into the worker process's environment, never into the owner's global tool configs.
 - Cost and token limits that stop runaway jobs.
+- Phone access (`src-tauri/src/phone/`): who gets in, what they may run, and what asks for a fingerprint.
 - Writing to other tools' extension configs (T-005): only on an explicit owner action, with a preview and a backup first, never silently.
 
 ### Design
 `design-advisor` applies (UI project). Every UI design step (new screen, layout change, DESIGN.md direction) shows the owner a visual UI mockup before anything is built.
 
 **Any change to UI code** (`src/**/*.tsx`, `src/styles.css`) follows [brain/design/UI-RULES.md](brain/design/UI-RULES.md): read it and the relevant [COMPONENTS.md](brain/design/COMPONENTS.md) entries first, build from `src/ui/` components and design tokens only (no raw hex, no hand-rolled buttons, no other icon library), and paste the ticked [UI review checklist](brain/design/UI-REVIEW-CHECKLIST.md) with screenshots into the PR.
+
+### Phone (T-187)
+Every new desktop feature gets a phone decision. A new command needs an entry in `src-tauri/src/phone/policy.rs` (yes, confirm, or desktop only with the reason); a test fails without one, and a command that can run code, delete, merge, publish or change settings is never a plain yes. A new screen or action also gets its version in `src/phone/`, or a line in the ticket saying why not.
 
 ### Verification: every bug fix and every feature (owner rule, 2026-12-14)
 Applies to everyone and every AI working in this repo, and overrides the "Review and QA by tier" table in the global team rules (no tier skips it, however small the change). A bug fix or a new feature is not done, and is not committed or put in a PR, until all of this has run. Exempt: changes that alter no behaviour of the app or its tooling (docs, ticket and index edits, comments, formatting). Rust-only, config, CI, script and test changes are not exempt: test them through the app too (for Rust, call the command with `inv(...)` from `cdp.mjs eval`).

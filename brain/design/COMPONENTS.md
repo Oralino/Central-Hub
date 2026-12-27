@@ -9,7 +9,7 @@ The catalogue of Central's base components (v2 "Telemetry", T-021). **Build UI f
 ## Index
 - **Actions:** [Button](#button), [Segmented](#segmented), [Chip](#chip)
 - **Inputs:** [Field](#field), [Toggle](#toggle), [Slider](#slider), [Menu](#menu), [MenuFlyout](#menuflyout), [Suggest](#suggest), [AttachChip](#attachchip), [Composer](#composer)
-- **Layout:** [SectionHeader](#sectionheader), [StatCard](#statcard), [DataTable](#datatable), [JobCard](#jobcard), [NavItem](#navitem), [Disclosure](#disclosure), [Answer](#answer), [ExpandRow](#expandrow), [LedgerRow](#ledgerrow), [FileCard](#filecard), [TableFrame](#tableframe)
+- **Layout:** [SectionHeader](#sectionheader), [StatCard](#statcard), [DataTable](#datatable), [JobCard](#jobcard), [NavItem](#navitem), [Disclosure](#disclosure), [Answer](#answer), [ExpandRow](#expandrow), [LedgerRow](#ledgerrow), [FileCard](#filecard), [TableFrame](#tableframe), [QrCode](#qrcode)
 - **Status:** [Badge](#badge), [StatusDot](#statusdot), [ProviderMark](#providermark), [MascotAvatar](#mascotavatar), [Meter](#meter)
 - **Feedback:** [Dialog](#dialog), [Toast](#toast), [Callout](#callout), [GatePrompt](#gateprompt), [Tooltip](#tooltip), [EmptyState](#emptystate), [Message](#message), [Markdown](#markdown), [Thought](#thought), [ReplyFold](#replyfold), [FindBar](#findbar), [Palette](#palette), [QuestionCard](#questioncard), [SelectionBar](#selectionbar), [ImageViewer](#imageviewer)
 - **Charts:** [Sparkline](#sparkline), [HighlightBars](#highlightbars), [PaceBar](#pacebar), [ShareRow](#sharerow), [Heatmap](#heatmap), [Timeline](#timeline), [QuotaRing](#quotaring), [UsageDial](#usagedial)
@@ -358,6 +358,14 @@ type FileCardProps = { name: string; detail: ReactNode; tile: string; action?: s
 
 ```ts
 type TableFrameProps = { children: ReactNode; onCopy?: () => void; onDownload?: () => void; className?: string; tall?: boolean }
+```
+
+### QrCode
+
+`src/ui/QrCode.tsx` (T-188). Draws a scannable QR code as a single SVG `<path>` using error correction M and a 4-module quiet zone. Uses `.theme-light` (`bg-bg` and `text-text` via `currentColor`) so modules always render dark on a white tile in every theme, with a 1px `--line` border. Carries `role="img"` and an `aria-label`.
+
+```ts
+type QrCodeProps = { value: string; label: string; size?: number; className?: string }
 ```
 
 ### DataTable

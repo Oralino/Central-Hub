@@ -61,7 +61,7 @@ export function GithubAccountsCard({
           ))}
         </ul>
       )}
-      <div className="grid grid-cols-[minmax(0,1fr)_200px_auto] items-start gap-2">
+      <div className="grid grid-cols-[minmax(0,1fr)_200px_auto] items-start gap-2 max-sm:grid-cols-1">
         <Field
           label="Repository folder"
           mono

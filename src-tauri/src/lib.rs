@@ -21,6 +21,7 @@ pub mod harness;
 mod memory;
 pub mod notify;
 pub mod orchestrator;
+pub mod phone;
 pub mod providers;
 pub mod ram;
 pub mod rules;
@@ -184,10 +185,15 @@ pub fn run() {
             }
             // Hidden pages are suspended, then discarded, so they stop costing memory (T-079).
             browser::start_memory_rules(app.handle().clone());
+            app.manage(phone::PhoneState::new(&data_dir));
             // Windows toasts (T-090): shown only for what needs the owner, finished or failed
             // jobs, while the hub window is not the focused one.
             let notifier = std::sync::Arc::new(notify::Notifier::new(
-                std::sync::Arc::new(notify::WindowsToasts::new(app.handle().clone())),
+                // The phones get what Windows shows (T-190).
+                std::sync::Arc::new(phone::push::Everywhere(vec![
+                    std::sync::Arc::new(notify::WindowsToasts::new(app.handle().clone())),
+                    std::sync::Arc::new(app.state::<phone::PhoneState>().push()),
+                ])),
                 {
                     let handle = app.handle().clone();
                     std::sync::Arc::new(move || {
@@ -199,7 +205,7 @@ pub fn run() {
                 },
                 {
                     let handle = app.handle().clone();
-                    std::sync::Arc::new(move || notify::window_focused(&handle))
+                    std::sync::Arc::new(move || notify::owner_watching(&handle))
                 },
             ));
             // "Ask every time" approvals (T-065): requests go to the UI as events; the
@@ -332,6 +338,8 @@ pub fn run() {
             tools::updates::start(app.handle().clone());
             // RAM of the hub, its agents and local models, every few seconds (T-063).
             ram::start(app.handle().clone());
+            // Central on the owner's phone (T-188): starts only when the owner turned it on.
+            phone::resume(app.handle());
             tray::setup_tray(app)?;
             Ok(())
         })
@@ -374,6 +382,10 @@ pub fn run() {
             browser::browser_dev_drain,
             browser::browser_dev_cmd,
             browser::browser_agent_pause,
+            browser::phone::browser_phone_list,
+            browser::phone::browser_phone_open,
+            browser::phone::browser_phone_view,
+            browser::phone::browser_phone_touch,
             artifacts::data::artifact_sqlite_schema,
             artifacts::data::artifact_sqlite_query,
             artifacts::data::artifact_read_workbook,
@@ -413,6 +425,7 @@ pub fn run() {
             chats::composer::save_chat_attachment,
             chats::composer::delete_chat_attachment,
             chats::runs::cancel_chat_run,
+            chats::runs::list_active_chat_runs,
             rules::get_rules_overview,
             rules::suggested_rule_files,
             rules::get_chat_rules,
@@ -530,6 +543,13 @@ pub fn run() {
             approvals::list_approvals,
             approvals::answer_approval,
             notify::needs_you_list,
+            phone::phone_status,
+            phone::phone_tailscale,
+            phone::phone_set_enabled,
+            phone::phone_start_pairing,
+            phone::phone_stop_pairing,
+            phone::phone_remove,
+            phone::phone_set_confirm,
         ]))
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {

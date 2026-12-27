@@ -165,6 +165,15 @@ export function shellId(artifactId: string): string {
   return `term-${h.toString(16).padStart(8, "0")}`;
 }
 
+const inputFilters = new Map<string, (data: string) => string>();
+
+/** Changes what is typed into an artifact's terminal before the shell gets it, or stops doing so
+ * (null). The phone's key row uses it for its sticky Ctrl. */
+export function setTerminalInputFilter(tabId: string, filter: ((data: string) => string) | null): void {
+  if (filter) inputFilters.set(tabId, filter);
+  else inputFilters.delete(tabId);
+}
+
 /** An xterm with the hub's theme, font and addons (fit, web links). */
 function newXterm(options: { cursorBlink?: boolean; disableStdin?: boolean } = {}): {
   term: Terminal;
@@ -209,7 +218,8 @@ function createEntry(id: string, cwd: string | null): Entry {
     snapshot: { status: "starting", shell: null, cwd: null, exitCode: null, error: null },
   };
 
-  term.onData((data) => {
+  term.onData((typed) => {
+    const data = inputFilters.get(id)?.(typed) ?? typed;
     const status = entry.snapshot.status;
     if (status === "running") {
       void api.terminalWrite(entry.shell, data).catch(() => {});

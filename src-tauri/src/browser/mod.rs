@@ -22,6 +22,7 @@ pub mod agy;
 mod capture;
 pub mod mcp;
 mod memory;
+pub mod phone;
 mod scripts;
 mod site;
 

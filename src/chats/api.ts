@@ -351,6 +351,20 @@ export type ProviderEvent =
   | { kind: "mcp_servers"; servers: McpServerStatus[] }
   // What fills the context window; arrives after "done" (T-074).
   | { kind: "context_usage"; categories: ContextCategory[] }
+  // Emitted once when a chat run launches (T-187), so every connected view (desktop and phone)
+  // attaches the run to its chat, shows the user's message, and streams live.
+  | {
+      kind: "run_started";
+      tool: ChatTool;
+      chat_id: string;
+      prompt: string;
+      mode: PermissionMode;
+      started_at_ms: number;
+      from_tool?: ChatTool;
+      from_chat_id?: string;
+    }
+  // Emitted when a steer message enters a running reply (T-187), so other connected views show it.
+  | { kind: "steered"; id: string; text: string; at_ms: number }
   // A message sent while the reply ran reached the model; `id` is what steerChatRun returned.
   // May arrive after "done", when the message starts the CLI's next turn (T-110).
   | { kind: "steer_read"; id: string }
@@ -361,8 +375,28 @@ export type ProviderEvent =
 /** Payload of the "chat-event" Tauri event. */
 export interface ChatEvent {
   runId: string;
+  /** Per-run sequence number for snapshot/stream deduplication; omitted for out-of-band events. */
+  seq?: number;
   event: ProviderEvent;
 }
+
+/** Snapshot of one active chat run (or one still holding background tasks) from the core (T-187). */
+export interface ActiveChatRun {
+  runId: string;
+  tool: ChatTool;
+  chatId: string;
+  fromTool?: ChatTool;
+  fromChatId?: string;
+  prompt: string;
+  mode: PermissionMode;
+  startedAtMs: number;
+  active: boolean;
+  seq: number;
+  events: ProviderEvent[];
+}
+
+/** Lists every chat run currently streaming (or waiting on background tasks) so views catch up live. */
+export const listActiveChatRuns = () => invoke<ActiveChatRun[]>("list_active_chat_runs");
 
 /** Starts a reply in a chat; resolves with the run id once the CLI is running. */
 export const sendChatMessage = (tool: ChatTool, id: string, prompt: string, mode: PermissionMode) =>

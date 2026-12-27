@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type
 import { createPortal } from "react-dom";
 import Sidebar, { type View } from "./components/Sidebar";
 import { syncModelOptions } from "./chats/modelOptions";
+import { syncLiveRuns } from "./chats/liveRuns";
 import { useSidebarWidth } from "./components/SidebarResizer";
 import ChatView, { type ChatLead } from "./components/ChatView";
 import { NEW_CHAT_KEY } from "./components/usePanel";
@@ -144,6 +145,7 @@ export default function App() {
   useFileDropGuard();
   useEffect(() => {
     syncModelOptions();
+    void syncLiveRuns();
   }, []);
 
   // A chat in its own worktree (T-101) counts as its repo: New chat must never start inside

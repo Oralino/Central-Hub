@@ -51,9 +51,10 @@ import { GithubAccountsCard } from "./GithubAccountsCard";
 import { RoutingRules } from "./RoutingRules";
 import { ToolsSection } from "./ToolsSection";
 import { RulesSettingsPage } from "./RulesSettings";
+import { PhonesSettings } from "../phones/PhonesSettings";
 
 export type SettingsSection =
-  "general" | "appearance" | "rules" | "workers" | "limits" | "switching" | "providers" | "tools";
+  "general" | "appearance" | "rules" | "workers" | "limits" | "switching" | "providers" | "tools" | "phones";
 
 const SECTIONS: { id: SettingsSection; label: string; icon: IconName }[] = [
   { id: "general", label: "General", icon: "settings" },
@@ -64,6 +65,7 @@ const SECTIONS: { id: SettingsSection; label: string; icon: IconName }[] = [
   { id: "switching", label: "Model switching", icon: "branch" },
   { id: "providers", label: "Providers", icon: "plug" },
   { id: "tools", label: "Tools", icon: "download" },
+  { id: "phones", label: "Phones", icon: "phone" },
 ];
 
 /** The pages under Appearance (T-089). */
@@ -87,6 +89,8 @@ export interface SettingsViewProps {
   initialSection?: SettingsSection;
   /** A control to scroll to and focus once the section shows, e.g. the chat's "Change timeout" (T-065). */
   initialFocus?: SettingsFocus;
+  /** Sections left out: the phone can't manage phones (T-189). */
+  hidden?: SettingsSection[];
   /** Live auto-updater controller for the Updates card in General (T-054). */
   updater?: UpdaterController;
 }
@@ -354,10 +358,17 @@ export default function SettingsView({
   initialSection = "general",
   initialFocus,
   updater,
+  hidden,
 }: SettingsViewProps) {
   const [section, setSection] = useState<SettingsSection>(initialSection);
   const [appearancePage, setAppearancePage] = useState<AppearancePage>("themes");
   const panelRef = useRef<HTMLDivElement>(null);
+  // On the phone the sections are one row: bring the chosen one into view (T-189).
+  useEffect(() => {
+    panelRef.current
+      ?.querySelector('nav [aria-current="page"]')
+      ?.scrollIntoView({ block: "nearest", inline: "center" });
+  }, [section]);
   const titleId = useId();
   useFocusTrap(true, panelRef, onClose);
   // After the focus trap has moved focus into the panel: show and focus the requested control.
@@ -791,7 +802,7 @@ export default function SettingsView({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-40 flex items-center justify-center bg-bg/70 p-6"
+      className="fixed inset-0 z-40 flex items-center justify-center bg-bg/70 p-6 max-sm:p-0"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -802,16 +813,17 @@ export default function SettingsView({
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className="grid h-[min(680px,90vh)] w-[min(920px,100%)] grid-cols-[200px_minmax(0,1fr)] overflow-hidden rounded-2xl border border-line-strong bg-surface-overlay shadow-overlay outline-none"
+        className="grid h-[min(680px,90vh)] w-[min(920px,100%)] grid-cols-[200px_minmax(0,1fr)] overflow-hidden rounded-2xl border border-line-strong bg-surface-overlay shadow-overlay outline-none max-sm:h-full max-sm:grid-cols-1 max-sm:grid-rows-[auto_minmax(0,1fr)] max-sm:rounded-none max-sm:border-0"
       >
         <nav
-          className="flex min-h-0 flex-col gap-px border-r border-line bg-surface-sunk px-2.5 py-4"
+          // On the phone (T-189) the sections are a row to swipe, above the page.
+          className="flex min-h-0 flex-col gap-px border-r border-line bg-surface-sunk px-2.5 py-4 max-sm:flex-row max-sm:items-center max-sm:overflow-x-auto max-sm:border-r-0 max-sm:border-b max-sm:py-2 max-sm:pr-14 max-sm:*:shrink-0"
           aria-label="Settings sections"
         >
-          <h2 id={titleId} className="px-2 pb-3 text-[16px] font-medium text-text">
+          <h2 id={titleId} className="px-2 pb-3 text-[16px] font-medium text-text max-sm:pb-0">
             Settings
           </h2>
-          {SECTIONS.map((sec) => (
+          {(hidden ? SECTIONS.filter((sec) => !hidden.includes(sec.id)) : SECTIONS).map((sec) => (
             <Fragment key={sec.id}>
               <NavItem
                 icon={sec.icon}
@@ -827,7 +839,7 @@ export default function SettingsView({
               {sec.id === "appearance" &&
                 section === "appearance" &&
                 APPEARANCE_PAGES.map((pg) => (
-                  <div key={pg.id} className="pl-6">
+                  <div key={pg.id} className="pl-6 max-sm:pl-0">
                     <NavItem
                       label={pg.label}
                       current={appearancePage === pg.id}
@@ -837,7 +849,7 @@ export default function SettingsView({
                 ))}
             </Fragment>
           ))}
-          <span className="mt-auto px-2 font-mono text-[11px] leading-relaxed text-text-muted">
+          <span className="mt-auto px-2 font-mono text-[11px] leading-relaxed text-text-muted max-sm:hidden">
             settings.json · Windows Credential Manager
           </span>
         </nav>
@@ -850,10 +862,10 @@ export default function SettingsView({
             aria-label="Close settings"
             title="Close (Esc)"
             onClick={onClose}
-            className="absolute top-3 right-3 z-10"
+            className="absolute top-3 right-3 z-10 max-sm:-top-12 max-sm:right-2 max-sm:bg-surface-sunk"
           />
-          <div className="min-h-0 flex-1 overflow-y-auto px-6 pt-5 pb-6">
-            <div className="max-w-[640px] space-y-6 pr-8">
+          <div className="min-h-0 flex-1 overflow-y-auto px-6 pt-5 pb-6 max-sm:px-4">
+            <div className="max-w-[640px] space-y-6 pr-8 max-sm:pr-0">
               {error && <Callout tone="warning">{error}</Callout>}
 
               {section === "general" && (
@@ -1627,7 +1639,7 @@ export default function SettingsView({
 
                         return (
                           <div key={canon} className="space-y-2.5 p-3.5">
-                            <div className="flex items-start justify-between gap-4">
+                            <div className="flex items-start justify-between gap-4 max-sm:flex-wrap">
                               <div className="space-y-1">
                                 <div className="flex items-center gap-2">
                                   <ProviderChip provider={isAnthropic ? "anthropicApi" : "openAi"}>
@@ -1939,6 +1951,8 @@ export default function SettingsView({
                   }
                 />
               )}
+
+              {section === "phones" && <PhonesSettings />}
             </div>
           </div>
         </div>

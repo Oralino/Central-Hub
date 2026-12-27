@@ -13,3 +13,6 @@ dist-ssr/
 .vscode/*
 !.vscode/extensions.json
 .idea/
+
+# Answers from the phone test (T-187)
+scripts/phone-test/results.json

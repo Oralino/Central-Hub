@@ -1,0 +1,48 @@
+<!doctype html>
+<!-- Mockup: Settings, Phones (T-188). Sample data only. Four states side by side; the QR pattern is decoration. -->
+<html lang="en" class="dark">
+<head>
+<meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><title>Settings, Phones: mockup</title>
+<link rel="stylesheet" href="../brand/tokens.css" />
+<style>
+  @font-face { font-family: G; src: url(../../../node_modules/@fontsource-variable/geist/files/geist-latin-wght-normal.woff2); font-weight: 100 900; }
+  @font-face { font-family: GM; src: url(../../../node_modules/@fontsource-variable/geist-mono/files/geist-mono-latin-wght-normal.woff2); font-weight: 100 900; }
+  * { box-sizing: border-box; } p, h1, h2 { margin: 0; font-size: inherit; font-weight: inherit; }
+  body { margin: 0; padding: 24px; background: var(--surface-sunk); color: var(--text); font: 13px/20px G, "Segoe UI", sans-serif; display: grid; grid-template-columns: repeat(2, 640px); gap: 24px; width: 1352px; }
+  .cap { color: var(--text-muted); margin-bottom: 8px; }
+  .win { height: 560px; border: 1px solid var(--line-strong); border-radius: 14px; background: var(--surface-overlay); overflow: hidden; display: grid; grid-template-columns: 168px 1fr; }
+  nav { background: var(--surface-sunk); border-right: 1px solid var(--line); padding: 14px 8px; display: grid; gap: 1px; align-content: start; color: var(--text-tertiary); }
+  nav b { font-weight: 600; color: var(--text); padding: 0 8px 10px; font-size: 15px; } nav span { height: 30px; display: flex; align-items: center; padding: 0 8px; border-radius: 7px; } nav .on { background: var(--surface-raised); color: var(--text); }
+  main { padding: 18px 20px; display: grid; gap: 14px; align-content: start; overflow: hidden; }
+  h1 { font: 600 15px/22px G; } .mut { color: var(--text-muted); font-size: 12px; line-height: 17px; } .mono { font-family: GM, Consolas, monospace; font-size: 12px; }
+  .row { display: flex; align-items: center; gap: 12px; } .grow { flex: 1; min-width: 0; }
+  .sec { display: flex; align-items: center; gap: 10px; font: 500 11px/14px G; letter-spacing: .04em; text-transform: uppercase; color: var(--text-tertiary); } .sec::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+  .sw { width: 34px; height: 20px; border-radius: 20px; background: var(--line-strong); position: relative; flex: none; } .sw::after { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: var(--text-tertiary); } .sw.on { background: var(--accent); } .sw.on::after { left: 16px; background: #fff; }
+  .btn { height: 32px; padding: 0 14px; border-radius: 8px; border: 1px solid var(--line-strong); background: var(--surface-raised); font-weight: 500; display: inline-flex; align-items: center; } .btn.p { background: var(--primary); color: var(--on-primary); border-color: var(--primary); } .btn.s { height: 28px; padding: 0 10px; font-size: 12px; } .btn.g { background: none; border-color: transparent; color: var(--text-secondary); }
+  .badge { height: 20px; padding: 0 7px; border-radius: 6px; font: 500 11px/20px G; } .ok { background: var(--success-tint); color: var(--success); } .warn { background: var(--warning-tint); color: var(--warning); }
+  .step { display: grid; grid-template-columns: 22px 1fr auto; gap: 10px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); } .n { width: 22px; height: 22px; border-radius: 50%; background: var(--surface-raised); text-align: center; font-size: 12px; line-height: 22px; color: var(--text-secondary); } .n.d { background: var(--success-tint); color: var(--success); }
+  .note { border: 1px solid var(--warning); background: var(--warning-tint); border-radius: 12px; padding: 12px 14px; display: grid; gap: 8px; }
+  .pair { display: grid; grid-template-columns: 168px 1fr; gap: 18px; border: 1px solid var(--line-strong); border-radius: 12px; padding: 16px; } .qr { width: 168px; height: 168px; background: #fff; border-radius: 8px; padding: 10px; }
+  .code { font: 500 24px/32px GM, monospace; letter-spacing: .12em; }
+</style>
+</head>
+<body></body>
+<script>
+  const nav = `<nav><b>Settings</b>${["General", "Appearance", "Rules", "Build-job workers", "Job limits", "Model switching", "Providers", "Tools", "Phones"].map((s) => `<span class="${s === "Phones" ? "on" : ""}">${s}</span>`).join("")}</nav>`;
+  const heading = (on, badge = "") => `<div class="row"><div class="grow"><h1>Phones</h1><p class="mut">Use Central from your iPhone or Android phone. This PC has to be on, with Central running.</p></div>${badge}<span class="sw ${on ? "on" : ""}"></span></div>`;
+  const step = (n, t, s, end = "", done) => `<div class="step"><span class="n ${done ? "d" : ""}">${done ? "✓" : n}</span><div><p>${t}</p><p class="mut">${s}</p></div>${end}</div>`;
+  let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const eye = (x, y) => `<path d="M${x} ${y}h7v7h-7zM${x + 1} ${y + 1}v5h5v-5zM${x + 2} ${y + 2}h3v3h-3z" fill-rule="evenodd"/>`;
+  let dots = ""; for (let y = 0; y < 29; y++) for (let x = 0; x < 29; x++) if (!((x < 8 && y < 8) || (x > 20 && y < 8) || (x < 8 && y > 20)) && rnd() > .52) dots += `<path d="M${x} ${y}h1v1h-1z"/>`;
+  const qr = `<svg viewBox="0 0 29 29" class="qr">${eye(0, 0)}${eye(22, 0)}${eye(0, 22)}${dots}</svg>`;
+  const phone = (n, s, key) => `<div class="row" style="padding:10px 0;border-top:1px solid var(--line)"><div class="grow"><p>${n}</p><p class="mut">${s}</p></div>${key ? '<span class="badge ok">✓ Fingerprint set up</span>' : '<span class="badge warn">! No fingerprint yet</span>'}<span class="btn s">Remove</span></div>`;
+  const confirm = `<div class="row"><div class="grow"><p>Confirm risky steps on the phone</p><p class="mut">Merges, deletes, Full access, pull requests, keys and settings ask for a fingerprint or Face ID. Off, anyone holding an unlocked paired phone can do them.</p></div><span class="sw on"></span></div>`;
+  const states = [
+    ["1. Off, first time", heading(false) + `<div>${step(1, "Install Tailscale on this PC", "Connected as desktop-example", "", true)}${step(2, "Install Tailscale on your phone", "Sign in with the same account, and keep Use Tailscale DNS on in its settings.")}${step(3, "Turn on phone access", "Only your own Tailscale devices can reach it. Nothing is opened to the internet.", '<span class="btn p">Turn on</span>')}</div>`],
+    ["2. Pairing a phone", heading(true, '<span class="badge ok">✓ On</span>') + `<div class="pair">${qr}<div style="display:grid;gap:8px;align-content:start"><p style="font-weight:600">Scan this with your phone's camera</p><p class="mut">On iPhone, add the page to the home screen first, open it from there, then type the code.</p><p class="code">K7QM 4RXD</p><p class="mut">Works once, for another 9:41</p><div class="row"><span class="btn s">Copy link</span><span class="btn s g">Cancel</span></div></div></div>`],
+    ["3. On, with phones", heading(true, '<span class="badge ok">✓ On</span>') + `<div class="row"><span class="mono grow">https://desktop-example.tail1234.ts.net</span><span class="btn s">Copy</span><span class="btn p">Add phone</span></div><p class="sec">Paired phones</p><div>${phone("Galaxy S25 Ultra", "Added today, used 2 minutes ago", true)}${phone("iPad", "Added December 20, used 3 days ago", false)}</div><p class="sec">Safety</p>${confirm}`],
+    ["4. Something is missing", heading(true, '<span class="badge warn">! Not working</span>') + `<div class="note"><p style="font-weight:600">Tailscale has to allow sharing on your network first</p><p>Open the page, approve it, then try again. You do this once.</p><div class="row"><span class="btn">Open Tailscale</span><span class="btn p">Try again</span></div></div><p class="sec">Paired phones</p><div>${phone("Galaxy S25 Ultra", "Added today, used 2 minutes ago", true)}</div>`],
+  ];
+  document.body.innerHTML = states.map(([c, b]) => `<section><p class="cap">${c}</p><div class="win">${nav}<main>${b}</main></div></section>`).join("");
+</script>
+</html>

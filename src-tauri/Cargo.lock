@@ -452,9 +452,11 @@ dependencies = [
 name = "central-hub"
 version = "0.1.14"
 dependencies = [
+ "base64 0.23.1",
  "calamine",
  "portable-pty",
  "quick-xml",
+ "ring",
  "rusqlite",
  "rust_xlsxwriter",
  "serde",

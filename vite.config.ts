@@ -37,6 +37,10 @@ export default defineConfig(() => ({
 
   build: {
     rolldownOptions: {
+      input: {
+        main: fileURLToPath(new URL("./index.html", import.meta.url)),
+        phone: fileURLToPath(new URL("./phone.html", import.meta.url)),
+      },
       treeshake: {
         // The browser mocks are only used in dev builds (each `client.ts` checks `DEV`). Calling
         // them free of side effects lets a release drop their data (T-177).

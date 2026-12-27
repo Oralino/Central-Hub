@@ -48,7 +48,7 @@ const ITEM_SELECTOR = '[role^="menuitem"]:not([aria-disabled="true"])';
 export function Menu({
   trigger,
   placement = "bottom-start",
-  width = 200,
+  width: wanted = 200,
   label,
   onOpen,
   reserveRight = 0,
@@ -68,6 +68,8 @@ export function Menu({
   trapTab?: boolean;
   children: ReactNode;
 }) {
+  // Never wider than the screen, which only happens on a phone (T-189).
+  const width = typeof window === "undefined" ? wanted : Math.min(wanted, window.innerWidth - 2 * EDGE);
   const [open, setOpen] = useState(false);
   const [position, setPosition] = useState<{ top: number; left: number; maxHeight: number } | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);

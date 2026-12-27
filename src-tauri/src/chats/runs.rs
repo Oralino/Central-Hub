@@ -170,6 +170,9 @@ type CodexModelsRead = (std::time::Instant, Result<Vec<ModelFamily>, String>);
 #[derive(Default)]
 pub struct ChatRuns {
     runs: Mutex<HashMap<String, Run>>,
+    /// Active (and background-task) runs with their coalesced events, so a desktop or phone
+    /// view opening or reconnecting mid-run catches up without losing live state (T-187).
+    live: Mutex<HashMap<String, LiveRunState>>,
     next: AtomicU64,
     /// The last `agy models` list and when it was read; kept when a later read fails (T-131).
     agy_models: Mutex<Option<(std::time::Instant, Vec<ModelFamily>)>>,
@@ -217,6 +220,251 @@ pub struct ModelCatalog {
     pub local: Vec<LocalSource>,
 }
 
+/// Cap on stored replay bytes per live run so a very long stream never grows RAM unbounded.
+const MAX_LIVE_EVENT_BYTES: usize = 2 * 1024 * 1024;
+
+/// Metadata about a newly launched run, carried into `RunStarted` and `ActiveChatRun` (T-187).
+struct RunMeta {
+    prompt: String,
+    mode: PermissionMode,
+    /// When this run switched from another chat segment, the segment it left.
+    from: Option<(Tool, String)>,
+}
+
+/// Snapshot of one active chat run (or one whose process still holds background tasks),
+/// returned by `list_active_chat_runs` so any view opening or reconnecting mid-run catches up.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ActiveChatRun {
+    pub run_id: String,
+    pub tool: Tool,
+    pub chat_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from_tool: Option<Tool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from_chat_id: Option<String>,
+    pub prompt: String,
+    pub mode: PermissionMode,
+    pub started_at_ms: u64,
+    pub active: bool,
+    pub seq: u64,
+    pub events: Vec<ProviderEvent>,
+}
+
+struct LiveRunState {
+    run_id: String,
+    tool: Tool,
+    chat_id: String,
+    from_tool: Option<Tool>,
+    from_chat_id: Option<String>,
+    prompt: String,
+    mode: PermissionMode,
+    started_at_ms: u64,
+    active: bool,
+    seq: u64,
+    events: Vec<ProviderEvent>,
+    events_bytes: usize,
+}
+
+fn approx_event_bytes(ev: &ProviderEvent) -> usize {
+    match ev {
+        ProviderEvent::TextDelta { text } | ProviderEvent::ThinkingDelta { text } => {
+            text.len() + 32
+        }
+        ProviderEvent::ToolUse { tool, detail } | ProviderEvent::Refused { tool, detail } => {
+            tool.len() + detail.len() + 32
+        }
+        ProviderEvent::Notice { text } => text.len() + 32,
+        ProviderEvent::Steered { id, text, .. } => id.len() + text.len() + 48,
+        ProviderEvent::SteerRead { id } => id.len() + 32,
+        _ => 128,
+    }
+}
+
+impl LiveRunState {
+    fn new(run_id: String, tool: Tool, chat_id: String, meta: RunMeta, started_at_ms: u64) -> Self {
+        let (from_tool, from_chat_id) = match meta.from {
+            Some((t, id)) => (Some(t), Some(id)),
+            None => (None, None),
+        };
+        Self {
+            run_id,
+            tool,
+            chat_id,
+            from_tool,
+            from_chat_id,
+            prompt: meta.prompt,
+            mode: meta.mode,
+            started_at_ms,
+            active: true,
+            seq: 1,
+            events: Vec::new(),
+            events_bytes: 0,
+        }
+    }
+
+    fn has_background_tasks(&self) -> bool {
+        self.events.iter().any(|e| match e {
+            ProviderEvent::BackgroundTasks { tasks } => !tasks.is_empty(),
+            _ => false,
+        })
+    }
+
+    fn push_bounded(&mut self, event: ProviderEvent) {
+        let cost = approx_event_bytes(&event);
+        if self.events_bytes + cost <= MAX_LIVE_EVENT_BYTES {
+            self.events_bytes += cost;
+            self.events.push(event);
+        }
+    }
+
+    /// Folds an emitted event into the replay buffer, merging adjacent text/thinking deltas and
+    /// replacing snapshot-style events (`Tasks`, `BackgroundTasks`, `McpServers`, `Usage`).
+    fn record(&mut self, event: &ProviderEvent, bump_seq: bool) -> Option<u64> {
+        let seq = if bump_seq {
+            self.seq += 1;
+            Some(self.seq)
+        } else {
+            None
+        };
+        match event {
+            ProviderEvent::Started { session_id, .. } => {
+                if self.chat_id.is_empty() && !session_id.is_empty() {
+                    self.chat_id = session_id.clone();
+                }
+            }
+            ProviderEvent::Done { .. }
+            | ProviderEvent::Failed { .. }
+            | ProviderEvent::Cancelled => {
+                self.active = false;
+                // Keep only post-turn state (background tasks, MCP connectors, subagents, and
+                // still-unread steers) so a process staying up for background tasks stays compact.
+                let read_ids: std::collections::HashSet<String> = self
+                    .events
+                    .iter()
+                    .filter_map(|e| match e {
+                        ProviderEvent::SteerRead { id } => Some(id.clone()),
+                        _ => None,
+                    })
+                    .collect();
+                self.events.retain(|e| match e {
+                    ProviderEvent::BackgroundTasks { .. }
+                    | ProviderEvent::McpServers { .. }
+                    | ProviderEvent::Subagent(_) => true,
+                    ProviderEvent::Steered { id, .. } => !read_ids.contains(id),
+                    _ => false,
+                });
+                self.events_bytes = self.events.iter().map(approx_event_bytes).sum();
+            }
+            ProviderEvent::ThinkingDelta { text } => {
+                self.active = true;
+                if let Some(ProviderEvent::ThinkingDelta { text: prev }) = self.events.last_mut() {
+                    if self.events_bytes + text.len() <= MAX_LIVE_EVENT_BYTES {
+                        prev.push_str(text);
+                        self.events_bytes += text.len();
+                    }
+                } else {
+                    self.push_bounded(event.clone());
+                }
+            }
+            ProviderEvent::ThinkingStarted => {
+                self.active = true;
+                self.push_bounded(ProviderEvent::ThinkingStarted);
+            }
+            ProviderEvent::TextDelta { text } => {
+                self.active = true;
+                if let Some(ProviderEvent::TextDelta { text: prev }) = self.events.last_mut() {
+                    if self.events_bytes + text.len() <= MAX_LIVE_EVENT_BYTES {
+                        prev.push_str(text);
+                        self.events_bytes += text.len();
+                    }
+                } else {
+                    self.push_bounded(event.clone());
+                }
+            }
+            ProviderEvent::ToolUse { .. } => {
+                self.active = true;
+                self.push_bounded(event.clone());
+            }
+            ProviderEvent::Refused { .. }
+            | ProviderEvent::Notice { .. }
+            | ProviderEvent::Steered { .. } => {
+                self.push_bounded(event.clone());
+            }
+            ProviderEvent::SteerRead { id } => {
+                if self
+                    .events
+                    .iter()
+                    .any(|e| matches!(e, ProviderEvent::Steered { id: sid, .. } if sid == id))
+                {
+                    self.active = true;
+                }
+                self.push_bounded(event.clone());
+            }
+            ProviderEvent::Usage(u) => {
+                if let Some(ProviderEvent::Usage(prev)) = self
+                    .events
+                    .iter_mut()
+                    .find(|e| matches!(e, ProviderEvent::Usage(_)))
+                {
+                    prev.output_tokens = prev.output_tokens.max(u.output_tokens);
+                    prev.input_tokens = prev.input_tokens.max(u.input_tokens);
+                    prev.cache_read_tokens = prev.cache_read_tokens.max(u.cache_read_tokens);
+                } else {
+                    self.push_bounded(ProviderEvent::Usage(*u));
+                }
+            }
+            // Each of these holds the whole list, so the newest replaces the one before.
+            ProviderEvent::Tasks { .. }
+            | ProviderEvent::BackgroundTasks { .. }
+            | ProviderEvent::McpServers { .. } => {
+                let same = std::mem::discriminant(event);
+                match self
+                    .events
+                    .iter_mut()
+                    .find(|e| std::mem::discriminant(*e) == same)
+                {
+                    Some(slot) => *slot = event.clone(),
+                    None => self.push_bounded(event.clone()),
+                }
+            }
+            ProviderEvent::Subagent(sub) => {
+                if let Some(ProviderEvent::Subagent(slot)) = self
+                    .events
+                    .iter_mut()
+                    .find(|e| matches!(e, ProviderEvent::Subagent(s) if s.id == sub.id))
+                {
+                    *slot = sub.clone();
+                } else {
+                    self.push_bounded(ProviderEvent::Subagent(sub.clone()));
+                }
+            }
+            ProviderEvent::RunStarted { .. }
+            | ProviderEvent::Billing { .. }
+            | ProviderEvent::Cost { .. }
+            | ProviderEvent::ContextUsage { .. }
+            | ProviderEvent::Write { .. } => {}
+        }
+        seq
+    }
+
+    fn snapshot(&self) -> ActiveChatRun {
+        ActiveChatRun {
+            run_id: self.run_id.clone(),
+            tool: self.tool,
+            chat_id: self.chat_id.clone(),
+            from_tool: self.from_tool,
+            from_chat_id: self.from_chat_id.clone(),
+            prompt: self.prompt.clone(),
+            mode: self.mode,
+            started_at_ms: self.started_at_ms,
+            active: self.active,
+            seq: self.seq,
+            events: self.events.clone(),
+        }
+    }
+}
+
 struct Run {
     tool: Tool,
     chat_id: String,
@@ -226,6 +474,92 @@ struct Run {
 }
 
 impl ChatRuns {
+    /// Registers a newly launched run in the live ledger and returns its `RunStarted` event
+    /// (`seq: 1`) for broadcast to all connected desktop and phone views (T-187).
+    fn start_live(&self, run_id: &str, tool: Tool, chat_id: &str, meta: RunMeta) -> ChatEvent {
+        let started_at_ms = crate::providers::now_ms();
+        let state = LiveRunState::new(
+            run_id.to_string(),
+            tool,
+            chat_id.to_string(),
+            meta,
+            started_at_ms,
+        );
+        let event = ProviderEvent::RunStarted {
+            tool: state.tool,
+            chat_id: state.chat_id.clone(),
+            prompt: state.prompt.clone(),
+            mode: state.mode,
+            started_at_ms,
+            from_tool: state.from_tool,
+            from_chat_id: state.from_chat_id.clone(),
+        };
+        self.live
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(run_id.to_string(), state);
+        ChatEvent {
+            run_id: run_id.to_string(),
+            seq: Some(1),
+            event,
+        }
+    }
+
+    /// Records a sequenced run event and returns its sequence number for `ChatEvent`.
+    fn record_event(&self, run_id: &str, event: &ProviderEvent) -> Option<u64> {
+        self.live
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get_mut(run_id)
+            .and_then(|s| s.record(event, true))
+    }
+
+    /// Records an out-of-band event (`Steered`) without advancing the forwarder's sequence.
+    fn record_unsequenced(&self, run_id: &str, event: &ProviderEvent) {
+        if let Some(s) = self
+            .live
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get_mut(run_id)
+        {
+            s.record(event, false);
+        }
+    }
+
+    /// Updates a new chat run's `chat_id` once its CLI reports `Started { session_id }`.
+    fn set_live_chat_id(&self, run_id: &str, chat_id: &str) {
+        if let Some(s) = self
+            .live
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get_mut(run_id)
+        {
+            s.chat_id = chat_id.to_string();
+        }
+    }
+
+    /// Removes a run from the live ledger once its forwarding thread exits.
+    fn remove_live(&self, run_id: &str) {
+        self.live
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(run_id);
+    }
+
+    /// Snapshots every currently streaming run (or one still holding background tasks).
+    fn active_snapshots(&self) -> Vec<ActiveChatRun> {
+        let mut out: Vec<ActiveChatRun> = self
+            .live
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .values()
+            .filter(|s| s.active || s.has_background_tasks())
+            .map(LiveRunState::snapshot)
+            .collect();
+        out.sort_by_key(|s| s.started_at_ms);
+        out
+    }
+
     /// Has the picker read Antigravity's and Codex's lists again. Called after an update of
     /// either (T-132).
     pub fn expire_models(&self) {
@@ -553,6 +887,10 @@ impl ChatRuns {
 #[serde(rename_all = "camelCase")]
 pub struct ChatEvent {
     pub run_id: String,
+    /// Per-run sequence number (1, 2, 3...) so views hydrated from `list_active_chat_runs`
+    /// deduplicate cleanly; `None` for out-of-band events (`Subagent`, `Steered`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub seq: Option<u64>,
     pub event: ProviderEvent,
 }
 
@@ -788,7 +1126,19 @@ pub fn send_chat_message(
         backend,
         None,
     );
-    launch(&app, &runs, tool, id, Launch::Reply, start)
+    launch(
+        &app,
+        &runs,
+        tool,
+        id,
+        Launch::Reply,
+        RunMeta {
+            prompt,
+            mode,
+            from: None,
+        },
+        start,
+    )
 }
 
 /// What `launch` starts: a reply in a known chat, a new chat, or a switched segment (T-046).
@@ -1073,11 +1423,13 @@ fn launch(
     tool: Tool,
     chat_id: String,
     kind: Launch,
+    meta: RunMeta,
     start: impl FnOnce(&str) -> Result<RunningTask, String>,
 ) -> Result<String, String> {
-    launch_with_reservation(app, runs, None, tool, chat_id, kind, start)
+    launch_with_reservation(app, runs, None, tool, chat_id, kind, meta, start)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn launch_with_reservation(
     app: &AppHandle,
     runs: &ChatRuns,
@@ -1085,6 +1437,7 @@ fn launch_with_reservation(
     tool: Tool,
     chat_id: String,
     kind: Launch,
+    meta: RunMeta,
     start: impl FnOnce(&str) -> Result<RunningTask, String>,
 ) -> Result<String, String> {
     let (new_chat, backend, hub, pending_switch, resume_switch) = match kind {
@@ -1251,6 +1604,15 @@ fn launch_with_reservation(
         }
     }
 
+    // Announce the launched run before spawning the forwarder so `seq: 1` (`RunStarted`)
+    // always precedes every streaming event on both desktop and phone views (T-187).
+    let started_ev = runs.start_live(&run_id, tool, &chat_id, meta);
+    let _ = app.emit("chat-event", started_ev);
+    if hub.is_some() && new_chat {
+        app.state::<ChatsState>().list();
+        let _ = app.emit("chats-changed", ());
+    }
+
     // A new chat's model names it in its first reply (T-186). A model switch also starts a new
     // session, but that chat already has its name.
     let naming = (new_chat && pending_switch.is_none()).then(String::new);
@@ -1262,6 +1624,7 @@ fn launch_with_reservation(
         initial_chat_id: chat_id,
         // A Hub chat is rescanned after every run, new or reply, as its file just changed.
         created_id: hub.as_ref().map(|h| h.id.clone()),
+        unlisted: new_chat && hub.is_none(),
         hub,
         backend,
         pending_switch,
@@ -1308,13 +1671,17 @@ fn end_crashed_run(app: &AppHandle, run_id: &str) {
     runs.untrack_background(run_id);
     app.state::<crate::subagents::Subagents>()
         .parent_ended(run_id);
+    let event = ProviderEvent::Failed {
+        error: REPLY_CRASHED.into(),
+    };
+    let seq = runs.record_event(run_id, &event);
+    runs.remove_live(run_id);
     let _ = app.emit(
         "chat-event",
         ChatEvent {
             run_id: run_id.to_string(),
-            event: ProviderEvent::Failed {
-                error: REPLY_CRASHED.into(),
-            },
+            seq,
+            event,
         },
     );
     let _ = app.emit("chats-changed", ());
@@ -1371,6 +1738,8 @@ struct RunForwarder {
     initial_chat_id: String,
     /// The id of a chat this run created, or of a Hub chat.
     created_id: Option<String>,
+    /// A new CLI chat whose list entry hasn't been announced yet.
+    unlisted: bool,
     hub: Option<HubRun>,
     backend: Option<ChatBackend>,
     pending_switch: Option<PendingSwitch>,
@@ -1453,10 +1822,15 @@ impl RunForwarder {
     }
 
     fn emit(&self, event: ProviderEvent) {
+        let seq = self
+            .app
+            .state::<ChatRuns>()
+            .record_event(&self.run_id, &event);
         let _ = self.app.emit(
             "chat-event",
             ChatEvent {
                 run_id: self.run_id.clone(),
+                seq,
                 event,
             },
         );
@@ -1483,15 +1857,15 @@ impl RunForwarder {
     fn handle(&mut self, event: ProviderEvent) {
         let terminal = event.is_terminal();
         let is_done = matches!(event, ProviderEvent::Done { .. });
-        self.open = match event {
-            _ if terminal => false,
-            // After the reply these start the CLI's own next turn (T-100).
+        let output = matches!(
+            event,
             ProviderEvent::TextDelta { .. }
-            | ProviderEvent::ThinkingDelta { .. }
-            | ProviderEvent::ThinkingStarted
-            | ProviderEvent::ToolUse { .. } => true,
-            _ => self.open,
-        };
+                | ProviderEvent::ThinkingDelta { .. }
+                | ProviderEvent::ThinkingStarted
+                | ProviderEvent::ToolUse { .. }
+        );
+        // After the reply, output starts the CLI's own next turn (T-100).
+        self.open = !terminal && (output || self.open);
         // A second final event never overwrites or doubles a held one: that one goes out first.
         if terminal {
             self.release_held();
@@ -1514,8 +1888,11 @@ impl RunForwarder {
                 }
             }
         }
+        // A tool writes its chat's file by its first output. Other views learn of the chat then, not
+        // only when its reply ends, or a phone would say it doesn't exist (T-187).
         self.emit(event);
-        if terminal && self.created_id.is_some() {
+        if terminal || (self.unlisted && output) {
+            self.unlisted = false;
             let _ = self.app.emit("chats-changed", ());
         }
         self.check_handoff(is_done);
@@ -1599,6 +1976,7 @@ impl RunForwarder {
         self.app
             .state::<super::workspace_info::WorkspaceBaselines>()
             .adopt(&self.run_id, self.tool, session_id);
+        runs.set_live_chat_id(&self.run_id, session_id);
         runs.set_background_chat(&self.run_id, session_id);
         self.app
             .state::<crate::subagents::Subagents>()
@@ -1724,9 +2102,9 @@ impl RunForwarder {
             );
         }
         free_run(&self.app, &self.run_id);
-        self.app
-            .state::<ChatRuns>()
-            .untrack_background(&self.run_id);
+        let runs = self.app.state::<ChatRuns>();
+        runs.untrack_background(&self.run_id);
+        runs.remove_live(&self.run_id);
         // The subagents it started stop too (T-130).
         self.app
             .state::<crate::subagents::Subagents>()
@@ -1864,11 +2242,14 @@ fn enforce_chat_limit(
         }
         _ => return,
     };
+    let event = ProviderEvent::Notice { text };
+    let seq = app.state::<ChatRuns>().record_event(run_id, &event);
     let _ = app.emit(
         "chat-event",
         ChatEvent {
             run_id: run_id.to_string(),
-            event: ProviderEvent::Notice { text },
+            seq,
+            event,
         },
     );
     if *tripped {
@@ -2103,6 +2484,11 @@ fn reply_hub(
         model: stored.model,
     };
     let model = hub.model.clone();
+    let meta = RunMeta {
+        prompt: prompt.clone(),
+        mode: PermissionMode::AcceptEdits,
+        from: None,
+    };
     launch_with_reservation(
         app,
         runs,
@@ -2110,6 +2496,7 @@ fn reply_hub(
         Tool::Hub,
         id.to_string(),
         Launch::HubReply(hub),
+        meta,
         |_: &str| {
             let chat = chats.hub.append(id, StoredRole::User, &prompt)?;
             let earlier = &chat.messages[..chat.messages.len().saturating_sub(1)];
@@ -2803,6 +3190,11 @@ pub fn start_chat(
             Tool::ClaudeCode,
             String::new(),
             Launch::New(Some(backend.clone())),
+            RunMeta {
+                prompt,
+                mode,
+                from: None,
+            },
             cli_start(
                 &app,
                 Tool::ClaudeCode,
@@ -2832,6 +3224,11 @@ pub fn start_chat(
             tool,
             String::new(),
             Launch::New(None),
+            RunMeta {
+                prompt,
+                mode,
+                from: None,
+            },
             cli_start(&app, tool, cmd, parser, mode, None, None, team),
         );
     }
@@ -2860,6 +3257,11 @@ pub fn start_chat(
         tool,
         String::new(),
         Launch::New(None),
+        RunMeta {
+            prompt,
+            mode,
+            from: None,
+        },
         cli_start(&app, tool, cmd, parser, mode, None, None, team),
     )
 }
@@ -2901,12 +3303,18 @@ fn start_plain_chat(
         model: model.to_string(),
     };
     let model = model.to_string();
+    let meta = RunMeta {
+        prompt: prompt.clone(),
+        mode: PermissionMode::AcceptEdits,
+        from: None,
+    };
     launch(
         app,
         runs,
         Tool::Hub,
         chat.id,
         Launch::HubNew(hub),
+        meta,
         |_: &str| {
             Ok(provider.start(TaskRequest {
                 prompt,
@@ -2953,11 +3361,34 @@ pub(crate) fn new_uuid() -> String {
 /// the message's id, or `NOT_STEERABLE` when the chat should queue it instead.
 #[tauri::command]
 pub fn steer_chat_run(
+    app: AppHandle,
     runs: State<'_, ChatRuns>,
     run_id: String,
     text: String,
 ) -> Result<String, String> {
-    runs.steer(&run_id, &text)
+    let id = runs.steer(&run_id, &text)?;
+    let event = ProviderEvent::Steered {
+        id: id.clone(),
+        text,
+        at_ms: crate::providers::now_ms(),
+    };
+    runs.record_unsequenced(&run_id, &event);
+    let _ = app.emit(
+        "chat-event",
+        ChatEvent {
+            run_id,
+            seq: None,
+            event,
+        },
+    );
+    Ok(id)
+}
+
+/// Returns snapshots of every chat run currently streaming (or waiting on background tasks),
+/// so desktop and phone views catch up live when opening or reconnecting mid-run (T-187).
+#[tauri::command]
+pub fn list_active_chat_runs(runs: State<'_, ChatRuns>) -> Vec<ActiveChatRun> {
+    runs.active_snapshots()
 }
 
 /// Stops a run and everything it started. A run that already ended is not an error. Returns
@@ -3580,6 +4011,11 @@ impl SwitchRequest<'_> {
                     next_segment,
                 },
             },
+            RunMeta {
+                prompt,
+                mode,
+                from: Some((tool, id.clone())),
+            },
             cli_start(
                 app,
                 validated.tool,
@@ -3766,6 +4202,11 @@ impl SwitchRequest<'_> {
                     next_segment,
                 },
             },
+            RunMeta {
+                prompt,
+                mode,
+                from: Some((tool, id.clone())),
+            },
             cli_start(app, tool, cmd, parser, mode, Some(id.clone()), local, None),
         )?;
         Ok(SwitchChatResult {
@@ -3823,6 +4264,7 @@ impl SwitchRequest<'_> {
             validated,
             carry,
             prompt,
+            mode,
             is_reset,
             folder,
             now,
@@ -3891,6 +4333,11 @@ impl SwitchRequest<'_> {
             Tool::Hub,
             hub_chat.id,
             Launch::HubNew(hub_run),
+            RunMeta {
+                prompt,
+                mode,
+                from: Some((tool, id.clone())),
+            },
             |_: &str| {
                 Ok(provider.start(TaskRequest {
                     prompt: wrapped,
@@ -4032,6 +4479,11 @@ impl SwitchRequest<'_> {
                     left_at_count: current_raw_len,
                     next_segment,
                 },
+            },
+            RunMeta {
+                prompt,
+                mode,
+                from: Some((tool, id.clone())),
             },
             cli_start_with_budget(
                 app,
@@ -5765,5 +6217,165 @@ mod tests {
             texts(active_messages_from_raw(&raw, &seg(2, None))),
             ["q2", "a2"]
         );
+    }
+
+    #[test]
+    fn live_ledger_coalesces_stream_and_retains_background_runs_until_removed() {
+        let runs = ChatRuns::default();
+        assert!(runs.active_snapshots().is_empty());
+
+        let started = runs.start_live(
+            "run-1",
+            Tool::ClaudeCode,
+            "",
+            RunMeta {
+                prompt: "explain sync".into(),
+                mode: PermissionMode::AcceptEdits,
+                from: None,
+            },
+        );
+        assert_eq!(started.seq, Some(1));
+        assert!(matches!(
+            started.event,
+            ProviderEvent::RunStarted {
+                tool: Tool::ClaudeCode,
+                ref chat_id,
+                ref prompt,
+                ..
+            } if chat_id.is_empty() && prompt == "explain sync"
+        ));
+
+        // Adopting a new chat updates chat_id in the snapshot.
+        assert_eq!(
+            runs.record_event(
+                "run-1",
+                &ProviderEvent::Started {
+                    model: "claude-opus".into(),
+                    session_id: "sess-1".into(),
+                }
+            ),
+            Some(2)
+        );
+        // Adjacent thinking and text deltas coalesce into one entry each.
+        assert_eq!(
+            runs.record_event("run-1", &ProviderEvent::ThinkingStarted),
+            Some(3)
+        );
+        assert_eq!(
+            runs.record_event(
+                "run-1",
+                &ProviderEvent::ThinkingDelta {
+                    text: "step ".into()
+                }
+            ),
+            Some(4)
+        );
+        assert_eq!(
+            runs.record_event(
+                "run-1",
+                &ProviderEvent::ThinkingDelta { text: "one".into() }
+            ),
+            Some(5)
+        );
+        assert_eq!(
+            runs.record_event("run-1", &ProviderEvent::TextDelta { text: "hi ".into() }),
+            Some(6)
+        );
+        assert_eq!(
+            runs.record_event(
+                "run-1",
+                &ProviderEvent::TextDelta {
+                    text: "there".into()
+                }
+            ),
+            Some(7)
+        );
+        // Steer is unsequenced so it never races with the forwarder's monotonic seq.
+        runs.record_unsequenced(
+            "run-1",
+            &ProviderEvent::Steered {
+                id: "st-1".into(),
+                text: "be brief".into(),
+                at_ms: 100,
+            },
+        );
+        // Background tasks snapshot replaces previous snapshots.
+        assert_eq!(
+            runs.record_event(
+                "run-1",
+                &ProviderEvent::BackgroundTasks {
+                    tasks: vec![crate::providers::BackgroundTask {
+                        id: "bg-1".into(),
+                        kind: "local_bash".into(),
+                        description: "cargo test".into(),
+                        status: "running".into(),
+                        started_ms: 100,
+                        output_file: None,
+                    }],
+                }
+            ),
+            Some(8)
+        );
+
+        let snaps = runs.active_snapshots();
+        assert_eq!(snaps.len(), 1);
+        assert_eq!(snaps[0].chat_id, "sess-1");
+        assert_eq!(snaps[0].seq, 8);
+        assert!(snaps[0].active);
+        assert!(snaps[0].events.iter().any(|e| matches!(
+            e,
+            ProviderEvent::ThinkingDelta { text } if text == "step one"
+        )));
+        assert!(snaps[0].events.iter().any(|e| matches!(
+            e,
+            ProviderEvent::TextDelta { text } if text == "hi there"
+        )));
+
+        // Done flips active=false, trims finished turn text, and keeps background tasks + unread steer.
+        assert_eq!(
+            runs.record_event(
+                "run-1",
+                &ProviderEvent::Done {
+                    response: "hi there".into()
+                }
+            ),
+            Some(9)
+        );
+        let after_done = runs.active_snapshots();
+        assert_eq!(after_done.len(), 1);
+        assert!(!after_done[0].active);
+        assert!(
+            !after_done[0]
+                .events
+                .iter()
+                .any(|e| matches!(e, ProviderEvent::TextDelta { .. }))
+        );
+        assert!(
+            after_done[0]
+                .events
+                .iter()
+                .any(|e| matches!(e, ProviderEvent::Steered { id, .. } if id == "st-1"))
+        );
+
+        // Reading that steer reactivates the run (CLI's next turn).
+        assert_eq!(
+            runs.record_event("run-1", &ProviderEvent::SteerRead { id: "st-1".into() }),
+            Some(10)
+        );
+        assert!(runs.active_snapshots()[0].active);
+
+        // Clearing background tasks + Done drops it from active_snapshots, and remove_live frees it.
+        runs.record_event(
+            "run-1",
+            &ProviderEvent::BackgroundTasks { tasks: Vec::new() },
+        );
+        runs.record_event(
+            "run-1",
+            &ProviderEvent::Done {
+                response: "ok".into(),
+            },
+        );
+        assert!(runs.active_snapshots().is_empty());
+        runs.remove_live("run-1");
     }
 }

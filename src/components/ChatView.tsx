@@ -31,6 +31,7 @@ import { TOOL_NAME } from "../chats/ProjectsTree";
 import {
   clearItems,
   onNewChat,
+  onRemoteSwitch,
   saveMode,
   savedMode,
   sendMessage,
@@ -151,8 +152,9 @@ export default function ChatView({
   defaultFolder: string | null;
   /** Opens a chat; null shows the new-chat screen. */
   onOpenChat: (chat: ChatSummary | null) => void;
-  /** Shows an empty chat (after /clear) instead of the home overview while no chat is open. */
-  blank?: boolean;
+  /** Shows an empty chat instead of the home overview while no chat is open: after /clear, or
+   * "new" on the phone, where Home is a screen of its own (T-189). */
+  blank?: boolean | "new";
   /** Called when /clear emptied the chat, just before the chat is closed. */
   onCleared?: () => void;
   jobs?: Job[];
@@ -542,6 +544,31 @@ export default function ChatView({
     onSeedUsed?.();
   }, [seed, chat, onSeedUsed, setNewPicks]);
 
+  const [reloadTick, setReloadTick] = useState(0);
+  useEffect(() => {
+    const onReload = () => {
+      if (!runningRef.current) setReloadTick((n) => n + 1);
+    };
+    window.addEventListener("central-phone-reload", onReload);
+    return () => window.removeEventListener("central-phone-reload", onReload);
+  }, []);
+
+  // Follow a model switch initiated from another view (phone <-> desktop) on the open chat (T-187).
+  const chatRef = useRef(chat);
+  chatRef.current = chat;
+  const onOpenChatRef = useRef(onOpenChat);
+  onOpenChatRef.current = onOpenChat;
+  useEffect(
+    () =>
+      onRemoteSwitch((oldKey, next) => {
+        const cur = chatRef.current;
+        if (!cur || chatKey(cur) !== oldKey) return;
+        adoptedKeyRef.current = chatKey(next);
+        onOpenChatRef.current({ ...cur, tool: next.tool, id: next.id });
+      }),
+    [],
+  );
+
   useEffect(() => {
     if (!chatTool || !chatId) {
       transcriptLoadedKeyRef.current = null;
@@ -616,7 +643,7 @@ export default function ChatView({
     return () => {
       alive = false;
     };
-  }, [chatTool, chatId, live.doneCount, waitingForNewTranscript, running, wanted.n]);
+  }, [chatTool, chatId, live.doneCount, waitingForNewTranscript, running, wanted.n, reloadTick]);
 
   // T-185: older messages were added above, so keep the owner's place. Before paint, so no jump.
   useLayoutEffect(() => {
@@ -1644,7 +1671,7 @@ ${d}`
       )}
       <ReadingLayer rootRef={feedRef} resetKey={currentChatKey} />
       <header className="flex h-14 shrink-0 items-center gap-3 border-b border-line px-6">
-        <div className="flex min-w-0 flex-col">
+        <div data-phone="title" className="flex min-w-0 flex-col">
           <span className="truncate text-title text-text">
             {chat ? chat.title : blank ? "Cleared chat" : "New chat"}
           </span>
@@ -1801,8 +1828,12 @@ ${d}`
         <div className="min-h-0 flex-1 [scrollbar-gutter:stable_both-edges] overflow-y-auto px-3.5 py-6">
           {blank ? (
             <div className="flex h-full flex-col items-center justify-center gap-1 text-center">
-              <p className="text-title text-text">Chat cleared</p>
-              <p className="text-text-muted">The agent has no memory of it. Start a new task below.</p>
+              <p className="text-title text-text">{blank === "new" ? "Start a new chat" : "Chat cleared"}</p>
+              <p className="text-text-muted">
+                {blank === "new"
+                  ? "Pick a folder and a model below, then say what you need."
+                  : "The agent has no memory of it. Start a new task below."}
+              </p>
             </div>
           ) : (
             <HomeOverview

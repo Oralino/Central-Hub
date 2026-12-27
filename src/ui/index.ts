@@ -66,4 +66,5 @@ export { QuestionCard, answerFor, type QuestionItem } from "./QuestionCard";
 export { FindBar } from "./FindBar";
 export { SelectionAction, SelectionBar } from "./SelectionBar";
 export { ImageViewer } from "./ImageViewer";
+export { QrCode, type QrCodeProps } from "./QrCode";
 export { Palette, type PaletteGroup, type PaletteItem } from "./Palette";

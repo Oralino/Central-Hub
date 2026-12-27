@@ -268,6 +268,27 @@ pub enum ProviderEvent {
         /// The window the CLI is running this model at (`maxTokens`), when it said.
         window_tokens: Option<u64>,
     },
+    /// Emitted once when a chat run launches (T-187), so every connected view (desktop and
+    /// phone) attaches the run to its chat, shows the user's message, and streams live.
+    RunStarted {
+        tool: crate::extensions::model::Tool,
+        /// Empty for a new CLI chat until `Started { session_id }` arrives.
+        chat_id: String,
+        prompt: String,
+        mode: PermissionMode,
+        started_at_ms: u64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        from_tool: Option<crate::extensions::model::Tool>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        from_chat_id: Option<String>,
+    },
+    /// Emitted when a steer message enters a running reply (T-187), so other connected views
+    /// show the steered message and clear its tag when `SteerRead` arrives.
+    Steered {
+        id: String,
+        text: String,
+        at_ms: u64,
+    },
     /// A message the owner sent while the reply ran (T-110) has reached the model. Claude
     /// Code echoes it back (`isReplay`) as it reads it; `id` is the one `steer_chat_run`
     /// returned. May follow `Done` on an interactive run, when the message starts the CLI's

@@ -42,6 +42,11 @@ portable-pty = "0.9.0"
 # Cargo.lock through the updater; only the deflate decoder is enabled. Also the slides artifact (T-069).
 zip = { version = "9", default-features = false, features = ["deflate"] }
 
+# Phone access (T-188): passkey signatures and random codes. Both are already in Cargo.lock
+# through the updater.
+ring = "0.17"
+base64 = "0.23"
+
 [dev-dependencies]
 tempfile = "3"
 # Writes .xlsx fixtures for the spreadsheet artifact tests (T-068).
@@ -65,6 +70,8 @@ windows-sys = { version = "0.61", features = [
     # Private working set per process for the RAM view (T-063).
     "Win32_System_ProcessStatus",
     "Win32_System_Threading",
+    # Last key press or mouse move, so notifications go out when the owner is away (T-190).
+    "Win32_UI_Input_KeyboardAndMouse",
 ] }
 
 

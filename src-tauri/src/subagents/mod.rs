@@ -2523,6 +2523,7 @@ impl Subagents {
                 "chat-event",
                 json!(crate::chats::runs::ChatEvent {
                     run_id: s.parent_run.clone(),
+                    seq: None,
                     event: ProviderEvent::Subagent(s.info.clone()),
                 }),
             );
