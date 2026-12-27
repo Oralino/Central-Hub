@@ -19,7 +19,7 @@ Claude, GPT, Gemini and local models, working as one team on your Windows PC.
 
 <br>
 
-<img src="brain/design/readme/hero-dark.webp" alt="A finished build job in Central that passed review, QA and CI and was merged, with the same job open on a phone" width="100%">
+<img src="brain/design/readme/central-job.webp" alt="A finished build job in Central that passed review, QA and CI and was merged, with the same job open on a phone" width="100%">
 
 </div>
 
@@ -43,25 +43,25 @@ The job above is real: Claude wrote the code, Codex reviewed it over three round
 
 Move a chat from Claude to Gemini, GPT or a local model at any point. Central hands the new model a short summary or the full history, so it carries on where the last one stopped. Below, Opus reaches its 5-hour limit and Gemini finishes the work in the same chat.
 
-<img src="brain/design/readme/switch-dark.webp" alt="Left: a chat where Opus reaches its limit and Gemini Neon continues. Right: the model menu, with Claude Code, Antigravity and Codex models, effort levels and how to carry the chat over" width="100%">
+<img src="brain/design/readme/central-switch.webp" alt="Left: a chat where Opus reaches its limit and Gemini Neon continues. Right: the model menu, with Claude Code, Antigravity and Codex models, effort levels and how to carry the chat over" width="100%">
 
 ### Every chat in one place
 
 Start or resume chats from Claude Code, Codex, Antigravity, an API or a local model, all in one sidebar. Changes, files, a terminal and a browser open right beside the conversation.
 
-<img src="brain/design/readme/chat-dark.webp" alt="A chat with an Antigravity agent that opened a pull request, with projects in the sidebar and the side panel showing its team and results" width="100%">
+<img src="brain/design/readme/central-chat.webp" alt="A chat with an Antigravity agent that opened a pull request, with projects in the sidebar and the side panel showing its team and results" width="100%">
 
 ### Build a team
 
 Choose who writes, who reviews and who leads, with a model and effort level for each. The same team helps in chats and runs build jobs.
 
-<img src="brain/design/readme/roster-dark.webp" alt="The Roster with four members on Gemini, Claude and a local model, each with a role and the quota it has left" width="100%">
+<img src="brain/design/readme/central-roster.webp" alt="The Roster with four members on Gemini, Claude and a local model, each with a role and the quota it has left" width="100%">
 
 ### Know your limits before you hit them
 
 See how much of each plan is used, when it resets, and whether you are on pace to run out. Tokens and API costs are tracked by provider, model and chat.
 
-<img src="brain/design/readme/usage-dark.webp" alt="Plan limits for Claude Code, Antigravity and Codex, with a warning that Codex is close to its limit" width="100%">
+<img src="brain/design/readme/central-usage.webp" alt="Plan limits for Claude Code, Antigravity and Codex, with a warning that Codex is close to its limit" width="100%">
 
 ### And the rest
 
@@ -78,7 +78,7 @@ See how much of each plan is used, when it resets, and whether you are on pace t
 
 Central also runs on your phone as a home-screen app. Click **Phone** in the app, scan the QR code, and you have your chats, jobs, approvals and even the terminal with you.
 
-<img src="brain/design/readme/phone-dark.webp" alt="Central on a phone: the chat list, a finished build job and the team roster" width="100%">
+<img src="brain/design/readme/central-phone.webp" alt="Central on a phone: the chat list, a finished build job and the team roster" width="100%">
 
 - **Private:** the connection goes through your own [Tailscale](https://tailscale.com) network, which needs to be on the PC and the phone. Central has no server in between.
 - **Safe:** risky steps such as merging, deleting or running a terminal ask for your fingerprint or face, unless you turn that off.
