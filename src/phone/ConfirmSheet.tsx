@@ -27,6 +27,12 @@ const ACTIONS: Record<string, [title: string, detail: string]> = {
   remove_chat_worktree: ["Remove this worktree?", "Its folder is deleted from your PC."],
   set_chat_worktree_setup: ["Change the setup command?", "Your PC runs it for every new worktree in this project."],
   set_chat_worktree_folder: ["Change the worktree folder?", "New worktrees go there."],
+  terminal_open: ["Open a terminal?", "You can run any command on your PC in it until it is closed."],
+  artifact_write_file: ["Save this file?", "It is changed on your PC."],
+  browser_phone_open: ["Open this page on your PC?", "You see it here and can use it as if you sat there."],
+  browser_phone_view: ["Use this page?", "It runs on your PC and may be signed in to your accounts."],
+  browser_phone_touch: ["Use this page?", "It runs on your PC and may be signed in to your accounts."],
+  browser_go: ["Use this page?", "It runs on your PC and may be signed in to your accounts."],
   start_job: ["Start a job with Full access?", "Your build-job workers can run any command on your PC without asking."],
   retry_blocked_task: [
     "Retry with Full access?",

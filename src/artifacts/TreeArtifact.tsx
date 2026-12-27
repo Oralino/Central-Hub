@@ -162,7 +162,12 @@ export default function TreeArtifact({ artifact }: BodyProps) {
             indent={depth}
             selected={selected === c.path}
             title={c.path}
-            onClick={() => setSelected(c.path)}
+            // The phone has no room for the preview and no double click: a tap opens the file (T-189).
+            onClick={() =>
+              window.matchMedia("(max-width: 639px)").matches && m.tone !== "del"
+                ? openFile(spec.root, c.path)
+                : setSelected(c.path)
+            }
             onDoubleClick={() => m.tone !== "del" && openFile(spec.root, c.path)}
             lead={
               <span className="flex items-center gap-1">
@@ -235,7 +240,7 @@ export default function TreeArtifact({ artifact }: BodyProps) {
       )}
       {listing && (
         <div className="flex min-h-0 flex-1">
-          <div className="flex w-[46%] max-w-md min-w-60 shrink-0 flex-col border-r border-line bg-surface-sunk">
+          <div className="flex w-[46%] max-w-md min-w-60 shrink-0 flex-col border-r border-line bg-surface-sunk max-sm:w-full max-sm:max-w-none max-sm:border-r-0">
             <div className="p-2">
               <input
                 className={inputClass({ size: "sm" })}
@@ -261,7 +266,7 @@ export default function TreeArtifact({ artifact }: BodyProps) {
               ))}
             </div>
           </div>
-          <div className="flex min-w-0 flex-1 flex-col">
+          <div className="flex min-w-0 flex-1 flex-col max-sm:hidden">
             {!selectedFile ? (
               <EmptyState icon="file" title="Pick a file">
                 Its first lines show here. Double-click a file to open it as its own tab.
