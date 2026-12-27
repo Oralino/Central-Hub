@@ -27,6 +27,7 @@ import type {
   HubSubagentInfo,
   McpServerStatus,
   ChatEvent,
+  ActiveChatRun,
   ChatIndex,
   ChatSummary,
   ChatTool,
@@ -1295,6 +1296,8 @@ export const onChatEvent = (handler: (e: ChatEvent) => void) => {
   handlers.add(handler);
   return Promise.resolve(() => void handlers.delete(handler));
 };
+
+export const listActiveChatRuns = (): Promise<ActiveChatRun[]> => Promise.resolve([]);
 
 /** The team preview (T-144): `?mock=budget` shows the budget card with one handoff and one waiting. */
 let teamPending: PendingHandoff[] =

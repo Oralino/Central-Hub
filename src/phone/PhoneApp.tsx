@@ -5,6 +5,7 @@ import type { ApprovalRequest } from "../approvals/api";
 import { api as approvalsApi } from "../approvals/client";
 import type { ChatIndex } from "../chats/api";
 import { api as chatsApi } from "../chats/client";
+import { syncLiveRuns } from "../chats/liveRuns";
 import type { Job } from "../jobs/api";
 import { api as jobsApi } from "../jobs/client";
 import type { NeedsYouItem } from "../needsyou/api";
@@ -100,6 +101,7 @@ function usePhoneLiveData(enabled: boolean) {
     if (!enabled) return;
 
     refresh();
+    void syncLiveRuns();
     let disposed = false;
     const unlisteners: (() => void)[] = [];
     const register = (promise: Promise<() => void>) => {
@@ -121,7 +123,10 @@ function usePhoneLiveData(enabled: boolean) {
 
     register(chatsApi.onChatsChanged(() => scheduleRefresh()));
 
-    const onReload = () => refresh();
+    const onReload = () => {
+      refresh();
+      void syncLiveRuns();
+    };
     window.addEventListener("central-phone-reload", onReload);
 
     return () => {

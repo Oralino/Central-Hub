@@ -1,6 +1,7 @@
 // Home tab for the phone web app (T-188). Shows a greeting, waiting count with CTA to Needs you,
 // active build jobs with a task progress strip, and recent chats from the PC's real chat index.
-import type { ChatIndex } from "../chats/api";
+import { chatKey, type ChatIndex } from "../chats/api";
+import { useRunningChatKeys } from "../chats/liveRuns";
 import type { Job } from "../jobs/api";
 import { Badge, Button, Card, SectionHeader } from "../ui";
 import { allChats, ChatRow } from "./ChatsScreen";
@@ -59,6 +60,7 @@ export function HomeScreen({
   loading: boolean;
   onNavigate: (tab: PhoneTab) => void;
 }) {
+  const runningKeys = useRunningChatKeys();
   const runningJobs = jobs.filter((j) => j.status === "running" || j.status === "blocked" || j.status === "pending");
   const chats = allChats(chatIndex).slice(0, 5);
 
@@ -127,7 +129,12 @@ export function HomeScreen({
         ) : (
           <div className="divide-y divide-line">
             {chats.map((chat) => (
-              <ChatRow key={`${chat.tool}:${chat.id}`} chat={chat} waiting={waitingIds.has(chat.id)} />
+              <ChatRow
+                key={`${chat.tool}:${chat.id}`}
+                chat={chat}
+                waiting={waitingIds.has(chat.id)}
+                running={runningKeys.has(chatKey(chat))}
+              />
             ))}
           </div>
         )}

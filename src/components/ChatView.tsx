@@ -31,6 +31,7 @@ import { TOOL_NAME } from "../chats/ProjectsTree";
 import {
   clearItems,
   onNewChat,
+  onRemoteSwitch,
   saveMode,
   savedMode,
   sendMessage,
@@ -543,6 +544,31 @@ export default function ChatView({
     onSeedUsed?.();
   }, [seed, chat, onSeedUsed, setNewPicks]);
 
+  const [reloadTick, setReloadTick] = useState(0);
+  useEffect(() => {
+    const onReload = () => {
+      if (!runningRef.current) setReloadTick((n) => n + 1);
+    };
+    window.addEventListener("central-phone-reload", onReload);
+    return () => window.removeEventListener("central-phone-reload", onReload);
+  }, []);
+
+  // Follow a model switch initiated from another view (phone <-> desktop) on the open chat (T-187).
+  const chatRef = useRef(chat);
+  chatRef.current = chat;
+  const onOpenChatRef = useRef(onOpenChat);
+  onOpenChatRef.current = onOpenChat;
+  useEffect(
+    () =>
+      onRemoteSwitch((oldKey, next) => {
+        const cur = chatRef.current;
+        if (!cur || chatKey(cur) !== oldKey) return;
+        adoptedKeyRef.current = chatKey(next);
+        onOpenChatRef.current({ ...cur, tool: next.tool, id: next.id });
+      }),
+    [],
+  );
+
   useEffect(() => {
     if (!chatTool || !chatId) {
       transcriptLoadedKeyRef.current = null;
@@ -617,7 +643,7 @@ export default function ChatView({
     return () => {
       alive = false;
     };
-  }, [chatTool, chatId, live.doneCount, waitingForNewTranscript, running, wanted.n]);
+  }, [chatTool, chatId, live.doneCount, waitingForNewTranscript, running, wanted.n, reloadTick]);
 
   // T-185: older messages were added above, so keep the owner's place. Before paint, so no jump.
   useLayoutEffect(() => {

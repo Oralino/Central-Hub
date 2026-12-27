@@ -2,8 +2,9 @@
 // (project folder -> model/tool subfolder -> chats, 3 newest then Show more), plus Other chats
 // for chats without a folder and full-text search across all chats.
 import { useEffect, useState } from "react";
-import type { ChatHit, ChatIndex, ChatSummary, Folder, ToolGroup } from "../chats/api";
+import { chatKey, type ChatHit, type ChatIndex, type ChatSummary, type Folder, type ToolGroup } from "../chats/api";
 import { api } from "../chats/client";
+import { useRunningChatKeys } from "../chats/liveRuns";
 import { TOOL_NAME } from "../chats/ProjectsTree";
 import { formatAge } from "../lib/time";
 import { Badge, Button, Card, EmptyState, Icon, ProviderMark, SectionHeader, Spinner, toProvider } from "../ui";
@@ -31,7 +32,17 @@ export function allChats(index: ChatIndex | null): ChatSummary[] {
 }
 
 /** One chat in a flat list (Home, search results, Other chats): provider logo, title, subtitle and age. */
-export function ChatRow({ chat, waiting, snippet }: { chat: ChatSummary; waiting?: boolean; snippet?: string }) {
+export function ChatRow({
+  chat,
+  waiting,
+  running,
+  snippet,
+}: {
+  chat: ChatSummary;
+  waiting?: boolean;
+  running?: boolean;
+  snippet?: string;
+}) {
   return (
     <a
       href={chatHref(chat)}
@@ -46,6 +57,10 @@ export function ChatRow({ chat, waiting, snippet }: { chat: ChatSummary; waiting
         <Badge tone="warning" icon="alert">
           Needs you
         </Badge>
+      ) : running ? (
+        <Badge tone="accent" dot="running">
+          Running
+        </Badge>
       ) : (
         <span className="shrink-0 font-mono text-xs text-text-muted tabular-nums">{formatAge(chat.updatedMs)}</span>
       )}
@@ -55,7 +70,7 @@ export function ChatRow({ chat, waiting, snippet }: { chat: ChatSummary; waiting
 }
 
 /** One chat nested inside a project's model/tool subfolder (omits redundant folder & provider icon). */
-function NestedChatRow({ chat, waiting }: { chat: ChatSummary; waiting: boolean }) {
+function NestedChatRow({ chat, waiting, running }: { chat: ChatSummary; waiting: boolean; running: boolean }) {
   return (
     <a
       href={chatHref(chat)}
@@ -68,6 +83,10 @@ function NestedChatRow({ chat, waiting }: { chat: ChatSummary; waiting: boolean 
       {waiting ? (
         <Badge tone="warning" icon="alert">
           Needs you
+        </Badge>
+      ) : running ? (
+        <Badge tone="accent" dot="running">
+          Running
         </Badge>
       ) : (
         <span className="shrink-0 font-mono text-xs text-text-muted tabular-nums">{formatAge(chat.updatedMs)}</span>
@@ -131,15 +150,18 @@ function ToolSubfolder({
   open,
   onToggle,
   waitingIds,
+  runningKeys,
 }: {
   folderKey: string;
   group: ToolGroup;
   open: boolean;
   onToggle: () => void;
   waitingIds: ReadonlySet<string>;
+  runningKeys: ReadonlySet<string>;
 }) {
   const [limit, setLimit] = useState(CHATS_FIRST);
   const waitingCount = group.chats.filter((c) => waitingIds.has(c.id)).length;
+  const runningCount = group.chats.filter((c) => runningKeys.has(chatKey(c))).length;
   const shown = group.chats.slice(0, limit);
   const remaining = group.chats.length - shown.length;
 
@@ -162,12 +184,22 @@ function ToolSubfolder({
             {waitingCount}
           </Badge>
         )}
+        {runningCount > 0 && (
+          <Badge tone="accent" dot="running">
+            {runningCount}
+          </Badge>
+        )}
         <span className="shrink-0 font-mono text-xs text-text-muted tabular-nums">{group.chats.length}</span>
       </Button>
       {open && (
         <div className="divide-y divide-line border-t border-line bg-surface-sunk/40">
           {shown.map((chat) => (
-            <NestedChatRow key={`${chat.tool}:${chat.id}`} chat={chat} waiting={waitingIds.has(chat.id)} />
+            <NestedChatRow
+              key={`${chat.tool}:${chat.id}`}
+              chat={chat}
+              waiting={waitingIds.has(chat.id)}
+              running={runningKeys.has(chatKey(chat))}
+            />
           ))}
           {(remaining > 0 || limit > CHATS_FIRST) && (
             <div className="flex items-center gap-2 py-0.5 pr-3 pl-8">
@@ -197,6 +229,7 @@ function FolderSection({
   onToggleFolder,
   onToggleTool,
   waitingIds,
+  runningKeys,
 }: {
   folder: Folder;
   open: boolean;
@@ -204,9 +237,14 @@ function FolderSection({
   onToggleFolder: () => void;
   onToggleTool: (toolKey: string) => void;
   waitingIds: ReadonlySet<string>;
+  runningKeys: ReadonlySet<string>;
 }) {
   const total = folder.tools.reduce((sum, g) => sum + g.chats.length, 0);
   const waitingCount = folder.tools.reduce((sum, g) => sum + g.chats.filter((c) => waitingIds.has(c.id)).length, 0);
+  const runningCount = folder.tools.reduce(
+    (sum, g) => sum + g.chats.filter((c) => runningKeys.has(chatKey(c))).length,
+    0,
+  );
   const label = folder.name || projectName(folder.path);
 
   return (
@@ -226,6 +264,11 @@ function FolderSection({
             {waitingCount}
           </Badge>
         )}
+        {runningCount > 0 && (
+          <Badge tone="accent" dot="running">
+            {runningCount}
+          </Badge>
+        )}
         <span className="shrink-0 font-mono text-xs text-text-muted tabular-nums">{total}</span>
       </Button>
       {open && (
@@ -240,6 +283,7 @@ function FolderSection({
                 open={isToolOpen(toolKey)}
                 onToggle={() => onToggleTool(toolKey)}
                 waitingIds={waitingIds}
+                runningKeys={runningKeys}
               />
             );
           })}
@@ -264,6 +308,7 @@ export function ChatsScreen({
   const [looseLimit, setLooseLimit] = useState(CHATS_FIRST);
   const [found, setFound] = useState<{ query: string; hits: ChatHit[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const runningKeys = useRunningChatKeys();
   const tree = useOpenTree(index);
   const typed = query.trim();
 
@@ -323,7 +368,13 @@ export function ChatsScreen({
         ) : (
           <div className="divide-y divide-line">
             {found.hits.map((hit) => (
-              <ChatRow key={`${hit.chat.tool}:${hit.chat.id}`} chat={hit.chat} snippet={hit.snippet} />
+              <ChatRow
+                key={`${hit.chat.tool}:${hit.chat.id}`}
+                chat={hit.chat}
+                waiting={waitingIds.has(hit.chat.id)}
+                running={runningKeys.has(chatKey(hit.chat))}
+                snippet={hit.snippet}
+              />
             ))}
           </div>
         )
@@ -355,6 +406,7 @@ export function ChatsScreen({
                     onToggleFolder={() => tree.toggle(folder.key)}
                     onToggleTool={tree.toggle}
                     waitingIds={waitingIds}
+                    runningKeys={runningKeys}
                   />
                 ))}
               </div>
@@ -389,7 +441,12 @@ export function ChatsScreen({
                 {looseOpen && (
                   <div className="divide-y divide-line border-t border-line px-3">
                     {shownLoose.map((chat) => (
-                      <ChatRow key={`${chat.tool}:${chat.id}`} chat={chat} waiting={waitingIds.has(chat.id)} />
+                      <ChatRow
+                        key={`${chat.tool}:${chat.id}`}
+                        chat={chat}
+                        waiting={waitingIds.has(chat.id)}
+                        running={runningKeys.has(chatKey(chat))}
+                      />
                     ))}
                     {(moreLoose > 0 || looseLimit > CHATS_FIRST) && (
                       <div className="flex items-center gap-2 py-0.5">

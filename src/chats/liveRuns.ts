@@ -10,6 +10,7 @@ import { pauseFollowUps, queueFollowUpFirst } from "./followUps";
 import { endLiveSubagents } from "./subagentEnd";
 import {
   chatKey,
+  type ActiveChatRun,
   type ChatEvent,
   type ChatRef,
   type ChatSummary,
@@ -114,9 +115,37 @@ const TURN_START = new Set<ProviderEvent["kind"]>(["text_delta", "thinking_delta
  * reads one at once (about 0.1 s in tests); if it hasn't by then, the CLI ended without it, so
  * the steer goes back to the front of the queue and the queue goes on. */
 const UNREAD_STEER_WAIT_MS = 15_000;
-/** Events that arrived before their run id was known */
-const early = new Map<string, ProviderEvent[]>();
+/** Events that arrived before their run id was known, keeping `seq` for deduplication. */
+const early = new Map<string, ChatEvent[]>();
+const MAX_EARLY_RUNS = 64;
+/** Highest per-run sequence number already applied, so snapshots and live events never double up. */
+const runSeq = new Map<string, number>();
+const MAX_RUN_SEQS = 200;
+function rememberSeq(runId: string, seq: number) {
+  runSeq.delete(runId);
+  runSeq.set(runId, seq);
+  if (runSeq.size > MAX_RUN_SEQS) runSeq.delete(runSeq.keys().next().value as string);
+}
+/** Steer ids whose `steer_read` already arrived, so a late `steered` renders as already read. */
+const recentReadSteers = new Set<string>();
+function rememberReadSteer(id: string) {
+  recentReadSteers.delete(id);
+  recentReadSteers.add(id);
+  if (recentReadSteers.size > 100) recentReadSteers.delete(recentReadSteers.values().next().value as string);
+}
+/** Steer ids already shown in a chat's live items, so duplicate `steered` events never double up. */
+const seenSteerIds = new Set<string>();
+function rememberSeenSteer(id: string) {
+  seenSteerIds.delete(id);
+  seenSteerIds.add(id);
+  if (seenSteerIds.size > 100) seenSteerIds.delete(seenSteerIds.values().next().value as string);
+}
+/** Remote new/switched runs before `Started { session_id }` names their chat key (T-187). */
+const remotePending = new Map<string, { tool: ChatTool; mode: PermissionMode; fromKey?: string }>();
 const listeners = new Set<() => void>();
+const remoteSwitchListeners = new Set<(oldKey: string, next: { tool: ChatTool; id: string }) => void>();
+let syncInFlight = 0;
+const seenDuringSync = new Set<string>();
 /** New chats (key "new:N") until their tool reports the chat id */
 const pending = new Map<
   string,
@@ -348,6 +377,7 @@ let nextSteerRef = 0;
 /** Drops the "Steering" tag of the message with this id (T-110); remembers the id when the message
  * isn't in the list yet. Called by onEvent on `steer_read`. */
 function markSteerRead(key: string, id: string) {
+  rememberReadSteer(id);
   const items = chats.get(key)?.items ?? [];
   if (!items.some((i) => i.kind === "user" && i.steer?.id === id)) {
     // Only a steer still in flight (id not known yet) can be read before its id is; any other
@@ -387,7 +417,8 @@ export async function steerMessage(chat: ChatRef, text: string): Promise<string 
     }));
   try {
     const id = await api.steerChatRun(runId, text);
-    if (readEarly.delete(id)) {
+    rememberSeenSteer(id);
+    if (readEarly.delete(id) || recentReadSteers.has(id)) {
       patch((i) => {
         const { steer: _steer, ...rest } = i as Extract<LiveItem, { kind: "user" }>;
         return rest;
@@ -404,8 +435,271 @@ export async function steerMessage(chat: ChatRef, text: string): Promise<string 
   }
 }
 
-function onEvent({ runId, event }: ChatEvent) {
+/** Buffers an event for a run not yet mapped to a chat key, bounded so unknown runs can't leak. */
+function pushEarly(ev: ChatEvent) {
+  const list = early.get(ev.runId);
+  if (list) list.push(ev);
+  else {
+    if (early.size >= MAX_EARLY_RUNS) early.delete(early.keys().next().value as string);
+    early.set(ev.runId, [ev]);
+  }
+}
+
+/** Replays and clears any buffered early events for `runId`. */
+function drainEarly(runId: string) {
+  const waiting = early.get(runId);
+  if (!waiting) return;
+  early.delete(runId);
+  for (const ev of waiting) onEvent(ev);
+}
+
+/** Subscribes to `chat-event` once so both desktop and phone receive runs started elsewhere (T-187). */
+export function ensureLiveRuns(): Promise<unknown> {
+  listening ??= api.onChatEvent(onEvent).catch((e) => {
+    listening = null;
+    throw e;
+  });
+  return listening;
+}
+
+/** Notifies listeners when another device switches a chat to another tool/session segment. */
+export function onRemoteSwitch(l: (oldKey: string, next: { tool: ChatTool; id: string }) => void) {
+  remoteSwitchListeners.add(l);
+  return () => void remoteSwitchListeners.delete(l);
+}
+
+/** Applies a `steered` event to `key`, matching any optimistic local steer or appending a remote one. */
+function applySteered(key: string, id: string, text: string, atMs: number, fromSnapshot = false) {
+  const items = chats.get(key)?.items ?? [];
+  if ((!fromSnapshot && seenSteerIds.has(id)) || items.some((i) => i.kind === "user" && i.steer?.id === id)) return;
+  rememberSeenSteer(id);
+  const optimistic = items.findIndex((i) => i.kind === "user" && i.steer && i.steer.id === null && i.text === text);
+  const alreadyRead = readEarly.delete(id) || recentReadSteers.has(id);
+  if (optimistic >= 0) {
+    update(key, (c) => ({
+      ...c,
+      items: c.items.map((item, idx) => {
+        if (idx !== optimistic || item.kind !== "user") return item;
+        if (alreadyRead) {
+          const { steer: _steer, ...rest } = item;
+          return rest;
+        }
+        return { ...item, steer: { ref: item.steer!.ref, id } };
+      }),
+    }));
+    return;
+  }
+  update(key, (c) => ({
+    ...c,
+    items: [
+      ...c.items,
+      alreadyRead ? { kind: "user", text, atMs } : { kind: "user", text, atMs, steer: { ref: ++nextSteerRef, id } },
+    ],
+  }));
+}
+
+/** Applies a `run_started` event from the core, binding an optimistic local send or hydrating a remote one. */
+function handleRunStarted(
+  runId: string,
+  seq: number | undefined,
+  event: Extract<ProviderEvent, { kind: "run_started" }>,
+) {
+  if (syncInFlight > 0) seenDuringSync.add(runId);
+  const fromKey =
+    event.from_tool && event.from_chat_id ? chatKey({ tool: event.from_tool, id: event.from_chat_id }) : undefined;
+  let targetKey: string;
+  if (event.chat_id) {
+    targetKey = chatKey({ tool: event.tool, id: event.chat_id });
+  } else if (runToChat.has(runId)) {
+    targetKey = runToChat.get(runId)!;
+  } else {
+    targetKey = `remote:${runId}`;
+    remotePending.set(targetKey, { tool: event.tool, mode: event.mode, fromKey });
+  }
+
+  const cur = chats.get(targetKey);
+  if (cur?.run && (cur.run.id === "" || cur.run.id === runId)) {
+    runToChat.set(runId, targetKey);
+    if (seq != null) rememberSeq(runId, Math.max(runSeq.get(runId) ?? 0, seq));
+    if (cur.run.id === "") {
+      update(targetKey, (c) => ({ ...c, run: c.run ? { ...c.run, id: runId } : c.run }));
+    }
+    drainEarly(runId);
+    return;
+  }
+
+  const localSwitchOptimistic = fromKey !== undefined && chats.get(fromKey)?.run?.id === "";
+  detachOldRuns(targetKey);
+  restoreUnreadSteers(targetKey);
+  pauseFollowUps(targetKey, null);
+  runToChat.set(runId, targetKey);
+  if (seq != null) rememberSeq(runId, Math.max(runSeq.get(runId) ?? 0, seq));
+  update(targetKey, (c) => ({
+    ...c,
+    items: [...c.items, { kind: "user", text: event.prompt, atMs: event.started_at_ms }],
+    run: { id: runId, startedAt: event.started_at_ms, outputTokens: 0 },
+    pastTasks: keepFinishedTasks(c),
+    tasks: null,
+    backgroundTasks: undefined,
+    backgroundRunId: undefined,
+    subagents: undefined,
+    lastPrompt: event.prompt,
+    runMode: event.mode,
+  }));
+  if (fromKey && fromKey !== targetKey && !targetKey.startsWith("remote:") && !localSwitchOptimistic) {
+    remoteSwitchListeners.forEach((l) => l(fromKey, { tool: event.tool, id: event.chat_id }));
+  }
+  drainEarly(runId);
+}
+
+/** Hydrates one `ActiveChatRun` snapshot into `chats` when this view is behind its `seq`. */
+function hydrateSnapshot(snap: ActiveChatRun) {
+  const fromKey = snap.fromTool && snap.fromChatId ? chatKey({ tool: snap.fromTool, id: snap.fromChatId }) : undefined;
+  const existingKey = runToChat.get(snap.runId);
+  let key: string;
+  if (snap.chatId) {
+    key = chatKey({ tool: snap.tool, id: snap.chatId });
+  } else if (existingKey) {
+    key = existingKey;
+  } else {
+    key = `remote:${snap.runId}`;
+    remotePending.set(key, { tool: snap.tool, mode: snap.mode, fromKey });
+  }
+  // Already at or past this snapshot's sequence (including a run that finished while
+  // `listActiveChatRuns` was in flight): never resurrect stale state.
+  if ((runSeq.get(snap.runId) ?? 0) >= snap.seq) return;
+
+  if (existingKey && existingKey !== key && existingKey.startsWith("remote:")) {
+    chats.delete(existingKey);
+    remotePending.delete(existingKey);
+  }
+  detachOldRuns(key);
+  runToChat.set(snap.runId, key);
+  rememberSeq(snap.runId, snap.seq);
+  update(key, (c) => ({
+    ...c,
+    items: snap.active ? [{ kind: "user", text: snap.prompt, atMs: snap.startedAtMs }] : [],
+    run: snap.active ? { id: snap.runId, startedAt: snap.startedAtMs, outputTokens: 0 } : null,
+    lastPrompt: snap.prompt,
+    runMode: snap.mode,
+    tasks: snap.active ? null : c.tasks,
+    backgroundTasks: undefined,
+    backgroundRunId: undefined,
+    subagents: undefined,
+  }));
+  for (const ev of snap.events) {
+    applySnapshotEvent(key, snap.runId, ev);
+  }
+  if (!snap.active && (chats.get(key)?.backgroundTasks?.length ?? 0) > 0) {
+    finishedRuns.add(snap.runId);
+  }
+  drainEarly(snap.runId);
+}
+
+/** Replays one event from an `ActiveChatRun` snapshot onto `key` without advancing `runSeq`. */
+function applySnapshotEvent(key: string, runId: string, event: ProviderEvent) {
+  if (event.kind === "steered") {
+    applySteered(key, event.id, event.text, event.at_ms, true);
+    return;
+  }
+  if (event.kind === "steer_read") {
+    markSteerRead(key, event.id);
+    return;
+  }
+  if (event.kind === "background_tasks") {
+    update(key, (c) => ({
+      ...c,
+      backgroundTasks: event.tasks,
+      backgroundRunId: event.tasks.length > 0 ? runId : undefined,
+    }));
+    return;
+  }
+  if (event.kind === "subagent") {
+    const { kind: _kind, ...sub } = event;
+    update(key, (c) => {
+      const list = c.subagents ?? [];
+      const at = list.findIndex((s) => s.id === sub.id);
+      if (at < 0) {
+        if (sub.status !== "spawning" && sub.status !== "running") return c;
+        return { ...c, subagents: [...list, { ...sub, startedMs: sub.startedMs || Date.now() }] };
+      }
+      const old = list[at];
+      const merged: Subagent = {
+        ...sub,
+        startedMs: old.startedMs,
+        description: sub.description || old.description,
+        agentType: sub.agentType || old.agentType,
+      };
+      return { ...c, subagents: list.map((s, i) => (i === at ? merged : s)) };
+    });
+    return;
+  }
+  if (event.kind === "mcp_servers") {
+    update(key, (c) => ({ ...c, mcpServers: event.servers, mcpRunId: runId }));
+    return;
+  }
+  apply(key, event, runId);
+}
+
+/**
+ * Subscribes to `chat-event` and reconciles against the core's active runs (T-187).
+ * Called on desktop startup, phone connect, and after an SSE gap so views catch up mid-run
+ * and clear runs that finished while disconnected.
+ */
+export async function syncLiveRuns(): Promise<void> {
+  try {
+    await ensureLiveRuns();
+  } catch {
+    return;
+  }
+  syncInFlight += 1;
+  try {
+    const active = await api.listActiveChatRuns();
+    const aliveIds = new Set(active.map((r) => r.runId));
+    for (const snap of active) hydrateSnapshot(snap);
+    // Any run still marked active locally that is neither live on the PC nor started during
+    // this sync already finished while we were away: end it so ChatView reloads history.
+    for (const [key, live] of [...chats]) {
+      const id = live.run?.id;
+      if (!id || aliveIds.has(id) || seenDuringSync.has(id)) continue;
+      runToChat.delete(id);
+      finishedRuns.delete(id);
+      pendingSwitches.delete(id);
+      remotePending.delete(key);
+      runSeq.delete(id);
+      update(key, (c) => ({
+        ...c,
+        run: null,
+        doneCount: c.doneCount + 1,
+        backgroundTasks: c.backgroundRunId === id ? undefined : c.backgroundTasks,
+        backgroundRunId: c.backgroundRunId === id ? undefined : c.backgroundRunId,
+      }));
+    }
+  } catch {
+    // Offline or not yet paired: the next reconnect or gap will sync again.
+  } finally {
+    syncInFlight -= 1;
+    if (syncInFlight === 0) seenDuringSync.clear();
+  }
+}
+
+function onEvent(msg: ChatEvent) {
+  const { runId, seq, event } = msg;
+  if (seq != null && (runSeq.get(runId) ?? 0) >= seq) return;
+  if (event.kind === "run_started") {
+    handleRunStarted(runId, seq, event);
+    return;
+  }
   let key = runToChat.get(runId);
+  if (event.kind === "steered") {
+    const target = key ?? endedRuns.get(runId);
+    if (!target) {
+      pushEarly(msg);
+      return;
+    }
+    applySteered(target, event.id, event.text, event.at_ms);
+    return;
+  }
   // These can arrive after the reply, once the run is no longer mapped to its chat.
   if (
     !key &&
@@ -437,10 +731,29 @@ function onEvent({ runId, event }: ChatEvent) {
   if (event.kind === "steer_read") {
     // May arrive after "done", once the message started the CLI's next turn on the same run.
     const target = key ?? endedRuns.get(runId);
-    if (target) markSteerRead(target, event.id);
+    if (target) {
+      if (seq != null) rememberSeq(runId, seq);
+      markSteerRead(target, event.id);
+    }
     return;
   }
   if (key && event.kind === "started" && key.startsWith("new:")) key = adopt(runId, key, event.session_id);
+  if (key && event.kind === "started" && key.startsWith("remote:")) {
+    const meta = remotePending.get(key);
+    if (meta && event.session_id) {
+      remotePending.delete(key);
+      const realKey = chatKey({ tool: meta.tool, id: event.session_id });
+      const live = chats.get(key);
+      if (live) chats.set(realKey, { ...live, runMode: meta.mode });
+      chats.delete(key);
+      runToChat.set(runId, realKey);
+      listeners.forEach((l) => l());
+      if (meta.fromKey && meta.fromKey !== realKey && chats.get(meta.fromKey)?.run?.id !== "") {
+        remoteSwitchListeners.forEach((l) => l(meta.fromKey!, { tool: meta.tool, id: event.session_id }));
+      }
+      key = realKey;
+    }
+  }
   if (event.kind === "started" && pendingSwitches.has(runId)) {
     const ps = pendingSwitches.get(runId)!;
     pendingSwitches.delete(runId);
@@ -480,6 +793,7 @@ function onEvent({ runId, event }: ChatEvent) {
     }
   }
   if (key && event.kind === "background_tasks") {
+    if (seq != null) rememberSeq(runId, seq);
     const target = key;
     update(target, (c) => {
       // An older run's empty list can arrive after a newer run listed its own tasks.
@@ -511,6 +825,7 @@ function onEvent({ runId, event }: ChatEvent) {
     return;
   }
   if (key && event.kind === "subagent") {
+    if (seq != null) rememberSeq(runId, seq);
     const { kind: _kind, ...sub } = event;
     update(key, (c) => {
       const list = c.subagents ?? [];
@@ -533,10 +848,12 @@ function onEvent({ runId, event }: ChatEvent) {
     return;
   }
   if (key && event.kind === "mcp_servers") {
+    if (seq != null) rememberSeq(runId, seq);
     update(key, (c) => ({ ...c, mcpServers: event.servers, mcpRunId: runId }));
     return;
   }
   if (key) {
+    if (seq != null) rememberSeq(runId, seq);
     // An old background run (for example one stopped during a model switch) must not write
     // events into or clear a newer or in-flight (`id === ""`) run on this chat (T-127).
     const activeRun = chats.get(key)?.run;
@@ -550,7 +867,7 @@ function onEvent({ runId, event }: ChatEvent) {
       return;
     }
     apply(key, event, runId);
-  } else early.set(runId, [...(early.get(runId) ?? []), event]);
+  } else pushEarly(msg);
   if (event.kind === "done" || event.kind === "failed" || event.kind === "cancelled") {
     pendingSwitches.delete(runId);
     const from = switchedFrom.get(runId);
@@ -568,6 +885,7 @@ function onEvent({ runId, event }: ChatEvent) {
         rememberEnded(runId, key);
       }
       if (key.startsWith("new:")) pending.delete(key);
+      if (key.startsWith("remote:")) remotePending.delete(key);
     }
   }
 }
@@ -610,11 +928,7 @@ export function startNewChat(
   }));
   void (async () => {
     try {
-      listening ??= api.onChatEvent(onEvent).catch((e) => {
-        listening = null;
-        throw e;
-      });
-      await listening;
+      await ensureLiveRuns();
       const id = await api.startChat(
         tool,
         model,
@@ -626,12 +940,51 @@ export function startNewChat(
         local?.engine ?? null,
         team,
       );
-      runToChat.set(id, key);
-      update(key, (c) => ({ ...c, run: c.run && { ...c.run, id } }));
-      if (stopWhenStarted.delete(key)) void api.cancelChatRun(id);
-      const waiting = early.get(id) ?? [];
-      early.delete(id);
-      for (const ev of waiting) onEvent({ runId: id, event: ev });
+      const existingKey = runToChat.get(id);
+      if (existingKey && existingKey.startsWith("remote:")) {
+        // `run_started` arrived before `startChat` resolved: fold its streamed state into `new:N`.
+        const remote = chats.get(existingKey);
+        chats.delete(existingKey);
+        remotePending.delete(existingKey);
+        runToChat.set(id, key);
+        update(key, (c) => ({
+          ...(remote ?? c),
+          items: remote ? remote.items : c.items,
+          run: remote ? remote.run : c.run && { ...c.run, id },
+          lastPrompt: prompt,
+          runMode: mode,
+        }));
+        if (stopWhenStarted.delete(key)) void api.cancelChatRun(id);
+        drainEarly(id);
+      } else if (existingKey && existingKey !== key) {
+        // `run_started` (Hub) or `Started` already bound the real chat key before `startChat` returned.
+        const meta = pending.get(key);
+        pending.delete(key);
+        chats.delete(key);
+        if (stopWhenStarted.delete(key)) void api.cancelChatRun(id);
+        if (meta) {
+          const sessionId = existingKey.slice(existingKey.indexOf(":") + 1);
+          const chat: ChatSummary = {
+            tool: meta.tool,
+            id: sessionId,
+            title: meta.title,
+            folder: meta.folder,
+            updatedMs: Date.now(),
+            isNew: true,
+            pendingModel: meta.model,
+            pendingSource: meta.source,
+          };
+          saveMode(chat, meta.mode);
+          update(existingKey, (c) => ({ ...c, runMode: meta.mode }));
+          newChatListeners.forEach((l) => l(key, chat));
+        }
+        drainEarly(id);
+      } else {
+        runToChat.set(id, key);
+        update(key, (c) => ({ ...c, run: c.run && { ...c.run, id } }));
+        if (stopWhenStarted.delete(key)) void api.cancelChatRun(id);
+        drainEarly(id);
+      }
     } catch (e) {
       pending.delete(key);
       stopWhenStarted.delete(key);
@@ -694,18 +1047,12 @@ export async function sendMessage(chat: ChatRef, prompt: string, mode: Permissio
     runMode: mode,
   }));
   try {
-    listening ??= api.onChatEvent(onEvent).catch((e) => {
-      listening = null; // try subscribing again on the next send
-      throw e;
-    });
-    await listening;
+    await ensureLiveRuns();
     const id = await api.sendChatMessage(chat.tool, chat.id, prompt, mode);
     runToChat.set(id, key);
-    update(key, (c) => ({ ...c, run: c.run && { ...c.run, id } }));
+    update(key, (c) => (c.run && c.run.id === "" ? { ...c, run: { ...c.run, id } } : c));
     if (stopWhenStarted.delete(key)) void api.cancelChatRun(id);
-    const waiting = early.get(id) ?? [];
-    early.delete(id);
-    for (const ev of waiting) onEvent({ runId: id, event: ev });
+    drainEarly(id);
   } catch (e) {
     stopWhenStarted.delete(key);
     apply(key, { kind: "failed", error: typeof e === "string" ? e : "The message couldn't be sent." });
@@ -742,11 +1089,7 @@ export function switchChat(
   void (async () => {
     let result: Awaited<ReturnType<typeof api.switchChatModel>>;
     try {
-      listening ??= api.onChatEvent(onEvent).catch((e) => {
-        listening = null;
-        throw e;
-      });
-      await listening;
+      await ensureLiveRuns();
       result = await api.switchChatModel(chat.tool, chat.id, target, carry, prompt, mode, resetContext);
     } catch (e) {
       stopWhenStarted.delete(oldKey);
@@ -766,16 +1109,26 @@ export function switchChat(
       }));
       onAfterSwitch?.();
       let activeKey = oldKey;
+      const existingKey = runToChat.get(result.runId);
       if (result.activeId) {
         const nextKey = chatKey({ tool: result.activeTool, id: result.activeId });
         const switchedSession = nextKey !== oldKey;
         if (switchedSession) {
           const old = chats.get(oldKey);
+          const alreadyStreamed = existingKey === nextKey ? chats.get(nextKey) : undefined;
           chats.set(nextKey, {
-            items: [{ kind: "user", text: prompt, atMs: Date.now() }],
-            run: old?.run ?? null,
-            doneCount: 0,
+            items: alreadyStreamed?.items.length
+              ? alreadyStreamed.items
+              : [{ kind: "user", text: prompt, atMs: Date.now() }],
+            run: alreadyStreamed?.run ?? (old?.run ? { ...old.run, id: result.runId } : null),
+            doneCount: alreadyStreamed?.doneCount ?? 0,
             pastTasks: old?.pastTasks,
+            tasks: alreadyStreamed?.tasks ?? null,
+            backgroundTasks: alreadyStreamed?.backgroundTasks,
+            backgroundRunId: alreadyStreamed?.backgroundRunId,
+            subagents: alreadyStreamed?.subagents,
+            mcpServers: alreadyStreamed?.mcpServers,
+            mcpRunId: alreadyStreamed?.mcpRunId,
             lastPrompt: prompt,
             runMode: mode,
           });
@@ -784,7 +1137,7 @@ export function switchChat(
           activeKey = nextKey;
         }
         runToChat.set(result.runId, activeKey);
-        update(activeKey, (c) => ({ ...c, run: c.run && { ...c.run, id: result.runId } }));
+        update(activeKey, (c) => (c.run && c.run.id === "" ? { ...c, run: { ...c.run, id: result.runId } } : c));
         saveMode({ tool: result.activeTool, id: result.activeId }, mode);
         onAdopted({
           tool: result.activeTool,
@@ -798,7 +1151,41 @@ export function switchChat(
           pendingSource: target.source,
           via: result.activeVia ?? undefined,
         });
+      } else if (existingKey && !existingKey.startsWith("remote:") && existingKey !== oldKey) {
+        // `Started` already adopted the new segment before `switchChatModel` resolved.
+        const newId = existingKey.slice(existingKey.indexOf(":") + 1);
+        switchedFrom.set(result.runId, oldKey);
+        if (stopWhenStarted.delete(oldKey)) stopWhenStarted.add(existingKey);
+        activeKey = existingKey;
+        saveMode({ tool: result.activeTool, id: newId }, mode);
+        update(existingKey, (c) => ({ ...c, pastTasks: chats.get(oldKey)?.pastTasks, runMode: mode }));
+        onAdopted({
+          tool: result.activeTool,
+          id: newId,
+          title,
+          folder,
+          thread: result.threadId,
+          updatedMs: Date.now(),
+          isNew: true,
+          pendingModel: target.model,
+          pendingSource: target.source,
+          via: result.activeVia ?? undefined,
+        });
       } else {
+        if (existingKey && existingKey.startsWith("remote:")) {
+          const remote = chats.get(existingKey);
+          chats.delete(existingKey);
+          remotePending.delete(existingKey);
+          if (remote) {
+            update(oldKey, (c) => ({
+              ...c,
+              items: [...c.items.slice(0, -1), ...remote.items],
+              run: remote.run,
+              tasks: remote.tasks,
+              subagents: remote.subagents,
+            }));
+          }
+        }
         pendingSwitches.set(result.runId, {
           oldKey,
           activeTool: result.activeTool,
@@ -812,12 +1199,10 @@ export function switchChat(
           onAdopted,
         });
         runToChat.set(result.runId, oldKey);
-        update(oldKey, (c) => ({ ...c, run: c.run && { ...c.run, id: result.runId } }));
+        update(oldKey, (c) => (c.run && c.run.id === "" ? { ...c, run: { ...c.run, id: result.runId } } : c));
       }
       if (stopWhenStarted.delete(activeKey)) void api.cancelChatRun(result.runId);
-      const waiting = early.get(result.runId) ?? [];
-      early.delete(result.runId);
-      for (const ev of waiting) onEvent({ runId: result.runId, event: ev });
+      drainEarly(result.runId);
     } catch (e) {
       // The switch itself worked; a failure here is in the follow-up bookkeeping, not the switch.
       console.error("Model switch follow-up failed", e);
@@ -863,6 +1248,7 @@ export function clearItems(chat: ChatRef) {
 }
 
 const subscribe = (l: () => void) => {
+  if (!listening) void ensureLiveRuns().catch(() => {});
   listeners.add(l);
   return () => void listeners.delete(l);
 };

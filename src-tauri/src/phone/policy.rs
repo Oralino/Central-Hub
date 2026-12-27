@@ -71,6 +71,7 @@ pub fn rule(cmd: &str) -> Option<Rule> {
         | "copy_antigravity_chat"
         | "preview_delete_chat"
         | "cancel_chat_run"
+        | "list_active_chat_runs"
         | "steer_chat_run"
         | "list_composer_commands"
         | "get_chat_rules"

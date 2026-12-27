@@ -425,6 +425,7 @@ pub fn run() {
             chats::composer::save_chat_attachment,
             chats::composer::delete_chat_attachment,
             chats::runs::cancel_chat_run,
+            chats::runs::list_active_chat_runs,
             rules::get_rules_overview,
             rules::suggested_rule_files,
             rules::get_chat_rules,
