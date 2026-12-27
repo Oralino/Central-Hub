@@ -1,8 +1,8 @@
 # T-176: Ending a build job deleted work that was never merged
 
 - **Type:** bug
-- **Status:** in progress
-- **Opened:** 2026-12-26 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-26 · **Closed:** 2026-12-26
 - **GitHub Issue:** -
 
 ## Summary
@@ -19,7 +19,7 @@ A build job could end as Completed, with no error, while a finished task was nev
 - Rejected: merging automatically when a job ends (nobody accepted that work), and keeping every worktree folder (disk use; a branch is enough).
 
 ## Changes
-Branch `fix/T-176-keep-unmerged-work`. `workspace/mod.rs` (`retire`, `save_leftovers`, `has_unmerged_work`), `orchestrator/engine.rs`, `blocked.rs`, `driver.rs`, `tools.rs`, the texts of three confirm dialogs in `src/jobs/`, `ARCHITECTURE.md`.
+Branch `fix/T-176-keep-unmerged-work`. `workspace/mod.rs` (`retire`, `save_leftovers`, `has_unmerged_work`), `orchestrator/engine.rs`, `blocked.rs`, `driver.rs`, `tools.rs`, the texts of three confirm dialogs in `src/jobs/`, `ARCHITECTURE.md`. PR #164 (merged). Commits: 47898af "fix: keep a build job's unmerged work when it ends (T-176)".
 
 ## Verification
 - Reproduced first in a throwaway clone: with review off, with review and QA passed, and on cancel, the task's branch and its commit were gone.

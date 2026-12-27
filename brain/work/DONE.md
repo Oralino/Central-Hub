@@ -3,8 +3,17 @@
 Closed tickets and releases, newest first. Open work: [TASKS.md](TASKS.md).
 
 
-- 2026-12-26: [T-175 Bars in a job's Activity timeline cover each other](tickets/done/T-175-timeline-bars-overlap.md), PR #163
 - 2026-12-26: [T-185 Load older messages in a chat](tickets/done/T-185-load-older-messages.md), PR #165
+- 2026-12-26: [T-184 "Open in browser" buttons did nothing when Windows couldn't open the link](tickets/done/T-184-silent-external-links.md), PR #164
+- 2026-12-26: [T-183 A crash in a background thread left things waiting forever](tickets/done/T-183-recover-from-crashes.md), PR #164
+- 2026-12-26: [T-182 Very long output lines disappeared](tickets/done/T-182-long-output-lines.md), PR #164
+- 2026-12-26: [T-181 Job logs glued words together](tickets/done/T-181-glued-job-logs.md), PR #164
+- 2026-12-26: [T-180 Waiting messages could get lost or stuck](tickets/done/T-180-waiting-messages.md), PR #164
+- 2026-12-26: [T-179 The crash guards did nothing in release builds](tickets/done/T-179-crash-guards-in-release.md), PR #164
+- 2026-12-26: [T-178 Explore and Claude artifacts in a card of their own](tickets/done/T-178-sidebar-claude-card.md), PR #164
+- 2026-12-26: [T-177 Mock data in the release, copied helpers and huge functions](tickets/done/T-177-code-cleanup.md), PR #164
+- 2026-12-26: [T-176 Ending a build job deleted work that was never merged](tickets/done/T-176-keep-unmerged-job-work.md), PR #164
+- 2026-12-26: [T-175 Bars in a job's Activity timeline cover each other](tickets/done/T-175-timeline-bars-overlap.md), PR #163
 - 2026-12-26: [T-174 CI takes over six minutes](tickets/done/T-174-faster-ci.md), PR #161
 - 2026-12-26: [T-173 With a browser page open, Central couldn't find its own window](tickets/done/T-173-window-lookup-with-browser.md), PR #160
 - 2026-12-26: [T-172 The HTML preview was unreadable in the dark theme](tickets/done/T-172-html-preview-paper.md), PR #160
