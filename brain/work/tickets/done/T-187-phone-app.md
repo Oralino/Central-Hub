@@ -1,9 +1,10 @@
 # T-187: Central on the phone
 
 - **Type:** feature
-- **Status:** in progress
-- **Opened:** 2026-12-27, **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-27, **Closed:** 2026-12-27
 - **GitHub Issue:** -
+- **PR:** #168, merged as `89eb0a6`
 
 ## Summary
 A companion app for iPhone and Android with every Central feature that makes sense on a phone, connected to the owner's PC. When the desktop app changes, the phone gets the matching feature. This ticket covers the mockup, a test on the owner's real phone and the live chat sync. The steps are [T-188](T-188-phone-connection.md) (connection), [T-189](T-189-phone-screens-and-tools.md) (screens and tools) and [T-190](T-190-phone-notifications.md) (notifications).

@@ -535,6 +535,7 @@ The column of tool buttons at the window's right edge (T-151, no reference image
 - `Rail`: a 64px `nav` (`RAIL_WIDTH`) on `surface-sunk` with a `line-strong` left hairline, above a panel that slides over.
 - `RailButton`: 56 x 50px, an 18px icon over an 11px name. `text-muted` at rest, `text` on `surface-raised` on hover and while pressed (`aria-pressed`). A `count` badge (mono, "99+" at most) or a `live` dot sits top right. `detail` says in words what they mean and joins the button's name and tooltip, so neither is colour or number alone.
 - `ShareRing`: an 18px ring that fills with a share, `warning` from 75% and `danger` from 90%. Decorative: put the number in words beside it or in the button's `detail`.
+- The Phone button sits apart at the bottom of the rail because it opens a popup, not a panel tool (T-192). The popup is 300px wide, has role `dialog`, and closes on Escape, an outside click or the button.
 
 #### Props
 ```ts

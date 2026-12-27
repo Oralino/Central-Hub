@@ -1,9 +1,10 @@
 # T-189: Central's screens and tools on the phone
 
 - **Type:** feature
-- **Status:** in progress
-- **Opened:** 2026-12-27, **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-27, **Closed:** 2026-12-27
 - **GitHub Issue:** -
+- **PR:** #168, merged as `89eb0a6`
 
 ## Summary
 Step 2 of the phone app ([T-187](T-187-phone-app.md)), on top of the connection from [T-188](T-188-phone-connection.md): the desktop's chats, jobs, usage, roster, extensions, memory and settings on the phone, and a chat's changes, files, terminal and browser. Written afterwards on 2026-12-27: the commits named this ticket before the file existed.

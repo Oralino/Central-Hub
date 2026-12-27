@@ -99,6 +99,7 @@ const PATHS = {
   plug: [{ d: "M9 3.5V8M15 3.5V8M6.5 8h11v3a5.5 5.5 0 0 1-11 0zM12 16.5v4" }],
   plus: [{ d: "M12 5v14M5 12h14" }],
   pointer: [{ d: "M5 4l5.5 15 2.2-6.3L19 10.5 5 4zM13 13l5 5" }],
+  qr: [{ d: "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h2v2h-2zM18 14h2M14 18v2M18 18h2v2h-2z" }],
   refresh: [{ d: "M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.5v4.5H15" }],
   robot: [{ d: "M6 8.5h12v9.5H6zM12 5v3.5M3.5 12v3M20.5 12v3" }, { d: "M9.5 13h.01M14.5 13h.01", dot: true }],
   roster: [

@@ -16,6 +16,7 @@ import {
   setSessionUnpaired,
   type ServerSession,
 } from "./session";
+import { listenForInstallOffer } from "./install";
 import { renewPush, startWorker } from "./push";
 import { getPhoneTransport, installPhoneTransport } from "./transport";
 
@@ -95,4 +96,5 @@ async function bootstrap(): Promise<void> {
   );
 }
 
+listenForInstallOffer();
 void bootstrap();

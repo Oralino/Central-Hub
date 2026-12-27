@@ -20,9 +20,11 @@ import { Button, Icon, Spinner, ToastProvider, type IconName } from "../ui";
 import { allChats, ChatsScreen } from "./ChatsScreen";
 import { ConfirmSheetHost } from "./ConfirmSheet";
 import { HomeScreen } from "./HomeScreen";
+import { InstallScreen } from "./InstallScreen";
 import { MoreScreen } from "./MoreScreen";
 import { NeedsScreen, partitionNeedsItems } from "./NeedsScreen";
 import { PairScreen } from "./PairScreen";
+import { isInstalledApp } from "./passkey";
 import { PhoneScreen } from "./PhoneScreen";
 import { chatHref, parentOf, readRoute, toolsHref, type PhoneTab, type Route } from "./routes";
 import { useSession } from "./session";
@@ -175,6 +177,7 @@ function useDeskTheme(settings: AppSettings | null) {
   }, [settings]);
 }
 
+/** The screen to show. The app on the home screen has no use for the install step. */
 function useRoute(): Route {
   const [route, setRoute] = useState<Route>(() => readRoute(window.location.hash));
   useEffect(() => {
@@ -182,7 +185,7 @@ function useRoute(): Route {
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
-  return route;
+  return route.screen === "install" && isInstalledApp() ? { screen: "home" } : route;
 }
 
 const go = (hash: string) => {
@@ -221,11 +224,15 @@ function PhoneShell() {
     );
   }
 
-  if (session.status === "unpaired") {
+  if (session.status === "unpaired" || route.screen === "install") {
     return (
       <div className="flex h-full justify-center bg-surface-sunk">
         <div className="phone-shell flex w-full flex-col overflow-y-auto bg-bg sm:border-x sm:border-line-strong">
-          <PairScreen />
+          {session.status === "unpaired" ? (
+            <PairScreen />
+          ) : (
+            <InstallScreen onClose={() => window.location.replace("#/home")} />
+          )}
         </div>
       </div>
     );

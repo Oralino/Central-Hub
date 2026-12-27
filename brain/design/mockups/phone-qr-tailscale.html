@@ -1,0 +1,52 @@
+<!doctype html>
+<!-- Mockup: the Phone popup when Tailscale is missing on the PC or the phone (T-192). Sample data only; the QR pattern is decoration. -->
+<html lang="en" class="dark">
+<head>
+<meta charset="utf-8" /><title>Phone button, Tailscale: mockup</title>
+<link rel="stylesheet" href="../brand/tokens.css" />
+<style>
+  @font-face { font-family: G; src: url(../../../node_modules/@fontsource-variable/geist/files/geist-latin-wght-normal.woff2); font-weight: 100 900; }
+  @font-face { font-family: GM; src: url(../../../node_modules/@fontsource-variable/geist-mono/files/geist-mono-latin-wght-normal.woff2); font-weight: 100 900; }
+  * { box-sizing: border-box; } p, h1, h2 { margin: 0; font-size: inherit; font-weight: inherit; }
+  body { margin: 0; padding: 24px; width: 1400px; background: var(--surface-sunk); color: var(--text); font: 13px/20px G, "Segoe UI", sans-serif; }
+  .cap { color: var(--text-muted); margin-bottom: 8px; } .mut { color: var(--text-muted); font-size: 12px; line-height: 17px; }
+  .top { display: grid; grid-template-columns: 720px 1fr; gap: 24px; margin-bottom: 28px; }
+  .win { height: 600px; border: 1px solid var(--line-strong); border-radius: 14px; background: var(--bg); overflow: hidden; display: grid; grid-template-columns: 1fr 64px; position: relative; }
+  .rail { background: var(--surface-sunk); border-left: 1px solid var(--line-strong); display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 56px 0 10px; }
+  .rb { width: 56px; height: 50px; border-radius: 8px; display: grid; place-items: center; align-content: center; gap: 4px; font-size: 11px; line-height: 13px; color: var(--text-muted); } .rb.on { background: var(--surface-raised); color: var(--text); }
+  svg.i { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+  .pop { width: 300px; border: 1px solid var(--line-strong); border-radius: 12px; background: var(--surface-overlay); box-shadow: var(--shadow-overlay); padding: 16px; display: grid; gap: 12px; }
+  .win .pop { position: absolute; right: 76px; bottom: 12px; }
+  h2 { font: 600 15px/20px G; } .qr { width: 100%; aspect-ratio: 1; background: #fff; border-radius: 8px; padding: 16px; }
+  .code { font: 500 18px/24px GM, monospace; letter-spacing: .12em; } .row { display: flex; align-items: center; gap: 10px; justify-content: space-between; }
+  .btn { height: 32px; padding: 0 14px; border-radius: 8px; border: 1px solid var(--line-strong); background: var(--surface-raised); font-weight: 500; display: inline-flex; align-items: center; justify-content: center; gap: 8px; } .p { background: var(--primary); color: var(--on-primary); border-color: var(--primary); } .big { height: 44px; font-size: 15px; width: 100%; }
+  .chat { padding: 22px; display: grid; gap: 12px; align-content: start; } .bar { height: 10px; border-radius: 5px; background: var(--surface-raised); }
+  .states { display: grid; gap: 20px; align-content: start; grid-template-columns: 300px 300px; }
+  .phones { display: grid; grid-template-columns: repeat(4, 1fr); gap: 24px; } .ph { height: 540px; border: 1px solid var(--line-strong); border-radius: 28px; background: var(--bg); padding: 34px 18px 18px; display: flex; flex-direction: column; gap: 14px; font-size: 14px; } .ph h1 { font: 600 20px/26px G; } .ph .mut { font-size: 13px; line-height: 19px; }
+  .card { border: 1px solid var(--line-strong); border-radius: 12px; background: var(--surface-card); padding: 14px; display: grid; gap: 10px; } .st { display: grid; grid-template-columns: 24px 1fr; gap: 8px; } .n { width: 22px; height: 22px; border-radius: 50%; background: var(--surface-raised); text-align: center; font-size: 12px; line-height: 22px; } .foot { margin-top: auto; }
+  .ok { color: var(--success); } .home { display: grid; grid-template-columns: repeat(4, 1fr); gap: 18px 12px; margin-top: 20px; } .app { aspect-ratio: 1; border-radius: 13px; background: var(--surface-raised); } .app.c { background: #000; border: 1px solid var(--line-strong); display: grid; place-items: center; } .app.c img { width: 78%; } .home div p { text-align: center; font-size: 11px; margin-top: 4px; color: var(--text-secondary); }
+  .four { display: grid; grid-template-columns: repeat(4, 300px); gap: 32px; align-items: start; } a { color: var(--text); text-decoration: underline; text-underline-offset: 3px; font-size: 12px; } .small { width: 190px; justify-self: center; }
+</style>
+</head>
+<body></body>
+<script>
+  let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const eye = (x, y) => `<path d="M${x} ${y}h7v7h-7zM${x + 1} ${y + 1}v5h5v-5zM${x + 2} ${y + 2}h3v3h-3z" fill-rule="evenodd"/>`;
+  let dots = ""; for (let y = 0; y < 29; y++) for (let x = 0; x < 29; x++) if (!((x < 8 && y < 8) || (x > 20 && y < 8) || (x < 8 && y > 20)) && rnd() > .52) dots += `<path d="M${x} ${y}h1v1h-1z"/>`;
+  const qr = `<svg viewBox="0 0 29 29" class="qr">${eye(0, 0)}${eye(22, 0)}${eye(0, 22)}${dots}</svg>`;
+  const I = { list: "M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01", diff: "M8 4v8M4 8h8M4 20h8M20 4L14 20", folder: "M3 6h6l2 2h10v11H3z", term: "M4 5h16v14H4zM7 9l3 3-3 3M12 15h4", globe: "M12 3a9 9 0 100 18 9 9 0 000-18M3 12h18M12 3c5 5 5 13 0 18M12 3c-5 5-5 13 0 18", qr: "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h2v2h-2zM18 14h2M14 18v2M18 18h2v2h-2z" };
+  const ic = (k) => `<svg class="i" viewBox="0 0 24 24"><path d="${I[k]}"/></svg>`;
+  const rb = (k, l, on) => `<div class="rb ${on ? "on" : ""}">${ic(k)}${l}</div>`;
+  const pop = (b) => `<div class="pop">${b}</div>`;
+  const ready = pop(`<div><h2>Central on your phone</h2><p class="mut">Scan with your phone's camera. Tailscale has to be on, signed in to your account.</p></div>${qr}<div class="row"><span class="code">K7QM 4RXD</span><span class="mut">Works for 9:41</span></div><p class="mut">For one phone. Closing this cancels the code.</p>`);
+  const st = (n, t) => `<div class="st"><span class="n">${n}</span><span>${t}</span></div>`;
+  const ph = (c, b) => `<section><p class="cap">${c}</p><div class="ph">${b}</div></section>`;
+  const s = (c, b) => `<section><p class="cap">${c}</p>${pop(b)}</section>`;
+  document.body.innerHTML = `<div class="four">
+  ${s("1. Tailscale isn't on this PC", `<div><h2>Get Tailscale first</h2><p class="mut">Your phone reaches this PC over Tailscale, a private network between your own devices. Install it and sign in.</p></div><span class="btn p">Get Tailscale</span><p class="mut">This goes on by itself once you're signed in.</p>`)}
+  ${s("2. Installed, but signed out or off", `<div><h2>Open Tailscale and sign in</h2><p class="mut">It is installed on this PC but not connected. Its icon is beside the Windows clock.</p></div><p class="mut">This goes on by itself once you're signed in.</p>`)}
+  ${s("3. Ready: one new line under the code", `<div><h2>Central on your phone</h2><p class="mut">Scan with your phone's camera. Tailscale has to be on, signed in to your account.</p></div>${qr}<div class="row"><span class="code">K7QM 4RXD</span><span class="mut">Works for 9:41</span></div><div class="row"><span class="mut">Closing this cancels the code.</span><a>Phone can't open it?</a></div>`)}
+  ${s("4. After clicking Phone can't open it?", `<div><h2>Set up Tailscale on your phone</h2><p class="mut">Scan this one first. It opens Tailscale's download page and works on any phone.</p></div>${qr.replace('class="qr"', 'class="qr small"')}${st(1, "Install Tailscale and sign in with the same account as on this PC")}${st(2, "Keep Use Tailscale DNS on in its settings")}${st(3, "Come back here and scan Central's code")}<span class="btn p">Show Central's code</span>`)}
+  </div>`;
+</script>
+</html>

@@ -9,6 +9,7 @@ export type Route =
   | { screen: "chat"; tool: ChatTool; id: string }
   | { screen: "tools"; tool: ChatTool; id: string }
   | { screen: "new-chat" }
+  | { screen: "install" }
   | { screen: "job"; jobId: string; taskId: string | null }
   | { screen: "usage" | "roster" | "extensions" | "computer" | "phone" }
   | { screen: "settings"; section: string | null };
@@ -20,6 +21,7 @@ const PLAIN = new Set([
   "needs",
   "more",
   "new-chat",
+  "install",
   "usage",
   "roster",
   "extensions",
@@ -29,6 +31,8 @@ const PLAIN = new Set([
 
 /** Reads a location hash; anything unknown is Home. */
 export function readRoute(hash: string): Route {
+  // The PC's QR code, scanned by a phone that is paired already.
+  if (hash.startsWith("#pair=")) return { screen: "install" };
   const parts = hash
     .replace(/^#\/?/, "")
     .split("/")

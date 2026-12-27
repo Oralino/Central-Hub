@@ -4,6 +4,9 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
+/** Picks the right download for the PC or phone that opens it. */
+export const TAILSCALE_DOWNLOAD_URL = "https://tailscale.com/download";
+
 /** Why phone access is not working; `link` points to a Tailscale page where the owner can fix it. */
 export interface Problem {
   text: string;

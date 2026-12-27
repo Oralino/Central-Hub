@@ -1,5 +1,6 @@
 // Browser preview mock for Settings > Phones (npm run dev). Supports all four mockup states via
-// `?phones=off|pairing|on|problem` (default `off`) and mutates in-memory state when buttons are
+// `?phones=off|pairing|on|problem` (default `off`), and `not-installed` or `signed-out`, where Tailscale
+// connects by itself after 8 s and mutates in-memory state when buttons are
 // clicked, emitting `phone-changed` notifications just like the Rust backend.
 import type { PairingCode, PhoneRow, PhoneStatus, Problem, TailscaleState } from "./api";
 
@@ -76,6 +77,21 @@ function initialState(): MockState {
         pairingUntilMs: 0,
         tailscale,
       };
+    case "not-installed":
+    case "signed-out":
+      return {
+        enabled: true,
+        address: mode === "signed-out" ? MOCK_ADDRESS : null,
+        problem:
+          mode === "signed-out"
+            ? null
+            : { text: "Tailscale isn't installed on this PC. Install it and sign in.", link: null },
+        confirm: true,
+        phones: [],
+        pairingCode: null,
+        pairingUntilMs: 0,
+        tailscale: { kind: mode === "signed-out" ? "signedOut" : "notInstalled" },
+      };
     default:
       return {
         enabled: false,
@@ -91,6 +107,7 @@ function initialState(): MockState {
 }
 
 const state: MockState = initialState();
+if (state.tailscale.kind !== "ready") setTimeout(() => (state.tailscale = { kind: "ready", name: MOCK_HOST }), 8_000);
 
 function emitChanged(): void {
   for (const listener of listeners) listener();

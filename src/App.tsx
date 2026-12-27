@@ -574,6 +574,7 @@ export default function App() {
               onTool={chatPanel.pressTool}
               onDragTool={chatPanel.startDrag}
               onToggle={panel.toggle}
+              onOpenPhoneSettings={() => setSettingsSection("phones")}
             />
             {drag &&
               createPortal(
