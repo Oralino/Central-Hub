@@ -1,5 +1,34 @@
 # Changelog
 
+## [0.1.13](https://github.com/Oralino/Central-Hub/compare/v0.1.12...v0.1.13) (2026-12-27)
+
+
+### Features
+
+* give Claude's own pages their own sidebar card (T-178) ([51afa23](https://github.com/Oralino/Central-Hub/commit/51afa231ed88531f770bf48ee362eb7208000328))
+* open the project's HTML files in the built-in browser (T-170, T-171, T-172, T-173) ([a01a09e](https://github.com/Oralino/Central-Hub/commit/a01a09ef1237c952c3a751f6d64c3095d910f985))
+* open the project's HTML files in the built-in browser (T-170) ([43c1d99](https://github.com/Oralino/Central-Hub/commit/43c1d998f432ccd8e3df3bc3a4c06c5571fb84f8))
+
+
+### Bug Fixes
+
+* a late job status report no longer brings back an old prompt (T-171) ([d53ff66](https://github.com/Oralino/Central-Hub/commit/d53ff668ca59dc2ad14a58633b83c5a9ddde02c0))
+* add a Load older messages button to long chats (T-185) ([94fe60e](https://github.com/Oralino/Central-Hub/commit/94fe60e0848ff1720045d61258525c9cd1286434))
+* add a Load older messages button to long chats (T-185) ([7ac0d41](https://github.com/Oralino/Central-Hub/commit/7ac0d4153a72e3e4c44029593527914b0adcb586))
+* answer every UI call even when its command crashes (T-183) ([58f53ac](https://github.com/Oralino/Central-Hub/commit/58f53ac99be675ea1b0dbe1b533298b35d367a7a))
+* bars in a job's Activity timeline no longer cover each other (T-175) ([ecd18fc](https://github.com/Oralino/Central-Hub/commit/ecd18fc1727e308fb1446a564b26ef099d7a4453))
+* bars in a job's Activity timeline no longer cover each other (T-175) ([03c3c34](https://github.com/Oralino/Central-Hub/commit/03c3c341d21941b8f3bba2487d0553d00b7e19dd))
+* Central finds its own window while a browser page is open (T-173) ([1f59e5c](https://github.com/Oralino/Central-Hub/commit/1f59e5c2962f3cd7acad7c6fe5629c0ab9e70703))
+* keep a build job's unmerged work when it ends (T-176) ([47898af](https://github.com/Oralino/Central-Hub/commit/47898af2da443b958d1627bd34a940a662bd04a7))
+* keep one waiting message per chat and never lose a queued one (T-180) ([4c740f1](https://github.com/Oralino/Central-Hub/commit/4c740f1c8c33df43d80d25c23fd6a26c09554133))
+* keep spaces between streamed pieces in job logs (T-181) ([007092b](https://github.com/Oralino/Central-Hub/commit/007092b55ae1519649677e906ac45f9972573201))
+* let crash guards work in release builds (T-179) ([acbe5c9](https://github.com/Oralino/Central-Hub/commit/acbe5c90ebac7b2b3079cc0ec408e2194a7d0294))
+* release what a crashed background thread was holding (T-183) ([7c5c71a](https://github.com/Oralino/Central-Hub/commit/7c5c71a5af4535cb7ff37931803c23fcfc5e14d5))
+* report failed links in replies and pull requests too (T-184) ([2750f0a](https://github.com/Oralino/Central-Hub/commit/2750f0ab99d46efe646207b5d1fd921f545127ad))
+* say so when an external link can't be opened (T-184) ([00c88d2](https://github.com/Oralino/Central-Hub/commit/00c88d2d7a1d1a939ed48378e564d338a7c569f6))
+* show long command output lines instead of dropping them (T-182) ([b95454b](https://github.com/Oralino/Central-Hub/commit/b95454b0ed0f1ad7a51c5221e76b5390ed5e9d4a))
+* show the HTML preview on white paper in the dark theme (T-172) ([4eb68e2](https://github.com/Oralino/Central-Hub/commit/4eb68e23088bc79021318d80d076cf736c11f244))
+
 ## [0.1.12](https://github.com/Oralino/Central-Hub/compare/v0.1.11...v0.1.12) (2026-12-25)
 
 
