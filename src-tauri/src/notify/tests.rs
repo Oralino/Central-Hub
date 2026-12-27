@@ -85,6 +85,7 @@ fn task(id: &str, status: TaskStatus, blocked: Option<Blocked>) -> Task {
         routed_by: None,
         held: false,
         takeoverable: false,
+        ended_at: None,
         created_at: 1,
         updated_at: 1,
     }

@@ -409,6 +409,7 @@ function Jobs({
               <JobFacts job={job} nowMs={now} limits={limitConfig} onOpenSettings={onOpenSettings} />
               <TaskBoard
                 job={current}
+                allTasks={job.tasks}
                 logs={logs}
                 nowMs={now}
                 openId={task?.id ?? null}

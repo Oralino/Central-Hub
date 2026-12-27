@@ -144,6 +144,7 @@ pub fn mark_interrupted(job: &mut Job, now: u64) -> bool {
             task.status = TaskStatus::Failed;
             task.summary = Some("Stopped when the hub closed".into());
             task.updated_at = now;
+            task.end_run(now);
         }
     }
     for agent in &mut job.agents {
@@ -178,6 +179,7 @@ fn keep_blocked(job: &mut Job, now: u64) -> bool {
             task.status = TaskStatus::Failed;
             task.summary = Some("Stopped when the hub closed".into());
             task.updated_at = now;
+            task.end_run(now);
             changed = true;
         }
     }
@@ -228,6 +230,7 @@ mod tests {
                 routed_by: None,
                 held: false,
                 takeoverable: false,
+                ended_at: None,
                 created_at,
                 updated_at: created_at,
             }],
@@ -295,9 +298,25 @@ mod tests {
         assert_eq!(interrupted.status, JobStatus::Failed);
         assert_eq!(interrupted.error.as_deref(), Some(INTERRUPTED));
         assert_eq!(interrupted.tasks[0].status, TaskStatus::Failed);
+        assert_eq!(
+            interrupted.tasks[0].ended_at,
+            Some(interrupted.tasks[0].updated_at)
+        );
         assert_eq!(interrupted.agents[0].status, AgentStatus::Cancelled);
         assert_eq!(interrupted.agents[0].current_task_id, None);
         assert_eq!(history.load().jobs[0], *interrupted);
+    }
+
+    #[test]
+    fn the_end_of_a_run_is_noted_once_and_old_snapshots_load_without_it() {
+        let mut task = job("100-1", 100, JobStatus::Running).tasks.remove(0);
+        let mut old = serde_json::to_value(&task).unwrap();
+        old.as_object_mut().unwrap().remove("endedAt");
+        assert_eq!(serde_json::from_value::<Task>(old).unwrap().ended_at, None);
+
+        task.end_run(150);
+        task.end_run(900);
+        assert_eq!(task.ended_at, Some(150));
     }
 
     #[test]
